@@ -74,6 +74,14 @@ func TreeWatchExclusions(root, stateDir string) []string {
 	return excluded
 }
 
+const (
+	// PageRecords is how many values one page holds at most. A 50,000-file index is 25 round trips.
+	PageRecords = 2048
+	// pageByteBudget keeps a page of long paths well under the transport payload limit; such a page
+	// is split in halves until it fits.
+	pageByteBudget = hostapi.PayloadLimit / 2
+)
+
 // Snapshots bound transport pages without rescanning a changing directory. They
 // expire on abandonment and are released after the last page.
 func StorePages[T any](values []T, root string, owner hostapi.Identity) (string, int, string) {
@@ -82,16 +90,27 @@ func StorePages[T any](values []T, root string, owner hostapi.Identity) (string,
 	}
 	pages := []json.RawMessage{}
 	bytes := 0
-	for start := 0; start < len(values); start += 256 {
-		data, err := json.Marshal(values[start:min(start+256, len(values))])
-		if err != nil || len(data) > hostapi.PayloadLimit {
-			return "", 0, "too_large"
+	var add func(chunk []T) bool
+	add = func(chunk []T) bool {
+		data, err := json.Marshal(chunk)
+		if err != nil {
+			return false
+		}
+		if len(data) > pageByteBudget && len(chunk) > 1 {
+			middle := len(chunk) / 2
+			return add(chunk[:middle]) && add(chunk[middle:])
 		}
 		bytes += len(data)
-		if bytes > 32*1024*1024 {
-			return "", 0, "too_large"
+		if len(data) > hostapi.PayloadLimit || bytes > 32*1024*1024 {
+			return false
 		}
 		pages = append(pages, data)
+		return true
+	}
+	for start := 0; start < len(values); start += PageRecords {
+		if !add(values[start:min(start+PageRecords, len(values))]) {
+			return "", 0, "too_large"
+		}
 	}
 	fileSearchPages.Lock()
 	defer fileSearchPages.Unlock()

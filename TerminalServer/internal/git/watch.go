@@ -49,14 +49,19 @@ func isWithin(root, path string) bool {
 }
 
 // gitDirectories returns the canonical git directory and common directory. An
-// ordinary repository (a .git directory that is not a linked worktree's) needs
-// no git process; anything else asks one git for both.
+// ordinary repository (a .git directory that is not a linked worktree's) and a
+// linked worktree or submodule (a .git file naming its git directory) need no
+// git process; anything unusual asks one git for both.
 func (g *Service) gitDirectories(ctx context.Context, repository, root string) (gitDir, commonDir string, ok bool) {
 	dotGit := filepath.Join(root, ".git")
 	if info, err := os.Lstat(dotGit); err == nil && info.IsDir() {
 		if _, err := os.Lstat(filepath.Join(dotGit, "commondir")); errors.Is(err, os.ErrNotExist) {
 			canonical, err := filepath.EvalSymlinks(dotGit)
 			return canonical, canonical, err == nil
+		}
+	} else if err == nil && info.Mode().IsRegular() {
+		if gitDir, commonDir, ok := linkedGitDirectories(root, dotGit, info.Size()); ok {
+			return gitDir, commonDir, true
 		}
 	}
 	var output strings.Builder
@@ -77,6 +82,60 @@ func (g *Service) gitDirectories(ctx context.Context, repository, root string) (
 	}
 	commonDir, err = filepath.EvalSymlinks(lines[1])
 	return gitDir, commonDir, err == nil
+}
+
+// linkedGitDirectories reads a `.git` file ("gitdir: <path>", relative to the
+// root when not absolute) and the `commondir` file inside that directory, the
+// way git does. Anything malformed reports !ok so git itself decides.
+func linkedGitDirectories(root, dotGit string, size int64) (gitDir, commonDir string, ok bool) {
+	text, ok := readSmallFile(dotGit, size)
+	if !ok {
+		return "", "", false
+	}
+	line, _, _ := strings.Cut(text, "\n")
+	target, found := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	target = strings.TrimSpace(target)
+	if !found || target == "" {
+		return "", "", false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+	gitDir, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return "", "", false
+	}
+	if info, err := os.Stat(gitDir); err != nil || !info.IsDir() {
+		return "", "", false
+	}
+	commonDir = gitDir
+	commonFile := filepath.Join(gitDir, "commondir")
+	info, err := os.Lstat(commonFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return gitDir, commonDir, true
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return "", "", false
+	}
+	text, ok = readSmallFile(commonFile, info.Size())
+	common := strings.TrimSpace(text)
+	if !ok || common == "" {
+		return "", "", false
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitDir, common)
+	}
+	commonDir, err = filepath.EvalSymlinks(common)
+	return gitDir, commonDir, err == nil
+}
+
+// readSmallFile refuses anything larger than a path-sized file.
+func readSmallFile(path string, size int64) (string, bool) {
+	if size > 8192 {
+		return "", false
+	}
+	data, err := os.ReadFile(path)
+	return string(data), err == nil && len(data) <= 8192
 }
 
 func (g *Service) watch(ctx context.Context, r Request) (any, string) {

@@ -30,8 +30,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let sshFolder = searchesSSH ? graph.files.sshPaletteFolder(in: captured) : nil
     let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles && (searchesSSH
       ? sshFolder != nil : forwardedIndexTabID(graph, context: captured) != nil)
+    // Like `readySections`: the files the last owner search returned answer each keystroke at once.
+    let retained = searchesSSH
+      ? []
+      : searchSources.retainedCandidates(
+        context: captured, identity: forwardedSourceIdentity(graph))
     let sections = RootSearchEngine().search(
-      query, rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles),
+      query,
+      rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles)
+        + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
     guard !query.normalized.isEmpty, searchesSSH, sshFolder == nil, scopeSearchesFiles
@@ -52,6 +59,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
     let captured = graph.actionContext(focusedWindowID: "main-window")
+    let generation = searchSources.begin(
+      context: captured, identity: forwardedSourceIdentity(graph))
     let result = await forwardedSections(
       query, graph: graph, captured: captured, scope: scope, paletteSessionID: sessionID,
       branchCache: branchCache, searchContext: { rootSearchContext(captured) },
@@ -60,7 +69,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           && graph.actionContext(focusedWindowID: "main-window") == captured
       })
     guard case .sections(let sections, let phase, _) = result else { return }
-    _ = publish(sections, phase)
+    guard publish(sections, phase), searchSources.generation == generation,
+      !isSSHFileSearchContext(captured, graph: graph)
+    else { return }
+    searchSources.publishedSlowRows = sections.flatMap(\.rows).filter(
+      RootSearchEngine.isIndexedFileRow)
+  }
+
+  /// A forwarded palette's retained rows stay valid while the owner folder stays the same.
+  private func forwardedSourceIdentity(_ graph: ForwardedWorkspaceGraph)
+    -> CommandPaletteSourceIdentity
+  {
+    CommandPaletteSourceIdentity(
+      repository: nil, fileRootPath: graph.files.tree.rootPath, filePane: nil)
   }
 
   /// Local control's forwarded `search.query`: the palette's search for the displayed tab's

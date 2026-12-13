@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -39,8 +40,8 @@ func TestHostGitWatchRootsOfASeparateGitDirectory(t *testing.T) {
 	root, _ = filepath.EvalSymlinks(root)
 	gitDir, _ = filepath.EvalSymlinks(gitDir)
 	repo := bindRepository(t, g, root)
-	// .git is a file here, so git answers; the git directory is outside the root
-	// and equal to the common directory, which is listed once.
+	// .git is a file here; the git directory is outside the root and equal to
+	// the common directory, which is listed once.
 	roots, code := g.watchRoots(context.Background(), repo.Token, repo.Root)
 	if code != "" || len(roots) != 2 || roots[0] != repo.Root || roots[1] != gitDir {
 		t.Fatalf("roots = %v (%s), want the root and %s", roots, code, gitDir)
@@ -62,6 +63,88 @@ func TestHostGitWatchRootsMatchWhetherGitOrTheFastPathAnswers(t *testing.T) {
 	want := fast + "\n" + common + "\n"
 	if string(output) != want {
 		t.Fatalf("git says %q, the fast path says %q", output, want)
+	}
+}
+
+func TestLinkedWorktreeDirectoriesAreReadFromDotGitWithoutGit(t *testing.T) {
+	t.Parallel()
+	g := New()
+	t.Cleanup(g.Executor.Close)
+	base := t.TempDir()
+	base, _ = filepath.EvalSymlinks(base)
+	common := filepath.Join(base, "main", ".git")
+	linked := filepath.Join(common, "worktrees", "feature")
+	root := filepath.Join(base, "feature")
+	for _, dir := range []string{linked, root} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, ".git"), "gitdir: "+linked+"\n")
+	write(filepath.Join(linked, "commondir"), "../..\n")
+	// The token is bound to nothing, so any git process would fail.
+	gitDir, commonDir, ok := g.gitDirectories(context.Background(), "unbound", root)
+	if !ok || gitDir != linked || commonDir != common {
+		t.Fatalf("got %q %q %v, want %q %q", gitDir, commonDir, ok, linked, common)
+	}
+	// A relative gitdir is relative to the working tree, as a submodule's is, and without a
+	// commondir file the common directory is the git directory.
+	module := filepath.Join(base, "modules", "sub")
+	if err := os.MkdirAll(module, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	submodule := filepath.Join(base, "super", "sub")
+	if err := os.MkdirAll(submodule, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(submodule, ".git"), "gitdir: ../../modules/sub\n")
+	gitDir, commonDir, ok = g.gitDirectories(context.Background(), "unbound", submodule)
+	if !ok || gitDir != module || commonDir != module {
+		t.Fatalf("submodule: got %q %q %v, want %q", gitDir, commonDir, ok, module)
+	}
+}
+
+func TestMalformedDotGitFileLeavesTheAnswerToGit(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, text := range []string{"", "not a pointer\n", "gitdir:\n", "gitdir: /does/not/exist\n"} {
+		if err := os.WriteFile(filepath.Join(root, ".git"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := linkedGitDirectories(root, filepath.Join(root, ".git"), int64(len(text))); ok {
+			t.Fatalf("%q must not resolve", text)
+		}
+	}
+}
+
+func TestLinkedWorktreeDirectoriesMatchGit(t *testing.T) {
+	t.Parallel()
+	g, repo := gitFixture(t)
+	if output, err := exec.Command("git", "-C", repo.Root, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+		"commit", "--allow-empty", "-m", "initial").CombinedOutput(); err != nil {
+		t.Fatalf("commit: %s %v", output, err)
+	}
+	worktree := filepath.Join(t.TempDir(), "linked")
+	if output, err := exec.Command("git", "-C", repo.Root, "worktree", "add", "-b", "linked", worktree).CombinedOutput(); err != nil {
+		t.Fatalf("worktree add: %s %v", output, err)
+	}
+	worktree, _ = filepath.EvalSymlinks(worktree)
+	gitDir, commonDir, ok := g.gitDirectories(context.Background(), "unbound", worktree)
+	if !ok {
+		t.Fatal("the .git file was not read")
+	}
+	output, err := exec.Command("git", "-C", worktree, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := gitDir + "\n" + commonDir + "\n"; string(output) != want {
+		t.Fatalf("git says %q, the .git file says %q", output, want)
 	}
 }
 

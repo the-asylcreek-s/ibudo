@@ -302,6 +302,41 @@ func TestHostFilesListingAndSearchBounds(t *testing.T) {
 	}
 }
 
+func TestHostFilesListHonoursTheHiddenAndNoiseFilters(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, name := range []string{"a.txt", ".hidden"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "node_modules"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	count := func(showHidden, showNoise bool) int {
+		t.Helper()
+		data, code := filesCall(t, "files.list", map[string]any{"root": root, "path": root, "showHidden": showHidden, "showNoise": showNoise})
+		if code != "" {
+			t.Fatal(code)
+		}
+		var listing struct {
+			Entries []any
+			Pages   int
+		}
+		_ = json.Unmarshal(data, &listing)
+		if listing.Pages != 0 {
+			t.Fatalf("a small listing fits the reply: %s", data)
+		}
+		return len(listing.Entries)
+	}
+	if got := count(false, false); got != 1 {
+		t.Fatalf("filtered: %d", got)
+	}
+	if got := count(true, true); got != 3 {
+		t.Fatalf("unfiltered: %d", got)
+	}
+}
+
 func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
 	t.Parallel()
 	type change struct {

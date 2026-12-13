@@ -56,7 +56,9 @@ type LocalEntry struct {
 	Modified float64 `json:"modified"`
 }
 
-func LocalList(rootPath, path string) ([]LocalEntry, bool, string) {
+// LocalList lists one directory. Hidden and noise names the caller does not want are dropped by
+// name, before the per-entry lstat that a large directory would otherwise pay for each of them.
+func LocalList(rootPath, path string, showHidden, showNoise bool) ([]LocalEntry, bool, string) {
 	canonicalRoot, canonicalPath, err := LocalPath(rootPath, path)
 	if err != nil {
 		return nil, false, errorCode(err)
@@ -78,7 +80,11 @@ func LocalList(rootPath, path string) ([]LocalEntry, bool, string) {
 	}
 	entries := make([]LocalEntry, 0, len(children))
 	for _, child := range children {
-		if !validPath(filepath.Join(path, child.Name())) {
+		name := child.Name()
+		if !showHidden && strings.HasPrefix(name, ".") || !showNoise && LocalNoiseName(name) {
+			continue
+		}
+		if !validPath(filepath.Join(path, name)) {
 			continue
 		}
 		info, err := child.Info()

@@ -34,11 +34,18 @@ extension ServerGitService {
       bufferingPolicy: .bufferingNewest(16))
     let task = Task {
       var open = opened
+      // A watch that was working and then lost one reply is reopened at once; only a reopen that
+      // fails too waits, so a restart does not cost a retry delay of missed changes.
+      var reopensAtOnce = false
       defer { continuation.finish() }
       while !Task.isCancelled {
         do {
           guard let current = open else {
-            try await Task.sleep(for: retryDelay)
+            if reopensAtOnce {
+              reopensAtOnce = false
+            } else {
+              try await Task.sleep(for: retryDelay)
+            }
             open = try await openWatch(layout.repositoryID)
             // The gap may hide a change.
             continuation.yield(.signal(.droppedDetail))
@@ -55,6 +62,7 @@ extension ServerGitService {
           if case ServerServiceError.staleIdentity = error, let open {
             invalidate(open.binding.identity)
           }
+          reopensAtOnce = open != nil
           open = nil
         } catch {
           if !Task.isCancelled {

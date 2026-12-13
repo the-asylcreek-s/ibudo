@@ -708,6 +708,7 @@ targets:
           - ForwardedFilesOwnershipTests+SSHDiffRoot.swift
           - ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
           - ForwardedFilesOwnershipTests+LocalControlSearch.swift
+          - ForwardedFilesOwnershipTests+PaletteRetained.swift
           - ForwardedFilesOwnershipTests+FocusedPane.swift
           - ForwardedFilesOwnershipTests+FileTreeNvim.swift
           - ForwardedPaletteActionsTests.swift
@@ -1184,6 +1185,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnershipTests+SSHDiffRoot.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
       - IbudoTests/ForwardedFilesOwnershipTests+LocalControlSearch.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+PaletteRetained.swift
       - IbudoTests/ForwardedFilesOwnershipTests+FocusedPane.swift
       - IbudoTests/ForwardedFilesOwnershipTests+FileTreeNvim.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift

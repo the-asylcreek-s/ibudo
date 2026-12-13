@@ -114,7 +114,12 @@ public enum FileSearchPolicy {
   }
 
   public static func normalizedRecordIdentityPath(_ relativePath: String) -> String {
-    relativePath.precomposedStringWithCanonicalMapping
+    // ASCII is already precomposed, and the ICU mapping costs microseconds per path.
+    var text = relativePath
+    if text.withUTF8({ !$0.contains { $0 >= 0x80 } }) {
+      return relativePath
+    }
+    return relativePath.precomposedStringWithCanonicalMapping
   }
 
   public static func normalizedQueryWords(_ text: String) -> [String] {

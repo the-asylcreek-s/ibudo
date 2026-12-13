@@ -8,7 +8,7 @@ import Observation
 
 @MainActor @Observable
 final class ForwardedFilesTree {
-  private static let scanBudget = FileSearchScannerBudget(maxRecordCount: 10_000)
+  private static let scanBudget = FileSearchScannerBudget()
   private let store: FileTreeRuntimeStore
   private let service: ServerFilesService
   private weak var graph: ForwardedWorkspaceGraph?
@@ -24,6 +24,9 @@ final class ForwardedFilesTree {
   @ObservationIgnored private var nextWatchRefreshAt: ContinuousClock.Instant?
   @ObservationIgnored private var watchTask: Task<Void, Never>?
   @ObservationIgnored private var watchSubscription: (any LocalFileWatchSubscription)?
+  /// Keeps the scan fresh while no Files panel watches the root, so a palette can reuse it.
+  @ObservationIgnored private var searchWatchTask: Task<Void, Never>?
+  @ObservationIgnored private var searchWatchIsLive = false
   @ObservationIgnored private var queryTask: Task<Void, Never>?
   private var querySnapshot: FileTreePanelSearchSnapshot?
   private var searchGeneration = UUID()
@@ -31,7 +34,9 @@ final class ForwardedFilesTree {
   init(graph: ForwardedWorkspaceGraph, service: ServerFilesService) {
     self.graph = graph
     self.service = service
-    store = FileTreeRuntimeStore(loader: { await service.list($0) }, traceRecorder: nil)
+    // The graph's handshake already names the owner; asking the server again costs a round trip per listing.
+    let owner = graph.handshake.cursor.identity
+    store = FileTreeRuntimeStore(loader: { await service.list($0, owner: owner) }, traceRecorder: nil)
     store.serverFiles = service
     store.configureRemote(
       loader: { [weak graph] target, request in
@@ -323,7 +328,38 @@ final class ForwardedFilesTree {
     return current.hasSameTreeIdentity(as: next)
   }
 
+  /// Started with the scan, so the baseline event closes no gap and only later events refresh it.
+  /// The Files panel's own watch, when there is one, covers the same root.
+  private func watchRootForSearch(_ target: FileTreeRuntimeTarget) {
+    guard searchWatchTask == nil, watchSubscription == nil,
+      graph?.files.supports(ForwardedFilesRuntime.watchMethods) == true,
+      let scope = try? LocalFileWatchScope.treeRoot(
+        workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID,
+        rootPath: target.rootPath, sourcePaneContentID: target.sourcePaneContentID)
+    else { return }
+    searchWatchTask = Task { [weak self, service] in
+      let subscription = await LocalFileWatchService(
+        source: ServerFilesWatchSource(service: service)
+      )
+      .startWatching(scope)
+      defer { subscription.stop() }
+      guard !Task.isCancelled else { return }
+      self?.searchWatchIsLive = true
+      var hasBaseline = false
+      for await item in subscription.items {
+        guard !Task.isCancelled, let self else { return }
+        guard case .event = item else { continue }
+        if hasBaseline { scheduleWatchedSearchRefresh() }
+        hasBaseline = true
+      }
+      if !Task.isCancelled { self?.searchWatchIsLive = false }
+    }
+  }
+
   private func clearSearch() {
+    searchWatchTask?.cancel()
+    searchWatchTask = nil
+    searchWatchIsLive = false
     searchGeneration = UUID()
     watchSearchRefreshTask?.cancel()
     watchSearchRefreshTask = nil
@@ -428,7 +464,10 @@ final class ForwardedFilesTree {
     if let paletteSessionID, lastPaletteSearchSession != paletteSessionID {
       if case .failed? = scan?.status {
         invalidateSearchResults()
-      } else if watchSubscription == nil, scan != nil || lastPaletteSearchSession != nil {
+      } else if watchSubscription == nil, !searchWatchIsLive,
+        scan != nil || lastPaletteSearchSession != nil
+      {
+        // Nothing reports changes under the root, so the scan may be stale.
         invalidateSearchResults()
       }
       lastPaletteSearchSession = paletteSessionID
@@ -455,6 +494,7 @@ final class ForwardedFilesTree {
         return result
       }
       indexTask = task
+      watchRootForSearch(target)
     }
     let result = await task.value
     return !Task.isCancelled && generation == searchGeneration ? result : nil

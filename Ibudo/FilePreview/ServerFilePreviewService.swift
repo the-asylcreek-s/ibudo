@@ -45,7 +45,10 @@ struct ServerFilePreviewService: Sendable {
   private func loadContent(root: String, path: String, owner: ServerIdentity) async throws
     -> (FilePreviewResolution, LocalFilePreviewContent, Int)
   {
-    let first = try await service.read(root: root, path: path, offset: 0, identity: owner)
+    // The server's own chunk size: one round trip covers most files, and big ones take 16x fewer.
+    let chunkSize = try await service.transferChunkSize(identity: owner)
+    let first = try await service.read(
+      root: root, path: path, offset: 0, identity: owner, limit: chunkSize)
     let parser = LocalFilePreviewService(limits: limits)
     let sample = Data(first.data.prefix(limits.binarySniffByteLimit))
     let sniff: FilePreviewSniffSample
@@ -68,7 +71,7 @@ struct ServerFilePreviewService: Sendable {
       while bytes.count < min(first.size, limits.textReadByteLimit) {
         let next = try await chunk(
           root: root, path: path, offset: bytes.count, first: first, owner: owner,
-          limit: min(65_536, limits.textReadByteLimit - bytes.count))
+          limit: min(chunkSize, limits.textReadByteLimit - bytes.count))
         bytes.append(next.data)
       }
       guard let valid = parser.validUTF8Prefix(from: bytes, wasCapped: first.size > bytes.count),
@@ -95,7 +98,7 @@ struct ServerFilePreviewService: Sendable {
       var offset = first.data.count
       while offset < first.size {
         let next = try await chunk(
-          root: root, path: path, offset: offset, first: first, owner: owner)
+          root: root, path: path, offset: offset, first: first, owner: owner, limit: chunkSize)
         try handle.write(contentsOf: next.data)
         offset += next.data.count
       }
@@ -120,7 +123,7 @@ struct ServerFilePreviewService: Sendable {
 
   private func chunk(
     root: String, path: String, offset: Int, first: ServerFilesService.Chunk,
-    owner: ServerIdentity, limit: Int = 65_536
+    owner: ServerIdentity, limit: Int
   ) async throws -> ServerFilesService.Chunk {
     try Task.checkCancellation()
     let next = try await service.read(

@@ -611,32 +611,44 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows.isEmpty)
   }
 
-  func testReopeningPaletteWithFilesClosedRescansTheOwner() async throws {
+  /// With the Files panel closed, the palette's own owner watch keeps the scan: reopening reuses it
+  /// until the owner reports a change, then the next search scans again.
+  func testReopeningPaletteWithFilesClosedKeepsTheScanUntilTheOwnerReportsAChange() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
       files: ["/repo/matching-first.txt": "owner"])
+    await owner.notifyFileChange()
     let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    defer { local.remoteServers.activateLocal() }
     let palette = local.commandPaletteController
+    func fileTitles(_ query: String, reopening: Bool) async -> [String] {
+      if reopening {
+        palette.close()
+        palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
+      }
+      palette.updateQuery(query)
+      await palette.waitForPendingSearchForTesting()
+      return palette.flatRows.filter { $0.kind == .file }.map(\.title)
+    }
     palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
-    palette.updateQuery("matching")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertEqual(
-      palette.flatRows.filter { $0.kind == .file }.map(\.title), ["matching-first.txt"])
+    let first = await fileTitles("matching", reopening: false)
+    XCTAssertEqual(first, ["matching-first.txt"])
 
     await owner.addFile("/repo/matching-second.txt")
-    palette.updateQuery("matching-second")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertFalse(palette.flatRows.contains { $0.kind == .file })
+    let reused = await fileTitles("matching-second", reopening: true)
+    XCTAssertEqual(reused, [], "the owner reported nothing, so the scan is reused")
+    var requests = await owner.fileRequests
+    XCTAssertEqual(requests.filter { $0 == "files.search" }.count, 1)
 
-    palette.close()
-    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
-    palette.updateQuery("matching-second")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertEqual(
-      palette.flatRows.filter { $0.kind == .file }.map(\.title), ["matching-second.txt"])
-    let requests = await owner.fileRequests
+    await owner.notifyFileChange()
+    var found: [String] = []
+    for _ in 0..<200 where found.isEmpty {
+      try await Task.sleep(for: .milliseconds(10))
+      found = await fileTitles("matching-second", reopening: true)
+    }
+    XCTAssertEqual(found, ["matching-second.txt"])
+    requests = await owner.fileRequests
     XCTAssertEqual(requests.filter { $0 == "files.search" }.count, 2)
-    XCTAssertFalse(requests.contains("files.watch"))
   }
 
   func testWatchChangesAllowForwardedSearchToPublishBeforeOneFollowUp() async throws {

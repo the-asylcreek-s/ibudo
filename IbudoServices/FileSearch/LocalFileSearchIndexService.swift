@@ -385,13 +385,6 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
 
         let childPath = path == "/" ? "/" + childName : path + "/" + childName
 
-        guard
-          (try? FileTreePolicy.isLexicallyContained(path: childPath, root: rootIdentity.rootPath)) == true
-        else {
-          state.skippedCount += 1
-          return true
-        }
-
         // With the entry type from readdir, ignored entries are dropped before any stat. Without
         // it the entry must be stat-ed first to learn whether it is a directory.
         var statted: LocalFileSearchFileInfo?
@@ -425,27 +418,33 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
           return true
         }
 
-        if let record = try? FileSearchRecord(
-          rootPath: rootIdentity.rootPath,
-          absolutePath: info.path,
-          kind: info.kind,
-          byteSize: info.kind == .file ? info.byteSize : nil,
-          modificationDate: info.modificationDate,
-          generation: rootIdentity.indexGeneration
-        ) {
-          state.records.append(record)
-          state.maxDepthVisited = max(state.maxDepthVisited, childDepth)
-        } else {
-          state.skippedCount += 1
-          return true
-        }
+        // The root and every ancestor passed the hidden and noise filter above, as did this name, and
+        // the child path is the parent's normalized path plus one plain component.
+        let relativePath =
+          directory.relativePath.isEmpty ? childName : directory.relativePath + "/" + childName
+        state.records.append(
+          FileSearchRecord(
+            validatedRootPath: rootIdentity.rootPath,
+            absolutePath: childPath,
+            relativePath: relativePath,
+            basename: childName,
+            kind: info.kind,
+            byteSize: info.kind == .file ? info.byteSize : nil,
+            modificationDate: info.modificationDate,
+            isHidden: false,
+            isStaticNoise: false,
+            generation: rootIdentity.indexGeneration
+          ))
+        state.maxDepthVisited = max(state.maxDepthVisited, childDepth)
 
         guard isDirectory else {
           return true
         }
 
         queue.append(
-          PendingDirectory(path: info.path, depthBelowRoot: childDepth, ignore: ignore?.entering(childName)))
+          PendingDirectory(
+            path: childPath, relativePath: relativePath, depthBelowRoot: childDepth,
+            ignore: ignore?.entering(childName)))
         return true
       }
     } catch {
@@ -606,6 +605,7 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
 
 private struct PendingDirectory {
   var path: String
+  var relativePath = ""
   var depthBelowRoot: Int
   var ignore: GitIgnoreStack?
 }
