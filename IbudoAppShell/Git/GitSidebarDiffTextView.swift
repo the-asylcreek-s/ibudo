@@ -75,6 +75,8 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
   }
 
   private static let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "GitSidebarLayout")
+  /// Above this row count, synchronous whole-hunk TextKit layout stalls open on custom monospace fonts.
+  private static let nonContiguousRowThreshold = 400
   private var hunks: [DiffHunk] = []
   private var rows: [Row] = []
   private var foreground: NSColor?
@@ -120,6 +122,9 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     layout.addTextContainer(container)
     super.init(frame: .zero, textContainer: container)
     layout.delegate = syntaxDrawing
+    syntaxDrawing.onLayoutComplete = { [weak self] layoutManager, textContainer, atEnd in
+      self?.handleLayoutComplete(layoutManager, textContainer: textContainer, atEnd: atEnd)
+    }
     isEditable = false
     isSelectable = true
     isRichText = false
@@ -202,7 +207,15 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     menuSelection = nil
     commentStart = nil
     commentEnd = nil
+    var totalLines = 0
+    var totalUTF8 = 0
+    for hunk in next {
+      totalLines += hunk.lines.count
+      for line in hunk.lines { totalUTF8 += line.content.utf8.count + 1 }
+    }
+    rows.reserveCapacity(totalLines)
     var joined = ""
+    joined.reserveCapacity(totalUTF8)
     var length = 0
     let colors = changeColors
     var wordHighlights: [(NSRange, NSColor)] = []
@@ -239,6 +252,9 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
       }
     }
     // A terminator keeps a final empty diff row in the glyph layout, including its gutter.
+    let useNonContiguous = rows.count > Self.nonContiguousRowThreshold
+    layoutManager?.allowsNonContiguousLayout = useNonContiguous
+    layoutManager?.backgroundLayoutEnabled = useNonContiguous
     layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))
     textStorage?.setAttributedString(NSAttributedString(string: joined, attributes: codeAttributes))
     // Temporary attributes decorate glyphs without splitting the font/layout runs.
@@ -256,13 +272,39 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     let interval = Self.signposter.beginInterval("WrapLayout", id: Self.signposter.makeSignpostID(), "width=\(width) rows=\(self.rows.count)")
     defer { Self.signposter.endInterval("WrapLayout", interval) }
     textContainer.containerSize = NSSize(width: max(1, width - gutterWidth - 5), height: CGFloat.greatestFiniteMagnitude)
-    layoutManager.ensureLayout(for: textContainer)
-    // The trailing terminator creates an extra paragraph with no source row. Exclude it from sizing.
-    let height = layoutManager.numberOfGlyphs == 0 ? 0 :
-      layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil).maxY + 4
+    let height: CGFloat
+    if rows.count > Self.nonContiguousRowThreshold {
+      // Non-contiguous layout estimates total height in ~1 ms and refines it incrementally in idle slices.
+      height = rows.isEmpty ? 0 : layoutManager.usedRect(for: textContainer).height + 4
+    } else {
+      layoutManager.ensureLayout(for: textContainer)
+      // The trailing terminator creates an extra paragraph with no source row. Exclude it from sizing.
+      height = layoutManager.numberOfGlyphs == 0 ? 0 :
+        layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil).maxY + 4
+    }
     let size = NSSize(width: width, height: ceil(height))
     measuredSize = size
     return size
+  }
+
+  private func handleLayoutComplete(
+    _ layoutManager: NSLayoutManager, textContainer: NSTextContainer?, atEnd: Bool
+  ) {
+    guard window != nil, rows.count > Self.nonContiguousRowThreshold,
+      let textContainer, let current = measuredSize
+    else { return }
+    let rawHeight: CGFloat
+    if atEnd {
+      rawHeight = layoutManager.numberOfGlyphs == 0 ? 0 :
+        layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil).maxY + 4
+    } else {
+      rawHeight = layoutManager.usedRect(for: textContainer).height + 4
+    }
+    let updated = ceil(rawHeight)
+    if (atEnd && abs(updated - current.height) > 1) || abs(updated - current.height) > 128 {
+      measuredSize = NSSize(width: current.width, height: updated)
+      invalidateIntrinsicContentSize()
+    }
   }
 
   override func setSelectedRange(_ charRange: NSRange, affinity: NSSelectionAffinity, stillSelecting: Bool) {

@@ -92,4 +92,24 @@ final class GitSidebarReviewFingerprintTests: XCTestCase {
     NSGraphicsContext.restoreGraphicsState()
     XCTAssertLessThan(elapsed, .milliseconds(100))
   }
+
+  func testLargeDiffUsesNonContiguousLayoutForFastInitialOpen() {
+    let lines = (1...6_000).map { index in
+      DiffLine(
+        lineID: "l:\(index)", kind: .addition, oldLineNumber: nil, newLineNumber: index,
+        content: "2026-12-13T12:00:00Z INFO non-contiguous-open-test line \(index)")
+    }
+    let hunk = DiffHunk(
+      hunkID: "h0", header: "@@ -0,0 +1,6000 @@",
+      oldRange: DiffRange(start: 0, count: 0), newRange: DiffRange(start: 1, count: 6_000),
+      lines: lines)
+    let view = GitSidebarDiffTextView()
+    let started = ContinuousClock.now
+    view.update(hunks: [hunk])
+    let size = view.size(for: 520)
+    let elapsed = ContinuousClock.now - started
+    XCTAssertEqual(view.layoutManager?.allowsNonContiguousLayout, true)
+    XCTAssertGreaterThan(size.height, 60_000)
+    XCTAssertLessThan(elapsed, .milliseconds(250))
+  }
 }

@@ -35,7 +35,8 @@ public enum DiffWordHighlights {
       case .deletion:
         if !added.isEmpty { flush() }
         removed.append(line)
-      case .addition: added.append(line)
+      case .addition:
+        if !removed.isEmpty { added.append(line) }
       case .noNewline: continue
       case .context: flush()
       }
