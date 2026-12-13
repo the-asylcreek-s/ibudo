@@ -196,6 +196,6 @@ enum GitHubRuntimePersistenceComposition {
       },
       current: service.currentPullRequest,
       list: service.pullRequests,
-      checks: service.checks)
+      checks: service.checks, checksBatch: service.checksBatch)
   }
 }

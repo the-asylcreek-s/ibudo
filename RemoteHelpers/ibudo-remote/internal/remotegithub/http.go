@@ -127,6 +127,7 @@ func (s *Service) workflowTransport(w *workflow) (*http.Transport, error) {
 func (w *workflow) closeConnections() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.closes++
 	if w.transport != nil {
 		w.transport.CloseIdleConnections()
 	}

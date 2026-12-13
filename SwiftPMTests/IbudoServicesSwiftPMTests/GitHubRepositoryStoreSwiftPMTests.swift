@@ -353,22 +353,29 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(model?.current.freshness == .fresh)
     #expect(model?.lists[GitHubPullRequestListSelection(filter: .closed)]?.value == runtimeList)
     #expect(model?.lists[GitHubPullRequestListSelection(filter: .closed)]?.freshness == .fresh)
+    let events = await calls.events
+    // Cache projection comes first; the three readbacks then overlap, so only each slice's
+    // own read-then-save order is fixed.
     #expect(
-      await calls.events == [
+      Array(events.prefix(3)) == [
         "load-metadata:/tmp/local-repo:base/repo",
         "load-current:/tmp/local-repo:9",
         "load-list:/tmp/local-repo:closed:9",
-        "read-metadata:4",
-        "save-metadata:/tmp/local-repo:base/repo",
-        "read-current:9",
-        "save-current:/tmp/local-repo:9:2",
-        "read-list:closed:9",
-        "save-list:/tmp/local-repo:closed:9:3",
       ])
+    let readback = ["metadata", "current", "list"].map { slice in
+      events.dropFirst(3).filter { $0.hasPrefix("read-\(slice)") || $0.hasPrefix("save-\(slice)") }
+    }
+    #expect(
+      readback == [
+        ["read-metadata:4", "save-metadata:/tmp/local-repo:base/repo"],
+        ["read-current:9", "save-current:/tmp/local-repo:9:2"],
+        ["read-list:closed:9", "save-list:/tmp/local-repo:closed:9:3"],
+      ])
+    #expect(events.count == 9)
   }
 
   @Test
-  func metadataFailureStopsAuthoritativeSliceReadsWhileKeepingCacheVisible() async throws {
+  func metadataFailureNeverAcceptsMetadataWhileKeepingCacheVisible() async throws {
     let binding = try binding(generation: 5)
     let currentQuery = try currentQuery(repository: binding.repositoryID, generation: 8)
     let recorder = try MetadataFailureRecorder(repository: binding.repositoryID)
@@ -384,8 +391,10 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(model?.current.value??.id.number == 10)
     #expect(
       model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value?.first?.id.number == 11)
-    #expect(await recorder.reads == ["metadata"])
-    #expect(await recorder.saves.isEmpty)
+    // The slice reads overlap the metadata read, so they are issued, but sync still fails
+    // and metadata is never saved.
+    #expect(Set(await recorder.reads) == ["metadata", "current", "list"])
+    #expect(await recorder.saves.contains("metadata") == false)
   }
 
   @Test

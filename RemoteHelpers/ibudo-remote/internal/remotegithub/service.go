@@ -23,6 +23,7 @@ type workflow struct {
 	environment      map[string]string
 	tokens           map[string]string
 	transport        *http.Transport
+	closes           int // idle-connection closes, for tests
 	mu               sync.Mutex
 	touched          time.Time
 	context          context.Context
@@ -37,10 +38,11 @@ type Service struct {
 	contexts         map[string]*workflow
 	resolve          func(context.Context, string, map[string]string) (map[string]string, error)
 	network          *environmentCache
+	reads            *readCache
 }
 
 func New(git *remotegit.Service) *Service {
-	s := &Service{git: git, baseline: sessionBaseline(), contexts: map[string]*workflow{}, resolve: resolveEnvironment, transport: networkTransport}
+	s := &Service{git: git, baseline: sessionBaseline(), contexts: map[string]*workflow{}, resolve: resolveEnvironment, transport: networkTransport, reads: newReadCache()}
 	s.network = newEnvironmentCache(s.captureNetworkEnvironment, networkEnvironmentTTL)
 	return s
 }
@@ -65,6 +67,7 @@ func NewWithOwnerRuntime(git *remotegit.Service, environment func(context.Contex
 }
 
 func (s *Service) Close() {
+	s.reads.closeAll()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, w := range s.contexts {

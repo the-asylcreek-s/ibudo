@@ -265,6 +265,8 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 		}
 	}
 	token = ""
+	// Reads share one environment for readContextTTL; a changed token shows once it lapses.
+	s.reads.closeAll()
 	before := calls
 	if _, code := s.Read(ctx, "github.pr.detail", request); code != "authenticationRequired" || calls != before {
 		t.Fatalf("missing owner token: %q, outbound=%d", code, calls-before)

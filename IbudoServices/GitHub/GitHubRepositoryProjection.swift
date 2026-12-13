@@ -69,6 +69,13 @@ public struct GitHubProjection<Value: Sendable>: Sendable {
       refreshState: .accepted, lastError: nil, source: source)
   }
 
+  /// A correction to the held data that leaves its freshness and refresh state as they were.
+  func replacingValue(_ value: Value) -> Self {
+    Self(
+      value: value, generation: generation, freshness: freshness, refreshState: refreshState,
+      lastError: lastError, source: source)
+  }
+
   func failing(_ error: GitHubFailureClass) -> Self {
     Self(
       value: value, generation: generation, freshness: .stale,

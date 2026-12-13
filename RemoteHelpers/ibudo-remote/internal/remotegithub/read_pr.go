@@ -100,6 +100,15 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 			mergeQueue { configuration { mergeMethod } } mergeQueueEntry { id state } autoMergeRequest { mergeMethod } }`
 		variables = map[string]any{"number": request.Number}
 	}
+	var hinted chan rulesRead
+	if method == "github.pr.mergeAuthority" && request.BaseRef != "" {
+		// Buffered, so the goroutine ends even if the pull request read fails first.
+		hinted = make(chan rulesRead, 1)
+		go func() {
+			rules, code := s.mergeRules(ctx, w, repo, request.BaseRef)
+			hinted <- rulesRead{request.BaseRef, rules, code}
+		}()
+	}
 	if code := s.graphQLRead(ctx, w, repo, definitions, viewer, selection, variables, &data); code != "" {
 		return code
 	}
@@ -114,15 +123,29 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 			return "notFound"
 		}
 		if method == "github.pr.mergeAuthority" {
-			rules, code := s.mergeRules(ctx, w, repo, fields.PullRequest.BaseRefName)
-			if code != "" {
-				return code
+			read := rulesRead{baseRef: fields.PullRequest.BaseRefName}
+			if hinted != nil {
+				if early := <-hinted; early.baseRef == read.baseRef {
+					read = early
+				}
 			}
-			result.Rules = rules
+			if read.rules == nil && read.code == "" {
+				read.rules, read.code = s.mergeRules(ctx, w, repo, read.baseRef)
+			}
+			if read.code != "" {
+				return read.code
+			}
+			result.Rules = read.rules
 		}
 	}
 	result.Data, _ = json.Marshal(data)
 	return ""
+}
+
+type rulesRead struct {
+	baseRef string
+	rules   json.RawMessage
+	code    string
 }
 
 func (s *Service) upstreamHead(ctx context.Context, w *workflow) (remote, fullRef, code string) {

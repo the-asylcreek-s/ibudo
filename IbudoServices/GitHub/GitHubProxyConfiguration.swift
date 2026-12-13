@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// Evaluated from the repository snapshot for each API destination, never process-wide state.
-struct GitHubProxyConfiguration {
+struct GitHubProxyConfiguration: Hashable {
   let scheme: String
   let host: String
   let port: UInt16

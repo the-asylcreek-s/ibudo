@@ -22,6 +22,9 @@ type ReadRequest struct {
 	FullRef    string `json:"fullRef,omitempty"`
 	Field      string `json:"field,omitempty"`
 	Query      string `json:"query,omitempty"`
+	// BaseRef hints the pull request's base branch for github.pr.mergeAuthority, so the
+	// branch rules are read alongside the pull request instead of after it.
+	BaseRef string `json:"baseRef,omitempty"`
 }
 
 type ReadResult struct {
@@ -60,6 +63,12 @@ func (r ReadRequest) valid(method string) bool {
 			return false
 		}
 		args.Number = r.Number
+		if method == "github.pr.mergeAuthority" && r.BaseRef != "" {
+			if !headRef("refs/heads/" + r.BaseRef) {
+				return false
+			}
+			args.BaseRef = r.BaseRef
+		}
 		if method == "github.pr.checks" && len(r.Cursor) <= 4096 {
 			args.Cursor = r.Cursor
 		}
@@ -89,17 +98,13 @@ func (s *Service) Read(ctx context.Context, method string, request ReadRequest) 
 	if !s.git.ValidateCheckoutBinding(ctx, request.Repository, request.Root) {
 		return ReadResult{}, readFailure(ctx, "invalid_repository")
 	}
-	env, err := s.ownerEnvironment(ctx, request.Root)
-	if err != nil {
-		return ReadResult{}, readFailure(ctx, "environmentUnavailable")
-	}
-	w := &workflow{root: request.Root, repository: request.Repository, environment: env, tokens: map[string]string{}}
-	remotes, base, code := s.readRepositories(ctx, w)
+	shared, code := s.readContext(ctx, request)
 	if code != "" {
 		return ReadResult{}, readFailure(ctx, code)
 	}
-	result := ReadResult{Repository: base}
-	if code = s.readPR(ctx, w, method, request, remotes, &result); code != "" {
+	result := ReadResult{Repository: shared.base}
+	if code = s.readPR(ctx, shared.w, method, request, shared.remotes, &result); code != "" {
+		s.evictStale(request, shared, code)
 		return ReadResult{}, readFailure(ctx, code)
 	}
 	return result, ""

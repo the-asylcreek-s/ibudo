@@ -7,6 +7,8 @@ public struct GitHubRepositoryReaders: Sendable {
     @Sendable (GitHubCurrentBranchQueryIdentity) async throws -> GitHubPullRequestSummary?
   public let list: @Sendable (GitHubPullRequestListQuery) async throws -> [GitHubPullRequestSummary]
   public let checks: (@Sendable (GitHubPullRequestID) async throws -> GitHubCheckSummary)?
+  /// Preferred over `checks` when present: reads many pull requests per request.
+  public let checksBatch: (@Sendable ([GitHubPullRequestID]) async -> GitHubCheckBatchResults)?
 
   public init(
     metadata:
@@ -16,12 +18,14 @@ public struct GitHubRepositoryReaders: Sendable {
       GitHubPullRequestSummary?,
     list:
       @escaping @Sendable (GitHubPullRequestListQuery) async throws -> [GitHubPullRequestSummary],
-    checks: (@Sendable (GitHubPullRequestID) async throws -> GitHubCheckSummary)? = nil
+    checks: (@Sendable (GitHubPullRequestID) async throws -> GitHubCheckSummary)? = nil,
+    checksBatch: (@Sendable ([GitHubPullRequestID]) async -> GitHubCheckBatchResults)? = nil
   ) {
     self.metadata = metadata
     self.current = current
     self.list = list
     self.checks = checks
+    self.checksBatch = checksBatch
   }
 }
 

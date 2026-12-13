@@ -378,6 +378,16 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   func testMergeSheetRefreshesAListOlderThanGitHub() async throws {
+    try await openMergeSheetOnAListOlderThanGitHub(holdingListReads: false)
+  }
+
+  /// A pull request GitHub reports as changed reaches the sheet at once; the full list
+  /// refreshes behind it.
+  func testMergeSheetOpensWithoutWaitingForTheListRefresh() async throws {
+    try await openMergeSheetOnAListOlderThanGitHub(holdingListReads: true)
+  }
+
+  private func openMergeSheetOnAListOlderThanGitHub(holdingListReads: Bool) async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try makeRuntime(
@@ -412,7 +422,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
             repositoryID: binding.repositoryID,
             url: URL(string: "https://github.com/owner/repository")!,
             defaultBranch: "main")
-        }, current: { _ in nil }, list: { _ in [await list.value] }),
+        }, current: { _ in nil }, list: { _ in [await list.read()] }),
       persistence: persistence)
     let operations = GitHubOperationCoordinator(
       loadUnresolved: persistence.loadUnresolved,
@@ -468,6 +478,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.pullRequestTargetIDs[stale.id])
     await list.set(approved)
+    if holdingListReads { await list.hold() }
+    let readsBefore = await list.reads
 
     let opened = await coordinator.openMergePullRequest(targetID: targetID)
     XCTAssertEqual(opened, .succeeded)
@@ -476,6 +488,14 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let prepared = await invocation.prepare()
 
     XCTAssertEqual(prepared?.pullRequest, approved)
+    if holdingListReads {
+      // The sheet is ready while the list read is still outstanding, and shows the live pull request.
+      let model = await store.model(for: context.repositoryID)
+      XCTAssertEqual(model?.lists[.initial]?.value, [approved])
+      await list.release()
+    }
+    let readsAfter = await list.reads
+    XCTAssertLessThanOrEqual(readsAfter - readsBefore, 1)
   }
 }
 
@@ -493,8 +513,26 @@ final class GitHubMergePresentationCapture: GitHubWorkflowExecutorTestDouble {
 
 actor GitHubMergeListBox {
   private(set) var value: GitHubPullRequestSummary
+  private(set) var reads = 0
+  private var held = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
 
   init(_ value: GitHubPullRequestSummary) { self.value = value }
 
   func set(_ value: GitHubPullRequestSummary) { self.value = value }
+
+  func hold() { held = true }
+
+  func release() {
+    held = false
+    waiters.forEach { $0.resume() }
+    waiters = []
+  }
+
+  /// Counts the read, then waits while the box is held.
+  func read() async -> GitHubPullRequestSummary {
+    reads += 1
+    if held { await withCheckedContinuation { waiters.append($0) } }
+    return value
+  }
 }

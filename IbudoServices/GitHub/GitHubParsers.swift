@@ -19,7 +19,75 @@ public enum GitHubParsers {
   }
 
   public static func repository(_ data: Data) throws -> GitHubResolvedRepository {
-    let wire: RepositoryWire = try decode(RepositoryWire.self, from: data)
+    try repository(decode(RepositoryWire.self, from: data))
+  }
+
+  /// Decodes a repository query response in one pass.
+  static func resolvedRepository(
+    graphQL data: Data, expected: GitHubRepositoryID, usesOwnerIdentity: Bool = false
+  ) throws -> GitHubResolvedRepository {
+    struct Root: Decodable {
+      struct Viewer: Decodable { let login: String? }
+      let viewer: Viewer?
+      let repository: RepositoryWire?
+    }
+    let root = try graphQLData(Root.self, from: data)
+    guard let login = root.viewer?.login, !login.isEmpty else {
+      throw GitHubServiceError.authenticationRequired(candidateHost: expected.host)
+    }
+    guard var wire = root.repository else { throw GitHubServiceError.repositoryUnresolved }
+    if usesOwnerIdentity { wire.nameWithOwner = expected.nameWithOwner }
+    let repository: GitHubResolvedRepository
+    do { repository = try Self.repository(wire) } catch { throw GitHubServiceError.malformedOutput }
+    guard repository.id == expected else { throw GitHubServiceError.repositoryUnresolved }
+    return repository
+  }
+
+  /// `nil` when the response has no such repository.
+  static func pullRequestList(
+    graphQL data: Data, repository: GitHubRepositoryID, includesAvatars: Bool
+  ) throws -> [GitHubPullRequestSummary]? {
+    struct Repository: Decodable {
+      struct Connection: Decodable { let nodes: [PullRequestWire] }
+      let pullRequests: Connection
+    }
+    guard let wires = try graphQLRepository(Repository.self, from: data)?.pullRequests.nodes else {
+      return nil
+    }
+    guard wires.count <= 30 else { throw GitHubParseError.rowLimitExceeded }
+    return try wires.map { try pullRequest($0, repository: repository, includesAvatars: includesAvatars) }
+  }
+
+  /// The outer `nil` means the repository is missing; the inner one, the pull request.
+  static func pullRequestDetail(
+    graphQL data: Data, repository: GitHubRepositoryID, includesAvatars: Bool
+  ) throws -> GitHubPullRequestSummary?? {
+    struct Repository: Decodable { let pullRequest: PullRequestWire? }
+    guard let value = try graphQLRepository(Repository.self, from: data) else { return nil }
+    return .some(
+      try value.pullRequest.map {
+        try pullRequest($0, repository: repository, includesAvatars: includesAvatars)
+      })
+  }
+
+  static func graphQLRepository<Value: Decodable>(
+    _ type: Value.Type, from data: Data
+  ) throws -> Value? {
+    try graphQLData(GraphQLRepositoryWire<Value>.self, from: data).repository
+  }
+
+  /// Envelope errors fail like malformed output, as they do for the dictionary reads.
+  private static func graphQLData<Value: Decodable>(
+    _ type: Value.Type, from data: Data
+  ) throws -> Value {
+    let response = try decode(GraphQLResponseWire<Value>.self, from: data)
+    guard response.errors?.isEmpty ?? true, let value = response.data else {
+      throw GitHubParseError.malformedOutput
+    }
+    return value
+  }
+
+  private static func repository(_ wire: RepositoryWire) throws -> GitHubResolvedRepository {
     guard let parsedURL = URL(string: wire.url),
       let branchValue = wire.defaultBranchRef?.name
     else { throw GitHubParseError.malformedOutput }
@@ -31,7 +99,7 @@ public enum GitHubParsers {
     } catch { throw GitHubParseError.malformedOutput }
     guard let host = url.host else { throw GitHubParseError.malformedOutput }
     let id: GitHubRepositoryID
-    do { id = try GitHubRepositoryID(host: host, nameWithOwner: wire.nameWithOwner) } catch {
+    do { id = try GitHubRepositoryID(host: host, nameWithOwner: wire.nameWithOwner ?? "") } catch {
       throw GitHubParseError.malformedOutput
     }
     var methods: Set<GitHubMergeMethod> = []
@@ -338,11 +406,7 @@ public enum GitHubParsers {
     return false
   }
 
-  private static func date(_ value: String) -> Date? {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
-  }
+  private static func date(_ value: String) -> Date? { ISO8601Timestamp.date(from: value) }
 
   private static func pullRequestState(_ value: String) throws -> GitHubPullRequestState {
     switch value.lowercased() {
@@ -403,9 +467,20 @@ public enum GitHubParsers {
   }
 }
 
+private struct GraphQLResponseWire<Value: Decodable>: Decodable {
+  struct Ignored: Decodable { init(from decoder: Decoder) throws {} }
+  let data: Value?
+  let errors: [Ignored]?
+}
+
+private struct GraphQLRepositoryWire<Repository: Decodable>: Decodable {
+  let repository: Repository?
+}
+
 private struct RepositoryWire: Decodable {
   struct Branch: Decodable { let name: String }
-  let nameWithOwner: String
+  /// A forwarded owner's repository body omits it; the owner's identity stands in.
+  var nameWithOwner: String?
   let url: String
   let defaultBranchRef: Branch?
   let mergeCommitAllowed: Bool
