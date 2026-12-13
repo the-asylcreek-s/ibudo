@@ -47,7 +47,7 @@ func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
 	}
 	read := hostExchange(t, s, hostapi.Request{Version: 1, ID: "read", Identity: &h.identity, Method: "tools.read",
 		Payload: json.RawMessage(`{"terminalID":"missing"}`)})
-	if read.Error != nil || string(read.Result) != `{"terminalID":"missing","state":"unavailable"}` {
+	if read.Error != nil || string(read.Result) != `{"terminalID":"missing","state":"unavailable","toolsRevision":0}` {
 		t.Fatalf("missing terminal did not produce an unavailable result: %+v %s", read, read.Result)
 	}
 }

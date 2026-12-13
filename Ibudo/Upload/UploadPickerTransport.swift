@@ -188,7 +188,11 @@ final class UploadPickerTransport {
   }
 
   private func entries(from response: SSHRemoteFilesResponse, at path: String) throws -> [UploadPickerEntry] {
-    guard case .list(let entries) = response else { throw SSHFileUploadError.protocolFailure }
+    let entries: [SSHRemoteFileEntry]
+    switch response {
+    case .list(let listed), .truncatedList(let listed, _): entries = listed
+    default: throw SSHFileUploadError.protocolFailure
+    }
     return entries.filter { $0.kind == .directory || $0.kind == .file }.map {
       UploadPickerEntry(
         path: (path as NSString).appendingPathComponent($0.name),

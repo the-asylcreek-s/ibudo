@@ -269,6 +269,27 @@ var errInvalidPath = errors.New("invalid_path")
 var errFileChanged = errors.New("file_changed")
 var errUnsupportedEncoding = errors.New("unsupported_encoding")
 
+// maximumListedEntries matches the file tree's row limit, so a large folder shows its first rows
+// instead of an error. maximumListScan bounds how many names one listing reads to pick them.
+const maximumListedEntries = 2000
+const maximumListScan = 32000
+
+// listedBudgetBytes keeps the encoded listing inside MaximumPayloadBytes, whatever the names are.
+const listedBudgetBytes = MaximumPayloadBytes - 16*1024
+
+type listedEntry struct {
+	Entry
+	Modified float64 `json:"modified"`
+}
+
+type listing struct {
+	Entries []listedEntry `json:"entries"`
+	// Truncated says the folder holds more than Entries shows; Total counts the names read,
+	// at most maximumListScan.
+	Truncated bool `json:"truncated"`
+	Total     int  `json:"total"`
+}
+
 func list(root *os.Root, name, absolute string) (any, error) {
 	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -282,38 +303,47 @@ func list(root *os.Root, name, absolute string) (any, error) {
 	if !info.IsDir() {
 		return nil, syscall.ENOTDIR
 	}
-	children, err := file.ReadDir(MaximumEntries + 1)
+	children, err := file.ReadDir(maximumListScan + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	if len(children) > MaximumEntries {
-		return nil, errTooLarge
+	total, truncated := len(children), false
+	if total > maximumListScan {
+		total, truncated = maximumListScan, true
 	}
-	entries := make([]Entry, 0, len(children))
+	// Order by name before any per-entry stat, so only the rows that are kept cost one.
+	sort.Slice(children, func(i, j int) bool {
+		a, b := children[i], children[j]
+		if a.IsDir() != b.IsDir() {
+			return a.IsDir()
+		}
+		x, y := strings.ToLower(a.Name()), strings.ToLower(b.Name())
+		if x != y {
+			return x < y
+		}
+		return a.Name() < b.Name()
+	})
+	entries := make([]listedEntry, 0, min(len(children), maximumListedEntries))
+	budget := 0
 	for _, child := range children {
+		if len(entries) == maximumListedEntries {
+			truncated = true
+			break
+		}
 		if !validPath(path.Join(absolute, child.Name())) {
 			return nil, errInvalidPath
+		}
+		if budget += len(child.Name())*2 + 96; budget > listedBudgetBytes {
+			truncated = true
+			break
 		}
 		info, err := child.Info()
 		if err != nil {
 			return nil, err
 		}
-		entries = append(entries, Entry{Name: child.Name(), Metadata: metadata(info)})
+		entries = append(entries, listedEntry{Entry{Name: child.Name(), Metadata: metadata(info)}, float64(info.ModTime().UnixNano()) / 1e9})
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		if (a.Kind == "directory") != (b.Kind == "directory") {
-			return a.Kind == "directory"
-		}
-		x, y := strings.ToLower(a.Name), strings.ToLower(b.Name)
-		if x != y {
-			return x < y
-		}
-		return a.Name < b.Name
-	})
-	return struct {
-		Entries []Entry `json:"entries"`
-	}{entries}, nil
+	return listing{Entries: entries, Truncated: truncated, Total: total}, nil
 }
 
 func read(root *os.Root, name string, offset int64, count int, encoding, expectedRevision *string) (any, error) {

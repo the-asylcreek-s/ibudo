@@ -31,10 +31,57 @@ type outboundItem struct {
 	toolSnapshot  bool
 }
 
+// itemRing is a growable FIFO that reuses its backing array and clears popped slots.
+type itemRing struct {
+	items []outboundItem
+	head  int
+	count int
+}
+
+func (r *itemRing) push(item outboundItem) {
+	if r.count == len(r.items) {
+		grown := make([]outboundItem, max(8, 2*len(r.items)))
+		for i := 0; i < r.count; i++ {
+			grown[i] = r.items[(r.head+i)%len(r.items)]
+		}
+		r.items, r.head = grown, 0
+	}
+	r.items[(r.head+r.count)%len(r.items)] = item
+	r.count++
+}
+
+func (r *itemRing) pop() outboundItem {
+	item := r.items[r.head]
+	r.items[r.head] = outboundItem{}
+	r.head = (r.head + 1) % len(r.items)
+	r.count--
+	return item
+}
+
+func (r *itemRing) at(i int) *outboundItem { return &r.items[(r.head+i)%len(r.items)] }
+
+// retain keeps the items for which keep returns true, in order, and hands the rest to drop.
+func (r *itemRing) retain(keep func(*outboundItem) bool, drop func(outboundItem)) {
+	kept := 0
+	for i := 0; i < r.count; i++ {
+		item := r.at(i)
+		if keep(item) {
+			*r.at(kept) = *item
+			kept++
+			continue
+		}
+		drop(*item)
+	}
+	for i := kept; i < r.count; i++ {
+		*r.at(i) = outboundItem{}
+	}
+	r.count = kept
+}
+
 type outboundScheduler struct {
 	output          io.WriteCloser
 	mu              sync.Mutex
-	queues          map[protocol.Channel][]outboundItem
+	queues          map[protocol.Channel]*itemRing
 	frames          map[protocol.Channel]int
 	bytes           map[protocol.Channel]int
 	totalFrames     int
@@ -50,7 +97,11 @@ type outboundScheduler struct {
 	failureOnce     sync.Once
 	writeTimeout    time.Duration
 	closed          bool
-	active          *outboundItem
+	active          outboundItem
+	hasActive       bool
+	jobs            chan []byte
+	results         chan error
+	writeTimer      *time.Timer
 }
 
 func newOutboundScheduler(output io.Writer) *outboundScheduler {
@@ -62,7 +113,9 @@ func newOutboundSchedulerWithTimeout(output io.Writer, timeout time.Duration) *o
 	if !ok {
 		ownedOutput = writeCloserAdapter{Writer: output}
 	}
-	scheduler := &outboundScheduler{output: ownedOutput, queues: map[protocol.Channel][]outboundItem{}, frames: map[protocol.Channel]int{}, bytes: map[protocol.Channel]int{}, nextNonControl: protocol.RemoteToolChannel, wake: make(chan struct{}, 1), done: make(chan struct{}), stopped: make(chan struct{}), failure: make(chan error, 1), writeTimeout: timeout}
+	scheduler := &outboundScheduler{output: ownedOutput, queues: map[protocol.Channel]*itemRing{}, frames: map[protocol.Channel]int{}, bytes: map[protocol.Channel]int{}, nextNonControl: protocol.RemoteToolChannel, wake: make(chan struct{}, 1), done: make(chan struct{}), stopped: make(chan struct{}), failure: make(chan error, 1), writeTimeout: timeout, jobs: make(chan []byte), results: make(chan error, 1), writeTimer: time.NewTimer(timeout)}
+	scheduler.writeTimer.Stop()
+	go scheduler.writer()
 	go scheduler.writeLoop()
 	return scheduler
 }
@@ -95,15 +148,17 @@ func (scheduler *outboundScheduler) enqueueItem(frame protocol.Frame, generation
 		return nil, errOutboundClosed
 	}
 	if toolSnapshot {
-		queue := scheduler.queues[frame.Channel]
-		for i, item := range queue {
+		queue := scheduler.queue(frame.Channel)
+		for i := 0; i < queue.count; i++ {
+			item := queue.at(i)
 			if item.toolSnapshot {
 				receipt := make(chan error, 1)
 				scheduler.bytes[frame.Channel] += len(data) - len(item.data)
 				scheduler.totalBytes += len(data) - len(item.data)
-				queue[i] = outboundItem{data: data, receipt: receipt, channel: frame.Channel, toolSnapshot: true}
-				item.receipt <- nil
-				close(item.receipt)
+				replaced := item.receipt
+				*item = outboundItem{data: data, receipt: receipt, channel: frame.Channel, toolSnapshot: true}
+				replaced <- nil
+				close(replaced)
 				return receipt, nil
 			}
 		}
@@ -120,7 +175,7 @@ func (scheduler *outboundScheduler) enqueueItem(frame protocol.Frame, generation
 		}
 	}
 	receipt := make(chan error, 1)
-	scheduler.queues[frame.Channel] = append(scheduler.queues[frame.Channel], outboundItem{data: data, receipt: receipt, channel: frame.Channel, cwdGeneration: generation, toolSnapshot: toolSnapshot})
+	scheduler.queue(frame.Channel).push(outboundItem{data: data, receipt: receipt, channel: frame.Channel, cwdGeneration: generation, toolSnapshot: toolSnapshot})
 	scheduler.frames[frame.Channel]++
 	scheduler.bytes[frame.Channel] += len(data)
 	scheduler.totalFrames++
@@ -132,25 +187,29 @@ func (scheduler *outboundScheduler) enqueueItem(frame protocol.Frame, generation
 	return receipt, nil
 }
 
+func (scheduler *outboundScheduler) queue(channel protocol.Channel) *itemRing {
+	queue := scheduler.queues[channel]
+	if queue == nil {
+		queue = &itemRing{}
+		scheduler.queues[channel] = queue
+	}
+	return queue
+}
+
 func (scheduler *outboundScheduler) invalidateCWDGenerationsBefore(generation uint64) <-chan error {
 	scheduler.mu.Lock()
 	defer scheduler.mu.Unlock()
-	queue := scheduler.queues[protocol.RemoteToolChannel]
-	retained := queue[:0]
-	for _, item := range queue {
-		if item.cwdGeneration > 0 && item.cwdGeneration < generation {
-			scheduler.frames[item.channel]--
-			scheduler.bytes[item.channel] -= len(item.data)
-			scheduler.totalFrames--
-			scheduler.totalBytes -= len(item.data)
-			item.receipt <- errOutboundCWDInvalidated
-			close(item.receipt)
-			continue
-		}
-		retained = append(retained, item)
-	}
-	scheduler.queues[protocol.RemoteToolChannel] = retained
-	if scheduler.active != nil && scheduler.active.cwdGeneration > 0 && scheduler.active.cwdGeneration < generation {
+	scheduler.queue(protocol.RemoteToolChannel).retain(func(item *outboundItem) bool {
+		return item.cwdGeneration == 0 || item.cwdGeneration >= generation
+	}, func(item outboundItem) {
+		scheduler.frames[item.channel]--
+		scheduler.bytes[item.channel] -= len(item.data)
+		scheduler.totalFrames--
+		scheduler.totalBytes -= len(item.data)
+		item.receipt <- errOutboundCWDInvalidated
+		close(item.receipt)
+	})
+	if scheduler.hasActive && scheduler.active.cwdGeneration > 0 && scheduler.active.cwdGeneration < generation {
 		return scheduler.active.receipt
 	}
 	return nil
@@ -158,6 +217,7 @@ func (scheduler *outboundScheduler) invalidateCWDGenerationsBefore(generation ui
 
 func (scheduler *outboundScheduler) writeLoop() {
 	defer close(scheduler.stopped)
+	defer close(scheduler.jobs)
 	for {
 		item, ok := scheduler.next()
 		if ok {
@@ -180,61 +240,62 @@ func (scheduler *outboundScheduler) writeLoop() {
 func (scheduler *outboundScheduler) next() (outboundItem, bool) {
 	scheduler.mu.Lock()
 	defer scheduler.mu.Unlock()
-	controlQueue := scheduler.queues[protocol.ControlChannel]
-	hasNonControl := len(scheduler.queues[protocol.RemoteToolChannel]) > 0 || len(scheduler.queues[protocol.FilesystemChannel]) > 0 || len(scheduler.queues[protocol.GitChannel]) > 0
-	if len(controlQueue) > 0 && (scheduler.controlBurst < maximumControlBurst || !hasNonControl) {
-		scheduler.queues[protocol.ControlChannel] = controlQueue[1:]
+	controlQueue := scheduler.queue(protocol.ControlChannel)
+	hasNonControl := scheduler.queue(protocol.RemoteToolChannel).count > 0 || scheduler.queue(protocol.FilesystemChannel).count > 0 || scheduler.queue(protocol.GitChannel).count > 0
+	if controlQueue.count > 0 && (scheduler.controlBurst < maximumControlBurst || !hasNonControl) {
 		scheduler.controlBurst++
-		item := controlQueue[0]
-		scheduler.active = &item
-		return item, true
+		return scheduler.activate(controlQueue.pop()), true
 	}
-	channels := []protocol.Channel{scheduler.nextNonControl, protocol.FilesystemChannel}
+	channels := [3]protocol.Channel{scheduler.nextNonControl, protocol.FilesystemChannel, protocol.GitChannel}
 	if scheduler.nextNonControl == protocol.FilesystemChannel {
 		channels[1] = protocol.RemoteToolChannel
 	}
-	channels = append(channels, protocol.GitChannel)
 	for _, channel := range channels {
-		if queue := scheduler.queues[channel]; len(queue) > 0 {
-			scheduler.queues[channel] = queue[1:]
+		if queue := scheduler.queue(channel); queue.count > 0 {
 			scheduler.controlBurst = 0
 			if channel == protocol.RemoteToolChannel {
 				scheduler.nextNonControl = protocol.FilesystemChannel
 			} else {
 				scheduler.nextNonControl = protocol.RemoteToolChannel
 			}
-			item := queue[0]
-			scheduler.active = &item
-			return item, true
+			return scheduler.activate(queue.pop()), true
 		}
 	}
-	if len(controlQueue) > 0 {
-		scheduler.queues[protocol.ControlChannel] = controlQueue[1:]
+	if controlQueue.count > 0 {
 		scheduler.controlBurst++
-		item := controlQueue[0]
-		scheduler.active = &item
-		return item, true
+		return scheduler.activate(controlQueue.pop()), true
 	}
 	return outboundItem{}, false
+}
+
+func (scheduler *outboundScheduler) activate(item outboundItem) outboundItem {
+	scheduler.active, scheduler.hasActive = item, true
+	return item
+}
+
+// writer performs the blocking writes so write can enforce a deadline without a goroutine per frame.
+func (scheduler *outboundScheduler) writer() {
+	for data := range scheduler.jobs {
+		scheduler.results <- writeFull(scheduler.output, data)
+	}
 }
 
 func (scheduler *outboundScheduler) write(data []byte) error {
 	if deadlineWriter, ok := scheduler.output.(interface{ SetWriteDeadline(time.Time) error }); ok {
 		_ = deadlineWriter.SetWriteDeadline(time.Now().Add(scheduler.writeTimeout))
 	}
-	result := make(chan error, 1)
-	go func() { result <- writeFull(scheduler.output, data) }()
-	timer := time.NewTimer(scheduler.writeTimeout)
-	defer timer.Stop()
+	scheduler.jobs <- data
+	scheduler.writeTimer.Reset(scheduler.writeTimeout)
+	defer scheduler.writeTimer.Stop()
 	select {
-	case err := <-result:
+	case err := <-scheduler.results:
 		return err
-	case <-timer.C:
+	case <-scheduler.writeTimer.C:
 		scheduler.closeOutput()
-		return scheduler.joinWrite(result, errOutboundWriteTimeout)
+		return scheduler.joinWrite(scheduler.results, errOutboundWriteTimeout)
 	case <-scheduler.done:
 		scheduler.closeOutput()
-		return scheduler.joinWrite(result, errOutboundClosed)
+		return scheduler.joinWrite(scheduler.results, errOutboundClosed)
 	}
 }
 
@@ -280,8 +341,8 @@ func (scheduler *outboundScheduler) complete(item outboundItem, err error) {
 	scheduler.bytes[item.channel] -= len(item.data)
 	scheduler.totalFrames--
 	scheduler.totalBytes -= len(item.data)
-	if scheduler.active != nil && scheduler.active.receipt == item.receipt {
-		scheduler.active = nil
+	if scheduler.hasActive && scheduler.active.receipt == item.receipt {
+		scheduler.active, scheduler.hasActive = outboundItem{}, false
 	}
 	scheduler.mu.Unlock()
 	item.receipt <- err
@@ -294,12 +355,12 @@ func (scheduler *outboundScheduler) fail(reason error) {
 	scheduler.mu.Lock()
 	defer scheduler.mu.Unlock()
 	scheduler.closed = true
-	for channel, queue := range scheduler.queues {
-		for _, item := range queue {
+	for _, queue := range scheduler.queues {
+		for queue.count > 0 {
+			item := queue.pop()
 			item.receipt <- reason
 			close(item.receipt)
 		}
-		scheduler.queues[channel] = nil
 	}
 }
 
@@ -311,12 +372,12 @@ func (scheduler *outboundScheduler) close() {
 	scheduler.closeOnce.Do(func() {
 		scheduler.mu.Lock()
 		scheduler.closed = true
-		for channel, queue := range scheduler.queues {
-			for _, item := range queue {
+		for _, queue := range scheduler.queues {
+			for queue.count > 0 {
+				item := queue.pop()
 				item.receipt <- errOutboundClosed
 				close(item.receipt)
 			}
-			scheduler.queues[channel] = nil
 		}
 		scheduler.mu.Unlock()
 		close(scheduler.done)

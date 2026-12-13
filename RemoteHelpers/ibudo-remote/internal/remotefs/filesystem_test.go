@@ -139,15 +139,49 @@ func TestSymlinksAndFIFONeverRead(t *testing.T) {
 		t.Fatal("special file blocked read")
 	}
 }
-func TestListingEntryBound(t *testing.T) {
+func listingOf(t *testing.T, root string) listing {
+	t.Helper()
+	data, code := call(t, root, root, "fs.list", 0, 1)
+	if code != "" {
+		t.Fatal(code)
+	}
+	var result listing
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+// A folder over the row limit lists its first rows, folders first, instead of failing.
+func TestListingTruncatesAtTheRowLimit(t *testing.T) {
 	root := t.TempDir()
-	for i := 0; i <= MaximumEntries; i++ {
-		if err := os.WriteFile(fmt.Sprintf("%s/%04d", root, i), nil, 0600); err != nil {
+	if err := os.Mkdir(root+"/zz-folder", 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maximumListedEntries+5; i++ {
+		if err := os.WriteFile(fmt.Sprintf("%s/%05d", root, i), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, code := call(t, root, root, "fs.list", 0, 1); code != "too_large" {
-		t.Fatal(code)
+	result := listingOf(t, root)
+	if !result.Truncated || len(result.Entries) != maximumListedEntries || result.Total != maximumListedEntries+6 {
+		t.Fatalf("truncated=%v entries=%d total=%d", result.Truncated, len(result.Entries), result.Total)
+	}
+	if result.Entries[0].Name != "zz-folder" || result.Entries[0].Kind != "directory" || result.Entries[1].Name != "00000" {
+		t.Fatalf("unexpected order: %v %v", result.Entries[0], result.Entries[1])
+	}
+	if result.Entries[1].Modified <= 0 {
+		t.Fatal("entries must carry their modification time")
+	}
+}
+
+func TestSmallListingIsNotTruncated(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(root+"/only", []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result := listingOf(t, root); result.Truncated || len(result.Entries) != 1 || result.Total != 1 {
+		t.Fatalf("%+v", result)
 	}
 }
 
@@ -178,14 +212,19 @@ func TestEscapingSymlinkDirectoryAndPermission(t *testing.T) {
 
 func TestListingPayloadBound(t *testing.T) {
 	root := t.TempDir()
-	for i := 0; i < MaximumEntries; i++ {
+	for i := 0; i < maximumListedEntries; i++ {
 		name := fmt.Sprintf("%s/%s%04d", root, strings.Repeat("\"", 245), i)
 		if err := os.WriteFile(name, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, code := call(t, root, root, "fs.list", 0, 1); code != "too_large" {
-		t.Fatal(code)
+	data, code := call(t, root, root, "fs.list", 0, 1)
+	if code != "" || len(data) > MaximumPayloadBytes {
+		t.Fatalf("code %q, %d bytes", code, len(data))
+	}
+	var result listing
+	if err := json.Unmarshal(data, &result); err != nil || !result.Truncated || len(result.Entries) == 0 || len(result.Entries) >= maximumListedEntries {
+		t.Fatalf("expected a payload-bounded listing, got %d entries (%v)", len(result.Entries), err)
 	}
 }
 

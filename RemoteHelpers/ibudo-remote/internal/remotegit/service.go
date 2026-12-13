@@ -51,7 +51,7 @@ func (service *Service) Execute(ctx context.Context, request Request, input *os.
 		}
 		return service.conflict(ctx, root, request, input, emit)
 	}
-	if request.Method == "git.read" || request.Method == "git.stat" || request.Method == "git.markerStat" {
+	if request.Method == "git.read" || request.Method == "git.stat" || request.Method == "git.markerStat" || request.Method == "git.markersStat" {
 		return service.file(ctx, root, request)
 	}
 	if request.Method != "git.run" || !validArguments(request.Arguments) || !validEnvironment(request.Environment) || request.TimeoutMS < 1 || request.TimeoutMS > 3600000 {

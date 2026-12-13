@@ -604,8 +604,9 @@ extension RuntimeLaunchBootstrapFileTreeTests {
 
   func testObsoleteExpandedRevalidationStopsBeforeStartingAnotherChild() async throws {
     let directory = try runtimeTemporaryDirectory()
-    let firstChildPath = directory.appendingPathComponent("First", isDirectory: true).path
-    let secondChildPath = directory.appendingPathComponent("Second", isDirectory: true).path
+    // Revalidation reads four folders at once, in name order, so the fifth waits for a free slot.
+    let names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]
+    let childPaths = names.map { directory.appendingPathComponent($0, isDirectory: true).path }
     let otherDirectory = try runtimeTemporaryDirectory()
     defer {
       try? FileManager.default.removeItem(at: directory)
@@ -614,7 +615,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let loader = SuspendedFileTreeLoader()
     let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
 
-    let rootEntries = try [firstChildPath, secondChildPath].map {
+    let rootEntries = try childPaths.map {
       try FileTreeEntry(rootPath: directory.path, absolutePath: $0, kind: .directory)
     }
     let initialRootLoad = Task { @MainActor in await model.loadRoot() }
@@ -626,24 +627,16 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     )
     _ = await initialRootLoad.value
 
-    model.toggleExpansion("First")
-    model.toggleExpansion("Second")
-    let initialFirstLoad = Task { @MainActor in await model.refresh(path: firstChildPath) }
-    let receivedInitialFirstRequest = await loader.waitForRequest(directoryPath: firstChildPath)
-    let initialFirstRequest = try XCTUnwrap(receivedInitialFirstRequest)
-    await loader.finish(
-      initialFirstRequest,
-      state: loadedState(for: initialFirstRequest, childName: "First.swift")
-    )
-    _ = await initialFirstLoad.value
-    let initialSecondLoad = Task { @MainActor in await model.refresh(path: secondChildPath) }
-    let receivedInitialSecondRequest = await loader.waitForRequest(directoryPath: secondChildPath)
-    let initialSecondRequest = try XCTUnwrap(receivedInitialSecondRequest)
-    await loader.finish(
-      initialSecondRequest,
-      state: loadedState(for: initialSecondRequest, childName: "Second.swift")
-    )
-    _ = await initialSecondLoad.value
+    var initialRequestIDs: [String: FileTreeRequestID] = [:]
+    for (name, path) in zip(names, childPaths) {
+      model.toggleExpansion(FileTreeEntryID(name))
+      let initialLoad = Task { @MainActor in await model.refresh(path: path) }
+      let received = await loader.waitForRequest(directoryPath: path)
+      let initialRequest = try XCTUnwrap(received)
+      initialRequestIDs[path] = initialRequest.requestID
+      await loader.finish(initialRequest, state: loadedState(for: initialRequest, childName: "\(name).swift"))
+      _ = await initialLoad.value
+    }
 
     let obsoleteRevalidation = Task {
       @MainActor in await model.revalidateRootAndExpandedDirectories()
@@ -657,11 +650,12 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       rootRevalidationRequest,
       state: loadedState(for: rootRevalidationRequest, entries: rootEntries)
     )
-    let receivedFirstRevalidationRequest = await loader.waitForRequest(
-      directoryPath: firstChildPath,
-      excluding: initialFirstRequest.requestID
-    )
-    let firstRevalidationRequest = try XCTUnwrap(receivedFirstRevalidationRequest)
+    var inFlight: [LocalFileTreeListRequest] = []
+    for path in childPaths.prefix(4) {
+      let received = await loader.waitForRequest(
+        directoryPath: path, excluding: try XCTUnwrap(initialRequestIDs[path]))
+      inFlight.append(try XCTUnwrap(received))
+    }
 
     XCTAssertTrue(
       model.retarget(
@@ -676,18 +670,18 @@ extension RuntimeLaunchBootstrapFileTreeTests {
         )
       )
     )
-    await loader.finish(
-      firstRevalidationRequest,
-      state: loadedState(for: firstRevalidationRequest, childName: "Late.swift")
-    )
+    for request in inFlight {
+      await loader.finish(request, state: loadedState(for: request, childName: "Late.swift"))
+    }
 
-    let unexpectedSecondRequest = await loader.awaitTaskCompletingWithoutRequest(
+    let fifthPath = childPaths[4]
+    let unexpectedFifthRequest = await loader.awaitTaskCompletingWithoutRequest(
       obsoleteRevalidation,
-      directoryPath: secondChildPath,
-      excluding: initialSecondRequest.requestID
+      directoryPath: fifthPath,
+      excluding: try XCTUnwrap(initialRequestIDs[fifthPath])
     ) { loadedState(for: $0, childName: "Unexpected.swift") }
 
-    XCTAssertNil(unexpectedSecondRequest)
+    XCTAssertNil(unexpectedFifthRequest)
   }
 
   func testDisplayMetadataUpdateDuringRootRevalidationStillReloadsExpandedDirectory()

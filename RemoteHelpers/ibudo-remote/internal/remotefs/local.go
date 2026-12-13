@@ -181,12 +181,13 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 					stopped = true
 					return nil
 				}
-				info, e := child.Info()
-				if e != nil {
+				// Ignored names are dropped on the directory entry alone, before the per-entry lstat.
+				if ignore.isIgnored(child.Name(), child.IsDir()) {
 					result.Skipped++
 					continue
 				}
-				if ignore.isIgnored(child.Name(), info.IsDir()) {
+				info, e := child.Info()
+				if e != nil {
 					result.Skipped++
 					continue
 				}

@@ -16,6 +16,7 @@ public enum ServerChangeDomain: String, Encodable, Sendable {
   case activity
   case github
   case storage
+  case tools
 }
 
 /// Every call opens one independent connection. No terminal attachment or local fallback.
@@ -141,13 +142,16 @@ public struct ServerServiceClient: Sendable {
     return server.info.largeFileChunks == true
   }
 
+  /// `toolsAfter` is the `toolsRevision` of the caller's last `tools.read`. The `tools` domain wakes
+  /// on it without moving the host revision.
   public func waitForChanges(
-    after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil
+    after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil,
+    toolsAfter: UInt64? = nil
   ) async throws -> ServerChangeCursor {
     do {
       let response: Response<Empty> = try await call(
         method: "changes.wait", identity: cursor.identity,
-        payload: Wait(after: cursor.revision, domains: domains), timeout: 30,
+        payload: Wait(after: cursor.revision, domains: domains, toolsAfter: toolsAfter), timeout: 30,
         minimumRevision: cursor.revision)
       return response.cursor
     } catch is RejectedOwnerEpoch {
@@ -306,6 +310,7 @@ public struct ServerServiceClient: Sendable {
   private struct Wait: Encodable {
     let after: UInt64
     let domains: [ServerChangeDomain]?
+    let toolsAfter: UInt64?
   }
   private struct Envelope<P: Encodable>: Encodable {
     let op = "service"

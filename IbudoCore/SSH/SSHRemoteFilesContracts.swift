@@ -3,7 +3,7 @@ import Foundation
 public enum SSHRemoteFilesLimits {
   public static let maximumPathBytes = 4_096
   public static let maximumReadBytes = 65_536
-  public static let maximumEntries = 1_024
+  public static let maximumEntries = 2_000
   public static let maximumSearchResults = 200
   public static let maximumSearchQueryBytes = 1_024
   public static let maximumPayloadBytes = 512 * 1_024
@@ -143,11 +143,14 @@ public struct SSHRemoteFileEntry: Codable, Sendable, Equatable {
   public let name: String
   public let kind: SSHRemoteFileKind
   public let size: Int64
+  /// Seconds since 1970. Absent from older helpers.
+  public let modified: Double?
 
-  public init(name: String, kind: SSHRemoteFileKind, size: Int64) {
+  public init(name: String, kind: SSHRemoteFileKind, size: Int64, modified: Double? = nil) {
     self.name = name
     self.kind = kind
     self.size = size
+    self.modified = modified
   }
 }
 
@@ -178,6 +181,8 @@ public struct SSHRemoteFileRead: Codable, Sendable, Equatable {
 
 public enum SSHRemoteFilesResponse: Sendable, Equatable {
   case list([SSHRemoteFileEntry])
+  /// The folder holds more than `entries`; `total` counts the names the helper read.
+  case truncatedList([SSHRemoteFileEntry], total: Int)
   case stat(SSHRemoteFileMetadata)
   case read(SSHRemoteFileRead)
   case search(paths: [String], limited: Bool)

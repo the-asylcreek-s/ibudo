@@ -39,6 +39,7 @@ final class ForwardedToolsRuntime {
     let state: String
     let incarnation: String?
     let expiresInMs: Int64?
+    let toolsRevision: UInt64?
     let snapshot: RemoteToolSnapshotEvent?
 
     func provider(
@@ -58,6 +59,14 @@ final class ForwardedToolsRuntime {
         },
         receivedAt: Date(), expiresAt: requestedAt + .milliseconds(expiresInMs))
     }
+  }
+
+  /// What `changes.wait` needs to wake on the next tools change after a read.
+  private struct ToolsWake: Sendable {
+    let cursor: ServerChangeCursor
+    let revision: UInt64
+    /// When the registrations read last stop being valid, if any were.
+    let leaseEnd: ContinuousClock.Instant?
   }
 
   private struct ReadRequest: Encodable, Sendable { let terminalID: String }
@@ -81,6 +90,7 @@ final class ForwardedToolsRuntime {
   private var observation: RemoteToolProviderSnapshot?
   private var managedSnapshot: RemoteToolProviderSnapshot?
   private var readTask: Task<Void, Never>?
+  private var toolsWake: ToolsWake?
   private var actions: [UUID: Task<Void, Error>] = [:]
   private var lastPayloadMiss: String?
   private static let logger = Logger(subsystem: "com.ibudo.app", category: "ForwardedTools")
@@ -342,6 +352,10 @@ final class ForwardedToolsRuntime {
       var idleReads = 0
       while !Task.isCancelled {
         guard await self?.update(binding) == true else { return }
+        if let self, let wake = await self.toolsWake {
+          await self.waitForToolsChange(wake)
+          continue
+        }
         // A registration expires after its lease, so live tools keep the configured cadence.
         // With none, back off to 4x: nothing to keep fresh, and a new one only needs noticing.
         // Rebinding (focus, server or pane change) starts a new task and so resets this.
@@ -354,6 +368,42 @@ final class ForwardedToolsRuntime {
 
   private var hasLiveObservation: Bool { liveObservation != nil }
 
+  /// Heartbeats that only extend a lease do not wake the server, so re-read before the lease ends.
+  /// With nothing live, a change still wakes the wait; the cap only bounds a missed one.
+  private func toolsRefreshDelay(_ wake: ToolsWake) -> Duration {
+    let cap = pollInterval * 10
+    guard let leaseEnd = wake.leaseEnd else { return cap }
+    return min(max(leaseEnd - ContinuousClock.now - .seconds(2), pollInterval), cap)
+  }
+
+  private func waitForToolsChange(_ wake: ToolsWake) async {
+    guard let client = serviceClient else { return }
+    let refresh = toolsRefreshDelay(wake)
+    let woke = await withTaskGroup(of: Bool.self) { group in
+      group.addTask {
+        (try? await client.waitForChanges(
+          after: wake.cursor, domains: [.tools], toolsAfter: wake.revision)) != nil
+      }
+      group.addTask {
+        try? await Task.sleep(for: refresh)
+        return true
+      }
+      let first = await group.next() ?? true
+      group.cancelAll()
+      return first
+    }
+    // A wait that failed outright must not turn the loop into a tight retry.
+    if !woke { try? await Task.sleep(for: pollInterval) }
+  }
+
+  private var toolsDomainAdvertised: Bool {
+    get async {
+      if let graph { return graph.handshake.info.changeDomains?.contains("tools") == true }
+      let handshake = try? await localService?.client.verifiedHandshake()
+      return handshake?.info.changeDomains?.contains("tools") == true
+    }
+  }
+
   private func update(_ binding: Binding) async -> Bool {
     guard self.binding == binding, activeTarget() == binding.target else {
       reconcile()
@@ -361,11 +411,16 @@ final class ForwardedToolsRuntime {
     }
     // A failed poll has no new observation. Keep the previous deadline.
     let read: RemoteToolProviderSnapshot?
+    var wake: ToolsWake?
     do {
-      read = try await self.read(binding.target)
+      let result = try await self.read(binding.target)
+      read = result.snapshot
+      wake = result.wake
     } catch {
       read = observation
     }
+    if wake != nil, await !toolsDomainAdvertised { wake = nil }
+    toolsWake = wake
     guard !Task.isCancelled, self.binding == binding, activeTarget() == binding.target else {
       reconcile()
       return false
@@ -390,19 +445,28 @@ final class ForwardedToolsRuntime {
     return observation
   }
 
-  private func read(_ target: Target) async throws -> RemoteToolProviderSnapshot? {
+  private func read(_ target: Target) async throws -> (
+    snapshot: RemoteToolProviderSnapshot?, wake: ToolsWake?
+  ) {
     guard let serviceClient, let identity = ownerIdentity else {
       throw RemoteToolBridgeError.unavailable
     }
     let requestedAt = ContinuousClock.now
-    let read = try await serviceClient.execute(
+    let result = try await serviceClient.execute(
       method: "tools.read", payload: ReadRequest(terminalID: target.paneID.rawValue),
-      identity: identity, returning: Read.self
-    ).value
-    if read.terminalID == target.paneID.rawValue && read.state == "unavailable" { return nil }
+      identity: identity, returning: Read.self)
+    let read = result.value
+    let wake = read.toolsRevision.map {
+      ToolsWake(
+        cursor: result.cursor, revision: $0,
+        leaseEnd: read.expiresInMs.map { requestedAt + .milliseconds($0) })
+    }
+    if read.terminalID == target.paneID.rawValue && read.state == "unavailable" {
+      return (nil, wake)
+    }
     guard let provider = read.provider(for: target.paneID, epoch: identity.epoch, requestedAt: requestedAt)
     else { throw ServerServiceError.invalidResponse }
-    return provider
+    return (provider, wake)
   }
 
   private func scope(_ binding: Binding, address: RemoteToolSessionAddress) -> [String: ActionPayload] {
@@ -436,7 +500,7 @@ final class ForwardedToolsRuntime {
         return
       }
       guard let serviceClient, let identity = ownerIdentity,
-        let latest = try await read(binding.target),
+        let latest = try await read(binding.target).snapshot,
         self.binding == binding, activeTarget() == binding.target, ownerIdentity == identity,
         let current = graph?.actionContext() ?? local?.currentActionContextSnapshot(),
         RemoteToolActions.action(

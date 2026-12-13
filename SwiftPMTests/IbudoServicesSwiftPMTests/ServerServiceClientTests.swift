@@ -93,6 +93,23 @@ final class ServerServiceClientTests: XCTestCase {
     XCTAssertEqual(second.revision, 4)
   }
 
+  func testToolsWaitCarriesTheToolsRevisionAndOtherWaitsOmitIt() async throws {
+    let cursor = ServerChangeCursor(
+      identity: ServerIdentity(serverID: "installation", epoch: "process"), revision: 3)
+    _ = try await ServerServiceClient(
+      transport: Stub(
+        inspectWaitPayload: { payload in
+          XCTAssertEqual(payload["domains"] as? [String], ["tools"])
+          XCTAssertEqual(payload["toolsAfter"] as? UInt64, 7)
+        },
+        change: { $0["result"] = [:] })
+    ).waitForChanges(after: cursor, domains: [.tools], toolsAfter: 7)
+    _ = try await ServerServiceClient(
+      transport: Stub(
+        inspectWaitPayload: { XCTAssertNil($0["toolsAfter"]) }, change: { $0["result"] = [:] })
+    ).waitForChanges(after: cursor, domains: [.session])
+  }
+
   func testFilteredWaitEncodesDomainNames() async throws {
     let stub = Stub(
       inspectWaitPayload: { payload in

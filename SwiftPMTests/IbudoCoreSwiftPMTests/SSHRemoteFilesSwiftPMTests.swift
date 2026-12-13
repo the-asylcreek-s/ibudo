@@ -122,7 +122,7 @@ struct SSHRemoteFilesSwiftPMTests {
         try SSHRemoteFilesResponse.decode(frame: frame(payload), for: request)
       }
     }
-    for count in [2, 1025] {
+    for count in [2, SSHRemoteFilesLimits.maximumEntries + 1] {
       let payload = try JSONSerialization.data(withJSONObject: [
         "entries": (0..<count).map { _ in ["name": "same", "kind": "file", "size": 1] }
       ])
@@ -131,6 +131,24 @@ struct SSHRemoteFilesSwiftPMTests {
       }
     }
     #expect(try decode(#"{"entries":[]}"#, request: request) == .list([]))
+  }
+
+  @Test
+  func listingCarriesModifiedDatesAndTruncation() throws {
+    let request = try SSHRemoteFilesRequest(method: .list, root: "/remote", path: "/remote")
+    let entries = #"[{"name":"a","kind":"file","size":1,"modified":12.5}]"#
+    #expect(
+      try decode(#"{"entries":\#(entries),"truncated":false,"total":1}"#, request: request)
+        == .list([.init(name: "a", kind: .file, size: 1, modified: 12.5)]))
+    #expect(
+      try decode(#"{"entries":\#(entries),"truncated":true,"total":5000}"#, request: request)
+        == .truncatedList([.init(name: "a", kind: .file, size: 1, modified: 12.5)], total: 5000))
+    #expect(throws: SSHRemoteFilesError.protocolFailure) {
+      try decode(#"{"entries":\#(entries),"truncated":true,"total":0}"#, request: request)
+    }
+    #expect(throws: SSHRemoteFilesError.protocolFailure) {
+      try decode(#"{"entries":\#(entries),"truncated":true}"#, request: request)
+    }
   }
 
   @Test

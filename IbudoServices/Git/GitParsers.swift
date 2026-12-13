@@ -11,6 +11,22 @@ public enum GitParseFormat {
   public static let branchForEachRefFormat =
     "%(refname)%00%(objectname)%00%(upstream)%00%(HEAD)%00%(symref)%00%(worktreepath)%00"
     + "%(upstream:track,nobracket)%00"
+  /// The branch list plus the configured upstream remote and ref of each branch, so a refresh reads
+  /// the current branch's upstream identity without another Git call.
+  public static let branchRefreshForEachRefFormat =
+    branchForEachRefFormat + "%(upstream:remotename)%00%(upstream:remoteref)%00"
+}
+
+/// What `branch.<name>.remote` and `.merge` resolve to, by full ref name of the local branch.
+public struct GitBranchUpstreamConfig: Sendable, Equatable {
+  public let remoteName: String
+  public let remoteRef: String
+}
+
+public struct GitBranchListing: Sendable {
+  public let entries: [GitBranchEntry]
+  /// Nil when the output carried no upstream config fields.
+  public let upstreamConfigs: [String: GitBranchUpstreamConfig]?
 }
 
 public enum GitStatusParser {
@@ -206,8 +222,20 @@ public enum GitBranchParser {
     configuredRemoteNames: [String] = [],
     maximumCount: Int = 10_000
   ) -> Result<[GitBranchEntry], GitContractError> {
+    parseBranchListing(
+      data, repoRoot: repoRoot, configuredRemoteNames: configuredRemoteNames,
+      maximumCount: maximumCount
+    ).map(\.entries)
+  }
+
+  public static func parseBranchListing(
+    _ data: Data,
+    repoRoot: String?,
+    configuredRemoteNames: [String] = [],
+    maximumCount: Int = 10_000
+  ) -> Result<GitBranchListing, GitContractError> {
     guard data.isEmpty == false else {
-      return .success([])
+      return .success(GitBranchListing(entries: [], upstreamConfigs: nil))
     }
     guard let records = records(from: data) else {
       return .failure(parseFailure(repoRoot: repoRoot, message: "Branch output is malformed."))
@@ -223,7 +251,11 @@ public enum GitBranchParser {
           ? record[4] : nil
       })
     var entries: [GitBranchEntry] = []
+    var configs: [String: GitBranchUpstreamConfig]? = records.allSatisfy { $0.count == 9 } ? [:] : nil
     for record in records {
+      if configs != nil, record[0].hasPrefix("refs/heads/") {
+        configs?[record[0]] = GitBranchUpstreamConfig(remoteName: record[7], remoteRef: record[8])
+      }
       guard let objectID = try? GitObjectID(record[1]), record[3] == "*" || record[3] == " " else {
         return .failure(parseFailure(repoRoot: repoRoot, message: "Branch record is malformed."))
       }
@@ -261,7 +293,7 @@ public enum GitBranchParser {
         )
       )
     }
-    return .success(entries)
+    return .success(GitBranchListing(entries: entries, upstreamConfigs: configs))
   }
 
   /// Parses `%(upstream:track,nobracket)`: empty, `gone`, `ahead N`, `behind N` or `ahead N, behind M`.
@@ -302,7 +334,9 @@ public enum GitBranchParser {
     var cursor = data.startIndex
     while cursor < data.endIndex {
       var fields: [String] = []
-      for _ in 0..<7 {
+      // Seven fields, or nine when the refresh format adds the upstream remote and ref.
+      var fieldCount = 7
+      while fields.count < fieldCount {
         guard let separator = data[cursor...].firstIndex(of: 0),
           let field = String(data: data[cursor..<separator], encoding: .utf8)
         else {
@@ -310,6 +344,7 @@ public enum GitBranchParser {
         }
         fields.append(field)
         cursor = data.index(after: separator)
+        if fields.count == 7, cursor < data.endIndex, data[cursor] != 0x0A { fieldCount = 9 }
       }
       guard cursor < data.endIndex, data[cursor] == 0x0A else {
         return nil
