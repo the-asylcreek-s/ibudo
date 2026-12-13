@@ -215,6 +215,12 @@ extension CommandRoutingLaunchBootstrap {
           return runtime.openFileInRegisteredNvim(request, context: context)
         }
       },
+      openFileAsync: { request, context in
+        guard let runtime = await MainActor.run(body: { runtimeReference.runtime }) else {
+          return .unavailable(nvimUnavailable("nvim_instance_missing"))
+        }
+        return await runtime.openFileInRegisteredNvimAsync(request, context: context)
+      },
       openFileInIbudoAvailability: { _, context in
         guard Thread.isMainThread else {
           return .unavailable(
