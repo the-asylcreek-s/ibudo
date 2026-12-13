@@ -40,10 +40,10 @@ enum CommandPaletteRowIcon {
   /// Tinted icons mark kinds that are not commands; everything else stays neutral.
   @MainActor static func tint(for kind: RootSearchResultKind) -> Color? {
     switch kind {
-    case .ssh: Color(hex: IbudoTheme.paletteHex(at: 14))
-    case .file: Color(hex: IbudoTheme.paletteHex(at: 12))
+    case .ssh: IbudoTheme.paletteColor(at: 14)
+    case .file: IbudoTheme.paletteColor(at: 12)
     case .gitBranch, .pullRequest, .gitStash, .gitCommit, .gitRemote: IbudoTheme.warning
-    case .comment: Color(hex: IbudoTheme.paletteHex(at: 13))
+    case .comment: IbudoTheme.paletteColor(at: 13)
     case .action, .snippet, .pane, .recentLocation, .diagnostic, .scope: nil
     }
   }

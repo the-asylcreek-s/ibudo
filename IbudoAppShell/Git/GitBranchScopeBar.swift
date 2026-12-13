@@ -65,8 +65,8 @@ struct GitBranchScopeBar: View {
       }
       Spacer(minLength: 0)
       if let stats = control.stats {
-        Text("+\(stats.additions)").foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
-        Text("−\(stats.deletions)").foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
+        Text("+\(stats.additions)").foregroundStyle(IbudoTheme.paletteColor(at: 14))
+        Text("−\(stats.deletions)").foregroundStyle(IbudoTheme.paletteColor(at: 9))
       }
     }
     .font(AppChromeStyle.bodyFont(size: 11)).monospacedDigit()

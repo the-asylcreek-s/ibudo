@@ -9,6 +9,7 @@ private struct GitPanelResolvedContentProjection {
   let sections: [GitPanelSection]
   let cleanStateTitle: String?
   let cleanStateDetail: String?
+  let canCommitStagedChanges: Bool
   let isCommitEnabled: Bool
   let historyRows: [GitPanelHistoryRow]
   let stashRows: [GitPanelStashRow]
@@ -32,6 +33,8 @@ struct GitPanelModel: Equatable, Sendable {
   let latestCommit: GitHistoryEntry?
   let latestCommitTargetID: String?
   let commitDraft: String
+  let commitDraftProvider: GitCommitDraftProvider?
+  let canCommitStagedChanges: Bool
   let isCommitEnabled: Bool
   let historyRows: [GitPanelHistoryRow]
   let stashRows: [GitPanelStashRow]
@@ -142,6 +145,7 @@ struct GitPanelModel: Equatable, Sendable {
     }
     latestCommitTargetID = transient.latestCommitTargetID
     commitDraft = transient.commitDraft
+    commitDraftProvider = transient.commitDraftProvider
     inlineFailure = transient.inlineFailure
     stashInlineNotification = transient.stashInlineNotification
     branchInlineNotification = transient.branchInlineNotification
@@ -196,6 +200,7 @@ struct GitPanelModel: Equatable, Sendable {
       sections = []
       cleanStateTitle = nil
       cleanStateDetail = nil
+      canCommitStagedChanges = false
       isCommitEnabled = false
       historyRows = []
       stashRows = []
@@ -222,6 +227,7 @@ struct GitPanelModel: Equatable, Sendable {
       sections = resolved.sections
       cleanStateTitle = resolved.cleanStateTitle
       cleanStateDetail = resolved.cleanStateDetail
+      canCommitStagedChanges = resolved.canCommitStagedChanges
       isCommitEnabled = resolved.isCommitEnabled
       historyRows = resolved.historyRows
       stashRows = resolved.stashRows
@@ -268,6 +274,7 @@ struct GitPanelModel: Equatable, Sendable {
       sections = resolved.sections
       cleanStateTitle = resolved.cleanStateTitle
       cleanStateDetail = resolved.cleanStateDetail
+      canCommitStagedChanges = resolved.canCommitStagedChanges
       isCommitEnabled = resolved.isCommitEnabled
       historyRows = resolved.historyRows
       stashRows = resolved.stashRows
@@ -309,6 +316,7 @@ struct GitPanelModel: Equatable, Sendable {
       sections = []
       cleanStateTitle = nil
       cleanStateDetail = nil
+      canCommitStagedChanges = false
       isCommitEnabled = false
       historyRows = []
       stashRows = []
@@ -502,6 +510,26 @@ struct GitPanelModel: Equatable, Sendable {
     request(for: "git.open_diff_pane")
   }
 
+  @MainActor
+  var liveCommitDraft: String {
+    commitDraftProvider?.currentDraft() ?? commitDraft
+  }
+
+  @MainActor
+  var isLiveCommitEnabled: Bool {
+    canCommitStagedChanges
+      && !liveCommitDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  @MainActor
+  func liveCommitRequest(for actionID: ActionID) -> ActionRequest? {
+    guard actionID == "git.commit" || actionID == "git.amend" else { return nil }
+    guard actionID != "git.amend" || latestCommit != nil else { return nil }
+    let trimmed = liveCommitDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard canCommitStagedChanges, !trimmed.isEmpty else { return nil }
+    return ActionRequest(id: actionID, payload: ["message": .string(trimmed)])
+  }
+
   private var trimmedCommitDraft: String {
     commitDraft.trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -521,10 +549,11 @@ struct GitPanelModel: Equatable, Sendable {
     let cleanStateTitle = workingTree?.isTruncated == false && sections.isEmpty ? "Working tree is clean" : nil
     let cleanStateDetail: String? = nil
     let hasPendingRowOperations = !transient.pendingRowOperations.isEmpty
+    let canCommitStagedChanges =
+      workingTree?.hasStagedChanges == true && !hasPendingRowOperations
     let isCommitEnabled =
-      workingTree?.hasStagedChanges == true
+      canCommitStagedChanges
       && !transient.commitDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && !hasPendingRowOperations
 
     return GitPanelResolvedContentProjection(
       title: displayName(for: context),
@@ -533,6 +562,7 @@ struct GitPanelModel: Equatable, Sendable {
       sections: sections,
       cleanStateTitle: cleanStateTitle,
       cleanStateDetail: cleanStateDetail,
+      canCommitStagedChanges: canCommitStagedChanges,
       isCommitEnabled: isCommitEnabled,
       historyRows: sectionCache?.historyRows(
         for: snapshot?.recentHistory ?? [], targetIDs: transient.historyTargetIDs, now: now)

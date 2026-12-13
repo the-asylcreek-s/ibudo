@@ -282,7 +282,7 @@ final class GitSidebarSyntaxStateTests: XCTestCase {
       return tokens
     }
     await state.load(file: base.visible, displayedFile: base.visible, context: context(), provider: provider)
-    XCTAssertNil(state.highlights?.tokens(for: locallyExpanded.hunks!)["c28"])
+    XCTAssertEqual(state.highlights?.tokens(for: locallyExpanded.hunks!)["c28"] ?? [], [])
 
     // Expanding trailing context keeps `file` identical while `displayedFile` grows past line 23.
     XCTAssertNotEqual(

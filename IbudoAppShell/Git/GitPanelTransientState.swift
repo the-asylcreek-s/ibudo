@@ -69,11 +69,29 @@ public struct GitPanelRemoteSyncProjection: Sendable, Equatable {
   }
 }
 
+/// Reads the live commit draft inside `GitPanelCommitBox` so typing only invalidates the commit box,
+/// not the enclosing `GitPanelModel` or diff tree.
+public struct GitCommitDraftProvider: Sendable, Equatable {
+  private let identity: ObjectIdentifier
+  private let read: @MainActor @Sendable () -> String
+
+  public init<Owner: AnyObject>(owner: Owner, read: @escaping @MainActor @Sendable () -> String) {
+    identity = ObjectIdentifier(owner)
+    self.read = read
+  }
+
+  @MainActor
+  public func currentDraft() -> String { read() }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
+}
+
 public struct GitPanelTransientState: Sendable, Equatable {
   public let repositoryStatuses: [GitRepositoryID: GitPanelRepositoryStatus]
   public let repositoryCandidates: [GitRepositoryID]
   public let repositoryDiscoveryPath: String?
   public let commitDraft: String
+  public let commitDraftProvider: GitCommitDraftProvider?
   public let pendingRowOperations: [String: GitPanelPendingRowOperation]
   public let isBulkOperationPending: Bool
   public let inlineFailure: GitPanelInlineFailure?
@@ -108,6 +126,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     repositoryDiscoveryPath: String? = nil,
     repositoryStatuses: [GitRepositoryID: GitPanelRepositoryStatus] = [:],
     commitDraft: String = "",
+    commitDraftProvider: GitCommitDraftProvider? = nil,
     pendingRowOperations: [String: GitPanelPendingRowOperation] = [:],
     isBulkOperationPending: Bool = false,
     inlineFailure: GitPanelInlineFailure? = nil,
@@ -141,6 +160,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.repositoryDiscoveryPath = repositoryDiscoveryPath
     self.repositoryStatuses = repositoryStatuses
     self.commitDraft = commitDraft
+    self.commitDraftProvider = commitDraftProvider
     self.pendingRowOperations = pendingRowOperations
     self.isBulkOperationPending = isBulkOperationPending
     self.inlineFailure = inlineFailure

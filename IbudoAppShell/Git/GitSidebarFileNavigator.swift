@@ -78,9 +78,9 @@ private struct GitSidebarNavigatorRow: View {
           }
           if let stats = statistics[file.row.path] {
             Text("+\(stats.additions)")
-              .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
+              .foregroundStyle(IbudoTheme.paletteColor(at: 14))
             Text("−\(stats.deletions)")
-              .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
+              .foregroundStyle(IbudoTheme.paletteColor(at: 9))
           }
         case .folder(let folder):
           Image(systemName: "chevron.right")
@@ -138,7 +138,7 @@ struct GitSidebarStatusBadge: View {
     case .renamed, .copied: index = 12
     case .ignored: index = 8
     }
-    return Color(hex: IbudoTheme.paletteHex(at: index))
+    return IbudoTheme.paletteColor(at: index)
   }
 
   var body: some View {
