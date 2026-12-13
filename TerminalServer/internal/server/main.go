@@ -250,6 +250,47 @@ type terminal struct {
 	// closed means the app closed this terminal's pane, so nothing reattaches.
 	closed      bool
 	hangupGrace time.Duration
+	// busyWatching means a goroutine pushes status when busy flips, while viewers are attached.
+	busyWatching bool
+	lastBusy     bool
+	busyInterval time.Duration
+}
+
+// defaultBusyPollInterval is how often an attached terminal's foreground job is checked. The
+// check is one ioctl on the server, so viewers never poll for busy themselves.
+const defaultBusyPollInterval = 250 * time.Millisecond
+
+// watchBusy starts the busy watcher once. Requires t.mu.
+func (t *terminal) watchBusy() {
+	if t.busyWatching || t.exited {
+		return
+	}
+	t.busyWatching = true
+	t.lastBusy = t.busy()
+	interval := t.busyInterval
+	if interval <= 0 {
+		interval = defaultBusyPollInterval
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for range ticker.C {
+			t.mu.Lock()
+			if t.exited || len(t.viewers) == 0 {
+				t.busyWatching = false
+				t.mu.Unlock()
+				return
+			}
+			// Viewers get status only when busy flips.
+			if busy := t.busy(); busy != t.lastBusy {
+				t.lastBusy = busy
+				for v := range t.viewers {
+					v.send(t.status(v))
+				}
+			}
+			t.mu.Unlock()
+		}
+	}()
 }
 
 // release frees the emulator once the shell has exited and its pane is closed.
@@ -318,6 +359,8 @@ type server struct {
 	lost           map[string]bool
 	invalidManaged map[string]bool
 	hangupGrace    time.Duration
+	// busyPollInterval overrides defaultBusyPollInterval in tests.
+	busyPollInterval time.Duration
 	// appearance is the owner Mac's theme from the terminal policy. It only answers
 	// program colour queries; each viewer renders with its own configuration.
 	appearance *vt.Appearance
@@ -458,7 +501,7 @@ func (s *server) existingTerminalLocked(r request) (*terminal, error) {
 // is never briefly visible as an ordinary, recreatable local terminal.
 func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference, tools *hosttools.Session) (*terminal, error) {
 	id := r.TerminalID
-	t := &terminal{activityContext: activity.Context{CWD: activity.Text(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool), hangupGrace: s.effectiveHangupGrace()}
+	t := &terminal{activityContext: activity.Context{CWD: activity.Text(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool), hangupGrace: s.effectiveHangupGrace(), busyInterval: s.busyPollInterval}
 	if managed != nil {
 		if connection := s.sshConnections[managed.ConnectionID]; connection != nil {
 			t.activityContext = sshActivityContext(connection)
@@ -1099,6 +1142,7 @@ func (s *server) handle(conn net.Conn) {
 			v.mu.Unlock()
 			t.viewers[v] = true
 			v.send(t.status(v))
+			t.watchBusy()
 			t.mu.Unlock()
 			continue
 		}

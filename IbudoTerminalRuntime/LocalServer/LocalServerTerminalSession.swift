@@ -44,28 +44,53 @@ final class LocalServerTerminalSession {
   /// The server refused to send a snapshot over the size limit. Nothing reattaches until `retryAttach()`.
   var onSnapshotTooLarge: (() -> Void)?
   var onExit: ((TerminalProcessExitReport) -> Void)?
-  private(set) var busy = true
-  private(set) var hasStarted = false
-  private var connection: LocalServerConnection?
+  // Ghostty's IO thread and the socket reader share these with the main actor.
+  private let state = LocalServerStreamState()
+  private(set) var busy: Bool {
+    get { state.route.withLock { $0.busy } }
+    set { state.route.withLock { $0.busy = newValue } }
+  }
+  private(set) var hasStarted: Bool {
+    get { state.route.withLock { $0.hasStarted } }
+    set { state.route.withLock { $0.hasStarted = newValue } }
+  }
+  private var connection: LocalServerConnection? {
+    get { state.route.withLock { $0.connection } }
+    set { state.route.withLock { $0.connection = newValue } }
+  }
   private var requestedGrid: Grid?
   private var acknowledgedGrid: Grid?
   private var sizeOwner: Bool?
   private var proposedSize: (grid: Grid, cells: CellSize)?
   private var resizeSnapshot: (id: String, grid: Grid, sendAfter: ContinuousClock.Instant?)?
-  private let outputMirror = OutputMirror()
+  private var outputMirror: LocalServerOutputMirror { state.mirror }
   /// The server sequence of the last output or snapshot fed to the surface.
   private var lastOutputSequence: UInt64? {
     get { outputMirror.sequence }
     set { outputMirror.sequence = newValue }
   }
-  private(set) var presentationGrid: Grid?
+  private(set) var presentationGrid: Grid? {
+    didSet {
+      let following = presentationGrid != nil
+      state.route.withLock { $0.following = following }
+    }
+  }
   var onPresentationGridChanged: (() -> Void)?
   private var waitingForGrid: (grid: Grid, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
   private var gridWaitBypassedFor: Grid?
-  private var surfaceAttached = false
+  private var surfaceAttached: Bool {
+    get { state.route.withLock { $0.surfaceAttached } }
+    set { state.route.withLock { $0.surfaceAttached = newValue } }
+  }
   private var retired = false
-  private var terminating = false
-  private var generation = 0
+  private var terminating: Bool {
+    get { state.route.withLock { $0.terminating } }
+    set { state.route.withLock { $0.terminating = newValue } }
+  }
+  private var generation: Int {
+    get { state.route.withLock { $0.generation } }
+    set { state.route.withLock { $0.generation = newValue } }
+  }
   private var retryCount = 0
   private var connectionTask: Task<Void, Never>?
   private var startupToken: UUID?
@@ -74,7 +99,9 @@ final class LocalServerTerminalSession {
   private var recreate = false
   var forwardedReplyTimeout: Duration = .seconds(20)
   var retryDelayUnit: Duration = .seconds(1)
+  /// Forwarded connections only: asks for status when the server has been silent.
   private var statusTask: Task<Void, Never>?
+  private var resizeSnapshotTask: Task<Void, Never>?
   private var forwardedDeadline: ContinuousClock.Instant?
   private var forwardedDeadlineTask: Task<Void, Never>?
   private var awaitingStatus = false
@@ -82,14 +109,20 @@ final class LocalServerTerminalSession {
   private let detachedListTimeout: TimeInterval
   var pasteAcknowledgementTimeout: Duration = .seconds(5)
   private var retryTask: Task<Void, Never>?
-  private var queryFilter = LocalServerQueryFilter()
-  private var receivedSnapshot = false
-  private var supportsInputAcknowledgements = false
+  private var receivedSnapshot: Bool {
+    get { state.route.withLock { $0.receivedSnapshot } }
+    set { state.route.withLock { $0.receivedSnapshot = newValue } }
+  }
+  private var supportsInputAcknowledgements: Bool {
+    get { state.route.withLock { $0.supportsInputAcknowledgements } }
+    set { state.route.withLock { $0.supportsInputAcknowledgements = newValue } }
+  }
   private var startingPaste = false
   private var nextPasteID: UInt64 = 0
-  private var pendingPaste: (
-    id: UInt64, timeout: Task<Void, Never>, finish: (TerminalPasteAcknowledgement) -> Void
-  )?
+  private var pendingPaste:
+    (
+      id: UInt64, timeout: Task<Void, Never>, finish: (TerminalPasteAcknowledgement) -> Void
+    )?
 
   var canTrackPaste: Bool {
     acceptsInput && supportsInputAcknowledgements && !startingPaste && pendingPaste == nil
@@ -112,67 +145,14 @@ final class LocalServerTerminalSession {
     var sequence: UInt64?
   }
 
-  /// Output state the surface's resize callback reads on its own thread, before any main actor hop.
-  private final class OutputMirror: @unchecked Sendable {
-    private let received = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
-    private let surface = OSAllocatedUnfairLock<InMemoryTerminalSession?>(initialState: nil)
-
-    var sequence: UInt64? {
-      get { received.withLock { $0 } }
-      set { received.withLock { $0 = newValue } }
-    }
-
-    /// Without a surface session nothing is known to be parsed.
-    func attach(_ session: InMemoryTerminalSession) { surface.withLock { $0 = session } }
-
-    func parsedOutput() -> ParsedOutput {
-      // The sequence is stored after its bytes are queued, so a sequence read here is either
-      // parsed or the surface still reports unparsed output.
-      let sequence = sequence
-      guard let session = surface.withLock({ $0 }), !session.hasUnparsedOutput else {
-        return ParsedOutput(sequence: nil)
-      }
-      return ParsedOutput(sequence: sequence)
-    }
-  }
   private var cellSize = CellSize()
 
-  // The resize closure below only reads columns and rows, so sub-cell drags need not repaint.
-  lazy var memory = InMemoryTerminalSession(
-    write: { [weak self] data in
-      // Preserve the Ghostty IO mailbox order for ordinary and tagged writes.
-      DispatchQueue.main.async { [weak self] in
-        guard let self, acceptsInput else { return }
-        busy = true
-        connection?.send(["op": "input", "data": data.base64EncodedString()])
-      }
+  // Its resize callback only reads columns and rows, so sub-cell drags need not repaint.
+  lazy var memory = state.makeMemory(
+    acknowledge: { [weak self] columns, rows, parsedOutput in
+      self?.acknowledge(columns: columns, rows: rows, parsedOutput: parsedOutput)
     },
-    resize: { [weak self, outputMirror] size in
-      // Ghostty has already resized the surface. Output received before the main actor runs this
-      // belongs to the new grid, so capture what the surface had parsed now.
-      let parsed = outputMirror.parsedOutput()
-      Task { @MainActor [weak self] in
-        self?.acknowledge(columns: Int(size.columns), rows: Int(size.rows), parsedOutput: parsed)
-      }
-    },
-    suppressesPixelOnlyResizes: true,
-    trackedPaste: { [weak self] id, bytes in
-      DispatchQueue.main.async { [weak self] in
-        guard let self, pendingPaste?.id == id, acceptsInput, let connection else { return }
-        switch connection.send(
-          ["op": "input", "data": bytes.base64EncodedString(), "inputID": String(id)],
-          rejectOversizedFrame: true
-        ) {
-        case .queued:
-          busy = true
-        case .tooLarge:
-          finishPaste(.tooLarge)
-        case .unavailable:
-          finishPaste(.outcomeUnknown)
-        }
-      }
-    }
-  )
+    finishPaste: { [weak self] in self?.finishPaste($0) })
 
   func trackPaste(
     start: (UInt64) -> Bool, onTimeout: @escaping () -> Void,
@@ -183,7 +163,12 @@ final class LocalServerTerminalSession {
     defer { startingPaste = false }
     nextPasteID += 1
     let id = nextPasteID
-    guard start(id), connection === stream, acceptsInput else { return false }
+    // Ghostty's IO thread can deliver the paste before `start` returns.
+    state.route.withLock { $0.pendingPasteID = id }
+    guard start(id), connection === stream, acceptsInput else {
+      state.route.withLock { $0.pendingPasteID = nil }
+      return false
+    }
     let timeout = Task { @MainActor [pasteAcknowledgementTimeout] in
       try? await Task.sleep(for: pasteAcknowledgementTimeout)
       guard !Task.isCancelled else { return }
@@ -197,6 +182,7 @@ final class LocalServerTerminalSession {
   private func finishPaste(_ acknowledgement: TerminalPasteAcknowledgement) {
     guard let pendingPaste else { return }
     self.pendingPaste = nil
+    state.route.withLock { $0.pendingPasteID = nil }
     pendingPaste.timeout.cancel()
     pendingPaste.finish(acknowledgement)
   }
@@ -217,8 +203,11 @@ final class LocalServerTerminalSession {
     self.cwd = cwd
     self.environment = environment
     self.detachedListTimeout = detachedListTimeout
+    _ = memory
     probeStatus()
   }
+
+  deinit { state.gate.release() }
 
   /// A pane that is not attached must still confirm a running job when closed. A failed probe keeps
   /// the current, conservative state.
@@ -247,7 +236,8 @@ final class LocalServerTerminalSession {
         // The server omits an empty `terminals` list.
         let terminals = reply["terminals"] as? [[String: Any]] ?? []
         let status = terminals.first(where: { $0["terminalID"] as? String == terminalID })
-        let running = status.map { ($0["pid"] as? Int ?? 0) > 0 && $0["exited"] as? Bool != true } ?? false
+        let running =
+          status.map { ($0["pid"] as? Int ?? 0) > 0 && $0["exited"] as? Bool != true } ?? false
         let busy = running && (status?["busy"] as? Bool ?? true)
         Task { @MainActor [weak self] in
           // A connect or disconnect since the probe began makes its reply stale; attach events are authoritative.
@@ -329,8 +319,12 @@ final class LocalServerTerminalSession {
     _ grid: Grid, claim: Bool = false, reportsOutputSequence: Bool = false,
     parsedOutput: ParsedOutput? = nil
   ) {
-    guard let connection, grid.columns > 0, grid.rows > 0, sizeOwner != false || claim else { return }
-    if !claim, sizeOwner != nil, proposedSize?.grid == grid, proposedSize?.cells == cellSize { return }
+    guard let connection, grid.columns > 0, grid.rows > 0, sizeOwner != false || claim else {
+      return
+    }
+    if !claim, sizeOwner != nil, proposedSize?.grid == grid, proposedSize?.cells == cellSize {
+      return
+    }
     proposedSize = (grid, cellSize)
     var request: [String: Any] = [
       "op": "resize", "cols": grid.columns, "rows": grid.rows,
@@ -338,26 +332,38 @@ final class LocalServerTerminalSession {
     ]
     if claim { request["claim"] = true }
     // Output queued or being parsed may land on either side of the surface's resize.
-    if reportsOutputSequence, let sequence = (parsedOutput ?? outputMirror.parsedOutput()).sequence {
+    if reportsOutputSequence, let sequence = (parsedOutput ?? outputMirror.parsedOutput()).sequence
+    {
       request["outputSequence"] = sequence
     }
     connection.send(request)
   }
 
-  private func statusRequest() -> [String: Any] {
-    // Repair once the owner's grid settles. Older servers answer with status as usual.
-    guard let snapshot = resizeSnapshot, let sendAfter = snapshot.sendAfter,
-      ContinuousClock.now >= sendAfter, requestedGrid == snapshot.grid, acknowledgedGrid == snapshot.grid
-    else { return ["op": "status"] }
+  /// Repair once the owner's grid settles. Older servers answer with status as usual.
+  private func sendResizeSnapshotRequestIfDue() -> Bool {
+    guard receivedSnapshot, let connection, let snapshot = resizeSnapshot,
+      let sendAfter = snapshot.sendAfter, ContinuousClock.now >= sendAfter,
+      requestedGrid == snapshot.grid, acknowledgedGrid == snapshot.grid
+    else { return false }
     resizeSnapshot?.sendAfter = nil
-    return [
+    connection.send([
       "op": "status", "resizeSnapshotID": snapshot.id,
       "cols": snapshot.grid.columns, "rows": snapshot.grid.rows,
-    ]
+    ])
+    return true
   }
 
+  /// Checks only while a repair is pending: every other status change is pushed by the server.
   private func scheduleResizeSnapshot(for grid: Grid) {
     resizeSnapshot = (UUID().uuidString, grid, .now + .milliseconds(250))
+    resizeSnapshotTask?.cancel()
+    resizeSnapshotTask = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled, let self, resizeSnapshot?.sendAfter != nil else { return }
+        if sendResizeSnapshotRequestIfDue() { return }
+      }
+    }
   }
 
   func detachSurface() {
@@ -480,20 +486,33 @@ final class LocalServerTerminalSession {
       let expectedGeneration = generation
       connection = client
       supportsInputAcknowledgements = supportsAcknowledgements
-      queryFilter = LocalServerQueryFilter()
+      let filter = LocalServerQueryFilter()
+      state.route.withLock { $0.filter = filter }
       receivedSnapshot = false
+      let epoch = state.gate.currentEpoch
       client.start(
-        receive: { [weak self] line in
-          // Backpressure the reader until AppKit consumes this event, instead of enqueueing unlimited Tasks.
-          let delivered = DispatchSemaphore(value: 0)
-          Task { @MainActor [weak self] in
-            guard let self, generation == expectedGeneration else {
-              delivered.signal()
-              return
-            }
-            receive(line) { delivered.signal() }
-          }
-          delivered.wait()
+        receive: { [weak self, state] line in
+          // Parsing and plain output stay on the reader. Everything else waits for the main actor,
+          // which also holds the reader back until AppKit consumes the event.
+          state.ingest(
+            line, generation: expectedGeneration, filter: filter, epoch: epoch,
+            workingDirectories: { directories in
+              DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                  guard let self, self.generation == expectedGeneration else { return }
+                  for directory in directories { self.onForwardedWorkingDirectory?(directory) }
+                }
+              }
+            },
+            mainActor: { frame, delivered in
+              Task { @MainActor [weak self] in
+                guard let self, generation == expectedGeneration else {
+                  delivered()
+                  return
+                }
+                receive(frame, delivered: delivered)
+              }
+            })
         },
         ended: { [weak self] in
           Task { @MainActor [weak self] in
@@ -568,19 +587,8 @@ final class LocalServerTerminalSession {
       if !serverConnection.isLocal { watchForwardedReplies(generation: expectedGeneration) }
       client.send(request)
       statusTask?.cancel()
-      statusTask = Task { @MainActor [weak self] in
-        while !Task.isCancelled {
-          try? await Task.sleep(for: .milliseconds(250))
-          guard !Task.isCancelled, let self, generation == expectedGeneration else { return }
-          // Status requires an attached terminal; a failed attach would answer every poll with an error.
-          guard receivedSnapshot else { continue }
-          if !serverConnection.isLocal {
-            guard !awaitingStatus else { continue }
-            awaitingStatus = true
-          }
-          connection?.send(statusRequest())
-        }
-      }
+      statusTask = nil
+      if !serverConnection.isLocal { startForwardedHeartbeat(generation: expectedGeneration) }
     } catch {
       guard !Task.isCancelled, startupToken == token else { return }
       if serverConnection.isLocal {
@@ -590,6 +598,27 @@ final class LocalServerTerminalSession {
         forwardedStatus = .updateRequired
       } else {
         forwardedConnectionEnded()
+      }
+    }
+  }
+
+  /// The server pushes status when anything changes, so a quiet forwarded stream asks only to
+  /// prove the peer still answers. A local socket reports its own loss.
+  private func startForwardedHeartbeat(generation expectedGeneration: Int) {
+    // Silent for a quarter of the deadline is long enough to ask; checking every eighth keeps the
+    // request well inside it.
+    let silence = forwardedReplyTimeout / 4
+    let tick = forwardedReplyTimeout / 8
+    statusTask = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: tick)
+        guard !Task.isCancelled, let self, generation == expectedGeneration else { return }
+        // Status requires an attached terminal; a failed attach would answer with an error.
+        guard receivedSnapshot, !awaitingStatus, let deadline = forwardedDeadline,
+          ContinuousClock.now >= deadline - forwardedReplyTimeout + silence
+        else { continue }
+        awaitingStatus = true
+        connection?.send(["op": "status"])
       }
     }
   }
@@ -637,6 +666,9 @@ final class LocalServerTerminalSession {
     connectionTask = nil
     statusTask?.cancel()
     statusTask = nil
+    resizeSnapshotTask?.cancel()
+    resizeSnapshotTask = nil
+    state.gate.release()
     forwardedDeadlineTask?.cancel()
     forwardedDeadlineTask = nil
     forwardedDeadline = nil
@@ -657,6 +689,8 @@ final class LocalServerTerminalSession {
   private func resetSizeOwnership() {
     finishWaitingForGrid(deliver: false)
     resizeSnapshot = nil
+    resizeSnapshotTask?.cancel()
+    resizeSnapshotTask = nil
     gridWaitBypassedFor = nil
     sizeOwner = nil
     proposedSize = nil
@@ -678,11 +712,18 @@ final class LocalServerTerminalSession {
   }
 
   func receive(_ line: Data, delivered: @escaping () -> Void = {}) {
+    guard let frame = LocalServerFrame(line) else {
+      delivered()
+      return
+    }
+    receive(frame, delivered: delivered)
+  }
+
+  private func receive(_ frame: LocalServerFrame, delivered: @escaping () -> Void) {
     var deferred = false
     defer { if !deferred { delivered() } }
-    guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-      let type = event["type"] as? String
-    else { return }
+    let event = frame.event
+    let type = frame.type
     if type == "inputAck" || (type == "error" && event["inputID"] != nil) {
       if let pendingPaste, event["inputID"] as? String == String(pendingPaste.id) {
         finishPaste(type == "inputAck" ? .delivered : .outcomeUnknown)
@@ -698,7 +739,8 @@ final class LocalServerTerminalSession {
         guard let snapshot = resizeSnapshot, snapshot.id == id, snapshot.sendAfter == nil,
           sizeOwner == true, event["sizeOwner"] as? Bool == true,
           requestedGrid == snapshot.grid, acknowledgedGrid == snapshot.grid,
-          event["cols"] as? Int == snapshot.grid.columns, event["rows"] as? Int == snapshot.grid.rows
+          event["cols"] as? Int == snapshot.grid.columns,
+          event["rows"] as? Int == snapshot.grid.rows
         else { return }
         resizeSnapshot = nil
       }
@@ -798,7 +840,7 @@ final class LocalServerTerminalSession {
         onPresentationGridChanged()
       }
     }
-    if (wasFollowing || presentationGrid != nil), onPresentationGridChanged != nil,
+    if wasFollowing || presentationGrid != nil, onPresentationGridChanged != nil,
       let expectedGrid = presentationGrid ?? requestedGrid, acknowledgedGrid != expectedGrid,
       gridWaitBypassedFor != expectedGrid
     {
@@ -815,14 +857,17 @@ final class LocalServerTerminalSession {
           delivered()
         }
       }
-      waitingForGrid = (expectedGrid, timeout, { [weak self] ready in
-        if ready, let self {
-          // Keep subsequent frames moving while this grid remains unresolved.
-          if acknowledgedGrid != expectedGrid { gridWaitBypassedFor = expectedGrid }
-          receiveOutput(event, type: type)
+      waitingForGrid = (
+        expectedGrid, timeout,
+        { [weak self] ready in
+          if ready, let self {
+            // Keep subsequent frames moving while this grid remains unresolved.
+            if acknowledgedGrid != expectedGrid { gridWaitBypassedFor = expectedGrid }
+            receiveOutput(event, type: type)
+          }
+          delivered()
         }
-        delivered()
-      })
+      )
       return
     }
     receiveOutput(event, type: type)
@@ -862,9 +907,10 @@ final class LocalServerTerminalSession {
       return
     }
     // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
-    if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
+    let filter = state.route.withLock { $0.filter }
+    if type == "snapshot" { filter.reset() }
     feed(
-      queryFilter.receive(data, reportWorkingDirectory: onForwardedWorkingDirectory),
+      filter.receive(data, reportWorkingDirectory: onForwardedWorkingDirectory),
       isSnapshot: type == "snapshot")
     // After the feed: a resize callback on the surface's thread must never see a sequence
     // whose bytes are not yet queued as unparsed output.

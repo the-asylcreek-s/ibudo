@@ -450,6 +450,65 @@ struct PerServerConnectionTests {
     #expect(directories == ["file://host/current"])
   }
 
+  /// The server pushes status when something changes. An attached session sends no status request
+  /// while the stream is healthy: the old poll asked every 250 ms, from every pane.
+  @MainActor
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)), arguments: [true, false])
+  func busyFlipsArriveAsPushedFramesWithoutPolling(local: Bool) async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let connection: ServerConnection =
+      local
+      ? .local(LocalServerService(socketPath: peer.socket.path, start: { ("fixture", false) }))
+      : .forwarded(peer.endpoint)
+    let session = LocalServerTerminalSession(
+      serverConnection: connection, terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    if local {
+      let listFD = try await peer.accept()
+      defer { close(listFD) }
+      try #require(try await readFrame(listFD)?.op == "list")
+      try send(["type": "list"], to: listFD)
+      #expect(try await readFrame(listFD) == nil)
+    } else {
+      try await peer.finishDetachedList()
+    }
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 0, heightPixels: 0, cellWidthPixels: 0,
+        cellHeightPixels: 0))
+    session.acknowledge(columns: 80, rows: 24)
+    if !local { try await peer.answerInfo() }
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    if !local { try await peer.answerHello(fd) }
+    #expect(try await readFrame(fd)?.op == "attach")
+
+    func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+      for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+      #expect(condition())
+    }
+    let status: [String: Any] = ["sizeOwner": true, "cols": 80, "rows": 24, "pid": 42]
+    try send(status.merging(["type": "snapshot", "data": "", "busy": false]) { $1 }, to: fd)
+    try await waitUntil { session.acceptsInput && !session.busy }
+    // Longer than two ticks of the old poll.
+    #expect(await !hasIncomingFrame(fd, within: 600))
+
+    try send(status.merging(["type": "status", "busy": true]) { $1 }, to: fd)
+    try await waitUntil { session.busy }
+    // Output carries busy too, and the session follows it.
+    try send(["type": "output", "data": "eA==", "busy": false, "pid": 42], to: fd)
+    try await waitUntil { !session.busy }
+    try send(["type": "output", "data": "eA==", "busy": true, "pid": 42], to: fd)
+    try await waitUntil { session.busy }
+    #expect(await !hasIncomingFrame(fd, within: 50))
+  }
+
   @MainActor
   @Test func serverWithoutHostDefaultsRefusesAttach() async throws {
     let peer = try ForwardedPeer()
@@ -519,7 +578,8 @@ struct PerServerConnectionTests {
     #expect(replacement.recreate == true)
     #expect(replacement.hostDefaults == true)
     try send(["type": "snapshot", "data": "", "pid": 42], to: replacementFD)
-    #expect(try await readFrame(replacementFD)?.op == "status")
+    // The server pushes status itself, so nothing answers the snapshot; wait for the viewer to take it.
+    for _ in 0..<500 where !session.acceptsInput { try await Task.sleep(for: .milliseconds(5)) }
     #expect(session.acceptsInput)
   }
 
@@ -768,4 +828,14 @@ private func send(_ object: [String: Any], to fd: Int32) throws {
   let frame = try JSONSerialization.data(withJSONObject: object) + Data([10])
   let count = frame.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
   try #require(count == frame.count)
+}
+
+/// Waits off the main actor, so other tests' main-actor work is not held up.
+private func hasIncomingFrame(_ fd: Int32, within milliseconds: Int32) async -> Bool {
+  await withCheckedContinuation { continuation in
+    DispatchQueue.global().async {
+      var ready = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+      continuation.resume(returning: poll(&ready, 1, milliseconds) > 0)
+    }
+  }
 }

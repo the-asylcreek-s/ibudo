@@ -484,6 +484,75 @@ struct SSHCapabilityProcessSwiftPMTests {
     #expect(observation.signalCount == signalsBeforeCancellation)
   }
 
+  @Test(.timeLimit(.minutes(1))) func idleReadsWakeOnDataInsteadOfPolling() async throws {
+    let process = try await SSHCapabilityProcessAdapter().startStreaming(
+      SSHCapabilityStreamingProcessInvocation(
+        executablePath: "/bin/sh",
+        arguments: ["-c", "sleep 0.3; printf a; sleep 0.3; printf b"],
+        environment: [:],
+        identity: identity(.primary),
+        handshakeDeadline: .seconds(2)
+      ))
+    #expect(process.acceptHandshake())
+    var data = Data()
+    while data.count < 2, let chunk = try await process.read(maxBytes: 16) { data.append(chunk) }
+    #expect(String(decoding: data, as: UTF8.self) == "ab")
+    // Polling every 5 ms would have read about 120 times while the child slept.
+    #expect(process.stdoutReadCallCountForTesting <= 10)
+    #expect(try await process.read(maxBytes: 16) == nil)
+    _ = await process.wait()
+  }
+
+  @Test(.timeLimit(.minutes(1))) func cancellingAReadWaitingForDataThrowsAndReleasesTheDescriptor()
+    async throws
+  {
+    let process = try await SSHCapabilityProcessAdapter(terminationGrace: .milliseconds(50))
+      .startStreaming(
+        SSHCapabilityStreamingProcessInvocation(
+          executablePath: "/bin/sleep",
+          arguments: ["5"],
+          environment: [:],
+          identity: identity(.primary),
+          handshakeDeadline: .seconds(2)
+        ))
+    #expect(process.acceptHandshake())
+    let read = Task { try await process.read(maxBytes: 1) }
+    // Parked on the empty pipe: the first read found nothing to take.
+    for _ in 0..<400 where process.stdoutReadCallCountForTesting == 0 {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try await Task.sleep(for: .milliseconds(50))
+    read.cancel()
+    await #expect(throws: CancellationError.self) { try await read.value }
+    process.cancel()
+    let result = await process.wait()
+    #expect(result.cancelled)
+    #expect(process.stdoutCloseSucceededForTesting)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func waitUntilExitReturnsOnExitOrAtTheDeadline() async throws {
+    let process = try await SSHCapabilityProcessAdapter(terminationGrace: .milliseconds(50))
+      .startStreaming(
+        SSHCapabilityStreamingProcessInvocation(
+          executablePath: "/bin/sleep",
+          arguments: ["5"],
+          environment: [:],
+          identity: identity(.primary),
+          handshakeDeadline: .seconds(2)
+        ))
+    #expect(process.acceptHandshake())
+    #expect(await process.waitUntilExit(before: .now + .milliseconds(100)) == false)
+
+    let waiting = Task { await process.waitUntilExit(before: .now + .seconds(30)) }
+    let results = Task { await process.wait() }
+    try await Task.sleep(for: .milliseconds(50))
+    process.cancel()
+    #expect(await waiting.value)
+    #expect((await results.value).cancelled)
+    // A process that already ended answers at once, however far the deadline is.
+    #expect(await process.waitUntilExit(before: .now + .seconds(30)))
+  }
+
   private func readLine(from process: SSHCapabilityStreamingProcess) async throws -> String {
     var data = Data()
     while !data.contains(10) {

@@ -2,102 +2,179 @@ import Foundation
 
 /// Canonical parser boundary: the headless Ghostty parser answers these queries, so
 /// the native presentation parser must not answer them a second time.
-final class LocalServerQueryFilter {
-    private var pending = [UInt8]()
-    private(set) var filteredQueries = 0
-    private(set) var overflowCount = 0
-    private let limit = 65_536
+///
+/// Matches raw bytes, so plain text and ordinary escape sequences allocate nothing per sequence.
+/// Not thread safe; the owner serialises calls.
+final class LocalServerQueryFilter: @unchecked Sendable {
+  private var pending = [UInt8]()
+  private(set) var filteredQueries = 0
+  private(set) var overflowCount = 0
+  private let limit = 65_536
 
-    func receive(_ data: Data, reportWorkingDirectory: ((String) -> Void)? = nil) -> Data {
-        pending.append(contentsOf: data)
-        var result = Data()
-        var cursor = 0
-        while cursor < pending.count {
-            guard pending[cursor] == 0x1b else {
-                let next = pending[cursor...].firstIndex(of: 0x1b) ?? pending.count
-                result.append(contentsOf: pending[cursor..<next])
-                cursor = next
-                continue
-            }
-            guard cursor + 1 < pending.count else { break }
-            let kind = pending[cursor + 1]
-            var end: Int?
-            switch kind {
-            case 0x5b: // CSI ends at its final byte.
-                var index = cursor + 2
-                while index < pending.count {
-                    if (0x40...0x7e).contains(pending[index]) { end = index + 1; break }
-                    index += 1
-                }
-            case 0x5d, 0x50, 0x58, 0x5e, 0x5f: // OSC, DCS, SOS, PM, APC strings.
-                var index = cursor + 2
-                while index < pending.count {
-                    if kind == 0x5d && pending[index] == 0x07 { end = index + 1; break }
-                    if pending[index] == 0x1b && index + 1 < pending.count && pending[index + 1] == 0x5c {
-                        end = index + 2
-                        break
-                    }
-                    index += 1
-                }
-            default:
-                end = cursor + 2
-            }
-            guard let end else {
-                if pending.count - cursor > limit {
-                    // Preserve bytes instead of silently discarding an unbounded string.
-                    overflowCount += 1
-                    result.append(contentsOf: pending[cursor...])
-                    cursor = pending.count
-                }
-                break
-            }
-            // Only CSI reports can be queries; SGR and cursor movement dominate output.
-            if kind == 0x5b, ![UInt8(0x6e), 0x63, 0x74, 0x70, 0x71, 0x75].contains(pending[end - 1]) {
-                result.append(contentsOf: pending[cursor..<end])
-                cursor = end
-                continue
-            }
-            let sequence = Array(pending[cursor..<end])
-            if let reportWorkingDirectory, kind == 0x5d,
-               sequence.dropFirst(2).starts(with: [0x37, 0x3b]) { // OSC 7;
-                let terminatorLength = sequence.last == 0x07 ? 1 : 2
-                reportWorkingDirectory(
-                    String(decoding: sequence.dropFirst(4).dropLast(terminatorLength), as: UTF8.self)
-                )
-            }
-            if isHandledQuery(sequence) {
-                filteredQueries += 1
-            } else {
-                result.append(contentsOf: sequence)
-            }
-            cursor = end
-        }
-        pending.removeFirst(cursor)
-        return result
-    }
+  /// A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
+  func reset() {
+    pending.removeAll()
+    filteredQueries = 0
+    overflowCount = 0
+  }
 
-    private func isHandledQuery(_ bytes: [UInt8]) -> Bool {
-        guard bytes.count >= 3 else { return false }
-        let content = String(decoding: bytes.dropFirst(2), as: UTF8.self)
-        switch bytes[1] {
-        case 0x5b:
-            guard let final = bytes.last else { return false }
-            if [UInt8(0x6e), 0x63, 0x74].contains(final) { return true } // DSR, DA, window reports.
-            return content.hasSuffix("$p") || (content.hasPrefix(">") && final == 0x71)
-                || (content.hasPrefix("?") && final == 0x75)
-        case 0x5d:
-            let payload = content.replacingOccurrences(of: "\u{1b}\\", with: "")
-                .replacingOccurrences(of: "\u{07}", with: "")
-            let pieces = payload.split(separator: ";", omittingEmptySubsequences: false)
-            let colorOperations: Set<String> = ["4", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"]
-            if pieces.first == "52" { // The server denies clipboard reads with an empty reply.
-                return pieces.count == 3 && pieces[1].utf8.count <= 1 && pieces[2] == "?"
-            }
-            return pieces.first.map { colorOperations.contains(String($0)) } == true && pieces.contains("?")
-        case 0x50:
-            return content.hasPrefix("$q") || content.hasPrefix("+q")
-        default:
-            return false
-        }
+  func receive(_ data: Data, reportWorkingDirectory: ((String) -> Void)? = nil) -> Data {
+    guard pending.isEmpty else {
+      pending.append(contentsOf: data)
+      let (output, consumed) = pending.withUnsafeBufferPointer {
+        let (output, consumed) = process($0, reportWorkingDirectory: reportWorkingDirectory)
+        return (output ?? Data(UnsafeBufferPointer(rebasing: $0[..<consumed])), consumed)
+      }
+      pending.removeFirst(consumed)
+      return output
     }
+    // Common case: nothing carried over, so the chunk is scanned in place and only an
+    // unfinished tail is copied. A chunk with nothing to drop is returned as is.
+    let (output, consumed) = data.withUnsafeBytes { raw in
+      process(raw.bindMemory(to: UInt8.self), reportWorkingDirectory: reportWorkingDirectory)
+    }
+    if consumed < data.count { pending.append(contentsOf: data.suffix(data.count - consumed)) }
+    return output ?? (consumed == data.count ? data : data.prefix(consumed))
+  }
+
+  /// Returns the kept bytes, or `nil` when the bytes before `consumed` are all kept as they are.
+  private func process(
+    _ bytes: UnsafeBufferPointer<UInt8>, reportWorkingDirectory: ((String) -> Void)?
+  ) -> (output: Data?, consumed: Int) {
+    var result: Data?
+    var kept = 0  // Start of the run of bytes not yet copied to `result`.
+    var cursor = 0
+    let count = bytes.count
+    func drop(from start: Int, to end: Int) {
+      if result == nil { result = Data(capacity: count) }
+      result?.append(UnsafeBufferPointer(rebasing: bytes[kept..<start]))
+      kept = end
+    }
+    while cursor < count {
+      guard bytes[cursor] == 0x1b else {
+        guard let base = bytes.baseAddress,
+          let next = memchr(base + cursor, 0x1b, count - cursor)
+        else {
+          cursor = count
+          break
+        }
+        cursor = UnsafePointer<UInt8>(next.assumingMemoryBound(to: UInt8.self)) - base
+        continue
+      }
+      guard cursor + 1 < count else { break }
+      let kind = bytes[cursor + 1]
+      var end: Int?
+      switch kind {
+      case 0x5b:  // CSI ends at its final byte.
+        var index = cursor + 2
+        while index < count {
+          if (0x40...0x7e).contains(bytes[index]) {
+            end = index + 1
+            break
+          }
+          index += 1
+        }
+      case 0x5d, 0x50, 0x58, 0x5e, 0x5f:  // OSC, DCS, SOS, PM, APC strings.
+        var index = cursor + 2
+        while index < count {
+          if kind == 0x5d && bytes[index] == 0x07 {
+            end = index + 1
+            break
+          }
+          if bytes[index] == 0x1b && index + 1 < count && bytes[index + 1] == 0x5c {
+            end = index + 2
+            break
+          }
+          index += 1
+        }
+      default:
+        end = cursor + 2
+      }
+      guard let end else {
+        if count - cursor > limit {
+          // Preserve bytes instead of silently discarding an unbounded string.
+          overflowCount += 1
+          cursor = count
+        }
+        break
+      }
+      let sequence = UnsafeBufferPointer(rebasing: bytes[cursor..<end])
+      // Only CSI reports can be queries; SGR and cursor movement dominate output.
+      if kind == 0x5b, !Self.queryFinals.contains(sequence[sequence.count - 1]) {
+        cursor = end
+        continue
+      }
+      if let reportWorkingDirectory, kind == 0x5d, sequence.count >= 4, sequence[2] == 0x37,
+        sequence[3] == 0x3b  // OSC 7;
+      {
+        let terminatorLength = sequence[sequence.count - 1] == 0x07 ? 1 : 2
+        reportWorkingDirectory(
+          String(
+            decoding: UnsafeBufferPointer(
+              rebasing: sequence[4..<max(4, sequence.count - terminatorLength)]),
+            as: UTF8.self))
+      }
+      if Self.isHandledQuery(sequence) {
+        filteredQueries += 1
+        drop(from: cursor, to: end)
+      }
+      cursor = end
+    }
+    guard let result else { return (nil, cursor) }
+    var output = result
+    output.append(UnsafeBufferPointer(rebasing: bytes[kept..<cursor]))
+    return (output, cursor)
+  }
+
+  private static let queryFinals: Set<UInt8> = [0x6e, 0x63, 0x74, 0x70, 0x71, 0x75]  // n c t p q u
+
+  private static func isHandledQuery(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+    guard bytes.count >= 3 else { return false }
+    switch bytes[1] {
+    case 0x5b:
+      let final = bytes[bytes.count - 1]
+      if final == 0x6e || final == 0x63 || final == 0x74 { return true }  // DSR, DA, window reports.
+      let content = bytes[2...]
+      if final == 0x70, bytes.count >= 4, bytes[bytes.count - 2] == 0x24 { return true }  // $p
+      return (content.first == 0x3e && final == 0x71) || (content.first == 0x3f && final == 0x75)
+    case 0x5d:
+      let terminator = bytes[bytes.count - 1] == 0x07 ? 1 : 2
+      guard bytes.count - terminator >= 2 else { return false }
+      return isHandledOSC(UnsafeBufferPointer(rebasing: bytes[2..<(bytes.count - terminator)]))
+    case 0x50:
+      // DECRQSS and XTGETTCAP requests.
+      return bytes.count >= 4 && (bytes[2] == 0x24 || bytes[2] == 0x2b) && bytes[3] == 0x71
+    default:
+      return false
+    }
+  }
+
+  /// `payload` is an OSC body without its introducer or terminator.
+  private static func isHandledOSC(_ payload: UnsafeBufferPointer<UInt8>) -> Bool {
+    var separators: [Int] = []
+    for (index, byte) in payload.enumerated() where byte == 0x3b { separators.append(index) }
+    let firstEnd = separators.first ?? payload.count
+    let first = payload[0..<firstEnd]
+    if first.elementsEqual([0x35, 0x32]) {  // The server denies clipboard reads with an empty reply.
+      guard separators.count == 2 else { return false }
+      return separators[1] - separators[0] - 1 <= 1 && payload.count - separators[1] - 1 == 1
+        && payload[payload.count - 1] == 0x3f
+    }
+    guard isColorOperation(first) else { return false }
+    var pieceStart = 0
+    for boundary in separators + [payload.count] {
+      if boundary - pieceStart == 1, payload[pieceStart] == 0x3f { return true }
+      pieceStart = boundary + 1
+    }
+    return false
+  }
+
+  /// OSC 4 and 10-19, without leading zeros.
+  private static func isColorOperation(_ digits: Slice<UnsafeBufferPointer<UInt8>>) -> Bool {
+    switch digits.count {
+    case 1: return digits.first == 0x34
+    case 2: return digits.first == 0x31 && (0x30...0x39).contains(digits[digits.startIndex + 1])
+    default: return false
+    }
+  }
 }

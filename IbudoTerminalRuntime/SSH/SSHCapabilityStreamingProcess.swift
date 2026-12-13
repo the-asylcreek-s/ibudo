@@ -87,6 +87,14 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
   private var handshakeDeadlineExpired = false
   private var cancelled = false
   private var result: SSHCapabilityProcessResult?
+  private typealias ResultWaiter = CheckedContinuation<SSHCapabilityProcessResult, Never>
+  private typealias ExitWaiter = (
+    continuation: CheckedContinuation<Bool, Never>, timeout: Task<Void, Never>
+  )
+  private var resultWaiters: [ResultWaiter] = []
+  private var exitWaiters: [UUID: ExitWaiter] = [:]
+  /// Signalled when the child exits or the monitor must re-check its state.
+  private let monitorWake = DispatchSemaphore(value: 0)
 
   #if DEBUG
     var stdoutCloseSucceededForTesting: Bool { stdout.closeSucceeded }
@@ -165,28 +173,69 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
       if shouldSignal { cancelled = true }
       return shouldSignal
     }
-    if shouldSignal { ownership.cancel() }
+    if shouldSignal {
+      ownership.cancel()
+      monitorWake.signal()
+    }
   }
 
   func wait() async -> SSHCapabilityProcessResult {
-    while true {
-      if let result = lock.withLock({ self.result }) { return result }
-      try? await Task.sleep(for: .milliseconds(10))
+    await withCheckedContinuation { continuation in
+      lock.lock()
+      if let result {
+        lock.unlock()
+        continuation.resume(returning: result)
+      } else {
+        resultWaiters.append(continuation)
+        lock.unlock()
+      }
     }
   }
 
   func waitUntilExit(before deadline: ContinuousClock.Instant) async -> Bool {
-    while ContinuousClock.now < deadline {
-      if lock.withLock({ result != nil }) { return true }
-      try? await Task.sleep(for: .milliseconds(10))
+    let id = UUID()
+    return await withCheckedContinuation { continuation in
+      lock.lock()
+      if result != nil {
+        lock.unlock()
+        continuation.resume(returning: true)
+        return
+      }
+      let timeout = Task { [weak self] in
+        try? await Task.sleep(until: deadline, clock: .continuous)
+        guard let self, let waiter = lock.withLock({ exitWaiters.removeValue(forKey: id) }) else {
+          return
+        }
+        waiter.continuation.resume(returning: false)
+      }
+      exitWaiters[id] = (continuation, timeout)
+      lock.unlock()
     }
-    return lock.withLock { result != nil }
+  }
+
+  /// How long the monitor may sleep: until the handshake deadline while it is still open.
+  /// Requires `lock`.
+  private func monitorTimeout() -> DispatchTime {
+    guard !handshakeAccepted else { return .distantFuture }
+    let remaining = ContinuousClock.now.duration(to: handshakeDeadline)
+    let nanoseconds =
+      max(0, remaining.components.seconds) * 1_000_000_000
+      + max(0, remaining.components.attoseconds / 1_000_000_000)
+    return .now() + .nanoseconds(Int(min(nanoseconds, Int64(Int32.max) * 1_000_000_000)))
   }
 
   private func monitor() {
     var status: Int32 = 0
     var reaped = false
     var didTimeOut = false
+    // The exit notification replaces polling `waitpid`. Registration finishes asynchronously, so
+    // its completion wakes the loop once more to catch a child that exited before it.
+    let exitSource = DispatchSource.makeProcessSource(
+      identifier: spawned.pid, eventMask: .exit, queue: .global(qos: .utility))
+    exitSource.setRegistrationHandler { [monitorWake] in monitorWake.signal() }
+    exitSource.setEventHandler { [monitorWake] in monitorWake.signal() }
+    exitSource.resume()
+    defer { exitSource.cancel() }
     while !reaped {
       let waited = waitpid(spawned.pid, &status, WNOHANG)
       if waited == spawned.pid {
@@ -194,6 +243,7 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
         break
       }
       if waited == -1, errno != EINTR { break }
+      var timeout = DispatchTime.distantFuture
       let shouldStop: Bool = lock.withLock {
         if cancelled { return true }
         if handshakeDeadlineExpired {
@@ -201,6 +251,7 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
           return true
         }
         guard !handshakeAccepted, result == nil, ContinuousClock.now >= handshakeDeadline else {
+          timeout = monitorTimeout()
           return false
         }
         handshakeDeadlineExpired = true
@@ -210,8 +261,10 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
         return true
       }
       if shouldStop { break }
-      usleep(10_000)
+      _ = monitorWake.wait(timeout: timeout)
     }
+    // A deadline decision may have killed the child before this loop saw it.
+    if lock.withLock({ handshakeDeadlineExpired }) { didTimeOut = true }
     let groupTerminated = SSHCapabilityProcessAdapter.terminateOwnedGroup(
       spawned.pid,
       grace: terminationGrace,
@@ -230,23 +283,34 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
       close(spawned.stderrRead)
     }
     let stderr = stderrCollector.result
-    lock.withLock {
-      if result == nil {
-        result = SSHCapabilityProcessResult(
-          identity: identity,
-          stdout: Data(),
-          stderr: stderr.data,
-          exitCode: SSHCapabilityProcessAdapter.exitCode(status, reaped: reaped),
-          timedOut: didTimeOut,
-          cancelled: cancelled,
-          stdoutTruncated: false,
-          stderrTruncated: stderr.truncated,
-          processID: spawned.pid,
-          processGroupID: spawned.pid,
-          wasReaped: reaped,
-          processGroupTerminated: groupTerminated
-        )
+    let finished: (SSHCapabilityProcessResult, [ResultWaiter], [ExitWaiter])? = lock.withLock {
+      guard result == nil else { return nil }
+      let value = SSHCapabilityProcessResult(
+        identity: identity,
+        stdout: Data(),
+        stderr: stderr.data,
+        exitCode: SSHCapabilityProcessAdapter.exitCode(status, reaped: reaped),
+        timedOut: didTimeOut,
+        cancelled: cancelled,
+        stdoutTruncated: false,
+        stderrTruncated: stderr.truncated,
+        processID: spawned.pid,
+        processGroupID: spawned.pid,
+        wasReaped: reaped,
+        processGroupTerminated: groupTerminated
+      )
+      result = value
+      defer {
+        resultWaiters = []
+        exitWaiters = [:]
       }
+      return (value, resultWaiters, Array(exitWaiters.values))
+    }
+    guard let (value, resultWaiters, exitWaiters) = finished else { return }
+    for waiter in resultWaiters { waiter.resume(returning: value) }
+    for waiter in exitWaiters {
+      waiter.timeout.cancel()
+      waiter.continuation.resume(returning: true)
     }
   }
 }
@@ -259,6 +323,7 @@ private final class SSHCapabilityStreamingStdout: @unchecked Sendable {
   private var terminalCloseRequested = false
   private var closeResult: Int32?
   private var readCalls = 0
+  private var waiters: [ObjectIdentifier: SSHCapabilityReadReadiness] = [:]
 
   var closeSucceeded: Bool {
     condition.lock()
@@ -285,6 +350,7 @@ private final class SSHCapabilityStreamingStdout: @unchecked Sendable {
     defer { finishRead() }
 
     var buffer = [UInt8](repeating: 0, count: maxBytes)
+    var closing = false
     while true {
       try Task.checkCancellation()
       try await beforeRead()
@@ -295,7 +361,17 @@ private final class SSHCapabilityStreamingStdout: @unchecked Sendable {
       if count == 0 { return nil }
       if errno == EINTR { continue }
       if errno == EAGAIN || errno == EWOULDBLOCK {
-        try await Task.sleep(for: .milliseconds(5))
+        // The pipe is empty and its writers are gone once the process group is terminated.
+        if closing { return nil }
+        // Wait for data without polling. A FIFO's kqueue never reports the writer closing, so the
+        // terminal close wakes this wait for one last read instead.
+        let readiness = SSHCapabilityReadReadiness()
+        guard addWaiter(readiness) else {
+          closing = true
+          continue
+        }
+        defer { removeWaiter(readiness) }
+        try await readiness.wait(on: descriptor)
         continue
       }
       throw SSHCapabilityStreamingProcessError.processEnded
@@ -313,6 +389,10 @@ private final class SSHCapabilityStreamingStdout: @unchecked Sendable {
   func closeAtTerminal() {
     condition.lock()
     terminalCloseRequested = true
+    let parked = Array(waiters.values)
+    condition.unlock()
+    for readiness in parked { readiness.wake() }
+    condition.lock()
     while activeReads > 0 { condition.wait() }
     let descriptor = descriptor
     self.descriptor = nil
@@ -322,6 +402,21 @@ private final class SSHCapabilityStreamingStdout: @unchecked Sendable {
     condition.lock()
     closeResult = result
     condition.broadcast()
+    condition.unlock()
+  }
+
+  /// `false` once the terminal close has been requested.
+  private func addWaiter(_ readiness: SSHCapabilityReadReadiness) -> Bool {
+    condition.lock()
+    defer { condition.unlock() }
+    guard !terminalCloseRequested else { return false }
+    waiters[ObjectIdentifier(readiness)] = readiness
+    return true
+  }
+
+  private func removeWaiter(_ readiness: SSHCapabilityReadReadiness) {
+    condition.lock()
+    waiters[ObjectIdentifier(readiness)] = nil
     condition.unlock()
   }
 
@@ -350,7 +445,9 @@ private final class SSHCapabilityStreamingStdin: @unchecked Sendable {
   func write(_ data: Data, progress: @escaping @Sendable (Int) -> Void = { _ in }) async throws {
     try Task.checkCancellation()
     try await withCheckedThrowingContinuation { continuation in
-      queue.async { continuation.resume(with: Result { try self.writeSynchronously(data, progress: progress) }) }
+      queue.async {
+        continuation.resume(with: Result { try self.writeSynchronously(data, progress: progress) })
+      }
     }
   }
 
@@ -389,5 +486,57 @@ private final class SSHCapabilityStreamingStdin: @unchecked Sendable {
     guard let descriptor else { return }
     self.descriptor = nil
     Darwin.close(descriptor)
+  }
+}
+
+/// One wait for a descriptor to become readable, or hit EOF. The descriptor stays in use until the
+/// dispatch source's cancel handler has run, so the caller may close it as soon as this returns.
+private final class SSHCapabilityReadReadiness: @unchecked Sendable {
+  private let lock = NSLock()
+  private var source: DispatchSourceRead?
+  private var continuation: CheckedContinuation<Void, Error>?
+  private var outcome: Result<Void, Error>?
+
+  func wait(on descriptor: Int32) async throws {
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        let source = DispatchSource.makeReadSource(
+          fileDescriptor: descriptor, queue: .global(qos: .userInitiated))
+        source.setEventHandler { [self] in complete(.success(())) }
+        source.setCancelHandler { [self] in resume() }
+        lock.lock()
+        self.source = source
+        self.continuation = continuation
+        let alreadyDone = outcome != nil
+        lock.unlock()
+        source.resume()
+        if alreadyDone { source.cancel() }
+      }
+    } onCancel: {
+      complete(.failure(CancellationError()))
+    }
+  }
+
+  func wake() { complete(.success(())) }
+
+  private func complete(_ result: Result<Void, Error>) {
+    lock.lock()
+    guard outcome == nil else {
+      lock.unlock()
+      return
+    }
+    outcome = result
+    let source = source
+    lock.unlock()
+    source?.cancel()
+  }
+
+  private func resume() {
+    lock.lock()
+    let continuation = continuation
+    self.continuation = nil
+    let result = outcome ?? .success(())
+    lock.unlock()
+    continuation?.resume(with: result)
   }
 }

@@ -36,6 +36,38 @@ struct LocalServerConnectionTests {
     #expect(await iterator.next() == 2)
   }
 
+  @Test(.timeLimit(.minutes(1))) func linesAreCutInOrderAcrossAndWithinReads() async throws {
+    let peer = try PrivateSocketPeer()
+    let connection = try LocalServerConnection(path: peer.path)
+    defer { connection.stop() }
+    let accepted = accept(peer.listener, nil, nil)
+    try #require(accepted >= 0)
+    defer { Darwin.close(accepted) }
+
+    let received = AsyncStream<String>.makeStream()
+    connection.start(
+      receive: { received.continuation.yield(String(decoding: $0, as: UTF8.self)) },
+      ended: { received.continuation.finish() })
+    func write(_ text: String) {
+      let bytes = Array(text.utf8)
+      _ = bytes.withUnsafeBytes { Darwin.write(accepted, $0.baseAddress, $0.count) }
+    }
+    // A line split across reads, several lines in one read, an empty line, and a tail with no newline yet.
+    write("ab\ncd")
+    write("ef\ngh\n\nij")
+    write("kl\n")
+    var many = ""
+    for index in 0..<5_000 { many += "line\(index)\n" }
+    write(many)
+    shutdown(accepted, SHUT_WR)
+
+    var lines: [String] = []
+    for await line in received.stream { lines.append(line) }
+    #expect(Array(lines.prefix(5)) == ["ab", "cdef", "gh", "", "ijkl"])
+    #expect(lines.count == 5 + 5_000)
+    #expect(lines.last == "line4999")
+  }
+
   /// With no terminal pane open, the session stream is what brings a stopped server back.
   @Test(.timeLimit(.minutes(1))) func sessionStreamStartsAStoppedLocalServer() async throws {
     let directory = try #require(mkdtemp(strdup("/tmp/ibudo-XXXXXX")).map { String(cString: $0) })
