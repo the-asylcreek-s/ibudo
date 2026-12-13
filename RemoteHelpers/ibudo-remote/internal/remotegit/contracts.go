@@ -74,6 +74,7 @@ type Result struct {
 	Data            []byte            `json:"data,omitempty"`
 	Size            int64             `json:"size,omitempty"`
 	Kind            string            `json:"kind,omitempty"`
+	ModTimeNS       int64             `json:"modTimeNS,omitempty"`
 }
 
 func Decode(data []byte, value any) error {

@@ -119,6 +119,24 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
     }
   }
 
+  func testBackendIsReusedWhileItsSourceIsCurrentAndRediscoveredAfterItLapses() async throws {
+    let fixture = try GitHubBackendFixture()
+    let first = await fixture.runtime.githubBackend(for: fixture.repository)
+    let second = await fixture.runtime.githubBackend(for: fixture.repository)
+    XCTAssertNotNil(first)
+    XCTAssertNotNil(second)
+    let reused = await fixture.transport.capabilityProbeCount
+    XCTAssertEqual(reused, 1, "A current source keeps its negotiated backend")
+    fixture.live = false
+    let lapsed = await fixture.runtime.githubBackend(for: fixture.repository)
+    XCTAssertNil(lapsed)
+    fixture.live = true
+    let rebuilt = await fixture.runtime.githubBackend(for: fixture.repository)
+    XCTAssertNotNil(rebuilt)
+    let probes = await fixture.transport.capabilityProbeCount
+    XCTAssertEqual(probes, 2, "A lapsed source drops its cached backend")
+  }
+
   func testLostConnectionDuringCapabilityProbeCannotPublishBackend() async throws {
     let fixture = try GitHubBackendFixture()
     await fixture.transport.setProbe { fixture.live = false }

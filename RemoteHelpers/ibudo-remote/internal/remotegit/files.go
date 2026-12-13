@@ -99,5 +99,5 @@ func fileInfo(info os.FileInfo, err error) Result {
 	} else if info.Mode()&os.ModeSymlink != 0 {
 		kind = "symlink"
 	}
-	return Result{Kind: kind, Size: info.Size()}
+	return Result{Kind: kind, Size: info.Size(), ModTimeNS: info.ModTime().UnixNano()}
 }

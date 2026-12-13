@@ -116,7 +116,7 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertEqual(counts.acquires, 1)
     XCTAssertEqual(counts.releases, 1)
     XCTAssertEqual(counts.leases, ["lease", "lease"])
-    XCTAssertEqual(counts.chunks, [32_768, 32_768, 4_464])
+    XCTAssertEqual(counts.chunks.sorted(), [4_464, 32_768, 32_768])
     XCTAssertLessThan(counts.maxEnvelope, 64 * 1024)
   }
 

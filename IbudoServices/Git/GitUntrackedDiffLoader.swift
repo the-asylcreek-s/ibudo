@@ -3,6 +3,7 @@ import IbudoCore
 
 public struct GitUntrackedDiffLoader: Sendable {
   private let files: any GitRepositoryFiles
+  private let statisticsCache = UntrackedStatisticsCache()
 
   public init(files: any GitRepositoryFiles = GitLocalRepositoryFiles()) {
     self.files = files
@@ -32,7 +33,9 @@ public struct GitUntrackedDiffLoader: Sendable {
       }
       var data = Data()
       var exceedsLimit = false
-      try await files.streamChunks(repositoryID: repositoryID, path: path.value) { chunk in
+      try await files.streamChunks(
+        repositoryID: repositoryID, path: path.value, expectedSize: info.size
+      ) { chunk in
         guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
         if let byteLimit, data.count + chunk.count > byteLimit {
           exceedsLimit = true
@@ -66,14 +69,26 @@ public struct GitUntrackedDiffLoader: Sendable {
     let empty = DiffStats(additions: 0, deletions: 0)
     do {
       let info = try await files.stat(repositoryID: repositoryID, path: path)
-      guard info.kind == .regular else { return empty }
+      let key = UntrackedStatisticsCache.Key(repositoryID: repositoryID, path: path)
+      guard info.kind == .regular else {
+        statisticsCache.remove(key)
+        return empty
+      }
       if let byteLimit, info.size > byteLimit { return nil }
+      let signature = info.modTimeNS.map {
+        UntrackedStatisticsCache.Signature(size: info.size, modTimeNS: $0, byteLimit: byteLimit)
+      }
+      if let signature, let cached = statisticsCache.value(for: key, matching: signature) {
+        return cached
+      }
       var offset: Int64 = 0
       var additions = 0
       var lastByte: UInt8?
       var exceedsLimit = false
       var isBinary = false
-      try await files.streamChunks(repositoryID: repositoryID, path: path) { chunk in
+      try await files.streamChunks(
+        repositoryID: repositoryID, path: path, expectedSize: info.size
+      ) { chunk in
         guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
         if let byteLimit, offset + Int64(chunk.count) > byteLimit {
           exceedsLimit = true
@@ -89,9 +104,14 @@ public struct GitUntrackedDiffLoader: Sendable {
         return true
       }
       if exceedsLimit { return nil }
-      if isBinary { return empty }
+      if isBinary {
+        if let signature { statisticsCache.store(empty, for: key, signature: signature) }
+        return empty
+      }
       if let lastByte, lastByte != 10 { additions += 1 }
-      return DiffStats(additions: additions, deletions: 0)
+      let counted = DiffStats(additions: additions, deletions: 0)
+      if let signature { statisticsCache.store(counted, for: key, signature: signature) }
+      return counted
     } catch is CancellationError {
       throw GitWorkingTreeDiffError.cancelled
     } catch GitWorkingTreeDiffError.cancelled {
@@ -262,5 +282,40 @@ public struct GitUntrackedDiffLoader: Sendable {
       fallback: .metadataOnly(reason: reason),
       lane: .unstaged
     )
+  }
+}
+
+/// Remote untracked files cost a round trip per chunk to count. A refresh that finds the same
+/// size and modification time reuses the earlier count instead of streaming the file again.
+final class UntrackedStatisticsCache: @unchecked Sendable {
+  struct Key: Hashable {
+    let repositoryID: GitRepositoryID
+    let path: String
+  }
+  struct Signature: Equatable {
+    let size: Int64
+    let modTimeNS: Int64
+    let byteLimit: Int?
+  }
+  private static let capacity = 4096
+  private let lock = NSLock()
+  private var entries: [Key: (signature: Signature, stats: DiffStats)] = [:]
+
+  func value(for key: Key, matching signature: Signature) -> DiffStats? {
+    lock.withLock {
+      guard let entry = entries[key], entry.signature == signature else { return nil }
+      return entry.stats
+    }
+  }
+
+  func store(_ stats: DiffStats, for key: Key, signature: Signature) {
+    lock.withLock {
+      if entries[key] == nil, entries.count >= Self.capacity { entries.removeAll() }
+      entries[key] = (signature, stats)
+    }
+  }
+
+  func remove(_ key: Key) {
+    lock.withLock { _ = entries.removeValue(forKey: key) }
   }
 }

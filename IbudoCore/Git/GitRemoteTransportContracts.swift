@@ -74,6 +74,8 @@ public struct GitRemoteResult: Codable, Sendable, Equatable {
   public var data: Data?
   public let size: Int64?
   public let kind: String?
+  /// Modification time of a `git.stat` target in nanoseconds since the epoch.
+  public let modTimeNS: Int64?
 }
 
 public struct GitRemoteResponse: Sendable {

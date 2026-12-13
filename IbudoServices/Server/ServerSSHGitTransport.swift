@@ -9,11 +9,19 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
   private let receipt: GitRemoteExecutionReceipt
   private var githubScopes: [String: (ServerGitRepositoryBinding, ServerGitOperationScope)] = [:]
   private var uncertain = false
+  /// Reads in a burst (status, diff, ls-files) trust one connection check for this long. The
+  /// server still rejects a replaced helper session, and any failure forces a fresh check.
+  private let validationFreshness: Duration
+  private var lastValidated: ContinuousClock.Instant?
+  /// Negotiation cannot change inside one helper session, so a positive answer is kept until the
+  /// capture is invalidated.
+  private var gitHubSupported = false
 
   public init(
     service: ServerSSHService, connection: ServerSSHGitConnection,
-    receipt: GitRemoteExecutionReceipt
+    receipt: GitRemoteExecutionReceipt, validationFreshness: Duration = .seconds(2)
   ) {
+    self.validationFreshness = validationFreshness
     self.service = service
     self.connection = connection
     self.receipt = receipt
@@ -24,7 +32,8 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
     _ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt,
     input: Data, onStart: @escaping @Sendable () -> Void
   ) async throws -> GitRemoteResponse {
-    try await validate(receipt)
+    let readOnly = isReadOnly(request)
+    try await validate(receipt, allowFresh: readOnly && request.method != .discover)
     guard input.count == (request.inputBytes ?? 0) else { throw GitRemoteTransportError.tooLarge }
     if request.method == .discover {
       guard input.isEmpty, request.cwd == (receipt.repositoryRoot ?? receipt.terminalTarget.path)
@@ -61,14 +70,21 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
           didStart: response.result.didStart, dispatched: true)
       }
       if !retained { await scope?.end() }
-      do { try await validate(receipt) } catch {
-        throw GitRemoteTransportError.interrupted(
-          didStart: response.result.didStart, dispatched: true)
+      // Reads were checked before dispatch and the server rejects stale sessions itself.
+      if !readOnly {
+        do { try await validate(receipt) } catch {
+          throw GitRemoteTransportError.interrupted(
+            didStart: response.result.didStart, dispatched: true)
+        }
       }
       return response
     } catch {
-      if !isReadOnly(request) {
+      if !readOnly {
         await recordUncertainty(error)
+      } else {
+        // Re-check the connection: a lost helper must still poison the capture.
+        lastValidated = nil
+        _ = try? await validate(receipt)
       }
       if !retained { await scope?.end() }
       throw error
@@ -82,13 +98,15 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
   }
 
   private func gitHubCapability(receipt: GitRemoteExecutionReceipt) async throws -> Bool {
-    try await validate(receipt)
+    try await validate(receipt, allowFresh: gitHubSupported)
+    if gitHubSupported { return true }
     let response = try await service.client.execute(
       method: "ssh.git.capabilities",
       payload: ServerSSHGitRequest(connection: connection, operation: EmptyGitOperation()),
       identity: connection.resource.owner, timeout: 30, returning: ServerSSHGitCapabilities.self)
     try await validate(receipt)
-    return response.value.capabilities.contains("github.http")
+    gitHubSupported = response.value.capabilities.contains("github.http")
+    return gitHubSupported
   }
 
   public func performGitHub(
@@ -146,19 +164,23 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
     }
   }
 
-  @discardableResult
-  private func validate(_ candidate: GitRemoteExecutionReceipt) async throws
-    -> ServerSSHConnectionSnapshot
+  private func validate(_ candidate: GitRemoteExecutionReceipt, allowFresh: Bool = false)
+    async throws
   {
     do {
       guard !uncertain, receipt.hasSameConnection(as: candidate),
         candidate.terminalTarget.remoteCapabilitySessionID == connection.sessionID
       else { throw GitRemoteTransportError.staleContext }
+      if allowFresh, let lastValidated,
+        lastValidated.duration(to: .now) < validationFreshness
+      {
+        return
+      }
       let snapshot = try await service.connection(connection.resource)
       guard !uncertain, snapshot.state == .connected, !snapshot.closed,
         snapshot.helper?.state == "ready", snapshot.helper?.sessionID == connection.sessionID
       else { throw GitRemoteTransportError.staleContext }
-      return snapshot
+      lastValidated = .now
     } catch {
       if error is CancellationError { throw error }
       if let serviceError = error as? ServerServiceError {
@@ -169,10 +191,16 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
         default: break
         }
       }
-      uncertain = true
+      poison()
       await endScopes()
       throw error
     }
+  }
+
+  private func poison() {
+    uncertain = true
+    lastValidated = nil
+    gitHubSupported = false
   }
 
   private func binding(
@@ -192,7 +220,7 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
 
   private func recordUncertainty(_ error: Error) async {
     if case GitRemoteTransportError.interrupted(_, dispatched: true) = error {
-      uncertain = true
+      poison()
       await endScopes()
     }
   }

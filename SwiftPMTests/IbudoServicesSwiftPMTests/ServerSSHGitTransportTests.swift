@@ -382,7 +382,7 @@ final class ServerSSHGitTransportTests: XCTestCase {
     XCTAssertEqual(counts.statuses, 1)
     XCTAssertEqual(counts.acquires, 1)
     XCTAssertEqual(counts.releases, 1)
-    XCTAssertEqual(counts.chunks, [32_768, 32_768, 4_464])
+    XCTAssertEqual(counts.chunks.sorted(), [4_464, 32_768, 32_768])
     XCTAssertLessThan(counts.maxEnvelope, 65_536)
   }
 
@@ -487,11 +487,103 @@ final class ServerSSHGitTransportTests: XCTestCase {
     XCTAssertEqual(counts.starts, 0)
   }
 
+  func testReadsInsideTheFreshnessWindowSkipConnectionChecks() async throws {
+    let fixture = try Fixture(freshness: .seconds(60))
+    let binding = try await fixture.discover()
+    var read = fixture.request(binding)
+    read.arguments = ["status", "--porcelain=v2", "-z"]
+    let before = await fixture.wire.counts().connectionReads
+    for _ in 0..<3 {
+      _ = try await fixture.transport.performGit(
+        read, receipt: fixture.receipt, input: Data(), onStart: {})
+    }
+    let afterReads = await fixture.wire.counts().connectionReads
+    XCTAssertEqual(afterReads, before, "Read-only commands reuse the last successful check")
+    _ = try await fixture.transport.performGit(
+      fixture.request(binding), receipt: fixture.receipt, input: Data(), onStart: {})
+    let afterMutation = await fixture.wire.counts().connectionReads
+    XCTAssertEqual(afterMutation - afterReads, 2, "Mutations check before and after dispatch")
+  }
+
+  func testFailedReadForcesAFreshConnectionCheck() async throws {
+    let fixture = try Fixture(freshness: .seconds(60))
+    let binding = try await fixture.discover()
+    var read = fixture.request(binding)
+    read.arguments = ["rev-list", "--count", "HEAD"]
+    await fixture.wire.setMode(.interruptedResult)
+    let before = await fixture.wire.counts().connectionReads
+    do {
+      _ = try await fixture.transport.performGit(
+        read, receipt: fixture.receipt, input: Data(), onStart: {})
+      XCTFail("Expected interrupted read")
+    } catch {}
+    await fixture.wire.setMode(.normal)
+    _ = try await fixture.transport.performGit(
+      read, receipt: fixture.receipt, input: Data(), onStart: {})
+    let after = await fixture.wire.counts().connectionReads
+    XCTAssertEqual(after - before, 1, "One re-check after the failure; the next read reuses it")
+  }
+
+  func testLostHelperAfterAFailedReadStillPoisonsCapture() async throws {
+    let fixture = try Fixture(freshness: .seconds(60))
+    let binding = try await fixture.discover()
+    var read = fixture.request(binding)
+    read.arguments = ["rev-list", "--count", "HEAD"]
+    await fixture.wire.setMode(.newHelperAfterFailedStart)
+    do {
+      _ = try await fixture.transport.performGit(
+        read, receipt: fixture.receipt, input: Data(), onStart: {})
+      XCTFail("Expected failed read")
+    } catch {}
+    do {
+      _ = try await fixture.transport.performGit(
+        read, receipt: fixture.receipt, input: Data(), onStart: {})
+      XCTFail("A replaced helper must stop following reads")
+    } catch { XCTAssertEqual(error as? GitRemoteTransportError, .staleContext) }
+  }
+
+  func testGitHubCapabilityIsNegotiatedOncePerCapture() async throws {
+    let fixture = try Fixture(freshness: .seconds(60))
+    let binding = try await fixture.discover()
+    for _ in 0..<3 {
+      var begin = GitHubRemoteRequest(method: .begin)
+      begin.repository = binding.token
+      begin.root = binding.root
+      let opened = try await fixture.transport.performGitHub(
+        begin, receipt: fixture.receipt, input: Data())
+      var end = GitHubRemoteRequest(method: .end)
+      end.repository = binding.token
+      end.root = binding.root
+      end.context = opened.result.context
+      _ = try await fixture.transport.performGitHub(end, receipt: fixture.receipt, input: Data())
+    }
+    let supported = await fixture.transport.supportsGitHub(receipt: fixture.receipt)
+    XCTAssertTrue(supported)
+    let counts = await fixture.wire.counts()
+    XCTAssertEqual(counts.capabilities, 1)
+  }
+
+  func testCachedGitHubCapabilityDoesNotSurviveHelperReplacement() async throws {
+    let fixture = try Fixture(freshness: .zero)
+    _ = try await fixture.discover()
+    let first = await fixture.transport.supportsGitHub(receipt: fixture.receipt)
+    XCTAssertTrue(first)
+    await fixture.wire.setMode(.newHelper)
+    let afterReplacement = await fixture.transport.supportsGitHub(receipt: fixture.receipt)
+    XCTAssertFalse(afterReplacement)
+    await fixture.wire.setMode(.normal)
+    let stillPoisoned = await fixture.transport.supportsGitHub(receipt: fixture.receipt)
+    XCTAssertFalse(stillPoisoned, "Replacement poisons the capture; the cached answer is gone")
+    let counts = await fixture.wire.counts()
+    XCTAssertEqual(counts.capabilities, 1)
+  }
+
   private struct Fixture {
     let wire = ManagedGitWire()
     let transport: ServerSSHGitTransport
     let receipt: GitRemoteExecutionReceipt
-    init() throws {
+    /// Legacy cases check the connection before every command; pass a window to test caching.
+    init(freshness: Duration = .zero) throws {
       let profile = try SSHProfileEditableDraft(displayName: "fixture", address: "fixture.invalid")
         .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
       let target = TerminalContextTarget(
@@ -506,7 +598,8 @@ final class ServerSSHGitTransportTests: XCTestCase {
         generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
       transport = ServerSSHGitTransport(
         service: ServerSSHService(client: ServerServiceClient(transport: wire)),
-        connection: .init(resource: resource, sessionID: "session"), receipt: receipt)
+        connection: .init(resource: resource, sessionID: "session"), receipt: receipt,
+        validationFreshness: freshness)
     }
     func discover() async throws -> GitRemoteRepositoryBinding {
       var request = GitRemoteRequest(method: .discover)
@@ -532,9 +625,11 @@ private actor ManagedGitWire: ServerServiceTransport {
     case normal, lostReply, unknown, newEpoch, newHelper, connectionTimeout, connectionDisconnected
     case interruptedResult, interruptedSlowRelease, githubUncertain, newHelperAfterReply
     case noGitHub, newHelperAfterCapabilities, cancelledConnectionRead, cancelledCommand
+    case newHelperAfterFailedStart
   }
   struct Counts {
     var capabilities = 0
+    var connectionReads = 0
     var starts = 0
     var statuses = 0
     var acquires = 0
@@ -548,6 +643,7 @@ private actor ManagedGitWire: ServerServiceTransport {
   private var receipts: [String: [String: Any]] = [:]
   private var blockedRelease: CheckedContinuation<Void, Never>?
   private var releaseObserver: CheckedContinuation<Void, Never>?
+  private var failNextStatus = false
   private var requestBlocked = false
   private var requestObserver: CheckedContinuation<Void, Never>?
   func setMode(_ mode: Mode) { self.mode = mode }
@@ -588,6 +684,7 @@ private actor ManagedGitWire: ServerServiceTransport {
         "hostname": "host", "home": "/owner", "os": "darwin", "methods": ["ssh.git.command.start"],
       ]
     } else if method == "ssh.connections.read" {
+      count.connectionReads += 1
       if mode == .cancelledConnectionRead { try await blockUntilCancelled() }
       if mode == .connectionTimeout { throw ServerServiceError.timeout }
       if mode == .connectionDisconnected { throw ServerServiceError.disconnected }
@@ -655,6 +752,7 @@ private actor ManagedGitWire: ServerServiceTransport {
         }
         if github && mode == .githubUncertain { value["outcome"] = "uncertain" }
         if !discovery && mode == .newHelperAfterReply { mode = .newHelper }
+
         result = [
           "state": "completed", "dispatched": true, "didStart": true, "result": value,
           "stdoutBytes": discovery || github ? 0 : 6, "stderrBytes": 0, "dataBytes": 0,
@@ -664,8 +762,17 @@ private actor ManagedGitWire: ServerServiceTransport {
         if !discovery && (mode == .lostReply || mode == .unknown) {
           throw ServerServiceError.disconnected
         }
+        if !discovery && mode == .newHelperAfterFailedStart {
+          mode = .newHelper
+          failNextStatus = true
+          throw ServerServiceError.disconnected
+        }
       case "ssh.git.command.status":
         count.statuses += 1
+        if failNextStatus {
+          failNextStatus = false
+          throw ServerServiceError.disconnected
+        }
         if mode == .unknown {
           failure = ["code": "unknown_operation", "message": "unknown"]
         } else {

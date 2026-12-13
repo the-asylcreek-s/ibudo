@@ -17,6 +17,9 @@ import (
 const gitPageBytes = 512 * 1024
 const gitAggregateBytes = 256 * 1024 * 1024
 const gitReceiptTTL = 5 * time.Minute
+const gitInlineWait = time.Second
+const gitInlineBytes = gitPageBytes
+const gitMaxPendingChunks = 16
 const gitLeaseIdle = 45 * time.Second
 
 type Request struct {
@@ -32,6 +35,9 @@ type Request struct {
 	Stream      string                `json:"stream"`
 	Page        int                   `json:"page"`
 	After       []uint64              `json:"after"`
+	// Inline asks git.command.start to wait briefly and return a finished, small,
+	// lease-free result in the same reply. Older servers ignore it.
+	Inline bool `json:"inline"`
 }
 type Executor interface {
 	ValidateBinding(string, string) bool
@@ -46,6 +52,7 @@ type Service struct {
 	retainActiveLeases bool
 	LeaseIdle          time.Duration
 	ReceiptTTL         time.Duration
+	InlineWait         time.Duration // zero uses gitInlineWait
 	mu                 sync.Mutex
 	Executor           Executor
 	leases             map[string]*hostGitLease
@@ -55,8 +62,19 @@ type Service struct {
 type hostGitInput struct {
 	owner, repository, root string
 	data                    []byte
+	pending                 map[int][]byte
 	touched                 time.Time
 }
+
+// size counts buffered chunks that are not contiguous yet.
+func (i *hostGitInput) size() int {
+	total := len(i.data)
+	for _, chunk := range i.pending {
+		total += len(chunk)
+	}
+	return total
+}
+
 type hostGitLease struct {
 	timer                     *time.Timer
 	owner, token, operationID string
@@ -131,7 +149,7 @@ func (g *Service) revokeLocked(root string, lease *hostGitLease) {
 func (g *Service) bytesLocked() int {
 	total := 0
 	for _, input := range g.inputs {
-		total += len(input.data)
+		total += input.size()
 	}
 	for _, job := range g.jobs {
 		total += job.reserved
@@ -165,7 +183,11 @@ func (g *Service) Execute(ctx context.Context, method string, payload json.RawMe
 	case "git.command.input":
 		return g.inputLocked(request)
 	case "git.command.start":
-		return g.startLocked(request)
+		reply, code := g.startLocked(request)
+		if code != "" || !request.Inline {
+			return reply, code
+		}
+		return g.inlineLocked(ctx, request, reply)
 	case "git.command.status", "git.command.cancel", "git.command.page", "git.command.ack":
 		job := g.jobs[request.ID]
 		if job == nil || job.owner != request.Owner || job.request.Repository != request.Repository || job.request.Root != request.Root {
@@ -283,13 +305,29 @@ func (g *Service) inputLocked(r Request) (any, string) {
 		id := r.ID
 		time.AfterFunc(time.Minute, func() { g.expireInput(id) })
 	}
-	if input.owner != r.Owner || input.repository != r.Repository || input.root != r.Root || r.Offset != len(input.data) {
+	// Clients pipeline chunks after the first, so later offsets may arrive early.
+	// They wait in pending until the bytes before them have been appended.
+	if input.owner != r.Owner || input.repository != r.Repository || input.root != r.Root || r.Offset < len(input.data) || input.pending[r.Offset] != nil {
 		return nil, "invalid_request"
 	}
-	if len(input.data)+len(r.Data) > gitrepository.MaximumInputBytes || g.bytesLocked()+len(r.Data) > gitAggregateBytes {
+	if input.size()+len(r.Data) > gitrepository.MaximumInputBytes || g.bytesLocked()+len(r.Data) > gitAggregateBytes {
 		return nil, "too_large"
 	}
-	input.data = append(input.data, r.Data...)
+	if r.Offset > len(input.data) {
+		if len(input.pending) >= gitMaxPendingChunks {
+			return nil, "busy"
+		}
+		if input.pending == nil {
+			input.pending = map[int][]byte{}
+		}
+		input.pending[r.Offset] = r.Data
+	} else {
+		input.data = append(input.data, r.Data...)
+		for next, ok := input.pending[len(input.data)]; ok; next, ok = input.pending[len(input.data)] {
+			delete(input.pending, len(input.data))
+			input.data = append(input.data, next...)
+		}
+	}
 	input.touched = time.Now()
 	return struct {
 		Bytes int `json:"bytes"`
