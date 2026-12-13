@@ -31,7 +31,26 @@ func TestKernProcMatchesPS(t *testing.T) {
 		}
 		want := observedProcess{parent, owner, strings.Contains(fields[3], "+")}
 		if got != want {
-			t.Errorf("pid %d: sysctl %+v, ps %+v (%s)", pid, got, want, fields[3])
+			// A live process (e.g. a sibling test or shell job) can switch foreground groups
+			// between `ps -ax` and `kernProc`. Re-sample that single PID before failing.
+			recheck, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "ppid=,uid=,stat=").Output()
+			if err != nil {
+				continue // exited
+			}
+			reFields := strings.Fields(string(recheck))
+			if len(reFields) != 3 {
+				continue
+			}
+			reParent, _ := strconv.Atoi(reFields[0])
+			reOwner, _ := strconv.Atoi(reFields[1])
+			reWant := observedProcess{reParent, reOwner, strings.Contains(reFields[2], "+")}
+			reGot, ok := kernProc(pid)
+			if !ok {
+				continue
+			}
+			if reGot != reWant && got != reWant {
+				t.Errorf("pid %d: sysctl %+v, ps %+v (%s)", pid, reGot, reWant, reFields[2])
+			}
 		}
 		compared++
 		if want.foreground {
