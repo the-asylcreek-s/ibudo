@@ -89,7 +89,7 @@ public struct NvimActionHandlers: Sendable {
       }
     }
     self.openFileAsync = openFileAsync.map { asyncOpenFile in
-      { request, context, _ in
+      { @MainActor @Sendable request, context, _, _ in
         do {
           return await asyncOpenFile(try Self.openFileRequest(from: request), context)
         } catch let error as NvimActionPayloadError {
