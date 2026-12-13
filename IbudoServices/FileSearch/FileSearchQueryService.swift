@@ -41,76 +41,62 @@ public struct FileSearchQueryService: Sendable {
     records: [FileSearchRecord],
     root: FileSearchRootIdentity,
     query: FileSearchQuery,
-    limit: Int
+    limit: Int,
+    synchronization: FileSearchQueryTestSynchronization? = nil
   ) throws -> FileSearchQueryResult {
     let resultLimit = min(query.limit, FileSearchPolicy.clampedQueryLimit(limit))
-    var results: [FileSearchResult] = []
-    results.reserveCapacity(min(records.count, resultLimit))
+    let prepared = FileSearchPolicy.PreparedQuery(query)
+    let requiresMatch = !query.normalizedText.isEmpty
+    var best = FileSearchBoundedSelection<FileSearchResult>(
+      limit: resultLimit, isBetter: Self.isRankedBefore)
+    var didStartCandidateProcessing = false
 
     for record in records {
       try Task.checkCancellation()
-      if let result = result(record: record, root: root, query: query) {
-        results.append(result)
+      if !didStartCandidateProcessing {
+        didStartCandidateProcessing = true
+        synchronization?.candidateProcessingDidStart?()
+        try Task.checkCancellation()
       }
+      guard
+        record.rootPath == root.rootPath,
+        query.includeHidden || !record.isHidden,
+        query.includeStaticNoise || !record.isStaticNoise
+      else {
+        continue
+      }
+      let score = FileSearchPolicy.score(record: record, prepared: prepared)
+      guard !requiresMatch || score > 0 else {
+        continue
+      }
+      best.insert(FileSearchResult(record: record, score: score))
     }
 
     try Task.checkCancellation()
-    sort(&results)
+    synchronization?.rankingDidFinish?()
     try Task.checkCancellation()
-    return result(root: root, query: query, results: results, limit: resultLimit)
+    return FileSearchQueryResult(root: root, query: query, results: best.elements)
   }
 
-  private static func result(
-    record: FileSearchRecord,
-    root: FileSearchRootIdentity,
-    query: FileSearchQuery
-  ) -> FileSearchResult? {
-    guard
-      record.rootPath == root.rootPath,
-      query.includeHidden || !record.isHidden,
-      query.includeStaticNoise || !record.isStaticNoise
-    else {
-      return nil
+  private static func isRankedBefore(_ lhs: FileSearchResult, _ rhs: FileSearchResult) -> Bool {
+    if lhs.score != rhs.score {
+      return lhs.score > rhs.score
     }
-    let score = FileSearchPolicy.score(record: record, query: query)
-    guard query.normalizedText.isEmpty || score > 0 else {
-      return nil
+    // Without a modification date a file counts as oldest; then the shorter path is closer to the root.
+    let lhsDate = lhs.record.modificationDate ?? .distantPast
+    let rhsDate = rhs.record.modificationDate ?? .distantPast
+    if lhsDate != rhsDate {
+      return lhsDate > rhsDate
     }
-    return FileSearchResult(record: record, score: score)
-  }
-
-  private static func sort(_ results: inout [FileSearchResult]) {
-    results.sort { lhs, rhs in
-      if lhs.score != rhs.score {
-        return lhs.score > rhs.score
-      }
-      // Without a modification date a file counts as oldest; then the shorter path is closer to the root.
-      let lhsDate = lhs.record.modificationDate ?? .distantPast
-      let rhsDate = rhs.record.modificationDate ?? .distantPast
-      if lhsDate != rhsDate {
-        return lhsDate > rhsDate
-      }
-      if lhs.record.relativePath.count != rhs.record.relativePath.count {
-        return lhs.record.relativePath.count < rhs.record.relativePath.count
-      }
-      if lhs.record.relativePath != rhs.record.relativePath {
-        return lhs.record.relativePath < rhs.record.relativePath
-      }
-      return lhs.record.id.rawValue < rhs.record.id.rawValue
+    let lhsLength = lhs.record.relativePath.utf8.count
+    let rhsLength = rhs.record.relativePath.utf8.count
+    if lhsLength != rhsLength {
+      return lhsLength < rhsLength
     }
-  }
-
-  private static func result(
-    root: FileSearchRootIdentity,
-    query: FileSearchQuery,
-    results: [FileSearchResult],
-    limit: Int
-  ) -> FileSearchQueryResult {
-    FileSearchQueryResult(
-      root: root,
-      query: query,
-      results: Array(results.prefix(limit))
-    )
+    if lhs.record.relativePath != rhs.record.relativePath {
+      return lhs.record.relativePath < rhs.record.relativePath
+    }
+    return lhs.record.id.rawValue < rhs.record.id.rawValue
   }
 }
 
@@ -136,28 +122,8 @@ extension FileSearchQueryService {
     synchronization: FileSearchQueryTestSynchronization
   ) async throws -> FileSearchQueryResult {
     let work = Task.detached {
-      let resultLimit = min(query.limit, FileSearchPolicy.clampedQueryLimit(limit))
-      var results: [FileSearchResult] = []
-      results.reserveCapacity(min(records.count, resultLimit))
-      var didStartCandidateProcessing = false
-
-      for record in records {
-        try Task.checkCancellation()
-        if !didStartCandidateProcessing {
-          didStartCandidateProcessing = true
-          synchronization.candidateProcessingDidStart?()
-          try Task.checkCancellation()
-        }
-        if let result = Self.result(record: record, root: root, query: query) {
-          results.append(result)
-        }
-      }
-
-      try Task.checkCancellation()
-      Self.sort(&results)
-      synchronization.rankingDidFinish?()
-      try Task.checkCancellation()
-      return Self.result(root: root, query: query, results: results, limit: resultLimit)
+      try Self.execute(
+        records: records, root: root, query: query, limit: limit, synchronization: synchronization)
     }
 
     return try await withTaskCancellationHandler {

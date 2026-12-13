@@ -72,7 +72,8 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(restored.query, query)
     XCTAssertEqual(restored.results.map(\.record.absolutePath), ["/workspace/one/Needle.swift"])
     XCTAssertEqual(restored.records, [])
-    XCTAssertEqual(store.currentRootSearchCandidates(for: "tab-1", matching: "needle")?.records, [])
+    let rootCandidates = await store.currentRootSearchCandidates(for: "tab-1", matching: "needle")
+    XCTAssertEqual(rootCandidates?.records, [])
 
     await harness.releaseSnapshotLoad(rootPath: "/workspace/one")
     await returnToFirst.value
@@ -165,7 +166,8 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(restored.query, query)
     XCTAssertEqual(restored.results.map(\.record.basename), ["Cached.swift"])
     XCTAssertEqual(restored.records, [])
-    XCTAssertEqual(store.currentRootSearchCandidates(for: "tab-1", matching: "cached")?.records, [])
+    let rootCandidates = await store.currentRootSearchCandidates(for: "tab-1", matching: "cached")
+    XCTAssertEqual(rootCandidates?.records, [])
 
     await harness.releaseSnapshotLoad(rootPath: "/workspace")
     await retarget.value
@@ -497,7 +499,8 @@ extension FileSearchRuntimeTests {
     )
 
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.records, [])
-    XCTAssertEqual(store.currentRootSearchCandidates(for: "tab-1", matching: "cached")?.records, [])
+    let rootCandidates = await store.currentRootSearchCandidates(for: "tab-1", matching: "cached")
+    XCTAssertEqual(rootCandidates?.records, [])
 
     await harness.suspendSnapshotLoad(rootPath: firstRoot.rootPath)
     let returnToFirst = Task { @MainActor in

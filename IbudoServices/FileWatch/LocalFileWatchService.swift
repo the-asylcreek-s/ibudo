@@ -137,6 +137,73 @@ public final class FSEventsLocalFileWatchSource: LocalFileWatchSource, @unchecke
     return .unknown
   }
 
+  /// More unique paths than this in one callback is a storm: one rescan of the root is cheaper than
+  /// routing each path.
+  static let maximumBatchPaths = 256
+
+  /// Collapses one FSEvents callback into at most one source item per event kind, instead of one per
+  /// path: duplicates are dropped, and a rescan (or a storm) makes the other kinds redundant.
+  static func batchedItems(
+    scope: LocalFileWatchScope,
+    events: [(path: String, flags: FSEventStreamEventFlags)]
+  ) -> [LocalFileWatchSourceItem] {
+    struct Key: Hashable {
+      let kind: LocalFileWatchEventKind
+      let path: String
+    }
+    var kindOrder: [LocalFileWatchEventKind] = []
+    var pathsByKind: [LocalFileWatchEventKind: [String]] = [:]
+    var seen = Set<Key>()
+    var uniquePaths = Set<String>()
+    for event in events where !isGitInternalNoise(event.path) {
+      let kind = kind(from: event.flags)
+      guard seen.insert(Key(kind: kind, path: event.path)).inserted else { continue }
+      if pathsByKind[kind] == nil {
+        kindOrder.append(kind)
+      }
+      pathsByKind[kind, default: []].append(event.path)
+      uniquePaths.insert(event.path)
+    }
+
+    if uniquePaths.count > maximumBatchPaths {
+      return rawEvent(scope: scope, kind: .rescan, paths: [scope.watchRootPath]).map { [$0] } ?? []
+    }
+    if let rescanPaths = pathsByKind[.rescan] {
+      return rawEvent(scope: scope, kind: .rescan, paths: rescanPaths).map { [$0] } ?? []
+    }
+    return kindOrder.compactMap { kind in
+      rawEvent(scope: scope, kind: kind, paths: pathsByKind[kind] ?? [])
+    }
+  }
+
+  /// The source item for the paths the scope accepts, or `nil` if it accepts none.
+  private static func rawEvent(
+    scope: LocalFileWatchScope,
+    kind: LocalFileWatchEventKind,
+    paths: [String]
+  ) -> LocalFileWatchSourceItem? {
+    let accepted = paths.filter { path in
+      (try? LocalFileWatchEvent(scope: scope, kind: kind, changedPaths: [path], generation: .initial))
+        != nil
+    }
+    guard !accepted.isEmpty else { return nil }
+    return .rawEvent(scope: scope, kind: kind, changedPaths: accepted)
+  }
+
+  /// Git writes thousands of object and reflog files per commit or fetch, and the tree never lists them.
+  static func isGitInternalNoise(_ path: String) -> Bool {
+    for marker in ["/.git/objects", "/.git/logs"] {
+      var searchRange = path.startIndex..<path.endIndex
+      while let range = path.range(of: marker, range: searchRange) {
+        if range.upperBound == path.endIndex || path[range.upperBound] == "/" {
+          return true
+        }
+        searchRange = range.upperBound..<path.endIndex
+      }
+    }
+    return false
+  }
+
   public func stream(for scope: LocalFileWatchScope) async -> AsyncStream<LocalFileWatchSourceItem> {
     AsyncStream { continuation in
       do {
@@ -207,7 +274,6 @@ private final class FSEventsWatcher: @unchecked Sendable {
     )
     let flags = FSEventStreamCreateFlags(
       kFSEventStreamCreateFlagFileEvents
-        | kFSEventStreamCreateFlagNoDefer
         | kFSEventStreamCreateFlagUseCFTypes
     )
 
@@ -280,33 +346,17 @@ private final class FSEventsWatcher: @unchecked Sendable {
     flags: UnsafePointer<FSEventStreamEventFlags>
   ) {
     let pathArray = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as NSArray
+    var events: [(path: String, flags: FSEventStreamEventFlags)] = []
+    events.reserveCapacity(count)
     for index in 0..<count {
-      guard let changedPath = pathArray[index] as? String else {
-        continue
+      if let changedPath = pathArray[index] as? String {
+        events.append((changedPath, flags[index]))
       }
-
-      let kind = FSEventsLocalFileWatchSource.kind(from: flags[index])
-      guard shouldYield(path: changedPath, kind: kind) else {
-        continue
-      }
-
-      continuation.yield(.rawEvent(
-        scope: scope,
-        kind: kind,
-        changedPaths: [changedPath]
-      ))
+    }
+    for item in FSEventsLocalFileWatchSource.batchedItems(scope: scope, events: events) {
+      continuation.yield(item)
     }
   }
-
-  private func shouldYield(path: String, kind: LocalFileWatchEventKind) -> Bool {
-    (try? LocalFileWatchEvent(
-      scope: scope,
-      kind: kind,
-      changedPaths: [path],
-      generation: .initial
-    )) != nil
-  }
-
 }
 
 public final class PreviewFileLocalWatchSource: LocalFileWatchSource, @unchecked Sendable {

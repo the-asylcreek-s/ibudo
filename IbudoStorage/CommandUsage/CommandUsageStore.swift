@@ -16,7 +16,7 @@ public struct CommandUsageStore: Sendable {
   }
 
   public func recordUse(actionID: ActionID, at usedAt: Date = Date()) throws {
-    let timestamp = Self.timestampFormatter().string(from: usedAt)
+    let timestamp = ISO8601Timestamp.string(from: usedAt)
     try database.queue.write { db in
       try db.execute(
         sql: """
@@ -90,16 +90,10 @@ public struct CommandUsageStore: Sendable {
     }
   }
 
-  private static func timestampFormatter() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-  }
-
   private static func entry(from row: Row) throws -> CommandUsageEntry {
     let rawTimestamp: String = row["last_used_at"]
     guard
-      let lastUsedAt = timestampFormatter().date(from: rawTimestamp)
+      let lastUsedAt = ISO8601Timestamp.date(from: rawTimestamp)
         ?? legacyDate(from: rawTimestamp)
     else {
       throw DatabaseError(

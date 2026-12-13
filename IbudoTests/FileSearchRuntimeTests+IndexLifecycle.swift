@@ -31,7 +31,8 @@ extension FileSearchRuntimeTests {
     )
 
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.records, [])
-    XCTAssertEqual(store.currentRootSearchCandidates(for: "tab-1", matching: "cached")?.records, [])
+    let rootCandidates = await store.currentRootSearchCandidates(for: "tab-1", matching: "cached")
+    XCTAssertEqual(rootCandidates?.records, [])
   }
 
   func testNonLiveSelectedTabDeactivatesPreviousModel() async throws {
@@ -58,7 +59,8 @@ extension FileSearchRuntimeTests {
     )
 
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.records, [])
-    XCTAssertEqual(store.currentRootSearchCandidates(for: "tab-1", matching: "cached")?.records, [])
+    let rootCandidates = await store.currentRootSearchCandidates(for: "tab-1", matching: "cached")
+    XCTAssertEqual(rootCandidates?.records, [])
   }
 
   func testSelectedLocalRootEnqueuesScanAndPublishesResult() async throws {

@@ -43,10 +43,17 @@ struct ClientDatabaseSwiftPMTests {
         arguments: [newerVersion])
     }
     try clientDatabase.close()
-    let original = try Data(contentsOf: clientURL)
 
     #expect(throws: NewerDatabaseSchemaError.self) { try ClientDatabase.open(beside: hostURL) }
-    #expect(try Data(contentsOf: clientURL) == original)
+    // Opening a WAL database writes a scratch table, so compare the content, not the bytes.
+    let preserved = try AppDatabase.open(at: clientURL)
+    defer { try? preserved.close() }
+    #expect(
+      try preserved.queue.read { try Int.fetchOne($0, sql: "SELECT MAX(version) FROM schema_migrations") }
+        == newerVersion)
+    let siblings = try FileManager.default.contentsOfDirectory(
+      at: clientURL.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+    #expect(!siblings.contains { $0.lastPathComponent.contains(".recovered-") })
   }
 
   @Test

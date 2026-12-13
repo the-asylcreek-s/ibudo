@@ -63,6 +63,57 @@ struct GitRepositoryWatchServiceSwiftPMTests {
   }
 
   @Test
+  func oneBatchDropsEventsWhoseSignalsWereAlreadyProduced() async throws {
+    let source = FakeGitRepositoryWatchSource()
+    let subscription = await Self.service(source: source).startWatching(Self.layout)
+    let collector = GitWatchItemCollector(subscription.items)
+
+    var batch = (0..<300).map {
+      GitRepositoryRawWatchEntry(path: "/tmp/repository/src/file-\($0).swift", flags: [.itemModified])
+    }
+    batch.append(GitRepositoryRawWatchEntry(path: "/tmp/repository/.git/index", flags: [.itemCreated]))
+    batch.append(GitRepositoryRawWatchEntry(path: "/tmp/repository/new.swift", flags: [.itemCreated]))
+    await source.emit(batch: batch)
+    await source.emit(path: "/tmp/repository/after.swift", flags: [.itemModified])
+
+    let items = await collector.prefix(3)
+    subscription.stop()
+
+    // `new.swift` repeats the created signal the index entry already produced.
+    #expect(items.compactMap { $0.event?.path } == [
+      "/tmp/repository/src/file-0.swift", "/tmp/repository/.git/index", "/tmp/repository/after.swift",
+    ])
+    #expect(items[1].event?.signals.contains(.indexReplacement) == true)
+    // A later callback starts afresh.
+    #expect(items[2].event?.signals == [.worktreeContent(.changed)])
+  }
+
+  @Test
+  func objectAndReflogChurnProducesNoEventsButHeadAndRefsDo() async throws {
+    let source = FakeGitRepositoryWatchSource()
+    let subscription = await Self.service(source: source).startWatching(Self.layout)
+    let collector = GitWatchItemCollector(subscription.items)
+
+    await source.emit(batch: [
+      GitRepositoryRawWatchEntry(path: "/tmp/repository/.git/objects", flags: [.itemModified]),
+      GitRepositoryRawWatchEntry(path: "/tmp/repository/.git/objects/ab/cdef", flags: [.itemCreated]),
+      GitRepositoryRawWatchEntry(path: "/tmp/repository/.git/logs/HEAD", flags: [.itemModified]),
+      GitRepositoryRawWatchEntry(path: "/tmp/repository/.git/HEAD", flags: [.itemModified]),
+      GitRepositoryRawWatchEntry(path: "/tmp/repository/.git/refs/heads/main", flags: [.itemModified]),
+    ])
+    await source.emit(path: "/tmp/repository/.git/objects/ff/0001", flags: [.itemCreated])
+    await source.emit(path: "/tmp/repository/marker.txt", flags: [.itemModified])
+
+    let items = await collector.prefix(3)
+    subscription.stop()
+
+    #expect(items.compactMap { $0.event?.path } == [
+      "/tmp/repository/.git/HEAD", "/tmp/repository/.git/refs/heads/main",
+      "/tmp/repository/marker.txt",
+    ])
+  }
+
+  @Test
   func surfacesFailureFinishCancellationAndIdempotentStop() async throws {
     let source = FakeGitRepositoryWatchSource()
     let subscription = await Self.service(source: source).startWatching(Self.layout)
@@ -428,6 +479,10 @@ private actor FakeGitRepositoryWatchSource: GitRepositoryWatchSourceStreaming {
 
   func emit(path: String, flags: GitRepositoryRawWatchFlags) {
     continuation?.yield(.event(path: path, flags: flags))
+  }
+
+  func emit(batch: [GitRepositoryRawWatchEntry]) {
+    continuation?.yield(.batch(batch))
   }
 
   func fail(_ message: String) {

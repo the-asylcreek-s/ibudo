@@ -130,11 +130,24 @@ public struct LocalFileSearchFileInfo: Sendable, Equatable {
   }
 }
 
+/// The entry type `readdir` reports without touching the entry.
+public enum LocalFileSearchChildKind: Sendable, Equatable {
+  case directory
+  case file
+  case symbolicLink
+  case other
+}
+
 public protocol LocalFileSearchFileSystem: Sendable {
   func fileInfo(at path: String) throws -> LocalFileSearchFileInfo?
   func visitChildNames(
     at directoryPath: String,
     _ visitor: (_ childName: String) throws -> Bool
+  ) throws
+  /// Like `visitChildNames`, with the entry type when the file system reports it (`nil` if not).
+  func visitChildren(
+    at directoryPath: String,
+    _ visitor: (_ childName: String, _ kind: LocalFileSearchChildKind?) throws -> Bool
   ) throws
   func resolvedPath(for path: String) -> String
   /// Whether anything exists at `path`, without following a final symlink.
@@ -144,6 +157,12 @@ public protocol LocalFileSearchFileSystem: Sendable {
 }
 
 extension LocalFileSearchFileSystem {
+  public func visitChildren(
+    at directoryPath: String,
+    _ visitor: (_ childName: String, _ kind: LocalFileSearchChildKind?) throws -> Bool
+  ) throws {
+    try visitChildNames(at: directoryPath) { try visitor($0, nil) }
+  }
   public func pathExists(_ path: String) -> Bool { false }
   public func readTextFile(at path: String) -> String? { nil }
 }
@@ -225,9 +244,6 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
       guard rootInfo.isReadable else {
         return failure(.unreadable, rootIdentity: rootIdentity, executedOnMainThread: executedOnMainThread)
       }
-      guard isResolvedPath(rootPath, containedIn: rootPath) else {
-        return failure(.outsideRoot, rootIdentity: rootIdentity, executedOnMainThread: executedOnMainThread)
-      }
       guard !Task.isCancelled else {
         return failure(.staleResult, rootIdentity: rootIdentity, executedOnMainThread: executedOnMainThread)
       }
@@ -279,6 +295,8 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
     let rootIgnore = GitIgnoreStack.containing(
       root: rootIdentity.rootPath, global: global,
       exists: { fileSystem.pathExists($0) }, read: { fileSystem.readTextFile(at: $0) })
+    // Resolved once: every symlink found below is compared against it.
+    let resolvedRoot = fileSystem.resolvedPath(for: rootIdentity.rootPath)
     var queue = [PendingDirectory(path: rootIdentity.rootPath, depthBelowRoot: 0, ignore: rootIgnore)]
     var nextIndex = 0
     while nextIndex < queue.count, !state.shouldStopTraversal {
@@ -288,6 +306,7 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
         directory,
         global: global,
         rootIdentity: rootIdentity,
+        resolvedRoot: resolvedRoot,
         budget: budget,
         startedAt: startMilliseconds,
         queue: &queue,
@@ -304,6 +323,7 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
     _ directory: PendingDirectory,
     global: GitIgnoreRuleSet?,
     rootIdentity: FileSearchRootIdentity,
+    resolvedRoot: String,
     budget: FileSearchScannerBudget,
     startedAt startMilliseconds: Int,
     queue: inout [PendingDirectory],
@@ -326,7 +346,7 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
 
     let ignore = ignoreStack(for: directory, global: global)
     do {
-      try fileSystem.visitChildNames(at: path) { childName in
+      try fileSystem.visitChildren(at: path) { childName, childKind in
         guard !state.shouldStopTraversal else {
           return false
         }
@@ -363,26 +383,44 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
           return false
         }
 
-        let childPath = URL(fileURLWithPath: path, isDirectory: true)
-          .appendingPathComponent(childName)
-          .path
+        let childPath = path == "/" ? "/" + childName : path + "/" + childName
 
         guard
-          (try? FileTreePolicy.isLexicallyContained(path: childPath, root: rootIdentity.rootPath)) == true,
-          isResolvedPath(childPath, containedIn: rootIdentity.rootPath),
-          let info = try? fileSystem.fileInfo(at: childPath)
+          (try? FileTreePolicy.isLexicallyContained(path: childPath, root: rootIdentity.rootPath)) == true
         else {
           state.skippedCount += 1
           return true
         }
 
-        guard info.isReadable || !(info.kind == .directory || info.kind == .package) else {
+        // With the entry type from readdir, ignored entries are dropped before any stat. Without
+        // it the entry must be stat-ed first to learn whether it is a directory.
+        var statted: LocalFileSearchFileInfo?
+        if let childKind {
+          if let ignore, ignore.isIgnored(childName, isDirectory: childKind == .directory) {
+            state.skippedCount += 1
+            return true
+          }
+        } else {
+          statted = try? fileSystem.fileInfo(at: childPath)
+        }
+        // A symlink is the only entry that can lead out of the root: its parent is already inside.
+        if childKind == .symbolicLink || statted?.kind == .symlink,
+          !isResolved(childPath, containedIn: resolvedRoot)
+        {
+          state.skippedCount += 1
+          return true
+        }
+        guard let info = statted ?? (try? fileSystem.fileInfo(at: childPath)) else {
           state.skippedCount += 1
           return true
         }
 
         let isDirectory = info.kind == .directory || info.kind == .package
-        if let ignore, ignore.isIgnored(childName, isDirectory: isDirectory) {
+        guard info.isReadable || !isDirectory else {
+          state.skippedCount += 1
+          return true
+        }
+        if childKind == nil, let ignore, ignore.isIgnored(childName, isDirectory: isDirectory) {
           state.skippedCount += 1
           return true
         }
@@ -470,9 +508,8 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
     return true
   }
 
-  private func isResolvedPath(_ path: String, containedIn rootPath: String) -> Bool {
+  private func isResolved(_ path: String, containedIn resolvedRoot: String) -> Bool {
     let resolvedPath = fileSystem.resolvedPath(for: path)
-    let resolvedRoot = fileSystem.resolvedPath(for: rootPath)
 
     return resolvedRoot == "/"
       || resolvedPath == resolvedRoot
@@ -591,35 +628,50 @@ private struct SystemFileSearchClock: LocalFileSearchClock {
 }
 
 private struct FileManagerFileSearchFileSystem: LocalFileSearchFileSystem {
+  /// One `lstat` per entry. A symlink counts only when its target exists, as before.
   func fileInfo(at path: String) throws -> LocalFileSearchFileInfo? {
-    var isDirectory = ObjCBool(false)
-    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
+    var status = stat()
+    guard lstat(path, &status) == 0 else {
       return nil
     }
 
-    let url = URL(fileURLWithPath: path)
-    let values = try? url.resourceValues(forKeys: [
-      .contentModificationDateKey,
-      .fileSizeKey,
-      .isDirectoryKey,
-      .isPackageKey,
-      .isRegularFileKey,
-      .isSymbolicLinkKey,
-    ])
+    let kind: FileTreeEntryKind
+    switch status.st_mode & S_IFMT {
+    case S_IFLNK:
+      var target = stat()
+      guard stat(path, &target) == 0 else {
+        return nil
+      }
+      kind = .symlink
+    case S_IFDIR:
+      kind = Self.isPackage(path: path) ? .package : .directory
+    case S_IFREG:
+      kind = .file
+    default:
+      kind = .unknown
+    }
 
-    let kind = entryKind(url: url, values: values, isDirectory: isDirectory.boolValue)
+    let modified = status.st_mtimespec
     return LocalFileSearchFileInfo(
       path: path,
       kind: kind,
-      byteSize: values?.isRegularFile == true ? values?.fileSize : nil,
-      modificationDate: values?.contentModificationDate,
-      isReadable: FileManager.default.isReadableFile(atPath: path)
+      byteSize: kind == .file ? Int(status.st_size) : nil,
+      modificationDate: Date(
+        timeIntervalSince1970: TimeInterval(modified.tv_sec) + TimeInterval(modified.tv_nsec) / 1e9),
+      isReadable: access(path, R_OK) == 0
     )
   }
 
   func visitChildNames(
     at directoryPath: String,
     _ visitor: (_ childName: String) throws -> Bool
+  ) throws {
+    try visitChildren(at: directoryPath) { name, _ in try visitor(name) }
+  }
+
+  func visitChildren(
+    at directoryPath: String,
+    _ visitor: (_ childName: String, _ kind: LocalFileSearchChildKind?) throws -> Bool
   ) throws {
     guard let directory = opendir(directoryPath) else {
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
@@ -629,14 +681,23 @@ private struct FileManagerFileSearchFileSystem: LocalFileSearchFileSystem {
     }
 
     while let entry = readdir(directory) {
-      var directoryEntry = entry.pointee
-      let name = withUnsafePointer(to: &directoryEntry.d_name.0) {
-        String(cString: $0)
+      let name = withUnsafePointer(to: &entry.pointee.d_name) {
+        $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) {
+          String(cString: $0)
+        }
       }
       guard name != "." && name != ".." else {
         continue
       }
-      guard try visitor(name) else {
+      let kind: LocalFileSearchChildKind?
+      switch Int32(entry.pointee.d_type) {
+      case DT_DIR: kind = .directory
+      case DT_REG: kind = .file
+      case DT_LNK: kind = .symbolicLink
+      case DT_UNKNOWN: kind = nil
+      default: kind = .other
+      }
+      guard try visitor(name, kind) else {
         return
       }
     }
@@ -660,34 +721,19 @@ private struct FileManagerFileSearchFileSystem: LocalFileSearchFileSystem {
   }
 
   func resolvedPath(for path: String) -> String {
-    URL(fileURLWithPath: path)
+    var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+    if realpath(path, &buffer) != nil {
+      return String(cString: buffer)
+    }
+    return URL(fileURLWithPath: path)
       .resolvingSymlinksInPath()
       .standardizedFileURL
       .path
   }
 
-  private func entryKind(
-    url: URL,
-    values: URLResourceValues?,
-    isDirectory: Bool
-  ) -> FileTreeEntryKind {
-    if values?.isSymbolicLink == true {
-      return .symlink
-    }
-    if values?.isDirectory == true || isDirectory {
-      return isPackage(url: url, values: values) ? .package : .directory
-    }
-    if values?.isRegularFile == true {
-      return .file
-    }
-    return .unknown
-  }
-
-  private func isPackage(url: URL, values: URLResourceValues?) -> Bool {
-    if values?.isPackage == true {
-      return true
-    }
-    return Self.packageExtensions.contains(url.pathExtension.lowercased())
+  /// The extension list only: asking LaunchServices through `isPackageKey` costs an IPC per entry.
+  private static func isPackage(path: String) -> Bool {
+    packageExtensions.contains((path as NSString).pathExtension.lowercased())
   }
 
   private static let packageExtensions: Set<String> = [

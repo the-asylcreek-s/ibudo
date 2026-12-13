@@ -99,6 +99,80 @@ struct LocalFileWatchServiceSwiftPMTests {
   }
 
   @Test
+  func oneCallbackBecomesOneEventPerKindWithDuplicatePathsDropped() throws {
+    let scope = try Self.treeScope(rootPath: "/tmp/project")
+    let modified = FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified)
+    let created = FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated)
+
+    let items = FSEventsLocalFileWatchSource.batchedItems(
+      scope: scope,
+      events: [
+        ("/tmp/project/a.swift", modified), ("/tmp/project/a.swift", modified),
+        ("/tmp/project/b.swift", modified), ("/tmp/project/new.swift", created),
+        ("/tmp/project/a.swift", modified | FSEventStreamEventFlags(kFSEventStreamEventFlagItemInodeMetaMod)),
+        ("/elsewhere/c.swift", modified),
+      ])
+
+    #expect(items.map(Self.summary) == [
+      "changed:/tmp/project/a.swift,/tmp/project/b.swift", "created:/tmp/project/new.swift",
+    ])
+  }
+
+  @Test
+  func aRescanFlagMakesTheOtherKindsRedundant() throws {
+    let scope = try Self.treeScope(rootPath: "/tmp/project")
+
+    let items = FSEventsLocalFileWatchSource.batchedItems(
+      scope: scope,
+      events: [
+        ("/tmp/project/a.swift", FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified)),
+        ("/tmp/project", FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)),
+      ])
+
+    #expect(items.map(Self.summary) == ["rescan:/tmp/project"])
+  }
+
+  @Test
+  func aStormOfPathsCollapsesToOneRootRescan() throws {
+    let scope = try Self.treeScope(rootPath: "/tmp/project")
+    let created = FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated)
+    let storm = (0...FSEventsLocalFileWatchSource.maximumBatchPaths).map {
+      ("/tmp/project/dir/file-\($0).o", created)
+    }
+
+    let items = FSEventsLocalFileWatchSource.batchedItems(scope: scope, events: storm)
+
+    #expect(items.map(Self.summary) == ["rescan:/tmp/project"])
+    let atTheLimit = FSEventsLocalFileWatchSource.batchedItems(
+      scope: scope, events: Array(storm.dropLast()))
+    #expect(atTheLimit.map(Self.summary) == ["created:" + storm.dropLast().map(\.0).joined(separator: ",")])
+  }
+
+  @Test
+  func gitObjectAndLogChurnIsIgnoredButHeadAndRefsAreNot() throws {
+    let scope = try Self.treeScope(rootPath: "/tmp/project")
+    let modified = FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified)
+
+    let items = FSEventsLocalFileWatchSource.batchedItems(
+      scope: scope,
+      events: [
+        "/tmp/project/.git/objects", "/tmp/project/.git/objects/ab/cdef", "/tmp/project/.git/logs/HEAD",
+        "/tmp/project/sub/.git/objects/pack/pack-1.pack", "/tmp/project/.git/HEAD",
+        "/tmp/project/.git/refs/heads/main", "/tmp/project/.git/objects-extra", "/tmp/project/objects/x",
+      ].map { ($0, modified) })
+
+    #expect(items.map(Self.summary) == [
+      "changed:/tmp/project/.git/HEAD,/tmp/project/.git/refs/heads/main,"
+        + "/tmp/project/.git/objects-extra,/tmp/project/objects/x"
+    ])
+  }
+
+  private static func summary(_ item: LocalFileWatchSourceItem) -> String {
+    guard case .rawEvent(_, let kind, let paths, _) = item else { return "failure" }
+    return "\(kind.rawValue):" + paths.joined(separator: ",")
+  }
+
+  @Test
   func diagnosticsRedactAndBoundPaths() throws {
     let scope = try Self.treeScope(
       rootPath: "/tmp/password=secret-token/" + String(repeating: "a", count: 400)

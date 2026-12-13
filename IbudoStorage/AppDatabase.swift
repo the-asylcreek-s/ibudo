@@ -4,22 +4,35 @@ import GRDB
 import os
 
 public final class AppDatabase: @unchecked Sendable {
-  let queue: DatabaseQueue
+  let queue: any DatabaseWriter
   let fileSearchMembership = OSAllocatedUnfairLock<FileSearchMembership?>(initialState: nil)
   let fileSearchCleanupRequests = AsyncStream<FileSearchSnapshotCleanup.Scope>.makeStream()
+  /// Set once the root identity columns are seen. Migrations only add them, so it never reverts.
+  let hasFileSearchRootIdentityColumns = OSAllocatedUnfairLock(initialState: false)
 
-  private init(queue: DatabaseQueue) {
+  private init(queue: any DatabaseWriter) {
     self.queue = queue
   }
 
-  public static func open(at databaseURL: URL) throws -> AppDatabase {
+  /// `usesWAL` is for a database only this process touches. The server database is shared with the
+  /// owner service, which keeps it in rollback-journal mode.
+  public static func open(at databaseURL: URL, usesWAL: Bool = false) throws -> AppDatabase {
     try prepareDatabaseFiles(at: databaseURL)
     var configuration = Configuration()
     // The native client and owner service share this database. Match the owner's
     // bounded wait so a short service write does not discard a session save.
     configuration.busyMode = .timeout(5)
-    return try AppDatabase(
-      queue: DatabaseQueue(path: databaseURL.path, configuration: configuration))
+    guard usesWAL else {
+      return try AppDatabase(
+        queue: DatabaseQueue(path: databaseURL.path, configuration: configuration))
+    }
+    // A pool puts the database in WAL mode and sets `synchronous = NORMAL` on its writer: reads
+    // run while a file search index write holds the writer, and a commit no longer waits for an
+    // fsync. A power loss can drop the last commits but never corrupts the file.
+    let pool = try DatabasePool(path: databaseURL.path, configuration: configuration)
+    // SQLite creates the sidecars with the database file's mode; make sure of it.
+    prepareDatabaseFiles(permissionsFor: databaseURL.path)
+    return AppDatabase(queue: pool)
   }
 
   private static func prepareDatabaseFiles(at url: URL) throws {
@@ -33,6 +46,10 @@ public final class AppDatabase: @unchecked Sendable {
       throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 
+    prepareDatabaseFiles(permissionsFor: path)
+  }
+
+  private static func prepareDatabaseFiles(permissionsFor path: String) {
     // Tightening files left by older builds is best-effort: a chmod failure must
     // not stop an otherwise readable database from opening.
     for suffix in ["", "-wal", "-shm", "-journal"] {
@@ -59,5 +76,17 @@ public final class AppDatabase: @unchecked Sendable {
 
   public func close() throws {
     try queue.close()
+  }
+}
+
+extension DatabaseWriter {
+  /// `DatabaseQueue.inTransaction`, for any writer.
+  func inTransaction(
+    _ kind: Database.TransactionKind? = nil,
+    _ updates: (Database) throws -> Database.TransactionCompletion
+  ) throws {
+    try writeWithoutTransaction { db in
+      try db.inTransaction(kind) { try updates(db) }
+    }
   }
 }

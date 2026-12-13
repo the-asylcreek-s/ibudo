@@ -16,6 +16,40 @@ public struct FileSearchScannerBudget: Sendable, Codable, Equatable, Hashable {
   }
 }
 
+/// The best `limit` elements of a stream, best first, without sorting every candidate.
+public struct FileSearchBoundedSelection<Element> {
+  public private(set) var elements: [Element] = []
+  private let limit: Int
+  private let isBetter: (Element, Element) -> Bool
+
+  /// `isBetter` must be a strict weak ordering; elements that tie keep their arrival order.
+  public init(limit: Int, isBetter: @escaping (Element, Element) -> Bool) {
+    self.limit = max(1, limit)
+    self.isBetter = isBetter
+    elements.reserveCapacity(self.limit + 1)
+  }
+
+  public mutating func insert(_ element: Element) {
+    if elements.count == limit, let worst = elements.last, !isBetter(element, worst) {
+      return
+    }
+    var low = 0
+    var high = elements.count
+    while low < high {
+      let middle = (low + high) / 2
+      if isBetter(element, elements[middle]) {
+        high = middle
+      } else {
+        low = middle + 1
+      }
+    }
+    elements.insert(element, at: low)
+    if elements.count > limit {
+      elements.removeLast()
+    }
+  }
+}
+
 public struct FileSearchRankSignals: Sendable, Codable, Equatable, Hashable {
   public let exactBasenameMatch: Bool
   public let relativePathPrefixMatch: Bool
@@ -50,9 +84,33 @@ public enum FileSearchPolicy {
   }
 
   public static func normalizedPathText(_ text: String) -> String {
-    text.trimmingCharacters(in: .whitespacesAndNewlines)
+    // ICU folding costs ~10 µs per call and most paths are ASCII, where it equals trimming and lowercasing.
+    if let ascii = normalizedASCII(text) {
+      return ascii
+    }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
       .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
       .lowercased()
+  }
+
+  private static func normalizedASCII(_ text: String) -> String? {
+    var text = text
+    return text.withUTF8 { bytes -> String? in
+      guard !bytes.contains(where: { $0 >= 0x80 }) else { return nil }
+      // Foundation's whitespacesAndNewlines is U+0009...U+000D and U+0020 within ASCII.
+      func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || (0x09...0x0D).contains(byte) }
+      var start = 0
+      var end = bytes.count
+      while start < end, isSpace(bytes[start]) { start += 1 }
+      while end > start, isSpace(bytes[end - 1]) { end -= 1 }
+      return String(unsafeUninitializedCapacity: end - start) { buffer in
+        for index in start..<end {
+          let byte = bytes[index]
+          buffer[index - start] = (0x41...0x5A).contains(byte) ? byte | 0x20 : byte
+        }
+        return end - start
+      }
+    }
   }
 
   public static func normalizedRecordIdentityPath(_ relativePath: String) -> String {
@@ -105,39 +163,90 @@ public enum FileSearchPolicy {
     )
   }
 
+  /// The query text and its words, parsed once so scoring 50k records does not re-split it per record.
+  public struct PreparedQuery: Sendable {
+    struct Term: Sendable {
+      let text: String
+      let utf8: [UInt8]
+      let isASCII: Bool
+
+      init(_ text: String) {
+        self.text = text
+        utf8 = Array(text.utf8)
+        isASCII = !utf8.contains { $0 >= 0x80 }
+      }
+    }
+
+    let phrase: Term
+    let words: [Term]
+
+    public init(_ query: FileSearchQuery) {
+      phrase = Term(query.normalizedText)
+      let words = query.normalizedText.split(whereSeparator: \.isWhitespace)
+        .map(String.init).filter { $0.count >= 2 }
+      // A lone word that is the whole query would only repeat the phrase score.
+      self.words = words == [query.normalizedText] ? [] : words.map(Term.init)
+    }
+  }
+
   /// The better of the whole query and its words. Every word of two or more characters must match
   /// somewhere in the path, and the words score their average; a path with a space can spell the
   /// whole query loosely, which must not hide a stronger word match.
   public static func score(record: FileSearchRecord, query: FileSearchQuery) -> Int {
-    let phrase = score(record: record, queryText: query.normalizedText)
-    let words = query.normalizedText.split(whereSeparator: \.isWhitespace)
-      .map(String.init).filter { $0.count >= 2 }
-    let scores = words.map { score(record: record, queryText: $0) }
-    guard !scores.isEmpty, !scores.contains(0) else { return phrase }
-    return max(phrase, scores.reduce(0, +) / scores.count)
+    score(record: record, prepared: PreparedQuery(query))
   }
 
-  private static func score(record: FileSearchRecord, queryText: String) -> Int {
-    let signals = rankSignals(record: record, queryText: queryText)
-    var score = 0
+  public static func score(record: FileSearchRecord, prepared: PreparedQuery) -> Int {
+    var pathWords: [String]?
+    let phrase = score(record: record, term: prepared.phrase, pathWords: &pathWords)
+    guard !prepared.words.isEmpty else { return phrase }
+    var total = 0
+    for word in prepared.words {
+      let wordScore = score(record: record, term: word, pathWords: &pathWords)
+      guard wordScore > 0 else { return phrase }
+      total += wordScore
+    }
+    return max(phrase, total / prepared.words.count)
+  }
 
-    if signals.exactBasenameMatch {
+  private static func score(
+    record: FileSearchRecord,
+    term: PreparedQuery.Term,
+    pathWords: inout [String]?
+  ) -> Int {
+    // Every signal needs the term's characters in order inside the normalized path, so a cheap byte
+    // scan rejects most records before the ICU word tokenization.
+    guard !term.text.isEmpty,
+      isUTF8Subsequence(term.utf8, of: record.normalizedRelativePath)
+    else {
+      return 0
+    }
+    var score = 0
+    if record.normalizedName == term.text {
       score += 1_000
     }
-
-    if signals.relativePathPrefixMatch {
+    if record.normalizedRelativePath.hasPrefix(term.text) {
       score += 600
     }
-
-    if signals.wordPrefixMatch {
+    let words = pathWords ?? normalizedQueryWords(record.relativePath)
+    pathWords = words
+    if words.contains(where: { $0.hasPrefix(term.text) }) {
       score += 300
     }
-
-    if signals.fuzzyPathMatch {
+    // ASCII bytes never occur inside a multi-byte scalar, so the byte scan is already exact for them.
+    if term.isASCII || isSubsequence(term.text, of: record.normalizedRelativePath) {
       score += 100
     }
-
     return score
+  }
+
+  private static func isUTF8Subsequence(_ needle: [UInt8], of haystack: String) -> Bool {
+    var matched = 0
+    for byte in haystack.utf8 where byte == needle[matched] {
+      matched += 1
+      if matched == needle.count { return true }
+    }
+    return false
   }
 
   public static func isStale(
@@ -161,7 +270,49 @@ public enum FileSearchPolicy {
     return true
   }
 
+  /// The same split as `normalizedWordTokens` for ASCII text, without per-`Character` property lookups.
+  private static func asciiWordTokens(_ text: String) -> [String]? {
+    var text = text
+    return text.withUTF8 { bytes -> [String]? in
+      guard !bytes.contains(where: { $0 >= 0x80 }) else { return nil }
+      func isLower(_ byte: UInt8) -> Bool { (0x61...0x7A).contains(byte) }
+      func isUpper(_ byte: UInt8) -> Bool { (0x41...0x5A).contains(byte) }
+      func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
+      var tokens: [String] = []
+      var start: Int?
+      func finish(at end: Int) {
+        guard let first = start else { return }
+        tokens.append(
+          String(unsafeUninitializedCapacity: end - first) { buffer in
+            for index in first..<end {
+              buffer[index - first] = isUpper(bytes[index]) ? bytes[index] | 0x20 : bytes[index]
+            }
+            return end - first
+          })
+        start = nil
+      }
+      for index in bytes.indices {
+        let byte = bytes[index]
+        guard isLower(byte) || isUpper(byte) || isDigit(byte) else {
+          finish(at: index)
+          continue
+        }
+        if start != nil, isUpper(byte), isLower(bytes[index - 1]) || isDigit(bytes[index - 1]) {
+          finish(at: index)
+        }
+        if start == nil {
+          start = index
+        }
+      }
+      finish(at: bytes.count)
+      return tokens
+    }
+  }
+
   private static func normalizedWordTokens(_ text: String) -> [String] {
+    if let tokens = asciiWordTokens(text) {
+      return tokens
+    }
     var tokens: [String] = []
     var current = ""
 
