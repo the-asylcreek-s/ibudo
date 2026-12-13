@@ -529,7 +529,6 @@ struct PerServerConnectionTests {
         columns: 80, rows: 24, widthPixels: 0, heightPixels: 0, cellWidthPixels: 0,
         cellHeightPixels: 0))
     session.acknowledge(columns: 80, rows: 24)
-    if !local { try await peer.answerInfo() }
     let fd = try await peer.accept()
     defer { close(fd) }
     if !local { try await peer.answerHello(fd) }
