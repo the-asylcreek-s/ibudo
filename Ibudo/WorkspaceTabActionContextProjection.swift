@@ -704,8 +704,13 @@ public final class WorkspaceTabActionContextProjection {
 
   private func refreshModels(from workspaceTabStore: WorkspaceTabStore) {
     composerProjectionRevision &+= 1
-    model = workspaceTabStore.workspaceTabStripModel()
-    selectedComposerProjection = composerProjection(for: workspaceTabStore.selectedTabID)
-    workspaceSwitcherModel = workspaceSwitcherModelProvider()
+    // Each assignment would invalidate its readers even for an equal value, and refresh runs after
+    // every composer keystroke, so only changed models are written.
+    let tabStrip = workspaceTabStore.workspaceTabStripModel()
+    if model != tabStrip { model = tabStrip }
+    let composer = composerProjection(for: workspaceTabStore.selectedTabID)
+    if selectedComposerProjection != composer { selectedComposerProjection = composer }
+    let switcher = workspaceSwitcherModelProvider()
+    if workspaceSwitcherModel != switcher { workspaceSwitcherModel = switcher }
   }
 }

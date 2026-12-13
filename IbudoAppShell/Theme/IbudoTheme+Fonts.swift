@@ -69,11 +69,36 @@ extension IbudoTheme {
     return .system(size: size, weight: weight, design: .monospaced)
   }
 
-  private static func namedFont(_ family: String, size: CGFloat, weight: NSFont.Weight) -> NSFont? {
-    NSFont(
-      descriptor: NSFontDescriptor(fontAttributes: [
-        .family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight],
-      ]), size: size)
+  private struct FontCacheKey: Hashable {
+    let name: String
+    let size: CGFloat
+    let weight: CGFloat
+  }
+
+  /// Font lookups are repeated on every view update; keys are small because sizes and weights are
+  /// few. Only found fonts are cached, so a font installed while the app runs is picked up.
+  @MainActor private static var fontCache: [FontCacheKey: NSFont] = [:]
+
+  @MainActor private static func cached(
+    _ name: String, size: CGFloat, weight: CGFloat, make: () -> NSFont?
+  ) -> NSFont? {
+    let key = FontCacheKey(name: name, size: size, weight: weight)
+    if let font = fontCache[key] { return font }
+    guard let font = make() else { return nil }
+    if fontCache.count > 256 { fontCache.removeAll() }
+    fontCache[key] = font
+    return font
+  }
+
+  @MainActor private static func namedFont(_ family: String, size: CGFloat, weight: NSFont.Weight)
+    -> NSFont?
+  {
+    cached(family, size: size, weight: weight.rawValue) {
+      NSFont(
+        descriptor: NSFontDescriptor(fontAttributes: [
+          .family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight],
+        ]), size: size)
+    }
   }
 
   @MainActor private static var uiFamilyName: String {
@@ -102,13 +127,15 @@ extension IbudoTheme {
   @MainActor private static func face(family: String, style: String?, size: CGFloat) -> NSFont? {
     guard let style else { return nil }
     let key = "\(family)\n\(style)"
-    if let name = faceNames[key] { return NSFont(name: name, size: size) }
+    if let name = faceNames[key] {
+      return cached("face:\(name)", size: size, weight: 0) { NSFont(name: name, size: size) }
+    }
     guard
       let name = NSFontManager.shared.availableMembers(ofFontFamily: family)?
         .first(where: { $0.count > 1 && $0[1] as? String == style })?.first as? String
     else { return nil }
     faceNames[key] = name
-    return NSFont(name: name, size: size)
+    return cached("face:\(name)", size: size, weight: 0) { NSFont(name: name, size: size) }
   }
 
   @MainActor private static var faceNames: [String: String] = [:]

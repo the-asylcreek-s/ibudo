@@ -14,6 +14,8 @@ final class ForwardedGitHubRuntime {
   private var isCurrent: Bool { graph?.ownsDisplayedGit() == true && graph?.servicesAvailable == true }
   private var refreshTask: Task<Void, Never>?
   private var selectedTargetID: String?
+  /// Backend for author avatar downloads; nil while the owner is stale, offline, or not displayed.
+  let avatarBackend: GitHubBackendProvider
 
   static func supportsReads(_ handshake: ServerHandshake) -> Bool {
     ServerGitHubService.listMethods.isSubset(of: handshake.info.methods)
@@ -43,6 +45,14 @@ final class ForwardedGitHubRuntime {
           client: client, handshake: handshake, binding: binding)
       else { return GitHubRemoteBackend(unavailable: repositoryID) }
       return GitHubRemoteBackend(server: server, binding: binding, forwardedGitHub: service)
+    }
+    // Avatar fetches go through the owner's `github.avatar` command, which `perform` only serves
+    // for a backend without the forwarded read service.
+    avatarBackend = { [weak graph] repositoryID in
+      guard graph?.ownsDisplayedGit() == true, graph?.servicesAvailable == true,
+        let binding = try? await server.binding(for: repositoryID)
+      else { return nil }
+      return GitHubRemoteBackend(server: server, binding: binding)
     }
     let service = GitHubService()
     let reference = GitHubWorkflowExecutorReference()

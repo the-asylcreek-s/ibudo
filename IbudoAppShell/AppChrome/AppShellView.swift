@@ -24,7 +24,7 @@ struct AppShellView: View {
   private let workspaceNavigation: () -> StatusBarWorkspaceNavigationView?
   private let leaderKey: () -> LeaderKeyPresentation?
   let sidebarActionContext: () -> ActionContextSnapshot
-  private let currentActionContext: () -> ActionContextSnapshot
+  let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
@@ -39,26 +39,26 @@ struct AppShellView: View {
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
   private let sshProfilesSnapshot: () -> SSHProfilesRuntimeSnapshot
-  private let sshProfilesProjection: () -> SSHProfilesPanelProjection?
+  let sshProfilesProjection: () -> SSHProfilesPanelProjection?
   private let sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState
-  private let sshProfilesPanelState: SSHProfilesPanelState
+  let sshProfilesPanelState: SSHProfilesPanelState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchGitBranchAction: GitBranchPickerDispatch
   private let dispatchAsyncSnippetAction: SnippetsPanelAsyncActionDispatch?
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
-  private let dispatchSSHAction:
+  let dispatchSSHAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
-  private let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
-  private let authorizeSSHCredentialSave:
+  let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
+  let authorizeSSHCredentialSave:
     @MainActor (
       SSHProfileEditorCredentialSaveRequest, SSHProfileEditableDraft?
     ) -> SSHCredentialSaveAuthorizationResult<SSHProfileEditorCredentialSaveRequest>
-  private let confirmSSHCredentialSave:
+  let confirmSSHCredentialSave:
     @MainActor (
       SSHCredentialSaveAuthorizationSnapshot, ActionConfirmationID
     ) -> SSHProfileEditorCredentialSaveRequest?
-  private let coordinateSSHCredentialSave:
+  let coordinateSSHCredentialSave:
     @MainActor @Sendable (
       SSHProfileEditorCredentialSaveRequest
     ) async -> SSHProfileEditorCredentialSaveResult
@@ -421,6 +421,9 @@ struct AppShellView: View {
   }
 
   var body: some View {
+    // The shell's reads live in regions (see `ObservingRegion`); this body re-runs for the state
+    // it owns, and rebuilding the regions' closures then refreshes them.
+    let _ = sidebarPresentationRevision
     ZStack(alignment: .top) {
       shell
 
@@ -486,22 +489,42 @@ struct AppShellView: View {
   }
 
   private var shell: some View {
-    AppShellRightSidebarSplitView(
-      minimumSidebarWidth: rightSidebarSizing.minimumWidth,
-      idealSidebarWidth: rightSidebarSizing.idealWidth,
-      maximumSidebarWidth: rightSidebarSizing.maximumWidth,
-      controller: rightSidebarSplitController,
-      isSidebarPresented: isRightSidebarPresented,
-      presentationScope: AnyHashable(
-        [workspacePanelOwner, AnyHashable(workspaceTabStripModel().selectedTabID)])
-    ) {
-      leadingShellContent
-    } sidebar: {
-      rightSidebarColumn
+    ObservingRegion {
+      AppShellRightSidebarSplitView(
+        minimumSidebarWidth: rightSidebarSizing.minimumWidth,
+        idealSidebarWidth: rightSidebarSizing.idealWidth,
+        maximumSidebarWidth: rightSidebarSizing.maximumWidth,
+        controller: rightSidebarSplitController,
+        isSidebarPresented: isRightSidebarPresented,
+        presentationScope: AnyHashable(
+          [workspacePanelOwner, AnyHashable(workspaceTabStripModel().selectedTabID)])
+      ) {
+        ObservingRegion { leadingShellContent }
+      } sidebar: {
+        ObservingRegion { rightSidebarColumn }
+      }
     }
     .font(AppChromeStyle.bodyFont(size: 12))
     .foregroundStyle(IbudoTheme.foreground)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background {
+      // The observed values are read here, so their changes re-run only this empty view.
+      ObservingRegion {
+        Color.clear
+          .onChange(of: currentActionContext().workspace?.id) { _, _ in
+            if !workspaceActionsAvailable {
+              snippetsPanelState = SnippetsPanelState()
+              sshProfilesPanelState.invalidatePresentation()
+            }
+          }
+          .onChange(of: workspaceTabStripModel().selectedTabID) { _, _ in
+            syncRightSidebarPresentationForSelectedTab()
+          }
+          .onChange(of: rightSidebarState()) { _, _ in
+            recordRightSidebarPresentation(isRightSidebarPresented)
+          }
+      }
+    }
     .task {
       AppShellRouteContextProvider.currentActionContext = shellActionContext
       syncRightSidebarPresentationForSelectedTab()
@@ -510,20 +533,8 @@ struct AppShellView: View {
       snippetsPanelState = SnippetsPanelState()
       forwardedFileTreePanelViewState = FileTreePanelViewState()
     }
-    .onChange(of: currentActionContext().workspace?.id) { _, _ in
-      if !workspaceActionsAvailable {
-        snippetsPanelState = SnippetsPanelState()
-        sshProfilesPanelState.invalidatePresentation()
-      }
-    }
     .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
       AppShellRouteContextProvider.currentActionContext = shellActionContext
-    }
-    .onChange(of: workspaceTabStripModel().selectedTabID) { _, _ in
-      syncRightSidebarPresentationForSelectedTab()
-    }
-    .onChange(of: rightSidebarState()) { _, _ in
-      recordRightSidebarPresentation(isRightSidebarPresented)
     }
     .onChange(of: snippetEditIntentState?.editor) { _, editor in
       guard let editor else {
@@ -545,100 +556,129 @@ struct AppShellView: View {
   private var leadingShellContent: some View {
     VStack(spacing: 0) {
       if showsWorkspaceTabStrip {
-        WorkspaceTabStripView(
-          model: workspaceTabStripModel(),
-          dispatchAction: dispatchWorkspaceTabAction,
-          leadingInset: workspaceTabLeadingInset
+        ObservingRegion {
+          WorkspaceTabStripView(
+            model: workspaceTabStripModel(),
+            dispatchAction: dispatchWorkspaceTabAction,
+            leadingInset: workspaceTabLeadingInset
+          )
+          .id(workspaceGraphID)
+        }
+      }
+
+      // The composer draft is read only here and in the bottom bar, so typing leaves the rest alone.
+      ObservingRegion {
+        let model = self.composerModel
+        CenterShellView(
+          composerModel: model,
+          currentBonsplitSurface: currentBonsplitSurface,
+          updateComposerDraft: updateComposerDraft,
+          removeComposerSourceComment: removeComposerSourceComment,
+          openComposerSourceComment: openComposerSourceComment,
+          removeAllComposerSourceComments: removeAllComposerSourceComments,
+          dispatchComposerAction: dispatchComposerAction,
+          recordComposerFocusTrace: recordComposerFocusTrace,
+          focusRequests: composerFocusRequests
         )
         .id(workspaceGraphID)
-      }
-
-      CenterShellView(
-        composerModel: composerModel,
-        currentBonsplitSurface: currentBonsplitSurface,
-        updateComposerDraft: updateComposerDraft,
-        removeComposerSourceComment: removeComposerSourceComment,
-        openComposerSourceComment: openComposerSourceComment,
-        removeAllComposerSourceComments: removeAllComposerSourceComments,
-        dispatchComposerAction: dispatchComposerAction,
-        recordComposerFocusTrace: recordComposerFocusTrace,
-        focusRequests: composerFocusRequests
-      )
-      .id(workspaceGraphID)
-      .overlay(alignment: .bottom) {
-        // Only the floating bar fades; the docked bar's height changes the panes, so it stays instant.
-        ZStack(alignment: .bottom) {
-          if BottomBarPreferences.shared.isFloating {
-            FloatingBottomBar(content: bottomBarContent)
-              .padding(.bottom, composerModel?.isVisible == true ? composerModel?.drawerHeight ?? 0 : 0)
-              .chromeAnimation(
-                .easeOut(duration: 0.2),
-                value: composerModel?.isVisible == true ? composerModel?.drawerHeight : nil
-              )
-              .transition(.opacity)
+        .overlay(alignment: .bottom) {
+          // Only the floating bar fades; the docked bar's height changes the panes, so it stays instant.
+          ZStack(alignment: .bottom) {
+            if BottomBarPreferences.shared.isFloating {
+              FloatingBottomBar(content: bottomBarContent)
+                .padding(.bottom, model?.isVisible == true ? model?.drawerHeight ?? 0 : 0)
+                .chromeAnimation(
+                  .easeOut(duration: 0.2),
+                  value: model?.isVisible == true ? model?.drawerHeight : nil
+                )
+                .transition(.opacity)
+            }
+          }
+          .chromeAnimation(.easeOut(duration: 0.3), value: BottomBarPreferences.shared.isFloating)
+        }
+        .overlay(alignment: .bottom) {
+          if let leaderKey = leaderKey() {
+            LeaderKeyOverlay(presentation: leaderKey)
+              .transition(ChromeMotion.fade)
           }
         }
-        .chromeAnimation(.easeOut(duration: 0.3), value: BottomBarPreferences.shared.isFloating)
-      }
-      .overlay(alignment: .bottom) {
-        if let leaderKey = leaderKey() {
-          LeaderKeyOverlay(presentation: leaderKey)
-            .transition(ChromeMotion.fade)
-        }
       }
 
-      if !BottomBarPreferences.shared.isFloating {
-        StatusBarView(content: bottomBarContent)
-          .frame(height: AppChromeStyle.statusBarHeight)
-          .modifier(FadeInOnAppear())
+      ObservingRegion {
+        if !BottomBarPreferences.shared.isFloating {
+          StatusBarView(content: bottomBarContent)
+            .frame(height: AppChromeStyle.statusBarHeight)
+            .modifier(FadeInOnAppear())
+        }
       }
     }
-    .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in
-      guard let eventID else { return }
-      guard
-        case .succeeded = dispatchWorkspaceTabAction(
-          ActionRequest(id: "workspace_tab.show_activity_sidebar"))
-      else { return }
-      rightSidebarSplitController.restoreSidebar()
-      sidebarPresentationRevision += 1
-      makeDiagnosticsController().revealEvent(id: eventID.eventID)
-      consumeImagePasteActivityEvent(eventID)
-      recordRightSidebarPresentation(isRightSidebarPresented)
+    .background {
+      ObservingRegion {
+        Color.clear.onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in
+          guard let eventID else { return }
+          guard
+            case .succeeded = dispatchWorkspaceTabAction(
+              ActionRequest(id: "workspace_tab.show_activity_sidebar"))
+          else { return }
+          rightSidebarSplitController.restoreSidebar()
+          sidebarPresentationRevision += 1
+          makeDiagnosticsController().revealEvent(id: eventID.eventID)
+          consumeImagePasteActivityEvent(eventID)
+          recordRightSidebarPresentation(isRightSidebarPresented)
+        }
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   private var bottomBarContent: BottomBarContent {
-    BottomBarContent(
+    let projection = composerProjection()
+    return BottomBarContent(
       workspaceNavigation: workspaceNavigation(),
       modes: sidebarModes.filter { !unavailableWorkspacePanels.contains($0.id) },
       activeMode: statusBarActiveMode,
       selectMode: selectSidebarMode,
-      isComposerVisible: composerProjection()?.presentation.isVisible ?? false,
-      sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0,
-      toggleComposer: composerProjection() == nil
+      isComposerVisible: projection?.presentation.isVisible ?? false,
+      sourceCommentCount: projection?.composerDraft.sourceComments.count ?? 0,
+      toggleComposer: projection == nil
         ? nil : { _ = dispatchComposerAction(ActionRequest(id: "composer.toggle")) },
       paneAttention: paneAttention
     )
   }
 
   private var rightSidebarColumn: some View {
-    RightSidebarView(
+    // `RightSidebarView` renders one panel, and none while the sidebar is closed, so only that
+    // panel's inputs are built; the rest are empty placeholders it never reads.
+    let presentation = rightSidebarState()
+    let mode = presentedSidebarMode.id
+    let rendersFiles = presentation.rendersFilesPanel(activeMode: mode)
+    let rendersGit = presentation.rendersGitPanel(activeMode: mode)
+    let rendersSnippets = presentation.rendersSnippetsPanel(activeMode: mode)
+    let rendersSSH = presentation.rendersSSHPanel(activeMode: mode)
+    return RightSidebarView(
       modes: sidebarModes,
       activeMode: presentedSidebarMode,
-      sidebarPresentation: rightSidebarState(),
+      sidebarPresentation: presentation,
       isInspectorPresented: isRightSidebarPresented,
-      fileTreeModel: FileTreePanelModel(presentation: fileTreePanelPresentation()),
+      fileTreeModel: FileTreePanelModel(
+        presentation: rendersFiles ? fileTreePanelPresentation() : .unavailable),
       fileTreeState: workspaceActionsAvailable
         ? $fileTreePanelViewState : $forwardedFileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
       updateFileTreeSearchQuery: updateFileTreeSearchQuery,
-      gitState: gitPanelState(),
+      gitState: rendersGit
+        ? gitPanelState()
+        : .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext)),
       gitSidebarDiffProvider: gitSidebarDiffProvider,
-      sourceComments: composerProjection()?.composerDraft.sourceComments ?? [],
-      gitTransient: gitPanelTransientState(),
-      snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
-      sshModel: sshProfilesModel,
+      sourceComments: rendersGit ? composerProjection()?.composerDraft.sourceComments ?? [] : [],
+      gitTransient: rendersGit ? gitPanelTransientState() : GitPanelTransientState(),
+      snippetsModel: rendersSnippets
+        ? SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState())
+        : SnippetsPanelModel(snippets: [], loadState: .idle),
+      sshModel: rendersSSH
+        ? sshProfilesModel
+        : SSHProfilesPanelModel(
+          snapshot: .initialLoading, projection: nil, state: sshProfilesPanelState),
       sshState: sshProfilesPanelState,
       currentActionContext: currentActionContext,
       snippetsState: $snippetsPanelState,
@@ -698,147 +738,6 @@ struct AppShellView: View {
 
   private var snippetsDeleteConfirmationPrompt: ActionConfirmationPrompt? {
     snippetsPanelState.pendingDeleteConfirmation?.prompt
-  }
-
-  private var sshProfileEditorPresented: Binding<Bool> {
-    Binding {
-      sshProfilesPanelState.editor != nil
-    } set: { isPresented in
-      if !isPresented { sshProfilesPanelState.dismissEditor() }
-    }
-  }
-
-  private var sshInvalidProfileReviewPresented: Binding<Bool> {
-    Binding {
-      sshProfilesPanelState.invalidProfileReview != nil
-    } set: { isPresented in
-      if !isPresented { sshProfilesPanelState.invalidProfileReview = nil }
-    }
-  }
-
-  @ViewBuilder
-  private var sshProfileEditorSheet: some View {
-    if let editor = sshProfilesPanelState.editor {
-      SSHProfileEditorView(
-        editor: editor,
-        save: { request in _ = saveSSHProfile(request, editor: editor) },
-        cancel: {
-          sshProfilesPanelState.cancelEditor()
-        },
-        saveDisabled: sshProfilesPanelState.mutationPending
-      )
-      .confirmationDialog(
-        sshProfilesPanelState.pendingCredentialSaveConfirmation?.prompt.title ?? "",
-        isPresented: sshCredentialSaveConfirmationPresented,
-        titleVisibility: .visible,
-        presenting: sshProfilesPanelState.pendingCredentialSaveConfirmation
-      ) { pending in
-        Button("Confirm") { confirmPendingSSHCredentialSave(pending) }
-        Button("Cancel", role: .cancel) {
-          sshProfilesPanelState.cancelCredentialSaveConfirmation()
-        }
-      } message: { pending in
-        Text(pending.prompt.message)
-      }
-      .id(ObjectIdentifier(editor))
-      .sshProfileConfirmationDialog(
-        state: sshProfilesPanelState,
-        presentsForEditor: true,
-        context: currentActionContext,
-        dispatch: dispatchSSHAction,
-        dispatchAsync: dispatchAsyncSSHAction
-      )
-    }
-  }
-  func saveSSHProfile(
-    _ request: ActionRequest, editor: SSHProfileEditorState
-  ) -> Task<Void, Never>? {
-    if let credentialRequest = try? editor.credentialSaveRequest() {
-      beginSSHCredentialSave(
-        credentialRequest, currentDraft: editor.authorizationCurrentDraft,
-        submission: editor.submission)
-      return nil
-    }
-    return Task { @MainActor in
-      try? await sshProfilesPanelState.dispatchAsync(
-        request, context: currentActionContext(), using: dispatchAsyncSSHAction)
-    }
-  }
-
-  private var sshCredentialSaveConfirmationPresented: Binding<Bool> {
-    Binding {
-      sshProfilesPanelState.pendingCredentialSaveConfirmation != nil
-    } set: { isPresented in
-      if !isPresented {
-        sshProfilesPanelState.cancelCredentialSaveConfirmation()
-      }
-    }
-  }
-
-  private func beginSSHCredentialSave(
-    _ request: SSHProfileEditorCredentialSaveRequest,
-    currentDraft: SSHProfileEditableDraft?,
-    submission: SSHProfileEditorState.Submission
-  ) {
-    guard !sshProfilesPanelState.mutationPending else { return }
-    switch authorizeSSHCredentialSave(request, currentDraft) {
-    case .authorized(let authorized):
-      Task {
-        await sshProfilesPanelState.performCredentialSave(
-          authorized,
-          submission: submission,
-          using: coordinateSSHCredentialSave)
-      }
-    case .requiresConfirmation(let prompt):
-      sshProfilesPanelState.requireCredentialSaveConfirmation(
-        snapshot: request.authorizationSnapshot,
-        prompt: prompt,
-        submission: submission)
-    case .rejected:
-      sshProfilesPanelState.editor?.failureMessage = "SSH profile save authorization failed."
-    }
-  }
-  private func confirmPendingSSHCredentialSave(
-    _ pending: SSHCredentialSavePendingConfirmation
-  ) {
-    sshProfilesPanelState.pendingCredentialSaveConfirmation = nil
-    guard let request = confirmSSHCredentialSave(pending.snapshot, pending.prompt.id) else {
-      sshProfilesPanelState.editor?.failureMessage = "SSH profile save authorization failed."
-      return
-    }
-    Task {
-      await sshProfilesPanelState.performCredentialSave(
-        request,
-        submission: pending.submission,
-        using: coordinateSSHCredentialSave)
-    }
-  }
-  private func deleteInvalidSSHProfile() {
-    guard let review = sshProfilesPanelState.invalidProfileReview else { return }
-    sshProfilesPanelState.invalidProfileReview = nil
-    Task { @MainActor in
-      try? await sshProfilesPanelState.dispatchAsync(
-        SSHProfilesPanelActionRequests.deleteInvalid(
-          profileID: review.profileID,
-          token: review.deletionToken
-        ),
-        context: currentActionContext(),
-        using: dispatchAsyncSSHAction
-      )
-    }
-  }
-
-  private func matchingSSHProfile(
-    for request: SSHProfileActionPresentationRequest
-  ) -> SSHProfile? {
-    let profileID: UUID?
-    switch request {
-    case .create, .recovery:
-      profileID = nil
-    case .edit(let id, _, _), .deleteOrReimport(let id, _):
-      profileID = id
-    }
-    return sshProfilesProjection()?.validRows.first { $0.profile.id == profileID }?.profile
   }
 
   private var composerModel: AppShellComposerModel? {
@@ -995,4 +894,12 @@ struct AppShellView: View {
   private var rightSidebarSizing: AppShellRightSidebarSizing {
     AppShellRightSidebarSizing(maximumBudget: rightSidebarMaximumWidthBudget)
   }
+}
+
+/// Evaluates `content` in its own body, so the observable state it reads invalidates this region
+/// instead of the whole shell. The closures are only replaced when the shell itself re-runs.
+private struct ObservingRegion<Content: View>: View {
+  @ViewBuilder let content: () -> Content
+
+  var body: some View { content() }
 }

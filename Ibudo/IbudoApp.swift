@@ -115,7 +115,11 @@ struct IbudoApp: App {
         else { return nil }
         return runtime?.composerCommentObserver?.updatingCommentReadiness(projection) ?? projection
       }
-      let composerTabID = composerProjection()?.workspaceTabID
+      // Read when an action runs: reading the projection here would make every composer keystroke
+      // rebuild this whole scene body.
+      let composerTabID: @MainActor @Sendable () -> WorkspaceTabID? = {
+        composerProjection()?.workspaceTabID
+      }
       let composerIsCurrent: @MainActor @Sendable (WorkspaceTabID) -> Bool = { tabID in
         runtime?.workspaceServicesIdentity == composerOwner
           && runtime?.remoteServers.workspaceSelectionRevision == composerSelection
@@ -292,7 +296,7 @@ struct IbudoApp: App {
         )
       }
       let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
-        guard let tabID = composerTabID, composerIsCurrent(tabID) else { return }
+        guard let tabID = composerTabID(), composerIsCurrent(tabID) else { return }
         if let composerGraph {
           updateNativeWorkspaceTabComposerDraft(
             bodyText, tabID: tabID, store: composerGraph.workspaceStore.selectedTabStore,
@@ -314,7 +318,7 @@ struct IbudoApp: App {
       }
       let dispatchComposerAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
         request in
-        guard let runtime, let tabID = composerTabID, composerIsCurrent(tabID) else {
+        guard let runtime, let tabID = composerTabID(), composerIsCurrent(tabID) else {
           return .unavailable(
             ActionUnavailable(
               reason: "Composer runtime is not available.",
@@ -875,8 +879,7 @@ struct IbudoApp: App {
           }
           runtime.focusActiveWorkspace(in: launch.workspaceWindow)
         }
-        .environment(\.gitAuthorAvatarProvider, runtime?.workspaceServices.isLocal != false
-          ? runtime?.gitAuthorAvatarProvider ?? .unavailable : .unavailable)
+        .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
       }
     }
     .defaultSize(width: 1200, height: 800)

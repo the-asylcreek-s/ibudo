@@ -46,11 +46,47 @@ public enum IbudoTheme {
     background.opacity(backgroundOpacity)
   }
 
-  @MainActor static func paletteHex(at index: Int) -> String {
-    let color =
-      ThemeState.shared.theme.terminal.palette[index]
-      ?? ThemeDefinition.gruvboxDark.terminal.palette[index]
+  /// The 16 ANSI entries, built once per palette instead of on every row that draws one.
+  private struct AnsiPalette {
+    let source: [Int: ThemeColor]
+    let hexes: [String]
+    let colors: [Color]
+    let nsColors: [NSColor]
+  }
+
+  @MainActor private static var ansiPalette: AnsiPalette?
+
+  @MainActor private static func ansi() -> AnsiPalette {
+    let source = ThemeState.shared.theme.terminal.palette
+    if let ansiPalette, ansiPalette.source == source { return ansiPalette }
+    let hexes = (0..<16).map { uncachedPaletteHex(at: $0, palette: source) }
+    let built = AnsiPalette(
+      source: source, hexes: hexes, colors: hexes.map { Color(hex: $0) },
+      nsColors: hexes.map { NSColor(hex: $0) })
+    ansiPalette = built
+    return built
+  }
+
+  private static func uncachedPaletteHex(at index: Int, palette: [Int: ThemeColor]) -> String {
+    let color = palette[index] ?? ThemeDefinition.gruvboxDark.terminal.palette[index]
     return color?.hex ?? ThemeDefinition.gruvboxDark.chrome.foreground.hex
+  }
+
+  @MainActor static func paletteHex(at index: Int) -> String {
+    guard (0..<16).contains(index) else {
+      return uncachedPaletteHex(at: index, palette: ThemeState.shared.theme.terminal.palette)
+    }
+    return ansi().hexes[index]
+  }
+
+  @MainActor static func paletteColor(at index: Int) -> Color {
+    guard (0..<16).contains(index) else { return Color(hex: paletteHex(at: index)) }
+    return ansi().colors[index]
+  }
+
+  @MainActor static func nsPaletteColor(at index: Int) -> NSColor {
+    guard (0..<16).contains(index) else { return NSColor(hex: paletteHex(at: index)) }
+    return ansi().nsColors[index]
   }
 }
 

@@ -534,24 +534,32 @@ struct GitPanelModel: Equatable, Sendable {
       cleanStateTitle: cleanStateTitle,
       cleanStateDetail: cleanStateDetail,
       isCommitEnabled: isCommitEnabled,
-      historyRows: historyRows(
-        for: snapshot?.recentHistory ?? [],
-        targetIDs: transient.historyTargetIDs,
-        now: now
-      ),
-      stashRows: stashRows(
+      historyRows: sectionCache?.historyRows(
+        for: snapshot?.recentHistory ?? [], targetIDs: transient.historyTargetIDs, now: now)
+        ?? historyRows(
+          for: snapshot?.recentHistory ?? [],
+          targetIDs: transient.historyTargetIDs,
+          now: now
+        ),
+      stashRows: sectionCache?.stashRows(
         for: snapshot?.stashes ?? [],
         targetIDs: transient.stashTargetIDs,
         mutationsEnabled: !transient.isStashOperationPending,
         now: now
-      ),
-      createStashOptions: createStashOptions(
-        availability: transient.stashCreateTargetAvailability
       )
+        ?? stashRows(
+          for: snapshot?.stashes ?? [],
+          targetIDs: transient.stashTargetIDs,
+          mutationsEnabled: !transient.isStashOperationPending,
+          now: now
+        ),
+      createStashOptions: sectionCache?.createStashOptions(
+        availability: transient.stashCreateTargetAvailability)
+        ?? createStashOptions(availability: transient.stashCreateTargetAvailability)
     )
   }
 
-  fileprivate static func sections(
+  static func sections(
     for files: [GitChangedFile],
     pending: [String: GitPanelPendingRowOperation]
   ) -> [GitPanelSection] {
@@ -903,35 +911,6 @@ struct GitPanelModel: Equatable, Sendable {
       : "Ready"
   }
 
-}
-
-final class GitPanelSectionProjectionCache {
-  private var files: [GitChangedFile]?
-  private var pending: [String: GitPanelPendingRowOperation] = [:]
-  private var cachedSections: [GitPanelSection] = []
-  private(set) var missCount = 0
-
-  func model(
-    state: GitFocusedRepoPanelState,
-    transient: GitPanelTransientState
-  ) -> GitPanelModel {
-    GitPanelModel(state: state, transient: transient, sectionCache: self)
-  }
-
-  func sections(
-    files: [GitChangedFile],
-    pending: [String: GitPanelPendingRowOperation]
-  ) -> [GitPanelSection] {
-    guard self.files != files || self.pending != pending else {
-      return cachedSections
-    }
-    let sections = GitPanelModel.sections(for: files, pending: pending)
-    self.files = files
-    self.pending = pending
-    cachedSections = sections
-    missCount += 1
-    return sections
-  }
 }
 
 private func homeRelativePath(_ path: String) -> String {

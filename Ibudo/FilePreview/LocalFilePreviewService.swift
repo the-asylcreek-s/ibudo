@@ -165,7 +165,11 @@ struct LocalFilePreviewService: @unchecked Sendable {
       return result(request, resolution: .unreadable, displayName: displayName, byteCount: nil)
     }
 
-    let sniff = sniffSample(at: url, byteCount: byteCount)
+    // One open and one read serve both the sniff and, for text, the preview body.
+    let handle = try? FileHandle(forReadingFrom: url)
+    defer { try? handle?.close() }
+    let head = Self.read(from: handle, upToCount: limits.binarySniffByteLimit)
+    let sniff = sniffSample(from: head, byteCount: byteCount)
     let policy = FilePreviewPolicy(readLimit: .bytes(Int.max))
     let resolution = policy.resolve(
       metadata: .file(
@@ -178,7 +182,9 @@ struct LocalFilePreviewService: @unchecked Sendable {
 
     switch resolution {
     case .text:
-      return loadText(request, url: url, byteCount: byteCount, displayName: displayName)
+      return loadText(
+        request, url: url, byteCount: byteCount, displayName: displayName, handle: handle,
+        head: head)
     case .image(let kind):
       return loadImage(
         request, url: url, byteCount: byteCount, displayName: displayName, kind: kind)
@@ -201,25 +207,30 @@ struct LocalFilePreviewService: @unchecked Sendable {
     _ request: FilePreviewRuntimeLoadRequest,
     url: URL,
     byteCount: Int,
-    displayName: String
+    displayName: String,
+    handle: FileHandle?,
+    head: Data
   ) -> FilePreviewRuntimeLoadResult {
-    let loadedData = readPrefix(at: url, byteLimit: limits.textReadByteLimit)
-    guard let textData = validUTF8Prefix(from: loadedData, wasCapped: byteCount > loadedData.count),
-      let text = String(data: textData, encoding: .utf8)
+    var loadedData = head.prefix(limits.textReadByteLimit)
+    if head.count < limits.textReadByteLimit, head.count == limits.binarySniffByteLimit {
+      loadedData.append(
+        Self.read(from: handle, upToCount: limits.textReadByteLimit - head.count))
+    }
+    guard let decoded = validUTF8Text(from: loadedData, wasCapped: byteCount > loadedData.count)
     else {
       return result(
         request, resolution: .binary, displayName: displayName, byteCount: byteCount, url: url)
     }
 
     let content = LocalFilePreviewTextContent(
-      text: text,
+      text: decoded.text,
       totalByteCount: byteCount,
-      loadedByteCount: textData.count,
+      loadedByteCount: decoded.byteCount,
       lineLimit: limits.textLineLimit
     )
     let availability: FilePreviewTextAvailability =
       content.isByteTruncated || content.isLineTruncated
-      ? .truncated(availableBytes: textData.count, totalBytes: byteCount)
+      ? .truncated(availableBytes: decoded.byteCount, totalBytes: byteCount)
       : .complete
     let resolution = FilePreviewResolution.text(availability)
 
@@ -314,44 +325,49 @@ struct LocalFilePreviewService: @unchecked Sendable {
     return Int(size)
   }
 
-  private func sniffSample(at url: URL, byteCount: Int) -> FilePreviewSniffSample {
-    let data = readPrefix(at: url, byteLimit: limits.binarySniffByteLimit)
+  private func sniffSample(from data: Data, byteCount: Int) -> FilePreviewSniffSample {
     if data.isEmpty {
       return .empty
     }
-    if let textData = validUTF8Prefix(from: data, wasCapped: byteCount > data.count),
-      let text = String(data: textData, encoding: .utf8)
-    {
-      return .text(text, byteCount: data.count)
+    if let decoded = validUTF8Text(from: data, wasCapped: byteCount > data.count) {
+      return .text(decoded.text, byteCount: data.count)
     }
     return .bytes(Array(data))
   }
 
-  func validUTF8Prefix(from data: Data, wasCapped: Bool) -> Data? {
-    guard String(data: data, encoding: .utf8) == nil else {
-      return data
+  /// Decodes once; a capped read may end inside a multi-byte sequence, which is dropped.
+  func validUTF8Text(from data: Data, wasCapped: Bool) -> (text: String, byteCount: Int)? {
+    if let text = String(data: data, encoding: .utf8) {
+      return (text, data.count)
     }
-    guard wasCapped, let validByteCount = validUTF8ByteCountBeforeIncompleteSuffix(data) else {
+    guard wasCapped, let validByteCount = validUTF8ByteCountBeforeIncompleteSuffix(data),
+      let text = String(data: data.prefix(validByteCount), encoding: .utf8)
+    else {
       return nil
     }
-    let prefix = data.prefix(validByteCount)
-    return String(data: prefix, encoding: .utf8) == nil ? nil : Data(prefix)
+    return (text, validByteCount)
+  }
+
+  func validUTF8Prefix(from data: Data, wasCapped: Bool) -> Data? {
+    guard let decoded = validUTF8Text(from: data, wasCapped: wasCapped) else {
+      return nil
+    }
+    return decoded.byteCount == data.count ? data : Data(data.prefix(decoded.byteCount))
   }
 
   private func validUTF8ByteCountBeforeIncompleteSuffix(_ data: Data) -> Int? {
     guard !data.isEmpty else {
       return nil
     }
-    let bytes = [UInt8](data)
-    var leadIndex = bytes.count - 1
-    while leadIndex >= 0, bytes[leadIndex] & 0b1100_0000 == 0b1000_0000 {
+    var leadIndex = data.count - 1
+    while leadIndex >= 0, data[data.startIndex + leadIndex] & 0b1100_0000 == 0b1000_0000 {
       if leadIndex == 0 {
         return nil
       }
       leadIndex -= 1
     }
 
-    let lead = bytes[leadIndex]
+    let lead = data[data.startIndex + leadIndex]
     let expectedLength: Int
     switch lead {
     case 0b1100_0010...0b1101_1111:
@@ -364,18 +380,14 @@ struct LocalFilePreviewService: @unchecked Sendable {
       return nil
     }
 
-    let actualLength = bytes.count - leadIndex
+    let actualLength = data.count - leadIndex
     guard actualLength < expectedLength else {
       return nil
     }
     return leadIndex
   }
 
-  private func readPrefix(at url: URL, byteLimit: Int) -> Data {
-    guard let handle = try? FileHandle(forReadingFrom: url) else {
-      return Data()
-    }
-    defer { try? handle.close() }
-    return (try? handle.read(upToCount: byteLimit)) ?? Data()
+  private static func read(from handle: FileHandle?, upToCount byteLimit: Int) -> Data {
+    (try? handle?.read(upToCount: byteLimit)) ?? Data()
   }
 }

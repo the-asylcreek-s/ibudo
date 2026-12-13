@@ -238,6 +238,25 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertNil(oldOwner.git?.github)
   }
 
+  func testForwardedAuthorAvatarsRouteThroughOwnerBackend() async throws {
+    let fixture = try await makeLocalGitFixture(
+      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods))
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForPullRequestTarget(in: graph)
+    let repositoryID = try XCTUnwrap(graph.actionContext().repo?.repositoryID)
+
+    guard case .forwarded(let backend) = await fixture.runtime.gitAuthorAvatarRoute(for: repositoryID)
+    else { return XCTFail("Forwarded workspaces must fetch avatars through the owner") }
+    XCTAssertNotNil(backend.server)
+    XCTAssertNil(backend.forwardedGitHub, "`perform` rejects avatar requests on the read-service backend")
+
+    fixture.servers.activateLocal()
+    if case .forwarded = await fixture.runtime.gitAuthorAvatarRoute(for: repositoryID) {
+      XCTFail("A stale owner must not serve avatars after switching back to local")
+    }
+  }
+
   func testForwardedGitHubDiscardsConfirmationOnDetach() async throws {
     let fixture = try await makeLocalGitFixture(
       githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods))

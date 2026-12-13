@@ -538,10 +538,15 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
 }
 
 final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder, ThemeRefreshing {
+  /// Runs on every SwiftUI update, and assigning the font or colors makes the text view re-lay out
+  /// and redraw even when they match, so only changes are applied.
   func refreshTheme() {
-    font = IbudoTheme.uiFont(size: 13)
-    textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
-    insertionPointColor = IbudoTheme.nsForeground
+    let newFont = IbudoTheme.uiFont(size: 13)
+    if font != newFont { font = newFont }
+    let foreground = IbudoTheme.nsForeground
+    let newTextColor = foreground.withAlphaComponent(0.90)
+    if textColor != newTextColor { textColor = newTextColor }
+    if insertionPointColor != foreground { insertionPointColor = foreground }
   }
 
   convenience init() {
@@ -570,6 +575,7 @@ final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder
 
   var placeholder = "" {
     didSet {
+      guard placeholder != oldValue else { return }
       needsDisplay = true
     }
   }

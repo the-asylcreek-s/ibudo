@@ -23,11 +23,10 @@ struct RemoteFilePreviewContentLoader {
     let sniff: FilePreviewSniffSample
     if sample.isEmpty {
       sniff = .empty
-    } else if let valid = textService.validUTF8Prefix(
-      from: sample, wasCapped: byteCount > sample.count),
-      let text = String(data: valid, encoding: .utf8)
+    } else if let decoded = textService.validUTF8Text(
+      from: sample, wasCapped: byteCount > sample.count)
     {
-      sniff = .text(text, byteCount: sample.count)
+      sniff = .text(decoded.text, byteCount: sample.count)
     } else {
       sniff = .bytes(Array(sample))
     }
@@ -47,16 +46,13 @@ struct RemoteFilePreviewContentLoader {
             SSHRemoteFilesLimits.maximumReadBytes, limits.textReadByteLimit - bytes.count))
         bytes.append(next.data!)
       }
-      guard
-        let valid = textService.validUTF8Prefix(from: bytes, wasCapped: byteCount > bytes.count),
-        let text = String(data: valid, encoding: .utf8)
-      else { return (.binary, byteCount, .empty) }
-      let content = LocalFilePreviewTextContent(
-        text: text, totalByteCount: byteCount, loadedByteCount: valid.count,
-        lineLimit: limits.textLineLimit)
+      let limits = self.limits
+      let decodedContent = await Self.decodeText(
+        bytes, byteCount: byteCount, limits: limits)
+      guard let (decoded, content) = decodedContent else { return (.binary, byteCount, .empty) }
       let availability: FilePreviewTextAvailability =
         content.isByteTruncated || content.isLineTruncated
-        ? .truncated(availableBytes: valid.count, totalBytes: byteCount) : .complete
+        ? .truncated(availableBytes: decoded.byteCount, totalBytes: byteCount) : .complete
       return (.text(availability), byteCount, .text(content))
     case .image where byteCount > limits.imageByteLimit:
       return (.oversized(byteCount: byteCount, limit: limits.imageByteLimit), byteCount, .empty)
@@ -103,6 +99,20 @@ struct RemoteFilePreviewContentLoader {
     default:
       return (resolution, byteCount, .empty)
     }
+  }
+
+  /// UTF-8 validation and line splitting run off the main actor.
+  private nonisolated static func decodeText(
+    _ bytes: Data, byteCount: Int, limits: LocalFilePreviewLimits
+  ) async -> ((text: String, byteCount: Int), LocalFilePreviewTextContent)? {
+    guard
+      let decoded = LocalFilePreviewService(limits: limits).validUTF8Text(
+        from: bytes, wasCapped: byteCount > bytes.count)
+    else { return nil }
+    let content = LocalFilePreviewTextContent(
+      text: decoded.text, totalByteCount: byteCount, loadedByteCount: decoded.byteCount,
+      lineLimit: limits.textLineLimit)
+    return (decoded, content)
   }
 
   private func read(
