@@ -178,7 +178,7 @@ final class LocalServerStreamState: @unchecked Sendable {
     mainActor: (LocalServerFrame, @escaping @Sendable () -> Void) -> Void
   ) {
     let handledDirectly = autoreleasepool { () -> Bool in
-      guard let frame = LocalServerFrame(line) else { return true }
+      guard let frame = LocalServerFrame(line) else { return false }
       if frame.type == "output",
         feedDirectly(
           frame, generation: expected, filter: filter, workingDirectories: workingDirectories)
@@ -190,8 +190,7 @@ final class LocalServerStreamState: @unchecked Sendable {
       delivered.wait()
       return false
     }
-    _ = handledDirectly
-    gate.waitWhileBacklogged(epoch: epoch)
+    if handledDirectly { gate.waitWhileBacklogged(epoch: epoch) }
   }
 
   private func feedDirectly(

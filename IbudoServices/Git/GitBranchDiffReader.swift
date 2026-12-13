@@ -115,7 +115,13 @@ struct GitBranchDiffReader: Sendable {
           repositoryID: repositoryID, path: path, generation: generation, fileIndex: index,
           byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
       }
-    } catch { throw GitCapturedDiffError.cancelled }
+    } catch is CancellationError {
+      throw GitCapturedDiffError.cancelled
+    } catch GitWorkingTreeDiffError.cancelled {
+      throw GitCapturedDiffError.cancelled
+    } catch {
+      throw GitCapturedDiffError.commandFailure
+    }
   }
 
   private func run(
