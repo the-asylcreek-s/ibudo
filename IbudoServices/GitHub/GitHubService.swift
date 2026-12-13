@@ -341,7 +341,8 @@ public struct GitHubService: Sendable {
     repository: GitHubResolvedRepository, number: Int, expectedBaseRefName: String? = nil
   ) async throws -> GitHubPullRequestMergeAuthority {
     if forwardedOwner != nil {
-      let result = try await readForwarded(.mergeAuthority(number: number), repository: repository.id)
+      let result = try await readForwarded(
+        .mergeAuthority(number: number, baseRef: expectedBaseRefName), repository: repository.id)
       guard let rules = result.rules else { throw GitHubServiceError.mergeQueueAuthorityUnavailable }
       do {
         return try GitHubParsers.mergeAuthority(

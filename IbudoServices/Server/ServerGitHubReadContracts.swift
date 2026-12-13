@@ -11,7 +11,7 @@ public enum ServerGitHubRead: Sendable {
   case checks(number: Int, cursor: String?)
   case head(fullRef: String, remote: String?)
   case createMetadata(field: GitHubCreateMetadataField, query: String?)
-  case mergeAuthority(number: Int)
+  case mergeAuthority(number: Int, baseRef: String? = nil)
 
   var method: String {
     switch self {
@@ -60,7 +60,7 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
   let read: ServerGitHubRead
 
   private enum CodingKeys: String, CodingKey {
-    case filter, selection, number, cursor, fullRef, remote, field, query
+    case filter, selection, number, cursor, fullRef, remote, field, query, baseRef
   }
 
   func encode(to encoder: Encoder) throws {
@@ -72,8 +72,11 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
     case .list(let filter, let selection):
       try fields.encode(filter.rawValue, forKey: .filter)
       try fields.encode(selection.rawValue, forKey: .selection)
-    case .detail(let number), .mergeAuthority(let number):
+    case .detail(let number):
       try fields.encode(number, forKey: .number)
+    case .mergeAuthority(let number, let baseRef):
+      try fields.encode(number, forKey: .number)
+      try fields.encodeIfPresent(baseRef, forKey: .baseRef)
     case .checks(let number, let cursor):
       try fields.encode(number, forKey: .number)
       try fields.encodeIfPresent(cursor, forKey: .cursor)
