@@ -82,6 +82,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
     guard snapshot.scope?.kinds.contains(.file) == true, let root = snapshot.fileRoot else { return [] }
     let query = FileSearchQuery(
       rawText: snapshot.query.rawValue, includeHidden: true, includeStaticNoise: true)
+    let preparedQuery = FileSearchPolicy.PreparedQuery(query)
     // Include used files before truncation, even when alphabetical candidates fill the query limit.
     var records: [FileSearchRecord] = []
     // Usage is small and the index is huge, so index used paths once instead of building an ID per record.
@@ -92,7 +93,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
         record.rootPath == root.rootPath, record.kind == .file,
         (snapshot.usage[FileSearchRootSearchSource.usageID(for: record)] ?? 0) > 0,
         snapshot.query.normalized.isEmpty
-          || FileSearchPolicy.score(record: record, query: query) > 0
+          || FileSearchPolicy.score(record: record, prepared: preparedQuery) > 0
       else { continue }
       records.append(record)
     }
