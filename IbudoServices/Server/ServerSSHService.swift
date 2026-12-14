@@ -46,9 +46,19 @@ public actor ServerSSHService {
   }
 
   public func profiles() async throws -> ServerServiceResult<[SSHProfileReadResult]> {
-    try await withCurrentIdentity { owner in
-      try await client.withLocalOwnerEpoch(owner) { epoch in
-        try await SSHProfileExchange(client: client, identity: epoch).profiles()
+    struct Empty: Encodable, Sendable {}
+    struct ListReply: Decodable, Sendable { let profiles: [SSHProfileReadResult] }
+    return try await withCurrentIdentity { owner in
+      do {
+        let reply = try await client.executeForLocalOwner(
+          method: "ssh.profiles.list", payload: Empty(), identity: owner, returning: ListReply.self)
+        return ServerServiceResult(value: reply.value.profiles, cursor: reply.cursor)
+      } catch {
+        guard ServerServiceClient.isTooLarge(error) else { throw error }
+        // Only a reply beyond one response needs the staged exchange.
+        return try await client.withLocalOwnerEpoch(owner) { epoch in
+          try await SSHProfileExchange(client: client, identity: epoch).profiles()
+        }
       }
     }
   }
@@ -56,11 +66,20 @@ public actor ServerSSHService {
   public func profile(id: UUID) async throws -> SSHProfileReadResult? {
     struct Request: Encodable, Sendable { let id: UUID }
     struct Reply: Decodable, Sendable { let profile: SSHProfileReadResult? }
-    return try await exchange(
-      method: "ssh.profiles.read", payload: Request(id: id),
-      returning: Reply.self
-    )
-    .value.profile
+    let reply: ServerServiceResult<Reply> = try await withCurrentIdentity { owner in
+      do {
+        return try await client.executeForLocalOwner(
+          method: "ssh.profiles.read", payload: Request(id: id), identity: owner,
+          returning: Reply.self)
+      } catch {
+        guard ServerServiceClient.isTooLarge(error) else { throw error }
+        return try await client.withLocalOwnerEpoch(owner) { epoch in
+          try await SSHProfileExchange(client: client, identity: epoch).execute(
+            method: "ssh.profiles.read", payload: Request(id: id), returning: Reply.self)
+        }
+      }
+    }
+    return reply.value.profile
   }
 
   public func create(_ draft: SSHProfileEditableDraft) async throws

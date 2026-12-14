@@ -343,6 +343,13 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		// must still wake changes.wait, even if it races response encoding.
 		if sshProfileMethodMutates(req.Method) {
 			response.Revision = h.currentRevision()
+		} else if req.Method == "ssh.profiles.list" || req.Method == "ssh.profiles.read" {
+			// Larger replies go through ssh.exchange.*, which has its own cap.
+			data, err := json.Marshal(result)
+			if err != nil || len(data) > hostapi.PayloadLimit-64 {
+				return fail("too_large", "SSH profiles service: too_large")
+			}
+			result = json.RawMessage(data)
 		}
 	case "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release":
 		var code, detail string
