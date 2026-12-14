@@ -204,6 +204,7 @@ final class IbudoAppLaunch {
         activityStore: activityStore, appDelegate: appDelegate, clientDatabase: clientDatabase,
         ownerService: service, status: status, loadedLayout: loaded,
         credentialService: credentialService)
+      PerfTiming.logLaunch(step: "composed")
       AppThemeCoordinator.shared.followSystemAppearance()
       runtime?.startPaneAlertNotifier()
       runtime?.settingsConfiguration?.setThemeDiagnostic(themeDiagnostic)

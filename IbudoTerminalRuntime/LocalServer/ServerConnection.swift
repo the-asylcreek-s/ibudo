@@ -155,7 +155,8 @@ public enum ServerConnection: Sendable {
       self.socketPath = socketPath
       self.pinnedServerID = pinnedServerID
       self.expectedEpoch = expectedEpoch
-      client = ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
+      client = ServerServiceClient(
+        transport: UnixServerServiceTransport(socketPath: socketPath), timingTransport: "forwarded")
     }
 
     func sessionStream(identity: ServerIdentity) -> ServerSessionStream {

@@ -56,7 +56,13 @@ final class LocalServerTerminalSession {
   }
   private var connection: LocalServerConnection? {
     get { state.route.withLock { $0.connection } }
-    set { state.route.withLock { $0.connection = newValue } }
+    set {
+      let transport = serverConnection.isLocal ? "local" : "forwarded"
+      state.route.withLock {
+        $0.connection = newValue
+        $0.transport = transport
+      }
+    }
   }
   private var requestedGrid: Grid?
   private var acknowledgedGrid: Grid?
@@ -908,6 +914,10 @@ final class LocalServerTerminalSession {
     }
     // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
     let filter = state.route.withLock { $0.filter }
+    if type == "output" {
+      let (echo, transport) = state.route.withLock { ($0.echo.output(.now), $0.transport) }
+      if let echo { PerfTiming.logEcho(transport: transport, elapsed: echo) }
+    }
     if type == "snapshot" { filter.reset() }
     feed(
       filter.receive(data, reportWorkingDirectory: onForwardedWorkingDirectory),
@@ -920,6 +930,7 @@ final class LocalServerTerminalSession {
         forwardedDeadline = ContinuousClock.now + forwardedReplyTimeout
       }
       if !receivedSnapshot {
+        PerfTiming.logFirstSnapshotOnce()
         supportsInputAcknowledgements =
           supportsInputAcknowledgements && (event["inputAcknowledgements"] as? Bool == true)
       }

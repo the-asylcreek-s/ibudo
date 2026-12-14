@@ -26,17 +26,20 @@ public struct ServerServiceClient: Sendable {
   private var localOwner: LocalOwnerEpoch?
   public private(set) var pinnedLocalOwnerMethods: Set<String> = []
   private let boundIdentity: ServerIdentity?
+  private let timingTransport: String
   private var handshakeCache = HandshakeCache()
   private let recordFailure: @Sendable (ServerServiceFailure) -> Void
 
   public init(
     transport: any ServerServiceTransport,
     boundIdentity: ServerIdentity? = nil,
+    timingTransport: String = "local",
     recordFailure: @escaping @Sendable (ServerServiceFailure) -> Void =
       ServerServiceDiagnostics.shared.record
   ) {
     self.transport = transport
     self.boundIdentity = boundIdentity
+    self.timingTransport = timingTransport
     self.recordFailure = recordFailure
   }
 
@@ -96,7 +99,8 @@ public struct ServerServiceClient: Sendable {
       throw ServerServiceError.staleIdentity
     }
     return ServerServiceClient(
-      transport: transport, boundIdentity: identity, recordFailure: recordFailure)
+      transport: transport, boundIdentity: identity, timingTransport: timingTransport,
+      recordFailure: recordFailure)
   }
 
   public func handshake(expectedServerID: String? = nil) async throws -> ServerHandshake {
@@ -243,12 +247,20 @@ public struct ServerServiceClient: Sendable {
     {
       GitHubMergeTiming.current?.beginSent(operationID: operationID, requestID: id)
     }
+    let started = ContinuousClock.now
+    var ok = false
+    defer {
+      PerfTiming.logRPC(
+        method: method, transport: timingTransport, elapsed: ContinuousClock.now - started,
+        ok: ok)
+    }
     let data = try await transport.exchange(encoded, timeout: timeout)
     try Task.checkCancellation()
     guard data.count <= UnixServerServiceTransport.responseLimit else {
       throw ServerServiceError.tooLarge
     }
     let frame = try JSONDecoder().decode(Frame<Result>.self, from: data)
+    ok = true
     if frame.type == "error", frame.message == "attach first" {
       throw ServerServiceError.unsupported
     }

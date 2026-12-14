@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+import IbudoCore
+
 @testable import GhosttyTerminal
 @testable import IbudoTerminalRuntime
 
@@ -220,6 +222,37 @@ struct LocalServerStreamStateTests {
   private func waitFor(_ condition: () -> Bool) async throws {
     for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
     #expect(condition())
+  }
+}
+
+struct EchoTimerTests {
+  private let t0 = ContinuousClock.now
+
+  @Test func secondInputWhilePendingKeepsTheStart() {
+    var timer = EchoTimer()
+    timer.input(t0)
+    timer.input(t0 + .milliseconds(30))
+    #expect(timer.output(t0 + .milliseconds(50)) == .milliseconds(50))
+  }
+
+  @Test func outputReturnsElapsedAndClears() {
+    var timer = EchoTimer()
+    timer.input(t0)
+    #expect(timer.output(t0 + .milliseconds(12)) == .milliseconds(12))
+    #expect(timer.output(t0 + .milliseconds(20)) == nil)
+  }
+
+  @Test func outputWithNothingPendingReturnsNil() {
+    var timer = EchoTimer()
+    #expect(timer.output(t0) == nil)
+  }
+
+  @Test func gapOverTwoSecondsReturnsNilAndClears() {
+    var timer = EchoTimer()
+    timer.input(t0)
+    #expect(timer.output(t0 + .milliseconds(2_001)) == nil)
+    timer.input(t0 + .seconds(3))
+    #expect(timer.output(t0 + .seconds(3) + .milliseconds(5)) == .milliseconds(5))
   }
 }
 

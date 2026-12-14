@@ -1359,6 +1359,14 @@ func Main() {
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	// SIGUSR1 logs a stats line; it must not share the shutdown channel.
+	statsSig := make(chan os.Signal, 1)
+	signal.Notify(statsSig, syscall.SIGUSR1)
+	go func() {
+		for range statsSig {
+			s.logStats()
+		}
+	}()
 	s.host.startRemoteServers(*dir, *socket)
 	defer s.host.remoteServers.Close()
 	go func() {
