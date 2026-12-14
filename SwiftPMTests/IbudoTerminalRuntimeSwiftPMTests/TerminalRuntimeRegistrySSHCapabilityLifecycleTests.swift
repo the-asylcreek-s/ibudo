@@ -73,6 +73,7 @@ struct TerminalRuntimeRegistrySSHCapabilityLifecycleTests {
     #expect(capabilityNotifications.last?.generation == generation)
     #expect(cwdNotifications.count == 1 && cwdNotifications[0] == nil)
     #expect(registry.remoteToolDiagnostics.last?.reason == .owningEnded)
+    #expect(registry.sshRemoteCapabilityGenerations[request.paneContentID] == nil)
   }
 
   @Test func staleCapabilityProjectionCannotReplaceCurrentGeneration() throws {

@@ -296,27 +296,6 @@ struct TerminalRuntimeRegistrySSHTests {
     #expect(registry.sshProcessSnapshot(for: exitedRequest.paneContentID)?.state == .exited)
     #expect(registry.sshProcessSnapshot(for: teardownRequest.paneContentID)?.state == .running)
   }
-
-  /// A managed pane's capability ends through the reducer alone: the owner, not the viewer, runs the helper.
-  @Test func managedPaneEndsCapabilityWithGenerationInvalidationAndNotification() throws {
-    let adapter = RecordingManagedSSHTerminalRuntimeAdapter()
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
-    let request = managedSSHRequest(paneContentID: "ssh-capability-end")
-    var notified: [SSHRemoteCapabilitySnapshot] = []
-    registry.bindSSHRemoteCapabilityTransitionHandler { _, snapshot in notified.append(snapshot) }
-
-    _ = registry.prepareManagedSSHTerminal(request)
-    let generation = try #require(
-      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.generation)
-    registry.endSSHRemoteCapability(for: request.paneContentID)
-
-    let ended = try #require(registry.sshRemoteCapabilitySnapshot(for: request.paneContentID))
-    #expect(ended.state == .ended)
-    #expect(ended.generation == generation)
-    #expect(generation.isEnded)
-    #expect(notified.last?.state == .ended)
-    #expect(registry.sshRemoteCapabilityGenerations[request.paneContentID] == nil)
-  }
 }
 
 private func workspaceClosePrompt(for paneContentID: PaneContentID) -> ActionConfirmationPrompt {

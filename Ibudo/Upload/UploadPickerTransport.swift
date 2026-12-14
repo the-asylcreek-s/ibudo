@@ -45,7 +45,7 @@ struct UploadPickerManagedSession {
 @MainActor
 final class UploadPickerTransport {
   typealias CopyFile = @MainActor (
-    SSHFileCopySource, SSHFileCopyDestination, UUID, SSHFileUploadCollisionPolicy,
+    SSHFileCopySource, SSHFileCopyDestination, SSHFileUploadCollisionPolicy,
     @escaping @Sendable (Int64) async -> Void, @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult
 
@@ -272,7 +272,7 @@ final class UploadPickerTransport {
     }
   }
   func copy(
-    _ entry: UploadPickerEntry, attempt: UUID, policy: SSHFileUploadCollisionPolicy,
+    _ entry: UploadPickerEntry, policy: SSHFileUploadCollisionPolicy,
     progress: @escaping @Sendable (Int64) async -> Void,
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
@@ -282,7 +282,7 @@ final class UploadPickerTransport {
     let report: @Sendable (Int64) async -> Void = { await gate.update($0) }
     switch (source, destination) {
     case (.localOrSSH(let source), .localOrSSH(let destination)):
-      return try await copyFile(source, destination, attempt, policy, report, finalizing)
+      return try await copyFile(source, destination, policy, report, finalizing)
     case (.managed(let file), .managed(let endpoint, let path)):
       return try await endpoint.copy(
         file, to: path, policy: policy, progress: report, finalizing: finalizing)
@@ -295,8 +295,8 @@ final class UploadPickerTransport {
         progress: report, finalizing: finalizing)
     case (_, .localOrSSH(.remote(let path, let session))):
       return try await registry.uploadCopyReader(
-        reader(for: source), to: path, session: session, operationID: attempt,
-        collisionPolicy: policy, progress: report, finalizing: finalizing)
+        reader(for: source), to: path, session: session, collisionPolicy: policy,
+        progress: report, finalizing: finalizing)
     case (_, .server(let writer, let path)):
       return try await upload(reader(for: source), to: path, writer: writer, policy: policy,
         progress: report, finalizing: finalizing)

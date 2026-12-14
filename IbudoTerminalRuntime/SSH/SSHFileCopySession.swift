@@ -16,7 +16,7 @@ extension TerminalRuntimeRegistry {
 
   public func copyFile(
     _ source: SSHFileCopySource, to destination: SSHFileCopyDestination,
-    operationID: UUID = UUID(), collisionPolicy: SSHFileUploadCollisionPolicy = .keepBoth,
+    collisionPolicy: SSHFileUploadCollisionPolicy = .keepBoth,
     progress: @escaping @Sendable (Int64) async -> Void = { _ in },
     finalizing: @escaping @Sendable () async -> Void = {}
   ) async throws -> SSHFileUploadResult {
@@ -77,7 +77,7 @@ extension TerminalRuntimeRegistry {
 
   public func uploadCopyReader(
     _ reader: SSHFileCopyReader, to folder: String, session: SSHCapturedUploadSession,
-    operationID: UUID, collisionPolicy: SSHFileUploadCollisionPolicy,
+    collisionPolicy: SSHFileUploadCollisionPolicy,
     progress: @escaping @Sendable (Int64) async -> Void,
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {

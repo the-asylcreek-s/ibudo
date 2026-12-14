@@ -108,7 +108,6 @@ extension TerminalRuntimeRegistry {
 
   public func uploadFile(
     _ file: SSHLocalUploadFile, destination: String, session: SSHCapturedUploadSession,
-    operationID: UUID = UUID(),
     collisionPolicy: SSHFileUploadCollisionPolicy = .keepBoth,
     progress: @escaping @Sendable (Int64) async -> Void = { _ in },
     finalizing: @escaping @Sendable () async -> Void = {}
