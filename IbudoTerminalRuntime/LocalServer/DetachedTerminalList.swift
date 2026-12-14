@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import os
 
 struct TerminalListEntry: Sendable {
   let pid: Int
@@ -69,14 +70,23 @@ final class DetachedTerminalList {
       return
     }
     flight.probe = probe
+    // Both callbacks run on the probe's reader thread, so the flag is set before `ended` reads it and
+    // a reply is never overtaken by the disconnect its own `stop()` causes.
+    let replied = OSAllocatedUnfairLock(initialState: false)
     // A detached probe never starts a helper or attaches a terminal.
     probe.start(
       receive: { [weak self] line in
+        let first = replied.withLock { done in
+          defer { done = true }
+          return !done
+        }
+        guard first else { return }
         probe.stop()
         let reply = parseTerminalList(line)
         Task { @MainActor in self?.finish(flight, reply.mapError { $0 }) }
       },
       ended: { [weak self] in
+        guard !replied.withLock({ $0 }) else { return }
         Task { @MainActor in self?.finish(flight, .failure(ServerServiceError.disconnected)) }
       })
     // From here on, a new caller needs a request of its own.
