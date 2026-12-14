@@ -8,19 +8,6 @@ import IbudoStorage
 @MainActor
 enum AppSessionRestoreBootstrap {
   static func plan(
-    sessionStore: SessionStore,
-    defaultTerminalCWD: String,
-    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: (any ActivityEventSink)? = nil,
-    recorder: AppLifecycleRecording = AppLifecycleLogger.shared
-  ) throws -> SessionRestorePlan {
-    try plan(
-      rows: sessionStore.currentSessionRows(), defaultTerminalCWD: defaultTerminalCWD,
-      runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore,
-      recorder: recorder)
-  }
-
-  static func plan(
     rows: SessionRowSnapshot,
     defaultTerminalCWD: String,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
