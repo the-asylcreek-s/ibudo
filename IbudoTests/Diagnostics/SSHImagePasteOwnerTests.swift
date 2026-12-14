@@ -2,7 +2,6 @@ import AppKit
 import IbudoAppShell
 import IbudoCore
 import IbudoDiagnostics
-import IbudoStorage
 import IbudoTerminalRuntime
 import UserNotifications
 import XCTest

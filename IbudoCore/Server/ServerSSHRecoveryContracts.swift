@@ -32,29 +32,6 @@ public struct ServerSSHRecoveryValues: Codable, Sendable {
     public let reasonCodes: [SSHProfileFieldReasonCode]
   }
 
-  public init(_ values: SSHProfileRecoveryEditorValues) {
-    displayName = values.displayName
-    address = values.address
-    username = values.username
-    port = values.port
-    identityFilePaths = values.identityFilePaths
-    tags = values.tags
-    isFavorite = values.isFavorite
-    identitiesOnly = values.identitiesOnly
-    addKeysToAgent = values.addKeysToAgent
-    setEnv = values.setEnv?.map { Environment(name: $0.name, value: $0.value) }
-    permitLocalCommand = values.permitLocalCommand
-    localCommand = values.localCommand
-    proxyCommand = values.proxyCommand
-    connectTimeout = values.connectTimeout
-    strictHostKeyChecking = values.strictHostKeyChecking
-    userKnownHostsFile = values.userKnownHostsFile
-    logLevel = values.logLevel
-    fieldMarkers = values.fieldMarkers.map {
-      Marker(field: $0.field, disposition: $0.disposition, reasonCodes: $0.reasonCodes)
-    }
-  }
-
   public func validatedValues() throws -> SSHProfileRecoveryEditorValues {
     try SSHProfileRecoveryEditorValues(
       displayName: displayName, address: address, username: username, port: port,

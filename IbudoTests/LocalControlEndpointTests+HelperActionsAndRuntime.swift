@@ -3,7 +3,6 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoStorage
 @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import XCTest
 
