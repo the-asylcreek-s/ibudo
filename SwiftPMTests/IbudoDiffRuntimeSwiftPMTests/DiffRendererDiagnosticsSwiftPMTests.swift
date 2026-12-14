@@ -33,7 +33,7 @@ struct DiffRendererDiagnosticsSwiftPMTests {
     let event = DiffRendererDiagnosticEvent(
       eventID: "window.ibudoDiffRenderer.dispatch(secret)",
       paneID: "/Users/example/repo/private.patch",
-      phase: .recovery,
+      phase: .retry,
       durationMilliseconds: 4,
       protocolVersion: 1,
       buildIdentity: "build<script>",
@@ -42,8 +42,7 @@ struct DiffRendererDiagnosticsSwiftPMTests {
       generation: 3,
       sequence: 2,
       operation: "console.log(source)",
-      failureCode: "private source line",
-      recoveryAttempt: 99
+      failureCode: "private source line"
     )
 
     #expect(event.eventID == "redacted")
@@ -53,7 +52,6 @@ struct DiffRendererDiagnosticsSwiftPMTests {
     #expect(event.documentID == "redacted")
     #expect(event.operation == "redacted")
     #expect(event.failureCode == "redacted")
-    #expect(event.recoveryAttempt == 1)
   }
 
   @Test("recorder preserves every lifecycle phase without content-bearing attributes")
@@ -61,7 +59,7 @@ struct DiffRendererDiagnosticsSwiftPMTests {
     let recorder = LockedDiffDiagnosticRecorder()
     let diagnostics = DiffRendererDiagnostics(recorder: recorder.record)
     let phases: [DiffRendererDiagnosticPhase] = [
-      .open, .ready, .progress, .completion, .failure, .recovery, .retry, .cancellation,
+      .open, .ready, .progress, .completion, .failure, .retry, .cancellation,
       .release, .reconciliation,
     ]
     for phase in phases {
@@ -78,8 +76,7 @@ struct DiffRendererDiagnosticsSwiftPMTests {
           generation: .max,
           sequence: .max,
           operation: #"{"rawBridgeBody":"secret"}"#,
-          failureCode: String(repeating: "x", count: 1_000),
-          recoveryAttempt: .max
+          failureCode: String(repeating: "x", count: 1_000)
         )
       )
     }
@@ -90,7 +87,6 @@ struct DiffRendererDiagnosticsSwiftPMTests {
     #expect(events.allSatisfy { $0.protocolVersion == 1_000_000 })
     #expect(events.allSatisfy { $0.generation == Int(Int32.max) })
     #expect(events.allSatisfy { $0.sequence == Int(Int32.max) })
-    #expect(events.allSatisfy { $0.recoveryAttempt == 1 })
   }
 
   @Test("alphanumeric content is omitted from untrusted diagnostic fields")

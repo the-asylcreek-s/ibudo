@@ -151,18 +151,16 @@ private struct RuntimeDiffRendererIntentConsumer: DiffRendererIntentConsuming {
 enum DiffRuntimeActivityDraftFactory {
   static func draft(for event: DiffRendererDiagnosticEvent,
     context: ActivityEventContext? = nil) -> ActivityEventDraft? {
-    guard event.phase == .failure || event.phase == .recovery else { return nil }
+    guard event.phase == .failure else { return nil }
     return ActivityEventDraft(
       category: .git,
       eventType: "git.diff_renderer.\(event.phase.rawValue)",
-      severity: event.phase == .failure ? .error : .success,
-      status: event.phase == .failure ? .failed : .recovered,
-      summary: event.phase == .failure
-        ? "Diff renderer entered a degraded state."
-        : "Diff renderer recovered.",
+      severity: .error,
+      status: .failed,
+      summary: "Diff renderer entered a degraded state.",
       diagnosticCode: event.failureCode,
-      recovery: event.phase == .failure ? .retryable : .autoRecovered,
-      attentionState: event.phase == .failure ? .unread : .none,
+      recovery: .retryable,
+      attentionState: .unread,
       context: context ?? ActivityEventContext(paneID: PaneContentID(event.paneID), paneKind: .diff,
         scopeType: .pane, scopeID: event.paneID)
     )

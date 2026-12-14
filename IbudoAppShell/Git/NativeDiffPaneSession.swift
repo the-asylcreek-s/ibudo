@@ -34,7 +34,6 @@ final class NativeDiffPaneSession: DiffRendererRuntimeSession {
   let state: NativeDiffPaneState
   private let hosting: NativeDiffHostingView
   var hostView: NSView { hosting }
-  var contentProcessTerminationHandler: (@MainActor () -> Void)?
 
   init(paneID: String, intentConsumer: any DiffRendererIntentConsuming,
     dispatch: @escaping @MainActor (ActionRequest) -> ActionDispatchResult,

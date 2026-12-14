@@ -14,7 +14,6 @@ public enum DiffRendererDiagnosticPhase: String, Equatable, Sendable {
   case progress
   case completion
   case failure
-  case recovery
   case retry
   case cancellation
   case release
@@ -34,7 +33,6 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
   public let sequence: Int?
   public let operation: String?
   public let failureCode: String?
-  public let recoveryAttempt: Int?
 
   public init(
     eventID: String,
@@ -48,8 +46,7 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
     generation: Int? = nil,
     sequence: Int? = nil,
     operation: String? = nil,
-    failureCode: String? = nil,
-    recoveryAttempt: Int? = nil
+    failureCode: String? = nil
   ) {
     self.eventID = "redacted"
     self.paneID = "redacted"
@@ -63,7 +60,6 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
     self.sequence = sequence.map(Self.safeCounter)
     self.operation = Self.safeOperation(operation)
     self.failureCode = Self.safeFailureCode(failureCode)
-    self.recoveryAttempt = recoveryAttempt.map { min(max(0, $0), 1) }
   }
 
   init(
@@ -78,8 +74,7 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
     generation: Int? = nil,
     sequence: Int? = nil,
     operation: String? = nil,
-    failureCode: String? = nil,
-    recoveryAttempt: Int? = nil
+    failureCode: String? = nil
   ) {
     self.eventID = Self.safeIdentifier(eventID)
     self.paneID = Self.safeIdentifier(paneID)
@@ -93,7 +88,6 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
     self.sequence = sequence.map(Self.safeCounter)
     self.operation = Self.safeOperation(operation)
     self.failureCode = Self.safeFailureCode(failureCode)
-    self.recoveryAttempt = recoveryAttempt.map { min(max(0, $0), 1) }
   }
 
   private static func safeIdentifier(_ value: String) -> String {
@@ -116,7 +110,6 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
     guard let value else { return nil }
     let stableCodes: Set<String> = [
       "body_too_large",
-      "bounded_recovery_exhausted",
       "content_policy_unavailable",
       "contentUnavailable",
       "fragment_not_allowed",
