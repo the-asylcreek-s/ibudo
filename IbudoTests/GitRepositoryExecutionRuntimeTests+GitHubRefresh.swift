@@ -311,7 +311,7 @@ extension GitRepositoryExecutionRuntimeTests {
       remote: remote, transport: ExecutionDiscoveryTransport(), store: store)
     let app = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: try StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), copyToPasteboard: { _ in })
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), activityEventStore: InMemoryActivityEventSink(), copyToPasteboard: { _ in })
     var refreshCount = 0
     var captured: GitRepositoryServiceBundle?
     let model = selectionModel(
@@ -378,7 +378,7 @@ extension GitRepositoryExecutionRuntimeTests {
     let bundle = try XCTUnwrap(model.executionBundle)
     let app = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: try StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), copyToPasteboard: { _ in })
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), activityEventStore: InMemoryActivityEventSink(), copyToPasteboard: { _ in })
     let original = app.gitFocusedRepoRuntimeStore
     let store = GitFocusedRepoRuntimeStore(
       resolver: original.resolver, cacheLookup: original.cacheLookup, refresher: original.refresher,

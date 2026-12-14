@@ -47,6 +47,7 @@ func makeRuntime(
     configuration: nil,
     database: StorageTestFixture.migratedDatabase(),
     runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lineSink),
+    activityEventStore: InMemoryActivityEventSink(),
     copyToPasteboard: { _ in },
     workspaceTabIDGenerator: workspaceTabIDGenerator,
     defaultTerminalCWD: defaultTerminalCWD,

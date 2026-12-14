@@ -98,11 +98,10 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
       let survivingRoot = try root(generation: 2, paneID: "pane-2")
       try setStatus(store, root: survivingRoot, status: .ready(FileSearchIndexSummary()))
       try await seedRecords(database, generation: 2, count: 1, paneID: "pane-2")
-      let session = SessionStore(database: database)
-      var saved = try session.currentSessionRows()
-      try #require(saved.paneTabs.count == 2)
-      saved.paneTabs.removeAll { $0.id == "pane-1" }
-      try session.replaceCurrentSession(saved, updatedAt: .now)
+      try await database.queue.write { db in
+        try db.execute(sql: "DELETE FROM session_pane_tabs WHERE id = 'pane-1'")
+      }
+      let saved = StorageTestFixture.sessionRows(paneIDs: ["pane-2"])
 
       if hasOldMarker {
         try Data("test".utf8).write(to: url.appendingPathExtension("file-search-backlog-v1"))
@@ -115,7 +114,10 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
       reopened.fileSearchCleanupRequests.continuation.finish()
       await cleanup.run(databaseURL: url, databaseGeneration: "test")
       #expect(FileSearchSnapshotCleanup.isComplete(databaseURL: url, databaseGeneration: "test"))
-      #expect(try SessionStore(database: reopened).currentSessionRows().workspaceTabs.map(\.id) == ["tab-1"])
+      let workspaceTabIDs = try await reopened.queue.read { db in
+        try String.fetchAll(db, sql: "SELECT id FROM session_workspace_tabs")
+      }
+      #expect(workspaceTabIDs == ["tab-1"])
       let remaining = try recordGenerations(reopened)
       #expect(remaining == [2])
     }

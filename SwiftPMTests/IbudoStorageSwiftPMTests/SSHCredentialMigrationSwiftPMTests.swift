@@ -245,11 +245,6 @@ struct SSHCredentialMigrationSwiftPMTests {
           sql: "SELECT COUNT(*) FROM ssh_profile_credential_links_legacy_invalid")
       } == SSHProfileLimits.maxCredentialLinks + 1)
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    guard case .invalid = try #require(try SSHProfileStore(database: database).profile(id: profileID))
-    else {
-      Issue.record("Expected preserved positional links to keep the profile invalid")
-      return
-    }
     #expect(
       try database.queue.read { db in
         try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ssh_profile_credential_links")

@@ -114,12 +114,13 @@ struct ActivityEventMigrationSwiftPMTests {
       createdAt: "2026-06-05T10:00:00Z"
     )
     _ = try MigrationRunner(migrations: [.activityEventsSchema]).migrate(database)
-    let store = ActivityEventStore(database: database)
 
-    let events = try store.recent(limit: 10)
+    let events = try database.queue.read { db in
+      try Row.fetchAll(db, sql: "SELECT id, summary FROM activity_events ORDER BY id")
+    }
 
-    #expect(events.map(\.draft.id) == ["legacy-ts"])
-    #expect(events.first?.draft.summary == "Invalid config")
+    #expect(events.map { $0["id"] as String } == ["legacy-ts"])
+    #expect(events.first?["summary"] as String? == "Invalid config")
   }
 
   @Test
@@ -144,14 +145,12 @@ struct ActivityEventMigrationSwiftPMTests {
     }
 
     _ = try MigrationRunner(migrations: [.activityEventsSchema]).migrate(database)
-    let store = ActivityEventStore(database: database)
 
-    let events = try store.recent(limit: 10)
-
-    #expect(events.count == 4)
-    for event in events {
-      #expect(event.draft.metadata == [:])
+    let metadata = try database.queue.read { db in
+      try String.fetchAll(db, sql: "SELECT metadata FROM activity_events")
     }
+
+    #expect(metadata == Array(repeating: "{}", count: 4))
   }
 
   @Test

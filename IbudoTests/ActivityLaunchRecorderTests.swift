@@ -439,7 +439,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
 
   func testRecordStartupAppendsConfigurationDiagnostics() throws {
     let database = try StorageTestFixture.migratedDatabase()
-    let store = ActivityEventStore(database: database)
+    let store = InMemoryActivityEventSink()
     let configuration = ConfigurationBootstrapResult(
       config: .defaults,
       keymap: .defaults,
@@ -489,7 +489,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
 
   func testRecordStartupAppendsRecoveredDatabaseDraft() throws {
     let database = try StorageTestFixture.migratedDatabase()
-    let store = ActivityEventStore(database: database)
+    let store = InMemoryActivityEventSink()
     let storage = DatabaseBootstrapResult(
       database: database,
       databaseURL: URL(fileURLWithPath: "/tmp/server.sqlite"),
@@ -523,8 +523,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
   }
 
   func testRecordReturnsNilForUnavailableDispatch() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = ActivityEventStore(database: database)
+    let store = InMemoryActivityEventSink()
 
     let error = ActivityLaunchRecorder.record(
       .unavailable(
@@ -541,8 +540,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
   }
 
   func testRecordReturnsNilForSuccessResult() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = ActivityEventStore(database: database)
+    let store = InMemoryActivityEventSink()
 
     let error = ActivityLaunchRecorder.record(
       .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")),
@@ -557,8 +555,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
   }
 
   func testAppendReturnsNilForSuccessfulAppend() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = ActivityEventStore(database: database)
+    let store = InMemoryActivityEventSink()
     let draft = ActivityLaunchRecorder.draft(
       forUnavailableActionID: "terminal.clear",
       reason: "No pane",
@@ -577,7 +574,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
 extension ActivityLaunchRecorderTests {
   @MainActor
   func testRemoteCommentTraceAppendsOnlyFailuresWithoutPayloadOrFreeformDiagnostics() throws {
-    let store = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let store = InMemoryActivityEventSink()
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let trace = RuntimeTraceRecorder(lineSink: lines.enqueue)
     for result in ["accepted", "accepted", "rejected", "unavailable"] {

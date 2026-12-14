@@ -564,7 +564,7 @@ private struct TerminalConfigReloadHarness {
   let adapter: RecordingReloadingTerminalRuntimeAdapter
   let registry: TerminalRuntimeRegistry
   let coordinator: TerminalConfigReloadCoordinator
-  let activityEventStore: ActivityEventStore?
+  let activityEventStore: InMemoryActivityEventSink?
 
   static func make(
     configuration: ConfigurationBootstrapResult? = nil,
@@ -577,7 +577,7 @@ private struct TerminalConfigReloadHarness {
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let activityEventStore =
       includeActivityStore
-      ? ActivityEventStore(database: try StorageTestFixture.migratedDatabase()) : nil
+      ? InMemoryActivityEventSink() : nil
     let tab = try XCTUnwrap(store.tabs.first)
     let pane = try XCTUnwrap(tab.paneContents.first)
     _ = registry.prepareLocalTerminal(

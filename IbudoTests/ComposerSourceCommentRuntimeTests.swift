@@ -431,6 +431,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: harness.traceRecorder,
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       recorder: recorder
     )
@@ -550,7 +551,7 @@ final class FilePreviewCommentRuntimeFixture {
   let directory: URL
   let location: LocalFileLocation
   let runtime: IbudoRuntime
-  let activityStore: ActivityEventStore
+  let activityStore: InMemoryActivityEventSink
   let traceLines: ComposerRuntimeTraceLines
   let tabID: WorkspaceTabID
   let paneID: PaneContentID
@@ -568,7 +569,7 @@ final class FilePreviewCommentRuntimeFixture {
     let file = directory.appendingPathComponent("Source.swift")
     try "first\nsecond".write(to: file, atomically: true, encoding: .utf8)
     let database = try StorageTestFixture.migratedDatabase()
-    let activityStore = ActivityEventStore(database: database)
+    let activityStore = InMemoryActivityEventSink()
     let traceLines = ComposerRuntimeTraceLines()
     let refreshCounter = FilePreviewCommentRefreshCounter()
     let generatedIDCounter = FilePreviewCommentGeneratedIDCounter()

@@ -171,7 +171,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let mapped = GitHubProductionWorkflowCoordinator.createDispatchResult(
       outcome: nil, failure: .persistenceFailed, terminationBlocked: true,
       formDisposition: .retain)
-    let store = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let store = InMemoryActivityEventSink()
     let recorder = GitHubWorkflowActivityRecorder(
       store: store, traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }))
     let actionID: ActionID = "github.create_pull_request"

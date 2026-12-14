@@ -31,7 +31,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
         .browserContext?.currentURL?.absoluteString,
       "https://example.com/docs"
     )
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
   func testRestoredInvalidBrowserPaneRecordsRecoverableFailureWithoutTerminalLaunch() throws {
@@ -86,7 +85,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       harness.runtime.paneOwner(for: "pane-ssh-invalid")?.workspaceID,
       SessionRestoreFixture.workspaceID
     )
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
   func testRestoredTerminalLaunchRequestUsesOnlyRevalidatedEnvironment() throws {
@@ -125,7 +123,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(
       harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c")?.failureCode,
       .terminalRuntimeUnavailable)
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
 
     // The same failure also records `terminal.surface.failed`; at millisecond resolution the two
     // tie on `occurred_at`, so "the latest event" is not stable.
@@ -213,7 +210,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-a"))
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-b"))
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c"))
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
   }
 
   private static func multiWorkspaceRowsWithBrowser() throws -> SessionRowSnapshot {

@@ -96,7 +96,7 @@ extension RuntimeLaunchBootstrapTests {
   {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     adapter.metadataSignalsDuringPrepare = [.shellIntegrationStatus(.unavailable)]
-    let activityEventStore = ActivityEventStore(database: try Self.migratedDatabase())
+    let activityEventStore = InMemoryActivityEventSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: try Self.migratedDatabase(),

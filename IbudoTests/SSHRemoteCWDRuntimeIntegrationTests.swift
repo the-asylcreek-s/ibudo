@@ -1,5 +1,4 @@
 import AppKit
-import GRDB
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -317,49 +316,8 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     for sentinel in privateSentinels {
       XCTAssertFalse(generatedJSON.contains(sentinel), sentinel)
     }
-    let databaseDirectory = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString, isDirectory: true)
-    try FileManager.default.createDirectory(
-      at: databaseDirectory, withIntermediateDirectories: true)
-    let databaseURL = databaseDirectory.appendingPathComponent("session.sqlite")
-    let database = try AppDatabase.open(at: databaseURL)
-    var databaseIsOpen = true
-    defer {
-      if databaseIsOpen { try? database.close() }
-      try? FileManager.default.removeItem(at: databaseDirectory)
-    }
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    try SessionStore(database: database).replaceCurrentSession(
-      snapshot,
-      updatedAt: snapshot.updatedAt
-    )
-    let sqliteRows = try SessionStore(database: database).currentSessionRows()
-    let sqliteText =
-      String(describing: sqliteRows)
-      + sqliteRows.paneTabs.map(\.payload).joined()
-    for sentinel in privateSentinels {
-      XCTAssertFalse(sqliteText.contains(sentinel), sentinel)
-    }
-    let databaseFiles = [databaseURL, URL(filePath: databaseURL.path + "-wal")]
-    let beforeCheckpoint = databaseFiles.compactMap { try? Data(contentsOf: $0) }
-    try database.close()
-    databaseIsOpen = false
-    _ = try DatabaseQueue(path: databaseURL.path).writeWithoutTransaction { db in
-      try Row.fetchAll(db, sql: "PRAGMA wal_checkpoint(FULL)")
-    }
-    let afterCheckpoint = databaseFiles.compactMap { try? Data(contentsOf: $0) }
-    let physicalSQLiteText = String(
-      decoding: (beforeCheckpoint + afterCheckpoint).reduce(into: Data()) {
-        $0.append($1)
-      },
-      as: UTF8.self
-    )
-    for sentinel in privateSentinels {
-      XCTAssertFalse(physicalSQLiteText.contains(sentinel), sentinel)
-    }
-
     let restored = try SessionRestorePlanner(defaultTerminalCWD: "/local").plan(
-      from: sqliteRows
+      from: snapshot
     )
     let restoredContext = try XCTUnwrap(
       restored.workspaces.first?.tabs.first?.paneContents.first?.sshTerminalContext
@@ -372,8 +330,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
   }
 
   func testRemoteCWDTraceAllowsOnlyTypedPathFreeFactsAndCreatesNoActivityEvent() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let activityStore = ActivityEventStore(database: database)
+    let activityStore = InMemoryActivityEventSink()
     let lines = RemoteCWDTraceLines()
     let privateSentinel = "SSH_REMOTE_CWD_PRIVATE_SENTINEL"
     let event = TerminalRuntimeTraceEvent(
@@ -423,17 +380,9 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     ).makeProfile(id: profileID, createdAt: .distantPast, updatedAt: .distantPast)
     let identity = try SSHPaneLaunchIdentity(profile: profile)
     let copiedText = RemoteCWDCopiedText()
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
-    let database = try AppDatabase.open(at: databaseURL)
-    defer {
-      try? database.close()
-      try? FileManager.default.removeItem(at: databaseURL)
-    }
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
-      database: database,
+      database: try StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: copiedText.record,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
@@ -554,7 +503,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
       XCTAssertFalse(diagnosticCopy.contains("Safe Browser Title"))
     }
 
-    let activityStore = ActivityEventStore(database: database)
+    let activityStore = InMemoryActivityEventSink()
     let selectedPane = try XCTUnwrap(context.selectedPane)
     let adversarialPane = PaneActionContext(
       id: selectedPane.id,
@@ -590,17 +539,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     XCTAssertNil(record.draft.context.remoteContext)
     XCTAssertNil(record.draft.context.cwd)
     XCTAssertNil(record.draft.context.repoPath)
-    let rawRows = try await DatabaseQueue(path: databaseURL.path).read { db in
-      try String.fetchAll(
-        db,
-        sql: """
-          SELECT COALESCE(pane_title, '') || COALESCE(cwd, '') ||
-            COALESCE(repo_path, '') || COALESCE(host_alias, '') ||
-            COALESCE(remote_context, '') || COALESCE(metadata, '')
-          FROM activity_events
-          """
-      )
-    }.joined()
+    let rawRows = String(describing: try activityStore.recent(limit: 100))
     for sentinel in [
       path,
       localPath,

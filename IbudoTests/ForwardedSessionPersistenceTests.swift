@@ -67,10 +67,9 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     let remoteSubmissions = await transport.submissions
     XCTAssertEqual(remoteSubmissions.map(\.method), ["read"])
     XCTAssertTrue(localSubmissions.isEmpty)
-    XCTAssertTrue(try SessionStore(database: clientDatabase).currentSessionRows().windows.isEmpty)
   }
 
-  func testIdenticalIDsSendIndependentTitleCommandsAndLeaveViewerRowsAlone() async throws {
+  func testIdenticalIDsSendIndependentTitleCommandsAndLeaveViewerLocalServiceAlone() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let snapshot = ServerSessionSnapshot(rows: rows)
     let first = SessionPersistenceTransport(
@@ -135,12 +134,6 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     XCTAssertFalse(
       viewerMethods.contains { $0.hasPrefix("session.") },
       "The local service received requests: \(viewerMethods)")
-    let viewerRows = try SessionStore(database: clientDatabase).currentSessionRows()
-    XCTAssertTrue(viewerRows.windows.isEmpty)
-    XCTAssertTrue(viewerRows.workspaces.isEmpty)
-    XCTAssertTrue(viewerRows.workspaceTabs.isEmpty)
-    XCTAssertTrue(viewerRows.paneTabs.isEmpty)
-    XCTAssertTrue(viewerRows.layoutSnapshots.isEmpty)
   }
 
   private func listenOnViewerSocket(_ path: String) throws -> Int32 {

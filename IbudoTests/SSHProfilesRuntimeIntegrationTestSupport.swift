@@ -2,7 +2,6 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoStorage
 
 @testable import IbudoAppShell
 
@@ -11,31 +10,23 @@ import IbudoStorage
 #endif
 
 extension SSHProfileActionHandlers {
+  /// Create, update, favorite, duplicate and delete run against `storage`; recovery is unavailable.
   static func storeFixture(
-    storage: SSHProfileStore,
+    storage: InMemorySSHProfileStore,
     runtime: SSHProfileRuntimeStore,
     present:
       @escaping @Sendable (SSHProfileActionPresentationRequest) -> SSHProfileActionEffectResult
   ) -> SSHProfileActionHandlers {
     SSHProfileActionHandlers(
-      readProfile: storage.profile(id:),
-      readRecoveryIntent: storage.recoveryIntent(id:),
-      readInvalidDeletionToken: { id in
-        switch try storage.invalidDeletionToken(id: id) {
-        case .succeeded(let token):
-          return .succeeded(SSHInvalidProfileDeletionIntent(profileID: id, token: token))
-        case .missing: return .missing
-        case .stale: return .stale
-        case .unavailable: return .unavailable
-        case .failed(let code): return .failed(code)
-        }
-      },
+      readProfile: { storage.profile(id: $0) },
+      readRecoveryIntent: { _ in .unavailable },
+      readInvalidDeletionToken: { _ in .unavailable },
       createProfile: storage.createProfile(draft:),
       updateProfile: storage.updateProfile(id:expectedRevision:draft:),
-      recoverProfile: storage.recoverProfile(id:token:draft:),
+      recoverProfile: { _, _, _ in .unavailable },
       duplicateProfile: storage.duplicateProfile(sourceID:expectedRevision:),
       deleteProfile: storage.deleteProfile(id:expectedRevision:),
-      deleteInvalidProfile: storage.deleteInvalidProfile(id:token:),
+      deleteInvalidProfile: { _, _ in .unavailable },
       setFavorite: storage.setFavorite(id:expectedRevision:isFavorite:),
       refresh: {
         MainActor.assumeIsolated { runtime.refresh() }

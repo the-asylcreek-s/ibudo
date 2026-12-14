@@ -69,7 +69,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       diagnosticCode: "file_preview_chooser_unavailable"
     )
     let database = try StorageTestFixture.migratedDatabase()
-    let activityStore = ActivityEventStore(database: database)
+    let activityStore = InMemoryActivityEventSink()
     var observedResults: [(ActionID, ActionDispatchResult)] = []
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,
@@ -122,7 +122,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       )
     )
     let database = try StorageTestFixture.migratedDatabase()
-    let activityStore = ActivityEventStore(database: database)
+    let activityStore = InMemoryActivityEventSink()
     var observedResults: [(ActionID, ActionDispatchResult)] = []
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,

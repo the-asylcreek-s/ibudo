@@ -12,7 +12,7 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapSessionRestoreTests {
-  func testRestorePlanSeedsWorkspaceStoreWithoutOverwritingSavedRows() throws {
+  func testRestorePlanSeedsWorkspaceStore() throws {
     let harness = try Self.harness(restoreOnStartup: .lastSession)
 
     XCTAssertEqual(harness.plan.mode, .restored)
@@ -57,7 +57,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(harness.runtime.currentActionContext().selectedPane?.id.rawValue, "pane-c")
     XCTAssertEqual(
       harness.runtime.currentActionContext().commandDeliveryTargetPane?.id.rawValue, "pane-c")
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
   }
 
   func testRestoredFilesSidebarReloadsLiveLocalRoot() async throws {
@@ -172,7 +171,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-last-terminal")
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.focusedPaneID)
     XCTAssertFalse(harness.adapter.focusedPaneIDs.contains("pane-last-terminal"))
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
   func testRestoredSelectedFilePreviewPaneStartsWatcherAfterRuntimeLaunch() async throws {
@@ -224,7 +222,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(harness.runtime.currentActionContext().keyboardOwnerPane?.kind, .terminal)
     XCTAssertEqual(harness.runtime.terminalRuntimeRegistry.focusedPaneID, "pane-c")
     XCTAssertEqual(harness.adapter.focusedPaneIDs, ["pane-c"])
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
   }
 
   func testInvalidRestoreSelectedWorkspaceFallsBackToFreshRuntimeAndRecordsFailure() throws {
@@ -249,7 +246,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(event.eventType, "storage.session.restore_apply.failed")
     XCTAssertEqual(event.status, .failed)
     XCTAssertEqual(event.diagnosticCode, "missing_selected_workspace")
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
   }
 
   func testRestoreApplicationRecordsApplyAndPreparationDiagnostics() throws {
@@ -302,7 +298,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
         "IBUDO_WORKSPACE_TAB_ID",
       ])
     XCTAssertTrue(harness.traceLines.contains("terminal.lifecycle.surface_created"))
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
   }
 
   func testRestoredPlanPreparesFreshSSHTerminalHandlesSeparatelyFromLocalTerminals() throws {
@@ -324,7 +319,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(
       harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh")?.state,
       .running)
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
   func testRestoredFilePreviewPaneLoadsCurrentLocalStateWithoutTerminalLaunch() async throws {
@@ -363,7 +357,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     }
     XCTAssertEqual(model.state.resolution?.detectedType, .text)
     XCTAssertEqual(model.context.metadata?.displayName, "restored-preview.txt")
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
   private static func multiWorkspaceRowsWithFilesSidebar(

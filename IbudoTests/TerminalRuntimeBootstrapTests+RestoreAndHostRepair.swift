@@ -89,7 +89,7 @@ extension TerminalRuntimeBootstrapTests {
       .init(code: .terminalRuntimeUnavailable, paneContentID: "pane-1")
     )
     let database = try StorageTestFixture.migratedDatabase()
-    let activityEventStore = ActivityEventStore(database: database)
+    let activityEventStore = InMemoryActivityEventSink()
     _ = try Self.runtime(
       adapter: adapter,
       database: database,
@@ -119,7 +119,7 @@ extension TerminalRuntimeBootstrapTests {
     try FileManager.default.createDirectory(at: restoredCWD, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: defaultCWD) }
     let lines = RuntimeTraceLineSink()
-    let activityEventStore = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let activityEventStore = InMemoryActivityEventSink()
     let bootstrap = TerminalRuntimeBootstrap(
       registry: registry,
       defaultTerminalCWD: defaultCWD.path,
@@ -246,7 +246,7 @@ extension TerminalRuntimeBootstrapTests {
     )
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let lines = RuntimeTraceLineSink()
-    let activityEventStore = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let activityEventStore = InMemoryActivityEventSink()
     let bootstrap = TerminalRuntimeBootstrap(
       registry: registry,
       defaultTerminalCWD: "/Users/example",

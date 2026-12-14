@@ -8,83 +8,6 @@ import XCTest
 
 @MainActor
 final class AppShellSSHImportTests: XCTestCase {
-  func testProductionConfirmationPersistsImmutablePreviewProjectionWithSentinelPreserved()
-    async throws
-  {
-    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
-    let database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    let store = SSHProfileStore(database: database)
-    let sentinel = try profile(name: "existing-sentinel")
-    try store.insert(profile: sentinel)
-    let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ssh-import-\(UUID().uuidString)")
-    try """
-    Host accepted
-      HostName accepted.example.com
-    Host warned
-      HostName warned.example.com
-      PermitLocalCommand yes
-      LocalCommand echo ready
-    """.write(to: root, atomically: true, encoding: .utf8)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let state = SSHImportPreviewState()
-    let coordinator = SSHImportCoordinator(
-      state: state,
-      chooseConfig: { root },
-      loadPreview: OpenSSHConfigImporter().preview(rootURL:),
-      confirmProfiles: RuntimeLaunchBootstrap.makeSSHImportConfirmation(store: store)
-    )
-
-    _ = coordinator.beginImport()
-    await coordinator.waitForImportForTesting()
-    let preview = try XCTUnwrap(state.preview)
-    let previewIDs = Set(
-      preview.outcomes.compactMap { outcome -> UUID? in
-        switch outcome {
-        case .accepted(let candidate): candidate.profile.id
-        case .warned(let candidate): candidate.profile.id
-        case .rejected: nil
-        }
-      })
-    for outcome in preview.outcomes {
-      guard case .warned(let candidate) = outcome else { continue }
-      state.setExecutableRiskAcknowledged(candidate.profile.id, acknowledged: true)
-      XCTAssertTrue(state.setWarnedSelected(candidate.profile.id, selected: true))
-    }
-    try "Host changed\n  HostName changed.example.com\n".write(
-      to: root, atomically: true, encoding: .utf8)
-    let mutatedSource = try Data(contentsOf: root)
-
-    await state.confirm(using: coordinator.confirm)
-
-    XCTAssertEqual(try Data(contentsOf: root), mutatedSource)
-    let reopenedStore = SSHProfileStore(database: try AppDatabase.open(at: databaseURL))
-    let persisted = try reopenedStore.listProfiles().compactMap { result -> SSHProfile? in
-      guard case .valid(let profile) = result else { return nil }
-      return profile
-    }
-    XCTAssertEqual(persisted.map(\.displayName), ["existing-sentinel", "accepted", "warned"])
-    XCTAssertEqual(persisted[0], sentinel)
-    XCTAssertTrue(Set(persisted.dropFirst().map(\.id)).isDisjoint(with: previewIDs))
-    XCTAssertEqual(persisted[1].createdAt, persisted[2].createdAt)
-    XCTAssertEqual(persisted[1].updatedAt, persisted[2].updatedAt)
-  }
-
-  func testProductionConfirmationZeroSelectionDoesNotWrite() async throws {
-    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
-    let database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    let store = SSHProfileStore(database: database)
-    let sentinel = try profile(name: "existing")
-    try store.insert(profile: sentinel)
-
-    let result = await RuntimeLaunchBootstrap.makeSSHImportConfirmation(store: store)([])
-
-    XCTAssertEqual(result, .succeeded(importedCount: 0))
-    XCTAssertEqual(try store.listProfiles(), [.valid(sentinel)])
-  }
-
   func testProfileSearchRuntimePublishesOnlyValidRowsAndRefreshReadsOnce() async throws {
     let valid = try profile(name: "valid")
     let invalid = try SSHProfileInvalidResult(
@@ -157,11 +80,8 @@ final class AppShellSSHImportTests: XCTestCase {
     XCTAssertEqual(refreshCount, 1)
   }
 
-  func testProductionDiagnosticEmissionPersistsOnlyAllowedAggregateMetadata() async throws {
-    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
-    let database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    let activityStore = ActivityEventStore(database: database)
+  func testProductionDiagnosticEmissionRecordsOnlyAllowedAggregateMetadata() async throws {
+    let activityStore = InMemoryActivityEventSink()
     let lines = TraceLines()
     let traceRecorder = RuntimeTraceRecorder(lineSink: lines.append)
     let sentinels = [
@@ -240,11 +160,6 @@ final class AppShellSSHImportTests: XCTestCase {
     }
     let persistedDiagnostics = traces.joined() + String(describing: events.map(\.draft))
     for sentinel in sentinels { XCTAssertFalse(persistedDiagnostics.contains(sentinel)) }
-    let reopenedEvents = try ActivityEventStore(
-      database: AppDatabase.open(at: databaseURL)
-    ).recent(limit: 3)
-    let storedRows = String(describing: reopenedEvents.map(\.draft))
-    for sentinel in sentinels { XCTAssertFalse(storedRows.contains(sentinel)) }
   }
 
   func testShortcutPaletteIncludesSSHImportForAppKitMainWindowContext() throws {

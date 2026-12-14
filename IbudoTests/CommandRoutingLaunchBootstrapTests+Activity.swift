@@ -133,7 +133,6 @@ extension CommandRoutingLaunchBootstrapTests {
   }
 
   func testLeaderReturnDispatchRecordsShortcutTraceAndActivityLinkage() throws {
-    let database = try StorageTestFixture.migratedDatabase()
     let scheduler = ManualLeaderTimeoutScheduler()
     let keymap = IbudoKeymap(
       bindingEntries: [
@@ -168,7 +167,7 @@ extension CommandRoutingLaunchBootstrapTests {
       registry: registry,
       leaderTimeoutScheduler: scheduler
     )
-    let activityStore = ActivityEventStore(database: database)
+    let activityStore = InMemoryActivityEventSink()
     let context = ShortcutRouteContext(
       activeContexts: [.workspace],
       actionContext: defaultShellActionContext()

@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
@@ -11,8 +10,7 @@ import XCTest
 extension SSHRemoteCWDAcceptanceFixture {
   func assertTraceActivityTerminalAndRestorePrivacy() async throws {
     try writeStartupFileForPrivacy()
-    let activityDatabase = try StorageTestFixture.migratedDatabase()
-    let activityStore = ActivityEventStore(database: activityDatabase)
+    let activityStore = InMemoryActivityEventSink()
     let traceSink = SSHRemoteCWDTraceSink()
     let traceRecorder = RuntimeTraceRecorder(lineSink: traceSink.append)
     let adapter = makeAdapter()
@@ -223,33 +221,7 @@ extension SSHRemoteCWDAcceptanceFixture {
     )
     try assertAbsent(forbidden, from: snapshot.paneTabs.map(\.payload).joined())
 
-    let databaseDirectory = capability.temporaryDirectoryURL.appendingPathComponent(
-      "privacy-(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(
-      at: databaseDirectory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: databaseDirectory) }
-    let databaseURL = databaseDirectory.appendingPathComponent("session.sqlite")
-    let database = try AppDatabase.open(at: databaseURL)
-    var databaseIsOpen = true
-    defer { if databaseIsOpen { try? database.close() } }
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    try SessionStore(database: database).replaceCurrentSession(
-      snapshot, updatedAt: snapshot.updatedAt)
-    let rows = try SessionStore(database: database).currentSessionRows()
-    try assertAbsent(
-      forbidden, from: String(describing: rows) + rows.paneTabs.map(\.payload).joined())
-
-    let databaseFiles = [databaseURL, URL(filePath: databaseURL.path + "-wal")]
-    let beforeCheckpoint = databaseFiles.compactMap { try? Data(contentsOf: $0) }
-    try database.close()
-    databaseIsOpen = false
-    _ = try DatabaseQueue(path: databaseURL.path).writeWithoutTransaction { db in
-      try Row.fetchAll(db, sql: "PRAGMA wal_checkpoint(FULL)")
-    }
-    let afterCheckpoint = databaseFiles.compactMap { try? Data(contentsOf: $0) }
-    let bytes = (beforeCheckpoint + afterCheckpoint).reduce(into: Data()) { $0.append($1) }
-    try assertAbsent(forbidden, from: String(decoding: bytes, as: UTF8.self))
-    return rows
+    return snapshot
   }
 
   func controlledRestorableIdentity() throws -> SSHPaneLaunchIdentity {

@@ -129,7 +129,7 @@ struct FileSearchIndexMigrationSwiftPMTests {
     try database.close()
 
     let reopened = try AppDatabase.open(at: databaseURL)
-    reopened.updateFileSearchMembership(from: try SessionStore(database: reopened).currentSessionRows())
+    reopened.updateFileSearchMembership(from: StorageTestFixture.sessionRows(paneIDs: ["pane-1"]))
     let resumedCleanup = FileSearchSnapshotCleanup(database: reopened, startedBefore: cutoff)
     await resumedCleanup.runOnce(databaseURL: databaseURL, databaseGeneration: "test-generation")
     try await reopened.queue.read { db throws -> Void in
@@ -321,8 +321,7 @@ struct FileSearchIndexMigrationSwiftPMTests {
         FROM file_tree_index CROSS JOIN files
         """)
     }
-    let session = SessionStore(database: database)
-    var replacement = try session.currentSessionRows()
+    var replacement = StorageTestFixture.sessionRows(paneIDs: ["pane-1"])
     database.updateFileSearchMembership(from: replacement)
     replacement.workspaceTabs.removeAll()
     database.updateFileSearchMembership(from: replacement)

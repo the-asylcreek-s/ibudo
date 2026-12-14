@@ -33,6 +33,7 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       configuration: configuration(lastPaneExitPolicy: lastPaneExitPolicy),
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lineSink),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabMutationObserver: workspaceTabMutationObserver,
       sessionPersistenceScheduler: sessionPersistenceScheduler,
