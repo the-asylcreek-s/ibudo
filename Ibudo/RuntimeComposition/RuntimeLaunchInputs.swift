@@ -240,6 +240,10 @@ struct RuntimeLaunchInputs {
     let publishPaneProjection: @MainActor ([SSHProfilePaneProjectionInput]) -> Void
     let retrieveCredential: SSHSecretInsertionCoordinator.Retrieval
     let secretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
+    /// Tests only: replaces the managed protected-owner delivery.
+    var secretDeliveryPreparerForTesting:
+      (@MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async ->
+        SSHSecretInsertionPreparedDelivery?)? = nil
   }
 }
 
