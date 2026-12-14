@@ -331,6 +331,7 @@ actor ExchangeTransport: ServerServiceTransport {
   private func receipt() -> [String: Any] {
     [
       "id": id, "state": state, "received": input.count, "size": output.count, "revision": 7,
+      "pageLimit": 262_144,
     ]
   }
 }

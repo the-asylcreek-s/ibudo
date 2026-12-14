@@ -3,7 +3,6 @@ import Foundation
 import IbudoCore
 
 public enum DiffRendererRuntimeFailure: String, Equatable, Sendable {
-  case boundedRecoveryExhausted = "bounded_recovery_exhausted"
   case documentUnavailable = "document_unavailable"
   case rendererFailed = "renderer_failed"
 }
@@ -12,7 +11,6 @@ public enum DiffRendererRuntimeHandleState: Equatable, Sendable {
   case idle
   case ready
   case hidden
-  case recovering
   case degraded(DiffRendererRuntimeFailure)
   case released
 }
@@ -31,7 +29,6 @@ public enum DiffRendererRestoreIntent: Sendable {
 @MainActor
 public protocol DiffRendererRuntimeSession: AnyObject {
   var hostView: NSView { get }
-  var contentProcessTerminationHandler: (@MainActor () -> Void)? { get set }
   func setRendererFailureHandler(_ handler: (@MainActor (DiffRendererIdentity) -> Void)?)
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws
   func updateDiffPane(_ document: DiffDocument) async throws
@@ -84,13 +81,8 @@ public final class DiffRendererRuntimeHandle {
   private var currentRestoreHints: DiffRestoreHints?
   private var isVisible = true
   private var operationEpoch = UUID()
-  private var recoveryGeneration: Int?
-  private var recoveryTerminationCount = 0
-  private static let maximumLifecycleTasks = 8
-  private var lifecycleTasks: [UUID: Task<Void, Never>] = [:]
   private var deliveryTasks: [UUID: Task<Void, Error>] = [:]
   private var providerOperation: OwnedProviderOperation?
-  private var terminatedSessionReleaseTasks: [UUID: Task<Void, Never>] = [:]
   private var releaseDrainTask: Task<Void, Never>?
   private var stateObserverID: UUID?
   private var stateObserver: ((DiffRendererRuntimeHandleState) -> Void)?
@@ -155,7 +147,6 @@ public final class DiffRendererRuntimeHandle {
     currentDocument = document
     currentIdentity = identity
     do {
-      await drainTerminatedSessionReleases()
       try validate(epoch: epoch, identity: identity)
       let rawHints: DiffRestoreHints?
       if case .native(let nativeHints) = restoreIntent {
@@ -187,7 +178,6 @@ public final class DiffRendererRuntimeHandle {
       record("diff_renderer_completion", phase: .completion)
       retryPendingFocus()
     } catch {
-      if await completedThroughRecovery(error, epoch: epoch, identity: identity) { return }
       if isCurrent(epoch: epoch, identity: identity), !isCancellation(error) {
         state = .degraded(.rendererFailed)
         record(
@@ -244,7 +234,6 @@ public final class DiffRendererRuntimeHandle {
     currentDocument = nil
     currentIdentity = identity
     do {
-      await drainTerminatedSessionReleases()
       try validate(epoch: epoch, identity: identity)
       guard let documentProvider else {
         throw DiffRendererBridgeError.unavailableDocument
@@ -273,7 +262,6 @@ public final class DiffRendererRuntimeHandle {
       record("diff_renderer_completion", phase: .completion)
       retryPendingFocus()
     } catch {
-      if await completedThroughRecovery(error, epoch: epoch, identity: identity) { return }
       if isCurrent(epoch: epoch, identity: identity), !isCancellation(error) {
         state = .degraded(.rendererFailed)
         record(
@@ -431,7 +419,6 @@ public final class DiffRendererRuntimeHandle {
       throw DiffRendererBridgeError.unavailableDocument
     }
     let epoch = beginOperation(identity: identity)
-    await drainTerminatedSessionReleases()
     try validate(epoch: epoch, identity: identity)
     let request = DiffDocumentRequest(
       requestID: identity.requestID,
@@ -492,8 +479,6 @@ public final class DiffRendererRuntimeHandle {
     }
     guard state != .released else { return }
     cancelDocumentRequest()
-    let tasks = Array(lifecycleTasks.values)
-    tasks.forEach { $0.cancel() }
     let deliveries = Array(deliveryTasks.values)
     deliveries.forEach { $0.cancel() }
     operationEpoch = UUID()
@@ -502,21 +487,14 @@ public final class DiffRendererRuntimeHandle {
     stateObserverID = nil
     stateObserver = nil
     let oldSession = session
-    let terminatedReleases = Array(terminatedSessionReleaseTasks.values)
     session = nil
     hostContainer.install(nil)
-    oldSession?.contentProcessTerminationHandler = nil
     let drain = Task { @MainActor in
       await Self.release(oldSession, boundedBy: .milliseconds(750))
-      for release in terminatedReleases {
-        await release.value
-      }
     }
     releaseDrainTask = drain
     await drain.value
-    lifecycleTasks.removeAll()
     deliveryTasks.removeAll()
-    terminatedSessionReleaseTasks.removeAll()
     currentDocument = nil
     currentIdentity = nil
     currentRestoreHints = nil
@@ -531,9 +509,6 @@ public final class DiffRendererRuntimeHandle {
     if let session { return session }
     let created = sessionFactory.makeSession(paneID: paneID)
     let sessionID = ObjectIdentifier(created)
-    created.contentProcessTerminationHandler = { [weak self] in
-      self?.contentProcessTerminated(sessionID: sessionID)
-    }
     created.setRendererFailureHandler { [weak self] identity in
       self?.rendererFailed(sessionID: sessionID, identity: identity)
     }
@@ -549,36 +524,6 @@ public final class DiffRendererRuntimeHandle {
     hostContainer.setAccessibilityHidden(!isVisible)
   }
 
-  private func contentProcessTerminated(sessionID: ObjectIdentifier) {
-    guard state != .released, let identity = currentIdentity, let document = currentDocument,
-      let terminatedSession = session, ObjectIdentifier(terminatedSession) == sessionID
-    else { return }
-    invalidateFocusForSessionReplacement()
-    session = nil
-    terminatedSession.contentProcessTerminationHandler = nil
-    let releaseTaskID = scheduleRelease(of: terminatedSession)
-    recoveryTerminationCount += 1
-    guard recoveryTerminationCount == 1 else {
-      exhaustRecovery(identity: identity)
-      return
-    }
-    state = .recovering
-    let epoch = operationEpoch
-    guard lifecycleTasks.count < Self.maximumLifecycleTasks else {
-      exhaustRecovery(identity: identity)
-      return
-    }
-    let taskID = UUID()
-    lifecycleTasks[taskID] = Task { @MainActor [weak self] in
-      await self?.recoverFromContentProcessTermination(
-        releaseTaskID: releaseTaskID,
-        document: document,
-        identity: identity,
-        epoch: epoch)
-      self?.finishLifecycleTask(taskID)
-    }
-  }
-
   private func rendererFailed(sessionID: ObjectIdentifier, identity: DiffRendererIdentity) {
     guard state != .released, currentIdentity == identity, let session,
       ObjectIdentifier(session) == sessionID
@@ -589,48 +534,13 @@ public final class DiffRendererRuntimeHandle {
       failureCode: DiffRendererRuntimeFailure.rendererFailed.rawValue)
   }
 
-  private func recoverFromContentProcessTermination(
-    releaseTaskID: UUID,
-    document: DiffDocument,
-    identity: DiffRendererIdentity,
-    epoch: UUID
-  ) async {
-    do {
-      let hints = currentRestoreHints.flatMap {
-        DiffRestoreHintValidator.validated($0, in: document)
-      }
-      try validate(epoch: epoch, identity: identity)
-      let replacement = try prepareSession(epoch: epoch, identity: identity)
-      try await deliver(
-        document, identity: identity, session: replacement, hints: hints, epoch: epoch)
-      await awaitRelease(taskID: releaseTaskID)
-      try validate(epoch: epoch, identity: identity)
-      guard session === replacement else { throw DiffRendererBridgeError.superseded }
-      state = isVisible ? .ready : .hidden
-      record("diff_renderer_recovery", phase: .recovery, recoveryAttempt: 1)
-      retryPendingFocus()
-    } catch {
-      await awaitRelease(taskID: releaseTaskID)
-      guard isCurrent(epoch: epoch, identity: identity) else { return }
-      state = .degraded(.rendererFailed)
-      record(
-        "diff_renderer_failure", phase: .failure,
-        failureCode: DiffRendererRuntimeFailure.rendererFailed.rawValue)
-    }
-  }
-
   private func beginOperation(identity: DiffRendererIdentity) -> UUID {
     if currentIdentity != nil {
       record("diff_renderer_cancellation", phase: .cancellation)
     }
     cancelDocumentRequest()
-    lifecycleTasks.values.forEach { $0.cancel() }
     deliveryTasks.values.forEach { $0.cancel() }
     operationEpoch = UUID()
-    if recoveryGeneration != identity.generation {
-      recoveryGeneration = identity.generation
-      recoveryTerminationCount = 0
-    }
     return operationEpoch
   }
 
@@ -642,21 +552,6 @@ public final class DiffRendererRuntimeHandle {
 
   private func isCurrent(epoch: UUID, identity: DiffRendererIdentity) -> Bool {
     state != .released && operationEpoch == epoch && currentIdentity == identity
-  }
-
-  private func completedThroughRecovery(
-    _ error: Error,
-    epoch: UUID,
-    identity: DiffRendererIdentity
-  ) async -> Bool {
-    guard error as? DiffRendererBridgeError == .superseded,
-      isCurrent(epoch: epoch, identity: identity)
-    else { return false }
-    if state == .recovering {
-      for task in Array(lifecycleTasks.values) { await task.value }
-    }
-    guard isCurrent(epoch: epoch, identity: identity), session != nil else { return false }
-    return state == .ready || state == .hidden
   }
 
   private func requestDocument(
@@ -730,44 +625,8 @@ public final class DiffRendererRuntimeHandle {
     guard session === expectedSession else { throw DiffRendererBridgeError.superseded }
     invalidateFocusForSessionReplacement()
     session = nil
-    expectedSession.contentProcessTerminationHandler = nil
     await Self.release(expectedSession, boundedBy: .milliseconds(250))
     try validate(epoch: epoch, identity: identity)
-  }
-
-  private func exhaustRecovery(identity: DiffRendererIdentity) {
-    guard currentIdentity == identity else { return }
-    lifecycleTasks.values.forEach { $0.cancel() }
-    deliveryTasks.values.forEach { $0.cancel() }
-    operationEpoch = UUID()
-    state = .degraded(.boundedRecoveryExhausted)
-    record(
-      "diff_renderer_failure", phase: .failure,
-      failureCode: DiffRendererRuntimeFailure.boundedRecoveryExhausted.rawValue)
-  }
-
-  private func scheduleRelease(of session: any DiffRendererRuntimeSession) -> UUID {
-    let taskID = UUID()
-    terminatedSessionReleaseTasks[taskID] = Task { @MainActor in
-      await Self.release(session, boundedBy: .milliseconds(250))
-    }
-    return taskID
-  }
-
-  private func awaitRelease(taskID: UUID) async {
-    guard let task = terminatedSessionReleaseTasks[taskID] else { return }
-    await task.value
-    terminatedSessionReleaseTasks.removeValue(forKey: taskID)
-  }
-
-  private func drainTerminatedSessionReleases() async {
-    while let taskID = terminatedSessionReleaseTasks.keys.first {
-      await awaitRelease(taskID: taskID)
-    }
-  }
-
-  private func finishLifecycleTask(_ taskID: UUID) {
-    lifecycleTasks.removeValue(forKey: taskID)
   }
 
   private func deliver(
@@ -846,8 +705,7 @@ public final class DiffRendererRuntimeHandle {
   private func record(
     _ eventID: String,
     phase: DiffRendererDiagnosticPhase,
-    failureCode: String? = nil,
-    recoveryAttempt: Int? = nil
+    failureCode: String? = nil
   ) {
     diagnostics.record(
       DiffRendererDiagnosticEvent(
@@ -860,8 +718,7 @@ public final class DiffRendererRuntimeHandle {
         trustedRequestID: currentIdentity?.requestID,
         trustedDocumentID: currentIdentity?.documentID,
         generation: currentIdentity?.generation,
-        failureCode: failureCode,
-        recoveryAttempt: recoveryAttempt
+        failureCode: failureCode
       )
     )
   }

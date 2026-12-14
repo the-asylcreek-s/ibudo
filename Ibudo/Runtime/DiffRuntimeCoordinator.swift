@@ -44,9 +44,6 @@ final class DiffRuntimePaneModel: ObservableObject {
       case .ready, .hidden:
         self.hostView = handle.hostView
         self.state = .ready
-      case .recovering:
-        self.hostView = handle.hostView
-        self.state = .recovering
       case .released:
         self.state = .unavailable
       case .idle:

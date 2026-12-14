@@ -40,18 +40,6 @@ final class FilePreviewRuntimeStore {
     @MainActor (FilePreviewRuntimeContextUpdate) -> Void
 
   init(
-    service: LocalFilePreviewService = LocalFilePreviewService(),
-    traceRecorder: RuntimeTraceRecorder?,
-    contextUpdateHandler: @escaping @MainActor (FilePreviewRuntimeContextUpdate) -> Void = { _ in }
-  ) {
-    self.loader = { request in
-      await service.load(request)
-    }
-    self.traceRecorder = traceRecorder
-    self.contextUpdateHandler = contextUpdateHandler
-  }
-
-  init(
     loader: @escaping FilePreviewRuntimeLoader,
     traceRecorder: RuntimeTraceRecorder?,
     contextUpdateHandler: @escaping @MainActor (FilePreviewRuntimeContextUpdate) -> Void = { _ in }

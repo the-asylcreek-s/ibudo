@@ -126,7 +126,10 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
   @Test("late render snapshot cannot overwrite the current generation hint cache")
   func lateRenderSnapshotCannotOverwriteCurrentHints() async throws {
     let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    let provider = RecordingRuntimeDocumentProvider(
+      document: anchoredDocument(generation: 3, fileID: "file-1", lineID: "line-1"))
+    let handle = DiffRendererRuntimeHandle(
+      paneID: "pane-1", sessionFactory: factory, documentProvider: provider)
     let current = anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1")
     try await handle.render(current, requestID: "request-1")
     let session = factory.sessions[0]
@@ -147,9 +150,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
       requestID: "request-3")
     session.resumeRestoreHints()
     await #expect(throws: DiffRendererBridgeError.superseded) { try await staleRender.value }
-    session.terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
+    try await handle.retry()
 
     #expect(factory.sessions[1].restoredHints == [newHints])
   }
@@ -182,10 +183,13 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(factory.sessions[0].restoredHints == [liveHints])
   }
 
-  @Test("stale validated snapshot cannot replace current hints before recovery")
+  @Test("stale validated snapshot cannot replace current hints before retry")
   func staleValidatedSnapshotCannotReplaceCurrentHints() async throws {
     let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    let provider = RecordingRuntimeDocumentProvider(
+      document: anchoredDocument(generation: 2, fileID: "file-1", lineID: "line-1"))
+    let handle = DiffRendererRuntimeHandle(
+      paneID: "pane-1", sessionFactory: factory, documentProvider: provider)
     try await handle.render(
       anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1"),
       requestID: "request-1")
@@ -201,47 +205,20 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     try await handle.render(
       anchoredDocument(generation: 2, fileID: "file-1", lineID: "line-1"),
       requestID: "request-2")
-    session.terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
+    try await handle.retry()
     session.resumeRestoreHints()
 
     #expect(await staleSnapshot.value == nil)
     #expect(factory.sessions[1].restoredHints == [newHints])
   }
 
-  @Test("termination during a render snapshot cannot populate the replacement cache")
-  func terminationDuringSnapshotCannotWriteHints() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    let current = anchoredDocument(generation: 2, fileID: "file-1", lineID: "line-1")
-    let provider = RecordingRuntimeDocumentProvider(document: current)
-    let handle = DiffRendererRuntimeHandle(
-      paneID: "pane-1", sessionFactory: factory, documentProvider: provider)
-    try await handle.render(
-      anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1"),
-      requestID: "request-1")
-    let first = factory.sessions[0]
-    first.returnedRestoreHints = restoreHints(startOffset: 0)
-    first.suspendNextRestoreHints()
-    let staleRender = Task { try await handle.render(current, requestID: "request-2") }
-    await first.waitUntilRestoreHintsSuspends()
-
-    first.terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
-    first.resumeRestoreHints()
-    try await staleRender.value
-    factory.sessions[1].terminateContentProcess()
-    await Task.yield()
-    try await handle.retry()
-
-    #expect(factory.sessions[2].restoredHints.isEmpty)
-  }
-
-  @Test("current validated snapshot is cached for recovery")
+  @Test("current validated snapshot is cached for retry")
   func currentValidatedSnapshotCachesHints() async throws {
     let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    let provider = RecordingRuntimeDocumentProvider(
+      document: anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1"))
+    let handle = DiffRendererRuntimeHandle(
+      paneID: "pane-1", sessionFactory: factory, documentProvider: provider)
     try await handle.render(
       anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1"),
       requestID: "request-1")
@@ -249,115 +226,9 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     factory.sessions[0].returnedRestoreHints = hints
 
     #expect(await handle.validatedRestoreHints() == hints)
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
+    try await handle.retry()
 
     #expect(factory.sessions[1].restoredHints == [hints])
-  }
-
-  @Test("termination follows the current same-session request identity")
-  func terminationUsesCurrentIdentity() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    try await handle.render(document(generation: 1), requestID: "request-1")
-    try await handle.render(document(generation: 1), requestID: "request-2")
-
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
-
-    #expect(factory.sessions[1].identities.map(\.requestID) == ["request-2"])
-  }
-
-  @Test("recovery uses validated native hints without querying the terminated session")
-  func recoveryUsesCachedRestoreHints() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    let current = anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1")
-    let hints = DiffRestoreHints(
-      focusedTarget: DiffFocusedTargetAnchor(
-        fileID: "file-1", hunkID: "hunk", lineID: "line-1"),
-      selection: nil)
-    try await handle.render(current, requestID: "request-1", restoreIntent: .native(hints))
-    let first = factory.sessions[0]
-    first.suspendNextRestoreHints()
-
-    first.terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
-
-    #expect(factory.sessions.count == 2)
-    #expect(first.restoreHintsCallCount == 0)
-    #expect(first.releaseCount == 1)
-    #expect(factory.sessions[1].restoredHints == [hints])
-    #expect(handle.state == .ready)
-  }
-
-  @Test("content process recovery is bounded and replays current native document")
-  func boundedRecovery() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    let current = document(generation: 3)
-    try await handle.render(current, requestID: "request-3")
-    let stableHost = try #require(handle.hostView)
-    var observedStates: [DiffRendererRuntimeHandleState] = []
-    let observation = handle.observeState { observedStates.append($0) }
-
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
-    #expect(factory.sessions[0].releaseCount == 1)
-    #expect(factory.sessions[1].documents == [current])
-    #expect(handle.state == .ready)
-    #expect(handle.hostView === stableHost)
-    #expect(stableHost.subviews == [factory.sessions[1].hostView])
-    #expect(!observedStates.contains(.degraded(.rendererFailed)))
-    #expect(observedStates.last == .ready)
-
-    factory.sessions[1].terminateContentProcess()
-    await Task.yield()
-    #expect(factory.sessions.count == 2)
-    #expect(handle.state == .degraded(.boundedRecoveryExhausted))
-    observation.cancel()
-  }
-
-  @Test("content recovery invalidates realization and retries on the replacement session")
-  func recoveryRetriesRealizedFocus() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    try await handle.render(document(generation: 1), requestID: "request-1")
-    factory.sessions[0].focusOutcome = .focused
-    #expect(handle.realizeFocus())
-    #expect(handle.isFocusRealized())
-
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
-
-    #expect(!handle.isFocusRealized())
-    #expect(handle.hasPendingFocus)
-    #expect(factory.sessions[1].focusCount == 1)
-  }
-
-  @Test("content termination during render completes through same-identity recovery")
-  func contentTerminationDuringRenderCompletesThroughRecovery() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    factory.suspendNextCreatedSessionRender = true
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    let current = document(generation: 1)
-    let render = Task { try await handle.render(current, requestID: "request-1") }
-    await factory.waitForSessionCount(1)
-    await factory.sessions[0].waitUntilRenderSuspends()
-
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
-    factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.superseded)
-
-    try await render.value
-    #expect(handle.state == .ready)
-    #expect(factory.sessions[1].documents == [current])
   }
 
   @Test("retry creates a fresh renderer and requests current native data")
@@ -371,19 +242,15 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     )
     try await handle.render(document(generation: 4), requestID: "request-4")
     let stableHost = try #require(handle.hostView)
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    factory.sessions[1].terminateContentProcess()
-    await Task.yield()
 
     try await handle.retry()
 
-    #expect(factory.sessions.count == 3)
+    #expect(factory.sessions.count == 2)
     #expect(await provider.requestCount == 1)
-    #expect(factory.sessions[2].documents.map(\.generation) == [4])
+    #expect(factory.sessions[1].documents.map(\.generation) == [4])
     #expect(handle.state == .ready)
     #expect(handle.hostView === stableHost)
-    #expect(stableHost.subviews == [factory.sessions[2].hostView])
+    #expect(stableHost.subviews == [factory.sessions[1].hostView])
   }
 
   @Test("focus request claims once while authorized realization never reclaims pane focus")
@@ -455,73 +322,6 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(factory.sessions[0].focusCount == 0)
   }
 
-  @Test("supersession drains terminated session release before successor render")
-  func recoverySupersededDuringRelease() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    try await handle.render(document(generation: 1), requestID: "request-1")
-    let first = factory.sessions[0]
-    first.shouldSuspendRelease = true
-    first.suspendNextRestoreHints()
-    first.terminateContentProcess()
-    await first.waitUntilReleaseSuspends()
-    await factory.waitForSessionCount(2)
-    let replacement = factory.sessions[1]
-    var releaseCompleted = false
-    var generationTwoObservedReleaseCompletion: Bool?
-    first.onReleaseCompletion = { releaseCompleted = true }
-    replacement.onRender = { document in
-      if document.generation == 2 {
-        generationTwoObservedReleaseCompletion = releaseCompleted
-      }
-    }
-
-    let successor = Task {
-      try await handle.render(document(generation: 2), requestID: "request-2")
-    }
-    first.resumeRelease()
-    try await successor.value
-
-    #expect(factory.sessions.count == 2)
-    #expect(first.restoreHintsCallCount == 0)
-    #expect(first.releaseCount == 1)
-    #expect(first.documents.map(\.generation) == [1])
-    #expect(replacement.documents.map(\.generation) == [1, 2])
-    #expect(generationTwoObservedReleaseCompletion == true)
-    #expect(handle.state == .ready)
-  }
-
-  @Test("release during recovery drains the terminated session without a hint snapshot")
-  func releaseDuringRecovery() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    var handle: DiffRendererRuntimeHandle? = DiffRendererRuntimeHandle(
-      paneID: "pane-1", sessionFactory: factory)
-    try await handle?.render(document(generation: 1), requestID: "request-1")
-    var first: RecordingRuntimeSession? = factory.sessions[0]
-    weak let weakHandle = handle
-    weak let weakSession = first
-    first?.shouldSuspendRelease = true
-    first?.suspendNextRestoreHints()
-
-    first?.terminateContentProcess()
-    await first?.waitUntilReleaseSuspends()
-    let release = Task { await handle?.release() }
-    while handle?.state != .released { await Task.yield() }
-    first?.resumeRelease()
-    await release.value
-    factory.sessions.removeAll()
-    let restoreHintsCallCount = first?.restoreHintsCallCount
-    let releaseCount = first?.releaseCount
-    first = nil
-    handle = nil
-    for _ in 0..<10 { await Task.yield() }
-
-    #expect(restoreHintsCallCount == 0)
-    #expect(releaseCount == 1)
-    #expect(weakHandle == nil)
-    #expect(weakSession == nil)
-  }
-
   @Test("supersession discards a late retry provider result")
   func retrySupersededWhileProviderSuspends() async throws {
     let factory = RecordingRuntimeSessionFactory()
@@ -544,55 +344,18 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(handle.state == .ready)
   }
 
-  @Test("second termination during recovery degrades and rejects late completion")
-  func secondTerminationDuringRecovery() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    try await handle.render(document(generation: 1), requestID: "request-1")
-    factory.suspendNextCreatedSessionRender = true
-
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    await factory.sessions[1].waitUntilRenderSuspends()
-    factory.sessions[1].terminateContentProcess()
-
-    #expect(handle.state == .degraded(.boundedRecoveryExhausted))
-    factory.sessions[1].resumeRender()
-    for _ in 0..<10 { await Task.yield() }
-    #expect(handle.state == .degraded(.boundedRecoveryExhausted))
-    #expect(factory.sessions.count == 2)
-  }
-
-  @Test("replacement termination during old release cannot publish recovery readiness")
-  func replacementTerminatesDuringOldRelease() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    factory.suspendCreatedSessionRelease = true
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    try await handle.render(document(generation: 1), requestID: "request-1")
-
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    factory.sessions[1].terminateContentProcess()
-    factory.sessions[0].resumeRelease()
-    for _ in 0..<10 { await Task.yield() }
-
-    #expect(handle.state == .degraded(.boundedRecoveryExhausted))
-  }
-
   @Test("degraded state survives visibility transitions")
   func degradedVisibility() async throws {
     let factory = RecordingRuntimeSessionFactory()
     let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
     try await handle.render(document(generation: 1), requestID: "request-1")
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    factory.sessions[1].terminateContentProcess()
-    await Task.yield()
+    let session = factory.sessions[0]
+    session.failRenderer(identity: try #require(session.identities.last))
 
     handle.setVisible(false)
     handle.setVisible(true)
 
-    #expect(handle.state == .degraded(.boundedRecoveryExhausted))
+    #expect(handle.state == .degraded(.rendererFailed))
   }
 
   @Test("current render failure degrades without poisoning a successor")
@@ -629,45 +392,6 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(handle.state == .ready)
     first.failRenderer(identity: first.identities[0])
     #expect(handle.state == .ready)
-  }
-
-  @Test("recovery budget is generation scoped")
-  func generationScopedRecoveryBudget() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    try await handle.render(document(generation: 1), requestID: "request-1")
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-
-    try await handle.render(document(generation: 1), requestID: "request-2")
-    factory.sessions[1].terminateContentProcess()
-    await Task.yield()
-    #expect(handle.state == .degraded(.boundedRecoveryExhausted))
-
-    try await handle.render(document(generation: 2), requestID: "request-3")
-    factory.sessions[2].terminateContentProcess()
-    await factory.waitForSessionCount(4)
-    while handle.state != .ready { await Task.yield() }
-    #expect(handle.state == .ready)
-  }
-
-  @Test("replacement readiness retries pending focus")
-  func replacementReadinessRetriesFocus() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    let focusClaim = FocusClaim()
-    focusClaim.isAllowed = true
-    let handle = DiffRendererRuntimeHandle(
-      paneID: "pane-1", sessionFactory: factory, paneFocusClaim: { focusClaim.isAllowed })
-    try await handle.render(document(generation: 1), requestID: "request-1")
-    _ = handle.realizeFocus()
-    factory.nextCreatedSessionFocusOutcome = .focused
-
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
-
-    #expect(!handle.hasPendingFocus)
-    #expect(factory.sessions[1].focusCount == 1)
   }
 
   @Test("concurrent release is bounded when delivery and release are stuck")
@@ -838,7 +562,6 @@ final class RecordingRuntimeSessionFactory: DiffRendererRuntimeSessionCreating {
 @MainActor
 final class RecordingRuntimeSession: DiffRendererRuntimeSession {
   let hostView = NSView()
-  var contentProcessTerminationHandler: (@MainActor () -> Void)?
   var rendererFailureHandler: (@MainActor (DiffRendererIdentity) -> Void)?
   var identities: [DiffRendererIdentity] = []
   var documents: [DiffDocument] = []
@@ -895,7 +618,6 @@ final class RecordingRuntimeSession: DiffRendererRuntimeSession {
   func waitUntilReleaseSuspends() async {
     while releaseContinuation == nil { await Task.yield() }
   }
-  func terminateContentProcess() { contentProcessTerminationHandler?() }
   func setRendererFailureHandler(
     _ handler: (@MainActor (DiffRendererIdentity) -> Void)?
   ) {

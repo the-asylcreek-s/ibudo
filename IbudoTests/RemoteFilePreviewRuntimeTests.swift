@@ -43,7 +43,7 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     let result = await runtime.load(request)
     XCTAssertEqual(result.resolution, .remoteUnavailable)
     XCTAssertFalse(captured)
-    let localResult = await LocalFilePreviewService().load(request)
+    let localResult = await FilesRuntimeServices.localFixture.preview(request)
     XCTAssertEqual(localResult.resolution, .unsupported)
     XCTAssertEqual(localResult.content, .empty)
   }
@@ -197,7 +197,7 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     let model = FilePreviewRuntimeModel(
       workspaceID: "w", tabID: "t", paneID: "p",
       context: FilePreviewPaneContext(location: request.identity.location),
-      loader: { await LocalFilePreviewService().load($0) }, traceRecorder: nil)
+      loader: { await FilesRuntimeServices.localFixture.preview($0) }, traceRecorder: nil)
     var localCalls = 0
     let actions = FilePreviewExternalActions(
       modelLookup: { _ in model },
@@ -344,7 +344,7 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
         .init(reader: { _, _ in throw SSHRemoteFilesError.staleContext }, isCurrent: { false })
       }, restoredShellTarget: { _ in nil })
     let store = FilePreviewRuntimeStore(
-      loader: { await LocalFilePreviewService().load($0) },
+      loader: { await FilesRuntimeServices.localFixture.preview($0) },
       traceRecorder: nil)
     store.remoteRuntime = remote
     let pane = PaneContentRecord(

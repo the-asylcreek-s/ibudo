@@ -524,7 +524,6 @@ targets:
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
           - SSHSecretInsertionEvidenceRuntimeFixture.swift
-          - FileWatchProductionSmokeTests.swift
           - TmuxNvimRealToolTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
@@ -798,6 +797,7 @@ targets:
           - TerminalMetadataCoordinatorTests.swift
           - TmuxEventForwarderTests.swift
           - TestSupport/EnvironmentSessionPersistenceScheduler.swift
+          - TestSupport/FilesRuntimeServices+Fixtures.swift
           - TestSupport/SSHCredentialOwnerFixture.swift
           - TestSupport/SSHOpenSSHFixture.swift
           - TestSupport/SSHOpenSSHAcceptanceSupport.swift
@@ -1168,6 +1168,7 @@ targets:
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialRuntimeCompositionTests.swift
       - IbudoTests/TestSupport/SSHCredentialOwnerFixture.swift
+      - IbudoTests/TestSupport/FilesRuntimeServices+Fixtures.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TestSupport/TestPasteboard.swift
@@ -1322,7 +1323,6 @@ targets:
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
-      - IbudoTests/FileWatchProductionSmokeTests.swift
       - IbudoTests/TmuxNvimRealToolTests.swift
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
       - IbudoTests/TestSupport/TestFixtures.swift

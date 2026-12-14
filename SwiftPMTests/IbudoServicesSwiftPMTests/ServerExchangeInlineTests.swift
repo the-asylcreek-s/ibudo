@@ -39,24 +39,6 @@ struct ServerExchangeInlineTests {
   }
 
   @Test
-  func legacyServerIsAskedOnceAndThenStaged() async throws {
-    let blob = Blob(blob: String(repeating: "y", count: 100 * 1_024))
-    let server = ExchangeServer(result: blob, legacy: true)
-    let first = try await exchange(server).execute(
-      "read", payload: ["id": "layout"], mutation: false, returning: Blob.self)
-    #expect(first.value == blob)
-    // A 32 KiB page each, and no pageSize that an old server would refuse.
-    #expect(await server.pageSizes == [nil, nil, nil, nil])
-    #expect(await server.inlineBegins == 1)
-
-    _ = try await exchange(server).execute(
-      "read", payload: ["id": "layout"], mutation: false, returning: Blob.self)
-    #expect(await server.inlineBegins == 1)
-    let methods = await server.methods
-    #expect(methods.prefix(5) == ["begin", "begin", "append", "submit", "page"])
-  }
-
-  @Test
   func mutationsAndLargePayloadsAreStaged() async throws {
     let server = ExchangeServer(result: Blob(blob: "ok"))
     let staged = exchange(server)
@@ -73,20 +55,18 @@ struct ServerExchangeInlineTests {
   }
 }
 
-/// The owner side of an exchange. `legacy` mimics a server from before inline begin and `pageSize`.
+/// The owner side of an exchange.
 actor ExchangeServer: ServerServiceTransport {
   nonisolated let epoch = UUID().uuidString
   private let output: Data
-  private let legacy: Bool
   private var received = 0
   private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
   private(set) var methods: [String] = []
   private(set) var inlineBegins = 0
-  private(set) var pageSizes: [Int?] = []
+  private(set) var pageSizes: [Int] = []
 
-  init<Result: Encodable>(result: Result, legacy: Bool = false) {
+  init<Result: Encodable>(result: Result) {
     output = try! JSONEncoder().encode(result)
-    self.legacy = legacy
   }
 
   func waitForRelease() async {
@@ -97,9 +77,8 @@ actor ExchangeServer: ServerServiceTransport {
   private func receipt(state: String, inline: Bool = false) -> [String: Any] {
     var receipt: [String: Any] = [
       "id": "11111111-2222-3333-4444-555555555555", "state": state, "received": received,
-      "size": state == "completed" ? output.count : 0, "revision": 7,
+      "size": state == "completed" ? output.count : 0, "revision": 7, "pageLimit": 262_144,
     ]
-    if !legacy { receipt["pageLimit"] = 262_144 }
     if inline, output.count <= 64 * 1_024 { receipt["result"] = output.base64EncodedString() }
     return receipt
   }
@@ -122,15 +101,8 @@ actor ExchangeServer: ServerServiceTransport {
       case "begin":
         if let encoded = payload["data"] as? String {
           inlineBegins += 1
-          if legacy {
-            reply["error"] = [
-              "code": "invalid_request",
-              "message": "Session exchange: invalid_request: field \"data\" is not allowed on begin",
-            ]
-          } else {
-            received = try #require(Data(base64Encoded: encoded)).count
-            reply["result"] = receipt(state: "completed", inline: true)
-          }
+          received = try #require(Data(base64Encoded: encoded)).count
+          reply["result"] = receipt(state: "completed", inline: true)
         } else {
           received = 0
           reply["result"] = receipt(state: "staging")
@@ -143,13 +115,9 @@ actor ExchangeServer: ServerServiceTransport {
         reply["result"] = receipt(state: "completed")
       case "page":
         let offset = try #require(payload["offset"] as? Int)
-        let requested = payload["pageSize"] as? Int
+        let requested = try #require(payload["pageSize"] as? Int)
         pageSizes.append(requested)
-        if legacy, requested != nil {
-          reply["error"] = ["code": "invalid_request", "message": "unknown field"]
-          break
-        }
-        let count = min(requested ?? 32 * 1_024, 256 * 1_024, output.count - offset)
+        let count = min(requested, 256 * 1_024, output.count - offset)
         reply["result"] = [
           "id": "11111111-2222-3333-4444-555555555555", "offset": offset, "size": output.count,
           "data": output.subdata(in: offset..<(offset + count)).base64EncodedString(),

@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import IbudoCore
-import os
 
 /// Each envelope is bounded. Anonymous server spools preserve existing records
 /// larger than the envelope without imposing a fixed total size.
@@ -21,7 +20,7 @@ struct ServerExchange: Sendable {
     let size: Int
     let revision: UInt64
     let error: String?
-    let pageLimit: Int?
+    let pageLimit: Int
     let result: Data?
   }
 
@@ -100,33 +99,21 @@ struct ServerExchange: Sendable {
     var inline: Data?
   }
 
-  private static let inlineUnsupported = OSAllocatedUnfairLock(initialState: Set<String>())
-
-  /// Reads that fit one request carry their payload in `begin`. A server that predates this refuses
-  /// the field once, and its identity is remembered so the next read stages directly.
+  /// Reads that fit one request carry their payload in `begin`.
   private func submit<Request: Encodable & Sendable>(_ method: String, payload: Request, mutation: Bool)
     async throws -> Submitted
   {
     try Task.checkCancellation()
     let data = try JSONEncoder().encode(payload)
     let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    let key = "\(identity.serverID)/\(identity.epoch)/\(namespace)"
-    let tryInline =
-      !mutation && data.count <= Self.chunkSize
-      && !Self.inlineUnsupported.withLock { $0.contains(key) }
+    let tryInline = !mutation && data.count <= Self.chunkSize
     // Retain an accepted begin receipt even if the caller cancels while its
     // reply is arriving. The staging cleanup below must still know its ID.
     let receipt = try await Task.detached {
       if tryInline {
-        do {
-          let receipt: Receipt = try await call(
-            "begin", Begin(method: method, size: data.count, digest: digest, data: data))
-          return receipt
-        } catch ServerServiceError.remote(_, let message)
-          where message.contains("\"data\" is not allowed on begin")
-        {
-          _ = Self.inlineUnsupported.withLock { $0.insert(key) }
-        }
+        let receipt: Receipt = try await call(
+          "begin", Begin(method: method, size: data.count, digest: digest, data: data))
+        return receipt
       }
       let receipt: Receipt = try await call(
         "begin", Begin(method: method, size: data.count, digest: digest, data: nil))
@@ -214,17 +201,16 @@ struct ServerExchange: Sendable {
     }
   }
 
-  /// A server that advertises `pageLimit` is asked for pages of that size. Older servers send 32 KiB
-  /// pages and refuse the field, so any page up to the requested size is accepted.
+  /// Pages are requested at the server's `pageLimit`, capped at `maximumPageSize`.
   private func pages(_ receipt: Receipt, consume: (Data) throws -> Void) async throws {
-    let pageSize = receipt.pageLimit.map { min(max($0, 1), Self.maximumPageSize) }
+    let pageSize = min(max(receipt.pageLimit, 1), Self.maximumPageSize)
     var offset = 0
     while offset < receipt.size {
       try Task.checkCancellation()
       let page: Page = try await call(
         "page", PageRequest(id: receipt.id, offset: offset, pageSize: pageSize))
       guard page.id == receipt.id, page.offset == offset, page.size == receipt.size,
-        !page.data.isEmpty, page.data.count <= min(pageSize ?? Self.chunkSize, receipt.size - offset)
+        !page.data.isEmpty, page.data.count <= min(pageSize, receipt.size - offset)
       else { throw ServerServiceError.invalidResponse }
       try consume(page.data)
       offset += page.data.count
@@ -276,7 +262,7 @@ struct ServerExchange: Sendable {
   private struct PageRequest: Encodable, Sendable {
     let id: String
     let offset: Int
-    let pageSize: Int?
+    let pageSize: Int
   }
   private struct Page: Decodable, Sendable {
     let id: String

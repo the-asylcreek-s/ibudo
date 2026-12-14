@@ -23,14 +23,15 @@ final class LocalControlSearchScopeTests: XCTestCase {
       discoveryRecordURL: directory.url.appendingPathComponent("endpoint.json"),
       currentUserID: Int(getuid()))
     let indexRuns = OSAllocatedUnfairLock(initialState: 0)
+    let fixture = FilesRuntimeServices.localFixture
     let services = FilesRuntimeServices(
-      preview: { await LocalFilePreviewService().load($0) },
-      tree: { await LocalFileTreeService().list($0) },
+      preview: fixture.preview,
+      tree: fixture.tree,
       index: { request in
         indexRuns.withLock { $0 += 1 }
-        return await LocalFileSearchIndexService().rebuild(request)
+        return await fixture.index(request)
       },
-      watch: { await LocalFileWatchService().startWatching($0) }, server: nil)
+      watch: fixture.watch, server: nil)
     let profiles = SSHProfileRuntimeStore(loadProfiles: { [] })
     let defaultFactory = RuntimeLaunchBootstrap.defaultLocalControlEndpointFactory(
       discoveryStore: store, profileSearchRuntime: profiles)

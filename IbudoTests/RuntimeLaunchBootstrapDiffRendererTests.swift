@@ -905,7 +905,6 @@ final class DiffRendererFixtureSessionFactory: DiffRendererRuntimeSessionCreatin
 @MainActor
 final class DiffRendererFixtureSession: DiffRendererRuntimeSession {
   let hostView = NSView()
-  var contentProcessTerminationHandler: (@MainActor () -> Void)?
   private(set) var renderedDocuments: [DiffDocument] = []
   private(set) var restoredHints: [DiffRestoreHints] = []
   private(set) var events: [String] = []

@@ -722,7 +722,7 @@ actor OwnerPaneService: ServerServiceTransport {
   private func receipt(_ id: String, _ op: Operation) -> [String: Any] {
     [
       "id": id, "state": op.output == nil ? "staging" : "completed", "received": op.input.count,
-      "size": op.output?.count ?? 0, "revision": 1,
+      "size": op.output?.count ?? 0, "revision": 1, "pageLimit": 262_144,
     ]
   }
 }

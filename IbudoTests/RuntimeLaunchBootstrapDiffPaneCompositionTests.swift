@@ -869,7 +869,6 @@ private final class DiffPaneCompositionSessionFactory: DiffRendererRuntimeSessio
 @MainActor
 private final class DiffPaneCompositionSession: DiffRendererRuntimeSession {
   let hostView = NSView()
-  var contentProcessTerminationHandler: (@MainActor () -> Void)?
   private(set) var releaseCount = 0
   private(set) var renderedDocuments: [DiffDocument] = []
   private(set) var renderedIdentities: [DiffRendererIdentity] = []
