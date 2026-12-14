@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -152,10 +152,7 @@ func bootstrapSession(t *testing.T, h *hostServices, id string) sessionCommandRe
 
 func TestSessionNativeInterop(t *testing.T) {
 	t.Parallel()
-	path := os.Getenv("IBUDO_STORAGE_INTEROP_FIXTURE")
-	if path == "" {
-		t.Skip("requires native session fixture")
-	}
+	const seededAt = "2027-01-15T08:00:00.000Z"
 	h := nativeSSHHost(t)
 	var output bytes.Buffer
 	_, code := h.writeSessionOperation(context.Background(), "read", strings.NewReader("{}"), &output, "")
@@ -166,29 +163,100 @@ func TestSessionNativeInterop(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &reply); err != nil {
 		t.Fatal(err)
 	}
-	if len(reply.Snapshot.Workspaces) != 2 || len(reply.Snapshot.PaneTabs) != 2 ||
-		reply.Snapshot.PaneTabs[1].UpdatedAt != "2027-01-15T08:00:00.000Z" {
-		t.Fatalf("unexpected native rows: %+v", reply.Snapshot)
+	snapshot := reply.Snapshot
+	if len(snapshot.Workspaces) != 2 || len(snapshot.PaneTabs) != 2 || snapshot.PaneTabs[1].UpdatedAt != seededAt {
+		t.Fatalf("unexpected native rows: %+v", snapshot)
 	}
-	if err := os.WriteFile(path+".session.json", output.Bytes(), 0600); err != nil {
-		t.Fatal(err)
+	if reply.SessionRevision == "" || len(snapshot.Windows) != 1 || snapshot.Windows[0].SelectedWorkspaceID != "other" {
+		t.Fatalf("unexpected native window: %+v", reply)
 	}
-	if _, code := runCommand(h, "native-rename", "pane.rename", renameArguments(reply.Snapshot.PaneTabs[1].ID, "Go browser title")); code != "" {
+	if got := []string{snapshot.Workspaces[0].ID, snapshot.Workspaces[1].ID}; !reflect.DeepEqual(got, []string{"base", "other"}) {
+		t.Fatalf("workspace order = %v", got)
+	}
+	if len(snapshot.WorkspaceTabs) != 1 || snapshot.WorkspaceTabs[0].WorkspaceID != "other" {
+		t.Fatalf("unexpected workspace tabs: %+v", snapshot.WorkspaceTabs)
+	}
+	if got := []string{snapshot.PaneTabs[0].Kind, snapshot.PaneTabs[1].Kind}; !reflect.DeepEqual(got, []string{"terminal", "browser"}) {
+		t.Fatalf("pane kinds = %v", got)
+	}
+	if snapshot.PaneTabs[1].Payload != `{"url":"https://example.invalid"}` {
+		t.Fatalf("browser payload = %s", snapshot.PaneTabs[1].Payload)
+	}
+	if len(snapshot.LayoutSnapshots) != 1 || snapshot.LayoutSnapshots[0].LayoutVersion != 2 {
+		t.Fatalf("unexpected layout snapshots: %+v", snapshot.LayoutSnapshots)
+	}
+	browserID := snapshot.PaneTabs[1].ID
+	if _, code := runCommand(h, "native-rename", "pane.rename", renameArguments(browserID, "Go browser title")); code != "" {
 		t.Fatal(code)
 	}
 	if sessionRead(t, h).SessionRevision == reply.SessionRevision {
 		t.Fatal("pane.rename did not write")
 	}
-	// Close the pooled WAL connections so SQLite checkpoints the write into the main database file before copying.
+	// Close the pooled WAL connections so SQLite checkpoints the write into the main database file before reading it back.
 	if err := h.storage.Close(); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(h.storage.Path())
+	db, err := sql.Open("sqlite3", "file:"+h.storage.Path()+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(path+".session.sqlite", data, 0600); err != nil {
+	defer db.Close()
+	queryStrings := func(query string) []string {
+		rows, err := db.Query(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var values []string
+		for rows.Next() {
+			var value string
+			if err := rows.Scan(&value); err != nil {
+				t.Fatal(err)
+			}
+			values = append(values, value)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return values
+	}
+	if got := queryStrings("SELECT selected_workspace_id FROM session_windows"); !reflect.DeepEqual(got, []string{"other"}) {
+		t.Fatalf("selected workspace = %v", got)
+	}
+	if got := queryStrings("SELECT id FROM session_workspaces ORDER BY position"); !reflect.DeepEqual(got, []string{"base", "other"}) {
+		t.Fatalf("stored workspace order = %v", got)
+	}
+	if got := queryStrings("SELECT kind FROM session_pane_tabs ORDER BY position"); !reflect.DeepEqual(got, []string{"terminal", "browser"}) {
+		t.Fatalf("stored pane kinds = %v", got)
+	}
+	var payload, paneUpdatedAt string
+	if err := db.QueryRow("SELECT payload, updated_at FROM session_pane_tabs WHERE id=?", browserID).Scan(&payload, &paneUpdatedAt); err != nil {
 		t.Fatal(err)
+	}
+	var browser struct {
+		URL           string `json:"url"`
+		TitleOverride string `json:"titleOverride"`
+	}
+	if err := json.Unmarshal([]byte(payload), &browser); err != nil {
+		t.Fatal(err)
+	}
+	if browser.URL != "https://example.invalid" || browser.TitleOverride != "Go browser title" {
+		t.Fatalf("browser payload = %s", payload)
+	}
+	if paneUpdatedAt == seededAt {
+		t.Fatal("pane.rename kept the seeded updated_at")
+	}
+	// Fixed-width UTC timestamps order lexicographically.
+	want := max(seededAt, paneUpdatedAt)
+	var latest string
+	if err := db.QueryRow(`SELECT MAX(updated_at) FROM (
+		SELECT updated_at FROM session_windows UNION ALL SELECT updated_at FROM session_workspaces
+		UNION ALL SELECT updated_at FROM session_workspace_tabs UNION ALL SELECT updated_at FROM session_pane_tabs
+		UNION ALL SELECT updated_at FROM session_layout_snapshots)`).Scan(&latest); err != nil {
+		t.Fatal(err)
+	}
+	if latest != want {
+		t.Fatalf("session updated_at = %s, want %s", latest, want)
 	}
 }
 

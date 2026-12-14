@@ -195,7 +195,7 @@ func TestSSHExchangeSnapshotMatchesNativeListAndRemainsImmutable(t *testing.T) {
 func TestSSHExchangeFastSubmitCompletesInline(t *testing.T) {
 	t.Parallel()
 	h := nativeSSHHost(t)
-	id := sshExchangeStage(t, h, "ssh.profiles.list", []byte(`{}`))
+	id := sshExchangeStage(t, h, "ssh.profiles.read", []byte(`{"id":"11111111-2222-3333-4444-555555555555"}`))
 	reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id})
 	if reply.Error != nil {
 		t.Fatal(reply.Error)
