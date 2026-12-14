@@ -8,11 +8,7 @@ import (
 )
 
 func TestSSHArgumentsMatchNativeBuilder(t *testing.T) {
-	path := os.Getenv("IBUDO_STORAGE_INTEROP_FIXTURE")
-	if path == "" {
-		t.Skip("requires native launch fixtures")
-	}
-	data, err := os.ReadFile(path + ".launches.json")
+	data, err := os.ReadFile(fixturePath(t, "launches.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

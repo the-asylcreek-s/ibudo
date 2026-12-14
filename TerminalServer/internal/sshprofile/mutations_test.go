@@ -11,11 +11,7 @@ import (
 
 func nativeSSHDatabase(t *testing.T) *sql.DB {
 	t.Helper()
-	path := os.Getenv("IBUDO_STORAGE_INTEROP_FIXTURE")
-	if path == "" {
-		t.Skip("requires native profile fixture")
-	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(fixturePath(t, "server.v12.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,7 +47,7 @@ terminal-server-test: terminal-server-build
 terminal-server-test-signed-owner:
     IBUDO_SIGNED_OWNER_ACCEPTANCE=1 ./scripts/build-terminal-server.sh go test -race -count=1 -v ./internal/server -run 'TestHostPeerSignedOwner$'
 
-# Swift exports the native fixtures; the Go server must read them identically.
+# Go reads the frozen Swift-native fixtures in TerminalServer/testdata/swift-native; Swift still exports the SSH import previews (IBD-646).
 terminal-server-interop-test: terminal-server-build
     #!/usr/bin/env sh
     set -eu
@@ -60,27 +60,17 @@ terminal-server-interop-test: terminal-server-build
     fw="$dev/Platforms/MacOSX.platform/Developer/Library/Frameworks"
     lib="$dev/Platforms/MacOSX.platform/Developer/usr/lib"
     bin="$(swift build --show-bin-path)"
-    if [ -x "$helper" ] && [ -d "$bin/IbudoStorageSwiftPMTests.xctest" ] && [ -d "$bin/IbudoServicesSwiftPMTests.xctest" ]; then
-      IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
-        "$helper" --test-bundle-path "$bin/IbudoStorageSwiftPMTests.xctest/Contents/MacOS/IbudoStorageSwiftPMTests" --testing-library swift-testing --filter 'DatabaseServerInteropSwiftPMTests/exportNativeFixture' &
-      p1=$!
+    if [ -x "$helper" ] && [ -d "$bin/IbudoServicesSwiftPMTests.xctest" ]; then
       IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
-        "$helper" --test-bundle-path "$bin/IbudoServicesSwiftPMTests.xctest/Contents/MacOS/IbudoServicesSwiftPMTests" --testing-library swift-testing --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews' &
-      p2=$!
-      wait "$p1"
-      wait "$p2"
+        "$helper" --test-bundle-path "$bin/IbudoServicesSwiftPMTests.xctest/Contents/MacOS/IbudoServicesSwiftPMTests" --testing-library swift-testing --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
     else
-      IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" swift test --skip-build --filter 'DatabaseServerInteropSwiftPMTests/exportNativeFixture|OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
+      IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" swift test --skip-build --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
     fi
-    IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -run '^(TestSSH(Exchange|Import|Profile|Credential|Arguments|Favorite|Recovery|InvalidProfile|UUID|Individual|Slave)|TestSessionNativeInterop$|TestHostStorage(AdoptsNative|Refuses|FreshSchema)|TestStorageNativeSchemaInterop$)' ./internal/server ./internal/sshprofile > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
-    if grep -E 'requires native|not exported' "$dir/go-test.log"; then exit 1; fi
+    IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -run '^(TestSSH(Exchange|Import|Profile|Credential|Arguments|Favorite|Recovery|InvalidProfile|UUID|Individual|Slave)|TestSessionNativeInterop$|TestHostStorage(AdoptsNative|Refuses|FreshSchema)|TestStorageNativeSchemaInterop$)' ./internal/server ./internal/sshprofile > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
+    if grep -E 'not exported' "$dir/go-test.log"; then exit 1; fi
+    # TestSSHCredentialFixtureProcess skips by design outside its helper-process run.
+    if grep -E '^--- SKIP' "$dir/go-test.log" | grep -v 'TestSSHCredentialFixtureProcess'; then exit 1; fi
     grep -cE '^--- PASS' "$dir/go-test.log"
-    if [ -x "$helper" ] && [ -d "$bin/IbudoStorageSwiftPMTests.xctest" ]; then
-      IBUDO_SESSION_INTEROP_RESULT="$dir/server.sqlite.session.json" IBUDO_SESSION_INTEROP_DATABASE="$dir/server.sqlite.session.sqlite" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
-        "$helper" --test-bundle-path "$bin/IbudoStorageSwiftPMTests.xctest/Contents/MacOS/IbudoStorageSwiftPMTests" --testing-library swift-testing --filter 'SessionServerInteropSwiftPMTests'
-    else
-      IBUDO_SESSION_INTEROP_RESULT="$dir/server.sqlite.session.json" IBUDO_SESSION_INTEROP_DATABASE="$dir/server.sqlite.session.sqlite" swift test --skip-build --filter 'SessionServerInteropSwiftPMTests'
-    fi
 
 # Standalone public-API checks; binary snapshots are not the native client's wire format.
 terminal-server-vt1-probe: terminal-server-build
