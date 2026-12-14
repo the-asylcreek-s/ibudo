@@ -557,16 +557,6 @@ extension GitHubProductionWorkflowCoordinator {
     modalCoordinator.invalidateCreateValidation(formID: formID)
   }
 
-  private func createUnavailable(
-    _ code: String, outcome: GitHubMutationOutcome = .notApplied
-  ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
-    .init(
-      dispatchResult: .unavailable(
-        ActionUnavailable(
-          reason: "The pull request was not created.", diagnosticCode: code)),
-      outcome: outcome, diagnosticCode: code)
-  }
-
   private func gitOutput(_ arguments: [String], root: String) async -> String? {
     let result = await gitRunner.run(
       GitCommandRequest(
