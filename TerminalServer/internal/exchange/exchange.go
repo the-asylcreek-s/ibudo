@@ -56,7 +56,7 @@ type Receipt struct {
 	Size     int64  `json:"size"`
 	Revision uint64 `json:"revision"`
 	Error    string `json:"error,omitempty"`
-	// PageLimit tells a client that it may send pageSize up to this many bytes. Older servers omit it.
+	// PageLimit tells a client that it may send pageSize up to this many bytes.
 	PageLimit int64 `json:"pageLimit,omitempty"`
 	// Result carries a small completed result of an inline begin. The server has already
 	// released the exchange when it is set.

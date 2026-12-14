@@ -377,15 +377,14 @@ const maximumIngressOutboundBytes = 4 * 1024 * 1024
 const ingressWriteDeadline = 250 * time.Millisecond
 
 type ingressClient struct {
-	connection     *net.UnixConn
-	bridge         *ingressBridge
-	outbound       chan []byte
-	done           chan struct{}
-	closeOnce      sync.Once
-	mu             sync.Mutex
-	queuedBytes    int
-	queuedFrames   int
-	responseTimers map[string]*time.Timer
+	connection   *net.UnixConn
+	bridge       *ingressBridge
+	outbound     chan []byte
+	done         chan struct{}
+	closeOnce    sync.Once
+	mu           sync.Mutex
+	queuedBytes  int
+	queuedFrames int
 }
 
 func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *protocol.TransportState, options Options) *ingressBridge {
@@ -438,7 +437,7 @@ func (bridge *ingressBridge) acceptLoop() {
 			_ = connection.Close()
 			continue
 		}
-		client := &ingressClient{connection: connection, bridge: bridge, outbound: make(chan []byte, maximumIngressOutboundFrames), done: make(chan struct{}), responseTimers: map[string]*time.Timer{}}
+		client := &ingressClient{connection: connection, bridge: bridge, outbound: make(chan []byte, maximumIngressOutboundFrames), done: make(chan struct{})}
 		bridge.connections[client] = true
 		bridge.mu.Unlock()
 		go client.writeLoop()
@@ -496,7 +495,6 @@ func (bridge *ingressBridge) routeResponse(frame protocol.Frame) error {
 	}
 	delete(bridge.pending, frame.RequestID)
 	bridge.mu.Unlock()
-	client.stopResponseDeadline(frame.RequestID)
 	encoded, err := protocol.EncodeFrameLine(frame)
 	if err != nil {
 		return err
@@ -526,7 +524,6 @@ func (bridge *ingressBridge) dropClient(client *ingressClient) {
 		}
 	}
 	bridge.mu.Unlock()
-	client.stopAllResponseDeadlines()
 	client.shutdown()
 }
 
@@ -560,7 +557,6 @@ func (bridge *ingressBridge) close() {
 		bridge.remoteCWD.Close()
 	}
 	for _, client := range connections {
-		client.stopAllResponseDeadlines()
 		client.shutdown()
 	}
 	_ = bridge.entry.Unlink()
@@ -594,12 +590,6 @@ func (bridge *ingressBridge) enqueueRemoteCWDEvent(event remotecwd.Event) bool {
 	frame := protocol.Frame{ProtocolVersion: protocol.ProtocolVersion, Channel: protocol.RemoteToolChannel, RequestID: "cwd-" + hex.EncodeToString(random), Sequence: 0, MessageKind: protocol.EventKind, Payload: payload}
 	_, err = bridge.writer.enqueueCWD(frame, event.ConfigurationGeneration)
 	return err == nil
-}
-
-func (bridge *ingressBridge) observeForward(client *ingressClient, receipt <-chan error) {
-	if err := <-receipt; err != nil {
-		bridge.dropClient(client)
-	}
 }
 
 func (client *ingressClient) enqueue(frame []byte) bool {
@@ -648,37 +638,6 @@ func (client *ingressClient) writeLoop() {
 
 func (client *ingressClient) shutdown() {
 	client.closeOnce.Do(func() { close(client.done); _ = client.connection.Close() })
-}
-
-func (client *ingressClient) armResponseDeadline(requestID string, duration time.Duration) {
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	select {
-	case <-client.done:
-		return
-	default:
-	}
-	client.responseTimers[requestID] = time.AfterFunc(duration, func() {
-		client.bridge.dropClient(client)
-	})
-}
-
-func (client *ingressClient) stopResponseDeadline(requestID string) {
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	if timer := client.responseTimers[requestID]; timer != nil {
-		timer.Stop()
-		delete(client.responseTimers, requestID)
-	}
-}
-
-func (client *ingressClient) stopAllResponseDeadlines() {
-	client.mu.Lock()
-	defer client.mu.Unlock()
-	for requestID, timer := range client.responseTimers {
-		timer.Stop()
-		delete(client.responseTimers, requestID)
-	}
 }
 
 func readHandshakeLine(reader io.Reader, observe func(HandshakeBufferObservation)) (*handshakeBuffer, error) {

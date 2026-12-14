@@ -14,7 +14,7 @@ func resolveCall(t *testing.T, root, name string) (path, kind, code string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, code := Execute(payload)
+	data, code := executeForTest(payload)
 	if code != "" {
 		return "", "", code
 	}
@@ -103,7 +103,7 @@ func TestResolveRejectsMalformedRequests(t *testing.T) {
 		`{"method":"fs.resolve","root":"/","path":"/x","offset":0}`,
 		`{"method":"fs.resolve","root":"/","path":"/x","query":"q"}`,
 	} {
-		if data, code := Execute([]byte(payload)); code != "invalid_path" || data != nil {
+		if data, code := executeForTest([]byte(payload)); code != "invalid_path" || data != nil {
 			t.Errorf("%s: %s %s", payload, data, code)
 		}
 	}
