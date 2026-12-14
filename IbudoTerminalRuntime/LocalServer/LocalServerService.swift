@@ -6,6 +6,7 @@ import IbudoServices
 public actor LocalServerService {
   public nonisolated let socketPath: String
   public nonisolated let client: ServerServiceClient
+  nonisolated let terminalList = DetachedTerminalList()
   private let namespace: String
   private let start: @Sendable () throws -> Reached
   public nonisolated var protectedSocketPath: String { socketPath + ".protected" }

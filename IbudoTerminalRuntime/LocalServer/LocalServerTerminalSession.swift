@@ -105,7 +105,7 @@ final class LocalServerTerminalSession {
   private var forwardedDeadline: ContinuousClock.Instant?
   private var forwardedDeadlineTask: Task<Void, Never>?
   private var awaitingStatus = false
-  private var detachedProbe: Task<Void, Never>?
+  private var detachedProbe: DetachedListWaiter?
   private let detachedListTimeout: TimeInterval
   var pasteAcknowledgementTimeout: Duration = .seconds(5)
   private var retryTask: Task<Void, Never>?
@@ -215,42 +215,16 @@ final class LocalServerTerminalSession {
     guard !retired, !terminating else { return }
     let expectedGeneration = generation
     detachedProbe?.cancel()
-    detachedProbe = serverConnection.withDetachedTerminalStream { [weak self] probe in
-      guard let self, generation == expectedGeneration, !terminating, !retired else {
-        probe.stop()
-        return
-      }
-      probeStatus(on: probe, generation: expectedGeneration)
-    }
-  }
-
-  private func probeStatus(on probe: LocalServerConnection, generation expectedGeneration: Int) {
-    // A detached probe never starts a helper or attaches a terminal.
-    let terminalID = terminalID
-    probe.start(
-      receive: { [weak self] line in
-        probe.stop()
-        guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-          reply["type"] as? String == "list"
-        else { return }
-        // The server omits an empty `terminals` list.
-        let terminals = reply["terminals"] as? [[String: Any]] ?? []
-        let status = terminals.first(where: { $0["terminalID"] as? String == terminalID })
-        let running =
-          status.map { ($0["pid"] as? Int ?? 0) > 0 && $0["exited"] as? Bool != true } ?? false
-        let busy = running && (status?["busy"] as? Bool ?? true)
-        Task { @MainActor [weak self] in
-          // A connect or disconnect since the probe began makes its reply stale; attach events are authoritative.
-          guard let self, generation == expectedGeneration, !terminating, !lost else { return }
-          if running { hasStarted = true }
-          self.busy = busy
-        }
-      }, ended: {})
-    probe.send(["op": "list"])
-    // A forwarded peer that accepts `list` and never answers must not keep the socket and its
-    // reader. The local server may answer late under load, and its reply still counts.
-    if !serverConnection.isLocal {
-      DispatchQueue.global().asyncAfter(deadline: .now() + detachedListTimeout) { probe.stop() }
+    detachedProbe = serverConnection.listTerminals(timeout: detachedListTimeout) {
+      [weak self] reply in
+      // A connect or disconnect since the request began makes its reply stale; attach events are authoritative.
+      guard let self, generation == expectedGeneration, !terminating, !retired, !lost,
+        case .success(let terminals) = reply
+      else { return }
+      let entry = terminals[terminalID]
+      let running = entry.map { $0.pid > 0 && !$0.exited } ?? false
+      if running { hasStarted = true }
+      busy = running && (entry?.busy ?? true)
     }
   }
 
