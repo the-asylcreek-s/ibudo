@@ -1,6 +1,7 @@
 package sshprofile
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -11,6 +12,9 @@ func fixturePath(t testing.TB, name string) string {
 	path, err := filepath.Abs(filepath.Join("..", "..", "testdata", "swift-native", name))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("frozen fixture missing: %v", err)
 	}
 	return path
 }
