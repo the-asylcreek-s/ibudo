@@ -129,7 +129,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, reportedCWD.path)
   }
 
-  func testPrepareExistingTerminalsPreparesVisibleSSHTerminalOnce() {
+  func testPrepareExistingTerminalsNeverLaunchesALocalShellForSSHPane() {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let store = WorkspaceTabStore(
       restoredTabs: [
@@ -139,104 +139,14 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       idGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/tmp/ibudo-bootstrap"
     )
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
     let bootstrap = TerminalRuntimeBootstrap(
-      registry: registry,
-      defaultTerminalCWD: "/tmp/ibudo-bootstrap",
-      processEnvironmentProvider: { [:] }
+      registry: TerminalRuntimeRegistry(adapter: adapter),
+      defaultTerminalCWD: "/tmp/ibudo-bootstrap"
     )
 
-    bootstrap.prepareExistingTerminals(in: store)
     bootstrap.prepareExistingTerminals(in: store)
 
     XCTAssertEqual(adapter.prepareRequests, [])
-    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), ["pane-1"])
-    XCTAssertEqual(adapter.sshPrepareRequests.first?.workspaceTabID, "tab-1")
-    XCTAssertEqual(adapter.sshPrepareRequests.first?.paneIndex, 1)
-    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.executable, "/bin/sh")
-    XCTAssertNotNil(adapter.sshPrepareRequests.first?.ownedConnection)
-    let request = adapter.sshPrepareRequests.first
-    XCTAssertEqual(request?.environment["IBUDO_WORKSPACE_TAB_ID"], "tab-1")
-    XCTAssertEqual(request?.environment["IBUDO_PANE_ID"], "pane-1")
-    XCTAssertEqual(request?.environment["IBUDO_PANE_INDEX"], "1")
-    XCTAssertNil(request?.environment[SSHRemoteCWDChannel.environmentName])
-  }
-
-  func testSSHBootstrapForwardsClientEnvironmentToCapabilityForContextlessPane() throws {
-    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
-    let capabilityRuntime = RecordingBootstrapSSHRemoteCapabilityRuntime()
-    let store = WorkspaceTabStore(
-      restoredTabs: [Self.sshTab()],
-      selectedTabID: "tab-1",
-      idGenerator: .deterministic(prefix: "tab"),
-      defaultTerminalCWD: "/tmp/ibudo-bootstrap"
-    )
-    let registry = TerminalRuntimeRegistry(
-      adapter: adapter,
-      sshRemoteCapabilityRuntime: capabilityRuntime
-    )
-    let bootstrap = TerminalRuntimeBootstrap(
-      registry: registry,
-      defaultTerminalCWD: "/tmp/ibudo-bootstrap",
-      processEnvironmentProvider: {
-        [
-          "HOME": "/Users/client",
-          "USER": "client",
-          "LANG": "en_GB.UTF-8",
-          "SSH_AUTH_SOCK": "/tmp/client-agent.sock",
-          SSHRemoteCWDChannel.environmentName: "public-legacy-forbidden-sentinel",
-          "IBUDO_WORKSPACE_TAB_ID": "spoofed-tab",
-          "IBUDO_PANE_ID": "spoofed-pane",
-          "IBUDO_PANE_INDEX": "99",
-        ]
-      }
-    )
-
-    bootstrap.prepareExistingTerminals(in: store)
-
-    let request = try XCTUnwrap(adapter.sshPrepareRequests.first)
-    XCTAssertNil(store.tabs[0].paneContents[0].terminalContext)
-    XCTAssertEqual(request.environment["HOME"], "/Users/client")
-    XCTAssertEqual(request.environment["USER"], "client")
-    XCTAssertEqual(request.environment["LANG"], "en_GB.UTF-8")
-    XCTAssertEqual(request.environment["SSH_AUTH_SOCK"], "/tmp/client-agent.sock")
-    XCTAssertEqual(request.environment["IBUDO_WORKSPACE_TAB_ID"], "tab-1")
-    XCTAssertEqual(request.environment["IBUDO_PANE_ID"], "pane-1")
-    XCTAssertEqual(request.environment["IBUDO_PANE_INDEX"], "1")
-    XCTAssertNil(request.environment[SSHRemoteCWDChannel.environmentName])
-    XCTAssertEqual(capabilityRuntime.environmentSnapshot(), request.environment)
-    XCTAssertFalse(
-      String(describing: capabilityRuntime.environmentSnapshot()).contains(
-        "public-legacy-forbidden-sentinel"
-      ))
-  }
-
-  func testSSHPaneEnvironmentIncludesLocalControlIdentityAfterEndpointStartup() async throws {
-    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
-    let endpoint = StubLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
-    let runtime = try Self.runtime(
-      adapter: adapter,
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in endpoint }
-    )
-
-    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
-    let result = try await runtime.actionDispatcher.dispatchAsync(
-      SSHProfileActionFixture.request(address: "prod"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
-    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
-    let sshPane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
-    )
-    let environment = try XCTUnwrap(adapter.sshPrepareRequests.last?.environment)
-    XCTAssertEqual(environment["IBUDO_SOCKET_PATH"], "/tmp/ibudo-control.sock")
-    XCTAssertEqual(environment["IBUDO_APP_BOOT_ID"], runtime.localControlRuntimeIdentity.appBootID)
-    XCTAssertEqual(environment["IBUDO_WORKSPACE_ID"], WorkspaceStore.defaultWorkspaceID.rawValue)
-    XCTAssertEqual(environment["IBUDO_WORKSPACE_TAB_ID"], "tab-1")
-    XCTAssertEqual(environment["IBUDO_PANE_ID"], sshPane.id.rawValue)
-    XCTAssertEqual(environment["IBUDO_PANE_INDEX"], "\(sshPane.displayIndex)")
   }
 
   func testEndpointStartupFailureOmitsLocalControlIdentityFromLaterTerminalLaunch() throws {
@@ -808,44 +718,13 @@ private final class StubLocalControlEndpoint: LocalControlEndpointLifecycle {
   }
 }
 
-private final class RecordingBootstrapSSHRemoteCapabilityRuntime:
-  SSHRemoteCapabilityRuntimeManaging, @unchecked Sendable
-{
-  private let lock = NSLock()
-  private var environment: [String: String]?
-
-  func start(
-    paneContentID _: PaneContentID,
-    generation _: SSHCapabilityConnectionGeneration,
-    launchIdentity _: SSHPaneLaunchIdentity,
-    environment: [String: String],
-    snapshotHandler _: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
-    diagnosticHandler _: @escaping @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
-  ) {
-    lock.withLock {
-      self.environment = environment
-    }
-  }
-
-  func end(
-    paneContentID: PaneContentID,
-    generation: SSHCapabilityConnectionGeneration
-  ) -> SSHRemoteCapabilitySnapshot {
-    SSHRemoteCapabilitySnapshot(paneContentID: paneContentID, generation: generation)
-  }
-
-  func environmentSnapshot() -> [String: String]? {
-    lock.withLock { environment }
-  }
-}
-
 @MainActor
 final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalRenderingVisibilityAdapter,
   TerminalObservedFocusReportingAdapter,
   TerminalWorkingDirectoryReportingAdapter,
   TerminalMetadataReportingAdapter,
-  SSHTerminalRuntimeAdapter
+  ManagedSSHTerminalRuntimeAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]
   private(set) var renderingVisibility: [PaneContentID: Bool] = [:]
@@ -854,8 +733,6 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     renderingVisibility[paneContentID] = visible
   }
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
-  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
-  private(set) var sshPrepareCalledOnMainThread = false
   private var environmentKeys: [PaneContentID: [String]] = [:]
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
@@ -871,10 +748,10 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     return prepareResult ?? .running(request.paneContentID)
   }
 
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    sshPrepareCalledOnMainThread = Thread.isMainThread
-    sshPrepareRequests.append(request)
-    return prepareResult ?? .running(request.paneContentID)
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
+    prepareResult ?? .running(request.paneContentID)
   }
 
   func hostView(for paneContentID: PaneContentID) -> NSView {

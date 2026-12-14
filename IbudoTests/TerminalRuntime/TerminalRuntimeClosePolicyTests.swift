@@ -243,7 +243,6 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       runtime.workspaceTabStore.replacePaneContent(paneID, with: sshPane, in: tab.id),
       .replaced(oldPaneContentID: paneID, newPaneContentID: paneID)
     )
-    runtime.terminalRuntimeBootstrap.prepare(sshPane, in: tab.id)
   }
 
   static func prompt(id: ActionConfirmationID) -> ActionConfirmationPrompt {
@@ -278,16 +277,13 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 @MainActor
 final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalProcessExitReportingAdapter, TerminalMetadataReportingAdapter,
-  SSHTerminalRuntimeAdapter, TerminalClosePreflightingAdapter,
-  TerminalChildTerminatingAdapter, SSHProcessEvidenceReportingAdapter
+  TerminalClosePreflightingAdapter, TerminalChildTerminatingAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
   var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   var metadataHandler: TerminalMetadataHandler?
-  var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
-  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] = []
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
@@ -307,23 +303,8 @@ final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     metadataHandler?(paneContentID, signal)
   }
 
-  func emitSSHExecSucceeded(_ paneContentID: PaneContentID) {
-    guard
-      let generation = sshPrepareRequests.first(where: { $0.paneContentID == paneContentID })?
-        .generation
-    else {
-      return
-    }
-    sshProcessEvidenceHandler?(paneContentID, generation, .execSucceeded)
-  }
-
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareRequests.append(request)
-    return .running(request.paneContentID)
-  }
-
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    sshPrepareRequests.append(request)
     return .running(request.paneContentID)
   }
 

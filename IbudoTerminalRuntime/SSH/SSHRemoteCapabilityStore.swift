@@ -507,7 +507,7 @@ public actor SSHRemoteCapabilityStore {
   }
 
   private static func remoteToolDuration(since start: ContinuousClock.Instant) -> Int {
-    SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(since: start)
+    SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: start)
   }
 
   private func transition(_ event: SSHRemoteCapabilityEvent) {

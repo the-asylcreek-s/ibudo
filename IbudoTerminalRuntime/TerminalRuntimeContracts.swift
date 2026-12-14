@@ -49,137 +49,9 @@ public enum ForwardedTerminalStatus: Equatable, Sendable {
   case snapshotTooLarge
 }
 
-public struct SSHTerminalPreparationRequest: Equatable, Sendable {
-  public let workspaceTabID: WorkspaceTabID
-  public let paneContentID: PaneContentID
-  public let paneIndex: Int
-  public let launchIdentity: SSHPaneLaunchIdentity
-  public let argv: SSHInvocation
-  public let environment: [String: String]
-  public let profileID: String?
-  public let effectiveConfiguration: EffectiveTerminalConfiguration?
-
-  public init(
-    workspaceTabID: WorkspaceTabID,
-    paneContentID: PaneContentID,
-    paneIndex: Int,
-    launchIdentity: SSHPaneLaunchIdentity,
-    argv: SSHInvocation,
-    environment: [String: String] = [:],
-    profileID: String? = nil,
-    effectiveConfiguration: EffectiveTerminalConfiguration? = nil
-  ) {
-    self.workspaceTabID = workspaceTabID
-    self.paneContentID = paneContentID
-    self.paneIndex = paneIndex
-    self.launchIdentity = launchIdentity
-    self.argv = argv
-    self.environment = environment
-    self.profileID = profileID
-    self.effectiveConfiguration = effectiveConfiguration
-  }
-}
-
-public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvertible,
-  CustomDebugStringConvertible, CustomReflectable
-{
-  public let workspaceTabID: WorkspaceTabID
-  public let paneContentID: PaneContentID
-  public let paneIndex: Int
-  public let launchIdentity: SSHPaneLaunchIdentity
-  public let argv: SSHInvocation
-  public let environment: [String: String]
-  let childEnvironment: [String: String]
-  var ownedConnection: SSHOwnedConnection?
-  public let profileID: String?
-  public let effectiveConfiguration: EffectiveTerminalConfiguration?
-  public let generation: SSHProcessGeneration
-
-  init(
-    workspaceTabID: WorkspaceTabID,
-    paneContentID: PaneContentID,
-    paneIndex: Int,
-    launchIdentity: SSHPaneLaunchIdentity,
-    argv: SSHInvocation,
-    environment: [String: String] = [:],
-    childEnvironment: [String: String]? = nil,
-    profileID: String? = nil,
-    effectiveConfiguration: EffectiveTerminalConfiguration? = nil,
-    generation: SSHProcessGeneration
-  ) {
-    self.workspaceTabID = workspaceTabID
-    self.paneContentID = paneContentID
-    self.paneIndex = paneIndex
-    self.launchIdentity = launchIdentity
-    self.argv = argv
-    self.environment = environment
-    self.childEnvironment = childEnvironment ?? environment
-    self.profileID = profileID
-    self.effectiveConfiguration = effectiveConfiguration
-    self.generation = generation
-  }
-
-  init(
-    preparation: SSHTerminalPreparationRequest,
-    generation: SSHProcessGeneration,
-    remoteCWDChannel: SSHRemoteCWDChannel,
-    ownedConnection: SSHOwnedConnection? = nil,
-    helperDigests: [String] = []
-  ) {
-    let environment = Self.environmentWithoutRemoteCWDChannel(preparation.environment)
-    let childEnvironment = environment
-    var argv = preparation.argv
-    argv = SSHSessionLauncher.invocation(
-      argv, locator: remoteCWDChannel.locator, helperDigests: helperDigests)
-    if let ownedConnection { argv = ownedConnection.invocation(session: argv) }
-    self.init(
-      workspaceTabID: preparation.workspaceTabID,
-      paneContentID: preparation.paneContentID,
-      paneIndex: preparation.paneIndex,
-      launchIdentity: preparation.launchIdentity,
-      argv: argv,
-      environment: environment,
-      childEnvironment: childEnvironment,
-      profileID: preparation.profileID,
-      effectiveConfiguration: preparation.effectiveConfiguration,
-      generation: generation
-    )
-    self.ownedConnection = ownedConnection
-  }
-
-  static func environmentWithoutRemoteCWDChannel(
-    _ environment: [String: String]
-  ) -> [String: String] {
-    var environment = environment
-    environment[SSHRemoteCWDChannel.environmentName] = nil
-    return environment
-  }
-
-  public var description: String {
-    "SSHTerminalLaunchRequest(paneContentID: \(paneContentID), paneIndex: \(paneIndex), generation: \(generation))"
-  }
-
-  public var debugDescription: String { description }
-
-  public var customMirror: Mirror {
-    Mirror(
-      self,
-      children: [
-        "paneContentID": paneContentID,
-        "paneIndex": paneIndex,
-        "generation": generation,
-      ],
-      displayStyle: .struct
-    )
-  }
-}
-
 struct SSHRemoteCWDProcessBinding: Sendable {
   let processGeneration: SSHProcessGeneration
-  let channel: SSHRemoteCWDChannel?
   let launchIdentity: SSHPaneLaunchIdentity
-  let capabilityEnvironment: [String: String]
-  var ownedConnection: SSHOwnedConnection? = nil
   var managedResource: ServerSSHConnectionResource? = nil
 }
 
@@ -501,14 +373,6 @@ public struct TerminalProcessExitReport: Equatable, Sendable {
   }
 }
 
-public enum SSHProcessEvidence: Equatable, Sendable {
-  case execSucceeded
-  case launchFailed(SSHProcessLaunchFailureCode)
-  case exited(status: TerminalProcessExitStatus, runtimeDurationNanos: UInt64?)
-}
-
-public typealias SSHProcessEvidenceHandler =
-  @MainActor (PaneContentID, SSHProcessGeneration, SSHProcessEvidence) -> Void
 public typealias SSHProcessTransitionHandler =
   @MainActor (PaneContentID, SSHProcessLifecycleSnapshot) -> Void
 
@@ -706,11 +570,6 @@ protocol TerminalFocusRealizingAdapter: AnyObject {
 }
 
 @MainActor
-public protocol SSHTerminalRuntimeAdapter: AnyObject {
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult
-}
-
-@MainActor
 public protocol TerminalPasteboard: AnyObject {
   func snapshot() -> TerminalPasteboardSnapshot?
   func canRestore(_ snapshot: TerminalPasteboardSnapshot) -> Bool
@@ -769,11 +628,6 @@ public protocol TerminalLifecycleReportingAdapter: AnyObject {
   {
     get set
   }
-}
-
-@MainActor
-public protocol SSHProcessEvidenceReportingAdapter: AnyObject {
-  var sshProcessEvidenceHandler: SSHProcessEvidenceHandler? { get set }
 }
 
 @MainActor

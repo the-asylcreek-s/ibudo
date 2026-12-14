@@ -259,7 +259,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     let savedRows = try Self.multiWorkspaceRowsWithInvalidSSHTerminal()
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
 
-    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
     let event = try XCTUnwrap(
       try harness.activityEventStore.recent(limit: 10).first {
         $0.draft.eventType == "ssh.restore.context.invalid"
@@ -300,25 +299,13 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertTrue(harness.traceLines.contains("terminal.lifecycle.surface_created"))
   }
 
-  func testRestoredPlanPreparesFreshSSHTerminalHandlesSeparatelyFromLocalTerminals() throws {
-    let priorRuntimeGeneration = SSHProcessGeneration()
+  func testRestoredSSHTerminalWaitsForTheOwnerInsteadOfLaunching() throws {
     let savedRows = try Self.multiWorkspaceRowsWithSSHTerminal()
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
 
     XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
-    XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.paneContentID), ["pane-ssh"])
-    XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.workspaceTabID), ["tab-b"])
-    XCTAssertNotNil(harness.adapter.sshPrepareRequests.first?.ownedConnection)
-    let restoredRequest = try XCTUnwrap(harness.adapter.sshPrepareRequests.first)
-    let restoredProcess = try XCTUnwrap(
-      harness.runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: "pane-ssh")
-    )
-    XCTAssertNotEqual(restoredRequest.generation, priorRuntimeGeneration)
-    XCTAssertEqual(restoredRequest.generation, restoredProcess.generation)
-    XCTAssertEqual(restoredProcess.state, .launching)
-    XCTAssertEqual(
-      harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh")?.state,
-      .running)
+    XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh"))
+    XCTAssertNil(harness.runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: "pane-ssh"))
   }
 
   func testRestoredFilePreviewPaneLoadsCurrentLocalStateWithoutTerminalLaunch() async throws {
@@ -334,7 +321,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
 
     XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
-    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-preview"))
     XCTAssertEqual(
       harness.runtime.paneOwner(for: "pane-preview")?.workspaceID,

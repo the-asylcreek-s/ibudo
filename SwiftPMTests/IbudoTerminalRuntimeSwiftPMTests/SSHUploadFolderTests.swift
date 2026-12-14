@@ -19,14 +19,11 @@ import Testing
       processGeneration: process, generation: fixture.generation, launchIdentity: identity,
       primary: primary, filesystem: filesystem, sessionIdentifier: { "upload-session" })
     try await store.start()
-    let connection = try SSHOwnedConnection(
-      base: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.invalid"]))
-    defer { connection.close() }
     let captured = SSHCapturedUploadSession(
       option: .init(
         paneContentID: fixture.paneContentID,
         profileID: UUID(), label: "example.invalid", helperAvailable: true),
-      processGeneration: process, launchIdentity: identity, connection: connection,
+      processGeneration: process, launchIdentity: identity,
       generation: fixture.generation, sessionID: "upload-session")
     let task = Task { try await store.listUploadFolder("/outside/cwd", session: captured) }
     while await io.requestIDs.isEmpty { await Task.yield() }

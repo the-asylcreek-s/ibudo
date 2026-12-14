@@ -5,32 +5,33 @@ import XCTest
 
 @MainActor
 final class SSHUploadSessionTests: XCTestCase {
+  private static let readyHelper = """
+    ,"helper":{"generation":"helper","sessionID":"captured","state":"ready",
+    "capabilities":["control","filesystem.transport"]}
+    """
+
   func testUploadOptionsRequireRunningManagedSessionRegardlessOfFocus() throws {
-    let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+    let adapter = RecordingManagedSSHTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
     let pane: PaneContentID = "upload-session"
+    adapter.prepareResult = .running(pane)
     XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
-    let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
-    registry.sshProcessLifecycleStore.apply(
-      .execSucceeded, paneContentID: pane, generation: process.generation)
-    registry.entries[pane] = Entry(paneContentID: pane, state: .running, isSSH: true)
-    registry.sshRemoteCWDBindings[pane] = .init(
-      processGeneration: process.generation,
-      channel: SSHRemoteCWDChannel(), launchIdentity: .testProfile(address: "example.invalid"),
-      capabilityEnvironment: [:], ownedConnection: nil)
+    let request = managedSSHRequest(paneContentID: pane)
+    _ = registry.prepareManagedSSHTerminal(request)
+    try registry.applyManagedSSH("starting", for: request)
     XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
 
-    let connection = try SSHOwnedConnection(
-      base: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.invalid"]))
-    defer { connection.close() }
-    registry.sshRemoteCWDBindings[pane]?.ownedConnection = connection
+    try registry.applyManagedSSH("connected", for: request)
     registry.focusedPaneContentID = "local-pane"
     XCTAssertEqual(registry.uploadSessionOptions().map(\.paneContentID), [pane])
 
-    registry.sshProcessLifecycleStore.cancel(paneContentID: pane, generation: process.generation)
+    let generation = try XCTUnwrap(registry.sshProcessSnapshot(for: pane)).generation
+    registry.sshProcessLifecycleStore.cancel(paneContentID: pane, generation: generation)
     XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
-    let replacement = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
-    registry.sshProcessLifecycleStore.apply(
-      .execSucceeded, paneContentID: pane, generation: replacement.generation)
+    registry.destroy(pane)
+    let replacement = managedSSHRequest(paneContentID: pane, generation: "generation-2")
+    _ = registry.prepareManagedSSHTerminal(replacement)
+    try registry.applyManagedSSH("starting", for: replacement)
     XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
   }
 
@@ -39,50 +40,28 @@ final class SSHUploadSessionTests: XCTestCase {
       address: "ssh://embedded@example.invalid:2200", username: "configured", port: 2222)
     let session = SSHCapturedUploadSession(
       option: .init(paneContentID: "ssh", profileID: UUID(), label: "SSH", helperAvailable: true),
-      processGeneration: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
-        .sshProcessLifecycleStore.beginGeneration(for: "ssh").generation,
-      launchIdentity: identity, connection: nil,
+      processGeneration: SSHProcessGeneration(),
+      launchIdentity: identity,
       generation: SSHCapabilityConnectionGeneration(), sessionID: "fixture")
     XCTAssertEqual(session.approvalAddress, "configured@example.invalid:2222")
   }
 
-  func testCapturedSessionSurvivesFocusAndRejectsConnectionReplacementAndClose() throws {
-    let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+  func testCapturedSessionSurvivesFocusAndRejectsConnectionCloseAndHelperLoss() throws {
+    let adapter = RecordingManagedSSHTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
     let pane: PaneContentID = "upload-session"
-    let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
-    registry.sshProcessLifecycleStore.apply(
-      .execSucceeded, paneContentID: pane, generation: process.generation)
-    registry.entries[pane] = Entry(paneContentID: pane, state: .running, isSSH: true)
-    let connection = try SSHOwnedConnection(
-      base: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.invalid"]))
-    defer { connection.close() }
-    registry.sshRemoteCWDBindings[pane] = .init(
-      processGeneration: process.generation,
-      channel: SSHRemoteCWDChannel(),
-      launchIdentity: .testProfile(address: "example.invalid", username: "builder", port: 2222),
-      capabilityEnvironment: [:], ownedConnection: connection)
+    adapter.prepareResult = .running(pane)
+    let request = managedSSHRequest(
+      paneContentID: pane,
+      launchIdentity: .testProfile(address: "example.invalid", username: "builder", port: 2222))
+    _ = registry.prepareManagedSSHTerminal(request)
+    try registry.applyManagedSSH("connected", for: request)
     XCTAssertEqual(registry.uploadSessionOptions().first?.helperAvailable, false)
     XCTAssertThrowsError(try registry.captureUploadSession(pane)) { error in
       XCTAssertEqual(error as? SSHFileUploadError, .helperUnavailable)
     }
-    let generation = SSHCapabilityConnectionGeneration()
-    registry.sshRemoteCapabilityGenerations[pane] = generation
-    var snapshot = SSHRemoteCapabilitySnapshot(paneContentID: pane, generation: generation)
-    let summary = try SSHRemoteCapabilitySessionSummary(
-      protocolCategory: .version1,
-      helperVersionCategory: .bundledCompatible, capabilities: [.control, .filesystemTransport])
-    let events: [SSHRemoteCapabilityEvent] = [
-      .evaluationStarted(paneContentID: pane, generation: generation),
-      .probeStarted(paneContentID: pane, generation: generation),
-      .bootstrapStarted(paneContentID: pane, generation: generation),
-      .helperStartBegan(paneContentID: pane, generation: generation),
-      .becameReady(
-        paneContentID: pane, generation: generation, sessionID: "captured", summary: summary),
-    ]
-    for event in events {
-      snapshot = try XCTUnwrap(SSHRemoteCapabilityReducer.reduce(snapshot, event: event))
-    }
-    registry.sshRemoteCapabilitySnapshots[pane] = snapshot
+    try registry.applyManagedSSH("connected", for: request, helper: Self.readyHelper)
+    let snapshot = try XCTUnwrap(registry.sshRemoteCapabilitySnapshot(for: pane))
     let captured = try registry.captureUploadSession(pane)
     XCTAssertEqual(captured.approvalAddress, "builder@example.invalid:2222")
     registry.focusedPaneContentID = "another-local-pane"
@@ -95,16 +74,9 @@ final class SSHUploadSessionTests: XCTestCase {
       XCTAssertEqual(error as? SSHFileUploadError, .helperUnavailable)
     }
     registry.sshRemoteCapabilitySnapshots[pane] = snapshot
-    let replacement = try SSHOwnedConnection(
-      base: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.invalid"]))
-    defer { replacement.close() }
-    registry.sshRemoteCWDBindings[pane]?.ownedConnection = replacement
-    XCTAssertThrowsError(try registry.validateUploadSession(captured))
-    registry.sshRemoteCWDBindings[pane]?.ownedConnection = connection
-    connection.close()
+    XCTAssertNoThrow(try registry.validateUploadSession(captured))
+    try registry.applyManagedSSH("lost", for: request)
     XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
-    XCTAssertThrowsError(try registry.validateUploadSession(captured))
-    registry.sshProcessLifecycleStore.cancel(paneContentID: pane, generation: process.generation)
     XCTAssertThrowsError(try registry.validateUploadSession(captured))
   }
 }

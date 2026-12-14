@@ -333,7 +333,7 @@ extension SSHRemoteHelperBootstrapCoordinator {
       diagnosticHandler(
         SSHRemoteCapabilityDiagnosticEvent(
           operation: .installShellIntegration, role: .bootstrap, state: .bootstrapping,
-          result: .succeeded, durationMilliseconds: Self.elapsedMilliseconds(since: start)))
+          result: .succeeded, durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: start)))
     } catch {
       let cancelled = error is CancellationError || Task.isCancelled
       diagnosticHandler(
@@ -341,7 +341,7 @@ extension SSHRemoteHelperBootstrapCoordinator {
           operation: .installShellIntegration, role: .bootstrap, state: .bootstrapping,
           result: cancelled ? .cancelled : .failed,
           diagnostic: cancelled ? nil : Self.diagnostic(for: Self.bootstrapError(for: error)),
-          durationMilliseconds: Self.elapsedMilliseconds(since: start)))
+          durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: start)))
     }
   }
 }

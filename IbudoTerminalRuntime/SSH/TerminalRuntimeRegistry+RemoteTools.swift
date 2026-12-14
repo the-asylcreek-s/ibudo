@@ -26,23 +26,6 @@ extension SSHRemoteToolRuntimeManaging {
 }
 
 extension TerminalRuntimeRegistry {
-  public func bindRemoteCommentHandler(
-    _ handler: @escaping @MainActor (RemoteNvimCommentRequest) async -> RemoteNvimCommentResult
-  ) {
-    remoteCommentHandler = handler
-  }
-
-  internal func receiveRemoteComment(
-    _ request: RemoteNvimCommentRequest, generation: SSHCapabilityConnectionGeneration
-  ) async -> RemoteNvimCommentResult {
-    let paneID = PaneContentID(request.address.paneContentID)
-    guard !Task.isCancelled, sshRemoteCapabilityGenerations[paneID] == generation,
-      !generation.isEnded, let tools = remoteToolSnapshots[paneID], tools.isFresh(at: Date()),
-      tools.address == request.address.session, tools.registrations.contains(where: request.matches)
-    else { return .rejected("stale_tool_identity") }
-    return await remoteCommentHandler?(request) ?? .rejected("tool_unavailable")
-  }
-
   public func bindRemoteToolTransitionHandler(
     _ handler: (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   ) {
@@ -87,7 +70,7 @@ extension TerminalRuntimeRegistry {
           .init(
             operation: action.method == .selectTmux ? .selectTmux : .openNvim,
             result: .rejected, reason: .staleRegistration, toolKind: action.address.toolKind,
-            durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
+            durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(
               since: started)))
       }
       throw error

@@ -7,10 +7,7 @@ import IbudoCore
 
 @MainActor
 public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  SSHSecretDeliveringAdapter,
   TerminalFocusRealizingAdapter,
-  SSHTerminalRuntimeAdapter,
-  SSHProcessEvidenceReportingAdapter,
   TerminalProcessExitReportingAdapter,
   TerminalLifecycleReportingAdapter,
   TerminalClosePreflightingAdapter,
@@ -33,7 +30,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     terminalOpenExternalURL($0, ghosttyFile: $1)
   }
   internal var forwardedPasteHandler: (@MainActor (PaneContentID, NSPasteboard) -> Bool)?
-  public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
     (
@@ -51,7 +47,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal let shellIntegrationResourcesURL: URL?
   internal let shellIntegrationProcessEnvironment: [String: String]
   internal let shellIntegrationFileExists: (String) -> Bool
-  internal let sshSessionFactory: SSHTerminalSessionFactory
   internal let configRenderer = TerminalConfigSandwichRenderer()
 
   internal let serverConnection: ServerConnection
@@ -85,15 +80,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
     self.shellIntegrationProcessEnvironment = shellIntegrationProcessEnvironment
     self.shellIntegrationFileExists = shellIntegrationFileExists
-    sshSessionFactory = FoundationSSHTerminalSessionFactory()
   }
 
   internal init(
     localServerSocketPath: String,
     surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy = .production,
     closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool =
-      GhosttyTerminalRuntimeAdapter.ghosttyNeedsCloseConfirmation,
-    sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
+      GhosttyTerminalRuntimeAdapter.ghosttyNeedsCloseConfirmation
   ) {
     serverConnection = .local(LocalServerService(socketPath: localServerSocketPath))
     makeLocalServerStatusView = nil
@@ -102,7 +95,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     shellIntegrationResourcesURL = Bundle.main.resourceURL
     shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
     shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
-    self.sshSessionFactory = sshSessionFactory
   }
 
   public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
@@ -345,94 +337,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         session?.retryAttach()
       }
     }
-  }
-
-  public func prepareSSHTerminal(
-    _ request: SSHTerminalLaunchRequest
-  ) -> TerminalAdapterPrepareResult {
-    guard serverConnection.isLocal else {
-      return .failed(TerminalRuntimeFailure(
-        code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
-    }
-    if let handle = handles[request.paneContentID] {
-      return .prepared(request.paneContentID, state: handle.state)
-    }
-
-    let baseEnvironment = GhosttyLaunchEnvironment.sanitized(request.environment)
-    let effectiveConfiguration = launchConfiguration(
-      request.effectiveConfiguration,
-      baseEnvironment: baseEnvironment,
-      launchEnvironment: baseEnvironment
-    )
-    let (viewState, controllerLease) = makeViewState(
-      source: Self.configSource(for: effectiveConfiguration))
-    let acceptedConfiguration = acceptedInitialConfiguration(
-      effectiveConfiguration,
-      viewState: viewState
-    )
-    let sessionBox = HostManagedSSHTerminalSessionBox()
-    let terminalSession = InMemoryTerminalSession(
-      write: { data in
-        sessionBox.write(data)
-      },
-      resize: { viewport in
-        sessionBox.resize(viewport)
-      }
-    )
-    let outputBridge = BoundedSSHTerminalOutputBridge(terminalSession: terminalSession)
-    let hostPresentedChildExitCodes: Set<UInt32>
-    if case .profile = request.launchIdentity {
-      hostPresentedChildExitCodes = [255]
-    } else {
-      hostPresentedChildExitCodes = []
-    }
-    let options = TerminalSurfaceOptions(
-      backend: .inMemory(terminalSession),
-      workingDirectory: nil,
-      context: .split,
-      hostPresentedChildExitCodes: hostPresentedChildExitCodes,
-      suppressFileExportPaste: true
-    )
-    viewState.configuration = options
-
-    let terminalView = IbudoGhosttyTerminalView(
-      frame: .zero,
-      paneContentID: request.paneContentID,
-      adapter: self
-    )
-    terminalView.setAccessibilityIdentifier(
-      "ibudo-ghostty-terminal-\(request.paneContentID.rawValue)"
-    )
-    terminalView.configuration = options
-    terminalView.controller = viewState.controller
-
-    let handle = GhosttyTerminalHandle(
-      paneContentID: request.paneContentID,
-      requestedCWD: nil,
-      baseEnvironment: baseEnvironment,
-      environment: baseEnvironment,
-      effectiveConfiguration: acceptedConfiguration,
-      view: terminalView,
-      viewState: viewState,
-      surfaceReadiness: GhosttySurfaceReadinessState(
-        maxSurfaceCreationAttempts: surfaceReadinessPolicy.maxSurfaceCreationAttempts
-      ),
-      pendingSSHLaunch: GhosttyPendingSSHLaunch(
-        request: request,
-        terminalSession: terminalSession,
-        outputBridge: outputBridge,
-        sessionBox: sessionBox
-      )
-    )
-    let delegate = GhosttyTerminalDelegate(adapter: self, handle: handle, viewState: viewState)
-    handle.delegate = delegate
-    terminalView.delegate = delegate
-    handles[request.paneContentID] = handle
-    installControllerLease(controllerLease, for: request.paneContentID)
-    retiredHosts[request.paneContentID] = nil
-    failedHosts[request.paneContentID] = nil
-
-    return .prepared(request.paneContentID, state: .pendingSurface)
   }
 
   public func hostView(for paneContentID: PaneContentID) -> NSView {

@@ -18,7 +18,6 @@ extension TerminalRuntimeClosePolicyTests {
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     XCTAssertNil(registry.sshProcessSnapshot(for: "pane-1"))
     let localLaunches = adapter.prepareRequests.count
-    let directSSHLaunches = adapter.sshPrepareRequests.count
     let pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
     XCTAssertNil(pane.sshTerminalContext?.serverResource)
     let resource = ServerSSHConnectionResource(
@@ -39,7 +38,6 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertTrue(managed.canReconnect("pane-1"))
 
     XCTAssertEqual(adapter.prepareRequests.count, localLaunches)
-    XCTAssertEqual(adapter.sshPrepareRequests.count, directSSHLaunches)
   }
 
   func testManagedSSHCloseDoesNotCallOwnerBeforeLayoutCommit() async throws {

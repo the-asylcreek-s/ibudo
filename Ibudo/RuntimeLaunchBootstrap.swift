@@ -200,15 +200,6 @@ enum RuntimeLaunchBootstrap {
     workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
     defaultTerminalCWD: String = TerminalDefaultCWDResolver().defaultLocalCWD(),
     terminalRuntimeAdapterFactory: TerminalRuntimeAdapterFactory? = nil,
-    sshRemoteCapabilityRuntimeFactory:
-      @escaping @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)? = {
-        Bundle.main.bundleURL.pathExtension == "app"
-          ? SSHRemoteCapabilityRuntimeCoordinator(
-            bundleRootURL: (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
-              .appending(path: "remote-helpers", directoryHint: .isDirectory)
-          )
-          : nil
-      },
     terminalMetadataProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     terminalMetadataVisiblePaneSync:
@@ -342,7 +333,6 @@ enum RuntimeLaunchBootstrap {
       terminal: RuntimeLaunchInputs.Terminal(
         defaultCWD: defaultTerminalCWD,
         adapterFactory: terminalRuntimeAdapterFactory,
-        sshRemoteCapabilityRuntimeFactory: sshRemoteCapabilityRuntimeFactory,
         metadataProjectionInvalidationObserver:
           terminalMetadataProjectionInvalidationObserver,
         metadataVisiblePaneSync: terminalMetadataVisiblePaneSync

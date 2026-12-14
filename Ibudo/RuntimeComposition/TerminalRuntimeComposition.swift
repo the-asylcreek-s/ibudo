@@ -34,7 +34,6 @@ extension TerminalRuntimeBootstrap {
         adapterFactory: inputs.terminal.adapterFactory ?? { _, _, _ in
           LocalTerminalServer.makeTerminalRuntimeAdapter(connection: workspaceStoreReference.connection)
         },
-        sshRemoteCapabilityRuntime: inputs.terminal.sshRemoteCapabilityRuntimeFactory(),
         pasteboard: inputs.presentation.pasteboard
       )
     )

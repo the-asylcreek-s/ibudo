@@ -50,7 +50,7 @@ extension TerminalRuntimeRegistry {
       else { return }
       try managedSSHRemoteTools.states[paneID]?.bridge.accept(
         read,
-        elapsed: Double(SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(since: started))
+        elapsed: Double(SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: started))
           / 1_000)
       let snapshot = managedSSHRemoteTools.states[paneID]?.bridge.viewerBridge.snapshot
       if let snapshot, managedSSHRemoteTools.states[paneID]?.bridge.isFresh() == true {

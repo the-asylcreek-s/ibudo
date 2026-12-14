@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
@@ -95,34 +96,6 @@ extension RuntimeLaunchBootstrapTests {
     let rootPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
     surface.controller.focusPane(rootPaneID)
     return (runtime, surface, lines)
-  }
-
-  static func runtimeWithHostManagedSSHDebugHarness() throws -> (
-    runtime: IbudoRuntime,
-    surface: BonsplitWorkspaceTabSurface,
-    adapter: RuntimeLaunchBootstrapHostManagedSSHDebugAdapter,
-    lines: InMemoryTraceLineSink
-  ) {
-    let database = try Self.migratedDatabase()
-    let lines = InMemoryTraceLineSink()
-    let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
-      activityEventStore: InMemoryActivityEventSink(),
-      copyToPasteboard: { _ in },
-      sshCurrentProfileRead: SSHProfileActionFixture.read,
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
-    )
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
-    )
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    return (runtime, surface, adapter, lines)
   }
 
   static func migratedDatabase() throws -> AppDatabase {
@@ -252,7 +225,8 @@ extension RuntimeLaunchBootstrapTests {
 @MainActor
 final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
   TerminalMetadataReportingAdapter, TerminalObservedFocusReportingAdapter,
-  SSHTerminalRuntimeAdapter, TerminalKeyInputDeliveringAdapter, TerminalClosePreflightingAdapter
+  ManagedSSHTerminalRuntimeAdapter, TerminalKeyInputDeliveringAdapter,
+  TerminalClosePreflightingAdapter
 {
   var requiresCloseConfirmation = false
   var metadataHandler: TerminalMetadataHandler?
@@ -261,11 +235,9 @@ final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
   private var handles: Set<PaneContentID> = []
   private var hostViews: [PaneContentID: NSView] = [:]
   private(set) var prepareCallCount = 0
-  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var deliveredKeyRequests: [TerminalKeyDeliveryRecord] = []
   var unsupportedKeyStrokes = Set<InputKeyStroke>()
-  var failedSSHPaneIDs = Set<PaneContentID>()
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareCallCount += 1
@@ -276,16 +248,9 @@ final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
     return .running(request.paneContentID)
   }
 
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    sshPrepareRequests.append(request)
-    if failedSSHPaneIDs.contains(request.paneContentID) {
-      return .failed(
-        TerminalRuntimeFailure(
-          code: .terminalRuntimeUnavailable,
-          paneContentID: request.paneContentID
-        )
-      )
-    }
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
     handles.insert(request.paneContentID)
     return .running(request.paneContentID)
   }
@@ -392,16 +357,12 @@ func runtimeTemporaryDirectory() throws -> URL {
 
 @MainActor
 final class RuntimeLaunchBootstrapHostManagedSSHDebugAdapter: TerminalRuntimeAdapter,
-  SSHTerminalRuntimeAdapter, TerminalLifecycleReportingAdapter, TerminalProcessExitReportingAdapter,
-  SSHProcessEvidenceReportingAdapter, TerminalClosePreflightingAdapter
+  ManagedSSHTerminalRuntimeAdapter, TerminalLifecycleReportingAdapter,
+  TerminalProcessExitReportingAdapter, TerminalClosePreflightingAdapter
 {
   var lifecycleHandler:
     (@MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void)?
   var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
-  var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
-  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
-  private(set) var hostManagedSSHStartRequests: [SSHTerminalLaunchRequest] = []
-  private(set) var lifecycleCounters: [PaneContentID: Int] = [:]
   var closeHandler: ((PaneContentID, TerminalCloseReason) -> TerminalClosePolicyResult)?
   private var states: [PaneContentID: TerminalRuntimeState] = [:]
   private var hostViews: [PaneContentID: NSView] = [:]
@@ -411,32 +372,11 @@ final class RuntimeLaunchBootstrapHostManagedSSHDebugAdapter: TerminalRuntimeAda
     return .running(request.paneContentID)
   }
 
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    sshPrepareRequests.append(request)
-    states[request.paneContentID] = .pendingSurface
-    return .prepared(request.paneContentID, state: .pendingSurface)
-  }
-
-  func startHostManagedSSH(for paneContentID: PaneContentID) {
-    guard let request = sshPrepareRequests.first(where: { $0.paneContentID == paneContentID })
-    else {
-      return
-    }
-    guard states[paneContentID] == .pendingSurface else {
-      return
-    }
-    hostManagedSSHStartRequests.append(request)
-    sshProcessEvidenceHandler?(paneContentID, request.generation, .execSucceeded)
-    states[paneContentID] = .running
-    lifecycleCounters[paneContentID, default: 0] += 1
-    lifecycleHandler?(paneContentID, .running, nil)
-  }
-
-  func simulateSSHExit(
-    _ paneContentID: PaneContentID,
-    report: TerminalProcessExitReport
-  ) {
-    processExitHandler?(paneContentID, report)
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
+    states[request.paneContentID] = .running
+    return .running(request.paneContentID)
   }
 
   func hostView(for paneContentID: PaneContentID) -> NSView {
@@ -571,5 +511,57 @@ func waitForCommandPaletteRows(_ runtime: IbudoRuntime) async {
   for _ in 0..<1_000 {
     if !runtime.commandPaletteController.flatRows.isEmpty { return }
     try? await Task.sleep(nanoseconds: 2_000_000)
+  }
+}
+
+
+/// What the managed path does when the owner's SSH connection for a pane arrives.
+func managedSSHTestResource(for paneID: PaneContentID, profileID: UUID = UUID())
+  -> ServerSSHConnectionResource
+{
+  ServerSSHConnectionResource(
+    owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: paneID.rawValue,
+    generation: "generation-\(paneID.rawValue)", terminalID: "terminal-\(paneID.rawValue)",
+    profileID: profileID.uuidString, profileRevision: 1)
+}
+
+func managedSSHTestSnapshot(
+  _ state: String, resource: ServerSSHConnectionResource, exitCode: Int? = nil
+) throws -> ServerSSHConnectionSnapshot {
+  let closed = state == "disconnecting" || state == "disconnected"
+  let exit = exitCode.map { ",\"exitCode\":\($0)" } ?? ""
+  return try JSONDecoder().decode(
+    ServerSSHConnectionSnapshot.self,
+    from: Data(
+      """
+      {"resource":{"owner":{"serverID":"\(resource.owner.serverID)","epoch":"\(resource.owner.epoch)"},
+      "connectionID":"\(resource.connectionID)","generation":"\(resource.generation)",
+      "terminalID":"\(resource.terminalID)","profileID":"\(resource.profileID)",
+      "profileRevision":\(resource.profileRevision)},
+      "state":"\(state)","closed":\(closed)\(exit)}
+      """.utf8))
+}
+
+@MainActor
+extension TerminalRuntimeRegistry {
+  /// Prepares the SSH pane as the managed path does and reports the owner's first state.
+  func prepareManagedSSHPaneForTesting(
+    _ pane: PaneContentRecord, in tabID: WorkspaceTabID, state: String = "accepted"
+  ) throws {
+    let context = try XCTUnwrap(pane.sshTerminalContext)
+    let resource = managedSSHTestResource(for: pane.id)
+    _ = prepareManagedSSHTerminal(
+      ManagedSSHTerminalPreparationRequest(
+        workspaceTabID: tabID, paneContentID: pane.id, paneIndex: pane.displayIndex,
+        launchIdentity: context.launchIdentity, resource: resource, effectiveConfiguration: nil))
+    applyManagedSSHConnection(try managedSSHTestSnapshot(state, resource: resource), for: pane.id)
+  }
+
+  func applyManagedSSHStateForTesting(
+    _ state: String, for paneID: PaneContentID, exitCode: Int? = nil
+  ) throws {
+    let resource = try XCTUnwrap(managedSSHResource(for: paneID))
+    applyManagedSSHConnection(
+      try managedSSHTestSnapshot(state, resource: resource, exitCode: exitCode), for: paneID)
   }
 }

@@ -298,7 +298,7 @@ extension TerminalRuntimeRegistry {
           600_000,
           max(
             0,
-            SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(since: started)))),
+            SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: started)))),
     ]
     if let error {
       switch error {

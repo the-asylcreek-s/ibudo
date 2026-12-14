@@ -634,12 +634,14 @@ private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Send
             await MainActor.run { self.postRetrievalMutation?() }
             return result
           }),
-        deliver: { bytes, paneID, generation in
-          self.deliveries.append(
-            Delivery(paneContentID: paneID, generation: generation, bytes: bytes))
-          return self.deliveryResult
+        prepareDelivery: prepareDelivery ?? { paneID, generation, _ in
+          SSHSecretInsertionPreparedDelivery(
+            deliver: { bytes in
+              self.deliveries.append(
+                Delivery(paneContentID: paneID, generation: generation, bytes: bytes))
+              return self.deliveryResult
+            }, cancel: {})
         },
-        prepareDelivery: prepareDelivery,
         awaitPostRetrievalReadiness: awaitPostRetrievalReadiness))
   }
 }

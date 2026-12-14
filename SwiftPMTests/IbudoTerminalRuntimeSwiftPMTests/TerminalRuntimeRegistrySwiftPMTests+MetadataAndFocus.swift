@@ -168,21 +168,8 @@ extension TerminalRuntimeRegistryTests {
     #expect(snapshot?.notificationMetadata.unreadCount == 3)
   }
 
-  @Test func testUnavailableAdapterFailsPrepareWithoutRunningShell() {
-    let adapter = UnavailableTerminalRuntimeAdapter()
-    let request = launchRequest()
-
-    let result = adapter.prepare(request)
-
-    XCTAssertEqual(
-      result,
-      .failed(.init(code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
-    )
-    #expect(!result.isRunning)
-  }
-
   @Test func testRegistryDoesNotCountUnavailablePrepareAsRunning() {
-    let registry = TerminalRuntimeRegistry(adapter: UnavailableTerminalRuntimeAdapter())
+    let registry = TerminalRuntimeRegistry(adapter: FailingPrepareTerminalRuntimeAdapter())
     let request = launchRequest()
 
     let result = registry.prepare(request)
@@ -297,5 +284,32 @@ extension TerminalRuntimeRegistryTests {
     registry.hostDidAttach(request.paneContentID)
     #expect(registry.focusedPaneID == request.paneContentID)
     #expect(mainWindow.firstResponder === host)
+  }
+}
+
+@MainActor
+private final class FailingPrepareTerminalRuntimeAdapter: TerminalRuntimeAdapter {
+  private var failures: [PaneContentID: TerminalRuntimeFailure] = [:]
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    let failure = TerminalRuntimeFailure(
+      code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID)
+    failures[request.paneContentID] = failure
+    return .failed(failure)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView { NSView() }
+  func focus(_ paneContentID: PaneContentID) {}
+  func blur(_ paneContentID: PaneContentID) {}
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+  func close(_ paneContentID: PaneContentID, reason: TerminalCloseReason) -> TerminalClosePolicyResult {
+    .notRunning(paneContentID)
+  }
+  func destroy(_ paneContentID: PaneContentID) { failures[paneContentID] = nil }
+
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    failures[paneContentID].map {
+      TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .failed, failureCode: $0.code)
+    }
   }
 }

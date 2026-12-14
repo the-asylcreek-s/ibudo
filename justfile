@@ -201,12 +201,6 @@ component-test: generate
 environment-test: generate
     xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
-ssh-remote-capability-acceptance-test: generate
-    IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityOpenSSHAcceptanceTests -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests
-
-ssh-remote-cwd-acceptance-test: generate
-    IBUDO_SSH_REMOTE_CWD_ACCEPTANCE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/SSHRemoteCWDOpenSSHAcceptanceTests
-
 integration-test: generate
     xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -test-timeouts-enabled YES
 
@@ -235,66 +229,6 @@ ssh-credential-keychain-protected-add: generate
     cleanup
     trap - EXIT HUP INT TERM
     test ! -e "$acceptance_root"
-
-ssh-secret-insertion-acceptance: generate
-    #!/usr/bin/env sh
-    set -eu
-    development_team="${IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM:-}"
-    if [ -z "$development_team" ]; then
-      echo "IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM is required" >&2
-      exit 1
-    fi
-    acceptance_parent="${TMPDIR:-/private/tmp}"
-    acceptance_root="$(mktemp -d "${acceptance_parent%/}/ibudo-ssh-credential-acceptance.XXXXXX")"
-    case "$acceptance_root" in
-      "${acceptance_parent%/}/ibudo-ssh-credential-acceptance."*) ;;
-      *) echo "Refusing unsafe acceptance root" >&2; exit 1 ;;
-    esac
-    cleanup() {
-      case "$acceptance_root" in
-        "${acceptance_parent%/}/ibudo-ssh-credential-acceptance."*) rm -rf -- "$acceptance_root" ;;
-        *) echo "Refusing unsafe acceptance cleanup" >&2; exit 1 ;;
-      esac
-    }
-    trap cleanup EXIT HUP INT TERM
-    IBUDO_SSH_CREDENTIAL_PROTECTED_ADD=1 IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE=1 IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT="$acceptance_root" IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM="$development_team" xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' -allowProvisioningUpdates DEVELOPMENT_TEAM="$development_team" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoIntegrationTests/SSHSecretInsertionSignedHostAcceptanceTests/testProtectedRetrievalReachesProductionComposedProfilePTYAndRealRaceFailsClosed
-    cleanup
-    trap - EXIT HUP INT TERM
-    test ! -e "$acceptance_root"
-
-ssh-secret-insertion-ui-evidence: build-debug-app
-    #!/usr/bin/env sh
-    set -eu
-    evidence_outcome="${IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_OUTCOME:-success}"
-    case "$evidence_outcome" in
-      success|unavailable|cancelled|denied|missing|locked|delayed_success|delivery_failed|delivery_partial) ;;
-      *) echo "Unsupported IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_OUTCOME: $evidence_outcome" >&2; exit 1 ;;
-    esac
-    evidence_keymap="${IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_KEYMAP:-0}"
-    case "$evidence_keymap" in
-      0|1) ;;
-      *) echo "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_KEYMAP must be 0 or 1" >&2; exit 1 ;;
-    esac
-    evidence_parent="${TMPDIR:-/private/tmp}"
-    evidence_root="$(mktemp -d "${evidence_parent%/}/ibudo-ssh-credential-acceptance.XXXXXX")"
-    case "$evidence_root" in
-      "${evidence_parent%/}/ibudo-ssh-credential-acceptance."*) ;;
-      *) echo "Refusing unsafe evidence root" >&2; exit 1 ;;
-    esac
-    cleanup() {
-      case "$evidence_root" in
-        "${evidence_parent%/}/ibudo-ssh-credential-acceptance."*) rm -rf -- "$evidence_root" ;;
-        *) echo "Refusing unsafe evidence cleanup" >&2; exit 1 ;;
-      esac
-    }
-    trap cleanup EXIT HUP INT TERM
-    target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{debug_scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
-    app_executable="$target_build_dir/IbudoDebug.app/Contents/MacOS/IbudoDebug"
-    test -x "$app_executable"
-    IBUDO_SSH_CREDENTIAL_PROTECTED_ADD=1 IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT="$evidence_root" IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE=1 IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_OUTCOME="$evidence_outcome" IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_KEYMAP="$evidence_keymap" "$app_executable"
-    cleanup
-    trap - EXIT HUP INT TERM
-    test ! -e "$evidence_root"
 
 build-for-testing test_scheme="IbudoUnitTests": generate
     xcodebuild build-for-testing -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}

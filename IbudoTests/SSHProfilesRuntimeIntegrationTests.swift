@@ -471,8 +471,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     )
     await profileRuntime.waitForPendingLoadForTesting()
 
-    try await Self.connect(profile, in: runtime)
-    let baseRequest = try XCTUnwrap(adapter.sshPrepareRequests.first)
+    let base = try await Self.connect(profile, in: runtime)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 1)
 
     assertSucceeded(
@@ -481,9 +480,8 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
         context: runtime.currentActionContext(focusedWindowID: "window-1")
       )
     )
-    try await Self.connect(profile, in: runtime)
-    let featureRequest = try XCTUnwrap(adapter.sshPrepareRequests.last)
-    XCTAssertNotEqual(baseRequest.workspaceTabID, featureRequest.workspaceTabID)
+    let feature = try await Self.connect(profile, in: runtime)
+    XCTAssertNotEqual(base.tabID, feature.tabID)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 2)
 
     assertSucceeded(
@@ -493,12 +491,13 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       )
     )
 
-    adapter.startHostManagedSSH(for: featureRequest.paneContentID)
+    try runtime.terminalRuntimeRegistry.applyManagedSSHStateForTesting(
+      "connected", for: feature.paneID)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 1)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.running, 1)
 
     // The server's batch removes the tab; the runtime republishes the profile counts.
-    guard case .closed = runtime.workspaceTabStore.closeTab(featureRequest.workspaceTabID) else {
+    guard case .closed = runtime.workspaceTabStore.closeTab(feature.tabID) else {
       return XCTFail("Could not remove the feature tab")
     }
     runtime.refreshSSHProfilePaneProjection()
@@ -572,7 +571,10 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
   /// What the session stream does when the server's SSH pane for the profile arrives: the row
   /// lands in the selected tab, is prepared, and the profile counts are republished.
   @MainActor
-  static func connect(_ profile: SSHProfile, in runtime: IbudoRuntime) async throws {
+  @discardableResult
+  static func connect(
+    _ profile: SSHProfile, in runtime: IbudoRuntime
+  ) async throws -> (tabID: WorkspaceTabID, paneID: PaneContentID) {
     let store = runtime.selectedWorkspaceTabStore
     let tabID = try XCTUnwrap(store.selectedTabID)
     guard
@@ -580,9 +582,13 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
         launchIdentity: try SSHPaneLaunchIdentity(profile: profile), in: tabID),
       let pane = store.tabs.first(where: { $0.id == tabID })?.paneContents
         .first(where: { $0.id == paneID })
-    else { return XCTFail("Expected the SSH pane to be created") }
-    runtime.terminalRuntimeBootstrap.prepare(pane, in: tabID)
+    else {
+      XCTFail("Expected the SSH pane to be created")
+      throw SSHProfilesTestFailure.missingPrompt
+    }
+    try runtime.terminalRuntimeRegistry.prepareManagedSSHPaneForTesting(pane, in: tabID)
     runtime.refreshSSHProfilePaneProjection()
+    return (tabID, paneID)
   }
 
   static func paletteRows(_ runtime: IbudoRuntime) -> [RootSearchRow] {

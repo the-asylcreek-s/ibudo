@@ -48,14 +48,6 @@ extension GhosttyTerminalRuntimeAdapter {
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
   ) -> TerminalClosePolicyResult {
-    if handles[paneContentID]?.sshProcessGeneration != nil {
-      return .failed(
-        TerminalRuntimeFailure(
-          code: .terminalRuntimeUnavailable,
-          paneContentID: paneContentID
-        )
-      )
-    }
     let result = preflightClose(paneContentID, reason: reason)
     if case .closed = result {
       terminateChild(paneContentID)
@@ -76,11 +68,10 @@ extension GhosttyTerminalRuntimeAdapter {
     }
 
     let prompt = Self.closeConfirmationPrompt(for: paneContentID)
-    let hasLiveSSHSession = handle.sshSession != nil
     let ghosttyNeedsConfirmation =
       handle.state == .running && closeConfirmationPredicate(paneContentID, handle.view)
     let shouldConfirmClose = handle.localServerSession.map { $0.hasStarted && $0.busy }
-      ?? (handle.state == .running && (hasLiveSSHSession || ghosttyNeedsConfirmation))
+      ?? (handle.state == .running && ghosttyNeedsConfirmation)
 
     switch reason {
     case .userRequested where shouldConfirmClose:
@@ -108,7 +99,6 @@ extension GhosttyTerminalRuntimeAdapter {
     } else {
       terminateDetachedForwardedTerminal(paneContentID)
     }
-    handle.closeSSHSessionIfNeeded()
     handle.view.setSurfaceVisible(false)
     handle.lastRenderingVisible = nil
   }
@@ -193,10 +183,6 @@ extension GhosttyTerminalRuntimeAdapter {
     handle.state = .failed
     handle.failureCode = code
     failedHosts[paneContentID] = Self.makeFailedHostView(for: paneContentID, code: code)
-    if let generation = handle.sshProcessGeneration {
-      sshProcessEvidenceHandler?(
-        paneContentID, generation, .launchFailed(.surfacePreparationFailed))
-    }
     lifecycleHandler?(paneContentID, .failed, code)
   }
 
@@ -353,15 +339,11 @@ extension GhosttyTerminalRuntimeAdapter {
     guard let handle = handles[paneContentID], handle.isLive else {
       return
     }
-    guard startSSHSessionIfNeeded(for: handle) else {
-      return
-    }
     handle.surfaceCreationRetryWorkItem?.cancel()
     handle.surfaceCreationRetryWorkItem = nil
     handle.surfaceReadiness.recordSurfaceAttached()
     handle.localServerSession?.attachSurface()
     handle.state = .running
-    handle.sshOutputBridge?.flushIfSurfaceAvailable()
     scheduleDeferredResize(for: paneContentID)
     lifecycleHandler?(paneContentID, .running, nil)
   }
@@ -372,9 +354,6 @@ extension GhosttyTerminalRuntimeAdapter {
     }
     handle.surfaceReadiness.recordSurfaceDetached()
     handle.localServerSession?.detachSurface()
-    guard handle.sshSession == nil else {
-      return
-    }
     handle.state = .pendingSurface
     lifecycleHandler?(paneContentID, .pendingSurface, nil)
     scheduleSurfaceCreationRetryIfReady(for: paneContentID)
@@ -388,10 +367,6 @@ extension GhosttyTerminalRuntimeAdapter {
     guard handle.localServerSession == nil else { return }
     handle.state = .closing
     guard !processAlive else {
-      return
-    }
-    if handle.sshSession != nil {
-      emitProcessExitAfterCallbackIfNeeded(for: paneContentID)
       return
     }
     emitProcessExitIfNeeded(for: handle)
@@ -420,19 +395,6 @@ extension GhosttyTerminalRuntimeAdapter {
     handle.didEmitProcessExit = true
     let report = handle.childExitReport ?? .unknown(source: .ghosttyCloseWithoutExitMetadata)
     processExitHandler?(handle.paneContentID, report)
-  }
-
-  internal func emitProcessExitAfterCallbackIfNeeded(for paneContentID: PaneContentID) {
-    Task { @MainActor [weak self] in
-      guard
-        let self,
-        let handle = handles[paneContentID],
-        handle.acceptsTerminalCloseCallback
-      else {
-        return
-      }
-      emitProcessExitIfNeeded(for: handle)
-    }
   }
 
   internal func retiredHostView(for paneContentID: PaneContentID) -> NSView {
