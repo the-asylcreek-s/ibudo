@@ -30,15 +30,6 @@ struct SSHConnectionDetailsView: View {
         .frame(width: 12, height: 12)
         Text(title).lineLimit(1).help(title).contentTransition(.opacity)
         Spacer(minLength: 4)
-        if let progress, !progress.isManaged, !openingConnection {
-          if progress.settledAt == nil {
-            TimelineView(.periodic(from: .now, by: 1)) { timeline in
-              elapsed(progress, at: timeline.date)
-            }
-          } else {
-            elapsed(progress, at: progress.settledAt ?? progress.startedAt)
-          }
-        }
         if connectionIsOver { reconnectButton }
       }
       VStack(alignment: .leading, spacing: 6) {
@@ -48,21 +39,14 @@ struct SSHConnectionDetailsView: View {
           )
           .transition(.opacity)
         }
-        if let status = progress?.toolIntegrationStatus {
-          Label(status.title, systemImage: status.symbol).foregroundStyle(IbudoTheme.secondaryText)
-        }
         Text(guidance).fixedSize(horizontal: false, vertical: true)
         if let error = progress?.serverError {
           Text(error).foregroundStyle(IbudoTheme.secondaryText)
         }
-        if progress?.attention == .helperDown {
-          if let retryHelper {
-            action(
-              retryHelperButton(retryHelper),
-              note: "Restarts the remote helper. The shell keeps running.")
-          }
-        } else if let progress, !progress.isManaged, !connectionIsOver {
-          action(reconnectButton, note: "Replaces this terminal with a fresh connection.")
+        if progress?.attention == .helperDown, let retryHelper {
+          action(
+            retryHelperButton(retryHelper),
+            note: "Restarts the remote helper. The shell keeps running.")
         }
       }
       if reconnectFailed {
@@ -123,12 +107,12 @@ struct SSHConnectionDetailsView: View {
   }
 
   private var title: String {
-    if openingConnection && progress?.isManaged != true { return "Connecting to \(profileLabel)…" }
+    if openingConnection && progress == nil { return "Connecting to \(profileLabel)…" }
     guard let progress else { return "Connection not started" }
     switch progress.phase {
     case .running(.connecting): return "Connecting to \(profileLabel)…"
     case .running(let stage): return stage.title
-    case .ready: return progress.isManaged ? "Connected" : "Ready"
+    case .ready: return "Connected"
     case .directoryTrackingInactive:
       return progress.hasReportedDirectory
         ? "Directory tracking is unavailable" : "Directory tracking hasn’t started"
@@ -151,13 +135,6 @@ struct SSHConnectionDetailsView: View {
       "Remote services are unavailable. Check the terminal for prompts or connection errors."
     default: "Authentication and other prompts remain available in the terminal above."
     }
-  }
-
-  private func elapsed(_ progress: SSHStartupProgress, at date: Date) -> some View {
-    Text("\(Int(progress.elapsed(at: date)))s")
-      .monospacedDigit().foregroundStyle(IbudoTheme.secondaryText)
-      .accessibilityLabel("Connection startup time")
-      .accessibilityValue("\(Int(progress.elapsed(at: date))) seconds")
   }
 
   private func resetFailures() {
@@ -208,25 +185,6 @@ extension SSHStartupFailure {
     case .remoteServicesUnavailable: "Remote services unavailable"
     case .remoteServicesDegraded: "Remote services interrupted"
     case .remoteServicesEnded: "Remote services ended"
-    }
-  }
-}
-
-extension SSHToolIntegrationStatus {
-  fileprivate var title: String {
-    switch self {
-    case .installing: "Installing Neovim and tmux plugins…"
-    case .installed: "Neovim and tmux plugins installed/updated"
-    case .reused: "Neovim and tmux plugins up to date"
-    case .failed: "Neovim and tmux plugin installation failed. Reconnect to retry."
-    }
-  }
-
-  fileprivate var symbol: String {
-    switch self {
-    case .installing: "arrow.triangle.2.circlepath"
-    case .installed, .reused: "checkmark"
-    case .failed: "exclamationmark.triangle"
     }
   }
 }

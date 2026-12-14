@@ -176,12 +176,13 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     var ssh = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == sshID })
     var sshContext = try XCTUnwrap(ssh.sshTerminalContext)
     let connectionID = UUID().uuidString
-    sshContext.serverResource = ServerSSHConnectionResource(
+    let resource = ServerSSHConnectionResource(
       owner: ServerIdentity(serverID: "server", epoch: "epoch"),
       connectionID: connectionID, generation: UUID().uuidString,
       terminalID: "ssh-\(connectionID)", profileID: profile.id.uuidString,
       profileRevision: profile.profileRevision
     )
+    sshContext.serverResource = resource
     sshContext.reportedRemoteCWD = RemoteLocation(
       authority: profile.address, path: "/viewer/ssh", trust: .reported
     )
@@ -196,8 +197,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     )
     sshContext.processState = .running
     sshContext.startupProgress = SSHStartupProgress(
-      paneContentID: sshID, processGeneration: SSHProcessGeneration(),
-      capabilityGeneration: generation, startedAt: now
+      paneContentID: sshID, managed: try managedSSHTestSnapshot("connected", resource: resource)
     )
     ssh.sshTerminalContext = sshContext
     _ = tabs.replacePaneContent(sshID, with: ssh, in: tabID)

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"os"
 	"testing"
 
 	"ibudo-terminal-server/internal/storage"
@@ -54,14 +53,5 @@ func TestStorageNativeSchemaInterop(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if output := os.Getenv("IBUDO_STORAGE_INTEROP_MUTATION"); output != "" {
-		data, err := os.ReadFile(s.Path())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.WriteFile(output, data, 0600); err != nil {
-			t.Fatal(err)
-		}
 	}
 }

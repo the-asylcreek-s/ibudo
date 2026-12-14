@@ -202,16 +202,14 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
   }
 
   func testInjectedActionsRefreshImmediateAndAcknowledgedConflicts() async throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try Self.profile(id: UUID(), name: "Action Target")
-    let storage = SSHProfileStore(database: database)
-    try storage.insert(profile: profile)
+    let storage = InMemorySSHProfileStore()
+    storage.insert(profile: profile)
     let loader = SSHProfilesCountingStoreLoader(storage.listProfiles)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     let presentations = SSHProfilesPresentationRecorder()
     let runtime = try Self.runtime(
-      database: database,
+      storage: storage,
       profileRuntime: profileRuntime,
       presentation: presentations.record
     )
@@ -313,31 +311,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     await profileRuntime.waitForPendingLoadForTesting()
     XCTAssertEqual(loader.callCount, baselineReads + 3)
 
-    let recovery = ActionRequest(
-      id: "ssh.recover_profile",
-      payload: [
-        "profile_id": .string(profile.id.uuidString),
-        "recovery_token": .string("AQID"),
-        "draft": .string(draft),
-      ]
-    )
-    let recoveryConflict = try Self.conflictPrompt(
-      try await runtime.actionDispatcher.dispatchAsync(recovery, context: context),
-      message: "Expected recovery conflict"
-    )
-    XCTAssertEqual(loader.callCount, baselineReads + 3)
-    let actionResult4 = try await runtime.actionDispatcher.dispatchAsync(
-      recovery,
-      context: context,
-      confirmation: .confirmed(recoveryConflict.id)
-    )
-    XCTAssertEqual(
-      actionResult4,
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.recover_profile"))
-    )
-    await profileRuntime.waitForPendingLoadForTesting()
-    XCTAssertEqual(loader.callCount, baselineReads + 4)
-
     let duplicate = ActionRequest(
       id: "ssh.duplicate_profile",
       payload: [
@@ -349,7 +322,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       try await runtime.actionDispatcher.dispatchAsync(duplicate, context: context),
       message: "Expected duplicate source revision conflict"
     )
-    XCTAssertEqual(loader.callCount, baselineReads + 4)
+    XCTAssertEqual(loader.callCount, baselineReads + 3)
     let actionResult5 = try await runtime.actionDispatcher.dispatchAsync(
       duplicate,
       context: context,
@@ -360,7 +333,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       .succeeded(ActionDispatchReceipt(actionID: "ssh.duplicate_profile"))
     )
     await profileRuntime.waitForPendingLoadForTesting()
-    XCTAssertEqual(loader.callCount, baselineReads + 5)
+    XCTAssertEqual(loader.callCount, baselineReads + 4)
 
     let delete = ActionRequest(
       id: "ssh.delete_profile",
@@ -381,7 +354,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       ),
       message: "Expected delete revision conflict"
     )
-    XCTAssertEqual(loader.callCount, baselineReads + 5)
+    XCTAssertEqual(loader.callCount, baselineReads + 4)
     let actionResult6 = try await runtime.actionDispatcher.dispatchAsync(
       delete,
       context: context,
@@ -392,16 +365,15 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       .succeeded(ActionDispatchReceipt(actionID: "ssh.delete_profile"))
     )
     await profileRuntime.waitForPendingLoadForTesting()
-    XCTAssertEqual(loader.callCount, baselineReads + 6)
-    XCTAssertEqual(try storage.listProfiles(), [.valid(profile)])
+    XCTAssertEqual(loader.callCount, baselineReads + 5)
+    // The duplicate remains after the original is deleted.
+    XCTAssertEqual(storage.listProfiles().count, 1)
   }
 
   func testMutationAndSuccessfulImportPublishPanelAndOpenRootSearchObservers() async throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    let storage = SSHProfileStore(database: database)
+    let storage = InMemorySSHProfileStore()
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: storage.listProfiles)
-    let runtime = try Self.runtime(database: database, profileRuntime: profileRuntime)
+    let runtime = try Self.runtime(storage: storage, profileRuntime: profileRuntime)
     await profileRuntime.waitForPendingLoadForTesting()
 
     var panelPublicationCount = 0
@@ -450,7 +422,10 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       state: SSHImportPreviewState(),
       chooseConfig: { nil },
       loadPreview: { _ in try! SSHImportPreview() },
-      confirmProfiles: RuntimeLaunchBootstrap.makeSSHImportConfirmation(store: storage),
+      confirmProfiles: { profiles in
+        profiles.forEach { storage.insert(profile: $0) }
+        return .succeeded(importedCount: profiles.count)
+      },
       refreshProfiles: runtime.refreshSSHProfiles
     )
 
@@ -496,8 +471,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     )
     await profileRuntime.waitForPendingLoadForTesting()
 
-    try await Self.connect(profile, in: runtime)
-    let baseRequest = try XCTUnwrap(adapter.sshPrepareRequests.first)
+    let base = try await Self.connect(profile, in: runtime)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 1)
 
     assertSucceeded(
@@ -506,9 +480,8 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
         context: runtime.currentActionContext(focusedWindowID: "window-1")
       )
     )
-    try await Self.connect(profile, in: runtime)
-    let featureRequest = try XCTUnwrap(adapter.sshPrepareRequests.last)
-    XCTAssertNotEqual(baseRequest.workspaceTabID, featureRequest.workspaceTabID)
+    let feature = try await Self.connect(profile, in: runtime)
+    XCTAssertNotEqual(base.tabID, feature.tabID)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 2)
 
     assertSucceeded(
@@ -518,12 +491,13 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       )
     )
 
-    adapter.startHostManagedSSH(for: featureRequest.paneContentID)
+    try runtime.terminalRuntimeRegistry.applyManagedSSHStateForTesting(
+      "connected", for: feature.paneID)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 1)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.running, 1)
 
     // The server's batch removes the tab; the runtime republishes the profile counts.
-    guard case .closed = runtime.workspaceTabStore.closeTab(featureRequest.workspaceTabID) else {
+    guard case .closed = runtime.workspaceTabStore.closeTab(feature.tabID) else {
       return XCTFail("Could not remove the feature tab")
     }
     runtime.refreshSSHProfilePaneProjection()
@@ -597,7 +571,10 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
   /// What the session stream does when the server's SSH pane for the profile arrives: the row
   /// lands in the selected tab, is prepared, and the profile counts are republished.
   @MainActor
-  static func connect(_ profile: SSHProfile, in runtime: IbudoRuntime) async throws {
+  @discardableResult
+  static func connect(
+    _ profile: SSHProfile, in runtime: IbudoRuntime
+  ) async throws -> (tabID: WorkspaceTabID, paneID: PaneContentID) {
     let store = runtime.selectedWorkspaceTabStore
     let tabID = try XCTUnwrap(store.selectedTabID)
     guard
@@ -605,9 +582,13 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
         launchIdentity: try SSHPaneLaunchIdentity(profile: profile), in: tabID),
       let pane = store.tabs.first(where: { $0.id == tabID })?.paneContents
         .first(where: { $0.id == paneID })
-    else { return XCTFail("Expected the SSH pane to be created") }
-    runtime.terminalRuntimeBootstrap.prepare(pane, in: tabID)
+    else {
+      XCTFail("Expected the SSH pane to be created")
+      throw SSHProfilesTestFailure.missingPrompt
+    }
+    try runtime.terminalRuntimeRegistry.prepareManagedSSHPaneForTesting(pane, in: tabID)
     runtime.refreshSSHProfilePaneProjection()
+    return (tabID, paneID)
   }
 
   static func paletteRows(_ runtime: IbudoRuntime) -> [RootSearchRow] {
@@ -630,7 +611,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
   }
 
   static func runtime(
-    database: AppDatabase? = nil,
+    storage: InMemorySSHProfileStore = InMemorySSHProfileStore(),
     profileRuntime: SSHProfileRuntimeStore,
     profileRead: (@Sendable (UUID) throws -> SSHProfileReadResult?)? = nil,
     presentation:
@@ -648,8 +629,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
           ))
       }
   ) throws -> IbudoRuntime {
-    let database = try database ?? StorageTestFixture.migratedDatabase()
-    let storage = SSHProfileStore(database: database)
+    let database = try StorageTestFixture.migratedDatabase()
     return try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
@@ -659,7 +639,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       sshProfileSearchRuntime: profileRuntime,
       sshProfileActions: .storeFixture(
         storage: storage, runtime: profileRuntime, present: presentation),
-      sshCurrentProfileRead: profileRead ?? storage.profile(id:),
+      sshCurrentProfileRead: profileRead ?? { storage.profile(id: $0) },
       sshProfileActionPresentation: presentation,
       restorePlan: restorePlan,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),

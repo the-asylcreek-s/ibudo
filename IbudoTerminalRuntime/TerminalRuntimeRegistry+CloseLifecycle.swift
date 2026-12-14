@@ -295,7 +295,6 @@ extension TerminalRuntimeRegistry {
     cancelPendingFocus(for: paneContentID)
     blur(paneContentID)
     endSSHProcessRemoteCapability(for: paneContentID)
-    sshStartupDeadlineTasks.removeValue(forKey: paneContentID)?.cancel()
     sshStartupProgressSnapshots[paneContentID] = nil
     adapter.destroy(paneContentID)
     hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)

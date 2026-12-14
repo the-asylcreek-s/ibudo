@@ -717,7 +717,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     if !operation.hasSuffix(".exchange.release") { exchanges[id] = exchange }
     var receipt: [String: Any] = [
       "id": id, "state": exchange.state, "received": exchange.input.count,
-      "size": exchange.output.count, "revision": exchange.revision,
+      "size": exchange.output.count, "revision": exchange.revision, "pageLimit": 262_144,
     ]
     receipt["error"] = exchange.failure
     return try envelopeReply(requestID, result: receipt)

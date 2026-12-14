@@ -17,6 +17,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )

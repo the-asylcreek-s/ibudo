@@ -5,28 +5,6 @@ import IbudoServices
 import IbudoStorage
 
 enum StorageLaunchBootstrap {
-  static func bootstrap(
-    bootstrapper: DatabaseBootstrapper,
-    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
-    deferSummaryToOwner: Bool = false
-  ) throws -> DatabaseBootstrapResult {
-    do {
-      let result = try bootstrapper.bootstrap()
-      if !deferSummaryToOwner {
-        let summary = try DatabaseSummaryStore(database: result.database).launchSummary()
-        recordSummary(summaryDetail(summary), recovery: result.recoveryState, recorder: recorder)
-      }
-      return result
-    } catch {
-      let detail = failureDetail(error)
-      recorder.record(.storageBootstrapFailed(detail))
-      if let error = error as? NewerDatabaseSchemaError {
-        throw error
-      }
-      fatalError("Storage bootstrap failed: \(detail)")
-    }
-  }
-
   static func openClient(
     beside hostDatabaseURL: URL, hostGeneration: String? = nil,
     recorder: AppLifecycleRecording
@@ -57,24 +35,6 @@ enum StorageLaunchBootstrap {
     } catch {
       recorder.record(.warning("server.storage_status.read_failed " + failureDetail(error)))
     }
-  }
-
-  private static func recordSummary(
-    _ detail: String, recovery: DatabaseRecoveryState, recorder: AppLifecycleRecording
-  ) {
-    switch recovery {
-    case .opened: recorder.record(.storageBootstrapOpened(detail))
-    case .recovered: recorder.record(.storageBootstrapRecovered(detail))
-    }
-  }
-
-  static func summaryDetail(_ summary: DatabaseSummary) -> String {
-    [
-      "schema_version=\(summary.schemaVersion)",
-      "applied_migrations=\(summary.appliedMigrationVersions.count)",
-      "pending_migrations=\(summary.pendingMigrationVersions.count)",
-      "tables=\(summary.tableCount)",
-    ].joined(separator: " ")
   }
 
   static func failureDetail(_ error: Error) -> String {

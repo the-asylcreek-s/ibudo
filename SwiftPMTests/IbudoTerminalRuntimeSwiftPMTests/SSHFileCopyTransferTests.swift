@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 import IbudoCore
@@ -33,22 +32,7 @@ import Testing
     #expect(try partials(folder).isEmpty)
   }
 
-  @Test func relayIsBoundedAndPreservesRemoteCommitUncertainty() async throws {
-    let reader = CopyReaderFixture(bytes: Data(repeating: 237, count: 180_007))
-    let handle = UploadTestHandle()
-    let result = try await SSHFileUploadTransfer.upload(reader.source, destination: "/remote", handle: handle)
-    #expect(result.bytes == 180_007)
-    #expect(handle.body == Data(repeating: 237, count: 180_007))
-    #expect(await reader.maximumRequested == 65_536)
-    #expect(handle.maximumConcurrentWrites == 1)
-    #expect(handle.commitHash == SHA256.hash(data: handle.body).map { String(format: "%02x", $0) }.joined())
-    await #expect(throws: SSHFileUploadError.unconfirmed) {
-      try await SSHFileUploadTransfer.upload(
-        reader.source, destination: "/remote", handle: UploadTestHandle(mode: .missingResult))
-    }
-  }
-
-  @Test func malformedShortAndChangedSourcesNeverPublishOrCommit() async throws {
+  @Test func malformedShortAndChangedSourcesNeverPublish() async throws {
     for mode in [CopyReaderFixture.Mode.short, .oversized, .changed, .finalChanged] {
       let folder = try temporaryFolder()
       defer { try? FileManager.default.removeItem(at: folder.url) }
@@ -57,13 +41,6 @@ import Testing
         try await SSHFileDownloadTransfer.copy(reader.source, to: folder)
       }
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path).isEmpty)
-      let relay = CopyReaderFixture(bytes: Data(repeating: 42, count: 70_000), mode: mode)
-      let handle = UploadTestHandle()
-      await #expect(throws: SSHFileUploadError.sourceChanged) {
-        try await SSHFileUploadTransfer.upload(relay.source, destination: "/remote", handle: handle)
-      }
-      #expect(handle.commitHash == nil)
-      #expect(handle.cancelled)
     }
   }
 

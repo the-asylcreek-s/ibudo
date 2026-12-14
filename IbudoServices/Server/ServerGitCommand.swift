@@ -57,22 +57,13 @@ extension ServerGitService {
     var dispatched = false
     var didStart = false
     do {
-      // The first chunk creates the server's input buffer. Pipeline the rest only when
-      // the server advertises unordered input; older servers require strictly ordered offsets.
+      // The first chunk creates the server's input buffer; the rest may arrive in any order.
       let offsets = Array(stride(from: 0, to: input.count, by: GitRemoteLimits.chunkBytes))
       if let first = offsets.first {
-        let acceptsUnordered = try await sendInput(
-          input, at: first, reference: reference, identity: identity)
-        let remaining = Array(offsets.dropFirst())
-        if acceptsUnordered {
-          _ = try await boundedOrderedMap(remaining, limit: Self.pipelineDepth) { [self] offset in
-            _ = try await sendInput(input, at: offset, reference: reference, identity: identity)
-          }
-        } else {
-          for offset in remaining {
-            try Task.checkCancellation()
-            _ = try await sendInput(input, at: offset, reference: reference, identity: identity)
-          }
+        try await sendInput(input, at: first, reference: reference, identity: identity)
+        _ = try await boundedOrderedMap(Array(offsets.dropFirst()), limit: Self.pipelineDepth) {
+          [self] offset in
+          try await sendInput(input, at: offset, reference: reference, identity: identity)
         }
       }
       try Task.checkCancellation()
@@ -156,21 +147,14 @@ extension ServerGitService {
     }
   }
 
-  private struct InputReply: Decodable, Sendable {
-    let bytes: Int?
-    let unorderedInput: Bool?
-  }
-
   private func sendInput(
     _ input: Data, at offset: Int, reference: Reference, identity: ServerIdentity
-  ) async throws -> Bool {
+  ) async throws {
     var chunk = reference
     chunk.offset = offset
     chunk.data = input.subdata(in: offset..<min(input.count, offset + GitRemoteLimits.chunkBytes))
-    let reply = try await execute(
-      method: "git.command.input", payload: chunk, identity: identity, returning: InputReply.self
-    ).value
-    return reply.unorderedInput == true
+    _ = try await execute(
+      method: "git.command.input", payload: chunk, identity: identity, returning: Empty.self)
   }
 
   /// Fetches every stream's pages with a bounded number in flight; offsets are known up front.

@@ -36,18 +36,6 @@ final class FileTreeRuntimeStore {
   @ObservationIgnored private let listingFailureObserver: FileTreeRuntimeListingFailureObserver?
 
   init(
-    service: LocalFileTreeService = LocalFileTreeService(),
-    traceRecorder: RuntimeTraceRecorder?,
-    listingFailureObserver: FileTreeRuntimeListingFailureObserver? = nil
-  ) {
-    self.loader = { request in
-      await service.list(request)
-    }
-    self.traceRecorder = traceRecorder
-    self.listingFailureObserver = listingFailureObserver
-  }
-
-  init(
     loader: @escaping FileTreeRuntimeLoader,
     traceRecorder: RuntimeTraceRecorder?,
     listingFailureObserver: FileTreeRuntimeListingFailureObserver? = nil

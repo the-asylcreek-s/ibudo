@@ -89,7 +89,9 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
     }
   }
 
-  func testProductionRuntimeAndFileBackedSurfacesContainNoProhibitedValues() async throws {
+  /// Drives managed secret insertion end to end through the production runtime composition. Only
+  /// the protected-owner delivery is replaced by a recording one.
+  func testManagedSecretInsertionLeavesNoProhibitedValuesInRuntimeSurfacesOrFiles() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "ibudo-ssh-secret-insertion-privacy-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -97,165 +99,251 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
       try FileManager.default.removeItem(at: root)
       XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
-    let credentialID = SSHCredentialID(
-      UUID(uuidString: "c275bbec-df74-474c-859a-598be591edf0")!)
+    let traceURL = root.appendingPathComponent("runtime.trace.ndjson")
+    let bootstrap = try DatabaseBootstrapper(
+      pathResolver: .testing(databaseURL: root.appendingPathComponent("server.sqlite"))
+    ).bootstrap()
+    let journalMode = try await bootstrap.database.queue.writeWithoutTransaction { db in
+      let mode = try String.fetchOne(db, sql: "PRAGMA journal_mode=WAL")
+      try db.execute(sql: "PRAGMA wal_autocheckpoint=0")
+      return mode
+    }
+    XCTAssertEqual(journalMode, "wal")
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    addTeardownBlock { @MainActor in
+      owner.stop()
+      try? bootstrap.database.close()
+    }
+    let loginID = SSHCredentialID(UUID(uuidString: "c275bbec-df74-474c-859a-598be591edf0")!)
+    let keyID = SSHCredentialID(UUID(uuidString: "ee964163-aae8-4892-9561-8b7a2a71637b")!)
+    try await owner.service.recordPendingDeletion(loginID)
+    try await owner.service.recordPendingDeletion(keyID)
+    let outcome = try await owner.service.commit(
+      .create(
+        try SSHProfileEditableDraft(
+          displayName: "profile-name-sentinel-ssh-secret-insertion",
+          address: "host-sentinel-ssh-secret-insertion.invalid",
+          username: "username-sentinel-ssh-secret-insertion")),
+      links: [
+        SSHCredentialLinkMutation(purpose: .loginPassword, credentialID: loginID),
+        SSHCredentialLinkMutation(purpose: .privateKeyPassphrase, credentialID: keyID),
+        SSHCredentialLinkMutation(purpose: .administratorPassword, credentialID: loginID),
+      ])
+    guard case .committed(let created?, _) = outcome else { return XCTFail("profile not created") }
+    let profile = created
+
+    let server = LocalServerService(
+      socketPath: "/unused-secret-insertion-fixture.sock",
+      client: ServerServiceClient(transport: SSHSecretInsertionOwnerTransport()))
+    let binding = ManagedSSHServerBootstrap(localServer: server)
+    _ = try await binding.sessionService()
+
+    let secret = Self.secret
     let diagnostics = SSHSecretInsertionPrivacyDiagnosticCollector()
     let lifecycle = InMemoryLifecycleRecorder()
-    let adapter = SSHSecretInsertionEvidenceTerminalRuntimeAdapter()
-    let secret = Self.secret
-    let fixture = try await SSHSecretInsertionEvidenceRuntimeFixture(
-      root: root,
-      adapter: adapter,
-      credentialID: credentialID,
-      retrieve: { id in
-        [
-          credentialID,
-          SSHCredentialID(
-            UUID(uuidString: "ee964163-aae8-4892-9561-8b7a2a71637b")!),
-        ].contains(id)
-          ? .success(secret)
-          : .failure(.itemMissing)
-      },
-      diagnostics: diagnostics.record,
-      recorder: lifecycle)
+    let delivery = SSHSecretInsertionRecordingDelivery()
+    let traceWriter = RuntimeTraceFileWriter(traceURL: traceURL)
+    let profiles = owner.profiles
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { try await profiles.profiles().value })
+    let pasteboard = NSPasteboard(name: .init("ssh-secret-insertion-privacy-\(UUID().uuidString)"))
+    pasteboard.clearContents()
+    let pasteboardChangeCount = pasteboard.changeCount
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: server, localBinding: binding, configuration: nil,
+      database: bootstrap.database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(writer: traceWriter),
+      activityEventStore: owner.activity, pasteboard: pasteboard,
+      copyToPasteboard: { _ in }, pasteboardCopyResult: { _ in false },
+      sshProfileSearchRuntime: profileRuntime,
+      sshCurrentProfileRead: profiles.profile(id:),
+      readLocalSSHCredentialProfile: owner.service.profile(id:),
+      sshCredentialRetrieve: { id in [loginID, keyID].contains(id) ? .success(secret) : .failure(.itemMissing) },
+      sshSecretInsertionDiagnostics: diagnostics.record,
+      sshSecretDeliveryPreparerForTesting: delivery.prepare,
+      recorder: lifecycle,
+      terminalRuntimeAdapterFactory: { _, _, _ in SSHSecretInsertionManagedTerminalAdapter() })
     let window = NSWindow(
       contentRect: NSRect(x: -10_000, y: -10_000, width: 800, height: 500),
       styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     addTeardownBlock { @MainActor in
-      await fixture.close(retaining: window)
+      window.contentView = nil
+      Self.hostedWindows.append(window)
+      AppShellRouteContextProvider.actionContextForWindow = { _ in nil }
+      // A live SSH pane makes quit require confirmation; the default shows a modal NSAlert.
+      _ = await runtime.applicationWillTerminate(confirmQuit: { true }).value
     }
-    let paneID = try await fixture.connectProfile()
-    try await fixture.attachAndFocus(paneID: paneID, window: window)
-    let actions = [
-      (SSHSecretInsertionActionID.loginPassword, "Insert SSH Login Password"),
-      (SSHSecretInsertionActionID.privateKeyPassphrase, "Insert SSH Key Passphrase"),
-      (
-        SSHSecretInsertionActionID.administratorPassword,
-        "Insert SSH Administrator Password"
-      ),
+
+    // The server creates an SSH pane on connect; here the pane is prepared as its row arrives.
+    await profileRuntime.waitForPendingLoadForTesting()
+    let store = runtime.selectedWorkspaceTabStore
+    guard let identity = try? SSHPaneLaunchIdentity(profile: profile),
+      case .created(let paneID) = store.createSSHTerminalPane(launchIdentity: identity),
+      let tab = store.selectedTab, let pane = tab.paneContents.first(where: { $0.id == paneID })
+    else { return XCTFail("SSH pane not created") }
+    let registry = runtime.terminalRuntimeRegistry
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: paneID.rawValue,
+      generation: "generation-\(paneID.rawValue)", terminalID: "terminal-\(paneID.rawValue)",
+      profileID: profile.id.uuidString, profileRevision: 1)
+    _ = registry.prepareManagedSSHTerminal(
+      ManagedSSHTerminalPreparationRequest(
+        workspaceTabID: tab.id, paneContentID: paneID, paneIndex: pane.displayIndex,
+        launchIdentity: try XCTUnwrap(pane.sshTerminalContext).launchIdentity, resource: resource,
+        effectiveConfiguration: nil))
+    try await attachAndFocus(paneID: paneID, window: window, runtime: runtime)
+
+    let invocations: [(ActionID, SSHCredentialPurpose, SSHSecretDeliveryResult)] = [
+      (SSHSecretInsertionActionID.loginPassword, .loginPassword, .delivered),
+      (SSHSecretInsertionActionID.privateKeyPassphrase, .privateKeyPassphrase, .delivered),
+      (SSHSecretInsertionActionID.administratorPassword, .administratorPassword, .delivered),
+      (SSHSecretInsertionActionID.administratorPassword, .administratorPassword, .failedMayBePartial),
     ]
-    let invocations = [
-      (SSHSecretInsertionActionID.loginPassword, SSHSecretDeliveryResult.delivered),
-      (SSHSecretInsertionActionID.privateKeyPassphrase, SSHSecretDeliveryResult.delivered),
-      (SSHSecretInsertionActionID.administratorPassword, SSHSecretDeliveryResult.delivered),
-      (SSHSecretInsertionActionID.loginPassword, SSHSecretDeliveryResult.failedMayBePartial),
-    ]
-    let exactIDs = actions.map(\.0)
-    let insertionContext = fixture.runtime.currentActionContext(focusedWindowID: "main-window")
-    XCTAssertEqual(insertionContext.selectedOrCurrentPane?.kind, .sshTerminal)
+    let insertionContext = runtime.currentActionContext(focusedWindowID: "main-window")
     XCTAssertEqual(insertionContext.keyboardOwnerPane?.id, paneID)
-    for actionID in exactIDs {
-      XCTAssertEqual(
-        fixture.runtime.actionDispatcher.availability(
-          ActionRequest(id: actionID),
-          context: insertionContext),
-        .available)
-    }
-    let pasteboard = NSPasteboard(name: .init("ssh-secret-insertion-privacy-\(UUID().uuidString)"))
-    pasteboard.clearContents()
-    let pasteboardChangeCount = pasteboard.changeCount
+    let palette = runtime.commandPaletteController
     var insertionSurfaces: [(name: String, value: String)] = []
 
-    for (actionID, deliveryResult) in invocations {
-      adapter.deliveryResult = deliveryResult
-      fixture.runtime.commandPaletteController.open(
-        context: insertionContext)
-      XCTAssertEqual(fixture.runtime.commandPaletteController.openedCapturedOwner, .terminal)
+    for (actionID, purpose, deliveryResult) in invocations {
+      registry.applyManagedSSHConnection(
+        try Self.connectionSnapshot(purpose.managedConnectionState, resource: resource),
+        for: paneID)
+      delivery.result = deliveryResult
       XCTAssertEqual(
-        fixture.runtime.actionDispatcher.availability(
-          ActionRequest(id: actionID),
-          context: insertionContext),
+        runtime.actionDispatcher.availability(ActionRequest(id: actionID), context: insertionContext),
         .available)
-      fixture.runtime.commandPaletteController.updateQuery("Insert SSH")
-      await fixture.runtime.commandPaletteController.waitForPendingSearchForTesting()
-      let matchingIndexes = fixture.runtime.commandPaletteController.flatRows.indices.filter {
-        fixture.runtime.commandPaletteController.flatRows[$0].primaryAction.actionID == actionID
+      palette.open(context: insertionContext)
+      palette.updateQuery("Insert SSH")
+      await palette.waitForPendingSearchForTesting()
+      let matchingIndexes = palette.flatRows.indices.filter {
+        palette.flatRows[$0].primaryAction.actionID == actionID
       }
       XCTAssertEqual(matchingIndexes.count, 1)
-      fixture.runtime.commandPaletteController.moveSelection(try XCTUnwrap(matchingIndexes.first))
-      try await Task.sleep(for: .milliseconds(5))
-      fixture.flushTrace()
-      let baselineTrace = (try? Data(contentsOf: fixture.traceURL)) ?? Data()
+      palette.moveSelection(try XCTUnwrap(matchingIndexes.first))
+      traceWriter.flushForTesting()
+      let baselineTrace = (try? Data(contentsOf: traceURL)) ?? Data()
       let baselineLifecycleCount = lifecycle.events.count
-      let baselineActivityRows = try Self.activityRows(in: fixture.database)
-      fixture.runtime.commandPaletteController.runSelected()
-      await fixture.runtime.commandPaletteController.waitForPendingDispatchForTesting()
-      fixture.flushTrace()
-      let currentTrace = try Data(contentsOf: fixture.traceURL)
+      await owner.activity.drain()
+      let baselineActivity = try await owner.recentActivity(limit: 500)
+      palette.runSelected()
+      await palette.waitForPendingDispatchForTesting()
+      traceWriter.flushForTesting()
+      await owner.activity.drain()
+      let currentTrace = try Data(contentsOf: traceURL)
       XCTAssertTrue(currentTrace.starts(with: baselineTrace))
+      let activity = try await owner.recentActivity(limit: 500)
       insertionSurfaces.append(contentsOf: [
-        (
-          "runtime trace",
-          String(
-            decoding: currentTrace.dropFirst(baselineTrace.count), as: UTF8.self)
-        ),
-        (
-          "lifecycle",
-          String(
-            describing: Array(lifecycle.events.dropFirst(baselineLifecycleCount)))
-        ),
-        (
-          "activity",
-          String(
-            describing: Array(
-              try Self.activityRows(in: fixture.database).dropFirst(baselineActivityRows.count)))
-        ),
+        ("runtime trace", String(decoding: currentTrace.dropFirst(baselineTrace.count), as: UTF8.self)),
+        ("lifecycle", String(describing: Array(lifecycle.events.dropFirst(baselineLifecycleCount)))),
+        ("activity", String(describing: activity.prefix(max(0, activity.count - baselineActivity.count)))),
       ])
       if deliveryResult == .failedMayBePartial {
-        XCTAssertTrue(fixture.runtime.commandPaletteController.isOpen)
+        XCTAssertTrue(palette.isOpen)
         XCTAssertEqual(
-          fixture.runtime.commandPaletteController.feedback,
+          palette.feedback,
           "SSH secret delivery may be incomplete. Inspect or clear terminal input before deliberately trying again."
         )
       }
     }
 
-    XCTAssertEqual(adapter.deliveryCount, 4)
-    XCTAssertEqual(pasteboard.changeCount, pasteboardChangeCount)
     XCTAssertEqual(
-      exactIDs.compactMap {
-        fixture.runtime.commandRoutingRuntime.shortcutMap.primaryShortcut(for: $0)?.shortcut
-      },
-      [Shortcut("ctrl-option-i"), Shortcut("ctrl-option-k")])
-    XCTAssertEqual(adapter.sshPrepareRequests.count, 1)
-    let launchRequest = try XCTUnwrap(adapter.sshPrepareRequests.first)
+      delivery.calls.map(\.purpose),
+      [.loginPassword, .privateKeyPassphrase, .administratorPassword, .administratorPassword])
+    XCTAssertEqual(Set(delivery.calls.map(\.paneID)), [paneID])
+    XCTAssertEqual(Set(delivery.calls.map(\.generation)), [SSHProcessGeneration(managed: resource)])
+    XCTAssertEqual(delivery.delivered, Array(repeating: secret, count: 4))
+    XCTAssertEqual(pasteboard.changeCount, pasteboardChangeCount)
+    XCTAssertEqual(diagnostics.values.count, 4)
     let runtimeSurface = [
-      String(describing: launchRequest.argv.executable),
-      String(describing: launchRequest.argv.arguments),
-      String(describing: launchRequest.environment),
-      String(describing: lifecycle.events),
-      String(describing: fixture.runtime.commandPaletteController.renderModel),
+      String(describing: lifecycle.events), String(describing: palette.renderModel),
+      String(describing: registry.sshProcessSnapshot(for: paneID)),
+      String(describing: registry.sshStartupProgress(for: paneID)),
     ].joined(separator: "\n")
     XCTAssertFalse(Self.containsProhibitedValue(runtimeSurface))
-    XCTAssertEqual(diagnostics.values.count, 4)
-
-    for identity in Self.dispatchForbiddenIdentities(
-      profileID: fixture.profile.id,
-      credentialIDs: [credentialID, fixture.privateKeyCredentialID],
-      paneID: paneID)
-    {
+    let forbiddenIdentities =
+      [
+        profile.id.uuidString, paneID.rawValue, "host-sentinel-ssh-secret-insertion.invalid",
+        "username-sentinel-ssh-secret-insertion", loginID.rawValue.uuidString,
+        keyID.rawValue.uuidString,
+      ] + Self.fileForbiddenValues
+    for identity in forbiddenIdentities {
       for surface in insertionSurfaces {
         XCTAssertFalse(
-          surface.value.contains(identity),
-          "\(surface.name) contained a prohibited identity")
+          surface.value.contains(identity), "\(surface.name) contained a prohibited identity")
       }
     }
 
+    traceWriter.flushForTesting()
     let files = try Self.actualArtifacts(at: root)
-    let artifactNames = String(describing: files.keys.sorted())
-    XCTAssertTrue(files.keys.contains("server.sqlite"), artifactNames)
-    XCTAssertTrue(files.keys.contains("server.sqlite-wal"), artifactNames)
-    XCTAssertTrue(files.keys.contains("server.sqlite-shm"), artifactNames)
-    XCTAssertTrue(files.keys.contains("runtime.trace.ndjson"))
+    let fileNames = Set(files.keys.map { URL(fileURLWithPath: $0).lastPathComponent })
+    for name in ["server.sqlite", "server.sqlite-wal", "server.sqlite-shm", "runtime.trace.ndjson"] {
+      XCTAssertTrue(fileNames.contains(name), String(describing: files.keys.sorted()))
+    }
     for (name, data) in files {
       for forbidden in Self.fileForbiddenValues {
         XCTAssertNil(
-          data.range(of: Data(forbidden.utf8)),
-          "A prohibited value escaped into \(name)")
+          data.range(of: Data(forbidden.utf8)), "A prohibited value escaped into \(name)")
       }
     }
+  }
 
+  private func attachAndFocus(
+    paneID: PaneContentID, window: NSWindow, runtime: IbudoRuntime
+  ) async throws {
+    let registry = runtime.terminalRuntimeRegistry
+    window.contentView = registry.hostView(for: paneID)
+    window.makeKeyAndOrderFront(nil)
+    NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps])
+    registry.bindMainWindow(window)
+    registry.resize(paneID, to: window.contentView?.bounds.size ?? CGSize(width: 800, height: 500), scale: 2)
+    for _ in 0..<200 {
+      window.makeKey()
+      let context = runtime.currentActionContext(focusedWindowID: "main-window")
+      _ = runtime.focusPaneKeyboardOwner(paneID, context: context, reason: .paneFocusAction)
+      if NSApp.isActive, NSApp.keyWindow === window, registry.isFocusRealized(paneID, in: window) {
+        let actionContext = runtime.currentActionContext(focusedWindowID: "main-window")
+        AppShellRouteContextProvider.actionContextForWindow = { $0 === window ? actionContext : nil }
+        window.makeMain()
+        window.makeKey()
+        return
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("The SSH pane never realized keyboard focus")
+  }
+
+  private static func connectionSnapshot(
+    _ state: ServerSSHConnectionSnapshot.State, resource: ServerSSHConnectionResource
+  ) throws -> ServerSSHConnectionSnapshot {
+    try JSONDecoder().decode(
+      ServerSSHConnectionSnapshot.self,
+      from: Data(
+        """
+        {"resource":{"owner":{"serverID":"\(resource.owner.serverID)","epoch":"\(resource.owner.epoch)"},
+        "connectionID":"\(resource.connectionID)","generation":"\(resource.generation)",
+        "terminalID":"\(resource.terminalID)","profileID":"\(resource.profileID)",
+        "profileRevision":\(resource.profileRevision)},
+        "state":"\(state.rawValue)","closed":false}
+        """.utf8))
+  }
+
+  private static var hostedWindows: [NSWindow] = []
+
+  private static func containsProhibitedValue(_ value: String) -> Bool {
+    fileForbiddenValues.contains(where: value.contains)
+  }
+
+  private static func actualArtifacts(at root: URL) throws -> [String: Data] {
+    var files: [String: Data] = [:]
+    let enumerator = FileManager.default.enumerator(
+      at: root, includingPropertiesForKeys: [.isRegularFileKey])
+    while let url = enumerator?.nextObject() as? URL {
+      guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+        continue
+      }
+      files[String(url.path.dropFirst(root.path.count + 1))] = try Data(contentsOf: url)
+    }
+    return files
   }
 
   private static let secret = Data("secret-sentinel-ssh-secret-insertion-5c38".utf8)
@@ -283,42 +371,6 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
   private static func containsSentinel(_ value: String) -> Bool {
     sentinels.contains(where: value.contains)
   }
-
-  private static func containsProhibitedValue(_ value: String) -> Bool {
-    fileForbiddenValues.contains(where: value.contains)
-  }
-
-  private static func actualArtifacts(at root: URL) throws -> [String: Data] {
-    let urls = try FileManager.default.contentsOfDirectory(
-      at: root,
-      includingPropertiesForKeys: [.isRegularFileKey])
-    return try Dictionary(
-      uniqueKeysWithValues: urls.compactMap { url in
-        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-          return nil
-        }
-        return (url.lastPathComponent, try Data(contentsOf: url))
-      })
-  }
-
-  private static func activityRows(in database: AppDatabase) throws -> [String] {
-    try database.queue.read { db in
-      try Row.fetchAll(db, sql: "SELECT * FROM activity_events").map(String.init(describing:))
-    }
-  }
-
-  private static func dispatchForbiddenIdentities(
-    profileID: UUID,
-    credentialIDs: [SSHCredentialID],
-    paneID: PaneContentID
-  ) -> [String] {
-    [
-      profileID.uuidString,
-      paneID.rawValue,
-      "host-sentinel-ssh-secret-insertion.invalid",
-      "username-sentinel-ssh-secret-insertion",
-    ] + credentialIDs.map(\.rawValue.uuidString) + fileForbiddenValues
-  }
 }
 
 private final class SSHSecretInsertionPrivacyDiagnosticCollector: @unchecked Sendable {
@@ -329,5 +381,102 @@ private final class SSHSecretInsertionPrivacyDiagnosticCollector: @unchecked Sen
 
   func record(_ fields: [String: String]) {
     lock.withLock { storage.append(fields) }
+  }
+}
+
+/// Stands in for the protected owner connection at the `prepareDelivery` boundary.
+@MainActor
+private final class SSHSecretInsertionRecordingDelivery {
+  struct Call: Equatable {
+    let paneID: PaneContentID
+    let generation: SSHProcessGeneration
+    let purpose: SSHCredentialPurpose
+  }
+
+  var result = SSHSecretDeliveryResult.delivered
+  private(set) var calls: [Call] = []
+  private(set) var delivered: [Data] = []
+
+  func prepare(
+    _ paneID: PaneContentID, _ generation: SSHProcessGeneration, _ purpose: SSHCredentialPurpose
+  ) -> SSHSecretInsertionPreparedDelivery? {
+    calls.append(Call(paneID: paneID, generation: generation, purpose: purpose))
+    return SSHSecretInsertionPreparedDelivery(
+      deliver: { [self] bytes in
+        delivered.append(bytes)
+        return result
+      },
+      cancel: {})
+  }
+}
+
+/// A managed SSH pane's terminal host: it accepts focus, which is all the runtime needs here.
+@MainActor
+private final class SSHSecretInsertionManagedTerminalAdapter: TerminalRuntimeAdapter,
+  ManagedSSHTerminalRuntimeAdapter
+{
+  private final class FocusableView: NSView {
+    override var acceptsFirstResponder: Bool { true }
+  }
+
+  private var hosts: [PaneContentID: NSView] = [:]
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    .running(request.paneContentID)
+  }
+
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
+    .running(request.paneContentID)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let host = hosts[paneContentID] { return host }
+    let host = FocusableView()
+    hosts[paneContentID] = host
+    return host
+  }
+
+  func focus(_ paneContentID: PaneContentID) {
+    guard let host = hosts[paneContentID] else { return }
+    host.window?.makeFirstResponder(host)
+  }
+
+  func blur(_ paneContentID: PaneContentID) {}
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+  func close(_ paneContentID: PaneContentID, reason: TerminalCloseReason)
+    -> TerminalClosePolicyResult
+  { .closed(paneContentID) }
+  func destroy(_ paneContentID: PaneContentID) {}
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
+  }
+}
+
+/// A local owner that passes the app's capability handshake, with the identity that
+/// `managedSSHTestResource` gives its connections.
+private struct SSHSecretInsertionOwnerTransport: ServerServiceTransport {
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let frame = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
+    let service = try XCTUnwrap(frame["service"] as? [String: Any])
+    guard service["method"] as? String == "server.info" else {
+      throw ServerServiceError.unsupported
+    }
+    let methods = ServerSessionService.methods.union(ServerActivityWriter.methods)
+      .union([ServerStorageStatus.method, ServerSessionStream.method])
+      .union(ServerSSHCredentialService.methods)
+    return try JSONSerialization.data(withJSONObject: [
+      "type": "service",
+      "service": [
+        "version": 1, "id": try XCTUnwrap(service["id"]), "revision": 1,
+        "identity": ["serverID": "owner", "epoch": "epoch"],
+        "result": [
+          "hostname": "fixture", "home": "/fixture", "os": "darwin",
+          "directOwnerGUI": true, "serverOwnedStorage": true, "sessionLayoutCleanup": true,
+          "methods": methods.sorted(),
+        ],
+      ],
+    ])
   }
 }

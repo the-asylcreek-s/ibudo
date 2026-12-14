@@ -1,7 +1,6 @@
 import AppKit
 import XCTest
 
-import IbudoStorage
 
 @testable import IbudoAppShell
 

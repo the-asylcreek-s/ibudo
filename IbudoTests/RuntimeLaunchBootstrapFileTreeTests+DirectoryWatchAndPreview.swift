@@ -614,7 +614,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
-    let activityStore = ActivityEventStore(database: database)
+    let activityStore = InMemoryActivityEventSink()
     let loader = SucceedTwiceThenFailFileTreeLoader()
     let order = RuntimeFileWatchOrderRecorder()
     let watcher = RuntimeFileWatchStarter(order: order)

@@ -73,8 +73,6 @@ struct RuntimeLaunchInputs {
   struct Terminal {
     let defaultCWD: String
     let adapterFactory: TerminalRuntimeAdapterFactory?
-    let sshRemoteCapabilityRuntimeFactory:
-      @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)?
     let metadataProjectionInvalidationObserver: (@MainActor () -> Void)?
     let metadataVisiblePaneSync: (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)?
   }
@@ -242,6 +240,10 @@ struct RuntimeLaunchInputs {
     let publishPaneProjection: @MainActor ([SSHProfilePaneProjectionInput]) -> Void
     let retrieveCredential: SSHSecretInsertionCoordinator.Retrieval
     let secretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
+    /// Tests only: replaces the managed protected-owner delivery.
+    var secretDeliveryPreparerForTesting:
+      (@MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async ->
+        SSHSecretInsertionPreparedDelivery?)? = nil
   }
 }
 

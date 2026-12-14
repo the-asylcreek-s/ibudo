@@ -28,16 +28,13 @@ struct ForwardedManagedPasteRoutingTests {
     methods: Set<String> = HostFileUpload.pasteMethods
   ) throws {
     if managed {
-      let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
-      registry.sshProcessLifecycleStore.apply(
-        .execSucceeded, paneContentID: pane, generation: process.generation)
+      let resource = managedSSHResource(connection: "connection", generation: "generation")
+      registry.sshProcessLifecycleStore.publishManaged(
+        try managedSSHSnapshot("connected", resource: resource), for: pane)
       registry.entries[pane] = Entry(paneContentID: pane, state: .running, isSSH: true)
       registry.sshRemoteCWDBindings[pane] = .init(
-        processGeneration: process.generation, channel: nil,
-        launchIdentity: .testProfile(address: "example.invalid"), capabilityEnvironment: [:],
-        managedResource: ServerSSHConnectionResource(
-          owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
-          generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1))
+        processGeneration: SSHProcessGeneration(managed: resource),
+        launchIdentity: .testProfile(address: "example.invalid"), managedResource: resource)
       let generation = SSHCapabilityConnectionGeneration()
       registry.sshRemoteCapabilityGenerations[pane] = generation
       if helperReady {

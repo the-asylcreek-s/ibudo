@@ -41,14 +41,12 @@ struct SSHManagedTransferTests {
     pasteboard.restoreSucceeds = outcome != .delivered
     adapter.clipboardTextProvider = { pasteboard.string }
     let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
-    let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
-    registry.sshProcessLifecycleStore.apply(
-      .execSucceeded, paneContentID: pane, generation: process.generation)
+    registry.sshProcessLifecycleStore.publishManaged(
+      try managedSSHSnapshot("connected", resource: resource), for: pane)
     registry.entries[pane] = Entry(paneContentID: pane, state: .running, isSSH: true)
     registry.sshRemoteCWDBindings[pane] = .init(
-      processGeneration: process.generation, channel: nil,
-      launchIdentity: .testProfile(address: "example.invalid"), capabilityEnvironment: [:],
-      managedResource: resource)
+      processGeneration: SSHProcessGeneration(managed: resource),
+      launchIdentity: .testProfile(address: "example.invalid"), managedResource: resource)
     let generation = SSHCapabilityConnectionGeneration()
     let helper = try JSONDecoder().decode(
       ServerSSHHelperSnapshot.self,

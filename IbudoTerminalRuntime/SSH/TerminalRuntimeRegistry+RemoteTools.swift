@@ -1,48 +1,7 @@
 import Foundation
 @_spi(SSHCapabilityLifecycle) import IbudoCore
 
-public protocol SSHRemoteToolRuntimeManaging: Sendable {
-  func bindRemoteToolTransitionHandler(
-    for paneContentID: PaneContentID,
-    generation: SSHCapabilityConnectionGeneration,
-    handler: @escaping @Sendable (UInt64, RemoteToolProviderSnapshot?) -> Void
-  )
-  func bindRemoteToolDiagnosticHandler(
-    for paneContentID: PaneContentID,
-    generation: SSHCapabilityConnectionGeneration,
-    handler: @escaping @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void
-  )
-  func bindRemoteCommentHandler(
-    for paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration,
-    handler: @escaping RemoteNvimCommentHandler)
-  func performRemoteToolAction(_ action: RemoteToolActionRequest) async throws
-}
-
-extension SSHRemoteToolRuntimeManaging {
-  public func bindRemoteCommentHandler(
-    for paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration,
-    handler: @escaping RemoteNvimCommentHandler
-  ) {}
-}
-
 extension TerminalRuntimeRegistry {
-  public func bindRemoteCommentHandler(
-    _ handler: @escaping @MainActor (RemoteNvimCommentRequest) async -> RemoteNvimCommentResult
-  ) {
-    remoteCommentHandler = handler
-  }
-
-  internal func receiveRemoteComment(
-    _ request: RemoteNvimCommentRequest, generation: SSHCapabilityConnectionGeneration
-  ) async -> RemoteNvimCommentResult {
-    let paneID = PaneContentID(request.address.paneContentID)
-    guard !Task.isCancelled, sshRemoteCapabilityGenerations[paneID] == generation,
-      !generation.isEnded, let tools = remoteToolSnapshots[paneID], tools.isFresh(at: Date()),
-      tools.address == request.address.session, tools.registrations.contains(where: request.matches)
-    else { return .rejected("stale_tool_identity") }
-    return await remoteCommentHandler?(request) ?? .rejected("tool_unavailable")
-  }
-
   public func bindRemoteToolTransitionHandler(
     _ handler: (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   ) {
@@ -55,21 +14,7 @@ extension TerminalRuntimeRegistry {
 
   public func performRemoteToolAction(_ action: RemoteToolActionRequest) async throws {
     let paneID = PaneContentID(action.address.paneContentID)
-    if managedSSHResource(for: paneID) != nil {
-      let started = ContinuousClock.now
-      do {
-        try await performManagedSSHRemoteToolAction(action)
-        recordManagedRemoteToolAction(action, started: started, error: nil)
-      } catch {
-        recordManagedRemoteToolAction(action, started: started, error: error)
-        throw error
-      }
-      return
-    }
-    guard let snapshot = remoteToolSnapshots[paneID], snapshot.isFresh(at: Date()),
-      snapshot.address == action.address.session,
-      let runtime = sshRemoteCapabilityRuntime as? any SSHRemoteToolRuntimeManaging
-    else {
+    guard managedSSHResource(for: paneID) != nil else {
       recordRemoteToolDiagnosticTrace(
         .init(
           operation: action.method == .selectTmux ? .selectTmux : .openNvim,
@@ -77,19 +22,12 @@ extension TerminalRuntimeRegistry {
           durationMilliseconds: 0))
       throw RemoteToolBridgeError.staleRegistration
     }
-    let generation = sshRemoteCapabilityGenerations[paneID]
     let started = ContinuousClock.now
     do {
-      try await runtime.performRemoteToolAction(action)
+      try await performManagedSSHRemoteToolAction(action)
+      recordManagedRemoteToolAction(action, started: started, error: nil)
     } catch {
-      if sshRemoteCapabilityGenerations[paneID] != generation {
-        recordRemoteToolDiagnosticTrace(
-          .init(
-            operation: action.method == .selectTmux ? .selectTmux : .openNvim,
-            result: .rejected, reason: .staleRegistration, toolKind: action.address.toolKind,
-            durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
-              since: started)))
-      }
+      recordManagedRemoteToolAction(action, started: started, error: error)
       throw error
     }
   }

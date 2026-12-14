@@ -164,6 +164,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let local = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: localTransport)),
       shellActions: ShellActionHandlers(
@@ -314,7 +315,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let trace = RuntimeTraceRecorder(lineSink: { _ in })
     let local = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil,
-      database: StorageTestFixture.migratedDatabase(), openSnippetEditor: openSnippetEditor,
+      database: StorageTestFixture.migratedDatabase(), activityEventStore: InMemoryActivityEventSink(), openSnippetEditor: openSnippetEditor,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: localTransport)),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
@@ -396,6 +397,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let local = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: localClient),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() },
@@ -523,6 +525,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let local = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: localTransport)),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")

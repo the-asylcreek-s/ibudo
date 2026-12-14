@@ -15,11 +15,7 @@ import (
 )
 
 func TestSSHProfileReadsMatchNativeCodec(t *testing.T) {
-	path := os.Getenv("IBUDO_STORAGE_INTEROP_FIXTURE")
-	if path == "" {
-		t.Skip("requires native profile fixture")
-	}
-	data, err := os.ReadFile(path + ".profiles.json")
+	data, err := os.ReadFile(fixturePath(t, "profiles.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +23,7 @@ func TestSSHProfileReadsMatchNativeCodec(t *testing.T) {
 	if err = json.Unmarshal(data, &expected); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite3", "file:"+path+"?mode=rw")
+	db, err := sql.Open("sqlite3", "file:"+fixturePath(t, "server.v12.sqlite")+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +80,7 @@ func TestSSHUUIDRejectsExtraSeparatorsLikeNative(t *testing.T) {
 }
 
 func TestSSHIndividualProfileReadsMatchNativeCodec(t *testing.T) {
-	path := os.Getenv("IBUDO_STORAGE_INTEROP_FIXTURE")
-	if path == "" {
-		t.Skip("requires native individual profile fixture")
-	}
-	data, err := os.ReadFile(path + ".individual-profiles.json")
+	data, err := os.ReadFile(fixturePath(t, "individual-profiles.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +88,7 @@ func TestSSHIndividualProfileReadsMatchNativeCodec(t *testing.T) {
 	if err = json.Unmarshal(data, &expected); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
+	db, err := sql.Open("sqlite3", "file:"+fixturePath(t, "server.v12.sqlite")+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}

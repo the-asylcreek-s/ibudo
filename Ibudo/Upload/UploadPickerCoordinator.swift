@@ -150,9 +150,9 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
       list: { try await transport.list($0, endpoint: $1, path: $2) },
       resetSources: { await transport.reset() },
       prepare: { await transport.prepare(source: $0, destination: $1, path: $2, entries: $3) },
-      transfer: { entry, _, attempt, policy, progress, finalizing in
+      transfer: { entry, _, _, policy, progress, finalizing in
         try await transport.copy(
-          entry, attempt: attempt, policy: policy, progress: progress, finalizing: finalizing)
+          entry, policy: policy, progress: progress, finalizing: finalizing)
       })
     showProgress = { [weak model] side, message in
       (side == .source ? model?.source : model?.target)?.showProgress(message)

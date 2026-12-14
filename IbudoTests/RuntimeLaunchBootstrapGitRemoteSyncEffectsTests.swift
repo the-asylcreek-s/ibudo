@@ -2,7 +2,6 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
-import IbudoStorage
 import XCTest
 
 @MainActor
@@ -45,7 +44,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
   func testProvenPushSuccessPreservesRemoteOutcomeWhenLocalRefreshIsRejected() async throws {
     var callbacks: [GitRemoteSyncGitHubRefreshEffect] = []
     let root = "/tmp/push-refresh-rejected"
-    let store = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let store = InMemoryActivityEventSink()
     let recorder = GitRemoteSyncActivityRecorder(
       store: store, traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }))
     let coordinator = GitRemoteSyncWorkflowCoordinator(

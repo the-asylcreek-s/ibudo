@@ -180,8 +180,7 @@ production action-dispatch recorder.
 
 ## Implementation and verification
 
-- [Owned connection implementation](../../IbudoTerminalRuntime/SSH/SSHOwnedConnection.swift)
-- [Session launcher](../../IbudoTerminalRuntime/SSH/SSHSessionLauncher.swift)
+- [Helper bootstrap and session launcher (Go owner)](../../RemoteHelpers/ibudo-remote/sshclient/bootstrap.go)
 - [First-authentication decision and checks](../plans/2026-09-15-ssh-first-authentication.md)
 - [Verified warm startup](../plans/2026-09-15-ssh-startup-latency.md)
 - [Bash login compatibility](../plans/2026-09-15-ssh-bash-login.md)

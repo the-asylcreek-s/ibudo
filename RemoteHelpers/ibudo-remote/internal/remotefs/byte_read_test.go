@@ -19,7 +19,7 @@ func byteRead(t *testing.T, root, name string, offset int64, count int, revision
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, code := Execute(payload)
+	data, code := executeForTest(payload)
 	var result ByteReadResult
 	if code == "" {
 		if err := json.Unmarshal(data, &result); err != nil {
@@ -50,7 +50,7 @@ func TestLargeByteReadIsHostOnly(t *testing.T) {
 	if code != "" || len(data) > 2<<20 || json.Unmarshal(data, &result) != nil || !bytes.Equal(result.Data, content) {
 		t.Fatalf("invalid host read: %s, %d encoded bytes, %d decoded bytes", code, len(data), len(result.Data))
 	}
-	if _, code := Execute(payload); code != "invalid_path" {
+	if _, code := executeForTest(payload); code != "invalid_path" {
 		t.Fatalf("helper accepted a large read: %q", code)
 	}
 	request["max_bytes"] = len(content) + 1
@@ -181,7 +181,7 @@ func TestByteReadRejectsUnsafePathsAndInvalidRevisionRequests(t *testing.T) {
 	base, _ := json.Marshal(map[string]any{"method": "fs.read", "root": root, "path": root + "/file", "offset": 0, "max_bytes": 1})
 	for _, extra := range []string{`,"encoding":null}`, `,"encoding":"hex"}`, `,"expected_revision":null}`, `,"expected_revision":"` + strings.Repeat("a", 64) + `"}`, `,"encoding":"base64","encoding":"base64"}`} {
 		payload := append(append([]byte{}, base[:len(base)-1]...), []byte(extra)...)
-		if _, code := Execute(payload); code != "invalid_path" {
+		if _, code := executeForTest(payload); code != "invalid_path" {
 			t.Fatalf("invalid shape accepted: %s", code)
 		}
 	}

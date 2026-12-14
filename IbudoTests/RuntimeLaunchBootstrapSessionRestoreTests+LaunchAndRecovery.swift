@@ -16,7 +16,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
 
     XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
-    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-browser"))
     XCTAssertEqual(
       harness.runtime.paneOwner(for: "pane-browser")?.workspaceID,
@@ -31,7 +30,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
         .browserContext?.currentURL?.absoluteString,
       "https://example.com/docs"
     )
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
   func testRestoredInvalidBrowserPaneRecordsRecoverableFailureWithoutTerminalLaunch() throws {
@@ -39,7 +37,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
 
     XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
-    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
     let pane = try XCTUnwrap(
       harness.runtime.workspaceStore.workspaces[1].tabStore.tabs[0].paneContents.first
     )
@@ -49,44 +46,16 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-browser-invalid"))
   }
 
-  func testRestoredSSHLaunchFailureRecordsSSHActivityWithoutRawArgv() throws {
-    let savedRows = try Self.multiWorkspaceRowsWithSSHTerminal()
-    let harness = try Self.harness(
-      restoreOnStartup: .lastSession,
-      savedRows: savedRows,
-      failedSSHTerminalPaneIDs: ["pane-ssh"]
-    )
-
-    XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.paneContentID), ["pane-ssh"])
-    XCTAssertEqual(
-      harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh")?.state,
-      .failed)
-    XCTAssertFalse(harness.traceLines.contains(#""argv""#))
-
-    let event = try XCTUnwrap(
-      try harness.activityEventStore.recent(limit: 10).first {
-        $0.draft.eventType == "ssh.restore.launch.failed"
-      }?.draft)
-    XCTAssertEqual(event.category, .ssh)
-    XCTAssertEqual(event.context.paneID, "pane-ssh")
-    XCTAssertEqual(event.context.paneKind, .sshTerminal)
-    XCTAssertEqual(event.diagnosticCode, "terminalRuntimeUnavailable")
-    XCTAssertEqual(Set(event.metadata.keys), ["producer_kind", "producer_instance"])
-    XCTAssertEqual(event.metadata["producer_kind"], .string("client"))
-  }
-
   func testInvalidRestoredSSHContextDoesNotProduceLocalTerminalLaunchRequest() throws {
     let savedRows = try Self.multiWorkspaceRowsWithInvalidSSHTerminal()
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
 
     XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
-    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh-invalid"))
     XCTAssertEqual(
       harness.runtime.paneOwner(for: "pane-ssh-invalid")?.workspaceID,
       SessionRestoreFixture.workspaceID
     )
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
   func testRestoredTerminalLaunchRequestUsesOnlyRevalidatedEnvironment() throws {
@@ -125,7 +94,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(
       harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c")?.failureCode,
       .terminalRuntimeUnavailable)
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
 
     // The same failure also records `terminal.surface.failed`; at millisecond resolution the two
     // tie on `occurred_at`, so "the latest event" is not stable.
@@ -213,7 +181,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-a"))
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-b"))
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c"))
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
   }
 
   private static func multiWorkspaceRowsWithBrowser() throws -> SessionRowSnapshot {

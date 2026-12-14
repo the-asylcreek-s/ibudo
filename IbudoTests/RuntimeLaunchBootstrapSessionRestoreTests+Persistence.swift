@@ -36,7 +36,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       from: loaded.value.snapshot.storageRows)
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: localServer, filesServices: .localFixture, configuration: configuration,
-      database: StorageTestFixture.migratedDatabase(), restorePlan: plan,
+      database: StorageTestFixture.migratedDatabase(), activityEventStore: InMemoryActivityEventSink(), restorePlan: plan,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
     XCTAssertEqual(runtime.workspaceTabStore.selectedTabID.rawValue, "server-tab")
     XCTAssertEqual(

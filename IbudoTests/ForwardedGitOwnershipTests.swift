@@ -743,7 +743,7 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/fixture/local.sock", client: client),
       filesServices: .localFixture, configuration: nil,
-      database: StorageTestFixture.migratedDatabase(), defaultTerminalCWD: "/repo",
+      database: StorageTestFixture.migratedDatabase(), activityEventStore: InMemoryActivityEventSink(), defaultTerminalCWD: "/repo",
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     addTeardownBlock { @MainActor in await runtime.gitRuntimeCoordinator.stopRefreshRuntime() }
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
@@ -926,6 +926,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
       localServer: LocalServerService(socketPath: "/fixture/local.sock", client: client),
       filesServices: .localFixture, configuration: nil,
       database: database, runtimeTraceRecorder: runtimeTrace,
+      activityEventStore: InMemoryActivityEventSink(),
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
         from: rows),

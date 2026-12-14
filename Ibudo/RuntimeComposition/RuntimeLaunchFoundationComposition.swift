@@ -8,6 +8,17 @@ import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 
+/// Runtimes composed without an activity sink record nothing.
+private struct DiscardingActivityEventSink: ActivityEventSink {
+  func submit(_ draft: ActivityEventDraft) throws {}
+  func submitReclassification(_ update: ActivityEventReclassification, keepingDisplayName: Bool)
+    throws
+  {}
+  func readEvent(id: String) async throws -> ActivityEventRecord? { nil }
+  func failedDiagnostics() async throws -> [FailedActivityDiagnosticsReport] { [] }
+  func drain() async {}
+}
+
 @MainActor
 struct RuntimeLaunchPreludeAssembly {
   let traceRecorder: RuntimeTraceRecorder
@@ -86,7 +97,7 @@ enum RuntimeLaunchFoundationComposition {
       }
     let activityEventStore =
       inputs.core.activityEventStore
-      ?? ActivityEventStore(database: inputs.core.database)
+      ?? DiscardingActivityEventSink()
     let usageScoreCache = usageScoreCache(
       usageStore: usageStore,
       runtimeTraceRecorder: traceRecorder,

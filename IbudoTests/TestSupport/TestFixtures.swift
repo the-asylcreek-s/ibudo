@@ -143,14 +143,139 @@ enum SSHProfileActionFixture {
   }
 }
 
+/// Keeps activity events in memory, applying the same redaction and producer attribution the
+/// server applies. Newest first; no retention pruning.
+final class InMemoryActivityEventSink: ActivityEventSink, @unchecked Sendable {
+  private static let producerKeys: Set<String> = [
+    "producer_kind", "producer_instance", "owning_server", "epoch",
+  ]
+  private let producerInstance = UUID().uuidString
+  private let redactor = ActivityEventRedactor()
+  private let lock = NSLock()
+  private var records: [ActivityEventRecord] = []
+  private var submissionError: (any Error)?
+
+  /// Makes every later `submit` throw, to exercise write-failure handling.
+  func failSubmissions(with error: any Error) {
+    lock.withLock { submissionError = error }
+  }
+
+  @discardableResult
+  func append(_ draft: ActivityEventDraft) throws -> ActivityEventRecord {
+    try append([draft])[0]
+  }
+
+  @discardableResult
+  func append(_ drafts: [ActivityEventDraft]) throws -> [ActivityEventRecord] {
+    let appended = try drafts.map { draft -> ActivityEventRecord in
+      let sanitized = try redactor.sanitize(draft)
+      var metadata = sanitized.metadata.filter { !Self.producerKeys.contains($0.key) }
+      metadata["producer_kind"] = .string("client")
+      metadata["producer_instance"] = .string(producerInstance)
+      return ActivityEventRecord(draft: Self.draft(sanitized, metadata: metadata))
+    }
+    lock.withLock { records.append(contentsOf: appended) }
+    return appended
+  }
+
+  func event(id: String) -> ActivityEventRecord? {
+    lock.withLock { records.first { $0.draft.id == id } }
+  }
+
+  func recent(limit: Int, filter: ActivityEventFilter = ActivityEventFilter()) -> [ActivityEventRecord] {
+    guard limit > 0 else { return [] }
+    return Array(filtered(filter).prefix(limit))
+  }
+
+  func count(filter: ActivityEventFilter = ActivityEventFilter()) -> Int {
+    filtered(filter).count
+  }
+
+  func submit(_ draft: ActivityEventDraft) throws {
+    if let error = lock.withLock({ submissionError }) { throw error }
+    try append(draft)
+  }
+
+  func submitReclassification(
+    _ update: ActivityEventReclassification, keepingDisplayName: Bool
+  ) throws {
+    let update =
+      keepingDisplayName ? update.retainingDisplayName(from: event(id: update.eventID)) : update
+    guard let existing = event(id: update.eventID)?.draft,
+      existing.category == update.expectedCategory,
+      existing.metadata["producer_kind"] != .string("server")
+    else { throw ReclassificationError.rejected }
+    let attribution = existing.metadata.filter { Self.producerKeys.contains($0.key) }
+    let metadata = update.metadata.filter { !Self.producerKeys.contains($0.key) }
+      .merging(attribution) { _, old in old }
+    let draft = try redactor.sanitize(
+      ActivityEventDraft(
+        id: existing.id, occurredAt: existing.occurredAt, category: existing.category,
+        eventType: update.eventType, severity: update.severity, status: update.status,
+        summary: update.summary, message: update.message ?? existing.message,
+        actionID: existing.actionID, diagnosticCode: update.diagnosticCode,
+        recovery: update.recovery ?? existing.recovery,
+        durationMS: update.durationMS ?? existing.durationMS,
+        attentionState: existing.attentionState, context: existing.context,
+        metadata: metadata, traceID: existing.traceID, spanID: existing.spanID))
+    lock.withLock {
+      if let index = records.firstIndex(where: { $0.draft.id == existing.id }) {
+        records[index] = ActivityEventRecord(draft: draft)
+      }
+    }
+  }
+
+  func readEvent(id: String) async throws -> ActivityEventRecord? { event(id: id) }
+
+  func failedDiagnostics() async throws -> [FailedActivityDiagnosticsReport] {
+    recent(
+      limit: FailedActivityDiagnosticsReport.maximumCount,
+      filter: ActivityEventFilter(status: .failed)
+    ).map(FailedActivityDiagnosticsReport.init(event:))
+  }
+
+  func drain() async {}
+
+  private enum ReclassificationError: Error { case rejected }
+
+  private static func draft(
+    _ draft: ActivityEventDraft, metadata: [String: ActivityMetadataValue]
+  ) -> ActivityEventDraft {
+    ActivityEventDraft(
+      id: draft.id, occurredAt: draft.occurredAt, category: draft.category,
+      eventType: draft.eventType, severity: draft.severity, status: draft.status,
+      summary: draft.summary, message: draft.message, actionID: draft.actionID,
+      diagnosticCode: draft.diagnosticCode, recovery: draft.recovery,
+      durationMS: draft.durationMS, attentionState: draft.attentionState,
+      context: draft.context, metadata: metadata, traceID: draft.traceID, spanID: draft.spanID)
+  }
+
+  private func filtered(_ filter: ActivityEventFilter) -> [ActivityEventRecord] {
+    lock.withLock { records }.filter { record in
+      let draft = record.draft
+      return (filter.category.map { $0 == draft.category } ?? true)
+        && (filter.severity.map { $0 == draft.severity } ?? true)
+        && (filter.status.map { $0 == draft.status } ?? true)
+        && (filter.actionID.map { $0 == draft.actionID } ?? true)
+        && (filter.paneID.map { $0 == draft.context.paneID } ?? true)
+        && (filter.repoPath.map { $0 == draft.context.repoPath } ?? true)
+        && (filter.hostAlias.map { $0 == draft.context.hostAlias } ?? true)
+        && (filter.since.map { draft.occurredAt >= $0 } ?? true)
+        && (filter.until.map { draft.occurredAt <= $0 } ?? true)
+    }.sorted {
+      ($0.draft.occurredAt, $0.draft.id) > ($1.draft.occurredAt, $1.draft.id)
+    }
+  }
+}
+
 extension ActivityEventSink {
   func recent(limit: Int, filter: ActivityEventFilter = ActivityEventFilter()) throws
     -> [ActivityEventRecord]
   {
-    try XCTUnwrap(self as? ActivityEventStore).recent(limit: limit, filter: filter)
+    try XCTUnwrap(self as? InMemoryActivityEventSink).recent(limit: limit, filter: filter)
   }
 
   func count(filter: ActivityEventFilter = ActivityEventFilter()) throws -> Int {
-    try XCTUnwrap(self as? ActivityEventStore).count(filter: filter)
+    try XCTUnwrap(self as? InMemoryActivityEventSink).count(filter: filter)
   }
 }

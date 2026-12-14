@@ -120,91 +120,31 @@ final class SSHFilePasteTests: XCTestCase {
     }
   }
 
-  func testDirectoryAcknowledgementRejectsForeignPathsExtraOutputAndWrongTimestamp() throws {
-    let directory = "/tmp/ibudo-paste-20261012-120000-0123456789"
-    XCTAssertEqual(try SSHFilePasteTransfer.acknowledgedDirectory(Data((directory + "\n").utf8),
-      timestamp: "20261012-120000"), directory)
-    for output in [directory, directory + "\nnoise", directory + "/file\n", "/tmp/other\n"] {
-      XCTAssertThrowsError(try SSHFilePasteTransfer.acknowledgedDirectory(Data(output.utf8),
-        timestamp: "20261012-120000"))
-    }
-  }
-
-  func testBatchStreamsThroughBundledHelperPreservingNamesBytesAndKeepBoth() async throws {
+  func testPartialBatchFailureCleansDirectoryAndReportsTheCause() async throws {
     let root = try fixtureDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let destination = root.appendingPathComponent("destination")
-    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
-    let names = ["résumé with spaces.pdf", "quote'$().zip", "empty.bin"]
-    let contents = [Data(repeating: 42, count: 131_333), Data([0, 255, 10]), Data()]
-    let files = try zip(names, contents).map { name, data in
-      let url = root.appendingPathComponent(name)
-      try data.write(to: url)
-      return try SSHLocalUploadFile.capture(url)
-    }
-    let paths = try await SSHFilePasteTransfer.uploadBatch(files + [files[0]], directory: destination.path,
-      upload: { file in
-        try await SSHFileUploadTransfer.upload(file, destination: destination.path,
-          collisionPolicy: .keepBoth, handle: self.uploadHandle())
-      }, validate: {}, cleanup: { XCTFail("Successful batch must remain"); return true })
-    XCTAssertEqual(paths.map { ($0 as NSString).lastPathComponent }, names + ["résumé with spaces (1).pdf"])
-    for (path, expected) in zip(paths, contents + [contents[0]]) {
-      XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), expected)
-    }
-    for (file, expected) in zip(files, contents) {
-      XCTAssertEqual(try Data(contentsOf: file.url), expected)
-    }
-  }
-
-  func testPartialBatchSourceChangeCleansDirectoryAndNeverInsertsPaths() async throws {
-    let root = try fixtureDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let destination = root.appendingPathComponent("destination")
-    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
     let files = try ["first.pdf", "second.zip"].map { name in
       let url = root.appendingPathComponent(name)
       try Data([1]).write(to: url)
       return try SSHLocalUploadFile.capture(url)
     }
-    try Data([2, 3]).write(to: files[1].url)
-    let coordinator = SSHImagePasteCoordinator()
-    var events: [SSHImagePasteEvent] = []
     var uploaded = 0
-    coordinator.observer = { events.append($0) }
-    coordinator.enqueueFiles(origin: .init(paneContentID: "pane", processGeneration: .init(),
-      workspaceTabID: nil, windowID: nil), files: files,
-      clipboardMetadata: .init(offeredTypes: [], conversion: .originalFiles),
-      upload: { _ in
-        try await SSHFilePasteTransfer.uploadBatch(files, directory: destination.path,
-          upload: { file in
-            let result = try await SSHFileUploadTransfer.upload(file, destination: destination.path,
-              handle: self.uploadHandle())
-            uploaded += 1
-            return result
-          }, validate: {}, cleanup: {
-            do { try FileManager.default.removeItem(at: destination); return true } catch { return false }
-          })
-      }, cleanup: { _ in XCTFail("No complete batch was acknowledged"); return true },
-      isCurrent: { true }, deliver: { _ in XCTFail("Partial batch inserted"); return true })
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while events.last?.phase != .failed && ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
+    var cleaned = false
+    do {
+      _ = try await SSHFilePasteTransfer.uploadBatch(files, directory: "/tmp/batch",
+        upload: { file in
+          uploaded += 1
+          guard uploaded == 1 else { throw SSHFileUploadError.sourceChanged }
+          return .init(outcome: .uploaded, basename: file.url.lastPathComponent,
+            path: "/tmp/batch/" + file.url.lastPathComponent, bytes: file.size)
+        }, validate: {}, cleanup: { cleaned = true; return true })
+      XCTFail("A failed member must fail the batch")
+    } catch let failure as SSHFilePasteFailure {
+      XCTAssertEqual(SSHImagePasteTransfer.diagnosticCode(failure), "file_paste_sourceChanged")
+      XCTAssertFalse(failure.cleanupFailed)
     }
-    XCTAssertEqual(uploaded, 1)
-    XCTAssertEqual(events.last?.diagnosticCode, "file_paste_sourceChanged")
-    XCTAssertEqual(events.last?.remotePaths, [])
-    XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
-    XCTAssertEqual(try Data(contentsOf: files[0].url), Data([1]))
-    XCTAssertEqual(try Data(contentsOf: files[1].url), Data([2, 3]))
-  }
-
-  private func uploadHandle() async throws -> any SSHRemoteHelperStreamingHandle {
-    let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
-    return try await SSHCapabilityProcessAdapter().startStreamingForTesting(
-      executablePath: root.appending(path: "Ibudo/remote-helpers/bin/ibudo-remote/darwin-arm64/ibudo-remote").path,
-      arguments: ["internal-upload"], environment: ["PATH": "/usr/bin:/bin"],
-      identity: .init(paneContentID: "file-paste-test", generation: .init(), role: .upload))
+    XCTAssertEqual(uploaded, 2)
+    XCTAssertTrue(cleaned)
   }
 
   private func fixtureDirectory() throws -> URL {

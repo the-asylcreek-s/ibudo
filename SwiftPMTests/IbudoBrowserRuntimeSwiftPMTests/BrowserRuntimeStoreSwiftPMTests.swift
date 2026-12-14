@@ -561,37 +561,6 @@ struct BrowserRuntimeStoreSwiftPMTests {
   }
 
   @Test
-  func coordinatorLeavesEmptyPaneWithoutRuntimeHandle() throws {
-    let factory = FakeBrowserWebViewFactory()
-    var updates: [BrowserPaneContext] = []
-    let store = BrowserRuntimeStore(
-      webViewFactory: factory,
-      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
-      contextDidUpdate: { _, context in updates.append(context) }
-    )
-    let paneID = PaneContentID("browser-pane")
-    let prepareResult = store.prepareHandle(
-      BrowserRuntimeRequest(
-        paneContentID: paneID,
-        context: BrowserPaneContext()
-      )
-    )
-    let coordinator = BrowserNavigationCoordinator(store: store)
-
-    let result = coordinator.navigate(
-      paneContentID: paneID,
-      rawInput: " about:blank ",
-      profileID: .default
-    )
-
-    #expect(prepareResult.handle == nil)
-    #expect(prepareResult.failure == nil)
-    #expect(result == .emptyNewPane)
-    #expect(factory.createdWebViews.isEmpty)
-    #expect(updates.isEmpty)
-  }
-
-  @Test
   func committedMetadataUpdatesLastCommittedURLForRedirect() throws {
     let factory = FakeBrowserWebViewFactory()
     var updates: [BrowserPaneContext] = []

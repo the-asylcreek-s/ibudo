@@ -35,17 +35,16 @@ struct DatabaseSummaryStoreSwiftPMTests {
       )
     )
     let result = try bootstrapper.bootstrap()
-    let activityEventStore = ActivityEventStore(database: result.database)
-    _ = try activityEventStore.append(
-      ActivityEventDraft(
-        id: "event-1",
-        category: .system,
-        eventType: "system.test",
-        severity: .info,
-        status: .succeeded,
-        summary: "Test"
-      )
-    )
+    try await result.database.queue.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO activity_events (
+            id, occurred_at, category, event_type, severity, status, summary, attention_state,
+            metadata
+          ) VALUES ('event-1', '2026-06-05T10:00:00.000Z', 'system', 'system.test', 'info',
+            'succeeded', 'Test', 'none', '{}')
+          """)
+    }
 
     let summary = try await DatabaseSummaryStore(database: result.database)
       .diagnostics(recoveryState: .opened)

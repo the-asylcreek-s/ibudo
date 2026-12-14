@@ -125,7 +125,6 @@ private struct EmptyRuntimeSessionFactory: DiffRendererRuntimeSessionCreating {
 @MainActor
 private final class EmptyRuntimeSession: DiffRendererRuntimeSession {
   let hostView = NSView()
-  var contentProcessTerminationHandler: (@MainActor () -> Void)?
   var shouldSuspendRelease = false
   private var releaseContinuation: CheckedContinuation<Void, Never>?
   func render(_: DiffDocument, identity _: DiffRendererIdentity) async throws {}

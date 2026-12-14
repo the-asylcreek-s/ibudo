@@ -386,6 +386,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/tmp/ibudo-metadata",
@@ -422,6 +423,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(lineSink: { _ in }),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/tmp/ibudo-metadata",
@@ -518,6 +520,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
   func testFailedAutomaticNotificationAcknowledgementRestoresBadge() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in }, defaultTerminalCWD: "/tmp/ibudo-metadata",
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingMetadataTerminalRuntimeAdapter() })
     let pane = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first?.id)
@@ -621,6 +624,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/tmp/ibudo-metadata",
@@ -655,7 +659,7 @@ private final class TerminalMetadataCoordinatorHarness {
   let store: WorkspaceTabStore
   let registry: TerminalRuntimeRegistry
   let coordinator: TerminalMetadataCoordinator
-  let activityEventStore: ActivityEventStore?
+  let activityEventStore: InMemoryActivityEventSink?
   let statusStore = PaneStatusStore()
   private let traceCollector = TerminalMetadataTraceCollector()
   private let invalidationCollector = TerminalMetadataInvalidationCollector()
@@ -696,7 +700,7 @@ private final class TerminalMetadataCoordinatorHarness {
     registry = TerminalRuntimeRegistry(adapter: adapter)
     activityEventStore =
       includeActivityStore
-      ? ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+      ? InMemoryActivityEventSink()
       : nil
     let tab = try XCTUnwrap(store.tabs.first)
     let pane = try XCTUnwrap(tab.paneContents.first)
@@ -710,13 +714,14 @@ private final class TerminalMetadataCoordinatorHarness {
         )
       )
     } else if pane.kind == .sshTerminal {
-      _ = registry.prepareSSHTerminal(
-        SSHTerminalPreparationRequest(
+      _ = registry.prepareManagedSSHTerminal(
+        ManagedSSHTerminalPreparationRequest(
           workspaceTabID: tab.id,
           paneContentID: pane.id,
           paneIndex: pane.displayIndex,
           launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
-          argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["prod"])
+          resource: managedSSHTestResource(for: pane.id),
+          effectiveConfiguration: nil
         )
       )
     }
@@ -797,6 +802,7 @@ final class ProgramStatusFixture {
   init(isActive: Bool) async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in }, defaultTerminalCWD: "/tmp/ibudo-metadata",
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingMetadataTerminalRuntimeAdapter() })
     self.runtime = runtime
@@ -889,7 +895,7 @@ private final class TerminalMetadataInvalidationCollector {
 @MainActor
 private final class RecordingMetadataTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalMetadataReportingAdapter,
-  SSHTerminalRuntimeAdapter
+  ManagedSSHTerminalRuntimeAdapter
 {
   private let preparedState: TerminalRuntimeState
   var metadataHandler: TerminalMetadataHandler?
@@ -912,7 +918,9 @@ private final class RecordingMetadataTerminalRuntimeAdapter: TerminalRuntimeAdap
     return .prepared(request.paneContentID, state: preparedState)
   }
 
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
     handles.insert(request.paneContentID)
     guard preparedState != .running else {
       return .running(request.paneContentID)

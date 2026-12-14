@@ -1,7 +1,6 @@
 import IbudoAppShell
 import IbudoCore
 import IbudoDiagnostics
-import IbudoStorage
 import UserNotifications
 import XCTest
 
@@ -38,8 +37,8 @@ final class UploadActivityOwnerTests: XCTestCase {
                     trace: RuntimeTraceRecorder = RuntimeTraceRecorder(lineSink: { _ in }),
                     reveal: @escaping (UUID, UUID, UUID) -> Bool = { _, _, _ in false },
                     activity: @escaping (String?, String) -> Bool = { _, _ in true }) throws
-    -> (UploadActivityOwner, ActivityEventStore) {
-    let store = ActivityEventStore(database: try RuntimeLaunchBootstrapTests.migratedDatabase())
+    -> (UploadActivityOwner, InMemoryActivityEventSink) {
+    let store = InMemoryActivityEventSink()
     let owner = UploadActivityOwner(store: store, trace: trace,
       notifications: fake.service, resultIsVisible: { _, _ in visible }, reveal: reveal, revealActivity: activity)
     owner.bindNotifications()
@@ -239,7 +238,7 @@ final class UploadActivityOwnerTests: XCTestCase {
   }
 
   func testRetainedPathDigestRejectsAlteredBytesAndWrongOutcome() throws {
-    let store = ActivityEventStore(database: try RuntimeLaunchBootstrapTests.migratedDatabase())
+    let store = InMemoryActivityEventSink()
     var metadata = UploadedFileRetainedPath.metadata(path: "/remote/original.txt")
     metadata["upload_outcome"] = .string("uploaded")
     metadata["upload_remote_path"] = .string("/remote/changed.txt")
@@ -254,7 +253,7 @@ final class UploadActivityOwnerTests: XCTestCase {
   }
 
   func testRetainedPathRejectsRedactedTruncatedOrUnconfirmedValues() throws {
-    let store = ActivityEventStore(database: try RuntimeLaunchBootstrapTests.migratedDatabase())
+    let store = InMemoryActivityEventSink()
     for isLocal: Bool? in [nil, true, false] {
       for path in ["/remote/notes with space.txt", "/remote/token=supersecret.txt", "/remote/" + String(repeating: "x", count: 2100)] {
         var metadata = UploadedFileRetainedPath.metadata(path: path, destinationIsLocal: isLocal)

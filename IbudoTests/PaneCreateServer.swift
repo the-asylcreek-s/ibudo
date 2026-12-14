@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoTerminalRuntime
 import ObjectiveC
 import XCTest
 
@@ -557,13 +558,18 @@ extension IbudoRuntime {
   }
 
   /// Stands in for the server's `ssh.connect_profile`: the pane it makes arrives and is prepared, as
-  /// rendering does.
+  /// rendering does. Without an SSH service the owner's accepted connection is reported directly.
   @discardableResult
   func standInSSHServer(profile: SSHProfile) -> PaneCreateServer {
     let server = paneCreateServer
     server.sshProfile = profile
     server.onSSHPaneArrived = { [weak self] pane, tabID in
-      self?.terminalRuntimeBootstrap.prepare(pane, in: tabID)
+      guard let self else { return }
+      if self.terminalRuntimeBootstrap.managedSSHRuntime != nil {
+        self.terminalRuntimeBootstrap.prepare(pane, in: tabID)
+      } else {
+        try? self.terminalRuntimeRegistry.prepareManagedSSHPaneForTesting(pane, in: tabID)
+      }
     }
     return server
   }

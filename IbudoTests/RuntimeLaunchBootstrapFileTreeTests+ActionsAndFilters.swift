@@ -388,7 +388,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "readme".write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
-    let activityEventStore = ActivityEventStore(database: database)
+    let activityEventStore = InMemoryActivityEventSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,
       configuration: nil,
@@ -425,7 +425,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "readme".write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
-    let activityEventStore = ActivityEventStore(database: database)
+    let activityEventStore = InMemoryActivityEventSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,
       configuration: nil,

@@ -185,6 +185,9 @@ enum RuntimeLaunchBootstrap {
     sshCredentialRetrieve: SSHSecretInsertionCoordinator.Retrieval? = nil,
     sshSecretInsertionDiagnostics:
       @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
+    sshSecretDeliveryPreparerForTesting:
+      (@MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async ->
+        SSHSecretInsertionPreparedDelivery?)? = nil,
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -200,15 +203,6 @@ enum RuntimeLaunchBootstrap {
     workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
     defaultTerminalCWD: String = TerminalDefaultCWDResolver().defaultLocalCWD(),
     terminalRuntimeAdapterFactory: TerminalRuntimeAdapterFactory? = nil,
-    sshRemoteCapabilityRuntimeFactory:
-      @escaping @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)? = {
-        Bundle.main.bundleURL.pathExtension == "app"
-          ? SSHRemoteCapabilityRuntimeCoordinator(
-            bundleRootURL: (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
-              .appending(path: "remote-helpers", directoryHint: .isDirectory)
-          )
-          : nil
-      },
     terminalMetadataProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     terminalMetadataVisiblePaneSync:
@@ -342,7 +336,6 @@ enum RuntimeLaunchBootstrap {
       terminal: RuntimeLaunchInputs.Terminal(
         defaultCWD: defaultTerminalCWD,
         adapterFactory: terminalRuntimeAdapterFactory,
-        sshRemoteCapabilityRuntimeFactory: sshRemoteCapabilityRuntimeFactory,
         metadataProjectionInvalidationObserver:
           terminalMetadataProjectionInvalidationObserver,
         metadataVisiblePaneSync: terminalMetadataVisiblePaneSync
@@ -452,7 +445,8 @@ enum RuntimeLaunchBootstrap {
           Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
             .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
         },
-        secretInsertionDiagnostics: sshSecretInsertionDiagnostics
+        secretInsertionDiagnostics: sshSecretInsertionDiagnostics,
+        secretDeliveryPreparerForTesting: sshSecretDeliveryPreparerForTesting
       )
     )
     return try RuntimeLaunchComposition.runtime(inputs: inputs)
@@ -508,30 +502,6 @@ extension RuntimeLaunchBootstrap {
   nonisolated static func isMainWindowSSHImportContext(_ context: ActionContextSnapshot) -> Bool {
     guard let focusedWindowID = context.focusedWindowID else { return false }
     return focusedWindowID == "main-window" || Int(focusedWindowID) != nil
-  }
-
-  nonisolated static func makeSSHImportConfirmation(store: SSHProfileStore)
-    -> SSHImportProfileConfirmation
-  {
-    { profiles in
-      guard !profiles.isEmpty else { return .succeeded(importedCount: 0) }
-      let work = Task.detached(priority: nil) {
-        try Task.checkCancellation()
-        return try store.insertImportedCandidates(profiles)
-      }
-      do {
-        let imported = try await withTaskCancellationHandler {
-          try await work.value
-        } onCancel: {
-          work.cancel()
-        }
-        return .succeeded(importedCount: imported.count)
-      } catch is CancellationError {
-        return .cancelled
-      } catch {
-        return .failure(.confirmationFailed)
-      }
-    }
   }
 
   static func recordSSHImportDiagnostic(

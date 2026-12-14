@@ -567,7 +567,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       .blocked)
 
     let second = try makeProductionReconciliationRuntime(
-      database: database, directory: directory, runner: runner, localBinding: localBinding)
+      database: database, directory: directory, runner: runner, localBinding: localBinding,
+      activityEventStore: first.activityEventStore)
     await second.reconcileGitFocusedRepoRuntime()
     let restored = await second.gitHubWorkflowCoordinator.waitUntilRestored()
     XCTAssertTrue(restored)

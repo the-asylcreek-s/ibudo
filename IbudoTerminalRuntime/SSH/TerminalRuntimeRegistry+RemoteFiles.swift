@@ -167,30 +167,12 @@ extension TerminalRuntimeRegistry {
         projectionRevision: projectionRevision, capturedPreview: capturedPreview,
         selectedSource: selectedSource)
       do {
-        let response: SSHRemoteFilesResponse
-        if let resource = binding.managedResource {
-          guard let managedSSHFilesRequest, let sessionID = target.remoteCapabilitySessionID else {
-            throw SSHRemoteFilesError.unavailable
-          }
-          let frame = try await managedSSHFilesRequest(
-            resource, sessionID, JSONEncoder().encode(request))
-          response = try SSHRemoteFilesResponse.decode(frame: frame, for: request)
-        } else {
-          guard let runtime = sshRemoteCapabilityRuntime as? any SSHRemoteFilesRuntimeManaging
-          else {
-            throw SSHRemoteFilesError.unavailable
-          }
-          if let root = capturedPreview?.sourceIdentity.capturedRoot {
-            response = try await runtime.readCapturedRemoteFiles(
-              target: target, request: request, root: root,
-              processGeneration: binding.processGeneration,
-              launchIdentity: binding.launchIdentity)
-          } else {
-            response = try await runtime.readRemoteFiles(
-              target: target, request: request, processGeneration: binding.processGeneration,
-              launchIdentity: binding.launchIdentity)
-          }
-        }
+        guard let resource = binding.managedResource, let managedSSHFilesRequest,
+          let sessionID = target.remoteCapabilitySessionID
+        else { throw SSHRemoteFilesError.unavailable }
+        let frame = try await managedSSHFilesRequest(
+          resource, sessionID, JSONEncoder().encode(request))
+        let response = try SSHRemoteFilesResponse.decode(frame: frame, for: request)
         try validateRemoteFiles(
           target, request: request, binding: binding, focusRevision: focusRevision,
           projectionRevision: projectionRevision, capturedPreview: capturedPreview,
@@ -298,7 +280,7 @@ extension TerminalRuntimeRegistry {
           600_000,
           max(
             0,
-            SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(since: started)))),
+            SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: started)))),
     ]
     if let error {
       switch error {

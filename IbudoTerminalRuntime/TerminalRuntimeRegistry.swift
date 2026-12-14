@@ -16,12 +16,6 @@ struct PendingFocusIntent {
   var yieldsToTextInput = false
 }
 
-struct PendingSSHRemoteCWDTransition {
-  let transition: SSHRemoteCWDStoreTransition
-  let binding: SSHRemoteCWDProcessBinding
-  let generation: SSHCapabilityConnectionGeneration
-}
-
 @MainActor
 public final class TerminalRuntimeRegistry {
   internal let imagePasteCoordinator = SSHImagePasteCoordinator()
@@ -29,12 +23,10 @@ public final class TerminalRuntimeRegistry {
   internal let pasteboard: TerminalPasteboard
   internal let traceRecorder: TerminalRuntimeTraceRecorder?
   internal let sshProcessLifecycleStore = SSHProcessLifecycleStore()
-  internal let sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?
   internal var sshRemoteCWDBindings: [PaneContentID: SSHRemoteCWDProcessBinding] = [:]
   internal var sshRemoteCapabilityGenerations: [PaneContentID: SSHCapabilityConnectionGeneration] =
     [:]
   internal var sshStartupProgressSnapshots: [PaneContentID: SSHStartupProgress] = [:]
-  internal var sshStartupDeadlineTasks: [PaneContentID: Task<Void, Never>] = [:]
   internal var sshStartupProgressHandler: (@MainActor (PaneContentID, SSHStartupProgress) -> Void)?
   internal var sshRemoteCapabilitySnapshots: [PaneContentID: SSHRemoteCapabilitySnapshot] = [:]
   internal var pendingRemoteToolSnapshots:
@@ -45,13 +37,10 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolPublicationRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolSnapshots: [PaneContentID: RemoteToolProviderSnapshot] = [:]
-  internal var remoteCommentHandler:
-    (@MainActor (RemoteNvimCommentRequest) async -> RemoteNvimCommentResult)?
   internal var remoteToolTransitionHandler:
     (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
   internal var sshRemoteCWDTransitionRevisions: [PaneContentID: UInt64] = [:]
-  internal var pendingSSHRemoteCWDTransitions: [PaneContentID: PendingSSHRemoteCWDTransition] = [:]
   internal var remoteToolDiagnosticHistory = RemoteToolDiagnosticHistory()
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
@@ -90,12 +79,10 @@ public final class TerminalRuntimeRegistry {
 
   public init(
     adapter: TerminalRuntimeAdapter,
-    sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)? = nil,
     pasteboard: NSPasteboard = .general,
     traceRecorder: TerminalRuntimeTraceRecorder? = nil
   ) {
     self.adapter = adapter
-    self.sshRemoteCapabilityRuntime = sshRemoteCapabilityRuntime
     self.pasteboard = AppKitTerminalPasteboard(pasteboard: pasteboard)
     self.traceRecorder = traceRecorder
     bindSSHProcessLifecycleStore()
@@ -109,7 +96,6 @@ public final class TerminalRuntimeRegistry {
         failureCode: failureCode
       )
     }
-    bindSSHProcessEvidenceHandler()
     bindAdapterObservedFocusHandler()
     bindAdapterMetadataHandler()
     bindImagePasteInput()
@@ -146,12 +132,10 @@ public final class TerminalRuntimeRegistry {
   public init(
     adapter: TerminalRuntimeAdapter,
     pasteboard: TerminalPasteboard,
-    sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)? = nil,
     traceRecorder: TerminalRuntimeTraceRecorder? = nil
   ) {
     self.adapter = adapter
     self.pasteboard = pasteboard
-    self.sshRemoteCapabilityRuntime = sshRemoteCapabilityRuntime
     self.traceRecorder = traceRecorder
     bindSSHProcessLifecycleStore()
     bindProcessExitHandler { [weak self] paneContentID, report in
@@ -164,7 +148,6 @@ public final class TerminalRuntimeRegistry {
         failureCode: failureCode
       )
     }
-    bindSSHProcessEvidenceHandler()
     bindAdapterObservedFocusHandler()
     bindAdapterMetadataHandler()
     bindImagePasteInput()
@@ -200,42 +183,8 @@ public final class TerminalRuntimeRegistry {
     sshProcessLifecycleStore.snapshot(for: paneContentID)
   }
 
-  @discardableResult
-  public func recordSSHProcessExit(
-    _ paneContentID: PaneContentID,
-    report: TerminalProcessExitReport
-  ) -> Bool {
-    guard managedSSHResource(for: paneContentID) == nil,
-      let snapshot = sshProcessLifecycleStore.snapshot(for: paneContentID) else {
-      return false
-    }
-    return sshProcessLifecycleStore.apply(
-      .exited(
-        status: report.status,
-        runtimeDurationNanos: report.runtimeDurationNanos
-      ),
-      paneContentID: paneContentID,
-      generation: snapshot.generation
-    ) != nil
-  }
-
-  internal func bindSSHProcessEvidenceHandler() {
-    guard let evidenceAdapter = adapter as? SSHProcessEvidenceReportingAdapter else {
-      return
-    }
-    evidenceAdapter.sshProcessEvidenceHandler = { [weak self] paneContentID, generation, evidence in
-      guard self?.managedSSHResource(for: paneContentID) == nil else { return }
-      self?.sshProcessLifecycleStore.apply(
-        evidence,
-        paneContentID: paneContentID,
-        generation: generation
-      )
-    }
-  }
-
   internal func bindSSHProcessLifecycleStore() {
     sshProcessLifecycleStore.transitionHandler = { [weak self] paneContentID, snapshot in
-      self?.updateSSHStartupProcess(snapshot, for: paneContentID)
       self?.recordSSHProcessTransition(paneContentID, snapshot: snapshot)
       self?.sshProcessTransitionHandler?(paneContentID, snapshot)
       switch snapshot.state {
@@ -411,131 +360,6 @@ public final class TerminalRuntimeRegistry {
         .init(code: .terminalRuntimeUnavailable, paneContentID: result.paneContentID)
       )
     }
-  }
-
-  public func prepareSSHTerminal(
-    _ request: SSHTerminalPreparationRequest
-  ) -> TerminalPrepareResult {
-    if let entry = entries[request.paneContentID], entry.state != .destroyed {
-      return entry.prepareResult
-    }
-
-    if let serverAdapter = adapter as? GhosttyTerminalRuntimeAdapter,
-      !serverAdapter.serverConnection.isLocal
-    {
-      // Even discarding an SSHOwnedConnection runs the viewer's ssh executable.
-      let result = TerminalPrepareResult(
-        handleID: request.paneContentID, paneContentID: request.paneContentID,
-        state: .failed, failureCode: .terminalRuntimeUnavailable)
-      entries[request.paneContentID] = Entry(
-        paneContentID: request.paneContentID, state: .failed, workspaceTabID: request.workspaceTabID,
-        failureCode: .terminalRuntimeUnavailable, prepareResult: result, isSSH: true)
-      return result
-    }
-
-    entries[request.paneContentID] = Entry(
-      paneContentID: request.paneContentID,
-      state: .recorded,
-      workspaceTabID: request.workspaceTabID,
-      isSSH: true
-    )
-    endSSHProcessRemoteCapability(for: request.paneContentID)
-    let processSnapshot = sshProcessLifecycleStore.beginGeneration(for: request.paneContentID)
-    let ownedConnection: SSHOwnedConnection?
-    do {
-      if case .profile = request.launchIdentity {
-        ownedConnection = try SSHOwnedConnection(base: request.argv)
-      } else {
-        ownedConnection = nil
-      }
-    } catch {
-      sshProcessLifecycleStore.apply(
-        .launchFailed(.factorySetupFailed), paneContentID: request.paneContentID,
-        generation: processSnapshot.generation)
-      let result = TerminalPrepareResult(
-        handleID: request.paneContentID, paneContentID: request.paneContentID,
-        state: .failed, failureCode: .terminalRuntimeUnavailable)
-      entries[request.paneContentID]?.state = .failed
-      entries[request.paneContentID]?.prepareResult = result
-      return result
-    }
-    let channel = SSHRemoteCWDChannel()
-    let binding = SSHRemoteCWDProcessBinding(
-      processGeneration: processSnapshot.generation,
-      channel: channel,
-      launchIdentity: request.launchIdentity,
-      capabilityEnvironment: SSHTerminalLaunchRequest.environmentWithoutRemoteCWDChannel(
-        request.environment
-      ),
-      ownedConnection: ownedConnection
-    )
-    sshRemoteCWDBindings[request.paneContentID] = binding
-    beginSSHStartupProgress(for: request.paneContentID, binding: binding)
-    let generationRequest = SSHTerminalLaunchRequest(
-      preparation: request,
-      generation: processSnapshot.generation,
-      remoteCWDChannel: channel,
-      ownedConnection: ownedConnection,
-      helperDigests: sshRemoteCapabilityRuntime?.bundledHelperDigests ?? []
-    )
-
-    let adapterResult =
-      (adapter as? SSHTerminalRuntimeAdapter)?.prepareSSHTerminal(generationRequest)
-      ?? .failed(
-        TerminalRuntimeFailure(
-          code: .terminalRuntimeUnavailable,
-          paneContentID: request.paneContentID
-        ))
-    let prepareResult: TerminalPrepareResult
-
-    switch adapterResult {
-    case .running(let paneContentID):
-      prepareResult = preparedResult(
-        paneContentID,
-        state: .running,
-        requestedPaneContentID: request.paneContentID
-      )
-    case .prepared(let paneContentID, let state):
-      prepareResult = preparedResult(
-        paneContentID,
-        state: state,
-        requestedPaneContentID: request.paneContentID
-      )
-    case .failed(let failure):
-      let failureCode =
-        failure.paneContentID == request.paneContentID
-        ? failure.code
-        : TerminalRuntimeFailureCode.terminalHandleMismatch
-      prepareResult = TerminalPrepareResult(
-        handleID: request.paneContentID,
-        paneContentID: request.paneContentID,
-        state: .failed,
-        failureCode: failureCode
-      )
-    }
-
-    if var entry = entries[request.paneContentID] {
-      entry.state = prepareResult.state
-      entry.failureCode = prepareResult.failureCode
-      entry.prepareResult = prepareResult
-      entries[request.paneContentID] = entry
-    }
-
-    if prepareResult.state == .failed {
-      endSSHProcessRemoteCapability(for: request.paneContentID)
-      sshProcessLifecycleStore.apply(
-        .launchFailed(.runtimeUnavailable),
-        paneContentID: request.paneContentID,
-        generation: processSnapshot.generation
-      )
-    } else if let acceptedProcess = sshProcessLifecycleStore.snapshot(
-      for: request.paneContentID
-    ), acceptedProcess.state == .launching || acceptedProcess.state == .running {
-      startSSHRemoteCapability(for: request.paneContentID, binding: binding)
-    }
-    recordSurfaceLifecycle(for: request.paneContentID)
-
-    return prepareResult
   }
 
   public func hostView(for paneContentID: PaneContentID) -> NSView {

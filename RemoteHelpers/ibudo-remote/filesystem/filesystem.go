@@ -18,4 +18,3 @@ func Search(ctx context.Context, path string, count, depth, milliseconds int) (S
 	return remotefs.LocalSearch(ctx, path, count, depth, milliseconds)
 }
 func Resolve(root, path string) (string, string, error) { return remotefs.LocalPath(root, path) }
-func NoiseName(name string) bool                        { return remotefs.LocalNoiseName(name) }

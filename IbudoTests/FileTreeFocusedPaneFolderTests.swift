@@ -259,7 +259,7 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
     let physical = try XCTUnwrap(realpath(real.path, nil).map { String(cString: $0) })
 
     let diffRecord = localDiff(root: link.path)
-    let store = FileTreeRuntimeStore(traceRecorder: nil)
+    let store = FileTreeRuntimeStore(loader: FilesRuntimeServices.localFixture.tree, traceRecorder: nil)
     store.configurePanes { id in id == diffRecord.id ? diffRecord : nil }
     let atDiff = context(selected: pane(diffRecord), last: nil)
     await reconcile(store, atDiff)
@@ -279,7 +279,7 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
     XCTAssertEqual(location.path, physical + "/a.md")
     XCTAssertEqual(location.rootPath, physical)
 
-    let loaded = await LocalFilePreviewService().load(
+    let loaded = await FilesRuntimeServices.localFixture.preview(
       FilePreviewRuntimeLoadRequest(
         requestID: "request-1",
         identity: FilePreviewRequestIdentity(
@@ -488,11 +488,11 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
       let coordinator = FilesRuntimeCoordinator(
         workspaceStore: workspaceStore,
         filePreviewRuntimeStore: FilePreviewRuntimeStore(
-          loader: { await LocalFilePreviewService().load($0) }, traceRecorder: nil),
+          loader: { await FilesRuntimeServices.localFixture.preview($0) }, traceRecorder: nil),
         fileTreeRuntimeStore: store,
         fileSearchRuntimeStore: FileSearchRuntimeStore(
           indexStore: FileSearchIndexStore(database: try StorageTestFixture.migratedDatabase()),
-          traceRecorder: nil),
+          rebuildIndex: FilesRuntimeServices.localFixture.index, traceRecorder: nil),
         fileWatchRefreshCoordinator: FileWatchRefreshCoordinator(
           startWatching: { _ in fatalError("Remote trees are not watched") },
           treeRefresh: { _, _ in false }, previewRefresh: { _ in false }))

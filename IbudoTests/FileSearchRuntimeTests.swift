@@ -35,7 +35,8 @@ final class FileSearchRuntimeTests: XCTestCase {
     )
     try indexStore.replaceRecords(
       root: root, generation: root.indexGeneration, records: [cachedRecord])
-    let store = FileSearchRuntimeStore(indexStore: indexStore, traceRecorder: nil)
+    let store = FileSearchRuntimeStore(
+      indexStore: indexStore, rebuildIndex: FilesRuntimeServices.localFixture.index, traceRecorder: nil)
 
     await store.reconcileAndRequestIndex(
       context: actionContext(),

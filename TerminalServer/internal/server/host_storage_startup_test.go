@@ -202,15 +202,16 @@ func startupLayout(t *testing.T, h *hostServices) sessionReadResult {
 	return result
 }
 
+// swiftNativeFixture is a frozen Swift-native storage fixture; see testdata/swift-native/README.md.
+func swiftNativeFixture(name string) string {
+	return filepath.Join("..", "..", "testdata", "swift-native", name)
+}
+
 func copyV12ForStartup(t *testing.T) (string, string) {
 	t.Helper()
-	source := os.Getenv("IBUDO_STORAGE_INTEROP_FIXTURE")
-	if source == "" {
-		t.Skip("requires native startup fixture")
-	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.sqlite")
-	if err := os.WriteFile(path, readStartupFile(t, source), 0600); err != nil {
+	if err := os.WriteFile(path, readStartupFile(t, swiftNativeFixture("server.v12.sqlite")), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return dir, path

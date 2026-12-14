@@ -723,28 +723,6 @@ struct PerServerConnectionTests {
     #expect(try await readFrame(listFD) == nil)
     withExtendedLifetime(session) {}
   }
-
-  @MainActor
-  @Test func forwardedRuntimeRefusesViewerOwnedSSHProcessBeforeCreatingAGeneration() {
-    let endpoint = ServerConnection.Forwarded(
-      socketPath: "/nonexistent/ibudo-forward-test.sock", pinnedServerID: "server")
-    let adapter = GhosttyTerminalRuntimeAdapter(
-      serverConnection: .forwarded(endpoint), makeServerStatusView: { _, _, _ in NSView() })
-    let request = SSHTerminalLaunchRequest(
-      workspaceTabID: "tab", paneContentID: "pane", paneIndex: 0,
-      launchIdentity: .testProfile(address: "example.com"),
-      argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
-      generation: SSHProcessGeneration())
-    #expect(adapter.prepareSSHTerminal(request) == .failed(TerminalRuntimeFailure(
-      code: .terminalRuntimeUnavailable, paneContentID: "pane")))
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
-    let result = registry.prepareSSHTerminal(SSHTerminalPreparationRequest(
-      workspaceTabID: request.workspaceTabID, paneContentID: request.paneContentID,
-      paneIndex: request.paneIndex, launchIdentity: request.launchIdentity, argv: request.argv))
-    #expect(result.state == .failed)
-    #expect(result.failureCode == .terminalRuntimeUnavailable)
-    #expect(registry.sshProcessSnapshot(for: request.paneContentID) == nil)
-  }
 }
 
 struct ForwardedPeer {

@@ -3,7 +3,6 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoStorage
 @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import XCTest
 
@@ -314,7 +313,7 @@ extension LocalControlEndpointTests {
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       })
     var failures: [LocalControlResponse] = []
-    let activityStore = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let activityStore = InMemoryActivityEventSink()
     endpoint.nvimLifecycle.commentFailure = { request, response in
       failures.append(response)
       NvimCommentActivityRecorder.recordLocalFailure(

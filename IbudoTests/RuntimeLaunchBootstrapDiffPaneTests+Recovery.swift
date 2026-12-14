@@ -38,40 +38,6 @@ extension RuntimeLaunchBootstrapDiffPaneTests {
           && $0.diagnosticCode == "git_diff_refresh_failed"
       })
   }
-
-  func testContentTerminationDuringRenderAcceptsRecoveredSnapshotAuthority() async throws {
-    let harness = DiffPaneRuntimeHarness()
-    harness.sessionFactory.suspendNextCreatedSessionRender = true
-    let model = harness.makeModel(repoRoot: "/captured/repo", selectedFile: "One.swift")
-    defer {
-      model.cancel()
-      harness.cancelAll()
-    }
-
-    model.load()
-    await harness.waitForAcquisitionCount(1)
-    let snapshot = harness.snapshot(
-      generation: 1, paths: ["One.swift"], includeStageAction: true)
-    harness.completeNext(with: snapshot)
-    await harness.sessionFactory.waitForSessionCount(1)
-    let originalSession = try XCTUnwrap(harness.sessionFactory.sessions.first)
-    await originalSession.waitUntilRenderSuspends()
-
-    originalSession.terminateContentProcess()
-    await harness.sessionFactory.waitForSessionCount(2)
-    let recoveredSession = harness.sessionFactory.sessions[1]
-    while recoveredSession.renderedDocuments.isEmpty { await Task.yield() }
-    originalSession.failSuspendedRender(DiffRendererBridgeError.superseded)
-    await harness.waitUntil { model.presentationState == .ready }
-
-    XCTAssertEqual(model.lastSafeDocument?.documentID, snapshot.document.documentID)
-    XCTAssertEqual(model.lastSafeDocument?.generation, snapshot.document.generation)
-    XCTAssertEqual(
-      model.lastSafeDocument?.fileRail?.selectedPath,
-      try XCTUnwrap(RepositoryRelativePath("One.swift")))
-    XCTAssertNotNil(
-      model.fileAction(try XCTUnwrap(snapshot.document.fileRail?.rows[0].stageActionID)))
-  }
 }
 
 @MainActor
@@ -102,7 +68,6 @@ final class DiffPaneRuntimeSessionFactory: DiffRendererRuntimeSessionCreating {
 @MainActor
 final class DiffPaneRuntimeSession: DiffRendererRuntimeSession {
   let hostView = NSView()
-  var contentProcessTerminationHandler: (@MainActor () -> Void)?
   private(set) var renderedDocuments: [DiffDocument] = []
   private(set) var renderedIdentities: [DiffRendererIdentity] = []
   private(set) var diffPaneUpdates: [DiffDocument] = []
@@ -160,10 +125,6 @@ final class DiffPaneRuntimeSession: DiffRendererRuntimeSession {
   func waitUntilRenderSuspends() async {
     while renderContinuation == nil { await Task.yield() }
   }
-  func failSuspendedRender(_ error: Error) {
-    renderContinuation?.resume(throwing: error)
-    renderContinuation = nil
-  }
   func resumeSuspendedRender() {
     renderContinuation?.resume()
     renderContinuation = nil
@@ -176,7 +137,6 @@ final class DiffPaneRuntimeSession: DiffRendererRuntimeSession {
     diffPaneUpdateContinuation?.resume()
     diffPaneUpdateContinuation = nil
   }
-  func terminateContentProcess() { contentProcessTerminationHandler?() }
   func setVisible(_: Bool) {}
   func focus() -> DiffRendererFocusOutcome { .focused }
   func release() async {}

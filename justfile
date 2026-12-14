@@ -47,7 +47,7 @@ terminal-server-test: terminal-server-build
 terminal-server-test-signed-owner:
     IBUDO_SIGNED_OWNER_ACCEPTANCE=1 ./scripts/build-terminal-server.sh go test -race -count=1 -v ./internal/server -run 'TestHostPeerSignedOwner$'
 
-# Swift exports the native fixtures; the Go server must read them identically.
+# Go reads the frozen Swift-native fixtures in TerminalServer/testdata/swift-native; Swift still exports the SSH import previews (IBD-646).
 terminal-server-interop-test: terminal-server-build
     #!/usr/bin/env sh
     set -eu
@@ -60,27 +60,17 @@ terminal-server-interop-test: terminal-server-build
     fw="$dev/Platforms/MacOSX.platform/Developer/Library/Frameworks"
     lib="$dev/Platforms/MacOSX.platform/Developer/usr/lib"
     bin="$(swift build --show-bin-path)"
-    if [ -x "$helper" ] && [ -d "$bin/IbudoStorageSwiftPMTests.xctest" ] && [ -d "$bin/IbudoServicesSwiftPMTests.xctest" ]; then
-      IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
-        "$helper" --test-bundle-path "$bin/IbudoStorageSwiftPMTests.xctest/Contents/MacOS/IbudoStorageSwiftPMTests" --testing-library swift-testing --filter 'DatabaseServerInteropSwiftPMTests/exportNativeFixture' &
-      p1=$!
+    if [ -x "$helper" ] && [ -d "$bin/IbudoServicesSwiftPMTests.xctest" ]; then
       IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
-        "$helper" --test-bundle-path "$bin/IbudoServicesSwiftPMTests.xctest/Contents/MacOS/IbudoServicesSwiftPMTests" --testing-library swift-testing --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews' &
-      p2=$!
-      wait "$p1"
-      wait "$p2"
+        "$helper" --test-bundle-path "$bin/IbudoServicesSwiftPMTests.xctest/Contents/MacOS/IbudoServicesSwiftPMTests" --testing-library swift-testing --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
     else
-      IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" swift test --skip-build --filter 'DatabaseServerInteropSwiftPMTests/exportNativeFixture|OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
+      IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" swift test --skip-build --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
     fi
-    IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -run '^(TestSSH(Exchange|Import|Profile|Credential|Arguments|Favorite|Recovery|InvalidProfile|UUID|Individual|Slave)|TestSessionNativeInterop$|TestHostStorage(AdoptsNative|Refuses|FreshSchema)|TestStorageNativeSchemaInterop$)' ./internal/server ./internal/sshprofile > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
-    if grep -E 'requires native|not exported' "$dir/go-test.log"; then exit 1; fi
+    IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -run '^(TestSSH(Exchange|Import|Profile|Credential|Arguments|Favorite|Recovery|InvalidProfile|UUID|Individual|Slave)|TestSessionNativeInterop$|TestHostStorage(AdoptsNative|Refuses|FreshSchema)|TestStorageNativeSchemaInterop$)' ./internal/server ./internal/sshprofile > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
+    if grep -E 'not exported' "$dir/go-test.log"; then exit 1; fi
+    # TestSSHCredentialFixtureProcess skips by design outside its helper-process run.
+    if grep -E '^--- SKIP' "$dir/go-test.log" | grep -v 'TestSSHCredentialFixtureProcess'; then exit 1; fi
     grep -cE '^--- PASS' "$dir/go-test.log"
-    if [ -x "$helper" ] && [ -d "$bin/IbudoStorageSwiftPMTests.xctest" ]; then
-      IBUDO_SESSION_INTEROP_RESULT="$dir/server.sqlite.session.json" IBUDO_SESSION_INTEROP_DATABASE="$dir/server.sqlite.session.sqlite" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
-        "$helper" --test-bundle-path "$bin/IbudoStorageSwiftPMTests.xctest/Contents/MacOS/IbudoStorageSwiftPMTests" --testing-library swift-testing --filter 'SessionServerInteropSwiftPMTests'
-    else
-      IBUDO_SESSION_INTEROP_RESULT="$dir/server.sqlite.session.json" IBUDO_SESSION_INTEROP_DATABASE="$dir/server.sqlite.session.sqlite" swift test --skip-build --filter 'SessionServerInteropSwiftPMTests'
-    fi
 
 # Standalone public-API checks; binary snapshots are not the native client's wire format.
 terminal-server-vt1-probe: terminal-server-build
@@ -211,15 +201,6 @@ component-test: generate
 environment-test: generate
     xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
-ssh-remote-capability-acceptance-test: generate
-    IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityOpenSSHAcceptanceTests -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests
-
-ssh-remote-cwd-acceptance-test: generate
-    IBUDO_SSH_REMOTE_CWD_ACCEPTANCE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/SSHRemoteCWDOpenSSHAcceptanceTests
-
-file-watch-smoke-test: generate
-    IBUDO_REAL_FILE_WATCHER_SMOKE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/FileWatchProductionSmokeTests
-
 integration-test: generate
     xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -test-timeouts-enabled YES
 
@@ -248,66 +229,6 @@ ssh-credential-keychain-protected-add: generate
     cleanup
     trap - EXIT HUP INT TERM
     test ! -e "$acceptance_root"
-
-ssh-secret-insertion-acceptance: generate
-    #!/usr/bin/env sh
-    set -eu
-    development_team="${IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM:-}"
-    if [ -z "$development_team" ]; then
-      echo "IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM is required" >&2
-      exit 1
-    fi
-    acceptance_parent="${TMPDIR:-/private/tmp}"
-    acceptance_root="$(mktemp -d "${acceptance_parent%/}/ibudo-ssh-credential-acceptance.XXXXXX")"
-    case "$acceptance_root" in
-      "${acceptance_parent%/}/ibudo-ssh-credential-acceptance."*) ;;
-      *) echo "Refusing unsafe acceptance root" >&2; exit 1 ;;
-    esac
-    cleanup() {
-      case "$acceptance_root" in
-        "${acceptance_parent%/}/ibudo-ssh-credential-acceptance."*) rm -rf -- "$acceptance_root" ;;
-        *) echo "Refusing unsafe acceptance cleanup" >&2; exit 1 ;;
-      esac
-    }
-    trap cleanup EXIT HUP INT TERM
-    IBUDO_SSH_CREDENTIAL_PROTECTED_ADD=1 IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE=1 IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT="$acceptance_root" IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM="$development_team" xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' -allowProvisioningUpdates DEVELOPMENT_TEAM="$development_team" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoIntegrationTests/SSHSecretInsertionSignedHostAcceptanceTests/testProtectedRetrievalReachesProductionComposedProfilePTYAndRealRaceFailsClosed
-    cleanup
-    trap - EXIT HUP INT TERM
-    test ! -e "$acceptance_root"
-
-ssh-secret-insertion-ui-evidence: build-debug-app
-    #!/usr/bin/env sh
-    set -eu
-    evidence_outcome="${IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_OUTCOME:-success}"
-    case "$evidence_outcome" in
-      success|unavailable|cancelled|denied|missing|locked|delayed_success|delivery_failed|delivery_partial) ;;
-      *) echo "Unsupported IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_OUTCOME: $evidence_outcome" >&2; exit 1 ;;
-    esac
-    evidence_keymap="${IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_KEYMAP:-0}"
-    case "$evidence_keymap" in
-      0|1) ;;
-      *) echo "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_KEYMAP must be 0 or 1" >&2; exit 1 ;;
-    esac
-    evidence_parent="${TMPDIR:-/private/tmp}"
-    evidence_root="$(mktemp -d "${evidence_parent%/}/ibudo-ssh-credential-acceptance.XXXXXX")"
-    case "$evidence_root" in
-      "${evidence_parent%/}/ibudo-ssh-credential-acceptance."*) ;;
-      *) echo "Refusing unsafe evidence root" >&2; exit 1 ;;
-    esac
-    cleanup() {
-      case "$evidence_root" in
-        "${evidence_parent%/}/ibudo-ssh-credential-acceptance."*) rm -rf -- "$evidence_root" ;;
-        *) echo "Refusing unsafe evidence cleanup" >&2; exit 1 ;;
-      esac
-    }
-    trap cleanup EXIT HUP INT TERM
-    target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{debug_scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
-    app_executable="$target_build_dir/IbudoDebug.app/Contents/MacOS/IbudoDebug"
-    test -x "$app_executable"
-    IBUDO_SSH_CREDENTIAL_PROTECTED_ADD=1 IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT="$evidence_root" IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE=1 IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_OUTCOME="$evidence_outcome" IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_KEYMAP="$evidence_keymap" "$app_executable"
-    cleanup
-    trap - EXIT HUP INT TERM
-    test ! -e "$evidence_root"
 
 build-for-testing test_scheme="IbudoUnitTests": generate
     xcodebuild build-for-testing -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}

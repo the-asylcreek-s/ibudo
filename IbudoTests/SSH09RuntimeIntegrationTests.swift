@@ -106,20 +106,20 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
 
     let sshPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
-    let launchRequest = try XCTUnwrap(adapter.sshPrepareRequests.first)
-    XCTAssertEqual(adapter.sshPrepareRequests.count, 1)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.id)
+    try runtime.terminalRuntimeRegistry.prepareManagedSSHPaneForTesting(sshPane, in: tabID)
     XCTAssertEqual(
       runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: sshPane.id)?.state,
       .launching
     )
 
-    adapter.startHostManagedSSH(for: sshPane.id)
+    try runtime.terminalRuntimeRegistry.applyManagedSSHStateForTesting(
+      "connected", for: sshPane.id)
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == sshPane.id }?
         .sshTerminalContext?.processState,
       .running
     )
-    XCTAssertEqual(adapter.lifecycleCounters[sshPane.id], 1)
 
     var remotePane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == sshPane.id })
@@ -131,7 +131,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     _ = runtime.workspaceTabStore.replacePaneContent(
       sshPane.id,
       with: remotePane,
-      in: launchRequest.workspaceTabID
+      in: tabID
     )
     let actionContext = runtime.currentActionContext(focusedWindowID: "window-1")
     XCTAssertEqual(actionContext.selectedPane?.kind, .sshTerminal)
@@ -148,7 +148,8 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     let scanCount = await scanner.callCount()
     XCTAssertEqual(scanCount, 1)
 
-    adapter.simulateSSHExit(sshPane.id, report: .statusOnly(.exited(code: 42)))
+    try runtime.terminalRuntimeRegistry.applyManagedSSHStateForTesting(
+      "disconnected", for: sshPane.id, exitCode: 42)
 
     let activity = try runtime.activityEventStore.recent(limit: 20).map(\.draft)
 
@@ -158,7 +159,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     }
   }
 
-  func testSaveRestoreKeepsIdentityWithoutPersistingLifecycleAndAllocatesFreshGeneration()
+  func testSaveRestoreKeepsIdentityWithoutPersistingLifecycle()
     async throws
   {
     let profile = try Self.profile(revision: 7, address: "saved.example.com")
@@ -181,13 +182,12 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
-    let freshRequest = try XCTUnwrap(freshAdapter.sshPrepareRequests.first)
-    XCTAssertEqual(freshAdapter.sshPrepareRequests.count, 1)
+    let freshPane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.id)
+    try runtime.terminalRuntimeRegistry.prepareManagedSSHPaneForTesting(freshPane, in: tabID)
     XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: freshRequest.paneContentID)?
-        .generation,
-      freshRequest.generation
-    )
+      runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: freshPane.id)?.state, .launching)
     let savedRows = try SessionSnapshotProjection().snapshot(
       from: runtime.workspaceStore, selectedWindowID: "window-1", now: Date())
     let savedPayload = try XCTUnwrap(
@@ -202,7 +202,8 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     let plannedPane = try XCTUnwrap(
       plan.workspaces.flatMap(\.tabs).flatMap(\.paneContents)
         .first { $0.kind == .sshTerminal })
-    XCTAssertEqual(plannedPane.sshTerminalContext?.launchIdentity, freshRequest.launchIdentity)
+    XCTAssertEqual(
+      plannedPane.sshTerminalContext?.launchIdentity, freshPane.sshTerminalContext?.launchIdentity)
     XCTAssertEqual(plannedPane.sshTerminalContext?.processState, .notStarted)
 
     let restoredAdapter = RecordingBootstrapTerminalRuntimeAdapter()
@@ -213,15 +214,11 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
       adapter: restoredAdapter,
       restorePlan: plan
     )
-    let restoredRequest = try XCTUnwrap(restoredAdapter.sshPrepareRequests.first)
-    XCTAssertEqual(restoredAdapter.sshPrepareRequests.count, 1)
-    XCTAssertEqual(restoredRequest.launchIdentity, freshRequest.launchIdentity)
-    XCTAssertNotEqual(restoredRequest.generation, freshRequest.generation)
-    XCTAssertEqual(
-      restored.terminalRuntimeRegistry.sshProcessSnapshot(for: restoredRequest.paneContentID)?
-        .state,
-      .launching
-    )
+    let restoredPane = try XCTUnwrap(
+      restored.workspaceTabStore.tabs.flatMap(\.paneContents).first { $0.kind == .sshTerminal })
+    XCTAssertEqual(restoredPane.sshTerminalContext?.launchIdentity, freshPane.sshTerminalContext?.launchIdentity)
+    XCTAssertEqual(restoredPane.sshTerminalContext?.processState, .notStarted)
+    XCTAssertNil(restored.terminalRuntimeRegistry.sshProcessSnapshot(for: restoredPane.id))
   }
 }
 
@@ -246,6 +243,7 @@ extension SSH09RuntimeIntegrationTests {
       configuration: nil,
       database: try database ?? StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: traceRecorder ?? RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       sshProfileSearchRuntime: profileRuntime,
       sshCurrentProfileRead: currentProfileRead,

@@ -63,7 +63,6 @@ struct TerminalRuntimeRegistryInputs {
   let runtimeTraceRecorder: RuntimeTraceRecorder
   let activityEventStore: any ActivityEventSink
   let adapterFactory: TerminalRuntimeAdapterFactory
-  let sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?
   var pasteboard: NSPasteboard = .general
 }
 
@@ -175,7 +174,6 @@ public final class TerminalRuntimeBootstrap {
   private let runtimeTraceRecorder: RuntimeTraceRecorder?
   private let activityEventStore: (any ActivityEventSink)?
   private let localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider?
-  private let processEnvironmentProvider: @MainActor () -> [String: String]
   private let hostRepairCoordinator = TerminalHostRepairCoordinator()
   private var recordedRestoredPreparationPaneIDs = Set<PaneContentID>()
 
@@ -188,10 +186,7 @@ public final class TerminalRuntimeBootstrap {
     configuration: ConfigurationBootstrapResult? = nil,
     configResolver: TerminalRuntimeConfigResolver? = nil,
     localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider? = nil,
-    isForwarded: Bool = false,
-    processEnvironmentProvider: @escaping @MainActor () -> [String: String] = {
-      ProcessInfo.processInfo.environment
-    }
+    isForwarded: Bool = false
   ) {
     self.registry = registry
     self.isForwarded = isForwarded
@@ -201,7 +196,6 @@ public final class TerminalRuntimeBootstrap {
     self.configuration = configuration
     self.configResolver = configResolver
     self.localControlEnvironmentProvider = localControlEnvironmentProvider
-    self.processEnvironmentProvider = processEnvironmentProvider
     self.cwdResolver =
       cwdResolver
       ?? TerminalLaunchCWDResolver(
@@ -217,7 +211,6 @@ public final class TerminalRuntimeBootstrap {
       runtimeTraceRecorder: inputs.runtimeTraceRecorder,
       activityEventStore: inputs.activityEventStore,
       adapterFactory: inputs.adapterFactory,
-      sshRemoteCapabilityRuntime: inputs.sshRemoteCapabilityRuntime,
       pasteboard: inputs.pasteboard
     )
     return TerminalRuntimeRegistryAssembly(
@@ -293,7 +286,6 @@ public final class TerminalRuntimeBootstrap {
       guard let registry, let bootstrap, bootstrap.managedSSHPaneIDs(in: [paneContentID]).isEmpty,
         registry.managedSSHResource(for: paneContentID) == nil
       else { return }
-      registry.recordSSHProcessExit(paneContentID, report: report)
       registry.processExited(paneContentID, report: report, retainingSurface: true)
     }
   }
@@ -392,7 +384,7 @@ public final class TerminalRuntimeBootstrap {
     case .terminal:
       prepareLocalTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
     case .sshTerminal where !isForwarded || managedSSHRuntime != nil:
-      prepareSSHTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
+      prepareManagedSSHPane(paneContent)
     default:
       return
     }
@@ -431,64 +423,16 @@ public final class TerminalRuntimeBootstrap {
         result,
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
-        requestedCWD: requestedCWD,
-        paneKind: .terminal
+        requestedCWD: requestedCWD
       )
     }
   }
 
-  private func prepareSSHTerminal(
-    _ paneContent: PaneContentRecord,
-    in workspaceTabID: WorkspaceTabID,
-    isRestoredLaunch: Bool = false
-  ) {
-    guard let sshContext = paneContent.sshTerminalContext else {
-      return
-    }
-    if let managedSSHRuntime {
-      managedSSHRuntime.prepare(
-        paneContent,
-        configuration: configResolver?(paneContent, [:], configurationProvider?() ?? configuration))
-      return
-    }
-    guard !isForwarded else { return }
-    guard let invocation = try? SSHArgvBuilder().buildInvocation(for: sshContext.launchIdentity)
-    else {
-      return
-    }
-    let environment = terminalEnvironment(
-      for: paneContent,
-      in: workspaceTabID,
-      processEnvironment: processEnvironmentProvider()
-    )
-    let result = registry.prepareSSHTerminal(
-      SSHTerminalPreparationRequest(
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContent.id,
-        paneIndex: paneContent.displayIndex,
-        launchIdentity: sshContext.launchIdentity,
-        argv: invocation,
-        environment: environment,
-        effectiveConfiguration: configResolver?(
-          paneContent, environment, configurationProvider?() ?? configuration)
-      )
-    )
-    if !isRestoredLaunch, result.failureCode != nil {
-      recordSSHLaunchFailure(
-        result,
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContent.id
-      )
-    }
-    if isRestoredLaunch {
-      recordRestoredPreparation(
-        result,
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContent.id,
-        requestedCWD: nil,
-        paneKind: .sshTerminal
-      )
-    }
+  private func prepareManagedSSHPane(_ paneContent: PaneContentRecord) {
+    guard paneContent.sshTerminalContext != nil else { return }
+    managedSSHRuntime?.prepare(
+      paneContent,
+      configuration: configResolver?(paneContent, [:], configurationProvider?() ?? configuration))
   }
 
   func paneContentRenderer(
@@ -561,13 +505,11 @@ public final class TerminalRuntimeBootstrap {
     runtimeTraceRecorder: RuntimeTraceRecorder,
     activityEventStore: any ActivityEventSink,
     adapterFactory: TerminalRuntimeAdapterFactory,
-    sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?,
     pasteboard: NSPasteboard = .general
   ) -> TerminalRuntimeRegistry {
     let adapter = adapterFactory(configuration, runtimeTraceRecorder, activityEventStore)
     return TerminalRuntimeRegistry(
       adapter: adapter,
-      sshRemoteCapabilityRuntime: sshRemoteCapabilityRuntime,
       pasteboard: pasteboard
     ) { event in
       recordTraceEvent(
@@ -595,24 +537,21 @@ public final class TerminalRuntimeBootstrap {
 
   private func terminalEnvironment(
     for paneContent: PaneContentRecord,
-    in workspaceTabID: WorkspaceTabID,
-    processEnvironment: [String: String] = [:]
+    in workspaceTabID: WorkspaceTabID
   ) -> [String: String] {
     Self.terminalEnvironment(
       for: paneContent,
       in: workspaceTabID,
-      localControl: localControlEnvironmentProvider?(workspaceTabID, paneContent),
-      processEnvironment: processEnvironment
+      localControl: localControlEnvironmentProvider?(workspaceTabID, paneContent)
     )
   }
 
   static func terminalEnvironment(
     for paneContent: PaneContentRecord,
     in workspaceTabID: WorkspaceTabID,
-    localControl: TerminalLocalControlEnvironmentContext? = nil,
-    processEnvironment: [String: String] = [:]
+    localControl: TerminalLocalControlEnvironmentContext? = nil
   ) -> [String: String] {
-    var environment = processEnvironment
+    var environment: [String: String] = [:]
     environment.merge(paneContent.terminalContext?.environmentOverrides ?? [:]) {
       _, override in override
     }
@@ -631,50 +570,19 @@ public final class TerminalRuntimeBootstrap {
     _ result: TerminalPrepareResult,
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    requestedCWD: String?,
-    paneKind: PaneKind
+    requestedCWD: String?
   ) {
     guard let runtimeTraceRecorder else {
       return
     }
-    let name: String
-    switch (paneKind, result.failureCode) {
-    case (.sshTerminal, nil):
-      name = "ssh.restore.launch"
-    case (.sshTerminal, _?):
-      name = "ssh.restore.launch_failed"
-    case (_, nil):
-      name = "terminal.restore.prepare"
-    case (_, _?):
-      name = "terminal.restore.prepare_failed"
-    }
+    let name =
+      result.failureCode == nil ? "terminal.restore.prepare" : "terminal.restore.prepare_failed"
     Self.recordTraceEvent(
       TerminalRuntimeTraceEvent(
         name: name,
         workspaceTabID: workspaceTabID,
         paneContentID: paneContentID,
         requestedCWD: requestedCWD,
-        state: result.state,
-        failureCode: result.failureCode
-      ),
-      runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore
-    )
-  }
-
-  private func recordSSHLaunchFailure(
-    _ result: TerminalPrepareResult,
-    workspaceTabID: WorkspaceTabID,
-    paneContentID: PaneContentID
-  ) {
-    guard let runtimeTraceRecorder else {
-      return
-    }
-    Self.recordTraceEvent(
-      TerminalRuntimeTraceEvent(
-        name: "ssh.launch_failed",
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContentID,
         state: result.state,
         failureCode: result.failureCode
       ),

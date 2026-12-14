@@ -59,10 +59,6 @@ type ByteReadResult struct {
 	HasMore  bool   `json:"hasMore"`
 }
 
-func Execute(payload []byte) ([]byte, string) {
-	return ExecuteContext(context.Background(), payload)
-}
-
 func ExecuteContext(ctx context.Context, payload []byte) ([]byte, string) {
 	return execute(ctx, payload, false)
 }
