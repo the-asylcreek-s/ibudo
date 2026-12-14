@@ -723,6 +723,71 @@ struct PerServerConnectionTests {
     #expect(try await readFrame(listFD) == nil)
     withExtendedLifetime(session) {}
   }
+
+  /// Restore prepares every pane at once. They share one `list` and one stream.
+  @MainActor
+  @Test(arguments: [true, false])
+  func oneListServesEveryRestoredSession(local: Bool) async throws {
+    let peer = try ForwardedPeer()
+    let sessions = makeSessions(count: 5, local: local, peer: peer)
+    defer { sessions.forEach { $0.retire() } }
+    try await serveOneList(peer, local: local, entries: listEntries)
+    #expect(await waitUntil { !sessions[1].busy && !sessions[3].busy && !sessions[4].busy })
+    #expect(sessions.map(\.busy) == [true, false, true, false, false])
+    #expect(sessions.map(\.hasStarted) == [true, true, true, false, false])
+    // Every session already asked in the same turn, so another stream would be waiting by now.
+    #expect(await peer.socket.acceptConnection(timeoutMilliseconds: 50) < 0)
+  }
+
+  @MainActor
+  @Test(arguments: [true, false])
+  func retiredSessionLeavesTheSharedListToTheOthers(local: Bool) async throws {
+    let peer = try ForwardedPeer()
+    let sessions = makeSessions(count: 3, local: local, peer: peer)
+    defer { sessions.forEach { $0.retire() } }
+    sessions[1].retire()
+    try await serveOneList(peer, local: local, entries: listEntries)
+    // The retired session's entry is running and idle, but it never takes the reply.
+    #expect(await waitUntil { sessions[0].hasStarted && sessions[2].hasStarted })
+    #expect(sessions.map(\.hasStarted) == [true, false, true])
+    #expect(sessions[1].busy)
+  }
+
+  private var listEntries: [[String: Any]] {
+    [
+      ["terminalID": "terminal-0", "pid": 10, "busy": true],
+      ["terminalID": "terminal-1", "pid": 11, "busy": false],
+      ["terminalID": "terminal-2", "pid": 12],
+      ["terminalID": "terminal-3", "pid": 13, "exited": true],
+    ]
+  }
+
+  @MainActor
+  private func makeSessions(count: Int, local: Bool, peer: ForwardedPeer)
+    -> [LocalServerTerminalSession]
+  {
+    let connection: ServerConnection =
+      local
+      ? .local(LocalServerService(socketPath: peer.socket.path, start: { ("fixture", false) }))
+      : .forwarded(peer.endpoint)
+    return (0..<count).map {
+      LocalServerTerminalSession(
+        serverConnection: connection, terminalID: "terminal-\($0)", cwd: nil, environment: [:])
+    }
+  }
+
+  /// Accepts one stream, expects exactly one `list` on it, and answers it.
+  private func serveOneList(_ peer: ForwardedPeer, local: Bool, entries: [[String: Any]])
+    async throws
+  {
+    if !local { try await peer.answerInfo() }
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    if !local { try await peer.answerHello(fd) }
+    #expect(try await readFrame(fd)?.op == "list")
+    try send(["type": "list", "terminals": entries], to: fd)
+    #expect(try await readFrame(fd) == nil)
+  }
 }
 
 struct ForwardedPeer {

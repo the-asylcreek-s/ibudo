@@ -145,11 +145,34 @@ public enum ServerConnection: Sendable {
     }
   }
 
+  /// The detached `list` shared by every pane on this server connection.
+  var terminalList: DetachedTerminalList {
+    switch self {
+    case .local(let server): server.terminalList
+    case .forwarded(let endpoint): endpoint.terminalList
+    }
+  }
+
+  @MainActor
+  func listTerminals(
+    timeout: TimeInterval, deliver: @escaping @MainActor (DetachedTerminalList.Reply) -> Void
+  ) -> DetachedListWaiter {
+    terminalList.request(via: self, timeout: timeout, deliver: deliver)
+  }
+
+  func openDetachedStream() async throws -> LocalServerConnection {
+    switch self {
+    case .local(let server): try LocalServerConnection(path: server.socketPath)
+    case .forwarded(let endpoint): try await endpoint.openVerifiedStream().stream
+    }
+  }
+
   public struct Forwarded: Sendable {
     private let socketPath: String
     private let pinnedServerID: String
     private let expectedEpoch: String?
     private let client: ServerServiceClient
+    let terminalList = DetachedTerminalList()
 
     public init(socketPath: String, pinnedServerID: String, expectedEpoch: String? = nil) {
       self.socketPath = socketPath
