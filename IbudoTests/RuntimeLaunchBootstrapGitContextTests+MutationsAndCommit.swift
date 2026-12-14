@@ -92,7 +92,7 @@ final class RuntimeLaunchBootstrapGitMutationsAndCommitTests: RuntimeLaunchBoots
       gitCoordinatedRepositoryRefresh: { request, store in
         await harness.acquire(request, store: store)
       },
-      gitWatchStarter: { _ in await harness.startWatching() },
+      gitWatchStarter: { _, _ in await harness.startWatching() },
       gitCommit: { request in try await mutations.commit(request) }
     )
     await runtime.reconcileGitFocusedRepoRuntime()

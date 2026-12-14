@@ -271,6 +271,11 @@ final class ForwardedWorkspaceGraph {
 
     bindTerminalLinkOpening()
     TerminalRuntimeBootstrap.bindProcessExit(registry: terminalRuntimeRegistry, bootstrap: terminalBootstrap)
+    // A finished command may have run `git init`; nothing else here reads terminal metadata.
+    terminalRuntimeRegistry.bindMetadataHandler { [weak self] paneID, signal in
+      guard case .commandFinished = signal else { return }
+      self?.git?.commandFinished(in: paneID)
+    }
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {
       ghostty.forwardedReconnectHandler = { _ in onReconnect() }
       ghostty.forwardedShellCWDProvider = { [workspaceStore] paneID in

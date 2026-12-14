@@ -232,6 +232,21 @@ final class ServerGitServiceTests: XCTestCase {
     }
   }
 
+  func testWatchSendsItsScopeOnOpenAndOnEveryPoll() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let repositoryID = try XCTUnwrap(bindings.first).repositoryID
+    for (scope, expected) in [(GitRepositoryWatchScope.metadata, "metadata"), (.all, nil)] {
+      let before = await transport.counts().watchScopes.count
+      let subscription = await service.startWatching(repositoryID, scope: scope)
+      while await transport.counts().watchScopes.count < before + 2 { await Task.yield() }
+      subscription.stop()
+      let sent = await transport.counts().watchScopes.dropFirst(before).prefix(2)
+      XCTAssertEqual(Array(sent), [expected, expected])
+    }
+  }
+
   func testWatchStartsEvenWhenOpeningItGoesUnanswered() async throws {
     let transport = GitServerStub()
     let known = ServerGitService(client: ServerServiceClient(transport: transport))
@@ -332,6 +347,7 @@ actor GitServerStub: ServerServiceTransport {
     var acquires = 0
     var releases = 0
     var leases: [String] = []
+    var watchScopes: [String?] = []
     var chunks: [Int] = []
     var maxEnvelope = 0
     var stdoutLimits: [UInt64] = []
@@ -377,6 +393,7 @@ actor GitServerStub: ServerServiceTransport {
       result = ["lease": "lease"]
     case "git.lease.release": count.releases += 1
     case "git.watch":
+      count.watchScopes.append(payload["scope"] as? String)
       if mode == .firstWatchUnanswered {
         mode = .normal
         throw ServerServiceError.disconnected

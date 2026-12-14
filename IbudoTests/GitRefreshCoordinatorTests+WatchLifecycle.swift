@@ -16,7 +16,7 @@ extension GitRefreshCoordinatorTests {
     let refreshes = GitRefreshCoordinatorWatchRefreshRecorder()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in
+      startWatching: { _, _ in
         GitRefreshCoordinatorLifecycleWatch(
           startOutcome: .failed(diagnosticCode: "server_git_watch_unavailable"))
       },
@@ -52,7 +52,7 @@ extension GitRefreshCoordinatorTests {
     )
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { _, _, _ in },
       removeAllDemand: { _ in },
       diagnostics: diagnostics
@@ -89,7 +89,7 @@ extension GitRefreshCoordinatorTests {
     watch.emit(.signal(.streamFinished))
     watch.finish()
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { _, _, _ in },
       removeAllDemand: { _ in },
       diagnostics: diagnostics
@@ -113,7 +113,7 @@ extension GitRefreshCoordinatorTests {
   func testProductionDemandRebindingPartitionsCurrentAndObsoleteReceipts() async throws {
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in GitRefreshCoordinatorLifecycleWatch() },
+      startWatching: { _, _ in GitRefreshCoordinatorLifecycleWatch() },
       submit: { _, _, _ in },
       removeAllDemand: { _ in }
     )
@@ -163,7 +163,7 @@ extension GitRefreshCoordinatorTests {
     let secondWatch = GitRefreshCoordinatorLifecycleWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in
+      startWatching: { _, _ in
         await starts.increment() == 1 ? firstWatch : secondWatch
       },
       submit: { _, effect, _ in await refreshes.append(effect) },
@@ -214,7 +214,7 @@ extension GitRefreshCoordinatorTests {
     let removedRepositoryID = GitRepositoryID(root: "/tmp/removed")
     let replacementRepositoryID = GitRepositoryID(root: "/tmp/replacement")
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in
+      startWatching: { _, _ in
         _ = await starts.increment()
         return GitRefreshCoordinatorLifecycleWatch()
       },
@@ -255,7 +255,7 @@ extension GitRefreshCoordinatorTests {
     let removedRepositoryID = GitRepositoryID(root: "/tmp/removed")
     let watchedRepositoryID = GitRepositoryID(root: "/tmp/watched")
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in GitRefreshCoordinatorLifecycleWatch() },
+      startWatching: { _, _ in GitRefreshCoordinatorLifecycleWatch() },
       submit: { _, effect, _ in await refreshes.append(effect) },
       removeAllDemand: { _ in },
       diagnostics: diagnostics

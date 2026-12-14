@@ -119,7 +119,7 @@ extension RuntimeLaunchBootstrapDiffPaneTests {
     let recorder = DiffPaneRemainingConsumerRecorder()
     let subscription = DiffPaneRemainingConsumerSubscription()
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in subscription },
+      startWatching: { _, _ in subscription },
       submit: { repositoryID, effect, receipts in
         await recorder.append(
           repositoryID: repositoryID,

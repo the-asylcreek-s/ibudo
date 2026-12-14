@@ -379,6 +379,19 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertNil(event.metadataAttributes["terminal_command"])
   }
 
+  func testCommandFinishedIsReportedPerPane() throws {
+    var finished: [PaneContentID] = []
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      onCommandFinished: { finished.append($0) })
+    let report = TerminalCommandFinishedReport(exitCode: 0, durationNanos: 1)
+
+    harness.coordinator.handle(.commandFinished(report), for: "pane-1")
+    harness.coordinator.handleTmuxEvent(
+      .commandFinished(exitCode: 0, durationNanos: 1), from: "%1", for: "pane-1", isActivePane: true)
+
+    XCTAssertEqual(finished, ["pane-1", "pane-1"])
+  }
+
   func testHiddenWorkspaceTitleMetadataUpdatesOwnerWithoutVisibleSync() throws {
     let adapter = RecordingMetadataTerminalRuntimeAdapter()
     var visibleSyncs: [(WorkspaceTabID, PaneContentID)] = []
@@ -677,14 +690,16 @@ private final class TerminalMetadataCoordinatorHarness {
     preparedState: TerminalRuntimeState = .running,
     paneKind: PaneKind = .terminal,
     progressExpiry: Duration = .seconds(60),
-    onSessionMetadataChanged: @escaping () -> Void = {}
+    onSessionMetadataChanged: @escaping () -> Void = {},
+    onCommandFinished: @escaping (PaneContentID) -> Void = { _ in }
   ) throws -> TerminalMetadataCoordinatorHarness {
     try TerminalMetadataCoordinatorHarness(
       includeActivityStore: includeActivityStore,
       preparedState: preparedState,
       paneKind: paneKind,
       progressExpiry: progressExpiry,
-      onSessionMetadataChanged: onSessionMetadataChanged
+      onSessionMetadataChanged: onSessionMetadataChanged,
+      onCommandFinished: onCommandFinished
     )
   }
 
@@ -693,7 +708,8 @@ private final class TerminalMetadataCoordinatorHarness {
     preparedState: TerminalRuntimeState,
     paneKind: PaneKind,
     progressExpiry: Duration,
-    onSessionMetadataChanged: @escaping () -> Void
+    onSessionMetadataChanged: @escaping () -> Void,
+    onCommandFinished: @escaping (PaneContentID) -> Void
   ) throws {
     store = Self.makeStore(paneKind: paneKind)
     let adapter = RecordingMetadataTerminalRuntimeAdapter(preparedState: preparedState)
@@ -735,7 +751,8 @@ private final class TerminalMetadataCoordinatorHarness {
       onSessionMetadataChanged: onSessionMetadataChanged,
       onProjectionInvalidated: { [invalidationCollector] in
         invalidationCollector.append()
-      }
+      },
+      onCommandFinished: onCommandFinished
     )
   }
 

@@ -34,7 +34,7 @@ extension GitRefreshCoordinatorTests {
       }
     )
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { repositoryID, effect, receipts in
         await coalescer.submit(
           repositoryID: repositoryID,
@@ -107,7 +107,7 @@ extension GitRefreshCoordinatorTests {
       }
     )
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { repositoryID, effect, receipts in
         await coalescer.submit(
           repositoryID: repositoryID,

@@ -102,6 +102,7 @@ struct TerminalRuntimeMetadataInputs {
   let onSessionMetadataChanged: () -> Void
   let onProjectionInvalidated: () -> Void
   let onTerminalWorkingDirectoryReported: (PaneContentID, String) -> Void
+  let onCommandFinished: (PaneContentID) -> Void
   let syncVisiblePaneContent: (WorkspaceTabID, PaneContentRecord) -> Void
 }
 
@@ -270,6 +271,7 @@ public final class TerminalRuntimeBootstrap {
       onSessionMetadataChanged: inputs.onSessionMetadataChanged,
       onProjectionInvalidated: inputs.onProjectionInvalidated,
       onTerminalWorkingDirectoryReported: inputs.onTerminalWorkingDirectoryReported,
+      onCommandFinished: inputs.onCommandFinished,
       syncVisiblePaneContent: inputs.syncVisiblePaneContent
     )
     inputs.registry.bindMetadataHandler {

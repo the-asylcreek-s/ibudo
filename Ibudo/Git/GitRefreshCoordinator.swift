@@ -5,7 +5,7 @@ import IbudoServices
 @MainActor
 final class GitRefreshCoordinator {
   typealias StartWatching =
-    @Sendable (GitRepositoryID) async -> any GitRepositoryWatchSubscription
+    @Sendable (GitRepositoryID, GitRepositoryWatchScope) async -> any GitRepositoryWatchSubscription
   typealias Submit =
     @Sendable (
       GitRepositoryID,
@@ -23,12 +23,19 @@ final class GitRefreshCoordinator {
     var consumer: Task<Void, Never>?
     var watchGeneration = 0
     var watchStartedAt: Date?
+    /// The scope the running watch or poll was opened with.
+    var watchScope: GitRepositoryWatchScope?
     var isInstalling = false
     var installEpoch: Int?
     var pollHistory = GitRemotePollHistoryPolicy()
+    var restart: Task<Void, Never>?
+    var restartBackoff = RetryBackoff()
+
+    var needsWorkingTree: Bool { demands.values.contains { $0.needsWorkingTree } }
   }
 
   private let remotePollInterval: Duration
+  private let restartBackoff: RetryBackoff
   private let startWatching: StartWatching
   private let submit: Submit
   private let removeAllDemand: RemoveAllDemand
@@ -57,9 +64,11 @@ final class GitRefreshCoordinator {
     beginMutationGate: @escaping MutationBoundary = { _, _ in },
     endMutationGate: @escaping MutationBoundary = { _, _ in },
     diagnostics: GitRefreshDiagnostics = GitRefreshDiagnostics(),
-    remotePollInterval: Duration = .seconds(5)
+    remotePollInterval: Duration = .seconds(5),
+    restartBackoff: RetryBackoff = RetryBackoff(maximum: .seconds(30))
   ) {
     self.remotePollInterval = remotePollInterval
+    self.restartBackoff = restartBackoff
     self.startWatching = startWatching
     self.submit = submit
     self.removeAllDemand = removeAllDemand
@@ -167,7 +176,7 @@ final class GitRefreshCoordinator {
         record(.superseded, repositoryID: repositoryID)
         return
       }
-      var runtime = repositories[repositoryID] ?? RepositoryRuntime()
+      var runtime = repositories[repositoryID] ?? RepositoryRuntime(restartBackoff: restartBackoff)
       let updatedDemands = Dictionary(
         uniqueKeysWithValues: repositoryDemands.map { ($0.id, $0) }
       )
@@ -175,9 +184,11 @@ final class GitRefreshCoordinator {
         if case .sidebar = $0.source { return true }
         return false
       }
-      let updatedPresentedSlices = (presentedSlices[repositoryID] ?? [.workingTree]).union(
+      let needsWorkingTree = repositoryDemands.contains { $0.needsWorkingTree }
+      var updatedPresentedSlices = (presentedSlices[repositoryID] ?? [.workingTree]).union(
         followsSidebar ? [.branch, .workingTree] : []
       )
+      if needsWorkingTree == false { updatedPresentedSlices.remove(.workingTree) }
       let previousReceipts = Self.receipts(in: runtime.demands.values)
       let updatedReceipts = Self.receipts(in: updatedDemands.values)
       invalidatedReceipts[repositoryID, default: []].formUnion(
@@ -188,7 +199,8 @@ final class GitRefreshCoordinator {
       // sidebar demands and slice growth adopted from a superseded reconcile still catch up.
       let needsConsumerCatchUp =
         updatedDemands.contains { id, demand in
-          guard runtime.demands[id] != demand else { return false }
+          // The tier is the repository's, so a demand turning it on or off is no new consumer.
+          guard runtime.demands[id]?.source != demand.source else { return false }
           if allowsConsumerCatchUp { return true }
           if case .diffPane = demand.source { return false }
           return true
@@ -196,8 +208,22 @@ final class GitRefreshCoordinator {
         || updatedPresentedSlices.subtracting(runtime.presentedSlices).isEmpty == false
       runtime.demands = updatedDemands
       runtime.presentedSlices = updatedPresentedSlices
-      let alreadyWatching = runtime.subscription != nil || runtime.consumer != nil
       repositories[repositoryID] = runtime
+      let desiredScope = Self.watchScope(for: repositoryID, needsWorkingTree: needsWorkingTree)
+      var narrowed = false
+      if runtime.watchScope != nil, runtime.watchScope != desiredScope {
+        // One watch per repository: a scope change reopens it. Widening catches up on the gap;
+        // narrowing shows nothing new, and closing the palette must not cost a refresh.
+        await clearWatch(
+          repositoryID, generation: runtime.watchGeneration, reason: "scope_changed")
+        guard isCurrentReconcile(epoch) else {
+          record(.superseded, repositoryID: repositoryID)
+          return
+        }
+        runtime = repositories[repositoryID] ?? runtime
+        narrowed = desiredScope != .all
+      }
+      let alreadyWatching = runtime.subscription != nil || runtime.consumer != nil
       if alreadyWatching, needsConsumerCatchUp {
         record(.awaitEntered, .submitCatchUp, repositoryID: repositoryID)
         await submitCatchUp(
@@ -213,15 +239,27 @@ final class GitRefreshCoordinator {
           reconcileEpoch: epoch
         )
         record(.awaitReturned, .installWatchIfNeeded, repositoryID: repositoryID)
-        record(.awaitEntered, .submitCatchUp, repositoryID: repositoryID)
-        await submitCatchUp(
-          repositoryID,
-          slices: updatedPresentedSlices,
-          reconcileEpoch: epoch
-        )
-        record(.awaitReturned, .submitCatchUp, repositoryID: repositoryID)
+        // SSH with nothing on screen has no watch and no poll, so nothing reads the result.
+        if desiredScope != nil, narrowed == false || needsConsumerCatchUp {
+          record(.awaitEntered, .submitCatchUp, repositoryID: repositoryID)
+          await submitCatchUp(
+            repositoryID,
+            slices: updatedPresentedSlices,
+            reconcileEpoch: epoch
+          )
+          record(.awaitReturned, .submitCatchUp, repositoryID: repositoryID)
+        }
       }
     }
+  }
+
+  /// SSH repositories have no watch, only the poll, and it runs for the working tree alone.
+  private static func watchScope(
+    for repositoryID: GitRepositoryID, needsWorkingTree: Bool
+  ) -> GitRepositoryWatchScope? {
+    if needsWorkingTree { return .all }
+    if case .ssh = repositoryID.endpoint { return nil }
+    return .metadata
   }
 
   func submitImmediate(
@@ -332,12 +370,14 @@ final class GitRefreshCoordinator {
     guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false) else { return }
     guard var runtime = repositories[repositoryID],
       runtime.demands.isEmpty == false,
-      runtime.subscription == nil
+      runtime.subscription == nil,
+      let scope = Self.watchScope(for: repositoryID, needsWorkingTree: runtime.needsWorkingTree)
     else {
       return
     }
     if case .ssh = repositoryID.endpoint {
       guard runtime.consumer == nil else { return }
+      runtime.watchScope = scope
       runtime.consumer = Task { @MainActor [weak self] in
         while !Task.isCancelled {
           do { try await Task.sleep(for: self?.remotePollInterval ?? .seconds(5)) } catch { return }
@@ -364,7 +404,7 @@ final class GitRefreshCoordinator {
     guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false),
       isCurrent(repositoryID, generation: generation)
     else { return }
-    let subscription = await startWatching(repositoryID)
+    let subscription = await startWatching(repositoryID, scope)
     guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false),
       isCurrent(repositoryID, generation: generation)
     else {
@@ -380,13 +420,17 @@ final class GitRefreshCoordinator {
         diagnosticCode: diagnosticCode
       )
       clearInstalling(repositoryID, generation: generation)
+      scheduleWatchRestart(repositoryID, generation: generation, startedAt: nil)
       return
     case .started(let startedAt):
-      runtime = repositories[repositoryID] ?? RepositoryRuntime()
+      runtime = repositories[repositoryID] ?? RepositoryRuntime(restartBackoff: restartBackoff)
       runtime.watchStartedAt = startedAt
     }
 
     runtime.subscription = subscription
+    runtime.watchScope = scope
+    runtime.restart?.cancel()
+    runtime.restart = nil
     runtime.isInstalling = false
     runtime.installEpoch = nil
     repositories[repositoryID] = runtime
@@ -401,7 +445,7 @@ final class GitRefreshCoordinator {
     )
     await diagnostics.recordWatchRestart(repositoryID: repositoryID)
     guard isActiveWatch(repositoryID, generation: generation) else { return }
-    runtime = repositories[repositoryID] ?? RepositoryRuntime()
+    runtime = repositories[repositoryID] ?? RepositoryRuntime(restartBackoff: restartBackoff)
     runtime.consumer = Task { [weak self] in
       for await item in subscription.items {
         guard Task.isCancelled == false else { return }
@@ -459,36 +503,16 @@ final class GitRefreshCoordinator {
       guard isStopped == false, repositories[repositoryID]?.demands.isEmpty == false else {
         return
       }
-      let effect = GitRefreshRoutingPolicy.effect(for: .rootChanged)
-      await submit(
-        repositoryID,
-        routed(effect, repositoryID: repositoryID),
-        receipts(for: repositoryID)
-      )
+      await submitRouted(
+        GitRefreshRoutingPolicy.effect(for: .rootChanged), repositoryID: repositoryID)
     case .streamFinished:
-      await recordWatchFailure(
-        repositoryID: repositoryID,
-        generation: generation,
-        diagnosticCode: "git_watch_stream_finished"
-      )
-      await clearWatch(
-        repositoryID,
-        generation: generation,
-        reason: "stream_finished",
-        cancelConsumer: false
-      )
+      await watchDied(
+        repositoryID: repositoryID, generation: generation,
+        reason: "stream_finished", diagnosticCode: "git_watch_stream_finished")
     case .failure:
-      await recordWatchFailure(
-        repositoryID: repositoryID,
-        generation: generation,
-        diagnosticCode: "git_watch_stream_failed"
-      )
-      await clearWatch(
-        repositoryID,
-        generation: generation,
-        reason: "stream_failed",
-        cancelConsumer: false
-      )
+      await watchDied(
+        repositoryID: repositoryID, generation: generation,
+        reason: "stream_failed", diagnosticCode: "git_watch_stream_failed")
     default:
       let effect = GitRefreshRoutingPolicy.effect(for: signal)
       guard effect != .none else { return }
@@ -503,11 +527,7 @@ final class GitRefreshCoordinator {
           )
         )
       }
-      await submit(
-        repositoryID,
-        routed(effect, repositoryID: repositoryID),
-        receipts(for: repositoryID)
-      )
+      await submitRouted(effect, repositoryID: repositoryID)
     }
   }
 
@@ -515,17 +535,51 @@ final class GitRefreshCoordinator {
     guard repositories[repositoryID]?.subscription != nil,
       isCurrent(repositoryID, generation: generation)
     else { return }
+    await watchDied(
+      repositoryID: repositoryID, generation: generation,
+      reason: "stream_ended", diagnosticCode: "git_watch_stream_finished")
+  }
+
+  /// Nothing else starts a dead watch again while demand remains.
+  private func watchDied(
+    repositoryID: GitRepositoryID, generation: Int, reason: String, diagnosticCode: String
+  ) async {
+    let startedAt = repositories[repositoryID]?.watchStartedAt
     await recordWatchFailure(
-      repositoryID: repositoryID,
-      generation: generation,
-      diagnosticCode: "git_watch_stream_finished"
-    )
-    await clearWatch(
-      repositoryID,
-      generation: generation,
-      reason: "stream_ended",
-      cancelConsumer: false
-    )
+      repositoryID: repositoryID, generation: generation, diagnosticCode: diagnosticCode)
+    await clearWatch(repositoryID, generation: generation, reason: reason, cancelConsumer: false)
+    scheduleWatchRestart(repositoryID, generation: generation, startedAt: startedAt)
+  }
+
+  private func scheduleWatchRestart(
+    _ repositoryID: GitRepositoryID, generation: Int, startedAt: Date?
+  ) {
+    guard isStopped == false, isCurrent(repositoryID, generation: generation),
+      var runtime = repositories[repositoryID],
+      runtime.subscription == nil, runtime.restart == nil
+    else { return }
+    // A watch that outlived the cap was healthy, so its death starts the backoff over.
+    if let startedAt, Duration.seconds(Date().timeIntervalSince(startedAt)) > runtime.restartBackoff.maximum {
+      runtime.restartBackoff.reset()
+    }
+    let delay = runtime.restartBackoff.nextDelay()
+    runtime.restart = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled else { return }
+      await self?.restartWatch(repositoryID)
+    }
+    repositories[repositoryID] = runtime
+  }
+
+  private func restartWatch(_ repositoryID: GitRepositoryID) async {
+    guard isStopped == false, var runtime = repositories[repositoryID] else { return }
+    runtime.restart = nil
+    repositories[repositoryID] = runtime
+    await installWatchIfNeeded(repositoryID)
+    guard repositories[repositoryID]?.subscription != nil else { return }
+    // The gap may hide a change.
+    await submitRouted(
+      GitRefreshRoutingPolicy.effect(for: .droppedDetail), repositoryID: repositoryID)
   }
 
   private func removeRepository(
@@ -551,6 +605,7 @@ final class GitRefreshCoordinator {
       )
     }
     runtime.consumer?.cancel()
+    runtime.restart?.cancel()
     if repositories[repositoryID] == nil {
       await removeAllDemand(repositoryID)
     }
@@ -594,6 +649,7 @@ final class GitRefreshCoordinator {
     runtime.subscription = nil
     runtime.consumer = nil
     runtime.watchStartedAt = nil
+    runtime.watchScope = nil
     runtime.isInstalling = false
     runtime.installEpoch = nil
     repositories[repositoryID] = runtime
@@ -720,14 +776,31 @@ final class GitRefreshCoordinator {
     )
   }
 
+  private func submitRouted(
+    _ effect: GitRepositoryRefreshEffect, repositoryID: GitRepositoryID
+  ) async {
+    let routed = routed(effect, repositoryID: repositoryID)
+    guard routed.repositorySlices.isEmpty == false
+      || routed.materializedSliceCandidates.isEmpty == false
+      || routed.invalidatedSlices.isEmpty == false || routed.invalidatesActiveDiffs
+    else { return }
+    await submit(repositoryID, routed, receipts(for: repositoryID))
+  }
+
+  /// Without working-tree demand a watch event refreshes metadata only: nothing shows the status,
+  /// and no diff is open to go stale.
   private func routed(
     _ effect: GitRepositoryRefreshEffect,
     repositoryID: GitRepositoryID
   ) -> GitRepositoryRefreshEffect {
     let runtime = repositories[repositoryID]
+    let needsWorkingTree = runtime?.needsWorkingTree ?? true
     var repositorySlices = effect.repositorySlices
     if allowsWatcherBranchAcquisition(repositoryID) == false {
       repositorySlices.remove(.branch)
+    }
+    if needsWorkingTree == false {
+      repositorySlices.remove(.workingTree)
     }
     repositorySlices.formUnion(
       effect.materializedSliceCandidates.intersection(runtime?.presentedSlices ?? [])
@@ -735,7 +808,7 @@ final class GitRefreshCoordinator {
     return GitRepositoryRefreshEffect(
       repositorySlices: repositorySlices,
       invalidatedSlices: effect.invalidatedSlices,
-      invalidatesActiveDiffs: effect.invalidatesActiveDiffs,
+      invalidatesActiveDiffs: effect.invalidatesActiveDiffs && needsWorkingTree,
       operationIDs: effect.operationIDs,
       triggers: effect.triggers,
       eventCount: effect.eventCount,

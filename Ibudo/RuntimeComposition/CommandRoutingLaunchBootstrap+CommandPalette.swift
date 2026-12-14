@@ -699,8 +699,8 @@ private final class GitBranchPaletteObservation {
       Task { @MainActor [self] in
         let source = gitSource()
         let currentValue = value(model: currentModel(source), source: source)
-        if !trackedValue.isOpen, currentValue.isOpen {
-          Task { await runtimeReference.runtime?.refreshGitForOpenPalette() }
+        if trackedValue.isOpen != currentValue.isOpen {
+          Task { await runtimeReference.runtime?.gitPaletteVisibilityChanged(isOpen: currentValue.isOpen) }
         }
         if trackedValue.isOpen,
           currentValue.isOpen,

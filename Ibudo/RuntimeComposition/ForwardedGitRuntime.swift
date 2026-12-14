@@ -243,21 +243,18 @@ final class ForwardedGitRuntime {
     }
   }
 
-  func refreshForPalette() async {
-    guard let graph, isCurrent else { return }
-    _ = await coordinator.refreshForPalette(context: graph.actionContext()) { [weak self] in
-      await self?.reconcile()
-    }
+  func gitPaletteVisibilityChanged(isOpen: Bool) async {
+    guard isCurrent, await coordinator.paletteVisibilityChanged(isOpen: isOpen) else { return }
+    await reconcile()
+  }
+
+  func commandFinished(in paneID: PaneContentID) {
+    if isCurrent, coordinator.commandFinished(in: paneID) { scheduleReconcile() }
   }
 
   private func reconcile() async {
     guard let graph, isCurrent, !Task.isCancelled else { return }
-    let context = graph.actionContext()
-    await coordinator.reconcileFocusedRepoRuntime(context: context)
-    guard isCurrent, !Task.isCancelled else { return }
-    coordinator.scheduleRepositoryRecheck(context: graph.actionContext()) { [weak self] in
-      await self?.reconcile()
-    }
+    await coordinator.reconcileFocusedRepoRuntime(context: graph.actionContext())
   }
 
   func invalidate() {

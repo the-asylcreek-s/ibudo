@@ -6,6 +6,8 @@ extension ServerGitService {
     let repository: String
     let root: String
     let after: [UInt64]
+    /// Absent means `all`, which servers without scopes already do.
+    let scope: String?
   }
   struct WatchReply: Decodable, Sendable {
     let after: [UInt64]?
@@ -18,11 +20,12 @@ extension ServerGitService {
   private typealias OpenWatch = (binding: ServerGitRepositoryBinding, cursor: [UInt64])
 
   public func startWatching(
-    _ repositoryID: GitRepositoryID, retryDelay: Duration = .seconds(2)
+    _ repositoryID: GitRepositoryID, scope: GitRepositoryWatchScope = .all,
+    retryDelay: Duration = .seconds(2)
   ) async -> any GitRepositoryWatchSubscription {
     let opened: OpenWatch?
     do {
-      opened = try await openWatch(repositoryID)
+      opened = try await openWatch(repositoryID, scope: scope)
     } catch where Self.watchCanRecover(error) {
       // A lost reply or a restarted server says nothing about the repository,
       // and nothing starts a failed watch again, so the task below keeps trying.
@@ -49,13 +52,13 @@ extension ServerGitService {
             } else {
               try await Task.sleep(for: retryDelay)
             }
-            open = try await openWatch(repositoryID)
+            open = try await openWatch(repositoryID, scope: scope)
             completedPollSinceOpen = false
             // The gap may hide a change.
             continuation.yield(.signal(.droppedDetail))
             continue
           }
-          let next = try await watch(current.binding, after: current.cursor)
+          let next = try await watch(current.binding, after: current.cursor, scope: scope)
           completedPollSinceOpen = true
           for signal in Self.signals(for: next, after: current.cursor) {
             continuation.yield(.signal(signal))
@@ -83,10 +86,12 @@ extension ServerGitService {
   }
 
   /// Binds the repository and takes the cursor that later waits continue from.
-  private func openWatch(_ repositoryID: GitRepositoryID) async throws -> OpenWatch {
+  private func openWatch(
+    _ repositoryID: GitRepositoryID, scope: GitRepositoryWatchScope
+  ) async throws -> OpenWatch {
     let binding = try await binding(for: repositoryID)
     do {
-      return (binding, try await watch(binding, after: []).after ?? [])
+      return (binding, try await watch(binding, after: [], scope: scope).after ?? [])
     } catch ServerServiceError.staleIdentity {
       invalidate(binding.identity)
       throw ServerServiceError.staleIdentity
@@ -129,14 +134,15 @@ extension ServerGitService {
     }
   }
 
-  private func watch(_ binding: ServerGitRepositoryBinding, after: [UInt64]) async throws
-    -> WatchReply
-  {
+  private func watch(
+    _ binding: ServerGitRepositoryBinding, after: [UInt64], scope: GitRepositoryWatchScope
+  ) async throws -> WatchReply {
     guard isCurrent(binding) else { throw GitRemoteTransportError.staleContext }
     return try await client.execute(
       method: "git.watch",
       payload: WatchRequest(
-        repository: binding.repository.token, root: binding.repository.root, after: after),
+        repository: binding.repository.token, root: binding.repository.root, after: after,
+        scope: scope == .all ? nil : scope.rawValue),
       identity: binding.identity, timeout: 30, returning: WatchReply.self
     ).value
   }

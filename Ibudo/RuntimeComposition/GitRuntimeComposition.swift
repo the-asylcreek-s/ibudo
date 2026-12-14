@@ -723,11 +723,11 @@ enum GitRuntimeComposition {
       }
     }
     let refreshCoordinator = GitRefreshCoordinator(
-      startWatching: { repositoryID in
+      startWatching: { repositoryID, scope in
         if let startWatching = inputs?.watchStarter {
-          return await startWatching(repositoryID)
+          return await startWatching(repositoryID, scope)
         }
-        if let server { return await server.startWatching(repositoryID) }
+        if let server { return await server.startWatching(repositoryID, scope: scope) }
         return IdleGitRepositoryWatchSubscription()
       },
       submit: { repositoryID, effect, receipts in

@@ -18,6 +18,7 @@ final class TerminalMetadataCoordinator {
   private let policy: TerminalMetadataPolicy
   private let onProjectionInvalidated: () -> Void
   private let onTerminalWorkingDirectoryReported: (PaneContentID, String) -> Void
+  private let onCommandFinished: (PaneContentID) -> Void
   private let onSessionMetadataChanged: () -> Void
   private let syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)?
   private var notifications: [PaneContentID: TerminalNotificationMetadata] = [:]
@@ -66,6 +67,7 @@ final class TerminalMetadataCoordinator {
     onSessionMetadataChanged: @escaping () -> Void = {},
     onProjectionInvalidated: @escaping () -> Void = {},
     onTerminalWorkingDirectoryReported: @escaping (PaneContentID, String) -> Void = { _, _ in },
+    onCommandFinished: @escaping (PaneContentID) -> Void = { _ in },
     syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)? = nil
   ) {
     self.workspaceTabStore = workspaceTabStore
@@ -94,6 +96,7 @@ final class TerminalMetadataCoordinator {
     self.onSessionMetadataChanged = onSessionMetadataChanged
     self.onProjectionInvalidated = onProjectionInvalidated
     self.onTerminalWorkingDirectoryReported = onTerminalWorkingDirectoryReported
+    self.onCommandFinished = onCommandFinished
     self.syncVisiblePaneContent = syncVisiblePaneContent
     paneStatusStore.onAcknowledge(self) { [weak self] paneIDs in
       self?.acknowledgeProgramStatus(of: paneIDs)
@@ -569,6 +572,7 @@ final class TerminalMetadataCoordinator {
     for paneContentID: PaneContentID,
     tmuxPaneID: String? = nil
   ) {
+    onCommandFinished(paneContentID)
     // Only traces come out of this; skip gathering AppKit focus state when none are recorded.
     guard traceRecorder != nil else { return }
     var attributes = [

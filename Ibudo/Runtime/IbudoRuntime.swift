@@ -709,9 +709,6 @@ extension IbudoRuntime {
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()
     )
-    gitRuntimeCoordinator.scheduleRepositoryRecheck(context: currentActionContextSnapshot()) {
-      [weak self] in await self?.reconcileGitFocusedRepoRuntime()
-    }
   }
 
   func scheduleGitFocusedRepoRuntimeReconcile() {
@@ -720,24 +717,28 @@ extension IbudoRuntime {
     }
   }
 
-  /// Palette git rows read the repo captured at open, so a refresh swaps the fresh repo state into
-  /// the open palette. Forwarded palettes rebuild their context on every search and repaint from
-  /// the store's own update notification.
-  func refreshGitForOpenPalette() async {
+  /// An open palette counts as working-tree demand: its stage, revert and commit rows read the
+  /// status. Local palettes read the repo captured at open, so the fresh state is swapped in;
+  /// forwarded palettes rebuild their context on every search and repaint from the store's own
+  /// update notification.
+  func gitPaletteVisibilityChanged(isOpen: Bool) async {
     switch workspaceServices {
     case .local:
-      guard let opened = commandPaletteController.openedContext,
-        await gitRuntimeCoordinator.refreshForPalette(
-          context: opened, reconcile: { [weak self] in await self?.reconcileGitFocusedRepoRuntime() })
-      else { return }
-      guard let opened = commandPaletteController.openedContext else { return }
+      if await gitRuntimeCoordinator.paletteVisibilityChanged(isOpen: isOpen) {
+        await reconcileGitFocusedRepoRuntime()
+      }
+      guard isOpen, let opened = commandPaletteController.openedContext else { return }
       commandPaletteController.refreshResultsIfOpen(
         updatingRepo: gitRuntimeCoordinator.actionContextWithRepoContext(opened).repo)
     case .forwarded(let graph):
-      await graph.git?.refreshForPalette()
+      await graph.git?.gitPaletteVisibilityChanged(isOpen: isOpen)
     case .unavailable:
       break
     }
+  }
+
+  func gitCommandFinished(in paneID: PaneContentID) {
+    if gitRuntimeCoordinator.commandFinished(in: paneID) { scheduleGitFocusedRepoRuntimeReconcile() }
   }
 
   func selectGitRepository(_ repositoryID: GitRepositoryID, context: ActionContextSnapshot) async {

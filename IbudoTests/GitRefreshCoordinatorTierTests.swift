@@ -1,0 +1,229 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import XCTest
+
+/// Metadata stays live for the repository on screen; the working tree is watched only while
+/// something shows it.
+@MainActor
+final class GitRefreshCoordinatorTierTests: XCTestCase {
+  private let repositoryID = GitRepositoryID(root: "/tmp/tier-project")
+
+  func testMetadataOnlyDemandOpensMetadataWatchAndIgnoresWorkingTreeSignals() async throws {
+    let harness = TierHarness()
+    let coordinator = harness.makeCoordinator()
+
+    await coordinator.reconcile(
+      demands: [try demand(needsWorkingTree: false)],
+      presentedSlices: [repositoryID: [.branch, .workingTree, .history]])
+    XCTAssertEqual(harness.scopes, [.metadata])
+    let catchUp = await harness.refreshes.waitForCount(1)
+    XCTAssertEqual(catchUp[0].repositorySlices, [.branch, .history])
+
+    let watch = try XCTUnwrap(harness.watches.last)
+    watch.emit(.signal(.worktreeContent(.changed)))
+    watch.emit(.signal(.indexReplacement))
+    watch.emit(.signal(.refsChanged))
+    let effects = await harness.refreshes.waitForCount(2)
+
+    XCTAssertEqual(effects[1].repositorySlices, [.branch, .history], "status is not read without a viewer")
+    XCTAssertFalse(effects[1].invalidatesActiveDiffs)
+    XCTAssertEqual(effects[1].invalidatedSlices, [.history])
+    await coordinator.stop()
+  }
+
+  func testWorkingTreeDemandReopensWatchWithAllScopeAndCatchesUp() async throws {
+    let harness = TierHarness()
+    let coordinator = harness.makeCoordinator()
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
+    let first = try XCTUnwrap(harness.watches.last)
+
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: true)])
+
+    XCTAssertEqual(harness.scopes, [.metadata, .all])
+    XCTAssertTrue(first.wasStopped, "one watch per repository")
+    let effects = await harness.refreshes.waitForCount(2)
+    XCTAssertEqual(effects[1].triggers, [.context])
+    XCTAssertTrue(effects[1].repositorySlices.contains(.workingTree))
+
+    harness.watches[1].emit(.signal(.worktreeContent(.changed)))
+    let afterEvent = await harness.refreshes.waitForCount(3)
+    XCTAssertEqual(afterEvent[2].repositorySlices, [.workingTree])
+    XCTAssertTrue(afterEvent[2].invalidatesActiveDiffs)
+    await coordinator.stop()
+  }
+
+  func testDroppingWorkingTreeDemandReopensWatchWithMetadataScope() async throws {
+    let harness = TierHarness()
+    let coordinator = harness.makeCoordinator()
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: true)])
+    _ = await harness.refreshes.waitForCount(1)
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
+
+    XCTAssertEqual(harness.scopes, [.all, .metadata])
+    XCTAssertTrue(harness.watches[0].wasStopped)
+    let refreshCount = await harness.refreshes.count
+    XCTAssertEqual(refreshCount, 1, "narrowing shows nothing new, so closing the palette costs no refresh")
+    await coordinator.stop()
+  }
+
+  func testSSHRunsNoPollWithoutWorkingTreeDemand() async throws {
+    let harness = TierHarness()
+    let coordinator = harness.makeCoordinator(remotePollInterval: .milliseconds(5))
+    let ssh = try sshRepositoryID()
+
+    await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
+    try await Task.sleep(for: .milliseconds(60))
+    var count = await harness.refreshes.count
+    XCTAssertEqual(count, 0, "no catch-up and no poll")
+    XCTAssertTrue(harness.scopes.isEmpty)
+
+    await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: true)])
+    _ = await harness.refreshes.waitForCount(3)
+    count = await harness.refreshes.count
+    XCTAssertGreaterThanOrEqual(count, 3, "the catch-up and then the poll")
+
+    await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
+    let settled = await harness.refreshes.count
+    try await Task.sleep(for: .milliseconds(60))
+    let after = await harness.refreshes.count
+    XCTAssertEqual(after, settled, "the poll stops with the working-tree demand")
+    await coordinator.stop()
+  }
+
+  func testDeadStreamRestartsWithBackoffWhileDemandRemains() async throws {
+    let harness = TierHarness()
+    let coordinator = harness.makeCoordinator(
+      restartBackoff: RetryBackoff(initial: .milliseconds(5), maximum: .seconds(30)))
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
+
+    harness.watches[0].emit(.signal(.failure("server_git_watch_unavailable")))
+    await harness.waitForWatchCount(2)
+    XCTAssertEqual(harness.scopes, [.metadata, .metadata])
+    let effects = await harness.refreshes.waitForCount(2)
+    XCTAssertEqual(effects[1].triggers, [.watcher], "the gap may hide a change")
+
+    harness.watches[1].finish()
+    await harness.waitForWatchCount(3)
+    await coordinator.stop()
+  }
+
+  func testFailedStartRetriesAndStopCancelsTheRestart() async throws {
+    let harness = TierHarness()
+    harness.failedStarts = 2
+    let coordinator = harness.makeCoordinator(
+      restartBackoff: RetryBackoff(initial: .milliseconds(5), maximum: .seconds(30)))
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
+    await harness.waitForWatchCount(1)
+    XCTAssertEqual(harness.scopes.count, 3, "two failed starts, then a live watch")
+
+    harness.watches[0].emit(.signal(.failure("server_git_watch_unavailable")))
+    await coordinator.stop()
+    try await Task.sleep(for: .milliseconds(60))
+    XCTAssertEqual(harness.watches.count, 1, "stopping cancels the pending restart")
+  }
+
+  private func demand(
+    for id: GitRepositoryID? = nil, needsWorkingTree: Bool
+  ) throws -> GitRepositoryDemand {
+    let id = id ?? repositoryID
+    let receipt = try GitSidebarRefreshReceipt(
+      workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "terminal",
+      resolvedContextGeneration: 1, terminalProviderGeneration: 1,
+      repositoryID: id, repoRoot: id.root)
+    return try GitRepositoryDemand(
+      id: GitRepositoryDemandID("sidebar:tab"), repositoryID: id, source: .sidebar(receipt),
+      needsWorkingTree: needsWorkingTree)
+  }
+
+  private func sshRepositoryID() throws -> GitRepositoryID {
+    let profile = try SSHProfileEditableDraft(displayName: "tier", address: "tier.invalid")
+      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    return GitRepositoryID(
+      root: "/srv/project", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+  }
+}
+
+@MainActor
+private final class TierHarness {
+  let refreshes = TierRefreshRecorder()
+  private(set) var scopes: [GitRepositoryWatchScope] = []
+  private(set) var watches: [TierWatch] = []
+  /// Starts that fail before one succeeds.
+  var failedStarts = 0
+
+  func makeCoordinator(
+    remotePollInterval: Duration = .seconds(5),
+    restartBackoff: RetryBackoff = RetryBackoff(maximum: .seconds(30))
+  ) -> GitRefreshCoordinator {
+    GitRefreshCoordinator(
+      startWatching: { [self] _, scope in await MainActor.run { start(scope) } },
+      submit: { [refreshes] _, effect, _ in await refreshes.append(effect) },
+      removeAllDemand: { _ in },
+      remotePollInterval: remotePollInterval,
+      restartBackoff: restartBackoff)
+  }
+
+  private func start(_ scope: GitRepositoryWatchScope) -> any GitRepositoryWatchSubscription {
+    scopes.append(scope)
+    if failedStarts > 0 {
+      failedStarts -= 1
+      return TierWatch(startOutcome: .failed(diagnosticCode: "server_git_watch_unavailable"))
+    }
+    let watch = TierWatch()
+    watches.append(watch)
+    return watch
+  }
+
+  func waitForWatchCount(_ count: Int) async {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while watches.count < count, ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(2))
+    }
+    XCTAssertGreaterThanOrEqual(watches.count, count)
+  }
+}
+
+private actor TierRefreshRecorder {
+  private var effects: [GitRepositoryRefreshEffect] = []
+
+  var count: Int { effects.count }
+
+  func append(_ effect: GitRepositoryRefreshEffect) {
+    effects.append(effect)
+  }
+
+  func waitForCount(_ count: Int) async -> [GitRepositoryRefreshEffect] {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while effects.count < count, ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(2))
+    }
+    return effects
+  }
+}
+
+private final class TierWatch: GitRepositoryWatchSubscription, @unchecked Sendable {
+  let items: AsyncStream<GitRepositoryWatchItem>
+  let startOutcome: GitRepositoryWatchStartOutcome
+  private let continuation: AsyncStream<GitRepositoryWatchItem>.Continuation
+  private let lock = NSLock()
+  private var stopped = false
+
+  init(startOutcome: GitRepositoryWatchStartOutcome = .started(at: Date())) {
+    var continuation: AsyncStream<GitRepositoryWatchItem>.Continuation!
+    items = AsyncStream { continuation = $0 }
+    self.continuation = continuation
+    self.startOutcome = startOutcome
+  }
+
+  var wasStopped: Bool { lock.withLock { stopped } }
+
+  func emit(_ item: GitRepositoryWatchItem) { continuation.yield(item) }
+
+  func finish() { continuation.finish() }
+
+  func stop() {
+    lock.withLock { stopped = true }
+    continuation.finish()
+  }
+}
