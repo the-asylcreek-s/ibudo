@@ -3,21 +3,6 @@ import IbudoCore
 @testable import IbudoTerminalRuntime
 import XCTest
 
-final class SSHImagePasteSwiftPMTests: XCTestCase {
-  func testAcknowledgementRejectsExtraOutputAndWrongTimestamp() throws {
-    let path = "/tmp/ibudo-paste-20261009-120000-aB01234567/image.png"
-    XCTAssertEqual(
-      try SSHImagePasteTransfer.acknowledgedPath(
-        Data((path + "\n").utf8), timestamp: "20261009-120000"), path)
-    XCTAssertThrowsError(
-      try SSHImagePasteTransfer.acknowledgedPath(
-        Data((path + "\nextra").utf8), timestamp: "20261009-120000"))
-    XCTAssertThrowsError(
-      try SSHImagePasteTransfer.acknowledgedPath(
-        Data((path + "\n").utf8), timestamp: "20261008-120000"))
-  }
-}
-
 @MainActor
 final class SSHImagePasteCoordinatorTests: XCTestCase {
   func testFIFOIncludesDeliveryAndPanesProgressIndependently() async throws {

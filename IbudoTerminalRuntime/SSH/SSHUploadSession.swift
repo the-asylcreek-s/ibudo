@@ -2,11 +2,6 @@ import AppKit
 import Foundation
 @_spi(SSHCapabilityLifecycle) import IbudoCore
 
-public enum SSHUploadHelperCommand: String, Sendable {
-  case upload = "internal-upload"
-  case home = "internal-upload-home"
-}
-
 public struct SSHUploadSessionOption: Sendable, Identifiable {
   public var id: PaneContentID { paneContentID }
   public let paneContentID: PaneContentID
@@ -91,43 +86,22 @@ extension TerminalRuntimeRegistry {
 
   public func uploadRemoteHome(_ session: SSHCapturedUploadSession) async throws -> String {
     try validateUploadSession(session)
-    if session.managedResource != nil {
-      struct Home: Decodable { let home: String }
-      let data = try await managedTransferRequest("ssh.upload.home", session: session)
-      let home = try JSONDecoder().decode(Home.self, from: data).home
-      guard SSHFileUploadTransfer.validDirectory(home) else {
-        throw SSHFileUploadError.protocolFailure
-      }
-      try validateUploadSession(session)
-      return home
-    }
-    let store = try uploadStore(session)
-    let handle = try await store.startUploadCommand(.home, session: session)
-    defer { handle.cancel() }
-    let data = try await withTaskCancellationHandler {
-      try await SSHFileUploadTransfer.readFrame(handle)
-    } onCancel: {
-      handle.cancel()
-    }
     struct Home: Decodable { let home: String }
-    guard let value = try? JSONDecoder().decode(Home.self, from: data),
-      SSHFileUploadTransfer.validDirectory(value.home)
-    else { throw SSHFileUploadError.protocolFailure }
+    let data = try await managedTransferRequest("ssh.upload.home", session: session)
+    let home = try JSONDecoder().decode(Home.self, from: data).home
+    guard SSHFileUploadTransfer.validDirectory(home) else {
+      throw SSHFileUploadError.protocolFailure
+    }
     try validateUploadSession(session)
-    return value.home
+    return home
   }
 
   public func listUploadRemoteFolder(_ path: String, session: SSHCapturedUploadSession) async throws
     -> SSHRemoteFilesResponse
   {
     try validateUploadSession(session)
-    let result: SSHRemoteFilesResponse
-    if session.managedResource != nil {
-      result = try await managedTransferFiles(
-        SSHRemoteFilesRequest(method: .list, root: "/", path: path), session: session)
-    } else {
-      result = try await uploadStore(session).listUploadFolder(path, session: session)
-    }
+    let result = try await managedTransferFiles(
+      SSHRemoteFilesRequest(method: .list, root: "/", path: path), session: session)
     try validateUploadSession(session)
     return result
   }
@@ -140,84 +114,8 @@ extension TerminalRuntimeRegistry {
     finalizing: @escaping @Sendable () async -> Void = {}
   ) async throws -> SSHFileUploadResult {
     try validateUploadSession(session)
-    if session.managedResource != nil {
-      return try await managedUpload(
-        .local(file), destination: destination, session: session,
-        collisionPolicy: collisionPolicy, progress: progress, finalizing: finalizing)
-    }
-    let handle = try await uploadStore(session).startUploadCommand(.upload, session: session)
-    return try await SSHFileUploadTransfer.upload(
-      file, destination: destination, operationID: operationID,
-      collisionPolicy: collisionPolicy, handle: handle,
-      validateSession: { [weak self] in
-        guard let self else { throw SSHFileUploadError.staleSession }
-        try await self.validateUploadSession(session)
-      }, progress: progress, finalizing: finalizing)
-  }
-
-  func uploadStore(_ session: SSHCapturedUploadSession) throws -> SSHRemoteCapabilityStore {
-    guard let runtime = sshRemoteCapabilityRuntime as? SSHRemoteCapabilityRuntimeCoordinator else {
-      throw SSHFileUploadError.helperUnavailable
-    }
-    return try runtime.uploadStore(session)
-  }
-}
-
-extension SSHRemoteCapabilityRuntimeCoordinator {
-  func uploadStore(_ session: SSHCapturedUploadSession) throws -> SSHRemoteCapabilityStore {
-    try lock.withLock {
-      guard let entry = entries[session.option.paneContentID],
-        entry.processGeneration == session.processGeneration,
-        entry.generation == session.generation,
-        entry.launchIdentity == session.launchIdentity
-      else { throw SSHFileUploadError.staleSession }
-      guard let store = entry.store else { throw SSHFileUploadError.helperUnavailable }
-      return store
-    }
-  }
-}
-
-extension SSHRemoteCapabilityStore {
-  func validateUpload(_ session: SSHCapturedUploadSession) throws {
-    guard !generation.isEnded, generation == session.generation,
-      paneContentID == session.option.paneContentID,
-      processGeneration == session.processGeneration, launchIdentity == session.launchIdentity,
-      snapshot.sessionID == session.sessionID
-    else { throw SSHFileUploadError.staleSession }
-    guard snapshot.state == .ready else { throw SSHFileUploadError.helperUnavailable }
-  }
-
-  func startUploadCommand(_ command: SSHUploadHelperCommand, session: SSHCapturedUploadSession)
-    async throws
-    -> any SSHRemoteHelperStreamingHandle
-  {
-    try validateUpload(session)
-    try Task.checkCancellation()
-    guard let uploadFactory else { throw SSHFileUploadError.helperUnavailable }
-    let handle = try await uploadFactory(command)
-    do {
-      try validateUpload(session)
-      try Task.checkCancellation()
-      return handle
-    } catch {
-      handle.cancel()
-      throw error
-    }
-  }
-
-  func listUploadFolder(_ path: String, session: SSHCapturedUploadSession) async throws
-    -> SSHRemoteFilesResponse
-  {
-    try validateUpload(session)
-    guard SSHFileUploadTransfer.validDirectory(path) else {
-      throw SSHFileUploadError.invalidDestination
-    }
-    let request = try SSHRemoteFilesRequest(method: .list, root: "/", path: path)
-    let response = try await filesystem.request(
-      channel: .filesystem,
-      requestID: RemoteCapabilityRequestID("upload-list-\(UUID().uuidString)"),
-      payload: JSONEncoder().encode(request), deadline: .seconds(30))
-    try validateUpload(session)
-    return try SSHRemoteFilesResponse.decode(frame: response, for: request)
+    return try await managedUpload(
+      .local(file), destination: destination, session: session,
+      collisionPolicy: collisionPolicy, progress: progress, finalizing: finalizing)
   }
 }
