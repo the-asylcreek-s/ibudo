@@ -167,3 +167,45 @@ func TestBusyTimeoutChangeReopensThePool(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReadPoolIgnoresWriteReservationAndRejectsWrites(t *testing.T) {
+	s, _ := storageFixture(t)
+	ctx := context.Background()
+	if err := s.WithDatabase(ctx, func(db *sql.DB) error {
+		_, err := db.ExecContext(ctx, "CREATE TABLE example (id INTEGER)")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.BusyTimeout = 50 * time.Millisecond
+	// go-sqlite3 ignores TxOptions.ReadOnly, so only the read pool can pass a held write reservation.
+	writer, err := s.database()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := writer.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO example VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WithReadDatabase(ctx, func(db *sql.DB) error {
+		read, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer read.Rollback()
+		var count int
+		if err := read.QueryRowContext(ctx, "SELECT COUNT(*) FROM example").Scan(&count); err != nil || count != 0 {
+			t.Errorf("read while writer holds the reservation: count=%d err=%v", count, err)
+		}
+		if _, err := read.ExecContext(ctx, "INSERT INTO example VALUES (2)"); err == nil {
+			t.Error("read pool accepted a write")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

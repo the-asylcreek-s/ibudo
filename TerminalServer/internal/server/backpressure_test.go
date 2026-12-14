@@ -69,8 +69,8 @@ func TestSlowViewerResynchronizesInsteadOfDisconnecting(t *testing.T) {
 
 func TestResyncWaitsForQueuedOutput(t *testing.T) {
 	t.Parallel()
-	v := &viewer{out: make(chan event, 1), stale: true}
-	v.out <- event{Type: "output"}
+	v := &viewer{out: make(chan *event, 1), stale: true}
+	v.out <- &event{Type: "output"}
 	events, err := v.resync()
 	if err != nil || events != nil || !v.stale {
 		t.Fatalf("resync ran with queued output: events=%v err=%v stale=%v", events, err, v.stale)
@@ -82,7 +82,7 @@ func TestSlowViewerBoundsDeferredEvents(t *testing.T) {
 	conn, peer := net.Pipe()
 	defer conn.Close()
 	defer peer.Close()
-	v := &viewer{conn: conn, out: make(chan event, 1), term: &terminal{}}
+	v := &viewer{conn: conn, out: make(chan *event, 1), term: &terminal{}}
 	v.send(event{Type: "output"})
 	v.send(event{Type: "context", Message: "first"})
 	v.send(event{Type: "status"})
@@ -137,7 +137,7 @@ func writtenViewerEvents(t *testing.T, v *viewer) []event {
 
 func TestViewerCoalescesOnlyConsecutiveOutputFromSameTerminal(t *testing.T) {
 	t.Parallel()
-	v := &viewer{out: make(chan event, 8)}
+	v := &viewer{out: make(chan *event, 8)}
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 1, Data: []byte("a")})
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 2, Data: []byte("b")})
 	v.send(event{Type: "status", TerminalID: "a", Sequence: 2})
@@ -156,7 +156,7 @@ func TestViewerCoalescesOnlyConsecutiveOutputFromSameTerminal(t *testing.T) {
 func TestViewerCapsCoalescedOutputFrames(t *testing.T) {
 	t.Parallel()
 	for _, size := range []int{32 << 10, (32 << 10) - 1} {
-		v := &viewer{out: make(chan event, 3)}
+		v := &viewer{out: make(chan *event, 3)}
 		for i, n := range []int{32 << 10, size, 2} {
 			v.send(event{Type: "output", Sequence: uint64(i + 1), Data: bytes.Repeat([]byte{byte(i)}, n)})
 		}
@@ -171,7 +171,7 @@ func TestViewerCapsCoalescedOutputFrames(t *testing.T) {
 func TestViewerWritesHeldEventBeforeResyncAndDeferredEvents(t *testing.T) {
 	t.Parallel()
 	term := &terminal{id: "a", sequence: 3, cols: 100, rows: 30, emu: measurementEmulator(t, vt.DefaultScrollbackLimit)}
-	v := &viewer{out: make(chan event, 3), term: term}
+	v := &viewer{out: make(chan *event, 3), term: term}
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 1, Data: []byte("a")})
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 2, Data: []byte("b")})
 	v.send(event{Type: "context", Message: "queued"})

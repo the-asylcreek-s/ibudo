@@ -22,7 +22,7 @@ func (h *hostServices) writeSSHProfileList(ctx context.Context, payload json.Raw
 	if h.storage == nil {
 		return "storage_unavailable"
 	}
-	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithReadDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err

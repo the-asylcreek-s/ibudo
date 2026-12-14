@@ -130,7 +130,7 @@ func shouldLogResync(now time.Time) bool {
 
 type viewer struct {
 	conn   net.Conn
-	out    chan event
+	out    chan *event
 	lagged sync.Once
 
 	// A lagging viewer skips queued output and later receives one canonical
@@ -151,7 +151,7 @@ func (v *viewer) send(e event) {
 	}
 	if !v.stale {
 		select {
-		case v.out <- e:
+		case v.out <- &e:
 			return
 		default:
 		}
@@ -320,6 +320,8 @@ func (t *terminal) status(v *viewer) event {
 }
 
 type server struct {
+	// viewersCreated counts connections that needed a viewer; tests assert stream connections add none.
+	viewersCreated       atomic.Int64
 	hostToolInstallation hostToolInstallation
 	tmuxNotifications    tmuxNotifications
 	debugTools           bool
@@ -876,7 +878,7 @@ const maxOutputFrameBytes = 64 << 10
 
 // Drain only output already queued. Return the first event that cannot join
 // this frame so the writer can send it before reading further or resyncing.
-func coalesceOutput(e event, out <-chan event) (event, *event) {
+func coalesceOutput(e event, out <-chan *event) (event, *event) {
 	if e.Type != "output" {
 		return e, nil
 	}
@@ -889,14 +891,14 @@ func coalesceOutput(e event, out <-chan event) (event, *event) {
 			}
 			if next.Type != "output" || next.TerminalID != e.TerminalID ||
 				len(e.Data)+len(next.Data) > maxOutputFrameBytes {
-				return e, &next
+				return e, next
 			}
 			if data == nil {
 				// Queued payloads can be shared with other viewers.
 				data = slices.Clone(e.Data)
 			}
 			data = append(data, next.Data...)
-			e = next
+			e = *next
 			e.Data = data
 		default:
 			return e, nil
@@ -926,7 +928,7 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 				if !ok {
 					return
 				}
-				e = next
+				e = *next
 			case <-done:
 				// The handler stopped the writer and owns the connection from here.
 				closeConn = false
@@ -967,6 +969,22 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 	}
 }
 
+// serveStream hands a connection to the service, relay or session handler for r.Op.
+// It reports false for any other op.
+func (s *server) serveStream(conn net.Conn, scan *bufio.Scanner, r request) bool {
+	switch r.Op {
+	case "service":
+		s.serveHost(conn, scan, r.Service, len(scan.Bytes()))
+	case "relay":
+		s.serveRelay(conn, r)
+	case "session":
+		s.serveSessionStream(conn, scan, r.Service, len(scan.Bytes()))
+	default:
+		return false
+	}
+	return true
+}
+
 func (s *server) handle(conn net.Conn) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -984,7 +1002,19 @@ func (s *server) handle(conn net.Conn) {
 		delete(s.connections, conn)
 		s.mu.Unlock()
 	}()
-	v := &viewer{conn: conn, out: make(chan event, viewerQueueCapacity)}
+	defer conn.Close()
+	scan := bufio.NewScanner(conn)
+	scan.Buffer(make([]byte, 4096), 4*1024*1024)
+	// Service, relay and session connections write to conn directly, so they get no viewer.
+	more := scan.Scan()
+	if more {
+		var first request
+		if json.Unmarshal(scan.Bytes(), &first) == nil && s.serveStream(conn, scan, first) {
+			return
+		}
+	}
+	s.viewersCreated.Add(1)
+	v := &viewer{conn: conn, out: make(chan *event, viewerQueueCapacity)}
 	done := make(chan struct{})
 	stopWriter := sync.OnceFunc(func() { close(done) })
 	writerStopped := make(chan struct{})
@@ -1020,26 +1050,16 @@ func (s *server) handle(conn net.Conn) {
 			t.mu.Unlock()
 		}
 		stopWriter()
-		conn.Close()
 	}()
-	scan := bufio.NewScanner(conn)
-	scan.Buffer(make([]byte, 4096), 4*1024*1024)
-	firstRequest := true
-	for scan.Scan() {
-		first := firstRequest
-		firstRequest = false
+	for ; more; more = scan.Scan() {
 		var r request
 		if err := json.Unmarshal(scan.Bytes(), &r); err != nil {
 			v.send(event{Type: "error", Message: err.Error()})
 			continue
 		}
 		if r.Op == "service" {
-			if !first || t != nil {
-				v.send(event{Type: "error", Message: "service requires a fresh connection"})
-				continue
-			}
-			s.serveHost(conn, scan, r.Service, len(scan.Bytes()))
-			return
+			v.send(event{Type: "error", Message: "service requires a fresh connection"})
+			continue
 		}
 		if r.Op == "relay" {
 			if t != nil {
@@ -1050,7 +1070,7 @@ func (s *server) handle(conn net.Conn) {
 			// client that did not wait for them are dropped.
 			stopWriter()
 			<-writerStopped
-			s.serveRelay(conn, r)
+			s.serveStream(conn, scan, r)
 			return
 		}
 		if r.Op == "session" {
@@ -1061,7 +1081,7 @@ func (s *server) handle(conn net.Conn) {
 			// The stream's own writer owns the connection from here.
 			stopWriter()
 			<-writerStopped
-			s.serveSessionStream(conn, scan, r.Service, len(scan.Bytes()))
+			s.serveStream(conn, scan, r)
 			return
 		}
 		if r.Op == "list" {
