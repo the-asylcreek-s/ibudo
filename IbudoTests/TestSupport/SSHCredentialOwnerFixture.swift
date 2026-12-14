@@ -16,6 +16,7 @@ final class SSHCredentialOwnerFixture {
   let service: ServerSSHCredentialService
   let profiles: ServerSSHService
   let activity: ServerActivityWriter
+  let activityHistory: ServerActivityService
 
   init(_ bootstrap: DatabaseBootstrapResult, stateRoot: URL? = nil) async throws {
     let executable = try Self.fixtureExecutable()
@@ -44,15 +45,20 @@ final class SSHCredentialOwnerFixture {
       let pinned = try client.pinLocalOwner(handshake)
       service = ServerSSHCredentialService(client: pinned, owner: identity)
       profiles = ServerSSHService(client: pinned)
-      activity = ServerActivityWriter(
-        service: ServerActivityService(client: pinned, owner: identity),
-        onFailure: { _ in })
+      let activityService = ServerActivityService(client: pinned, owner: identity)
+      activityHistory = activityService
+      activity = ServerActivityWriter(service: activityService, onFailure: { _ in })
     } catch {
       process.terminate()
       process.waitUntilExit()
       try? FileManager.default.removeItem(atPath: socket)
       throw error
     }
+  }
+
+  /// Newest first, as the owner stored them. Call `activity.drain()` first.
+  func recentActivity(limit: Int) async throws -> [ActivityEventRecord] {
+    try await activityHistory.history(limit: limit).value
   }
 
   deinit {

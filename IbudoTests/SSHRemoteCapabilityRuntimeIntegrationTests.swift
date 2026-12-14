@@ -32,12 +32,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
         "generation_identity": "SSH_REMOTE_CAPABILITY_GENERATION_SENTINEL",
         "session_identity": "SSH_REMOTE_CAPABILITY_SESSION_ID_SENTINEL",
       ]
-      let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
-      defer { try? FileManager.default.removeItem(at: databaseURL) }
-      let database = try AppDatabase.open(at: databaseURL)
-      _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-      let activityStore = ActivityEventStore(database: database)
+      let activityStore = InMemoryActivityEventSink()
       let lines = SSHCapabilityTraceLines()
       let event = TerminalRuntimeTraceEvent(
         name: "terminal.ssh.remote_capability_operation",
@@ -335,19 +330,14 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
   }
 
   func testProfileEditAndDeleteDoNotRetargetLaunchedGeneration() throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
-    let database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    let store = SSHProfileStore(database: database)
+    let store = InMemorySSHProfileStore()
     let original = try SSHProfileEditableDraft(
       displayName: "production",
       address: "original.example.com",
       username: "deploy",
       port: 22
     ).makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
-    try store.insert(profile: original)
+    store.insert(profile: original)
     let originalIdentity = try SSHPaneLaunchIdentity(profile: original)
     let runtime = CapabilityRuntimeDouble()
     let registry = TerminalRuntimeRegistry(
@@ -372,7 +362,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
       return XCTFail("Expected profile update to succeed")
     }
 
-    guard case .valid(let persistedEdit) = try store.profile(id: original.id) else {
+    guard case .valid(let persistedEdit) = store.profile(id: original.id) else {
       return XCTFail("Expected edited profile to remain valid")
     }
     XCTAssertEqual(persistedEdit.id, edited.id)
@@ -392,7 +382,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
       return XCTFail("Expected profile deletion to succeed")
     }
 
-    XCTAssertNil(try store.profile(id: original.id))
+    XCTAssertNil(store.profile(id: original.id))
     XCTAssertEqual(runtime.starts.count, 1)
     XCTAssertEqual(runtime.starts.last?.identity, originalIdentity)
     XCTAssertEqual(runtime.starts.last?.generation, launched.generation)

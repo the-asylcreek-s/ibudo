@@ -12,13 +12,12 @@ import XCTest
 final class RemoteFilePreviewSourceNameTests: XCTestCase {
   func testProfileRefreshLeavesPreviewNameFromSessionRow() async throws {
     let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try SSHProfile(
       displayName: "lasyl-book", address: "192.0.2.10", createdAt: .distantPast,
       updatedAt: .distantPast)
-    try SSHProfileStore(database: database).insert(profile: profile)
-    let profiles = SSHProfileRuntimeStore(
-      loadProfiles: { try SSHProfileStore(database: database).listProfiles() })
+    let storage = InMemorySSHProfileStore()
+    storage.insert(profile: profile)
+    let profiles = SSHProfileRuntimeStore(loadProfiles: storage.listProfiles)
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), copyToPasteboard: { _ in },
@@ -56,12 +55,11 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
 
   func testProfileRefreshLeavesSSHLabelFromSessionRow() async throws {
     let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try SSHProfile(displayName: "My server", address: "192.0.2.10",
       createdAt: .distantPast, updatedAt: .distantPast)
-    try SSHProfileStore(database: database).insert(profile: profile)
-    let profiles = SSHProfileRuntimeStore(
-      loadProfiles: { try SSHProfileStore(database: database).listProfiles() })
+    let storage = InMemorySSHProfileStore()
+    storage.insert(profile: profile)
+    let profiles = SSHProfileRuntimeStore(loadProfiles: storage.listProfiles)
     let runtime = try RuntimeLaunchBootstrap.runtime(configuration: nil, database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), copyToPasteboard: { _ in },
       sshProfileSearchRuntime: profiles)

@@ -606,7 +606,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     database: AppDatabase? = nil,
     configuration: ConfigurationBootstrapResult? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: InMemoryActivityEventSink? = nil,
     defaultTerminalCWD: String = "/tmp/ibudo-bootstrap",
     localControlEndpointFactory: @escaping LocalControlEndpointFactory = { _, _, _, _, _, _, _, _ in
       nil

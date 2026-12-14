@@ -314,7 +314,7 @@ extension LocalControlEndpointTests {
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       })
     var failures: [LocalControlResponse] = []
-    let activityStore = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let activityStore = InMemoryActivityEventSink()
     endpoint.nvimLifecycle.commentFailure = { request, response in
       failures.append(response)
       NvimCommentActivityRecorder.recordLocalFailure(

@@ -26,11 +26,9 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane")
   ) throws -> SessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
-    let sessionStore = SessionStore(database: database)
     let savedRows = try savedRows ?? Self.multiWorkspaceRows()
-    try sessionStore.replaceCurrentSession(savedRows, updatedAt: savedRows.updatedAt)
 
-    let plannedRestore = try Self.plannedRestore(rows: try sessionStore.currentSessionRows())
+    let plannedRestore = try Self.plannedRestore(rows: savedRows)
     let plan = planOverride ?? plannedRestore
     let adapter = RecordingSessionRestoreTerminalAdapter()
     adapter.failedPaneIDs = failedTerminalPaneIDs
@@ -38,7 +36,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     adapter.metadataSignalsDuringPrepare = terminalMetadataSignalsDuringPrepare
     let scheduler = TestSessionPersistenceScheduler()
     let traceLines = SessionRestoreTraceLineSink()
-    let activityEventStore = ActivityEventStore(database: database)
+    let activityEventStore = InMemoryActivityEventSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,
       configuration: Self.configuration(restoreOnStartup: restoreOnStartup),
@@ -62,7 +60,6 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     )
     return SessionRestoreHarness(
       runtime: runtime,
-      sessionStore: sessionStore,
       savedRows: savedRows,
       plan: plan,
       adapter: adapter,
@@ -335,13 +332,12 @@ final class SessionRestoreTraceLineSink: @unchecked Sendable {
 @MainActor
 struct SessionRestoreHarness {
   let runtime: IbudoRuntime
-  let sessionStore: SessionStore
   let savedRows: SessionRowSnapshot
   let plan: SessionRestorePlan
   let adapter: RecordingSessionRestoreTerminalAdapter
   let scheduler: TestSessionPersistenceScheduler
   let traceLines: SessionRestoreTraceLineSink
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: InMemoryActivityEventSink
 }
 
 @MainActor

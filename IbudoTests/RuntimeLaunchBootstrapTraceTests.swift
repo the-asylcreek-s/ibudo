@@ -17,6 +17,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       shellActions: Self.unavailableCopyActionShellActions(),
       recorder: recorder
@@ -198,6 +199,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in }
     )
 
@@ -226,6 +228,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
@@ -278,6 +281,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in }
     )
     let paneID = try XCTUnwrap(
@@ -323,6 +327,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in }
     )
     let paneID = try XCTUnwrap(

@@ -246,6 +246,7 @@ extension SSH09RuntimeIntegrationTests {
       configuration: nil,
       database: try database ?? StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: traceRecorder ?? RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       sshProfileSearchRuntime: profileRuntime,
       sshCurrentProfileRead: currentProfileRead,

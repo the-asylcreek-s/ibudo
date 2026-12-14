@@ -34,6 +34,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: try StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in })
 
     XCTAssertTrue(
@@ -62,6 +63,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: try StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.append),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in })
     let sentinel = "/private/owner/repository"
     let context = ActionContextSnapshot(
@@ -330,6 +332,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: try StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in })
     let restored = await runtime.gitHubWorkflowCoordinator.waitUntilRestored()
     XCTAssertTrue(restored)

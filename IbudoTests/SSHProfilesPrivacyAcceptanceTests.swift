@@ -1,15 +1,13 @@
 import AppKit
-import CryptoKit
 import Foundation
-import GRDB
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoStorage
 import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
-@testable import IbudoStorage
 
 #if !IBUDO_COMPONENT_TESTS
   @testable import IbudoDebug
@@ -18,7 +16,7 @@ import XCTest
 @MainActor
 final class SSHProfilesPrivacyAcceptanceTests: XCTestCase {
   func testNumericPrivacySentinelsMatchWholeTokens() {
-    let leaks = SSHProfilesDisposableAcceptanceHarness.leaks(in:additionalSentinels:)
+    let leaks = SSHProfilesAcceptanceHarness.leaks(in:additionalSentinels:)
     XCTAssertEqual(leaks(["6557660208e44a43", "0.42420799", "1.60208", "60208.5"], []), [])
     for message in ["port 60208", #""60208""#, ":60208,"] {
       XCTAssertEqual(leaks([message], []), ["60208"])
@@ -30,45 +28,10 @@ final class SSHProfilesPrivacyAcceptanceTests: XCTestCase {
     )
   }
 
-  func testInitializationFailureRemovesFixtureDatabaseAndSidecars() throws {
-    let root = fixtureRoot("initialization-failure")
-    XCTAssertThrowsError(
-      try SSHProfilesDisposableAcceptanceHarness(
-        rootURL: root,
-        bootstrap: { databaseURL in
-          let files =
-            [databaseURL]
-            + ["-wal", "-shm", "-journal"].map {
-              URL(fileURLWithPath: databaseURL.path + $0)
-            }
-          for file in files {
-            try Data("fixture".utf8).write(to: file)
-          }
-          throw SSHProfilesInjectedFailure.bootstrap
-        }
-      )
-    )
-    assertFixtureRemoved(root)
-  }
-
-  func testCanonicalSnapshotFailureRemovesFixtureDatabaseAndSidecars() async throws {
-    let root = fixtureRoot("snapshot-failure")
-    let harness = try SSHProfilesDisposableAcceptanceHarness(
-      rootURL: root,
-      snapshot: { _, _ in throw SSHProfilesInjectedFailure.snapshot }
-    )
-    do {
-      _ = try await harness.exercise()
-      XCTFail("Expected canonical snapshot failure")
-    } catch SSHProfilesInjectedFailure.snapshot {
-    }
-    assertFixtureRemoved(root)
-  }
-
-  func testDisposableAcceptanceHarnessCapturesPrivacyRenderingAndStorageEvidence()
+  func testAcceptanceHarnessCapturesPrivacyAndRenderingEvidence()
     async throws
   {
-    let harness = try SSHProfilesDisposableAcceptanceHarness()
+    let harness = try SSHProfilesAcceptanceHarness()
     #if IBUDO_COMPONENT_TESTS
       let evidence = try await harness.exercise()
     #else
@@ -82,8 +45,6 @@ final class SSHProfilesPrivacyAcceptanceTests: XCTestCase {
 
     XCTAssertEqual(evidence.validProfileCount, 1)
     XCTAssertEqual(evidence.invalidProfileCount, 3)
-    XCTAssertEqual(evidence.recoverableInvalidProfileCount, 1)
-    XCTAssertEqual(evidence.ineligibleInvalidProfileCount, 2)
     XCTAssertEqual(
       evidence.renderedStates,
       [.loading, .empty, .noResults, .rows, .initialFailure, .refreshFailure, .mutationFailure]
@@ -106,33 +67,8 @@ final class SSHProfilesPrivacyAcceptanceTests: XCTestCase {
     #if !IBUDO_COMPONENT_TESTS
       XCTAssertEqual(Set(evidence.attachmentNames), Set(SSHProfilesExpectedAttachmentNames.all))
     #endif
-    #if IBUDO_COMPONENT_TESTS
-      XCTAssertTrue(evidence.canonicalStorageUnchanged)
-    #endif
-    XCTAssertTrue(evidence.disposableStorageRemoved)
   }
 
-  private func fixtureRoot(_ suffix: String) -> URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent(
-      "ibudo-ssh-profiles-acceptance-\(suffix)-\(UUID().uuidString)",
-      isDirectory: true
-    )
-  }
-
-  private func assertFixtureRemoved(_ root: URL) {
-    let database = root.appendingPathComponent("acceptance.sqlite")
-    let paths =
-      [root, database]
-      + ["-wal", "-shm", "-journal"].map {
-        URL(fileURLWithPath: database.path + $0)
-      }
-    XCTAssertTrue(paths.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
-  }
-}
-
-private enum SSHProfilesInjectedFailure: Error {
-  case bootstrap
-  case snapshot
 }
 
 private enum SSHProfilesAcceptanceRenderedState: String, CaseIterable, Equatable {
@@ -148,8 +84,6 @@ private enum SSHProfilesAcceptanceRenderedState: String, CaseIterable, Equatable
 private struct SSHProfilesAcceptanceEvidence {
   let validProfileCount: Int
   let invalidProfileCount: Int
-  let recoverableInvalidProfileCount: Int
-  let ineligibleInvalidProfileCount: Int
   let renderedStates: [SSHProfilesAcceptanceRenderedState]
   let traceRecordCount: Int
   let traceDiagnosticCodes: Set<String>
@@ -161,8 +95,6 @@ private struct SSHProfilesAcceptanceEvidence {
   let lifecycleMessages: [String]
   let lifecycleLeaks: [String]
   let attachmentNames: [String]
-  let canonicalStorageUnchanged: Bool
-  let disposableStorageRemoved: Bool
 }
 
 private struct SSHProfilesRenderingEvidence {
@@ -189,75 +121,38 @@ private enum SSHProfilesExpectedAttachmentNames {
   }
   static let all =
     panelStates + [
-      "ssh-profiles-recovery-editor-eligible",
       "ssh-profiles-invalid-revision-delete-reimport",
       "ssh-profiles-unsafe-metadata-delete-reimport",
     ]
 }
 
 @MainActor
-private final class SSHProfilesDisposableAcceptanceHarness {
-  typealias Bootstrap = (URL) throws -> AppDatabase
-  typealias Snapshot = ([URL], FileManager) throws -> [String: SSHProfilesFileSnapshot]
-
-  private let fileManager: FileManager
-  private let rootURL: URL
-  private let databaseURL: URL
+private final class SSHProfilesAcceptanceHarness {
   private let database: AppDatabase
-  private let canonicalURLs: [URL]
-  private let snapshot: Snapshot
+  private let store = InMemorySSHProfileStore()
 
-  init(
-    rootURL requestedRootURL: URL? = nil,
-    bootstrap: @escaping Bootstrap = { databaseURL in
-      try DatabaseBootstrapper(
-        pathResolver: .testing(databaseURL: databaseURL)
-      ).bootstrap().database
-    },
-    snapshot: Snapshot? = nil
-  ) throws {
-    let fileManager = FileManager.default
-    let rootURL =
-      requestedRootURL
-      ?? fileManager.temporaryDirectory.appendingPathComponent(
-        "ibudo-ssh-profiles-acceptance-\(UUID().uuidString)",
-        isDirectory: true
-      )
-    let fixture = try Self.makeFixture(
-      rootURL: rootURL,
-      fileManager: fileManager,
-      bootstrap: bootstrap
-    )
-    self.fileManager = fileManager
-    self.rootURL = rootURL
-    databaseURL = fixture.databaseURL
-    database = fixture.database
-    canonicalURLs = fixture.canonicalURLs
-    self.snapshot = snapshot ?? Self.snapshot
+  /// Invalid rows the panel can show; their identifiers are privacy sentinels.
+  private nonisolated static let invalidResults: [SSHProfileReadResult] = [
+    (SSHProfilesPrivacySentinels.eligibleInvalidID, [SSHProfileFieldReasonCode.emptyDisplayName]),
+    (SSHProfilesPrivacySentinels.invalidRevisionID, [.invalidRevision]),
+    (SSHProfilesPrivacySentinels.unsafeMetadataID, [.invalidSourceIdentity]),
+  ].map { .invalid(try! SSHProfileInvalidResult(profileID: $0, reasonCodes: $1)) }
+
+  init() throws {
+    database = try StorageTestFixture.migratedDatabase()
+    store.insert(profile: SSHProfilesPrivacySentinels.profile)
   }
 
   func exercise(
     attachImage: (NSImage, String) -> Void = { _, _ in }
   ) async throws -> SSHProfilesAcceptanceEvidence {
-    var cleaned = false
-    defer {
-      if !cleaned { cleanupIgnoringErrors() }
-    }
-    let canonicalBefore = try snapshot(canonicalURLs, fileManager)
-    let store = SSHProfileStore(database: database)
-    try seed(store: store)
-    let results = try store.listProfiles()
-    let recoveryCounts = try recoveryCounts(store: store, results: results)
-    let renderingEvidence = try await renderAcceptanceStates(store: store, attachImage: attachImage)
-    let privacyEvidence = try await capturePrivacyEvidence(store: store)
-    let canonicalAfter = try snapshot(canonicalURLs, fileManager)
-    try cleanup()
-    cleaned = true
+    let results = store.listProfiles() + Self.invalidResults
+    let renderingEvidence = try await renderAcceptanceStates(
+      results: results, attachImage: attachImage)
+    let privacyEvidence = try await capturePrivacyEvidence()
     return SSHProfilesAcceptanceEvidence(
       validProfileCount: results.count { if case .valid = $0 { true } else { false } },
       invalidProfileCount: results.count { if case .invalid = $0 { true } else { false } },
-      recoverableInvalidProfileCount: recoveryCounts.available,
-      ineligibleInvalidProfileCount: recoveryCounts.unavailable,
       renderedStates: renderingEvidence.states,
       traceRecordCount: privacyEvidence.trace.recordCount,
       traceDiagnosticCodes: privacyEvidence.trace.diagnosticCodes,
@@ -268,157 +163,15 @@ private final class SSHProfilesDisposableAcceptanceHarness {
       lifecycleRecordCount: privacyEvidence.lifecycle.recordCount,
       lifecycleMessages: privacyEvidence.lifecycle.messages,
       lifecycleLeaks: privacyEvidence.lifecycle.leaks,
-      attachmentNames: renderingEvidence.attachmentNames,
-      canonicalStorageUnchanged: canonicalBefore == canonicalAfter,
-      disposableStorageRemoved: fixtureIsRemoved
+      attachmentNames: renderingEvidence.attachmentNames
     )
-  }
-
-  private static func makeFixture(
-    rootURL: URL,
-    fileManager: FileManager,
-    bootstrap: Bootstrap
-  ) throws -> (databaseURL: URL, database: AppDatabase, canonicalURLs: [URL]) {
-    let databaseURL = rootURL.appendingPathComponent("acceptance.sqlite")
-    do {
-      try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
-      let database = try bootstrap(databaseURL)
-      do {
-        let canonicalDatabase = try DatabasePathResolver.production(
-          storageNamespace: "IbudoDebug"
-        ).databaseURL()
-        return (databaseURL, database, databaseAndSidecars(canonicalDatabase))
-      } catch {
-        try? database.close()
-        throw error
-      }
-    } catch {
-      try? removeFixture(rootURL, fileManager: fileManager)
-      throw error
-    }
-  }
-
-  private func cleanup() throws {
-    var firstError: Error?
-    do {
-      try database.close()
-    } catch {
-      firstError = error
-    }
-    do {
-      try Self.removeFixture(rootURL, fileManager: fileManager)
-    } catch {
-      if firstError == nil { firstError = error }
-    }
-    if let firstError { throw firstError }
-  }
-
-  private func cleanupIgnoringErrors() {
-    try? cleanup()
-  }
-
-  private var fixtureIsRemoved: Bool {
-    Self.databaseAndSidecars(databaseURL).allSatisfy {
-      !fileManager.fileExists(atPath: $0.path)
-    } && !fileManager.fileExists(atPath: rootURL.path)
-  }
-
-  private static func removeFixture(_ rootURL: URL, fileManager: FileManager) throws {
-    guard fileManager.fileExists(atPath: rootURL.path) else { return }
-    try fileManager.removeItem(at: rootURL)
-  }
-
-  private func seed(store: SSHProfileStore) throws {
-    try store.insert(profile: SSHProfilesPrivacySentinels.unlinkedProfile)
-    let credentialID = SSHCredentialID(SSHProfilesPrivacySentinels.credentialID)
-    let credentialStore = SSHCredentialStore(
-      database: database,
-      commitTimestamp: { _ in SSHProfilesPrivacySentinels.profile.updatedAt })
-    try credentialStore.recordPendingDeletion(credentialID: credentialID)
-    let linked = try credentialStore.replaceProfileCredentialLinks(
-      profileID: SSHProfilesPrivacySentinels.profileID,
-      expectedRevision: SSHProfileRevision(
-        SSHProfilesPrivacySentinels.unlinkedProfile.profileRevision),
-      links: [
-        SSHCredentialLinkWrite(
-          purpose: .loginPassword,
-          credentialID: credentialID)
-      ])
-    guard linked.success?.profile == SSHProfilesPrivacySentinels.profile else {
-      throw SSHProfilesAcceptanceFailure.fixture
-    }
-    try insertRawProfile(
-      id: SSHProfilesPrivacySentinels.eligibleInvalidID,
-      revision: 1,
-      displayName: "",
-      address: SSHProfilesPrivacySentinels.eligibleInvalidAddress,
-      sourceID: nil
-    )
-    try insertRawProfile(
-      id: SSHProfilesPrivacySentinels.invalidRevisionID,
-      revision: SSHProfilesPrivacySentinels.invalidRevision,
-      displayName: "",
-      address: SSHProfilesPrivacySentinels.invalidRevisionAddress,
-      sourceID: nil
-    )
-    try insertRawProfile(
-      id: SSHProfilesPrivacySentinels.unsafeMetadataID,
-      revision: 1,
-      displayName: "",
-      address: SSHProfilesPrivacySentinels.unsafeMetadataAddress,
-      sourceID: SSHProfilesPrivacySentinels.unsafeMetadata
-    )
-  }
-
-  private func insertRawProfile(
-    id: UUID,
-    revision: Int64,
-    displayName: String,
-    address: String,
-    sourceID: DatabaseValueConvertible?
-  ) throws {
-    try database.queue.write { db in
-      try db.execute(
-        sql: """
-          INSERT INTO ssh_profiles
-          (id, profile_revision, display_name, address, authentication_mode, is_favorite,
-           source_id, created_at, updated_at)
-          VALUES (?, ?, ?, ?, 'agent_or_default', 0, ?, 1, 2)
-          """,
-        arguments: [id.uuidString, revision, displayName, address, sourceID]
-      )
-    }
-  }
-
-  private func recoveryCounts(
-    store: SSHProfileStore,
-    results: [SSHProfileReadResult]
-  ) throws -> (available: Int, unavailable: Int) {
-    var available = 0
-    var unavailable = 0
-    for result in results {
-      guard case .invalid(let invalid) = result else { continue }
-      guard let profileID = invalid.profileID else {
-        unavailable += 1
-        continue
-      }
-      switch try store.recoveryIntent(id: profileID) {
-      case .available:
-        available += 1
-      case .unavailable:
-        unavailable += 1
-      case .missing, .failed:
-        throw SSHProfilesAcceptanceFailure.loader
-      }
-    }
-    return (available, unavailable)
   }
 
   private func renderAcceptanceStates(
-    store: SSHProfileStore,
+    results: [SSHProfileReadResult],
     attachImage: (NSImage, String) -> Void
   ) async throws -> SSHProfilesRenderingEvidence {
-    let loadedRuntime = SSHProfileRuntimeStore(loadProfiles: store.listProfiles)
+    let loadedRuntime = SSHProfileRuntimeStore(loadProfiles: { results })
     loadedRuntime.refresh()
     await loadedRuntime.waitForPendingLoadForTesting()
     let loadedSnapshot = try loadedSnapshot(from: loadedRuntime.snapshot)
@@ -478,7 +231,7 @@ private final class SSHProfilesDisposableAcceptanceHarness {
     )
 
     let sequence = SSHProfilesAcceptanceLoaderSequence([
-      .success(try store.listProfiles()), .failure,
+      .success(results), .failure,
     ])
     let refreshFailureRuntime = SSHProfileRuntimeStore(loadProfiles: sequence.load)
     refreshFailureRuntime.refresh()
@@ -524,7 +277,7 @@ private final class SSHProfilesDisposableAcceptanceHarness {
       attachmentNames: &attachmentNames,
       attachImage: attachImage
     )
-    attachmentNames += try renderSupplementalEvidence(store: store, attachImage: attachImage)
+    attachmentNames += try renderSupplementalEvidence(results: results, attachImage: attachImage)
     return SSHProfilesRenderingEvidence(states: rendered, attachmentNames: attachmentNames)
   }
 
@@ -571,33 +324,15 @@ private final class SSHProfilesDisposableAcceptanceHarness {
   }
 
   private func renderSupplementalEvidence(
-    store: SSHProfileStore,
+    results: [SSHProfileReadResult],
     attachImage: (NSImage, String) -> Void
   ) throws -> [String] {
-    guard
-      case .available(let intent) = try store.recoveryIntent(
-        id: SSHProfilesPrivacySentinels.eligibleInvalidID
-      )
-    else {
-      throw SSHProfilesAcceptanceFailure.loader
-    }
-    let editor = SSHProfileEditorState(
-      operation: .recovery(
-        profileID: intent.profileID,
-        token: intent.token,
-        fieldMarkers: intent.values.fieldMarkers,
-        sourceProvenance: intent.sourceProvenance
-      ),
-      form: SSHProfileEditorForm(recoveryValues: intent.values)
-    )
-    let recoveryView = SSHProfileEditorView(editor: editor, save: { _ in }, cancel: {})
-      .frame(width: 540, height: 720)
     let revisionSnapshot = try invalidOnlySnapshot(
-      store: store,
+      results: results,
       profileID: SSHProfilesPrivacySentinels.invalidRevisionID
     )
     let metadataSnapshot = try invalidOnlySnapshot(
-      store: store,
+      results: results,
       profileID: SSHProfilesPrivacySentinels.unsafeMetadataID
     )
     let revisionPanel = invalidOnlyPanel(snapshot: revisionSnapshot)
@@ -606,16 +341,11 @@ private final class SSHProfilesDisposableAcceptanceHarness {
       .frame(width: AppChromeStyle.rightSidebarIdealWidth, height: 720)
 
     #if IBUDO_COMPONENT_TESTS
-      _ = recoveryView
       _ = revisionPanel
       _ = metadataPanel
       return []
     #else
       let fixtures: [(String, NSImage)] = [
-        (
-          "ssh-profiles-recovery-editor-eligible",
-          try hostedImage(recoveryView, size: NSSize(width: 540, height: 720))
-        ),
         (
           "ssh-profiles-invalid-revision-delete-reimport",
           try hostedImage(
@@ -639,11 +369,11 @@ private final class SSHProfilesDisposableAcceptanceHarness {
   }
 
   private func invalidOnlySnapshot(
-    store: SSHProfileStore,
+    results: [SSHProfileReadResult],
     profileID: UUID
   ) throws -> SSHProfilesLoadedSnapshot {
     let result = try XCTUnwrap(
-      try store.listProfiles().first { result in
+      results.first { result in
         guard case .invalid(let invalid) = result else { return false }
         return invalid.profileID == profileID
       }
@@ -705,14 +435,17 @@ private final class SSHProfilesDisposableAcceptanceHarness {
     }
   #endif
 
-  private func capturePrivacyEvidence(store: SSHProfileStore) async throws
+  private func capturePrivacyEvidence() async throws
     -> SSHProfilesPrivacyEvidence
   {
     let traceSink = SSHProfilesPrivacyTraceSink()
     let lifecycleRecorder = SSHProfilesPrivacyLifecycleRecorder()
     let traceRecorder = RuntimeTraceRecorder(lineSink: traceSink.record)
-    let activityStore = ActivityEventStore(database: database)
-    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: store.listProfiles)
+    let activityStore = InMemoryActivityEventSink()
+    let store = store
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: {
+      store.listProfiles() + Self.invalidResults
+    })
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
@@ -752,45 +485,19 @@ private final class SSHProfilesDisposableAcceptanceHarness {
     )
     _ = try await dispatch(
       updateRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
-    let recoveryRequest = ActionRequest(
-      id: "ssh.recover_profile",
+    let staleUpdateRequest = ActionRequest(
+      id: "ssh.update_profile",
       payload: [
-        "profile_id": .string(SSHProfilesPrivacySentinels.eligibleInvalidID.uuidString),
-        "recovery_token": .string(SSHProfilesPrivacySentinels.recoveryToken),
+        "profile_id": .string(SSHProfilesPrivacySentinels.profile.id.uuidString),
+        "expected_revision": .string("1"),
         "draft": .string(encodedDraft),
       ]
     )
-    _ = try await dispatch(
-      recoveryRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
-    guard
-      case .succeeded(let invalidDeletionToken) = try store.invalidDeletionToken(
-        id: SSHProfilesPrivacySentinels.invalidRevisionID)
-    else { throw SSHProfilesAcceptanceFailure.invalidDeletion }
-    let deletionRequest = ActionRequest(
-      id: "ssh.delete_profile",
-      payload: [
-        "profile_id": .string(SSHProfilesPrivacySentinels.invalidRevisionID.uuidString),
-        "invalid_row_token": .string(invalidDeletionToken.encodedValue),
-      ]
-    )
-    let deletionPrompt = try await dispatch(
-      deletionRequest,
-      context: context,
-      runtime: runtime,
-      recorder: lifecycleRecorder
-    )
-    guard case .requiresConfirmation(let prompt) = deletionPrompt else {
-      throw SSHProfilesAcceptanceFailure.invalidDeletion
+    let conflictPrompt = try await dispatch(
+      staleUpdateRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
+    guard case .requiresConfirmation = conflictPrompt else {
+      throw SSHProfilesAcceptanceFailure.fixture
     }
-    guard
-      case .succeeded = try await dispatch(
-        deletionRequest,
-        context: context,
-        runtime: runtime,
-        recorder: lifecycleRecorder,
-        confirmation: .confirmed(prompt.id)
-      ), try store.profile(id: SSHProfilesPrivacySentinels.invalidRevisionID) == nil
-    else { throw SSHProfilesAcceptanceFailure.invalidDeletion }
 
     runtime.commandPaletteController.open(context: context)
     runtime.commandPaletteController.updateQuery(SSHProfilesPrivacySentinels.profile.displayName)
@@ -807,16 +514,13 @@ private final class SSHProfilesDisposableAcceptanceHarness {
         recordCount: traceLines.count,
         diagnosticCodes: Self.traceDiagnosticCodes(traceLines),
         messages: traceLines,
-        leaks: Self.leaks(in: traceLines, additionalSentinels: [invalidDeletionToken.encodedValue])
+        leaks: Self.leaks(in: traceLines)
       ),
       activity: SSHProfilesPrivacySinkEvidence(
         recordCount: activityRecords.count,
         diagnosticCodes: Set(activityRecords.compactMap(\.draft.diagnosticCode)),
         messages: activityMessages,
-        leaks: Self.leaks(
-          in: activityMessages,
-          additionalSentinels: [invalidDeletionToken.encodedValue]
-        )
+        leaks: Self.leaks(in: activityMessages)
       ),
       lifecycle: SSHProfilesPrivacySinkEvidence(
         recordCount: lifecycleMessages.count,
@@ -824,10 +528,7 @@ private final class SSHProfilesDisposableAcceptanceHarness {
           lifecycleMessages.compactMap(Self.lifecycleDiagnosticCode)
         ),
         messages: lifecycleMessages,
-        leaks: Self.leaks(
-          in: lifecycleMessages,
-          additionalSentinels: [invalidDeletionToken.encodedValue]
-        )
+        leaks: Self.leaks(in: lifecycleMessages)
       )
     )
   }
@@ -891,34 +592,6 @@ private final class SSHProfilesDisposableAcceptanceHarness {
     return loaded
   }
 
-  private static func databaseAndSidecars(_ databaseURL: URL) -> [URL] {
-    [
-      databaseURL,
-      URL(fileURLWithPath: databaseURL.path + "-wal"),
-      URL(fileURLWithPath: databaseURL.path + "-shm"),
-      URL(fileURLWithPath: databaseURL.path + "-journal"),
-    ]
-  }
-
-  private static func snapshot(
-    _ urls: [URL],
-    fileManager: FileManager
-  ) throws -> [String: SSHProfilesFileSnapshot] {
-    try Dictionary(
-      uniqueKeysWithValues: urls.map { url in
-        guard fileManager.fileExists(atPath: url.path) else {
-          return (url.path, .absent)
-        }
-        let data = try Data(contentsOf: url)
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        return (url.path, .present(byteCount: data.count, sha256: digest))
-      })
-  }
-}
-
-private enum SSHProfilesFileSnapshot: Equatable {
-  case absent
-  case present(byteCount: Int, sha256: String)
 }
 
 private enum SSHProfilesAcceptanceFailure: Error {

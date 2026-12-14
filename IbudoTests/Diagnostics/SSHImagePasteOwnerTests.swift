@@ -297,10 +297,10 @@ final class SSHImagePasteOwnerTests: XCTestCase {
       remotePath: path, diagnosticCode: phase == .failed ? "image_paste_delivery_failed" : nil,
       clipboardMetadata: .init(offeredTypes: ["public.tiff"], sourceType: "public.tiff", conversion: .convertedToPNG))
   }
-  private func makeStore() throws -> ActivityEventStore {
-    ActivityEventStore(database: try RuntimeLaunchBootstrapTests.migratedDatabase())
+  private func makeStore() throws -> InMemoryActivityEventSink {
+    InMemoryActivityEventSink()
   }
-  private func makeOwner(store: ActivityEventStore, fake: NotificationFake,
+  private func makeOwner(store: InMemoryActivityEventSink, fake: NotificationFake,
                         trace: RuntimeTraceRecorder = RuntimeTraceRecorder(lineSink: { _ in }),
                         navigate: @escaping (SSHImagePasteOwner.Origin?, String, Bool) -> Bool = { _, _, _ in true },
                         setPaneLoading: @escaping (SSHImagePasteOwner.PasteTarget, Bool) -> Void = { _, _ in })

@@ -44,11 +44,20 @@ struct SSHProfileMigrationSwiftPMTests {
         """, arguments: [id.uuidString])
     }
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    guard case .valid(let profile) = try SSHProfileStore(database: database).profile(id: id) else {
-      Issue.record("Legacy profile was not readable")
-      return
-    }
-    #expect(profile.supportedOptions == .empty)
+    let row = try #require(
+      try database.queue.read { db in
+        try Row.fetchOne(
+          db,
+          sql: """
+            SELECT identities_only, add_keys_to_agent, permit_local_command, local_command,
+              proxy_command, connect_timeout, strict_host_key_checking, user_known_hosts_file,
+              log_level
+            FROM ssh_profiles WHERE id = ?
+            """,
+          arguments: [id.uuidString])
+      })
+    let allNull = row.databaseValues.allSatisfy { $0.isNull }
+    #expect(allNull)
   }
 
   @Test

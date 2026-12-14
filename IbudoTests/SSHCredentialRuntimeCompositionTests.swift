@@ -21,7 +21,7 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     let succeedingIDs = (3...6).map(credentialID)
     let allIDs = [referencedID, failedID] + succeedingIDs
     let profile = try makeProfile(id: UUID(), name: "Referenced pending credential")
-    try SSHProfileStore(database: database).insert(profile: profile)
+    try insertProfileRow(profile, into: database)
     try await database.queue.write { db in
       try db.execute(
         sql: "INSERT INTO ssh_credentials VALUES (?, 1, 1)",
@@ -58,9 +58,11 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertFalse(result.profileLinksCommitted)
     XCTAssertEqual(result.cleanupOutcome, .keychainCleanupFailed)
     await owner.activity.drain()
-    let activity = try XCTUnwrap(ActivityEventStore(database: database).recent(limit: 10).first {
-      $0.draft.eventType == "ssh.profile.credential_repair"
-    })
+    let events = try await owner.recentActivity(limit: 10)
+    let activity = try XCTUnwrap(
+      events.first {
+        $0.draft.eventType == "ssh.profile.credential_repair"
+      })
     XCTAssertEqual(activity.draft.status, .failed)
     XCTAssertEqual(activity.draft.diagnosticCode, "ssh_profile_credential_repair_keychain_cleanup_failed")
     XCTAssertEqual(security.deletedIDs, [failedID] + succeedingIDs)
@@ -77,14 +79,13 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   {
     let bootstrap = try migratedTemporaryDatabase()
     let database = bootstrap.database
-    let profileStore = SSHProfileStore(database: database)
     let deletedID = credentialID(11)
     let failedID = credentialID(12)
     let sharedID = credentialID(13)
     let invalidProfile = try makeProfile(id: UUID(), name: "Invalid after seeding")
     let sharingProfile = try makeProfile(id: UUID(), name: "Shared credential owner")
-    try profileStore.insert(profile: invalidProfile)
-    try profileStore.insert(profile: sharingProfile)
+    try insertProfileRow(invalidProfile, into: database)
+    try insertProfileRow(sharingProfile, into: database)
     try seedInvalidTypedCredentialProfile(
       invalidProfile: invalidProfile,
       sharingProfile: sharingProfile,
@@ -113,9 +114,11 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertTrue(result.profileLinksCommitted)
     XCTAssertEqual(result.cleanupOutcome, .keychainCleanupFailed)
     await owner.activity.drain()
-    let activity = try XCTUnwrap(ActivityEventStore(database: database).recent(limit: 10).first {
-      $0.draft.eventType == "ssh.profile.deleteInvalid"
-    })
+    let events = try await owner.recentActivity(limit: 10)
+    let activity = try XCTUnwrap(
+      events.first {
+        $0.draft.eventType == "ssh.profile.deleteInvalid"
+      })
     XCTAssertEqual(activity.draft.status, .succeeded)
     XCTAssertEqual(activity.draft.severity, .warning)
     XCTAssertTrue(activity.draft.summary.contains("Credential cleanup needs attention"))
@@ -295,7 +298,6 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
 
   func testLiveCredentialSaveRecordsCreateAndUpdateWithoutSecretPayloads() async throws {
     let bootstrap = try migratedTemporaryDatabase()
-    let database = bootstrap.database
     let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:])
     let owner = try await SSHCredentialOwnerFixture(bootstrap)
     defer { owner.stop() }
@@ -312,7 +314,7 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
         credentials: credentials))
     XCTAssertTrue(updated.coordinationResult.profileLinksCommitted)
     await owner.activity.drain()
-    let events = try ActivityEventStore(database: database).recent(limit: 10)
+    let events = try await owner.recentActivity(limit: 10)
     XCTAssertEqual(Set(events.map { $0.draft.eventType }), ["ssh.profile.create", "ssh.profile.update"])
     for event in events {
       XCTAssertEqual(event.draft.status, .succeeded)
@@ -324,7 +326,6 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
 
   func testLiveSaveRetainsCommittedProfileAndReportsFailedCredentialChange() async throws {
     let bootstrap = try migratedTemporaryDatabase()
-    let database = bootstrap.database
     let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:])
     let owner = try await SSHCredentialOwnerFixture(bootstrap)
     defer { owner.stop() }
@@ -339,7 +340,8 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
       try SSHCredentialProfileSaveRequest(operation: .create(draft), credentials: credentials))
     XCTAssertTrue(result.coordinationResult.profileLinksCommitted)
     await owner.activity.drain()
-    let activity = try XCTUnwrap(ActivityEventStore(database: database).recent(limit: 1).first)
+    let events = try await owner.recentActivity(limit: 1)
+    let activity = try XCTUnwrap(events.first)
     XCTAssertEqual(activity.draft.status, .succeeded)
     XCTAssertEqual(activity.draft.severity, .warning)
     XCTAssertEqual(activity.draft.attentionState, .unread)
@@ -567,6 +569,25 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
       authenticationMode: .interactive,
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 1))
+  }
+
+  /// Inserts the columns a simple profile uses; the owner reads the row from this database.
+  private func insertProfileRow(_ profile: SSHProfile, into database: AppDatabase) throws {
+    try database.queue.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO ssh_profiles (
+            id, profile_revision, display_name, address, username, port, authentication_mode,
+            is_favorite, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          """,
+        arguments: [
+          profile.id.uuidString, Int64(profile.profileRevision), profile.displayName,
+          profile.address, profile.username, profile.port.map { Int($0) },
+          profile.authenticationMode.rawValue, profile.isFavorite,
+          profile.createdAt.timeIntervalSince1970, profile.updatedAt.timeIntervalSince1970,
+        ])
+    }
   }
 
   private func credentialID(_ suffix: Int) -> SSHCredentialID {

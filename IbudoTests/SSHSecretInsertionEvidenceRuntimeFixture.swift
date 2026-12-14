@@ -79,7 +79,7 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
     profileRuntime = SSHProfileRuntimeStore(loadProfiles: { try await profileService.profiles().value })
     traceWriter = RuntimeTraceFileWriter(traceURL: traceURL)
     let traceRecorder = RuntimeTraceRecorder(writer: traceWriter)
-    let activityStore = ActivityEventStore(database: database)
+    let activityStore = InMemoryActivityEventSink()
     runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: Self.configuration(root: root),
       database: database,

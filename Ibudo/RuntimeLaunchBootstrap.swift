@@ -510,30 +510,6 @@ extension RuntimeLaunchBootstrap {
     return focusedWindowID == "main-window" || Int(focusedWindowID) != nil
   }
 
-  nonisolated static func makeSSHImportConfirmation(store: SSHProfileStore)
-    -> SSHImportProfileConfirmation
-  {
-    { profiles in
-      guard !profiles.isEmpty else { return .succeeded(importedCount: 0) }
-      let work = Task.detached(priority: nil) {
-        try Task.checkCancellation()
-        return try store.insertImportedCandidates(profiles)
-      }
-      do {
-        let imported = try await withTaskCancellationHandler {
-          try await work.value
-        } onCancel: {
-          work.cancel()
-        }
-        return .succeeded(importedCount: imported.count)
-      } catch is CancellationError {
-        return .cancelled
-      } catch {
-        return .failure(.confirmationFailed)
-      }
-    }
-  }
-
   static func recordSSHImportDiagnostic(
     _ diagnostic: SSHImportDiagnostic,
     runtimeTraceRecorder: RuntimeTraceRecorder,

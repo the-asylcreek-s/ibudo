@@ -16,11 +16,6 @@ enum AppDiagnosticsBootstrap {
     let traceContext: RuntimeTraceContext
   }
 
-  struct TracedStorageBootstrap {
-    let result: DatabaseBootstrapResult
-    let traceContext: RuntimeTraceContext
-  }
-
   static func runtime(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     writer: RuntimeTraceFileWriter? = nil
@@ -125,40 +120,6 @@ enum AppDiagnosticsBootstrap {
     }
     span.finish(status: .succeeded)
     return TracedConfigurationBootstrap(result: configuration ?? nil, traceContext: span.context)
-  }
-
-  static func bootstrapStorage(
-    bootstrapper: DatabaseBootstrapper = DatabaseBootstrapper(
-      pathResolver: databasePathResolver()
-    ),
-    recorder: AppLifecycleRecording,
-    runtimeTraceRecorder: RuntimeTraceRecorder
-  ) throws -> DatabaseBootstrapResult {
-    try bootstrapStorageWithTrace(
-      bootstrapper: bootstrapper,
-      recorder: recorder,
-      runtimeTraceRecorder: runtimeTraceRecorder
-    ).result
-  }
-
-  static func bootstrapStorageWithTrace(
-    bootstrapper: DatabaseBootstrapper = DatabaseBootstrapper(
-      pathResolver: databasePathResolver()
-    ),
-    recorder: AppLifecycleRecording,
-    runtimeTraceRecorder: RuntimeTraceRecorder,
-    deferSummaryToOwner: Bool = false
-  ) throws -> TracedStorageBootstrap {
-    let span = runtimeTraceRecorder.startSpan(name: "startup.storage", category: .startup)
-    do {
-      let storage = try StorageLaunchBootstrap.bootstrap(
-        bootstrapper: bootstrapper, recorder: recorder, deferSummaryToOwner: deferSummaryToOwner)
-      span.finish(status: .succeeded)
-      return TracedStorageBootstrap(result: storage, traceContext: span.context)
-    } catch {
-      span.finish(status: .failed)
-      throw error
-    }
   }
 
   static func pruneRuntimeTraceStorage(

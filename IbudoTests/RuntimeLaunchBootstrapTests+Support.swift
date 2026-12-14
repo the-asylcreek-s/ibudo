@@ -17,6 +17,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in }
     )
   }
@@ -30,6 +31,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
@@ -56,6 +58,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
@@ -79,6 +82,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
@@ -106,6 +110,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       sshCurrentProfileRead: SSHProfileActionFixture.read,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),

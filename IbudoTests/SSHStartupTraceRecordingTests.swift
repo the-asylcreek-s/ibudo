@@ -12,17 +12,10 @@ import XCTest
 
 @MainActor
 final class SSHStartupTraceRecordingTests: XCTestCase {
-  func testStartupWarningPersistsOnlyAllowedDataAndTraceCorrelation() throws {
+  func testStartupWarningRecordsOnlyAllowedDataAndTraceCorrelation() throws {
     let sink = RuntimeTraceLineSink()
     let secret = "PRIVATE_STARTUP_SENTINEL"
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
-    let database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: [
-      .initialSchema, .commandUsageSchema, .activityEventsSchema,
-    ]).migrate(database)
-    let store = ActivityEventStore(database: database)
+    let store = InMemoryActivityEventSink()
     let event = TerminalRuntimeTraceEvent(
       name: "terminal.ssh.startup_transition", workspaceTabID: "workspace", paneContentID: "pane",
       requestedCWD: secret, reportedCWD: secret, effectiveCWD: secret, state: .running,
@@ -61,16 +54,10 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
     XCTAssertEqual(first.context.scopeType, .pane)
     XCTAssertEqual(first.context.scopeID, "pane")
     XCTAssertFalse(String(describing: first).contains(secret))
-
-    try database.close()
-    let reopened = try AppDatabase.open(at: databaseURL)
-    defer { try? reopened.close() }
-    let persisted = try XCTUnwrap(ActivityEventStore(database: reopened).recent(limit: 10).first?.draft)
-    XCTAssertEqual(persisted, first)
   }
 
   func testStartupWarningsOnlyForFinalActionableOutcomes() throws {
-    let store = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let store = InMemoryActivityEventSink()
     for (phase, reason) in [
       ("directory_tracking_inactive", "activation_timeout"),
       ("stopped", "remote_services_unavailable"),

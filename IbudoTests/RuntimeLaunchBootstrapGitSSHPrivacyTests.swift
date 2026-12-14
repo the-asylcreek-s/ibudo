@@ -38,6 +38,7 @@ final class RuntimeLaunchBootstrapGitSSHPrivacyTests: XCTestCase {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       defaultTerminalCWD: directory.path
     )

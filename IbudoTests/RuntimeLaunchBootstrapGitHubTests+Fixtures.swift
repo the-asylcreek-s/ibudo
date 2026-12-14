@@ -22,6 +22,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
   func makeProductionReconciliationRuntime(
     database: AppDatabase, directory: URL, runner: any GitHubHTTPExecuting,
     localBinding: ManagedSSHServerBootstrap? = nil,
+    activityEventStore: any ActivityEventSink = InMemoryActivityEventSink(),
     executorFactory: GitHubWorkflowExecutorFactory? = nil,
     lifecycleTestSeam: GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init()
   ) throws -> IbudoRuntime {
@@ -32,6 +33,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       localServer: localBinding?.localServer, localBinding: localBinding,
       configuration: nil, database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: activityEventStore,
       copyToPasteboard: { _ in }, defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)

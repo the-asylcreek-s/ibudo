@@ -21,6 +21,7 @@ final class WorkspaceTabReorderReportingTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"))
     let store = runtime.workspaceTabStore
@@ -105,7 +106,7 @@ final class WorkspaceTabReorderReportingTests: XCTestCase {
   }
 
   func testCancellationRetainsAttemptedDestinationAndRecordsOnlyOnce() throws {
-    let activity = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let activity = InMemoryActivityEventSink()
     let reporter = WorkspaceTabReorderReporter(
       traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), activityStore: activity)
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))

@@ -2,7 +2,6 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
-import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
 
@@ -194,14 +193,12 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
   }
 
   func testDeletingProfileRemovesRowButRetainsImmutableProfilePane() async throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try Self.profile()
-    let storage = SSHProfileStore(database: database)
-    try storage.insert(profile: profile)
+    let storage = InMemorySSHProfileStore()
+    storage.insert(profile: profile)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: storage.listProfiles)
     let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
-      database: database,
+      storage: storage,
       profileRuntime: profileRuntime
     )
     await profileRuntime.waitForPendingLoadForTesting()
@@ -230,7 +227,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     await profileRuntime.waitForPendingLoadForTesting()
 
     XCTAssertTrue(profileRuntime.validProfiles.isEmpty)
-    XCTAssertTrue(try storage.listProfiles().isEmpty)
+    XCTAssertTrue(storage.listProfiles().isEmpty)
     var retainedProfilePaneCount = 0
     for workspace in runtime.workspaceStore.workspaces {
       for tab in workspace.tabStore.tabs {
@@ -250,11 +247,9 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
   func testProductionPostDispatchPublishesOnlyDatabaseChangesForNonLayoutActions()
     async throws
   {
-    let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try SSHProfilesRuntimeIntegrationTests.profile(name: "Existing")
-    let storage = SSHProfileStore(database: database)
-    try storage.insert(profile: profile)
+    let storage = InMemorySSHProfileStore()
+    storage.insert(profile: profile)
     let loader = SSHProfilesCountingStoreLoader(storage.listProfiles)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     let presentations = SSHProfilesPresentationRecorder()
@@ -274,7 +269,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       refreshProfiles: profileRuntime.refresh
     )
     let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
-      database: database,
+      storage: storage,
       profileRuntime: profileRuntime,
       presentation: presentations.record,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
@@ -371,17 +366,15 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
   func testProductionPaneLifecyclePublishesExactChangesWithoutDatabaseReload()
     async throws
   {
-    let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try SSHProfilesRuntimeIntegrationTests.profile(name: "Lifecycle")
-    let storage = SSHProfileStore(database: database)
-    try storage.insert(profile: profile)
+    let storage = InMemorySSHProfileStore()
+    storage.insert(profile: profile)
     let loader = SSHProfilesCountingStoreLoader(storage.listProfiles)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
     let traceLines = RuntimeTraceLineSink()
     let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
-      database: database,
+      storage: storage,
       profileRuntime: profileRuntime,
       adapter: adapter,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue)

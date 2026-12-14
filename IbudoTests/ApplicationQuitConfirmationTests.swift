@@ -105,17 +105,11 @@ final class ApplicationQuitConfirmationTests: XCTestCase {
   }
 
   func testActivityWriteFailureDoesNotChangeQuitDecision() async throws {
-    let database = try RuntimeLaunchBootstrapTests.migratedDatabase()
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     adapter.requiresCloseConfirmation = true
-    let runtime = try makeRuntime(adapter: adapter, database: database)
-    try await database.queue.write { db in
-      try db.execute(sql: """
-        CREATE TRIGGER fail_quit_activity BEFORE INSERT ON activity_events
-        WHEN NEW.event_type LIKE 'app.quit.%'
-        BEGIN SELECT RAISE(FAIL, 'test activity write failure'); END
-        """)
-    }
+    let runtime = try makeRuntime(adapter: adapter)
+    let sink = try XCTUnwrap(runtime.activityEventStore as? InMemoryActivityEventSink)
+    sink.failSubmissions(with: TestActivityWriteFailure())
 
     let cancelled = await runtime.applicationWillTerminate(confirmQuit: { false }).value
     XCTAssertFalse(cancelled)
@@ -126,11 +120,12 @@ final class ApplicationQuitConfirmationTests: XCTestCase {
   }
 
   private func makeRuntime(
-    adapter: RecordingRuntimeMetadataTerminalAdapter, database: AppDatabase? = nil
+    adapter: RecordingRuntimeMetadataTerminalAdapter
   ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
-      database: database ?? RuntimeLaunchBootstrapTests.migratedDatabase(),
+      database: RuntimeLaunchBootstrapTests.migratedDatabase(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter })
   }
@@ -144,3 +139,5 @@ final class ApplicationQuitConfirmationTests: XCTestCase {
 private final class QuitLifecycleRecorder: AppLifecycleRecording {
   func record(_ event: LifecycleEvent) {}
 }
+
+private struct TestActivityWriteFailure: Error {}

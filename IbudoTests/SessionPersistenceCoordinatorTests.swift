@@ -116,10 +116,12 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
       service: ServerSessionService(
         client: ServerServiceClient(transport: transport), identity: transport.identity),
       revision: "initial", owner: .local(clientDatabase: database), viewState: viewState)
+    let activityEventStore = InMemoryActivityEventSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
+      activityEventStore: activityEventStore,
       copyToPasteboard: { _ in },
       serverSessionPersistence: writer,
       windowMetadataProvider: windowMetadataProvider,
@@ -129,7 +131,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let coordinator = try XCTUnwrap(runtime.sessionPersistenceCoordinator)
     return Harness(
       runtime: runtime,
-      activityEventStore: ActivityEventStore(database: database),
+      activityEventStore: activityEventStore,
       coordinator: coordinator,
       scheduler: scheduler,
       traceLines: traceLines,
@@ -142,7 +144,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
 @MainActor
 struct Harness {
   let runtime: IbudoRuntime
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: InMemoryActivityEventSink
   let coordinator: SessionPersistenceCoordinator
   let scheduler: TestSessionPersistenceScheduler
   let traceLines: TraceLineSink

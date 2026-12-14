@@ -26,6 +26,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       sshProfileSearchRuntime: profileRuntime,
       sshCurrentProfileRead: { id in id == profile.id ? .valid(profile) : nil }
@@ -133,6 +134,7 @@ extension RuntimeLaunchBootstrapTests {
         configuration: nil,
         database: database,
         runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: InMemoryActivityEventSink(),
         copyToPasteboard: { _ in }
       )
 
@@ -164,6 +166,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in }
     )
     let dispatcher = runtime.commandRoutingRuntime.dispatcher
@@ -194,6 +197,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
@@ -247,6 +251,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       defaultTerminalCWD: rootURL.path
     )
@@ -363,6 +368,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       defaultTerminalCWD: rootURL.path
     )
@@ -423,6 +429,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       defaultTerminalCWD: rootURL.path
     )
@@ -554,6 +561,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       shellActions: shellActions
     )
@@ -587,6 +595,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       usageScores: {
         loader.load()
@@ -622,6 +631,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: configuration,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in }
     )
 
@@ -647,6 +657,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       usageScores: {
         loader.load()
@@ -681,6 +692,7 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: InMemoryActivityEventSink(),
       copyToPasteboard: { _ in },
       usageScores: {
         if loader.loadCount == 0 { return loader.load() }
