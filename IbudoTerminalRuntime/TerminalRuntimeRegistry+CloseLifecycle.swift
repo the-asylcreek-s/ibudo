@@ -409,6 +409,12 @@ extension TerminalRuntimeRegistry {
     entries[paneContentID]?.state == .running
   }
 
+  /// True while the pane has a runtime entry that is not destroyed, including one that failed or
+  /// whose process exited.
+  public func hasLiveEntry(_ paneContentID: PaneContentID) -> Bool {
+    entries[paneContentID].map { $0.state != .destroyed } ?? false
+  }
+
   public func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
     guard let entry = entries[paneContentID] else {
       return adapter.debugSnapshot(for: paneContentID)

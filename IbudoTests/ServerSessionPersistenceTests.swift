@@ -268,7 +268,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     case read(String, terminal: String)
     case layout(
       String, ServerSessionSnapshot, resetTerminals: [String] = [], resetCounter: UInt64? = nil,
-      terminalMetadata: [String: [String: String]]? = nil)
+      terminalMetadata: [String: [String: String]]? = nil, sequence: UInt64 = 1)
     case unavailable(String)
     case bootstrap
     case bootstrapTimeout
@@ -282,7 +282,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         }]
       case .read(let revision, let terminal):
         [
-          "sessionRevision": revision, "resetTerminals": [],
+          "sessionRevision": revision, "sequence": 1, "resetTerminals": [],
           "lineage": ["databaseGeneration": "gen", "resetCounter": 0],
           "snapshot": [
             "windows": [], "workspaces": [], "workspaceTabs": [], "layoutSnapshots": [],
@@ -295,10 +295,14 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     }
 
     func encoded(includeLineage: Bool = false) throws -> Data {
-      if case .layout(let revision, let snapshot, let resetTerminals, let resetCounter, let terminalMetadata) = self {
+      if case .layout(
+        let revision, let snapshot, let resetTerminals, let resetCounter, let terminalMetadata,
+        let sequence) = self
+      {
         let counter = resetCounter ?? (includeLineage ? 0 : nil)
         return try JSONEncoder().encode(LayoutReply(
-          sessionRevision: revision, snapshot: snapshot, resetTerminals: resetTerminals,
+          sessionRevision: revision, sequence: sequence, snapshot: snapshot,
+          resetTerminals: resetTerminals,
           lineage: counter.map { LayoutReply.Lineage(resetCounter: $0) },
           terminalMetadata: terminalMetadata))
       }
@@ -319,6 +323,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         let resetCounter: UInt64
       }
       let sessionRevision: String
+      let sequence: UInt64
       let snapshot: ServerSessionSnapshot
       let resetTerminals: [String]
       let lineage: Lineage?
@@ -422,10 +427,12 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     paneID: String, resource: ServerSSHConnectionResource, state: SSHConnectionRowState
   ) {
     serverKeys[paneID] = (resource, state)
-    if case .layout(let revision, let snapshot, let reset, let counter, let metadata)? = sharedLayout {
+    if case .layout(let revision, let snapshot, let reset, let counter, let metadata, let sequence)? =
+      sharedLayout
+    {
       sharedLayout = .layout(
         revision, keyed(snapshot), resetTerminals: reset, resetCounter: counter,
-        terminalMetadata: metadata)
+        terminalMetadata: metadata, sequence: sequence)
     }
   }
 
@@ -582,6 +589,29 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         }
       }
       return try envelopeReply(requestID, result: [:], revision: next)
+    case "snippets.list", "snippets.read":
+      let isList = operation == "snippets.list"
+      if (pauseFirstSubmit && !snippetObservationStarted) || (pauseSnippetRead && !isList) {
+        await withCheckedContinuation {
+          firstSubmit = $0
+          waitingForSubmit?.resume()
+          waitingForSubmit = nil
+        }
+      }
+      guard isList else {
+        return try envelopeReply(
+          requestID, result: ["snippet": try snippetObject(), "deleted": false], revision: revision)
+      }
+      snippetListReleased = true
+      let snippets = try snippetTitle == nil ? [] : [snippetObject()]
+      return try envelopeReply(requestID, result: ["snippets": snippets], revision: revision)
+    case "ssh.profiles.list":
+      let profiles = try panelProfile.map { [try profileObject($0)] } ?? []
+      return try envelopeReply(requestID, result: ["profiles": profiles], revision: revision)
+    case "ssh.profiles.read":
+      var profile: Any = NSNull()
+      if let panelProfile, panelProfile.id.uuidString == payload["id"] as? String { profile = try profileObject(panelProfile) }
+      return try envelopeReply(requestID, result: ["profile": profile], revision: revision)
     default: break
     }
     let id: String
@@ -606,11 +636,6 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       exchange.input.append(try XCTUnwrap(Data(base64Encoded: data)))
     case "ssh.exchange.submit":
       switch exchange.method {
-      case "ssh.profiles.list":
-        if let panelProfile {
-          exchange.output = try JSONEncoder().encode(SSHProfileReadResult.valid(panelProfile))
-          exchange.output.append(10)
-        }
       case "ssh.profiles.create":
         struct Reply: Encodable {
           let outcome = "succeeded"
@@ -647,9 +672,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       if exchange.method == "list", snippetTitle == nil {
         exchange.output = Data()
       } else {
-        let title = try XCTUnwrap(snippetTitle)
-        let snippet = ["id": "same-snippet", "title": title, "body": "body",
-                       "createdAt": "2026-11-23T00:00:00Z", "updatedAt": "2026-11-23T00:00:00Z"]
+        let snippet = try snippetObject()
         if exchange.method == "list" {
           exchange.output = try JSONSerialization.data(withJSONObject: snippet) + Data([10])
         } else {
@@ -721,6 +744,16 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     ]
     receipt["error"] = exchange.failure
     return try envelopeReply(requestID, result: receipt)
+  }
+
+  private func snippetObject() throws -> [String: String] {
+    ["id": "same-snippet", "title": try XCTUnwrap(snippetTitle), "body": "body",
+     "createdAt": "2026-11-23T00:00:00Z", "updatedAt": "2026-11-23T00:00:00Z"]
+  }
+
+  private func profileObject(_ profile: SSHProfile) throws -> Any {
+    try JSONSerialization.jsonObject(
+      with: JSONEncoder().encode(SSHProfileReadResult.valid(profile)))
   }
 
   private func envelopeReply(_ id: String, result: [String: Any], revision: UInt64 = 1) throws -> Data {

@@ -53,20 +53,28 @@ final class IbudoAppLaunch {
     let lifecycleRecorder = DiagnosticLifecycleRecorder(traceRecorder: runtimeTraceRecorder)
     self.lifecycleRecorder = lifecycleRecorder
     isRunningUnderXCTest = LocalTerminalServer.isRunningUnderXCTest
-    let integrationFailures = LocalToolIntegrationApplicationInstaller.install(
-      bundleIdentifier: Bundle.main.bundleIdentifier,
-      resourceURL: Bundle.main.resourceURL,
-      homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
-      isRunningUnderTests: isRunningUnderXCTest
-    )
-    for failure in integrationFailures {
-      let channel = failure.channel == .debug ? "debug" : "release"
-      lifecycleRecorder.record(
-        .warning(
-          "tool_integrations.install.failed channel=\(channel) "
-            + "integration=\(failure.integration.rawValue) "
-            + "diagnostic_code=\(failure.diagnosticCode)"
-        ))
+    if !isRunningUnderXCTest {
+      // Only the user's own nvim/tmux config reads the installed copy; the app's terminals load
+      // the bundled plugins, so launch does not wait for it.
+      let bundleIdentifier = Bundle.main.bundleIdentifier
+      let resourceURL = Bundle.main.resourceURL
+      let homeDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+      let install = Task.detached(priority: .utility) {
+        LocalToolIntegrationApplicationInstaller.install(
+          bundleIdentifier: bundleIdentifier, resourceURL: resourceURL,
+          homeDirectoryURL: homeDirectoryURL, isRunningUnderTests: false)
+      }
+      Task {
+        for failure in await install.value {
+          let channel = failure.channel == .debug ? "debug" : "release"
+          lifecycleRecorder.record(
+            .warning(
+              "tool_integrations.install.failed channel=\(channel) "
+                + "integration=\(failure.integration.rawValue) "
+                + "diagnostic_code=\(failure.diagnosticCode)"
+            ))
+        }
+      }
     }
     let windowAppearanceController = WindowAppearanceController(
       recorder: lifecycleRecorder
@@ -204,6 +212,7 @@ final class IbudoAppLaunch {
         activityStore: activityStore, appDelegate: appDelegate, clientDatabase: clientDatabase,
         ownerService: service, status: status, loadedLayout: loaded,
         credentialService: credentialService)
+      PerfTiming.logLaunch(step: "composed")
       AppThemeCoordinator.shared.followSystemAppearance()
       runtime?.startPaneAlertNotifier()
       runtime?.settingsConfiguration?.setThemeDiagnostic(themeDiagnostic)

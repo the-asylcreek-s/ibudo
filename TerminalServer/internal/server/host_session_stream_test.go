@@ -163,7 +163,7 @@ func TestSessionStreamSubscribeWithoutCursorSendsSnapshot(t *testing.T) {
 	}
 	snapshot := c.expect("session.snapshot")
 	want := sessionReadPayload(t, h, `{"includeLineage":true}`)
-	if snapshot.Cause != "subscribe" || snapshot.Sequence != 1 || snapshot.SessionRevision != revision ||
+	if snapshot.Cause != "subscribe" || snapshot.Sequence != 1 || snapshot.Sequence != want.Sequence || snapshot.SessionRevision != revision ||
 		snapshot.SessionRevision != want.SessionRevision || !reflect.DeepEqual(snapshot.Lineage, want.Lineage) ||
 		!reflect.DeepEqual(*snapshot.Snapshot, want.Snapshot) || !strings.Contains(snapshot.raw, `"resetTerminals":[]`) {
 		t.Fatal(snapshot.raw)
@@ -173,6 +173,43 @@ func TestSessionStreamSubscribeWithoutCursorSendsSnapshot(t *testing.T) {
 	}
 	// The snapshot already carried the metadata, so only the reply follows.
 	c.expectOnlyReply("probe")
+}
+
+func TestSessionStreamResumesFromReadSequence(t *testing.T) {
+	t.Parallel()
+	s := streamServer(t)
+	h := s.host
+	if fresh := sessionRead(t, h); fresh.Sequence != 0 {
+		t.Fatal(fresh.Sequence)
+	}
+	seedSession(t, h, batchTestSnapshot())
+	read := sessionRead(t, h)
+	h.sessionMu.Lock()
+	counter := h.sessionCounter
+	h.sessionMu.Unlock()
+	if read.Sequence != counter || counter == 0 {
+		t.Fatalf("read sequence %d, counter %d", read.Sequence, counter)
+	}
+
+	c := dialStream(t, s)
+	if ack := c.subscribe("rs-1", &read.Sequence); ack.mode() != "resume" {
+		t.Fatal(ack.raw)
+	}
+	c.expect("session.metadata") // no snapshot frame between the reply and the metadata
+	c.expectOnlyReply("probe")
+	renamed := renameStreamPane(t, h, "renamed")
+	c.expectBatch(read.Sequence+1, renamed)
+
+	// A read taken before a write replays exactly that write's batch.
+	before := sessionRead(t, h)
+	after := renameStreamPane(t, h, "later")
+	late := dialStream(t, s)
+	if ack := late.subscribe("rs-2", &before.Sequence); ack.mode() != "resume" {
+		t.Fatal(ack.raw)
+	}
+	late.expectBatch(before.Sequence+1, after)
+	late.expect("session.metadata")
+	late.expectOnlyReply("probe")
 }
 
 func TestSessionStreamResumeReplaysMissedBatches(t *testing.T) {

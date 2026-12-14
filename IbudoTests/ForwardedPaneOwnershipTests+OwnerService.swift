@@ -404,6 +404,17 @@ actor OwnerPaneService: ServerServiceTransport {
         result = try jsonObject(JSONEncoder().encode(read))
       case "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release":
         result = try upload(method, payload)
+      case "ssh.profiles.list", "ssh.profiles.read":
+        // The client reads profiles in one RPC; only oversized replies use the exchange.
+        let profile = try JSONSerialization.jsonObject(
+          with: JSONEncoder().encode(SSHProfileReadResult.valid(fixtureProfile())))
+        if method == "ssh.profiles.list" {
+          result = ["profiles": [profile]]
+        } else {
+          profileReads += 1
+          XCTAssertEqual(payload["id"] as? String, Self.profileID.uuidString)
+          result = ["profile": profile]
+        }
       case "ssh.exchange.begin":
         let id = UUID().uuidString
         let operation = Operation(method: try XCTUnwrap(payload["method"] as? String))
@@ -457,24 +468,16 @@ actor OwnerPaneService: ServerServiceTransport {
     return try serviceResponse(call, owner: identity, result: result)
   }
 
+  private func fixtureProfile() throws -> SSHProfile {
+    try SSHProfile(
+      id: Self.profileID, profileRevision: 1, displayName: "Fixture owner",
+      address: "fixture.invalid", createdAt: Date(), updatedAt: Date(),
+      lastLaunchAttemptAt: lastLaunchAttemptAt)
+  }
+
   private func submit(_ id: String, _ operation: Operation) throws -> Data {
     let input = try jsonObject(operation.input)
     switch operation.method {
-    case "ssh.profiles.read", "ssh.profiles.list":
-      let profile = try SSHProfile(
-        id: Self.profileID, profileRevision: 1, displayName: "Fixture owner",
-        address: "fixture.invalid", createdAt: Date(), updatedAt: Date(),
-        lastLaunchAttemptAt: lastLaunchAttemptAt)
-      if operation.method == "ssh.profiles.list" {
-        return try JSONEncoder().encode(SSHProfileReadResult.valid(profile)) + Data([10])
-      }
-      profileReads += 1
-      XCTAssertEqual(input["id"] as? String, Self.profileID.uuidString)
-      return try JSONSerialization.data(withJSONObject: [
-        "profile": JSONSerialization.jsonObject(
-          with: JSONEncoder().encode(
-            SSHProfileReadResult.valid(profile)))
-      ])
     case "ssh.tools.action":
       let resource = try knownConnection(input)
       XCTAssertEqual(input["sessionID"] as? String, helperID)

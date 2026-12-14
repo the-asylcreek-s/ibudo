@@ -341,6 +341,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 		// Reads retain the entry cursor. A commit after their SQLite snapshot
 		// must still wake changes.wait, even if it races response encoding.
+		// Reads over the result cap below fail too_large; clients then read through ssh.exchange.*.
 		if sshProfileMethodMutates(req.Method) {
 			response.Revision = h.currentRevision()
 		}

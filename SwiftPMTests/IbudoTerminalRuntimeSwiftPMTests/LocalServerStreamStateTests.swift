@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+import IbudoCore
+
 @testable import GhosttyTerminal
 @testable import IbudoTerminalRuntime
 
@@ -88,15 +90,33 @@ struct LocalServerStreamStateTests {
   @Test func outputThatChangesSessionStateTakesTheMainActor() throws {
     let log = EventLog()
     let (state, memory) = makeState(log: log)
-    // The session believes it is idle: busy output and the first sign of a process both need it.
-    ingest(state, try Self.output("x", busy: true), log: log)
-    ingest(state, try Self.output("y", busy: false), log: log)
+    // The first sign of a process on a session that has not started needs the main actor.
+    state.route.withLock { $0.hasStarted = false }
+    let started: [String: Any] = [
+      "type": "output", "sequence": 1, "pid": 42, "data": Data("x".utf8).base64EncodedString(),
+    ]
+    ingest(state, try Self.frame(started), log: log)
+    state.route.withLock { $0.hasStarted = true }
     // A follower waits for its grid before output, which only the main actor knows.
     state.route.withLock { $0.following = true }
     ingest(state, try Self.output("z"), log: log)
     #expect(memory.waitForPendingOutput())
     #expect(log.values.filter { $0.hasPrefix("main:") } == ["main:output", "main:output"])
-    #expect(log.values.filter { $0.hasPrefix("surface:") } == ["surface:y"])
+    #expect(log.values.filter { $0.hasPrefix("surface:") }.isEmpty)
+  }
+
+  @Test func busyFlagOnEligibleOutputIsRecordedWithoutTheMainActor() throws {
+    let log = EventLog()
+    let (state, memory) = makeState(log: log)
+    // Typing marks the route busy; the idle prompt's echo says it is not.
+    state.route.withLock { $0.busy = true }
+    ingest(state, try Self.output("echo", busy: false), log: log)
+    #expect(state.route.withLock { $0.busy } == false)
+    ingest(state, try Self.output("run", busy: true, sequence: 2), log: log)
+    #expect(state.route.withLock { $0.busy })
+    #expect(memory.waitForPendingOutput())
+    #expect(log.values.filter { $0.hasPrefix("main:") }.isEmpty)
+    #expect(log.values.filter { $0.hasPrefix("surface:") } == ["surface:echo", "surface:run"])
   }
 
   @Test func staleGenerationOutputIsDropped() throws {
@@ -220,6 +240,37 @@ struct LocalServerStreamStateTests {
   private func waitFor(_ condition: () -> Bool) async throws {
     for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
     #expect(condition())
+  }
+}
+
+struct EchoTimerTests {
+  private let t0 = ContinuousClock.now
+
+  @Test func secondInputWhilePendingKeepsTheStart() {
+    var timer = EchoTimer()
+    timer.input(t0)
+    timer.input(t0 + .milliseconds(30))
+    #expect(timer.output(t0 + .milliseconds(50)) == .milliseconds(50))
+  }
+
+  @Test func outputReturnsElapsedAndClears() {
+    var timer = EchoTimer()
+    timer.input(t0)
+    #expect(timer.output(t0 + .milliseconds(12)) == .milliseconds(12))
+    #expect(timer.output(t0 + .milliseconds(20)) == nil)
+  }
+
+  @Test func outputWithNothingPendingReturnsNil() {
+    var timer = EchoTimer()
+    #expect(timer.output(t0) == nil)
+  }
+
+  @Test func gapOverTwoSecondsReturnsNilAndClears() {
+    var timer = EchoTimer()
+    timer.input(t0)
+    #expect(timer.output(t0 + .milliseconds(2_001)) == nil)
+    timer.input(t0 + .seconds(3))
+    #expect(timer.output(t0 + .seconds(3) + .milliseconds(5)) == .milliseconds(5))
   }
 }
 

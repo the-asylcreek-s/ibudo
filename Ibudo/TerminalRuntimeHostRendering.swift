@@ -3,7 +3,6 @@ import Bonsplit
 import IbudoAppShell
 import IbudoCore
 import IbudoTerminalRuntime
-import OSLog
 import SwiftUI
 
 @MainActor
@@ -134,8 +133,6 @@ private final class WeakTerminalHostContainer {
   }
 }
 
-private let terminalHostLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalHost")
-
 @MainActor
 final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
   private let registry: TerminalRuntimeRegistry
@@ -150,26 +147,6 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
 
   var currentPaneContentID: PaneContentID {
     paneContentID
-  }
-
-  // DIAG(forwarded-pane-blank): temporary host ownership trace.
-  private func logHost(_ event: String, _ detail: String = "") {
-    terminalHostLogger.notice(
-      "\(event, privacy: .public) \(Self.describe(self), privacy: .public) \(detail, privacy: .public)"
-    )
-  }
-
-  static func describe(_ view: NSView?) -> String {
-    guard let view else { return "nil" }
-    let id = String(UInt(bitPattern: ObjectIdentifier(view).hashValue) & 0xFFFFFF, radix: 16)
-    var text =
-      "\(type(of: view))#\(id) win=\(view.window != nil) hiddenTree=\(view.isHiddenOrHasHiddenAncestor)"
-    text += " frame=\(Int(view.frame.width))x\(Int(view.frame.height))"
-    if let container = view as? TerminalHostContainerView {
-      text += " pane=\(container.paneContentID.rawValue.prefix(8)) visible=\(container.isVisible)"
-      text += " attached=\(container.hostedViewIsAttached)"
-    }
-    return text
   }
 
   init(
@@ -187,7 +164,6 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     super.init(frame: .zero)
     clipsToBounds = true
     repairCoordinator.register(self)
-    logHost("init")
     installHost(for: paneContentID)
     routeFocusPresentationIfNeeded()
   }
@@ -209,12 +185,6 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     self.isVisible = isVisible
 
     let needsHostInstall = paneChanged || !hostedViewIsAttached || hostedViewNeedsReplacement
-    if needsHostInstall || paneChanged {
-      logHost(
-        "update",
-        "next=\(paneContentID.rawValue.prefix(8)) paneChanged=\(paneChanged) install=\(needsHostInstall)"
-      )
-    }
     guard needsHostInstall else {
       applyHostedFrame()
       routeResizeIfNeeded()
@@ -232,7 +202,6 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
   }
 
   func repairHost() {
-    logHost("repair")
     let replacesPlaceholder = hostedViewNeedsReplacement
     ensureHostedViewAttached()
     applyHostedFrame()
@@ -258,14 +227,8 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     routeResizeIfNeeded()
   }
 
-  override func viewDidMoveToSuperview() {
-    super.viewDidMoveToSuperview()
-    logHost("superview", "superview=\(superview.map { "\(type(of: $0))" } ?? "nil")")
-  }
-
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    logHost("window")
     if window != nil {
       ensureHostedViewAttached(takingOwnership: true)
     } else if hostedViewIsAttached {
@@ -313,13 +276,8 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     if !takingOwnership, let owner = nextHostedView.superview as? TerminalHostContainerView,
       owner !== self, owner.window != nil
     {
-      logHost("install.refused", "owner=\(Self.describe(owner))")
       return
     }
-    logHost(
-      "install.taken",
-      "taking=\(takingOwnership) host=\(type(of: nextHostedView)) from=\(Self.describe(nextHostedView.superview))"
-    )
     let previousOwner = nextHostedView.superview as? TerminalHostContainerView
     if nextHostedView.superview !== self {
       nextHostedView.removeFromSuperview()
@@ -341,7 +299,6 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
   // the keyboard to the window when it leaves. Take it back unless something else claimed it.
   private func reclaimDroppedFocus() {
     guard isFocused, let window, window.firstResponder === window else { return }
-    logHost("focus.reclaim")
     registry.focus(paneContentID)
   }
 

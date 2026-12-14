@@ -29,7 +29,11 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 		return nil, "storage_unavailable", ""
 	}
 	var result any
-	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
+	withDatabase := h.storage.WithDatabase
+	if sshProfileMethodReads(method) {
+		withDatabase = h.storage.WithReadDatabase
+	}
+	err := withDatabase(ctx, func(db *sql.DB) error {
 		if sshProfileMethodMutates(method) {
 			var identity struct {
 				ID string `json:"id"`
@@ -128,6 +132,16 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 		return nil, "invalid_profile", ""
 	default:
 		return nil, "storage_unavailable", ""
+	}
+}
+
+// Reads run on the query-only pool; any method not named here may write.
+func sshProfileMethodReads(method string) bool {
+	switch method {
+	case "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken":
+		return true
+	default:
+		return false
 	}
 }
 

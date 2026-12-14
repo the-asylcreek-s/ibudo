@@ -210,7 +210,8 @@ func TestOversizedSnapshotsKeepServerUsable(t *testing.T) {
 	for v := range term.viewers {
 		v.mu.Lock()
 		v.stale = true
-		v.out <- term.event("status", nil)
+		status := term.event("status", nil)
+		v.out <- &status
 		v.mu.Unlock()
 	}
 	term.mu.Unlock()

@@ -86,7 +86,7 @@ func (h *hostServices) readLinkSource(ctx context.Context, args *linkOpenArgumen
 	var source linkSource
 	h.sessionMu.Lock()
 	defer h.sessionMu.Unlock()
-	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithReadDatabase(ctx, func(db *sql.DB) error {
 		if h.owner != nil {
 			h.owner.mu.Lock()
 			defer h.owner.mu.Unlock()

@@ -501,10 +501,11 @@ extension LocalControlEndpointTests {
     let runtimeToken = try await fixture.continuation(tabID: fixture.firstTabID)
 
     fixture.channel.refusal = nil
-    // The stream's batch is what removes the workspace.
+    // The stream's batch removes the workspace and fires the layout signal the close waits on.
     let removal = Task { @MainActor in
       try await eventually { fixture.channel.sent.count == 2 }
       _ = fixture.runtime.workspaceStore.removeSessionWorkspace(fixture.workspaceID)
+      fixture.runtime.layoutChanges.fire()
     }
     let result = try await fixture.confirm(runtimeToken, tabID: fixture.firstTabID)
     try await removal.value

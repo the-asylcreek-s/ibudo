@@ -97,6 +97,16 @@ final class ServerSessionPersistence {
     applyMetadata(metadata)
     observedShared = try? SharedSessionRows(loaded.value.snapshot.storageRows)
     updateFileSearchMembership(loaded.value.snapshot.storageRows)
+    // A resume sends no snapshot, so the read seeds the mirror here. A read whose revision is not
+    // the one the store holds (after a failed reset) takes the snapshot path, which installs it.
+    var resumeAfter: UInt64?
+    if streamBinding.makeResumedSource != nil, loaded.value.sessionRevision == revision {
+      streamBinding.applier.mirror = SessionRowMirror(
+        snapshot: loaded.value.snapshot.storageRows, sequence: loaded.value.sequence,
+        sessionRevision: loaded.value.sessionRevision)
+      streamSyncedInstallCount = layoutInstallCount
+      resumeAfter = loaded.value.sequence
+    }
     restartObservation = { [weak self, weak coordinator] fresh in
       guard let self, let coordinator, isCurrent() else { return }
       observeLayout(
@@ -109,7 +119,8 @@ final class ServerSessionPersistence {
     }
     observation = SessionStreamObserver.start(
       persistence: self, coordinator: coordinator, binding: streamBinding,
-      identity: loaded.cursor.identity, lineage: lineage, isCurrent: isCurrent,
+      identity: loaded.cursor.identity, lineage: lineage, resumeAfter: resumeAfter,
+      isCurrent: isCurrent,
       applyMetadata: applyMetadata, install: install, reload: reload)
   }
 

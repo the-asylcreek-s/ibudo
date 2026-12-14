@@ -18,6 +18,9 @@ final class PaneCloseCommandTests: XCTestCase {
     var sent: [Sent] = []
     var replies: [Error?] = []
     var present = true
+    let layoutChanges = LayoutChangeSignal()
+    /// False leaves the target in the store after the reply, until the test removes it.
+    var removesOnSend = true
     /// Makes the first command slow, as `ssh.close` can be, and fails the second.
     var firstSendTakes: Duration?
     var secondError: Error?
@@ -35,11 +38,11 @@ final class PaneCloseCommandTests: XCTestCase {
             }
             if number == 2, let secondError { throw secondError }
             if !replies.isEmpty, let error = replies.removeFirst() { throw error }
-            present = false
+            if removesOnSend { present = false }
           }
         },
         isPresent: { [self] _ in present },
-        presenceWait: .milliseconds(100), pollInterval: .milliseconds(5))
+        layoutChanges: layoutChanges, presenceWait: .milliseconds(100))
     }
   }
 
@@ -124,7 +127,8 @@ final class PaneCloseCommandTests: XCTestCase {
   }
 
   func testWithoutASessionNothingIsSent() async {
-    let closer = PaneCloser(sender: { nil }, isPresent: { _ in true })
+    let closer = PaneCloser(
+      sender: { nil }, isPresent: { _ in true }, layoutChanges: LayoutChangeSignal())
     let result = await closer.close(pane: "p1", in: "t1", confirmation: .none)
     guard case .unavailable(let unavailable) = result else { return XCTFail("\(result)") }
     XCTAssertEqual(unavailable.diagnosticCode, "session_unavailable")
@@ -134,10 +138,24 @@ final class PaneCloseCommandTests: XCTestCase {
     let recorder = Recorder()
     let closer = PaneCloser(
       sender: { { target, acknowledged in recorder.sent.append(Sent(target: target, acknowledged: acknowledged)) } },
-      isPresent: { _ in true }, presenceWait: .milliseconds(30), pollInterval: .milliseconds(5))
+      isPresent: { _ in true },
+      layoutChanges: LayoutChangeSignal(), presenceWait: .milliseconds(30))
     let result = await closer.close(pane: "p1", in: "t1", confirmation: .none)
     guard case .unavailable(let unavailable) = result else { return XCTFail("\(result)") }
     XCTAssertEqual(unavailable.diagnosticCode, "close_not_applied")
+  }
+
+  func testARemovalThatArrivesAfterTheReplySucceedsOnTheLayoutSignal() async throws {
+    let recorder = Recorder()
+    recorder.removesOnSend = false
+    let closer = recorder.closer()
+    let closing = Task { @MainActor in
+      await closer.close(pane: "p1", in: "t1", confirmation: .none)
+    }
+    while recorder.layoutChanges.subscriberCount == 0 { await Task.yield() }
+    recorder.present = false
+    recorder.layoutChanges.fire()
+    guard case .succeeded = await closing.value else { return XCTFail("The close did not succeed") }
   }
 
   func testNotFoundForATabThisMacNeverHadIsUnavailable() async {
@@ -155,7 +173,8 @@ final class PaneCloseCommandTests: XCTestCase {
     let closer = PaneCloser(
       sender: { { _, _ in throw ServerServiceError.remote(code: "requires_confirmation", message: "") } },
       isPresent: { _ in true },
-      sshScope: { _ in PaneCloser.SSHScope(paneIDs: ["p1"], state: state) })
+      sshScope: { _ in PaneCloser.SSHScope(paneIDs: ["p1"], state: state) },
+      layoutChanges: LayoutChangeSignal())
 
     _ = await closer.close(pane: "p1", in: "t1", confirmation: .none)
 
@@ -176,7 +195,7 @@ final class PaneCloseCommandTests: XCTestCase {
       },
       isPresent: { _ in present },
       sshScope: { _ in PaneCloser.SSHScope(paneIDs: ["p1"], state: state) },
-      presenceWait: .milliseconds(100), pollInterval: .milliseconds(5))
+      layoutChanges: LayoutChangeSignal(), presenceWait: .milliseconds(100))
 
     _ = await closer.close(pane: "p1", in: "t1", confirmation: .none)
 
@@ -191,7 +210,8 @@ final class PaneCloseCommandTests: XCTestCase {
     let closer = PaneCloser(
       sender: { { _, _ in throw ServerServiceError.remote(code: "requires_confirmation", message: "") } },
       isPresent: { _ in true },
-      sshScope: { _ in PaneCloser.SSHScope(paneIDs: ["p1"], state: state) })
+      sshScope: { _ in PaneCloser.SSHScope(paneIDs: ["p1"], state: state) },
+      layoutChanges: LayoutChangeSignal())
 
     _ = await closer.close(pane: "p1", in: "t1", confirmation: .none)
 
@@ -205,7 +225,8 @@ final class PaneCloseCommandTests: XCTestCase {
       let closer = PaneCloser(
         sender: { { _, _ in throw ServerServiceError.remote(code: "requires_confirmation", message: "") } },
         isPresent: { _ in true },
-        sshScope: { _ in ssh ? PaneCloser.SSHScope(paneIDs: ["p1"], state: state) : nil })
+        sshScope: { _ in ssh ? PaneCloser.SSHScope(paneIDs: ["p1"], state: state) : nil },
+        layoutChanges: LayoutChangeSignal())
       let result =
         tab
         ? await closer.closeTab("t1", confirmation: .none)
@@ -263,7 +284,7 @@ final class PaneCloseCommandTests: XCTestCase {
     let closer = PaneCloser(
       sender: { { target, acknowledged in recorder.sent.append(Sent(target: target, acknowledged: acknowledged)) } },
       isPresent: { PaneCloser.isPresent($0, in: fixture.runtime.workspaceStore) },
-      presenceWait: .milliseconds(30), pollInterval: .milliseconds(5))
+      layoutChanges: LayoutChangeSignal(), presenceWait: .milliseconds(30))
     let dispatcher = try dispatcher(fixture, closer: closer)
 
     _ = try await dispatcher.dispatchAsync(
@@ -286,7 +307,7 @@ final class PaneCloseCommandTests: XCTestCase {
     let closer = PaneCloser(
       sender: { { target, acknowledged in recorder.sent.append(Sent(target: target, acknowledged: acknowledged)) } },
       isPresent: { PaneCloser.isPresent($0, in: fixture.runtime.workspaceStore) },
-      presenceWait: .milliseconds(30), pollInterval: .milliseconds(5))
+      layoutChanges: LayoutChangeSignal(), presenceWait: .milliseconds(30))
     let dispatcher = try dispatcher(fixture, closer: closer)
 
     _ = try await dispatcher.dispatchAsync(

@@ -127,3 +127,57 @@ func TestSSHProfileReadRetainsEntryInvalidationCursor(t *testing.T) {
 		t.Fatal("read did not finish")
 	}
 }
+
+func sshDirect(h *hostServices, method, payload string) hostapi.Response {
+	return h.execute(context.Background(), hostapi.Request{Version: 1, ID: "direct", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
+}
+
+func TestSSHProfileDirectReadsNeedNoOwnerAndCapOversizedReplies(t *testing.T) {
+	t.Parallel()
+	h := nativeSSHHost(t)
+	small, _ := json.Marshal(sshprofile.Mutation{Draft: &sshprofile.Draft{DisplayName: "small", Address: "example.invalid", IdentityFilePaths: []string{}, Tags: []string{}}})
+	created := sshDirect(h, "ssh.profiles.create", string(small))
+	var smallResult sshprofile.MutationResult
+	if created.Error != nil || json.Unmarshal(created.Result, &smallResult) != nil || smallResult.Profile == nil {
+		t.Fatal("small create failed", created.Error)
+	}
+	// The context has no direct owner, as for a forwarded client.
+	smallID := smallResult.Profile.ID
+	if reply := sshDirect(h, "ssh.profiles.list", `{}`); reply.Error != nil || !strings.Contains(string(reply.Result), smallID) {
+		t.Fatal("direct list", reply.Error)
+	}
+	if reply := sshDirect(h, "ssh.profiles.read", `{"id":"`+smallID+`"}`); reply.Error != nil || !strings.Contains(string(reply.Result), smallID) {
+		t.Fatal("direct read", reply.Error)
+	}
+
+	draft := sshprofile.Draft{DisplayName: "large", Address: "example.invalid", IdentityFilePaths: []string{}, Tags: []string{}}
+	for i := 0; i < 256; i++ {
+		draft.IdentityFilePaths = append(draft.IdentityFilePaths, "/"+strings.Repeat("k", 4095))
+		draft.SetEnv = append(draft.SetEnv, sshprofile.EnvironmentAssignment{Name: "NAME", Value: strings.Repeat("v", 4096)})
+	}
+	payload, err := json.Marshal(sshprofile.Mutation{Draft: &draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sshExchangeStage(t, h, "ssh.profiles.create", payload)
+	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id}); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	data, _ := sshExchangeResult(t, h, id)
+	var large sshprofile.MutationResult
+	if err = json.Unmarshal(data, &large); err != nil || large.Profile == nil {
+		t.Fatal("large create failed", err)
+	}
+	for _, call := range [][2]string{{"ssh.profiles.list", `{}`}, {"ssh.profiles.read", `{"id":"` + large.Profile.ID + `"}`}} {
+		if reply := sshDirect(h, call[0], call[1]); reply.Error == nil || reply.Error.Code != "too_large" {
+			t.Fatal(call[0], "expected too_large", reply.Error)
+		}
+	}
+	listID := sshExchangeStage(t, h, "ssh.profiles.list", []byte(`{}`))
+	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: listID}); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	if list, _ := sshExchangeResult(t, h, listID); len(list) <= hostapi.PayloadLimit {
+		t.Fatal("exchange list should exceed the direct limit", len(list))
+	}
+}

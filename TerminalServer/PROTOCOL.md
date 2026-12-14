@@ -543,7 +543,8 @@ The staged methods are `read`, `reset` and `acknowledgeReset`. An unknown
 method returns `invalid_request` on begin, before the server allocates a receipt.
 
 The staged `read` command accepts `{}` and returns
-`{sessionRevision,snapshot,resetTerminals}`. The snapshot contains ordered
+`{sessionRevision,sequence,snapshot,resetTerminals}` plus optional `lineage`,
+`terminalMetadata` and `programStatus`. The snapshot contains ordered
 `windows`, `workspaces`, `workspaceTabs`, `paneTabs` and `layoutSnapshots`
 arrays. `resetTerminals` contains stored cleanup keys ordered by ID.
 Each row carries its existing IDs, structural fields, payload text and
@@ -617,7 +618,8 @@ first frame is not `session.subscribe`), storage failure codes or
 every batch after it; the missed batches follow. Otherwise it is `snapshot` and
 a `session.snapshot` frame follows. Sequences are the session counter and
 restart with the server process, so a cursor is only meaningful with the
-identity epoch it came from.
+identity epoch it came from. A staged `read`'s `sequence` is a valid
+`afterSequence` for the identity epoch of that read.
 
 | Frame | Fields |
 | --- | --- |

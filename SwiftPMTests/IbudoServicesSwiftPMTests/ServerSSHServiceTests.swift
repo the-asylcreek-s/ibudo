@@ -150,6 +150,10 @@ private actor SSHServiceStub: ServerServiceTransport {
     switch method {
     case "server.info":
       result = ["hostname": "owner", "home": "/owner", "os": "darwin", "methods": []]
+    case "ssh.profiles.list":
+      result = [
+        "profiles": [["invalid": ["_0": ["reasonCodes": ["invalid_revision"]]]]]
+      ]
     case "ssh.exchange.begin":
       operation = try #require(payload["method"] as? String)
       input = Data()

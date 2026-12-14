@@ -115,6 +115,7 @@ private final class ConnectDevice {
   var firstPane: PaneContentID?
   var reply: Result<String, Error> = .success("ssh-pane")
   var present: Set<PaneContentID> = []
+  let layoutChanges = LayoutChangeSignal()
   private(set) var requests: [Request] = []
   private(set) var focused: [PaneContentID] = []
   private(set) var steps: [String] = []
@@ -151,7 +152,7 @@ private final class ConnectDevice {
         focused.append(pane)
       },
       refreshProfiles: { [self] in steps.append("refresh") },
-      paneWait: .seconds(5), pollInterval: .milliseconds(5))
+      layoutChanges: layoutChanges, paneWait: .seconds(5))
   }
 }
 

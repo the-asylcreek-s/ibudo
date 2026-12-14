@@ -23,8 +23,8 @@ struct SSHProfileConnector {
   let focus: @MainActor (PaneContentID, WorkspaceTabID, _ focusedWindowID: String?) -> Void
   /// Shows the profile's new last-launch time.
   let refreshProfiles: @MainActor () -> Void
+  let layoutChanges: LayoutChangeSignal
   var paneWait: Duration = .seconds(3)
-  var pollInterval: Duration = .milliseconds(20)
 
   private static let actionID: ActionID = "ssh.connect_profile"
 
@@ -48,8 +48,7 @@ struct SSHProfileConnector {
     refreshProfiles()
     let pane = PaneContentID(paneID)
     guard
-      await TerminalLinkOpener.waitForPane(
-        pane, in: target.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
+      await layoutChanges.wait(timeout: paneWait, until: { isPresent(pane, target.tabID) })
     else { return Self.unavailable("SSH pane is unavailable.", code: "pane_not_arrived") }
     if mayFocus() { focus(pane, target.tabID, context.focusedWindowID) }
     return .succeeded(
@@ -128,7 +127,7 @@ extension IbudoRuntime {
         _ = focusPaneKeyboardOwner(
           paneID, tabID: tabID, context: context, reason: .paneFocusAction)
       },
-      refreshProfiles: refreshProfiles)
+      refreshProfiles: refreshProfiles, layoutChanges: layoutChanges)
   }
 }
 
@@ -143,6 +142,7 @@ extension ForwardedWorkspaceGraph {
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
       focus: { [weak self] paneID, tabID, _ in _ = self?.claimFocus(paneID, in: tabID) },
-      refreshProfiles: { [weak self] in self?.panels.refreshProfiles() })
+      refreshProfiles: { [weak self] in self?.panels.refreshProfiles() },
+      layoutChanges: layoutChanges)
   }
 }

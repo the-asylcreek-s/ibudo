@@ -68,6 +68,33 @@ func hostExchange(t *testing.T, s *server, req hostapi.Request) hostapi.Response
 	return reply.Service
 }
 
+func TestStreamConnectionsAllocateNoViewer(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{host: h}
+	hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+	if got := s.viewersCreated.Load(); got != 0 {
+		t.Fatalf("service connection created %d viewers", got)
+	}
+	client, peer := net.Pipe()
+	defer client.Close()
+	go s.handle(peer)
+	client.SetDeadline(time.Now().Add(time.Second))
+	if err := json.NewEncoder(client).Encode(request{Op: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	var reply event
+	if err := json.NewDecoder(client).Decode(&reply); err != nil || reply.Type != "hello" {
+		t.Fatalf("hello reply %+v: %v", reply, err)
+	}
+	if got := s.viewersCreated.Load(); got != 1 {
+		t.Fatalf("hello connection created %d viewers, want 1", got)
+	}
+}
+
 func TestHostUnattachedAndSuccessiveWaits(t *testing.T) {
 	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "epoch")

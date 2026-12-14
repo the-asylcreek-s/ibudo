@@ -68,12 +68,29 @@ type Store struct {
 	beforeCreatePublish func() error
 	BusyTimeout         time.Duration
 
-	// pool is opened on first use, after startup has migrated or recovered the
-	// file, and closed by Close or when a retry publishes another database.
-	poolMu      sync.Mutex
-	pool        *sql.DB
-	poolTimeout time.Duration
-	poolClosed  bool
+	// The pools are opened on first use, after startup has migrated or recovered
+	// the file, and closed by Close or when a retry publishes another database.
+	// The read pool is query-only and takes no write reservation, so reads do
+	// not queue behind writers.
+	poolMu     sync.Mutex
+	pool       pooledHandle
+	readPool   pooledHandle
+	poolClosed bool
+}
+
+type pooledHandle struct {
+	db      *sql.DB
+	timeout time.Duration
+}
+
+// close reports the error of the pool it drops, if any.
+func (h *pooledHandle) close() error {
+	db := h.db
+	h.db = nil
+	if db == nil {
+		return nil
+	}
+	return db.Close()
 }
 
 // poolMaxConns bounds concurrent transactions. SQLite still serializes writers.
@@ -134,32 +151,36 @@ func (s *Store) closePool(final bool) error {
 	s.poolMu.Lock()
 	defer s.poolMu.Unlock()
 	s.poolClosed = s.poolClosed || final
-	pool := s.pool
-	s.pool = nil
-	if pool == nil {
-		return nil
+	readErr := s.readPool.close()
+	if err := s.pool.close(); err != nil {
+		return err
 	}
-	return pool.Close()
+	return readErr
 }
 
 func (s *Store) database() (*sql.DB, error) {
+	return s.pooled(&s.pool, false)
+}
+
+func (s *Store) readDatabase() (*sql.DB, error) {
+	return s.pooled(&s.readPool, true)
+}
+
+func (s *Store) pooled(handle *pooledHandle, readOnly bool) (*sql.DB, error) {
 	s.poolMu.Lock()
 	defer s.poolMu.Unlock()
 	if s.poolClosed {
 		return nil, ErrUnavailable
 	}
-	if s.pool != nil && s.poolTimeout == s.BusyTimeout {
-		return s.pool, nil
+	if handle.db != nil && handle.timeout == s.BusyTimeout {
+		return handle.db, nil
 	}
-	if s.pool != nil {
-		s.pool.Close()
-		s.pool = nil
-	}
-	db, err := openHostDatabaseWithBusyTimeout(s.databasePath, "rw", s.BusyTimeout, true)
+	handle.close()
+	db, err := openHostDatabaseWithBusyTimeout(s.databasePath, "rw", s.BusyTimeout, true, readOnly)
 	if err != nil {
 		return nil, err
 	}
-	s.pool, s.poolTimeout = db, s.BusyTimeout
+	handle.db, handle.timeout = db, s.BusyTimeout
 	return db, nil
 }
 
@@ -175,13 +196,24 @@ func (s *Store) Generation() string { return s.generation }
 func (s *Store) Recovered() bool    { return s.recovered }
 
 func (s *Store) WithDatabase(ctx context.Context, operation func(*sql.DB) error) error {
+	return s.with(ctx, s.database, operation)
+}
+
+// WithReadDatabase is WithDatabase on a query-only pool. Use it for read-only
+// transactions: go-sqlite3 ignores TxOptions.ReadOnly, so on the read-write pool
+// every transaction takes the write reservation.
+func (s *Store) WithReadDatabase(ctx context.Context, operation func(*sql.DB) error) error {
+	return s.with(ctx, s.readDatabase, operation)
+}
+
+func (s *Store) with(ctx context.Context, open func() (*sql.DB, error), operation func(*sql.DB) error) error {
 	if err := s.StartupFailure(); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	db, err := s.database()
+	db, err := open()
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -195,12 +227,12 @@ func (s *Store) WithDatabase(ctx context.Context, operation func(*sql.DB) error)
 }
 
 func OpenDatabase(path, mode string) (*sql.DB, error) {
-	return openHostDatabaseWithBusyTimeout(path, mode, 0, false)
+	return openHostDatabaseWithBusyTimeout(path, mode, 0, false, false)
 }
 
 // pooled opens the long-lived handle behind Store.WithDatabase. Its database is
 // in WAL mode (see enableWAL), where NORMAL syncs only checkpoints.
-func openHostDatabaseWithBusyTimeout(path, mode string, busyTimeout time.Duration, pooled bool) (*sql.DB, error) {
+func openHostDatabaseWithBusyTimeout(path, mode string, busyTimeout time.Duration, pooled, readOnly bool) (*sql.DB, error) {
 	uri := url.URL{Scheme: "file", Path: path}
 	query := url.Values{
 		"mode": {mode}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"},
@@ -217,7 +249,10 @@ func openHostDatabaseWithBusyTimeout(path, mode string, busyTimeout time.Duratio
 		query.Set("_busy_timeout", "1000")
 		query.Set("ibudo_storage_probe", "1")
 	}
-	if query.Get("mode") == "rw" {
+	if readOnly {
+		// Stays mode=rw: a WAL reader still needs the shared-memory file.
+		query.Set("_query_only", "1")
+	} else if query.Get("mode") == "rw" {
 		query.Set("_txlock", "immediate")
 	}
 	if pooled {

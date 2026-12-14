@@ -19,9 +19,9 @@ struct BrowserPaneOpener {
   /// Called at the open. The guard it returns is asked after the pane arrived.
   let focusGuard: @MainActor (WorkspaceTabID) -> TerminalLinkOpener.FocusGuard
   let focus: @MainActor (PaneContentID, WorkspaceTabID) -> Void
+  let layoutChanges: LayoutChangeSignal
   var failed: @MainActor (PaneContentID, String) -> Void = TerminalLinkOpener.logFailure
   var paneWait: Duration = .seconds(3)
-  var pollInterval: Duration = .milliseconds(20)
 
   private struct Request {
     let tabID: WorkspaceTabID
@@ -90,8 +90,7 @@ struct BrowserPaneOpener {
     }
     let pane = PaneContentID(created)
     guard
-      await TerminalLinkOpener.waitForPane(
-        pane, in: request.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
+      await layoutChanges.wait(timeout: paneWait, until: { isPresent(pane, request.tabID) })
     else { return "pane_not_arrived" }
     if request.mayFocus() { focus(pane, request.tabID) }
     return nil
@@ -121,7 +120,8 @@ extension IbudoRuntime {
       focus: { [weak self] paneID, tabID in
         guard let self, let context = actionContext(tabID: tabID) else { return }
         _ = focusPaneKeyboardOwner(paneID, tabID: tabID, context: context, reason: .paneFocusAction)
-      })
+      },
+      layoutChanges: layoutChanges)
   }
 }
 
@@ -135,6 +135,7 @@ extension ForwardedWorkspaceGraph {
       },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
-      focus: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) })
+      focus: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) },
+      layoutChanges: layoutChanges)
   }
 }

@@ -215,6 +215,7 @@ func (h *hostServices) sessionRevision(generation string, snapshot sessionSnapsh
 
 type sessionReadResult struct {
 	SessionRevision  string                           `json:"sessionRevision"`
+	Sequence         uint64                           `json:"sequence"`
 	Snapshot         sessionSnapshot                  `json:"snapshot"`
 	ResetTerminals   []string                         `json:"resetTerminals"`
 	Lineage          *sessionLineage                  `json:"lineage,omitempty"`
@@ -383,7 +384,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 			if err != nil {
 				return err
 			}
-			result := sessionReadResult{SessionRevision: token, Snapshot: snapshot, ResetTerminals: keys}
+			result := sessionReadResult{SessionRevision: token, Sequence: h.sessionCounter, Snapshot: snapshot, ResetTerminals: keys}
 			if len(local.metadata)+len(ssh.metadata) != 0 {
 				result.TerminalMetadata = make(map[string]terminalMetadata)
 			}

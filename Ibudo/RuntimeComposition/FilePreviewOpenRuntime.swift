@@ -25,11 +25,11 @@ struct FilePreviewOpener {
   let reveal: @MainActor (PaneContentID, Int) -> Void
   /// The window is the one the action came from.
   let focus: @MainActor (PaneContentID, WorkspaceTabID, _ focusedWindowID: String?) -> Void
+  let layoutChanges: LayoutChangeSignal
   /// Runs once the pane is here, before the reveal.
   var arrived: @MainActor (PaneContentID) -> Void = { _ in }
   var failed: @MainActor (PaneContentID, String) -> Void = TerminalLinkOpener.logFailure
   var paneWait: Duration = .seconds(3)
-  var pollInterval: Duration = .milliseconds(20)
 
   private struct Refused: Error { let code: String }
 
@@ -99,8 +99,8 @@ struct FilePreviewOpener {
     }
     let preview = PaneContentID(opened.paneID)
     guard
-      await TerminalLinkOpener.waitForPane(
-        preview, in: request.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
+      await layoutChanges.wait(
+        timeout: paneWait, until: { isPresent(preview, request.tabID) })
     else { return .unavailable(Self.unavailable("pane_not_arrived")) }
     arrived(preview)
     if let line = request.line { reveal(preview, line) }
@@ -151,7 +151,8 @@ extension IbudoRuntime {
         }
         _ = focusPaneKeyboardOwner(
           paneID, tabID: tabID, context: context, reason: .paneFocusAction)
-      })
+      },
+      layoutChanges: layoutChanges)
   }
 }
 
@@ -166,6 +167,7 @@ extension ForwardedWorkspaceGraph {
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
       reveal: { [weak self] paneID, line in self?.files.previews.requestReveal(line: line, in: paneID) },
-      focus: { [weak self] paneID, tabID, _ in _ = self?.claimFocus(paneID, in: tabID) })
+      focus: { [weak self] paneID, tabID, _ in _ = self?.claimFocus(paneID, in: tabID) },
+      layoutChanges: layoutChanges)
   }
 }

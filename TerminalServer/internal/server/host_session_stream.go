@@ -94,7 +94,7 @@ func (h *hostServices) sessionSnapshotFrame(ctx context.Context) (sessionStreamS
 		return frame, err
 	}
 	frame.TerminalMetadata, frame.ProgramStatus = h.paneReports()
-	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithReadDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.Generation()
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {

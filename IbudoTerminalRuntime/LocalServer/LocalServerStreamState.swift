@@ -1,5 +1,6 @@
 import Foundation
 import GhosttyTerminal
+import IbudoCore
 import os
 
 /// One server frame, parsed off the main actor.
@@ -94,6 +95,9 @@ final class LocalServerStreamState: @unchecked Sendable {
     var pendingPasteID: UInt64?
     /// Main-actor jobs queued by the IO thread that must run before its next direct write.
     var queuedMainWork = 0
+    /// Keystroke-to-output timing for the connection; `transport` labels the log line.
+    var echo = EchoTimer()
+    var transport = "local"
   }
 
   /// Mark where unparsed output pauses the reader. Well above the 1 MiB cap on output
@@ -169,9 +173,10 @@ final class LocalServerStreamState: @unchecked Sendable {
     return session
   }
 
-  /// Runs on the socket reader. Ordinary output goes straight to the surface; every other frame,
-  /// and output that changes session state, takes the main actor and finishes before the next
-  /// frame is read, so frames keep their order.
+  /// Runs on the socket reader. Ordinary output goes straight to the surface, and a `busy` flag it
+  /// carries is recorded on the route there; every other frame, and output that changes other
+  /// session state, takes the main actor and finishes before the next frame is read, so frames keep
+  /// their order.
   func ingest(
     _ line: Data, generation expected: Int, filter: LocalServerQueryFilter, epoch: Int,
     workingDirectories: ([String]) -> Void,
@@ -200,20 +205,24 @@ final class LocalServerStreamState: @unchecked Sendable {
     let busy = event["busy"] as? Bool
     let started = (event["pid"] as? Int ?? 0) > 0
     let eligible = route.withLock { route in
-      route.generation == expected && route.receivedSnapshot && route.surfaceAttached
-        && !route.following && (busy == nil || busy == route.busy) && (!started || route.hasStarted)
+      let eligible =
+        route.generation == expected && route.receivedSnapshot && route.surfaceAttached
+        && !route.following && (!started || route.hasStarted)
+      if eligible, let busy { route.busy = busy }
+      return eligible
     }
     guard eligible, let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded)
     else { return false }
     var directories: [String] = []
     let filtered = filter.receive(data) { directories.append($0) }
-    let fed = route.withLock { route in
+    let (fed, echo, transport) = route.withLock { route in
       guard route.generation == expected, route.surfaceAttached, !route.following else {
-        return false
+        return (false, nil as Duration?, route.transport)
       }
       memory?.receive(filtered)
-      return true
+      return (true, route.echo.output(.now), route.transport)
     }
+    if let echo { PerfTiming.logEcho(transport: transport, elapsed: echo) }
     // After the feed: a resize callback on the surface's thread must never see a sequence
     // whose bytes are not yet queued as unparsed output.
     if fed { mirror.sequence = event["sequence"] as? UInt64 }
@@ -241,6 +250,7 @@ final class LocalServerStreamState: @unchecked Sendable {
     let (accepts, connection) = route.withLock { route -> (Bool, LocalServerConnection?) in
       guard route.receivedSnapshot, !route.terminating else { return (false, nil) }
       route.busy = true
+      route.echo.input(.now)
       return (true, route.connection)
     }
     guard accepts else { return }

@@ -28,8 +28,8 @@ struct PaneCloser {
   let isPresent: @MainActor (Target) -> Bool
   /// Nil when the target holds no SSH pane.
   var sshScope: @MainActor (Target) -> SSHScope? = { _ in nil }
+  let layoutChanges: LayoutChangeSignal
   var presenceWait: Duration = .seconds(3)
-  var pollInterval: Duration = .milliseconds(20)
 
   func close(
     pane paneID: PaneContentID, in tabID: WorkspaceTabID, confirmation: ActionDispatchConfirmation
@@ -73,7 +73,7 @@ struct PaneCloser {
       }
       notFound = error
     }
-    guard await waitForRemoval(of: target) else {
+    guard await layoutChanges.wait(timeout: presenceWait, until: { !isPresent(target) }) else {
       if let notFound { return result(for: notFound, target: target) }
       return unavailable("The close did not arrive.", code: "close_not_applied")
     }
@@ -97,17 +97,6 @@ struct PaneCloser {
     ssh.state.begin(scope, covering: ssh.paneIDs, managedPaneIDs: ssh.paneIDs)
     defer { ssh.state.end(scope, covering: ssh.paneIDs, managedPaneIDs: ssh.paneIDs) }
     try await send(target, acknowledged)
-  }
-
-  /// Tests the store itself: the reply and the batch that carries the removal leave the stream
-  /// through different consumers.
-  private func waitForRemoval(of target: Target) async -> Bool {
-    let deadline = ContinuousClock.now + presenceWait
-    while isPresent(target) {
-      guard ContinuousClock.now < deadline, (try? await Task.sleep(for: pollInterval)) != nil
-      else { return false }
-    }
-    return true
   }
 
   private func unavailable(_ reason: String, code: String) -> ActionDispatchResult {
