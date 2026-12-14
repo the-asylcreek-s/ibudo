@@ -27,7 +27,6 @@ enum RuntimeLaunchComposition {
       let filesRuntime = FilesRuntimeComposition.makeSearchWatchAssembly(
         inputs: FilesRuntimeComposition.SearchWatchInputs(
           services: inputs.files.services,
-          database: inputs.core.clientDatabase,
           runtimeSearcher: inputs.files.searchRuntimeSearcher,
           localWatchStarter: inputs.files.localWatchStarter,
           previewTree: filesPreviewTree,

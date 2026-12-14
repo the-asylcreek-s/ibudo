@@ -121,12 +121,12 @@ extension FileSearchRuntimeTests {
     let secondRoot = try rootIdentity(from: secondRootContext)
     let query = FileSearchQuery(rawText: "cached", includeHidden: true)
     let record = try searchRecord(rootPath: "/workspace", path: "/workspace/Cached.swift")
-    harness.storedSnapshotsByIdentity[firstRoot] = FileSearchStoredSnapshot(
+    harness.storedSnapshotsByIdentity[firstRoot] = FileSearchRetainedSnapshot(
       root: firstRoot,
       status: .ready(FileSearchIndexSummary(indexedCount: 1)),
       records: [record]
     )
-    harness.storedSnapshotsByIdentity[secondRoot] = FileSearchStoredSnapshot(
+    harness.storedSnapshotsByIdentity[secondRoot] = FileSearchRetainedSnapshot(
       root: secondRoot,
       status: .ready(FileSearchIndexSummary(indexedCount: 1)),
       records: [record]

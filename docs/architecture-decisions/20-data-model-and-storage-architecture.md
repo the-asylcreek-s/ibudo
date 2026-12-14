@@ -39,8 +39,8 @@ SQLite tables:
 | `recent_locations` | Recent local dirs, remote locations, and repos. |
 | `git_repo_cache` | Per-repo Git cache. |
 | `github_cache` | GitHub PR/check metadata from `gh`. |
-| `file_tree_index` | Rebuildable file tree filter/search index. |
-| `search_records` | Rebuildable merged search records. |
+| `file_tree_index` | Rebuildable file tree filter/search index. Dropped from `client.sqlite` in migration v3; the Go owner supplies the local index. |
+| `search_records` | Rebuildable merged search records. Dropped from `client.sqlite` in migration v3. |
 
 Session restore:
 

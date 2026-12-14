@@ -174,7 +174,7 @@ extension ForwardedPaneOwnershipTests {
     let client = ServerServiceClient(transport: owner)
     let session = ServerSessionService(client: client, identity: owner.identity)
     let writer = ServerSessionPersistence(service: session, revision: loaded.layout.value.sessionRevision,
-                                          owner: .local(clientDatabase: nil))
+                                          owner: .local)
     let local = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/fixture/managed-ssh.sock", client: client),
       filesServices: .localFixture, configuration: nil, database: database,

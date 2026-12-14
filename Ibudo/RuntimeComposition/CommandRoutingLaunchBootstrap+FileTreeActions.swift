@@ -17,7 +17,6 @@ struct RuntimeLaunchFileTreeActionAssembly {
 
 @MainActor
 private struct FileTreeHandlerInputs {
-  let workspaceStoreReference: WorkspaceStoreReference
   let runtimeStore: FileTreeRuntimeStore
   let searchRuntimeStore: FileSearchRuntimeStore
   let previewActions: FilePreviewActionHandlers
@@ -41,7 +40,6 @@ extension CommandRoutingLaunchBootstrap {
     let pasteboardCopyResult = inputs.inputs.presentation.pasteboardCopyResult
     let fileTreeRevealInFinder = inputs.inputs.files.treeRevealInFinder
     let fileTreeOpenExternally = inputs.inputs.files.treeOpenExternally
-    let workspaceStoreReference = inputs.foundation.workspaceStoreReference
     let runtimeTraceRecorder = inputs.foundation.traceRecorder
     let activityEventStore = inputs.foundation.activityEventStore
     let fileTreeRuntimeStore = inputs.filesRuntime.previewTree.treeStore
@@ -58,7 +56,6 @@ extension CommandRoutingLaunchBootstrap {
     )
     let actions = makeFileTreeActionHandlers(
       FileTreeHandlerInputs(
-        workspaceStoreReference: workspaceStoreReference,
         runtimeStore: fileTreeRuntimeStore,
         searchRuntimeStore: fileSearchRuntimeStore,
         previewActions: previewActions,
@@ -166,7 +163,6 @@ extension CommandRoutingLaunchBootstrap {
       ActionContextSnapshot
     ) -> FileTreeActionResult
   {
-    let workspaceStoreReference = inputs.workspaceStoreReference
     let runtimeStore = inputs.runtimeStore
     let searchRuntimeStore = inputs.searchRuntimeStore
     let recordResult = inputs.recordResult
@@ -178,16 +174,7 @@ extension CommandRoutingLaunchBootstrap {
         let rootContext = treeState.rootContext, !rootContext.isRemote,
         target.path == nil || target.path == rootContext.rootPath
       {
-        searchRuntimeStore.retryFailedActiveRoot(
-          rootContext: rootContext,
-          context: context,
-          fileTreePanelState: treeState,
-          liveTabIDs: Set(
-            workspaceStoreReference.workspaceStore?.workspaces.flatMap {
-              $0.tabStore.tabs.map(\.id)
-            } ?? [tabID]
-          )
-        )
+        searchRuntimeStore.retryFailedActiveRoot(rootContext: rootContext)
       }
       return recordResult(result, target, context)
     }

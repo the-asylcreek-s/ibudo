@@ -33,34 +33,5 @@ final class ViewerStorageCompositionTests: XCTestCase {
     try runtime.commandUsageStore.recordUse(actionID: action)
     XCTAssertEqual(try usage.usageEntry(actionID: action)?.useCount, 2)
     XCTAssertNil(try CommandUsageStore(database: host.database).usageEntry(actionID: action))
-
-    let searchDirectory = directory.appendingPathComponent("files")
-    try FileManager.default.createDirectory(at: searchDirectory, withIntermediateDirectories: true)
-    let file = searchDirectory.appendingPathComponent("ViewerFixture.swift")
-    try Data().write(to: file)
-    let context = runtime.currentActionContext()
-    let workspaceID = try XCTUnwrap(context.workspace?.id)
-    let tabID = try XCTUnwrap(context.workspaceTab?.id)
-    let paneID = try XCTUnwrap(context.lastTerminalLikePane?.id)
-    let rootContext = try FileTreeRootContext(
-      workspaceID: workspaceID, workspaceTabID: tabID, rootPath: searchDirectory.path,
-      sourcePaneContentID: paneID)
-    let fileSearch = runtime.fileSearchRuntimeStore
-    await fileSearch.reconcileSelectedTab(
-      context: context, fileTreePanelState: FileTreePanelState(rootContext: rootContext),
-      liveTabIDs: [tabID])
-    fileSearch.requestIndex(tabID: tabID)
-    for _ in 0..<100 {
-      if fileSearch.currentRootSnapshot(for: tabID)?.records.isEmpty == false { break }
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    let root = try XCTUnwrap(fileSearch.currentRootSnapshot(for: tabID)?.root)
-    XCTAssertEqual(
-      try FileSearchIndexStore(database: clientDatabase).recordsForRoot(root: root, limit: 2)
-        .records.map(\.absolutePath),
-      [file.path])
-    XCTAssertTrue(
-      try FileSearchIndexStore(database: host.database).recordsForRoot(root: root, limit: 2).records
-        .isEmpty)
   }
 }

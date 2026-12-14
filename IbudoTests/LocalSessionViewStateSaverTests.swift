@@ -374,7 +374,7 @@ final class LocalSessionViewStateSaverTests: XCTestCase {
     let writer = ServerSessionPersistence(
       service: ServerSessionService(
         client: ServerServiceClient(transport: transport), identity: transport.identity),
-      revision: "initial", owner: .local(clientDatabase: database), viewState: viewState,
+      revision: "initial", owner: .local, viewState: viewState,
       committedRows: rows)
     return try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/nonexistent/ibudo-view-state.sock"),

@@ -141,7 +141,7 @@ final class LiveSessionLayoutTests: XCTestCase {
       let localWriter = loaded.map {
         ServerSessionPersistence(
           service: service, revision: $0.value.sessionRevision,
-          owner: .local(clientDatabase: nil), viewState: viewState,
+          owner: .local, viewState: viewState,
           readAfterReset: {
             try await LocalTerminalServer.readSession(
               afterCleaningUp: service, on: localServer,

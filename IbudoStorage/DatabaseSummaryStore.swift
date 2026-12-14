@@ -14,7 +14,7 @@ public struct DatabaseSummaryStore: Sendable {
   private let database: AppDatabase
   private let knownTables: [String]
 
-  public static let viewerTables = ["command_usage", "github_cache", "file_tree_index", "search_records"]
+  public static let viewerTables = ["command_usage", "github_cache"]
 
   public init(database: AppDatabase) {
     self.database = database

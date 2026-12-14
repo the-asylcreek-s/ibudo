@@ -39,14 +39,12 @@ final class IbudoAppLaunch {
   let isRunningUnderXCTest: Bool
   let localServerStartup: LocalServerStartup?
   private let localServer: LocalServerService
-  private let launchStartedAt: Date
   private let diagnosticsRuntime: AppDiagnosticsBootstrap.AppDiagnosticsRuntime
   private let configurationBootstrap: AppDiagnosticsBootstrap.TracedConfigurationBootstrap
   private let localOwner: ManagedSSHServerBootstrap
   private var didResetAtStartup = false
 
   init(localServer suppliedServer: LocalServerService? = nil) {
-    launchStartedAt = Date()
     diagnosticsRuntime = AppDiagnosticsBootstrap.runtime()
     let runtimeTraceRecorder = diagnosticsRuntime.traceRecorder
     ServerServiceTraceComposition.bind(to: runtimeTraceRecorder)
@@ -151,11 +149,9 @@ final class IbudoAppLaunch {
       client: service.client, owner: service.identity)
     // Open client.sqlite off @MainActor while theme resolution and owner policy publish run.
     let hostDBURL = hostDatabaseURL
-    let databaseGeneration = status.databaseGeneration
     let recorder = lifecycleRecorder
     let clientDatabaseTask = Task.detached(priority: .userInitiated) {
-      try StorageLaunchBootstrap.openClient(
-        beside: hostDBURL, hostGeneration: databaseGeneration, recorder: recorder)
+      try StorageLaunchBootstrap.openClient(beside: hostDBURL, recorder: recorder)
     }
     let trace = diagnosticsRuntime.traceRecorder
     let activityStore = ServerActivityWriter(
@@ -197,7 +193,7 @@ final class IbudoAppLaunch {
       let committedRows = loaded.value.snapshot.storageRows
       let sessionPersistence = ServerSessionPersistence(
         service: service, revision: loaded.value.sessionRevision,
-        owner: .local(clientDatabase: clientDatabase), viewState: viewState,
+        owner: .local, viewState: viewState,
         committedRows: committedRows,
         readAfterReset: {
           try await LocalTerminalServer.readSession(afterCleaningUp: service, on: localServer)
@@ -610,19 +606,9 @@ final class IbudoAppLaunch {
     Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
     let usageRecorder = initializedRuntime.installUsageTracking(
       clientDatabase: clientDatabase, storageRoot: storageRoot, underXCTest: isRunningUnderXCTest)
-    var fileSearchCleanupTask: Task<Void, Never>?
-    if !isRunningUnderXCTest, let databaseGeneration = status?.databaseGeneration {
-      let cleanup = FileSearchSnapshotCleanup(
-        database: clientDatabase, startedBefore: launchStartedAt)
-      let databaseURL = ClientDatabase.url(beside: hostDatabaseURL)
-      fileSearchCleanupTask = Task.detached(priority: .background) {
-        await cleanup.run(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
-      }
-    }
     appDelegate.onApplicationShouldTerminate = {
       let termination = initializedRuntime.applicationWillTerminate(onShutdownCommitted: {
         remoteServers.beginWorkspaceShutdown()
-        fileSearchCleanupTask?.cancel()
         serverSessionPersistence?.stopObservingLayout()
       })
       return Task { @MainActor in
