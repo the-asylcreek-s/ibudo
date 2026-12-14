@@ -65,7 +65,7 @@ import Testing
     let registry = fixture.registry
     let pane = fixture.target.paneContentID
     switch change {
-    case "process": fixture.replaceProcess()
+    case "process": try fixture.replaceProcess()
     case "generation":
       registry.sshRemoteCapabilityGenerations[pane] = SSHCapabilityConnectionGeneration()
     case "tool": fixture.installTool(registrationGeneration: 2)
@@ -219,7 +219,7 @@ import Testing
     case "terminalFocus":
       registry.focusedPaneContentID = "other"
       registry.focusedPaneContentID = pane
-    case "process": fixture.replaceProcess()
+    case "process": try fixture.replaceProcess()
     case "launch":
       let binding = try #require(registry.sshRemoteCWDBindings[pane])
       registry.sshRemoteCWDBindings[pane] = .init(
@@ -436,7 +436,7 @@ import Testing
     let pane = fixture.target.paneContentID
     switch change {
     case "cwd": fixture.installTool(cwd: "/unrelated")
-    case "process": fixture.replaceProcess()
+    case "process": try fixture.replaceProcess()
     case "connection": fixture.registry.sshRemoteCapabilityGenerations[pane] = .init()
     case "profile":
       let binding = try #require(fixture.registry.sshRemoteCWDBindings[pane])
@@ -524,10 +524,10 @@ import Testing
       installTool()
     }
     /// Publishes a snapshot of a different connection so the pane's process generation changes.
-    func replaceProcess() {
+    func replaceProcess() throws {
       let replacement = managedSSHResource(connection: "replacement", generation: "generation")
       registry.sshProcessLifecycleStore.publishManaged(
-        try! managedSSHSnapshot("connected", resource: replacement), for: target.paneContentID)
+        try managedSSHSnapshot("connected", resource: replacement), for: target.paneContentID)
     }
 
     func authorization(

@@ -7,7 +7,9 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 @MainActor
-struct GhosttyTerminalRuntimeSPMTests {
+struct GhosttyTerminalRuntimeSPMTests {}
+
+extension GhosttyTerminalRuntimeSPMTests {
   @Test func testGhosttySPMAdapterRetainsRequestedLaunchContext() {
     let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ghostty")

@@ -132,21 +132,22 @@ private final class SSHProfilesAcceptanceHarness {
   private let store = InMemorySSHProfileStore()
 
   /// Invalid rows the panel can show; their identifiers are privacy sentinels.
-  private nonisolated static let invalidResults: [SSHProfileReadResult] = [
-    (SSHProfilesPrivacySentinels.eligibleInvalidID, [SSHProfileFieldReasonCode.emptyDisplayName]),
-    (SSHProfilesPrivacySentinels.invalidRevisionID, [.invalidRevision]),
-    (SSHProfilesPrivacySentinels.unsafeMetadataID, [.invalidSourceIdentity]),
-  ].map { .invalid(try! SSHProfileInvalidResult(profileID: $0, reasonCodes: $1)) }
+  private let invalidResults: [SSHProfileReadResult]
 
   init() throws {
     database = try StorageTestFixture.migratedDatabase()
+    invalidResults = try [
+      (SSHProfilesPrivacySentinels.eligibleInvalidID, [SSHProfileFieldReasonCode.emptyDisplayName]),
+      (SSHProfilesPrivacySentinels.invalidRevisionID, [.invalidRevision]),
+      (SSHProfilesPrivacySentinels.unsafeMetadataID, [.invalidSourceIdentity]),
+    ].map { .invalid(try SSHProfileInvalidResult(profileID: $0, reasonCodes: $1)) }
     store.insert(profile: SSHProfilesPrivacySentinels.profile)
   }
 
   func exercise(
     attachImage: (NSImage, String) -> Void = { _, _ in }
   ) async throws -> SSHProfilesAcceptanceEvidence {
-    let results = store.listProfiles() + Self.invalidResults
+    let results = store.listProfiles() + invalidResults
     let renderingEvidence = try await renderAcceptanceStates(
       results: results, attachImage: attachImage)
     let privacyEvidence = try await capturePrivacyEvidence()
@@ -443,8 +444,9 @@ private final class SSHProfilesAcceptanceHarness {
     let traceRecorder = RuntimeTraceRecorder(lineSink: traceSink.record)
     let activityStore = InMemoryActivityEventSink()
     let store = store
+    let invalidResults = invalidResults
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: {
-      store.listProfiles() + Self.invalidResults
+      store.listProfiles() + invalidResults
     })
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
