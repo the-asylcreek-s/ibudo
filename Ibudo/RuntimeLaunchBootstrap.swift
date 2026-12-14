@@ -185,6 +185,9 @@ enum RuntimeLaunchBootstrap {
     sshCredentialRetrieve: SSHSecretInsertionCoordinator.Retrieval? = nil,
     sshSecretInsertionDiagnostics:
       @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
+    sshSecretDeliveryPreparerForTesting:
+      (@MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async ->
+        SSHSecretInsertionPreparedDelivery?)? = nil,
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -442,7 +445,8 @@ enum RuntimeLaunchBootstrap {
           Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
             .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
         },
-        secretInsertionDiagnostics: sshSecretInsertionDiagnostics
+        secretInsertionDiagnostics: sshSecretInsertionDiagnostics,
+        secretDeliveryPreparerForTesting: sshSecretDeliveryPreparerForTesting
       )
     )
     return try RuntimeLaunchComposition.runtime(inputs: inputs)

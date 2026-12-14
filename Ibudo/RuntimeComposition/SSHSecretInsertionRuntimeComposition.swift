@@ -413,7 +413,7 @@ extension SSHSecretInsertionRuntimeComposition {
             paneID: paneID, generation: generation, purpose: purpose)
         },
         retrieve: inputs.ssh.retrieveCredential,
-        prepareDelivery: { paneID, generation, purpose in
+        prepareDelivery: inputs.ssh.secretDeliveryPreparerForTesting ?? { paneID, generation, purpose in
           guard registry.managedSSHResource(for: paneID) != nil, let localBinding else {
             return nil
           }
