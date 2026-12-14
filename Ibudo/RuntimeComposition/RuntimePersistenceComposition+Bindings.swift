@@ -221,6 +221,9 @@ extension RuntimePersistenceComposition {
             from: resolvedWorkspaceStore()
           )
         },
+        onCommandFinished: { paneID in
+          runtimeReference.runtime?.gitCommandFinished(in: paneID)
+        },
         syncVisiblePaneContent: { workspaceTabID, paneContent in
           terminalMetadataVisiblePaneSync?(workspaceTabID, paneContent)
         }

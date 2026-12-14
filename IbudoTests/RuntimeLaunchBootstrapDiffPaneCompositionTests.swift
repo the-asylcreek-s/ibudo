@@ -23,7 +23,7 @@ final class RuntimeLaunchBootstrapDiffPaneCompositionTests: XCTestCase {
       documentProviderFactory: nil,
       diffPaneRuntimeDependencies: recorder.dependencies)
     let refreshCoordinator = GitRefreshCoordinator(
-      startWatching: { _ in
+      startWatching: { _, _ in
         await gate.wait()
         return DiffPaneFailedWatchSubscription()
       },

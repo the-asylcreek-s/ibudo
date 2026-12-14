@@ -28,7 +28,7 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
       runtime.gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext?
         .snapshot?.workingTree.changedFiles.map(\.path) == ["new.txt"]
     }
-    XCTAssertNotNil(runtime.gitFocusedRepoRuntimeStore.sidebarDemand(context: context))
+    XCTAssertNotNil(runtime.gitFocusedRepoRuntimeStore.sidebarDemand(context: context, needsWorkingTree: true))
     await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
   }
 
@@ -58,25 +58,30 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     XCTAssertFalse(model.requestRepositoryRecheck())
   }
 
-  func testVisibleGitPanelPollsUntilFolderBecomesARepository() async throws {
+  func testFinishedCommandResolvesFolderThatBecameARepository() async throws {
     let folder = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
-    runtime.gitRuntimeCoordinator.repositoryRecheckInterval = .milliseconds(50)
-    await reconcileWithVisibleGitPanel(runtime)
+    let coordinator = runtime.gitRuntimeCoordinator
+    await coordinator.reconcileFocusedRepoRuntime(context: runtime.currentActionContext())
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
     XCTAssertTrue(model.showsNotARepository)
+    let paneID = try XCTUnwrap(model.target?.sourcePaneContentID)
+    XCTAssertFalse(coordinator.commandFinished(in: "other-pane"), "another pane's command says nothing")
 
-    // Nothing in Ibudo reports this `git init`; only the poll can notice it.
+    // Nothing watches a folder that is not a repository; only the shell's report can notice this.
     try await gitInit(folder)
+    XCTAssertTrue(coordinator.commandFinished(in: paneID))
+    await coordinator.reconcileFocusedRepoRuntime(context: runtime.currentActionContext())
     try await waitUntil { model.state.resolvedContext != nil }
-    await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
+    XCTAssertFalse(coordinator.commandFinished(in: paneID), "a resolved repository is not looked at again")
+    await coordinator.stopRefreshRuntime()
   }
 
-  func testPaletteOpenRefreshResolvesNewRepositoryAndFreshStagedStateWithGitPanelHidden() async throws {
+  func testOpeningPaletteResolvesFolderThatBecameARepository() async throws {
     let folder = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -91,55 +96,13 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
 
     try await gitInit(folder)
     try Data("added\n".utf8).write(to: folder.appendingPathComponent("new.txt"))
-    var refreshed = await coordinator.refreshForPalette(context: runtime.currentActionContext()) {
-      await runtime.reconcileGitFocusedRepoRuntime()
-    }
-    XCTAssertTrue(refreshed)
+    let needsResolve = await coordinator.paletteVisibilityChanged(isOpen: true)
+    XCTAssertTrue(needsResolve, "the folder is looked at again")
+    await runtime.reconcileGitFocusedRepoRuntime()
     try await waitUntil { model.state.resolvedContext?.snapshot != nil }
-    let opened = runtime.currentActionContext()
-    XCTAssertEqual(coordinator.actionContextWithRepoContext(opened).repo?.hasStagedChanges, false)
-
-    let stage = await GitProcessCommandRunner().run(GitCommandRequest(repoRoot: folder.path,
-      arguments: ["add", "new.txt"], timeout: 5, requestID: GitRequestID("add")))
-    XCTAssertTrue(stage.succeeded)
-    refreshed = await coordinator.refreshForPalette(context: opened) {}
-    XCTAssertTrue(refreshed)
-    XCTAssertEqual(coordinator.actionContextWithRepoContext(opened).repo?.hasStagedChanges, true)
+    XCTAssertEqual(
+      coordinator.actionContextWithRepoContext(runtime.currentActionContext()).repo?.hasStagedChanges, false)
     await coordinator.stopRefreshRuntime()
-  }
-
-  func testPaletteOpenRefreshDoesNotStackWhileOneIsInFlight() async throws {
-    let folder = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
-    let coordinator = runtime.gitRuntimeCoordinator
-    await coordinator.reconcileFocusedRepoRuntime(context: runtime.currentActionContext())
-    try await gitInit(folder)
-    let gate = StatusTestGate()
-    let context = runtime.currentActionContext()
-    let first = Task { @MainActor in
-      await coordinator.refreshForPalette(context: context) { await gate.wait() }
-    }
-    await gate.waitUntilStarted()
-    let second = await coordinator.refreshForPalette(context: context) {
-      XCTFail("A second refresh must not start while one is in flight.")
-    }
-    XCTAssertFalse(second)
-    await gate.release()
-    let firstResult = await first.value
-    XCTAssertTrue(firstResult)
-    await coordinator.stopRefreshRuntime()
-  }
-
-  private func reconcileWithVisibleGitPanel(_ runtime: IbudoRuntime) async {
-    var context = runtime.currentActionContext()
-    context.activePanelMode = .git
-    await runtime.gitRuntimeCoordinator.reconcileFocusedRepoRuntime(context: context)
-    runtime.gitRuntimeCoordinator.scheduleRepositoryRecheck(context: context) { [weak self] in
-      await self?.reconcileWithVisibleGitPanel(runtime)
-    }
   }
 
   private func gitInit(_ folder: URL) async throws {

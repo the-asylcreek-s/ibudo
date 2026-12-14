@@ -278,7 +278,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
       context: runtime.currentActionContext()
     )
-    let watchStarted = await harness.waitForWatchStartCount(1)
+    // The metadata watch, then the panel's working tree reopens it.
+    let watchStarted = await harness.waitForWatchStartCount(2)
     XCTAssertTrue(watchStarted)
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
@@ -326,20 +327,22 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let watchStopCount = await harness.watchStopCount()
     XCTAssertNotEqual(workingTreeAfter?.refreshGeneration, workingTreeBefore?.refreshGeneration)
     XCTAssertNil(workingTreeAfter?.lastError)
-    XCTAssertEqual(watchStartCount, 1)
-    XCTAssertEqual(watchStopCount, 0)
+    XCTAssertEqual(watchStartCount, 2, "the metadata watch, then the working-tree one")
+    XCTAssertEqual(watchStopCount, 1, "the Changes demand keeps the working-tree watch")
 
+    // The watch kept the working tree fresh, so showing the panel again has nothing to catch up.
     _ = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
       context: runtime.currentActionContext()
     )
-    let reopened = await harness.waitForAcquisitionCount(acquisitionCount + 2)
-    let reopenedWatchStartCount = await harness.watchStartCount()
-    XCTAssertTrue(reopened)
-    XCTAssertEqual(reopenedWatchStartCount, 1)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let finalAcquisitionCount = await harness.acquisitionCount()
+    let finalWatchStartCount = await harness.watchStartCount()
+    XCTAssertEqual(finalAcquisitionCount, acquisitionCount + 1)
+    XCTAssertEqual(finalWatchStartCount, 2)
   }
 
-  func testSidebarDemandReleasesForNonGitBackgroundTabAndBackgroundWorkspace() async throws {
+  func testWatchScopeFollowsTheGitPanel() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let harness = RuntimeGitRefreshHarness()
@@ -349,58 +352,55 @@ extension RuntimeLaunchBootstrapGitContextTests {
       gitCoordinatedRepositoryRefresh: { request, store in
         await harness.acquire(request, store: store)
       },
-      gitWatchStarter: { _ in await harness.startWatching() }
+      gitWatchStarter: { _, scope in await harness.startWatching(scope: scope) }
     )
 
+    // The active tab's repository is watched for metadata with every panel closed.
     await runtime.reconcileGitFocusedRepoRuntime()
-    let initialTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    _ = runtime.workspaceTabStore.createTab()
-    let backgroundTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    if runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible == true {
-      let mode = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode)
-      runtime.workspaceTabStore.toggleSidebarMode(mode, for: backgroundTabID)
-    }
-    dispatch(
-      "workspace_tab.select",
-      payload: ["workspace_tab_id": .string(initialTabID.rawValue)],
-      in: runtime
-    )
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, initialTabID)
+    let metadataStarted = await harness.waitForWatchStartCount(1)
+    XCTAssertTrue(metadataStarted)
+    var scopes = await harness.watchScopes()
+    XCTAssertEqual(scopes, [.metadata])
+
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
-    let firstWatchStarted = await harness.waitForWatchStartCount(1)
-    XCTAssertTrue(firstWatchStarted)
+    let gitPanelStarted = await harness.waitForWatchStartCount(2)
+    XCTAssertTrue(gitPanelStarted)
+    scopes = await harness.watchScopes()
+    XCTAssertEqual(scopes, [.metadata, .all])
+    let replaced = await harness.waitForWatchStopCount(1)
+    XCTAssertTrue(replaced, "one watch per repository")
 
     dispatch("workspace_tab.toggle_files_sidebar", in: runtime)
-    let nonGitReleased = await harness.waitForWatchStopCount(1)
-    XCTAssertTrue(nonGitReleased)
+    let filesPanelStarted = await harness.waitForWatchStartCount(3)
+    XCTAssertTrue(filesPanelStarted)
+    scopes = await harness.watchScopes()
+    XCTAssertEqual(scopes, [.metadata, .all, .metadata])
+  }
 
-    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
-    let secondWatchStarted = await harness.waitForWatchStartCount(2)
-    XCTAssertTrue(secondWatchStarted)
-    dispatch(
-      "workspace_tab.select",
-      payload: ["workspace_tab_id": .string(backgroundTabID.rawValue)],
-      in: runtime
+  func testOpenPaletteAddsTheWorkingTreeToTheWatchUntilItCloses() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let harness = RuntimeGitRefreshHarness()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitCoordinatedRepositoryRefresh: { request, store in
+        await harness.acquire(request, store: store)
+      },
+      gitWatchStarter: { _, scope in await harness.startWatching(scope: scope) }
     )
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, backgroundTabID)
-    XCTAssertFalse(runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible ?? true)
     await runtime.reconcileGitFocusedRepoRuntime()
-    let backgroundTabReleased = await harness.waitForWatchStopCount(2)
-    XCTAssertTrue(backgroundTabReleased)
+    let metadataStarted = await harness.waitForWatchStartCount(1)
+    XCTAssertTrue(metadataStarted)
 
-    dispatch(
-      "workspace_tab.select",
-      payload: ["workspace_tab_id": .string(initialTabID.rawValue)],
-      in: runtime
-    )
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, initialTabID)
-    await runtime.reconcileGitFocusedRepoRuntime()
-    let thirdWatchStarted = await harness.waitForWatchStartCount(3)
-    XCTAssertTrue(thirdWatchStarted)
-    runtime.workspaceStore.createWorkspace()
-    await runtime.reconcileGitFocusedRepoRuntime()
-    let backgroundWorkspaceReleased = await harness.waitForWatchStopCount(3)
-    XCTAssertTrue(backgroundWorkspaceReleased)
+    let opened = await runtime.gitRuntimeCoordinator.paletteVisibilityChanged(isOpen: true)
+    XCTAssertFalse(opened, "a resolved repository needs no new resolve")
+    var scopes = await harness.watchScopes()
+    XCTAssertEqual(scopes, [.metadata, .all])
+
+    let closed = await runtime.gitRuntimeCoordinator.paletteVisibilityChanged(isOpen: false)
+    XCTAssertFalse(closed)
+    scopes = await harness.watchScopes()
+    XCTAssertEqual(scopes, [.metadata, .all, .metadata])
   }
 
   func testFollowedRemoteReleasesSidebarButKeepsVisibleCapturedChangesDemand() async throws {
@@ -418,8 +418,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
 
     await runtime.reconcileGitFocusedRepoRuntime()
+    let metadataWatchStarted = await harness.waitForWatchStartCount(1)
+    XCTAssertTrue(metadataWatchStarted)
+    // Showing the panel adds the working tree, which reopens the one watch with the wider scope.
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
-    let watchStarted = await harness.waitForWatchStartCount(1)
+    let watchStarted = await harness.waitForWatchStartCount(2)
     XCTAssertTrue(watchStarted)
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
@@ -468,8 +471,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let watchStopCount = await harness.watchStopCount()
     XCTAssertEqual(unavailable.reason, .remoteGitUnavailable)
     XCTAssertEqual(resolverCallCount, 1)
-    XCTAssertEqual(watchStartCount, 1)
-    XCTAssertEqual(watchStopCount, 0)
+    XCTAssertEqual(watchStartCount, 2, "the metadata watch, then the working-tree one")
+    XCTAssertEqual(watchStopCount, 1, "only the metadata watch was replaced; the Changes demand keeps the other")
   }
 
   func testCoordinatedPublicationRejectsEverySidebarReceiptIdentityMismatch() async throws {
@@ -641,6 +644,7 @@ actor RuntimeGitRefreshHarness {
   private var watches: [RuntimeGitWatch] = []
   private var watchStartFails = false
   private(set) var watchAttempts = 0
+  private var scopes: [GitRepositoryWatchScope] = []
   private var holdNext = false
   private var failNext = false
   private var staleNext = false
@@ -722,7 +726,12 @@ actor RuntimeGitRefreshHarness {
     )
   }
 
-  func startWatching() -> RuntimeGitWatch {
+  func watchScopes() -> [GitRepositoryWatchScope] {
+    scopes
+  }
+
+  func startWatching(scope: GitRepositoryWatchScope = .all) -> RuntimeGitWatch {
+    scopes.append(scope)
     watchAttempts += 1
     guard !watchStartFails else {
       return RuntimeGitWatch(startOutcome: .failed(diagnosticCode: "server_git_watch_unavailable"))

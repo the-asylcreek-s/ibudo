@@ -151,15 +151,25 @@ public enum GitRepositoryDemandSource: Sendable, Equatable, Hashable {
   }
 }
 
+/// What a `git.watch` covers. `metadata` leaves the working tree out, so build output and
+/// dependency installs never wake it.
+public enum GitRepositoryWatchScope: String, Sendable, Equatable, Hashable {
+  case metadata
+  case all
+}
+
 public struct GitRepositoryDemand: Sendable, Equatable, Hashable {
   public let id: GitRepositoryDemandID
   public let repositoryID: GitRepositoryID
   public let source: GitRepositoryDemandSource
+  /// False keeps only branches, history, stash and remotes live; something on screen turns it on.
+  public let needsWorkingTree: Bool
 
   public init(
     id: GitRepositoryDemandID,
     repositoryID: GitRepositoryID,
-    source: GitRepositoryDemandSource
+    source: GitRepositoryDemandSource,
+    needsWorkingTree: Bool = true
   ) throws {
     guard source.repositoryID == repositoryID else {
       throw GitRepositoryWatchContractError.repositoryMismatch
@@ -167,6 +177,7 @@ public struct GitRepositoryDemand: Sendable, Equatable, Hashable {
     self.id = id
     self.repositoryID = repositoryID
     self.source = source
+    self.needsWorkingTree = needsWorkingTree
   }
 }
 

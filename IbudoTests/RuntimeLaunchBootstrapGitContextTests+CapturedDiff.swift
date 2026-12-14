@@ -217,12 +217,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
       gitCoordinatedRepositoryRefresh: refresh.refresh,
       gitStashMutationService: service
     )
+    // The working tree, which gives the snapshot its availability, loads once the panel shows.
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     let resolved = await waitUntilGitContext {
       runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
         .state.resolvedContext?.snapshot?.availability.state == .available
     }
     XCTAssertTrue(resolved)
-    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     XCTAssertEqual(
       runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
         .history,
@@ -364,12 +365,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
       defaultTerminalCWD: repo.path,
       lineSink: traceLines.enqueue
     )
+    // The working tree, which gives the snapshot its availability, loads once the panel shows.
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     let resolved = await waitUntilGitContext(timeout: 30) {
       runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
         .state.resolvedContext?.snapshot?.availability.state == .available
     }
     XCTAssertTrue(resolved)
-    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     XCTAssertEqual(
       runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
         .history,

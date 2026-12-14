@@ -24,7 +24,7 @@ func makeRuntime(
   gitCapturedDiffAcquisition:
     DiffPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
   gitWatchStarter:
-    (@Sendable (GitRepositoryID) async -> any GitRepositoryWatchSubscription)? = nil,
+    GitRefreshCoordinator.StartWatching? = nil,
   gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
   gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
   gitStageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
@@ -590,7 +590,7 @@ class RuntimeLaunchBootstrapGitContextTestCase: XCTestCase {
       gitCoordinatedRepositoryRefresh: { request, store in
         await harness.acquire(request, store: store)
       },
-      gitWatchStarter: { _ in
+      gitWatchStarter: { _, _ in
         await harness.startWatching()
       },
       gitStageFile: stageFile,

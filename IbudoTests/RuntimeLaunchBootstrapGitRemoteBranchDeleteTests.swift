@@ -123,7 +123,14 @@ final class RuntimeLaunchBootstrapGitRemoteBranchDeleteTests: RuntimeLaunchBoots
     try runGit(["remote", "set-head", "origin", "main"], in: repository)
 
     let runtime = try makeRuntime(defaultTerminalCWD: repository.path)
+    // Remote sync reads the status, which loads while the panel or the palette shows the repository.
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     await runtime.reconcileGitFocusedRepoRuntime()
+    let loaded = await waitUntilGitContext {
+      runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
+        .state.resolvedContext?.snapshot?.availability.state == .available
+    }
+    XCTAssertTrue(loaded)
     try await focusedGitModel(in: runtime).refreshSnapshot(
       kind: .manual, operationID: nil, slices: [.branch])
     let resolved = try resolvedContext(in: runtime)
@@ -148,7 +155,7 @@ final class RuntimeLaunchBootstrapGitRemoteBranchDeleteTests: RuntimeLaunchBoots
       workspaceStore: runtime.workspaceStore,
       gitFocusedRepoRuntimeStore: runtime.gitFocusedRepoRuntimeStore,
       refreshCoordinator: GitRefreshCoordinator(
-        startWatching: { _ in fatalError("Unexpected watch") },
+        startWatching: { _, _ in fatalError("Unexpected watch") },
         submit: { _, _, _ in }, removeAllDemand: { _ in }),
       runtimeTraceRecorder: runtime.runtimeTraceRecorder,
       activityEventStore: runtime.activityEventStore,

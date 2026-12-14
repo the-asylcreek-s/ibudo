@@ -221,7 +221,7 @@ enum RuntimeLaunchBootstrap {
     gitCapturedDiffAcquisition:
       DiffPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
     gitWatchStarter:
-      (@Sendable (GitRepositoryID) async -> any GitRepositoryWatchSubscription)? = nil,
+      GitRefreshCoordinator.StartWatching? = nil,
     gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     gitStageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
