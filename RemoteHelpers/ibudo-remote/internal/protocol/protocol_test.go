@@ -216,26 +216,6 @@ func TestTransportStateAcceptsOnlyExactClientCancellation(t *testing.T) {
 	}
 }
 
-func TestTransportStateRoutesPendingRemoteToolAndRejectsPostCancel(t *testing.T) {
-	state := NewTransportState(Primary)
-	request := Frame{ProtocolVersion: 1, Channel: RemoteToolChannel, RequestID: "tool-1", Sequence: 0, MessageKind: RequestKind, Payload: []byte(`{}`)}
-	if err := state.RegisterRemoteToolRequest(request); err != nil {
-		t.Fatal(err)
-	}
-	cancel := request
-	cancel.Sequence = 1
-	cancel.MessageKind = CancellationKind
-	if err := state.AcceptIngressFrame(cancel); err != nil {
-		t.Fatal(err)
-	}
-	response := request
-	response.Sequence = 2
-	response.MessageKind = ResponseKind
-	if err := state.AcceptClientFrame(response); err == nil {
-		t.Fatal("post-cancel response accepted")
-	}
-}
-
 func TestTransportStateBoundsPendingRemoteToolRequests(t *testing.T) {
 	state := NewTransportState(Primary)
 	for index := 0; index < MaximumOutstandingRequestsPerChannel; index++ {
@@ -359,9 +339,6 @@ func TestRemoteHistorySaturationPreservesReservedControlHealthAndShutdown(t *tes
 	}
 	if len(state.seen) != MaximumTrackedRequestIDs {
 		t.Fatalf("seen=%d", len(state.seen))
-	}
-	if len(state.cancelled) > MaximumTrackedRequestIDs {
-		t.Fatalf("cancelled=%d", len(state.cancelled))
 	}
 	if len(state.abandonedRemote) > MaximumAbandonedRequests {
 		t.Fatalf("abandoned=%d", len(state.abandonedRemote))

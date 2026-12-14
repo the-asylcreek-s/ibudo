@@ -1,6 +1,7 @@
 package remotefs
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -21,8 +22,12 @@ func call(t *testing.T, root, name, method string, offset int64, count int) ([]b
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Execute(payload)
+	return executeForTest(payload)
 }
+func executeForTest(payload []byte) ([]byte, string) {
+	return ExecuteContext(context.Background(), payload)
+}
+
 func TestListStatAndRead(t *testing.T) {
 	root := t.TempDir()
 	for name, text := range map[string]string{"z": "last", "a": "hello 世界", "B": "first", "binary": "a\x00b"} {
@@ -106,7 +111,7 @@ func TestInvalidRequestsAndTypedErrors(t *testing.T) {
 		}
 	}
 	for _, payload := range []string{`{}`, `{"method":"fs.read"}`, `{"method":"fs.stat"} {}`} {
-		if _, code := Execute([]byte(payload)); code != "invalid_path" {
+		if _, code := executeForTest([]byte(payload)); code != "invalid_path" {
 			t.Fatal(payload, code)
 		}
 	}
@@ -257,7 +262,7 @@ func TestStrictRequestFieldsAndReadRange(t *testing.T) {
 	base, _ := json.Marshal(map[string]string{"method": "fs.stat", "root": root, "path": root})
 	for _, suffix := range []string{`,"extra":true}`, `,"offset":0}`, `,"offset":null}`, `,"max_bytes":1}`, `,"method":"fs.stat"}`} {
 		payload := append(append([]byte{}, base[:len(base)-1]...), []byte(suffix)...)
-		if _, code := Execute(payload); code != "invalid_path" {
+		if _, code := executeForTest(payload); code != "invalid_path" {
 			t.Fatal(string(payload), code)
 		}
 	}

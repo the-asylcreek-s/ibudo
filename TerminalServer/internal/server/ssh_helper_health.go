@@ -17,10 +17,6 @@ type sshHelperHealthClient interface {
 	Done() <-chan struct{}
 }
 
-func monitorSSHHelperHealth(ctx context.Context, primary sshHelperHealthClient) <-chan struct{} {
-	return monitorSSHHelperHealthWithTiming(ctx, primary, sshHelperHealthIdle, sshHelperHealthDeadline, sshHelperHealthMisses)
-}
-
 func monitorSSHHelperHealthWithTiming(ctx context.Context, primary sshHelperHealthClient, idle, deadline time.Duration, maxMisses int) <-chan struct{} {
 	failed := make(chan struct{})
 	go func() {

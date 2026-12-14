@@ -25,7 +25,7 @@ func TestSearchMatchesFilesWithinRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload, _ := json.Marshal(map[string]string{"method": "fs.search", "root": root, "path": root, "query": "NDLF swft"})
-	data, code := Execute(payload)
+	data, code := executeForTest(payload)
 	var result searchResult
 	if code != "" || json.Unmarshal(data, &result) != nil || result.Limited ||
 		len(result.Paths) != 1 || result.Paths[0] != filepath.Join(root, "src/NeedleFile.swift") {
@@ -33,7 +33,7 @@ func TestSearchMatchesFilesWithinRoot(t *testing.T) {
 	}
 	for _, bad := range []string{outside, filepath.Join(root, "escape")} {
 		payload, _ = json.Marshal(map[string]string{"method": "fs.search", "root": root, "path": bad, "query": "needle"})
-		if _, code := Execute(payload); code != "invalid_path" {
+		if _, code := executeForTest(payload); code != "invalid_path" {
 			t.Fatalf("accepted a path other than root: %q", code)
 		}
 	}

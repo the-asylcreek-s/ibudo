@@ -16,14 +16,13 @@ type TransportState struct {
 	seen             map[string]bool
 	clientRequests   map[string]Channel
 	pendingRemote    map[string]uint64
-	cancelled        map[string]bool
 	abandonedRemote  map[string]uint64
 	abandonedOrder   []string
 	historyByChannel map[Channel]int
 }
 
 func NewTransportState(transport Transport) *TransportState {
-	return &TransportState{transport: transport, seen: map[string]bool{}, clientRequests: map[string]Channel{}, pendingRemote: map[string]uint64{}, cancelled: map[string]bool{}, abandonedRemote: map[string]uint64{}, historyByChannel: map[Channel]int{}}
+	return &TransportState{transport: transport, seen: map[string]bool{}, clientRequests: map[string]Channel{}, pendingRemote: map[string]uint64{}, abandonedRemote: map[string]uint64{}, historyByChannel: map[Channel]int{}}
 }
 
 func (state *TransportState) AcceptClientFrame(frame Frame) error {
@@ -62,7 +61,7 @@ func (state *TransportState) AcceptClientFrame(frame Frame) error {
 		delete(state.clientRequests, frame.RequestID)
 		return nil
 	case ResponseKind, ErrorKind:
-		if state.transport != Primary || frame.Channel != RemoteToolChannel || state.cancelled[frame.RequestID] {
+		if state.transport != Primary || frame.Channel != RemoteToolChannel {
 			return errors.New("unexpected response")
 		}
 		if expected, abandoned := state.abandonedRemote[frame.RequestID]; abandoned {
@@ -135,23 +134,4 @@ func (state *TransportState) canAdmit(channel Channel) bool {
 		return channel == FilesystemChannel && state.historyByChannel[channel] < MaximumFilesystemTrackedRequestIDs
 	}
 	return false
-}
-
-func (state *TransportState) AcceptIngressFrame(frame Frame) error {
-	if frame.ProtocolVersion != ProtocolVersion || frame.Channel != RemoteToolChannel {
-		return errors.New("invalid ingress frame")
-	}
-	if frame.MessageKind == RequestKind {
-		return state.RegisterRemoteToolRequest(frame)
-	}
-	if frame.MessageKind != CancellationKind {
-		return errors.New("unexpected ingress message kind")
-	}
-	expected, ok := state.pendingRemote[frame.RequestID]
-	if !ok || frame.Sequence != expected {
-		return errors.New("unexpected cancellation")
-	}
-	delete(state.pendingRemote, frame.RequestID)
-	state.cancelled[frame.RequestID] = true
-	return nil
 }
