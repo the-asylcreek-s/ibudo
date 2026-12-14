@@ -805,9 +805,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
       gitCoordinatedRepositoryRefresh: { request, store in
         await harness.acquire(request, store: store)
       },
-      gitWatchLayoutResolver: { repositoryID, _ in
-        try RuntimeGitRefreshHarness.layout(repositoryID)
-      },
       gitWatchStarter: { _ in await harness.startWatching() },
       gitStageFile: stageFile
     )

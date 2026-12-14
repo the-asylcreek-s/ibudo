@@ -16,11 +16,11 @@ extension ServerGitService {
   private typealias OpenWatch = (binding: ServerGitRepositoryBinding, cursor: [UInt64])
 
   public func startWatching(
-    _ layout: GitRepositoryWatchLayout, retryDelay: Duration = .seconds(2)
+    _ repositoryID: GitRepositoryID, retryDelay: Duration = .seconds(2)
   ) async -> any GitRepositoryWatchSubscription {
     let opened: OpenWatch?
     do {
-      opened = try await openWatch(layout.repositoryID)
+      opened = try await openWatch(repositoryID)
     } catch where Self.watchCanRecover(error) {
       // A lost reply or a restarted server says nothing about the repository,
       // and nothing starts a failed watch again, so the task below keeps trying.
@@ -47,7 +47,7 @@ extension ServerGitService {
             } else {
               try await Task.sleep(for: retryDelay)
             }
-            open = try await openWatch(layout.repositoryID)
+            open = try await openWatch(repositoryID)
             completedPollSinceOpen = false
             // The gap may hide a change.
             continuation.yield(.signal(.droppedDetail))

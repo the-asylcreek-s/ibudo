@@ -23,11 +23,10 @@ final class RuntimeLaunchBootstrapDiffPaneCompositionTests: XCTestCase {
       documentProviderFactory: nil,
       diffPaneRuntimeDependencies: recorder.dependencies)
     let refreshCoordinator = GitRefreshCoordinator(
-      resolveLayout: { _, _ in
+      startWatching: { _ in
         await gate.wait()
-        throw CancellationError()
+        return DiffPaneFailedWatchSubscription()
       },
-      startWatching: { _ in fatalError("Layout resolution is held pending") },
       submit: { _, effect, receipts in
         await MainActor.run {
           recorder.submittedReceipts.append(receipts)
@@ -52,7 +51,7 @@ final class RuntimeLaunchBootstrapDiffPaneCompositionTests: XCTestCase {
     defer { Task { gate.open(); await refreshCoordinator.stop() } }
     let render = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })
     _ = render(Self.request(paneID: "working", repoRoot: "/repos/one"))
-    try await Self.waitUntil("watch layout pending") { gate.entered }
+    try await Self.waitUntil("watch start pending") { gate.entered }
     try await Self.waitUntil("initial immediate submission") { recorder.submittedReceipts.count == 1 }
     let hiddenReceipts = recorder.latestReceipts
     _ = render(Self.request(paneID: "working", repoRoot: "/repos/one", isVisible: false))
@@ -887,6 +886,12 @@ private final class DiffPaneCompositionSession: DiffRendererRuntimeSession {
     return .focused
   }
   func release() async { releaseCount += 1 }
+}
+
+private struct DiffPaneFailedWatchSubscription: GitRepositoryWatchSubscription {
+  let items = AsyncStream<GitRepositoryWatchItem> { $0.finish() }
+  let startOutcome = GitRepositoryWatchStartOutcome.failed(diagnosticCode: "test_watch_start_failed")
+  func stop() {}
 }
 
 @MainActor

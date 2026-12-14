@@ -103,7 +103,6 @@ let package = Package(
       dependencies: ["IbudoCore", "IbudoDiagnostics"],
       path: "IbudoServices",
       linkerSettings: [
-        .linkedFramework("CoreServices"),
         .linkedFramework("Security"),
       ]),
     .target(

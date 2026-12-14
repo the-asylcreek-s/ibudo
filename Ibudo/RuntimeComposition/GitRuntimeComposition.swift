@@ -723,21 +723,12 @@ enum GitRuntimeComposition {
       }
     }
     let refreshCoordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, requestID in
-        if let resolveLayout = inputs?.watchLayoutResolver {
-          return try await resolveLayout(repositoryID, requestID)
-        }
-        return try await GitRepositoryWatchLayoutResolver(commandRunner: gitCommandRunner).resolve(
-          repositoryID: repositoryID,
-          requestID: requestID
-        )
-      },
-      startWatching: { layout in
+      startWatching: { repositoryID in
         if let startWatching = inputs?.watchStarter {
-          return await startWatching(layout)
+          return await startWatching(repositoryID)
         }
-        if let server { return await server.startWatching(layout) }
-        return await GitRepositoryWatchService().startWatching(layout)
+        if let server { return await server.startWatching(repositoryID) }
+        return IdleGitRepositoryWatchSubscription()
       },
       submit: { repositoryID, effect, receipts in
         if effect.triggers.contains(.context) {
@@ -951,4 +942,18 @@ extension DiffPaneRuntimeDiagnostic {
     }
     return attributes
   }
+}
+
+/// Fallback for tests that set runtime seams without a watch starter and no server; production
+/// always has a server. Starts fine and yields nothing until stopped.
+private struct IdleGitRepositoryWatchSubscription: GitRepositoryWatchSubscription {
+  let items: AsyncStream<GitRepositoryWatchItem>
+  let startOutcome = GitRepositoryWatchStartOutcome.started(at: Date())
+  private let continuation: AsyncStream<GitRepositoryWatchItem>.Continuation
+
+  init() {
+    (items, continuation) = AsyncStream.makeStream()
+  }
+
+  func stop() { continuation.finish() }
 }

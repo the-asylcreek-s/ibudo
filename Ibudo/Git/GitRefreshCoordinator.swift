@@ -4,10 +4,8 @@ import IbudoServices
 
 @MainActor
 final class GitRefreshCoordinator {
-  typealias ResolveLayout =
-    @Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout
   typealias StartWatching =
-    @Sendable (GitRepositoryWatchLayout) async -> any GitRepositoryWatchSubscription
+    @Sendable (GitRepositoryID) async -> any GitRepositoryWatchSubscription
   typealias Submit =
     @Sendable (
       GitRepositoryID,
@@ -21,7 +19,6 @@ final class GitRefreshCoordinator {
   private struct RepositoryRuntime {
     var demands: [GitRepositoryDemandID: GitRepositoryDemand] = [:]
     var presentedSlices: Set<GitRepositoryRefreshSlice> = [.workingTree]
-    var layout: GitRepositoryWatchLayout?
     var subscription: (any GitRepositoryWatchSubscription)?
     var consumer: Task<Void, Never>?
     var watchGeneration = 0
@@ -32,7 +29,6 @@ final class GitRefreshCoordinator {
   }
 
   private let remotePollInterval: Duration
-  private let resolveLayout: ResolveLayout
   private let startWatching: StartWatching
   private let submit: Submit
   private let removeAllDemand: RemoveAllDemand
@@ -55,7 +51,6 @@ final class GitRefreshCoordinator {
   private var immediateSubmissionWaiters: [CheckedContinuation<Void, Never>] = []
 
   init(
-    resolveLayout: @escaping ResolveLayout,
     startWatching: @escaping StartWatching,
     submit: @escaping Submit,
     removeAllDemand: @escaping RemoveAllDemand,
@@ -65,7 +60,6 @@ final class GitRefreshCoordinator {
     remotePollInterval: Duration = .seconds(5)
   ) {
     self.remotePollInterval = remotePollInterval
-    self.resolveLayout = resolveLayout
     self.startWatching = startWatching
     self.submit = submit
     self.removeAllDemand = removeAllDemand
@@ -367,28 +361,10 @@ final class GitRefreshCoordinator {
     let generation = runtime.watchGeneration
     repositories[repositoryID] = runtime
 
-    let layout: GitRepositoryWatchLayout
-    do {
-      layout = try await resolveLayout(
-        repositoryID,
-        GitRequestID("git-watch-layout-\(UUID().uuidString)")
-      )
-    } catch {
-      guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false) else { return }
-      await recordWatchFailure(
-        repositoryID: repositoryID,
-        generation: generation,
-        diagnosticCode: "git_watch_layout_resolution_failed"
-      )
-      guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false) else { return }
-      clearInstalling(repositoryID, generation: generation)
-      return
-    }
-
     guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false),
       isCurrent(repositoryID, generation: generation)
     else { return }
-    let subscription = await startWatching(layout)
+    let subscription = await startWatching(repositoryID)
     guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false),
       isCurrent(repositoryID, generation: generation)
     else {
@@ -410,7 +386,6 @@ final class GitRefreshCoordinator {
       runtime.watchStartedAt = startedAt
     }
 
-    runtime.layout = layout
     runtime.subscription = subscription
     runtime.isInstalling = false
     runtime.installEpoch = nil
@@ -444,10 +419,6 @@ final class GitRefreshCoordinator {
   ) async {
     guard isActiveWatch(repositoryID, generation: generation) else { return }
     switch item {
-    case .event(let event):
-      for signal in event.signals {
-        await consume(signal, repositoryID: repositoryID, generation: generation)
-      }
     case .signal(let signal):
       await consume(signal, repositoryID: repositoryID, generation: generation)
     }
@@ -622,7 +593,6 @@ final class GitRefreshCoordinator {
     }
     runtime.subscription = nil
     runtime.consumer = nil
-    runtime.layout = nil
     runtime.watchStartedAt = nil
     runtime.isInstalling = false
     runtime.installEpoch = nil

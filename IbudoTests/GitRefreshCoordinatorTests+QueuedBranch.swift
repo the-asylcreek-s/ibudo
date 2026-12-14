@@ -34,7 +34,6 @@ extension GitRefreshCoordinatorTests {
       }
     )
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.queuedBranchLayout(repositoryID) },
       startWatching: { _ in watch },
       submit: { repositoryID, effect, receipts in
         await coalescer.submit(
@@ -108,7 +107,6 @@ extension GitRefreshCoordinatorTests {
       }
     )
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.queuedBranchLayout(repositoryID) },
       startWatching: { _ in watch },
       submit: { repositoryID, effect, receipts in
         await coalescer.submit(
@@ -227,22 +225,6 @@ extension GitRefreshCoordinatorTests {
       id: GitRepositoryDemandID("changes:changes"),
       repositoryID: repositoryID,
       source: .diffPane(receipt)
-    )
-  }
-
-  nonisolated private static func queuedBranchLayout(
-    _ repositoryID: GitRepositoryID
-  ) throws -> GitRepositoryWatchLayout {
-    try GitRepositoryWatchLayout(
-      repositoryID: repositoryID,
-      worktreeRoot: repositoryID.root,
-      worktreeGitDirectory: "\(repositoryID.root)/.git",
-      commonGitDirectory: "\(repositoryID.root)/.git",
-      indexPath: "\(repositoryID.root)/.git/index",
-      headPath: "\(repositoryID.root)/.git/HEAD",
-      refsDirectory: "\(repositoryID.root)/.git/refs",
-      packedRefsPath: "\(repositoryID.root)/.git/packed-refs",
-      stashRefPath: "\(repositoryID.root)/.git/refs/stash"
     )
   }
 }

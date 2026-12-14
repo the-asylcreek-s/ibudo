@@ -94,20 +94,18 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let trace = InMemoryTraceLineSink()
     var publishedRefreshCount = 0
     let harness = RuntimeGitRefreshHarness()
-    let layouts = RuntimeGitWatchLayoutController(fails: true)
+    await harness.setWatchStartFails(true)
     let runtime = try makeCoordinatedRuntime(
       repositoryURL: repo,
       harness: harness,
       lineSink: trace.enqueue,
-      diffSessionFactory: DiffPaneRuntimeSessionFactory(),
-      watchLayoutResolver: { repositoryID, requestID in
-        try await layouts.resolve(repositoryID: repositoryID, requestID: requestID)
-      }
+      diffSessionFactory: DiffPaneRuntimeSessionFactory()
     )
 
     await runtime.reconcileGitFocusedRepoRuntime()
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
-    try await layouts.waitForCount(1)
+    let startupAttempted = await harness.waitForWatchAttempts(1)
+    XCTAssertTrue(startupAttempted)
     let startupManualCount = await harness.acquisitionCount()
     dispatch("git.refresh", in: runtime)
     let startupManualCompleted = await harness.waitForAcquisitionCount(
@@ -123,7 +121,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let diffPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id
     )
-    try await layouts.waitForCount(2)
+    let initialAttempted = await harness.waitForWatchAttempts(2)
+    XCTAssertTrue(initialAttempted)
     let initialWatchCatchUpCompleted = await harness.waitForAcquisitionCount(
       initialWatchCatchUpCount + 1
     )
@@ -145,7 +144,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(initialWatchStartCount, 0)
     XCTAssertTrue(
       try watchFailureEvents(in: runtime).contains {
-        $0.draft.diagnosticCode == "git_watch_layout_resolution_failed"
+        $0.draft.diagnosticCode == "server_git_watch_unavailable"
       })
     XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.branch.currentName, safeBranch)
     XCTAssertEqual(
@@ -153,7 +152,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       safeDiffState
     )
 
-    await layouts.setFails(false)
+    await harness.setWatchStartFails(false)
     let firstWatchRefreshCount = await harness.acquisitionCount()
     await runtime.reconcileGitFocusedRepoRuntime()
     let firstWatchStarted = await harness.waitForWatchStartCount(1)
@@ -178,11 +177,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
       streamSafeDiffState
     )
 
-    await layouts.setFails(true)
-    let startupRetryCount = await layouts.count
+    await harness.setWatchStartFails(true)
+    let startupRetryCount = await harness.watchAttempts
     let startupRetryCatchUpCount = await harness.acquisitionCount()
     await runtime.reconcileGitFocusedRepoRuntime()
-    try await layouts.waitForCount(startupRetryCount + 1)
+    let retryAttempted = await harness.waitForWatchAttempts(startupRetryCount + 1)
+    XCTAssertTrue(retryAttempted)
     let startupRetryCatchUpCompleted = await harness.waitForAcquisitionCount(
       startupRetryCatchUpCount + 1
     )
@@ -195,7 +195,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       streamSafeDiffState
     )
 
-    await layouts.setFails(false)
+    await harness.setWatchStartFails(false)
     let secondWatchRefreshCount = await harness.acquisitionCount()
     await runtime.reconcileGitFocusedRepoRuntime()
     let secondWatchStarted = await harness.waitForWatchStartCount(2)
@@ -208,11 +208,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
       diffPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let rootSafeDiffState =
       runtime.diffRuntimeCoordinator.diffPanePresentationState(for: diffPaneID)
-    await layouts.setFails(true)
-    let rootRecoveryCount = await layouts.count
+    await harness.setWatchStartFails(true)
+    let rootRecoveryCount = await harness.watchAttempts
     let rootRecoveryCatchUpCount = await harness.acquisitionCount()
     await harness.emit(.rootChanged)
-    try await layouts.waitForCount(rootRecoveryCount + 1)
+    let rootAttempted = await harness.waitForWatchAttempts(rootRecoveryCount + 1)
+    XCTAssertTrue(rootAttempted)
     let rootRecoveryCatchUpCompleted = await harness.waitForAcquisitionCount(
       rootRecoveryCatchUpCount + 1
     )
@@ -485,43 +486,4 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTFail("Expected a newly published clean Changes document")
   }
 
-}
-
-private actor RuntimeGitWatchLayoutController {
-  private var shouldFail: Bool
-  private(set) var count = 0
-
-  init(fails: Bool) {
-    shouldFail = fails
-  }
-
-  func setFails(_ fails: Bool) {
-    shouldFail = fails
-  }
-
-  func resolve(
-    repositoryID: GitRepositoryID,
-    requestID: GitRequestID
-  ) throws -> GitRepositoryWatchLayout {
-    count += 1
-    if shouldFail {
-      throw GitContractError(
-        code: .commandFailed,
-        repoRoot: repositoryID.root,
-        operationFamily: .refresh,
-        diagnosticCode: "git_watch_layout_resolution_failed",
-        retrySuitability: .retryable,
-        message: "Watch layout unavailable."
-      )
-    }
-    return try RuntimeGitRefreshHarness.layout(repositoryID)
-  }
-
-  func waitForCount(
-    _ expected: Int, file: StaticString = #filePath, line: UInt = #line
-  ) async throws {
-    try await waitForGitTest("\(expected) layout resolution(s)", file: file, line: line) {
-      count >= expected
-    }
-  }
 }

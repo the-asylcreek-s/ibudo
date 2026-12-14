@@ -379,7 +379,6 @@ targets:
           ENABLE_TESTABILITY: YES
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
-      - sdk: CoreServices.framework
       - sdk: Security.framework
       - target: IbudoCore
       - target: IbudoDiagnostics
@@ -521,7 +520,6 @@ targets:
           - SSHSecretInsertionPrivacyAcceptanceTests.swift
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
           - TmuxNvimRealToolTests.swift
-          - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
           - GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
           - GitRepositoryExecutionRuntimeTests+Local.swift
@@ -1215,7 +1213,6 @@ targets:
       - IbudoTests/WindowAppearancePlanComponentTests.swift
       - IbudoTests/WorkspaceSwitcherSectionsTests.swift
       - IbudoTests/BrowserNavigationWebKitTests.swift
-      - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests+Local.swift
@@ -1496,8 +1493,6 @@ schemes:
           - test
     test:
       config: Debug
-      environmentVariables:
-        IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
       targets:
         - name: IbudoComponentTests
           parallelizable: true

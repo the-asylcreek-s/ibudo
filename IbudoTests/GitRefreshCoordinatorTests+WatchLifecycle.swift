@@ -15,13 +15,11 @@ extension GitRefreshCoordinatorTests {
     )
     let refreshes = GitRefreshCoordinatorWatchRefreshRecorder()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
-    let service = GitRepositoryWatchService(
-      source: GitRefreshCoordinatorFailedStartSource(),
-      validator: GitRefreshCoordinatorAcceptingWatchValidator()
-    )
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.watchLayout(repositoryID) },
-      startWatching: { layout in await service.startWatching(layout) },
+      startWatching: { _ in
+        GitRefreshCoordinatorLifecycleWatch(
+          startOutcome: .failed(diagnosticCode: "server_git_watch_unavailable"))
+      },
       submit: { _, effect, _ in await refreshes.append(effect) },
       removeAllDemand: { _ in },
       diagnostics: diagnostics
@@ -36,41 +34,11 @@ extension GitRefreshCoordinatorTests {
     XCTAssertTrue(
       trace.lines.contains {
         $0.contains("\"name\":\"git.watch.subscription_failed\"")
-          && $0.contains("git_watch_fsevents_start_failed")
+          && $0.contains("server_git_watch_unavailable")
       })
     XCTAssertFalse(
       trace.lines.contains {
         $0.contains("\"name\":\"git.watch.subscription_started\"")
-      })
-  }
-
-  func testFailedWatchLayoutResolutionStillPublishesInitialCatchUp() async throws {
-    let trace = GitRefreshCoordinatorWatchTraceSink()
-    let refreshes = GitRefreshCoordinatorWatchRefreshRecorder()
-    let starts = GitRefreshCoordinatorLifecycleCounter()
-    let repositoryID = GitRepositoryID(root: "/tmp/project")
-    let coordinator = GitRefreshCoordinator(
-      resolveLayout: { _, _ in throw CancellationError() },
-      startWatching: { _ in
-        _ = await starts.increment()
-        return GitRefreshCoordinatorLifecycleWatch()
-      },
-      submit: { _, effect, _ in await refreshes.append(effect) },
-      removeAllDemand: { _ in },
-      diagnostics: GitRefreshDiagnostics(
-        traceRecorder: RuntimeTraceRecorder(lineSink: trace.enqueue))
-    )
-
-    await coordinator.reconcile(demands: [try watchSidebarDemand(repositoryID)])
-
-    let startCount = await starts.value
-    let effects = await refreshes.effects
-    XCTAssertEqual(startCount, 0)
-    XCTAssertEqual(effects.map(\.triggers), [[.context]])
-    XCTAssertTrue(
-      trace.lines.contains {
-        $0.contains("\"name\":\"git.watch.subscription_failed\"")
-          && $0.contains("git_watch_layout_resolution_failed")
       })
   }
 
@@ -84,7 +52,6 @@ extension GitRefreshCoordinatorTests {
     )
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.watchLayout(repositoryID) },
       startWatching: { _ in watch },
       submit: { _, _, _ in },
       removeAllDemand: { _ in },
@@ -116,13 +83,13 @@ extension GitRefreshCoordinatorTests {
         consumerReceipts: [watchReceipt(demand)]
       )
     )
-    let service = GitRepositoryWatchService(
-      source: GitRefreshCoordinatorImmediateFailureSource(),
-      validator: GitRefreshCoordinatorAcceptingWatchValidator()
-    )
+    let watch = GitRefreshCoordinatorLifecycleWatch(
+      startOutcome: .started(at: Date(timeIntervalSince1970: 1)))
+    watch.emit(.signal(.failure("server_git_watch_unavailable")))
+    watch.emit(.signal(.streamFinished))
+    watch.finish()
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.watchLayout(repositoryID) },
-      startWatching: { layout in await service.startWatching(layout) },
+      startWatching: { _ in watch },
       submit: { _, _, _ in },
       removeAllDemand: { _ in },
       diagnostics: diagnostics
@@ -146,7 +113,6 @@ extension GitRefreshCoordinatorTests {
   func testProductionDemandRebindingPartitionsCurrentAndObsoleteReceipts() async throws {
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.watchLayout(repositoryID) },
       startWatching: { _ in GitRefreshCoordinatorLifecycleWatch() },
       submit: { _, _, _ in },
       removeAllDemand: { _ in }
@@ -197,7 +163,6 @@ extension GitRefreshCoordinatorTests {
     let secondWatch = GitRefreshCoordinatorLifecycleWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.watchLayout(repositoryID) },
       startWatching: { _ in
         await starts.increment() == 1 ? firstWatch : secondWatch
       },
@@ -249,7 +214,6 @@ extension GitRefreshCoordinatorTests {
     let removedRepositoryID = GitRepositoryID(root: "/tmp/removed")
     let replacementRepositoryID = GitRepositoryID(root: "/tmp/replacement")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.watchLayout(repositoryID) },
       startWatching: { _ in
         _ = await starts.increment()
         return GitRefreshCoordinatorLifecycleWatch()
@@ -291,7 +255,6 @@ extension GitRefreshCoordinatorTests {
     let removedRepositoryID = GitRepositoryID(root: "/tmp/removed")
     let watchedRepositoryID = GitRepositoryID(root: "/tmp/watched")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.watchLayout(repositoryID) },
       startWatching: { _ in GitRefreshCoordinatorLifecycleWatch() },
       submit: { _, effect, _ in await refreshes.append(effect) },
       removeAllDemand: { _ in },
@@ -369,59 +332,6 @@ extension GitRefreshCoordinatorTests {
     case .sidebar(let receipt): .sidebar(receipt)
     case .diffPane(let receipt): .diffPane(receipt)
     }
-  }
-
-  nonisolated private static func watchLayout(
-    _ repositoryID: GitRepositoryID
-  ) throws -> GitRepositoryWatchLayout {
-    try GitRepositoryWatchLayout(
-      repositoryID: repositoryID,
-      worktreeRoot: repositoryID.root,
-      worktreeGitDirectory: "\(repositoryID.root)/.git",
-      commonGitDirectory: "\(repositoryID.root)/.git",
-      indexPath: "\(repositoryID.root)/.git/index",
-      headPath: "\(repositoryID.root)/.git/HEAD",
-      refsDirectory: "\(repositoryID.root)/.git/refs",
-      packedRefsPath: "\(repositoryID.root)/.git/packed-refs",
-      stashRefPath: "\(repositoryID.root)/.git/refs/stash"
-    )
-  }
-}
-
-private struct GitRefreshCoordinatorFailedStartSource: GitRepositoryWatchSourceStreaming {
-  func stream(for layout: GitRepositoryWatchLayout) async -> GitRepositoryRawWatchSession {
-    let items = AsyncStream<GitRepositoryRawWatchItem> { continuation in
-      continuation.yield(.failure("Unable to start Git FSEvents stream"))
-      continuation.finish()
-    }
-    return GitRepositoryRawWatchSession(
-      items: items,
-      startOutcome: .failed(diagnosticCode: "git_watch_fsevents_start_failed")
-    )
-  }
-}
-
-private struct GitRefreshCoordinatorImmediateFailureSource: GitRepositoryWatchSourceStreaming {
-  func stream(for layout: GitRepositoryWatchLayout) async -> GitRepositoryRawWatchSession {
-    let items = AsyncStream<GitRepositoryRawWatchItem> { continuation in
-      continuation.yield(.failure("raw stream failure"))
-      continuation.finish()
-    }
-    return GitRepositoryRawWatchSession(
-      items: items,
-      startOutcome: .started(at: Date(timeIntervalSince1970: 1))
-    )
-  }
-}
-
-private struct GitRefreshCoordinatorAcceptingWatchValidator:
-  GitRepositoryWatchLayoutValidating
-{
-  func validate(
-    _ layout: GitRepositoryWatchLayout,
-    requestID: GitRequestID
-  ) async throws -> GitRepositoryWatchLayout {
-    layout
   }
 }
 

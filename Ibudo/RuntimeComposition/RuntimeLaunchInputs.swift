@@ -101,10 +101,8 @@ struct RuntimeLaunchInputs {
     let repositoryRefresh: GitFocusedRepoRuntimeRefresher?
     let coordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher?
     let capturedDiffAcquisition: DiffPaneRuntimeDependencies.CapturedDiffAcquisition?
-    let watchLayoutResolver:
-      (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)?
     let watchStarter:
-      (@Sendable (GitRepositoryWatchLayout) async -> any GitRepositoryWatchSubscription)?
+      (@Sendable (GitRepositoryID) async -> any GitRepositoryWatchSubscription)?
     let stageFile: GitFocusedRepoRuntimeFileMutation?
     let unstageFile: GitFocusedRepoRuntimeFileMutation?
     let stageFiles: GitFocusedRepoRuntimeFileBatchMutation?
@@ -127,10 +125,8 @@ struct RuntimeLaunchInputs {
       repositoryRefresh: GitFocusedRepoRuntimeRefresher?,
       coordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
       capturedDiffAcquisition: DiffPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
-      watchLayoutResolver:
-        (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
       watchStarter:
-        (@Sendable (GitRepositoryWatchLayout) async -> any GitRepositoryWatchSubscription)? = nil,
+        (@Sendable (GitRepositoryID) async -> any GitRepositoryWatchSubscription)? = nil,
       stageFile: GitFocusedRepoRuntimeFileMutation?,
       unstageFile: GitFocusedRepoRuntimeFileMutation?,
       stageFiles: GitFocusedRepoRuntimeFileBatchMutation?,
@@ -151,7 +147,6 @@ struct RuntimeLaunchInputs {
       self.repositoryRefresh = repositoryRefresh
       self.coordinatedRepositoryRefresh = coordinatedRepositoryRefresh
       self.capturedDiffAcquisition = capturedDiffAcquisition
-      self.watchLayoutResolver = watchLayoutResolver
       self.watchStarter = watchStarter
       self.stageFile = stageFile
       self.unstageFile = unstageFile

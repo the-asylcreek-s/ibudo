@@ -119,9 +119,6 @@ extension RuntimeLaunchBootstrapDiffPaneTests {
     let recorder = DiffPaneRemainingConsumerRecorder()
     let subscription = DiffPaneRemainingConsumerSubscription()
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in
-        try DiffPaneRemainingConsumerSubscription.layout(repositoryID: repositoryID)
-      },
       startWatching: { _ in subscription },
       submit: { repositoryID, effect, receipts in
         await recorder.append(
@@ -599,19 +596,5 @@ private final class DiffPaneRemainingConsumerSubscription:
 
   func stop() {
     continuation.finish()
-  }
-
-  static func layout(repositoryID: GitRepositoryID) throws -> GitRepositoryWatchLayout {
-    try GitRepositoryWatchLayout(
-      repositoryID: repositoryID,
-      worktreeRoot: repositoryID.root,
-      worktreeGitDirectory: "\(repositoryID.root)/.git",
-      commonGitDirectory: "\(repositoryID.root)/.git",
-      indexPath: "\(repositoryID.root)/.git/index",
-      headPath: "\(repositoryID.root)/.git/HEAD",
-      refsDirectory: "\(repositoryID.root)/.git/refs",
-      packedRefsPath: "\(repositoryID.root)/.git/packed-refs",
-      stashRefPath: "\(repositoryID.root)/.git/refs/stash"
-    )
   }
 }

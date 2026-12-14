@@ -221,9 +221,8 @@ final class ServerGitServiceTests: XCTestCase {
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
     let bindings = try await service.discover(path: "/server-only/repository")
     let repositoryID = try XCTUnwrap(bindings.first).repositoryID
-    let layout = try Self.watchLayout(repositoryID)
     for mode in [GitServerStub.Mode.watchUnanswered, .epochChanged] {
-      let subscription = await service.startWatching(layout, retryDelay: .milliseconds(1))
+      let subscription = await service.startWatching(repositoryID, retryDelay: .milliseconds(1))
       await transport.setMode(mode)
       var items = subscription.items.makeAsyncIterator()
       // The gap may hide a change, so recovery asks for a full refresh.
@@ -237,12 +236,12 @@ final class ServerGitServiceTests: XCTestCase {
     let transport = GitServerStub()
     let known = ServerGitService(client: ServerServiceClient(transport: transport))
     let bindings = try await known.discover(path: "/server-only/repository")
-    let layout = try Self.watchLayout(try XCTUnwrap(bindings.first).repositoryID)
+    let repositoryID = try XCTUnwrap(bindings.first).repositoryID
     for mode in [GitServerStub.Mode.firstWatchUnanswered, .discoveryUnanswered] {
       // A service that has not bound the repository has to discover it first.
       let service = ServerGitService(client: ServerServiceClient(transport: transport))
       await transport.setMode(mode)
-      let subscription = await service.startWatching(layout, retryDelay: .milliseconds(1))
+      let subscription = await service.startWatching(repositoryID, retryDelay: .milliseconds(1))
       guard case .started = subscription.startOutcome else {
         return XCTFail("A watch that could not open on \(mode) was given up")
       }
@@ -251,17 +250,6 @@ final class ServerGitServiceTests: XCTestCase {
       XCTAssertEqual(item, .signal(.droppedDetail))
       subscription.stop()
     }
-  }
-
-  private static func watchLayout(_ repositoryID: GitRepositoryID) throws
-    -> GitRepositoryWatchLayout
-  {
-    let git = repositoryID.root + "/.git"
-    return try GitRepositoryWatchLayout(
-      repositoryID: repositoryID, worktreeRoot: repositoryID.root, worktreeGitDirectory: git,
-      commonGitDirectory: git, indexPath: git + "/index", headPath: git + "/HEAD",
-      refsDirectory: git + "/refs", packedRefsPath: git + "/packed-refs",
-      stashRefPath: git + "/refs/stash")
   }
 
   func testGitHubReadWorkflowSharesServerLeaseAcrossParallelCommands() async throws {

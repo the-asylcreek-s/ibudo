@@ -220,10 +220,8 @@ enum RuntimeLaunchBootstrap {
     gitCoordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
     gitCapturedDiffAcquisition:
       DiffPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
-    gitWatchLayoutResolver:
-      (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
     gitWatchStarter:
-      (@Sendable (GitRepositoryWatchLayout) async -> any GitRepositoryWatchSubscription)? = nil,
+      (@Sendable (GitRepositoryID) async -> any GitRepositoryWatchSubscription)? = nil,
     gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     gitStageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
@@ -364,7 +362,6 @@ enum RuntimeLaunchBootstrap {
         repositoryRefresh: gitRepositoryRefresh,
         coordinatedRepositoryRefresh: gitCoordinatedRepositoryRefresh,
         capturedDiffAcquisition: gitCapturedDiffAcquisition,
-        watchLayoutResolver: gitWatchLayoutResolver,
         watchStarter: gitWatchStarter,
         stageFile: gitStageFile,
         unstageFile: gitUnstageFile,

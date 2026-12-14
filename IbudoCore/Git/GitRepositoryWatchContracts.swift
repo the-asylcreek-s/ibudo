@@ -18,103 +18,9 @@ public enum GitOperationRefreshDomain: String, Sendable, Codable, Equatable, Has
 }
 
 public enum GitRepositoryWatchContractError: Error, Sendable, Equatable {
-  case invalidLocalPath(String)
   case repositoryMismatch
   case missingMutationOperationID
   case unexpectedOperationID
-}
-
-public enum GitRepositoryWatchSourceRole: String, Sendable, Equatable, Hashable, CaseIterable {
-  case worktree
-  case index
-  case head
-  case refs
-  case packedRefs = "packed_refs"
-  case stashRef = "stash_ref"
-}
-
-public struct GitRepositoryWatchSource: Sendable, Equatable, Hashable {
-  public let path: String
-  public let roles: Set<GitRepositoryWatchSourceRole>
-
-  public init(path: String, roles: Set<GitRepositoryWatchSourceRole>) {
-    self.path = path
-    self.roles = roles
-  }
-}
-
-public struct GitRepositoryWatchLayout: Sendable, Equatable, Hashable {
-  public let repositoryID: GitRepositoryID
-  public let worktreeRoot: String
-  public let worktreeGitDirectory: String
-  public let commonGitDirectory: String
-  public let indexPath: String
-  public let headPath: String
-  public let refsDirectory: String
-  public let packedRefsPath: String
-  public let stashRefPath: String
-  public let watchSources: [GitRepositoryWatchSource]
-
-  public init(
-    repositoryID: GitRepositoryID,
-    worktreeRoot: String,
-    worktreeGitDirectory: String,
-    commonGitDirectory: String,
-    indexPath: String,
-    headPath: String,
-    refsDirectory: String,
-    packedRefsPath: String,
-    stashRefPath: String
-  ) throws {
-    let worktreeRoot = try Self.validate(worktreeRoot)
-    guard worktreeRoot == repositoryID.root else {
-      throw GitRepositoryWatchContractError.repositoryMismatch
-    }
-
-    self.repositoryID = repositoryID
-    self.worktreeRoot = repositoryID.root
-    self.worktreeGitDirectory = try Self.validate(worktreeGitDirectory)
-    self.commonGitDirectory = try Self.validate(commonGitDirectory)
-    self.indexPath = try Self.validate(indexPath)
-    self.headPath = try Self.validate(headPath)
-    self.refsDirectory = try Self.validate(refsDirectory)
-    self.packedRefsPath = try Self.validate(packedRefsPath)
-    self.stashRefPath = try Self.validate(stashRefPath)
-    watchSources = Self.makeWatchSources([
-      (worktreeRoot, .worktree),
-      (self.indexPath, .index),
-      (self.headPath, .head),
-      (self.refsDirectory, .refs),
-      (self.packedRefsPath, .packedRefs),
-      (self.stashRefPath, .stashRef),
-    ])
-  }
-
-  private static func validate(_ path: String) throws -> String {
-    do {
-      return try FileTreePolicy.validateLocalAbsolutePath(path)
-    } catch {
-      throw GitRepositoryWatchContractError.invalidLocalPath(path)
-    }
-  }
-
-  private static func makeWatchSources(
-    _ entries: [(String, GitRepositoryWatchSourceRole)]
-  ) -> [GitRepositoryWatchSource] {
-    var rolesByPath: [String: Set<GitRepositoryWatchSourceRole>] = [:]
-    var orderedPaths: [String] = []
-
-    for (path, role) in entries {
-      if rolesByPath[path] == nil {
-        orderedPaths.append(path)
-      }
-      rolesByPath[path, default: []].insert(role)
-    }
-
-    return orderedPaths.map {
-      GitRepositoryWatchSource(path: $0, roles: rolesByPath[$0] ?? [])
-    }
-  }
 }
 
 public enum GitWorktreeContentEvent: String, Sendable, Equatable, Hashable, CaseIterable {
@@ -308,11 +214,5 @@ public struct GitCoordinatedRefreshRequest: Sendable, Equatable, Hashable {
     self.operationID = operationID
     self.consumerReceipts = consumerReceipts
     self.createdAt = createdAt
-  }
-}
-
-extension GitRepositoryWatchLayout {
-  fileprivate static func validateRepositoryRoot(_ path: String) throws -> String {
-    try validate(path)
   }
 }

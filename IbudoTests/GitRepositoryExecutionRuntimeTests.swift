@@ -488,10 +488,6 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let id = GitRepositoryID(root: "/work/alpha", endpoint: remote.1.endpoint)
     let counts = ExecutionRefreshCounts()
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { _, _ in
-        XCTFail("Remote path reached local watch resolver")
-        throw GitRemoteTransportError.unavailable
-      },
       startWatching: { _ in fatalError("Remote watch started") },
       submit: { _, _, _ in await counts.increment() }, removeAllDemand: { _ in },
       remotePollInterval: .milliseconds(20))

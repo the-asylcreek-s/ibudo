@@ -349,9 +349,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
       gitCoordinatedRepositoryRefresh: { request, store in
         await harness.acquire(request, store: store)
       },
-      gitWatchLayoutResolver: { repositoryID, _ in
-        return try RuntimeGitRefreshHarness.layout(repositoryID)
-      },
       gitWatchStarter: { _ in await harness.startWatching() }
     )
 
@@ -642,6 +639,8 @@ actor RuntimeGitRefreshHarness {
   private var repositoryStores: [String: GitRepositoryStore] = [:]
   private var snapshot: GitRepositorySnapshot?
   private var watches: [RuntimeGitWatch] = []
+  private var watchStartFails = false
+  private(set) var watchAttempts = 0
   private var holdNext = false
   private var failNext = false
   private var staleNext = false
@@ -724,9 +723,17 @@ actor RuntimeGitRefreshHarness {
   }
 
   func startWatching() -> RuntimeGitWatch {
+    watchAttempts += 1
+    guard !watchStartFails else {
+      return RuntimeGitWatch(startOutcome: .failed(diagnosticCode: "server_git_watch_unavailable"))
+    }
     let watch = RuntimeGitWatch()
     watches.append(watch)
     return watch
+  }
+
+  func setWatchStartFails(_ fails: Bool) {
+    watchStartFails = fails
   }
 
   func holdNextAcquisition() {
@@ -892,6 +899,11 @@ actor RuntimeGitRefreshHarness {
     return watches.count >= count
   }
 
+  func waitForWatchAttempts(_ count: Int) async -> Bool {
+    for _ in 0..<200 where watchAttempts < count { try? await Task.sleep(for: .milliseconds(10)) }
+    return watchAttempts >= count
+  }
+
   func waitForWatchStopCount(_ count: Int, timeout: Duration = .seconds(2)) async -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: timeout)
@@ -899,22 +911,6 @@ actor RuntimeGitRefreshHarness {
       try? await Task.sleep(for: .milliseconds(10))
     }
     return watches.filter(\.wasStopped).count >= count
-  }
-
-  nonisolated static func layout(_ repositoryID: GitRepositoryID) throws
-    -> GitRepositoryWatchLayout
-  {
-    try GitRepositoryWatchLayout(
-      repositoryID: repositoryID,
-      worktreeRoot: repositoryID.root,
-      worktreeGitDirectory: "\(repositoryID.root)/.git",
-      commonGitDirectory: "\(repositoryID.root)/.git",
-      indexPath: "\(repositoryID.root)/.git/index",
-      headPath: "\(repositoryID.root)/.git/HEAD",
-      refsDirectory: "\(repositoryID.root)/.git/refs",
-      packedRefsPath: "\(repositoryID.root)/.git/packed-refs",
-      stashRefPath: "\(repositoryID.root)/.git/refs/stash"
-    )
   }
 }
 
@@ -965,12 +961,13 @@ private actor RuntimeGitResolverRecorder {
 
 final class RuntimeGitWatch: GitRepositoryWatchSubscription, @unchecked Sendable {
   let items: AsyncStream<GitRepositoryWatchItem>
-  let startOutcome: GitRepositoryWatchStartOutcome = .started(at: Date())
+  let startOutcome: GitRepositoryWatchStartOutcome
   private let continuation: AsyncStream<GitRepositoryWatchItem>.Continuation
   private let lock = NSLock()
   private var stopped = false
 
-  init() {
+  init(startOutcome: GitRepositoryWatchStartOutcome = .started(at: Date())) {
+    self.startOutcome = startOutcome
     var continuation: AsyncStream<GitRepositoryWatchItem>.Continuation!
     items = AsyncStream { continuation = $0 }
     self.continuation = continuation

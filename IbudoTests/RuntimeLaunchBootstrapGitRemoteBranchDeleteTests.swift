@@ -148,7 +148,6 @@ final class RuntimeLaunchBootstrapGitRemoteBranchDeleteTests: RuntimeLaunchBoots
       workspaceStore: runtime.workspaceStore,
       gitFocusedRepoRuntimeStore: runtime.gitFocusedRepoRuntimeStore,
       refreshCoordinator: GitRefreshCoordinator(
-        resolveLayout: { _, _ in throw GitRepositoryWatchContractError.repositoryMismatch },
         startWatching: { _ in fatalError("Unexpected watch") },
         submit: { _, _, _ in }, removeAllDemand: { _ in }),
       runtimeTraceRecorder: runtime.runtimeTraceRecorder,
