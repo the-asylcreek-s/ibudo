@@ -164,7 +164,7 @@ Data access boundaries:
 
 | Store | Owns |
 | --- | --- |
-| `SessionStore` | Session restore reads/writes. |
+| `SessionStore` | Removed in IBD-662; the Go owner server owns session rows. |
 | `SnippetStore` | Snippet reads/writes. |
 | `ComposerHistoryStore` | Sent composer message history. |
 | `ActivityStore` | Activity events. |

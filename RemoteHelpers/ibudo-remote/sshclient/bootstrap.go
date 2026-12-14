@@ -12,8 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// These scripts preserve SSHRemoteHelperBootstrapCoordinator,
-// SSHRemoteShellIntegrationBootstrap, SSHRemoteHelperProbe and SSHSessionLauncher.
+// These scripts are the only helper bootstrap, probe and session launcher.
 // The helper's renderer remains the owner of the installed shell integration.
 //
 //go:embed scripts/*.sh
@@ -154,8 +153,7 @@ func (i *Installation) Cleanup(ctx context.Context, run RunCommand) {
 	run(ctx, ScriptCommand("cleanup", i.Catalog.AppVersion, i.Artifact.Platform, i.Nonce), nil)
 }
 
-// SessionCommand waits for an ibudo.session that runs one of helperDigests;
-// see SSHSessionLauncher for the stale-launcher grace period.
+// SessionCommand waits for an ibudo.session that runs one of helperDigests.
 func SessionCommand(locator string, helperDigests ...string) string {
 	return "exec /bin/" + ScriptCommand("session", append([]string{locator}, helperDigests...)...)
 }
