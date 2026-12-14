@@ -41,38 +41,22 @@ public struct SSHStartupProgress: Sendable, Equatable {
   public let paneContentID: PaneContentID
   public let processGeneration: SSHProcessGeneration
   public private(set) var capabilityGeneration: SSHCapabilityConnectionGeneration?
-  public let startedAt: Date
   public private(set) var phase: SSHStartupPhase = .running(.connecting)
   public private(set) var completedStages: [SSHStartupStage] = []
   public private(set) var hasReportedDirectory = false
-  public private(set) var isManaged = false
-  /// The owner's raw connection state; only set for managed progress.
+  /// The owner's raw connection state.
   public private(set) var managedState: ServerSSHConnectionSnapshot.State?
   public private(set) var canReconnect = false
   public private(set) var serverError: String?
   public private(set) var managedMilestones: [ServerSSHConnectionSnapshot.StartupMilestone] = []
 
   public init(
-    paneContentID: PaneContentID,
-    processGeneration: SSHProcessGeneration,
-    capabilityGeneration: SSHCapabilityConnectionGeneration? = nil,
-    startedAt: Date = Date()
-  ) {
-    self.paneContentID = paneContentID
-    self.processGeneration = processGeneration
-    self.capabilityGeneration = capabilityGeneration
-    self.startedAt = startedAt
-  }
-
-  public init(
     paneContentID: PaneContentID, managed snapshot: ServerSSHConnectionSnapshot
   ) {
-    self.init(
-      paneContentID: paneContentID, processGeneration: SSHProcessGeneration(managed: snapshot.resource),
-      capabilityGeneration: snapshot.helper.flatMap { UUID(uuidString: $0.sessionID) }
-        .map { SSHCapabilityConnectionGeneration(id: $0) },
-      startedAt: .distantPast)
-    isManaged = true
+    self.paneContentID = paneContentID
+    processGeneration = SSHProcessGeneration(managed: snapshot.resource)
+    capabilityGeneration = snapshot.helper.flatMap { UUID(uuidString: $0.sessionID) }
+      .map { SSHCapabilityConnectionGeneration(id: $0) }
     managedState = snapshot.state
     hasReportedDirectory = snapshot.helper?.cwd?.path != nil
     managedMilestones = snapshot.startupMilestones ?? []
@@ -110,14 +94,7 @@ public struct SSHStartupProgress: Sendable, Equatable {
   }
 
   /// The SSH process itself is gone, so Reconnect is the next step rather than a detail.
-  public var connectionIsOver: Bool {
-    if isManaged { return canReconnect }
-    return switch phase {
-    case .stopped(.connectionEnded), .stopped(.connectionFailed), .stopped(.connectionLost),
-      .stopped(.connectionCancelled): true
-    default: false
-    }
-  }
+  public var connectionIsOver: Bool { canReconnect }
 
   /// What the pane header flags: nothing while the connection is up and healthy.
   public var attention: SSHConnectionAttention? {

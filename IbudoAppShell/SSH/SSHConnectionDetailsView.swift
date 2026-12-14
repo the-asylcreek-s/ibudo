@@ -107,12 +107,12 @@ struct SSHConnectionDetailsView: View {
   }
 
   private var title: String {
-    if openingConnection && progress?.isManaged != true { return "Connecting to \(profileLabel)…" }
+    if openingConnection && progress == nil { return "Connecting to \(profileLabel)…" }
     guard let progress else { return "Connection not started" }
     switch progress.phase {
     case .running(.connecting): return "Connecting to \(profileLabel)…"
     case .running(let stage): return stage.title
-    case .ready: return progress.isManaged ? "Connected" : "Ready"
+    case .ready: return "Connected"
     case .directoryTrackingInactive:
       return progress.hasReportedDirectory
         ? "Directory tracking is unavailable" : "Directory tracking hasn’t started"

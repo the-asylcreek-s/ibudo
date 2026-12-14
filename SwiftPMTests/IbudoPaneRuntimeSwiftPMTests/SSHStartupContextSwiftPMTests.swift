@@ -15,10 +15,14 @@ struct SSHStartupContextSwiftPMTests {
       Issue.record("Profile pane was not created")
       return
     }
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+      generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
+    var pane = try #require(store.selectedTab?.paneContents.first { $0.id == paneID })
+    pane.sshTerminalContext?.serverResource = resource
+    _ = store.replacePaneContent(paneID, with: pane, in: store.selectedTabID)
     let progress = SSHStartupProgress(
-      paneContentID: paneID, processGeneration: SSHProcessGeneration(),
-      capabilityGeneration: SSHCapabilityConnectionGeneration(),
-      startedAt: Date(timeIntervalSince1970: 10))
+      paneContentID: paneID, managed: try Self.snapshot("accepted", resource: resource))
     #expect(store.updateSSHStartupProgress(progress, for: paneID))
     #expect(store.recordSSHTerminalProgramTitle("/title-cwd", for: paneID))
     #expect(
@@ -34,11 +38,20 @@ struct SSHStartupContextSwiftPMTests {
     #expect(!String(decoding: encoded, as: UTF8.self).contains("startupProgress"))
     #expect(
       try JSONDecoder().decode(SSHTerminalPaneContext.self, from: encoded).startupProgress == nil)
-    let newer = SSHStartupProgress(
-      paneContentID: paneID, processGeneration: SSHProcessGeneration(),
-      capabilityGeneration: SSHCapabilityConnectionGeneration(),
-      startedAt: Date(timeIntervalSince1970: 20))
-    #expect(store.updateSSHStartupProgress(newer, for: paneID))
-    #expect(!store.updateSSHStartupProgress(progress, for: paneID))
+  }
+
+  private static func snapshot(
+    _ state: String, resource: ServerSSHConnectionResource
+  ) throws -> ServerSSHConnectionSnapshot {
+    try JSONDecoder().decode(
+      ServerSSHConnectionSnapshot.self,
+      from: Data(
+        """
+        {"resource":{"owner":{"serverID":"\(resource.owner.serverID)","epoch":"\(resource.owner.epoch)"},
+        "connectionID":"\(resource.connectionID)","generation":"\(resource.generation)",
+        "terminalID":"\(resource.terminalID)","profileID":"\(resource.profileID)",
+        "profileRevision":\(resource.profileRevision)},
+        "state":"\(state)","closed":false}
+        """.utf8))
   }
 }

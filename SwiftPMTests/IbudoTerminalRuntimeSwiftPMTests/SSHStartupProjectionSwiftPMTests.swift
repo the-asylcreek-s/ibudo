@@ -127,22 +127,6 @@ struct SSHStartupProjectionSwiftPMTests {
     #expect(traces.count == traceCount)
   }
 
-  @Test func elapsedTimeIsBounded() {
-    let now = Date()
-    let progress = SSHStartupProgress(
-      paneContentID: "pane", processGeneration: SSHProcessGeneration(), startedAt: now)
-    #expect(
-      SSHStartupDiagnostic(
-        progress: progress, reason: .started,
-        at: now.addingTimeInterval(-1)
-      ).elapsedMilliseconds == 0)
-    #expect(
-      SSHStartupDiagnostic(
-        progress: progress, reason: .started,
-        at: .distantFuture
-      ).elapsedMilliseconds == 300_000)
-  }
-
   private static let readyHelperWithCWD = """
     ,"helper":{"generation":"helper","sessionID":"session","state":"ready",
     "capabilities":["control","filesystem.transport"],

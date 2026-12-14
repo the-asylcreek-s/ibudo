@@ -11,7 +11,7 @@ extension TerminalRuntimeRegistry {
       lifecycle.generation == expectedGeneration,
       let binding = sshRemoteCWDBindings[paneContentID],
       binding.processGeneration == expectedGeneration,
-      let progress = sshStartupProgressSnapshots[paneContentID], progress.isManaged,
+      let progress = sshStartupProgressSnapshots[paneContentID],
       progress.processGeneration == expectedGeneration,
       progress.managedState == purpose.managedConnectionState
     else { return nil }

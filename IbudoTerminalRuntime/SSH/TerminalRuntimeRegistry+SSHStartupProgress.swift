@@ -13,7 +13,7 @@ extension TerminalRuntimeRegistry {
   }
 
   internal func publishSSHStartupProgress(
-    _ progress: SSHStartupProgress, reason: SSHStartupDiagnosticReason, at now: Date = Date()
+    _ progress: SSHStartupProgress, reason: SSHStartupDiagnosticReason
   ) {
     let previous = sshStartupProgressSnapshots[progress.paneContentID]
     let newAttempt =
@@ -21,7 +21,7 @@ extension TerminalRuntimeRegistry {
       || (previous?.capabilityGeneration != nil
         && previous?.capabilityGeneration != progress.capabilityGeneration)
     if newAttempt || previous?.phase != progress.phase {
-      let diagnostic = SSHStartupDiagnostic(progress: progress, reason: reason, at: now)
+      let diagnostic = SSHStartupDiagnostic(progress: progress, reason: reason)
       let entry = entries[progress.paneContentID]
       traceRecorder?(
         TerminalRuntimeTraceEvent(
