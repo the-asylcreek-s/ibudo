@@ -259,7 +259,7 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
     let physical = try XCTUnwrap(realpath(real.path, nil).map { String(cString: $0) })
 
     let diffRecord = localDiff(root: link.path)
-    let store = FileTreeRuntimeStore(traceRecorder: nil)
+    let store = FileTreeRuntimeStore(loader: FilesRuntimeServices.localFixture.tree, traceRecorder: nil)
     store.configurePanes { id in id == diffRecord.id ? diffRecord : nil }
     let atDiff = context(selected: pane(diffRecord), last: nil)
     await reconcile(store, atDiff)
@@ -492,7 +492,7 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
         fileTreeRuntimeStore: store,
         fileSearchRuntimeStore: FileSearchRuntimeStore(
           indexStore: FileSearchIndexStore(database: try StorageTestFixture.migratedDatabase()),
-          traceRecorder: nil),
+          rebuildIndex: FilesRuntimeServices.localFixture.index, traceRecorder: nil),
         fileWatchRefreshCoordinator: FileWatchRefreshCoordinator(
           startWatching: { _ in fatalError("Remote trees are not watched") },
           treeRefresh: { _, _ in false }, previewRefresh: { _ in false }))

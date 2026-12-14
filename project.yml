@@ -524,7 +524,6 @@ targets:
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
           - SSHSecretInsertionEvidenceRuntimeFixture.swift
-          - FileWatchProductionSmokeTests.swift
           - TmuxNvimRealToolTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
@@ -1324,7 +1323,6 @@ targets:
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
-      - IbudoTests/FileWatchProductionSmokeTests.swift
       - IbudoTests/TmuxNvimRealToolTests.swift
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
       - IbudoTests/TestSupport/TestFixtures.swift

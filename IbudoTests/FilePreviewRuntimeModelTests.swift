@@ -134,7 +134,7 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     guard case .created(let paneID) = workspaceStore.selectedTabStore
       .createOrFocusLocalFilePreviewPane(location: location)
     else { return XCTFail("Could not create preview") }
-    let store = FilePreviewRuntimeStore(traceRecorder: nil)
+    let store = FilePreviewRuntimeStore(loader: FilesRuntimeServices.localFixture.preview, traceRecorder: nil)
     await store.reconcile(workspaceStore: workspaceStore)
     let model = try XCTUnwrap(store.model(for: paneID))
     let request = model.beginLoad()
