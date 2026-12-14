@@ -37,21 +37,11 @@ public enum SSHConnectionAttention: Sendable, Equatable {
   case lost
 }
 
-public enum SSHToolIntegrationStatus: Sendable, Equatable {
-  case installing
-  case installed
-  case reused
-  case failed
-}
-
 public struct SSHStartupProgress: Sendable, Equatable {
-  public static let activationTimeout: TimeInterval = 30
   public let paneContentID: PaneContentID
   public let processGeneration: SSHProcessGeneration
   public private(set) var capabilityGeneration: SSHCapabilityConnectionGeneration?
   public let startedAt: Date
-  public private(set) var helperReadyAt: Date?
-  public private(set) var settledAt: Date?
   public private(set) var phase: SSHStartupPhase = .running(.connecting)
   public private(set) var completedStages: [SSHStartupStage] = []
   public private(set) var hasReportedDirectory = false
@@ -61,7 +51,6 @@ public struct SSHStartupProgress: Sendable, Equatable {
   public private(set) var canReconnect = false
   public private(set) var serverError: String?
   public private(set) var managedMilestones: [ServerSSHConnectionSnapshot.StartupMilestone] = []
-  public private(set) var toolIntegrationStatus: SSHToolIntegrationStatus?
 
   public init(
     paneContentID: PaneContentID,
@@ -140,23 +129,5 @@ public struct SSHStartupProgress: Sendable, Equatable {
       .helperDown
     case .stopped: .lost
     }
-  }
-
-  public func elapsed(at now: Date) -> TimeInterval {
-    max(0, (settledAt ?? now).timeIntervalSince(startedAt))
-  }
-
-  public mutating func attachCapabilityGeneration(_ generation: SSHCapabilityConnectionGeneration) {
-    guard capabilityGeneration != generation else { return }
-    if capabilityGeneration != nil {
-      let settledAt = hasReportedDirectory ? self.settledAt : nil
-      let hasReportedDirectory = self.hasReportedDirectory
-      self = SSHStartupProgress(
-        paneContentID: paneContentID, processGeneration: processGeneration, startedAt: startedAt)
-      // Replacing remote services does not start a new SSH connection.
-      self.settledAt = settledAt
-      self.hasReportedDirectory = hasReportedDirectory
-    }
-    capabilityGeneration = generation
   }
 }

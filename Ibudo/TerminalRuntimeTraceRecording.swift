@@ -262,8 +262,7 @@ extension TerminalRuntimeBootstrap {
       .cancelled
     case "terminal.ssh.startup_transition"
     where [
-      "activation_timeout", "connection_failed", "remote_services_unavailable",
-      "remote_services_degraded",
+      "connection_failed", "remote_services_unavailable", "remote_services_degraded",
     ].contains(event.metadataAttributes["ssh_startup_reason"] ?? ""):
       .failed
     case "terminal.ssh.remote_capability_operation"
@@ -321,9 +320,6 @@ extension TerminalRuntimeBootstrap {
 
     let summary: String
     switch (phase, reason) {
-    case (SSHStartupDiagnosticPhase.directoryTrackingInactive.rawValue,
-      SSHStartupDiagnosticReason.activationTimeout.rawValue):
-      summary = "SSH directory tracking did not activate"
     case (SSHStartupDiagnosticPhase.stopped.rawValue,
       SSHStartupDiagnosticReason.remoteServicesUnavailable.rawValue):
       summary = "SSH remote services are unavailable"

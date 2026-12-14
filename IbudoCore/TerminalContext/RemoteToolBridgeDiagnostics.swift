@@ -54,17 +54,14 @@ public struct RemoteToolBridgeDiagnosticEvent: Sendable, Equatable {
   public let result: RemoteToolBridgeDiagnosticResult
   public let reason: RemoteToolBridgeDiagnosticReason?
   public let toolKind: RemoteToolKind?
-  public let requestID: String?
   public let count: Int?
   public let durationMilliseconds: Int?
 
   public init(
     operation: RemoteToolBridgeDiagnosticOperation,
     result: RemoteToolBridgeDiagnosticResult, reason: RemoteToolBridgeDiagnosticReason? = nil,
-    toolKind: RemoteToolKind? = nil, count: Int? = nil, durationMilliseconds: Int? = nil,
-    requestID: String? = nil
+    toolKind: RemoteToolKind? = nil, count: Int? = nil, durationMilliseconds: Int? = nil
   ) {
-    self.requestID = requestID.map { String($0.prefix(128)) }
     self.operation = operation
     self.result = result
     self.reason = reason
@@ -80,7 +77,6 @@ public struct RemoteToolBridgeDiagnosticEvent: Sendable, Equatable {
       "remote_tool_operation": operation.rawValue,
       "remote_tool_result": result.rawValue,
     ]
-    if let requestID { values["request.id"] = requestID }
     if let reason { values["diagnostic.code"] = reason.rawValue }
     if let toolKind { values["remote_tool_kind"] = toolKind.rawValue }
     if let count { values["remote_tool_count"] = String(count) }

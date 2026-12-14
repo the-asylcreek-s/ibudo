@@ -4,22 +4,20 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 @Suite struct RemoteToolHistorySwiftPMTests {
-  @MainActor @Test func recordsBeforeSinkAndKeepsOnlySafeBoundedHistory() throws {
+  @MainActor @Test func recordsBeforeSinkAndKeepsBoundedHistory() throws {
     var countAtSink = 0
     var registry: TerminalRuntimeRegistry!
     registry = TerminalRuntimeRegistry(adapter: RecordingTerminalRuntimeAdapter(), traceRecorder: { _ in
       countAtSink = registry.remoteToolDiagnostics.count
     })
     for _ in 0..<110 {
-      registry.recordRemoteToolDiagnosticTrace(.init(operation: .snapshotRefreshed, result: .accepted,
-        requestID: "SECRET_HOST_PATH_TOKEN"))
+      registry.recordRemoteToolDiagnosticTrace(.init(operation: .snapshotRefreshed, result: .accepted))
     }
     registry.recordRemoteToolDiagnosticTrace(.init(operation: .invalidate, result: .invalidated,
       reason: .owningEnded, count: 2))
     #expect(countAtSink == 100)
     #expect(registry.remoteToolDiagnostics.count == 100)
     #expect(registry.remoteToolDiagnostics.last?.reason == .owningEnded)
-    #expect(!String(describing: registry.remoteToolDiagnostics).contains("SECRET"))
     registry.recordRemoteToolDiagnosticTrace(.init(operation: .invalidate, result: .invalidated,
       reason: .heartbeatExpired))
     registry.recordRemoteToolDiagnosticTrace(.init(operation: .invalidate, result: .invalidated,

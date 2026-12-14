@@ -278,13 +278,13 @@ final class ActivityDiagnosticsPanelTests: XCTestCase {
     XCTAssertFalse(cancelled.isRefreshing)
   }
 
-  func testLifecycleReportIsBoundedAndOmitsRequestIdentity() {
+  func testLifecycleReportIsBounded() {
     var history = RemoteToolDiagnosticHistory()
     for index in 0..<120 {
       history.append(
         .init(
           operation: .invalidate, result: .invalidated, reason: .transportLost,
-          count: index, durationMilliseconds: 400_000, requestID: "PRIVATE_SENTINEL"),
+          count: index, durationMilliseconds: 400_000),
         now: Date(timeIntervalSince1970: Double(index)), activeConnectionGenerationCount: 2)
     }
     let base = snapshot()
@@ -300,7 +300,6 @@ final class ActivityDiagnosticsPanelTests: XCTestCase {
     let text = ActivityDiagnosticsReportFormatter.format(report)
     let lifecycle = ActivityDiagnosticsReportFormatter.sections(report).last!
     XCTAssertEqual(lifecycle.lines.count, 100)
-    XCTAssertFalse(text.contains("PRIVATE_SENTINEL"))
     XCTAssertTrue(text.contains("reason=transport_lost"))
     XCTAssertTrue(text.contains("duration_ms=300000"))
     XCTAssertTrue(text.contains("active_generations=2"))

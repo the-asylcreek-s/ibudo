@@ -547,17 +547,20 @@ import Testing
 
     func useShellRoot() throws {
       let binding = try #require(registry.sshRemoteCWDBindings[target.paneContentID])
-      let event = SSHRemoteCWDReducerEvent(
-        authentication: .authenticated,
-        report: .init(
-          reporterInstanceID: try SSHRemoteCWDReporterInstanceID("reporter"),
-          reportSequence: 0, shell: .zsh, path: "/project"),
-        paneContentID: target.paneContentID, processGeneration: binding.processGeneration,
-        capabilityConnectionGeneration: target.remoteConnectionGeneration!,
-        remoteCapabilitySessionID: target.remoteCapabilitySessionID!,
-        launchIdentity: binding.launchIdentity)
-      registry.sshRemoteCWDSnapshots[target.paneContentID] =
-        try #require(SSHRemoteCWDReducer.reduce(nil, event: event).state?.snapshot)
+      let report = try JSONDecoder().decode(
+        ServerSSHHelperSnapshot.CWD.self,
+        from: Data(
+          """
+          {"method":"shell.cwd.report","configurationGeneration":1,"reporterInstanceID":"reporter",
+          "reportSequence":0,"shell":"zsh","path":"/project"}
+          """.utf8))
+      registry.sshRemoteCWDSnapshots[target.paneContentID] = try #require(
+        SSHRemoteCWDSnapshot(
+          ownerReport: report, paneContentID: target.paneContentID,
+          processGeneration: binding.processGeneration,
+          capabilityConnectionGeneration: target.remoteConnectionGeneration!,
+          remoteCapabilitySessionID: target.remoteCapabilitySessionID!,
+          launchIdentity: binding.launchIdentity))
       registry.sshRemoteCWDTransitionRevisions[target.paneContentID] = 1
       target = .init(
         locality: .remote, paneContentID: target.paneContentID, cwdSource: .sshRemote,

@@ -48,7 +48,6 @@ public enum SSHStartupDiagnosticReason: String, CaseIterable, Sendable {
   case helperReady = "helper_ready"
   case directoryTrackingAccepted = "directory_tracking_accepted"
   case directoryTrackingCleared = "directory_tracking_cleared"
-  case activationTimeout = "activation_timeout"
   case connectionFailed = "connection_failed"
   case connectionLost = "connection_lost"
   case connectionEnded = "connection_ended"
