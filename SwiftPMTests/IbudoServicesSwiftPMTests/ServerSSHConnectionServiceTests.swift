@@ -159,7 +159,7 @@ private actor SSHConnectionServiceStub: ServerServiceTransport {
     }
     return [
       "id": id, "state": closed ? "completed" : "staging", "received": received,
-      "size": output.count, "revision": 0,
+      "size": output.count, "revision": 0, "pageLimit": 262_144,
     ]
   }
 }

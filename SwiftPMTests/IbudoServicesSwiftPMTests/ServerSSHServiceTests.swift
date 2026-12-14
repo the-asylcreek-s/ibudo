@@ -215,7 +215,7 @@ private actor SSHServiceStub: ServerServiceTransport {
   private func receipt() -> [String: Any] {
     [
       "id": operationID, "state": state, "received": input.count, "size": output.count,
-      "revision": 1,
+      "revision": 1, "pageLimit": 262_144,
     ]
   }
 }

@@ -304,7 +304,7 @@ private actor SSHImportTransport: ServerServiceTransport {
       entries[id] = entry
       result = [
         "id": id, "state": entry.state, "received": entry.input.count, "size": entry.output.count,
-        "revision": 0,
+        "revision": 0, "pageLimit": 262_144,
       ]
       if entry.method == "ssh.import.preview", method == "ssh.exchange.\(previewInterruption ?? "")" {
         previewInterruption = nil

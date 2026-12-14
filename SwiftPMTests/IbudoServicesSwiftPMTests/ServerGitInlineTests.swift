@@ -27,8 +27,8 @@ final class ServerGitInlineTests: XCTestCase {
     XCTAssertEqual(counts.statuses + counts.pages + counts.acks, 0)
   }
 
-  func testServerIgnoringInlineKeepsStatusPageAck() async throws {
-    let (runner, binding, wire, _) = try await fixture(.legacy)
+  func testNonInlineReplyKeepsStatusPageAck() async throws {
+    let (runner, binding, wire, _) = try await fixture(.paged(6))
     let result = await runner.run(Self.request(binding, ["rev-parse", "HEAD"]))
     XCTAssertTrue(result.succeeded)
     XCTAssertEqual(result.stdout, Data(repeating: 1, count: 6))
@@ -94,20 +94,6 @@ final class ServerGitInlineTests: XCTestCase {
     XCTAssertEqual(rebuilt, input)
   }
 
-  func testLegacyServerWithoutUnorderedInputReceivesChunksInOrder() async throws {
-    let (runner, binding, wire, _) = try await fixture(.legacy)
-    let input = Data((0..<200_000).map { UInt8($0 % 251) })
-    let result = await runner.run(
-      GitCommandRequest(
-        repoRoot: binding.repository.root, repositoryID: binding.repositoryID,
-        arguments: ["hash-object", "--stdin"], standardInput: .data(input), timeout: 30,
-        requestID: GitRequestID(UUID().uuidString)))
-    XCTAssertTrue(result.succeeded)
-    let counts = await wire.counts()
-    XCTAssertEqual(counts.inputOffsets, Array(stride(from: 0, to: input.count, by: 32_768)))
-    XCTAssertEqual(counts.maxInputsInFlight, 1)
-  }
-
   private func fixture(_ mode: InlineWire.Mode) async throws -> (
     GitRemoteCommandRunner, ServerGitRepositoryBinding, InlineWire, ServerGitService
   ) {
@@ -130,7 +116,7 @@ final class ServerGitInlineTests: XCTestCase {
 
 private actor InlineWire: ServerServiceTransport {
   enum Mode {
-    case inline, inlineNullEmptyStreams, legacy
+    case inline, inlineNullEmptyStreams
     case paged(Int)
   }
   struct Counts {
@@ -168,31 +154,13 @@ private actor InlineWire: ServerServiceTransport {
     case "git.command.input":
       let offset = payload["offset"] as! Int
       let chunk = Data(base64Encoded: payload["data"] as! String)!
-      if case .legacy = mode {
-        let expected = count.inputChunks.values.reduce(0) { $0 + $1.count }
-        if offset != expected {
-          let errReply: [String: Any] = [
-            "version": 1, "id": envelope["id"]!, "revision": 0,
-            "identity": ["serverID": "installation", "epoch": "epoch"],
-            "error": ["code": "invalid_request", "message": "out of order"],
-          ]
-          return try JSONSerialization.data(withJSONObject: ["type": "service", "service": errReply])
-        }
-      }
       count.inputOffsets.append(offset)
       count.inputChunks[offset] = chunk
       inputsInFlight += 1
       count.maxInputsInFlight = max(count.maxInputsInFlight, inputsInFlight)
       try await Task.sleep(for: .milliseconds(20))
       inputsInFlight -= 1
-      if case .legacy = mode {
-        result = ["bytes": count.inputChunks.values.reduce(0) { $0 + $1.count }]
-      } else {
-        result = [
-          "bytes": count.inputChunks.values.reduce(0) { $0 + $1.count },
-          "unorderedInput": true,
-        ]
-      }
+      result = ["bytes": count.inputChunks.values.reduce(0) { $0 + $1.count }]
     case "git.command.start":
       let command = payload["request"] as! [String: Any]
       let discovery = command["method"] as? String == "git.discover"

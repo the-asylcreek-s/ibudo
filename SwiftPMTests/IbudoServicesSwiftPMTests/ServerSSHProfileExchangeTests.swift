@@ -467,6 +467,7 @@ private actor ProfileExchangeStub: ServerServiceTransport {
   private func receipt() -> [String: Any] {
     var value: [String: Any] = [
       "id": id, "state": state, "received": input.count, "size": output.count, "revision": 7,
+      "pageLimit": 262_144,
     ]
     if terminalError && state == "completed" { value["error"] = "storage_bootstrap_required" }
     return value
