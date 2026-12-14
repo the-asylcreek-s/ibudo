@@ -384,7 +384,7 @@ public final class TerminalRuntimeBootstrap {
     case .terminal:
       prepareLocalTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
     case .sshTerminal where !isForwarded || managedSSHRuntime != nil:
-      prepareSSHTerminal(paneContent)
+      prepareManagedSSHPane(paneContent)
     default:
       return
     }
@@ -428,7 +428,7 @@ public final class TerminalRuntimeBootstrap {
     }
   }
 
-  private func prepareSSHTerminal(_ paneContent: PaneContentRecord) {
+  private func prepareManagedSSHPane(_ paneContent: PaneContentRecord) {
     guard paneContent.sshTerminalContext != nil else { return }
     managedSSHRuntime?.prepare(
       paneContent,

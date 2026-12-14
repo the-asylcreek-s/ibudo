@@ -10,6 +10,7 @@ public struct SSHInvocation: Sendable, Codable, Equatable {
 
 public struct SSHArgvBuilder: Sendable, Equatable {
   public var executablePath: String
+  private static let reservedEnvironmentName = "IBUDO_REMOTE_CWD_CHANNEL"
 
   public init(executablePath: String = "/usr/bin/ssh") {
     self.executablePath = executablePath
@@ -57,7 +58,7 @@ public struct SSHArgvBuilder: Sendable, Equatable {
     if let addKeysToAgent = options.addKeysToAgent {
       arguments.append(contentsOf: ["-o", "AddKeysToAgent=\(addKeysToAgent.rawValue)"])
     }
-    let setEnv = options.setEnv.filter { $0.name != SSHRemoteCWDChannel.environmentName }
+    let setEnv = options.setEnv.filter { $0.name != Self.reservedEnvironmentName }
     if !setEnv.isEmpty {
       let assignments = setEnv.map { assignment in
         let value = "\(assignment.name)=\(assignment.value)"

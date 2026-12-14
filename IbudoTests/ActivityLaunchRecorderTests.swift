@@ -569,34 +569,3 @@ final class ActivityLaunchRecorderTests: XCTestCase {
   }
 
 }
-
-
-extension ActivityLaunchRecorderTests {
-  @MainActor
-  func testRemoteCommentTraceAppendsOnlyFailuresWithoutPayloadOrFreeformDiagnostics() throws {
-    let store = InMemoryActivityEventSink()
-    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
-    let trace = RuntimeTraceRecorder(lineSink: lines.enqueue)
-    for result in ["accepted", "accepted", "rejected", "unavailable"] {
-      TerminalRuntimeBootstrap.recordTraceEvent(
-        TerminalRuntimeTraceEvent(
-          name: "terminal.ssh.remote_tool_operation", workspaceTabID: "tab", paneContentID: "pane",
-          state: .recorded, metadataAttributes: [
-            "remote_tool_operation": "nvim_comment", "remote_tool_result": result,
-            "diagnostic.code": result == "unavailable" ? "acknowledgement_failed" : "private error",
-            "request.id": "request", "path": "/private/source", "comment_text": "private comment",
-            "selected_text": "private code",
-          ]), runtimeTraceRecorder: trace, activityEventStore: store)
-    }
-    let events = try store.recent(limit: 10)
-    XCTAssertEqual(events.count, 2)
-    XCTAssertEqual(events.first?.draft.context.paneID, "pane")
-    XCTAssertEqual(events.first?.draft.context.workspaceTabID, "tab")
-    XCTAssertTrue(events.contains { $0.draft.message?.contains(":IbudoCommentRetry") == true })
-    XCTAssertTrue(events.contains { $0.draft.summary == "Neovim comment acknowledgement failed" })
-    let recorded = lines.lines.joined() + String(describing: events)
-    for secret in ["/private/source", "private comment", "private code", "private error"] {
-      XCTAssertFalse(recorded.contains(secret))
-    }
-  }
-}

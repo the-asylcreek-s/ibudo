@@ -10,7 +10,6 @@ public enum RemoteToolBridgeDiagnosticOperation: String, Sendable, CaseIterable 
   case invalidate
   case selectTmux = "tmux_select"
   case openNvim = "nvim_open"
-  case nvimComment = "nvim_comment"
 }
 
 public enum RemoteToolBridgeDiagnosticResult: String, Sendable, CaseIterable {
@@ -44,9 +43,6 @@ public enum RemoteToolBridgeDiagnosticReason: String, Sendable, CaseIterable {
   case unsupportedMethod = "unsupported_method"
   case actionCompleted = "action_completed"
   case staleToolContext = "stale_tool_context"
-  case invalidNvimComment = "invalid_nvim_comment"
-  case nvimCommentIDCollision = "nvim_comment_id_collision"
-  case acknowledgementFailed = "acknowledgement_failed"
   case deadline
   case unavailable
 }

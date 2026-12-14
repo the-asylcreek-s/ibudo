@@ -56,31 +56,6 @@ public enum SSHStartupDiagnosticReason: String, CaseIterable, Sendable {
   case remoteServicesUnavailable = "remote_services_unavailable"
   case remoteServicesDegraded = "remote_services_degraded"
   case remoteServicesEnded = "remote_services_ended"
-
-  init(_ event: SSHStartupEvent) {
-    switch event {
-    case .startingSSH: self = .startingSSH
-    case .authenticating: self = .authenticating
-    case .connected: self = .connected
-    case .checkingEnvironment: self = .checkingEnvironment
-    case .environmentChecked: self = .environmentChecked
-    case .installingIntegration: self = .installingIntegration
-    case .integrationInstalled: self = .integrationInstalled
-    case .toolIntegration: self = .toolIntegration
-    case .startingServices: self = .startingServices
-    case .helperReady: self = .helperReady
-    case .directoryTrackingAccepted: self = .directoryTrackingAccepted
-    case .directoryTrackingCleared: self = .directoryTrackingCleared
-    case .activationDeadline: self = .activationTimeout
-    case .stopped(.connectionFailed): self = .connectionFailed
-    case .stopped(.connectionLost): self = .connectionLost
-    case .stopped(.connectionEnded): self = .connectionEnded
-    case .stopped(.connectionCancelled): self = .connectionCancelled
-    case .stopped(.remoteServicesUnavailable): self = .remoteServicesUnavailable
-    case .stopped(.remoteServicesDegraded): self = .remoteServicesDegraded
-    case .stopped(.remoteServicesEnded): self = .remoteServicesEnded
-    }
-  }
 }
 
 public struct SSHStartupDiagnostic: Equatable, Sendable {

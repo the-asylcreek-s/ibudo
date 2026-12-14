@@ -37,6 +37,27 @@ struct SSHStartupProjectionSwiftPMTests {
     }
   }
 
+  @Test func managedStatesSeparateADeadHelperFromADeadConnection() throws {
+    let registry = TerminalRuntimeRegistry(adapter: RecordingManagedSSHTerminalRuntimeAdapter())
+    let request = managedSSHRequest(paneContentID: "attention")
+    _ = registry.prepareManagedSSHTerminal(request)
+    let readyHelper = #","helper":{"generation":"helper","sessionID":"session","state":"ready","capabilities":["control","filesystem.transport"]}"#
+    let degradedHelper = #","helper":{"generation":"helper","sessionID":"session","state":"degraded"}"#
+    let cases: [(state: String, helper: String, attention: SSHConnectionAttention?, over: Bool)] = [
+      ("authenticating", "", .connecting, false),
+      ("connected", readyHelper, nil, false),
+      ("connected", degradedHelper, .helperDown, false),
+      ("failed", "", .lost, true),
+      ("lost", "", .lost, true),
+    ]
+    for (state, helper, attention, over) in cases {
+      try registry.applyManagedSSH(state, for: request, helper: helper)
+      let progress = try #require(registry.sshStartupProgress(for: request.paneContentID))
+      #expect(progress.attention == attention)
+      #expect(progress.connectionIsOver == over)
+    }
+  }
+
   @Test func managedSecretPurposesFollowOwnerConnectionState() throws {
     let adapter = RecordingManagedSSHTerminalRuntimeAdapter()
     adapter.prepareResult = .running("managed-secret")
