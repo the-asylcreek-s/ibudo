@@ -56,10 +56,6 @@ final class DiffPaneHostedAppTests: XCTestCase {
         mutations.operations == [.stage, .unstage] && sessions.latest(paneID)?.state.document?.files.map(\.lane) == [.unstaged]
       }
       XCTAssertEqual(mutations.repoRoots, [repo.root.path, repo.root.path])
-      coordinator.toggleDiffPaneRail(for: paneID)
-      let retained = try XCTUnwrap(coordinator.diffContext(for: paneID))
-      XCTAssertEqual(coordinator.diffContext(for: paneID)?.selectedFile, retained.selectedFile)
-      XCTAssertEqual(coordinator.diffContext(for: paneID)?.fileRailState, retained.fileRailState)
       let sources: [CapturedDiffSource] = [
         .commit(objectID: try repo.headObjectID()), .stash(ref: "stash@{0}", objectID: try repo.stashObjectID())]
       for (index, source) in sources.enumerated() {

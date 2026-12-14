@@ -253,6 +253,26 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(stableHost.subviews == [factory.sessions[1].hostView])
   }
 
+  @Test("retry realizes pending focus on the replacement session")
+  func retryRealizesPendingFocus() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let focusClaim = FocusClaim()
+    focusClaim.isAllowed = true
+    let handle = DiffRendererRuntimeHandle(
+      paneID: "pane-1",
+      sessionFactory: factory,
+      documentProvider: RecordingRuntimeDocumentProvider(document: document(generation: 1)),
+      paneFocusClaim: { focusClaim.isAllowed })
+    try await handle.render(document(generation: 1), requestID: "request-1")
+    _ = handle.realizeFocus()
+    factory.nextCreatedSessionFocusOutcome = .focused
+
+    try await handle.retry()
+
+    #expect(!handle.hasPendingFocus)
+    #expect(factory.sessions[1].focusCount == 1)
+  }
+
   @Test("focus request claims once while authorized realization never reclaims pane focus")
   func separatesFocusRequestFromRealization() async throws {
     let factory = RecordingRuntimeSessionFactory()
