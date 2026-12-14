@@ -23,7 +23,8 @@ func bindRepository(t *testing.T, g *Service, cwd string) gitrepository.Reposito
 func TestHostGitWatchRootsOmitDirectoriesTheWorkingTreeCovers(t *testing.T) {
 	t.Parallel()
 	g, repo := gitFixture(t)
-	roots, code := g.watchRoots(context.Background(), repo.Token, repo.Root)
+	layout, code := g.watchLayout(context.Background(), repo.Token, repo.Root, watchScopeAll)
+	roots := layout.roots
 	if code != "" || len(roots) != 1 || roots[0] != repo.Root {
 		t.Fatalf("an ordinary repository needs only its root: %v %s", roots, code)
 	}
@@ -42,7 +43,8 @@ func TestHostGitWatchRootsOfASeparateGitDirectory(t *testing.T) {
 	repo := bindRepository(t, g, root)
 	// .git is a file here; the git directory is outside the root and equal to
 	// the common directory, which is listed once.
-	roots, code := g.watchRoots(context.Background(), repo.Token, repo.Root)
+	layout, code := g.watchLayout(context.Background(), repo.Token, repo.Root, watchScopeAll)
+	roots := layout.roots
 	if code != "" || len(roots) != 2 || roots[0] != repo.Root || roots[1] != gitDir {
 		t.Fatalf("roots = %v (%s), want the root and %s", roots, code, gitDir)
 	}
@@ -198,7 +200,7 @@ func BenchmarkGitWatchRoots(b *testing.B) {
 	repo := result.Repositories[0]
 	b.ResetTimer()
 	for range b.N {
-		if _, code := g.watchRoots(context.Background(), repo.Token, repo.Root); code != "" {
+		if _, code := g.watchLayout(context.Background(), repo.Token, repo.Root, watchScopeAll); code != "" {
 			b.Fatal(code)
 		}
 	}

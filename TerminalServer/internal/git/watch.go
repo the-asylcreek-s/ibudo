@@ -8,40 +8,73 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"ibudo-terminal-server/internal/files"
 )
 
+// hostGitWatchResult answers one git.watch poll. Roles name what the events
+// changed; DroppedDetail says the client cannot rely on them and must refresh
+// everything.
 type hostGitWatchResult struct {
 	After         []uint64 `json:"after"`
 	Changed       bool     `json:"changed"`
 	DroppedDetail bool     `json:"droppedDetail"`
+	Roles         []string `json:"roles"`
 }
 
-// watchRoots lists the directories one git.watch covers: the working tree, plus
-// the git directory and the common directory when the recursive watch of the
-// working tree does not already reach them. A linked worktree keeps both outside
-// its root; an ordinary repository keeps both inside it.
-func (g *Service) watchRoots(ctx context.Context, repository, root string) ([]string, string) {
+const (
+	watchScopeAll      = "all"
+	watchScopeMetadata = "metadata"
+	// watchPollBound is how long one poll waits for a relevant event. It stays
+	// under the client's 30 s timeout.
+	watchPollBound = 22 * time.Second
+)
+
+// watchLayout is what one git.watch covers and how it reads the events.
+type watchLayout struct {
+	roots      []string
+	classifier watchClassifier
+}
+
+// watchLayout lists the directories one git.watch covers. Scope "all" watches the
+// working tree, plus the git directory and the common directory when the
+// recursive watch of the working tree does not already reach them; a linked
+// worktree keeps both outside its root, an ordinary repository keeps both inside
+// it. Scope "metadata" watches only the git directory and the common directory.
+func (g *Service) watchLayout(ctx context.Context, repository, root, scope string) (watchLayout, string) {
 	if !g.Executor.ValidateBinding(repository, root) {
-		return nil, "invalid_repository"
+		return watchLayout{}, "invalid_repository"
 	}
 	gitDir, commonDir, ok := g.gitDirectories(ctx, repository, root)
 	if !ok {
-		return nil, "invalid_repository"
+		return watchLayout{}, "invalid_repository"
 	}
 	covered := root
 	if canonical, err := filepath.EvalSymlinks(root); err == nil {
 		covered = canonical
 	}
-	roots := []string{root}
-	if !isWithin(covered, gitDir) {
-		roots = append(roots, gitDir)
+	layout := watchLayout{classifier: watchClassifier{
+		gitDir: files.DiskPath(gitDir), commonDir: files.DiskPath(commonDir), metadata: scope == watchScopeMetadata,
+	}}
+	switch {
+	case scope == watchScopeMetadata && gitDir == commonDir:
+		layout.roots = []string{gitDir}
+	case scope == watchScopeMetadata && isWithin(commonDir, gitDir):
+		layout.roots = []string{commonDir}
+	case scope == watchScopeMetadata:
+		layout.roots = []string{gitDir, commonDir}
+	default:
+		layout.classifier.root = files.DiskPath(covered)
+		layout.roots = []string{root}
+		if !isWithin(covered, gitDir) {
+			layout.roots = append(layout.roots, gitDir)
+		}
+		if commonDir != gitDir && !isWithin(covered, commonDir) {
+			layout.roots = append(layout.roots, commonDir)
+		}
 	}
-	if commonDir != gitDir && !isWithin(covered, commonDir) {
-		roots = append(roots, commonDir)
-	}
-	return roots, ""
+	return layout, ""
 }
 
 func isWithin(root, path string) bool {
@@ -145,43 +178,108 @@ func readSmallFile(path string, size int64) (string, bool) {
 	return string(data), err == nil && len(data) <= 8192
 }
 
+// rootOutcome is what one root's wait loop learned.
+type rootOutcome struct {
+	after   uint64
+	roles   map[watchRole]bool
+	dropped bool
+	code    string
+}
+
+func (o rootOutcome) woke() bool { return o.dropped || len(o.roles) > 0 }
+
+// waitRoot reads events from the cursor until one has a role a client refreshes
+// for, or until ctx ends, so noise never answers a poll. It returns the cursor it
+// reached either way.
+func (g *Service) waitRoot(ctx context.Context, root string, after uint64, classifier watchClassifier) rootOutcome {
+	wait := g.waitEvents
+	if wait == nil {
+		wait = files.WaitEvents
+	}
+	outcome := rootOutcome{after: after, roles: map[watchRole]bool{}}
+	for {
+		value, code := wait(ctx, root, outcome.after)
+		if code != "" {
+			outcome.code = code
+			return outcome
+		}
+		outcome.after = value.After
+		if after == 0 { // the baseline cursor
+			return outcome
+		}
+		if value.Rescan {
+			outcome.dropped = true
+			return outcome
+		}
+		for _, event := range value.Events {
+			switch role := classifier.classify(event.Path); role {
+			case roleIgnored:
+			case roleUnclassifiable:
+				outcome.dropped = true
+			default:
+				outcome.roles[role] = true
+			}
+		}
+		if outcome.woke() {
+			return outcome
+		}
+	}
+}
+
 func (g *Service) watch(ctx context.Context, r Request) (any, string) {
-	roots, code := g.watchRoots(ctx, r.Repository, r.Root)
+	scope := r.Scope
+	if scope == "" {
+		scope = watchScopeAll
+	}
+	if scope != watchScopeAll && scope != watchScopeMetadata {
+		return nil, "invalid_request"
+	}
+	layout, code := g.watchLayout(ctx, r.Repository, r.Root, scope)
 	if code != "" {
 		return nil, code
 	}
+	roots := layout.roots
 	if len(r.After) != 0 && len(r.After) != len(roots) {
 		return nil, "stale_cursor"
 	}
 	cursors := make([]uint64, len(roots))
 	copy(cursors, r.After)
-	result := hostGitWatchResult{After: cursors, DroppedDetail: true}
+	result := hostGitWatchResult{After: cursors, Roles: []string{}}
 	type response struct {
-		index int
-		value files.WatchResult
-		code  string
+		index   int
+		outcome rootOutcome
 	}
 	responses := make(chan response, len(roots))
-	waitCtx, cancel := context.WithCancel(ctx)
+	bound := g.pollBound
+	if bound == 0 {
+		bound = watchPollBound
+	}
+	boundedCtx, stop := context.WithTimeout(ctx, bound)
+	defer stop()
+	waitCtx, cancel := context.WithCancel(boundedCtx)
 	defer cancel()
 	for index, root := range roots {
-		go func() {
-			value, code := files.Wait(waitCtx, root, cursors[index])
-			responses <- response{index, value, code}
-		}()
+		go func(cursor uint64) {
+			responses <- response{index, g.waitRoot(waitCtx, root, cursor, layout.classifier)}
+		}(cursors[index])
 	}
+	roles := map[watchRole]bool{}
 	for range roots {
 		reply := <-responses
-		if reply.code != "" {
-			if reply.code != "cancelled" {
-				cancel()
-				code = reply.code
-			}
+		outcome := reply.outcome
+		if outcome.code != "" && outcome.code != "cancelled" {
+			cancel()
+			code = outcome.code
 			continue
 		}
-		result.After[reply.index] = reply.value.After
-		if reply.value.Changed {
+		// A cancelled root keeps the cursor it reached.
+		result.After[reply.index] = outcome.after
+		if outcome.woke() {
 			result.Changed = true
+			result.DroppedDetail = result.DroppedDetail || outcome.dropped
+			for role := range outcome.roles {
+				roles[role] = true
+			}
 			cancel()
 		}
 	}
@@ -191,13 +289,18 @@ func (g *Service) watch(ctx context.Context, r Request) (any, string) {
 	if code != "" {
 		return nil, code
 	}
-	current, code := g.watchRoots(ctx, r.Repository, r.Root)
+	current, code := g.watchLayout(ctx, r.Repository, r.Root, scope)
 	if code != "" {
 		return nil, code
 	}
-	if !slices.Equal(current, roots) {
+	if !slices.Equal(current.roots, roots) {
 		result.Changed = true
+		result.DroppedDetail = true
 		result.After = nil
 	}
+	for role := range roles {
+		result.Roles = append(result.Roles, string(role))
+	}
+	slices.Sort(result.Roles)
 	return result, ""
 }

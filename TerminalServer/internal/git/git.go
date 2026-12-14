@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/files"
 )
 
 const gitPageBytes = 512 * 1024
@@ -35,6 +36,9 @@ type Request struct {
 	Stream      string                `json:"stream"`
 	Page        int                   `json:"page"`
 	After       []uint64              `json:"after"`
+	// Scope is git.watch's "all" (the default) or "metadata", which leaves the
+	// working tree out.
+	Scope string `json:"scope"`
 	// Inline asks git.command.start to wait briefly and return a finished, small,
 	// lease-free result in the same reply. Older servers ignore it.
 	Inline bool `json:"inline"`
@@ -58,6 +62,10 @@ type Service struct {
 	leases             map[string]*hostGitLease
 	jobs               map[string]*hostGitJob
 	inputs             map[string]*hostGitInput
+
+	// Test seams for git.watch; zero values use files.WaitEvents and watchPollBound.
+	waitEvents func(context.Context, string, uint64) (files.WatchResult, string)
+	pollBound  time.Duration
 }
 type hostGitInput struct {
 	owner, repository, root string

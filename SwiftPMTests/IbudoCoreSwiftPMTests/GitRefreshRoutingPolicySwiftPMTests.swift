@@ -29,6 +29,7 @@ struct GitRefreshRoutingPolicySwiftPMTests {
       (.headReplacement, [.branch, .workingTree], [.history], true),
       (.refsChanged, [.branch, .workingTree], [.history], true),
       (.packedRefsChanged, [.branch, .workingTree], [.history, .stash], true),
+      (.configChanged, [.branch, .workingTree], [], true),
       (.stashRefChanged, [], [.stash], false),
       (.rootChanged, [.branch, .workingTree], [.history, .stash], true),
       (.droppedDetail, [.branch, .workingTree], [.history, .stash], true),

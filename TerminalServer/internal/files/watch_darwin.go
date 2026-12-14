@@ -550,6 +550,10 @@ func (p *watchPool) close() {
 	}
 }
 
+// DiskPath spells path the way FSEvents reports it (the case on disk). It keeps
+// symlink components, so resolve them first.
+func DiskPath(path string) string { return filesWatchDiskPath(path) }
+
 // FSEvents reports on-disk names. Keep symlink components in the alias so
 // replacing the link wakes the watch, and keep the spelling of missing names.
 func filesWatchDiskPath(path string) string {
