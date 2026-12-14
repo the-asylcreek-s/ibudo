@@ -78,13 +78,16 @@ public enum ServerConnection: Sendable {
 
   /// A local server may restart under the stream, which then starts over from a snapshot, and a
   /// stopped one is started again so layout edits work without a visible terminal pane.
-  /// A forwarded stream is bound to `identity`.
-  public func sessionStream(identity: ServerIdentity) -> ServerSessionStream {
+  /// A forwarded stream is bound to `identity`. `resumeAfter` is the sequence of a read taken under
+  /// `identity`; the first subscribe then resumes instead of sending a snapshot.
+  public func sessionStream(identity: ServerIdentity, resumeAfter: UInt64? = nil)
+    -> ServerSessionStream
+  {
     switch self {
     case .local(let server):
       let path = server.socketPath
       return ServerSessionStream(
-        identity: identity, followsEpochChange: true,
+        identity: identity, followsEpochChange: true, resumeAfter: resumeAfter,
         connect: {
           do {
             return SessionConnection(try LocalServerConnection(path: path))
@@ -96,7 +99,7 @@ public enum ServerConnection: Sendable {
           }
         })
     case .forwarded(let endpoint):
-      return endpoint.sessionStream(identity: identity)
+      return endpoint.sessionStream(identity: identity, resumeAfter: resumeAfter)
     }
   }
 
@@ -182,10 +185,10 @@ public enum ServerConnection: Sendable {
         transport: UnixServerServiceTransport(socketPath: socketPath), timingTransport: "forwarded")
     }
 
-    func sessionStream(identity: ServerIdentity) -> ServerSessionStream {
+    func sessionStream(identity: ServerIdentity, resumeAfter: UInt64?) -> ServerSessionStream {
       let path = socketPath
       return ServerSessionStream(
-        identity: identity, followsEpochChange: false,
+        identity: identity, followsEpochChange: false, resumeAfter: resumeAfter,
         connect: {
           SessionConnection(try LocalServerConnection(path: path, nonblockingConnect: true))
         })

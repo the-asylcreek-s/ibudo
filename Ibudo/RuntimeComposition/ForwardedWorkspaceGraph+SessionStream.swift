@@ -32,11 +32,15 @@ extension ForwardedWorkspaceGraph {
     -> SessionStreamBinding?
   {
     let makeSource: @MainActor () -> SessionEventSource
+    var makeResumedSource: (@MainActor (ServerIdentity, UInt64) -> SessionEventSource)?
     if let streamSource {
       makeSource = streamSource
     } else if case .forwarded? = serverConnection, let serverConnection {
       let identity = handshake.cursor.identity
       makeSource = { SessionEventSource(serverConnection.sessionStream(identity: identity)) }
+      makeResumedSource = {
+        SessionEventSource(serverConnection.sessionStream(identity: $0, resumeAfter: $1))
+      }
     } else {
       return nil
     }
@@ -45,7 +49,7 @@ extension ForwardedWorkspaceGraph {
       planner: SessionRestorePlanner(
         defaultTerminalCWD: handshake.info.home, usesReportedCWDForRelaunch: false))
     return SessionStreamBinding(
-      makeSource: makeSource, applier: applier,
+      makeSource: makeSource, makeResumedSource: makeResumedSource, applier: applier,
       apply: { [weak self] batch in
         guard let self else { return .stale }
         // The focused pane of the selected tab, read before a batch can remove it.

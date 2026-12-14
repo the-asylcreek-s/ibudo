@@ -420,7 +420,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       from:
         JSONSerialization.data(withJSONObject: [
           "snapshot": JSONSerialization.jsonObject(with: JSONEncoder().encode(remoteSnapshot)),
-          "sessionRevision": remoteRevision, "resetTerminals": [],
+          "sessionRevision": remoteRevision, "sequence": 1, "resetTerminals": [],
         ]))
     let restoredLayout = ServerServiceResult(value: restoredRows, cursor: loaded.layout.cursor)
     let restored = try makeGraph(

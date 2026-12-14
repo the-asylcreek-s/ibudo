@@ -28,6 +28,9 @@ struct SessionEventSource {
 /// What a device supplies to follow the session stream.
 struct SessionStreamBinding {
   let makeSource: @MainActor () -> SessionEventSource
+  /// A source whose first subscribe resumes after a read's sequence under that read's identity.
+  /// Nil when the device cannot resume, so the stream starts from a snapshot.
+  let makeResumedSource: (@MainActor (ServerIdentity, UInt64) -> SessionEventSource)?
   let applier: SessionBatchApplier
   /// Applies one peer batch to the device's store, with the device's runtime hooks.
   let apply: @MainActor (SessionRowBatch) -> SessionBatchOutcome
@@ -36,11 +39,14 @@ struct SessionStreamBinding {
   let reveal: @MainActor (ServerSessionEvent.Reveal) -> Void
 
   init(
-    makeSource: @escaping @MainActor () -> SessionEventSource, applier: SessionBatchApplier,
+    makeSource: @escaping @MainActor () -> SessionEventSource,
+    makeResumedSource: (@MainActor (ServerIdentity, UInt64) -> SessionEventSource)? = nil,
+    applier: SessionBatchApplier,
     apply: @escaping @MainActor (SessionRowBatch) -> SessionBatchOutcome,
     reveal: @escaping @MainActor (ServerSessionEvent.Reveal) -> Void = { _ in }
   ) {
     self.makeSource = makeSource
+    self.makeResumedSource = makeResumedSource
     self.applier = applier
     self.apply = apply
     self.reveal = reveal
@@ -53,7 +59,7 @@ enum SessionStreamObserver {
   static func start(
     persistence: ServerSessionPersistence, coordinator: SessionPersistenceCoordinator,
     binding: SessionStreamBinding, identity initialIdentity: ServerIdentity,
-    lineage initialLineage: ServerSessionService.Lineage,
+    lineage initialLineage: ServerSessionService.Lineage, resumeAfter: UInt64?,
     isCurrent: @escaping @MainActor () -> Bool,
     applyMetadata: @escaping @MainActor (ServerSessionMetadata) -> Void,
     install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
@@ -61,7 +67,10 @@ enum SessionStreamObserver {
   ) -> Task<Void, Never> {
     Task { @MainActor [weak persistence, weak coordinator] in
       guard !Task.isCancelled, isCurrent() else { return }
-      var source = binding.makeSource() {
+      let firstSource =
+        resumeAfter.flatMap { binding.makeResumedSource?(initialIdentity, $0) }
+        ?? binding.makeSource()
+      var source = firstSource {
         didSet { persistence?.sessionCommands = source.commands }
       }
       persistence?.sessionCommands = source.commands

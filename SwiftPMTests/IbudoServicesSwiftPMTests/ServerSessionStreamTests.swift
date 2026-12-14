@@ -121,6 +121,27 @@ struct ServerSessionStreamTests {
   }
 
   @Test(.timeLimit(.minutes(1)))
+  func firstSubscribeCarriesTheSeededSequence() async throws {
+    let connection = FakeConnection([Frames.ack("s-1", mode: "resume"), Frames.batch(42)])
+    let stream = makeStream(FakeConnector([.connection(connection)]), resumeAfter: 41)
+    defer { stream.stop() }
+    #expect(try await labels(stream, count: 1) == ["batch 42"])
+    #expect(connection.afterSequences == [41])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func seededCursorYieldsToAnEpochChange() async throws {
+    let stale = FakeConnection([Frames.failure("s-1", "stale_identity", epoch: "e2")])
+    let restarted = FakeConnection([Frames.ack("s-2", epoch: "e2"), Frames.snapshot(3)])
+    let stream = makeStream(
+      FakeConnector([.connection(stale), .connection(restarted)]), resumeAfter: 41)
+    defer { stream.stop() }
+    #expect(try await labels(stream, count: 1) == ["snapshot 3"])
+    #expect(stale.afterSequences == [41])
+    #expect(restarted.afterSequences == [nil])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
   func connectFailuresBackOffAndReset() async throws {
     let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)], finishes: true)
     let (attempts, record) = AsyncStream<Int>.makeStream()
@@ -293,11 +314,11 @@ struct ServerSessionStreamTests {
   }
 
   private func makeStream(
-    _ connector: FakeConnector, follows: Bool = true,
+    _ connector: FakeConnector, follows: Bool = true, resumeAfter: UInt64? = nil,
     retryDelay: @escaping @Sendable (Int) -> Duration = { _ in .zero }
   ) -> ServerSessionStream {
     ServerSessionStream(
-      identity: identity, followsEpochChange: follows,
+      identity: identity, followsEpochChange: follows, resumeAfter: resumeAfter,
       connect: { try await connector.connect() }, retryDelay: retryDelay)
   }
 

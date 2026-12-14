@@ -8,7 +8,7 @@ struct ServerSessionServiceTests {
   @Test
   func readRequiresACompletePage() async throws {
     let result = Data("""
-      {"sessionRevision":"current","resetTerminals":["local"],
+      {"sessionRevision":"current","sequence":9,"resetTerminals":["local"],
       "lineage":{"databaseGeneration":"gen","resetCounter":0},"snapshot":{
       "windows":[],"workspaces":[],"workspaceTabs":[],"paneTabs":[],"layoutSnapshots":[]}}
       """.utf8)
@@ -20,6 +20,7 @@ struct ServerSessionServiceTests {
         let loaded = try await service.read()
         #expect(!shortPage)
         #expect(loaded.value.sessionRevision == "current")
+        #expect(loaded.value.sequence == 9)
         #expect(loaded.value.resetTerminals == ["local"])
         #expect(loaded.cursor.revision == 7)
       } catch ServerServiceError.invalidResponse {

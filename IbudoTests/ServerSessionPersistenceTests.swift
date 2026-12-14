@@ -268,7 +268,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     case read(String, terminal: String)
     case layout(
       String, ServerSessionSnapshot, resetTerminals: [String] = [], resetCounter: UInt64? = nil,
-      terminalMetadata: [String: [String: String]]? = nil)
+      terminalMetadata: [String: [String: String]]? = nil, sequence: UInt64 = 1)
     case unavailable(String)
     case bootstrap
     case bootstrapTimeout
@@ -282,7 +282,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         }]
       case .read(let revision, let terminal):
         [
-          "sessionRevision": revision, "resetTerminals": [],
+          "sessionRevision": revision, "sequence": 1, "resetTerminals": [],
           "lineage": ["databaseGeneration": "gen", "resetCounter": 0],
           "snapshot": [
             "windows": [], "workspaces": [], "workspaceTabs": [], "layoutSnapshots": [],
@@ -295,10 +295,14 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     }
 
     func encoded(includeLineage: Bool = false) throws -> Data {
-      if case .layout(let revision, let snapshot, let resetTerminals, let resetCounter, let terminalMetadata) = self {
+      if case .layout(
+        let revision, let snapshot, let resetTerminals, let resetCounter, let terminalMetadata,
+        let sequence) = self
+      {
         let counter = resetCounter ?? (includeLineage ? 0 : nil)
         return try JSONEncoder().encode(LayoutReply(
-          sessionRevision: revision, snapshot: snapshot, resetTerminals: resetTerminals,
+          sessionRevision: revision, sequence: sequence, snapshot: snapshot,
+          resetTerminals: resetTerminals,
           lineage: counter.map { LayoutReply.Lineage(resetCounter: $0) },
           terminalMetadata: terminalMetadata))
       }
@@ -319,6 +323,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         let resetCounter: UInt64
       }
       let sessionRevision: String
+      let sequence: UInt64
       let snapshot: ServerSessionSnapshot
       let resetTerminals: [String]
       let lineage: Lineage?
@@ -422,10 +427,12 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     paneID: String, resource: ServerSSHConnectionResource, state: SSHConnectionRowState
   ) {
     serverKeys[paneID] = (resource, state)
-    if case .layout(let revision, let snapshot, let reset, let counter, let metadata)? = sharedLayout {
+    if case .layout(let revision, let snapshot, let reset, let counter, let metadata, let sequence)? =
+      sharedLayout
+    {
       sharedLayout = .layout(
         revision, keyed(snapshot), resetTerminals: reset, resetCounter: counter,
-        terminalMetadata: metadata)
+        terminalMetadata: metadata, sequence: sequence)
     }
   }
 
