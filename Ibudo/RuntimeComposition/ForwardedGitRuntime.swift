@@ -19,6 +19,7 @@ final class ForwardedGitRuntime {
 
   private weak var graph: ForwardedWorkspaceGraph?
   private let workspaceStore: WorkspaceStore
+  private let layoutChanges: LayoutChangeSignal
   private let pasteboard: NSPasteboard
   private let terminalRegistry: TerminalRuntimeRegistry
   private let surfaces: BonsplitWorkspaceTabSurfaceRegistry
@@ -165,6 +166,7 @@ final class ForwardedGitRuntime {
     self.graph = graph
     pasteboard = graph.pasteboard
     workspaceStore = graph.workspaceStore
+    layoutChanges = graph.layoutChanges
     terminalRegistry = graph.terminalRuntimeRegistry
     surfaces = graph.surfaceRegistry
     persistence = graph.sessionPersistenceCoordinator
@@ -303,7 +305,8 @@ final class ForwardedGitRuntime {
       registerUserReadIntent: { [weak self] paneID, intent in
         self?.diff.registerCapturedUserReadIntent(intent, for: paneID)
       },
-      activateFile: { [weak self] paneID, path in self?.diff.activateDiffFile(path, for: paneID) })
+      activateFile: { [weak self] paneID, path in self?.diff.activateDiffFile(path, for: paneID) },
+      layoutChanges: layoutChanges)
   }
 
   func openDiffPane(_ context: ActionContextSnapshot, target: GitOpenDiffTarget)

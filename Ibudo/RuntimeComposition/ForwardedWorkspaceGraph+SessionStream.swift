@@ -22,6 +22,7 @@ extension ForwardedWorkspaceGraph {
           savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
           savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
         didChangePanes(removed: installed.removedPanes, inserted: installed.insertedPanes)
+        layoutChanges.fire()
         terminalBootstrap.managedSSHRuntime?.rowsChanged()
       }, reload: reload)
   }
@@ -58,6 +59,7 @@ extension ForwardedWorkspaceGraph {
           terminalRegistry: terminalRuntimeRegistry, isGraphActive: isDisplayed)
         guard case .applied(let result) = outcome else { return outcome }
         didChangePanes(removed: result.panes.removed, inserted: result.panes.inserted)
+        layoutChanges.fire()
         terminalBootstrap.managedSSHRuntime?.rowsChanged()
         if !result.changedWorkspaces.isEmpty { refreshManagedSSHViewers() }
         // Only a closed focused pane moves the keyboard; other remote changes must not steal it.

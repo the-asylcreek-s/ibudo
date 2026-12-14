@@ -150,7 +150,7 @@ final class SessionCreateWiringTests: XCTestCase {
     var replies: [CheckedContinuation<SessionCreatedTab, Never>] = []
     let creator = SessionCreator(
       sender: { { _ in await withCheckedContinuation { replies.append($0) } } },
-      store: { store })
+      store: { store }, layoutChanges: LayoutChangeSignal())
     let creatorCopy = creator
 
     func start(_ creator: SessionCreator) -> Task<ActionDispatchResult, Never> {

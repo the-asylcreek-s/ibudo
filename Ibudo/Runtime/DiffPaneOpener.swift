@@ -33,8 +33,8 @@ struct DiffPaneOpener {
   let focus: @MainActor (PaneContentID, WorkspaceTabID) -> Void
   let registerUserReadIntent: @MainActor (PaneContentID, CapturedDiffUserReadIntent) -> Void
   let activateFile: @MainActor (PaneContentID, String) -> Void
+  let layoutChanges: LayoutChangeSignal
   var paneWait: Duration = .seconds(3)
-  var pollInterval: Duration = .milliseconds(20)
 
   /// `mayFocus` is the guard made at the click, for a caller that sends later; by default it is
   /// made here. `activatesFile: false` leaves the file to the caller.
@@ -54,8 +54,7 @@ struct DiffPaneOpener {
     }
     let paneID = PaneContentID(opened.paneID)
     guard
-      await TerminalLinkOpener.waitForPane(
-        paneID, in: tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
+      await layoutChanges.wait(timeout: paneWait, until: { isPresent(paneID, tabID) })
     else { return .refused("pane_not_arrived") }
     if !opened.reused, let userReadIntent { registerUserReadIntent(paneID, userReadIntent) }
     if mayFocus() { focus(paneID, tabID) }
@@ -100,6 +99,7 @@ extension IbudoRuntime {
       },
       activateFile: { [weak self] paneID, path in
         self?.diffRuntimeCoordinator.activateDiffFile(path, for: paneID)
-      })
+      },
+      layoutChanges: layoutChanges)
   }
 }

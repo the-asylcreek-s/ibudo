@@ -38,6 +38,7 @@ struct RuntimeLaunchFoundationAssembly {
   let usageScoreCache: CommandUsageScoreCache
   let controllerReference: CommandPaletteControllerReference
   let runtimeReference: RuntimeReference
+  let layoutChanges: LayoutChangeSignal
   let persistenceDiagnosticReference: SessionPersistenceDiagnosticReference
   let persistenceSchedulingReference: SessionPersistenceSchedulingReference
   let shellActions: ShellActionHandlers
@@ -131,6 +132,7 @@ enum RuntimeLaunchFoundationComposition {
       usageScoreCache: usageScoreCache,
       controllerReference: controllerReference,
       runtimeReference: runtimeReference,
+      layoutChanges: LayoutChangeSignal(),
       persistenceDiagnosticReference: persistenceDiagnosticReference,
       persistenceSchedulingReference: SessionPersistenceSchedulingReference(),
       shellActions: shellActions,

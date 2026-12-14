@@ -696,6 +696,7 @@ targets:
           - ForwardedFilesOwnerFixture.swift
           - TerminalLinkOpenTests.swift
           - PaneCloseCommandTests.swift
+          - LayoutChangeSignalTests.swift
           - ForwardedFilesOwnershipTests+Tools.swift
           - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
@@ -1159,6 +1160,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnerFixture.swift
       - IbudoTests/TerminalLinkOpenTests.swift
       - IbudoTests/PaneCloseCommandTests.swift
+      - IbudoTests/LayoutChangeSignalTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift

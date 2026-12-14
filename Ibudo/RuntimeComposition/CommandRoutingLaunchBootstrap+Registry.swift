@@ -176,7 +176,8 @@ extension CommandRoutingLaunchBootstrap {
               ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
         },
         isPresent: { PaneCloser.isPresent($0, in: resolvedWorkspaceStore()) },
-        sshScope: { PaneCloser.sshScope($0, in: resolvedWorkspaceStore()) })
+        sshScope: { PaneCloser.sshScope($0, in: resolvedWorkspaceStore()) },
+        layoutChanges: foundation.layoutChanges)
     }
 
     /// The owner sends a create to its own server, as a viewer sends it to the one it forwards to.
@@ -190,7 +191,7 @@ extension CommandRoutingLaunchBootstrap {
             for: runtime?.sessionCommandsForTesting
               ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
         },
-        store: { resolvedWorkspaceStore() })
+        store: { resolvedWorkspaceStore() }, layoutChanges: foundation.layoutChanges)
     }
 
     private func makePaneActions() -> PaneActionHandlers {
@@ -237,7 +238,8 @@ extension CommandRoutingLaunchBootstrap {
           },
           focusGuard: { tabID in
             runtimeReference.runtime?.terminalLinkFocusGuard(in: tabID) ?? { false }
-          }),
+          },
+          layoutChanges: foundation.layoutChanges),
         arrangement: PaneArrangement.owner { runtimeReference.runtime },
         titleOrderSender: {
           let runtime = runtimeReference.runtime
@@ -728,10 +730,11 @@ extension CommandRoutingLaunchBootstrap {
       },
       sshScope: { [weak graph] target in
         graph.flatMap { PaneCloser.sshScope(target, in: $0.workspaceStore) }
-      })
+      },
+      layoutChanges: graph.layoutChanges)
     let creator = SessionCreator(
       sender: { [weak graph] in SessionCreator.sender(for: graph?.sessionWriter.sessionCommands) },
-      store: { [weak graph] in graph?.workspaceStore })
+      store: { [weak graph] in graph?.workspaceStore }, layoutChanges: graph.layoutChanges)
     let tabActions = WorkspaceTabActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
       focusPaneKeyboardOwner: { [weak graph] tabID, paneID, _ in
@@ -750,7 +753,8 @@ extension CommandRoutingLaunchBootstrap {
       closer: closer,
       creation: PaneCreation(
         sender: { [weak graph] in PaneCreation.sender(for: graph?.sessionWriter.sessionCommands) },
-        focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
+        focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+        layoutChanges: graph.layoutChanges),
       arrangement: PaneArrangement(
         commands: { [weak graph] in graph?.sessionWriter.sessionCommands },
         focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),

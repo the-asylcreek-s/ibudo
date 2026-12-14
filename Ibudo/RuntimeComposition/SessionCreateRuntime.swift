@@ -44,8 +44,8 @@ struct SessionCreator {
   /// Nil when the session stream is not available.
   let sender: @MainActor () -> Sender?
   let store: @MainActor () -> WorkspaceStore?
+  let layoutChanges: LayoutChangeSignal
   var arrivalWait: Duration = .seconds(3)
-  var pollInterval: Duration = .milliseconds(20)
 
   /// Selects what was created and gives its terminal the keyboard.
   typealias Select = @MainActor (Created) -> Void
@@ -114,9 +114,7 @@ struct SessionCreator {
     let paneID = PaneContentID(reply.paneID)
     let present = TerminalLinkOpener.store(store).record
     guard
-      await TerminalLinkOpener.waitForPane(
-        paneID, in: tabID, timeout: arrivalWait, poll: pollInterval,
-        isPresent: { present($0, $1) != nil }),
+      await layoutChanges.wait(timeout: arrivalWait, until: { present(paneID, tabID) != nil }),
       let owner = store.workspace(containingTabID: tabID)
     else { return Self.unavailable("tab_not_arrived") }
     let created = Created(
