@@ -2,8 +2,10 @@ package files
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -307,6 +309,180 @@ func TestWatchPoolCloseStopsAStreamInUseWhenItsWaitReturns(t *testing.T) {
 	}
 	if p.stopped.Load() != 1 {
 		t.Fatalf("stopped = %d after the last waiter left a closed pool", p.stopped.Load())
+	}
+}
+
+func TestWatchPoolServesEveryKindOfWaitFromOneStream(t *testing.T) {
+	p := newWatchPool(time.Minute)
+	defer p.close()
+	root := watchRoot(t)
+	after := baselineCursor(t, p, root)
+	short := func(target string, collect bool, exclusions []string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+		defer cancel()
+		if _, code := p.wait(ctx, root, target, "", after, exclusions, collect); code != "cancelled" {
+			t.Fatalf("wait ended with %q", code)
+		}
+	}
+	for range 3 {
+		short("", true, []string{filepath.Join(root, "state")})
+	}
+	short(filepath.Join(root, "file"), false, nil)
+	short("", false, nil)
+	if started := p.started.Load(); started != 1 {
+		t.Fatalf("%d streams for tree, preview and git waits of one root", started)
+	}
+}
+
+func TestWatchPoolReadersKeepTheirOwnCursors(t *testing.T) {
+	p := newWatchPool(time.Minute)
+	defer p.close()
+	root := watchRoot(t)
+	preview := filepath.Join(root, "a.txt")
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	older := baselineCursor(t, p, root)
+	if err := os.WriteFile(filepath.Join(root, "early"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	moved, code := p.wait(ctx, root, "", "", older, nil, false)
+	if code != "" || !moved.Changed {
+		t.Fatalf("%+v %q", moved, code)
+	}
+	newer := settle(t, p, root, moved.After)
+
+	type answer struct {
+		result WatchResult
+		code   string
+	}
+	// ask follows its cursor until the answer satisfies done: a late event from the
+	// fixture may wake a reader before the write it waits for.
+	ask := func(timeout time.Duration, target string, collect bool, cursor uint64, done func(WatchResult) bool) <-chan answer {
+		out := make(chan answer, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			for {
+				result, code := p.wait(ctx, root, target, "", cursor, nil, collect)
+				if code != "" || done(result) {
+					out <- answer{result, code}
+					return
+				}
+				cursor = result.After
+			}
+		}()
+		return out
+	}
+	changed := func(result WatchResult) bool { return result.Changed }
+	tree := ask(10*time.Second, "", true, newer, func(result WatchResult) bool { return slices.Contains(result.Directories, ".") })
+	git := ask(10*time.Second, "", false, newer, changed)
+	// Previews keep cursors of their own: one at the shared cursor for another
+	// file, one at the older cursor for the file that changes.
+	unrelated := ask(400*time.Millisecond, preview, false, newer, changed)
+	related := ask(10*time.Second, filepath.Join(root, "b.txt"), false, older, changed)
+	time.Sleep(50 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(root, "b.txt"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-tree; got.code != "" || !got.result.Changed {
+		t.Fatalf("tree: %+v", got)
+	}
+	if got := <-git; got.code != "" || !got.result.Changed || got.result.Directories != nil {
+		t.Fatalf("git: %+v", got)
+	}
+	if got := <-unrelated; got.code != "cancelled" {
+		t.Fatalf("a preview of another file was woken: %+v", got)
+	}
+	if got := <-related; got.code != "" || !got.result.Changed || got.result.Directories != nil {
+		t.Fatalf("preview of the changed file: %+v", got)
+	}
+	if started := p.started.Load(); started != 1 {
+		t.Fatalf("%d streams for four readers", started)
+	}
+}
+
+func TestWatchPoolLogOverflowAsksForARescan(t *testing.T) {
+	p := newWatchPool(time.Minute)
+	defer p.close()
+	p.logEntries = 4
+	root := watchRoot(t)
+	after := baselineCursor(t, p, root)
+	p.mu.Lock()
+	w := p.entries[root]
+	p.mu.Unlock()
+	for i := range 30 {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprint("f", i)), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitForPool(t, "the log to evict past the cursor", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.log.floor > after
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, code := p.wait(ctx, root, "", "", after, nil, true)
+	if code != "" || !result.Changed || !result.Rescan || result.Directories != nil || result.After <= after {
+		t.Fatalf("%+v %q", result, code)
+	}
+	// A cursor the log still covers gets no rescan.
+	current := settle(t, p, root, result.After)
+	short, stop := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer stop()
+	if result, code := p.wait(short, root, "", "", current, nil, true); code != "cancelled" {
+		t.Fatalf("%+v %q", result, code)
+	}
+}
+
+func TestWatchPoolCapEvictsTheOldestIdleStream(t *testing.T) {
+	p := newWatchPool(time.Minute)
+	defer p.close()
+	p.maxStreams = 2
+	first, second, third := watchRoot(t), watchRoot(t), watchRoot(t)
+	baselineCursor(t, p, first)
+	baselineCursor(t, p, second)
+	baselineCursor(t, p, third)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.entries[first] != nil || p.entries[second] == nil || p.entries[third] == nil || p.live != 2 || p.stopped.Load() != 1 {
+		t.Fatalf("entries = %v, live = %d, stopped = %d", p.entries, p.live, p.stopped.Load())
+	}
+}
+
+// A client whose wait is refused ends its watch (the git watch does not retry a
+// "busy" reply), so a pool whose streams are all held exceeds the cap.
+func TestWatchPoolCapNeverRefusesAWaitWhenEveryStreamIsHeld(t *testing.T) {
+	p := newWatchPool(time.Minute)
+	defer p.close()
+	p.maxStreams = 2
+	first, second, third := watchRoot(t), watchRoot(t), watchRoot(t)
+	var held []*watcher
+	for _, root := range []string{first, second} {
+		w, code := p.acquire(root, 0)
+		if code != "" {
+			t.Fatal(code)
+		}
+		held = append(held, w)
+	}
+	result, code := p.wait(context.Background(), third, "", "", 0, nil, false)
+	if code != "" || result.After == 0 {
+		t.Fatalf("%+v %q", result, code)
+	}
+	p.mu.Lock()
+	live := p.live
+	p.mu.Unlock()
+	if live != 3 {
+		t.Fatalf("live = %d", live)
+	}
+	for _, w := range held {
+		p.release(w)
 	}
 }
 
