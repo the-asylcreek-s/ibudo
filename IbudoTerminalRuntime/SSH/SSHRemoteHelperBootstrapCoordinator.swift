@@ -35,71 +35,6 @@ public enum SSHRemoteHelperBootstrapError: Error, Sendable, Equatable {
   case preHandshakeUnavailable
 }
 
-public enum SSHRemoteCapabilityDiagnosticOperation: String, Sendable, CaseIterable {
-  case resolveProfileContract = "resolve_profile_contract"
-  case waitForAuthentication = "wait_for_authentication"
-  case installShellIntegration = "install_shell_integration"
-  case installToolIntegrations = "install_tool_integrations"
-  case probeHelper = "probe_helper"
-  case uploadHelper = "upload_helper"
-  case bootstrapHelper = "bootstrap_helper"
-  case startPrimaryTransport = "start_primary_transport"
-  case startFilesystemTransport = "start_filesystem_transport"
-  case startGitTransport = "start_git_transport"
-  case cleanupHelper = "cleanup_helper"
-  case sessionTransition = "session_transition"
-}
-
-public enum SSHRemoteCapabilityDiagnosticResult: String, Sendable, CaseIterable {
-  case started
-  case succeeded
-  case failed
-  case cancelled
-  case reused
-  case degraded
-  case ended
-}
-
-public struct SSHRemoteCapabilityDiagnosticEvent: Sendable, Equatable {
-  public static let maximumDurationMilliseconds = 300_000
-
-  public let operation: SSHRemoteCapabilityDiagnosticOperation
-  public let role: SSHCapabilityProcessRole?
-  public let state: SSHRemoteCapabilityState
-  public let result: SSHRemoteCapabilityDiagnosticResult
-  public let diagnostic: SSHRemoteCapabilityDiagnostic?
-  public let durationMilliseconds: Int?
-  public let protocolCategory: SSHRemoteCapabilityProtocolCategory?
-  public let helperVersionCategory: SSHRemoteHelperVersionCategory?
-  public let capabilityCount: Int?
-
-  public init(
-    operation: SSHRemoteCapabilityDiagnosticOperation,
-    role: SSHCapabilityProcessRole?,
-    state: SSHRemoteCapabilityState,
-    result: SSHRemoteCapabilityDiagnosticResult,
-    diagnostic: SSHRemoteCapabilityDiagnostic? = nil,
-    durationMilliseconds: Int? = nil,
-    protocolCategory: SSHRemoteCapabilityProtocolCategory? = nil,
-    helperVersionCategory: SSHRemoteHelperVersionCategory? = nil,
-    capabilityCount: Int? = nil
-  ) {
-    self.operation = operation
-    self.role = role
-    self.state = state
-    self.result = result
-    self.diagnostic = diagnostic
-    self.durationMilliseconds = durationMilliseconds.map {
-      min(max($0, 0), Self.maximumDurationMilliseconds)
-    }
-    self.protocolCategory = protocolCategory
-    self.helperVersionCategory = helperVersionCategory
-    self.capabilityCount = capabilityCount.map {
-      min(max($0, 0), SSHRemoteHelperCapability.allCases.count)
-    }
-  }
-}
-
 struct SSHRemoteHelperShellCommand: Sendable, Equatable {
   let text: String
 
@@ -518,7 +453,7 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
           role: request.role,
           state: state,
           result: .succeeded,
-          durationMilliseconds: Self.elapsedMilliseconds(since: start)
+          durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: start)
         ))
       return output
     } catch {
@@ -530,7 +465,7 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
           state: state,
           result: .failed,
           diagnostic: Self.diagnostic(for: error),
-          durationMilliseconds: Self.elapsedMilliseconds(since: start)
+          durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: start)
         ))
       throw error
     }
@@ -552,7 +487,7 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
           role: request.role,
           state: .startingHelper,
           result: .succeeded,
-          durationMilliseconds: Self.elapsedMilliseconds(since: start)
+          durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: start)
         ))
       return handle
     } catch {
@@ -564,7 +499,7 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
           state: .startingHelper,
           result: .failed,
           diagnostic: Self.diagnostic(for: error),
-          durationMilliseconds: Self.elapsedMilliseconds(since: start)
+          durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: start)
         ))
       throw error
     }
@@ -585,20 +520,6 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
     case .invalidLocalManifest: .invalidLocalManifest
     case .unsupportedPlatform: .unsupportedPlatform
     }
-  }
-
-  static func elapsedMilliseconds(since start: ContinuousClock.Instant) -> Int {
-    let components = start.duration(to: .now).components
-    let seconds = max(components.seconds, 0)
-    let milliseconds = seconds.multipliedReportingOverflow(by: 1_000)
-    guard !milliseconds.overflow else {
-      return SSHRemoteCapabilityDiagnosticEvent.maximumDurationMilliseconds
-    }
-    let attoseconds = max(components.attoseconds, 0) / 1_000_000_000_000_000
-    return min(
-      Int(milliseconds.partialValue) + Int(attoseconds),
-      SSHRemoteCapabilityDiagnosticEvent.maximumDurationMilliseconds
-    )
   }
 
   private static func cleanupRequest(expected: SSHRemoteHelperExpectation, nonce: String) throws
@@ -666,7 +587,7 @@ private actor SSHRemoteHelperReadinessContinuation {
           role: .cleanup,
           state: .ready,
           result: .succeeded,
-          durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
+          durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(
             since: start)
         ))
     } catch {
@@ -678,7 +599,7 @@ private actor SSHRemoteHelperReadinessContinuation {
           state: .ready,
           result: .failed,
           diagnostic: SSHRemoteHelperBootstrapCoordinator.diagnostic(for: error),
-          durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
+          durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(
             since: start)
         ))
     }

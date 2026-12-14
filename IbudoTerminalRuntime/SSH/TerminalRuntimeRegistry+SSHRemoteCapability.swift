@@ -353,7 +353,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
           diagnostic: diagnostic,
           durationMilliseconds: result == .started
             ? nil
-            : SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(since: start)))
+            : SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: start)))
     }
     emit(.started)
     do {
@@ -417,7 +417,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
             role: nil,
             state: .evaluating,
             result: .succeeded,
-            durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
+            durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(
               since: resolutionStart)
           ),
           paneContentID: paneContentID,
@@ -433,7 +433,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
             state: .evaluating,
             result: .failed,
             diagnostic: Self.diagnostic(for: error),
-            durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
+            durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(
               since: resolutionStart)
           ),
           paneContentID: paneContentID,

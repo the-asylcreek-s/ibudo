@@ -42,7 +42,7 @@ extension TerminalRuntimeRegistry {
         result: error == nil ? .succeeded : .rejected,
         reason: error.map(RemoteToolDiagnosticLifecycle.reason) ?? .actionCompleted,
         toolKind: action.address.toolKind,
-        durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
+        durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(
           since: started)))
   }
 

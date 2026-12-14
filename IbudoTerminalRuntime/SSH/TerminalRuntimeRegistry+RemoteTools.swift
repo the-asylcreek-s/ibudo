@@ -87,7 +87,7 @@ extension TerminalRuntimeRegistry {
           .init(
             operation: action.method == .selectTmux ? .selectTmux : .openNvim,
             result: .rejected, reason: .staleRegistration, toolKind: action.address.toolKind,
-            durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
+            durationMilliseconds: SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(
               since: started)))
       }
       throw error
