@@ -313,25 +313,3 @@ func waitForFileSearchQuerySnapshot(
   }
   return runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
 }
-
-@MainActor
-extension FilesRuntimeServices {
-  static var localFixture: Self {
-    Self(
-      preview: { await LocalFilePreviewService().load($0) },
-      tree: { await LocalFileTreeService().list($0) },
-      index: { await LocalFileSearchIndexService().rebuild($0) },
-      watch: { await LocalFileWatchService().startWatching($0) }, server: nil)
-  }
-}
-
-extension FilesRuntimeServices {
-  /// The services production assembles: the tree reads through the owner's server.
-  static func serverBackedFixture(server: ServerFilesService) -> Self {
-    Self(
-      preview: { await LocalFilePreviewService().load($0) },
-      tree: { await LocalFileTreeService().list($0) },
-      index: { await LocalFileSearchIndexService().rebuild($0) },
-      watch: { await LocalFileWatchService().startWatching($0) }, server: server)
-  }
-}

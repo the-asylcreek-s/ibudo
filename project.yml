@@ -798,6 +798,7 @@ targets:
           - TerminalMetadataCoordinatorTests.swift
           - TmuxEventForwarderTests.swift
           - TestSupport/EnvironmentSessionPersistenceScheduler.swift
+          - TestSupport/FilesRuntimeServices+Fixtures.swift
           - TestSupport/SSHCredentialOwnerFixture.swift
           - TestSupport/SSHOpenSSHFixture.swift
           - TestSupport/SSHOpenSSHAcceptanceSupport.swift
@@ -1168,6 +1169,7 @@ targets:
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialRuntimeCompositionTests.swift
       - IbudoTests/TestSupport/SSHCredentialOwnerFixture.swift
+      - IbudoTests/TestSupport/FilesRuntimeServices+Fixtures.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TestSupport/TestPasteboard.swift
