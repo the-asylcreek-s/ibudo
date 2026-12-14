@@ -169,9 +169,10 @@ final class LocalServerStreamState: @unchecked Sendable {
     return session
   }
 
-  /// Runs on the socket reader. Ordinary output goes straight to the surface; every other frame,
-  /// and output that changes session state, takes the main actor and finishes before the next
-  /// frame is read, so frames keep their order.
+  /// Runs on the socket reader. Ordinary output goes straight to the surface, and a `busy` flag it
+  /// carries is recorded on the route there; every other frame, and output that changes other
+  /// session state, takes the main actor and finishes before the next frame is read, so frames keep
+  /// their order.
   func ingest(
     _ line: Data, generation expected: Int, filter: LocalServerQueryFilter, epoch: Int,
     workingDirectories: ([String]) -> Void,
@@ -200,8 +201,11 @@ final class LocalServerStreamState: @unchecked Sendable {
     let busy = event["busy"] as? Bool
     let started = (event["pid"] as? Int ?? 0) > 0
     let eligible = route.withLock { route in
-      route.generation == expected && route.receivedSnapshot && route.surfaceAttached
-        && !route.following && (busy == nil || busy == route.busy) && (!started || route.hasStarted)
+      let eligible =
+        route.generation == expected && route.receivedSnapshot && route.surfaceAttached
+        && !route.following && (!started || route.hasStarted)
+      if eligible, let busy { route.busy = busy }
+      return eligible
     }
     guard eligible, let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded)
     else { return false }
