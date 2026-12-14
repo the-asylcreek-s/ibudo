@@ -1,14 +1,9 @@
 import Darwin
 import Foundation
 import GRDB
-import os
 
 public final class AppDatabase: @unchecked Sendable {
   let queue: any DatabaseWriter
-  let fileSearchMembership = OSAllocatedUnfairLock<FileSearchMembership?>(initialState: nil)
-  let fileSearchCleanupRequests = AsyncStream<FileSearchSnapshotCleanup.Scope>.makeStream()
-  /// Set once the root identity columns are seen. Migrations only add them, so it never reverts.
-  let hasFileSearchRootIdentityColumns = OSAllocatedUnfairLock(initialState: false)
 
   private init(queue: any DatabaseWriter) {
     self.queue = queue
@@ -61,17 +56,6 @@ public final class AppDatabase: @unchecked Sendable {
   public func tableExists(_ tableName: String) throws -> Bool {
     try queue.read { db in
       try db.tableExists(tableName)
-    }
-  }
-
-  public func updateFileSearchMembership(from rows: SessionRowSnapshot?) {
-    let membership = rows.map(FileSearchMembership.init)
-    fileSearchMembership.withLock { previous in
-      defer { previous = membership }
-      guard let previous, let membership, previous != membership else { return }
-      for scope in previous.removals(from: membership) {
-        fileSearchCleanupRequests.continuation.yield(scope)
-      }
     }
   }
 

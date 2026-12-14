@@ -34,7 +34,7 @@ extension ForwardedFilesOwnershipTests {
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: root.path)
         .plan(from: rows),
       serverSessionPersistence: ServerSessionPersistence(
-        service: service, revision: "remote", owner: .local(clientDatabase: nil)),
+        service: service, revision: "remote", owner: .local),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     owner.ordinaryTerminalTools?.pollInterval = .milliseconds(50)
     let palette = owner.commandPaletteController

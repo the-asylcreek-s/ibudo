@@ -3,7 +3,6 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
-import IbudoStorage
 import XCTest
 
 @MainActor
@@ -110,9 +109,9 @@ extension FileSearchRuntimeTests {
     await harness.settle(store)
 
     let scanStartRootPaths = await harness.scanStartRootPaths()
-    let writtenStatuses = await harness.writtenStatuses(for: "/workspace")
     XCTAssertEqual(scanStartRootPaths, ["/workspace"])
-    XCTAssertEqual(writtenStatuses, [.queued, .ready(FileSearchIndexSummary(indexedCount: 1))])
+    XCTAssertEqual(
+      store.currentRootSnapshot(for: "tab-1")?.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
   }
 
   func testConcurrentSameRootReconcilesLoadOneStoredSnapshot() async throws {
@@ -194,7 +193,7 @@ extension FileSearchRuntimeTests {
     let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 40_000_000)
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
     let root = try rootIdentity(from: rootContext)
-    harness.storedSnapshotsByIdentity[root] = FileSearchStoredSnapshot(
+    harness.storedSnapshotsByIdentity[root] = FileSearchRetainedSnapshot(
       root: root,
       status: .queued,
       records: []
@@ -338,7 +337,7 @@ extension FileSearchRuntimeTests {
       status: .ready(FileSearchIndexSummary(indexedCount: 1)),
       records: [searchRecord(rootPath: "/workspace/one", path: "/workspace/one/old.swift")]
     )
-    harness.storedSnapshotsByIdentity[secondSearchRoot] = FileSearchStoredSnapshot(
+    harness.storedSnapshotsByIdentity[secondSearchRoot] = FileSearchRetainedSnapshot(
       root: secondSearchRoot,
       status: .ready(FileSearchIndexSummary(indexedCount: 1)),
       records: [try searchRecord(rootPath: "/workspace/two", path: "/workspace/two/current.swift")]
@@ -442,41 +441,7 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(selectedSnapshot.records.map(\.relativePath), ["new.swift"])
   }
 
-  func testQueuedWriteCancellationDoesNotPublishHiddenTabFailure() async throws {
-    let harness = FileSearchRuntimeHarness(statusWriteDelayNanoseconds: 40_000_000)
-    let firstRoot = try fileTreeRootContext(
-      rootPath: "/workspace/one", workspaceTabID: "tab-1", sourcePaneContentID: "pane-1")
-    let secondRoot = try fileTreeRootContext(
-      rootPath: "/workspace/two", workspaceTabID: "tab-2", sourcePaneContentID: "pane-2")
-    harness.storedSnapshots["/workspace/one"] = try storedSnapshot(root: firstRoot, status: .idle)
-    harness.storedSnapshots["/workspace/two"] = try storedSnapshot(
-      root: secondRoot,
-      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
-      records: [searchRecord(rootPath: "/workspace/two", path: "/workspace/two/current.swift")]
-    )
-    let store = harness.store()
-
-    await store.reconcileAndRequestIndex(
-      context: actionContext(
-        workspaceTabID: "tab-1", paneContentID: "pane-1", localCWD: "/workspace/one"),
-      fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
-      liveTabIDs: ["tab-1", "tab-2"]
-    )
-    await harness.waitForStatusWriteStartCount(1)
-    await store.reconcileAndRequestIndex(
-      context: actionContext(
-        workspaceTabID: "tab-2", paneContentID: "pane-2", localCWD: "/workspace/two"),
-      fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
-      liveTabIDs: ["tab-1", "tab-2"]
-    )
-    await harness.settle(store, tabs: ["tab-1", "tab-2"])
-
-    XCTAssertNotEqual(
-      store.currentRootSnapshot(for: "tab-1")?.status, .failed(.failedIndexing, nil))
-    XCTAssertEqual(store.currentRootSnapshot(for: "tab-2")?.root.rootPath, "/workspace/two")
-  }
-
-  func testSameTabRetargetToReadySnapshotCancelsOldScanBeforeStorageWrites() async throws {
+  func testSameTabRetargetToReadySnapshotCancelsOldScan() async throws {
     let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 40_000_000)
     let firstRoot = try fileTreeRootContext(
       rootPath: "/workspace/one", generation: FileTreeContextGeneration(1))
@@ -513,42 +478,7 @@ extension FileSearchRuntimeTests {
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.root.rootPath, "/workspace/two")
     XCTAssertEqual(snapshot.records.map(\.relativePath), ["current.swift"])
-    let replacedRootPaths = await harness.replacedRootPaths()
-    let firstRootStatusWrites = await harness.writtenStatuses(for: "/workspace/one")
-    XCTAssertFalse(replacedRootPaths.contains("/workspace/one"))
-    XCTAssertEqual(firstRootStatusWrites, [.queued])
-  }
-
-  func testCanceledScanDuringQueuedWriteDoesNotInvokeScanner() async throws {
-    let harness = FileSearchRuntimeHarness(statusWriteDelayNanoseconds: 40_000_000)
-    let firstRoot = try fileTreeRootContext(
-      rootPath: "/workspace/one", generation: FileTreeContextGeneration(1))
-    let secondRoot = try fileTreeRootContext(
-      rootPath: "/workspace/two", generation: FileTreeContextGeneration(2))
-    harness.storedSnapshots["/workspace/one"] = try storedSnapshot(root: firstRoot, status: .idle)
-    harness.storedSnapshots["/workspace/two"] = try storedSnapshot(
-      root: secondRoot,
-      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
-      records: [searchRecord(rootPath: "/workspace/two", path: "/workspace/two/current.swift")]
-    )
-    let store = harness.store()
-
-    await store.reconcileAndRequestIndex(
-      context: actionContext(localCWD: "/workspace/one"),
-      fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
-      liveTabIDs: ["tab-1"]
-    )
-    await harness.waitForStatusWriteStartCount(1)
-    await store.reconcileAndRequestIndex(
-      context: actionContext(localCWD: "/workspace/two"),
-      fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
-      liveTabIDs: ["tab-1"]
-    )
-    await harness.settle(store)
-
-    let scanStartRootPaths = await harness.scanStartRootPaths()
-    XCTAssertEqual(scanStartRootPaths, [])
-    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.root.rootPath, "/workspace/two")
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
   }
 
   func testCanceledQueryFailureDoesNotPublishHiddenTabFailure() async throws {
@@ -589,100 +519,4 @@ extension FileSearchRuntimeTests {
     XCTAssertNotEqual(store.currentRootSnapshot(for: "tab-1")?.status, .failed(.failedQuery, nil))
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-2")?.root.rootPath, "/workspace/two")
   }
-
-  func testRetargetAfterRecordReplaceSkipsFinalStaleStatusWrite() async throws {
-    let harness = FileSearchRuntimeHarness()
-    harness.suspendReplaceAfterWrite = true
-    let firstRoot = try fileTreeRootContext(
-      rootPath: "/workspace/one", generation: FileTreeContextGeneration(1))
-    let secondRoot = try fileTreeRootContext(
-      rootPath: "/workspace/two", generation: FileTreeContextGeneration(2))
-    harness.storedSnapshots["/workspace/one"] = try storedSnapshot(root: firstRoot, status: .idle)
-    harness.storedSnapshots["/workspace/two"] = try storedSnapshot(
-      root: secondRoot,
-      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
-      records: [searchRecord(rootPath: "/workspace/two", path: "/workspace/two/current.swift")]
-    )
-    harness.rebuildResults["/workspace/one"] = try indexResult(
-      root: firstRoot,
-      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
-      records: [searchRecord(rootPath: "/workspace/one", path: "/workspace/one/stale.swift")]
-    )
-    let store = harness.store()
-
-    await store.reconcileAndRequestIndex(
-      context: actionContext(localCWD: "/workspace/one"),
-      fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
-      liveTabIDs: ["tab-1"]
-    )
-    do {
-      try await harness.waitForReplacePostWriteStart()
-    } catch {
-      harness.releaseReplaceAfterWrite()
-      throw error
-    }
-    let replacedRootPathsBeforeRetarget = await harness.replacedRootPaths()
-    XCTAssertEqual(replacedRootPathsBeforeRetarget, ["/workspace/one"])
-    let releaseTask = Task.detached {
-      defer { harness.releaseReplaceAfterWrite() }
-      try await harness.waitForRootInvalidationStart()
-      harness.releaseReplaceAfterWrite()
-      try await harness.waitForReplaceCompletion()
-    }
-    await store.reconcileAndRequestIndex(
-      context: actionContext(localCWD: "/workspace/two"),
-      fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
-      liveTabIDs: ["tab-1"]
-    )
-    try await releaseTask.value
-    try await harness.waitForStaleResultDiscard()
-
-    let firstRootStatusWrites = await harness.writtenStatuses(for: "/workspace/one")
-    XCTAssertEqual(firstRootStatusWrites, [.queued])
-    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.root.rootPath, "/workspace/two")
-  }
-
-  func testRetargetDuringFinalStatusWriteDoesNotPersistStaleReadyStatus() async throws {
-    let harness = FileSearchRuntimeHarness()
-    let firstRoot = try fileTreeRootContext(
-      rootPath: "/workspace/one", generation: FileTreeContextGeneration(1))
-    let secondRoot = try fileTreeRootContext(
-      rootPath: "/workspace/two", generation: FileTreeContextGeneration(2))
-    harness.storedSnapshots["/workspace/one"] = try storedSnapshot(root: firstRoot, status: .idle)
-    harness.storedSnapshots["/workspace/two"] = try storedSnapshot(
-      root: secondRoot,
-      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
-      records: [searchRecord(rootPath: "/workspace/two", path: "/workspace/two/current.swift")]
-    )
-    harness.rebuildResults["/workspace/one"] = try indexResult(
-      root: firstRoot,
-      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
-      records: [searchRecord(rootPath: "/workspace/one", path: "/workspace/one/stale.swift")]
-    )
-    harness.suspendStatusWrite(
-      rootPath: "/workspace/one",
-      status: .ready(FileSearchIndexSummary(indexedCount: 1))
-    )
-    let store = harness.store()
-
-    await store.reconcileAndRequestIndex(
-      context: actionContext(localCWD: "/workspace/one"),
-      fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
-      liveTabIDs: ["tab-1"]
-    )
-    try await harness.waitForSuspendedStatusWriteStart()
-    await store.reconcileAndRequestIndex(
-      context: actionContext(localCWD: "/workspace/two"),
-      fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
-      liveTabIDs: ["tab-1"]
-    )
-    harness.releaseSuspendedStatusWrite()
-    try await harness.waitForSuspendedStatusWriteCompletion()
-    try await harness.waitForStaleResultDiscard()
-
-    let firstRootStatusWrites = await harness.writtenStatuses(for: "/workspace/one")
-    XCTAssertEqual(firstRootStatusWrites, [.queued])
-    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.root.rootPath, "/workspace/two")
-  }
-
 }

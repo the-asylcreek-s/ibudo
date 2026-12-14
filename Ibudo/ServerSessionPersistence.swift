@@ -10,7 +10,7 @@ import Observation
 @Observable
 final class ServerSessionPersistence {
   enum Owner {
-    case local(clientDatabase: AppDatabase?)
+    case local
     case forwarded(onWriteFailure: (Error) -> Void)
   }
 
@@ -51,7 +51,6 @@ final class ServerSessionPersistence {
     if let committedRows {
       observedShared = try? SharedSessionRows(committedRows)
     }
-    updateFileSearchMembership(committedRows)
   }
 
   var sharedComposerComments: SharedComposerComments {
@@ -96,7 +95,6 @@ final class ServerSessionPersistence {
     metadata = loaded.value.metadata
     applyMetadata(metadata)
     observedShared = try? SharedSessionRows(loaded.value.snapshot.storageRows)
-    updateFileSearchMembership(loaded.value.snapshot.storageRows)
     // A resume sends no snapshot, so the read seeds the mirror here. A read whose revision is not
     // the one the store holds (after a failed reset) takes the snapshot path, which installs it.
     var resumeAfter: UInt64?
@@ -206,7 +204,6 @@ final class ServerSessionPersistence {
       } else {
         observedShared = rebuilt
       }
-      updateFileSearchMembership(of: next)
       if !result.panes.inserted.isEmpty { applyMetadata(metadata) }
       coordinator.markViewStateDirty()
       return .proceed
@@ -242,7 +239,6 @@ final class ServerSessionPersistence {
     stopObservingLayout()
     switch owner {
     case .local:
-      updateFileSearchMembership(nil)
       let isFirstFailure = !failed
       failed = true
       if isFirstFailure { onLocalFailure?() }
@@ -331,8 +327,6 @@ final class ServerSessionPersistence {
     let loaded = try await service.read().value
     let reply = try await LocalTerminalServer.resetSession(service, current: loaded)
     revision = reply.sessionRevision
-    updateFileSearchMembership(
-      SessionRowSnapshot(windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .now))
     return loaded.lineage
   }
 
@@ -352,19 +346,5 @@ final class ServerSessionPersistence {
     observedShared = shared
     self.revision = revision
     layoutInstallCount += 1
-    updateFileSearchMembership(rows)
-  }
-
-  private func updateFileSearchMembership(of mirror: SessionRowMirror) {
-    // The forwarded owner has no membership to keep, so it does not build the rows.
-    if case .local(let clientDatabase?) = owner {
-      clientDatabase.updateFileSearchMembership(from: mirror.snapshot)
-    }
-  }
-
-  private func updateFileSearchMembership(_ rows: SessionRowSnapshot?) {
-    if case .local(let clientDatabase) = owner {
-      clientDatabase?.updateFileSearchMembership(from: rows)
-    }
   }
 }

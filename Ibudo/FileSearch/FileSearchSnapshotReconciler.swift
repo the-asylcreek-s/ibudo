@@ -6,21 +6,7 @@ import IbudoServices
 import IbudoStorage
 
 typealias FileSearchRuntimeSnapshotLoader =
-  @Sendable (FileTreeRootContext, Int) async throws -> FileSearchStoredSnapshot
-typealias FileSearchRuntimeStatusWriter =
-  @Sendable (FileSearchRootIdentity, FileSearchIndexStatus) throws -> Void
-typealias FileSearchRuntimeRecordReplacer =
-  @Sendable (FileSearchRootIdentity, [FileSearchRecord]) throws -> Void
-typealias FileSearchRuntimeStatusWriteGateObserver =
-  @Sendable (FileSearchRootIdentity, FileSearchIndexStatus) async throws -> Void
-typealias FileSearchRuntimeRecordReplaceGateObserver =
-  @Sendable (FileSearchRootIdentity, [FileSearchRecord]) async throws -> Void
-typealias FileSearchRuntimeRootInvalidationGateObserver =
-  @Sendable (FileSearchRootIdentity) -> Void
-typealias FileSearchRuntimeRootClearer =
-  @Sendable (FileSearchRootIdentity) throws -> Void
-typealias FileSearchRuntimeStaleMarker =
-  @Sendable (FileSearchRootIdentity, String) async throws -> Void
+  @Sendable (FileTreeRootContext) async -> FileSearchRetainedSnapshot?
 typealias FileSearchRuntimeIndexer =
   @Sendable (LocalFileSearchIndexRequest) async -> LocalFileSearchIndexResult
 typealias FileSearchRuntimeCachedSearcher =
@@ -88,11 +74,6 @@ final class FileSearchSnapshotReconciler {
     let actionContext: ActionContextSnapshot?
   }
 
-  struct ActiveRebuild: Sendable {
-    let prepared: PreparedRebuild
-    let storageEpoch: Int
-  }
-
   struct Target: Hashable, Sendable {
     let workspaceID: WorkspaceID
     let workspaceTabID: WorkspaceTabID
@@ -131,8 +112,7 @@ final class FileSearchSnapshotReconciler {
   }
 
   enum LoadResult {
-    case loaded(ActiveLoad, FileSearchStoredSnapshot)
-    case failed(FileSearchRootIdentity)
+    case loaded(ActiveLoad, FileSearchRetainedSnapshot)
     case stale(FileSearchRootIdentity?)
   }
 
@@ -148,12 +128,9 @@ final class FileSearchSnapshotReconciler {
     case loaded(Target)
   }
 
-  private let loadSnapshot: FileSearchRuntimeSnapshotLoader
+  private let loadSnapshot: @MainActor (FileTreeRootContext) async -> FileSearchRetainedSnapshot?
   private let rebuildDependencies: FileSearchRebuildDependencies
-  private let rootInvalidationWillEnterGate: FileSearchRuntimeRootInvalidationGateObserver
-  private let clearRoot: FileSearchRuntimeRootClearer
   private let traceRecorder: RuntimeTraceRecorder?
-  private let storageGate: FileSearchRuntimeStorageGate
   private var states: [WorkspaceTabID: State] = [:]
   private var scanTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
   private var activeRebuilds: [WorkspaceTabID: PreparedRebuild] = [:]
@@ -162,30 +139,13 @@ final class FileSearchSnapshotReconciler {
   private var nextRebuildToken = 0
 
   init(
-    loadSnapshot: @escaping FileSearchRuntimeSnapshotLoader,
-    writeStatus: @escaping FileSearchRuntimeStatusWriter,
-    replaceRecords: @escaping FileSearchRuntimeRecordReplacer,
-    statusWriteWillEnterGate: @escaping FileSearchRuntimeStatusWriteGateObserver,
-    recordReplaceWillEnterGate: @escaping FileSearchRuntimeRecordReplaceGateObserver,
-    rootInvalidationWillEnterGate: @escaping FileSearchRuntimeRootInvalidationGateObserver,
-    clearRoot: @escaping FileSearchRuntimeRootClearer,
+    loadSnapshot: @escaping @MainActor (FileTreeRootContext) async -> FileSearchRetainedSnapshot?,
     rebuildIndex: @escaping FileSearchRuntimeIndexer,
     traceRecorder: RuntimeTraceRecorder?
   ) {
-    let storageGate = FileSearchRuntimeStorageGate()
     self.loadSnapshot = loadSnapshot
-    self.rebuildDependencies = FileSearchRebuildDependencies(
-      writeStatus: writeStatus,
-      replaceRecords: replaceRecords,
-      statusWriteWillEnterGate: statusWriteWillEnterGate,
-      recordReplaceWillEnterGate: recordReplaceWillEnterGate,
-      rebuildIndex: rebuildIndex,
-      storageGate: storageGate
-    )
-    self.rootInvalidationWillEnterGate = rootInvalidationWillEnterGate
-    self.clearRoot = clearRoot
+    self.rebuildDependencies = FileSearchRebuildDependencies(rebuildIndex: rebuildIndex)
     self.traceRecorder = traceRecorder
-    self.storageGate = storageGate
   }
 
   func prepare(
@@ -255,28 +215,9 @@ final class FileSearchSnapshotReconciler {
     selectedWorkspaceTabID: WorkspaceTabID?,
     acceptsActivatedRoot: @MainActor () -> Bool
   ) async -> LoadResult {
-    let snapshot: FileSearchStoredSnapshot
-    do {
-      snapshot = try await loadSnapshot(
-        load.rootContext,
-        FileSearchPolicy.defaultScannerRecordLimit
-      )
-    } catch {
-      guard isCurrent(load, selectedWorkspaceTabID: selectedWorkspaceTabID),
-        acceptsActivatedRoot()
-      else {
-        load.span?.cancel(
-          attributes: ["reconciliation.disposition": .string("stale_discarded")]
-        )
-        return .stale(rootIdentity(for: load.rootContext))
-      }
-      states[load.target.workspaceTabID] = nil
-      load.span?.fail(
-        error: error,
-        attributes: ["reconciliation.disposition": .string("failed")]
-      )
-      return .failed(load.activatedRoot)
-    }
+    let snapshot =
+      await loadSnapshot(load.rootContext)
+      ?? FileSearchRetainedSnapshot(root: load.activatedRoot, status: .idle, records: [])
 
     guard isCurrent(load, selectedWorkspaceTabID: selectedWorkspaceTabID),
       acceptsActivatedRoot()
@@ -350,11 +291,7 @@ final class FileSearchSnapshotReconciler {
     }
   }
 
-  func cancel(tabID: WorkspaceTabID, invalidating root: FileSearchRootIdentity?) {
-    if let root {
-      rootInvalidationWillEnterGate(root)
-      storageGate.invalidate(root: root)
-    }
+  func cancel(tabID: WorkspaceTabID) {
     scanTasks[tabID]?.cancel()
     scanTasks[tabID] = nil
     activeRebuilds[tabID] = nil
@@ -366,14 +303,6 @@ final class FileSearchSnapshotReconciler {
     states = [:]
     scanTasks = [:]
     activeRebuilds = [:]
-  }
-
-  func invalidateStorage(for root: FileSearchRootIdentity) {
-    storageGate.invalidate(root: root)
-  }
-
-  func resetStorage(for root: FileSearchRootIdentity) throws {
-    try storageGate.reset(root: root, clearRoot: clearRoot)
   }
 
   func prepareRebuild(
@@ -393,25 +322,17 @@ final class FileSearchSnapshotReconciler {
     return rebuild
   }
 
-  func activateStorage(for rebuild: PreparedRebuild) -> ActiveRebuild {
-    ActiveRebuild(
-      prepared: rebuild,
-      storageEpoch: storageGate.invalidateAndReturnEpoch(root: rebuild.root)
-    )
-  }
-
   func startRebuild(
-    _ rebuild: ActiveRebuild,
+    _ rebuild: PreparedRebuild,
     state: FileSearchRebuildStateContext
   ) {
     let operation = FileSearchRebuildOperation(
-      root: rebuild.prepared.root,
-      token: rebuild.prepared.token,
-      storageEpoch: rebuild.storageEpoch,
-      actionID: rebuild.prepared.actionID,
-      actionContext: rebuild.prepared.actionContext
+      root: rebuild.root,
+      token: rebuild.token,
+      actionID: rebuild.actionID,
+      actionContext: rebuild.actionContext
     )
-    scanTasks[rebuild.prepared.root.workspaceTabID] = FileSearchRebuildCoordinator(
+    scanTasks[rebuild.root.workspaceTabID] = FileSearchRebuildCoordinator(
       operation: operation,
       dependencies: rebuildDependencies,
       state: state

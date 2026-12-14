@@ -3,107 +3,16 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
-import IbudoStorage
-
-final class FileSearchRuntimeStorageGate: @unchecked Sendable {
-  private let lock = NSLock()
-  private var rootInvalidationEpochs: [FileSearchRootInvalidationKey: Int] = [:]
-
-  func currentEpoch(for root: FileSearchRootIdentity) -> Int {
-    lock.withLock {
-      rootInvalidationEpochs[FileSearchRootInvalidationKey(root: root), default: 0]
-    }
-  }
-
-  func reset(root: FileSearchRootIdentity, clearRoot: (FileSearchRootIdentity) throws -> Void)
-    throws
-  {
-    try lock.withLock {
-      let key = FileSearchRootInvalidationKey(root: root)
-      try clearRoot(root)
-      rootInvalidationEpochs[key, default: 0] += 1
-    }
-  }
-
-  func invalidate(root: FileSearchRootIdentity) {
-    lock.withLock {
-      let key = FileSearchRootInvalidationKey(root: root)
-      rootInvalidationEpochs[key, default: 0] += 1
-    }
-  }
-
-  func invalidateAndReturnEpoch(root: FileSearchRootIdentity) -> Int {
-    lock.withLock {
-      let key = FileSearchRootInvalidationKey(root: root)
-      rootInvalidationEpochs[key, default: 0] += 1
-      return rootInvalidationEpochs[key, default: 0]
-    }
-  }
-
-  func writeStatusIfCurrent(
-    root: FileSearchRootIdentity,
-    epoch: Int,
-    status: FileSearchIndexStatus,
-    writer: (FileSearchRootIdentity, FileSearchIndexStatus) throws -> Void
-  ) throws -> Bool {
-    try lock.withLock {
-      guard rootInvalidationEpochs[FileSearchRootInvalidationKey(root: root), default: 0] == epoch
-      else {
-        return false
-      }
-      try writer(root, status)
-      return true
-    }
-  }
-
-  func replaceRecordsIfCurrent(
-    root: FileSearchRootIdentity,
-    epoch: Int,
-    records: [FileSearchRecord],
-    replacer: (FileSearchRootIdentity, [FileSearchRecord]) throws -> Void
-  ) throws -> Bool {
-    try lock.withLock {
-      guard rootInvalidationEpochs[FileSearchRootInvalidationKey(root: root), default: 0] == epoch
-      else {
-        return false
-      }
-      try replacer(root, records)
-      return true
-    }
-  }
-}
-
-private struct FileSearchRootInvalidationKey: Hashable, Sendable {
-  let workspaceID: WorkspaceID
-  let workspaceTabID: WorkspaceTabID
-  let rootPath: String
-  let sourcePaneContentID: PaneContentID
-  let rootGeneration: FileTreeContextGeneration
-
-  init(root: FileSearchRootIdentity) {
-    workspaceID = root.workspaceID
-    workspaceTabID = root.workspaceTabID
-    rootPath = root.rootPath
-    sourcePaneContentID = root.sourcePaneContentID
-    rootGeneration = root.rootGeneration
-  }
-}
 
 struct FileSearchRebuildOperation: Sendable {
   let root: FileSearchRootIdentity
   let token: Int
-  let storageEpoch: Int
   let actionID: ActionID?
   let actionContext: ActionContextSnapshot?
 }
 
 struct FileSearchRebuildDependencies: Sendable {
-  let writeStatus: FileSearchRuntimeStatusWriter
-  let replaceRecords: FileSearchRuntimeRecordReplacer
-  let statusWriteWillEnterGate: FileSearchRuntimeStatusWriteGateObserver
-  let recordReplaceWillEnterGate: FileSearchRuntimeRecordReplaceGateObserver
   let rebuildIndex: FileSearchRuntimeIndexer
-  let storageGate: FileSearchRuntimeStorageGate
 }
 
 struct FileSearchRebuildAppliedState: Sendable {
@@ -139,9 +48,6 @@ struct FileSearchRebuildCoordinator: Sendable {
   }
 
   private func execute() async {
-    guard await writeQueuedStatus() else {
-      return
-    }
     guard await beginIndexing() else {
       return
     }
@@ -152,50 +58,7 @@ struct FileSearchRebuildCoordinator: Sendable {
     guard await validate(result) else {
       return
     }
-    guard await persist(result) else {
-      return
-    }
     await publish(result)
-  }
-
-  private func writeQueuedStatus() async -> Bool {
-    do {
-      guard try await writeStatusIfCurrent(.queued) else {
-        await recordFailure(
-          message: "File search rebuild was canceled before writing queued status.",
-          diagnosticCode: "file_search_rebuild_canceled"
-        )
-        return false
-      }
-      return true
-    } catch {
-      if Task.isCancelled {
-        await rejectCanceled(message: "File search rebuild was canceled.")
-      } else {
-        await rejectQueuedStatusError(error)
-      }
-      return false
-    }
-  }
-
-  private func rejectQueuedStatusError(_ error: Error) async {
-    await MainActor.run {
-      guard state.acceptsActiveRoot(operation.root) else {
-        traceStaleDiscard()
-        state.recordFailure(
-          operation,
-          "File search rebuild target became stale.",
-          "file_search_rebuild_stale"
-        )
-        return
-      }
-      _ = state.applyIndexResult(
-        operation.root,
-        .failed(.failedIndexing, nil),
-        []
-      )
-      state.recordFailure(operation, error.localizedDescription, "file_search_rebuild_failed")
-    }
   }
 
   private func beginIndexing() async -> Bool {
@@ -228,83 +91,17 @@ struct FileSearchRebuildCoordinator: Sendable {
       state.acceptsActiveRoot(operation.root)
     }
     guard stillCurrent else {
-      await rejectStale(traceDiscard: true)
-      return false
-    }
-    return true
-  }
-
-  private func persist(_ result: LocalFileSearchIndexResult) async -> Bool {
-    if isSuccessfulIndexStatus(result.status) {
-      return await persistSuccessful(result)
-    }
-    return await persistFailed(result)
-  }
-
-  private func persistSuccessful(_ result: LocalFileSearchIndexResult) async -> Bool {
-    do {
-      try await dependencies.recordReplaceWillEnterGate(operation.root, result.records)
-      guard
-        try dependencies.storageGate.replaceRecordsIfCurrent(
-          root: operation.root,
-          epoch: operation.storageEpoch,
-          records: result.records,
-          replacer: dependencies.replaceRecords
-        )
-      else {
-        await rejectStale(traceDiscard: false)
-        return false
-      }
-      guard !Task.isCancelled else {
-        await rejectCanceled(message: "File search rebuild was canceled.")
-        return false
-      }
-      let stillCurrentAfterReplace = await MainActor.run {
-        state.acceptsActiveRoot(operation.root)
-      }
-      guard stillCurrentAfterReplace else {
-        await rejectStale(traceDiscard: true)
-        return false
-      }
-      guard try await writeStatusIfCurrent(result.status) else {
-        await rejectStale(traceDiscard: false)
-        return false
-      }
-      return true
-    } catch {
-      guard !Task.isCancelled else {
-        await rejectCanceled(message: "File search rebuild was canceled.")
-        return false
-      }
-      await rejectSuccessfulPersistenceError(error, result: result)
-      return false
-    }
-  }
-
-  private func rejectSuccessfulPersistenceError(
-    _ error: Error,
-    result: LocalFileSearchIndexResult
-  ) async {
-    await MainActor.run {
-      _ = state.applyIndexResult(
-        operation.root,
-        .failed(.failedIndexing, result.summary),
-        []
-      )
-      state.trace("file.search.index_failed", operation.root, .failed)
-      state.recordFailure(operation, error.localizedDescription, "file_search_rebuild_failed")
-    }
-  }
-
-  private func persistFailed(_ result: LocalFileSearchIndexResult) async -> Bool {
-    guard (try? await writeStatusIfCurrent(result.status)) == true else {
-      await rejectStale(traceDiscard: false)
+      await rejectStale()
       return false
     }
     return true
   }
 
   private func publish(_ result: LocalFileSearchIndexResult) async {
+    guard !Task.isCancelled else {
+      await rejectCanceled(message: "File search rebuild was canceled.")
+      return
+    }
     await MainActor.run {
       guard
         let appliedState = state.applyIndexResult(
@@ -338,40 +135,6 @@ struct FileSearchRebuildCoordinator: Sendable {
     }
   }
 
-  private func writeStatusIfCurrent(_ status: FileSearchIndexStatus) async throws -> Bool {
-    let canWrite = await MainActor.run {
-      guard state.acceptsActiveRoot(operation.root) else {
-        traceStaleDiscard()
-        return false
-      }
-      return true
-    }
-    guard canWrite else {
-      return false
-    }
-    try await dependencies.statusWriteWillEnterGate(operation.root, status)
-    guard
-      try dependencies.storageGate.writeStatusIfCurrent(
-        root: operation.root,
-        epoch: operation.storageEpoch,
-        status: status,
-        writer: dependencies.writeStatus
-      )
-    else {
-      await MainActor.run {
-        traceStaleDiscard()
-      }
-      return false
-    }
-    return await MainActor.run {
-      guard state.acceptsActiveRoot(operation.root) else {
-        traceStaleDiscard()
-        return false
-      }
-      return true
-    }
-  }
-
   private func rejectCanceled(message: String) async {
     await MainActor.run {
       traceStaleDiscard()
@@ -379,22 +142,14 @@ struct FileSearchRebuildCoordinator: Sendable {
     }
   }
 
-  private func rejectStale(traceDiscard: Bool) async {
+  private func rejectStale() async {
     await MainActor.run {
-      if traceDiscard {
-        traceStaleDiscard()
-      }
+      traceStaleDiscard()
       state.recordFailure(
         operation,
         "File search rebuild target became stale.",
         "file_search_rebuild_stale"
       )
-    }
-  }
-
-  private func recordFailure(message: String?, diagnosticCode: String) async {
-    await MainActor.run {
-      state.recordFailure(operation, message, diagnosticCode)
     }
   }
 

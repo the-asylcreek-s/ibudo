@@ -4,7 +4,6 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
-import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
@@ -491,7 +490,6 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
           loader: { await FilesRuntimeServices.localFixture.preview($0) }, traceRecorder: nil),
         fileTreeRuntimeStore: store,
         fileSearchRuntimeStore: FileSearchRuntimeStore(
-          indexStore: FileSearchIndexStore(database: try StorageTestFixture.migratedDatabase()),
           rebuildIndex: FilesRuntimeServices.localFixture.index, traceRecorder: nil),
         fileWatchRefreshCoordinator: FileWatchRefreshCoordinator(
           startWatching: { _ in fatalError("Remote trees are not watched") },
