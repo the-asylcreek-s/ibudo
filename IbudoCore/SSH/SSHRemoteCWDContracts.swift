@@ -97,8 +97,7 @@ public struct SSHRemoteCWDSnapshot: Sendable, Equatable {
     guard report.validationError == nil else { return nil }
     self.init(
       event: SSHRemoteCWDReducerEvent(
-        authentication: .authenticated, report: report, paneContentID: paneContentID,
-        processGeneration: processGeneration,
+        report: report, paneContentID: paneContentID, processGeneration: processGeneration,
         capabilityConnectionGeneration: capabilityConnectionGeneration,
         remoteCapabilitySessionID: remoteCapabilitySessionID, launchIdentity: launchIdentity))
   }
@@ -118,13 +117,7 @@ public struct SSHRemoteCWDSnapshot: Sendable, Equatable {
   }
 }
 
-public enum SSHRemoteCWDReportAuthentication: Sendable, Equatable {
-  case authenticated
-  case unauthenticatedOrStale
-}
-
 public struct SSHRemoteCWDReducerEvent: Sendable, Equatable {
-  public let authentication: SSHRemoteCWDReportAuthentication
   public let report: SSHRemoteCWDReportInput
   public let paneContentID: PaneContentID
   public let processGeneration: SSHProcessGeneration
@@ -133,7 +126,6 @@ public struct SSHRemoteCWDReducerEvent: Sendable, Equatable {
   public let launchIdentity: SSHPaneLaunchIdentity
 
   public init(
-    authentication: SSHRemoteCWDReportAuthentication,
     report: SSHRemoteCWDReportInput,
     paneContentID: PaneContentID,
     processGeneration: SSHProcessGeneration,
@@ -141,7 +133,6 @@ public struct SSHRemoteCWDReducerEvent: Sendable, Equatable {
     remoteCapabilitySessionID: String,
     launchIdentity: SSHPaneLaunchIdentity
   ) {
-    self.authentication = authentication
     self.report = report
     self.paneContentID = paneContentID
     self.processGeneration = processGeneration

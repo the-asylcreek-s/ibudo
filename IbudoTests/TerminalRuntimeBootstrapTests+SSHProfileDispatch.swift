@@ -25,6 +25,12 @@ extension TerminalRuntimeBootstrapTests {
     guard case .created(let paneID) = runtime.workspaceTabStore.createSSHTerminalPane(
       launchIdentity: try SSHPaneLaunchIdentity(profile: profile))
     else { return XCTFail("Expected profile pane") }
+    let resource = managedSSHTestResource(for: paneID, profileID: profile.id)
+    var pane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == paneID })
+    pane.sshTerminalContext?.serverResource = resource
+    _ = runtime.workspaceTabStore.replacePaneContent(
+      paneID, with: pane, in: runtime.workspaceTabStore.selectedTabID)
     projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry)
@@ -35,8 +41,7 @@ extension TerminalRuntimeBootstrapTests {
     })
     for _ in 0..<3 {
       let progress = SSHStartupProgress(
-        paneContentID: paneID, processGeneration: SSHProcessGeneration(),
-        capabilityGeneration: SSHCapabilityConnectionGeneration())
+        paneContentID: paneID, managed: try managedSSHTestSnapshot("accepted", resource: resource))
       runtime.terminalRuntimeRegistry.sshStartupProgressHandler?(paneID, progress)
       XCTAssertEqual(
         runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == paneID }?

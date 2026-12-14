@@ -124,9 +124,6 @@ extension TerminalRuntimeBootstrap {
     copyAllowedValue(
       from: event, key: "ssh_startup_reason",
       allowed: Set(SSHStartupDiagnosticReason.allCases.map(\.rawValue)), into: &attributes)
-    copyBoundedInteger(
-      from: event, key: "ssh_startup_elapsed_ms",
-      maximum: SSHStartupDiagnostic.maximumElapsedMilliseconds, into: &attributes)
     return attributes
   }
 
@@ -257,14 +254,6 @@ extension TerminalRuntimeBootstrap {
     case "terminal.ssh.remote_files_operation"
     where event.metadataAttributes["files_result"] != "success":
       .failed
-    case "terminal.ssh.startup_transition"
-    where event.metadataAttributes["ssh_startup_reason"] == "connection_cancelled":
-      .cancelled
-    case "terminal.ssh.startup_transition"
-    where [
-      "connection_failed", "remote_services_unavailable", "remote_services_degraded",
-    ].contains(event.metadataAttributes["ssh_startup_reason"] ?? ""):
-      .failed
     case "terminal.ssh.remote_capability_operation"
     where event.metadataAttributes["ssh_capability_result"] == "cancelled":
       .cancelled
@@ -297,61 +286,9 @@ extension TerminalRuntimeBootstrap {
         spanContext: spanContext,
         activityEventStore: activityEventStore
       )
-    case "terminal.ssh.startup_transition":
-      recordSSHStartupActivity(
-        event,
-        spanContext: spanContext,
-        activityEventStore: activityEventStore
-      )
     default:
       return
     }
-  }
-
-  private static func recordSSHStartupActivity(
-    _ event: TerminalRuntimeTraceEvent,
-    spanContext: RuntimeTraceContext,
-    activityEventStore: any ActivityEventSink
-  ) {
-    let attributes = sshStartupTraceAttributes(for: event)
-    guard let phase = attributes["ssh_startup_phase"],
-      let reason = attributes["ssh_startup_reason"]
-    else { return }
-
-    let summary: String
-    switch (phase, reason) {
-    case (SSHStartupDiagnosticPhase.stopped.rawValue,
-      SSHStartupDiagnosticReason.remoteServicesUnavailable.rawValue):
-      summary = "SSH remote services are unavailable"
-    case (SSHStartupDiagnosticPhase.stopped.rawValue,
-      SSHStartupDiagnosticReason.remoteServicesDegraded.rawValue):
-      summary = "SSH remote services degraded"
-    default:
-      return
-    }
-
-    try? activityEventStore.submit(
-      ActivityEventDraft(
-        category: .ssh,
-        eventType: "ssh.startup.warning",
-        severity: .warning,
-        status: .failed,
-        summary: summary,
-        diagnosticCode: reason,
-        recovery: .retryable,
-        durationMS: attributes["ssh_startup_elapsed_ms"].flatMap(Int.init),
-        context: ActivityEventContext(
-          workspaceTabID: event.workspaceTabID,
-          paneID: event.paneContentID,
-          paneKind: .sshTerminal,
-          scopeType: .pane,
-          scopeID: event.paneContentID.rawValue
-        ),
-        metadata: ["ssh_startup_phase": .string(phase), "ssh_startup_reason": .string(reason)],
-        traceID: spanContext.traceID,
-        spanID: spanContext.spanID
-      )
-    )
   }
 
   private static func recordTerminalSurfaceFailureActivity(

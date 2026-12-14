@@ -21,7 +21,7 @@ func terminalHostView(
     if let sshContext, case .profile = sshContext.launchIdentity,
       sshContext.serverResource == nil
         || (sshContext.processState == .launchFailed
-          && sshContext.startupProgress?.isManaged != true
+          && sshContext.startupProgress == nil
           && registry.sshProcessSnapshot(for: paneContentID) == nil)
     {
       // Owner lookup can fail before a viewer exists, leaving no adapter host to show recovery.
