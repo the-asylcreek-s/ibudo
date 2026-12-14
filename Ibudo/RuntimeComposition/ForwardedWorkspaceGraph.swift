@@ -651,7 +651,7 @@ final class ForwardedWorkspaceGraph {
     if next == nil {
       managed.cancelPreparations()
       for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
-      where pane.kind == .sshTerminal && terminalRuntimeRegistry.managedSSHResource(for: pane.id) != nil {
+      where pane.kind == .sshTerminal && terminalRuntimeRegistry.hasLiveEntry(pane.id) {
         terminalRuntimeRegistry.destroy(pane.id)
       }
     }
