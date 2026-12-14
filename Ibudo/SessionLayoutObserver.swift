@@ -80,8 +80,13 @@ extension IbudoRuntime {
       workspaceStore: workspaceStore,
       planner: SessionRestorePlanner(
         defaultTerminalCWD: defaultTerminalCWD, usesReportedCWDForRelaunch: false))
+    var makeResumedSource: (@MainActor (ServerIdentity, UInt64) -> SessionEventSource)?
+    if streamSource == nil {
+      makeResumedSource = { SessionEventSource(connection.sessionStream(identity: $0, resumeAfter: $1)) }
+    }
     return SessionStreamBinding(
       makeSource: streamSource ?? { SessionEventSource(connection.sessionStream(identity: identity)) },
+      makeResumedSource: makeResumedSource,
       applier: applier,
       apply: { [weak self, weak projection] batch in
         guard let self, let projection else { return .stale }

@@ -16,9 +16,16 @@ final class StreamSources {
   typealias Continuation = AsyncThrowingStream<ServerSessionEvent, Error>.Continuation
   private(set) var continuations: [Continuation] = []
   private(set) var commands: [ServerSessionCommands] = []
+  /// The `(identity, after)` of every source made to resume from a read's sequence.
+  private(set) var resumed: [(identity: ServerIdentity, after: UInt64)] = []
   private let stopCount = OSAllocatedUnfairLock(initialState: 0)
   var count: Int { continuations.count }
   var stops: Int { stopCount.withLock { $0 } }
+
+  func makeResumed(_ identity: ServerIdentity, _ after: UInt64) -> SessionEventSource {
+    resumed.append((identity, after))
+    return make()
+  }
 
   func make() -> SessionEventSource {
     let (events, continuation) = AsyncThrowingStream<ServerSessionEvent, Error>.makeStream()
@@ -148,7 +155,8 @@ final class StreamHarness {
   let lineage = StreamFixtures.lineage
 
   init(
-    mode: Mode = .owner, sshService: ServerSSHService? = nil, pinsOwner: Bool = false
+    mode: Mode = .owner, sshService: ServerSSHService? = nil, pinsOwner: Bool = false,
+    resumes: Bool = false, heldRevision: String? = nil
   ) async throws {
     let rows = try liveLayoutRows()
     self.rows = rows
@@ -171,7 +179,7 @@ final class StreamHarness {
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
       from: viewState.load(loaded.value.snapshot.storageRows))
     let writer = ServerSessionPersistence(
-      service: service, revision: loaded.value.sessionRevision,
+      service: service, revision: heldRevision ?? loaded.value.sessionRevision,
       owner: .local(clientDatabase: nil), viewState: viewState)
     self.writer = writer
     let adapter = self.adapter
@@ -211,8 +219,11 @@ final class StreamHarness {
         workspaceStore: store,
         planner: SessionRestorePlanner(
           defaultTerminalCWD: "/repo", usesReportedCWDForRelaunch: false))
+      var makeResumed: (@MainActor (ServerIdentity, UInt64) -> SessionEventSource)?
+      if resumes { makeResumed = { sources.makeResumed($0, $1) } }
       writer.streamBinding = SessionStreamBinding(
-        makeSource: { sources.make() }, applier: applier,
+        makeSource: { sources.make() },
+        makeResumedSource: makeResumed, applier: applier,
         apply: { batch in
           AppShellRestorer.applyBatch(
             batch, applier: applier, in: store, projection: projection,
@@ -306,6 +317,57 @@ final class SessionStreamObserverTests: XCTestCase {
     XCTAssertEqual(harness.writer.revision, "initial")
     XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
     XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
+    try await harness.stop()
+  }
+
+  func testFirstStreamResumesFromTheReadSequence() async throws {
+    let harness = try await StreamHarness(mode: .viewer, resumes: true)
+    try await eventually { harness.sources.count == 1 }
+
+    XCTAssertEqual(harness.sources.resumed.count, 1)
+    XCTAssertEqual(harness.sources.resumed.first?.identity, harness.transport.identity)
+    XCTAssertEqual(harness.sources.resumed.first?.after, 1)
+    XCTAssertEqual(harness.mirrorSequence, 1)
+    try await harness.stop()
+  }
+
+  func testBatchAfterSeededResumeAppliesWithoutASnapshot() async throws {
+    let harness = try await StreamHarness(mode: .viewer, resumes: true)
+    try await eventually { harness.sources.count == 1 }
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+
+    let pane = try harness.split(peer)
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    try await harness.waitForSequence(2)
+
+    XCTAssertEqual(harness.tab("tab-a")?.paneContents.map(\.id).contains(pane), true)
+    XCTAssertEqual(harness.writer.revision, "peer1")
+    XCTAssertEqual(harness.writer.layoutInstallCount, 0)
+    XCTAssertEqual(harness.sources.count, 1)
+    try await harness.stop()
+  }
+
+  func testRestartedStreamStartsFromASnapshot() async throws {
+    let harness = try await StreamHarness(mode: .viewer, resumes: true)
+    try await eventually { harness.sources.count == 1 }
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+
+    // A batch past the next sequence cannot apply, so the observer takes a new stream.
+    try harness.split(peer)
+    harness.send(harness.batch(5, "gap", from: base, to: try harness.rows(of: peer)))
+    try await eventually { harness.sources.count == 2 }
+
+    XCTAssertEqual(harness.sources.resumed.count, 1)
+    try await harness.stop()
+  }
+
+  func testStaleRevisionDoesNotSeed() async throws {
+    let harness = try await StreamHarness(mode: .viewer, resumes: true, heldRevision: "older")
+    try await eventually { harness.sources.count == 1 }
+
+    XCTAssertTrue(harness.sources.resumed.isEmpty)
     try await harness.stop()
   }
 

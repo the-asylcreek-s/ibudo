@@ -166,6 +166,9 @@ public struct ServerSessionService: Sendable {
 
   public struct ReadResult: Decodable, Sendable {
     public let sessionRevision: String
+    /// The stream sequence this snapshot is consistent with. A valid `afterSequence` for the
+    /// identity epoch of the read.
+    public let sequence: UInt64
     public let snapshot: ServerSessionSnapshot
     public let resetTerminals: [String]
     public let lineage: Lineage?

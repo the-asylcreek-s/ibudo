@@ -13,6 +13,8 @@ public protocol ServerSessionConnection: Sendable {
 
 /// A view on the server's session: a snapshot, then numbered row batches. It reconnects with
 /// its cursor and owns that cursor. A consumer that needs a fresh snapshot makes a new stream.
+/// With `resumeAfter`, the first subscribe resumes from a sequence the consumer already holds
+/// (a `session.read`'s), so no snapshot is sent unless the server cannot replay from it.
 public final class ServerSessionStream: Sendable {
   public static let method = "session.subscribe"
   private static let protocolVersion = ServerProtocol.envelopeVersion
@@ -36,7 +38,7 @@ public final class ServerSessionStream: Sendable {
   /// With `followsEpochChange`, a restarted server of the same installation is adopted and the
   /// stream starts over from a snapshot. Otherwise the stream is bound to `identity` and ends.
   public init(
-    identity: ServerIdentity, followsEpochChange: Bool,
+    identity: ServerIdentity, followsEpochChange: Bool, resumeAfter: UInt64? = nil,
     connect: @escaping @Sendable () async throws -> any ServerSessionConnection,
     retryDelay: @escaping @Sendable (_ attempt: Int) -> Duration =
       ServerSessionStream.defaultRetryDelay
@@ -45,8 +47,8 @@ public final class ServerSessionStream: Sendable {
     let commands = ServerSessionCommands()
     let task = Task {
       var run = Run(
-        identity: identity, followsEpochChange: followsEpochChange, connect: connect,
-        retryDelay: retryDelay, continuation: continuation, commands: commands)
+        identity: identity, followsEpochChange: followsEpochChange, resumeAfter: resumeAfter,
+        connect: connect, retryDelay: retryDelay, continuation: continuation, commands: commands)
       await run.start()
       commands.close()
     }
@@ -131,7 +133,7 @@ extension ServerSessionStream {
     var lastRequestID = 0
 
     init(
-      identity: ServerIdentity, followsEpochChange: Bool,
+      identity: ServerIdentity, followsEpochChange: Bool, resumeAfter: UInt64?,
       connect: @escaping @Sendable () async throws -> any ServerSessionConnection,
       retryDelay: @escaping @Sendable (Int) -> Duration,
       continuation: AsyncThrowingStream<ServerSessionEvent, Error>.Continuation,
@@ -139,6 +141,7 @@ extension ServerSessionStream {
     ) {
       self.identity = identity
       self.followsEpochChange = followsEpochChange
+      cursor = resumeAfter
       self.connect = connect
       self.retryDelay = retryDelay
       self.continuation = continuation
