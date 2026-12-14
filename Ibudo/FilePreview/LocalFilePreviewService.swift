@@ -117,12 +117,6 @@ struct FilePreviewRuntimeLoadResult: Equatable, Sendable {
 
 /// The UTF-8 parsing the server and SSH previews share; the readers themselves live on the owner.
 struct LocalFilePreviewService: Sendable {
-  var limits: LocalFilePreviewLimits
-
-  init(limits: LocalFilePreviewLimits = LocalFilePreviewLimits()) {
-    self.limits = limits
-  }
-
   /// Decodes once; a capped read may end inside a multi-byte sequence, which is dropped.
   func validUTF8Text(from data: Data, wasCapped: Bool) -> (text: String, byteCount: Int)? {
     if let text = String(data: data, encoding: .utf8) {

@@ -206,7 +206,7 @@ private enum DiskFixtureReaders {
     defer { try? handle.close() }
 
     let limits = LocalFilePreviewLimits()
-    let parser = LocalFilePreviewService(limits: limits)
+    let parser = LocalFilePreviewService()
     let data = (try? handle.read(upToCount: limits.textReadByteLimit)) ?? Data()
     let head = data.prefix(limits.binarySniffByteLimit)
     let sniff: FilePreviewSniffSample

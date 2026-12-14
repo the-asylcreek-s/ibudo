@@ -49,7 +49,7 @@ struct ServerFilePreviewService: Sendable {
     let chunkSize = try await service.transferChunkSize(identity: owner)
     let first = try await service.read(
       root: root, path: path, offset: 0, identity: owner, limit: chunkSize)
-    let parser = LocalFilePreviewService(limits: limits)
+    let parser = LocalFilePreviewService()
     let sample = Data(first.data.prefix(limits.binarySniffByteLimit))
     let sniff: FilePreviewSniffSample
     if sample.isEmpty {

@@ -20,7 +20,7 @@ struct RemoteFilePreviewContentLoader {
     }
     let byteCount = Int(clamping: first.size)
     let sample = Data(data.prefix(limits.binarySniffByteLimit))
-    let textService = LocalFilePreviewService(limits: limits)
+    let textService = LocalFilePreviewService()
     let sniff: FilePreviewSniffSample
     if sample.isEmpty {
       sniff = .empty
@@ -121,7 +121,7 @@ struct RemoteFilePreviewContentLoader {
     _ bytes: Data, byteCount: Int, limits: LocalFilePreviewLimits
   ) async -> ((text: String, byteCount: Int), LocalFilePreviewTextContent)? {
     guard
-      let decoded = LocalFilePreviewService(limits: limits).validUTF8Text(
+      let decoded = LocalFilePreviewService().validUTF8Text(
         from: bytes, wasCapped: byteCount > bytes.count)
     else { return nil }
     let content = LocalFilePreviewTextContent(
