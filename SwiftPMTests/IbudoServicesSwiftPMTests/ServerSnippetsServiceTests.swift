@@ -243,7 +243,7 @@ actor ExchangeTransport: ServerServiceTransport {
     let operation = try #require(service["method"] as? String)
     let requestID = try #require(service["id"] as? String)
     let payload = try #require(service["payload"] as? [String: Any])
-    if operation != "server.info" && operation != "\(namespace).exchange.begin" {
+    if operation.contains(".exchange.") && !operation.hasSuffix(".begin") {
       #expect(payload["id"] as? String == id)
     }
     var reply: [String: Any]
@@ -315,6 +315,15 @@ actor ExchangeTransport: ServerServiceTransport {
         "data": output.subdata(in: offset..<min(offset + 32 * 1_024, output.count - (shortPage ? 1 : 0)))
           .base64EncodedString(),
       ]
+    case "\(namespace).list", "\(namespace).read":
+      // These suites exercise the staged exchange, which a too-large direct reply selects.
+      return try JSONSerialization.data(withJSONObject: [
+        "type": "service",
+        "service": [
+          "version": 1, "id": requestID, "identity": ["serverID": owner, "epoch": epoch],
+          "revision": 99, "error": ["code": "too_large", "message": "too_large"],
+        ],
+      ])
     default: throw ServerServiceError.unsupported
     }
     let data = try JSONSerialization.data(withJSONObject: [

@@ -10,15 +10,42 @@ public actor ServerSnippetsService: ServerSnippetsServing {
 
   public func identity() async throws -> ServerIdentity {
     try Task.checkCancellation()
-    let handshake = try await client.handshake(expectedServerID: serverID)
+    let handshake = try await client.verifiedHandshake(expectedServerID: serverID)
     serverID = handshake.cursor.identity.serverID
     return handshake.cursor.identity
   }
 
-  public func listSnippets() async throws -> ServerServiceResult<[Snippet]> {
+  /// A cached handshake can predate a server restart. A stale read refreshes it and runs once more.
+  private func withCurrentIdentity<T>(
+    _ operation: (ServerIdentity) async throws -> T
+  ) async throws -> T {
     let owner = try await identity()
-    return try await client.withLocalOwnerEpoch(owner) { epoch in
-      try await ServerExchange(namespace: "snippets", client: client, identity: epoch).listSnippets()
+    do {
+      return try await operation(owner)
+    } catch ServerServiceError.staleIdentity {
+      let refreshed = try await identity()
+      guard refreshed != owner else { throw ServerServiceError.staleIdentity }
+      return try await operation(refreshed)
+    }
+  }
+
+  public func listSnippets() async throws -> ServerServiceResult<[Snippet]> {
+    struct Empty: Encodable, Sendable {}
+    struct ListReply: Decodable, Sendable { let snippets: [ServerSnippetRecord] }
+    return try await withCurrentIdentity { owner in
+      do {
+        let reply = try await client.executeForLocalOwner(
+          method: "snippets.list", payload: Empty(), identity: owner, returning: ListReply.self)
+        return ServerServiceResult(
+          value: try reply.value.snippets.map { try $0.snippet() }, cursor: reply.cursor)
+      } catch {
+        guard ServerServiceClient.isTooLarge(error) else { throw error }
+        // Only a reply beyond one response needs the staged exchange.
+        return try await client.withLocalOwnerEpoch(owner) { epoch in
+          try await ServerExchange(namespace: "snippets", client: client, identity: epoch)
+            .listSnippets()
+        }
+      }
     }
   }
 
@@ -73,12 +100,34 @@ public actor ServerSnippetsService: ServerSnippetsServing {
   }
 
   private func execute(_ method: String, request: Request) async throws -> ServerServiceResult<Reply> {
-    let identity = try await identity()
-    return try await client.withLocalOwnerEpoch(identity) { epoch in
+    guard method == "read" else { return try await mutate(method, request: request) }
+    return try await withCurrentIdentity { owner in
+      do {
+        return try await client.executeForLocalOwner(
+          method: "snippets.read", payload: request, identity: owner, returning: Reply.self)
+      } catch {
+        guard ServerServiceClient.isTooLarge(error) else { throw error }
+        return try await client.withLocalOwnerEpoch(owner) { epoch in
+          try await ServerExchange(namespace: "snippets", client: client, identity: epoch).execute(
+            method, payload: request, mutation: false, returning: Reply.self)
+        }
+      }
+    }
+  }
+
+  /// Never retried: a stale identity after staging must surface rather than replay the write,
+  /// so it starts from a fresh handshake.
+  private func mutate(_ method: String, request: Request) async throws
+    -> ServerServiceResult<Reply>
+  {
+    try Task.checkCancellation()
+    let handshake = try await client.handshake(expectedServerID: serverID)
+    serverID = handshake.cursor.identity.serverID
+    return try await client.withLocalOwnerEpoch(handshake.cursor.identity) { epoch in
       let exchange = ServerExchange(namespace: "snippets", client: client, identity: epoch)
       do {
         return try await exchange.execute(
-          method, payload: request, mutation: method != "read", returning: Reply.self)
+          method, payload: request, mutation: true, returning: Reply.self)
       } catch let error as ServerExchange.Unconfirmed {
         throw ServerSnippetMutationError.unconfirmed(.init(id: error.id, identity: epoch))
       }
