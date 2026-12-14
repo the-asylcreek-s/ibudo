@@ -118,8 +118,13 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	if h.storage == nil {
 		return revision, "storage_unavailable"
 	}
-	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
-		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: method == "list" || method == "read"})
+	readOnly := method == "list" || method == "read"
+	withDatabase := h.storage.WithDatabase
+	if readOnly {
+		withDatabase = h.storage.WithReadDatabase
+	}
+	err := withDatabase(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
 		if err != nil {
 			return err
 		}

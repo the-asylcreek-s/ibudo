@@ -13,6 +13,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
@@ -343,7 +344,8 @@ func (s *server) replaceLedgerFile(data []byte) error {
 	}
 	_, err = file.Write(data)
 	if err == nil {
-		err = file.Sync()
+		// File.Sync is F_FULLFSYNC on Darwin; plain fsync is enough here and holds s.mu far shorter.
+		err = syscall.Fsync(int(file.Fd()))
 	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
@@ -361,7 +363,7 @@ func (s *server) reconcileManagedLedger(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	var panes []sessionPaneTab
-	err := s.host.storage.WithDatabase(ctx, func(db *sql.DB) error {
+	err := s.host.storage.WithReadDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err

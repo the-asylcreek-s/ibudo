@@ -36,8 +36,8 @@ func TestOwnerResizeRepairNeedsRacingOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(emu.Close)
-			owner := &viewer{out: make(chan event, 8)}
-			follower := &viewer{out: make(chan event, 8)}
+			owner := &viewer{out: make(chan *event, 8)}
+			follower := &viewer{out: make(chan *event, 8)}
 			term := &terminal{
 				cols: 52, rows: 12, sequence: output, emu: emu, sizeOwner: owner,
 				viewers: map[*viewer]bool{owner: true, follower: true},
@@ -93,7 +93,7 @@ func TestOwnerResizeRepairIsSkippedWithoutFollowers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(emu.Close)
-	owner := &viewer{out: make(chan event, 8)}
+	owner := &viewer{out: make(chan *event, 8)}
 	term := &terminal{
 		cols: 40, rows: 12, emu: emu, sizeOwner: owner, viewers: map[*viewer]bool{owner: true},
 	}
@@ -129,7 +129,7 @@ func TestOwnerResizeBounceIsRepaired(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(emu.Close)
-			owner := &viewer{out: make(chan event, 8)}
+			owner := &viewer{out: make(chan *event, 8)}
 			term := &terminal{
 				cols: 52, rows: 12, sequence: 5, emu: emu, sizeOwner: owner,
 				viewers: map[*viewer]bool{owner: true},
