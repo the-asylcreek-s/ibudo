@@ -3,7 +3,6 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell

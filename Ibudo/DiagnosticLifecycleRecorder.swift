@@ -20,14 +20,14 @@ final class DiagnosticLifecycleRecorder: AppLifecycleRecording, @unchecked Senda
       category: .startup,
       attributes: ["lifecycle.message": .string(event.message)]
     )
-    span.finish(status: status(for: event))
+    span.finish(status: .succeeded)
   }
 
   private func traceName(for event: LifecycleEvent) -> String {
     switch event {
     case .configurationBootstrapLoaded, .configurationBootstrapWarning:
       "lifecycle.configuration.bootstrap.loaded"
-    case .storageBootstrapOpened, .storageBootstrapRecovered, .storageBootstrapFailed:
+    case .storageBootstrapOpened, .storageBootstrapRecovered:
       "lifecycle.storage.bootstrap"
     case .appDidFinishLaunching:
       "lifecycle.app.did_finish_launching"
@@ -39,15 +39,6 @@ final class DiagnosticLifecycleRecorder: AppLifecycleRecording, @unchecked Senda
       "lifecycle.info"
     case .warning:
       "lifecycle.warning"
-    }
-  }
-
-  private func status(for event: LifecycleEvent) -> RuntimeTraceStatus {
-    switch event {
-    case .storageBootstrapFailed:
-      .failed
-    default:
-      .succeeded
     }
   }
 }
