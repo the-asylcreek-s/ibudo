@@ -309,7 +309,7 @@ extension SessionRestoreRowDecoder {
       }
       return .filePreview(FilePreviewSessionContextSanitizer.sanitized(context))
     case .browser:
-      let result = restoredBrowserContext(
+      let result = Self.restoredBrowserContext(
         payload.browserContext,
         decodeFailed: payload.browserContextDecodeFailed
       )
@@ -358,7 +358,7 @@ extension SessionRestoreRowDecoder {
     return SessionSSHTerminalContextSanitizer.sanitized(context)
   }
 
-  private func restoredBrowserContext(
+  static func restoredBrowserContext(
     _ payload: SessionBrowserPaneContextPayloadV1?,
     decodeFailed: Bool
   ) -> DecodedSessionBrowserContext {
@@ -665,15 +665,8 @@ extension SessionRestoreRowDecoder {
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .custom { decoder in
       let container = try decoder.singleValueContainer()
-      if let text = try? container.decode(String.self) {
-        let fractionalFormatter = ISO8601DateFormatter()
-        fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractionalFormatter.date(from: text) {
-          return date
-        }
-        if let date = ISO8601DateFormatter().date(from: text) {
-          return date
-        }
+      if let text = try? container.decode(String.self), let date = ISO8601Timestamp.date(from: text) {
+        return date
       }
       return try Date(timeIntervalSince1970: container.decode(Double.self))
     }

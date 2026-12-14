@@ -266,17 +266,11 @@ public struct GitHubCacheStore: Sendable {
       expiresAt: row["expires_at"], updatedAt: row["updated_at"])
   }
 
-  private static func timestamp(_ date: Date) -> String { formatter().string(from: date) }
+  private static func timestamp(_ date: Date) -> String { ISO8601Timestamp.string(from: date) }
 
   private static func date(_ value: String) throws -> Date {
-    guard let value = formatter().date(from: value) else { throw InvalidEnvelope.timestamp }
+    guard let value = ISO8601Timestamp.date(from: value) else { throw InvalidEnvelope.timestamp }
     return value
-  }
-
-  private static func formatter() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
   }
 
   private static func encoder() -> JSONEncoder { JSONEncoder() }

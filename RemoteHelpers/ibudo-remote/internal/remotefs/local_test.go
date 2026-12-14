@@ -82,3 +82,39 @@ func TestLocalDirectoryOpenRejectsFIFOReplacement(t *testing.T) {
 		t.Fatal("directory replacement blocked open")
 	}
 }
+
+func TestLocalListDropsUnwantedHiddenAndNoiseNames(t *testing.T) {
+	directory := t.TempDir()
+	for _, name := range []string{"visible.txt", ".hidden", ".DS_Store"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(directory, "node_modules"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	names := func(showHidden, showNoise bool) map[string]bool {
+		t.Helper()
+		entries, limited, code := LocalList(directory, directory, showHidden, showNoise)
+		if code != "" || limited {
+			t.Fatalf("list: %s limited=%v", code, limited)
+		}
+		found := map[string]bool{}
+		for _, entry := range entries {
+			found[entry.Name] = true
+		}
+		return found
+	}
+	if got := names(false, false); len(got) != 1 || !got["visible.txt"] {
+		t.Fatalf("filtered listing = %v", got)
+	}
+	if got := names(true, false); len(got) != 2 || !got[".hidden"] || got[".DS_Store"] || got["node_modules"] {
+		t.Fatalf("hidden only = %v", got)
+	}
+	if got := names(false, true); len(got) != 2 || !got["node_modules"] || got[".hidden"] {
+		t.Fatalf("noise only = %v", got)
+	}
+	if got := names(true, true); len(got) != 4 {
+		t.Fatalf("everything = %v", got)
+	}
+}

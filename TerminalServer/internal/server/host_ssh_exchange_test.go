@@ -191,3 +191,20 @@ func TestSSHExchangeSnapshotMatchesNativeListAndRemainsImmutable(t *testing.T) {
 		t.Fatal("expired snapshot retained")
 	}
 }
+
+func TestSSHExchangeFastSubmitCompletesInline(t *testing.T) {
+	t.Parallel()
+	h := nativeSSHHost(t)
+	id := sshExchangeStage(t, h, "ssh.profiles.list", []byte(`{}`))
+	reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id})
+	if reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	var receipt sshExchangeReceipt
+	if err := json.Unmarshal(reply.Result, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.State != "completed" {
+		t.Fatalf("expected fast exchange submit to return completed inline, got %+v", receipt)
+	}
+}

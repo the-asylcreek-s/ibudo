@@ -3,6 +3,8 @@ import IbudoCore
 
 public struct GitUntrackedDiffLoader: Sendable {
   private let files: any GitRepositoryFiles
+  private let statisticsCache = UntrackedStatisticsCache()
+  private let contentCache = UntrackedContentCache()
 
   public init(files: any GitRepositoryFiles = GitLocalRepositoryFiles()) {
     self.files = files
@@ -17,36 +19,131 @@ public struct GitUntrackedDiffLoader: Sendable {
     guard let path = RepositoryRelativePath(rawValue: rawPath) else {
       return fallback(fileID: fileID, path: "unavailable-untracked-file", reason: "invalid_path")
     }
+    let key = UntrackedStatisticsCache.Key(repositoryID: repositoryID, path: path.value)
     do {
       let info = try await files.stat(repositoryID: repositoryID, path: path.value)
       guard info.kind == .regular else {
+        statisticsCache.remove(key)
+        contentCache.remove(key)
         return fallback(fileID: fileID, path: path.value, reason: info.kind == .symlink ? "symlink" : "unavailable")
+      }
+      let statSignature = info.modTimeNS.map {
+        UntrackedStatisticsCache.Signature(size: info.size, modTimeNS: $0)
+      }
+      if let statSignature,
+        let cached = contentCache.value(
+          for: key, matching: statSignature, byteLimit: byteLimit, lineLimit: lineLimit)
+      {
+        return remapIdentifiers(cached, fileID: fileID)
+      }
+      if let statSignature, let cachedStats = statisticsCache.value(for: key, matching: statSignature) {
+        if cachedStats.isBinary {
+          let result = fallback(fileID: fileID, path: path.value, reason: "binary")
+          contentCache.store(
+            result, rawBytes: 0, for: key, signature: statSignature,
+            byteLimit: byteLimit, lineLimit: lineLimit)
+          return result
+        }
+        if let lineLimit, cachedStats.stats.additions > lineLimit {
+          let result = fallback(fileID: fileID, path: path.value, reason: "sidebar_preview_limit")
+          contentCache.store(
+            result, rawBytes: 0, for: key, signature: statSignature,
+            byteLimit: byteLimit, lineLimit: lineLimit)
+          return result
+        }
       }
       if let byteLimit, info.size > byteLimit {
         // Large binaries such as screenshots keep the binary reason so the sidebar can preview images.
-        let head = try? await files.read(
+        let head = try await files.read(
           repositoryID: repositoryID, path: path.value, offset: 0, maxBytes: GitRemoteLimits.chunkBytes)
         guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
-        return fallback(fileID: fileID, path: path.value,
-          reason: head?.contains(0) == true ? "binary" : "sidebar_preview_limit")
+        let isBinary = head.contains(0)
+        let result = fallback(
+          fileID: fileID, path: path.value,
+          reason: isBinary ? "binary" : "sidebar_preview_limit")
+        if let statSignature {
+          contentCache.store(
+            result, rawBytes: 0, for: key, signature: statSignature,
+            byteLimit: byteLimit, lineLimit: lineLimit)
+        }
+        return result
       }
       var data = Data()
-      while true {
+      if info.size > 0, info.size <= Int64(byteLimit ?? (16 * 1_024 * 1_024)) {
+        data.reserveCapacity(Int(info.size))
+      }
+      var exceedsByteLimit = false
+      var exceedsLineLimit = false
+      var isBinary = false
+      var newlineCount = 0
+      try await files.streamChunks(
+        repositoryID: repositoryID, path: path.value, expectedSize: info.size
+      ) { chunk in
         guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
-        let chunk = try await files.read(
-          repositoryID: repositoryID, path: path.value, offset: Int64(data.count),
-          maxBytes: GitRemoteLimits.chunkBytes)
-        if chunk.isEmpty { break }
+        if chunk.contains(0) {
+          isBinary = true
+          return false
+        }
         if let byteLimit, data.count + chunk.count > byteLimit {
-          return fallback(fileID: fileID, path: path.value, reason: "sidebar_preview_limit")
+          exceedsByteLimit = true
+          return false
+        }
+        if let lineLimit {
+          for byte in chunk where byte == 10 {
+            newlineCount += 1
+            if newlineCount > lineLimit {
+              exceedsLineLimit = true
+              return false
+            }
+          }
         }
         data.append(chunk)
+        return true
       }
-      return render(data: data, path: path.value, fileID: fileID, lineLimit: lineLimit)
+      if isBinary {
+        if let statSignature {
+          statisticsCache.store(
+            UntrackedStatisticsCache.Entry(
+              signature: statSignature, stats: DiffStats(additions: 0, deletions: 0), isBinary: true),
+            for: key)
+        }
+        let result = fallback(fileID: fileID, path: path.value, reason: "binary")
+        if let statSignature {
+          contentCache.store(
+            result, rawBytes: 0, for: key, signature: statSignature,
+            byteLimit: byteLimit, lineLimit: lineLimit)
+        }
+        return result
+      }
+      if exceedsByteLimit || exceedsLineLimit {
+        let result = fallback(fileID: fileID, path: path.value, reason: "sidebar_preview_limit")
+        if let statSignature {
+          contentCache.store(
+            result, rawBytes: 0, for: key, signature: statSignature,
+            byteLimit: byteLimit, lineLimit: lineLimit)
+        }
+        return result
+      }
+      let rendered = render(data: data, path: path.value, fileID: fileID, lineLimit: lineLimit)
+      if let statSignature {
+        let renderedBinary = rendered.fallback == .metadataOnly(reason: "binary")
+        if rendered.fallback == nil || renderedBinary {
+          statisticsCache.store(
+            UntrackedStatisticsCache.Entry(
+              signature: statSignature, stats: rendered.stats, isBinary: renderedBinary),
+            for: key)
+        }
+        contentCache.store(
+          rendered, rawBytes: rendered.fallback == nil ? data.count : 0, for: key,
+          signature: statSignature, byteLimit: byteLimit, lineLimit: lineLimit)
+      }
+      return rendered
     } catch is CancellationError {
       throw GitWorkingTreeDiffError.cancelled
     } catch GitWorkingTreeDiffError.cancelled {
       throw GitWorkingTreeDiffError.cancelled
+    } catch let error as GitRemoteTransportError where Self.isTransientTransportFailure(error) {
+      throw error
     } catch {
       return fallback(fileID: fileID, path: path.value, reason: "unavailable")
     }
@@ -64,29 +161,96 @@ public struct GitUntrackedDiffLoader: Sendable {
     let empty = DiffStats(additions: 0, deletions: 0)
     do {
       let info = try await files.stat(repositoryID: repositoryID, path: path)
-      guard info.kind == .regular else { return empty }
+      let key = UntrackedStatisticsCache.Key(repositoryID: repositoryID, path: path)
+      guard info.kind == .regular else {
+        statisticsCache.remove(key)
+        contentCache.remove(key)
+        return empty
+      }
       if let byteLimit, info.size > byteLimit { return nil }
+      let signature = info.modTimeNS.map {
+        UntrackedStatisticsCache.Signature(size: info.size, modTimeNS: $0)
+      }
+      if let signature, let cached = statisticsCache.value(for: key, matching: signature) {
+        return cached.stats
+      }
       var offset: Int64 = 0
       var additions = 0
       var lastByte: UInt8?
-      while true {
+      var exceedsLimit = false
+      var isBinary = false
+      try await files.streamChunks(
+        repositoryID: repositoryID, path: path, expectedSize: info.size
+      ) { chunk in
         guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
-        let chunk = try await files.read(
-          repositoryID: repositoryID, path: path, offset: offset, maxBytes: GitRemoteLimits.chunkBytes)
-        if chunk.isEmpty { break }
-        if let byteLimit, offset + Int64(chunk.count) > byteLimit { return nil }
-        if chunk.contains(0) { return empty }
-        additions += chunk.filter { $0 == 10 }.count
+        if let byteLimit, offset + Int64(chunk.count) > byteLimit {
+          exceedsLimit = true
+          return false
+        }
+        if chunk.contains(0) {
+          isBinary = true
+          return false
+        }
+        for byte in chunk where byte == 10 { additions += 1 }
         offset += Int64(chunk.count)
         lastByte = chunk.last
+        return true
+      }
+      if exceedsLimit { return nil }
+      if isBinary {
+        if let signature {
+          statisticsCache.store(
+            UntrackedStatisticsCache.Entry(signature: signature, stats: empty, isBinary: true),
+            for: key)
+        }
+        return empty
       }
       if let lastByte, lastByte != 10 { additions += 1 }
-      return DiffStats(additions: additions, deletions: 0)
+      let counted = DiffStats(additions: additions, deletions: 0)
+      if let signature {
+        statisticsCache.store(
+          UntrackedStatisticsCache.Entry(signature: signature, stats: counted, isBinary: false),
+          for: key)
+      }
+      return counted
     } catch is CancellationError {
       throw GitWorkingTreeDiffError.cancelled
     } catch GitWorkingTreeDiffError.cancelled {
       throw GitWorkingTreeDiffError.cancelled
+    } catch let error as GitRemoteTransportError where Self.isTransientTransportFailure(error) {
+      throw error
     } catch { return empty }
+  }
+
+  private static func isTransientTransportFailure(_ error: GitRemoteTransportError) -> Bool {
+    switch error {
+    case .unavailable, .staleContext, .interrupted, .protocolFailure: true
+    case .invalidRepository, .tooLarge: false
+    }
+  }
+
+  private func remapIdentifiers(_ file: DiffFile, fileID: String) -> DiffFile {
+    guard file.fileID != fileID else { return file }
+    let hunks = file.hunks?.enumerated().map { hunkIndex, hunk in
+      let hunkID = "\(fileID):hunk:\(hunkIndex)"
+      let lines = hunk.lines.enumerated().map { lineIndex, line in
+        DiffLine(
+          lineID: "\(hunkID):line:\(lineIndex)",
+          kind: line.kind,
+          oldLineNumber: line.oldLineNumber,
+          newLineNumber: line.newLineNumber,
+          content: line.content)
+      }
+      return DiffHunk(
+        hunkID: hunkID, header: hunk.header,
+        oldRange: hunk.oldRange, newRange: hunk.newRange, lines: lines)
+    }
+    return DiffFile(
+      fileID: fileID, displayPath: file.displayPath, oldDisplayPath: file.oldDisplayPath,
+      status: file.status, stats: file.stats, language: file.language,
+      isBinary: file.isBinary, isGenerated: file.isGenerated,
+      sizeClass: file.sizeClass, sizeReasons: file.sizeReasons,
+      hunks: hunks, fallback: file.fallback, lane: file.lane, loadState: file.loadState)
   }
 
 
@@ -252,5 +416,115 @@ public struct GitUntrackedDiffLoader: Sendable {
       fallback: .metadataOnly(reason: reason),
       lane: .unstaged
     )
+  }
+}
+
+/// Remote untracked files cost a round trip per chunk to count. A refresh that finds the same
+/// size and modification time reuses the earlier count instead of streaming the file again.
+final class UntrackedStatisticsCache: @unchecked Sendable {
+  struct Key: Hashable {
+    let repositoryID: GitRepositoryID
+    let path: String
+  }
+  struct Signature: Equatable {
+    let size: Int64
+    let modTimeNS: Int64
+  }
+  struct Entry: Equatable {
+    let signature: Signature
+    let stats: DiffStats
+    let isBinary: Bool
+  }
+  private static let capacity = 4096
+  private let lock = NSLock()
+  private var entries: [Key: Entry] = [:]
+
+  func value(for key: Key, matching signature: Signature) -> Entry? {
+    lock.withLock {
+      guard let entry = entries[key], entry.signature == signature else { return nil }
+      return entry
+    }
+  }
+
+  func store(_ entry: Entry, for key: Key) {
+    lock.withLock {
+      if entries[key] == nil, entries.count >= Self.capacity { entries.removeAll() }
+      entries[key] = entry
+    }
+  }
+
+  func remove(_ key: Key) {
+    lock.withLock { _ = entries.removeValue(forKey: key) }
+  }
+}
+
+/// Bounded cache of rendered untracked files so 5s sidebar and diff-pane revalidation refreshes
+/// reuse unchanged files (same size and nanosecond mtime) instead of re-streaming them over SSH.
+final class UntrackedContentCache: @unchecked Sendable {
+  private struct CacheKey: Hashable {
+    let file: UntrackedStatisticsCache.Key
+    let byteLimit: Int?
+    let lineLimit: Int?
+  }
+  private struct CachedEntry {
+    let signature: UntrackedStatisticsCache.Signature
+    let file: DiffFile
+    let rawBytes: Int
+    var order: UInt64
+  }
+  private static let maxEntries = 8
+  private static let maxBytes = 8 * 1_024 * 1_024
+  private let lock = NSLock()
+  private var entries: [CacheKey: CachedEntry] = [:]
+  private var totalBytes = 0
+  private var sequence: UInt64 = 0
+
+  func value(
+    for fileKey: UntrackedStatisticsCache.Key,
+    matching signature: UntrackedStatisticsCache.Signature,
+    byteLimit: Int?, lineLimit: Int?
+  ) -> DiffFile? {
+    let key = CacheKey(file: fileKey, byteLimit: byteLimit, lineLimit: lineLimit)
+    return lock.withLock {
+      guard var entry = entries[key], entry.signature == signature else { return nil }
+      sequence += 1
+      entry.order = sequence
+      entries[key] = entry
+      return entry.file
+    }
+  }
+
+  func store(
+    _ file: DiffFile, rawBytes: Int, for fileKey: UntrackedStatisticsCache.Key,
+    signature: UntrackedStatisticsCache.Signature, byteLimit: Int?, lineLimit: Int?
+  ) {
+    guard rawBytes <= Self.maxBytes else { return }
+    let key = CacheKey(file: fileKey, byteLimit: byteLimit, lineLimit: lineLimit)
+    lock.withLock {
+      if let existing = entries.removeValue(forKey: key) {
+        totalBytes -= existing.rawBytes
+      }
+      while entries.count >= Self.maxEntries || totalBytes + rawBytes > Self.maxBytes,
+        let oldest = entries.min(by: { $0.value.order < $1.value.order })?.key
+      {
+        if let removed = entries.removeValue(forKey: oldest) {
+          totalBytes -= removed.rawBytes
+        }
+      }
+      sequence += 1
+      entries[key] = CachedEntry(
+        signature: signature, file: file, rawBytes: rawBytes, order: sequence)
+      totalBytes += rawBytes
+    }
+  }
+
+  func remove(_ fileKey: UntrackedStatisticsCache.Key) {
+    lock.withLock {
+      for key in entries.keys where key.file == fileKey {
+        if let removed = entries.removeValue(forKey: key) {
+          totalBytes -= removed.rawBytes
+        }
+      }
+    }
   }
 }

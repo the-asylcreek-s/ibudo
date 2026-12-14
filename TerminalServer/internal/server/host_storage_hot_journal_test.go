@@ -51,6 +51,20 @@ func TestHostStorageHotJournal(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			// The previous server is gone. A database left in WAL mode cannot hold a
+			// rollback journal, so give the writer process a rollback-mode file.
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			rollback, err := storage.OpenDatabase(path, "rw")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = rollback.Exec("PRAGMA journal_mode=DELETE")
+			rollback.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
 			committed := readStartupFile(t, path)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestHostStorageInterruptedWriterProcess$")
 			cmd.Env = append(os.Environ(), "IBUDO_HOT_JOURNAL_DB="+path, "IBUDO_HOT_JOURNAL_SQL="+tc.uncommittedLedger)

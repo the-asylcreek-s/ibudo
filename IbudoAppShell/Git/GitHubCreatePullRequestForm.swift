@@ -880,9 +880,9 @@ extension GitHubCreatePullRequestFormFeedbackKind {
 
   @MainActor fileprivate var foregroundColor: Color {
     switch self {
-    case .info: Color(hex: IbudoTheme.paletteHex(at: 12))
-    case .warning: Color(hex: IbudoTheme.paletteHex(at: 11))
-    case .error: Color(hex: IbudoTheme.paletteHex(at: 9))
+    case .info: IbudoTheme.paletteColor(at: 12)
+    case .warning: IbudoTheme.paletteColor(at: 11)
+    case .error: IbudoTheme.paletteColor(at: 9)
     }
   }
 }

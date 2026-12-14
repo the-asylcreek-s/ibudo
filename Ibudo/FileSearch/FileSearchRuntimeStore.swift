@@ -159,11 +159,11 @@ final class FileSearchRuntimeStore {
     for tabID: WorkspaceTabID,
     matching rawQuery: String,
     limit: Int = FileSearchPolicy.defaultQueryLimit
-  ) -> (root: FileSearchRootIdentity, records: [FileSearchRecord])? {
+  ) async -> (root: FileSearchRootIdentity, records: [FileSearchRecord])? {
     guard let model = models[tabID], let root = model.rootIdentity else {
       return nil
     }
-    return (root, model.rootSearchCandidateRecords(matching: rawQuery, limit: limit))
+    return (root, await model.rootSearchCandidateRecords(matching: rawQuery, limit: limit))
   }
 
   func currentRootSearchSnapshot(

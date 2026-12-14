@@ -64,10 +64,12 @@ public struct GitHubLocalHTTPExecutor: GitHubHTTPExecuting {
     let url: URL
     let token: String?
     let proxy: GitHubProxyConfiguration?
+    let sessions: GitHubHTTPSessionPool
     do {
       url = try request.destination()
       guard let scope = GitHubEnvironmentScope.current, scope.root.hasPrefix("/"), scope.root != "/"
       else { throw GitHubHTTPFailure.environmentUnavailable }
+      sessions = scope.httpSessions
       let environment = try await scope.environment(using: environmentResolver)
       proxy = try GitHubProxyConfiguration.resolve(environment: environment, destination: url)
       token =
@@ -84,25 +86,27 @@ public struct GitHubLocalHTTPExecutor: GitHubHTTPExecuting {
     }
     let remaining = request.timeout - Date().timeIntervalSince(started)
     guard remaining > 0 else { return .init(outcome: .notDispatched, failure: .timeout) }
-    let configuration = sessionConfiguration()
-    // gh uses repository proxy variables, not implicit macOS system proxy settings.
-    // An empty legacy dictionary overrides Network proxy configurations, so never combine them.
-    if proxy == nil && configuration.proxyConfigurations.isEmpty
-      && configuration.connectionProxyDictionary == nil
-    {
-      configuration.connectionProxyDictionary = [:]
+    let (session, pooled) = sessions.session(for: proxy) {
+      let configuration = sessionConfiguration()
+      // gh uses repository proxy variables, not implicit macOS system proxy settings.
+      // An empty legacy dictionary overrides Network proxy configurations, so never combine them.
+      if proxy == nil && configuration.proxyConfigurations.isEmpty
+        && configuration.connectionProxyDictionary == nil
+      {
+        configuration.connectionProxyDictionary = [:]
+      }
+      if let proxy { configuration.proxyConfigurations = [proxy.networkConfiguration()] }
+      configuration.httpCookieStorage = nil
+      configuration.httpShouldSetCookies = false
+      configuration.urlCache = nil
+      configuration.urlCredentialStorage = nil
+      configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+      // Each request carries its own timeout and deadline; the longest a request may ask for bounds the session.
+      configuration.timeoutIntervalForRequest = 120
+      configuration.timeoutIntervalForResource = 120
+      return GitHubPooledHTTPSession(configuration: configuration)
     }
-    if let proxy { configuration.proxyConfigurations = [proxy.networkConfiguration()] }
-    configuration.httpCookieStorage = nil
-    configuration.httpShouldSetCookies = false
-    configuration.urlCache = nil
-    configuration.urlCredentialStorage = nil
-    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-    configuration.timeoutIntervalForRequest = remaining
-    configuration.timeoutIntervalForResource = remaining
-    let delegate = GitHubHTTPRedirectDelegate()
-    let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-    defer { session.invalidateAndCancel() }
+    defer { if !pooled { session.invalidate() } }
     var wire = URLRequest(url: url, timeoutInterval: remaining)
     wire.httpMethod = request.method.rawValue
     wire.httpBody = request.body
@@ -114,34 +118,36 @@ public struct GitHubLocalHTTPExecutor: GitHubHTTPExecuting {
     wire.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
     wire.setValue("Ibudo", forHTTPHeaderField: "User-Agent")
     do {
-      let (bytes, response) = try await session.bytes(for: wire)
-      guard let response = response as? HTTPURLResponse else {
-        return .init(outcome: .uncertain, failure: .transport)
+      let outcome = try await session.send(
+        wire, responseLimit: request.responseLimit, deadline: remaining)
+      switch outcome {
+      case .redirect(let response):
+        return .init(
+          statusCode: response.statusCode, headers: Self.headers(response),
+          failure: .redirectRefused)
+      case .tooLarge(let response):
+        return .init(
+          statusCode: response.statusCode, headers: Self.headers(response),
+          outcome: .uncertain, failure: .responseTooLarge)
+      case .complete(let response, let body):
+        return .init(
+          body: body, statusCode: response.statusCode, headers: Self.headers(response))
       }
-      var headers: [String: String] = [:]
-      for name in [
-        "link", "retry-after", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset",
-        "x-github-request-id",
-      ] {
-        if let value = response.value(forHTTPHeaderField: name) { headers[name] = value }
-      }
-      if (300..<400).contains(response.statusCode) {
-        return .init(statusCode: response.statusCode, headers: headers, failure: .redirectRefused)
-      }
-      var body = Data()
-      for try await byte in bytes {
-        guard body.count < request.responseLimit else {
-          return .init(
-            statusCode: response.statusCode, headers: headers,
-            outcome: .uncertain, failure: .responseTooLarge)
-        }
-        body.append(byte)
-      }
-      return .init(body: body, statusCode: response.statusCode, headers: headers)
     } catch {
       // Once handed to URLSession, even cancellation does not prove the server saw nothing.
       return .init(outcome: .uncertain, failure: Self.failure(error))
     }
+  }
+
+  private static func headers(_ response: HTTPURLResponse) -> [String: String] {
+    var headers: [String: String] = [:]
+    for name in [
+      "link", "retry-after", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset",
+      "x-github-request-id",
+    ] {
+      if let value = response.value(forHTTPHeaderField: name) { headers[name] = value }
+    }
+    return headers
   }
 
   private static func failure(_ error: Error) -> GitHubHTTPFailure {
@@ -153,16 +159,6 @@ public struct GitHubLocalHTTPExecutor: GitHubHTTPExecuting {
       return .transport
     }
     return .environmentUnavailable
-  }
-}
-
-private final class GitHubHTTPRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-    completionHandler: @escaping @Sendable (URLRequest?) -> Void
-  ) {
-    completionHandler(nil)
   }
 }
 

@@ -94,7 +94,7 @@ final class FilePreviewSyntaxController {
   private func invalidateDisplay() {
     guard let textView else { return }
     textView.layoutManager?.invalidateDisplay(
-      forCharacterRange: NSRange(location: 0, length: (textView.string as NSString).length))
+      forCharacterRange: NSRange(location: 0, length: textView.textStorage?.length ?? 0))
     textView.needsDisplay = true
   }
 }

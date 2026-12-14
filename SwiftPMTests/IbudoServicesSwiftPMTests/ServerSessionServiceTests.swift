@@ -25,6 +25,7 @@ struct ServerSessionServiceTests {
       } catch ServerServiceError.invalidResponse {
         #expect(shortPage)
       }
+      await transport.waitForRelease()
       #expect(await transport.releaseCount == 1)
     }
   }
@@ -39,6 +40,7 @@ struct ServerSessionServiceTests {
     #expect(reply.sessionRevision == "next")
     #expect(await transport.submitCount == 1)
     #expect(await transport.statusCount == 2)
+    await transport.waitForRelease()
     #expect(await transport.releaseCount == 1)
   }
 

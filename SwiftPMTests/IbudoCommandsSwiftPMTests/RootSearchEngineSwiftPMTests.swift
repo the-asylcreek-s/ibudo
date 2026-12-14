@@ -458,6 +458,28 @@ struct RootSearchEngineSwiftPMTests {
     expectEqual(sections(usage: [:], limit: 2).flatMap(\.rows).count, 2)
   }
 
+  @Test
+  func topLimitKeepsRankingAndTieBreaksAcrossManyEqualScores() {
+    // Equal-scoring rows compete for the last slots; the kept set and order must match a full sort.
+    let titles = (0..<40).map { "Item \($0 % 20 + 1) alpha" }
+    let rows = titles.enumerated().map { index, title in
+      Self.row(id: "action:item.\(index)", title: title, actionID: ActionID("item.\(index)"))
+    }
+    let usage: [ActionID: Int] = ["item.7": 5, "item.31": 9]
+
+    let limited = RootSearchEngine().search(
+      RootSearchQuery("alpha"), rows: rows, usage: usage, context: .empty, limit: 8
+    ).sections.flatMap(\.rows).map(\.id)
+    let full = RootSearchEngine().search(
+      RootSearchQuery("alpha"), rows: rows, usage: usage, context: .empty, limit: 100
+    ).sections.flatMap(\.rows).map(\.id)
+
+    expectEqual(limited, Array(full.prefix(8)))
+    // Usage ranks first, then the natural title order breaks the remaining ties.
+    expectEqual(Array(limited.prefix(2)), ["action:item.31", "action:item.7"])
+    expectEqual(limited[2], "action:item.0")
+  }
+
   private static func row(
     id: String,
     title: String,

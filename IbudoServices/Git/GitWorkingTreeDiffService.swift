@@ -140,21 +140,41 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
     -> [String: DiffStats]
   {
     try validate(request.repositoryID)
-    var stats: [String: DiffStats] = [:]
-    for lane in Self.trackedLanes(request) {
-      let base = lane == .staged ? try await resolveStagedBase(request) : nil
-      let args = statisticsArguments(for: lane, stagedBase: base)
-      let result = try await runSidebarRead(args, request: request, limit: 2 * 1_024 * 1_024)
-      guard !result.stdoutTruncated else { throw GitWorkingTreeDiffError.commandFailed }
-      stats.merge(parseNumstat(result.stdout), uniquingKeysWith: Self.sum)
-    }
-    for status in request.workingTree.changedFiles where status.isInUncommittedScope && Self.isUntracked(status) {
-      guard let untracked = try await untrackedLoader.statistics(
-        repositoryID: request.repositoryID, path: status.path, byteLimit: 2 * 1_024 * 1_024)
-      else { continue }
-      stats[status.path] = stats[status.path].map { Self.sum($0, untracked) } ?? untracked
+    let lanes = Self.trackedLanes(request)
+    let untrackedPaths = request.workingTree.changedFiles
+      .filter { $0.isInUncommittedScope && Self.isUntracked($0) }.map(\.path)
+    let loader = untrackedLoader
+    async let stagedStats: [String: DiffStats] =
+      lanes.contains(.staged) ? sidebarLaneStatistics(.staged, request: request) : [:]
+    async let unstagedStats: [String: DiffStats] =
+      lanes.contains(.unstaged) ? sidebarLaneStatistics(.unstaged, request: request) : [:]
+    async let untrackedStats: [DiffStats?] = {
+      do {
+        return try await boundedOrderedMap(untrackedPaths, limit: 4) { path in
+          try await loader.statistics(
+            repositoryID: request.repositoryID, path: path, byteLimit: 2 * 1_024 * 1_024)
+        }
+      } catch is CancellationError {
+        throw GitWorkingTreeDiffError.cancelled
+      }
+    }()
+    var stats = try await stagedStats
+    stats.merge(try await unstagedStats, uniquingKeysWith: Self.sum)
+    for (path, untracked) in zip(untrackedPaths, try await untrackedStats) {
+      guard let untracked else { continue }
+      stats[path] = stats[path].map { Self.sum($0, untracked) } ?? untracked
     }
     return stats
+  }
+
+  private func sidebarLaneStatistics(
+    _ lane: DiffLaneIdentity, request: GitWorkingTreeDiffRequest
+  ) async throws -> [String: DiffStats] {
+    let base = lane == .staged ? try await resolveStagedBase(request) : nil
+    let args = statisticsArguments(for: lane, stagedBase: base)
+    let result = try await runSidebarRead(args, request: request, limit: 2 * 1_024 * 1_024)
+    guard !result.stdoutTruncated else { throw GitWorkingTreeDiffError.commandFailed }
+    return parseNumstat(result.stdout)
   }
 
   static func isUntracked(_ status: GitChangedFile) -> Bool {
@@ -359,7 +379,6 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
       "--no-color",
       "--full-index",
       "--find-renames",
-      "--find-copies-harder",
       "--unified=\(min(10_000, max(3, contextLines)))",
       "--src-prefix=a/",
       "--dst-prefix=b/",
@@ -406,11 +425,16 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
     guard let lane = file.lane else { return file }
     let fileID = stableFileID(lane: lane, path: file.displayPath)
     let hunks = file.hunks?.map { hunk in
-      let fields = [file.oldDisplayPath ?? "", hunk.header] + hunk.lines.flatMap { line in
-        [line.kind.rawValue, line.oldLineNumber.map(String.init) ?? "",
-          line.newLineNumber.map(String.init) ?? "", line.content]
+      var digest = IdentityDigest()
+      digest.add(file.oldDisplayPath ?? "")
+      digest.add(hunk.header)
+      for line in hunk.lines {
+        digest.add(line.kind.rawValue)
+        digest.add(line.oldLineNumber)
+        digest.add(line.newLineNumber)
+        digest.add(line.content)
       }
-      let hunkID = "\(fileID):hunk:\(identityDigest(fields))"
+      let hunkID = "\(fileID):hunk:\(digest.finalize())"
       return DiffHunk(
         hunkID: hunkID, header: hunk.header, oldRange: hunk.oldRange, newRange: hunk.newRange,
         lines: hunk.lines.enumerated().map { index, line in
@@ -429,51 +453,114 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
   }
 
   private func identityDigest(_ fields: [String]) -> String {
-    var digest = SHA256()
-    for field in fields {
-      digest.update(data: Data("\(field.utf8.count):".utf8))
-      digest.update(data: Data(field.utf8))
+    var digest = IdentityDigest()
+    for field in fields { digest.add(field) }
+    return digest.finalize()
+  }
+
+  /// Hashes `<utf8 length>:<utf8 bytes>` per field without per-field temporaries.
+  private struct IdentityDigest {
+    private var sha = SHA256()
+
+    mutating func add(_ field: String) {
+      addDecimal(field.utf8.count)
+      addColon()
+      var field = field
+      field.withUTF8 { sha.update(bufferPointer: UnsafeRawBufferPointer($0)) }
     }
-    return digest.finalize().map { String(format: "%02x", $0) }.joined()
+
+    /// An absent number hashes as the empty string, matching `String(number)` fields.
+    mutating func add(_ number: Int?) {
+      guard let number else { return add("") }
+      addDecimal(Self.decimalLength(number))
+      addColon()
+      addDecimal(number)
+    }
+
+    private mutating func addColon() {
+      withUnsafeBytes(of: UInt8(ascii: ":")) { sha.update(bufferPointer: $0) }
+    }
+
+    private mutating func addDecimal(_ value: Int) {
+      withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 24) { buffer in
+        var end = buffer.count
+        var magnitude = value.magnitude
+        repeat {
+          end -= 1
+          buffer[end] = UInt8(ascii: "0") + UInt8(magnitude % 10)
+          magnitude /= 10
+        } while magnitude > 0
+        if value < 0 {
+          end -= 1
+          buffer[end] = UInt8(ascii: "-")
+        }
+        sha.update(
+          bufferPointer: UnsafeRawBufferPointer(start: buffer.baseAddress! + end, count: buffer.count - end))
+      }
+    }
+
+    private static func decimalLength(_ value: Int) -> Int {
+      var magnitude = value.magnitude
+      var length = value < 0 ? 2 : 1
+      while magnitude >= 10 {
+        magnitude /= 10
+        length += 1
+      }
+      return length
+    }
+
+    mutating func finalize() -> String {
+      sha.finalize().map { String(format: "%02x", $0) }.joined()
+    }
   }
 
   private func acquireMetadataStats(
     _ request: GitWorkingTreeDiffRequest
   ) async throws -> [DiffLaneIdentity: [String: DiffStats]] {
     let includedStatuses = request.workingTree.changedFiles.filter(\.isInUncommittedScope)
-    var statsByLane: [DiffLaneIdentity: [String: DiffStats]] = [:]
-    for lane in Self.trackedLanes(request) {
-      let stagedBase = lane == .staged ? try await resolveStagedBase(request) : nil
-      let result = await commandRunner.run(
-        GitCommandRequest(
-          repoRoot: request.repoRoot, repositoryID: request.repositoryID,
-          arguments: statisticsArguments(for: lane, stagedBase: stagedBase),
-          timeout: timeout,
-          requestID: request.requestID,
-          stdoutLimit: .max,
-          stderrLimit: 65_536
-        ))
-      if Task.isCancelled || result.cancelled { throw GitWorkingTreeDiffError.cancelled }
-      if result.timedOut { throw GitWorkingTreeDiffError.timeout }
-      guard result.succeeded else { throw GitWorkingTreeDiffError.commandFailed }
-      statsByLane[lane] = parseNumstat(result.stdout)
-    }
-
-    // Counting an untracked file's lines reads it in full, so read several at once.
+    let lanes = Self.trackedLanes(request)
     let untrackedPaths = includedStatuses.filter(Self.isUntracked).map(\.path)
     let loader = untrackedLoader
-    let untrackedStats: [DiffStats]
-    do {
-      untrackedStats = try await boundedOrderedMap(untrackedPaths, limit: 4) { path in
-        try await loader.statistics(repositoryID: request.repositoryID, path: path)
+    async let stagedStats: [String: DiffStats]? =
+      lanes.contains(.staged) ? metadataLaneStatistics(.staged, request: request) : nil
+    async let unstagedStats: [String: DiffStats]? =
+      lanes.contains(.unstaged) ? metadataLaneStatistics(.unstaged, request: request) : nil
+    // Counting an untracked file's lines reads it in full, so read several at once.
+    async let untrackedStats: [DiffStats] = {
+      do {
+        return try await boundedOrderedMap(untrackedPaths, limit: 4) { path in
+          try await loader.statistics(repositoryID: request.repositoryID, path: path)
+        }
+      } catch is CancellationError {
+        throw GitWorkingTreeDiffError.cancelled
       }
-    } catch is CancellationError {
-      throw GitWorkingTreeDiffError.cancelled
-    }
-    for (path, stats) in zip(untrackedPaths, untrackedStats) {
+    }()
+    var statsByLane: [DiffLaneIdentity: [String: DiffStats]] = [:]
+    if let staged = try await stagedStats { statsByLane[.staged] = staged }
+    if let unstaged = try await unstagedStats { statsByLane[.unstaged] = unstaged }
+    for (path, stats) in zip(untrackedPaths, try await untrackedStats) {
       statsByLane[.unstaged, default: [:]][path] = stats
     }
     return statsByLane
+  }
+
+  private func metadataLaneStatistics(
+    _ lane: DiffLaneIdentity, request: GitWorkingTreeDiffRequest
+  ) async throws -> [String: DiffStats] {
+    let stagedBase = lane == .staged ? try await resolveStagedBase(request) : nil
+    let result = await commandRunner.run(
+      GitCommandRequest(
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
+        arguments: statisticsArguments(for: lane, stagedBase: stagedBase),
+        timeout: timeout,
+        requestID: request.requestID,
+        stdoutLimit: .max,
+        stderrLimit: 65_536
+      ))
+    if Task.isCancelled || result.cancelled { throw GitWorkingTreeDiffError.cancelled }
+    if result.timedOut { throw GitWorkingTreeDiffError.timeout }
+    guard result.succeeded else { throw GitWorkingTreeDiffError.commandFailed }
+    return parseNumstat(result.stdout)
   }
 
   private func statisticsArguments(
@@ -487,7 +574,6 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
       "--numstat",
       "-z",
       "--find-renames",
-      "--find-copies-harder",
     ]
     if lane == .staged {
       arguments.append("--cached")
@@ -621,18 +707,20 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
   }
 
   private func loadUntrackedFiles(_ request: GitWorkingTreeDiffRequest) async throws -> [DiffFile] {
-    var files: [DiffFile] = []
-    for (index, status) in request.workingTree.changedFiles.enumerated() {
-      guard Self.isUntracked(status) else { continue }
-      guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
-      files.append(
-        try await untrackedLoader.load(
+    let untracked = request.workingTree.changedFiles.enumerated()
+      .filter { Self.isUntracked($0.element) }.map { (index: $0.offset, path: $0.element.path) }
+    let loader = untrackedLoader
+    do {
+      return try await boundedOrderedMap(untracked, limit: 4) { entry in
+        try await loader.load(
           repositoryID: request.repositoryID,
-          path: status.path,
+          path: entry.path,
           generation: request.generation,
-          fileIndex: index))
+          fileIndex: entry.index)
+      }
+    } catch is CancellationError {
+      throw GitWorkingTreeDiffError.cancelled
     }
-    return files
   }
 
   private func addStatusFallbacks(

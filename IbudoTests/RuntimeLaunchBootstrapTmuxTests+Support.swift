@@ -235,7 +235,32 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
     }
   }
 
+  /// A chained request (`cmd ; cmd`) is recorded and answered one command at a time, so tests
+  /// keep asserting the logical command sequence.
   func run(_ request: TmuxCommandRequest) async -> TmuxCommandResult {
+    let commands = TmuxBatchTestArgv.commands(request.argv)
+    guard commands.count > 1 else {
+      return await runSingle(request)
+    }
+    var combined = ""
+    for command in commands {
+      if command.isMarker {
+        combined += TmuxBatchOutput.marker + "\n"
+        continue
+      }
+      let result = await runSingle(
+        TmuxCommandRequest(
+          executableURL: request.executableURL, argv: command.argv, timeout: request.timeout)
+      )
+      guard case .success(let output) = result else {
+        return result
+      }
+      combined += TmuxBatchTestArgv.terminated(output)
+    }
+    return .success(combined)
+  }
+
+  private func runSingle(_ request: TmuxCommandRequest) async -> TmuxCommandResult {
     let command = RecordingTmuxCommand(request: request)
     commands.append(command)
     if let commandName = command.commandName {
@@ -327,6 +352,46 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
     return argv[index + 1]
   }
 
+}
+
+enum TmuxBatchTestArgv {
+  /// Splits `-S sock cmd … ; cmd … ; display-message -p <marker>` into one argv per command,
+  /// each keeping the server selector. Marker commands are flagged so fakes can echo the marker.
+  static func commands(_ argv: [String]) -> [(argv: [String], isMarker: Bool)] {
+    var prefix: [String] = []
+    var index = 0
+    while index + 1 < argv.count, argv[index] == "-S" || argv[index] == "-L" {
+      prefix += [argv[index], argv[index + 1]]
+      index += 2
+    }
+    var groups: [[String]] = [[]]
+    for token in argv[index...] {
+      if token == ";" {
+        groups.append([])
+      } else {
+        groups[groups.count - 1].append(token)
+      }
+    }
+    return groups.filter { !$0.isEmpty }.map { group in
+      (prefix + group, group == ["display-message", "-p", TmuxBatchOutput.marker])
+    }
+  }
+
+  /// Answers a possibly chained request by asking `single` for each logical command.
+  static func output(for argv: [String], single: ([String]) -> String) -> String {
+    let commands = commands(argv)
+    guard commands.count > 1 else {
+      return single(argv)
+    }
+    return commands.map {
+      $0.isMarker ? TmuxBatchOutput.marker + "\n" : terminated(single($0.argv))
+    }.joined()
+  }
+
+  /// Real tmux ends every output line with a newline; some fakes omit the last one.
+  static func terminated(_ output: String) -> String {
+    output.isEmpty || output.hasSuffix("\n") ? output : output + "\n"
+  }
 }
 
 private enum DeterministicTmuxTestWaitError: Error {

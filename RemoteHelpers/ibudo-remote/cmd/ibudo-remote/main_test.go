@@ -111,3 +111,28 @@ func TestReporterFailureDoesNotEchoStdinValues(t *testing.T) {
 		t.Fatalf("private input disclosed: %q", output)
 	}
 }
+
+func TestSubcommandsOtherThanSelfCheckAndServeDoNotReadTheExecutable(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile(testRemoteBinary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Execute-only: running it works, but hashing it by reading it back does not.
+	binary := filepath.Join(t.TempDir(), "ibudo-remote")
+	if err := os.WriteFile(binary, source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(binary, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command(binary, "self-check", "--format", "json").Run(); err == nil {
+		t.Skip("executable is readable despite mode 0111 (running as root)")
+	}
+	render := exec.Command(binary, "internal-render-shell-integration")
+	reporter := "/home/private/ibudo-remote-" + string(bytes.Repeat([]byte{'a'}, 64))
+	render.Stdin = bytes.NewBuffer(append(append([]byte("bash\x00"), []byte(reporter)...), 0))
+	if output, err := render.CombinedOutput(); err != nil {
+		t.Fatalf("subcommand needed the executable digest: %v: %s", err, output)
+	}
+}

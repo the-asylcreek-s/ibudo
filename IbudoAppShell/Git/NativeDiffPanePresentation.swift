@@ -1,5 +1,11 @@
 import IbudoCore
 
+/// Rows derived from the document and support; reset whenever either changes.
+struct NativeDiffRowIndex {
+  let rows: [GitPanelChangeRow]
+  let byPath: [String: GitPanelChangeRow]
+}
+
 extension NativeDiffPaneState {
   /// Revert restores the working tree to the index, so it needs unstaged changes and keeps staged work.
   var canRevertFiles: Bool {
@@ -17,11 +23,26 @@ extension NativeDiffPaneState {
     return target
   }
 
-  var rows: [GitPanelChangeRow] {
-    orderedPaths.compactMap { path in
+  var rows: [GitPanelChangeRow] { currentRowIndex.rows }
+
+  func row(for path: String) -> GitPanelChangeRow? { currentRowIndex.byPath[path] }
+
+  private var currentRowIndex: NativeDiffRowIndex {
+    if let rowIndex { return rowIndex }
+    let built = buildRowIndex()
+    rowIndex = built
+    return built
+  }
+
+  private func buildRowIndex() -> NativeDiffRowIndex {
+    let railRows = Dictionary((document?.fileRail?.rows ?? []).map { ($0.path.rawValue, $0) },
+      uniquingKeysWith: { first, _ in first })
+    let changedFiles = Dictionary((support?.context.snapshot?.workingTree.changedFiles ?? []).map { ($0.path, $0) },
+      uniquingKeysWith: { first, _ in first })
+    let rows: [GitPanelChangeRow] = orderedPaths.compactMap { path in
       guard let file = files(at: path).first else { return nil }
-      let rail = document?.fileRail?.rows.first { $0.path.rawValue == file.displayPath }
-      let changed = support?.context.snapshot?.workingTree.changedFiles.first { $0.path == file.displayPath }
+      let rail = railRows[file.displayPath]
+      let changed = changedFiles[file.displayPath]
       let status: GitFileStatus
       switch file.status {
       case .added: status = .added
@@ -48,6 +69,8 @@ extension NativeDiffPaneState {
         actionIDs: [], canStage: canMutateFile(file.displayPath) && rail?.stageActionID != nil,
         canUnstage: canMutateFile(file.displayPath) && rail?.unstageActionID != nil)
     }
+    return NativeDiffRowIndex(rows: rows,
+      byPath: Dictionary(rows.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first }))
   }
 
   var statistics: [String: DiffStats] {

@@ -36,7 +36,8 @@ extension GitHubWorkflowCoordinator {
           + (model.lists[model.selectedList]?.value ?? []))
       for summary in summaries where summary.state == .open && !summary.isDraft {
         if let authority = try? await trackedRead({
-          try await self.resolveMergeAuthority(repository, summary.id.number)
+          try await self.resolveMergeAuthority(
+            repository, summary.id.number, summary.baseRefName)
         }), authority.baseRefName == summary.baseRefName {
           mergeAuthorities[target.localRepositoryID, default: [:]][summary.id] = authority
         }

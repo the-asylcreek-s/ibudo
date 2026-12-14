@@ -298,17 +298,18 @@ public actor GitHubRepositoryStore {
     guard metadataCache != .rejected, currentCache != .rejected, listCache != .rejected else {
       return false
     }
-    let metadata = await acquireMetadata(
+    // The three reads are independent; their network waits overlap.
+    async let metadata = acquireMetadata(
       binding: binding, token: acquisition.metadataToken, forceRuntime: true,
       projectCache: false)
-    guard metadata else { return false }
-    let current = await acquireCurrent(
+    async let current = acquireCurrent(
       binding: binding, query: currentQuery, token: acquisition.currentToken,
       forceRuntime: true, projectCache: false)
-    let list = await acquireList(
+    async let list = acquireList(
       binding: binding, query: acquisition.listQuery, token: acquisition.listToken,
       forceRuntime: true, projectCache: false)
-    guard metadata && current && list else { return false }
+    let (metadataAccepted, currentAccepted, listAccepted) = await (metadata, current, list)
+    guard metadataAccepted && currentAccepted && listAccepted else { return false }
     _ = await acquireChecks(binding: binding, ids: openPullRequestIDs(binding: binding))
     return true
   }
@@ -337,23 +338,14 @@ public actor GitHubRepositoryStore {
       binding: binding, query: currentQuery, token: currentToken)
     let listCache = await projectCachedList(
       binding: binding, query: listQuery, token: listToken)
-    let current: Bool
-    if currentCache != .rejected {
-      current = await acquireCurrent(
-        binding: binding, query: currentQuery, token: currentToken,
-        forceRuntime: true, projectCache: false)
-    } else {
-      current = false
-    }
-    let list: Bool
-    if listCache != .rejected {
-      list = await acquireList(
-        binding: binding, query: listQuery, token: listToken,
-        forceRuntime: true, projectCache: false)
-    } else {
-      list = false
-    }
-    guard current && list else { return false }
+    async let current = currentCache == .rejected ? false : acquireCurrent(
+      binding: binding, query: currentQuery, token: currentToken,
+      forceRuntime: true, projectCache: false)
+    async let list = listCache == .rejected ? false : acquireList(
+      binding: binding, query: listQuery, token: listToken,
+      forceRuntime: true, projectCache: false)
+    let (currentAccepted, listAccepted) = await (current, list)
+    guard currentAccepted && listAccepted else { return false }
     _ = await acquireChecks(binding: binding, ids: openPullRequestIDs(binding: binding))
     return true
   }
@@ -553,6 +545,33 @@ public actor GitHubRepositoryStore {
     let ids = includingCurrent ? openPullRequestIDs(binding: binding)
       : (state.model.lists[selection]?.value ?? []).filter { $0.state == .open }.map(\.id)
     return await acquireChecks(binding: binding, ids: ids)
+  }
+
+  /// Swaps a pull request read straight from GitHub in for the held one with its id, in the
+  /// current slice and every list. Freshness and refresh state stay as they were, so a full
+  /// refresh can follow later. Returns false when no accepted projection holds the pull request.
+  public func replacePullRequest(
+    _ summary: GitHubPullRequestSummary, binding: GitHubRepositoryBinding
+  ) -> Bool {
+    guard var state = acceptedState(binding) else { return false }
+    var replaced = false
+    var current = state.model.current
+    if let held = current.value, held?.id == summary.id {
+      current = current.replacingValue(summary)
+      replaced = true
+    }
+    var lists = state.model.lists
+    for (selection, projection) in state.model.lists {
+      guard let rows = projection.value, rows.contains(where: { $0.id == summary.id }) else {
+        continue
+      }
+      lists[selection] = projection.replacingValue(rows.map { $0.id == summary.id ? summary : $0 })
+      replaced = true
+    }
+    guard replaced else { return false }
+    state.model = model(state.model, current: current, lists: lists)
+    states[binding.localRepositoryID] = state
+    return true
   }
 
   private func markListPending(for token: GitHubRepositoryReadToken) -> Bool {
@@ -878,7 +897,7 @@ public actor GitHubRepositoryStore {
         await self.acquireChecks(binding: binding, ids: ids)
       }
     }
-    guard let read = readers?.checks else { return true }
+    guard let readers, readers.checks != nil || readers.checksBatch != nil else { return true }
     let unique = Set(ids)
     guard !unique.isEmpty else { return true }
     var generations: [GitHubPullRequestID: Int] = [:]
@@ -893,6 +912,22 @@ public actor GitHubRepositoryStore {
       states[binding.localRepositoryID] = state
     }
     guard generations.count == unique.count else { return false }
+    if let batch = readers.checksBatch {
+      let results = await batch(Array(unique))
+      var accepted = true
+      for (id, generation) in generations {
+        switch results[id] {
+        case .success(let value):
+          accepted = acceptChecks(value, id: id, generation: generation, binding: binding) && accepted
+        case .failure(let error):
+          accepted = failChecks(failureClass(error), id: id, generation: generation, binding: binding) && accepted
+        case nil:
+          accepted = failChecks(.malformedOutput, id: id, generation: generation, binding: binding) && accepted
+        }
+      }
+      return accepted
+    }
+    guard let read = readers.checks else { return true }
     return await withTaskGroup(of: Bool.self) { group in
       for (id, generation) in generations {
         group.addTask { [read] in

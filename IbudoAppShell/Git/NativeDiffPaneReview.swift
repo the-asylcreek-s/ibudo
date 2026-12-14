@@ -17,7 +17,7 @@ extension NativeDiffPaneState {
 
   func canMarkReviewed(_ path: String) -> Bool {
     let laneFiles = displayedLaneFiles(path)
-    return laneFiles.allSatisfy { $0.loadState == nil } && GitSidebarDiffState.reviewFingerprint(laneFiles) != nil
+    return laneFiles.allSatisfy { $0.loadState == nil } && GitSidebarDiffState.canFingerprint(laneFiles)
   }
 
   func toggleReviewed(_ path: String) {

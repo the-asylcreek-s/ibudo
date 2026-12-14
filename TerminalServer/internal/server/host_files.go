@@ -61,17 +61,11 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 			Kind string `json:"kind"`
 		}{resolved, kind}, ""
 	case "files.list":
-		entries, limited, code := filesystem.List(req.Root, req.Path)
+		// The raw scan bound matches the local one. The client sorts the rows naturally and
+		// caps them, so the server sends every visible entry it scanned, in as few pages as fit.
+		visible, limited, code := filesystem.List(req.Root, req.Path, req.ShowHidden, req.ShowNoise)
 		if code != "" {
 			return nil, code
-		}
-		// Preserve the local raw scan bound before client-side natural sorting/capping.
-		visible := entries[:0]
-		for _, entry := range entries {
-			if !req.ShowHidden && strings.HasPrefix(entry.Name, ".") || !req.ShowNoise && filesystem.NoiseName(entry.Name) {
-				continue
-			}
-			visible = append(visible, entry)
 		}
 		token, pages, code := files.StorePages(visible[min(512, len(visible)):], req.Root, h.identity)
 		if code != "" {

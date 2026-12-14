@@ -81,6 +81,33 @@ private struct ProximityFade: ViewModifier {
   }
 }
 
+/// One local monitor serves every probe, so each pointer move is intercepted once however many
+/// floating groups exist. Probes are held weakly; the monitor goes away with the last one.
+@MainActor
+private final class PointerProximityMonitor {
+  static let shared = PointerProximityMonitor()
+
+  private let probes = NSHashTable<PointerProximityProbe.ProbeView>.weakObjects()
+  private var monitor: Any?
+
+  func register(_ probe: PointerProximityProbe.ProbeView) {
+    probes.add(probe)
+    guard monitor == nil else { return }
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) {
+      [weak self] event in
+      self?.probes.allObjects.forEach { $0.handle(event) }
+      return event
+    }
+  }
+
+  func unregister(_ probe: PointerProximityProbe.ProbeView) {
+    probes.remove(probe)
+    guard probes.count == 0, let monitor else { return }
+    NSEvent.removeMonitor(monitor)
+    self.monitor = nil
+  }
+}
+
 /// Reports whether the pointer is within `reach` of this view's frame, without taking clicks.
 /// Moves over other windows (popovers opened from the bar) keep the last answer.
 private struct PointerProximityProbe: NSViewRepresentable {
@@ -99,7 +126,6 @@ private struct PointerProximityProbe: NSViewRepresentable {
   final class ProbeView: NSView {
     var reach: CGFloat = 120
     var onChange: (Bool) -> Void = { _ in }
-    private var monitor: Any?
     private var isNear = true
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -109,19 +135,14 @@ private struct PointerProximityProbe: NSViewRepresentable {
       stop()
       guard let window else { return }
       window.acceptsMouseMovedEvents = true
-      monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) {
-        [weak self] event in
-        self?.handle(event)
-        return event
-      }
+      PointerProximityMonitor.shared.register(self)
     }
 
     func stop() {
-      if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
+      PointerProximityMonitor.shared.unregister(self)
     }
 
-    private func handle(_ event: NSEvent) {
+    fileprivate func handle(_ event: NSEvent) {
       guard event.window === window else { return }
       let point = convert(event.locationInWindow, from: nil)
       let dx = max(bounds.minX - point.x, 0, point.x - bounds.maxX)

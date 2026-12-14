@@ -30,6 +30,7 @@ type Request struct {
 	Method                  string             `json:"method"`
 	CorrelationID           string             `json:"correlationID,omitempty"`
 	Marker                  string             `json:"marker,omitempty"`
+	Markers                 []string           `json:"markers,omitempty"`
 	CWD                     string             `json:"cwd,omitempty"`
 	Repository              string             `json:"repository,omitempty"`
 	Root                    string             `json:"root,omitempty"`
@@ -74,6 +75,16 @@ type Result struct {
 	Data            []byte            `json:"data,omitempty"`
 	Size            int64             `json:"size,omitempty"`
 	Kind            string            `json:"kind,omitempty"`
+	ModTimeNS       int64             `json:"modTimeNS,omitempty"`
+	Markers         []MarkerStat      `json:"markers,omitempty"`
+}
+
+// MarkerStat is one answer of git.markersStat.
+type MarkerStat struct {
+	Marker    string `json:"marker"`
+	Kind      string `json:"kind"`
+	Size      int64  `json:"size,omitempty"`
+	ModTimeNS int64  `json:"modTimeNS,omitempty"`
 }
 
 func Decode(data []byte, value any) error {

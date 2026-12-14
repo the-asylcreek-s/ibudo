@@ -9,8 +9,17 @@ public actor RemoteServersService {
     self.client = client
   }
 
+  /// A restarted server rejects the cached identity once. The read is repeated after a fresh handshake.
   public func list() async throws -> ServerServiceResult<RemoteServersSnapshot> {
-    let handshake = try await client.handshake(expectedServerID: serverID)
+    do {
+      return try await listWithVerifiedIdentity()
+    } catch ServerServiceError.staleIdentity {
+      return try await listWithVerifiedIdentity()
+    }
+  }
+
+  private func listWithVerifiedIdentity() async throws -> ServerServiceResult<RemoteServersSnapshot> {
+    let handshake = try await client.verifiedHandshake(expectedServerID: serverID)
     serverID = handshake.cursor.identity.serverID
     return try await client.execute(
       method: "servers.list", payload: Empty(), identity: handshake.cursor.identity)

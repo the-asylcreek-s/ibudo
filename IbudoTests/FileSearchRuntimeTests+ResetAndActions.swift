@@ -58,7 +58,7 @@ extension FileSearchRuntimeTests {
     XCTAssertTrue(oversizedCandidates.contains { $0.basename == "File-200.swift" })
   }
 
-  func testRootSearchCandidateRecordsRankExactMatchesBeyondDefaultPrefix() throws {
+  func testRootSearchCandidateRecordsRankExactMatchesBeyondDefaultPrefix() async throws {
     let model = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
     let root = try rootIdentity(from: rootContext)
@@ -84,7 +84,7 @@ extension FileSearchRuntimeTests {
       records: records
     )
 
-    let candidates = model.rootSearchCandidateRecords(matching: "NeedleFile")
+    let candidates = await model.rootSearchCandidateRecords(matching: "NeedleFile")
 
     XCTAssertEqual(candidates.first?.basename, "NeedleFile.swift")
     XCTAssertTrue(candidates.contains { $0.basename == "NeedleFile.swift" })

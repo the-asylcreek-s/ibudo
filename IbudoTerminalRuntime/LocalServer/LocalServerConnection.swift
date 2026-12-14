@@ -165,15 +165,19 @@ final class LocalServerConnection: @unchecked Sendable {
         pending.append(contentsOf: buffer.prefix(count))
         // A snapshot can contain substantial history, but malformed framing cannot grow indefinitely.
         guard pending.count <= 64 * 1024 * 1024 else { break }
+        // Lines are cut at a cursor and the consumed prefix is dropped once per chunk.
+        var offset = 0
         while let newline = pending.withUnsafeBytes({ raw -> Int? in
           guard let base = raw.baseAddress, searchStart < raw.count else { return nil }
           return memchr(base + searchStart, 10, raw.count - searchStart).map { UnsafeRawPointer($0) - base }
         }) {
-          let line = Data(pending.prefix(newline))
-          pending.removeFirst(newline + 1)
-          searchStart = 0
-          receive(line)
+          let line = Data(pending[offset..<newline])
+          offset = newline + 1
+          searchStart = offset
+          // Drain Objective-C autoreleases (e.g. JSONSerialization) on this long-lived reader loop.
+          autoreleasepool { receive(line) }
         }
+        if offset > 0 { pending.removeSubrange(0..<offset) }
       }
       stop()
       ended()

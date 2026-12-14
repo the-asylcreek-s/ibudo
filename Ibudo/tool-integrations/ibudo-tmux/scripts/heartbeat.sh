@@ -18,6 +18,36 @@ option_get() {
   tmux show-options -gqv "$1" 2>/dev/null || true
 }
 
+# read_options var=@option ...
+# One tmux call fills every var with its global option value (empty when unset).
+read_options() {
+  ro_args=""
+  for ro_pair in "$@"; do
+    ro_args="$ro_args show-options -gqv ${ro_pair#*=} ; display-message -p ibudo-option-end ;"
+  done
+  # shellcheck disable=SC2086
+  ro_output="$(tmux $ro_args 2>/dev/null; printf .)"
+  ro_output="${ro_output%.}"
+  for ro_pair in "$@"; do
+    ro_value=""
+    ro_seen=0
+    while :; do
+      case "$ro_output" in
+        *'
+'*) ro_line="${ro_output%%'
+'*}"; ro_output="${ro_output#*'
+'}" ;;
+        *) ro_line="$ro_output"; ro_output="" ;;
+      esac
+      [ "$ro_line" != ibudo-option-end ] || break
+      if [ "$ro_seen" = 1 ]; then ro_value="$ro_value
+$ro_line"; else ro_value="$ro_line"; ro_seen=1; fi
+      [ -n "$ro_output" ] || break
+    done
+    eval "${ro_pair%%=*}=\$ro_value"
+  done
+}
+
 option_set() {
   tmux set-option -gq "$1" "$2" 2>/dev/null || true
 }
@@ -152,19 +182,15 @@ tick() {
     exit 0
   fi
 
-  ibudo_socket="$(option_get "@ibudo-tmux-client-$client_proof-socket")"
-  app_boot_id="$(option_get "@ibudo-tmux-client-$client_proof-app-boot")"
-  workspace_id="$(option_get "@ibudo-tmux-client-$client_proof-workspace")"
-  workspace_tab_id="$(option_get "@ibudo-tmux-client-$client_proof-workspace-tab")"
-  ibudo_pane_id="$(option_get "@ibudo-tmux-client-$client_proof-pane")"
-  socket_path="$(option_get "@ibudo-tmux-client-$client_proof-tmux-socket")"
-  server_pid="$(option_get "@ibudo-tmux-client-$client_proof-tmux-pid")"
-  session_id="$(option_get "@ibudo-tmux-client-$client_proof-session")"
-  window_id="$(option_get "@ibudo-tmux-client-$client_proof-window")"
-  tmux_pane="$(option_get "@ibudo-tmux-client-$client_proof-tmux-pane")"
-  client_name="$(option_get "@ibudo-tmux-client-$client_proof-name")"
-  client_tty="$(option_get "@ibudo-tmux-client-$client_proof-tty")"
-  pane_tty="$(option_get "@ibudo-tmux-client-$client_proof-pane-tty")"
+  mapping_prefix="@ibudo-tmux-client-$client_proof"
+  read_options \
+    ibudo_socket="$mapping_prefix-socket" app_boot_id="$mapping_prefix-app-boot" \
+    workspace_id="$mapping_prefix-workspace" workspace_tab_id="$mapping_prefix-workspace-tab" \
+    ibudo_pane_id="$mapping_prefix-pane" socket_path="$mapping_prefix-tmux-socket" \
+    server_pid="$mapping_prefix-tmux-pid" session_id="$mapping_prefix-session" \
+    window_id="$mapping_prefix-window" tmux_pane="$mapping_prefix-tmux-pane" \
+    client_name="$mapping_prefix-name" client_tty="$mapping_prefix-tty" \
+    pane_tty="$mapping_prefix-pane-tty" helper="@ibudo-tmux-helper"
   [ -n "$ibudo_socket" ] || { clear_heartbeat_if_owner "$client_proof" "$lease" "$observed_epoch"; tick_complete=1; exit 0; }
 
   status_file="$(secure_status_file)" || exit 1
@@ -184,7 +210,7 @@ tick() {
   IBUDO_TMUX_CLIENT_PROOF="$client_proof" \
   IBUDO_TMUX_INSTANCE_ID= \
   IBUDO_TMUX_STATUS_FILE="$status_file" \
-  "$(option_get "@ibudo-tmux-helper")" heartbeat >/dev/null 2>&1 &
+  "$helper" heartbeat >/dev/null 2>&1 &
   helper_pid=$!
   wait "$helper_pid" 2>/dev/null || true
   helper_pid=""

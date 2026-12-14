@@ -45,6 +45,69 @@ type Status struct {
 func (job *hostGitJob) snapshot() Status {
 	return Status{job.dispatched, job.state, job.didStart, job.result, job.sizes[0], job.sizes[1], job.sizes[2]}
 }
+
+// InlineStatus is a completed Status that also carries its output, so one
+// git.command.start round trip replaces start, status, page and ack.
+type InlineStatus struct {
+	Status
+	Inline bool   `json:"inline"`
+	Stdout []byte `json:"stdout"`
+	Stderr []byte `json:"stderr"`
+	Data   []byte `json:"data"`
+}
+
+// inlineLocked waits briefly for a started job. A finished lease-free read whose
+// output fits the inline budget is returned whole and released. Anything else
+// keeps the status/page/ack protocol, so a lost reply can still be recovered
+// for mutations and large outputs.
+func (g *Service) inlineLocked(ctx context.Context, r Request, reply any) (any, string) {
+	job := g.jobs[r.ID]
+	if job == nil || job.owner != r.Owner {
+		return reply, ""
+	}
+	if job.state != "completed" {
+		wait := g.InlineWait
+		if wait <= 0 {
+			wait = gitInlineWait
+		}
+		done := job.done
+		g.mu.Unlock()
+		timer := time.NewTimer(wait)
+		select {
+		case <-done:
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+		g.mu.Lock()
+		if g.jobs[r.ID] != job {
+			return reply, ""
+		}
+	}
+	if job.state != "completed" || job.acknowledged || job.lease != nil || gitRequiresLease(job.request) || len(job.stdout)+len(job.stderr)+len(job.data) > gitInlineBytes {
+		return job.snapshot(), ""
+	}
+	inline := InlineStatus{
+		Status: job.snapshot(),
+		Inline: true,
+		Stdout: nonNilBytes(job.stdout),
+		Stderr: nonNilBytes(job.stderr),
+		Data:   nonNilBytes(job.data),
+	}
+	job.stdout, job.stderr, job.data = nil, nil, nil
+	job.reserved = 0
+	job.acknowledged = true
+	return inline, ""
+}
+
+// nonNilBytes keeps empty inline streams as JSON "" rather than null.
+func nonNilBytes(b []byte) []byte {
+	if b == nil {
+		return []byte{}
+	}
+	return b
+}
+
 func (g *Service) startLocked(r Request) (any, string) {
 	request := r.Request
 	if r.ID == "" || len(r.ID) > 128 || request.InputBytes < 0 || request.InputBytes > gitrepository.MaximumInputBytes || request.StdoutLimit > 64*1024*1024 || request.StderrLimit > 64*1024*1024 || request.ResponseLimit > 64*1024*1024 || request.ResponseLimit < 0 {

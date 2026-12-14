@@ -407,3 +407,40 @@ extension FocusTransitionCoordinatorTests {
   }
 
 }
+
+extension FocusTransitionCoordinatorTests {
+  func testRouteContextPresentsTheSameOwnerOnceAndUsesTheContextItWasGiven() throws {
+    var presented: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      focusPresentationUpdater: { paneID, _ in presented.append(paneID) })
+    let context = Self.context(focusedPaneKind: .terminal)
+    let event = try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0,
+        context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false,
+        keyCode: 0))
+    func route(_ context: ActionContextSnapshot) -> ShortcutRouteContext {
+      coordinator.routeContext(
+        for: event, actionContext: context, firstResponder: nil, focusedWindowID: "window-1",
+        windowHasModalSurface: false)
+    }
+
+    let first = route(context)
+    _ = route(context)
+    _ = route(context)
+
+    XCTAssertEqual(presented, ["pane-1"], "typing in one pane presents it once")
+    XCTAssertEqual(first.actionContext.keyboardOwnerPane?.id, "pane-1")
+    XCTAssertTrue(first.terminalFocused)
+
+    let other = PaneActionContext(id: "pane-2", index: 1, kind: .terminal, title: "Other")
+    _ = route(Self.context(tabID: "tab-1", keyboardOwnerPane: other, selectedPane: other))
+    XCTAssertEqual(presented, ["pane-1", "pane-2"], "another pane presents again")
+
+    // A claim bumps the revision, so the owner it re-derives afterwards presents again.
+    coordinator.claimFocusOwner(.composer, context: context, reason: .composerAction)
+    let afterClaim = presented.count
+    _ = route(context)
+    XCTAssertGreaterThan(presented.count, afterClaim)
+  }
+}

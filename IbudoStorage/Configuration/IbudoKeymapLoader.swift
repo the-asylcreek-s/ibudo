@@ -291,12 +291,12 @@ private struct BindingKey: Hashable {
   let trigger: KeymapBindingTrigger
 }
 
-private struct OrderedKeymapBinding {
+struct OrderedKeymapBinding {
   let shortcut: String
   let value: Any
 }
 
-private struct OrderedKeymapBindingReader {
+struct OrderedKeymapBindingReader {
   func bindingOrders(from source: String) throws -> [[OrderedKeymapBinding]] {
     var parser = OrderedJSONParser(characters: Array(source))
     return try parser.parseBindingOrders()
@@ -492,45 +492,84 @@ private struct OrderedJSONParser {
     return array
   }
 
+  /// Decodes the string as JSON does: the same escapes, and a raw control character or a
+  /// lone surrogate is an error.
   private mutating func parseString() throws -> String {
-    let start = index
     try consume("\"")
 
-    var escaped = false
+    var decoded = String.UnicodeScalarView()
     while let character = peek() {
       advance()
 
-      if escaped {
-        escaped = false
-        continue
-      }
-
-      if character == "\\" {
-        escaped = true
-        continue
-      }
-
       if character == "\"" {
-        let literal = String(characters[start..<index])
-        do {
-          guard
-            let decoded = try JSONSerialization.jsonObject(
-              with: Data(literal.utf8),
-              options: [.fragmentsAllowed]
-            ) as? String
-          else {
-            throw KeymapValidationError(location: nil, summary: "Invalid JSONC keymap")
-          }
-          return decoded
-        } catch let error as KeymapValidationError {
-          throw error
-        } catch {
-          throw KeymapValidationError(location: nil, summary: "Invalid JSONC keymap")
-        }
+        return String(decoded)
       }
+      if character == "\\" {
+        decoded.append(try parseEscape())
+        continue
+      }
+      if character.unicodeScalars.contains(where: { $0.value < 0x20 }) {
+        throw Self.invalid()
+      }
+      decoded.append(contentsOf: character.unicodeScalars)
     }
 
-    throw KeymapValidationError(location: nil, summary: "Invalid JSONC keymap")
+    throw Self.invalid()
+  }
+
+  /// The scalar after a backslash, which `parseString` has already consumed.
+  private mutating func parseEscape() throws -> Unicode.Scalar {
+    guard let escape = peek() else { throw Self.invalid() }
+    advance()
+    switch escape {
+    case "\"": return "\""
+    case "\\": return "\\"
+    case "/": return "/"
+    case "b": return "\u{08}"
+    case "f": return "\u{0C}"
+    case "n": return "\n"
+    case "r": return "\r"
+    case "t": return "\t"
+    case "u":
+      let unit = try parseHexUnit()
+      switch unit {
+      case 0xD800...0xDBFF:
+        // A high surrogate must be followed by a low one.
+        guard peek() == "\\" else { throw Self.invalid() }
+        advance()
+        guard peek() == "u" else { throw Self.invalid() }
+        advance()
+        let low = try parseHexUnit()
+        guard (0xDC00...0xDFFF).contains(low),
+          let scalar = Unicode.Scalar(0x10000 + ((UInt32(unit) - 0xD800) << 10) + (UInt32(low) - 0xDC00))
+        else { throw Self.invalid() }
+        return scalar
+      case 0xDC00...0xDFFF:
+        throw Self.invalid()
+      default:
+        guard let scalar = Unicode.Scalar(UInt32(unit)) else { throw Self.invalid() }
+        return scalar
+      }
+    default:
+      throw Self.invalid()
+    }
+  }
+
+  private mutating func parseHexUnit() throws -> UInt16 {
+    var value: UInt16 = 0
+    for _ in 0..<4 {
+      // `hexDigitValue` alone would also take fullwidth digits.
+      guard let character = peek(), character.isASCII, let digit = character.hexDigitValue else {
+        throw Self.invalid()
+      }
+      value = value << 4 | UInt16(digit)
+      advance()
+    }
+    return value
+  }
+
+  private static func invalid() -> KeymapValidationError {
+    KeymapValidationError(location: nil, summary: "Invalid JSONC keymap")
   }
 
   private mutating func consume(_ expected: Character) throws {

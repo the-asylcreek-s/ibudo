@@ -362,7 +362,6 @@ public final class LocalFileTreeService: @unchecked Sendable {
         .contentModificationDateKey,
         .fileSizeKey,
         .isDirectoryKey,
-        .isPackageKey,
         .isRegularFileKey,
         .isSymbolicLinkKey,
       ])
@@ -384,7 +383,7 @@ public final class LocalFileTreeService: @unchecked Sendable {
       return .symlink
     }
     if values.isDirectory == true {
-      return isPackage(url: url, values: values) ? .package : .directory
+      return isPackage(url: url) ? .package : .directory
     }
     if values.isRegularFile == true {
       return .file
@@ -392,11 +391,9 @@ public final class LocalFileTreeService: @unchecked Sendable {
     return .unknown
   }
 
-  private func isPackage(url: URL, values: URLResourceValues) -> Bool {
-    if values.isPackage == true {
-      return true
-    }
-    return Self.packageExtensions.contains(url.pathExtension.lowercased())
+  /// The extension list only: asking LaunchServices through `isPackageKey` costs an IPC per entry.
+  private func isPackage(url: URL) -> Bool {
+    Self.packageExtensions.contains(url.pathExtension.lowercased())
   }
 
   private func result(

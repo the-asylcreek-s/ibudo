@@ -1,15 +1,12 @@
 package server
 
 import (
-	"log"
 	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
-
-	"ibudo-terminal-server/internal/hostapi"
 )
 
 type terminalMetadata struct {
@@ -49,10 +46,8 @@ func (s *server) recordTerminalMetadata(t *terminal, report terminalMetadata) {
 		s.terminalMetadata = make(map[string]terminalMetadata)
 	}
 	s.terminalMetadata[t.id] = previous
-	if err := s.saveLedger(); err != nil {
-		log.Printf("terminal metadata ledger write failed: %v", err)
-	}
-	s.host.invalidate(hostapi.DomainSession)
+	s.markMetadataDirtyLocked()
+	s.invalidateMetadataLocked()
 }
 
 func acceptedProgramTitle(report, home string, directories ...string) string {

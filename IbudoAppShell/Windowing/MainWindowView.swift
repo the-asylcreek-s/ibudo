@@ -93,6 +93,9 @@ public struct MainWindowView: View {
   @State private var resolvedWindow: MainWindowReference?
   @State private var workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
   @State private var composerFocusRequests = ComposerFocusRequestTracker()
+  /// Written only when the clamped sidebar maximum changes, so resizing a window does not rebuild
+  /// the shell on every frame the way a window-wide `GeometryReader` did.
+  @State private var rightSidebarMaximumWidth: CGFloat?
 
   public init(
     commandPaletteController: CommandPaletteController? = nil,
@@ -309,100 +312,102 @@ public struct MainWindowView: View {
   }
 
   public var body: some View {
-    GeometryReader { geometry in
-      ZStack {
-        WindowGlassBackground()
-          .ignoresSafeArea()
+    ZStack {
+      WindowGlassBackground()
+        .ignoresSafeArea()
 
-        AppShellView(
-          currentActionContext: currentActionContext,
-          sidebarActionContext: sidebarActionContext,
-          imagePasteActivityEvent: { imagePastePresentation?.activityEvent[imagePasteWindowID] },
-          consumeImagePasteActivityEvent: {
-            imagePastePresentation?.consumeActivityRequest($0, windowID: imagePasteWindowID)
-          },
-          workspaceNavigation: {
-            workspaceNavigation.map {
-              StatusBarWorkspaceNavigationView(
-                workspaceSwitcherModel: $0.switcherModel(),
-                workspaceTabStripModel: workspaceTabStripModel(),
-                dispatchWorkspaceAction: $0.dispatchWorkspaceAction,
-                dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
-                workspaceGraphID: workspaceGraphID,
-                dispatchRemoteWorkspaceAction: $0.dispatchRemoteWorkspaceAction,
-                onDragCancelled: $0.onTabDragCancelled,
-                renameIntent: $0.renameIntent,
-                onSwitcherClosed: $0.onSwitcherClosed,
-                isCommandPaletteOpen: commandPaletteController?.isOpen == true)
-            }
-          },
-          leaderKey: {
-            leaderKey(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
-          },
-          composerProjection: composerProjection,
-          updateComposerDraft: updateComposerDraft,
-          removeComposerSourceComment: removeComposerSourceComment,
-          openComposerSourceComment: openComposerSourceComment,
-          removeAllComposerSourceComments: removeAllComposerSourceComments,
-          dispatchComposerAction: dispatchComposerAction,
-          recordComposerFocusTrace: recordComposerFocusTrace,
-          currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
-          workspaceGraphID: workspaceGraphID,
-          workspaceActionsAvailable: workspaceActionsAvailable,
-          workspacePanelOwner: workspacePanelOwner,
-          unavailableWorkspacePanels: unavailableWorkspacePanels,
-          unavailableWorkspacePanelActions: unavailableWorkspacePanelActions,
-          workspaceActivityController: workspaceActivityController,
-          workspaceTabStripModel: workspaceTabStripModel,
-          rightSidebarState: rightSidebarState,
-          fileTreePanelPresentation: fileTreePanelPresentation,
-          gitPanelState: gitPanelState,
-          gitSidebarDiffProvider: gitSidebarDiffProvider,
-          gitPanelTransientState: gitPanelTransientState,
-          updateGitCommitDraft: updateGitCommitDraft,
-          updateGitPanelInteraction: updateGitPanelInteraction,
-          selectFileTreeEntry: selectFileTreeEntry,
-          updateFileTreeSearchQuery: updateFileTreeSearchQuery,
-          snippets: snippets,
-          snippetsLoadState: snippetsLoadState,
-          sshProfilesSnapshot: sshProfilesSnapshot,
-          sshProfilesProjection: sshProfilesProjection,
-          sshProfilesInvalidationState: sshProfilesInvalidationState,
-          sshProfilesPanelState: sshProfilesPanelState,
-          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
-          dispatchGitBranchAction: dispatchGitBranchAction,
-          dispatchAsyncSnippetAction: dispatchAsyncSnippetAction,
-          dispatchSnippetAction: dispatchSnippetAction,
-          dispatchSSHAction: dispatchSSHAction,
-          dispatchAsyncSSHAction: dispatchAsyncSSHAction,
-          authorizeSSHCredentialSave: authorizeSSHCredentialSave,
-          confirmSSHCredentialSave: confirmSSHCredentialSave,
-          coordinateSSHCredentialSave: coordinateSSHCredentialSave,
-          cancelSSHCredentialSaveAuthorization: cancelSSHCredentialSaveAuthorization,
-          loadConfiguredSSHCredentials: loadConfiguredSSHCredentials,
-          focusTransitionCoordinator: focusTransitionCoordinator,
-          snippetEditIntentState: snippetEditIntentState,
-          sshProfileActionPresentationState: sshProfileActionPresentationState,
-          sshImportPreviewState: sshImportPreviewState,
-          cancelSSHImport: cancelSSHImport,
-          confirmSSHImport: confirmSSHImport,
-          refreshSnippets: refreshSnippets,
-          refreshSSHProfiles: refreshSSHProfiles,
-          portsPanelController: portsPanelController,
-          makeDiagnosticsController: {
-            makeDiagnosticsControllerForWindow?(imagePasteWindowID) ?? makeDiagnosticsController()
-          },
-          onSidebarPresentationChanged: scheduleTitlebarTitleVisibilityRefresh,
-          workspaceTabLeadingInset: workspaceTabLeadingInset,
-          showsWorkspaceTabStrip: false,
-          rightSidebarMaximumWidthBudget: AppChromeStyle.rightSidebarMaximumWidthBudget(
-            windowWidth: geometry.size.width
-          ),
-          composerFocusRequests: composerFocusRequests,
-          commandPaletteController: commandPaletteController,
-          paneAttention: paneAttention
-        )
-      }
+      AppShellView(
+        currentActionContext: currentActionContext,
+        sidebarActionContext: sidebarActionContext,
+        imagePasteActivityEvent: { imagePastePresentation?.activityEvent[imagePasteWindowID] },
+        consumeImagePasteActivityEvent: {
+          imagePastePresentation?.consumeActivityRequest($0, windowID: imagePasteWindowID)
+        },
+        workspaceNavigation: {
+          workspaceNavigation.map {
+            StatusBarWorkspaceNavigationView(
+              workspaceSwitcherModel: $0.switcherModel(),
+              workspaceTabStripModel: workspaceTabStripModel(),
+              dispatchWorkspaceAction: $0.dispatchWorkspaceAction,
+              dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+              workspaceGraphID: workspaceGraphID,
+              dispatchRemoteWorkspaceAction: $0.dispatchRemoteWorkspaceAction,
+              onDragCancelled: $0.onTabDragCancelled,
+              renameIntent: $0.renameIntent,
+              onSwitcherClosed: $0.onSwitcherClosed,
+              isCommandPaletteOpen: commandPaletteController?.isOpen == true)
+          }
+        },
+        leaderKey: {
+          leaderKey(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
+        },
+        composerProjection: composerProjection,
+        updateComposerDraft: updateComposerDraft,
+        removeComposerSourceComment: removeComposerSourceComment,
+        openComposerSourceComment: openComposerSourceComment,
+        removeAllComposerSourceComments: removeAllComposerSourceComments,
+        dispatchComposerAction: dispatchComposerAction,
+        recordComposerFocusTrace: recordComposerFocusTrace,
+        currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
+        workspaceGraphID: workspaceGraphID,
+        workspaceActionsAvailable: workspaceActionsAvailable,
+        workspacePanelOwner: workspacePanelOwner,
+        unavailableWorkspacePanels: unavailableWorkspacePanels,
+        unavailableWorkspacePanelActions: unavailableWorkspacePanelActions,
+        workspaceActivityController: workspaceActivityController,
+        workspaceTabStripModel: workspaceTabStripModel,
+        rightSidebarState: rightSidebarState,
+        fileTreePanelPresentation: fileTreePanelPresentation,
+        gitPanelState: gitPanelState,
+        gitSidebarDiffProvider: gitSidebarDiffProvider,
+        gitPanelTransientState: gitPanelTransientState,
+        updateGitCommitDraft: updateGitCommitDraft,
+        updateGitPanelInteraction: updateGitPanelInteraction,
+        selectFileTreeEntry: selectFileTreeEntry,
+        updateFileTreeSearchQuery: updateFileTreeSearchQuery,
+        snippets: snippets,
+        snippetsLoadState: snippetsLoadState,
+        sshProfilesSnapshot: sshProfilesSnapshot,
+        sshProfilesProjection: sshProfilesProjection,
+        sshProfilesInvalidationState: sshProfilesInvalidationState,
+        sshProfilesPanelState: sshProfilesPanelState,
+        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+        dispatchGitBranchAction: dispatchGitBranchAction,
+        dispatchAsyncSnippetAction: dispatchAsyncSnippetAction,
+        dispatchSnippetAction: dispatchSnippetAction,
+        dispatchSSHAction: dispatchSSHAction,
+        dispatchAsyncSSHAction: dispatchAsyncSSHAction,
+        authorizeSSHCredentialSave: authorizeSSHCredentialSave,
+        confirmSSHCredentialSave: confirmSSHCredentialSave,
+        coordinateSSHCredentialSave: coordinateSSHCredentialSave,
+        cancelSSHCredentialSaveAuthorization: cancelSSHCredentialSaveAuthorization,
+        loadConfiguredSSHCredentials: loadConfiguredSSHCredentials,
+        focusTransitionCoordinator: focusTransitionCoordinator,
+        snippetEditIntentState: snippetEditIntentState,
+        sshProfileActionPresentationState: sshProfileActionPresentationState,
+        sshImportPreviewState: sshImportPreviewState,
+        cancelSSHImport: cancelSSHImport,
+        confirmSSHImport: confirmSSHImport,
+        refreshSnippets: refreshSnippets,
+        refreshSSHProfiles: refreshSSHProfiles,
+        portsPanelController: portsPanelController,
+        makeDiagnosticsController: {
+          makeDiagnosticsControllerForWindow?(imagePasteWindowID) ?? makeDiagnosticsController()
+        },
+        onSidebarPresentationChanged: scheduleTitlebarTitleVisibilityRefresh,
+        workspaceTabLeadingInset: workspaceTabLeadingInset,
+        showsWorkspaceTabStrip: false,
+        rightSidebarMaximumWidthBudget: rightSidebarMaximumWidth,
+        composerFocusRequests: composerFocusRequests,
+        commandPaletteController: commandPaletteController,
+        paneAttention: paneAttention
+      )
+    }
+    .onGeometryChange(for: CGFloat.self) {
+      AppChromeStyle.rightSidebarMaximumWidth(
+        maximumBudget: AppChromeStyle.rightSidebarMaximumWidthBudget(windowWidth: $0.size.width))
+    } action: {
+      rightSidebarMaximumWidth = $0
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .toolbar(removing: .title)

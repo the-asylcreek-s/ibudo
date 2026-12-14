@@ -288,9 +288,10 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     let branches = try #require(outcome.snapshot?.branches)
     let requests = await runner.requests
     let request = try #require(requests.first { $0.arguments.first == "for-each-ref" })
-    #expect(requests.first?.arguments == ["remote"])
+    #expect(requests.map { $0.arguments.first }.sorted(by: { ($0 ?? "") < ($1 ?? "") }) == ["for-each-ref", "log", "remote"])
+    #expect(requests.contains { $0.arguments == ["remote"] })
     #expect(request.arguments.first == "for-each-ref")
-    #expect(request.arguments.contains("--format=\(GitParseFormat.branchForEachRefFormat)"))
+    #expect(request.arguments.contains("--format=\(GitParseFormat.branchRefreshForEachRefFormat)"))
     #expect(request.arguments.suffix(2) == ["refs/heads", "refs/remotes"])
     #expect(requests.flatMap(\.arguments).allSatisfy { $0.contains("fetch") == false })
     #expect(branches.map(\.fullRefName).contains("refs/heads/feature/nested"))

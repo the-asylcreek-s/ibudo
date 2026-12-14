@@ -13,6 +13,8 @@ extension ServerGitService {
     let id: String
     let lease: String?
     let request: Request
+    /// Asks the server to return a finished small read in this reply. Older servers ignore it.
+    let inline: Bool
   }
   struct Reference: Encodable, Sendable {
     let owner: String
@@ -31,7 +33,13 @@ extension ServerGitService {
     let stdoutBytes: Int
     let stderrBytes: Int
     let dataBytes: Int
+    // Present only when the server completed and released the command inline.
+    let inline: Bool?
+    let stdout: Data?
+    let stderr: Data?
+    let data: Data?
   }
+  private static var pipelineDepth: Int { 4 }
   struct Empty: Codable, Sendable {}
   private struct Page: Decodable, Sendable { let data: Data }
 
@@ -49,13 +57,23 @@ extension ServerGitService {
     var dispatched = false
     var didStart = false
     do {
-      for offset in stride(from: 0, to: input.count, by: GitRemoteLimits.chunkBytes) {
-        var chunk = reference
-        chunk.offset = offset
-        chunk.data = input.subdata(
-          in: offset..<min(input.count, offset + GitRemoteLimits.chunkBytes))
-        let _: ServerServiceResult<Empty> = try await execute(
-          method: "git.command.input", payload: chunk, identity: identity)
+      // The first chunk creates the server's input buffer. Pipeline the rest only when
+      // the server advertises unordered input; older servers require strictly ordered offsets.
+      let offsets = Array(stride(from: 0, to: input.count, by: GitRemoteLimits.chunkBytes))
+      if let first = offsets.first {
+        let acceptsUnordered = try await sendInput(
+          input, at: first, reference: reference, identity: identity)
+        let remaining = Array(offsets.dropFirst())
+        if acceptsUnordered {
+          _ = try await boundedOrderedMap(remaining, limit: Self.pipelineDepth) { [self] offset in
+            _ = try await sendInput(input, at: offset, reference: reference, identity: identity)
+          }
+        } else {
+          for offset in remaining {
+            try Task.checkCancellation()
+            _ = try await sendInput(input, at: offset, reference: reference, identity: identity)
+          }
+        }
       }
       try Task.checkCancellation()
       try await scope?.check(identity: identity, repository: repository)
@@ -65,7 +83,8 @@ extension ServerGitService {
       do {
         status = try await execute(
           method: "git.command.start",
-          payload: Start(owner: owner, id: reference.id, lease: lease, request: request),
+          payload: Start(
+            owner: owner, id: reference.id, lease: lease, request: request, inline: lease == nil),
           identity: identity, returning: Status<Result>.self
         ).value
       } catch ServerServiceError.remote(let code, _) where code == "busy" {
@@ -79,6 +98,17 @@ extension ServerGitService {
           method: "git.command.status", payload: reference,
           identity: identity, returning: Status<Result>.self
         ).value
+      }
+      if status.inline == true, status.state == "completed", let result = status.result {
+        let stdout = status.stdout ?? Data()
+        let stderr = status.stderr ?? Data()
+        let data = status.data ?? Data()
+        if stdout.count == status.stdoutBytes, stderr.count == status.stderrBytes,
+          data.count == status.dataBytes
+        {
+          if status.didStart { onStart() }
+          return CommandOutput(result: result, stdout: stdout, stderr: stderr, data: data)
+        }
       }
       var current = status
       while true {
@@ -97,16 +127,17 @@ extension ServerGitService {
         ).value
       }
       guard let result = current.result else { throw ServerServiceError.invalidResponse }
-      let stdout = try await pages(
-        reference, identity: identity, stream: "stdout", count: current.stdoutBytes)
-      let stderr = try await pages(
-        reference, identity: identity, stream: "stderr", count: current.stderrBytes)
-      let data = try await pages(
-        reference, identity: identity, stream: "data", count: current.dataBytes)
+      let streams = try await pages(
+        reference, identity: identity,
+        counts: [
+          "stdout": current.stdoutBytes, "stderr": current.stderrBytes, "data": current.dataBytes,
+        ])
       _ = try? await execute(
         method: "git.command.ack", payload: reference,
         identity: identity, returning: Empty.self)
-      return CommandOutput(result: result, stdout: stdout, stderr: stderr, data: data)
+      return CommandOutput(
+        result: result, stdout: streams["stdout"] ?? Data(), stderr: streams["stderr"] ?? Data(),
+        data: streams["data"] ?? Data())
     } catch {
       if dispatched {
         let service = self
@@ -125,24 +156,48 @@ extension ServerGitService {
     }
   }
 
-  private func pages(_ reference: Reference, identity: ServerIdentity, stream: String, count: Int)
-    async throws -> Data
+  private struct InputReply: Decodable, Sendable {
+    let bytes: Int?
+    let unorderedInput: Bool?
+  }
+
+  private func sendInput(
+    _ input: Data, at offset: Int, reference: Reference, identity: ServerIdentity
+  ) async throws -> Bool {
+    var chunk = reference
+    chunk.offset = offset
+    chunk.data = input.subdata(in: offset..<min(input.count, offset + GitRemoteLimits.chunkBytes))
+    let reply = try await execute(
+      method: "git.command.input", payload: chunk, identity: identity, returning: InputReply.self
+    ).value
+    return reply.unorderedInput == true
+  }
+
+  /// Fetches every stream's pages with a bounded number in flight; offsets are known up front.
+  private func pages(_ reference: Reference, identity: ServerIdentity, counts: [String: Int])
+    async throws -> [String: Data]
   {
-    guard (0...64 * 1024 * 1024).contains(count) else { throw GitRemoteTransportError.tooLarge }
-    var output = Data()
-    for offset in stride(from: 0, to: count, by: 512 * 1024) {
-      var request = reference
-      request.stream = stream
-      request.page = offset / (512 * 1024)
-      let page = try await execute(
-        method: "git.command.page", payload: request,
-        identity: identity, returning: Page.self
-      ).value
-      guard page.data.count == min(512 * 1024, count - offset) else {
-        throw ServerServiceError.invalidResponse
+    let pageBytes = 512 * 1024
+    var requests: [(stream: String, page: Int, length: Int)] = []
+    for (stream, count) in counts.sorted(by: { $0.key < $1.key }) {
+      guard (0...64 * 1024 * 1024).contains(count) else { throw GitRemoteTransportError.tooLarge }
+      for offset in stride(from: 0, to: count, by: pageBytes) {
+        requests.append((stream, offset / pageBytes, min(pageBytes, count - offset)))
       }
-      output.append(page.data)
     }
+    let fetched = try await boundedOrderedMap(requests, limit: Self.pipelineDepth) {
+      [self] request in
+      var payload = reference
+      payload.stream = request.stream
+      payload.page = request.page
+      let page = try await execute(
+        method: "git.command.page", payload: payload, identity: identity, returning: Page.self
+      ).value
+      guard page.data.count == request.length else { throw ServerServiceError.invalidResponse }
+      return page.data
+    }
+    var output: [String: Data] = [:]
+    for (request, data) in zip(requests, fetched) { output[request.stream, default: Data()].append(data) }
     return output
   }
 }

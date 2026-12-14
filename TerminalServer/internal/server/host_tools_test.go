@@ -47,7 +47,7 @@ func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
 	}
 	read := hostExchange(t, s, hostapi.Request{Version: 1, ID: "read", Identity: &h.identity, Method: "tools.read",
 		Payload: json.RawMessage(`{"terminalID":"missing"}`)})
-	if read.Error != nil || string(read.Result) != `{"terminalID":"missing","state":"unavailable"}` {
+	if read.Error != nil || string(read.Result) != `{"terminalID":"missing","state":"unavailable","toolsRevision":0}` {
 		t.Fatalf("missing terminal did not produce an unavailable result: %+v %s", read, read.Result)
 	}
 }
@@ -444,5 +444,30 @@ func TestHostToolContextUpdateDoesNotAdvanceHostRevision(t *testing.T) {
 	}
 	if got := s.host.currentRevision(); got != hostRevision {
 		t.Fatalf("tool context update advanced host revision from %d to %d", hostRevision, got)
+	}
+	if after.ToolsRevision <= before.ToolsRevision {
+		t.Fatalf("tool context update did not advance the tools revision: %d, %d", before.ToolsRevision, after.ToolsRevision)
+	}
+}
+
+func TestServerInfoAdvertisesToolsChangeDomain(t *testing.T) {
+	t.Parallel()
+	s := testServer(t)
+	s.id = "tools-change-domain"
+	h, err := newHostServices(s.dir, s.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.host, h.owner = h, s
+	response := hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+	if response.Error != nil {
+		t.Fatalf("server.info error: %+v", response.Error)
+	}
+	var info hostapi.Info
+	if err := json.Unmarshal(response.Result, &info); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(info.ChangeDomains, string(hostapi.DomainTools)) {
+		t.Fatalf("server.info changeDomains = %v, want %q", info.ChangeDomains, hostapi.DomainTools)
 	}
 }

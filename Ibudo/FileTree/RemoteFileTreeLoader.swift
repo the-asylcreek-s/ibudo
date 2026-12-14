@@ -13,7 +13,15 @@ enum RemoteFileTreeLoader {
     do {
       let operation = try SSHRemoteFilesRequest(
         method: .list, root: request.rootPath, path: request.directoryPath)
-      guard case .list(let entries) = try await read(target, operation) else {
+      let entries: [SSHRemoteFileEntry]
+      var truncatedTotal: Int?
+      switch try await read(target, operation) {
+      case .list(let listed):
+        entries = listed
+      case .truncatedList(let listed, let total):
+        entries = listed
+        truncatedTotal = total
+      default:
         return result(request, state: .failed(.failedListing, identity))
       }
       let rows = try entries.map { entry in
@@ -21,17 +29,18 @@ enum RemoteFileTreeLoader {
           ? "/" + entry.name : request.directoryPath + "/" + entry.name
         return try FileTreeEntry(
           rootPath: request.rootPath, absolutePath: path,
-          kind: kind(entry.kind), byteSize: Int(clamping: entry.size))
-      }.filter {
-        (request.filters.showHiddenDotfiles || !$0.isHidden)
-          && (request.filters.showStaticNoise || !$0.isStaticNoise)
+          kind: kind(entry.kind), byteSize: Int(clamping: entry.size),
+          modificationDate: entry.modified.map(Date.init(timeIntervalSince1970:)))
       }
+      let prepared = FileTreePolicy.prepareListing(
+        entries: rows, filters: request.filters, limit: SSHRemoteFilesLimits.maximumEntries)
       return result(
         request,
         state: .loaded(
           FileTreeDirectoryListing(
-            entries: rows, isLimited: entries.count == SSHRemoteFilesLimits.maximumEntries,
-            totalEntryCount: entries.count, rowLimit: SSHRemoteFilesLimits.maximumEntries),
+            entries: prepared.entries, isLimited: truncatedTotal != nil,
+            totalEntryCount: truncatedTotal ?? entries.count,
+            rowLimit: SSHRemoteFilesLimits.maximumEntries),
           identity))
     } catch let error as SSHRemoteFilesError {
       let state: FileTreeDirectoryState

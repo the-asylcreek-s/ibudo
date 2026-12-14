@@ -34,17 +34,27 @@ extension ServerGitService {
       bufferingPolicy: .bufferingNewest(16))
     let task = Task {
       var open = opened
+      // A watch that completed at least one poll and then lost a reply reopens at once;
+      // if the next poll fails before completing, back off so broken watches cannot tight-loop.
+      var completedPollSinceOpen = false
+      var reopensAtOnce = false
       defer { continuation.finish() }
       while !Task.isCancelled {
         do {
           guard let current = open else {
-            try await Task.sleep(for: retryDelay)
+            if reopensAtOnce {
+              reopensAtOnce = false
+            } else {
+              try await Task.sleep(for: retryDelay)
+            }
             open = try await openWatch(layout.repositoryID)
+            completedPollSinceOpen = false
             // The gap may hide a change.
             continuation.yield(.signal(.droppedDetail))
             continue
           }
           let next = try await watch(current.binding, after: current.cursor)
+          completedPollSinceOpen = true
           if next.changed || next.after == nil
             || zip(current.cursor, next.after ?? []).contains(where: { $1 < $0 })
           {
@@ -55,6 +65,8 @@ extension ServerGitService {
           if case ServerServiceError.staleIdentity = error, let open {
             invalidate(open.binding.identity)
           }
+          reopensAtOnce = open != nil && completedPollSinceOpen
+          completedPollSinceOpen = false
           open = nil
         } catch {
           if !Task.isCancelled {

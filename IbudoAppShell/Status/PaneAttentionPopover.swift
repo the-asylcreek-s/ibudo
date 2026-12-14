@@ -17,16 +17,19 @@ struct PaneAttentionPopover: View {
   var body: some View {
     VStack(spacing: 0) {
       ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          section("Needs you", rows: inbox.needsYou)
-          section("Finished", rows: inbox.finished)
-          section("Working", rows: inbox.working)
-        }
-        .padding(.vertical, 4)
-        .onGeometryChange(for: CGFloat.self) {
-          $0.size.height
-        } action: {
-          contentHeight = $0
+        // One timeline for every row, so the ages tick together.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+          VStack(alignment: .leading, spacing: 0) {
+            section("Needs you", rows: inbox.needsYou, now: context.date)
+            section("Finished", rows: inbox.finished, now: context.date)
+            section("Working", rows: inbox.working, now: context.date)
+          }
+          .padding(.vertical, 4)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            contentHeight = $0
+          }
         }
       }
       .frame(height: min(max(contentHeight, 1), Self.maximumHeight))
@@ -57,7 +60,7 @@ struct PaneAttentionPopover: View {
   }
 
   @ViewBuilder
-  private func section(_ title: String, rows: [PaneAttentionInbox.Row]) -> some View {
+  private func section(_ title: String, rows: [PaneAttentionInbox.Row], now: Date) -> some View {
     if !rows.isEmpty {
       Text(title.uppercased())
         .font(AppChromeStyle.labelFont(size: 10))
@@ -67,7 +70,7 @@ struct PaneAttentionPopover: View {
         .padding(.top, 6)
         .padding(.bottom, 2)
       ForEach(rows, id: \.item.paneID) { row in
-        PaneAttentionRowView(row: row, open: { open(row.item.paneID) })
+        PaneAttentionRowView(row: row, now: now, open: { open(row.item.paneID) })
       }
     }
   }
@@ -75,6 +78,7 @@ struct PaneAttentionPopover: View {
 
 private struct PaneAttentionRowView: View {
   let row: PaneAttentionInbox.Row
+  let now: Date
   let open: () -> Void
   @State private var isHovered = false
 
@@ -96,11 +100,9 @@ private struct PaneAttentionRowView: View {
               .lineLimit(1)
               .truncationMode(.middle)
             Spacer(minLength: 0)
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-              Text(row.item.ageLabel(now: context.date))
-                .font(AppChromeStyle.bodyFont(size: 11))
-                .foregroundStyle(AppChromeStyle.tertiaryText)
-            }
+            Text(row.item.ageLabel(now: now))
+              .font(AppChromeStyle.bodyFont(size: 11))
+              .foregroundStyle(AppChromeStyle.tertiaryText)
           }
           if let message = row.item.message, !message.isEmpty {
             Text(message)

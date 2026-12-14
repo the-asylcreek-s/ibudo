@@ -14,6 +14,10 @@ final class ForwardedGitHubRuntime {
   private var isCurrent: Bool { graph?.ownsDisplayedGit() == true && graph?.servicesAvailable == true }
   private var refreshTask: Task<Void, Never>?
   private var selectedTargetID: String?
+  /// Backend for author avatar downloads; nil while the owner is stale, offline, or not displayed.
+  let avatarBackend: GitHubBackendProvider
+  /// Scoped to this forwarded server so repository caches never mix with local or other servers.
+  let avatarService = GitAuthorAvatarService()
 
   static func supportsReads(_ handshake: ServerHandshake) -> Bool {
     ServerGitHubService.listMethods.isSubset(of: handshake.info.methods)
@@ -44,6 +48,16 @@ final class ForwardedGitHubRuntime {
       else { return GitHubRemoteBackend(unavailable: repositoryID) }
       return GitHubRemoteBackend(server: server, binding: binding, forwardedGitHub: service)
     }
+    // Forwarded avatar reads use the owner's typed `github.pr.avatar` and `github.pr.commitAvatars`
+    // RPCs because raw `github.*` commands are fenced to the local owner GUI.
+    avatarBackend = { [weak graph] repositoryID in
+      guard graph?.ownsDisplayedGit() == true, graph?.servicesAvailable == true,
+        let binding = try? await server.binding(for: repositoryID),
+        let service = try? ServerGitHubService.forwarded(
+          client: client, handshake: handshake, binding: binding)
+      else { return nil }
+      return GitHubRemoteBackend(server: server, binding: binding, forwardedGitHub: service)
+    }
     let service = GitHubService()
     let reference = GitHubWorkflowExecutorReference()
     let workflow = GitHubWorkflowCoordinator(
@@ -56,7 +70,9 @@ final class ForwardedGitHubRuntime {
         try await service.forwardedHead(
           fullRef: $0.headFullRef, remote: $0.remote.remoteName, expected: $0.remote.repositoryID)
       },
-      resolveMergeAuthority: { try await service.mergeAuthority(repository: $0, number: $1) },
+      resolveMergeAuthority: {
+        try await service.mergeAuthority(repository: $0, number: $1, expectedBaseRefName: $2)
+      },
       readPullRequest: { try await service.pullRequest($0) },
       ownerMutation: owner, forwardedMethods: methods, executorReference: reference,
       browserHandoff: { [weak graph] in

@@ -405,6 +405,36 @@ public struct FileSearchRecord: Sendable, Codable, Equatable, Hashable, Identifi
     self.generation = generation
   }
 
+  /// For a scanner that built the paths itself: `rootPath` and `absolutePath` are already normalized,
+  /// `absolutePath` lies under `rootPath`, and `relativePath` is their difference. Nothing is
+  /// re-validated, which the throwing initializer costs several path splits per record.
+  public init(
+    validatedRootPath rootPath: String,
+    absolutePath: String,
+    relativePath: String,
+    basename: String,
+    kind: FileTreeEntryKind,
+    byteSize: Int? = nil,
+    modificationDate: Date? = nil,
+    isHidden: Bool,
+    isStaticNoise: Bool,
+    generation: FileSearchIndexGeneration = .initial
+  ) {
+    self.id = FileSearchRecordID(FileSearchPolicy.normalizedRecordIdentityPath(relativePath))
+    self.rootPath = rootPath
+    self.absolutePath = absolutePath
+    self.relativePath = relativePath
+    self.basename = basename
+    self.kind = kind
+    self.byteSize = byteSize.map { max(0, $0) }
+    self.modificationDate = modificationDate
+    self.isHidden = isHidden
+    self.isStaticNoise = isStaticNoise
+    self.normalizedName = FileSearchPolicy.normalizedPathText(basename)
+    self.normalizedRelativePath = FileSearchPolicy.normalizedPathText(relativePath)
+    self.generation = generation
+  }
+
   public init?(
     storedID: FileSearchRecordID,
     rootPath: String,

@@ -228,6 +228,96 @@ final class GitSidebarSyntaxStateTests: XCTestCase {
     XCTAssertNotNil(state.highlights, "Cancelled work must not invalidate a completed cache entry")
   }
 
+  func testTokenizingStopsAfterTheLastVisibleLineAndWiderViewsRehighlight() async {
+    actor Limits {
+      var seen: [Int?] = []
+      func record(_ limit: Int?) { seen.append(limit) }
+    }
+    let limits = Limits()
+    let state = GitSidebarSyntaxState()
+    let full = editedFile(visible: 17...23)
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.contextFile = { _, _, _, _ in full.expanded }
+    provider.syntaxHighlight = { _, _ in
+      await limits.record(NativeSyntaxLineLimit.current)
+      return []
+    }
+    await state.load(file: full.visible, context: context(), provider: provider)
+    var seen = await limits.seen
+    XCTAssertEqual(seen, [20, 23], "Old side needs the deletion at line 20; new side the context through line 23")
+
+    await state.load(file: full.visible, context: context(), provider: provider)
+    seen = await limits.seen
+    XCTAssertEqual(seen.count, 2, "Unchanged source and coverage reuses the colors")
+
+    let wider = editedFile(visible: 14...26)
+    provider.contextFile = { _, _, _, _ in wider.expanded }
+    await state.load(file: wider.visible, context: context(), provider: provider)
+    seen = await limits.seen
+    XCTAssertEqual(seen.suffix(2), [20, 26], "Revealing more lines must tokenize further than the earlier highlight covered")
+  }
+
+  func testLocalTrailingContextExpansionExtendsLineLimitWithoutFlashing() async {
+    actor Limits {
+      var seen: [Int?] = []
+      func record(_ limit: Int?) { seen.append(limit) }
+    }
+    let limits = Limits()
+    let state = GitSidebarSyntaxState()
+    let base = editedFile(visible: 17...23)
+    let locallyExpanded = editedFile(visible: 17...29).visible
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.contextFile = { _, _, _, _ in base.expanded }
+    provider.syntaxHighlight = { text, _ in
+      await limits.record(NativeSyntaxLineLimit.current)
+      let limit = NativeSyntaxLineLimit.current ?? Int.max
+      var tokens: [NativeSyntaxToken] = []
+      var offset = 0
+      for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        if index + 1 <= limit, line.count >= 3 {
+          tokens.append(NativeSyntaxToken(offset: offset, length: 3, color: "#ff0000"))
+        }
+        offset += line.utf16.count + 1
+      }
+      return tokens
+    }
+    await state.load(file: base.visible, displayedFile: base.visible, context: context(), provider: provider)
+    XCTAssertEqual(state.highlights?.tokens(for: locallyExpanded.hunks!)["c28"] ?? [], [])
+
+    // Expanding trailing context keeps `file` identical while `displayedFile` grows past line 23.
+    XCTAssertNotEqual(
+      GitSidebarSyntaxRequest(file: base.visible, displayedFile: base.visible, context: context()),
+      GitSidebarSyntaxRequest(file: base.visible, displayedFile: locallyExpanded, context: context()))
+    await state.load(file: base.visible, displayedFile: locallyExpanded, context: context(), provider: provider)
+    let seen = await limits.seen
+    XCTAssertEqual(seen, [20, 23, 20, 29])
+    XCTAssertEqual(state.highlights?.tokens(for: locallyExpanded.hunks!)["c28"]?.first?.color, "#ff0000")
+  }
+
+  /// A 30-line file whose line 20 changed, with the hunk showing `visible` old/new line numbers.
+  private func editedFile(visible: ClosedRange<Int>) -> (visible: DiffFile, expanded: DiffFile) {
+    func lines(_ range: ClosedRange<Int>) -> [DiffLine] {
+      range.flatMap { number -> [DiffLine] in
+        guard number == 20 else {
+          return [DiffLine(lineID: "c\(number)", kind: .context, oldLineNumber: number, newLineNumber: number,
+            content: "let line\(number) = \(number)")]
+        }
+        return [
+          DiffLine(lineID: "old", kind: .deletion, oldLineNumber: 20, newLineNumber: nil, content: "let line20 = 0"),
+          DiffLine(lineID: "new", kind: .addition, oldLineNumber: nil, newLineNumber: 20, content: "let line20 = 1"),
+        ]
+      }
+    }
+    func file(_ range: ClosedRange<Int>) -> DiffFile {
+      let hunkRange = DiffRange(start: range.lowerBound, count: range.count)
+      return DiffFile(fileID: "f", displayPath: "file.swift", oldDisplayPath: nil, status: .modified,
+        stats: DiffStats(additions: 1, deletions: 1), language: "swift", isBinary: false, isGenerated: false,
+        sizeClass: .renderable, sizeReasons: [], hunks: [DiffHunk(hunkID: "h", header: "", oldRange: hunkRange,
+          newRange: hunkRange, lines: lines(range))], fallback: nil, lane: .unstaged)
+    }
+    return (file(visible), file(1...30))
+  }
+
   private func file(content: String = "let value = 1") -> DiffFile {
     DiffFile(fileID: "f", displayPath: "file.swift", oldDisplayPath: nil, status: .added,
       stats: DiffStats(additions: 1, deletions: 0), language: "swift", isBinary: false, isGenerated: false,

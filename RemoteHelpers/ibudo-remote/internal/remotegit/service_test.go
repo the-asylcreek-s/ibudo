@@ -312,6 +312,18 @@ func TestRepositoryFilesAndLinkedAdministrativeMarker(t *testing.T) {
 	if read.Kind != "missing" {
 		t.Fatal(read)
 	}
+	request.Method = "git.markersStat"
+	request.Marker = ""
+	request.Markers = []string{"MERGE_HEAD", "rebase-merge", "REVERT_HEAD"}
+	read = service.Execute(context.Background(), request, nil, func(Event) error { return nil })
+	if read.Code != "" || len(read.Markers) != 3 || read.Markers[0].Marker != "MERGE_HEAD" || read.Markers[0].Kind != "missing" ||
+		read.Markers[1].Kind != "missing" || read.Markers[2].Marker != "REVERT_HEAD" || read.Markers[2].Kind != "missing" {
+		t.Fatal(read)
+	}
+	request.Markers = []string{"MERGE_HEAD", "../config"}
+	if read = service.Execute(context.Background(), request, nil, func(Event) error { return nil }); read.Code != "invalid_path" {
+		t.Fatal(read)
+	}
 	request.Method = "git.read"
 	request.Path = "../main/config"
 	read = service.Execute(context.Background(), request, nil, func(Event) error { return nil })

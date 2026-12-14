@@ -489,6 +489,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
 
     if textChanged {
       textView.string = content.text
+      (textView as? FilePreviewTextContentView)?.appliedSizing = nil
     }
 
     configure(textView, in: scrollView, wrapsLines: wrapsLines)
@@ -533,7 +534,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     textView.textContainer?.widthTracksTextView = false
     textView.textContainer?.heightTracksTextView = false
     textView.isHorizontallyResizable = true
-    textView.isVerticallyResizable = true
+    textView.isVerticallyResizable = false
     textView.minSize = .zero
     textView.maxSize = NSSize(
       width: CGFloat.greatestFiniteMagnitude,
@@ -552,6 +553,8 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     textView.textContainer?.heightTracksTextView = false
   }
 
+  /// Update, container layout and scroll-view layout all call this for one change. Wrapped sizing
+  /// re-lays out the whole file, so repeat calls with the same inputs return early.
   fileprivate static func size(
     _ textView: NSTextView,
     in scrollView: NSScrollView,
@@ -560,7 +563,26 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     guard let font = textView.font else {
       return
     }
+    let key = FilePreviewSizingKey(
+      viewport: scrollView.contentSize, wraps: textView.textContainer?.widthTracksTextView == true,
+      font: font, inset: textView.textContainerInset, lineCount: content.lineCount,
+      longestLineByteCount: content.longestLineText.utf8.count)
+    let contentView = textView as? FilePreviewTextContentView
+    if let applied = contentView?.appliedSizing, applied.key == key,
+      applied.frameSize == textView.frame.size
+    {
+      return
+    }
+    applySize(textView, in: scrollView, content: content, font: font)
+    contentView?.appliedSizing = (key, textView.frame.size)
+  }
 
+  private static func applySize(
+    _ textView: NSTextView,
+    in scrollView: NSScrollView,
+    content: FilePreviewTextContent,
+    font: NSFont
+  ) {
     if textView.textContainer?.widthTracksTextView == true {
       sizeWrapped(textView, in: scrollView)
       return
@@ -578,7 +600,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       viewport.height, ceil(CGFloat(content.lineCount) * lineHeight + inset.height * 2))
 
     textView.textContainer?.containerSize = NSSize(
-      width: width,
+      width: max(0, width - inset.width * 2),
       height: CGFloat.greatestFiniteMagnitude
     )
     let size = NSSize(width: width, height: height)
@@ -619,9 +641,21 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   }
 }
 
+private struct FilePreviewSizingKey: Equatable {
+  var viewport: NSSize
+  var wraps: Bool
+  var font: NSFont
+  var inset: NSSize
+  var lineCount: Int
+  var longestLineByteCount: Int
+}
+
 private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputResponder,
   ThemeRefreshing
 {
+  /// Cleared whenever the text changes, since the key does not cover the text itself.
+  var appliedSizing: (key: FilePreviewSizingKey, frameSize: NSSize)?
+
   func refreshTheme() {
     textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
     insertionPointColor = IbudoTheme.nsForeground
@@ -723,7 +757,7 @@ public final class FilePreviewTextContainerView: NSView, ThemeRefreshing {
     else { return }
     pendingReveal = nil
     let range = content.revealRange(line: request.line)
-    guard (textView.string as NSString).length > 0 else { return }
+    guard (textView.textStorage?.length ?? 0) > 0 else { return }
     let glyphIndex = layoutManager.glyphIndexForCharacter(at: range.location)
     let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
     let clipView = scrollView.contentView

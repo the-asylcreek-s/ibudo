@@ -118,7 +118,7 @@ func TestToolIngressAuthenticatesPublishesAndRejectsRawRelay(t *testing.T) {
 }
 func TestToolSnapshotFloodLeavesCWDAdmission(t *testing.T) {
 	t.Parallel()
-	scheduler := &outboundScheduler{queues: map[protocol.Channel][]outboundItem{}, frames: map[protocol.Channel]int{}, bytes: map[protocol.Channel]int{}, wake: make(chan struct{}, 1)}
+	scheduler := &outboundScheduler{queues: map[protocol.Channel]*itemRing{}, frames: map[protocol.Channel]int{}, bytes: map[protocol.Channel]int{}, wake: make(chan struct{}, 1)}
 	for i := 0; i < 1000; i++ {
 		_, err := scheduler.enqueueToolSnapshot(protocol.Frame{ProtocolVersion: 1, Channel: protocol.RemoteToolChannel, RequestID: "snapshot", MessageKind: protocol.EventKind, Payload: []byte(`{}`)})
 		if err != nil {

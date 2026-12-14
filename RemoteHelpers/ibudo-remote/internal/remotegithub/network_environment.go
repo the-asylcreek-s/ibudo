@@ -22,7 +22,7 @@ func (s *Service) NetworkEnvironment(ctx context.Context, root string) (map[stri
 func (s *Service) captureNetworkEnvironment(ctx context.Context, root string) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, networkEnvironmentTimeout)
 	defer cancel()
-	env, err := s.ownerEnvironment(ctx, root)
+	env, err := s.captureOwnerEnvironment(ctx, root)
 	if err != nil {
 		return nil, errors.New(environmentFailureCode(err))
 	}
@@ -99,6 +99,20 @@ func (c *environmentCache) get(ctx context.Context, root string) (map[string]str
 	}
 }
 
+// invalidate drops a stored capture for root. A capture in flight finishes for its callers
+// but is not kept.
+func (c *environmentCache) invalidate(root string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, root)
+}
+
+func (c *environmentCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.entries)
+}
+
 func (c *environmentCache) lead(ctx context.Context, root string, entry *environmentEntry) (map[string]string, error) {
 	values, err := c.capture(ctx, root)
 	c.mu.Lock()
@@ -106,8 +120,10 @@ func (c *environmentCache) lead(ctx context.Context, root string, entry *environ
 	done := entry.inFlight
 	entry.inFlight = nil
 	if err != nil {
-		delete(c.entries, root)
-	} else {
+		if c.entries[root] == entry {
+			delete(c.entries, root)
+		}
+	} else if c.entries[root] == entry {
 		entry.values, entry.expires = copyEnvironment(values), c.now().Add(c.ttl)
 	}
 	close(done)

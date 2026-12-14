@@ -19,6 +19,10 @@ func TestHostStorageFreshCreateAdoptsDatabaseThatAppearedBeforePublish(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The link shares only the main file, so the row must be checkpointed into it.
+	if err := existing.Close(); err != nil {
+		t.Fatal(err)
+	}
 	storage := &Store{
 		databasePath: path,
 		beforeCreatePublish: func() error {

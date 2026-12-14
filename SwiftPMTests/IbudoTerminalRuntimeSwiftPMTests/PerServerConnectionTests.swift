@@ -72,6 +72,56 @@ struct PerServerConnectionTests {
     #expect(await second.socket.acceptConnection(timeoutMilliseconds: 100) == -1)
   }
 
+  @Test func laterOpensOfTheSameEpochSkipTheCapabilityRequest() async throws {
+    let peer = try ForwardedPeer()
+    let endpoint = peer.endpoint
+    let probe = Task { try await endpoint.probe() }
+    try await peer.answerInfo(inputAcknowledgements: true)
+    let probeFD = try await peer.accept()
+    defer { close(probeFD) }
+    try await peer.answerHello(probeFD)
+    let handshake = try await probe.value
+    #expect(handshake.cursor.identity == ServerIdentity(serverID: "installation", epoch: "epoch"))
+
+    // The attach verifies the stream's hello against the cached epoch and sends no `server.info`.
+    let attach = Task { try await ServerConnection.forwarded(endpoint).openTerminalStream() }
+    let attachFD = try await peer.accept()
+    defer { close(attachFD) }
+    try await peer.answerHello(attachFD)
+    let (stream, supportsInputAcknowledgements) = try await attach.value
+    #expect(supportsInputAcknowledgements)
+    stream.stop()
+    #expect(try await readFrame(attachFD) == nil)
+    #expect(await peer.socket.acceptConnection(timeoutMilliseconds: 100) == -1)
+  }
+
+  @Test func replacedServerRunClearsTheCachedCapabilities() async throws {
+    let peer = try ForwardedPeer()
+    let endpoint = peer.endpoint
+    let first = Task { try await endpoint.probe() }
+    try await peer.answerInfo()
+    let firstFD = try await peer.accept()
+    defer { close(firstFD) }
+    try await peer.answerHello(firstFD)
+    _ = try await first.value
+
+    // The stream says another run answers now. The cache cannot vouch for it.
+    let replaced = Task { try await endpoint.probe() }
+    let replacedFD = try await peer.accept()
+    defer { close(replacedFD) }
+    try await peer.answerHello(replacedFD, epoch: "replacement")
+    try await peer.answerInfo()
+    await #expect(throws: ServerServiceError.staleIdentity) { try await replaced.value }
+
+    // The failure dropped the cache, so the next open asks for capabilities again.
+    let next = Task { try await endpoint.probe() }
+    try await peer.answerInfo()
+    let nextFD = try await peer.accept()
+    defer { close(nextFD) }
+    try await peer.answerHello(nextFD)
+    _ = try await next.value
+  }
+
   @Test func wrongPinStopsBeforeOpeningAViewer() async throws {
     let peer = try ForwardedPeer()
     let endpoint = ServerConnection.Forwarded(socketPath: peer.socket.path, pinnedServerID: "other")
@@ -241,7 +291,6 @@ struct PerServerConnectionTests {
     try await peer.finishDetachedList()
 
     attachSurface(adapter, paneID: paneID, session: session)
-    try await peer.answerInfo()
     let fd = try await peer.accept(timeoutSeconds: 25)
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -270,7 +319,6 @@ struct PerServerConnectionTests {
     #expect(await local.acceptConnection(timeoutMilliseconds: 100) == -1)
 
     // The background retry attaches the same terminal on a new stream.
-    try await peer.answerInfo()
     let retryFD = try await peer.accept(timeoutSeconds: 25)
     defer { close(retryFD) }
     try await peer.answerHello(retryFD)
@@ -302,7 +350,6 @@ struct PerServerConnectionTests {
     session.attachSurface()
     session.resizeRequested(initial)
     session.acknowledge(columns: 80, rows: 24)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -404,7 +451,6 @@ struct PerServerConnectionTests {
     }
     session.attachSurface()
     resize(80)
-    if !local { try await peer.answerInfo() }
     let fd = try await peer.accept()
     defer { close(fd) }
     if !local { try await peer.answerHello(fd) }
@@ -450,6 +496,64 @@ struct PerServerConnectionTests {
     #expect(directories == ["file://host/current"])
   }
 
+  /// The server pushes status when something changes. An attached session sends no status request
+  /// while the stream is healthy: the old poll asked every 250 ms, from every pane.
+  @MainActor
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)), arguments: [true, false])
+  func busyFlipsArriveAsPushedFramesWithoutPolling(local: Bool) async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let connection: ServerConnection =
+      local
+      ? .local(LocalServerService(socketPath: peer.socket.path, start: { ("fixture", false) }))
+      : .forwarded(peer.endpoint)
+    let session = LocalServerTerminalSession(
+      serverConnection: connection, terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    if local {
+      let listFD = try await peer.accept()
+      defer { close(listFD) }
+      try #require(try await readFrame(listFD)?.op == "list")
+      try send(["type": "list"], to: listFD)
+      #expect(try await readFrame(listFD) == nil)
+    } else {
+      try await peer.finishDetachedList()
+    }
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 0, heightPixels: 0, cellWidthPixels: 0,
+        cellHeightPixels: 0))
+    session.acknowledge(columns: 80, rows: 24)
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    if !local { try await peer.answerHello(fd) }
+    #expect(try await readFrame(fd)?.op == "attach")
+
+    func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+      for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+      #expect(condition())
+    }
+    let status: [String: Any] = ["sizeOwner": true, "cols": 80, "rows": 24, "pid": 42]
+    try send(status.merging(["type": "snapshot", "data": "", "busy": false]) { $1 }, to: fd)
+    try await waitUntil { session.acceptsInput && !session.busy }
+    // Longer than two ticks of the old poll.
+    #expect(await !hasIncomingFrame(fd, within: 600))
+
+    try send(status.merging(["type": "status", "busy": true]) { $1 }, to: fd)
+    try await waitUntil { session.busy }
+    // Output carries busy too, and the session follows it.
+    try send(["type": "output", "data": "eA==", "busy": false, "pid": 42], to: fd)
+    try await waitUntil { !session.busy }
+    try send(["type": "output", "data": "eA==", "busy": true, "pid": 42], to: fd)
+    try await waitUntil { session.busy }
+    #expect(await !hasIncomingFrame(fd, within: 50))
+  }
+
   @MainActor
   @Test func serverWithoutHostDefaultsRefusesAttach() async throws {
     let peer = try ForwardedPeer()
@@ -461,10 +565,16 @@ struct PerServerConnectionTests {
         workspaceTabID: "tab", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
     let session = try #require(adapter.handles[paneID]?.localServerSession)
     defer { session.retire() }
-    try await peer.finishDetachedList()
+    // Both streams read the same capability answer, so the server lacks host defaults from the start.
+    try await peer.answerInfo(hostDefaults: nil)
+    let listFD = try await peer.accept()
+    defer { close(listFD) }
+    try await peer.answerHello(listFD)
+    #expect(try await readFrame(listFD)?.op == "list")
+    try send(["type": "list"], to: listFD)
+    #expect(try await readFrame(listFD) == nil)
 
     attachSurface(adapter, paneID: paneID, session: session)
-    try await peer.answerInfo(hostDefaults: nil)
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -501,7 +611,6 @@ struct PerServerConnectionTests {
     try await peer.finishDetachedList()
 
     attachSurface(adapter, paneID: paneID, session: session)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -510,7 +619,6 @@ struct PerServerConnectionTests {
     #expect(try await readFrame(fd) == nil)
 
     #expect(startNewShell == nil)
-    try await peer.answerInfo()
     let replacementFD = try await peer.accept()
     defer { close(replacementFD) }
     try await peer.answerHello(replacementFD)
@@ -519,7 +627,8 @@ struct PerServerConnectionTests {
     #expect(replacement.recreate == true)
     #expect(replacement.hostDefaults == true)
     try send(["type": "snapshot", "data": "", "pid": 42], to: replacementFD)
-    #expect(try await readFrame(replacementFD)?.op == "status")
+    // The server pushes status itself, so nothing answers the snapshot; wait for the viewer to take it.
+    for _ in 0..<500 where !session.acceptsInput { try await Task.sleep(for: .milliseconds(5)) }
     #expect(session.acceptsInput)
   }
 
@@ -543,7 +652,6 @@ struct PerServerConnectionTests {
     try await peer.finishDetachedList()
 
     attachSurface(adapter, paneID: paneID, session: session)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -554,7 +662,6 @@ struct PerServerConnectionTests {
 
     let retryAction = try #require(retry)
     retryAction()
-    try await peer.answerInfo()
     let retryFD = try await peer.accept()
     defer { close(retryFD) }
     try await peer.answerHello(retryFD)
@@ -590,7 +697,8 @@ struct PerServerConnectionTests {
 
     session.terminate()
     session.retire()
-    try await peer.answerInfo()
+    // A matching run keeps its cached capabilities. A replaced one drops them.
+    if !matches { try await peer.answerInfo() }
     let closeFD = try await peer.accept()
     defer { close(closeFD) }
     try await peer.answerHello(closeFD, epoch: epoch)
@@ -768,4 +876,14 @@ private func send(_ object: [String: Any], to fd: Int32) throws {
   let frame = try JSONSerialization.data(withJSONObject: object) + Data([10])
   let count = frame.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
   try #require(count == frame.count)
+}
+
+/// Waits off the main actor, so other tests' main-actor work is not held up.
+private func hasIncomingFrame(_ fd: Int32, within milliseconds: Int32) async -> Bool {
+  await withCheckedContinuation { continuation in
+    DispatchQueue.global().async {
+      var ready = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+      continuation.resume(returning: poll(&ready, 1, milliseconds) > 0)
+    }
+  }
 }

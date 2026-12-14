@@ -188,6 +188,11 @@ func DecodeFrameLine(line []byte, transport Transport) (Frame, error) {
 	return frame, nil
 }
 
+// ValidateIncomingFrame checks a decoded frame's fields and that its channel belongs to the transport.
+func ValidateIncomingFrame(frame Frame, transport Transport) error {
+	return validateFrame(frame, transport, true)
+}
+
 func validateFrame(frame Frame, transport Transport, enforceTransport bool) error {
 	if frame.ProtocolVersion != ProtocolVersion {
 		return errors.New("unsupported protocol version")

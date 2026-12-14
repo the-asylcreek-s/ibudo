@@ -165,6 +165,7 @@ final class FilePreviewRuntimeStore {
       guard !model.isClosed, !Task.isCancelled, reloadInterrupted || model.state == .idle
       else { continue }
       if model.context.location.remote != nil, !canLoadRemotePreview(model.paneID) { continue }
+      model.skipNextWatchAttachRefresh = true
       if await model.load() {
         emitContextUpdate(for: model)
       }

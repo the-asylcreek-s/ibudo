@@ -42,6 +42,7 @@ public struct GitCommandRequest: Sendable, Equatable {
 
 public struct GitCommandResult: Sendable, Equatable {
   public static let maxPreviewLength = 512
+  fileprivate static let maxPreviewBytes = 2_048
 
   public let stdout: Data
   public let stderr: Data
@@ -120,7 +121,9 @@ public struct GitCommandResult: Sendable, Equatable {
   }
 
   fileprivate static func preview(_ data: Data, secrets: [String]) -> String {
-    let string = String(data: data, encoding: .utf8) ?? ""
+    // Only the head survives `maxPreviewLength`, so skip decoding and redacting the rest. The slice
+    // leaves room for redaction to shorten a secret; a cut scalar becomes a replacement character.
+    let string = String(decoding: data.prefix(maxPreviewBytes), as: UTF8.self)
     return redact(string, secrets: secrets, maxLength: maxPreviewLength)
   }
 

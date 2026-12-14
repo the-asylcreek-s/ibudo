@@ -313,8 +313,10 @@ extension TerminalRuntimeRegistry {
         attributes["files_read_error"] = code.rawValue
       }
     }
-    if case .list(let entries) = response {
-      attributes["files_count"] = String(min(1024, entries.count))
+    switch response {
+    case .list(let entries), .truncatedList(let entries, _):
+      attributes["files_count"] = String(min(SSHRemoteFilesLimits.maximumEntries, entries.count))
+    default: break
     }
     if case .read(let read) = response,
       let byteCount = read.data?.count ?? read.text?.utf8.count

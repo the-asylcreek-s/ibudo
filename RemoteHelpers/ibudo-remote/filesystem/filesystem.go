@@ -10,8 +10,10 @@ import (
 type Entry = remotefs.LocalEntry
 type SearchResult = remotefs.LocalSearchResult
 
-func Read(payload []byte) ([]byte, string)           { return remotefs.LocalRead(payload) }
-func List(root, path string) ([]Entry, bool, string) { return remotefs.LocalList(root, path) }
+func Read(payload []byte) ([]byte, string) { return remotefs.LocalRead(payload) }
+func List(root, path string, showHidden, showNoise bool) ([]Entry, bool, string) {
+	return remotefs.LocalList(root, path, showHidden, showNoise)
+}
 func Search(ctx context.Context, path string, count, depth, milliseconds int) (SearchResult, string) {
 	return remotefs.LocalSearch(ctx, path, count, depth, milliseconds)
 }

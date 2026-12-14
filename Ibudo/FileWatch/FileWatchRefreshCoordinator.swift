@@ -15,6 +15,8 @@ final class FileWatchRefreshCoordinator {
     var isClosed: Bool
     /// The file loaded, so a later failure on this scope is a new one worth logging.
     var hasLoadedContent = false
+    /// Avoid cancelling an in-flight initial load or repeating a load that just completed.
+    var skipInitialRefresh = false
   }
 
   typealias StartWatching = @Sendable (LocalFileWatchScope) async -> any LocalFileWatchSubscription
@@ -292,7 +294,9 @@ final class FileWatchRefreshCoordinator {
     }
 
     stopPreviewWatch()
-    _ = await previewRefresh(watchTarget.candidate.paneID)
+    if watchTarget.candidate.skipInitialRefresh == false {
+      _ = await previewRefresh(watchTarget.candidate.paneID)
+    }
     guard
       let revalidatedTarget = previewWatchTarget(
         context: contextProvider(),

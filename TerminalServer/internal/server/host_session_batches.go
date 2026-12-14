@@ -84,6 +84,8 @@ func (h *hostServices) recordSessionWrite(sessionRevision string, upserts sessio
 	h.sessionLog.mu.Lock()
 	h.sessionLog.batches = append(h.sessionLog.batches, batch)
 	if len(h.sessionLog.batches) > sessionBatchLimit {
+		// Clear the shifted-off slot, or the backing array keeps the dropped rows alive.
+		h.sessionLog.batches[0] = sessionBatch{}
 		h.sessionLog.batches = h.sessionLog.batches[1:]
 	}
 	h.sessionLog.mu.Unlock()

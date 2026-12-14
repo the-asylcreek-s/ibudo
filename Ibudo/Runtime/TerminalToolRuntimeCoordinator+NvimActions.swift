@@ -27,6 +27,13 @@ extension IbudoRuntime {
     terminalToolRuntimeCoordinator.openFileInRegisteredNvim(request, context: context)
   }
 
+  func openFileInRegisteredNvimAsync(
+    _ request: NvimOpenFileRequest,
+    context: ActionContextSnapshot
+  ) async -> ActionDispatchResult {
+    await terminalToolRuntimeCoordinator.openFileInRegisteredNvimAsync(request, context: context)
+  }
+
   func openFilePreviewFromRegisteredNvim(
     _ request: NvimOpenInIbudoRequest,
     context: ActionContextSnapshot
@@ -126,6 +133,87 @@ extension TerminalToolRuntimeCoordinator {
     )
     return nvimOpenFileResult(
       nvimRPCClient.openFile(rpcRequest),
+      request: request,
+      traceTarget: traceTarget
+    )
+  }
+
+  /// Async dispatch path: refreshes tmux and runs the Neovim socket RPC off `@MainActor`.
+  func openFileInRegisteredNvimAsync(
+    _ request: NvimOpenFileRequest,
+    context: ActionContextSnapshot
+  ) async -> ActionDispatchResult {
+    let location: LocalFileLocation
+    do {
+      location = try LocalFileLocation(path: request.path)
+    } catch {
+      return .failed(
+        nvimActionFailure("tool.nvim.open_file", diagnosticCode: "invalid_nvim_path")
+      )
+    }
+    let target: NvimRuntimeTarget
+    switch await nvimTargetAsync(
+      paneID: request.paneID,
+      context: context,
+      refreshVisibleTmuxSurface: true
+    ) {
+    case .success(let resolvedTarget):
+      target = resolvedTarget
+    case .failure(let unavailable):
+      return .unavailable(unavailable)
+    }
+    let traceTarget = nvimTraceTarget(for: target)
+    guard nvimSupportedOpenModes(for: target.provider).contains(request.mode) else {
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "invalid_request",
+        diagnosticCode: "invalid_nvim_open_mode"
+      )
+      return .failed(
+        nvimActionFailure("tool.nvim.open_file", diagnosticCode: "invalid_nvim_open_mode")
+      )
+    }
+    guard let rpcAddress = target.provider.rpcAddress, !rpcAddress.isEmpty else {
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "control_unavailable",
+        diagnosticCode: NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue
+      )
+      return .unavailable(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue)
+      )
+    }
+    guard let instanceID = target.provider.instanceID, !instanceID.isEmpty else {
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "control_unavailable",
+        diagnosticCode: NvimTerminalContextDiagnosticCode.instanceMissing.rawValue
+      )
+      return .unavailable(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue)
+      )
+    }
+    traceTarget?.recordOpenRequested(
+      requestID: "tool.nvim.open_file",
+      openMode: request.mode,
+      capabilityNames: target.provider.nvimCapabilities
+    )
+    let rpcRequest = NvimRPCOpenFileRequest(
+      rpcAddress: rpcAddress,
+      paneID: target.paneID,
+      instanceID: instanceID,
+      path: location.path,
+      mode: request.mode
+    )
+    let rpcClient = nvimRPCClient
+    let rpcResult = await Task.detached(priority: .userInitiated) {
+      rpcClient.openFile(rpcRequest)
+    }.value
+    return nvimOpenFileResult(
+      rpcResult,
       request: request,
       traceTarget: traceTarget
     )

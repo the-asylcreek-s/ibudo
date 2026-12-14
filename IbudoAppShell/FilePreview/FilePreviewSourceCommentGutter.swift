@@ -206,17 +206,18 @@ public final class FilePreviewLineNumberGutterView: NSView {
     bounds.fill()
 
     let visibleRect = scrollView.contentView.bounds
+    let textInset = textView.textContainerInset
+    let fragments = visibleLineFragments(in: visibleRect, textInset: textInset)
     let lineGeometries = visibleLogicalLineGeometries(
-      in: visibleRect,
-      textInset: textView.textContainerInset
-    )
+      in: visibleRect, textInset: textInset, fragments: fragments)
     var geometries = markerGeometries(from: lineGeometries)
     if let pendingMarker = pendingMarkerGeometry(from: lineGeometries) {
       geometries.append(pendingMarker)
     }
     drawMarkers(geometries)
     drawAddAffordance(in: lineGeometries)
-    drawLineNumbers(in: visibleRect, textInset: textView.textContainerInset)
+    drawLineNumbers(
+      lineNumberRows(in: visibleRect, textInset: textInset, fragments: fragments))
   }
 
   func handlePointerForTesting(_ phase: FilePreviewSourceCommentPointerPhase, at point: NSPoint) {
@@ -263,18 +264,22 @@ public final class FilePreviewLineNumberGutterView: NSView {
     guard let textView else {
       return []
     }
-    return lineNumberRows(in: visibleRect, textInset: textView.textContainerInset)
-      .map(\.lineNumber)
+    let textInset = textView.textContainerInset
+    return lineNumberRows(
+      in: visibleRect, textInset: textInset,
+      fragments: visibleLineFragments(in: visibleRect, textInset: textInset)
+    ).map(\.lineNumber)
   }
 
   func lineGeometriesForTesting() -> [Int: NSRect] {
     guard let textView, let scrollView else {
       return [:]
     }
+    let visibleRect = scrollView.contentView.bounds
+    let textInset = textView.textContainerInset
     return visibleLogicalLineGeometries(
-      in: scrollView.contentView.bounds,
-      textInset: textView.textContainerInset
-    )
+      in: visibleRect, textInset: textInset,
+      fragments: visibleLineFragments(in: visibleRect, textInset: textInset))
   }
 
   func markerGeometriesForTesting() -> [FilePreviewSourceCommentMarkerGeometry] {
@@ -382,7 +387,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
     let end =
       lineNumber < lineStartOffsets.count
       ? lineStartOffsets[lineNumber]
-      : (textView.string as NSString).length
+      : (textView.textStorage?.length ?? 0)
     let visibleMinY = scrollView.contentView.bounds.minY
     let insetY = textView.textContainerInset.height
 
@@ -398,7 +403,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
         + insetY - visibleMinY
     }
 
-    if start == (textView.string as NSString).length {
+    if start == (textView.textStorage?.length ?? 0) {
       return layoutManager.extraLineFragmentRect.maxY + insetY - visibleMinY
     }
     return lineGeometriesForTesting()[lineNumber]?.maxY
@@ -526,12 +531,12 @@ public final class FilePreviewLineNumberGutterView: NSView {
     )
   }
 
-  private func drawLineNumbers(in visibleRect: NSRect, textInset: NSSize) {
+  private func drawLineNumbers(_ rows: [FilePreviewLineNumberRow]) {
     let attributes: [NSAttributedString.Key: Any] = [
       .font: IbudoTheme.codeFont(offset: -1),
       .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.62),
     ]
-    for row in lineNumberRows(in: visibleRect, textInset: textInset) {
+    for row in rows {
       guard let lineNumber = row.lineNumber else {
         continue
       }
@@ -544,9 +549,10 @@ public final class FilePreviewLineNumberGutterView: NSView {
 
   private func lineNumberRows(
     in visibleRect: NSRect,
-    textInset: NSSize
+    textInset: NSSize,
+    fragments: [FilePreviewLineFragment]
   ) -> [FilePreviewLineNumberRow] {
-    let fragmentRows = visibleLineFragments(in: visibleRect, textInset: textInset).map {
+    let fragmentRows = fragments.map {
       FilePreviewLineNumberRow(
         lineNumber: $0.isFirstFragment ? $0.lineNumber : nil,
         y: textInset.height + $0.lineFragmentRect.minY - visibleRect.minY
@@ -559,9 +565,9 @@ public final class FilePreviewLineNumberGutterView: NSView {
 
   private func visibleLogicalLineGeometries(
     in visibleRect: NSRect,
-    textInset: NSSize
+    textInset: NSSize,
+    fragments: [FilePreviewLineFragment]
   ) -> [Int: NSRect] {
-    let fragments = visibleLineFragments(in: visibleRect, textInset: textInset)
     var geometries: [Int: NSRect] = [:]
     for fragment in fragments {
       let rect = fragment.lineFragmentRect.offsetBy(
@@ -591,17 +597,20 @@ public final class FilePreviewLineNumberGutterView: NSView {
       return []
     }
 
-    layoutManager.ensureLayout(for: textContainer)
     let textRect = NSRect(
       x: 0,
       y: visibleRect.minY - textInset.height,
       width: textContainer.containerSize.width,
       height: visibleRect.height
     )
+    layoutManager.ensureLayout(forBoundingRect: textRect, in: textContainer)
     let glyphRange = layoutManager.glyphRange(forBoundingRect: textRect, in: textContainer)
 
     var fragments: [FilePreviewLineFragment] = []
+    var visibleCharacterEnd = 0
     if glyphRange.length > 0 {
+      visibleCharacterEnd = NSMaxRange(
+        layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil))
       layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) {
         lineFragmentRect, _, _, glyphRange, _ in
         let characterRange = layoutManager.characterRange(
@@ -617,10 +626,13 @@ public final class FilePreviewLineNumberGutterView: NSView {
           ))
       }
     }
-    if let trailingFragment = trailingEmptyLineFragment(
-      in: textRect,
-      layoutManager: layoutManager
-    ) {
+    let textLength = textView.textStorage?.length ?? 0
+    if glyphRange.length == 0 || visibleCharacterEnd >= textLength,
+      let trailingFragment = trailingEmptyLineFragment(
+        in: textRect,
+        layoutManager: layoutManager
+      )
+    {
       fragments.append(trailingFragment)
     }
     return fragments
@@ -630,9 +642,8 @@ public final class FilePreviewLineNumberGutterView: NSView {
     in textRect: NSRect,
     layoutManager: NSLayoutManager
   ) -> FilePreviewLineFragment? {
-    guard let textView, !textView.string.isEmpty,
-      lineStartOffsets.last == (textView.string as NSString).length
-    else {
+    let length = textView?.textStorage?.length ?? 0
+    guard length > 0, lineStartOffsets.last == length else {
       return nil
     }
     let rect = layoutManager.extraLineFragmentRect

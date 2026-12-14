@@ -170,6 +170,37 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(controller.openedContext?.focusedWindowID, "new")
   }
 
+  func testSourceRefreshWithEmptySyncReadyPreservesAsyncRowsSelectionAndActionList() async {
+    let search = PendingCommandPaletteLifecycleSearch()
+    let controller = asyncLifecycleController(search: search) { _ in }
+    let first = Self.row(actionID: "test.first")
+    let second = Self.snippetLikeRow()
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    let opened = await search.waitUntilRequested("", count: 1)
+    XCTAssertTrue(opened)
+    await search.resolveNext("", rows: [first, second])
+    await controller.waitForPendingSearchForTesting()
+
+    controller.moveSelection(1)
+    controller.openActionList()
+    XCTAssertEqual(controller.selectedRow?.id, second.id)
+    XCTAssertTrue(controller.isActionListOpen)
+
+    controller.refreshResultsIfOpen()
+    let refreshed = await search.waitUntilRequested("", count: 1)
+    XCTAssertTrue(refreshed)
+    // Rows, selection, and open action list must not flash empty while async refresh runs.
+    XCTAssertEqual(controller.flatRows.map(\.id), [first.id, second.id])
+    XCTAssertEqual(controller.selectedRow?.id, second.id)
+    XCTAssertTrue(controller.isActionListOpen)
+
+    await search.resolveNext("", rows: [first, second])
+    await controller.waitForPendingSearchForTesting()
+    XCTAssertEqual(controller.selectedRow?.id, second.id)
+    XCTAssertTrue(controller.isActionListOpen)
+  }
+
   func testRepoRefreshKeepsQuerySelectionAndActionList() {
     let first = Self.row(actionID: "test.first")
     let second = Self.snippetLikeRow()

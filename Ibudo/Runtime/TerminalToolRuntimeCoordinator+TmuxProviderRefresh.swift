@@ -60,4 +60,36 @@ extension TerminalToolRuntimeCoordinator {
     recordTmuxTerminalContextProvider(normalizedProvider, for: paneID)
     return normalizedProvider
   }
+
+  /// Refreshes the tmux provider asynchronously off the main actor without blocking on a semaphore.
+  func refreshTmuxProviderAsync(
+    paneID: PaneContentID,
+    paneKind: PaneKind,
+    previousProvider: TmuxTerminalContextProviderSnapshot,
+    preferredClientTarget: String?,
+    now: Date
+  ) async -> TmuxTerminalContextProviderSnapshot? {
+    guard let owner = paneOwner(for: paneID), let workspaceTabID = owner.workspaceTabID else {
+      return nil
+    }
+    let request = TmuxContextRefreshRequest(
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      paneKind: paneKind,
+      hint: terminalContextProviders.tmuxIdentityHint(for: paneID),
+      preferredClientTarget: preferredClientTarget,
+      previousProvider: previousProvider,
+      now: now
+    )
+    let provider = tmuxContextProvider
+    let refreshedProvider = await Task.detached(priority: .userInitiated) {
+      await provider.refresh(request)
+    }.value
+    guard paneOwner(for: paneID)?.workspaceTabID == workspaceTabID else {
+      return nil
+    }
+    let normalizedProvider = refreshedProvider.normalizedActivePaneProvider()
+    recordTmuxTerminalContextProvider(normalizedProvider, for: paneID)
+    return normalizedProvider
+  }
 }

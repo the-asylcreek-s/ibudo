@@ -89,10 +89,10 @@ extension GitSidebarConflictPresentation {
     let opening = region.lineRange.lowerBound
     let closing = region.lineRange.upperBound - 1
     if line == opening || region.currentLineRange.contains(line) {
-      return NSColor(hex: IbudoTheme.paletteHex(at: 14)).withAlphaComponent(line == opening ? 0.24 : 0.10)
+      return IbudoTheme.nsPaletteColor(at: 14).withAlphaComponent(line == opening ? 0.24 : 0.10)
     }
     if line == closing || region.incomingLineRange.contains(line) {
-      return NSColor(hex: IbudoTheme.paletteHex(at: 12)).withAlphaComponent(line == closing ? 0.24 : 0.10)
+      return IbudoTheme.nsPaletteColor(at: 12).withAlphaComponent(line == closing ? 0.24 : 0.10)
     }
     if region.baseRange != nil, line >= region.currentLineRange.upperBound,
       line < region.incomingLineRange.lowerBound - 1 {

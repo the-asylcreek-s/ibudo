@@ -6,18 +6,35 @@ private let runtimeTraceFileWriterLogger = Logger(subsystem: "com.ibudo.app", ca
 
 public final class RuntimeTraceFileWriter: @unchecked Sendable {
   private static let queue = DispatchQueue(label: "com.ibudo.diagnostics.runtime-trace", qos: .utility)
+  /// Rendered lines wait this long to share one write; `flush()` and rotation do not wait.
+  private static let writeBatchInterval: DispatchTimeInterval = .milliseconds(150)
+  private static let writeBufferByteLimit = 256 * 1_024
+
+  private enum Pending {
+    case line(String)
+    case record(RuntimeTraceSpanRecord)
+  }
 
   private let traceURL: URL
   private let limits: RuntimeTraceWriterLimits
   private let fileManager: FileManager
+  private let renderer = RuntimeTraceLineRenderer()
   private let lock = NSLock()
-  private var pendingLines: [String] = []
-  private var flushScheduled = false
+  private var pending: [Pending] = []
+  private var drainScheduled = false
+  private var writePending = false
   private var droppedLineCount = 0
   private var cumulativeDroppedLineCount = 0
   private var writeState: RuntimeTraceWriterHealth.WriteState = .unknown
   private var lastFailure: RuntimeTraceWriterHealth.Failure?
   private var flushSuspendedForTesting = false
+
+  // Confined to `queue`.
+  private var handle: FileHandle?
+  private var activeSize: UInt64 = 0
+  private var writeBuffer: [Data] = []
+  private var writeBufferBytes = 0
+  private var writeTimerScheduled = false
 
   public init(
     traceURL: URL,
@@ -30,42 +47,49 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
   }
 
   public func enqueue(_ line: String) {
+    append(.line(line))
+  }
+
+  /// Sanitizing and encoding happen on the writer's queue, not on the caller's thread.
+  public func enqueue(record: RuntimeTraceSpanRecord) {
+    append(.record(record))
+  }
+
+  private func append(_ entry: Pending) {
     var shouldSchedule = false
     lock.lock()
-    if pendingLines.count >= limits.pendingLineLimit {
-      let removedCount = pendingLines.count - limits.pendingLineLimit + 1
-      pendingLines.removeFirst(removedCount)
+    if pending.count >= limits.pendingLineLimit {
+      let removedCount = pending.count - limits.pendingLineLimit + 1
+      pending.removeFirst(removedCount)
       droppedLineCount += removedCount
       cumulativeDroppedLineCount += removedCount
     }
-    pendingLines.append(line)
-    if flushSuspendedForTesting {
-      lock.unlock()
-      return
-    }
-    if !flushScheduled {
-      flushScheduled = true
+    pending.append(entry)
+    if !flushSuspendedForTesting, !drainScheduled {
+      drainScheduled = true
       shouldSchedule = true
     }
     lock.unlock()
 
     if shouldSchedule {
-      Self.queue.async { [self] in flushPendingLines() }
+      Self.queue.async { [self] in drainPending() }
     }
   }
 
+  /// Renders and writes everything queued so far before returning.
   public func flush() async {
     await withCheckedContinuation { continuation in
       Self.queue.async { [self] in
-        flushPendingLines()
+        drainPending()
+        writeBuffered()
         continuation.resume()
       }
     }
   }
 
   public func flushForTesting() {
-    scheduleFlushIfNeeded()
-    Self.queue.sync {}
+    scheduleDrainIfNeeded()
+    Self.queue.sync { writeBuffered() }
   }
 
   public func setFlushSuspendedForTesting(_ suspended: Bool) {
@@ -73,7 +97,7 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
     flushSuspendedForTesting = suspended
     lock.unlock()
     if !suspended {
-      scheduleFlushIfNeeded()
+      scheduleDrainIfNeeded()
     }
   }
 
@@ -81,8 +105,8 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return RuntimeTraceWriterHealth(
-      writeState: writeState, pendingLineCount: pendingLines.count,
-      flushScheduled: flushScheduled, cumulativeDroppedLineCount: cumulativeDroppedLineCount,
+      writeState: writeState, pendingLineCount: pending.count,
+      flushScheduled: drainScheduled || writePending, cumulativeDroppedLineCount: cumulativeDroppedLineCount,
       lastFailure: lastFailure)
   }
 
@@ -96,7 +120,7 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
   public func backlogSnapshotForTesting() -> (pending: Int, dropped: Int) {
     lock.lock()
     defer { lock.unlock() }
-    return (pendingLines.count, droppedLineCount)
+    return (pending.count, droppedLineCount)
   }
 
   public func prune(now: Date = Date(), policy: RuntimeTraceRetentionPolicy) {
@@ -145,67 +169,118 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
     }
   }
 
-  private func scheduleFlushIfNeeded() {
+  private func scheduleDrainIfNeeded() {
     var shouldSchedule = false
     lock.lock()
-    if !pendingLines.isEmpty, !flushScheduled, !flushSuspendedForTesting {
-      flushScheduled = true
+    if !pending.isEmpty, !drainScheduled, !flushSuspendedForTesting {
+      drainScheduled = true
       shouldSchedule = true
     }
     lock.unlock()
 
     if shouldSchedule {
-      Self.queue.async { [self] in flushPendingLines() }
+      Self.queue.async { [self] in drainPending() }
     }
   }
 
-  private func flushPendingLines() {
+  /// Moves queued entries into the write buffer, then lets the batch timer (or a full buffer)
+  /// decide when they reach the file.
+  private func drainPending() {
     while true {
-      let lines: [String]
-      let dropped: Int
+      let entries: [Pending]
       lock.lock()
-      if pendingLines.isEmpty {
-        flushScheduled = false
-        dropped = droppedLineCount
+      if pending.isEmpty {
+        drainScheduled = false
+        let dropped = droppedLineCount
         droppedLineCount = 0
         lock.unlock()
         if dropped > 0 {
           runtimeTraceFileWriterLogger.warning("runtime_trace.lines_dropped count=\(dropped, privacy: .public)")
         }
-        return
+        break
       }
-      lines = pendingLines
-      pendingLines.removeAll(keepingCapacity: true)
+      entries = pending
+      pending.removeAll(keepingCapacity: true)
+      writePending = true
       lock.unlock()
-      append(lines)
+      for entry in entries {
+        let line: String
+        switch entry {
+        case .line(let text): line = text
+        case .record(let record): line = renderer.line(for: record)
+        }
+        let data = Data((line + "\n").utf8)
+        writeBuffer.append(data)
+        writeBufferBytes += data.count
+      }
+    }
+    if writeBufferBytes >= Self.writeBufferByteLimit {
+      writeBuffered()
+    } else if !writeBuffer.isEmpty, !writeTimerScheduled {
+      writeTimerScheduled = true
+      Self.queue.asyncAfter(deadline: .now() + Self.writeBatchInterval) { [self] in
+        writeTimerScheduled = false
+        writeBuffered()
+      }
     }
   }
 
-  private func append(_ lines: [String]) {
+  private func writeBuffered() {
+    guard !writeBuffer.isEmpty else { return }
+    let chunks = writeBuffer
+    writeBuffer.removeAll(keepingCapacity: true)
+    writeBufferBytes = 0
+    lock.lock()
+    writePending = false
+    lock.unlock()
     do {
       try fileManager.createDirectory(at: traceURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-      var handle = try openActiveFile()
-      defer { try? handle.close() }
-      try handle.seekToEnd()
-      var currentSize = fileSize(at: traceURL)
-      for line in lines {
-        let data = Data((line + "\n").utf8)
-        if currentSize + UInt64(data.count) > UInt64(limits.activeFileMaxBytes) {
-          try handle.close()
+      var active = try currentHandle()
+      var batch = Data()
+      for data in chunks {
+        if activeSize + UInt64(data.count) > UInt64(limits.activeFileMaxBytes) {
+          try active.write(contentsOf: batch)
+          batch.removeAll(keepingCapacity: true)
+          closeHandle()
           try rotate()
-          handle = try openActiveFile()
-          currentSize = 0
+          active = try currentHandle()
         }
-        try handle.write(contentsOf: data)
-        currentSize += UInt64(data.count)
+        batch.append(data)
+        activeSize += UInt64(data.count)
       }
+      try active.write(contentsOf: batch)
       lock.lock()
       writeState = .available
       lock.unlock()
     } catch {
+      closeHandle()
       recordFailure(.write)
       runtimeTraceFileWriterLogger.warning("runtime_trace.write.failed \(String(describing: error), privacy: .private)")
     }
+  }
+
+  /// The open handle, reopened when the file at the trace path is no longer the one it holds.
+  private func currentHandle() throws -> FileHandle {
+    if let handle {
+      var onDisk = stat()
+      var held = stat()
+      if stat(traceURL.path, &onDisk) == 0, fstat(handle.fileDescriptor, &held) == 0,
+        onDisk.st_dev == held.st_dev, onDisk.st_ino == held.st_ino
+      {
+        return handle
+      }
+      closeHandle()
+    }
+    let opened = try openActiveFile()
+    activeSize = try opened.seekToEnd()
+    handle = opened
+    return opened
+  }
+
+  private func closeHandle() {
+    try? handle?.close()
+    handle = nil
+    activeSize = 0
   }
 
   private func openActiveFile() throws -> FileHandle {
@@ -263,12 +338,5 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
               index > 0 else { return nil }
         return (url: url, index: index)
       }
-  }
-
-  private func fileSize(at url: URL) -> UInt64 {
-    guard let size = try? fileManager.attributesOfItem(atPath: url.path)[.size] as? NSNumber else {
-      return 0
-    }
-    return size.uint64Value
   }
 }

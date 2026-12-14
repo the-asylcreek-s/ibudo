@@ -21,6 +21,8 @@ type Trace struct {
 	path     string
 	identity hostapi.Identity
 	failures uint64
+	file     *os.File
+	fileInfo os.FileInfo
 }
 
 type Record struct {
@@ -49,32 +51,57 @@ func (t *Trace) Append(record Record) {
 		t.failures++
 		return
 	}
-	if info, err := os.Lstat(t.path); err == nil {
+	// One stat per record tells whether the open file is still the trace file and how full it is.
+	info, statErr := os.Lstat(t.path)
+	if statErr == nil {
 		if !info.Mode().IsRegular() {
 			t.failures++
 			return
 		}
 		if info.Size()+int64(len(data)+1) > hostTraceLimit {
+			t.closeFile()
 			if err := os.Rename(t.path, t.path+".1"); err != nil {
 				t.failures++
 				return
 			}
+			statErr = os.ErrNotExist
 		}
 	}
+	if t.file != nil && (statErr != nil || !os.SameFile(t.fileInfo, info)) {
+		t.closeFile() // removed, replaced or rotated outside this process
+	}
+	if t.file == nil && !t.open() {
+		t.failures++
+		return
+	}
+	if _, err := t.file.Write(append(data, '\n')); err != nil {
+		t.failures++
+		t.closeFile()
+	}
+}
+
+// open keeps the trace file open between records. Requires t.mu.
+func (t *Trace) open() bool {
 	file, err := os.OpenFile(t.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
-		t.failures++
-		return
+		return false
 	}
-	if err := file.Chmod(0600); err != nil {
-		t.failures++
+	info, err := file.Stat()
+	if err == nil {
+		err = file.Chmod(0600)
+	}
+	if err != nil {
 		_ = file.Close()
-		return
+		return false
 	}
-	_, err = file.Write(append(data, '\n'))
-	closeErr := file.Close()
-	if err != nil || closeErr != nil {
-		t.failures++
+	t.file, t.fileInfo = file, info
+	return true
+}
+
+func (t *Trace) closeFile() {
+	if t.file != nil {
+		_ = t.file.Close()
+		t.file, t.fileInfo = nil, nil
 	}
 }
 

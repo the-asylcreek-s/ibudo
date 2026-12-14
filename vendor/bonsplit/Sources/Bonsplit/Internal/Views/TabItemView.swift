@@ -45,7 +45,8 @@ struct TabItemView: View {
   let controlShortcutDigit: Int?
   let showsControlShortcutHint: Bool
   let shortcutModifierSymbol: String
-  let contextMenuState: TabContextMenuState
+  /// Built when the menu opens, not on every render.
+  let contextMenuState: () -> TabContextMenuState
   let onSelect: () -> Void
   let onClose: () -> Void
   let onZoomToggle: () -> Void
@@ -466,6 +467,7 @@ struct TabItemView: View {
     let menu = NSMenu()
     menu.autoenablesItems = false
     menu.font = appearance.tabNSFont(size: 13 * appearance.iconScale)
+    let contextMenuState = self.contextMenuState()
     let target = BonsplitMenuActionTarget(onAction: onContextAction)
     objc_setAssociatedObject(
       menu, &BonsplitMenuActionTarget.associatedKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -822,19 +824,49 @@ private struct FaviconIconView: NSViewRepresentable {
   }
 }
 
+/// One event monitor for every tab's middle click, instead of one monitor per tab.
+/// It watches only middle clicks so it doesn't break drag/reorder or normal selection.
+@MainActor
+private final class MiddleClickRouter {
+  static let shared = MiddleClickRouter()
+
+  private let targets = NSHashTable<MiddleClickMonitorView.Coordinator>.weakObjects()
+  private var monitor: Any?
+
+  func register(_ target: MiddleClickMonitorView.Coordinator) {
+    targets.add(target)
+    guard monitor == nil else { return }
+    // Local monitors run on the main thread.
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseUp]) { event in
+      nonisolated(unsafe) let unsafeEvent = event
+      let handled = MainActor.assumeIsolated { MiddleClickRouter.shared.route(unsafeEvent) }
+      return handled ? nil : event
+    }
+  }
+
+  /// Whether a tab took the click.
+  private func route(_ event: NSEvent) -> Bool {
+    guard event.buttonNumber == 2 else { return false }
+    for target in targets.allObjects {
+      guard let view = target.view, let window = view.window, event.window === window else { continue }
+      guard view.bounds.contains(view.convert(event.locationInWindow, from: nil)) else { continue }
+      target.onMiddleClick?()
+      return true
+    }
+    if targets.allObjects.isEmpty, let monitor {
+      NSEvent.removeMonitor(monitor)
+      self.monitor = nil
+    }
+    return false
+  }
+}
+
 private struct MiddleClickMonitorView: NSViewRepresentable {
   let onMiddleClick: () -> Void
 
   final class Coordinator {
     var onMiddleClick: (() -> Void)?
     weak var view: NSView?
-    var monitor: Any?
-
-    deinit {
-      if let monitor {
-        NSEvent.removeMonitor(monitor)
-      }
-    }
   }
 
   func makeCoordinator() -> Coordinator { Coordinator() }
@@ -846,22 +878,7 @@ private struct MiddleClickMonitorView: NSViewRepresentable {
 
     context.coordinator.view = view
     context.coordinator.onMiddleClick = onMiddleClick
-
-    // Monitor only middle clicks so we don't break drag/reorder or normal selection.
-    let coordinator = context.coordinator
-    coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseUp]) {
-      [weak coordinator] event in
-      guard event.buttonNumber == 2 else { return event }
-      guard let coordinator, let v = coordinator.view, let w = v.window else { return event }
-      guard event.window === w else { return event }
-
-      let p = v.convert(event.locationInWindow, from: nil)
-      guard v.bounds.contains(p) else { return event }
-
-      coordinator.onMiddleClick?()
-      return nil  // swallow so it doesn't also select the tab
-    }
-
+    MiddleClickRouter.shared.register(context.coordinator)
     return view
   }
 

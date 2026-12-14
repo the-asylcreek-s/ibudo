@@ -78,6 +78,8 @@ public enum GitHubEnvironmentScope {
     private var ended = false
     private var resolution: Task<[String: String], Error>?
     private var credentials: [String: Task<String, Error>] = [:]
+    /// Local HTTP sessions shared by this workflow's requests, invalidated in `end()`.
+    nonisolated let httpSessions = GitHubHTTPSessionPool()
 
     init(repositoryID: GitRepositoryID, remoteBackend: GitHubRemoteBackend? = nil) {
       self.repositoryID = repositoryID
@@ -120,6 +122,7 @@ public enum GitHubEnvironmentScope {
     func end() async {
       guard !ended else { return }
       ended = true
+      httpSessions.close()
       guard let context, let remoteBackend else { return }
       let token = try? await context.value
       guard let token else { return }

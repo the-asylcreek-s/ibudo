@@ -117,7 +117,7 @@ actor NvimTargetingTmuxCommandRunner: TmuxCommandRunning {
   }
 
   func run(_ request: TmuxCommandRequest) async -> TmuxCommandResult {
-    .success(outputs.output(for: request.argv))
+    .success(TmuxBatchTestArgv.output(for: request.argv, single: outputs.output(for:)))
   }
 }
 

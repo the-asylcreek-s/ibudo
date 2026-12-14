@@ -138,6 +138,7 @@ final class RemoteServersRuntime {
   private let profilesService: ServerSSHService
   private let viewStateLogger = Logger(subsystem: "com.ibudo.app", category: "SessionViewState")
   private(set) var snapshot: RemoteServersSnapshot?
+  private(set) var snapshotRevision = 0
   private(set) var loadFailed = false
   @ObservationIgnored var displayedFlag: OSAllocatedUnfairLock<Bool>? {
     didSet { updateDisplayedFlag() }
@@ -651,6 +652,7 @@ final class RemoteServersRuntime {
       activateLocal()
     }
     snapshot = listing
+    snapshotRevision &+= 1
     self.identity = identity
     localServerID = identity.serverID
 

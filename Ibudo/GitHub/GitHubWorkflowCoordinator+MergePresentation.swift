@@ -41,22 +41,23 @@ extension GitHubWorkflowCoordinator {
       }
     }
     do {
+      // The live read needs nothing from the repository, so it overlaps both reads below.
+      async let live = livePullRequest(summary.id)
       let repository = try await trackedRead {
         try await self.resolveRepository(target.localRepositoryID.root)
       }
       guard repository.id == authority.binding.repositoryID else { return nil }
-      async let live = livePullRequest(summary.id)
       let mergeAuthority = try await trackedRead {
-        try await self.resolveMergeAuthority(repository, summary.id.number)
+        try await self.resolveMergeAuthority(
+          repository, summary.id.number, summary.baseRefName)
       }
       guard !isTerminating else { return nil }
       var summary = summary
       // The merge guard compares against GitHub, so a list older than GitHub
       // (for example, before a new approval) would make every merge attempt fail.
       if let live = await live, live != summary {
-        guard let refreshed = await refreshMergeTarget(targetID, authority: authority) else {
-          return nil
-        }
+        guard let refreshed = await adoptLivePullRequest(live, targetID: targetID, authority: authority)
+        else { return nil }
         summary = refreshed
       }
       guard mergeAuthority.repositoryID == summary.id.repositoryID,
@@ -85,16 +86,22 @@ extension GitHubWorkflowCoordinator {
     return try? await trackedRead { try await readPullRequest(id) }
   }
 
-  /// Refreshes the shown list and rebinds the target to the refreshed pull request.
-  private func refreshMergeTarget(
-    _ targetID: String, authority: WorkflowAuthority
+  /// Rebinds the target to the pull request GitHub just reported, without waiting for the
+  /// lists to be read again; they refresh in the background.
+  private func adoptLivePullRequest(
+    _ live: GitHubPullRequestSummary, targetID: String, authority: WorkflowAuthority
   ) async -> GitHubPullRequestSummary? {
-    await refreshMutationProjections(authority)
+    guard live.id == authority.pullRequest?.id,
+      await repositoryStore.replacePullRequest(live, binding: authority.binding)
+    else { return nil }
+    await reprojectRepository(authority.binding.repositoryID)
     guard !isTerminating, let target = targets[targetID],
       let repository = focusedRepoStore.model(for: target.workspaceTabID)?
         .gitHubProjection.repository,
-      let refreshed = Self.projectedPullRequest(target: target, repository: repository)
+      let refreshed = Self.projectedPullRequest(target: target, repository: repository),
+      refreshed == live
     else { return nil }
+    refreshProjectionsInBackground(authority)
     targets[targetID] = Target(
       id: target.id, localRepositoryID: target.localRepositoryID,
       contextGeneration: target.contextGeneration, workspaceTabID: target.workspaceTabID,
@@ -104,5 +111,20 @@ extension GitHubWorkflowCoordinator {
       workingTreeDirty: target.workingTreeDirty,
       publishedUpstream: target.publishedUpstream, slice: target.slice)
     return refreshed
+  }
+
+  /// The presentation's scope ends when it returns, so the refresh opens its own.
+  private func refreshProjectionsInBackground(_ authority: WorkflowAuthority) {
+    let repositoryID = authority.binding.localRepositoryID
+    Task { @MainActor [weak self] in
+      _ = try? await self?.trackedRead {
+        guard let self, !self.isTerminating else { return }
+        await GitHubEnvironmentScope.withRepository(
+          repositoryID, backend: await self.backendProvider(repositoryID), fresh: true
+        ) {
+          await self.refreshMutationProjections(authority)
+        }
+      }
+    }
   }
 }

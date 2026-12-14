@@ -130,7 +130,7 @@ final class BoundedSSHTerminalOutputBridge: SSHTerminalOutputReceiving, @uncheck
   convenience init(terminalSession: InMemoryTerminalSession) {
     self.init(
       deliver: {
-        guard terminalSession.readViewportText() != nil else {
+        guard terminalSession.hasAttachedSurface else {
           return false
         }
         terminalSession.receive($0)
@@ -219,6 +219,8 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
   private let lock = NSLock()
   private var didClose = false
   private var didReportExit = false
+  /// Guarded by `lock`; reused so each PTY read does not allocate 64 KiB.
+  private var readBuffer = [UInt8](repeating: 0, count: 65_536)
   let generation: SSHProcessGeneration
 
   init(
@@ -343,18 +345,17 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
   }
 
   private func readOutput() {
-    var data = Data(count: 65_536)
     lock.lock()
     guard !didClose else {
       lock.unlock()
       return
     }
-    let count = data.withUnsafeMutableBytes { bytes in
+    let count = readBuffer.withUnsafeMutableBytes { bytes in
       Darwin.read(masterHandle.fileDescriptor, bytes.baseAddress, bytes.count)
     }
+    let data = count > 0 ? Data(readBuffer[0..<count]) : Data()
     lock.unlock()
     guard count > 0 else { return }
-    data.count = count
     outputBridge.receive(data)
   }
 

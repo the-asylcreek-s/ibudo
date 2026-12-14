@@ -54,6 +54,9 @@ type Log struct {
 	retryAttempt          int
 	RetryBaseDelay        time.Duration
 	NotificationCommitted func()
+	// PruneEvery overrides the inserts between retention passes. Zero keeps the default.
+	PruneEvery int
+	prune      pruner
 }
 
 func New(storage *storage.Store, identity hostapi.Identity) *Log {
@@ -386,7 +389,7 @@ func (a *Log) persist(ctx context.Context, db *sql.DB, event Event) error {
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,message,diagnostic_code,duration_ms,attention_state,metadata,pane_id,pane_index_at_creation,pane_kind,pane_title,cwd,repo_path,host_alias,remote_context,scope_type,scope_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, event.ID, Timestamp(event.OccurredAt), event.Category, event.EventType, event.Severity, event.Status, summary, message, activityNullable(event.DiagnosticCode), event.DurationMS, attention, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID)
 		if err == nil {
-			err = pruneHostActivity(ctx, tx, time.Now())
+			err = a.prune.afterInsert(ctx, tx, a.PruneEvery)
 		}
 	}
 	if err != nil {
@@ -406,6 +409,38 @@ func activityNullable(value string) any {
 		return nil
 	}
 	return value
+}
+
+const (
+	pruneEveryInserts = 100
+	pruneInterval     = time.Minute
+)
+
+// pruner runs pruneHostActivity on the first insert after startup, then once per
+// pruneEveryInserts inserts or pruneInterval, so the table may briefly exceed
+// its bounds instead of paying two deletes on every append.
+type pruner struct {
+	mu      sync.Mutex
+	inserts int
+	last    time.Time
+}
+
+func (p *pruner) afterInsert(ctx context.Context, tx *sql.Tx, every int) error {
+	if every == 0 {
+		every = pruneEveryInserts
+	}
+	now := time.Now()
+	p.mu.Lock()
+	p.inserts++
+	due := p.last.IsZero() || p.inserts >= every || now.Sub(p.last) >= pruneInterval
+	if due {
+		p.inserts, p.last = 0, now
+	}
+	p.mu.Unlock()
+	if !due {
+		return nil
+	}
+	return pruneHostActivity(ctx, tx, now)
 }
 
 func pruneHostActivity(ctx context.Context, tx *sql.Tx, now time.Time) error {

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,8 +29,64 @@ type hostPortScan struct {
 	Processes hostPortProcessResult `json:"processes"`
 }
 
+// Several viewers refreshing at once share one lsof run: a caller that arrives while a scan is
+// in flight waits for that scan. The scan itself stops only when every waiter has gone.
+var flight struct {
+	sync.Mutex
+	call *scanCall
+}
+
+type scanCall struct {
+	done    chan struct{}
+	result  hostPortScan
+	waiters int
+	cancel  context.CancelFunc
+}
+
 // Only these fixed discovery commands run here; clients cannot supply commands or PIDs.
 func Scan(ctx context.Context) hostPortScan {
+	flight.Lock()
+	call := flight.call
+	if call == nil {
+		scanCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		call = &scanCall{done: make(chan struct{}), cancel: cancel}
+		flight.call = call
+		go func() {
+			result := runScan(scanCtx)
+			cancel()
+			flight.Lock()
+			if flight.call == call {
+				flight.call = nil
+			}
+			flight.Unlock()
+			call.result = result
+			close(call.done)
+		}()
+	}
+	call.waiters++
+	flight.Unlock()
+	select {
+	case <-call.done:
+		return call.result
+	case <-ctx.Done():
+		flight.Lock()
+		call.waiters--
+		if call.waiters == 0 {
+			if flight.call == call {
+				flight.call = nil
+			}
+			call.cancel()
+		}
+		flight.Unlock()
+		empty := hostPortProcessResult{Stdout: []byte{}, Stderr: []byte{}, ExitCode: -1, Cancelled: true}
+		return hostPortScan{Listeners: empty, Processes: hostPortProcessResult{Stdout: []byte{}, Stderr: []byte{}}}
+	}
+}
+
+// runScan is replaceable so tests can count executions.
+var runScan = scan
+
+func scan(ctx context.Context) hostPortScan {
 	listeners := runHostPortCommand(ctx, "/usr/sbin/lsof", []string{"-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcnt"}, 1024*1024)
 	result := hostPortScan{Listeners: listeners, Processes: hostPortProcessResult{Stdout: []byte{}, Stderr: []byte{}}}
 	if listeners.ExitCode != 0 || listeners.StdoutLimitExceeded || listeners.StderrLimitExceeded {

@@ -9,9 +9,12 @@ struct GitPanelCommitBox: View {
   @State private var showsOptions = false
 
   var body: some View {
+    let draft = model.liveCommitDraft
+    let isCommitEnabled = model.isLiveCommitEnabled
+    let amendRequest = model.liveCommitRequest(for: "git.amend")
     VStack(alignment: .leading, spacing: 7) {
       ZStack(alignment: .topLeading) {
-        if model.commitDraft.isEmpty {
+        if draft.isEmpty {
           Text("Message (staged changes only)")
             .font(AppChromeStyle.bodyFont(size: 11))
             .foregroundStyle(AppChromeStyle.tertiaryText)
@@ -23,8 +26,8 @@ struct GitPanelCommitBox: View {
         TextField(
           "",
           text: Binding(
-            get: { model.commitDraft },
-            set: { draft in updateCommitDraft(draft) }
+            get: { draft },
+            set: { nextDraft in updateCommitDraft(nextDraft) }
           ),
           axis: .vertical
         )
@@ -42,7 +45,7 @@ struct GitPanelCommitBox: View {
         Spacer(minLength: 0)
         HStack(spacing: 0) {
           Button {
-            if let request = model.request(for: "git.commit") {
+            if let request = model.liveCommitRequest(for: "git.commit") {
               _ = dispatch(request)
             }
           } label: {
@@ -53,10 +56,10 @@ struct GitPanelCommitBox: View {
               .contentShape(Rectangle())
           }
           .foregroundStyle(
-            model.isCommitEnabled ? AppChromeStyle.selectedText : AppChromeStyle.tertiaryText
+            isCommitEnabled ? AppChromeStyle.selectedText : AppChromeStyle.tertiaryText
           )
           .buttonStyle(GitPanelButtonStyle())
-          .disabled(!model.isCommitEnabled)
+          .disabled(!isCommitEnabled)
           .accessibilityLabel("Commit")
 
           Rectangle()
@@ -77,14 +80,14 @@ struct GitPanelCommitBox: View {
               help: "Replace the last commit using the message above and staged changes.",
               accessibilityIdentifier: "git.commit.amend",
               accessibilityLabel: "Amend Last Commit",
-              isEnabled: model.request(for: "git.amend") != nil,
+              isEnabled: amendRequest != nil,
               focusesOnPresentation: true,
               cancelPicker: { showsOptions = false }
             ) {
               showsOptions = false
-              if let request = model.request(for: "git.amend") { _ = dispatch(request) }
+              if let request = model.liveCommitRequest(for: "git.amend") { _ = dispatch(request) }
             }
-            .disabled(model.request(for: "git.amend") == nil)
+            .disabled(amendRequest == nil)
             .frame(width: 160, height: AppChromeStyle.controlHeight)
             .padding(6)
             .onKeyPress(.escape) { showsOptions = false; return .handled }
@@ -92,7 +95,7 @@ struct GitPanelCommitBox: View {
         }
         .frame(height: AppChromeStyle.controlHeight)
         .background(
-          model.isCommitEnabled
+          isCommitEnabled
             ? AppChromeStyle.selectedTabFill : AppChromeStyle.disabledControlFill
         )
         .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))

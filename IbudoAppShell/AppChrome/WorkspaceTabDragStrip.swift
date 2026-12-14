@@ -38,6 +38,15 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource, ThemeRef
         reason: "Tab strip is not attached.", diagnosticCode: "tab_strip_unavailable"))
   }
   private var host: NSHostingView<WorkspaceTabDragContent>?
+  /// What `host` currently shows. The hosted content calls `dispatch` through `forwardDispatch`, so
+  /// a new closure alone never needs a new root view.
+  private var appliedContent: (model: WorkspaceTabStripModel, floating: Bool, allTabIDs: [WorkspaceTabID]?)?
+  private lazy var forwardDispatch: (ActionRequest) -> ActionDispatchResult = { [weak self] request in
+    self?.dispatch(request)
+      ?? .unavailable(
+        ActionUnavailable(
+          reason: "Tab strip is not attached.", diagnosticCode: "tab_strip_unavailable"))
+  }
   private var draggedTabID: WorkspaceTabID?
   private var dragToken: String?
   private var insertionIndex: Int?
@@ -90,8 +99,15 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource, ThemeRef
     self.dispatch = dispatch
     self.onDragCancelled = onDragCancelled
     self.allTabIDs = allTabIDs
+    if let appliedContent, host != nil, appliedContent.model == model,
+      appliedContent.floating == floating, appliedContent.allTabIDs == allTabIDs
+    {
+      return
+    }
+    appliedContent = (model, floating, allTabIDs)
     let root = WorkspaceTabDragContent(
-      model: model, owner: self, dispatch: dispatch, floating: floating, allTabIDs: allTabIDs)
+      model: model, owner: self, dispatch: forwardDispatch, floating: floating,
+      allTabIDs: allTabIDs)
     if let host {
       host.rootView = root
     } else {

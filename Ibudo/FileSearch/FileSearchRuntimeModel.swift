@@ -82,38 +82,56 @@ final class FileSearchRuntimeModel {
     rootSearchCandidateRecordCache
   }
 
+  /// Scores the cached candidates away from the main actor; the array is copy-on-write, so handing
+  /// it to the task copies nothing.
   func rootSearchCandidateRecords(
     matching rawQuery: String,
     limit: Int = FileSearchPolicy.defaultQueryLimit
-  ) -> [FileSearchRecord] {
+  ) async -> [FileSearchRecord] {
     guard limit > 0 else {
       return []
     }
     let query = FileSearchQuery(rawText: rawQuery, includeHidden: true, includeStaticNoise: true)
     let resultLimit = FileSearchPolicy.clampedQueryLimit(limit)
+    let candidates = rootSearchCandidateRecordCache
     guard !query.normalizedText.isEmpty else {
-      return Array(rootSearchCandidateRecordCache.prefix(resultLimit))
+      return Array(candidates.prefix(resultLimit))
     }
+    let task = Task.detached(priority: .userInitiated) {
+      Self.bestMatches(in: candidates, query: query, limit: resultLimit)
+    }
+    return await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
 
-    return Array(
-      rootSearchCandidateRecordCache
-        .map { record in
-          FileSearchResult(
-            record: record, score: FileSearchPolicy.score(record: record, query: query))
-        }
-        .filter { $0.score > 0 }
-        .sorted { lhs, rhs in
-          if lhs.score != rhs.score {
-            return lhs.score > rhs.score
-          }
-          if lhs.record.relativePath != rhs.record.relativePath {
-            return lhs.record.relativePath < rhs.record.relativePath
-          }
-          return lhs.record.id.rawValue < rhs.record.id.rawValue
-        }
-        .map(\.record)
-        .prefix(resultLimit)
-    )
+  private nonisolated static func bestMatches(
+    in candidates: [FileSearchRecord],
+    query: FileSearchQuery,
+    limit: Int
+  ) -> [FileSearchRecord] {
+    let prepared = FileSearchPolicy.PreparedQuery(query)
+    var best = FileSearchBoundedSelection<FileSearchResult>(limit: limit) { lhs, rhs in
+      if lhs.score != rhs.score {
+        return lhs.score > rhs.score
+      }
+      if lhs.record.relativePath != rhs.record.relativePath {
+        return lhs.record.relativePath < rhs.record.relativePath
+      }
+      return lhs.record.id.rawValue < rhs.record.id.rawValue
+    }
+    for (index, record) in candidates.enumerated() {
+      if index & 0xFF == 0, Task.isCancelled {
+        return []
+      }
+      let score = FileSearchPolicy.score(record: record, prepared: prepared)
+      if score > 0 {
+        best.insert(FileSearchResult(record: record, score: score))
+      }
+    }
+    return best.elements.map(\.record)
   }
 
   func retarget(rootContext: FileTreeRootContext) throws -> FileSearchRootIdentity {
@@ -466,23 +484,19 @@ final class FileSearchRuntimeModel {
       && root.rootGeneration == context.contextGeneration
   }
 
-  private static func rootSearchCandidateRecords(
+  private nonisolated static func rootSearchCandidateRecords(
     root: FileSearchRootIdentity,
     records: [FileSearchRecord]
   ) -> [FileSearchRecord] {
-    let visibleRecords = FileSearchPolicy.visibleRecords(
-      records,
-      query: FileSearchQuery(rawText: "")
-    )
     var candidates: [FileSearchRecord] = []
-    candidates.reserveCapacity(
-      min(visibleRecords.count, FileSearchPolicy.defaultScannerRecordLimit)
-    )
-    for record in visibleRecords {
+    candidates.reserveCapacity(min(records.count, FileSearchPolicy.defaultScannerRecordLimit))
+    for record in records {
       guard candidates.count < FileSearchPolicy.defaultScannerRecordLimit else {
         break
       }
-      guard record.rootPath == root.rootPath, record.kind == .file else {
+      guard !record.isHidden, !record.isStaticNoise,
+        record.rootPath == root.rootPath, record.kind == .file
+      else {
         continue
       }
       candidates.append(record)

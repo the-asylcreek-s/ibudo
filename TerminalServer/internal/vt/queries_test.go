@@ -101,3 +101,54 @@ func TestCanonicalQueries(t *testing.T) {
 	// The title is never reported: output could set one and have it typed into the shell.
 	query("\x1b]2;echo injected\a\x1b[21t", "")
 }
+
+func TestAsyncReplyWriterDeliversInOrderAndZeroInitializesContext(t *testing.T) {
+	// Default context (no SetReplyWriter) must write synchronously even across repeated allocations.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	emu, err := New(80, 24, int(w.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer emu.Close()
+	emu.Write([]byte("\x1b[6n"))
+	buf := make([]byte, 32)
+	n, err := r.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(buf[:n]) != "\x1b[1;1R" {
+		t.Fatalf("sync reply got %q, want \\x1b[1;1R", buf[:n])
+	}
+
+	// Async reply writer must deliver ordered replies outside Write.
+	ar, aw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ar.Close()
+	defer aw.Close()
+	asyncEmu, err := New(80, 24, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer asyncEmu.Close()
+	asyncEmu.SetReplyWriter(aw)
+	asyncEmu.Write([]byte("\x1b[6n\x1b[c"))
+	want := "\x1b[1;1R\x1b[?62;22c"
+	got := make([]byte, len(want))
+	for filled := 0; filled < len(want); {
+		n, err := ar.Read(got[filled:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		filled += n
+	}
+	if string(got) != want {
+		t.Fatalf("async reply got %q, want %q", got, want)
+	}
+}

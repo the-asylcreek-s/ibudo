@@ -9,7 +9,7 @@ public actor ServerSSHService {
   public init(client: ServerServiceClient) { self.client = client }
 
   public func identity() async throws -> ServerIdentity {
-    let handshake = try await client.handshake(expectedServerID: serverID)
+    let handshake = try await client.verifiedHandshake(expectedServerID: serverID)
     guard serverID == nil || serverID == handshake.cursor.identity.serverID else {
       throw ServerServiceError.staleIdentity
     }
@@ -17,21 +17,39 @@ public actor ServerSSHService {
     return handshake.cursor.identity
   }
 
+  private func withCurrentIdentity<T>(
+    _ operation: (ServerIdentity) async throws -> T
+  ) async throws -> T {
+    let owner = try await identity()
+    do {
+      return try await operation(owner)
+    } catch ServerServiceError.staleIdentity {
+      let refreshed = try await identity()
+      guard refreshed != owner else { throw ServerServiceError.staleIdentity }
+      return try await operation(refreshed)
+    }
+  }
+
   public func operationReceipt(id: String) async throws -> ServerSSHProfileOperationReceipt {
-    try await SSHProfileExchange(client: client, identity: identity()).receipt(id: id)
+    try await withCurrentIdentity { owner in
+      try await SSHProfileExchange(client: client, identity: owner).receipt(id: id)
+    }
   }
 
   /// Retrieve a completed mutation after a lost response without repeating it.
   public func mutationResult(operationID: String) async throws -> ServerSSHProfileMutationResult {
-    let exchange = try await SSHProfileExchange(client: client, identity: identity())
-    let receipt = try await exchange.receipt(id: operationID)
-    return try await exchange.result(receipt, returning: ServerSSHProfileMutationResult.self).value
+    try await withCurrentIdentity { owner in
+      let exchange = SSHProfileExchange(client: client, identity: owner)
+      let receipt = try await exchange.receipt(id: operationID)
+      return try await exchange.result(receipt, returning: ServerSSHProfileMutationResult.self).value
+    }
   }
 
   public func profiles() async throws -> ServerServiceResult<[SSHProfileReadResult]> {
-    let owner = try await identity()
-    return try await client.withLocalOwnerEpoch(owner) { epoch in
-      try await SSHProfileExchange(client: client, identity: epoch).profiles()
+    try await withCurrentIdentity { owner in
+      try await client.withLocalOwnerEpoch(owner) { epoch in
+        try await SSHProfileExchange(client: client, identity: epoch).profiles()
+      }
     }
   }
 
@@ -96,10 +114,11 @@ public actor ServerSSHService {
   func exchange<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
     method: String, payload: Payload, returning: Value.Type
   ) async throws -> ServerServiceResult<Value> {
-    let owner = try await identity()
-    return try await client.withLocalOwnerEpoch(owner) { epoch in
-      try await SSHProfileExchange(client: client, identity: epoch).execute(
-        method: method, payload: payload, returning: returning)
+    try await withCurrentIdentity { owner in
+      try await client.withLocalOwnerEpoch(owner) { epoch in
+        try await SSHProfileExchange(client: client, identity: epoch).execute(
+          method: method, payload: payload, returning: returning)
+      }
     }
   }
   private struct Mutation: Encodable, Sendable {

@@ -85,7 +85,7 @@ final class GitHubWorkflowCoordinator {
       try await GitHubService().createHeadObservation(
         repository: $0.remote.repositoryID, fullRef: $0.headFullRef)
     },
-    resolveMergeAuthority: @escaping ResolveMergeAuthority = { _, _ in
+    resolveMergeAuthority: @escaping ResolveMergeAuthority = { _, _, _ in
       throw GitHubServiceError.mergeQueueAuthorityUnavailable
     },
     readPullRequest: ReadPullRequest? = nil,

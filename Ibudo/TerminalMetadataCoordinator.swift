@@ -31,6 +31,7 @@ final class TerminalMetadataCoordinator {
   private let paneStatusStore: PaneStatusStore
   private let progressExpiry: Duration
   private var progressExpiryTasks: [PaneContentID: Task<Void, Never>] = [:]
+  private var progressDeadlines: [PaneContentID: ContinuousClock.Instant] = [:]
   /// Panes this coordinator has published program status for, with the newest updatedAt seen.
   /// It decides which panes it may acknowledge and clear.
   private var programStatusPanes: [PaneContentID: Int64] = [:]
@@ -332,16 +333,28 @@ final class TerminalMetadataCoordinator {
   }
 
   /// A program that stops reporting without sending state 0 would leave the status up forever,
-  /// so every report restarts a countdown that clears it.
+  /// so every report pushes a deadline back. One sleeping task per pane serves the whole stream:
+  /// progress arrives many times a second, and a task per report would churn.
   private func publishStatus(_ status: PaneStatus, for paneContentID: PaneContentID) {
-    progressExpiryTasks.removeValue(forKey: paneContentID)?.cancel()
     paneStatusStore.setProgress(status, for: paneContentID, owner: self)
-    guard status != .none else { return }
-    progressExpiryTasks[paneContentID] = Task { [weak self, progressExpiry] in
-      try? await Task.sleep(for: progressExpiry)
-      guard !Task.isCancelled, let self else { return }
-      progressExpiryTasks[paneContentID] = nil
-      paneStatusStore.setProgress(.none, for: paneContentID, owner: self)
+    guard status != .none else {
+      progressDeadlines[paneContentID] = nil
+      progressExpiryTasks.removeValue(forKey: paneContentID)?.cancel()
+      return
+    }
+    progressDeadlines[paneContentID] = .now + progressExpiry
+    guard progressExpiryTasks[paneContentID] == nil else { return }
+    progressExpiryTasks[paneContentID] = Task { [weak self] in
+      while let deadline = self?.progressDeadlines[paneContentID] {
+        try? await Task.sleep(until: deadline, clock: .continuous)
+        guard !Task.isCancelled, let self else { return }
+        // A report during the sleep moved the deadline; sleep out the rest.
+        if let current = progressDeadlines[paneContentID], current > .now { continue }
+        progressDeadlines[paneContentID] = nil
+        progressExpiryTasks[paneContentID] = nil
+        paneStatusStore.setProgress(.none, for: paneContentID, owner: self)
+        return
+      }
     }
   }
 
@@ -369,6 +382,7 @@ final class TerminalMetadataCoordinator {
   func releasePaneStatus() {
     for task in progressExpiryTasks.values { task.cancel() }
     progressExpiryTasks.removeAll()
+    progressDeadlines.removeAll()
     paneStatusStore.release(owner: self)
   }
 
@@ -555,6 +569,8 @@ final class TerminalMetadataCoordinator {
     for paneContentID: PaneContentID,
     tmuxPaneID: String? = nil
   ) {
+    // Only traces come out of this; skip gathering AppKit focus state when none are recorded.
+    guard traceRecorder != nil else { return }
     var attributes = [
       "terminal_command_duration_ms": String(report.durationNanos / 1_000_000)
     ]
@@ -616,17 +632,19 @@ final class TerminalMetadataCoordinator {
   private func recordTrace(
     _ name: String,
     paneContentID: PaneContentID,
-    metadataAttributes: [String: String] = [:]
+    metadataAttributes: @autoclosure () -> [String: String] = [:]
   ) {
+    // Metadata arrives at frame rate; without a recorder nothing below is worth building.
+    guard let traceRecorder else { return }
     let location = terminalPaneLocation(for: paneContentID)
     let debugSnapshot = terminalRuntimeRegistry.debugSnapshot(for: paneContentID)
-    var attributes = metadataAttributes
+    var attributes = metadataAttributes()
     if let location {
       attributes["terminal_title_source"] = location.titleSource.rawValue
       attributes["terminal_has_user_title_override"] = String(location.hasUserTitleOverride)
       attributes["terminal_selected"] = String(location.isSelected)
     }
-    traceRecorder?(
+    traceRecorder(
       TerminalRuntimeTraceEvent(
         name: name,
         workspaceTabID: location?.workspaceTabID,

@@ -83,11 +83,15 @@ final class TmuxIdentityRegistry {
     replacingInstance: Bool
   ) -> TmuxIdentityRecordResult {
     let entry = Entry(identity: identity, instanceID: instanceID)
-    if let current = entriesByPaneID[identity.paneContentID] {
+    if var current = entriesByPaneID[identity.paneContentID] {
       guard replacingInstance || current.instanceID == instanceID else {
         return .instanceMismatch
       }
-      guard current != entry else {
+      var normalizedCurrent = current
+      normalizedCurrent.identity.observedAt = identity.observedAt
+      if normalizedCurrent == entry {
+        current.identity.observedAt = identity.observedAt
+        entriesByPaneID[identity.paneContentID] = current
         return .accepted(mutated: false)
       }
     }

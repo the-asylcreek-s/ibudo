@@ -30,8 +30,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let sshFolder = searchesSSH ? graph.files.sshPaletteFolder(in: captured) : nil
     let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles && (searchesSSH
       ? sshFolder != nil : forwardedIndexTabID(graph, context: captured) != nil)
+    // Like `readySections`: the files the last owner search returned answer each keystroke at once.
+    let retained = searchesSSH
+      ? []
+      : searchSources.retainedCandidates(
+        context: captured, identity: forwardedSourceIdentity(graph))
     let sections = RootSearchEngine().search(
-      query, rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles),
+      query,
+      rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles)
+        + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
     guard !query.normalized.isEmpty, searchesSSH, sshFolder == nil, scopeSearchesFiles
@@ -52,6 +59,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
     let captured = graph.actionContext(focusedWindowID: "main-window")
+    let generation = searchSources.begin(
+      context: captured, identity: forwardedSourceIdentity(graph))
     let result = await forwardedSections(
       query, graph: graph, captured: captured, scope: scope, paletteSessionID: sessionID,
       branchCache: branchCache, searchContext: { rootSearchContext(captured) },
@@ -60,7 +69,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           && graph.actionContext(focusedWindowID: "main-window") == captured
       })
     guard case .sections(let sections, let phase, _) = result else { return }
-    _ = publish(sections, phase)
+    guard publish(sections, phase), searchSources.generation == generation,
+      !isSSHFileSearchContext(captured, graph: graph)
+    else { return }
+    searchSources.publishedSlowRows = sections.flatMap(\.rows).filter(
+      RootSearchEngine.isIndexedFileRow)
+  }
+
+  /// A forwarded palette's retained rows stay valid while the owner folder stays the same.
+  private func forwardedSourceIdentity(_ graph: ForwardedWorkspaceGraph)
+    -> CommandPaletteSourceIdentity
+  {
+    CommandPaletteSourceIdentity(
+      repository: nil, fileRootPath: graph.files.tree.rootPath, filePane: nil)
   }
 
   /// Local control's forwarded `search.query`: the palette's search for the displayed tab's
@@ -339,9 +360,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       && (fileSnapshot != nil || sshPaletteFolder(in: captured) != nil)
     let sections = RootSearchEngine().search(
       query,
-      rows: readyRows(nonFileRows(searchContext: context), waitingForFiles: waitsForFiles)
+      rows: readyRows(cachedNonFileRows(captured: captured, searchContext: context), waitingForFiles: waitsForFiles)
         + retained.filter { $0.kind == .gitBranch }
-        + githubRows(capturedContext: captured, searchContext: context)
+        + cachedGithubRows(captured: captured, searchContext: context)
         + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
@@ -437,8 +458,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let context = rootSearchContext(captured)
     let identity = sourceIdentity()
     let generation = searchSources.begin(context: captured, identity: identity)
-    let ready = nonFileRows(searchContext: context)
-    let github = githubRows(capturedContext: captured, searchContext: context)
+    let ready = cachedNonFileRows(captured: captured, searchContext: context)
+    let github = cachedGithubRows(captured: captured, searchContext: context)
     let usage = inputs.usageScoreCache.scores
     let scope = activeScope
     let searchesFiles = scopeSearchesFiles
@@ -607,6 +628,34 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     return RemoteToolPaletteContext.refreshing(captured, current: current)
   }
 
+  private func rowCacheKey(_ captured: ActionContextSnapshot) -> CommandPaletteRowCacheKey {
+    let controller = inputs.controllerReference.controller
+    let runtime = inputs.runtimeReference.runtime
+    let composerDraft = captured.workspaceTab.flatMap { tabContext in
+      runtime?.tabStore(containing: tabContext.id)?.tabs
+        .first(where: { $0.id == tabContext.id })?.composerState.composerDraft
+    }
+    return CommandPaletteRowCacheKey(
+      session: controller?.searchSessionID ?? 0, revision: controller?.searchRowsRevision ?? 0,
+      context: captured, scopeID: activeScope?.id, composerDraft: composerDraft,
+      remoteServersRevision: runtime?.remoteServers.snapshotRevision ?? 0)
+  }
+
+  /// Typing reuses these; opening the palette or any source refresh rebuilds them.
+  func cachedNonFileRows(
+    captured: ActionContextSnapshot, searchContext: RootSearchContext
+  ) -> [RootSearchRow] {
+    searchSources.nonFileRows(key: rowCacheKey(captured)) { nonFileRows(searchContext: searchContext) }
+  }
+
+  func cachedGithubRows(
+    captured: ActionContextSnapshot, searchContext: RootSearchContext
+  ) -> [RootSearchRow] {
+    searchSources.githubRows(key: rowCacheKey(captured)) {
+      githubRows(capturedContext: captured, searchContext: searchContext)
+    }
+  }
+
   func nonFileRows(
     searchContext: RootSearchContext
   ) -> [RootSearchRow] {
@@ -700,18 +749,22 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   static func observeWorkspaceSwitcher(
     controller: CommandPaletteController, runtimeReference: RuntimeReference
   ) {
-    let trackedSections = controller.isOpen
-      ? runtimeReference.runtime.map(observedPaletteSections) : nil
+    let tracked = controller.isOpen
+      ? runtimeReference.runtime.map {
+        (sections: observedPaletteSections($0), snapshotRevision: $0.remoteServers.snapshotRevision)
+      } : nil
     withObservationTracking {
       if controller.isOpen, let runtime = runtimeReference.runtime {
         _ = observedPaletteSections(runtime)
+        _ = runtime.remoteServers.snapshotRevision
       }
     } onChange: { [weak controller, weak runtimeReference] in
       Task { @MainActor in
         guard let controller, let runtimeReference else { return }
         observeWorkspaceSwitcher(controller: controller, runtimeReference: runtimeReference)
-        if let trackedSections, let runtime = runtimeReference.runtime,
-          controller.isOpen, observedPaletteSections(runtime) != trackedSections
+        if let tracked, let runtime = runtimeReference.runtime, controller.isOpen,
+          observedPaletteSections(runtime) != tracked.sections
+            || runtime.remoteServers.snapshotRevision != tracked.snapshotRevision
         {
           controller.refreshResultsIfOpen()
         }

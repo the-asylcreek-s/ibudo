@@ -23,6 +23,7 @@ type workflow struct {
 	environment      map[string]string
 	tokens           map[string]string
 	transport        *http.Transport
+	closes           int // idle-connection closes, for tests
 	mu               sync.Mutex
 	touched          time.Time
 	context          context.Context
@@ -37,10 +38,11 @@ type Service struct {
 	contexts         map[string]*workflow
 	resolve          func(context.Context, string, map[string]string) (map[string]string, error)
 	network          *environmentCache
+	reads            *readCache
 }
 
 func New(git *remotegit.Service) *Service {
-	s := &Service{git: git, baseline: sessionBaseline(), contexts: map[string]*workflow{}, resolve: resolveEnvironment, transport: networkTransport}
+	s := &Service{git: git, baseline: sessionBaseline(), contexts: map[string]*workflow{}, resolve: resolveEnvironment, transport: networkTransport, reads: newReadCache()}
 	s.network = newEnvironmentCache(s.captureNetworkEnvironment, networkEnvironmentTTL)
 	return s
 }
@@ -65,6 +67,8 @@ func NewWithOwnerRuntime(git *remotegit.Service, environment func(context.Contex
 }
 
 func (s *Service) Close() {
+	s.reads.closeAll()
+	s.network.clear()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, w := range s.contexts {
@@ -198,7 +202,24 @@ func (s *Service) begin(ctx context.Context, request remotegit.Request) remotegi
 	s.contexts[id] = w
 	return remotegit.Result{Context: id}
 }
+
+// ownerEnvironment returns the owner's repository environment for root. Begin, reads,
+// mutation checkouts and network git commands share one capture per root for
+// networkEnvironmentTTL, because each capture spawns an account lookup and an interactive
+// login shell. Every caller gets its own copy, and tokens stay per workflow. A rejected
+// credential or an unresolved repository drops the entry (see invalidate).
 func (s *Service) ownerEnvironment(ctx context.Context, root string) (map[string]string, error) {
+	return s.network.get(ctx, root)
+}
+
+// invalidate forgets what the workflow's checkout shared with later callers, so the next
+// call starts from a fresh environment, remotes and tokens.
+func (s *Service) invalidate(w *workflow) {
+	s.network.invalidate(w.root)
+	s.reads.dropWorkflow(w)
+}
+
+func (s *Service) captureOwnerEnvironment(ctx context.Context, root string) (map[string]string, error) {
 	baseline := s.baseline
 	if s.baselineProvider != nil {
 		var err error

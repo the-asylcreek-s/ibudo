@@ -82,8 +82,23 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     XCTAssertTrue(unknown.isEmpty)
     let long = try await NativeSyntaxHighlighter.shared.highlight(String(repeating: "a", count: 10001), language: "swift")
     XCTAssertTrue(long.isEmpty)
-    let large = try await NativeSyntaxHighlighter.shared.highlight(String(repeating: "let x = 1\n", count: 30000), language: "swift")
+    let large = try await NativeSyntaxHighlighter.shared.highlight(String(repeating: "let x = 1\n", count: 220_000), language: "swift")
     XCTAssertTrue(large.isEmpty)
+  }
+
+  func testTenThousandLineSwiftFileAndMaxLineSliceAreHighlighted() async throws {
+    let line = "let previewLine: String = \"Preview line with syntax tokens\" // comment\n"
+    let source = "import Foundation\n" + String(repeating: line, count: 10_000)
+    XCTAssertGreaterThan(source.utf8.count, 500_000)
+    let full = try await highlightAfterWarmup(source, language: "swift", using: .shared)
+    XCTAssertGreaterThan(full.count, 50_000)
+    XCTAssertGreaterThan(Set(full.map(\.color)).count, 3)
+
+    let huge = String(repeating: line, count: 35_000)
+    XCTAssertGreaterThan(huge.utf8.count, 2 * 1_024 * 1_024)
+    let sliced = try await highlightAfterWarmup(huge, language: "swift", maxLine: 30, using: .shared)
+    XCTAssertFalse(sliced.isEmpty)
+    XCTAssertGreaterThan(Set(sliced.map(\.color)).count, 3)
   }
 
   func testCancelledRequestThrows() async {
@@ -99,21 +114,23 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
   }
 
   private func highlightAllowingTimeout(
-    _ source: String, language: String, using highlighter: NativeSyntaxHighlighter
+    _ source: String, language: String, maxLine: Int? = nil, using highlighter: NativeSyntaxHighlighter
   ) async throws -> [NativeSyntaxToken]? {
     do {
-      return try await highlighter.highlight(source, language: language)
+      return try await highlighter.highlight(source, language: language, maxLine: maxLine)
     } catch NativeSyntaxHighlighter.Failure.tokenizationTimedOut {
       return nil
     }
   }
 
   private func highlightAfterWarmup(
-    _ source: String, language: String, using highlighter: NativeSyntaxHighlighter
+    _ source: String, language: String, maxLine: Int? = nil, using highlighter: NativeSyntaxHighlighter
   ) async throws -> [NativeSyntaxToken] {
     let deadline = ContinuousClock.now + .seconds(30)
     repeat {
-      if let tokens = try await highlightAllowingTimeout(source, language: language, using: highlighter) {
+      if let tokens = try await highlightAllowingTimeout(
+        source, language: language, maxLine: maxLine, using: highlighter)
+      {
         return tokens
       }
     } while ContinuousClock.now < deadline

@@ -113,7 +113,7 @@ final class GitSidebarDiffState {
 
   private(set) var expanded: Set<String> = []
   /// Each path's lane diffs, staged first; a conflicted path holds its conflict diff.
-  private(set) var files: [String: [DiffFile]] = [:]
+  private(set) var files: [String: [DiffFile]] = [:] { didSet { cachedAvailableStatistics = nil } }
   private(set) var conflicts: [String: GitSidebarConflictPresentation] = [:]
   private var conflictEpochs: [String: UUID] = [:]
   private var conflictEligibility: [String: (epoch: UUID, resolved: Bool)] = [:]
@@ -121,10 +121,12 @@ final class GitSidebarDiffState {
   var conflictBusy: Set<String> { conflictQueue.paths }
   private var activeConflictActionID: UUID?
   private(set) var conflictActionFailures: [String: String] = [:]
-  private(set) var statistics: [String: DiffStats] = [:]
+  private(set) var statistics: [String: DiffStats] = [:] { didSet { cachedAvailableStatistics = nil } }
   private(set) var failures: [String: String] = [:]
   private(set) var statisticsFailed = false
-  private var reviewed: [String: String] = [:]
+  private var reviewed: [String: String] = [:] { didSet { cachedReviewedPaths = nil } }
+  @ObservationIgnored private var cachedAvailableStatistics: [String: DiffStats]?
+  @ObservationIgnored private var cachedReviewedPaths: Set<String>?
   private var reviewTask: Task<Void, Never>?
   private(set) var isMarkingAllReviewed = false
   private var context: GitFocusedRepoContext?
@@ -232,12 +234,16 @@ final class GitSidebarDiffState {
   }
 
   var availableStatistics: [String: DiffStats] {
+    // Reading both keeps observation registered even when the cache answers.
+    let loaded = files
     var result = statistics
-    for (path, laneFiles) in files where result[path] == nil && laneFiles.allSatisfy({ $0.loadState == nil }) {
+    if let cached = cachedAvailableStatistics { return cached }
+    for (path, laneFiles) in loaded where result[path] == nil && laneFiles.allSatisfy({ $0.loadState == nil }) {
       result[path] = laneFiles.map(\.stats).reduce(DiffStats(additions: 0, deletions: 0)) {
         DiffStats(additions: $0.additions + $1.additions, deletions: $0.deletions + $1.deletions)
       }
     }
+    cachedAvailableStatistics = result
     return result
   }
 
@@ -283,11 +289,18 @@ final class GitSidebarDiffState {
     }
   }
 
-  var reviewedPaths: Set<String> { Set(reviewed.keys) }
+
+  var reviewedPaths: Set<String> {
+    let current = reviewed
+    if let cached = cachedReviewedPaths { return cached }
+    let paths = Set(current.keys)
+    cachedReviewedPaths = paths
+    return paths
+  }
 
   func canMarkReviewed(_ path: String) -> Bool {
     guard let laneFiles = files[path] else { return false }
-    return Self.reviewFingerprint(laneFiles) != nil
+    return Self.canFingerprint(laneFiles)
   }
 
   func toggleReviewed(_ path: String) {
@@ -337,6 +350,19 @@ final class GitSidebarDiffState {
     return files
   }
 
+  /// Whether `reviewFingerprint` would produce a value, without hashing the content.
+  static func canFingerprint(_ files: [DiffFile]) -> Bool {
+    !files.isEmpty && files.allSatisfy(isReviewable)
+  }
+
+  static func isReviewable(_ file: DiffFile) -> Bool {
+    switch file.fallback {
+    case nil: !(file.hunks ?? []).isEmpty
+    case .unavailable: false
+    case .metadataOnly, .boundedRawPatch: true
+    }
+  }
+
   /// Covers every lane of a path; nil when any lane has nothing to fingerprint.
   static func reviewFingerprint(_ files: [DiffFile]) -> String? {
     guard !files.isEmpty else { return nil }
@@ -352,16 +378,15 @@ final class GitSidebarDiffState {
   /// (binaries, oversized or metadata-only diffs) use their fallback: a Git binary patch carries
   /// both blob IDs, while metadata-only files can only be told apart by status and counts.
   static func reviewFingerprint(_ file: DiffFile) -> String? {
+    guard isReviewable(file) else { return nil }
     let hunks = file.hunks ?? []
-    switch file.fallback {
-    case nil: guard !hunks.isEmpty else { return nil }
-    case .unavailable: return nil
-    case .metadataOnly, .boundedRawPatch: break
-    }
     var digest = SHA256()
+    // Each field is hashed as "<utf8 count>:<bytes>"; feeding the bytes in place avoids per-line copies.
     func append(_ field: String) {
-      digest.update(data: Data("\(field.utf8.count):".utf8))
-      digest.update(data: Data(field.utf8))
+      var prefix = "\(field.utf8.count):"
+      prefix.withUTF8 { digest.update(bufferPointer: UnsafeRawBufferPointer($0)) }
+      var field = field
+      field.withUTF8 { digest.update(bufferPointer: UnsafeRawBufferPointer($0)) }
     }
     append(file.displayPath)
     append(file.oldDisplayPath ?? "")
@@ -508,9 +533,10 @@ final class GitSidebarDiffState {
   /// A cached preview whose lanes or conflict state no longer match the status must be read again,
   /// e.g. after a collapsed file is staged, unstaged or becomes conflicted.
   private func dropStaleLaneCaches(_ context: GitFocusedRepoContext, canReadConflicts: Bool) {
-    let rows = context.snapshot?.workingTree.changedFiles ?? []
+    let rows = Dictionary(
+      (context.snapshot?.workingTree.changedFiles ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
     for (path, cached) in files {
-      guard let row = rows.first(where: { $0.path == path }) else { continue }
+      guard let row = rows[path] else { continue }
       let isConflicted = row.status == .conflicted || row.conflict != nil
       let stale: Bool
       var keepsPreview = false

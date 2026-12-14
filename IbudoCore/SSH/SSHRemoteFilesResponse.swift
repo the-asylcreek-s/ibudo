@@ -28,11 +28,21 @@ extension SSHRemoteFilesResponse {
       let decoder = JSONDecoder()
       switch request.method {
       case .list:
-        guard Set(object.keys) == ["entries"], let entries = object["entries"] as? [[String: Any]],
+        let keys = Set(object.keys)
+        guard keys == ["entries"] || keys == ["entries", "truncated", "total"],
+          let entries = object["entries"] as? [[String: Any]],
           entries.count <= SSHRemoteFilesLimits.maximumEntries,
-          entries.allSatisfy({ Set($0.keys) == ["name", "kind", "size"] })
+          entries.allSatisfy({
+            let entryKeys = Set($0.keys)
+            return entryKeys == ["name", "kind", "size"]
+              || entryKeys == ["name", "kind", "size", "modified"]
+          })
         else { throw SSHRemoteFilesError.protocolFailure }
-        struct Listing: Decodable { let entries: [SSHRemoteFileEntry] }
+        struct Listing: Decodable {
+          let entries: [SSHRemoteFileEntry]
+          let truncated: Bool?
+          let total: Int?
+        }
         let listing = try decoder.decode(Listing.self, from: frame.payload)
         var names: Set<Data> = []
         for entry in listing.entries {
@@ -40,6 +50,12 @@ extension SSHRemoteFilesResponse {
           guard !entry.name.contains("/"), SSHRemoteFilesRequest.isValidPath(path),
             entry.size >= 0, names.insert(Data(entry.name.utf8)).inserted
           else { throw SSHRemoteFilesError.protocolFailure }
+        }
+        if listing.truncated == true {
+          guard let total = listing.total, total >= listing.entries.count else {
+            throw SSHRemoteFilesError.protocolFailure
+          }
+          return .truncatedList(listing.entries, total: total)
         }
         return .list(listing.entries)
       case .search:

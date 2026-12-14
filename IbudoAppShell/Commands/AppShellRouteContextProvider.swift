@@ -33,6 +33,22 @@ public enum AppShellRouteContextProvider {
   }
   @MainActor public static var focusTransitionCoordinator: FocusTransitionCoordinator?
 
+  /// One keystroke is asked for its route context by the terminal host, the shortcut monitor and
+  /// the menu in turn. They share the first answer unless focus moved in between.
+  private struct RouteContextMemoKey: Equatable {
+    let timestamp: TimeInterval
+    let type: NSEvent.EventType
+    let keyCode: UInt16
+    let modifierFlags: NSEvent.ModifierFlags
+    let windowNumber: Int
+    let firstResponder: ObjectIdentifier?
+    let transitionRevision: UInt64?
+  }
+
+  @MainActor private static var routeContextMemo: (key: RouteContextMemoKey, context: ShortcutRouteContext)?
+  /// What the route-context span last recorded, so a span follows a change and not every key.
+  @MainActor private static var lastRecordedRouteDiagnostics: [String: RuntimeTraceAttributeValue]?
+
   @MainActor
   public static func registerActionContext(
     for window: NSWindow,
@@ -82,6 +98,22 @@ public enum AppShellRouteContextProvider {
 
   @MainActor
   public static func routeContext(for event: NSEvent) -> ShortcutRouteContext {
+    let key = memoKey(for: event)
+    if let key, let memo = routeContextMemo, memo.key == key { return memo.context }
+    let context = freshRouteContext(for: event)
+    routeContextMemo = key.map { ($0, context) }
+    return context
+  }
+
+  @MainActor
+  static func resetRouteContextMemoForTesting() {
+    routeContextMemo = nil
+    lastRecordedRouteDiagnostics = nil
+  }
+
+  /// The route context as focus stands now, for a caller that asks after its own dispatch.
+  @MainActor
+  public static func freshRouteContext(for event: NSEvent) -> ShortcutRouteContext {
     let window = event.window
     return routeContext(
       for: event,
@@ -90,6 +122,24 @@ public enum AppShellRouteContextProvider {
       focusedWindowID: window.map { String($0.windowNumber) },
       windowHasModalSurface: windowHasModalSurface(window)
     )
+  }
+
+  /// Nil for an event that cannot be told apart from another: only a real key event with a
+  /// timestamp is shared.
+  @MainActor
+  private static func memoKey(for event: NSEvent) -> RouteContextMemoKey? {
+    switch event.type {
+    case .keyDown, .keyUp, .flagsChanged:
+      guard event.timestamp > 0 else { return nil }
+      return RouteContextMemoKey(
+        timestamp: event.timestamp, type: event.type, keyCode: event.keyCode,
+        modifierFlags: event.modifierFlags.intersection(.deviceIndependentFlagsMask),
+        windowNumber: event.windowNumber,
+        firstResponder: event.window?.firstResponder.map(ObjectIdentifier.init),
+        transitionRevision: focusTransitionCoordinator?.transitionRevision)
+    default:
+      return nil
+    }
   }
 
   @MainActor
@@ -122,7 +172,7 @@ public enum AppShellRouteContextProvider {
     let context =
       focusTransitionCoordinator?.routeContext(
         for: event,
-        currentActionContext: currentActionContext,
+        actionContext: actionContext,
         firstResponder: firstResponder,
         focusedWindowID: focusedWindowID,
         windowHasModalSurface: windowHasModalSurface
@@ -136,15 +186,25 @@ public enum AppShellRouteContextProvider {
         paletteOpen: CommandPaletteKeyboardInput.owns(event.window),
         paletteEditorFocused: CommandPaletteKeyboardInput.hasActiveEditor(in: event.window)
       )
-    recordRouteContextDiagnostics(
-      diagnosticAttributes(
-        context: context,
-        firstResponder: firstResponder,
-        firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
-        focusedWindowID: focusedWindowID
-      )
+    let attributes = diagnosticAttributes(
+      context: context,
+      firstResponder: firstResponder,
+      firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
+      focusedWindowID: focusedWindowID
     )
+    // A plain character key that left focus where it was says nothing new.
+    if attributes != lastRecordedRouteDiagnostics || attributes["diagnostic.code"] != .null
+      || isShortcutCandidate(event)
+    {
+      lastRecordedRouteDiagnostics = attributes
+      recordRouteContextDiagnostics(attributes)
+    }
     return context
+  }
+
+  /// A chord or a non-character key: the keys a shortcut can intercept.
+  private static func isShortcutCandidate(_ event: NSEvent) -> Bool {
+    !event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty
   }
 
   @MainActor

@@ -238,6 +238,28 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertNil(oldOwner.git?.github)
   }
 
+  func testForwardedAuthorAvatarsRouteThroughOwnerBackend() async throws {
+    let fixture = try await makeLocalGitFixture(
+      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods))
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForPullRequestTarget(in: graph)
+    let repositoryID = try XCTUnwrap(graph.actionContext().repo?.repositoryID)
+
+    guard case .forwarded(let backend, let service) = await fixture.runtime.gitAuthorAvatarRoute(for: repositoryID)
+    else { return XCTFail("Forwarded workspaces must fetch avatars through the owner") }
+    XCTAssertNotNil(backend.server)
+    XCTAssertNotNil(backend.forwardedGitHub, "Forwarded avatars route through typed owner RPCs")
+    XCTAssertTrue(
+      service !== fixture.runtime.gitAuthorAvatarService,
+      "Forwarded workspaces must use an isolated avatar service so same-path repos never mix caches")
+
+    fixture.servers.activateLocal()
+    if case .forwarded = await fixture.runtime.gitAuthorAvatarRoute(for: repositoryID) {
+      XCTFail("A stale owner must not serve avatars after switching back to local")
+    }
+  }
+
   func testForwardedGitHubDiscardsConfirmationOnDetach() async throws {
     let fixture = try await makeLocalGitFixture(
       githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods))
@@ -816,7 +838,9 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
     try await waitForPullRequestTarget(in: graph)
     let projection = try XCTUnwrap(store.currentActionGitHubProjection(context: graph.actionContext()))
     let repository = try XCTUnwrap(projection.repository)
-    XCTAssertNil(repository.lists[repository.selectedList]?.value?.first?.author?.avatarURL)
+    XCTAssertEqual(
+      repository.lists[repository.selectedList]?.value?.first?.author?.avatarURL?.absoluteString,
+      "https://avatars.githubusercontent.com/u/1")
 
     let id = try XCTUnwrap(projection.pullRequestTargetIDs.values.first)
     let request = ActionRequest(id: "github.close_pull_request", payload: ["target_id": .string(id)])

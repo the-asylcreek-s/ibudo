@@ -3,10 +3,6 @@ import CoreGraphics
 import Foundation
 import GhosttyTerminal
 import IbudoCore
-import OSLog
-
-// DIAG(forwarded-pane-blank): temporary surface lifecycle trace.
-let surfaceDiagLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalHost")
 
 /// Long enough that tabs switched between often stay warm; a release costs a snapshot replay on reveal.
 private let hiddenSurfaceReleaseDelay: DispatchTimeInterval = .seconds(300)
@@ -16,8 +12,12 @@ extension GhosttyTerminalRuntimeAdapter {
     guard let handle = handles[paneContentID], handle.isLive,
       handle.localServerSession != nil
     else { return }
-    surfaceDiagLogger.notice(
-      "adapter.visible pane=\(paneContentID.rawValue.prefix(8), privacy: .public) visible=\(visible) released=\(handle.view.isSurfaceReleased) state=\(String(describing: handle.state), privacy: .public) win=\(handle.view.window != nil) hidden=\(handle.view.isHiddenOrHasHiddenAncestor) frame=\(Int(handle.view.frame.width))x\(Int(handle.view.frame.height))")
+    // Hosts re-report visibility on every layout pass; repeating "hidden" must not restart the
+    // release timer. A visible report for a released surface still has to restore it.
+    if handle.lastRenderingVisible == visible, !(visible && handle.view.isSurfaceReleased) {
+      return
+    }
+    handle.lastRenderingVisible = visible
     handle.view.setSurfaceVisible(visible)
     handle.hiddenSurfaceReleaseWorkItem?.cancel()
     handle.hiddenSurfaceReleaseWorkItem = nil
@@ -33,7 +33,6 @@ extension GhosttyTerminalRuntimeAdapter {
       MainActor.assumeIsolated {
         guard let self, let handle, handle.isLive, self.handles[paneContentID] === handle else { return }
         handle.hiddenSurfaceReleaseWorkItem = nil
-        surfaceDiagLogger.notice("adapter.release pane=\(paneContentID.rawValue.prefix(8), privacy: .public)")
         handle.view.releaseSurface()
       }
     }
@@ -111,6 +110,7 @@ extension GhosttyTerminalRuntimeAdapter {
     }
     handle.closeSSHSessionIfNeeded()
     handle.view.setSurfaceVisible(false)
+    handle.lastRenderingVisible = nil
   }
 
   private func terminateDetachedForwardedTerminal(_ paneContentID: PaneContentID) {
@@ -130,6 +130,7 @@ extension GhosttyTerminalRuntimeAdapter {
     handle.stateBeforeClose = nil
     if handle.isLive {
       handle.view.setSurfaceVisible(true)
+      handle.lastRenderingVisible = nil
     }
   }
 
@@ -241,6 +242,19 @@ extension GhosttyTerminalRuntimeAdapter {
     )
   }
 
+  /// For layout passes, which repeat with an unchanged frame: once the surface runs, only a frame
+  /// change needs the deferred resize.
+  func scheduleDeferredResizeIfFrameChanged(for paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+    guard handle.state != .running || handle.lastDeferredResizeFrameSize != handle.view.frame.size
+    else {
+      return
+    }
+    scheduleDeferredResize(for: paneContentID)
+  }
+
   func scheduleDeferredResize(for paneContentID: PaneContentID) {
     guard let handle = handles[paneContentID], handle.isLive else {
       return
@@ -248,6 +262,7 @@ extension GhosttyTerminalRuntimeAdapter {
     guard !handle.isApplyingDeferredResize else {
       return
     }
+    handle.lastDeferredResizeFrameSize = handle.view.frame.size
 
     handle.deferredResizeWorkItem?.cancel()
 
@@ -345,8 +360,6 @@ extension GhosttyTerminalRuntimeAdapter {
     handle.surfaceCreationRetryWorkItem = nil
     handle.surfaceReadiness.recordSurfaceAttached()
     handle.localServerSession?.attachSurface()
-    surfaceDiagLogger.notice(
-      "adapter.attached pane=\(paneContentID.rawValue.prefix(8), privacy: .public) win=\(handle.view.window != nil) hidden=\(handle.view.isHiddenOrHasHiddenAncestor) frame=\(Int(handle.view.frame.width))x\(Int(handle.view.frame.height)) superview=\(String(describing: handle.view.superview.map { type(of: $0) }), privacy: .public)")
     handle.state = .running
     handle.sshOutputBridge?.flushIfSurfaceAvailable()
     scheduleDeferredResize(for: paneContentID)
@@ -358,7 +371,6 @@ extension GhosttyTerminalRuntimeAdapter {
       return
     }
     handle.surfaceReadiness.recordSurfaceDetached()
-    surfaceDiagLogger.notice("adapter.detached pane=\(paneContentID.rawValue.prefix(8), privacy: .public)")
     handle.localServerSession?.detachSurface()
     guard handle.sshSession == nil else {
       return

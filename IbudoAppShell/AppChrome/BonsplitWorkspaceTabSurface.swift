@@ -67,8 +67,15 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   }
   /// This tab as the store has it now, for reinstalling after the server refused a divider.
   @ObservationIgnored public var currentTabRecord: @MainActor () -> WorkspaceTabRecord? = { nil }
-  var paneIDMap: [PaneID: PaneSlotID] = [:]
-  var tabIDMap: [TabID: PaneContentID] = [:]
+  var paneIDMap: [PaneID: PaneSlotID] = [:] {
+    didSet { paneIDsBySlotIDCache = nil }
+  }
+  var tabIDMap: [TabID: PaneContentID] = [:] {
+    didSet { tabIDsByContentIDCache = nil }
+  }
+  /// Reverse lookups of the two maps above, built on first use after a change.
+  @ObservationIgnored var paneIDsBySlotIDCache: [PaneSlotID: PaneID]?
+  @ObservationIgnored var tabIDsByContentIDCache: [PaneContentID: TabID]?
   /// Survives tab rebuilds, which recreate Bonsplit tabs with loading off.
   var loadingPaneContentIDs: Set<PaneContentID> = []
   var contentByID: [PaneContentID: PaneContentRecord] = [:]

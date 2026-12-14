@@ -3,12 +3,27 @@ import Observation
 
 /// Per-pane program status from every source. The pane's bar reads the merged status directly;
 /// `observe` pushes it to the tab glyph, and `attentionItems` feeds the inbox.
+///
+/// Observation is keyed per pane (a subscript key path carrying the pane ID), so a progress tick in
+/// one pane re-renders only the views that read that pane. Readers of every pane (the inbox) use
+/// the `everyPane` key. A dictionary of per-pane objects is not used: nothing signals when a pane
+/// closes, so its entries would never be released.
 @MainActor
-@Observable
-public final class PaneStatusStore {
+public final class PaneStatusStore: Observable {
   public static let shared = PaneStatusStore()
 
-  private var sources: [PaneContentID: PaneStatusSources] = [:]
+  private let registrar = ObservationRegistrar()
+  private var _sources: [PaneContentID: PaneStatusSources] = [:]
+
+  private struct EveryPane: Hashable {}
+  private subscript(observing paneID: PaneContentID) -> PaneStatusSources? {
+    registrar.access(self, keyPath: \.[observing: paneID])
+    return _sources[paneID]
+  }
+  private subscript(observingEveryPane _: EveryPane) -> [PaneContentID: PaneStatusSources] {
+    registrar.access(self, keyPath: \.[observingEveryPane: EveryPane()])
+    return _sources
+  }
   private struct Observer {
     weak var owner: AnyObject?
     let handler: (PaneContentID, PaneStatus) -> Void
@@ -33,11 +48,11 @@ public final class PaneStatusStore {
   public init() {}
 
   public func status(for paneID: PaneContentID) -> PaneStatus {
-    sources[paneID].map { PaneStatus(sources: $0) } ?? .none
+    self[observing: paneID].map { PaneStatus(sources: $0) } ?? .none
   }
 
   public func records(for paneID: PaneContentID) -> [ProgramStatusRecord] {
-    sources[paneID]?.records ?? []
+    self[observing: paneID]?.records ?? []
   }
 
   /// OSC 9;4. Its expiry clears only this source. `owner` is whoever keeps it current; see `release`.
@@ -83,7 +98,8 @@ public final class PaneStatusStore {
 
   /// One item per pane that needs the user, has finished, or is working. Newest first.
   public var attentionItems: [PaneAttentionItem] {
-    sources.compactMap { PaneAttentionItem(paneID: $0.key, sources: $0.value) }
+    self[observingEveryPane: EveryPane()]
+      .compactMap { PaneAttentionItem(paneID: $0.key, sources: $0.value) }
       .sorted { ($0.updatedAt, $0.paneID.rawValue) > ($1.updatedAt, $1.paneID.rawValue) }
   }
 
@@ -91,7 +107,9 @@ public final class PaneStatusStore {
     let ids = Array(paneIDs)
     return WorkspaceAttentionSummary(
       statuses: ids.map { status(for: $0) },
-      items: ids.compactMap { id in sources[id].flatMap { PaneAttentionItem(paneID: id, sources: $0) } })
+      items: ids.compactMap { id in
+        self[observing: id].flatMap { PaneAttentionItem(paneID: id, sources: $0) }
+      })
   }
 
   /// Pushes every merged-status change to `handler` until `owner` goes away. The handler must not
@@ -133,16 +151,20 @@ public final class PaneStatusStore {
     _ paneID: PaneContentID, _ source: Source, owner: AnyObject?,
     _ change: (inout PaneStatusSources) -> Void
   ) {
-    let old = sources[paneID] ?? PaneStatusSources()
+    let old = _sources[paneID] ?? PaneStatusSources()
     var new = old
     change(&new)
     // A write that changes nothing still claims the pane.
     owners[paneID, default: [:]][source] = owner.map { WeakOwner(object: $0) }
     if new.isEmpty { owners[paneID] = nil }
     guard new != old else { return }
-    let before = status(for: paneID)
-    sources[paneID] = new.isEmpty ? nil : new
-    let after = status(for: paneID)
+    let before = old.isEmpty ? PaneStatus.none : PaneStatus(sources: old)
+    registrar.withMutation(of: self, keyPath: \.[observing: paneID]) {
+      registrar.withMutation(of: self, keyPath: \.[observingEveryPane: EveryPane()]) {
+        _sources[paneID] = new.isEmpty ? nil : new
+      }
+    }
+    let after = new.isEmpty ? PaneStatus.none : PaneStatus(sources: new)
     guard after != before else { return }
     for observer in observers { observer.handler(paneID, after) }
   }

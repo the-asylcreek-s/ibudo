@@ -74,15 +74,13 @@ func run(arguments []string) error {
 		return upload.Home(os.Stdout, home)
 	}
 
-	digest, err := executableDigest()
-	if err != nil {
-		return err
-	}
-	platform, err := protocol.NormalizePlatform(runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		return err
-	}
+	// Only these two report the build digest; hashing the multi-MB binary would otherwise slow
+	// every shell hook that runs a subcommand.
 	if len(arguments) == 3 && arguments[0] == "self-check" && arguments[1] == "--format" && arguments[2] == "json" {
+		digest, err := executableDigest()
+		if err != nil {
+			return err
+		}
 		result, err := server.SelfCheck(runtime.GOOS, runtime.GOARCH, digest)
 		if err != nil {
 			return err
@@ -90,6 +88,14 @@ func run(arguments []string) error {
 		return json.NewEncoder(os.Stdout).Encode(result)
 	}
 	if len(arguments) == 4 && arguments[0] == "serve" && arguments[1] == "--stdio" && arguments[2] == "--transport" {
+		digest, err := executableDigest()
+		if err != nil {
+			return err
+		}
+		platform, err := protocol.NormalizePlatform(runtime.GOOS, runtime.GOARCH)
+		if err != nil {
+			return err
+		}
 		return server.Serve(os.Stdout, os.Stdin, server.Options{Transport: protocol.Transport(arguments[3]), Platform: platform, BuildDigest: digest})
 	}
 	if len(arguments) == 1 && arguments[0] == "internal-install-tool-integrations" {

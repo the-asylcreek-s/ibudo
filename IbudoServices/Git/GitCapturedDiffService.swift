@@ -286,7 +286,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
   ) -> [String] {
     (pathspecs.isEmpty ? [] : ["--literal-pathspecs"]) + [
       "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
-      "--find-renames", "--find-copies-harder", "--unified=\(max(0, contextLines ?? 3))",
+      "--find-renames", "--unified=\(max(0, contextLines ?? 3))",
       "--src-prefix=a/", "--dst-prefix=b/", base,
     ] + (target.map { [$0] } ?? []) + ["--"] + pathspecs
   }

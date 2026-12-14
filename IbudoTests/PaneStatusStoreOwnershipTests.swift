@@ -1,4 +1,6 @@
 import IbudoCore
+import Observation
+import os
 import XCTest
 
 @testable import IbudoAppShell
@@ -69,5 +71,27 @@ final class PaneStatusStoreOwnershipTests: XCTestCase {
     store.setRecords([blocked], for: pane, owner: replacement)
     store.release(owner: old)
     XCTAssertEqual(store.records(for: pane), [blocked])
+  }
+
+  func testUpdatingOnePaneDoesNotInvalidateAnotherPaneObserver() {
+    let store = PaneStatusStore()
+    let paneA: PaneContentID = "pane-a"
+    let paneB: PaneContentID = "pane-b"
+    let paneAInvalidated = OSAllocatedUnfairLock(initialState: false)
+    withObservationTracking {
+      _ = store.status(for: paneA)
+    } onChange: {
+      paneAInvalidated.withLock { $0 = true }
+    }
+
+    store.setProgress(PaneStatus(indicator: .failed), for: paneB)
+    XCTAssertFalse(
+      paneAInvalidated.withLock { $0 },
+      "Updating pane B must not invalidate observers of pane A")
+
+    store.setProgress(PaneStatus(indicator: .failed), for: paneA)
+    XCTAssertTrue(
+      paneAInvalidated.withLock { $0 },
+      "Updating pane A must invalidate observers of pane A")
   }
 }

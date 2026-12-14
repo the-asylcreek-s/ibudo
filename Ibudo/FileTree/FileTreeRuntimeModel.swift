@@ -160,20 +160,36 @@ final class FileTreeRuntimeModel {
     guard rootResult.loadedSuccessfully, hasSameLoadIdentity(as: rootContext) else {
       return rootResult.accepted
     }
-    for directoryPath in expandedDirectoryPathsForReload() {
-      guard hasSameLoadIdentity(as: rootContext) else {
-        return rootResult.accepted
+    // Folders read independently, so a few run at once; a remote tree pays a round trip for each.
+    var identityChanged = false
+    await withTaskGroup(of: Void.self) { group in
+      var running = 0
+      for directoryPath in expandedDirectoryPathsForReload() {
+        if running == Self.maximumConcurrentRevalidations {
+          await group.next()
+          running -= 1
+        }
+        guard hasSameLoadIdentity(as: rootContext) else {
+          identityChanged = true
+          break
+        }
+        guard
+          shouldRevalidateExpandedDirectory(
+            path: directoryPath, includingRemoteUnavailable: rereadingRemoteUnavailable)
+        else {
+          continue
+        }
+        group.addTask {
+          _ = await self.loadResult(directoryPath: directoryPath, forFileWatch: forFileWatch)
+        }
+        running += 1
       }
-      guard
-        shouldRevalidateExpandedDirectory(
-          path: directoryPath, includingRemoteUnavailable: rereadingRemoteUnavailable)
-      else {
-        continue
-      }
-      _ = await loadResult(directoryPath: directoryPath, forFileWatch: forFileWatch)
+      await group.waitForAll()
     }
-    return true
+    return identityChanged ? rootResult.accepted : true
   }
+
+  private static let maximumConcurrentRevalidations = 4
 
   private func hasSameLoadIdentity(as rootContext: FileTreeRootContext) -> Bool {
     guard let currentRootContext = state.rootContext else {

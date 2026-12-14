@@ -62,7 +62,7 @@ public struct FileSearchIndexStore: Sendable {
     let storedStatus = FileSearchIndexRowCodec.StoredStatus(status)
     let timestamp = ISO8601Timestamp.string(from: Date())
     try database.queue.write { db in
-      guard try Self.hasRootIdentityColumns(db: db) else {
+      guard try hasRootIdentityColumns(db: db) else {
         return
       }
       // Reset can leave orphaned records for the same identity a rebuild is about to queue.
@@ -154,7 +154,7 @@ public struct FileSearchIndexStore: Sendable {
     }
     let timestamp = ISO8601Timestamp.string(from: Date())
     try database.queue.write { db in
-      guard try Self.hasRootIdentityColumns(db: db) else {
+      guard try hasRootIdentityColumns(db: db) else {
         return
       }
       try db.execute(
@@ -189,7 +189,7 @@ public struct FileSearchIndexStore: Sendable {
     count: Int
   ) throws -> Bool {
     try database.queue.write { db in
-      guard try Self.hasRootIdentityColumns(db: db) else {
+      guard try hasRootIdentityColumns(db: db) else {
         return false
       }
       let storedCount = try Int.fetchOne(
@@ -223,8 +223,9 @@ public struct FileSearchIndexStore: Sendable {
       (query.includeHidden || !record.isHidden)
         && (query.includeStaticNoise || !record.isStaticNoise)
     }
+    let prepared = FileSearchPolicy.PreparedQuery(query)
     let results = records
-      .map { FileSearchResult(record: $0, score: FileSearchPolicy.score(record: $0, query: query)) }
+      .map { FileSearchResult(record: $0, score: FileSearchPolicy.score(record: $0, prepared: prepared)) }
       .filter { query.normalizedText.isEmpty || $0.score > 0 }
       .sorted { lhs, rhs in
         if lhs.score != rhs.score { return lhs.score > rhs.score }
@@ -243,7 +244,7 @@ public struct FileSearchIndexStore: Sendable {
     limit: Int
   ) throws -> FileSearchStoredSnapshot {
     let snapshot = try database.queue.read { db in
-      guard try Self.hasRootIdentityColumns(db: db) else {
+      guard try hasRootIdentityColumns(db: db) else {
         return RecordSnapshot(status: .idle, batch: nil)
       }
       return try recordSnapshotForRoot(root, limit: limit, db: db)
@@ -257,7 +258,7 @@ public struct FileSearchIndexStore: Sendable {
     limit: Int
   ) throws -> FileSearchStoredSnapshot? {
     let stored: (FileSearchRootIdentity, RecordSnapshot)? = try database.queue.read { db in
-      guard try Self.hasRootIdentityColumns(db: db) else { return nil }
+      guard try hasRootIdentityColumns(db: db) else { return nil }
       let exact = try Row.fetchOne(
         db,
         sql: """
@@ -352,7 +353,7 @@ public struct FileSearchIndexStore: Sendable {
   public func markStale(root: FileSearchRootIdentity, reason: String) throws {
     let timestamp = ISO8601Timestamp.string(from: Date())
     try database.queue.write { db in
-      guard try Self.hasRootIdentityColumns(db: db) else {
+      guard try hasRootIdentityColumns(db: db) else {
         return
       }
       guard
@@ -399,7 +400,7 @@ public struct FileSearchIndexStore: Sendable {
 
   public func clearRoot(root: FileSearchRootIdentity) throws {
     try database.queue.write { db in
-      guard try Self.hasRootIdentityColumns(db: db) else {
+      guard try hasRootIdentityColumns(db: db) else {
         return
       }
       try db.execute(
@@ -415,7 +416,7 @@ public struct FileSearchIndexStore: Sendable {
 
   public func clearRootScope(root: FileSearchRootIdentity) throws {
     try database.queue.write { db in
-      guard try Self.hasRootIdentityColumns(db: db) else {
+      guard try hasRootIdentityColumns(db: db) else {
         return
       }
       let arguments: StatementArguments = [
@@ -439,7 +440,7 @@ public struct FileSearchIndexStore: Sendable {
 
   public func summary(root: FileSearchRootIdentity?) throws -> FileSearchIndexSummary {
     try database.queue.read { db in
-      guard try Self.hasRootIdentityColumns(db: db) else {
+      guard try hasRootIdentityColumns(db: db) else {
         return FileSearchIndexSummary()
       }
       if let root {
@@ -650,7 +651,10 @@ extension FileSearchIndexStore {
     ]
   }
 
-  private static func hasRootIdentityColumns(db: Database) throws -> Bool {
+  private func hasRootIdentityColumns(db: Database) throws -> Bool {
+    if database.hasFileSearchRootIdentityColumns.withLock({ $0 }) {
+      return true
+    }
     let requiredColumns: Set<String> = [
       "workspace_id",
       "workspace_tab_id",
@@ -661,7 +665,11 @@ extension FileSearchIndexStore {
     ]
     let rows = try Row.fetchAll(db, sql: "PRAGMA table_info(file_tree_index)")
     let columns = Set(rows.map { row in row["name"] as String })
-    return requiredColumns.isSubset(of: columns)
+    let hasColumns = requiredColumns.isSubset(of: columns)
+    if hasColumns {
+      database.hasFileSearchRootIdentityColumns.withLock { $0 = true }
+    }
+    return hasColumns
   }
 
   private static func canUseRetainedRecords(status: FileSearchIndexStatus) -> Bool {

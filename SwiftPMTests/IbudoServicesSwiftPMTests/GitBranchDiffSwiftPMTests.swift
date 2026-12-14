@@ -205,6 +205,20 @@ struct GitBranchDiffSwiftPMTests {
     await #expect(throws: GitCapturedDiffError.cancelled) { try await task.value }
   }
 
+  @Test
+  func transportFailureWhileUntrackedFilesLoadThrowsCommandFailure() async throws {
+    let repo = try featureRepository()
+    defer { try? repo.remove() }
+    let files = TransportFailingRepositoryFiles(
+      error: GitRemoteTransportError.interrupted(didStart: false, dispatched: true))
+    let service = GitCapturedDiffService(files: files)
+    let request = request(repo, .branch(GitBranchScopeRefs(), direct: false))
+
+    await #expect(throws: GitCapturedDiffError.commandFailure) {
+      try await service.acquire(request)
+    }
+  }
+
   private func request(
     _ repo: RefreshTemporaryGitRepository, _ source: GitCapturedDiffSource, path: String? = nil,
     contextLines: Int? = nil
@@ -273,5 +287,23 @@ private actor CountingRepositoryFiles: GitRepositoryFiles {
     repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
   ) async throws -> Bool {
     try await local.markerExists(repositoryID: repositoryID, marker: marker, requestID: requestID)
+  }
+}
+
+private struct TransportFailingRepositoryFiles: GitRepositoryFiles {
+  let error: GitRemoteTransportError
+
+  func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
+    throw error
+  }
+
+  func read(repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int) async throws -> Data {
+    throw error
+  }
+
+  func markerExists(
+    repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
+  ) async throws -> Bool {
+    throw error
   }
 }

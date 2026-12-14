@@ -5,12 +5,21 @@ extension ServerSSHService {
   public func connections() async throws -> ServerServiceResult<[ServerSSHConnectionSnapshot]> {
     struct Empty: Encodable, Sendable {}
     struct Reply: Decodable, Sendable { let connections: [ServerSSHConnectionSnapshot] }
+    func read(_ owner: ServerIdentity) async throws -> ServerServiceResult<[ServerSSHConnectionSnapshot]> {
+      let result = try await client.execute(
+        method: "ssh.connections.list", payload: Empty(), identity: owner, returning: Reply.self)
+      guard result.value.connections.allSatisfy({ $0.resource.owner.serverID == owner.serverID })
+      else { throw ServerServiceError.invalidResponse }
+      return ServerServiceResult(value: result.value.connections, cursor: result.cursor)
+    }
     let owner = try await identity()
-    let result = try await client.execute(
-      method: "ssh.connections.list", payload: Empty(), identity: owner, returning: Reply.self)
-    guard result.value.connections.allSatisfy({ $0.resource.owner.serverID == owner.serverID })
-    else { throw ServerServiceError.invalidResponse }
-    return ServerServiceResult(value: result.value.connections, cursor: result.cursor)
+    do {
+      return try await read(owner)
+    } catch ServerServiceError.staleIdentity {
+      let refreshed = try await identity()
+      guard refreshed != owner else { throw ServerServiceError.staleIdentity }
+      return try await read(refreshed)
+    }
   }
 
   public func connection(_ resource: ServerSSHConnectionResource) async throws

@@ -34,6 +34,17 @@ struct InMemoryTerminalSessionViewportTests {
         #expect(lines[2] == "main.swift")
     }
 
+    @Test
+    func `hasAttachedSurface follows the surface without reading the viewport`() {
+        let detached = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+        #expect(!detached.hasAttachedSurface)
+
+        let harness = ViewportHarness()
+        #expect(harness.session.hasAttachedSurface)
+        harness.tearDown()
+        #expect(!harness.session.hasAttachedSurface)
+    }
+
     /// Every title, pwd and command mark parsed goes into ghostty's 64-slot
     /// app mailbox, drained only by a main-thread tick. A main-thread caller
     /// that waits for parsing must keep ticking, or the 65th message parks

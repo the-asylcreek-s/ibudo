@@ -270,12 +270,24 @@ public struct SSHProfilesPanelView: View {
     }
   }
 
-  static func lastOpenedText(at lastLaunchAttemptAt: Date, now: Date) -> String {
-    let date = min(lastLaunchAttemptAt, now)
+  private static func relativeFormatter(_ style: RelativeDateTimeFormatter.DateTimeStyle)
+    -> RelativeDateTimeFormatter
+  {
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .abbreviated
+    formatter.dateTimeStyle = style
+    return formatter
+  }
+
+  // Formatters are costly to build and every row asks on each timeline tick.
+  private static let namedRelativeFormatter = relativeFormatter(.named)
+  private static let numericRelativeFormatter = relativeFormatter(.numeric)
+
+  static func lastOpenedText(at lastLaunchAttemptAt: Date, now: Date) -> String {
+    let date = min(lastLaunchAttemptAt, now)
     // Numeric formatting displays zero seconds as a future time.
-    formatter.dateTimeStyle = now.timeIntervalSince(date) < 1 ? .named : .numeric
+    let formatter =
+      now.timeIntervalSince(date) < 1 ? namedRelativeFormatter : numericRelativeFormatter
     return formatter.localizedString(for: date, relativeTo: now)
   }
 }

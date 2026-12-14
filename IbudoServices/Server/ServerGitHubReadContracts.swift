@@ -9,9 +9,15 @@ public enum ServerGitHubRead: Sendable {
   case current
   case detail(number: Int)
   case checks(number: Int, cursor: String?)
+  /// Page one of the checks of several pull requests of the repository, in one request.
+  case checksBatch(numbers: [Int])
   case head(fullRef: String, remote: String?)
   case createMetadata(field: GitHubCreateMetadataField, query: String?)
-  case mergeAuthority(number: Int)
+  case mergeAuthority(number: Int, baseRef: String? = nil)
+  /// Fetches an allowlisted avatar image through the repository owner.
+  case avatar(url: String)
+  /// Resolves commit author avatar URLs for up to 64 commit OIDs through the repository owner.
+  case commitAvatars(commits: [String])
 
   var method: String {
     switch self {
@@ -20,9 +26,12 @@ public enum ServerGitHubRead: Sendable {
     case .current: "current"
     case .detail: "detail"
     case .checks: "checks"
+    case .checksBatch: "checksBatch"
     case .head: "head"
     case .createMetadata: "createMetadata"
     case .mergeAuthority: "mergeAuthority"
+    case .avatar: "avatar"
+    case .commitAvatars: "commitAvatars"
     }
   }
 }
@@ -60,7 +69,8 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
   let read: ServerGitHubRead
 
   private enum CodingKeys: String, CodingKey {
-    case filter, selection, number, cursor, fullRef, remote, field, query
+    case filter, selection, number, numbers, cursor, fullRef, remote, field, query, baseRef,
+      avatarUrl, commits
   }
 
   func encode(to encoder: Encoder) throws {
@@ -72,8 +82,13 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
     case .list(let filter, let selection):
       try fields.encode(filter.rawValue, forKey: .filter)
       try fields.encode(selection.rawValue, forKey: .selection)
-    case .detail(let number), .mergeAuthority(let number):
+    case .detail(let number):
       try fields.encode(number, forKey: .number)
+    case .mergeAuthority(let number, let baseRef):
+      try fields.encode(number, forKey: .number)
+      try fields.encodeIfPresent(baseRef, forKey: .baseRef)
+    case .checksBatch(let numbers):
+      try fields.encode(numbers, forKey: .numbers)
     case .checks(let number, let cursor):
       try fields.encode(number, forKey: .number)
       try fields.encodeIfPresent(cursor, forKey: .cursor)
@@ -83,6 +98,10 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
     case .createMetadata(let field, let query):
       try fields.encode(field.rawValue, forKey: .field)
       try fields.encodeIfPresent(query, forKey: .query)
+    case .avatar(let url):
+      try fields.encode(url, forKey: .avatarUrl)
+    case .commitAvatars(let commits):
+      try fields.encode(commits, forKey: .commits)
     }
   }
 }

@@ -235,7 +235,7 @@ private struct GitPanelVisibleFileView: View {
         if row.row.statusTitle == "Conflict" {
           Text("Resolve conflict")
             .font(AppChromeStyle.bodyFont(size: 10))
-            .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
+            .foregroundStyle(IbudoTheme.paletteColor(at: 9))
         }
       } else {
         GitPanelCheckbox(
@@ -254,9 +254,9 @@ private struct GitPanelVisibleFileView: View {
   private var statusColor: Color {
     switch row.row.status {
     case .deleted, .conflicted:
-      Color(hex: IbudoTheme.paletteHex(at: 9))
+      IbudoTheme.paletteColor(at: 9)
     case .added, .untracked:
-      Color(hex: IbudoTheme.paletteHex(at: 14))
+      IbudoTheme.paletteColor(at: 14)
     case .renamed, .copied:
       IbudoTheme.accent
     case .modified:

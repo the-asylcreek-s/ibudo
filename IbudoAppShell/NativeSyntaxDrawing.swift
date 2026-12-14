@@ -11,6 +11,7 @@ final class NativeSyntaxDrawing: NSObject, @preconcurrency NSLayoutManagerDelega
 
   private var spans: [Span] = []
   private var textLength = 0
+  var onLayoutComplete: (@MainActor (NSLayoutManager, NSTextContainer?, Bool) -> Void)?
 
   func update(_ ranges: [(NSRange, String)], textLength: Int) {
     self.textLength = textLength
@@ -50,5 +51,13 @@ final class NativeSyntaxDrawing: NSObject, @preconcurrency NSLayoutManagerDelega
       effectiveRange.pointee = NSIntersectionRange(effectiveRange.pointee, range)
     }
     return result
+  }
+
+  func layoutManager(
+    _ layoutManager: NSLayoutManager,
+    didCompleteLayoutFor textContainer: NSTextContainer?,
+    atEnd layoutFinishedFlag: Bool
+  ) {
+    onLayoutComplete?(layoutManager, textContainer, layoutFinishedFlag)
   }
 }

@@ -9,6 +9,13 @@ enum SessionBatchOutcome {
   case snapshotRequired(SessionSnapshotReason)
 }
 
+/// A batch applied to a copy of the mirror, before the store is touched.
+enum SessionStagedBatch {
+  case stale
+  case snapshotRequired(SessionSnapshotReason)
+  case ready(mirror: SessionRowMirror, delta: SessionRowDelta)
+}
+
 struct SessionBatchResult {
   /// Panes that entered or left the store; the caller prepares and releases their runtimes.
   var panes: SessionPaneDelta
@@ -48,26 +55,59 @@ final class SessionBatchApplier {
     var warnings: [SessionRestoreWarning] = []
   }
 
+  private struct Staged {
+    let baseSequence: UInt64?
+    let batchSequence: UInt64
+    let mirror: SessionRowMirror
+    let delta: SessionRowDelta
+  }
+
   private let workspaceStore: WorkspaceStore
   private let planner: SessionRestorePlanner
-  var mirror = SessionRowMirror()
+  /// The result of the last `stage`, kept so the `apply` that follows does not apply it again.
+  private var staged: Staged?
+  var mirror = SessionRowMirror() {
+    didSet { staged = nil }
+  }
 
   init(workspaceStore: WorkspaceStore, planner: SessionRestorePlanner) {
     self.workspaceStore = workspaceStore
     self.planner = planner
   }
 
-  func apply(_ batch: SessionRowBatch) -> SessionBatchOutcome {
+  /// Applies the batch to a copy of the mirror and remembers the result for `apply`.
+  func stage(_ batch: SessionRowBatch) -> SessionStagedBatch {
     var next = mirror
-    let delta: SessionRowDelta
     switch next.apply(batch) {
     case .stale:
       return .stale
     case .snapshotRequired(let reason):
       return .snapshotRequired(reason)
-    case .applied(let applied):
-      delta = applied
+    case .applied(let delta):
+      staged = Staged(
+        baseSequence: mirror.sequence, batchSequence: batch.sequence, mirror: next, delta: delta)
+      return .ready(mirror: next, delta: delta)
     }
+  }
+
+  func apply(_ batch: SessionRowBatch) -> SessionBatchOutcome {
+    var next: SessionRowMirror
+    let delta: SessionRowDelta
+    if let staged, staged.baseSequence == mirror.sequence, staged.batchSequence == batch.sequence {
+      next = staged.mirror
+      delta = staged.delta
+    } else {
+      next = mirror
+      switch next.apply(batch) {
+      case .stale:
+        return .stale
+      case .snapshotRequired(let reason):
+        return .snapshotRequired(reason)
+      case .applied(let applied):
+        delta = applied
+      }
+    }
+    staged = nil
     let plan: Plan
     do {
       plan = try makePlan(delta, rows: next)
@@ -77,9 +117,7 @@ final class SessionBatchApplier {
 
     let panesBefore = workspaceStore.sessionPanes()
     install(plan, delta: delta, rows: next)
-    let authoritative = Set(
-      next.orderedWorkspaceIDs().flatMap { next.orderedTabIDs(in: $0) }
-        .flatMap { next.tabRows($0)?.panes ?? [] }.map { PaneContentID($0.id) })
+    let authoritative = Set(next.authoritativePaneIDs().map { PaneContentID($0) })
     mirror = next
 
     let changedWorkspaces =

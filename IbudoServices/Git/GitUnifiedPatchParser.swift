@@ -18,7 +18,8 @@ public struct GitUnifiedPatchParser: Sendable {
       return GitUnifiedPatchResult(files: [], classification: .containsFallback)
     }
 
-    let sections = splitSections(source)
+    let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
+    let sections = splitSections(lines)
     let files = sections.enumerated().map { index, section in
       parseSection(
         section,
@@ -33,30 +34,25 @@ public struct GitUnifiedPatchParser: Sendable {
     )
   }
 
-  private func splitSections(_ source: String) -> [String] {
-    var sections: [String] = []
-    var current: [Substring] = []
-    for line in source.split(separator: "\n", omittingEmptySubsequences: false) {
-      if line.hasPrefix("diff --git "), !current.isEmpty {
-        sections.append(current.joined(separator: "\n"))
-        current.removeAll(keepingCapacity: true)
-      }
-      if line.hasPrefix("diff --git ") || !current.isEmpty {
-        current.append(line)
-      }
+  /// Lines before the first `diff --git ` header are dropped.
+  private func splitSections(_ lines: [Substring]) -> [ArraySlice<Substring>] {
+    var sections: [ArraySlice<Substring>] = []
+    var start: Int?
+    for (index, line) in lines.enumerated() where line.hasPrefix("diff --git ") {
+      if let start { sections.append(lines[start..<index]) }
+      start = index
     }
-    if !current.isEmpty { sections.append(current.joined(separator: "\n")) }
+    if let start { sections.append(lines[start...]) }
     return sections
   }
 
   private func parseSection(
-    _ section: String,
+    _ lines: ArraySlice<Substring>,
     fileID: String,
     lane: DiffLaneIdentity,
     renderPolicy: DiffRenderPolicy
   ) -> DiffFile {
-    let lines = section.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    let headerPaths = lines.first.map(parseDiffHeader) ?? (nil, nil)
+    let headerPaths = lines.first.map { parseDiffHeader(String($0)) } ?? (nil, nil)
     var oldPath = headerPaths.0
     var newPath = headerPaths.1
     var status = DiffFileStatus.modified
@@ -65,7 +61,14 @@ public struct GitUnifiedPatchParser: Sendable {
     var isSubmodule = false
     var malformed = false
 
-    for line in lines.dropFirst() {
+    // Header lines end where the first hunk starts; hunk bodies are not scanned for them.
+    var bodyStart = lines.endIndex
+    for index in lines.indices.dropFirst() {
+      let line = lines[index]
+      if line.hasPrefix("@@") {
+        bodyStart = index
+        break
+      }
       if line.hasPrefix("rename from ") {
         oldPath = decodePath(String(line.dropFirst("rename from ".count)))
         status = .renamed
@@ -97,19 +100,17 @@ public struct GitUnifiedPatchParser: Sendable {
     }
 
     let displayPath = newPath ?? oldPath ?? "unknown"
-    let parsedHunks = parseHunks(lines, fileID: fileID)
+    let parsedHunks = parseHunks(lines[bodyStart...], fileID: fileID)
     let modeOnly = hasModeChange && parsedHunks.hunks.isEmpty
     malformed = parsedHunks.malformed
-    let stats = DiffStats(
-      additions: parsedHunks.hunks.flatMap(\.lines).filter { $0.kind == .addition }.count,
-      deletions: parsedHunks.hunks.flatMap(\.lines).filter { $0.kind == .deletion }.count
-    )
+    isSubmodule = isSubmodule || parsedHunks.isSubmodule
+    let stats = DiffStats(additions: parsedHunks.additions, deletions: parsedHunks.deletions)
     let requiresFallback = isBinary || modeOnly || isSubmodule || malformed
     let reasons: [DiffSizeReason] = isBinary ? [.binary] : []
     let fallback =
       requiresFallback
       ? fallbackFor(
-        section,
+        lines,
         reason: fallbackReason(
           isBinary: isBinary,
           modeOnly: modeOnly,
@@ -136,29 +137,36 @@ public struct GitUnifiedPatchParser: Sendable {
     )
   }
 
-  private func parseHunks(_ lines: [String], fileID: String) -> (hunks: [DiffHunk], malformed: Bool)
-  {
+  private struct ParsedHunks {
     var hunks: [DiffHunk] = []
-    var index = 0
     var malformed = false
-    while index < lines.count {
+    var isSubmodule = false
+    var additions = 0
+    var deletions = 0
+  }
+
+  private static let submoduleMarker = "Subproject commit "
+
+  private func parseHunks(_ lines: ArraySlice<Substring>, fileID: String) -> ParsedHunks {
+    var parsed = ParsedHunks()
+    var index = lines.startIndex
+    while index < lines.endIndex {
       guard lines[index].hasPrefix("@@") else {
         index += 1
         continue
       }
-      guard let header = parseHunkHeader(lines[index]) else {
-        malformed = true
+      let headerLine = String(lines[index])
+      guard let header = parseHunkHeader(headerLine) else {
+        parsed.malformed = true
         index += 1
         continue
       }
-      let hunkID = "\(fileID):hunk:\(hunks.count)"
+      let hunkID = "\(fileID):hunk:\(parsed.hunks.count)"
       var oldLine = header.old.start
       var newLine = header.new.start
       var diffLines: [DiffLine] = []
       index += 1
-      while index < lines.count, !lines[index].hasPrefix("@@"),
-        !lines[index].hasPrefix("diff --git ")
-      {
+      while index < lines.endIndex, !lines[index].hasPrefix("@@") {
         let line = lines[index]
         let lineID = "\(hunkID):line:\(diffLines.count)"
         if line.hasPrefix("+") {
@@ -167,12 +175,14 @@ public struct GitUnifiedPatchParser: Sendable {
               lineID: lineID, kind: .addition, oldLineNumber: nil,
               newLineNumber: newLine, content: String(line.dropFirst())))
           newLine += 1
+          parsed.additions += 1
         } else if line.hasPrefix("-") {
           diffLines.append(
             DiffLine(
               lineID: lineID, kind: .deletion, oldLineNumber: oldLine,
               newLineNumber: nil, content: String(line.dropFirst())))
           oldLine += 1
+          parsed.deletions += 1
         } else if line.hasPrefix(" ") {
           diffLines.append(
             DiffLine(
@@ -184,18 +194,19 @@ public struct GitUnifiedPatchParser: Sendable {
           diffLines.append(
             DiffLine(
               lineID: lineID, kind: .noNewline, oldLineNumber: nil,
-              newLineNumber: nil, content: line))
+              newLineNumber: nil, content: String(line)))
         } else if !line.isEmpty {
-          malformed = true
+          parsed.malformed = true
         }
+        if line.dropFirst().hasPrefix(Self.submoduleMarker) { parsed.isSubmodule = true }
         index += 1
       }
       if oldLine - header.old.start != header.old.count
         || newLine - header.new.start != header.new.count
       {
-        malformed = true
+        parsed.malformed = true
       }
-      hunks.append(
+      parsed.hunks.append(
         DiffHunk(
           hunkID: hunkID,
           header: header.header,
@@ -204,13 +215,15 @@ public struct GitUnifiedPatchParser: Sendable {
           lines: diffLines
         ))
     }
-    return (hunks, malformed)
+    return parsed
   }
+
+  private static let hunkHeaderRegex = try? NSRegularExpression(
+    pattern: #"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: ?(.*))?$"#)
 
   private func parseHunkHeader(_ line: String) -> (old: DiffRange, new: DiffRange, header: String)?
   {
-    let pattern = #"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: ?(.*))?$"#
-    guard let expression = try? NSRegularExpression(pattern: pattern),
+    guard let expression = Self.hunkHeaderRegex,
       let match = expression.firstMatch(
         in: line, range: NSRange(line.startIndex..., in: line)),
       let oldStart = integer(match, group: 1, in: line),
@@ -344,8 +357,10 @@ public struct GitUnifiedPatchParser: Sendable {
     value.hasPrefix(prefix) ? String(value.dropFirst(prefix.count)) : value
   }
 
-  private func fallbackFor(_ section: String, reason: String, limit: Int) -> DiffFallback {
-    let data = Data(section.utf8)
+  private func fallbackFor(
+    _ section: ArraySlice<Substring>, reason: String, limit: Int
+  ) -> DiffFallback {
+    let data = Data(section.joined(separator: "\n").utf8)
     let bounded = data.prefix(max(0, limit))
     return .boundedRawPatch(
       content: String(decoding: bounded, as: UTF8.self),

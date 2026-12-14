@@ -95,23 +95,40 @@ extension ServerSessionStream {
     let service: Body
   }
 
-  private struct Header: Decodable {
-    struct Service: Decodable { let id: String }
-    let type: String
-    let service: Service?
+  /// Reads the frame type first and then decodes the matching body from the same parse.
+  private enum Tagged: Decodable {
+    case service(id: String)
+    case snapshot(SnapshotFrame)
+    case batch(BatchFrame)
+    case metadata(MetadataFrame)
+    case ignored
+
+    private enum Key: String, CodingKey { case type, service }
+    private struct ServiceID: Decodable { let id: String }
+
+    init(from decoder: any Decoder) throws {
+      let container = try decoder.container(keyedBy: Key.self)
+      switch try container.decode(String.self, forKey: .type) {
+      case "service":
+        guard let service = try container.decodeIfPresent(ServiceID.self, forKey: .service) else {
+          throw ServerServiceError.invalidResponse
+        }
+        self = .service(id: service.id)
+      case "session.snapshot": self = .snapshot(try SnapshotFrame(from: decoder))
+      case "session.batch": self = .batch(try BatchFrame(from: decoder))
+      case "session.metadata": self = .metadata(try MetadataFrame(from: decoder))
+      default: self = .ignored
+      }
+    }
   }
 
   /// Unknown frame types are ignored. A known type that does not decode is an invalid response.
   static func decode(_ line: Data, identity: ServerIdentity) throws -> Frame {
-    let decoder = JSONDecoder()
     do {
-      let header = try decoder.decode(Header.self, from: line)
-      switch header.type {
-      case "service":
-        guard let service = header.service else { throw ServerServiceError.invalidResponse }
-        return .service(id: service.id)
-      case "session.snapshot":
-        let frame = try decoder.decode(SnapshotFrame.self, from: line)
+      switch try JSONDecoder().decode(Tagged.self, from: line) {
+      case .service(let id):
+        return .service(id: id)
+      case .snapshot(let frame):
         return .event(
           .snapshot(
             ServerSessionEvent.Snapshot(
@@ -120,20 +137,18 @@ extension ServerSessionStream {
               rows: frame.snapshot.rows, resetTerminals: frame.resetTerminals ?? [],
               terminalMetadata: frame.terminalMetadata ?? [:],
               programStatus: frame.programStatus ?? [:])))
-      case "session.batch":
-        let frame = try decoder.decode(BatchFrame.self, from: line)
+      case .batch(let frame):
         return .event(
           .batch(
             ServerSessionEvent.Batch(
               sequence: frame.sequence, sessionRevision: frame.sessionRevision,
               upserts: frame.upserts.rows, deletes: frame.deletes ?? [], reveal: frame.reveal)))
-      case "session.metadata":
-        let frame = try decoder.decode(MetadataFrame.self, from: line)
+      case .metadata(let frame):
         return .event(
           .metadata(
             ServerSessionMetadata(
               terminal: frame.terminalMetadata ?? [:], programStatus: frame.programStatus ?? [:])))
-      default:
+      case .ignored:
         return .ignored
       }
     } catch is DecodingError {

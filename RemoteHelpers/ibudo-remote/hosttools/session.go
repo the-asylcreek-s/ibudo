@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 
@@ -45,6 +46,26 @@ type Session struct {
 	closed    bool
 	unroute   func()
 	pty       remotetool.HostPTY
+	onChange  func()
+	published []Registration
+}
+
+// SetOnChange registers a callback for every change of the observed registrations,
+// including their disappearance when the session closes. Heartbeats that only extend a
+// lease do not call it. It must not block.
+func (s *Session) SetOnChange(onChange func()) {
+	s.mu.Lock()
+	s.onChange = onChange
+	s.mu.Unlock()
+}
+
+func (s *Session) notifyChange() {
+	s.mu.Lock()
+	onChange := s.onChange
+	s.mu.Unlock()
+	if onChange != nil {
+		onChange()
+	}
 }
 
 func Start(home, helper string, debug, dual bool, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
@@ -94,10 +115,18 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, forwa
 	if err != nil {
 		return err
 	}
-	s.service = remotetool.New(func(Snapshot) bool {
+	s.service = remotetool.New(func(snapshot Snapshot) bool {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		return !s.closed
+		open := !s.closed
+		changed := open && !reflect.DeepEqual(s.published, snapshot.Registrations)
+		if changed {
+			s.published = snapshot.Registrations
+		}
+		s.mu.Unlock()
+		if changed {
+			s.notifyChange()
+		}
+		return open
 	})
 	if err := s.service.Configure(remotetool.Configuration{Address: address, Channel: config}); err != nil {
 		return err
@@ -213,5 +242,6 @@ func (s *Session) Close() {
 		if s.unroute != nil {
 			s.unroute()
 		}
+		s.notifyChange()
 	})
 }

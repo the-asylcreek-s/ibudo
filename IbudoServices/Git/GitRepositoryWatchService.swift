@@ -28,8 +28,20 @@ public struct GitRepositoryRawWatchFlags: OptionSet, Sendable, Equatable, Hashab
   public static let unknown = Self(rawValue: 1 << 31)
 }
 
+public struct GitRepositoryRawWatchEntry: Sendable, Equatable {
+  public let path: String
+  public var flags: GitRepositoryRawWatchFlags
+
+  public init(path: String, flags: GitRepositoryRawWatchFlags) {
+    self.path = path
+    self.flags = flags
+  }
+}
+
 public enum GitRepositoryRawWatchItem: Sendable, Equatable {
   case event(path: String, flags: GitRepositoryRawWatchFlags)
+  /// Everything one FSEvents callback reported, one entry per path.
+  case batch([GitRepositoryRawWatchEntry])
   case failure(String)
 }
 
@@ -175,6 +187,7 @@ public struct GitRepositoryWatchService: Sendable {
     }
 
     let sourceSession = await source.stream(for: validatedLayout)
+    let noise = GitRepositoryWatchNoise(layout: validatedLayout)
     let stopBox = GitRepositoryWatchStopBox()
     let stream = AsyncStream<GitRepositoryWatchItem> { continuation in
       let terminationBox = GitRepositoryWatchTerminationBox()
@@ -182,11 +195,16 @@ public struct GitRepositoryWatchService: Sendable {
         for await item in sourceSession.items {
           switch item {
           case .event(let path, let flags):
+            guard !noise.contains(path) else { continue }
             continuation.yield(.event(Self.event(
               path: path,
               flags: flags,
               layout: validatedLayout
             )))
+          case .batch(let entries):
+            for event in Self.events(from: entries, layout: validatedLayout, noise: noise) {
+              continuation.yield(.event(event))
+            }
           case .failure(let message):
             continuation.yield(.signal(.failure(message)))
             terminationBox.finish()
@@ -240,6 +258,24 @@ public struct GitRepositoryWatchService: Sendable {
       flags: flags,
       signals: signals(flags: flags, roles: roles)
     )
+  }
+
+  /// A burst repeats the same signals, and consumers act per signal, so an entry whose signals were
+  /// all already produced by an earlier entry of the batch adds nothing.
+  static func events(
+    from entries: [GitRepositoryRawWatchEntry],
+    layout: GitRepositoryWatchLayout,
+    noise: GitRepositoryWatchNoise
+  ) -> [GitRepositoryWatchEvent] {
+    var seen: Set<GitRepositoryWatchSignal> = []
+    var events: [GitRepositoryWatchEvent] = []
+    for entry in entries where !noise.contains(entry.path) {
+      let event = event(path: entry.path, flags: entry.flags, layout: layout)
+      guard !seen.isSuperset(of: event.signals) else { continue }
+      seen.formUnion(event.signals)
+      events.append(event)
+    }
+    return events
   }
 
   private static func logicalRoles(
@@ -305,6 +341,30 @@ public struct GitRepositoryWatchService: Sendable {
       signals.append(.unknown)
     }
     return signals
+  }
+}
+
+/// Git writes thousands of object and reflog files per commit or fetch. Nothing the repository
+/// status depends on lives there (HEAD, the index and refs are siblings), but the worktree watch
+/// covers them whenever the git directory sits inside the worktree.
+struct GitRepositoryWatchNoise: Sendable {
+  private let directories: [String]
+
+  init(layout: GitRepositoryWatchLayout) {
+    var directories: [String] = []
+    for gitDirectory in [layout.worktreeGitDirectory, layout.commonGitDirectory] {
+      for name in ["objects", "logs"] {
+        let directory = gitDirectory + "/" + name
+        if !directories.contains(directory) {
+          directories.append(directory)
+        }
+      }
+    }
+    self.directories = directories
+  }
+
+  func contains(_ path: String) -> Bool {
+    directories.contains { path == $0 || path.hasPrefix($0 + "/") }
   }
 }
 
@@ -429,7 +489,6 @@ final class GitRepositoryFSEventsWatcher: @unchecked Sendable {
     )
     let createFlags = FSEventStreamCreateFlags(
       kFSEventStreamCreateFlagFileEvents
-        | kFSEventStreamCreateFlagNoDefer
         | kFSEventStreamCreateFlagUseCFTypes
         | kFSEventStreamCreateFlagWatchRoot
     )
@@ -493,10 +552,26 @@ final class GitRepositoryFSEventsWatcher: @unchecked Sendable {
     flags: UnsafePointer<FSEventStreamEventFlags>
   ) {
     let changedPaths = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as NSArray
+    var entries: [GitRepositoryRawWatchEntry] = []
+    var indexByPath: [String: Int] = [:]
     for index in 0..<count {
       guard let path = changedPaths[index] as? String else { continue }
-      deliver(path: path, flags: Self.flags(from: flags[index]))
+      let eventFlags = Self.flags(from: flags[index])
+      if let existing = indexByPath[path] {
+        entries[existing].flags.formUnion(eventFlags)
+      } else {
+        indexByPath[path] = entries.count
+        entries.append(GitRepositoryRawWatchEntry(path: path, flags: eventFlags))
+      }
     }
+    deliver(batch: entries)
+  }
+
+  func deliver(batch: [GitRepositoryRawWatchEntry]) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard stopped == false, batch.isEmpty == false else { return }
+    continuation.yield(.batch(batch))
   }
 
   func deliver(path: String, flags: GitRepositoryRawWatchFlags) {

@@ -355,7 +355,6 @@ struct TabBarView: View {
 
   @ViewBuilder
   private func tabItem(for tab: TabItem, at index: Int, width: CGFloat?) -> some View {
-    let contextMenuState = contextMenuState(for: tab, at: index)
     let showsZoomIndicator =
       splitViewController.zoomedPaneId == pane.id && pane.selectedTabId == tab.id
     TabItemView(
@@ -367,7 +366,8 @@ struct TabBarView: View {
       controlShortcutDigit: tabControlShortcutDigit(for: index, tabCount: pane.tabs.count),
       showsControlShortcutHint: showsControlShortcutHints,
       shortcutModifierSymbol: controlKeyMonitor.shortcutModifierSymbol,
-      contextMenuState: contextMenuState,
+      // Only a right click needs this, and it walks the pane and the split tree.
+      contextMenuState: { contextMenuState(for: tab, at: index) },
       onSelect: {
         // Tab selection must be instant. Animating this transaction causes the pane
         // content (often swapped via opacity) to crossfade, which is undesirable for

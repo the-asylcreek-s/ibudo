@@ -218,6 +218,13 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       presentationScope: AnyHashable? = nil
     ) {
       leadingHost.rootView = leading
+      // Only a change of the sizes or presentation needs a layout pass; content updates reach the
+      // hosting views through their root views above and below.
+      let layoutInputsChanged =
+        self.minimumSidebarWidth != minimumSidebarWidth
+        || self.idealSidebarWidth != idealSidebarWidth
+        || self.maximumSidebarWidth != maximumSidebarWidth
+        || isImmediatelyCollapsed == isSidebarPresented
       self.minimumSidebarWidth = minimumSidebarWidth
       self.idealSidebarWidth = idealSidebarWidth
       self.maximumSidebarWidth = maximumSidebarWidth
@@ -229,7 +236,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       } else {
         sidebarHost.rootView = sidebar
       }
-      needsLayout = true
+      if layoutInputsChanged { needsLayout = true }
       applyInitialDividerIfPossible()
     }
 

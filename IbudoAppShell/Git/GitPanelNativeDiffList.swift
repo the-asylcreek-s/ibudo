@@ -283,15 +283,18 @@ struct GitPanelNativeDiffList: View {
         if collapsingPinnedHeader { proxy.scrollTo(path, anchor: .top) }
         pendingScrollPath = nil
       }
-
-      .onChange(of: preview.files.keys.sorted() + preview.failures.keys.sorted()) {
-        guard let path = pendingScrollPath, preview.expanded.contains(path),
-          preview.files[path] != nil || preview.failures[path] != nil
-        else { return }
+      .onChange(of: pendingScrollIsReady) { _, ready in
+        guard ready, let path = pendingScrollPath else { return }
         proxy.scrollTo(path, anchor: .top)
         pendingScrollPath = nil
       }
     }
+  }
+
+  /// True once the pending path's diff (or failure) has loaded; flips only for that one path.
+  private var pendingScrollIsReady: Bool {
+    guard let path = pendingScrollPath, preview.expanded.contains(path) else { return false }
+    return preview.files[path] != nil || preview.failures[path] != nil
   }
 
   private func checkboxAction(for row: GitPanelChangeRow) -> (() -> Void)? {

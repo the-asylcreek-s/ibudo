@@ -61,7 +61,10 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   func tabID(for paneContentID: PaneContentID) -> TabID? {
-    tabIDMap.first { _, value in value == paneContentID }?.key
+    if let cache = tabIDsByContentIDCache { return cache[paneContentID] }
+    let cache = Dictionary(tabIDMap.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+    tabIDsByContentIDCache = cache
+    return cache[paneContentID]
   }
 
   func paneID(for paneContentID: PaneContentID) -> PaneID? {
@@ -83,7 +86,10 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   func sourcePaneID(for targetSlotID: PaneSlotID) -> PaneID? {
-    paneIDMap.first(where: { $0.value == targetSlotID })?.key
+    if let cache = paneIDsBySlotIDCache { return cache[targetSlotID] }
+    let cache = Dictionary(paneIDMap.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+    paneIDsBySlotIDCache = cache
+    return cache[targetSlotID]
   }
 
   func pruneClosedPaneMappings() {

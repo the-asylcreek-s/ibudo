@@ -201,22 +201,35 @@ public enum ServerConnection: Sendable {
       return (handshake, loaded.service, loaded.layout)
     }
 
+    /// `server.info` runs once per server run. Later opens reuse that handshake and still check
+    /// the stream's hello against its epoch, so a restarted server is never mistaken for the old one.
     func openVerifiedStream() async throws
       -> (stream: LocalServerConnection, handshake: ServerHandshake)
     {
       let hostCheck: Result<ServerHandshake, ServerServiceError>
-      do {
-        let handshake = try await client.handshake(expectedServerID: pinnedServerID)
-        guard expectedEpoch == nil || handshake.cursor.identity.epoch == expectedEpoch else {
-          throw ServerServiceError.staleIdentity
+      let reusedHandshake: Bool
+      if let cached = client.cachedHandshake, cached.cursor.identity.serverID == pinnedServerID,
+        expectedEpoch == nil || cached.cursor.identity.epoch == expectedEpoch
+      {
+        hostCheck = .success(cached)
+        reusedHandshake = true
+      } else {
+        reusedHandshake = false
+        do {
+          hostCheck = .success(try await freshHandshake())
+        } catch ServerServiceError.versionMismatch(let mismatch) {
+          // When both versions differ, report the terminal version first, as the Go probe does.
+          hostCheck = .failure(.versionMismatch(mismatch))
         }
-        hostCheck = .success(handshake)
-      } catch ServerServiceError.versionMismatch(let mismatch) {
-        // When both versions differ, report the terminal version first, as the Go probe does.
-        hostCheck = .failure(.versionMismatch(mismatch))
       }
       try Task.checkCancellation()
-      let stream = try LocalServerConnection(path: socketPath, nonblockingConnect: true)
+      let stream: LocalServerConnection
+      do {
+        stream = try LocalServerConnection(path: socketPath, nonblockingConnect: true)
+      } catch {
+        client.invalidateVerifiedHandshake()
+        throw error
+      }
       return try await withTaskCancellationHandler {
         do {
           let frame = try await stream.readHello()
@@ -233,7 +246,13 @@ public enum ServerConnection: Sendable {
           {
             throw ServerServiceError.versionMismatch(mismatch)
           }
-          let handshake = try hostCheck.get()
+          var handshake = try hostCheck.get()
+          if hello.serverID != handshake.cursor.identity.epoch {
+            // A cached handshake can describe a run that has since been replaced.
+            guard reusedHandshake else { throw ServerServiceError.staleIdentity }
+            client.invalidateVerifiedHandshake()
+            handshake = try await freshHandshake()
+          }
           guard hello.serverID == handshake.cursor.identity.epoch else {
             throw ServerServiceError.staleIdentity
           }
@@ -241,11 +260,21 @@ public enum ServerConnection: Sendable {
         } catch {
           stream.stop()
           try Task.checkCancellation()
+          // A stream or protocol failure can mean the server run changed.
+          client.invalidateVerifiedHandshake()
           throw error
         }
       } onCancel: {
         stream.stop()
       }
+    }
+
+    private func freshHandshake() async throws -> ServerHandshake {
+      let handshake = try await client.handshake(expectedServerID: pinnedServerID)
+      guard expectedEpoch == nil || handshake.cursor.identity.epoch == expectedEpoch else {
+        throw ServerServiceError.staleIdentity
+      }
+      return handshake
     }
 
     private struct Hello: Decodable {

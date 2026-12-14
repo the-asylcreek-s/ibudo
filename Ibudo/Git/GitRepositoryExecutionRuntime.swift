@@ -67,6 +67,10 @@ final class GitRepositoryExecutionRuntime {
   private var activeCapturedPaneIDs: Set<PaneContentID> = []
   private var capturedContexts: [PaneContentID: DiffPaneContext] = [:]
   private var commentRecoverySources: [PaneContentID: RemoteSource] = [:]
+  /// Binding and availability take several round trips over SSH. A backend stays valid while the
+  /// source that produced it is still the pane's current source.
+  private var githubBackends:
+    [GitRepositoryID: (paneID: PaneContentID, sourceID: String, backend: GitHubRemoteBackend)] = [:]
   var didRecoverCapturedSource: @MainActor (PaneContentID, GitRepositoryID, PaneContentID) -> Void =
     { _, _, _ in }
   var currentRemoteContext: @MainActor (PaneContentID) -> ResolvedTerminalContextSnapshot? = { _ in
@@ -143,6 +147,12 @@ final class GitRepositoryExecutionRuntime {
       return GitHubRemoteBackend(server: server, binding: binding)
     }
     guard case .ssh = repositoryID.endpoint else { return nil }
+    if let cached = githubBackends[repositoryID] {
+      if let source = sources[cached.paneID], source.0 == cached.sourceID, source.1.isCurrent() {
+        return cached.backend
+      }
+      githubBackends[repositoryID] = nil
+    }
     for context in remoteRecoveryContexts(repositoryID.endpoint) {
       _ = try? remoteSource(for: context)
     }
@@ -170,6 +180,12 @@ final class GitRepositoryExecutionRuntime {
       guard await backend.isAvailable(), source.isCurrent(),
         sources[source.receipt.terminalTarget.paneContentID]?.0 == sourceID
       else { continue }
+      githubBackends = githubBackends.filter { _, entry in
+        sources[entry.paneID]?.0 == entry.sourceID && sources[entry.paneID]?.1.isCurrent() == true
+      }
+      githubBackends[repositoryID] = (
+        source.receipt.terminalTarget.paneContentID, sourceID, backend
+      )
       return backend
     }
     return nil

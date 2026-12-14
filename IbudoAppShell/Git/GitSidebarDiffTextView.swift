@@ -75,6 +75,8 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
   }
 
   private static let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "GitSidebarLayout")
+  /// Above this row count, synchronous whole-hunk TextKit layout stalls open on custom monospace fonts.
+  private static let nonContiguousRowThreshold = 400
   private var hunks: [DiffHunk] = []
   private var rows: [Row] = []
   private var foreground: NSColor?
@@ -120,6 +122,9 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     layout.addTextContainer(container)
     super.init(frame: .zero, textContainer: container)
     layout.delegate = syntaxDrawing
+    syntaxDrawing.onLayoutComplete = { [weak self] layoutManager, textContainer, atEnd in
+      self?.handleLayoutComplete(layoutManager, textContainer: textContainer, atEnd: atEnd)
+    }
     isEditable = false
     isSelectable = true
     isRichText = false
@@ -139,6 +144,37 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
 
   override var textContainerOrigin: NSPoint { NSPoint(x: gutterWidth, y: 2) }
 
+  private struct ChangeColors {
+    let addition: NSColor
+    let deletion: NSColor
+    let additionWord: NSColor
+    let deletionWord: NSColor
+  }
+  /// Resolved once per theme; parsing palette hex or rebuilding attributes per drawn line made scrolling expensive.
+  private var resolvedChangeColors: ChangeColors?
+  private var resolvedNumberAttributes: [NSAttributedString.Key: Any]?
+  private var numberAttributes: [NSAttributedString.Key: Any] {
+    if let resolvedNumberAttributes { return resolvedNumberAttributes }
+    let attributes: [NSAttributedString.Key: Any] = [
+      .font: IbudoTheme.codeFont(offset: -2),
+      .foregroundColor: NSColor(AppChromeStyle.tertiaryText),
+    ]
+    resolvedNumberAttributes = attributes
+    return attributes
+  }
+  private var changeColors: ChangeColors {
+    if let resolvedChangeColors { return resolvedChangeColors }
+    let additionHex = IbudoTheme.paletteHex(at: 14)
+    let deletionHex = IbudoTheme.paletteHex(at: 9)
+    let colors = ChangeColors(
+      addition: NSColor(Color(hex: additionHex)).withAlphaComponent(0.12),
+      deletion: NSColor(Color(hex: deletionHex)).withAlphaComponent(0.12),
+      additionWord: NSColor(hex: additionHex).withAlphaComponent(0.30),
+      deletionWord: NSColor(hex: deletionHex).withAlphaComponent(0.30))
+    resolvedChangeColors = colors
+    return colors
+  }
+
   func refreshTheme() {
     backgroundColor = IbudoTheme.nsBackground
     if let hunkButton {
@@ -148,6 +184,8 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     }
     // The text and word highlights bake theme colours in, so force a rebuild.
     foreground = nil
+    resolvedChangeColors = nil
+    resolvedNumberAttributes = nil
     update(hunks: hunks)
   }
 
@@ -169,7 +207,17 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     menuSelection = nil
     commentStart = nil
     commentEnd = nil
-    let text = NSMutableAttributedString()
+    var totalLines = 0
+    var totalUTF8 = 0
+    for hunk in next {
+      totalLines += hunk.lines.count
+      for line in hunk.lines { totalUTF8 += line.content.utf8.count + 1 }
+    }
+    rows.reserveCapacity(totalLines)
+    var joined = ""
+    joined.reserveCapacity(totalUTF8)
+    var length = 0
+    let colors = changeColors
     var wordHighlights: [(NSRange, NSColor)] = []
     let paragraph = NSMutableParagraphStyle()
     paragraph.paragraphSpacing = 4
@@ -179,21 +227,24 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
       .foregroundColor: color, .paragraphStyle: paragraph
     ]
     func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil, startsHunk: Bool) {
-      let range = NSRange(location: text.length, length: (value as NSString).length + 1)
-      rows.append(Row(range: range, number: number, kind: kind, line: line, startsHunk: startsHunk))
-      text.append(NSAttributedString(string: value + "\n", attributes: codeAttributes))
+      let rowLength = value.utf16.count + 1
+      rows.append(Row(range: NSRange(location: length, length: rowLength), number: number, kind: kind, line: line,
+        startsHunk: startsHunk))
+      joined += value
+      joined += "\n"
+      length += rowLength
     }
     for hunk in next {
       let highlights = DiffWordHighlights.ranges(in: hunk)
       var startsHunk = true
       for line in hunk.lines {
-        let start = text.length
+        let start = length
         let number = line.kind == .deletion ? line.oldLineNumber : line.newLineNumber ?? line.oldLineNumber
         let isChange = line.kind == .addition || line.kind == .deletion
         append(line.content, number: number, kind: line.kind, line: line, startsHunk: startsHunk && isChange)
         if line.kind == .context { startsHunk = true } else if isChange { startsHunk = false }
         if let ranges = highlights[line.lineID] {
-          let color = NSColor(hex: IbudoTheme.paletteHex(at: line.kind == .deletion ? 9 : 14)).withAlphaComponent(0.30)
+          let color = line.kind == .deletion ? colors.deletionWord : colors.additionWord
           for range in ranges {
             wordHighlights.append((NSRange(location: start + range.location, length: range.length), color))
           }
@@ -201,14 +252,17 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
       }
     }
     // A terminator keeps a final empty diff row in the glyph layout, including its gutter.
+    let useNonContiguous = rows.count > Self.nonContiguousRowThreshold
+    layoutManager?.allowsNonContiguousLayout = useNonContiguous
+    layoutManager?.backgroundLayoutEnabled = useNonContiguous
     layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))
-    textStorage?.setAttributedString(text)
+    textStorage?.setAttributedString(NSAttributedString(string: joined, attributes: codeAttributes))
     // Temporary attributes decorate glyphs without splitting the font/layout runs.
     for (range, color) in wordHighlights {
       layoutManager?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
     }
     // Defer layout until size(for:) supplies the actual wrapping width.
-    setNeedsDisplay(bounds, avoidAdditionalLayout: true)
+    setNeedsDisplay(visibleRect.isEmpty ? bounds : visibleRect, avoidAdditionalLayout: true)
     invalidateIntrinsicContentSize()
   }
 
@@ -218,13 +272,39 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     let interval = Self.signposter.beginInterval("WrapLayout", id: Self.signposter.makeSignpostID(), "width=\(width) rows=\(self.rows.count)")
     defer { Self.signposter.endInterval("WrapLayout", interval) }
     textContainer.containerSize = NSSize(width: max(1, width - gutterWidth - 5), height: CGFloat.greatestFiniteMagnitude)
-    layoutManager.ensureLayout(for: textContainer)
-    // The trailing terminator creates an extra paragraph with no source row. Exclude it from sizing.
-    let height = layoutManager.numberOfGlyphs == 0 ? 0 :
-      layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil).maxY + 4
+    let height: CGFloat
+    if rows.count > Self.nonContiguousRowThreshold {
+      // Non-contiguous layout estimates total height in ~1 ms and refines it incrementally in idle slices.
+      height = rows.isEmpty ? 0 : layoutManager.usedRect(for: textContainer).height + 4
+    } else {
+      layoutManager.ensureLayout(for: textContainer)
+      // The trailing terminator creates an extra paragraph with no source row. Exclude it from sizing.
+      height = layoutManager.numberOfGlyphs == 0 ? 0 :
+        layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil).maxY + 4
+    }
     let size = NSSize(width: width, height: ceil(height))
     measuredSize = size
     return size
+  }
+
+  private func handleLayoutComplete(
+    _ layoutManager: NSLayoutManager, textContainer: NSTextContainer?, atEnd: Bool
+  ) {
+    guard window != nil, rows.count > Self.nonContiguousRowThreshold,
+      let textContainer, let current = measuredSize
+    else { return }
+    let rawHeight: CGFloat
+    if atEnd {
+      rawHeight = layoutManager.numberOfGlyphs == 0 ? 0 :
+        layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil).maxY + 4
+    } else {
+      rawHeight = layoutManager.usedRect(for: textContainer).height + 4
+    }
+    let updated = ceil(rawHeight)
+    if (atEnd && abs(updated - current.height) > 1) || abs(updated - current.height) > 128 {
+      measuredSize = NSSize(width: current.width, height: updated)
+      invalidateIntrinsicContentSize()
+    }
   }
 
   override func setSelectedRange(_ charRange: NSRange, affinity: NSSelectionAffinity, stillSelecting: Bool) {
@@ -232,12 +312,16 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     guard !isRestoringNativeSelection, let onNativeSelection else { return }
     let endPosition = charRange.length == 0 ? charRange.location : NSMaxRange(charRange) - 1
     guard charRange.location != NSNotFound,
-      let first = rows.first(where: { NSLocationInRange(charRange.location, $0.range) }),
-      let last = rows.first(where: { NSLocationInRange(endPosition, $0.range) }),
-      let firstLine = first.line, let lastLine = last.line else {
+      let firstIndex = rowIndex(at: charRange.location),
+      let lastIndex = rowIndex(at: endPosition),
+      NSLocationInRange(charRange.location, rows[firstIndex].range),
+      NSLocationInRange(endPosition, rows[lastIndex].range),
+      let firstLine = rows[firstIndex].line, let lastLine = rows[lastIndex].line else {
       onNativeSelection(nil)
       return
     }
+    let first = rows[firstIndex]
+    let last = rows[lastIndex]
     func anchor(_ line: DiffLine, offset: Int) -> DiffLineAnchor {
       DiffLineAnchor(fileID: fileID, lineID: line.lineID,
         side: line.kind == .deletion ? .old : .new,
@@ -301,7 +385,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     if self.comments != comments || self.allowsComments != allowsComments {
       self.comments = comments
       self.allowsComments = allowsComments
-      setNeedsDisplay(bounds, avoidAdditionalLayout: true)
+      setNeedsDisplay(visibleRect.isEmpty ? bounds : visibleRect, avoidAdditionalLayout: true)
     }
   }
 
@@ -598,20 +682,13 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     }
   }
 
-  private func drawCommentGutter(in rect: NSRect) {
-    guard let layoutManager, let textContainer else { return }
-    var geometries: [Int: (row: NSRect, firstLine: NSRect)] = [:]
-    enumerateRows(in: rect) { row, _, _ in
-      guard row.line != nil, row.kind != .noNewline,
-        let index = self.rowIndex(at: row.range.location), geometries[index] == nil else { return }
-      // Use the whole wrapped row so the marker does not move between drawing tiles.
-      let glyphs = layoutManager.glyphRange(forCharacterRange: row.range, actualCharacterRange: nil)
-      let origin = self.textContainerOrigin
-      geometries[index] = (
-        layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer).offsetBy(dx: origin.x, dy: origin.y),
-        layoutManager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
-          .offsetBy(dx: origin.x, dy: origin.y))
-    }
+  private var needsCommentGutter: Bool {
+    !(comments.isEmpty && hoveredRow == nil && groupSelection == nil && pendingSelection == nil
+      && commentStart == nil)
+  }
+
+  private func drawCommentGutter(geometries: [Int: (row: NSRect, firstLine: NSRect)]) {
+    guard let layoutManager else { return }
     NSColor(hex: IbudoTheme.accentHex).setFill()
     func drawMarker(_ covered: [(row: NSRect, firstLine: NSRect)], singleLine: Bool) {
       guard let first = covered.first else { return }
@@ -663,50 +740,84 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     }
   }
 
+  /// NSTextView passes its full bounds to `drawBackground(in:)` even when AppKit only paints one viewport tile.
+  /// Clipping to the current CGContext clip box keeps large-diff scrolling O(visible lines) while staying tile-safe.
+  private func clippedDrawRect(_ rect: NSRect) -> NSRect {
+    guard let clip = NSGraphicsContext.current?.cgContext.boundingBoxOfClipPath,
+      !clip.isNull, !clip.isInfinite
+    else { return rect }
+    return rect.intersection(clip)
+  }
+
   override func drawBackground(in rect: NSRect) {
-    super.drawBackground(in: rect)
-    enumerateRows(in: rect) { row, fragment, _ in
-      let color: NSColor
+    let effectiveRect = clippedDrawRect(rect)
+    guard !effectiveRect.isEmpty else { return }
+    super.drawBackground(in: effectiveRect)
+    let colors = changeColors
+    let numberAttributes = self.numberAttributes
+    let collectsGutter = needsCommentGutter
+    var geometries: [Int: (row: NSRect, firstLine: NSRect)] = [:]
+    // One pass fills change backgrounds, gathers marker geometry and draws the line numbers.
+    // NSTextView can tile text without calling draw(_:), so the gutter is drawn here too.
+    enumerateRows(in: effectiveRect) { index, row, fragment, firstFragment in
+      let background: NSColor?
       if let region = self.conflictRegion, let line = row.line?.newLineNumber {
-        guard let background = GitSidebarConflictPresentation.backgroundColor(line: line, region: region) else { return }
-        color = background
+        background = GitSidebarConflictPresentation.backgroundColor(line: line, region: region)
       } else {
         switch row.kind {
-        case .addition: color = NSColor(Color(hex: IbudoTheme.paletteHex(at: 14))).withAlphaComponent(0.12)
-        case .deletion: color = NSColor(Color(hex: IbudoTheme.paletteHex(at: 9))).withAlphaComponent(0.12)
-        default: return
+        case .addition: background = colors.addition
+        case .deletion: background = colors.deletion
+        default: background = nil
         }
       }
-      color.setFill()
-      NSRect(x: 0, y: fragment.minY, width: self.bounds.width, height: fragment.height).fill()
-    }
-    drawCommentGutter(in: rect)
-    // NSTextView can tile text without calling draw(_:); draw the gutter in the same pass.
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: IbudoTheme.codeFont(offset: -2),
-      .foregroundColor: NSColor(AppChromeStyle.tertiaryText)
-    ]
-    enumerateRows(in: rect) { row, fragment, firstFragment in
+      if let background {
+        background.setFill()
+        NSRect(x: 0, y: fragment.minY, width: self.bounds.width, height: fragment.height).fill()
+      }
+      if collectsGutter, row.line != nil, row.kind != .noNewline,
+        geometries[index] == nil,
+        let layoutManager = self.layoutManager, let textContainer = self.textContainer {
+        // Use the whole wrapped row so the marker does not move between drawing tiles.
+        let glyphs = layoutManager.glyphRange(forCharacterRange: row.range, actualCharacterRange: nil)
+        let origin = self.textContainerOrigin
+        geometries[index] = (
+          layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer).offsetBy(dx: origin.x, dy: origin.y),
+          layoutManager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+            .offsetBy(dx: origin.x, dy: origin.y))
+      }
       guard firstFragment else { return }
       if let number = row.number {
         let value = String(number) as NSString
-        let width = value.size(withAttributes: attributes).width
-        value.draw(at: NSPoint(x: 56 - width, y: fragment.minY), withAttributes: attributes)
+        let width = value.size(withAttributes: numberAttributes).width
+        value.draw(at: NSPoint(x: 56 - width, y: fragment.minY), withAttributes: numberAttributes)
       }
       let marker = row.kind == .addition ? "+" : row.kind == .deletion ? "−" : ""
-      (marker as NSString).draw(at: NSPoint(x: 61, y: fragment.minY), withAttributes: attributes)
+      if !marker.isEmpty { (marker as NSString).draw(at: NSPoint(x: 61, y: fragment.minY), withAttributes: numberAttributes) }
     }
+    if collectsGutter { drawCommentGutter(geometries: geometries) }
   }
 
-  private func enumerateRows(in rect: NSRect, body: @escaping (Row, NSRect, Bool) -> Void) {
-    guard let layoutManager, let textContainer else { return }
+  private func enumerateRows(in rect: NSRect, body: @escaping (Int, Row, NSRect, Bool) -> Void) {
+    guard let layoutManager, let textContainer, !rows.isEmpty else { return }
     let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y),
       in: textContainer)
+    var cursor: Int?
     layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, glyphRange, _ in
       let character = layoutManager.characterIndexForGlyph(at: glyphRange.location)
-      guard let index = self.rowIndex(at: character) else { return }
+      let index: Int
+      if var current = cursor, character >= self.rows[current].range.location {
+        while current + 1 < self.rows.count, self.rows[current + 1].range.location <= character {
+          current += 1
+        }
+        index = current
+      } else if let found = self.rowIndex(at: character) {
+        index = found
+      } else {
+        return
+      }
+      cursor = index
       let row = self.rows[index]
-      body(row, fragment.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y),
+      body(index, row, fragment.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y),
         character == row.range.location)
     }
   }

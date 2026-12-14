@@ -18,6 +18,7 @@ const sshExchangeChunk = 32 * 1024
 const sshExchangeRequestLimit = 16*1024*1024 + 8192
 const sshExchangeResultLimit = 256 * 1024 * 1024
 const sshExchangeLifetime = 10 * time.Minute
+const sshExchangeInlineWait = 150 * time.Millisecond
 
 // IDs are issued by the server. Expired or released IDs can never recreate an
 // operation, so a lost submit reply is resolved through status, never replay.
@@ -32,6 +33,7 @@ type sshExchange struct {
 	output             *os.File
 	receipt            sshExchangeReceipt
 	timer              *time.Timer
+	done               chan struct{}
 }
 type sshExchangeReceipt struct {
 	ID                      string `json:"id"`
@@ -119,7 +121,10 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 		if err != nil {
 			return nil, "unavailable", ""
 		}
-		entry := &sshExchange{id: id, method: request.Method, size: request.Size, digest: hex.EncodeToString(digest), receipt: sshExchangeReceipt{ID: id, State: "staging"}}
+		entry := &sshExchange{
+			id: id, method: request.Method, size: request.Size, digest: hex.EncodeToString(digest),
+			receipt: sshExchangeReceipt{ID: id, State: "staging"}, done: make(chan struct{}),
+		}
 		entry.timer = time.AfterFunc(sshExchangeLifetime, func() { x.expire(id) })
 		x.entries[id] = entry
 		return entry.receipt, "", ""
@@ -180,6 +185,18 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 			} else {
 				go h.runSSHExchange(context.Background(), entry)
 			}
+		}
+		if !ownerOnly && entry.receipt.State == "running" {
+			done := entry.done
+			x.mu.Unlock()
+			timer := time.NewTimer(sshExchangeInlineWait)
+			select {
+			case <-done:
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+			timer.Stop()
+			x.mu.Lock()
 		}
 	case "ssh.exchange.status":
 		if err := hostapi.ExchangeUnexpectedChunk("status", int64(request.Offset), len(request.Data)); err != nil {
@@ -306,6 +323,7 @@ func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange
 	entry.output = file
 	entry.receipt.State, entry.receipt.Error, entry.receipt.Size, entry.receipt.Revision = "completed", code, size, revision
 	entry.timer.Reset(sshExchangeLifetime)
+	close(entry.done)
 }
 
 type sshResultWriter struct {

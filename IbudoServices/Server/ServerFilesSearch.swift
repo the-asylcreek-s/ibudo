@@ -53,11 +53,8 @@ extension ServerFilesService {
       ) { try Task.checkCancellation() }
       for values in pages {
         records += try values.map {
-          try FileSearchRecord(
-            rootPath: request.rootPath, absolutePath: $0.path,
-            kind: Self.entryKind($0.kind, path: $0.path),
-            byteSize: $0.kind == "file" ? $0.size : nil,
-            modificationDate: $0.modified.map { Date(timeIntervalSince1970: $0) },
+          try Self.searchRecord(
+            path: $0.path, kind: $0.kind, size: $0.size, modified: $0.modified, root: root.rootPath,
             generation: request.indexGeneration)
         }
       }
@@ -78,5 +75,55 @@ extension ServerFilesService {
       diagnostics: FileSearchDiagnostics(
         rootIdentity: root, status: status,
         summary: summary, resultState: resultState, executedOnMainThread: false))
+  }
+
+  /// The owner joins every path under the root, so a path normally needs no validation, which costs
+  /// several path splits per record on a 50k index. An unclean path still goes the validating way.
+  static func searchRecord(
+    path: String, kind: String, size: Int, modified: Double?, root: String,
+    generation: FileSearchIndexGeneration
+  ) throws -> FileSearchRecord {
+    let recordKind = entryKind(kind, path: path)
+    let byteSize = kind == "file" ? size : nil
+    let modificationDate = modified.map { Date(timeIntervalSince1970: $0) }
+    let prefix = root == "/" ? "/" : root + "/"
+    guard path.hasPrefix(prefix), path.count > prefix.count else {
+      return try FileSearchRecord(
+        rootPath: root, absolutePath: path, kind: recordKind, byteSize: byteSize,
+        modificationDate: modificationDate, generation: generation)
+    }
+    let relativePath = String(path.dropFirst(prefix.count))
+    guard isCleanRelativePath(relativePath) else {
+      return try FileSearchRecord(
+        rootPath: root, absolutePath: path, kind: recordKind, byteSize: byteSize,
+        modificationDate: modificationDate, generation: generation)
+    }
+    let basename = relativePath.lastIndex(of: "/").map { String(relativePath[relativePath.index(after: $0)...]) }
+      ?? relativePath
+    return FileSearchRecord(
+      validatedRootPath: root, absolutePath: path, relativePath: relativePath, basename: basename,
+      kind: recordKind, byteSize: byteSize, modificationDate: modificationDate,
+      isHidden: FileSearchPolicy.isHiddenRelativePath(relativePath),
+      isStaticNoise: FileSearchPolicy.isStaticNoiseRelativePath(relativePath),
+      generation: generation)
+  }
+
+  /// No empty, `.` or `..` component and no NUL byte.
+  private static func isCleanRelativePath(_ path: String) -> Bool {
+    var componentLength = 0
+    var dots = 0
+    for byte in path.utf8 {
+      switch byte {
+      case 0: return false
+      case UInt8(ascii: "/"):
+        if componentLength == 0 || dots == componentLength && dots <= 2 { return false }
+        componentLength = 0
+        dots = 0
+      default:
+        componentLength += 1
+        if byte == UInt8(ascii: ".") { dots += 1 }
+      }
+    }
+    return componentLength > 0 && !(dots == componentLength && dots <= 2)
   }
 }

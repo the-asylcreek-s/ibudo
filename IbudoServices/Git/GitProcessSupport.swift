@@ -362,7 +362,7 @@ final class GitOutputDrains: @unchecked Sendable {
     group.enter()
     Self.sharedQueue.async {
       while true {
-        let chunk = handle.readData(ofLength: 8_192)
+        let chunk = handle.readData(ofLength: 65_536)
         if chunk.isEmpty {
           break
         }

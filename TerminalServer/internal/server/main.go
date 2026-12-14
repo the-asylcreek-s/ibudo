@@ -32,6 +32,7 @@ import (
 	"ibudo-remote/terminalnotification"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/files"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/vt"
 )
@@ -249,6 +250,50 @@ type terminal struct {
 	// closed means the app closed this terminal's pane, so nothing reattaches.
 	closed      bool
 	hangupGrace time.Duration
+	// busyWatching means a goroutine pushes status when busy flips, while viewers are attached.
+	busyWatching bool
+	lastBusy     bool
+	busyInterval time.Duration
+
+	busyCached    bool
+	busyCheckedAt time.Time
+}
+
+// defaultBusyPollInterval is how often an attached terminal's foreground job is checked. The
+// check is one ioctl on the server, so viewers never poll for busy themselves.
+const defaultBusyPollInterval = 250 * time.Millisecond
+
+// watchBusy starts the busy watcher once. Requires t.mu.
+func (t *terminal) watchBusy() {
+	if t.busyWatching || t.exited {
+		return
+	}
+	t.busyWatching = true
+	t.lastBusy = t.busy()
+	interval := t.busyInterval
+	if interval <= 0 {
+		interval = defaultBusyPollInterval
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for range ticker.C {
+			t.mu.Lock()
+			if t.exited || len(t.viewers) == 0 {
+				t.busyWatching = false
+				t.mu.Unlock()
+				return
+			}
+			// Viewers get status only when busy flips.
+			if busy := t.busy(); busy != t.lastBusy {
+				t.lastBusy = busy
+				for v := range t.viewers {
+					v.send(t.status(v))
+				}
+			}
+			t.mu.Unlock()
+		}
+	}()
 }
 
 // release frees the emulator once the shell has exited and its pane is closed.
@@ -264,7 +309,7 @@ func (t *terminal) release() {
 }
 
 func (t *terminal) event(kind string, data []byte) event {
-	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busyThrottled(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
 }
 
 // Requires t.mu. Size ownership is relative to the receiving viewer.
@@ -308,6 +353,7 @@ type server struct {
 	// code once the shell exits. It is persisted so a replacement server reports
 	// lost sessions instead of spawning new shells.
 	ledger           map[string]*int
+	persist          ledgerState
 	terminalMetadata map[string]terminalMetadata
 	// programStatus is each terminal's OSC 7501 records. It is memory only: a restart loses them.
 	programStatus  map[string]*programStatusSet
@@ -316,6 +362,8 @@ type server struct {
 	lost           map[string]bool
 	invalidManaged map[string]bool
 	hangupGrace    time.Duration
+	// busyPollInterval overrides defaultBusyPollInterval in tests.
+	busyPollInterval time.Duration
 	// appearance is the owner Mac's theme from the terminal policy. It only answers
 	// program colour queries; each viewer renders with its own configuration.
 	appearance *vt.Appearance
@@ -456,7 +504,7 @@ func (s *server) existingTerminalLocked(r request) (*terminal, error) {
 // is never briefly visible as an ordinary, recreatable local terminal.
 func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference, tools *hosttools.Session) (*terminal, error) {
 	id := r.TerminalID
-	t := &terminal{activityContext: activity.Context{CWD: activity.Text(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool), hangupGrace: s.effectiveHangupGrace()}
+	t := &terminal{activityContext: activity.Context{CWD: activity.Text(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool), hangupGrace: s.effectiveHangupGrace(), busyInterval: s.busyPollInterval}
 	if managed != nil {
 		if connection := s.sshConnections[managed.ConnectionID]; connection != nil {
 			t.activityContext = sshActivityContext(connection)
@@ -505,6 +553,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		}
 	}
 	if err == nil {
+		t.emu.SetReplyWriter(t.master)
 		err = t.emu.ConfigureTerminfo(t.cmd.Env)
 	}
 	if err == nil {
@@ -557,10 +606,14 @@ func (s *server) read(t *terminal) {
 		t.mu.Lock()
 		t.emu.Write(b)
 		statusEvents := t.emu.TakeStatusEvents() // always taken, so the buffer stays empty
-		var metadata terminalMetadata
+		// The emulator flags a title or directory change, so a flood of output copies no strings.
+		titleChanged, pwdChanged := t.emu.TakeMetadataChanges()
+		metadata := lastMetadata
 		if s.host != nil {
-			metadata.Title = t.emu.TitleReport()
-			if t.managed == nil {
+			if titleChanged {
+				metadata.Title = t.emu.TitleReport()
+			}
+			if pwdChanged && t.managed == nil {
 				metadata.CWD = t.emu.PWDReport()
 			}
 		}
@@ -860,6 +913,8 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 			conn.Close()
 		}
 	}()
+	// One buffer for the viewer's whole lifetime, instead of one per large snapshot.
+	buffered := bufio.NewWriterSize(conn, 32<<10)
 	var pending *event
 	for {
 		var e event
@@ -896,7 +951,7 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 		events := append([]event{e}, resynced...)
 		for _, e := range events {
 			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if writeEvent(conn, e) != nil {
+			if writeEvent(buffered, e) != nil || buffered.Flush() != nil {
 				return
 			}
 			if e.Type == "snapshot" {
@@ -1097,6 +1152,7 @@ func (s *server) handle(conn net.Conn) {
 			v.mu.Unlock()
 			t.viewers[v] = true
 			v.send(t.status(v))
+			t.watchBusy()
 			t.mu.Unlock()
 			continue
 		}
@@ -1314,6 +1370,8 @@ func Main() {
 		s.host.uploads.abandon()
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		// Titles and directories reported since the last flush must outlive the stop.
+		s.drainLedger()
 		// A server stop loses shells; it is not a pane's ordinary process exit.
 		// Include clients whose first attach is still in flight, before killing any shell.
 		for conn := range s.connections {
@@ -1334,6 +1392,9 @@ func Main() {
 		for deadline := time.Now().Add(s.effectiveHangupGrace() + time.Second); s.running() && time.Now().Before(deadline); {
 			time.Sleep(20 * time.Millisecond)
 		}
+		files.CloseWatchPool()
+		// Checkpoints the SQLite WAL so the next start finds a single file.
+		s.host.storage.Close()
 		os.Exit(0)
 	}()
 	log.Printf("listening on %s, server pid %d", *socket, os.Getpid())

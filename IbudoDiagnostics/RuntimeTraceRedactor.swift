@@ -49,7 +49,7 @@ public struct RuntimeTraceRedactor: Sendable {
       result[pair.key] = sanitizedValue(pair.value, key: pair.key)
     }
 
-    if encodedByteCount(sanitized) > maxBytes {
+    if exceedsEncodedLimit(sanitized, maxBytes: maxBytes) {
       sanitized = ["trace.attributes_truncated": .bool(true)]
     }
 
@@ -86,10 +86,40 @@ public struct RuntimeTraceRedactor: Sendable {
     return String(string.prefix(limits.stringValueMaxLength)) + "..."
   }
 
-  private func encodedByteCount(_ attributes: [String: RuntimeTraceAttributeValue]) -> Int {
+  /// True when the attributes' JSON would be larger than `maxBytes` (or cannot be encoded).
+  /// Byte bounds settle almost every set; only one near the limit is actually serialized.
+  private func exceedsEncodedLimit(
+    _ attributes: [String: RuntimeTraceAttributeValue], maxBytes: Int
+  ) -> Bool {
+    // JSON escaping turns one UTF-8 byte into at most six (`\u00XX`); a double prints in at most 24.
+    var lower = 2
+    var upper = 2
+    for (key, value) in attributes {
+      let keyBytes = key.utf8.count
+      lower += keyBytes + 3
+      upper += keyBytes * 6 + 4
+      switch value {
+      case .string(let string):
+        let bytes = string.utf8.count
+        lower += bytes + 2
+        upper += bytes * 6 + 2
+      case .number(let number):
+        guard number.isFinite else { return true }
+        lower += 1
+        upper += 24
+      case .bool:
+        lower += 4
+        upper += 5
+      case .null:
+        lower += 4
+        upper += 4
+      }
+    }
+    if upper <= maxBytes { return false }
+    if lower > maxBytes { return true }
     let object = attributes.mapValues(Self.jsonValue)
     let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-    return data?.count ?? Int.max
+    return (data?.count ?? Int.max) > maxBytes
   }
 
   public static func jsonValue(_ value: RuntimeTraceAttributeValue) -> Any {

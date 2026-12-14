@@ -402,3 +402,42 @@ func TestHandlerPanicClosesOnlyThatConnection(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// The tools domain has its own counter: it wakes a tools waiter, never moves the host revision,
+// and stays silent for waiters that did not ask for it.
+func TestHostWaitWakesOnToolsWithoutMovingHostRevision(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsOnly, toolsReply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":0}`)
+	toolsOnly()
+	sessionOnly, sessionReply := startHostWait(t, h, `{"after":0,"domains":["session"]}`)
+	sessionOnly()
+
+	h.notifyToolsChanged()
+	select {
+	case r := <-toolsReply:
+		requireHostWaitRevision(t, r, 0)
+	case <-time.After(2 * time.Second):
+		t.Fatal("tools change did not wake the tools waiter")
+	}
+	select {
+	case r := <-sessionReply:
+		t.Fatalf("tools change woke a session waiter: %+v", r)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if h.currentRevision() != 0 {
+		t.Fatal("tools change moved the host revision")
+	}
+
+	// A change that landed between the client's tools.read and its wait is not lost.
+	_, staleReply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":0}`)
+	select {
+	case r := <-staleReply:
+		requireHostWaitRevision(t, r, 0)
+	case <-time.After(2 * time.Second):
+		t.Fatal("a tools change before the wait was missed")
+	}
+}

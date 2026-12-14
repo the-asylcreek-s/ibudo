@@ -35,20 +35,23 @@ extension GitRepositoryRefreshServiceSwiftPMTests {
     let firstBranch = Task {
       await service.refresh(repoRoot: repo.root.path, slices: [.branch])
     }
-    await runner.waitForRequestCount(1)
+    // A branch refresh starts the remote list and the ref listing together.
+    await runner.waitForRequestCount(2)
     let secondBranch = Task {
       await service.refresh(repoRoot: repo.root.path, slices: [.branch])
     }
-    await runner.waitForRequestCount(2)
+    await runner.waitForRequestCount(4)
     let workingTree = Task {
       await service.refresh(repoRoot: repo.root.path, slices: [.workingTree])
     }
-    await runner.waitForRequestCount(3)
+    await runner.waitForRequestCount(5)
 
     await runner.fail(at: 0)
-    await runner.complete(at: 2)
-    let workingTreeOutcome = await workingTree.value
     await runner.fail(at: 1)
+    await runner.complete(at: 4)
+    let workingTreeOutcome = await workingTree.value
+    await runner.fail(at: 2)
+    await runner.fail(at: 3)
     let firstBranchOutcome = await firstBranch.value
     let secondBranchOutcome = await secondBranch.value
     let model = try #require(await store.model(for: repo.root.path))
@@ -61,7 +64,7 @@ extension GitRepositoryRefreshServiceSwiftPMTests {
   }
 
   @Test
-  func branchRefreshReadsAgainWhenACheckoutMovesHeadMidRead() async throws {
+  func branchRefreshReadsOneConsistentHeadWhenACheckoutRacesTheListing() async throws {
     let repo = try RefreshTemporaryGitRepository()
     defer { try? repo.remove() }
     let runner = CheckoutDuringBranchReadRunner(repo: repo)
@@ -72,7 +75,7 @@ extension GitRepositoryRefreshServiceSwiftPMTests {
 
     #expect(outcome.error == nil)
     #expect(outcome.snapshot?.branch.currentName == "other")
-    #expect(await runner.branchReads == 2)
+    #expect(await runner.branchReads == 1)
   }
 }
 

@@ -19,7 +19,7 @@ final class ServerSessionPersistence {
   let viewState: SessionViewStateStore?
   private let readAfterReset: (@MainActor () async throws -> ServerServiceResult<ServerSessionService.ReadResult>)?
   private(set) var revision: String
-  private var observedSharedRows: SessionRowSnapshot?
+  private var observedShared: SharedSessionRows?
   /// Set by the device before `observeLayout` so the layout is followed through the session stream.
   var streamBinding: SessionStreamBinding?
   /// The command channel of the stream being followed. Nil while observation is stopped.
@@ -49,7 +49,7 @@ final class ServerSessionPersistence {
     self.viewState = viewState
     self.readAfterReset = readAfterReset
     if let committedRows {
-      observedSharedRows = try? SessionViewStateRows.sharedContent(committedRows)
+      observedShared = try? SharedSessionRows(committedRows)
     }
     updateFileSearchMembership(committedRows)
   }
@@ -75,11 +75,11 @@ final class ServerSessionPersistence {
   var canObserveLayout: Bool { !failed && !suspended && !finishing }
 
   var savedTerminalDirectories: [PaneContentID: String] {
-    observedSharedRows.map { SessionViewStateRows.terminalDirectories(in: $0) } ?? [:]
+    observedShared.map { SessionViewStateRows.terminalDirectories(in: $0.snapshot) } ?? [:]
   }
 
   var savedWorkspaceTabTitles: [WorkspaceTabID: String] {
-    observedSharedRows.map { SessionViewStateRows.workspaceTabTitles(in: $0) } ?? [:]
+    observedShared.map { SessionViewStateRows.workspaceTabTitles(in: $0.snapshot) } ?? [:]
   }
 
   func observeLayout(
@@ -95,7 +95,7 @@ final class ServerSessionPersistence {
     else { return }
     metadata = loaded.value.metadata
     applyMetadata(metadata)
-    observedSharedRows = try? SessionViewStateRows.sharedContent(loaded.value.snapshot.storageRows)
+    observedShared = try? SharedSessionRows(loaded.value.snapshot.storageRows)
     updateFileSearchMembership(loaded.value.snapshot.storageRows)
     restartObservation = { [weak self, weak coordinator] fresh in
       guard let self, let coordinator, isCurrent() else { return }
@@ -155,15 +155,28 @@ final class ServerSessionPersistence {
 
     let applier = binding.applier
     let rowBatch = SessionRowBatch(batch)
-    var next = applier.mirror
-    switch next.apply(rowBatch) {
+    let next: SessionRowMirror
+    let delta: SessionRowDelta
+    switch applier.stage(rowBatch) {
     case .stale: return .proceed
     case .snapshotRequired: return .restart
-    case .applied: break
+    case .ready(let mirror, let applied):
+      next = mirror
+      delta = applied
     }
-    let nextRows = next.snapshot
-    let shared = try? SessionViewStateRows.sharedContent(nextRows)
-    if let shared, shared == observedSharedRows {
+
+    // Only the rows the batch wrote are normalized again; a whole-session rebuild is the
+    // fallback when there is nothing to patch or a touched row cannot be read.
+    var patch: SharedSessionRows.Patch?
+    var rebuilt: SharedSessionRows?
+    if let observedShared, let touched = try? observedShared.patch(
+      for: rowBatch, before: delta.before, after: next)
+    {
+      patch = touched
+    } else {
+      rebuilt = try? SharedSessionRows(next.snapshot)
+    }
+    if patch?.isEmpty == true || (rebuilt != nil && rebuilt == observedShared) {
       applier.mirror = next
       revision = batch.sessionRevision
       return .proceed
@@ -176,8 +189,13 @@ final class ServerSessionPersistence {
     case .applied(let result):
       // Nothing may suspend between the apply and these updates.
       revision = batch.sessionRevision
-      observedSharedRows = shared
-      updateFileSearchMembership(nextRows)
+      if let patch, var updated = observedShared {
+        updated.apply(patch)
+        observedShared = updated
+      } else {
+        observedShared = rebuilt
+      }
+      updateFileSearchMembership(of: next)
       if !result.panes.inserted.isEmpty { applyMetadata(metadata) }
       coordinator.markViewStateDirty()
       return .proceed
@@ -266,7 +284,7 @@ final class ServerSessionPersistence {
       await followLayoutAfterFailedReset()
       throw error
     }
-    observedSharedRows = nil
+    observedShared = nil
     viewState?.clearAfterReset()
     guard let readAfterReset else { return }
     do {
@@ -317,13 +335,20 @@ final class ServerSessionPersistence {
   private func installLayout(
     rows: SessionRowSnapshot, revision: String, perform install: (SessionRowSnapshot) throws -> Void
   ) throws {
-    let shared = try SessionViewStateRows.sharedContent(rows)
+    let shared = try SharedSessionRows(rows)
     let stripped = try SessionViewStateRows.stripped(rows)
     try install(stripped)
-    observedSharedRows = shared
+    observedShared = shared
     self.revision = revision
     layoutInstallCount += 1
     updateFileSearchMembership(rows)
+  }
+
+  private func updateFileSearchMembership(of mirror: SessionRowMirror) {
+    // The forwarded owner has no membership to keep, so it does not build the rows.
+    if case .local(let clientDatabase?) = owner {
+      clientDatabase.updateFileSearchMembership(from: mirror.snapshot)
+    }
   }
 
   private func updateFileSearchMembership(_ rows: SessionRowSnapshot?) {

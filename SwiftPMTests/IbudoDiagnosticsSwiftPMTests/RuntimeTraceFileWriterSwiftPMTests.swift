@@ -44,6 +44,117 @@ struct RuntimeTraceFileWriterSwiftPMTests {
   }
 
   @Test
+  func recordsAreEncodedOnTheWriterQueueExactlyAsTheLineSinkWould() async throws {
+    try await withTempRootAsync { root in
+      let url = root.appendingPathComponent("runtime.trace.ndjson")
+      let writer = RuntimeTraceFileWriter(traceURL: url)
+      let lines = LockedLines()
+      let viaWriter = RuntimeTraceRecorder(writer: writer)
+      let viaSink = RuntimeTraceRecorder(lineSink: { lines.append($0) })
+      for recorder in [viaWriter, viaSink] {
+        recorder.startSpan(
+          name: "secret.span", category: .action,
+          attributes: ["api_token": .string("abc"), "ok": .bool(true), "bad": .number(.nan)]
+        ).finish()
+        recorder.startSpan(
+          name: "plain", category: .storage, attributes: ["n": .number(2)],
+          startedAt: Date(timeIntervalSince1970: 1)
+        ).finish()
+      }
+      await writer.flush()
+
+      let written = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init)
+      #expect(written.count == 2)
+      #expect(written[0].contains("runtime_trace.record_failed"))
+      #expect(!written[0].contains("abc"))
+      #expect(written[1].contains("\"name\":\"plain\""))
+      #expect(lines.values.count == 2)
+      #expect(lines.values[0].contains("runtime_trace.record_failed"))
+    }
+  }
+
+  @Test
+  func thousandRecordsShareBatchedWritesAndKeepOrder() async throws {
+    try await withTempRootAsync { root in
+      let url = root.appendingPathComponent("runtime.trace.ndjson")
+      let writer = RuntimeTraceFileWriter(
+        traceURL: url,
+        limits: RuntimeTraceWriterLimits(
+          activeFileMaxBytes: 8 * 1_024 * 1_024, pendingLineLimit: 4_096, rotatedFileHardLimit: 4))
+      let recorder = RuntimeTraceRecorder(writer: writer)
+      for index in 0..<1_000 {
+        recorder.startSpan(name: "event-\(index)", category: .action).finish()
+      }
+      await writer.flush()
+
+      let names = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map { line in
+        try #require(
+          JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])["name"] as? String
+      }
+      #expect(names == (0..<1_000).map { "event-\($0)" })
+      #expect(writer.healthSnapshot().writeState == .available)
+    }
+  }
+
+  @Test
+  func batchTimerWritesWithoutAnExplicitFlush() throws {
+    try withTempRoot { root in
+      let url = root.appendingPathComponent("runtime.trace.ndjson")
+      let writer = RuntimeTraceFileWriter(traceURL: url)
+      writer.enqueue("timer")
+
+      let deadline = Date().addingTimeInterval(5)
+      while Date() < deadline,
+        (try? String(contentsOf: url, encoding: .utf8)) != "timer\n"
+      {
+        Thread.sleep(forTimeInterval: 0.005)
+      }
+
+      let contents = try String(contentsOf: url, encoding: .utf8)
+      #expect(contents == "timer\n")
+    }
+  }
+
+  @Test
+  func openHandleSurvivesFlushesAndRecoversWhenTheFileIsReplaced() throws {
+    try withTempRoot { root in
+      let url = root.appendingPathComponent("runtime.trace.ndjson")
+      let writer = RuntimeTraceFileWriter(traceURL: url)
+      writer.enqueue("one")
+      writer.flushForTesting()
+      writer.enqueue("two")
+      writer.flushForTesting()
+      #expect(try String(contentsOf: url, encoding: .utf8) == "one\ntwo\n")
+
+      try FileManager.default.removeItem(at: url)
+      writer.enqueue("three")
+      writer.flushForTesting()
+
+      #expect(try String(contentsOf: url, encoding: .utf8) == "three\n")
+      #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int == 0o600)
+    }
+  }
+
+  @Test
+  func rotationWithinOneBatchKeepsEveryLineInOrder() throws {
+    try withTempRoot { root in
+      let url = root.appendingPathComponent("runtime.trace.ndjson")
+      let writer = RuntimeTraceFileWriter(
+        traceURL: url,
+        limits: RuntimeTraceWriterLimits(
+          activeFileMaxBytes: 5, pendingLineLimit: 10, rotatedFileHardLimit: 8))
+      for line in ["aa", "bb", "cc", "dd"] { writer.enqueue(line) }
+      writer.flushForTesting()
+
+      let contents = try (0...3).map { index in
+        try String(
+          contentsOf: index == 0 ? url : url.appendingPathExtension(String(index)), encoding: .utf8)
+      }
+      #expect(contents == ["dd\n", "cc\n", "bb\n", "aa\n"])
+    }
+  }
+
+  @Test
   func createsDirectoryAndWritesLines() throws {
     try withTempRoot { tempRoot in
       let url = tempRoot.appendingPathComponent("Logs/Ibudo/runtime.trace.ndjson")
@@ -212,6 +323,15 @@ struct RuntimeTraceFileWriterSwiftPMTests {
     }
   }
 
+  private func withTempRootAsync(_ body: (URL) async throws -> Void) async throws {
+    let tempRoot = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-trace-writer-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    try await body(tempRoot)
+  }
+
   private func withTempRoot(_ body: (URL) throws -> Void) throws {
     let tempRoot = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-trace-writer-\(UUID().uuidString)", isDirectory: true)
@@ -219,5 +339,22 @@ struct RuntimeTraceFileWriterSwiftPMTests {
     defer { try? FileManager.default.removeItem(at: tempRoot) }
 
     try body(tempRoot)
+  }
+}
+
+private final class LockedLines: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [String] = []
+
+  var values: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+
+  func append(_ line: String) {
+    lock.lock()
+    storage.append(line)
+    lock.unlock()
   }
 }

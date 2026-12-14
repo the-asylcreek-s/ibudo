@@ -254,6 +254,7 @@ extension TerminalToolRuntimeCoordinator {
     _ provider: TmuxTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
+    let previous = terminalContextProviders.snapshot().tmuxProvider(for: paneID)
     terminalContextProviders.recordTmuxProvider(provider, for: paneID)
     if let binding = TmuxEventBinding(paneID: paneID, provider: provider) {
       tmuxEventForwarder.reconcile(
@@ -262,7 +263,27 @@ extension TerminalToolRuntimeCoordinator {
       tmuxEventForwarder.invalidateUnlessMatching(
         terminalContextProviders.tmuxIdentityHint(for: paneID), for: paneID)
     }
-    terminalContextProviderDidMutate()
+    if !Self.tmuxProviderSemanticallyMatches(previous, provider) {
+      terminalContextProviderDidMutate()
+    }
+  }
+
+  private static func tmuxProviderSemanticallyMatches(
+    _ previous: TmuxTerminalContextProviderSnapshot,
+    _ current: TmuxTerminalContextProviderSnapshot
+  ) -> Bool {
+    if let staleAfter = previous.staleAfter,
+      Date().timeIntervalSince1970 > staleAfter
+    {
+      return false
+    }
+    var lhs = previous
+    var rhs = current
+    lhs.lastSeenAt = nil
+    rhs.lastSeenAt = nil
+    lhs.staleAfter = nil
+    rhs.staleAfter = nil
+    return lhs == rhs
   }
 
   func recordTmuxIdentityHint(_ hint: TmuxTerminalIdentityHint, instanceID: String) -> Bool {

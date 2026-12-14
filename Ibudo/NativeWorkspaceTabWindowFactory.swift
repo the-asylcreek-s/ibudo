@@ -97,7 +97,9 @@ func nativeWorkspaceTabGitPanelTransientState(
     repositoryCandidates: model.repositoryCandidates,
     repositoryDiscoveryPath: model.discoveryContext?.path,
     repositoryStatuses: model.executionRuntime?.repositoryStatuses.summaries ?? [:],
-    commitDraft: model.commitDraft,
+    commitDraftProvider: GitCommitDraftProvider(owner: model) { [weak model] in
+      model?.commitDraft ?? ""
+    },
     pendingRowOperations: model.pendingRowOperations.mapValues {
       GitPanelPendingRowOperation(rawValue: $0.rawValue) ?? .stage
     },

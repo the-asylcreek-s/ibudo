@@ -58,6 +58,14 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// Every cached session commit in the suite must equal a fresh read.
+	sessionCacheCheckForTesting = func(cached, fresh sessionSnapshot) {
+		if !reflect.DeepEqual(cached, fresh) {
+			cachedJSON, _ := json.Marshal(cached)
+			freshJSON, _ := json.Marshal(fresh)
+			panic(fmt.Sprintf("session cache diverged from the database:\ncached: %s\nfresh:  %s", cachedJSON, freshJSON))
+		}
+	}
 	code := m.Run()
 	if githubTemplate.dir != "" {
 		_ = os.RemoveAll(githubTemplate.dir)
@@ -434,7 +442,9 @@ func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
 				t.Fatalf("recovery overlapped the runner: %+v", active)
 			}
 			retry := fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
-			if retry.Revision != active.Revision || !retry.Running || f.environments.Load() != 2 {
+			// The first begin captured the owner environment; the retry shares it, and the
+			// unchanged revision shows it did not run again.
+			if retry.Revision != active.Revision || !retry.Running || f.environments.Load() != 1 {
 				t.Fatalf("exact retry resolved mutable facts again: %+v, envs=%d", retry, f.environments.Load())
 			}
 			close(unblock)

@@ -21,7 +21,7 @@ public enum ClientDatabase {
       FileSearchSnapshotCleanup.isComplete(
         databaseURL: clientURL, databaseGeneration: hostGeneration)
     {
-      DatabaseBootstrapper.compactFileSearchStorage(database)
+      DatabaseBootstrapper.compactFileSearchStorageInBackground(database)
     }
     return database
   }
@@ -46,7 +46,7 @@ public enum ClientDatabase {
   }
 
   private static func openAndMigrate(at url: URL) throws -> AppDatabase {
-    let database = try AppDatabase.open(at: url)
+    let database = try AppDatabase.open(at: url, usesWAL: true)
     do {
       _ = try MigrationRunner(migrations: migrations).migrate(database)
       return database

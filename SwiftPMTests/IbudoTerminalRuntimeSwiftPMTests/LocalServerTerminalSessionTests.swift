@@ -26,7 +26,6 @@ struct LocalServerTerminalSessionTests {
         columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
         cellWidthPixels: 10, cellHeightPixels: 20))
     session.acknowledge(columns: 80, rows: 24)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -71,7 +70,6 @@ struct LocalServerTerminalSessionTests {
         columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
         cellWidthPixels: 10, cellHeightPixels: 20))
     session.acknowledge(columns: 80, rows: 24)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -129,7 +127,6 @@ struct LocalServerTerminalSessionTests {
         columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
         cellWidthPixels: 10, cellHeightPixels: 20))
     session.acknowledge(columns: 80, rows: 24)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -309,6 +306,25 @@ struct LocalServerTerminalSessionTests {
 
     offered?.action?()
     try await waitUntil { status?.hasPrefix(unavailable) == true }
+  }
+
+  /// The surface's callbacks and the session share state; neither may keep the other alive.
+  @Test func releasedSessionFreesItsTerminalMemory() async throws {
+    weak var weakSession: LocalServerTerminalSession?
+    weak var weakMemory: InMemoryTerminalSession?
+    do {
+      let session = LocalServerTerminalSession(
+        serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+        terminalID: "released", cwd: nil, environment: [:])
+      weakSession = session
+      weakMemory = session.memory
+      session.retire()
+    }
+    for _ in 0..<200 where weakSession != nil || weakMemory != nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(weakSession == nil)
+    #expect(weakMemory == nil)
   }
 
   /// A released pane is detached; closing it must confirm a running job until the server says otherwise.

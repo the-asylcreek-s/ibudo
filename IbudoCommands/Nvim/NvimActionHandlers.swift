@@ -27,6 +27,7 @@ public struct NvimActionHandlers: Sendable {
   public let addComment: @Sendable (NvimAddCommentRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let openFileAvailability: ActionAvailabilityEvaluator
   public let openFile: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let openFileAsync: AsyncActionHandler?
   public let openFileInIbudoAvailability: ActionAvailabilityEvaluator
   public let openFileInIbudo:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
@@ -65,6 +66,8 @@ public struct NvimActionHandlers: Sendable {
     openFile:
       @escaping @Sendable (NvimOpenFileRequest, ActionContextSnapshot) ->
       ActionDispatchResult,
+    openFileAsync:
+      (@Sendable (NvimOpenFileRequest, ActionContextSnapshot) async -> ActionDispatchResult)? = nil,
     openFileInIbudoAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     openFileInIbudo:
       @escaping @Sendable (NvimOpenInIbudoRequest, ActionContextSnapshot) ->
@@ -83,6 +86,18 @@ public struct NvimActionHandlers: Sendable {
       } catch {
         return .failed(
           Self.failure(request.id, "Nvim action payload is invalid.", "invalid_payload"))
+      }
+    }
+    self.openFileAsync = openFileAsync.map { asyncOpenFile in
+      { @MainActor @Sendable request, context, _, _ in
+        do {
+          return await asyncOpenFile(try Self.openFileRequest(from: request), context)
+        } catch let error as NvimActionPayloadError {
+          return .failed(Self.failure(request.id, error.message, error.diagnosticCode))
+        } catch {
+          return .failed(
+            Self.failure(request.id, "Nvim action payload is invalid.", "invalid_payload"))
+        }
       }
     }
     self.openFileInIbudoAvailability = openFileInIbudoAvailability
@@ -120,6 +135,7 @@ public struct NvimActionHandlers: Sendable {
         requiresConfirmation: false,
         recordsActivity: false,
         availability: actions.openFileAvailability,
+        asyncHandler: actions.openFileAsync,
         handler: { request, context, _ in actions.openFile(request, context) }
       ),
       ActionDescriptor(

@@ -82,14 +82,18 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
     guard snapshot.scope?.kinds.contains(.file) == true, let root = snapshot.fileRoot else { return [] }
     let query = FileSearchQuery(
       rawText: snapshot.query.rawValue, includeHidden: true, includeStaticNoise: true)
+    let preparedQuery = FileSearchPolicy.PreparedQuery(query)
     // Include used files before truncation, even when alphabetical candidates fill the query limit.
     var records: [FileSearchRecord] = []
+    // Usage is small and the index is huge, so index used paths once instead of building an ID per record.
+    let usedPaths = Self.usedFileRelativePaths(snapshot.usage, rootPath: root.rootPath)
     for record in snapshot.fileRecords {
       try Task.checkCancellation()
-      guard record.rootPath == root.rootPath, record.kind == .file,
+      guard !usedPaths.isEmpty, usedPaths.contains(record.relativePath),
+        record.rootPath == root.rootPath, record.kind == .file,
         (snapshot.usage[FileSearchRootSearchSource.usageID(for: record)] ?? 0) > 0,
         snapshot.query.normalized.isEmpty
-          || FileSearchPolicy.score(record: record, query: query) > 0
+          || FileSearchPolicy.score(record: record, prepared: preparedQuery) > 0
       else { continue }
       records.append(record)
     }
@@ -109,6 +113,39 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
       snapshot.query, rows: rows, usage: snapshot.usage, context: snapshot.context,
       limit: FileSearchPolicy.defaultQueryLimit, scope: snapshot.scope
     ).sections.flatMap(\.rows)
+  }
+
+  /// Relative paths of used files under `rootPath`, read from the length-prefixed usage IDs.
+  /// A hit is still confirmed against the exact ID, so a malformed entry can only be skipped.
+  static func usedFileRelativePaths(_ usage: [ActionID: Int], rootPath: String) -> Set<String> {
+    var paths: Set<String> = []
+    for (id, score) in usage where score > 0 {
+      let components = itemUsageComponents(id.rawValue)
+      if components.count == 3, components[0] == "file", components[1] == rootPath { paths.insert(components[2]) }
+    }
+    return paths
+  }
+
+  private static func itemUsageComponents(_ raw: String) -> [String] {
+    let prefix = "palette-item:"
+    guard raw.hasPrefix(prefix) else { return [] }
+    let bytes = Array(raw.utf8.dropFirst(prefix.utf8.count))
+    var components: [String] = []
+    var index = 0
+    while index < bytes.count {
+      var length = 0
+      while index < bytes.count, bytes[index] != UInt8(ascii: ":") {
+        guard (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(bytes[index]) else { return [] }
+        length = length * 10 + Int(bytes[index] - UInt8(ascii: "0"))
+        index += 1
+      }
+      index += 1
+      guard index + length <= bytes.count,
+        let component = String(bytes: bytes[index..<index + length], encoding: .utf8) else { return [] }
+      components.append(component)
+      index += length
+    }
+    return components
   }
 
   private func milliseconds(

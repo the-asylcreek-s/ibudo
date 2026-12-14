@@ -28,6 +28,7 @@ type Client struct {
 	seen         map[string]bool
 	ignored      map[string]ignoredRequest
 	events       *frameQueue
+	slotChanged  chan struct{}
 	done         chan struct{}
 	err          error
 	lastInbound  time.Time
@@ -91,12 +92,19 @@ func (c *Client) LastInbound() time.Time {
 }
 
 func (c *Client) Health(ctx context.Context) error {
-	r, err := c.startRequest(ControlChannel, []byte(protocol.HealthPayload), true)
+	r, err := c.startRequest(ctx, ControlChannel, []byte(protocol.HealthPayload), true)
 	if err != nil {
 		return err
 	}
 	_, err = r.Next(ctx)
 	return err
+}
+
+func (c *Client) notifySlotLocked() {
+	if c.slotChanged != nil {
+		close(c.slotChanged)
+		c.slotChanged = nil
+	}
 }
 
 func (c *Client) Close() { c.fail(ErrClosed) }
@@ -107,6 +115,7 @@ func (c *Client) fail(err error) {
 		return
 	}
 	c.err = err
+	c.notifySlotLocked()
 	close(c.done)
 	c.mu.Unlock()
 	c.stream.Close()
@@ -117,10 +126,16 @@ func (c *Client) writeLine(line []byte) error {
 	return c.writeLineLocked(line)
 }
 func (c *Client) StartRequest(channel Channel, payload []byte) (*Request, error) {
-	return c.startRequest(channel, payload, false)
+	return c.startRequest(nil, channel, payload, false)
 }
 
-func (c *Client) startRequest(channel Channel, payload []byte, health bool) (*Request, error) {
+// StartRequestContext waits for a concurrency slot on the transport when the
+// pending limit is reached, instead of failing with ErrClosed.
+func (c *Client) StartRequestContext(ctx context.Context, channel Channel, payload []byte) (*Request, error) {
+	return c.startRequest(ctx, channel, payload, false)
+}
+
+func (c *Client) startRequest(ctx context.Context, channel Channel, payload []byte, health bool) (*Request, error) {
 	expected := ControlChannel
 	if c.transport == Filesystem {
 		expected = FilesystemChannel
@@ -141,22 +156,44 @@ func (c *Client) startRequest(channel Channel, payload []byte, health bool) (*Re
 		return nil, err
 	}
 	r := &Request{client: c, id: id, channel: channel, inputSequence: 1, outputSequence: 1, queue: newFrameQueue(), health: health}
-	c.mu.Lock()
 	limit := 32
 	if c.transport == Git {
 		limit = 8
-	}
-	if c.err != nil || len(c.pending) >= limit {
-		c.mu.Unlock()
-		return nil, ErrClosed
 	}
 	budget := 4096
 	if c.transport == Primary {
 		budget = 1024
 	}
-	if c.retiring || (!health && c.requestCount >= budget) || (health && len(c.ignored) >= budget) {
+	c.mu.Lock()
+	for {
+		if c.err != nil {
+			c.mu.Unlock()
+			return nil, ErrClosed
+		}
+		if c.retiring || (!health && c.requestCount >= budget) || (health && len(c.ignored) >= budget) {
+			c.mu.Unlock()
+			return nil, ErrRequestBudget
+		}
+		if len(c.pending) < limit {
+			break
+		}
+		if ctx == nil {
+			c.mu.Unlock()
+			return nil, ErrClosed
+		}
+		if c.slotChanged == nil {
+			c.slotChanged = make(chan struct{})
+		}
+		wait := c.slotChanged
 		c.mu.Unlock()
-		return nil, ErrRequestBudget
+		select {
+		case <-wait:
+		case <-c.done:
+			return nil, ErrClosed
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		c.mu.Lock()
 	}
 	if !health {
 		c.requestCount++
@@ -169,7 +206,7 @@ func (c *Client) startRequest(channel Channel, payload []byte, health bool) (*Re
 	return r, nil
 }
 func (c *Client) Request(ctx context.Context, channel Channel, payload []byte) (Frame, error) {
-	r, err := c.StartRequest(channel, payload)
+	r, err := c.StartRequestContext(ctx, channel, payload)
 	if err != nil {
 		return Frame{}, err
 	}
@@ -275,6 +312,7 @@ drain:
 	r.inputSequence++
 	if c.transport != Git {
 		delete(c.pending, r.id)
+		c.notifySlotLocked()
 		c.ignored[r.id] = ignoredRequest{r.channel, !r.health}
 		r.complete = true
 	}
@@ -374,6 +412,7 @@ func (c *Client) acceptLocked(frame Frame, rawSize ...int) error {
 		}
 		r.complete = true
 		delete(c.pending, r.id)
+		c.notifySlotLocked()
 		// Completed heartbeats must not consume the primary session's finite
 		// request history during otherwise idle hours.
 		if r.health {

@@ -83,7 +83,7 @@ public struct DatabaseBootstrapper {
     }
 
     if FileSearchSnapshotCleanup.isComplete(databaseURL: databaseURL, databaseGeneration: generation) {
-      Self.compactFileSearchStorage(database)
+      Self.compactFileSearchStorageInBackground(database)
     }
 
     return DatabaseBootstrapResult(
@@ -95,6 +95,14 @@ public struct DatabaseBootstrapper {
       pendingMigrations: migrationResult.pendingMigrations,
       recoveryState: recoveryState
     )
+  }
+
+  /// VACUUM rewrites the whole file, so it must not hold up launch. The returned task is for tests.
+  @discardableResult
+  static func compactFileSearchStorageInBackground(_ database: AppDatabase) -> Task<Void, Never> {
+    Task.detached(priority: .background) {
+      compactFileSearchStorage(database)
+    }
   }
 
   static func compactFileSearchStorage(_ database: AppDatabase) {
@@ -115,7 +123,7 @@ public struct DatabaseBootstrapper {
   }
 
   static func shouldVacuum(pageCount: Int, freePages: Int, pageSize: Int) -> Bool {
-    // A one-off VACUUM took about 7 seconds at 1 GB live. Cap the launch delay.
+    // A one-off VACUUM took about 7 seconds at 1 GB live. Cap how long it holds the writer.
     let maximumLiveBytes = 1024 * 1024 * 1024
     return freePages > pageCount / 2 && pageSize > 0
       && pageCount - freePages <= maximumLiveBytes / pageSize

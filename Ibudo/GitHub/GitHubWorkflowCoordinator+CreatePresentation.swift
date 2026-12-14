@@ -39,25 +39,20 @@ extension GitHubWorkflowCoordinator {
       }
     }
     guard let binding = target.binding else { return .failed(Self.createRepositoryChangedMessage) }
-    let metadataModel = await repositoryStore.model(for: target.localRepositoryID)
-    if metadataModel.map({ !Self.accepted($0.metadata, runtimeRequired: true) }) ?? true {
-      if forwardedMethods == nil {
-        _ = try? await trackedRead {
-          await self.repositoryStore.refreshMetadata(binding: binding)
-        }
-      } else {
-        _ = try? await preparePullRequestListTarget(targetID: targetID, target: target)
-      }
-    }
-    if target.publishedUpstream != nil, let live = targets[targetID] {
-      let currentModel = await repositoryStore.model(for: target.localRepositoryID)
-      let currentIsFresh =
-        live.currentQuery != nil
-        && currentModel.map { Self.accepted($0.current, runtimeRequired: true) } == true
-      if !currentIsFresh {
-        _ = await refreshCurrentAuthority(
-          targetID: targetID, target: live, binding: live.binding ?? binding)
-      }
+    // A forwarded owner's metadata read resolves the repository and may rebind the target
+    // and store. The reads overlap only while the store already holds this binding, which
+    // that rebind then leaves untouched; the first load of a binding stays in order.
+    let bound = await repositoryStore.model(for: target.localRepositoryID)?.binding == binding
+    if forwardedMethods == nil || bound {
+      // Repository metadata and the current branch's pull request are separate reads.
+      async let metadata: Void = refreshCreateMetadata(
+        targetID: targetID, target: target, binding: binding)
+      async let current: Void = refreshCreateCurrent(
+        targetID: targetID, target: target, binding: binding)
+      _ = await (metadata, current)
+    } else {
+      await refreshCreateMetadata(targetID: targetID, target: target, binding: binding)
+      await refreshCreateCurrent(targetID: targetID, target: target, binding: binding)
     }
     guard !Task.isCancelled, !isTerminating, isCurrentRepositoryTarget(targetID, target: target)
     else { return .failed(Self.createRepositoryChangedMessage) }
@@ -70,5 +65,35 @@ extension GitHubWorkflowCoordinator {
         for: "github.open_create_pull_request_modal", target: live)
     else { return .failed(Self.createLoadFailedMessage) }
     return .ready(authority)
+  }
+
+  private func refreshCreateMetadata(
+    targetID: String, target: Target, binding: GitHubRepositoryBinding
+  ) async {
+    let metadataModel = await repositoryStore.model(for: target.localRepositoryID)
+    guard metadataModel.map({ !Self.accepted($0.metadata, runtimeRequired: true) }) ?? true else {
+      return
+    }
+    if forwardedMethods == nil {
+      _ = try? await trackedRead {
+        await self.repositoryStore.refreshMetadata(binding: binding)
+      }
+    } else {
+      _ = try? await preparePullRequestListTarget(targetID: targetID, target: target)
+    }
+  }
+
+  private func refreshCreateCurrent(
+    targetID: String, target: Target, binding: GitHubRepositoryBinding
+  ) async {
+    guard target.publishedUpstream != nil, let live = targets[targetID] else { return }
+    let currentModel = await repositoryStore.model(for: target.localRepositoryID)
+    let currentIsFresh =
+      live.currentQuery != nil
+      && currentModel.map { Self.accepted($0.current, runtimeRequired: true) } == true
+    if !currentIsFresh {
+      _ = await refreshCurrentAuthority(
+        targetID: targetID, target: live, binding: live.binding ?? binding)
+    }
   }
 }

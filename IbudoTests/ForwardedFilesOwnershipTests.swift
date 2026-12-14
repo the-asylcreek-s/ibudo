@@ -611,32 +611,44 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows.isEmpty)
   }
 
-  func testReopeningPaletteWithFilesClosedRescansTheOwner() async throws {
+  /// With the Files panel closed, the palette's own owner watch keeps the scan: reopening reuses it
+  /// until the owner reports a change, then the next search scans again.
+  func testReopeningPaletteWithFilesClosedKeepsTheScanUntilTheOwnerReportsAChange() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
       files: ["/repo/matching-first.txt": "owner"])
+    await owner.notifyFileChange()
     let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    defer { local.remoteServers.activateLocal() }
     let palette = local.commandPaletteController
+    func fileTitles(_ query: String, reopening: Bool) async -> [String] {
+      if reopening {
+        palette.close()
+        palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
+      }
+      palette.updateQuery(query)
+      await palette.waitForPendingSearchForTesting()
+      return palette.flatRows.filter { $0.kind == .file }.map(\.title)
+    }
     palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
-    palette.updateQuery("matching")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertEqual(
-      palette.flatRows.filter { $0.kind == .file }.map(\.title), ["matching-first.txt"])
+    let first = await fileTitles("matching", reopening: false)
+    XCTAssertEqual(first, ["matching-first.txt"])
 
     await owner.addFile("/repo/matching-second.txt")
-    palette.updateQuery("matching-second")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertFalse(palette.flatRows.contains { $0.kind == .file })
+    let reused = await fileTitles("matching-second", reopening: true)
+    XCTAssertEqual(reused, [], "the owner reported nothing, so the scan is reused")
+    var requests = await owner.fileRequests
+    XCTAssertEqual(requests.filter { $0 == "files.search" }.count, 1)
 
-    palette.close()
-    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
-    palette.updateQuery("matching-second")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertEqual(
-      palette.flatRows.filter { $0.kind == .file }.map(\.title), ["matching-second.txt"])
-    let requests = await owner.fileRequests
+    await owner.notifyFileChange()
+    var found: [String] = []
+    for _ in 0..<200 where found.isEmpty {
+      try await Task.sleep(for: .milliseconds(10))
+      found = await fileTitles("matching-second", reopening: true)
+    }
+    XCTAssertEqual(found, ["matching-second.txt"])
+    requests = await owner.fileRequests
     XCTAssertEqual(requests.filter { $0 == "files.search" }.count, 2)
-    XCTAssertFalse(requests.contains("files.watch"))
   }
 
   func testWatchChangesAllowForwardedSearchToPublishBeforeOneFollowUp() async throws {
@@ -807,7 +819,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false },
     localControlEndpointFactory: LocalControlEndpointFactory? = nil,
     sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] }),
-    usesSystemPasteboard: Bool = false
+    usesSystemPasteboard: Bool = false,
+    changeDomains: [String] = []
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
     // Ghostty reads `.general` itself, so a test pasting through a real terminal needs it.
     let board = usesSystemPasteboard ? NSPasteboard.general : pasteboard
@@ -832,14 +845,16 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       let (owner, methods) = reconnect.flatMap {
         $0.owner.identity.epoch == epoch ? $0 : nil
       } ?? (owner, methods)
+      var infoObject: [String: Any] = [
+        "hostname": "owner", "home": "/remote-home", "os": "darwin",
+        "methods": Array(
+          ServerSessionService.methods.union([ServerSessionStream.method]).union(methods)),
+        "hostDefaults": true, "sessionLayoutCleanup": true,
+      ]
+      if !changeDomains.isEmpty { infoObject["changeDomains"] = changeDomains }
       let info = try JSONDecoder().decode(
         ServerInfo.self,
-        from: JSONSerialization.data(withJSONObject: [
-          "hostname": "owner", "home": "/remote-home", "os": "darwin",
-          "methods": Array(
-            ServerSessionService.methods.union([ServerSessionStream.method]).union(methods)),
-          "hostDefaults": true, "sessionLayoutCleanup": true,
-        ]))
+        from: JSONSerialization.data(withJSONObject: infoObject))
       let handshake = ServerHandshake(
         info: info, cursor: ServerChangeCursor(identity: owner.identity, revision: 1))
       let loaded = try await ServerSessionService.loadForwarded(
@@ -866,7 +881,9 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     runtime.apply(listing, identity: viewer.identity)
     try await waitForFiles { runtime.connectedGraph(for: owner.identity.serverID) != nil }
     let graph = try XCTUnwrap(runtime.connectedGraph(for: owner.identity.serverID))
-    graph.tools.pollInterval = .milliseconds(10)
+    if changeDomains.isEmpty {
+      graph.tools.pollInterval = .milliseconds(10)
+    }
     paneServer = graph.standInPaneCreateServer()
     let selection = runtime.dispatchSwitcherAction(
       .select(

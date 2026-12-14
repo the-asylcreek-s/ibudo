@@ -772,8 +772,8 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     }
     pruneScopeRepositoryModels()
     reconcileCommentSources()
-    await reconcileDiffDemands()
     await runtimeStore.reconcile(livePaneIDs: Set(livePaneIDs.map(\.rawValue)))
+    await reconcileDiffDemands()
   }
 
   private static func values(from hints: DiffRestoreHints) -> [String: String] {

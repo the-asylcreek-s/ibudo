@@ -18,7 +18,7 @@ import (
 	"ibudo-terminal-server/internal/storage"
 )
 
-func sessionFixture(t *testing.T) *hostServices {
+func sessionFixture(t testing.TB) *hostServices {
 	t.Helper()
 	storage, _ := storageFixture(t)
 	h := &hostServices{storage: storage, identity: hostapi.Identity{ServerID: "owner", Epoch: "epoch"}, sessions: exchange.New(), changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1)}
@@ -28,6 +28,10 @@ func sessionFixture(t *testing.T) *hostServices {
 
 func sessionSQL(t *testing.T, h *hostServices, query string, args ...any) {
 	t.Helper()
+	// A direct write bypasses the cache the server keeps for its own commits.
+	h.sessionMu.Lock()
+	h.sessionCache = nil
+	h.sessionMu.Unlock()
 	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		_, err := db.Exec(query, args...)
 		return err
@@ -58,7 +62,7 @@ type failingSessionOutput struct{}
 
 func (failingSessionOutput) Write([]byte) (int, error) { return 0, errors.New("result spool full") }
 
-func seedSession(t *testing.T, h *hostServices, snapshot sessionSnapshot) {
+func seedSession(t testing.TB, h *hostServices, snapshot sessionSnapshot) {
 	t.Helper()
 	ctx := t.Context()
 	_, code := h.writeSession(ctx, false, func(tx *sql.Tx, _ time.Time) (*sessionEffect, error) {
@@ -174,6 +178,10 @@ func TestSessionNativeInterop(t *testing.T) {
 	}
 	if sessionRead(t, h).SessionRevision == reply.SessionRevision {
 		t.Fatal("pane.rename did not write")
+	}
+	// Close the pooled WAL connections so SQLite checkpoints the write into the main database file before copying.
+	if err := h.storage.Close(); err != nil {
+		t.Fatal(err)
 	}
 	data, err := os.ReadFile(h.storage.Path())
 	if err != nil {

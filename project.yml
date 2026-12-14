@@ -525,6 +525,7 @@ targets:
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
           - SSHSecretInsertionEvidenceRuntimeFixture.swift
           - FileWatchProductionSmokeTests.swift
+          - TmuxNvimRealToolTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
           - GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
@@ -559,6 +560,7 @@ targets:
           - NativeDiffPaneSupportTests.swift
           - NativeDiffMutationActivityTests.swift
           - GitSidebarDiffStateTests.swift
+          - GitSidebarReviewFingerprintTests.swift
           - GitPanelNativeDiffListExpansionTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
@@ -594,6 +596,7 @@ targets:
           - LocalControlSearchScopeTests.swift
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
+          - GitPanelCommitBoxTests.swift
           - GitPanelRepositoryPickerHostedTests.swift
           - SSHRemoteCapabilityRuntimeIntegrationTests.swift
           - GitPanelBranchPickerTests.swift
@@ -708,6 +711,7 @@ targets:
           - ForwardedFilesOwnershipTests+SSHDiffRoot.swift
           - ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
           - ForwardedFilesOwnershipTests+LocalControlSearch.swift
+          - ForwardedFilesOwnershipTests+PaletteRetained.swift
           - ForwardedFilesOwnershipTests+FocusedPane.swift
           - ForwardedFilesOwnershipTests+FileTreeNvim.swift
           - ForwardedPaletteActionsTests.swift
@@ -904,6 +908,7 @@ targets:
       - IbudoTests/NativeDiffPaneSupportTests.swift
       - IbudoTests/NativeDiffMutationActivityTests.swift
       - IbudoTests/GitSidebarDiffStateTests.swift
+      - IbudoTests/GitSidebarReviewFingerprintTests.swift
       - IbudoTests/GitPanelNativeDiffListExpansionTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift
@@ -978,6 +983,7 @@ targets:
       - IbudoTests/ComposerSourceCommentProjectionTests.swift
       - IbudoTests/ComposerSourceCommentsViewTests.swift
       - IbudoTests/GitPanelViewTests.swift
+      - IbudoTests/GitPanelCommitBoxTests.swift
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitPanelViewTests+GitHub.swift
@@ -1184,6 +1190,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnershipTests+SSHDiffRoot.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
       - IbudoTests/ForwardedFilesOwnershipTests+LocalControlSearch.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+PaletteRetained.swift
       - IbudoTests/ForwardedFilesOwnershipTests+FocusedPane.swift
       - IbudoTests/ForwardedFilesOwnershipTests+FileTreeNvim.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift
@@ -1316,6 +1323,7 @@ targets:
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
       - IbudoTests/FileWatchProductionSmokeTests.swift
+      - IbudoTests/TmuxNvimRealToolTests.swift
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift

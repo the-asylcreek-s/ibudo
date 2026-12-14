@@ -104,6 +104,7 @@ func (h *hostServices) sessionSnapshotFrame(ctx context.Context) (sessionStreamS
 		if frame.Snapshot, err = readSessionSnapshot(ctx, tx); err != nil {
 			return err
 		}
+		h.sessionCache = &sessionCache{generation, frame.Snapshot}
 		if frame.SessionRevision, err = h.sessionRevision(generation, frame.Snapshot, h.sessionCounter); err != nil {
 			return err
 		}

@@ -70,12 +70,20 @@ public actor GitAuthorAvatarService {
       }
     }
     // PRs and commits share the same downloaded bytes, including across repositories/endpoints.
+    let forwarded = GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub
     let missing = hosts.filter { imageData[$0.key] == nil }.map { ($0.key, $0.value) }
     for start in stride(from: 0, to: missing.count, by: 4) {
       guard !Task.isCancelled else { return [:] }
       let loaded = await withTaskGroup(of: (URL, Data?).self) { group in
         for (url, host) in missing[start..<min(start + 4, missing.count)] {
           group.addTask { [executor] in
+            if let forwarded {
+              struct AvatarPayload: Decodable, Sendable { let body: Data }
+              let body = try? await forwarded.read(
+                .avatar(url: url.absoluteString), returning: AvatarPayload.self
+              ).data.body
+              return (url, body)
+            }
             let response = await executor.execute(
               GitHubHTTPRequest(
                 host: host, path: "avatar", timeout: 10, responseLimit: 524_288, avatarURL: url))
@@ -170,21 +178,36 @@ extension GitHubService {
   {
     let commits = Array(commits.prefix(64))
     guard !commits.isEmpty else { return [:] }
-    var variables: [String: Any] = [:]
-    var definitions = ""
-    var selection = ""
-    for (index, commit) in commits.enumerated() {
-      _ = try GitObjectID(commit)
-      definitions += ",$oid\(index):GitObjectID!"
-      variables["oid\(index)"] = commit
-      selection += "c\(index):object(oid:$oid\(index)){... on Commit{author{avatarUrl(size:64)}}} "
+    let body: Data
+    if let forwarded = forwardedOwner {
+      for commit in commits { _ = try GitObjectID(commit) }
+      let result: ServerGitHubReadResult<ServerGitHubJSON>
+      do {
+        result = try await forwarded.read(.commitAvatars(commits: commits))
+      } catch {
+        return [:]
+      }
+      guard try result.repository.validatedID() == repository else {
+        throw GitHubServiceError.repositoryUnresolved
+      }
+      body = try result.data.graphQLBody()
+    } else {
+      var variables: [String: Any] = [:]
+      var definitions = ""
+      var selection = ""
+      for (index, commit) in commits.enumerated() {
+        _ = try GitObjectID(commit)
+        definitions += ",$oid\(index):GitObjectID!"
+        variables["oid\(index)"] = commit
+        selection += "c\(index):object(oid:$oid\(index)){... on Commit{author{avatarUrl(size:64)}}} "
+      }
+      let input = try graphQLInput(
+        repository: repository, selection: selection, definitions: definitions, variables: variables)
+      let response = await executor.execute(
+        GitHubHTTPRequest(
+          host: repository.host, path: "graphql", method: .post, body: input, timeout: 10))
+      body = try response.requireBody(host: repository.host)
     }
-    let input = try graphQLInput(
-      repository: repository, selection: selection, definitions: definitions, variables: variables)
-    let response = await executor.execute(
-      GitHubHTTPRequest(
-        host: repository.host, path: "graphql", method: .post, body: input, timeout: 10))
-    let body = try response.requireBody(host: repository.host)
     // Unpublished commits can be null or produce partial GraphQL errors. Other rows remain useful.
     guard let root = try JSONSerialization.jsonObject(with: body) as? [String: Any],
       let data = root["data"] as? [String: Any], let values = data["repository"] as? [String: Any]

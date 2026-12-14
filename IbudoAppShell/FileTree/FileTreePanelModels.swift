@@ -397,17 +397,30 @@ public struct FileTreePanelModel: Equatable, Sendable {
     depth: Int,
     state: FileTreePanelState
   ) -> [FileTreePanelRow] {
-    FileTreePolicy.visibleEntries(entries, filters: state.filters).flatMap { entry in
+    var rows: [FileTreePanelRow] = []
+    appendRows(entries: entries, depth: depth, state: state, into: &rows)
+    return rows
+  }
+
+  /// Appends into one array; concatenating each subtree's rows copied them once per depth level.
+  private static func appendRows(
+    entries: [FileTreeEntry],
+    depth: Int,
+    state: FileTreePanelState,
+    into rows: inout [FileTreePanelRow]
+  ) {
+    for entry in FileTreePolicy.visibleEntries(entries, filters: state.filters) {
       let childState = rowChildState(for: entry, state: state)
       let row = FileTreePanelRow(entry: entry, depth: depth, childState: childState)
+      rows.append(row)
       guard
         row.isContainer,
         state.expandedEntryIDs.contains(entry.id),
         case .loaded(let listing, _) = state.directoryStates[entry.absolutePath]
       else {
-        return [row]
+        continue
       }
-      return [row] + flattenRows(entries: listing.entries, depth: depth + 1, state: state)
+      appendRows(entries: listing.entries, depth: depth + 1, state: state, into: &rows)
     }
   }
 

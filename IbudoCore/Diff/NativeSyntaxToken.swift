@@ -13,6 +13,12 @@ public struct NativeSyntaxToken: Sendable, Equatable, Codable {
   }
 }
 
+/// Opt-in limit a caller installs around one highlight call: only the first `current` lines need colors,
+/// so the highlighter stops tokenizing after them. Tokens for those lines are identical to a full highlight.
+public enum NativeSyntaxLineLimit {
+  @TaskLocal public static var current: Int?
+}
+
 /// Where one highlight call spent its time, for diagnostics only.
 public struct NativeSyntaxTiming: Sendable, Equatable {
   /// Waiting behind other highlight calls on the highlighter's serial queue.

@@ -57,7 +57,11 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal let serverConnection: ServerConnection
   internal let makeLocalServerStatusView: LocalServerStatusViewFactory?
 
-  internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
+  internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:] {
+    didSet { releaseControllerLeasesOfRemovedHandles() }
+  }
+  internal let controllerPool = GhosttyControllerPool()
+  internal private(set) var controllerLeases: [PaneContentID: GhosttyPooledController] = [:]
   internal var retiredHosts: [PaneContentID: NSView] = [:]
   internal var failedHosts: [PaneContentID: NSView] = [:]
 
@@ -141,10 +145,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       baseEnvironment: baseEnvironment,
       launchEnvironment: launchEnvironment
     )
-    let viewState = TerminalViewState(
-      configSource: Self.configSource(for: effectiveConfiguration),
-      theme: TerminalTheme()
-    )
+    let (viewState, controllerLease) = makeViewState(
+      source: Self.configSource(for: effectiveConfiguration))
     // Constructing the controller above initializes Ghostty's process locale.
     let serverEnvironment =
       local && managedResource == nil && request.workspaceID == nil
@@ -265,11 +267,39 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       self.emitProcessExitIfNeeded(for: handle)
     }
     handles[request.paneContentID] = handle
+    installControllerLease(controllerLease, for: request.paneContentID)
     retiredHosts[request.paneContentID] = nil
     failedHosts[request.paneContentID] = nil
     emitMetadata(request.paneContentID, .shellIntegrationStatus(shellIntegrationStatus))
 
     return .prepared(request.paneContentID, state: .pendingSurface)
+  }
+
+  /// Panes whose launch configuration resolves to one source share a single Ghostty app.
+  /// The caller binds the returned lease after inserting `handles[paneContentID]` so an
+  /// intervening `handles.didSet` cannot release an in-flight lease early.
+  private func makeViewState(
+    source: TerminalController.ConfigSource
+  ) -> (TerminalViewState, GhosttyPooledController) {
+    let lease = controllerPool.acquire(source: source)
+    return (TerminalViewState(controller: lease.controller), lease)
+  }
+
+  private func installControllerLease(
+    _ lease: GhosttyPooledController, for paneContentID: PaneContentID
+  ) {
+    if let stale = controllerLeases.removeValue(forKey: paneContentID) {
+      controllerPool.release(stale)
+    }
+    controllerLeases[paneContentID] = lease
+  }
+
+  /// A destroyed pane lets go of its controller; the last one out retires it.
+  private func releaseControllerLeasesOfRemovedHandles() {
+    for (paneContentID, lease) in controllerLeases where handles[paneContentID] == nil {
+      controllerLeases[paneContentID] = nil
+      controllerPool.release(lease)
+    }
   }
 
   func forwardedUploadAttachment(
@@ -334,10 +364,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       baseEnvironment: baseEnvironment,
       launchEnvironment: baseEnvironment
     )
-    let viewState = TerminalViewState(
-      configSource: Self.configSource(for: effectiveConfiguration),
-      theme: TerminalTheme()
-    )
+    let (viewState, controllerLease) = makeViewState(
+      source: Self.configSource(for: effectiveConfiguration))
     let acceptedConfiguration = acceptedInitialConfiguration(
       effectiveConfiguration,
       viewState: viewState
@@ -400,6 +428,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.delegate = delegate
     terminalView.delegate = delegate
     handles[request.paneContentID] = handle
+    installControllerLease(controllerLease, for: request.paneContentID)
     retiredHosts[request.paneContentID] = nil
     failedHosts[request.paneContentID] = nil
 
@@ -535,9 +564,26 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return .skipped(paneContentID, reason: "terminal_not_running")
     }
     let reloadConfiguration = configurationWithAdapterEnvironment(configuration, handle: handle)
-    // Imported files can change without changing the generated config or its fingerprint.
-    let didApply = handle.viewState.controller.updateConfigSource(
-      Self.configSource(for: reloadConfiguration))
+    let source = Self.configSource(for: reloadConfiguration)
+    let didApply: Bool
+    if let lease = controllerLeases[paneContentID] {
+      switch controllerPool.reload(lease, to: source, for: paneContentID) {
+      case .applied(let applied):
+        didApply = applied
+      case .reacquired(let next, let applied):
+        controllerLeases[paneContentID] = next
+        // Update session controller before swapping the view controller: setting `view.controller`
+        // tears down and rebuilds the Ghostty surface synchronously, firing `detachSurface()` and
+        // `attachSurface()`, which re-attaches `localServerSession` and replays the server snapshot.
+        handle.localServerSession?.controller = next.controller
+        handle.viewState.replaceController(next.controller)
+        handle.view.controller = next.controller
+        didApply = applied
+      }
+    } else {
+      // Imported files can change without changing the generated config or its fingerprint.
+      didApply = handle.viewState.controller.updateConfigSource(source)
+    }
     guard didApply else {
       return .failed(
         TerminalConfigReloadFailure(

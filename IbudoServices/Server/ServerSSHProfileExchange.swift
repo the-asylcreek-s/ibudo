@@ -25,6 +25,10 @@ struct SSHProfileExchange: Sendable {
   var now: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
   var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   private static let chunkSize = 32 * 1_024
+  private static let pagePipelineDepth = 4
+  private static let pollDelays: [Duration] = [
+    .milliseconds(10), .milliseconds(20), .milliseconds(50), .milliseconds(100),
+  ]
   private static let requestLimit = SSHProfileEditingLimits.maxEncodedDraftByteCount + 8_192
   private static let resultLimit = 256 * 1_024 * 1_024
 
@@ -232,6 +236,7 @@ struct SSHProfileExchange: Sendable {
     var current: Receipt
     if let initial { current = initial } else { current = try await call("status", ID(id: id)) }
     let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+    var pollAttempt = 0
     while true {
       guard current.id == id, current.received == received,
         current.size >= 0, current.size <= Self.resultLimit
@@ -240,21 +245,64 @@ struct SSHProfileExchange: Sendable {
       guard current.state == "running", ContinuousClock.now < deadline else {
         throw ServerServiceError.invalidResponse
       }
-      try await Task.sleep(for: .milliseconds(100))
+      let delay = Self.pollDelays[min(pollAttempt, Self.pollDelays.count - 1)]
+      pollAttempt += 1
+      try await Task.sleep(for: delay)
       current = try await call("status", ID(id: id))
     }
   }
 
   private func pages(_ receipt: Receipt, consume: (Data) throws -> Void) async throws {
-    var offset = 0
-    while offset < receipt.size {
-      let page: Page = try await call("page", PageRequest(id: receipt.id, offset: offset))
-      guard page.id == receipt.id, page.offset == offset, page.size == receipt.size,
-        page.data.count == min(Self.chunkSize, receipt.size - offset)
-      else { throw ServerServiceError.invalidResponse }
+    guard receipt.size > 0 else { return }
+    if receipt.size <= Self.chunkSize {
+      let page = try await fetchPage(receipt, offset: 0)
       try consume(page.data)
-      offset += page.data.count
+      return
     }
+    var offsets: [Int] = []
+    offsets.reserveCapacity((receipt.size + Self.chunkSize - 1) / Self.chunkSize)
+    for offset in stride(from: 0, to: receipt.size, by: Self.chunkSize) {
+      offsets.append(offset)
+    }
+    try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+      var nextLaunch = 0
+      var nextDeliver = 0
+      var buffered: [Int: Data] = [:]
+      while nextLaunch < min(Self.pagePipelineDepth, offsets.count) {
+        let index = nextLaunch
+        let offset = offsets[index]
+        nextLaunch += 1
+        group.addTask {
+          let page = try await fetchPage(receipt, offset: offset)
+          return (index, page.data)
+        }
+      }
+      while let (index, data) = try await group.next() {
+        buffered[index] = data
+        while let ready = buffered.removeValue(forKey: nextDeliver) {
+          try consume(ready)
+          nextDeliver += 1
+          if nextLaunch < offsets.count {
+            let launchIndex = nextLaunch
+            let offset = offsets[launchIndex]
+            nextLaunch += 1
+            group.addTask {
+              let page = try await fetchPage(receipt, offset: offset)
+              return (launchIndex, page.data)
+            }
+          }
+        }
+      }
+      guard nextDeliver == offsets.count else { throw ServerServiceError.invalidResponse }
+    }
+  }
+
+  private func fetchPage(_ receipt: Receipt, offset: Int) async throws -> Page {
+    let page: Page = try await call("page", PageRequest(id: receipt.id, offset: offset))
+    guard page.id == receipt.id, page.offset == offset, page.size == receipt.size,
+      page.data.count == min(Self.chunkSize, receipt.size - offset)
+    else { throw ServerServiceError.invalidResponse }
+    return page
   }
 
   func release(_ id: String) async {

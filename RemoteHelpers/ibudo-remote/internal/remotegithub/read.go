@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"strings"
 	"time"
 
@@ -22,6 +23,15 @@ type ReadRequest struct {
 	FullRef    string `json:"fullRef,omitempty"`
 	Field      string `json:"field,omitempty"`
 	Query      string `json:"query,omitempty"`
+	// BaseRef hints the pull request's base branch for github.pr.mergeAuthority, so the
+	// branch rules are read alongside the pull request instead of after it.
+	BaseRef string `json:"baseRef,omitempty"`
+	// Numbers lists the pull requests of github.pr.checksBatch.
+	Numbers []int32 `json:"numbers,omitempty"`
+	// AvatarURL is the allowlisted avatar image URL for github.pr.avatar.
+	AvatarURL string `json:"avatarUrl,omitempty"`
+	// Commits lists the 40-char commit OIDs of github.pr.commitAvatars.
+	Commits []string `json:"commits,omitempty"`
 }
 
 type ReadResult struct {
@@ -47,8 +57,31 @@ var listStates = map[string][]string{
 }
 
 func (r ReadRequest) valid(method string) bool {
+	numbers := r.Numbers
+	r.Numbers = nil
+	if method != "github.pr.checksBatch" && numbers != nil {
+		return false
+	}
+	commits := r.Commits
+	r.Commits = nil
+	if method != "github.pr.commitAvatars" && commits != nil {
+		return false
+	}
 	args := ReadRequest{Root: r.Root, Repository: r.Repository}
 	switch method {
+	case "github.pr.checksBatch":
+		if !validChecksNumbers(numbers) {
+			return false
+		}
+	case "github.pr.avatar":
+		if r.AvatarURL == "" || len(r.AvatarURL) > 4096 {
+			return false
+		}
+		args.AvatarURL = r.AvatarURL
+	case "github.pr.commitAvatars":
+		if !validCommitOIDs(commits) {
+			return false
+		}
 	case "github.pr.repository":
 	case "github.pr.list":
 		if listStates[r.Filter] == nil || r.Selection != "repository" && r.Selection != "currentBranch" {
@@ -60,6 +93,12 @@ func (r ReadRequest) valid(method string) bool {
 			return false
 		}
 		args.Number = r.Number
+		if method == "github.pr.mergeAuthority" && r.BaseRef != "" {
+			if !headRef("refs/heads/" + r.BaseRef) {
+				return false
+			}
+			args.BaseRef = r.BaseRef
+		}
 		if method == "github.pr.checks" && len(r.Cursor) <= 4096 {
 			args.Cursor = r.Cursor
 		}
@@ -77,7 +116,7 @@ func (r ReadRequest) valid(method string) bool {
 	default:
 		return false
 	}
-	return args == r
+	return reflect.DeepEqual(args, r)
 }
 
 func (s *Service) Read(ctx context.Context, method string, request ReadRequest) (ReadResult, string) {
@@ -89,17 +128,13 @@ func (s *Service) Read(ctx context.Context, method string, request ReadRequest) 
 	if !s.git.ValidateCheckoutBinding(ctx, request.Repository, request.Root) {
 		return ReadResult{}, readFailure(ctx, "invalid_repository")
 	}
-	env, err := s.ownerEnvironment(ctx, request.Root)
-	if err != nil {
-		return ReadResult{}, readFailure(ctx, "environmentUnavailable")
-	}
-	w := &workflow{root: request.Root, repository: request.Repository, environment: env, tokens: map[string]string{}}
-	remotes, base, code := s.readRepositories(ctx, w)
+	shared, code := s.readContext(ctx, request)
 	if code != "" {
 		return ReadResult{}, readFailure(ctx, code)
 	}
-	result := ReadResult{Repository: base}
-	if code = s.readPR(ctx, w, method, request, remotes, &result); code != "" {
+	result := ReadResult{Repository: shared.base}
+	if code = s.readPR(ctx, shared.w, method, request, shared.remotes, &result); code != "" {
+		s.evictStale(request, shared, code)
 		return ReadResult{}, readFailure(ctx, code)
 	}
 	return result, ""
@@ -146,6 +181,7 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 		return "malformedOutput"
 	}
 	if !strings.EqualFold(identity.Repository.NameWithOwner, repo.NameWithOwner) {
+		s.invalidate(w)
 		return "repositoryUnresolved"
 	}
 	if json.Unmarshal(envelope.Data, output) != nil {

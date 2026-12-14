@@ -5,13 +5,34 @@ package vt
 #include <stdlib.h>
 #include <unistd.h>
 // terminal_ctx is the terminal's userdata: the reply PTY and the Go handle of its Emulator.
-typedef struct { int fd; uintptr_t handle; } terminal_ctx;
+// The dirty flags are set by the title, working directory and reset callbacks, so a flood of
+// output costs no string copies until the program actually changes one of them.
+typedef struct { int fd; uintptr_t handle; int async_replies; int title_dirty; int pwd_dirty; } terminal_ctx;
 extern void goProgramStatus(uintptr_t handle, GhosttyTerminalProgramStatus *report);
 extern void goPromptStart(uintptr_t handle);
+extern void goReply(uintptr_t handle, uint8_t *data, size_t len);
 static void reply(GhosttyTerminal t, void *ctx, const uint8_t *data, size_t len) {
-    int fd = ((terminal_ctx *)ctx)->fd;
+    terminal_ctx *c = (terminal_ctx *)ctx;
+    // With a reply writer the Go side queues the bytes, so a full PTY never stalls the terminal lock.
+    if (c->async_replies) { goReply(c->handle, (uint8_t *)data, len); return; }
+    int fd = c->fd;
     // The PTY is the sole reply destination, even while no viewer is attached.
     while (len) { ssize_t n = write(fd, data, len); if (n <= 0) break; data += n; len -= n; }
+}
+static void title_changed(GhosttyTerminal t, void *ctx) { ((terminal_ctx *)ctx)->title_dirty = 1; }
+static void pwd_changed(GhosttyTerminal t, void *ctx) { ((terminal_ctx *)ctx)->pwd_dirty = 1; }
+// A full reset clears both without calling their callbacks.
+static void terminal_reset(GhosttyTerminal t, void *ctx) {
+    ((terminal_ctx *)ctx)->title_dirty = 1;
+    ((terminal_ctx *)ctx)->pwd_dirty = 1;
+}
+extern bool goSnapshotWrite(void *userdata, uint8_t *data, size_t len);
+static bool snapshot_write(void *userdata, const uint8_t *data, size_t len) {
+    return goSnapshotWrite(userdata, (uint8_t *)data, len);
+}
+static int snapshot_stream(GhosttyFormatter f, uintptr_t sink) {
+    GhosttyWriter writer = {.write = snapshot_write, .userdata = (void *)sink};
+    return ghostty_formatter_format(f, writer);
 }
 static bool query_size(GhosttyTerminal t, void *ctx, GhosttySizeReportSize *size) {
     *size = (GhosttySizeReportSize){0};
@@ -51,6 +72,9 @@ static GhosttyTerminal new_terminal(int cols, int rows, terminal_ctx *ctx, size_
     }
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, ctx);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reply);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, title_changed);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_PWD_CHANGED, pwd_changed);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_RESET, terminal_reset);
     // Setting the program status callback makes the terminal answer OSC 7501 support probes.
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, program_status);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, semantic_prompt);
@@ -101,10 +125,12 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"runtime/cgo"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 )
 
@@ -113,6 +139,69 @@ type Emulator struct {
 	ctx      *C.terminal_ctx
 	handle   cgo.Handle
 	events   []StatusEvent
+	// snapshotHint is the size of the last snapshot, so the next one rarely regrows its buffer.
+	snapshotHint int
+
+	replyMu       sync.Mutex
+	replyWriter   io.Writer
+	pendingReply  []byte
+	replyDraining bool
+	replyClosed   bool
+}
+
+// SetReplyWriter sends terminal replies (device reports, query answers) through w from a
+// separate goroutine, in order, instead of writing the PTY while the caller holds the
+// terminal lock. Without one, replies are written synchronously to the PTY descriptor.
+func (e *Emulator) SetReplyWriter(w io.Writer) {
+	e.replyMu.Lock()
+	e.replyWriter = w
+	e.replyMu.Unlock()
+	e.ctx.async_replies = 1
+}
+
+//export goReply
+func goReply(handle C.uintptr_t, data *C.uint8_t, length C.size_t) {
+	e := cgo.Handle(handle).Value().(*Emulator)
+	e.replyMu.Lock()
+	defer e.replyMu.Unlock()
+	if e.replyClosed || e.replyWriter == nil {
+		return
+	}
+	e.pendingReply = append(e.pendingReply, unsafe.Slice((*byte)(unsafe.Pointer(data)), int(length))...)
+	if !e.replyDraining {
+		e.replyDraining = true
+		go e.drainReplies()
+	}
+}
+
+// drainReplies is the only writer while replyDraining is set, which keeps replies ordered.
+func (e *Emulator) drainReplies() {
+	for {
+		e.replyMu.Lock()
+		batch, writer := e.pendingReply, e.replyWriter
+		e.pendingReply = nil
+		if len(batch) == 0 || e.replyClosed {
+			e.pendingReply, e.replyDraining = nil, false
+			e.replyMu.Unlock()
+			return
+		}
+		e.replyMu.Unlock()
+		for len(batch) > 0 {
+			n, err := writer.Write(batch)
+			if err != nil && n <= 0 {
+				break
+			}
+			batch = batch[n:]
+		}
+	}
+}
+
+// TakeMetadataChanges reports whether the title or working directory may have changed since the
+// last call. The caller holds the terminal lock, as for Write.
+func (e *Emulator) TakeMetadataChanges() (title, pwd bool) {
+	title, pwd = e.ctx.title_dirty != 0, e.ctx.pwd_dirty != 0
+	e.ctx.title_dirty, e.ctx.pwd_dirty = 0, 0
+	return title, pwd
 }
 
 // defaultScrollbackLimit is Ghostty's default scrollback-limit, in bytes.
@@ -129,7 +218,10 @@ func NewWithScrollback(cols, rows, fd int, scrollbackLimit uint64, scrollbackLim
 	if scrollbackLimitLines != nil {
 		lines = C.size_t(*scrollbackLimitLines)
 	}
-	ctx := (*C.terminal_ctx)(C.malloc(C.sizeof_terminal_ctx))
+	ctx := (*C.terminal_ctx)(C.calloc(1, C.sizeof_terminal_ctx))
+	if ctx == nil {
+		return nil, fmt.Errorf("Ghostty context allocation failed")
+	}
 	ctx.fd = C.int(fd)
 	t := C.new_terminal(C.int(cols), C.int(rows), ctx, C.size_t(scrollbackLimit), lines)
 	if t == nil {
@@ -155,16 +247,36 @@ func (e *Emulator) Snapshot() ([]byte, error) {
 	return e.SnapshotWithLimit(math.MaxInt)
 }
 
+// snapshotSink collects the formatter's output in one pass, stopping at its budget.
+type snapshotSink struct {
+	buf      []byte
+	budget   int
+	overflow bool
+}
+
+//export goSnapshotWrite
+func goSnapshotWrite(userdata unsafe.Pointer, data *C.uint8_t, length C.size_t) C.bool {
+	sink := cgo.Handle(uintptr(userdata)).Value().(*snapshotSink)
+	n := int(length)
+	if n > sink.budget-len(sink.buf) {
+		sink.overflow = true
+		return false
+	}
+	if need := len(sink.buf) + n; need > cap(sink.buf) {
+		grown := make([]byte, len(sink.buf), max(need, 2*cap(sink.buf)))
+		copy(grown, sink.buf)
+		sink.buf = grown
+	}
+	sink.buf = append(sink.buf, unsafe.Slice((*byte)(unsafe.Pointer(data)), n)...)
+	return true
+}
+
 func (e *Emulator) SnapshotWithLimit(maxBytes int) ([]byte, error) {
 	var formatter C.GhosttyFormatter
 	if r := C.snapshot_formatter(e.terminal, &formatter, 0); r != C.GHOSTTY_SUCCESS {
 		return nil, fmt.Errorf("Ghostty formatter: %d", r)
 	}
 	defer C.ghostty_formatter_free(formatter)
-	var n C.size_t
-	if r := C.ghostty_formatter_format_buf(formatter, nil, 0, &n); r != C.GHOSTTY_SUCCESS && r != C.GHOSTTY_OUT_OF_SPACE {
-		return nil, fmt.Errorf("Ghostty formatter size: %d", r)
-	}
 	// RIS clears the viewer's previous parser state before canonical reconstruction.
 	// The replay carries only what the program set; the viewer keeps its own theme.
 	// Synchronized output keeps the viewer from drawing the reset before the cells arrive.
@@ -193,28 +305,30 @@ func (e *Emulator) SnapshotWithLimit(maxBytes int) ([]byte, error) {
 		return nil, fmt.Errorf("Ghostty continuation unavailable: %d", r)
 	}
 	defer C.ghostty_free(nil, continuation, length)
-	// Size first, then write directly into Go storage. Native growable buffers
-	// leave empty malloc regions resident after large snapshots on macOS.
-	size := len(prefix) + int(n) + len(syncEnd) + len(titleSequence) + int(length)
-	if size > maxBytes {
+	// One formatter pass writes straight into Go storage, bounded by what the frame may still hold.
+	// Native growable buffers leave empty malloc regions resident after large snapshots on macOS.
+	tail := len(syncEnd) + len(titleSequence) + int(length)
+	budget := maxBytes - tail
+	if budget < len(prefix) {
 		return nil, ErrSnapshotTooLarge
 	}
-	result := make([]byte, size)
-	offset := copy(result, prefix)
-	if n > 0 {
-		var written C.size_t
-		if r := C.ghostty_formatter_format_buf(formatter, (*C.uint8_t)(unsafe.Pointer(&result[offset])), n, &written); r != C.GHOSTTY_SUCCESS {
-			return nil, fmt.Errorf("Ghostty formatter output: %d", r)
-		}
-		if written != n {
-			return nil, fmt.Errorf("Ghostty formatter size changed: %d != %d", written, n)
-		}
-		offset += int(written)
+	sink := &snapshotSink{buf: make([]byte, 0, max(e.snapshotHint, 4096)), budget: budget}
+	sink.buf = append(sink.buf, prefix...)
+	handle := cgo.NewHandle(sink)
+	r := C.snapshot_stream(formatter, C.uintptr_t(handle))
+	handle.Delete()
+	if sink.overflow {
+		return nil, ErrSnapshotTooLarge
 	}
-	offset += copy(result[offset:], syncEnd)
-	offset += copy(result[offset:], titleSequence)
-	offset += copy(result[offset:], unsafe.Slice((*byte)(unsafe.Pointer(continuation)), int(length)))
-	return result[:offset], nil
+	if r != C.GHOSTTY_SUCCESS {
+		return nil, fmt.Errorf("Ghostty formatter output: %d", r)
+	}
+	result := sink.buf
+	result = append(result, syncEnd...)
+	result = append(result, titleSequence...)
+	result = append(result, unsafe.Slice((*byte)(unsafe.Pointer(continuation)), int(length))...)
+	e.snapshotHint = len(result) + len(result)/8
+	return result, nil
 }
 
 func (e *Emulator) synchronizedOutput() bool {
@@ -255,6 +369,9 @@ func (e *Emulator) Palette() Palette {
 }
 
 func (e *Emulator) Close() {
+	e.replyMu.Lock()
+	e.replyClosed, e.pendingReply = true, nil
+	e.replyMu.Unlock()
 	C.ghostty_terminal_free(e.terminal)
 	e.handle.Delete()
 	C.free(unsafe.Pointer(e.ctx))
