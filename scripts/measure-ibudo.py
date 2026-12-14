@@ -30,7 +30,8 @@ import sys
 import tempfile
 import time
 
-PREDICATE = 'subsystem == "com.ibudo.app" AND category == "timing"'
+# Test hosts (xctest) log the same lines, so only the app's own process counts.
+PREDICATE = 'subsystem == "com.ibudo.app" AND category == "timing" AND process BEGINSWITH "Ibudo"'
 FIELD = re.compile(r"(\w+)=(\S+)")
 
 
@@ -148,8 +149,11 @@ def cmd_stop(args):
     with open(os.path.join(directory, "timing.ndjson")) as f:
         for line in f:
             try:
-                message = json.loads(line)["eventMessage"]
+                entry = json.loads(line)
+                message = entry["eventMessage"]
             except (ValueError, KeyError, TypeError):
+                continue
+            if not os.path.basename(entry.get("processImagePath", "")).startswith("Ibudo"):
                 continue
             kind, _, rest = message.partition(" ")
             fields = dict(FIELD.findall(rest))
