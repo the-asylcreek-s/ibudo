@@ -64,6 +64,7 @@ extension IbudoRuntime {
           savedTerminalDirectories: sessionPersistenceCoordinator?.savedTerminalDirectories ?? [:],
           savedWorkspaceTabTitles: sessionPersistenceCoordinator?.savedWorkspaceTabTitles ?? [:])
         didChangePanes(removed: installed.removedPanes, inserted: installed.insertedPanes)
+        layoutChanges.fire()
         terminalRuntimeBootstrap.managedSSHRuntime?.rowsChanged()
       })
   }
@@ -91,6 +92,7 @@ extension IbudoRuntime {
           terminalRegistry: terminalRuntimeRegistry, isGraphActive: isDisplayed)
         guard case .applied(let result) = outcome else { return outcome }
         didChangePanes(removed: result.panes.removed, inserted: result.panes.inserted)
+        layoutChanges.fire()
         terminalRuntimeBootstrap.managedSSHRuntime?.rowsChanged()
         // Only a closed focused pane moves the keyboard; other remote changes must not steal it.
         if isDisplayed, let focused, result.panes.removed.contains(where: { $0.content.id == focused }) {

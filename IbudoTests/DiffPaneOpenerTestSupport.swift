@@ -18,6 +18,7 @@ final class DiffOpenDevice {
   var reply: Result<DiffOpenResult, Error>?
   var store: ((DiffPaneOpenRequest) -> DiffOpenResult?)?
   var isPresent: (PaneContentID, WorkspaceTabID) -> Bool = { _, _ in false }
+  let layoutChanges = LayoutChangeSignal()
   /// What a real Mac does after the opener recorded it.
   var onFocus: (PaneContentID, WorkspaceTabID) -> Void = { _, _ in }
   var onRegister: (PaneContentID, CapturedDiffUserReadIntent) -> Void = { _, _ in }
@@ -58,7 +59,7 @@ final class DiffOpenDevice {
         activated.append(file)
         onActivate(pane, file)
       },
-      paneWait: .milliseconds(300), pollInterval: .milliseconds(5))
+      layoutChanges: layoutChanges, paneWait: .milliseconds(300))
   }
 
   /// Plays the server over one workspace tab store: the diff pane for a state is created once and

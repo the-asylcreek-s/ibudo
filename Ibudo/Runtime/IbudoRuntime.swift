@@ -28,6 +28,8 @@ private final class SnippetsPresentationState {
 
 @MainActor
 final class IbudoRuntime {
+  /// Made with the launch foundation: the owner-side action handlers are built before this runtime.
+  let layoutChanges: LayoutChangeSignal
   let imagePasteWindows = NSHashTable<NSWindow>.weakObjects()
   var imagePasteOwner: SSHImagePasteOwner?
   var uploadActivityOwner: UploadActivityOwner?
@@ -328,6 +330,7 @@ final class IbudoRuntime {
   private let refreshSSHProfilePaneSnapshot: @MainActor () -> Void
   init(
     localServer: LocalServerService,
+    layoutChanges: LayoutChangeSignal,
     remoteDisplayed: OSAllocatedUnfairLock<Bool>,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
@@ -403,6 +406,7 @@ final class IbudoRuntime {
   ) {
     let terminalReference = TerminalToolRuntimeReference()
     self.localServer = localServer
+    self.layoutChanges = layoutChanges
     remoteServers = RemoteServersRuntime(client: localServer.client, displayedFlag: remoteDisplayed)
     self.configuration = configuration
     self.database = database

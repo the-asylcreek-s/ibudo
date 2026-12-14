@@ -41,6 +41,7 @@ final class PaneCreationTests: XCTestCase {
     var hasSender = true
     /// False answers the command without the pane ever arriving.
     var deliversPane = true
+    let layoutChanges = LayoutChangeSignal()
     private(set) lazy var dispatcher = makeDispatcher()
 
     var tab: WorkspaceTabID { store.selectedTabID }
@@ -54,8 +55,9 @@ final class PaneCreationTests: XCTestCase {
       let creation = PaneCreation(
         sender: { [unowned self] in hasSender ? send : nil },
         focusGuard: { [unowned self] _ in { [unowned self] in mayFocus } },
+        layoutChanges: layoutChanges,
         failed: { [unowned self] _, code in failures.append(code) },
-        paneWait: .milliseconds(300), pollInterval: .milliseconds(5))
+        paneWait: .milliseconds(300))
       let registry = try! ActionRegistry.builtIns(
         shellActions: .unavailable,
         workspaceTabActions: .storeBacked(store),
@@ -79,6 +81,7 @@ final class PaneCreationTests: XCTestCase {
         Task { @MainActor in
           try? await Task.sleep(for: .milliseconds(30))
           _ = store.createLocalTerminalPane(inheritingFrom: source, in: tab, paneID: newPane)
+          layoutChanges.fire()
         }
       }
       return newPane

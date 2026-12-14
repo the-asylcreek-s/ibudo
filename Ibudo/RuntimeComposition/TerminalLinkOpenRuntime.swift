@@ -45,9 +45,10 @@ struct TerminalLinkOpener {
   let focus: @MainActor (PaneContentID, WorkspaceTabID) -> Void
   /// A viewer must not open a path of the same name on its own disk.
   let fallsBackToExternal: Bool
+  /// The pane can arrive in a batch, a replay or a fresh snapshot; each fires this.
+  let layoutChanges: LayoutChangeSignal
   var failed: @MainActor (PaneContentID, String) -> Void = Self.logFailure
   var paneWait: Duration = .seconds(3)
-  var pollInterval: Duration = .milliseconds(20)
 
   /// False sends the link to the external opener.
   func open(_ text: String, in paneID: PaneContentID) async -> Bool {
@@ -100,8 +101,8 @@ struct TerminalLinkOpener {
 
     let preview = PaneContentID(opened.paneID)
     guard
-      await Self.waitForPane(
-        preview, in: source.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
+      await layoutChanges.wait(
+        timeout: paneWait, until: { isPresent(preview, source.tabID) })
     else {
       failed(paneID, "pane_not_arrived")
       GestureFailurePresenter.report("pane_not_arrived")
@@ -115,20 +116,6 @@ struct TerminalLinkOpener {
     focus(preview, source.tabID)
     LinkTiming.log("focus_claimed", since: claimStarted)
     return (true, true, "result=opened focus=1")
-  }
-
-  /// Tests the store itself. The reply and the batch that carries the pane leave the stream through
-  /// different consumers, and the pane can arrive in a batch, a replay or a fresh snapshot.
-  static func waitForPane(
-    _ paneID: PaneContentID, in tabID: WorkspaceTabID, timeout: Duration, poll: Duration,
-    isPresent: @MainActor (PaneContentID, WorkspaceTabID) -> Bool
-  ) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while !isPresent(paneID, tabID) {
-      guard ContinuousClock.now < deadline, (try? await Task.sleep(for: poll)) != nil
-      else { return false }
-    }
-    return true
   }
 
   static func reason(_ error: Error) -> String {
@@ -221,7 +208,7 @@ extension IbudoRuntime {
           paneID, tabID: tabID, context: context, reason: .paneFocusAction,
           scheduleFileWatchReconcile: false)
       },
-      fallsBackToExternal: true)
+      fallsBackToExternal: true, layoutChanges: layoutChanges)
     terminalRuntimeRegistry.bindOpenPathHandler { pane, text in
       await opener.open(text, in: pane)
     }
@@ -263,7 +250,7 @@ extension ForwardedWorkspaceGraph {
         self?.files.previews.requestReveal(line: line, in: paneID)
       },
       focus: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) },
-      fallsBackToExternal: false)
+      fallsBackToExternal: false, layoutChanges: layoutChanges)
     terminalRuntimeRegistry.bindOpenPathHandler { pane, text in
       await opener.open(text, in: pane)
     }

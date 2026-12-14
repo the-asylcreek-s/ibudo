@@ -15,6 +15,7 @@ import os
 /// Owns the workspace, layout stream and pane runtimes for one forwarded installation.
 @MainActor
 final class ForwardedWorkspaceGraph {
+  let layoutChanges = LayoutChangeSignal()
   static let unsupportedAction = ActionUnavailable(
     reason: "Not available in a remote workspace yet",
     diagnosticCode: "remote_workspace_unsupported")

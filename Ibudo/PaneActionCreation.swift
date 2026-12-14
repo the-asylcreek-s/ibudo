@@ -14,9 +14,9 @@ struct PaneCreation {
   let sender: @MainActor () -> Sender?
   /// Called at the action. The guard it returns is asked once the pane arrived.
   let focusGuard: @MainActor (WorkspaceTabID) -> TerminalLinkOpener.FocusGuard
+  let layoutChanges: LayoutChangeSignal
   var failed: @MainActor (PaneContentID, String) -> Void = TerminalLinkOpener.logFailure
   var paneWait: Duration = .seconds(3)
-  var pollInterval: Duration = .milliseconds(20)
 
   /// The sender of a stream's command channel.
   static func sender(for commands: ServerSessionCommands?) -> Sender? {
@@ -109,10 +109,9 @@ extension PaneActionHandlers {
       return .unavailable(unavailable(TerminalLinkOpener.reason(error)))
     }
     guard
-      await TerminalLinkOpener.waitForPane(
-        created, in: request.tabID, timeout: request.creation.paneWait,
-        poll: request.creation.pollInterval,
-        isPresent: { paneRecord($0, in: $1, store: store) != nil })
+      await request.creation.layoutChanges.wait(
+        timeout: request.creation.paneWait,
+        until: { paneRecord(created, in: request.tabID, store: store) != nil })
     else { return .unavailable(unavailable("pane_not_arrived")) }
     // The receipt names the pane, so a caller need not guess it from what changed in the tab.
     let receipt = ActionDispatchResult.succeeded(
