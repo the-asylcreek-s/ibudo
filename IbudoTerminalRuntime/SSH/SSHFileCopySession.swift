@@ -203,7 +203,6 @@ extension TerminalRuntimeRegistry {
 
 extension SSHCapturedUploadSession {
   func refersToSameHost(as other: Self) -> Bool {
-    if let connection, connection === other.connection { return true }
     if let managedResource, managedResource == other.managedResource { return true }
     switch (launchIdentity, other.launchIdentity) {
     case (.profile(_, _, let lhs), .profile(_, _, let rhs)):

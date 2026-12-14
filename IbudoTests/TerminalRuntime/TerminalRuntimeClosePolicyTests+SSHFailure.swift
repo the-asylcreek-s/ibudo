@@ -21,24 +21,17 @@ extension TerminalRuntimeClosePolicyTests {
               prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
         }
         try Self.prepareSavedSSHPane(in: runtime)
-        adapter.emitSSHExecSucceeded("pane-1")
         let registry = runtime.terminalRuntimeRegistry
         let host = registry.hostView(for: "pane-1")
         let destroyedBeforeExit = adapter.destroyedPaneContentIDs
         let paneIDs = runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id)
-        let report = TerminalProcessExitReport.ghosttyChildExited(
-          code: 255, runtimeMilliseconds: 79000)
 
-        adapter.emitProcessExit("pane-1", report: report)
-        adapter.emitProcessExit("pane-1", report: report)
-        adapter.emitProcessExit(
-          "pane-1", report: .unknown(source: .ghosttyCloseWithoutExitMetadata))
+        try registry.applyManagedSSHStateForTesting("disconnected", for: "pane-1", exitCode: 255)
 
         XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), paneIDs)
         XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit)
         XCTAssertTrue(registry.hostView(for: "pane-1") === host)
         XCTAssertEqual(registry.sshProcessSnapshot(for: "pane-1")?.state, .exited)
-        XCTAssertEqual(registry.debugSnapshot(for: "pane-1")?.lastProcessExitStatus, report.status)
         let pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
         XCTAssertEqual(pane.sshTerminalContext?.processState, .exited)
         XCTAssertNil(pane.sshTerminalContext?.reportedRemoteCWD)
@@ -57,6 +50,7 @@ extension TerminalRuntimeClosePolicyTests {
       fallbackTitle: "Saved SSH")
     runtime.terminalRuntimeRegistry.destroy("pane-1")
     _ = runtime.workspaceTabStore.replacePaneContent("pane-1", with: pane, in: "tab-1")
-    runtime.terminalRuntimeBootstrap.prepare(pane, in: "tab-1")
+    try runtime.terminalRuntimeRegistry.prepareManagedSSHPaneForTesting(
+      pane, in: "tab-1", state: "connected")
   }
 }

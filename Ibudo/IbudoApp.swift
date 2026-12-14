@@ -442,11 +442,6 @@ struct IbudoApp: App {
         runtime?.focusTransitionCoordinator.bindMainWindow(window)
         runtime?.terminalRuntimeRegistry.bindMainWindow(window)
         runtime?.bindBrowserMainWindow(window)
-        #if DEBUG
-          if let runtime {
-            SSHSecretInsertionUIEvidenceHarness.activate(runtime: runtime, window: window)
-          }
-        #endif
         window.title = WindowAppearancePlan.default.title
         windowAppearanceController.apply(to: window)
         ThemeState.shared.syncApplicationAppearance()

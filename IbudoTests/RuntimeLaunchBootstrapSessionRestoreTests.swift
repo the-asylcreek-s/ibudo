@@ -17,7 +17,6 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     savedRows: SessionRowSnapshot? = nil,
     planOverride: SessionRestorePlan? = nil,
     failedTerminalPaneIDs: Set<PaneContentID> = [],
-    failedSSHTerminalPaneIDs: Set<PaneContentID> = [],
     terminalMetadataSignalsDuringPrepare: [TerminalMetadataSignal] = [],
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
@@ -34,7 +33,6 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     let plan = planOverride ?? plannedRestore
     let adapter = RecordingSessionRestoreTerminalAdapter()
     adapter.failedPaneIDs = failedTerminalPaneIDs
-    adapter.failedSSHPaneIDs = failedSSHTerminalPaneIDs
     adapter.metadataSignalsDuringPrepare = terminalMetadataSignalsDuringPrepare
     let scheduler = TestSessionPersistenceScheduler()
     let traceLines = SessionRestoreTraceLineSink()
@@ -346,15 +344,13 @@ struct SessionRestoreHarness {
 
 @MainActor
 final class RecordingSessionRestoreTerminalAdapter: TerminalRuntimeAdapter,
-  TerminalMetadataReportingAdapter, SSHTerminalRuntimeAdapter
+  TerminalMetadataReportingAdapter
 {
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
-  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var focusedPaneIDs: [PaneContentID] = []
   private var handles: Set<PaneContentID> = []
   private var environmentKeys: [PaneContentID: [String]] = [:]
   var failedPaneIDs = Set<PaneContentID>()
-  var failedSSHPaneIDs = Set<PaneContentID>()
   var metadataHandler: TerminalMetadataHandler?
   var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
 
@@ -373,21 +369,6 @@ final class RecordingSessionRestoreTerminalAdapter: TerminalRuntimeAdapter,
         )
       )
     }
-    return .running(request.paneContentID)
-  }
-
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    sshPrepareRequests.append(request)
-    if failedSSHPaneIDs.contains(request.paneContentID) {
-      return .failed(
-        TerminalRuntimeFailure(
-          code: .terminalRuntimeUnavailable,
-          paneContentID: request.paneContentID
-        )
-      )
-    }
-    handles.insert(request.paneContentID)
-    environmentKeys[request.paneContentID] = request.environment.keys.sorted()
     return .running(request.paneContentID)
   }
 

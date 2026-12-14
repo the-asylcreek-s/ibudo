@@ -107,11 +107,6 @@ final class GhosttyTerminalHandle {
   var localServerSession: LocalServerTerminalSession?
   var managedSSHResource: ServerSSHConnectionResource?
   var managedSSHProcessGeneration: SSHProcessGeneration?
-  var pendingSSHLaunch: GhosttyPendingSSHLaunch?
-  var sshSession: HostManagedSSHTerminalSession?
-  var sshSessionBox: HostManagedSSHTerminalSessionBox?
-  var sshOutputBridge: SSHTerminalOutputReceiving?
-  let sshProcessGeneration: SSHProcessGeneration?
 
   init(
     paneContentID: PaneContentID,
@@ -121,9 +116,7 @@ final class GhosttyTerminalHandle {
     effectiveConfiguration: EffectiveTerminalConfiguration,
     view: TerminalView,
     viewState: TerminalViewState,
-    surfaceReadiness: GhosttySurfaceReadinessState,
-    sshSession: HostManagedSSHTerminalSession? = nil,
-    pendingSSHLaunch: GhosttyPendingSSHLaunch? = nil
+    surfaceReadiness: GhosttySurfaceReadinessState
   ) {
     self.paneContentID = paneContentID
     self.requestedCWD = requestedCWD
@@ -133,11 +126,6 @@ final class GhosttyTerminalHandle {
     self.view = view
     self.viewState = viewState
     self.surfaceReadiness = surfaceReadiness
-    self.sshSession = sshSession
-    self.pendingSSHLaunch = pendingSSHLaunch
-    sshProcessGeneration = pendingSSHLaunch?.request.generation
-    sshSessionBox = pendingSSHLaunch?.sessionBox
-    sshOutputBridge = pendingSSHLaunch?.outputBridge
   }
 
   var isLive: Bool {
@@ -171,10 +159,6 @@ final class GhosttyTerminalHandle {
     didEmitProcessExit = true
     localServerSession?.retire()
     localServerSession = nil
-    closeSSHSessionIfNeeded()
-    pendingSSHLaunch = nil
-    sshOutputBridge = nil
-    sshSessionBox = nil
     state = .destroyed
     stateBeforeClose = nil
     viewState.onClose = nil
@@ -182,58 +166,5 @@ final class GhosttyTerminalHandle {
     view.controller = nil
     view.setSurfaceVisible(false)
     delegate = nil
-  }
-
-  func closeSSHSessionIfNeeded() {
-    guard let session = sshSession else {
-      return
-    }
-
-    sshSession = nil
-    sshSessionBox?.clearSession()
-    session.close()
-  }
-
-  func clearSSHSessionAfterExit() {
-    sshSession = nil
-    sshSessionBox?.clearSession()
-  }
-}
-
-struct GhosttyPendingSSHLaunch {
-  var request: SSHTerminalLaunchRequest
-  var terminalSession: InMemoryTerminalSession
-  var outputBridge: SSHTerminalOutputReceiving
-  var sessionBox: HostManagedSSHTerminalSessionBox
-}
-
-final class HostManagedSSHTerminalSessionBox: @unchecked Sendable {
-  private let lock = NSLock()
-  private var session: HostManagedSSHTerminalSession?
-
-  func setSession(_ session: HostManagedSSHTerminalSession) {
-    lock.lock()
-    self.session = session
-    lock.unlock()
-  }
-
-  func clearSession() {
-    lock.lock()
-    session = nil
-    lock.unlock()
-  }
-
-  func write(_ data: Data) {
-    lock.lock()
-    let session = session
-    lock.unlock()
-    session?.write(data)
-  }
-
-  func resize(_ viewport: InMemoryTerminalViewport) {
-    lock.lock()
-    let session = session
-    lock.unlock()
-    session?.resize(viewport)
   }
 }

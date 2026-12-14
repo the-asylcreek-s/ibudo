@@ -1,4 +1,4 @@
-import IbudoCore
+@_spi(SSHCapabilityLifecycle) import IbudoCore
 import Testing
 
 @testable import IbudoTerminalRuntime
@@ -6,127 +6,82 @@ import Testing
 @MainActor
 struct TerminalRuntimeRegistrySSHCapabilityLifecycleTests {
   @Test func acceptedSSHLaunchStartsCapabilityAndReplacementEndsOldGenerationFirst() throws {
-    let adapter = RecordingProcessEvidenceSSHTerminalRuntimeAdapter()
-    let capabilityRuntime = RecordingSSHRemoteCapabilityRuntime()
-    let registry = TerminalRuntimeRegistry(
-      adapter: adapter,
-      sshRemoteCapabilityRuntime: capabilityRuntime
-    )
-    let request = sshLaunchRequest(paneContentID: "ssh-capability-replacement")
+    let registry = TerminalRuntimeRegistry(adapter: RecordingManagedSSHTerminalRuntimeAdapter())
+    let request = managedSSHRequest(paneContentID: "ssh-capability-replacement")
+    let replacement = managedSSHRequest(
+      paneContentID: request.paneContentID, generation: "generation-2")
 
-    _ = registry.prepareSSHTerminal(request)
+    _ = registry.prepareManagedSSHTerminal(request)
     let firstGeneration = try #require(
-      registry.sshRemoteCapabilitySnapshot(
-        for: request.paneContentID
-      )?.generation)
+      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.generation)
+    #expect(!firstGeneration.isEnded)
     registry.destroy(request.paneContentID)
-    _ = registry.prepareSSHTerminal(request)
+    #expect(firstGeneration.isEnded)
+    _ = registry.prepareManagedSSHTerminal(replacement)
     let secondGeneration = try #require(
-      registry.sshRemoteCapabilitySnapshot(
-        for: request.paneContentID
-      )?.generation)
+      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.generation)
 
     #expect(firstGeneration != secondGeneration)
-    #expect(capabilityRuntime.events.count == 3)
-    #expect(capabilityRuntime.events[0] == .started(firstGeneration))
-    #expect(capabilityRuntime.events[1] == .ended(firstGeneration))
-    #expect(capabilityRuntime.events[2] == .started(secondGeneration))
+    #expect(firstGeneration.isEnded)
+    #expect(!secondGeneration.isEnded)
   }
 
   @Test func terminalExitSynchronouslyEndsCapabilityWithoutChangingTerminalRouting() throws {
-    let adapter = RecordingProcessEvidenceSSHTerminalRuntimeAdapter()
-    let capabilityRuntime = RecordingSSHRemoteCapabilityRuntime()
-    let registry = TerminalRuntimeRegistry(
-      adapter: adapter,
-      sshRemoteCapabilityRuntime: capabilityRuntime
-    )
-    let request = sshLaunchRequest(paneContentID: "ssh-capability-exit")
+    let registry = TerminalRuntimeRegistry(adapter: RecordingManagedSSHTerminalRuntimeAdapter())
+    let request = managedSSHRequest(paneContentID: "ssh-capability-exit")
 
-    _ = registry.prepareSSHTerminal(request)
+    _ = registry.prepareManagedSSHTerminal(request)
     let generation = try #require(
-      registry.sshRemoteCapabilitySnapshot(
-        for: request.paneContentID
-      )?.generation)
+      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.generation)
     registry.processExited(
       request.paneContentID,
       status: TerminalProcessExitStatus.exited(code: 0)
     )
 
     #expect(registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.state == .ended)
-    #expect(capabilityRuntime.events.last == .ended(generation))
+    #expect(generation.isEnded)
     #expect(registry.debugSnapshot(for: request.paneContentID)?.state == .destroyed)
   }
 
-  @Test func staleCapabilityProjectionCannotReplaceCurrentGeneration() async throws {
-    let adapter = RecordingProcessEvidenceSSHTerminalRuntimeAdapter()
-    let capabilityRuntime = RecordingSSHRemoteCapabilityRuntime()
-    let registry = TerminalRuntimeRegistry(
-      adapter: adapter,
-      sshRemoteCapabilityRuntime: capabilityRuntime
-    )
-    let request = sshLaunchRequest(paneContentID: "ssh-capability-stale")
-
-    _ = registry.prepareSSHTerminal(request)
-    let firstStart = try #require(capabilityRuntime.starts.first)
-    let firstGeneration = firstStart.generation
-    capabilityRuntime.publish(
-      SSHRemoteCapabilitySnapshot(
-        paneContentID: request.paneContentID, generation: firstGeneration),
-      state: .ready
-    )
-    for _ in 0..<20 {
-      if registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.sessionID
-        == firstStart.sessionID
-      {
-        break
-      }
-      await Task.yield()
+  @Test func staleCapabilityProjectionCannotReplaceCurrentGeneration() throws {
+    let registry = TerminalRuntimeRegistry(adapter: RecordingManagedSSHTerminalRuntimeAdapter())
+    let request = managedSSHRequest(paneContentID: "ssh-capability-stale")
+    let replacement = managedSSHRequest(
+      paneContentID: request.paneContentID, generation: "generation-2")
+    func helper(_ sessionID: String) -> String {
+      """
+      ,"helper":{"generation":"helper","sessionID":"\(sessionID)","state":"ready",
+      "capabilities":["control","filesystem.transport"]}
+      """
     }
+
+    _ = registry.prepareManagedSSHTerminal(request)
+    try registry.applyManagedSSH("connected", for: request, helper: helper("session-first"))
+    let firstGeneration = try #require(
+      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.generation)
     #expect(
-      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.sessionID
-        == firstStart.sessionID)
+      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.sessionID == "session-first")
     registry.destroy(request.paneContentID)
     #expect(registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.sessionID == nil)
-    _ = registry.prepareSSHTerminal(request)
-    let secondStart = try #require(capabilityRuntime.starts.last)
-    let secondGeneration = secondStart.generation
+    _ = registry.prepareManagedSSHTerminal(replacement)
+    let secondGeneration = try #require(
+      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.generation)
 
-    capabilityRuntime.publish(
-      SSHRemoteCapabilitySnapshot(
-        paneContentID: request.paneContentID, generation: firstGeneration),
-      state: .ready
-    )
-    capabilityRuntime.publishEnded(firstGeneration)
+    try registry.applyManagedSSH("connected", for: request, helper: helper("session-first"))
 
+    #expect(firstGeneration != secondGeneration)
     #expect(
       registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.generation
         == secondGeneration)
     #expect(registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.state == .notStarted)
     #expect(registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.sessionID == nil)
 
-    capabilityRuntime.publish(
-      SSHRemoteCapabilitySnapshot(
-        paneContentID: request.paneContentID, generation: secondGeneration),
-      state: .ready
-    )
-    for _ in 0..<20 {
-      if registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.sessionID
-        == secondStart.sessionID
-      {
-        break
-      }
-      await Task.yield()
-    }
-    capabilityRuntime.publish(
-      SSHRemoteCapabilitySnapshot(
-        paneContentID: request.paneContentID, generation: firstGeneration),
-      state: .ready
-    )
-    capabilityRuntime.publishEnded(firstGeneration)
+    try registry.applyManagedSSH("connected", for: replacement, helper: helper("session-second"))
 
-    #expect(firstStart.sessionID != secondStart.sessionID)
     #expect(
-      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.sessionID
-        == secondStart.sessionID)
+      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.sessionID == "session-second")
+    #expect(
+      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.generation
+        == secondGeneration)
   }
 }

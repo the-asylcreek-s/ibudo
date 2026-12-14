@@ -353,13 +353,10 @@ extension RuntimeLaunchBootstrapTests {
 
 @MainActor
 private final class WorkspaceTabCloseOrderingTerminalAdapter: TerminalRuntimeAdapter,
-  TerminalClosePreflightingAdapter, TerminalChildTerminatingAdapter,
-  SSHTerminalRuntimeAdapter, SSHProcessEvidenceReportingAdapter
+  TerminalClosePreflightingAdapter, TerminalChildTerminatingAdapter
 {
-  var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   private var handles = Set<PaneContentID>()
   private var hosts: [PaneContentID: NSView] = [:]
-  private var sshGenerations: [PaneContentID: SSHProcessGeneration] = [:]
   private(set) var preflightedPaneContentIDs: [PaneContentID] = []
   private(set) var terminatedPaneContentIDs: [PaneContentID] = []
   private(set) var destroyedPaneContentIDs: [PaneContentID] = []
@@ -368,25 +365,10 @@ private final class WorkspaceTabCloseOrderingTerminalAdapter: TerminalRuntimeAda
   var onTerminatePane: ((PaneContentID) -> Void)?
   var closePrompts: [PaneContentID: ActionConfirmationPrompt] = [:]
   var notRunningPaneIDs = Set<PaneContentID>()
-  var automaticallyReportsSSHExecSuccess = true
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     handles.insert(request.paneContentID)
     return .running(request.paneContentID)
-  }
-
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    handles.insert(request.paneContentID)
-    sshGenerations[request.paneContentID] = request.generation
-    if automaticallyReportsSSHExecSuccess {
-      sshProcessEvidenceHandler?(request.paneContentID, request.generation, .execSucceeded)
-    }
-    return .running(request.paneContentID)
-  }
-
-  func reportSSHExecSucceeded(_ paneContentID: PaneContentID) {
-    guard let generation = sshGenerations[paneContentID] else { return }
-    sshProcessEvidenceHandler?(paneContentID, generation, .execSucceeded)
   }
 
   func hostView(for paneContentID: PaneContentID) -> NSView {

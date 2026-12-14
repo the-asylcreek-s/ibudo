@@ -397,9 +397,10 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       panePublications += 1
     }
 
-    try await SSHProfilesRuntimeIntegrationTests.connect(profile, in: runtime)
-    XCTAssertEqual(panePublications, 1)
-    let request = try XCTUnwrap(adapter.sshPrepareRequests.first)
+    let connected = try await SSHProfilesRuntimeIntegrationTests.connect(profile, in: runtime)
+    // The connection's first state may publish more than once; each later transition once.
+    XCTAssertGreaterThanOrEqual(panePublications, 1)
+    let connectPublications = panePublications
     try await waitForPaletteStartup(in: runtime)
     await runtime.waitForPendingCommandUsageWrites()
     runtime.commandPaletteController.open(
@@ -412,20 +413,16 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     }
     let baselineSearches = try readySearchCount()
 
-    adapter.startHostManagedSSH(for: request.paneContentID)
-    XCTAssertEqual(panePublications, 2)
+    try runtime.terminalRuntimeRegistry.applyManagedSSHStateForTesting(
+      "connected", for: connected.paneID)
+    XCTAssertEqual(panePublications, connectPublications + 1)
     XCTAssertEqual(try readySearchCount(), baselineSearches)
-    adapter.simulateSSHExit(
-      request.paneContentID,
-      report: .statusOnly(.exited(code: 42))
-    )
-    // The exit only marks the process: the server removes the pane, so the palette context
-    // stays as it is.
-    XCTAssertEqual(try readySearchCount(), baselineSearches)
+    try runtime.terminalRuntimeRegistry.applyManagedSSHStateForTesting(
+      "disconnected", for: connected.paneID, exitCode: 42)
     // Let any database reload the exit started finish before asserting there was none.
     await profileRuntime.waitForAllPendingLoadsForTesting()
 
-    XCTAssertEqual(panePublications, 3)
+    XCTAssertEqual(panePublications, connectPublications + 2)
     XCTAssertEqual(databasePublications, 0)
     XCTAssertEqual(loader.callCount, baselineLoads)
     withExtendedLifetime([databaseObservation, paneObservation]) {}

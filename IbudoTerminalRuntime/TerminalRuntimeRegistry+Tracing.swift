@@ -90,16 +90,6 @@ extension TerminalRuntimeRegistry {
     )
   }
 
-  internal func recordSSHRemoteCapabilityDiagnostic(
-    _ diagnosticEvent: SSHRemoteCapabilityDiagnosticEvent,
-    paneContentID: PaneContentID,
-    generation: SSHCapabilityConnectionGeneration
-  ) {
-    guard sshRemoteCapabilityGenerations[paneContentID] == generation else { return }
-    updateSSHStartupDiagnostic(diagnosticEvent, for: paneContentID)
-    recordSSHRemoteCapabilityDiagnosticTrace(diagnosticEvent, paneContentID: paneContentID)
-  }
-
   internal func recordSSHRemoteCWDTransition(
     paneContentID: PaneContentID,
     result: SSHRemoteCWDDiagnosticResult,

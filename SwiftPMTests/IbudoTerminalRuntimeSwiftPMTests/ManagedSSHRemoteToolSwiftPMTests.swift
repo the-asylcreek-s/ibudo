@@ -38,9 +38,8 @@ import Testing
     let profile = try SSHProfileEditableDraft(displayName: "fixture", address: "fixture.invalid")
       .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
     registry.sshRemoteCWDBindings[pane] = .init(
-      processGeneration: SSHProcessGeneration(), channel: nil,
-      launchIdentity: try SSHPaneLaunchIdentity(profile: profile), capabilityEnvironment: [:],
-      managedResource: resource)
+      processGeneration: SSHProcessGeneration(managed: resource),
+      launchIdentity: try SSHPaneLaunchIdentity(profile: profile), managedResource: resource)
     registry.sshRemoteCapabilityGenerations[pane] = generation
     let helper = try JSONDecoder().decode(
       ServerSSHHelperSnapshot.self,

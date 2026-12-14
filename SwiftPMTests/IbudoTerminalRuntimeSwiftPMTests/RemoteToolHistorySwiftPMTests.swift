@@ -29,18 +29,18 @@ import Testing
   }
 
   @MainActor @Test func actualGenerationEndAndReplacementRetainHistoryButClearActiveCounts() async throws {
-    let runtime = RecordingSSHRemoteCapabilityRuntime()
-    let registry = TerminalRuntimeRegistry(
-      adapter: RecordingProcessEvidenceSSHTerminalRuntimeAdapter(), sshRemoteCapabilityRuntime: runtime)
-    let request = sshLaunchRequest(paneContentID: "PRIVATE_OWNER")
-    _ = registry.prepareSSHTerminal(request)
-    let first = try #require(runtime.starts.first)
-    runtime.publish(SSHRemoteCapabilitySnapshot(paneContentID: request.paneContentID,
-      generation: first.generation), state: .ready)
-    for _ in 0..<20 {
-      if registry.activeRemoteCapabilityDiagnosticsCounts.helperSessions == 1 { break }
-      await Task.yield()
-    }
+    let registry = TerminalRuntimeRegistry(adapter: RecordingManagedSSHTerminalRuntimeAdapter())
+    let request = managedSSHRequest(paneContentID: "PRIVATE_OWNER")
+    let replacement = managedSSHRequest(paneContentID: request.paneContentID, generation: "generation-2")
+    _ = registry.prepareManagedSSHTerminal(request)
+    try registry.applyManagedSSH(
+      "connected", for: request,
+      helper: """
+        ,"helper":{"generation":"helper","sessionID":"session","state":"ready",
+        "capabilities":["control","filesystem.transport"]}
+        """)
+    let first = try #require(registry.sshRemoteCapabilitySnapshot(for: request.paneContentID))
+    #expect(first.state == .ready)
     #expect(registry.activeRemoteCapabilityDiagnosticsCounts.generations == 1)
     #expect(registry.activeRemoteCapabilityDiagnosticsCounts.helperSessions == 1)
     registry.processExited(request.paneContentID, status: .exited(code: 0))
@@ -50,8 +50,8 @@ import Testing
     #expect(registry.remoteToolDiagnostics.last?.reason == .owningEnded)
     let history = registry.remoteToolDiagnostics
 
-    _ = registry.prepareSSHTerminal(request)
-    let second = try #require(runtime.starts.last)
+    _ = registry.prepareManagedSSHTerminal(replacement)
+    let second = try #require(registry.sshRemoteCapabilitySnapshot(for: request.paneContentID))
     #expect(first.generation != second.generation)
     #expect(registry.activeRemoteCapabilityDiagnosticsCounts.generations == 1)
     #expect(registry.activeRemoteCapabilityDiagnosticsCounts.helperSessions == 0)

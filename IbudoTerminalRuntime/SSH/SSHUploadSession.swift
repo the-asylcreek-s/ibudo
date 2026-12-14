@@ -34,7 +34,6 @@ public struct SSHCapturedUploadSession: Sendable {
   }
   let processGeneration: SSHProcessGeneration
   let launchIdentity: SSHPaneLaunchIdentity
-  let connection: SSHOwnedConnection?
   var managedResource: ServerSSHConnectionResource? = nil
   let generation: SSHCapabilityConnectionGeneration
   let sessionID: String
@@ -47,7 +46,7 @@ extension TerminalRuntimeRegistry {
 
   public func uploadSessionOptions() -> [SSHUploadSessionOption] {
     sshRemoteCWDBindings.compactMap { pane, binding in
-      guard binding.managedResource != nil || binding.ownedConnection?.isClosed == false,
+      guard binding.managedResource != nil,
         entries[pane]?.state == .running,
         let process = sshProcessLifecycleStore.snapshot(for: pane),
         process.state == .running, process.generation == binding.processGeneration
@@ -73,20 +72,17 @@ extension TerminalRuntimeRegistry {
     else { throw SSHFileUploadError.helperUnavailable }
     return SSHCapturedUploadSession(
       option: option, processGeneration: binding.processGeneration,
-      launchIdentity: binding.launchIdentity, connection: binding.ownedConnection,
+      launchIdentity: binding.launchIdentity,
       managedResource: binding.managedResource, generation: generation,
       sessionID: sessionID)
   }
 
   public func validateUploadSession(_ session: SSHCapturedUploadSession) throws {
-    guard !session.generation.isEnded,
-      session.managedResource != nil || session.connection?.isClosed == false
-    else {
+    guard !session.generation.isEnded, session.managedResource != nil else {
       throw SSHFileUploadError.staleSession
     }
     let current = try captureUploadSession(session.option.paneContentID)
-    guard current.connection === session.connection,
-      current.managedResource == session.managedResource,
+    guard current.managedResource == session.managedResource,
       current.processGeneration == session.processGeneration,
       current.launchIdentity == session.launchIdentity, current.generation == session.generation,
       current.sessionID == session.sessionID

@@ -2,6 +2,10 @@ import Darwin
 import Foundation
 import IbudoCore
 
+struct SSHSessionLaunchError: Error, Equatable {
+  let code: SSHProcessLaunchFailureCode
+}
+
 final class SSHOwnedConnection: @unchecked Sendable, Equatable {
   let directoryURL: URL
   let socketPath: String

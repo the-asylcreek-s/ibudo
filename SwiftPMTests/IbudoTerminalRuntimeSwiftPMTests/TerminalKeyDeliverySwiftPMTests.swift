@@ -66,7 +66,7 @@ struct TerminalKeyDeliverySwiftPMTests {
       paneContentID = "terminal-ssh-key"
       chord = "up"
       event = TerminalKeyInputEvent(keyCode: 126)
-      _ = registry.prepareSSHTerminal(sshLaunchRequest(paneContentID: paneContentID))
+      _ = registry.prepareManagedSSHTerminal(managedSSHRequest(paneContentID: paneContentID))
     }
 
     let key = try #require(InputKeyStroke(chord))
@@ -157,23 +157,11 @@ struct TerminalKeyDeliverySwiftPMTests {
       requestedCWD: "/tmp/project"
     )
   }
-
-  private func sshLaunchRequest(
-    paneContentID: PaneContentID
-  ) -> SSHTerminalPreparationRequest {
-    SSHTerminalPreparationRequest(
-      workspaceTabID: "workspace",
-      paneContentID: paneContentID,
-      paneIndex: 0,
-      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
-      argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["ssh", "example.com"])
-    )
-  }
 }
 
 @MainActor
 private final class RecordingKeyDeliveryTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  SSHTerminalRuntimeAdapter,
+  ManagedSSHTerminalRuntimeAdapter,
   TerminalKeyInputDeliveringAdapter,
   TerminalClipboardPasteDeliveringAdapter
 {
@@ -184,7 +172,9 @@ private final class RecordingKeyDeliveryTerminalRuntimeAdapter: TerminalRuntimeA
     prepareResults[request.paneContentID] ?? .running(request.paneContentID)
   }
 
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation _: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
     prepareResults[request.paneContentID] ?? .running(request.paneContentID)
   }
 

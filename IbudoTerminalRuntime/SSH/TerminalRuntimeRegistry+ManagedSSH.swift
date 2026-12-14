@@ -11,24 +11,21 @@ extension TerminalRuntimeRegistry {
   @discardableResult
   public func retrySSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
     guard canRetrySSHRemoteCapability(for: paneContentID) else { return false }
-    if let resource = managedSSHResource(for: paneContentID), let retry = managedSSHHelperRetry {
-      Task { try? await retry(resource) }
-      return true
-    }
-    return replaceSSHRemoteCapability(for: paneContentID)
+    guard let resource = managedSSHResource(for: paneContentID), let retry = managedSSHHelperRetry
+    else { return false }
+    Task { try? await retry(resource) }
+    return true
   }
 
   public func canRetrySSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
     guard let snapshot = sshRemoteCapabilitySnapshots[paneContentID],
-      snapshot.state == .unavailable || snapshot.state == .degraded,
+      snapshot.state == .unavailable,
       let binding = sshRemoteCWDBindings[paneContentID],
+      binding.managedResource != nil, managedSSHHelperRetry != nil,
       let process = sshProcessLifecycleStore.snapshot(for: paneContentID),
       process.generation == binding.processGeneration,
       process.state == .launching || process.state == .running
     else { return false }
-    if binding.managedResource != nil {
-      return snapshot.state == .unavailable && managedSSHHelperRetry != nil
-    }
     return true
   }
 
@@ -65,8 +62,8 @@ extension TerminalRuntimeRegistry {
       workspaceTabID: request.workspaceTabID, isSSH: true)
     let generation = SSHProcessGeneration(managed: request.resource)
     let binding = SSHRemoteCWDProcessBinding(
-      processGeneration: generation, channel: nil, launchIdentity: request.launchIdentity,
-      capabilityEnvironment: [:], managedResource: request.resource)
+      processGeneration: generation, launchIdentity: request.launchIdentity,
+      managedResource: request.resource)
     sshRemoteCWDBindings[request.paneContentID] = binding
     let capability = UUID(uuidString: request.resource.generation)
       .map { SSHCapabilityConnectionGeneration(id: $0) } ?? SSHCapabilityConnectionGeneration()
@@ -93,11 +90,7 @@ extension TerminalRuntimeRegistry {
     return result
   }
 
-  public func clearManagedSSHProjection(
-    for paneContentID: PaneContentID,
-    reason: SSHStartupFailure = .remoteServicesUnavailable(nil)
-  ) {
-    applySSHStartupEvent(.stopped(reason), for: paneContentID)
+  public func clearManagedSSHProjection(for paneContentID: PaneContentID) {
     guard let generation = sshRemoteCapabilityGenerations[paneContentID] else { return }
     applySSHRemoteCapabilitySnapshot(
       SSHRemoteCapabilitySnapshot(paneContentID: paneContentID, generation: generation))

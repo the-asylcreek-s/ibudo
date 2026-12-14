@@ -80,7 +80,6 @@ final class SSHSecretInsertionRuntimeComposition {
       @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) -> Bool
     let retrieve: SSHSecretInsertionCoordinator.Retrieval
     let scheduler: SSHSecretRetrievalScheduler
-    let deliver: @MainActor (Data, PaneContentID, SSHProcessGeneration) -> SSHSecretDeliveryResult
     let prepareDelivery:
       @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async -> SSHSecretInsertionPreparedDelivery?
     let diagnostics: SSHSecretInsertionDiagnostics.Sink
@@ -107,14 +106,9 @@ final class SSHSecretInsertionRuntimeComposition {
         @escaping @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) -> Bool,
       retrieve: @escaping SSHSecretInsertionCoordinator.Retrieval,
       scheduler: SSHSecretRetrievalScheduler = .live,
-      deliver:
-        @escaping @MainActor (Data, PaneContentID, SSHProcessGeneration) ->
-        SSHSecretDeliveryResult,
       prepareDelivery:
-        (
-          @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async ->
-            SSHSecretInsertionPreparedDelivery?
-        )? = nil,
+        @escaping @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async ->
+        SSHSecretInsertionPreparedDelivery?,
       diagnostics: @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
       awaitPostRetrievalReadiness: @escaping @MainActor () async -> Bool = { true }
     ) {
@@ -129,12 +123,7 @@ final class SSHSecretInsertionRuntimeComposition {
       self.supportsDelivery = supportsDelivery
       self.retrieve = retrieve
       self.scheduler = scheduler
-      self.deliver = deliver
-      self.prepareDelivery =
-        prepareDelivery ?? { paneID, generation, _ in
-          SSHSecretInsertionPreparedDelivery(
-            deliver: { deliver($0, paneID, generation) }, cancel: {})
-        }
+      self.prepareDelivery = prepareDelivery
       self.diagnostics = diagnostics
       self.awaitPostRetrievalReadiness = awaitPostRetrievalReadiness
     }
@@ -424,41 +413,26 @@ extension SSHSecretInsertionRuntimeComposition {
             paneID: paneID, generation: generation, purpose: purpose)
         },
         retrieve: inputs.ssh.retrieveCredential,
-        deliver: { bytes, paneID, generation in
-          registry.deliverSSHSecret(
-            bytes,
-            to: paneID,
-            expectedGeneration: generation)
-        },
         prepareDelivery: { paneID, generation, purpose in
-          if registry.managedSSHResource(for: paneID) != nil {
-            guard let localBinding else { return nil }
-            return await SSHSecretInsertionPreparedDelivery.managed(
-              binding: localBinding,
-              registry: registry, paneID: paneID, generation: generation, purpose: purpose)
+          guard registry.managedSSHResource(for: paneID) != nil, let localBinding else {
+            return nil
           }
-          return SSHSecretInsertionPreparedDelivery(
-            deliver: { bytes in
-              registry.deliverSSHSecret(bytes, to: paneID, expectedGeneration: generation)
-            }, cancel: {})
+          return await SSHSecretInsertionPreparedDelivery.managed(
+            binding: localBinding,
+            registry: registry, paneID: paneID, generation: generation, purpose: purpose)
         },
         diagnostics: inputs.ssh.secretInsertionDiagnostics,
         awaitPostRetrievalReadiness: { await awaitApplicationReadiness() }))
   }
 
-  /// Managed panes accept a secret only in the owner state for that purpose;
-  /// in-app ssh processes accept it while running.
+  /// Managed panes accept a secret only in the owner state for that purpose.
   static func processState(
     registry: TerminalRuntimeRegistry, paneID: PaneContentID, purpose: SSHCredentialPurpose
   ) -> SSHSecretInsertionProcessState? {
     guard let process = registry.sshProcessSnapshot(for: paneID) else { return nil }
     let acceptsSecret =
-      if registry.managedSSHResource(for: paneID) != nil {
-        registry.managedSSHSecretResource(
-          to: paneID, expectedGeneration: process.generation, purpose: purpose) != nil
-      } else {
-        process.state == .running
-      }
+      registry.managedSSHSecretResource(
+        to: paneID, expectedGeneration: process.generation, purpose: purpose) != nil
     return SSHSecretInsertionProcessState(
       generation: process.generation, acceptsSecret: acceptsSecret)
   }
@@ -467,12 +441,10 @@ extension SSHSecretInsertionRuntimeComposition {
     registry: TerminalRuntimeRegistry, localOwner: ServerIdentity?, paneID: PaneContentID,
     generation: SSHProcessGeneration, purpose: SSHCredentialPurpose
   ) -> Bool {
-    if let resource = registry.managedSSHResource(for: paneID) {
-      return resource.owner == localOwner
-        && registry.managedSSHSecretResource(
-          to: paneID, expectedGeneration: generation, purpose: purpose) == resource
-    }
-    return registry.supportsSSHSecretDelivery(to: paneID, expectedGeneration: generation)
+    guard let resource = registry.managedSSHResource(for: paneID) else { return false }
+    return resource.owner == localOwner
+      && registry.managedSSHSecretResource(
+        to: paneID, expectedGeneration: generation, purpose: purpose) == resource
   }
 
   private static func awaitApplicationReadiness() async -> Bool {

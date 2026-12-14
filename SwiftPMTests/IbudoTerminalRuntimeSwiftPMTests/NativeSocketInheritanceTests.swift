@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import GhosttyTerminal
 import IbudoCore
 import IbudoServices
 import Testing
@@ -10,7 +9,7 @@ import Testing
 @MainActor
 struct NativeSocketInheritanceTests {
   @Test(arguments: [false, true])
-  func connectedPrivateSocketCannotBeUsedByForkedTerminal(service: Bool) async throws {
+  func connectedPrivateSocketIsCloseOnExec(service: Bool) async throws {
     let peer = try PrivateSocketPeer()
     let request: Task<Data, Error>?
     let viewer: LocalServerConnection?
@@ -35,36 +34,7 @@ struct NativeSocketInheritanceTests {
     setsockopt(accepted, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
     let privateFD = try #require(connectedSocket(to: peer.path))
     #expect(fcntl(privateFD, F_GETFD) & FD_CLOEXEC != 0)
-    let output = PrivateSocketOutput()
-    let bridge = BoundedSSHTerminalOutputBridge(deliver: {
-      output.append($0)
-      return true
-    })
-    let script = """
-      import socket, sys
-      try:
-          endpoint = socket.socket(fileno=int(sys.argv[1]))
-          inherited = endpoint.getpeername() == sys.argv[2]
-      except OSError:
-          inherited = False
-      print('PRIVATE_INHERITED' if inherited else 'PRIVATE_CLOSED', flush=True)
-      """
-    let launch = SSHTerminalLaunchRequest(
-      workspaceTabID: "inheritance-tab", paneContentID: "inheritance-pane", paneIndex: 0,
-      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.invalid"),
-      argv: SSHInvocation(
-        executable: "/usr/bin/python3", arguments: ["-c", script, String(privateFD), peer.path]),
-      generation: SSHProcessGeneration())
-    let terminal = try FoundationSSHTerminalSessionFactory().startSession(
-      for: launch, terminalSession: InMemoryTerminalSession(write: { _ in }, resize: { _ in }),
-      outputBridge: bridge, onExec: {}, onExit: { _ in })
-    defer { terminal.close() }
-    for _ in 0..<300 where !output.text.contains("PRIVATE_") {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(output.text.contains("PRIVATE_CLOSED"))
-    #expect(!output.text.contains("PRIVATE_INHERITED"))
-    // The parent's private connection still works after the child has executed.
+    // The private connection still carries traffic.
     if let viewer { viewer.send(["proof": "parent"]) }
     var bytes = [UInt8](repeating: 0, count: 512)
     #expect(read(accepted, &bytes, bytes.count) > 0)
@@ -92,13 +62,6 @@ struct NativeSocketInheritanceTests {
     }
     return nil
   }
-}
-
-private final class PrivateSocketOutput: @unchecked Sendable {
-  private let lock = NSLock()
-  private var bytes = Data()
-  var text: String { lock.withLock { String(decoding: bytes, as: UTF8.self) } }
-  func append(_ data: Data) { lock.withLock { bytes.append(data) } }
 }
 
 final class PrivateSocketPeer: Sendable {

@@ -133,66 +133,13 @@ extension TerminalRuntimeRegistry {
   internal func captureImagePaste(in pane: PaneContentID, pasteboard: NSPasteboard = .general)
     -> Bool
   {
-    if sshRemoteCWDBindings[pane]?.managedResource != nil {
-      return captureManagedImagePaste(in: pane, pasteboard: pasteboard)
-    }
-    guard let binding = sshRemoteCWDBindings[pane], let connection = binding.ownedConnection,
-      entries[pane]?.state == .running,
-      let process = sshProcessLifecycleStore.snapshot(for: pane),
-      process.generation == binding.processGeneration, process.state == .running
-    else { return false }
-    let origin = SSHImagePasteOrigin(
-      paneContentID: pane, processGeneration: process.generation,
-      workspaceTabID: entries[pane]?.workspaceTabID,
-      windowID: hostViews[pane]?.window.map { String($0.windowNumber) })
-    let image: SSHImagePasteImage
-    switch SSHImagePasteClipboard.capture(
-      pasteboard, canReadImage: imagePasteCoordinator.canCaptureImage(in: pane))
-    {
-    case .none:
-      return false
-    case .unsupported(let capturedMetadata):
-      imagePasteCoordinator.reject(origin: origin, clipboardMetadata: capturedMetadata)
-      return true
-    case .invalidImage(let capturedMetadata, let error):
-      imagePasteCoordinator.reject(origin: origin, clipboardMetadata: capturedMetadata, code: error.rawValue)
-      return true
-    case .invalidFiles(let capturedMetadata, let code):
-      imagePasteCoordinator.reject(origin: origin, clipboardMetadata: capturedMetadata, code: code)
-      return true
-    case .files(let files, let capturedMetadata):
-      enqueueFilePaste(
-        files, metadata: capturedMetadata, origin: origin,
-        connection: connection, environment: binding.capabilityEnvironment)
-      return true
-    case .image(let captured):
-      image = captured
-    }
-    let isCurrent: @MainActor () -> Bool = { [weak self] in
-      guard let self, self.entries[pane]?.state == .running,
-        self.sshRemoteCWDBindings[pane]?.ownedConnection === connection,
-        let current = self.sshProcessLifecycleStore.snapshot(for: pane)
-      else { return false }
-      return current.generation == origin.processGeneration && current.state == .running
-    }
-    imagePasteCoordinator.enqueue(.init(
-      origin: origin, byteCount: image.bytes.count, fileCount: 1, clipboardMetadata: image.metadata,
-      upload: { timestamp, _ in
-        let png = try await image.pngData(isCurrent: isCurrent)
-        return [try await SSHImagePasteTransfer.upload(
-          png, origin: origin, connection: connection,
-          environment: binding.capabilityEnvironment, timestamp: timestamp)]
-      },
-      cleanup: { _ in true }, isCurrent: isCurrent,
-      deliver: { [weak self] path in
-        self?.pasteText(path, to: pane).didDeliver == true
-      }))
-    return true
+    guard sshRemoteCWDBindings[pane]?.managedResource != nil else { return false }
+    return captureManagedImagePaste(in: pane, pasteboard: pasteboard)
   }
 
   internal func endSSHProcessRemoteCapability(for paneContentID: PaneContentID) {
     imagePasteCoordinator.cancel(paneContentID)
-    sshRemoteCWDBindings.removeValue(forKey: paneContentID)?.ownedConnection?.close()
+    sshRemoteCWDBindings.removeValue(forKey: paneContentID)
     endSSHRemoteCapability(for: paneContentID)
   }
 }

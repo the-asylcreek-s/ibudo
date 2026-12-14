@@ -141,9 +141,6 @@ final class IbudoAppLaunch {
     }
     let credentialService = ServerSSHCredentialService(
       client: service.client, owner: service.identity)
-    #if DEBUG
-      try await SSHSecretInsertionUIEvidenceHarness.prepareStorage(service: credentialService)
-    #endif
     // Open client.sqlite off @MainActor while theme resolution and owner policy publish run.
     let hostDBURL = hostDatabaseURL
     let databaseGeneration = status.databaseGeneration
@@ -285,29 +282,11 @@ final class IbudoAppLaunch {
       credentialService
       ?? ServerSSHCredentialService(client: localServer.client, owner: nil)
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
-    #if DEBUG
-      let runtimeConfiguration = SSHSecretInsertionUIEvidenceHarness.configuration(configuration)
-      let terminalRuntimeAdapterFactory: TerminalRuntimeAdapterFactory?
-      if let adapter = SSHSecretInsertionUIEvidenceHarness.terminalAdapter() {
-        let factory: TerminalRuntimeAdapterFactory = { _, _, _ in adapter }
-        terminalRuntimeAdapterFactory = factory
-      } else {
-        terminalRuntimeAdapterFactory = nil
-      }
-    #else
-      let runtimeConfiguration = configuration
-      let terminalRuntimeAdapterFactory: TerminalRuntimeAdapterFactory? = nil
-    #endif
     let liveSSHCredentialRetrieve: SSHSecretInsertionCoordinator.Retrieval = { credentialID in
       Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
         .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
     }
-    #if DEBUG
-      let sshCredentialRetrieve = SSHSecretInsertionUIEvidenceHarness.retrieval(
-        live: liveSSHCredentialRetrieve)
-    #else
-      let sshCredentialRetrieve = liveSSHCredentialRetrieve
-    #endif
+    let sshCredentialRetrieve = liveSSHCredentialRetrieve
     let sshProfileSearchRuntime = SSHProfileRuntimeStore(
       loadProfiles: { try await sshService.profiles().value })
     let sshProfileRuntimeViewObservation = SSHProfileRuntimeViewObservation(
@@ -380,7 +359,7 @@ final class IbudoAppLaunch {
       localServer: localServer,
       localServerStartup: localServerStartup,
       localBinding: localOwner,
-      configuration: runtimeConfiguration,
+      configuration: configuration,
       database: clientDatabase,
       clientDatabase: clientDatabase,
       runtimeTraceRecorder: runtimeTraceRecorder,
@@ -440,7 +419,6 @@ final class IbudoAppLaunch {
       },
       recorder: lifecycleRecorder,
       defaultTerminalCWD: defaultTerminalCWD,
-      terminalRuntimeAdapterFactory: terminalRuntimeAdapterFactory,
       terminalMetadataProjectionInvalidationObserver: {
         workspaceTabActionContextProjection?.refresh()
       },

@@ -710,13 +710,14 @@ private final class TerminalMetadataCoordinatorHarness {
         )
       )
     } else if pane.kind == .sshTerminal {
-      _ = registry.prepareSSHTerminal(
-        SSHTerminalPreparationRequest(
+      _ = registry.prepareManagedSSHTerminal(
+        ManagedSSHTerminalPreparationRequest(
           workspaceTabID: tab.id,
           paneContentID: pane.id,
           paneIndex: pane.displayIndex,
           launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
-          argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["prod"])
+          resource: managedSSHTestResource(for: pane.id),
+          effectiveConfiguration: nil
         )
       )
     }
@@ -889,7 +890,7 @@ private final class TerminalMetadataInvalidationCollector {
 @MainActor
 private final class RecordingMetadataTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalMetadataReportingAdapter,
-  SSHTerminalRuntimeAdapter
+  ManagedSSHTerminalRuntimeAdapter
 {
   private let preparedState: TerminalRuntimeState
   var metadataHandler: TerminalMetadataHandler?
@@ -912,7 +913,9 @@ private final class RecordingMetadataTerminalRuntimeAdapter: TerminalRuntimeAdap
     return .prepared(request.paneContentID, state: preparedState)
   }
 
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
     handles.insert(request.paneContentID)
     guard preparedState != .running else {
       return .running(request.paneContentID)

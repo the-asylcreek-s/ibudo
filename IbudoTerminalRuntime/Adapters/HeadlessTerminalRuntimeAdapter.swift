@@ -4,8 +4,6 @@ import IbudoCore
 
 @MainActor
 public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  SSHTerminalRuntimeAdapter,
-  SSHProcessEvidenceReportingAdapter,
   TerminalClosePreflightingAdapter,
   TerminalChildTerminatingAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
@@ -13,10 +11,8 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalClipboardPasteDeliveringAdapter,
   TerminalKeyInputDeliveringAdapter
 {
-  public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   public var metadataHandler: TerminalMetadataHandler?
   public var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
-  public private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   public private(set) var deliveredPasteTexts: [String] = []
   public private(set) var deliveredKeyInputs: [TerminalKeyDeliveryRecord] = []
   private let clipboardTextProvider: @MainActor () -> String?
@@ -38,20 +34,6 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       emitMetadata(request.paneContentID, signal)
     }
     return .prepared(request.paneContentID, state: .pendingSurface)
-  }
-
-  public func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    sshPrepareRequests.append(request)
-    handles[request.paneContentID] = .pendingSurface
-    return .prepared(request.paneContentID, state: .pendingSurface)
-  }
-
-  public func reportSSHProcessEvidence(
-    _ paneContentID: PaneContentID,
-    generation: SSHProcessGeneration,
-    evidence: SSHProcessEvidence
-  ) {
-    sshProcessEvidenceHandler?(paneContentID, generation, evidence)
   }
 
   public func emitMetadata(_ paneContentID: PaneContentID, _ signal: TerminalMetadataSignal) {

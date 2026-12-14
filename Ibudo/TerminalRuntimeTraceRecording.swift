@@ -255,8 +255,7 @@ extension TerminalRuntimeBootstrap {
   private static func runtimeTraceStatus(for event: TerminalRuntimeTraceEvent) -> RuntimeTraceStatus
   {
     switch event.name {
-    case "terminal.lifecycle.surface_failed", "terminal.restore.prepare_failed",
-      "ssh.launch_failed", "ssh.restore.launch_failed":
+    case "terminal.lifecycle.surface_failed", "terminal.restore.prepare_failed":
       .failed
     case "terminal.ssh.remote_tool_operation"
     where ["rejected", "unavailable"].contains(event.metadataAttributes["remote_tool_result"] ?? ""):
@@ -304,18 +303,6 @@ extension TerminalRuntimeBootstrap {
       )
     case "terminal.restore.prepare_failed":
       recordRestorePreparationFailureActivity(
-        event,
-        spanContext: spanContext,
-        activityEventStore: activityEventStore
-      )
-    case "ssh.launch_failed":
-      recordSSHLaunchFailureActivity(
-        event,
-        spanContext: spanContext,
-        activityEventStore: activityEventStore
-      )
-    case "ssh.restore.launch_failed":
-      recordSSHRestoreLaunchFailureActivity(
         event,
         spanContext: spanContext,
         activityEventStore: activityEventStore
@@ -429,66 +416,6 @@ extension TerminalRuntimeBootstrap {
           paneID: event.paneContentID,
           paneKind: .terminal,
           cwd: event.requestedCWD,
-          scopeType: .pane,
-          scopeID: event.paneContentID.rawValue
-        ),
-        traceID: spanContext.traceID,
-        spanID: spanContext.spanID
-      )
-    )
-  }
-
-  private static func recordSSHLaunchFailureActivity(
-    _ event: TerminalRuntimeTraceEvent,
-    spanContext: RuntimeTraceContext,
-    activityEventStore: any ActivityEventSink
-  ) {
-    recordSSHLaunchActivity(
-      event,
-      eventType: "ssh.launch.failed",
-      summary: "SSH launch failed",
-      diagnosticCode: event.failureCode?.rawValue ?? "ssh_launch_failed",
-      spanContext: spanContext,
-      activityEventStore: activityEventStore
-    )
-  }
-
-  private static func recordSSHRestoreLaunchFailureActivity(
-    _ event: TerminalRuntimeTraceEvent,
-    spanContext: RuntimeTraceContext,
-    activityEventStore: any ActivityEventSink
-  ) {
-    recordSSHLaunchActivity(
-      event,
-      eventType: "ssh.restore.launch.failed",
-      summary: "Restored SSH launch failed",
-      diagnosticCode: event.failureCode?.rawValue ?? "ssh_restore_launch_failed",
-      spanContext: spanContext,
-      activityEventStore: activityEventStore
-    )
-  }
-
-  private static func recordSSHLaunchActivity(
-    _ event: TerminalRuntimeTraceEvent,
-    eventType: String,
-    summary: String,
-    diagnosticCode: String,
-    spanContext: RuntimeTraceContext,
-    activityEventStore: any ActivityEventSink
-  ) {
-    try? activityEventStore.submit(
-      ActivityEventDraft(
-        category: .ssh,
-        eventType: eventType,
-        severity: .error,
-        status: .failed,
-        summary: summary,
-        diagnosticCode: diagnosticCode,
-        recovery: .retryable,
-        context: ActivityEventContext(
-          workspaceTabID: event.workspaceTabID,
-          paneID: event.paneContentID,
-          paneKind: .sshTerminal,
           scopeType: .pane,
           scopeID: event.paneContentID.rawValue
         ),

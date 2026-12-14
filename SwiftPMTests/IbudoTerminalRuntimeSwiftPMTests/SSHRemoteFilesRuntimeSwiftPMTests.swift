@@ -11,14 +11,7 @@ import Testing
     let fixture = try Fixture()
     let pane = fixture.target.paneContentID
     let binding = try #require(fixture.registry.sshRemoteCWDBindings[pane])
-    let resource = ServerSSHConnectionResource(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"),
-      connectionID: "connection", generation: "generation", terminalID: "terminal",
-      profileID: "profile", profileRevision: 1)
-    fixture.registry.sshRemoteCWDBindings[pane] = .init(
-      processGeneration: binding.processGeneration,
-      channel: nil, launchIdentity: binding.launchIdentity, capabilityEnvironment: [:],
-      managedResource: resource)
+    let resource = fixture.resource
     fixture.registry.bindManagedSSHFilesRequest { actual, session, payload in
       #expect(actual == resource && session == "session")
       let request = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
@@ -33,9 +26,8 @@ import Testing
             terminalID: resource.terminalID, profileID: resource.profileID,
             profileRevision: resource.profileRevision)
           fixture.registry.sshRemoteCWDBindings[pane] = .init(
-            processGeneration: binding.processGeneration, channel: nil,
-            launchIdentity: binding.launchIdentity, capabilityEnvironment: [:],
-            managedResource: replacement)
+            processGeneration: binding.processGeneration,
+            launchIdentity: binding.launchIdentity, managedResource: replacement)
         }
       }
       return RemoteCapabilityFrame(
@@ -52,7 +44,6 @@ import Testing
         try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
           == .list([]))
     }
-    #expect(await fixture.runtime.requests == 0)
   }
 
   @Test(arguments: [false, true])
@@ -61,10 +52,10 @@ import Testing
     let task = Task {
       try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     fixture.registry.focusedPaneContentID = "other"
     fixture.registry.focusedPaneContentID = fixture.target.paneContentID
-    await fixture.runtime.finish(fails: fails)
+    await fixture.gate.finish(fails: fails)
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
@@ -74,7 +65,7 @@ import Testing
     let registry = fixture.registry
     let pane = fixture.target.paneContentID
     switch change {
-    case "process": _ = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
+    case "process": fixture.replaceProcess()
     case "generation":
       registry.sshRemoteCapabilityGenerations[pane] = SSHCapabilityConnectionGeneration()
     case "tool": fixture.installTool(registrationGeneration: 2)
@@ -85,7 +76,7 @@ import Testing
     await #expect(throws: SSHRemoteFilesError.staleContext) {
       try await registry.readRemoteFiles(target: fixture.target, request: fixture.request)
     }
-    #expect(await fixture.runtime.requests == 0)
+    #expect(await fixture.gate.requests == 0)
   }
 
   @Test(arguments: [false, true])
@@ -94,10 +85,10 @@ import Testing
     let task = Task {
       try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     fixture.installTool(cwd: "/elsewhere")
     fixture.installTool()
-    await fixture.runtime.finish(fails: fails)
+    await fixture.gate.finish(fails: fails)
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
@@ -110,10 +101,10 @@ import Testing
     let task = Task {
       try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     fixture.registry.sshRemoteCWDSnapshots[fixture.target.paneContentID] = nil
     fixture.registry.sshRemoteCWDTransitionRevisions[fixture.target.paneContentID, default: 0] += 1
-    await fixture.runtime.finish(error: error)
+    await fixture.gate.finish(error: error)
     await #expect(throws: error) { try await task.value }
     #expect(
       fixture.registry.sshRemoteCapabilitySnapshots[fixture.target.paneContentID]?.state == .ready)
@@ -125,9 +116,9 @@ import Testing
     let task = Task {
       try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     fixture.registry.sshRemoteCWDSnapshots[fixture.target.paneContentID] = nil
-    await fixture.runtime.finish(error: .readFailure(.notFound))
+    await fixture.gate.finish(error: .readFailure(.notFound))
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
@@ -136,16 +127,13 @@ import Testing
     let task = Task {
       try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
     }
-    await fixture.runtime.waitForRequest()
-    await fixture.runtime.finish(fails: false)
+    await fixture.gate.waitForRequest()
+    await fixture.gate.finish(fails: false)
     #expect(try await task.value == .list([]))
     #expect(
       SSHRemoteFilesContextValidation.error(RemoteCapabilityFrameValidationError.deadline)
         == .deadline)
     #expect(SSHRemoteFilesContextValidation.error(CancellationError()) == .cancelled)
-    #expect(
-      SSHRemoteFilesContextValidation.error(SSHRemoteCapabilityTransportError.transportClosed)
-        == .helperFailure)
     #expect(
       SSHRemoteFilesContextValidation.error(RemoteCapabilityFrameValidationError.malformedFrame)
         == .protocolFailure)
@@ -157,9 +145,9 @@ import Testing
     let task = Task {
       try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     fixture.installTool(registrationGeneration: 2)
-    await fixture.runtime.finish(fails: fails)
+    await fixture.gate.finish(fails: fails)
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
@@ -177,10 +165,10 @@ import Testing
         target: fixture.target, request: fixture.request,
         authorization: fixture.authorization(focus: focus))
     }
-    await fixture.runtime.waitForRequest()
-    await fixture.runtime.finish(fails: false)
+    await fixture.gate.waitForRequest()
+    await fixture.gate.finish(fails: false)
     #expect(try await task.value == .list([]))
-    #expect(await fixture.runtime.requests == 1)
+    #expect(await fixture.gate.requests == 1)
   }
 
   @Test(arguments: ["focus", "launch", "owner", "rootABA"])
@@ -201,7 +189,7 @@ import Testing
       try await fixture.registry.readCapturedRemotePreview(
         target: fixture.target, request: fixture.request, authorization: authorization)
     }
-    #expect(await fixture.runtime.requests == 0)
+    #expect(await fixture.gate.requests == 0)
   }
 
   @Test(
@@ -219,7 +207,7 @@ import Testing
         target: fixture.target, request: fixture.request,
         authorization: fixture.authorization(focus: focus))
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     let registry = fixture.registry
     let pane = fixture.target.paneContentID
     switch change {
@@ -231,13 +219,13 @@ import Testing
     case "terminalFocus":
       registry.focusedPaneContentID = "other"
       registry.focusedPaneContentID = pane
-    case "process": _ = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
+    case "process": fixture.replaceProcess()
     case "launch":
       let binding = try #require(registry.sshRemoteCWDBindings[pane])
       registry.sshRemoteCWDBindings[pane] = .init(
-        processGeneration: binding.processGeneration, channel: binding.channel,
+        processGeneration: binding.processGeneration,
         launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "different"),
-        capabilityEnvironment: [:])
+        managedResource: binding.managedResource)
     case "connection":
       registry.sshRemoteCapabilityGenerations[pane] = SSHCapabilityConnectionGeneration()
     case "helper":
@@ -254,7 +242,7 @@ import Testing
     #expect(
       registry.isCurrentRemotePreviewSource(sourceIdentity)
         == (change == "focus" || change == "terminalFocus"))
-    await fixture.runtime.finish(fails: fails)
+    await fixture.gate.finish(fails: fails)
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
@@ -271,7 +259,7 @@ import Testing
     #expect(!fixture.registry.isCurrentRemotePreviewSource(identity))
     let freshIdentity = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
     #expect(fixture.registry.isCurrentRemotePreviewSource(freshIdentity))
-    #expect(await fixture.runtime.requests == 0)
+    #expect(await fixture.gate.requests == 0)
   }
 
   @Test(arguments: [false, true])
@@ -287,10 +275,10 @@ import Testing
       return try await fixture.registry.readRemoteFiles(
         target: fixture.target, request: fixture.request)
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     fixture.installTool()
     #expect(fixture.registry.isCurrentRemotePreviewSource(authorization.sourceIdentity))
-    await fixture.runtime.finish(fails: false)
+    await fixture.gate.finish(fails: false)
     #expect(try await task.value == .list([]))
   }
 
@@ -311,10 +299,10 @@ import Testing
           sourceIdentity: source, selectionRevision: selection.revision,
           currentSelectionRevision: { selection.revision }))
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     fixture.registry.adapterObservedFocusChanged(fixture.target.paneContentID, focused: false)
     #expect(fixture.registry.focusedPaneContentID == nil)
-    await fixture.runtime.finish(fails: false)
+    await fixture.gate.finish(fails: false)
     #expect(try await task.value == .list([]))
   }
 
@@ -339,7 +327,7 @@ import Testing
       return try await fixture.registry.readRemoteFiles(
         target: fixture.target, request: fixture.request)
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     fixture.installTool(
       title: "Updated title", capabilities: change == "capabilities" ? ["nvim.open"] : [],
       currentFile: change == "editor" ? "/project/changed.swift" : nil,
@@ -356,7 +344,7 @@ import Testing
       #expect(publishedTool.buffers == ["/project/changed.swift"])
     }
     #expect(fixture.registry.isCurrentRemotePreviewSource(source))
-    await fixture.runtime.finish(fails: false)
+    await fixture.gate.finish(fails: false)
     #expect(try await task.value == .list([]))
   }
 
@@ -377,7 +365,7 @@ import Testing
       return try await fixture.registry.readRemoteFiles(
         target: fixture.target, request: fixture.request)
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     switch change {
     case "cwd": fixture.installTool(cwd: "/elsewhere")
     case "lifecycle": fixture.installTool(registrationGeneration: 2)
@@ -396,7 +384,7 @@ import Testing
       fixture.installTool(tmuxPane: "%2")
       fixture.installTool()
     }
-    await fixture.runtime.finish(fails: false)
+    await fixture.gate.finish(fails: false)
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
@@ -412,7 +400,7 @@ import Testing
           sourceIdentity: source, selectionRevision: selection.revision,
           currentSelectionRevision: { selection.pane == "preview" ? selection.revision : nil }))
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     switch change {
     case "selectionABA": selection.revision += 2
     case "owner": selection.pane = "other"
@@ -424,7 +412,7 @@ import Testing
       fixture.registry.sshRemoteCapabilityGenerations[fixture.target.paneContentID] =
         SSHCapabilityConnectionGeneration()
     }
-    await fixture.runtime.finish(fails: fails)
+    await fixture.gate.finish(fails: fails)
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
@@ -444,24 +432,26 @@ import Testing
           sourceIdentity: source, focusRevision: focus.revision,
           currentFocusRevision: { _ in focus.revision }))
     }
-    await fixture.runtime.waitForRequest()
+    await fixture.gate.waitForRequest()
     let pane = fixture.target.paneContentID
     switch change {
     case "cwd": fixture.installTool(cwd: "/unrelated")
-    case "process": _ = fixture.registry.sshProcessLifecycleStore.beginGeneration(for: pane)
+    case "process": fixture.replaceProcess()
     case "connection": fixture.registry.sshRemoteCapabilityGenerations[pane] = .init()
     case "profile":
       let binding = try #require(fixture.registry.sshRemoteCWDBindings[pane])
       fixture.registry.sshRemoteCWDBindings[pane] = .init(
         processGeneration: binding.processGeneration,
-        channel: binding.channel,
         launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "other"),
-        capabilityEnvironment: [:])
+        managedResource: binding.managedResource)
     default: focus.revision += 1
     }
-    await fixture.runtime.finish(fails: false)
+    await fixture.gate.finish(fails: false, payload: #"{"kind":"file","size":1}"#)
     if change == "cwd" {
-      #expect(try await task.value == .list([]))
+      guard case .stat = try await task.value else {
+        Issue.record("Expected a stat response")
+        return
+      }
       #expect(fixture.registry.isCurrentRemotePreviewSource(source))
     } else {
       await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
@@ -477,7 +467,7 @@ import Testing
         authorization: .init(
           sourceIdentity: source, selectionRevision: 1, currentSelectionRevision: { nil }))
     }
-    #expect(await fixture.runtime.requests == 0)
+    #expect(await fixture.gate.requests == 0)
   }
 
   @MainActor private final class PreviewFocus {
@@ -486,20 +476,23 @@ import Testing
   }
 
   @MainActor private final class Fixture {
-    let runtime = FilesRuntime()
+    let gate = FilesGate()
+    let resource = managedSSHResource(connection: "files", generation: "generation")
     let registry: TerminalRuntimeRegistry
     var target: TerminalContextTarget
     let request = try! SSHRemoteFilesRequest(method: .list, root: "/project", path: "/project")
     init() throws {
-      registry = TerminalRuntimeRegistry(
-        adapter: HeadlessTerminalRuntimeAdapter(), sshRemoteCapabilityRuntime: runtime)
+      registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+      let gate = gate
+      registry.bindManagedSSHFilesRequest { _, _, _ in try await gate.request() }
       let pane: PaneContentID = "files-pane"
-      let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
+      registry.sshProcessLifecycleStore.publishManaged(
+        try managedSSHSnapshot("connected", resource: resource), for: pane)
       let generation = SSHCapabilityConnectionGeneration()
       registry.sshRemoteCWDBindings[pane] = .init(
-        processGeneration: process.generation, channel: SSHRemoteCWDChannel(),
+        processGeneration: SSHProcessGeneration(managed: resource),
         launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
-        capabilityEnvironment: [:])
+        managedResource: resource)
       registry.sshRemoteCapabilityGenerations[pane] = generation
       var snapshot = SSHRemoteCapabilitySnapshot(paneContentID: pane, generation: generation)
       let summary = try SSHRemoteCapabilitySessionSummary(
@@ -530,6 +523,13 @@ import Testing
       registry.focusedPaneContentID = pane
       installTool()
     }
+    /// Publishes a snapshot of a different connection so the pane's process generation changes.
+    func replaceProcess() {
+      let replacement = managedSSHResource(connection: "replacement", generation: "generation")
+      registry.sshProcessLifecycleStore.publishManaged(
+        try! managedSSHSnapshot("connected", resource: replacement), for: target.paneContentID)
+    }
+
     func authorization(
       focus: PreviewFocus, launchIdentity: SSHPaneLaunchIdentity? = nil
     ) -> SSHCapturedPreviewReadAuthorization {
@@ -605,45 +605,26 @@ import Testing
   }
 }
 
-private actor FilesRuntime: SSHRemoteCapabilityRuntimeManaging, SSHRemoteFilesRuntimeManaging {
+private actor FilesGate {
   var requests = 0
-  var continuation: CheckedContinuation<SSHRemoteFilesResponse, Error>?
-  nonisolated func start(
-    paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration,
-    launchIdentity: SSHPaneLaunchIdentity, environment: [String: String],
-    snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
-    diagnosticHandler: @escaping @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
-  ) {}
-  nonisolated func end(paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration)
-    -> SSHRemoteCapabilitySnapshot
-  {
-    .init(paneContentID: paneContentID, generation: generation)
-  }
-  func readRemoteFiles(
-    target: TerminalContextTarget, request: SSHRemoteFilesRequest,
-    processGeneration: SSHProcessGeneration, launchIdentity: SSHPaneLaunchIdentity
-  ) async throws -> SSHRemoteFilesResponse {
+  var continuation: CheckedContinuation<RemoteCapabilityFrame, Error>?
+  func request() async throws -> RemoteCapabilityFrame {
     requests += 1
     return try await withCheckedThrowingContinuation { continuation = $0 }
-  }
-  func readCapturedRemoteFiles(
-    target: TerminalContextTarget, request: SSHRemoteFilesRequest, root: String,
-    processGeneration: SSHProcessGeneration, launchIdentity: SSHPaneLaunchIdentity
-  ) async throws -> SSHRemoteFilesResponse {
-    try await readRemoteFiles(
-      target: target, request: request,
-      processGeneration: processGeneration, launchIdentity: launchIdentity)
   }
   func waitForRequest() async { while continuation == nil { await Task.yield() } }
   func finish(error: SSHRemoteFilesError) {
     continuation?.resume(throwing: error)
     continuation = nil
   }
-  func finish(fails: Bool) {
+  func finish(fails: Bool, payload: String = #"{"entries":[]}"#) {
     if fails {
       continuation?.resume(throwing: SSHRemoteFilesError.helperFailure)
     } else {
-      continuation?.resume(returning: .list([]))
+      continuation?.resume(
+        returning: RemoteCapabilityFrame(
+          protocolVersion: 1, channel: .filesystem, requestID: .init(rawValue: "files"),
+          sequence: 1, messageKind: .response, payload: Data(payload.utf8)))
     }
     continuation = nil
   }

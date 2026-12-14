@@ -169,17 +169,23 @@ final class SSHImagePasteClipboardTests: XCTestCase {
   }
 
   func testRegistryEligibilityAndUnsupportedImageLifecycleAreSynchronous() throws {
-    let adapter = RecordingProcessEvidenceSSHTerminalRuntimeAdapter()
+    let adapter = RecordingManagedSSHTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     board.setData(Data([1]), forType: .tiff)
     XCTAssertFalse(registry.captureImagePaste(in: "missing", pasteboard: board))
     adapter.prepareResult = .running("pane")
-    _ = registry.prepareSSHTerminal(sshLaunchRequest(paneContentID: "pane"))
+    let request = managedSSHRequest(paneContentID: "pane")
+    _ = registry.prepareManagedSSHTerminal(request)
     XCTAssertFalse(registry.captureImagePaste(in: "pane", pasteboard: board))
-    let generation = try XCTUnwrap(adapter.sshPrepareRequests.last?.generation)
-    adapter.reportProcessEvidence("pane", generation: generation, evidence: .execSucceeded)
+    let generation = SSHProcessGeneration(managed: request.resource)
+    try registry.applyManagedSSH(
+      "connected", for: request,
+      helper: """
+        ,"helper":{"generation":"helper","sessionID":"session","state":"ready",
+        "capabilities":["control","filesystem.transport"]}
+        """)
     var events: [SSHImagePasteEvent] = []
     registry.bindImagePasteObserver { events.append($0) }
     XCTAssertTrue(registry.captureImagePaste(in: "pane", pasteboard: board))
