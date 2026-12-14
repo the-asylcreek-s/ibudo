@@ -36,6 +36,7 @@ public enum GitRepositoryWatchSignal: Sendable, Equatable, Hashable {
   case headReplacement
   case refsChanged
   case packedRefsChanged
+  case configChanged
   case stashRefChanged
   case rootChanged
   case droppedDetail

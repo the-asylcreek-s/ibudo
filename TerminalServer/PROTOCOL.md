@@ -1260,6 +1260,36 @@ Terminal-only operations remain available. A direct-owner status request retries
 failed storage startup in the running helper, including activity interruption
 repair. Terminal sessions keep running during that retry.
 
+### Git watch
+
+`git.watch` is a long poll on one repository (`repository`, `root`). `after` is
+one event cursor per watched directory; empty returns the baseline cursors at
+once. A poll answers `{after, changed, droppedDetail, roles}` when a relevant
+change arrives, or unchanged with the advanced cursors after 22 s. Noise (object
+writes, lock files, `FETCH_HEAD`, reflogs, hooks, tags) never answers a poll.
+A cursor count that does not match the watched directories is `stale_cursor`.
+
+`scope` is `"all"` (the default when absent) or `"metadata"`; anything else is
+`invalid_request`. `all` watches the working tree plus the git directory and the
+common directory (a linked worktree keeps both outside its root). `metadata`
+watches only the git directory and the common directory, so working-tree changes
+never wake it, and it does not report `index`.
+
+`roles` is a sorted, deduplicated array of what the events changed, never null:
+
+- `head`: the worktree's `HEAD`.
+- `refs`: `refs/heads/**` and `refs/remotes/**`.
+- `packedRefs`: `packed-refs`.
+- `config`: the common `config` and the worktree's `config.worktree`.
+- `index`: the worktree's `index` (`all` only).
+- `stash`: `refs/stash` and `logs/refs/stash`.
+- `workingTree`: any path in the working tree outside the git directory, and `info/exclude`.
+
+`droppedDetail` is true only when the roles cannot be trusted: the event history
+was lost (overflow or an old cursor), an event is at a path the server cannot
+classify, or the watched directories changed (then `after` is null). The client
+refreshes everything. An older server always sets it and sends no roles.
+
 ### GitHub pull request reads
 
 Both direct and forwarded peers can use the methods advertised in

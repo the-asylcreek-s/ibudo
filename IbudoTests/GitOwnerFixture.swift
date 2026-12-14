@@ -254,8 +254,9 @@ actor GitOwnerFixture: ServerServiceTransport {
           throw error
         }
       }
-      result = ["after": [watchRevision], "changed": after.map { $0 < watchRevision } ?? false,
-                "droppedDetail": false]
+      // The fixture cannot name what changed, so a change drops detail as an older server does.
+      let changed = after.map { $0 < watchRevision } ?? false
+      result = ["after": [watchRevision], "changed": changed, "droppedDetail": changed, "roles": []]
     default:
       throw ServerServiceError.unsupported
     }

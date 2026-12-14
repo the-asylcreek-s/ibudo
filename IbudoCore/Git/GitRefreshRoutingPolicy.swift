@@ -69,6 +69,8 @@ public enum GitRefreshRoutingPolicy {
         invalidatedSlices: [.history],
         invalidatesActiveDiffs: true
       )
+    case .configChanged:
+      watcherEffect(repositorySlices: [.branch, .workingTree], invalidatesActiveDiffs: true)
     case .packedRefsChanged:
       watcherEffect(
         repositorySlices: [.branch, .workingTree],

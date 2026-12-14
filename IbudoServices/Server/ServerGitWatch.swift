@@ -7,10 +7,12 @@ extension ServerGitService {
     let root: String
     let after: [UInt64]
   }
-  private struct WatchReply: Decodable, Sendable {
+  struct WatchReply: Decodable, Sendable {
     let after: [UInt64]?
     let changed: Bool
     let droppedDetail: Bool
+    /// Absent from servers that cannot name what changed; those set `droppedDetail`.
+    let roles: [String]?
   }
 
   private typealias OpenWatch = (binding: ServerGitRepositoryBinding, cursor: [UInt64])
@@ -55,10 +57,8 @@ extension ServerGitService {
           }
           let next = try await watch(current.binding, after: current.cursor)
           completedPollSinceOpen = true
-          if next.changed || next.after == nil
-            || zip(current.cursor, next.after ?? []).contains(where: { $1 < $0 })
-          {
-            continuation.yield(.signal(.droppedDetail))
+          for signal in Self.signals(for: next, after: current.cursor) {
+            continuation.yield(.signal(signal))
           }
           open = (current.binding, next.after ?? [])
         } catch where Self.watchCanRecover(error) && !Task.isCancelled {
@@ -90,6 +90,31 @@ extension ServerGitService {
     } catch ServerServiceError.staleIdentity {
       invalidate(binding.identity)
       throw ServerServiceError.staleIdentity
+    }
+  }
+
+  /// One signal per changed role, or a full refresh when the server dropped detail, the
+  /// cursors were lost, or a change names no role.
+  static func signals(for reply: WatchReply, after cursor: [UInt64]) -> [GitRepositoryWatchSignal] {
+    let roleSignals = (reply.roles ?? []).map(Self.signal(forRole:))
+    let cursorLost =
+      reply.after == nil || zip(cursor, reply.after ?? []).contains(where: { $1 < $0 })
+    if reply.droppedDetail || cursorLost || (reply.changed && roleSignals.isEmpty) {
+      return [.droppedDetail]
+    }
+    return roleSignals
+  }
+
+  private static func signal(forRole role: String) -> GitRepositoryWatchSignal {
+    switch role {
+    case "head": .headReplacement
+    case "refs": .refsChanged
+    case "packedRefs": .packedRefsChanged
+    case "config": .configChanged
+    case "index": .indexReplacement
+    case "stash": .stashRefChanged
+    case "workingTree": .worktreeContent(.changed)
+    default: .unknown
     }
   }
 

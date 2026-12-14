@@ -433,6 +433,7 @@ public actor GitRefreshDiagnostics {
     case .headReplacement: "head_replacement"
     case .refsChanged: "refs_changed"
     case .packedRefsChanged: "packed_refs_changed"
+    case .configChanged: "config_changed"
     case .stashRefChanged: "stash_ref_changed"
     case .rootChanged: "root_changed"
     case .droppedDetail: "dropped_detail"
