@@ -234,7 +234,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
     let profile = try SSHProfile(
       displayName: "Managed", address: "example.com",
       supportedOptions: SSHProfileOptions(setEnv: [
-        SSHEnvironmentAssignment(name: SSHRemoteCWDChannel.environmentName, value: "stale-channel")
+        SSHEnvironmentAssignment(name: "IBUDO_REMOTE_CWD_CHANNEL", value: "stale-channel")
       ]),
       createdAt: Date(), updatedAt: Date()
     )

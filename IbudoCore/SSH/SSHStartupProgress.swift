@@ -44,23 +44,6 @@ public enum SSHToolIntegrationStatus: Sendable, Equatable {
   case failed
 }
 
-public enum SSHStartupEvent: Sendable, Equatable {
-  case startingSSH
-  case authenticating
-  case connected
-  case checkingEnvironment
-  case environmentChecked
-  case installingIntegration
-  case integrationInstalled
-  case toolIntegration(SSHToolIntegrationStatus)
-  case startingServices
-  case helperReady
-  case directoryTrackingAccepted
-  case directoryTrackingCleared
-  case activationDeadline
-  case stopped(SSHStartupFailure)
-}
-
 public struct SSHStartupProgress: Sendable, Equatable {
   public static let activationTimeout: TimeInterval = 30
   public let paneContentID: PaneContentID
@@ -175,90 +158,5 @@ public struct SSHStartupProgress: Sendable, Equatable {
       self.hasReportedDirectory = hasReportedDirectory
     }
     capabilityGeneration = generation
-  }
-
-  public mutating func apply(
-    _ event: SSHStartupEvent,
-    processGeneration: SSHProcessGeneration,
-    capabilityGeneration: SSHCapabilityConnectionGeneration?,
-    at now: Date = Date()
-  ) {
-    guard self.processGeneration == processGeneration,
-      self.capabilityGeneration == capabilityGeneration
-    else { return }
-    switch phase {
-    case .stopped(.connectionFailed), .stopped(.connectionLost), .stopped(.connectionEnded),
-      .stopped(.connectionCancelled):
-      return
-    default: break
-    }
-    if case .stopped = phase {
-      if case .stopped(let reason) = event,
-        reason == .connectionFailed || reason == .connectionLost || reason == .connectionEnded
-          || reason == .connectionCancelled
-      {
-        phase = .stopped(reason)
-        settledAt = settledAt ?? now
-      }
-      return
-    }
-    switch event {
-    case .startingSSH:
-      advance(to: .startingSSH)
-    case .authenticating:
-      advance(to: .authenticating)
-    case .connected:
-      complete(.connecting)
-      advance(to: .connected)
-    case .checkingEnvironment:
-      advance(to: .checkingEnvironment)
-    case .environmentChecked:
-      complete(.connecting)
-      complete(.checkingEnvironment)
-    case .installingIntegration:
-      advance(to: .installingIntegration)
-    case .integrationInstalled:
-      complete(.installingIntegration)
-    case .toolIntegration(let status):
-      toolIntegrationStatus = status
-    case .startingServices:
-      advance(to: .startingServices)
-    case .helperReady:
-      guard helperReadyAt == nil else { return }
-      helperReadyAt = now
-      complete(.startingServices)
-      advance(to: .enablingDirectoryTracking)
-    case .directoryTrackingAccepted:
-      guard helperReadyAt != nil, phase != .ready else { return }
-      if !hasReportedDirectory { settledAt = now }
-      hasReportedDirectory = true
-      complete(.enablingDirectoryTracking)
-      phase = .ready
-      settledAt = settledAt ?? now
-    case .directoryTrackingCleared:
-      guard phase == .ready else { return }
-      phase = .directoryTrackingInactive
-      settledAt = settledAt ?? now
-    case .activationDeadline:
-      guard let helperReadyAt, isRunning,
-        now.timeIntervalSince(helperReadyAt) >= Self.activationTimeout
-      else { return }
-      phase = .directoryTrackingInactive
-      settledAt = settledAt ?? now
-    case .stopped(let reason):
-      phase = .stopped(reason)
-      settledAt = settledAt ?? now
-    }
-  }
-
-  private mutating func advance(to stage: SSHStartupStage) {
-    guard case .running(let current) = phase, stage.rawValue >= current.rawValue else { return }
-    phase = .running(stage)
-  }
-
-  private mutating func complete(_ stage: SSHStartupStage) {
-    guard !completedStages.contains(stage) else { return }
-    completedStages.append(stage)
-    completedStages.sort { $0.rawValue < $1.rawValue }
   }
 }

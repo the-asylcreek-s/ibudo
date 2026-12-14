@@ -21,14 +21,6 @@ extension TerminalRuntimeRegistry {
     paneContentID: PaneContentID,
     generation: SSHCapabilityConnectionGeneration
   ) {
-    if event.operation == .nvimComment {
-      traceRecorder?(
-        TerminalRuntimeTraceEvent(
-          name: "terminal.ssh.remote_tool_operation",
-          workspaceTabID: entries[paneContentID]?.workspaceTabID,
-          paneContentID: paneContentID, state: .recorded, metadataAttributes: event.attributes))
-      return
-    }
     guard sshRemoteCapabilityGenerations[paneContentID] == generation else { return }
     recordRemoteToolDiagnosticTrace(event)
   }

@@ -22,14 +22,14 @@ extension TerminalRuntimeRegistry {
   ) async throws -> SSHFileUploadResult {
     do {
       return try await performCopyFile(
-        source, to: destination, operationID: operationID, collisionPolicy: collisionPolicy,
+        source, to: destination, collisionPolicy: collisionPolicy,
         progress: progress, finalizing: finalizing)
     } catch { throw SSHFileCopySource.normalizedError(error) }
   }
 
   private func performCopyFile(
     _ source: SSHFileCopySource, to destination: SSHFileCopyDestination,
-    operationID: UUID, collisionPolicy: SSHFileUploadCollisionPolicy,
+    collisionPolicy: SSHFileUploadCollisionPolicy,
     progress: @escaping @Sendable (Int64) async -> Void,
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
@@ -69,10 +69,9 @@ extension TerminalRuntimeRegistry {
           file, destination: path, session: session,
           collisionPolicy: collisionPolicy, progress: progress, finalizing: finalizing)
       }
-      return try await uploadCopyReader(
-        checkedReader, to: path, session: session, operationID: operationID,
-        collisionPolicy: collisionPolicy, validate: validate,
-        progress: progress, finalizing: finalizing)
+      return try await managedUpload(
+        checkedReader, destination: path, session: session,
+        collisionPolicy: collisionPolicy, progress: progress, finalizing: finalizing)
     }
   }
 
@@ -84,33 +83,10 @@ extension TerminalRuntimeRegistry {
   ) async throws -> SSHFileUploadResult {
     do {
       try validateUploadSession(session)
-      return try await uploadCopyReader(
-        reader, to: folder, session: session, operationID: operationID,
-        collisionPolicy: collisionPolicy,
-        validate: { [weak self] in
-          guard let self else { throw SSHFileUploadError.staleSession }
-          try await self.validateUploadSession(session)
-        }, progress: progress, finalizing: finalizing)
-    } catch { throw SSHFileCopySource.normalizedError(error) }
-  }
-
-  private func uploadCopyReader(
-    _ reader: SSHFileCopyReader, to folder: String, session: SSHCapturedUploadSession,
-    operationID: UUID, collisionPolicy: SSHFileUploadCollisionPolicy,
-    validate: @escaping @Sendable () async throws -> Void,
-    progress: @escaping @Sendable (Int64) async -> Void,
-    finalizing: @escaping @Sendable () async -> Void
-  ) async throws -> SSHFileUploadResult {
-    if session.managedResource != nil {
       return try await managedUpload(
         reader, destination: folder, session: session,
         collisionPolicy: collisionPolicy, progress: progress, finalizing: finalizing)
-    }
-    let handle = try await uploadStore(session).startUploadCommand(.upload, session: session)
-    return try await SSHFileUploadTransfer.upload(
-      reader, destination: folder, operationID: operationID,
-      collisionPolicy: collisionPolicy, handle: handle, validateSession: validate,
-      progress: progress, finalizing: finalizing)
+    } catch { throw SSHFileCopySource.normalizedError(error) }
   }
 
   public func copyReader(_ source: SSHFileCopySource) -> SSHFileCopyReader {
@@ -133,11 +109,6 @@ extension TerminalRuntimeRegistry {
     _ path: String, session: SSHCapturedUploadSession,
     offset: Int64, maxBytes: Int, revision: String? = nil
   ) async throws -> SSHRemoteFileRead {
-    if session.managedResource == nil {
-      return try await uploadStore(session).readCopyFile(
-        path, session: session,
-        offset: offset, maxBytes: maxBytes, revision: revision)
-    }
     let request = try SSHRemoteFilesRequest(
       method: .read, root: "/", path: path,
       offset: offset, maxBytes: maxBytes, encoding: .base64, expectedRevision: revision)
@@ -208,32 +179,6 @@ extension SSHCapturedUploadSession {
     case (.profile(_, _, let lhs), .profile(_, _, let rhs)):
       return lhs.address.lowercased() == rhs.address.lowercased()
         && (lhs.port ?? 22) == (rhs.port ?? 22)
-    }
-  }
-}
-
-extension SSHRemoteCapabilityStore {
-  func readCopyFile(
-    _ path: String, session: SSHCapturedUploadSession, offset: Int64, maxBytes: Int,
-    revision: String? = nil
-  ) async throws -> SSHRemoteFileRead {
-    try validateUpload(session)
-    let request = try SSHRemoteFilesRequest(
-      method: .read, root: "/", path: path, offset: offset, maxBytes: maxBytes,
-      encoding: .base64, expectedRevision: revision)
-    do {
-      let response = try await filesystem.request(
-        channel: .filesystem,
-        requestID: RemoteCapabilityRequestID("copy-read-\(UUID().uuidString)"),
-        payload: JSONEncoder().encode(request), deadline: .seconds(30))
-      try validateUpload(session)
-      guard case .read(let read) = try SSHRemoteFilesResponse.decode(frame: response, for: request)
-      else {
-        throw SSHFileUploadError.protocolFailure
-      }
-      return read
-    } catch SSHRemoteFilesError.readFailure(.fileChanged) {
-      throw SSHFileUploadError.sourceChanged
     }
   }
 }

@@ -33,13 +33,10 @@ extension TerminalRuntimeBootstrapTests {
     let nativeTab = try XCTUnwrap(surface.controller.allTabIds.first {
       surface.renderRequest(for: $0, in: nativePane)?.paneContent.id == paneID
     })
-    var progress = SSHStartupProgress(
-      paneContentID: paneID, processGeneration: SSHProcessGeneration(),
-      capabilityGeneration: SSHCapabilityConnectionGeneration())
-    for event: SSHStartupEvent in [.checkingEnvironment, .environmentChecked, .helperReady] {
-      progress.apply(
-        event, processGeneration: progress.processGeneration,
-        capabilityGeneration: progress.capabilityGeneration)
+    for _ in 0..<3 {
+      let progress = SSHStartupProgress(
+        paneContentID: paneID, processGeneration: SSHProcessGeneration(),
+        capabilityGeneration: SSHCapabilityConnectionGeneration())
       runtime.terminalRuntimeRegistry.sshStartupProgressHandler?(paneID, progress)
       XCTAssertEqual(
         runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == paneID }?

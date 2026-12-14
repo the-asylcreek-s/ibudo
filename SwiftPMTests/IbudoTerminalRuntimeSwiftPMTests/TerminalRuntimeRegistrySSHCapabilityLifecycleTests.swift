@@ -43,6 +43,38 @@ struct TerminalRuntimeRegistrySSHCapabilityLifecycleTests {
     #expect(registry.debugSnapshot(for: request.paneContentID)?.state == .destroyed)
   }
 
+  @Test func managedPaneEndYieldsOwningEndedNotificationsAndInvalidatesGeneration() throws {
+    let registry = TerminalRuntimeRegistry(adapter: RecordingManagedSSHTerminalRuntimeAdapter())
+    let request = managedSSHRequest(paneContentID: "ssh-capability-end")
+    var capabilityNotifications: [SSHRemoteCapabilitySnapshot] = []
+    var cwdNotifications: [SSHRemoteCWDSnapshot?] = []
+    registry.bindSSHRemoteCapabilityTransitionHandler { _, snapshot in
+      capabilityNotifications.append(snapshot)
+    }
+    registry.bindSSHRemoteCWDTransitionHandler { _, snapshot in cwdNotifications.append(snapshot) }
+
+    _ = registry.prepareManagedSSHTerminal(request)
+    try registry.applyManagedSSH(
+      "connected", for: request,
+      helper: """
+        ,"helper":{"generation":"helper","sessionID":"session","state":"ready",
+        "capabilities":["control","filesystem.transport"]}
+        """)
+    let generation = try #require(
+      registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.generation)
+    capabilityNotifications.removeAll()
+    cwdNotifications.removeAll()
+
+    registry.processExited(request.paneContentID, status: .exited(code: 0))
+
+    #expect(generation.isEnded)
+    #expect(registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.state == .ended)
+    #expect(capabilityNotifications.last?.state == .ended)
+    #expect(capabilityNotifications.last?.generation == generation)
+    #expect(cwdNotifications.count == 1 && cwdNotifications[0] == nil)
+    #expect(registry.remoteToolDiagnostics.last?.reason == .owningEnded)
+  }
+
   @Test func staleCapabilityProjectionCannotReplaceCurrentGeneration() throws {
     let registry = TerminalRuntimeRegistry(adapter: RecordingManagedSSHTerminalRuntimeAdapter())
     let request = managedSSHRequest(paneContentID: "ssh-capability-stale")

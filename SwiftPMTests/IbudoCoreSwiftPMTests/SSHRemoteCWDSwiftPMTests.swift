@@ -5,48 +5,6 @@ import Testing
 @Suite("SSHRemoteCWDSwiftPMTests")
 struct SSHRemoteCWDSwiftPMTests {
   @Test
-  func channelMatchesGoCrossLanguageFixture() throws {
-    let fixture =
-      "v1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8.ICEiIyQlJicoKSorLC0uLw"
-    let channel = try SSHRemoteCWDChannel(environmentValue: fixture)
-
-    #expect(channel.environmentValue == fixture)
-  }
-
-  @Test
-  func channelRoundTripsAndAuthenticatesWithoutDebugDisclosure() throws {
-    let channel = SSHRemoteCWDChannel()
-    let other = SSHRemoteCWDChannel()
-    let decoded = try SSHRemoteCWDChannel(environmentValue: channel.environmentValue)
-
-    #expect(channel.environmentValue.hasPrefix("v1."))
-    #expect(channel.environmentValue != other.environmentValue)
-    #expect(channel.authenticates(decoded))
-    #expect(!channel.authenticates(other))
-    #expect(!String(reflecting: channel).contains(channel.environmentValue))
-  }
-
-  @Test
-  func channelRejectsUnknownMalformedExtraAndOversizedEncodings() {
-    let valid = SSHRemoteCWDChannel().environmentValue
-    let fields = valid.split(separator: ".", omittingEmptySubsequences: false)
-
-    for value in [
-      "v2.\(fields[1]).\(fields[2])",
-      "\(valid).extra",
-      "v1.invalid!.\(fields[2])",
-      "v1.\(fields[1]).",
-      valid + "\n",
-      valid + "\0",
-      String(repeating: "a", count: SSHRemoteCWDChannel.maximumEnvironmentValueBytes + 1),
-    ] {
-      #expect(throws: SSHRemoteCWDChannelError.self) {
-        try SSHRemoteCWDChannel(environmentValue: value)
-      }
-    }
-  }
-
-  @Test
   func reportPayloadAcceptsOnlyExactBoundedFields() throws {
     let data = Data(
       """

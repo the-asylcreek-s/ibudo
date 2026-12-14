@@ -37,44 +37,25 @@ enum NvimCommentActivityRecorder {
       "workspace_stale", "workspace_tab_stale", "pane_stale", "unsupported_source_tool",
     ]
     record(
-      transport: "local", reason: knownCodes.contains(code) ? code : "comment_rejected",
+      reason: knownCodes.contains(code) ? code : "comment_rejected",
       context: ActivityEventContext(
         workspaceID: workspaceID, workspaceTabID: tabID, paneID: paneID),
       requestID: request.requestID, activityEventStore: activityEventStore)
   }
 
-  static func recordRemoteFailure(
-    _ event: TerminalRuntimeTraceEvent, activityEventStore: any ActivityEventSink,
-    spanContext: RuntimeTraceContext
-  ) {
-    guard event.metadataAttributes["remote_tool_operation"] == "nvim_comment",
-      ["rejected", "unavailable"].contains(event.metadataAttributes["remote_tool_result"] ?? "")
-    else { return }
-    let reason = event.metadataAttributes["diagnostic.code"]
-      .flatMap(RemoteToolBridgeDiagnosticReason.init(rawValue:))?.rawValue ?? "comment_rejected"
-    record(
-      transport: "remote", reason: reason,
-      context: ActivityEventContext(workspaceTabID: event.workspaceTabID, paneID: event.paneContentID),
-      requestID: event.metadataAttributes["request.id"], activityEventStore: activityEventStore,
-      spanContext: spanContext)
-  }
-
   private static func record(
-    transport: String, reason: String, context: ActivityEventContext, requestID: String?,
-    activityEventStore: any ActivityEventSink, spanContext: RuntimeTraceContext? = nil
+    reason: String, context: ActivityEventContext, requestID: String?,
+    activityEventStore: any ActivityEventSink
   ) {
-    let uncertain = reason == "acknowledgement_failed"
-    let message = uncertain
-      ? "The comment may already be in the draft. Run :IbudoCommentRetry in Neovim; its ID prevents duplicates."
-      : "Review the error in Neovim, refresh its Ibudo connection, then run :IbudoCommentRetry."
-    var metadata: [String: ActivityMetadataValue] = ["transport": .string(transport)]
+    var metadata: [String: ActivityMetadataValue] = ["transport": .string("local")]
     if let requestID { metadata["request.id"] = .string(String(requestID.prefix(128))) }
     _ = ActivityLaunchRecorder.append(ActivityEventDraft(
-      category: transport == "remote" ? .ssh : .terminal,
+      category: .terminal,
       eventType: "nvim.comment.failed", severity: .warning, status: .failed,
-      summary: uncertain ? "Neovim comment acknowledgement failed" : "Neovim comment rejected",
-      message: message, actionID: "tool.nvim.add_comment", diagnosticCode: reason,
-      recovery: .needsUserAction, context: context, metadata: metadata,
-      traceID: spanContext?.traceID, spanID: spanContext?.spanID), store: activityEventStore)
+      summary: "Neovim comment rejected",
+      message: "Review the error in Neovim, refresh its Ibudo connection, then run :IbudoCommentRetry.",
+      actionID: "tool.nvim.add_comment", diagnosticCode: reason,
+      recovery: .needsUserAction, context: context, metadata: metadata),
+      store: activityEventStore)
   }
 }
