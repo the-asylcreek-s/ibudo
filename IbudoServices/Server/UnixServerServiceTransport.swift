@@ -17,7 +17,7 @@ public struct UnixServerServiceTransport: ServerServiceTransport {
     let cancellation = try Cancellation()
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInitiated).async {
           // The worker owns the wake pipe from here and always releases it.
           defer { cancellation.close() }
           continuation.resume(
