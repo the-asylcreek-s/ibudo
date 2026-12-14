@@ -646,11 +646,12 @@ final class ForwardedWorkspaceGraph {
     let next = isDisplayed && servicesAvailable ? workspaceStore.selectedWorkspaceID : nil
     guard next != managedSSHWorkspaceID else { return }
     managedSSHResumeTask?.cancel()
-    managed.cancelPreparations()
-    if let old = managedSSHWorkspaceID,
-      let store = workspaceStore.workspaceRuntimeOwner(for: old)?.tabStore
-    {
-      for pane in store.tabs.flatMap(\.paneContents) where pane.kind == .sshTerminal {
+    // A workspace switch keeps earlier viewers: their hosts hide and release like terminal panes.
+    // Only a graph that stops being active drops them and the observation.
+    if next == nil {
+      managed.cancelPreparations()
+      for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
+      where pane.kind == .sshTerminal && terminalRuntimeRegistry.managedSSHResource(for: pane.id) != nil {
         terminalRuntimeRegistry.destroy(pane.id)
       }
     }

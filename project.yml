@@ -716,6 +716,7 @@ targets:
           - ForwardedGitFocusedPaneTests.swift
           - ForwardedPaneOwnershipTests.swift
           - ForwardedPaneOwnershipTests+ManagedSSH.swift
+          - ForwardedPaneOwnershipTests+ManagedSSHWorkspaceSwitch.swift
           - ForwardedPaneOwnershipTests+Support.swift
           - ForwardedPaneOwnershipTests+OwnerService.swift
           - ForwardedPaneOwnershipTests+SessionStream.swift
@@ -1180,6 +1181,7 @@ targets:
       - IbudoTests/ForwardedGitFocusedPaneTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests+ManagedSSH.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+ManagedSSHWorkspaceSwitch.swift
       - IbudoTests/ForwardedPaneOwnershipTests+Support.swift
       - IbudoTests/ForwardedPaneOwnershipTests+OwnerService.swift
       - IbudoTests/ForwardedPaneOwnershipTests+SessionStream.swift
