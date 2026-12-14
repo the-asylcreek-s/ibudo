@@ -1168,6 +1168,7 @@ targets:
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialRuntimeCompositionTests.swift
       - IbudoTests/TestSupport/SSHCredentialOwnerFixture.swift
+      - IbudoTests/TestSupport/InMemorySSHProfileStore.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TestSupport/TestPasteboard.swift
@@ -1418,6 +1419,7 @@ targets:
       - IbudoTests/SSHSecretInsertionProductionCompositionIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionSignedHostAcceptanceTests.swift
       - IbudoTests/SSHSecretInsertionEvidenceRuntimeFixture.swift
+      - IbudoTests/TestSupport/InMemorySSHProfileStore.swift
       - IbudoTests/TestSupport/TestFixtures.swift
     postBuildScripts:
       - name: Embed credential owner test fixture
