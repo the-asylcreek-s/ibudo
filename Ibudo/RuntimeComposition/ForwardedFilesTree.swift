@@ -242,18 +242,24 @@ final class ForwardedFilesTree {
         workspaceID: $0.workspaceID, workspaceTabID: $0.workspaceTabID,
         rootPath: $0.rootPath, sourcePaneContentID: $0.sourcePaneContentID)
     }
-    let canWatch = visible?.remoteContext == nil
-      && graph.files.supports(ForwardedFilesRuntime.watchMethods)
-    watchTask = Task { [weak self, store, service] in
+    let canWatch =
+      visible?.remoteContext == nil
+      ? graph.files.supports(ForwardedFilesRuntime.watchMethods)
+      : graph.files.supports(ForwardedFilesRuntime.sshTreeWatchMethods)
+    let source: any LocalFileWatchSource =
+      visible?.remoteContext == nil
+      ? ServerFilesWatchSource(service: service)
+      : SSHFilesWatchSource { [weak files = graph.files] scope, after in
+        guard let files else { throw SSHRemoteFilesError.unavailable }
+        return try await files.pollSSHTree(scope, after: after)
+      }
+    watchTask = Task { [weak self, store, source] in
       guard !Task.isCancelled else { return }
       await store.reconcileSelectedTab(context: context, liveTabIDs: [panelTabID])
       guard canWatch, !Task.isCancelled, let scope,
         let model = store.model(for: panelTabID)
       else { return }
-      let subscription = await LocalFileWatchService(
-        source: ServerFilesWatchSource(service: service)
-      )
-      .startWatching(scope)
+      let subscription = await LocalFileWatchService(source: source).startWatching(scope)
       defer { subscription.stop() }
       guard !Task.isCancelled else { return }
       self?.watchSubscription = subscription

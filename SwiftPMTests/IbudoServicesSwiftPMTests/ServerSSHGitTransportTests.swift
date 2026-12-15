@@ -43,6 +43,37 @@ final class ServerSSHGitTransportTests: XCTestCase {
     XCTAssertEqual(counts.releases, 2)
   }
 
+  func testWatchFollowsTheRepositoryThroughTheOwnersSSHWatch() async throws {
+    let fixture = try Fixture()
+    _ = try await fixture.discover()
+    let subscription = await fixture.transport.startWatching(
+      GitRepositoryID(root: "/project", endpoint: fixture.receipt.endpoint), scope: .all)
+    defer { subscription.stop() }
+    guard case .started = subscription.startOutcome else { return XCTFail("\(subscription.startOutcome)") }
+    _ = try await fixture.wire.watchPolls(atLeast: 2)
+    let watches = await fixture.wire.counts().watches
+    XCTAssertEqual(watches.first?.root, "/project")
+    XCTAssertEqual(watches.first?.repository, "repository")
+    XCTAssertEqual(watches.first?.after, [])
+    XCTAssertEqual(watches[1].after, [1])
+    // The long poll must fit the transport's deadline and outlast the helper's 20 s wait.
+    for watch in watches {
+      XCTAssertLessThanOrEqual(watch.timeout, UnixServerServiceTransport.maxTimeout)
+      XCTAssertGreaterThan(watch.timeout, 20)
+    }
+  }
+
+  func testWatchThatTheHelperOrTheOwnerCannotDoEndsTheStartAsUnsupported() async throws {
+    for mode in [ManagedGitWire.Mode.helperCannotWatch, .ownerWithoutWatch] {
+      let fixture = try Fixture()
+      _ = try await fixture.discover()
+      await fixture.wire.setMode(mode)
+      let subscription = await fixture.transport.startWatching(
+        GitRepositoryID(root: "/project", endpoint: fixture.receipt.endpoint), scope: .all)
+      XCTAssertEqual(subscription.startOutcome, .failed(diagnosticCode: gitWatchUnsupportedCode), "\(mode)")
+    }
+  }
+
   func testInterruptedReadDoesNotPoisonCapture() async throws {
     let fixture = try Fixture()
     let binding = try await fixture.discover()
@@ -625,7 +656,7 @@ private actor ManagedGitWire: ServerServiceTransport {
     case normal, lostReply, unknown, newEpoch, newHelper, connectionTimeout, connectionDisconnected
     case interruptedResult, interruptedSlowRelease, githubUncertain, newHelperAfterReply
     case noGitHub, newHelperAfterCapabilities, cancelledConnectionRead, cancelledCommand
-    case newHelperAfterFailedStart
+    case newHelperAfterFailedStart, helperCannotWatch, ownerWithoutWatch
   }
   struct Counts {
     var capabilities = 0
@@ -637,6 +668,7 @@ private actor ManagedGitWire: ServerServiceTransport {
     var chunks: [Int] = []
     var leases: [String] = []
     var maxEnvelope = 0
+    var watches: [(root: String, repository: String, after: [UInt64], timeout: TimeInterval)] = []
   }
   private var mode = Mode.normal
   private var count = Counts()
@@ -648,6 +680,12 @@ private actor ManagedGitWire: ServerServiceTransport {
   private var requestObserver: CheckedContinuation<Void, Never>?
   func setMode(_ mode: Mode) { self.mode = mode }
   func counts() -> Counts { count }
+
+  /// Waits, with short polling, until the watch has sent `atLeast` requests.
+  func watchPolls(atLeast: Int) async throws -> Int {
+    for _ in 0..<2000 where count.watches.count < atLeast { try await Task.sleep(for: .milliseconds(2)) }
+    return count.watches.count
+  }
 
   func waitForBlockedRequest() async {
     if requestBlocked { return }
@@ -778,6 +816,17 @@ private actor ManagedGitWire: ServerServiceTransport {
         } else {
           result = receipts[operation["id"] as! String]!
         }
+      case "ssh.git.watch":
+        count.watches.append(
+          (
+            operation["root"] as! String, operation["repository"] as! String,
+            operation["after"] as! [UInt64], timeout
+          ))
+        if mode == .ownerWithoutWatch { failure = ["code": "unsupported_method", "message": "no"] }
+        result = [
+          "after": [1], "changed": false, "droppedDetail": false, "roles": [String](),
+          "watching": mode != .helperCannotWatch,
+        ]
       case "ssh.git.command.page": result = ["data": Data("output".utf8).base64EncodedString()]
       case "ssh.git.command.ack", "ssh.git.command.cancel": break
       default: throw ServerServiceError.unsupported

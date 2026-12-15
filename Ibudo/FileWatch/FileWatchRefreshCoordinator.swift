@@ -53,6 +53,8 @@ final class FileWatchRefreshCoordinator {
   }
 
   private let startWatching: StartWatching
+  /// Starts the watch of a remote tree root; without it a remote tree is not watched.
+  private let startRemoteWatching: StartWatching?
   private let treeRefresh: TreeRefresh
   private let invalidateTreeListings: TreeEventConsumed
   private let previewRefresh: PreviewRefresh
@@ -79,6 +81,7 @@ final class FileWatchRefreshCoordinator {
 
   init(
     startWatching: @escaping StartWatching,
+    startRemoteWatching: StartWatching? = nil,
     throttle: Duration? = nil,
     scheduler: any FileWatchCoalescerScheduler = TaskFileWatchScheduler(),
     retryBackoff: RetryBackoff = RetryBackoff(maximum: .seconds(30)),
@@ -91,6 +94,7 @@ final class FileWatchRefreshCoordinator {
     recordActivity: @escaping ActivityRecorder = { _ in }
   ) {
     self.startWatching = startWatching
+    self.startRemoteWatching = startRemoteWatching
     self.treeRefresh = treeRefresh
     self.invalidateTreeListings = invalidateTreeListings
     self.previewRefresh = previewRefresh
@@ -268,7 +272,8 @@ final class FileWatchRefreshCoordinator {
   ) async {
     let panelOpen = context.activePanelMode == .files
     guard
-      let rootContext = fileTreePanelState?.rootContext, !rootContext.isRemote,
+      let rootContext = fileTreePanelState?.rootContext,
+      !rootContext.isRemote || startRemoteWatching != nil,
       let scope = try? LocalFileWatchScope.treeRoot(
         workspaceID: rootContext.workspaceID,
         workspaceTabID: rootContext.workspaceTabID,
@@ -296,7 +301,7 @@ final class FileWatchRefreshCoordinator {
     if await treeRefresh(rootContext.workspaceTabID, rootContext.rootPath) {
       clearFailureActivityKeys(for: scope)
     }
-    treeWatch = await start(scope)
+    treeWatch = await start(scope, remote: rootContext.isRemote)
   }
 
   private func reconcilePreviewWatch(
@@ -396,7 +401,7 @@ final class FileWatchRefreshCoordinator {
       context.workspace?.id == treeScope.workspaceID,
       context.workspaceTab?.id == treeScope.workspaceTabID,
       let panelState = currentTreePanelStateProvider(),
-      let rootContext = panelState.rootContext, !rootContext.isRemote,
+      let rootContext = panelState.rootContext,
       rootContext.workspaceID == treeScope.workspaceID,
       rootContext.workspaceTabID == treeScope.workspaceTabID,
       rootContext.rootPath == treeScope.rootPath,
@@ -423,10 +428,10 @@ final class FileWatchRefreshCoordinator {
     return watchTarget.scope == scope
   }
 
-  private func start(_ scope: LocalFileWatchScope) async -> ActiveWatch {
+  private func start(_ scope: LocalFileWatchScope, remote: Bool = false) async -> ActiveWatch {
     // Failure keys survive restarts: every tab visit restarts the watch, and a missing file would
     // otherwise log the same failure on each visit. A refresh that loads the target clears them.
-    let subscription = await startWatching(scope)
+    let subscription = await (remote ? startRemoteWatching ?? startWatching : startWatching)(scope)
     await recordTrace("file.watch.subscription_started", scope: scope)
     await watchStarted(scope)
     let consumer = Task.detached { [weak self, subscription, scope] in

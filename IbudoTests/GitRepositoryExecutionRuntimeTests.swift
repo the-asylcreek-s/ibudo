@@ -483,12 +483,12 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertEqual(count, 1)
   }
 
-  func testRemotePollingNeverInstallsLocalWatchAndStopsWithDemand() async throws {
+  func testRemotePollingFallsBackWhenTheHostCannotWatchAndStopsWithDemand() async throws {
     let remote = try remoteContext(host: "poll.invalid", pane: "one")
     let id = GitRepositoryID(root: "/work/alpha", endpoint: remote.1.endpoint)
     let counts = ExecutionRefreshCounts()
     let coordinator = GitRefreshCoordinator(
-      startWatching: { _, _ in fatalError("Remote watch started") },
+      startWatching: { _, _ in FailedGitRepositoryWatchSubscription(diagnosticCode: gitWatchUnsupportedCode) },
       submit: { _, _, _ in await counts.increment() }, removeAllDemand: { _ in },
       remotePollInterval: .milliseconds(20))
     let receipt = try GitSidebarRefreshReceipt(

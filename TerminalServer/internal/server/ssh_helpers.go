@@ -380,6 +380,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	}
 	c.git.ActivityContext = sshActivityContext(c)
 	c.git.ActivityScope = resource.ConnectionID + "/" + resource.Generation + "/" + sessionID
+	c.git.RemoteWatch = s.sshGitRemoteWatch(resource.ConnectionID, resource.Generation, sessionID)
 	c.gitSessionID = sessionID
 	snapshot.State = "ready"
 	snapshot.Capabilities = append(primary.Capabilities(), filesystem.Capabilities()...)
@@ -488,7 +489,10 @@ func (h *hostServices) sshFilesChannel(ctx context.Context, connectionID, genera
 	if h.owner == nil {
 		return sshclient.Frame{}, "unavailable"
 	}
-	s := h.owner
+	return h.owner.sshFilesChannel(ctx, connectionID, generation, sessionID, payload)
+}
+
+func (s *server) sshFilesChannel(ctx context.Context, connectionID, generation, sessionID string, payload []byte) (sshclient.Frame, string) {
 	s.mu.Lock()
 	c := s.sshConnections[connectionID]
 	if c == nil || c.snapshot.Resource.Generation != generation {
@@ -569,6 +573,11 @@ func (h *hostServices) executeSSHFilesIndex(ctx context.Context, method string, 
 	if code != "" {
 		return nil, code
 	}
+	return sshFilesReply(frame)
+}
+
+// sshFilesReply is a helper reply passed on as it is, or its error code if it is one the client knows.
+func sshFilesReply(frame sshclient.Frame) (any, string) {
 	if frame.MessageKind != "error" {
 		return json.RawMessage(frame.Payload), ""
 	}
@@ -584,4 +593,53 @@ func (h *hostServices) executeSSHFilesIndex(ctx context.Context, method string, 
 		return nil, failure.Code
 	}
 	return nil, "internal_error"
+}
+
+// executeSSHFilesWatch serves ssh.files.watch: the Files tree's long poll of a remote folder's changes,
+// the helper's fs.watch in its tree view. Like the index methods it is a direct host method that checks
+// the connection generation and the helper session, and the reply is the helper's, in files.watch's shape.
+func (h *hostServices) executeSSHFilesWatch(ctx context.Context, payload json.RawMessage) (any, string) {
+	var request struct {
+		ConnectionID string  `json:"connectionID"`
+		Generation   string  `json:"generation"`
+		SessionID    string  `json:"sessionID"`
+		Root         string  `json:"root"`
+		After        *uint64 `json:"after"`
+	}
+	if hostapi.Decode(payload, &request) != nil || request.SessionID == "" || request.Root == "" || request.After == nil {
+		return nil, "invalid_request"
+	}
+	encoded, _ := json.Marshal(map[string]any{"method": "fs.watch", "root": request.Root, "after": *request.After, "view": "tree"})
+	frame, code := h.sshFilesChannel(ctx, request.ConnectionID, request.Generation, request.SessionID, encoded)
+	if code != "" {
+		return nil, code
+	}
+	return sshFilesReply(frame)
+}
+
+// sshGitRemoteWatch is what a connection's git service asks of its helper: the changes under a root
+// (fs.watch's paths view), through the same connection and session checks as every filesystem request.
+func (s *server) sshGitRemoteWatch(connectionID, generation, sessionID string) func(context.Context, string, uint64) (git.RemoteChanges, string) {
+	return func(ctx context.Context, root string, after uint64) (git.RemoteChanges, string) {
+		encoded, _ := json.Marshal(map[string]any{"method": "fs.watch", "root": root, "after": after, "view": "paths"})
+		frame, code := s.sshFilesChannel(ctx, connectionID, generation, sessionID, encoded)
+		if code != "" {
+			return git.RemoteChanges{}, code
+		}
+		reply, code := sshFilesReply(frame)
+		if code != "" {
+			return git.RemoteChanges{}, code
+		}
+		var changes struct {
+			After    uint64   `json:"after"`
+			Changed  bool     `json:"changed"`
+			Rescan   bool     `json:"rescan"`
+			Watching bool     `json:"watching"`
+			Paths    []string `json:"paths"`
+		}
+		if json.Unmarshal(reply.(json.RawMessage), &changes) != nil {
+			return git.RemoteChanges{}, "internal_error"
+		}
+		return git.RemoteChanges{After: changes.After, Changed: changes.Changed, Rescan: changes.Rescan, Watching: changes.Watching, Paths: changes.Paths}, ""
+	}
 }

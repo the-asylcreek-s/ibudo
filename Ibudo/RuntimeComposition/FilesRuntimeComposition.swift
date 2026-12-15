@@ -119,8 +119,16 @@ enum FilesRuntimeComposition {
       inputs.localWatchStarter ?? inputs.services.watch
     let fileTreeRuntimeStore = previewTree.treeStore
     let filePreviewRuntimeStore = previewTree.previewStore
+    // A remote tree follows its folder through its SSH helper; none is wired where there is no SSH host.
+    var remoteWatchStarter: LocalFileWatchStarter?
+    if let poll = fileTreeRuntimeStore.remoteWatchPoll {
+      remoteWatchStarter = { scope in
+        await LocalFileWatchService(source: SSHFilesWatchSource(poll: poll)).startWatching(scope)
+      }
+    }
     let fileWatchRefreshCoordinator = FileWatchRefreshCoordinator(
       startWatching: localFileWatchStarter,
+      startRemoteWatching: remoteWatchStarter,
       treeRefresh: { [fileTreeRuntimeStore] tabID, path in
         guard let model = fileTreeRuntimeStore.model(for: tabID) else {
           return false
@@ -134,7 +142,11 @@ enum FilesRuntimeComposition {
         guard case .treeRoot(let tree) = scope else { return }
         fileTreeRuntimeStore.model(for: tree.workspaceTabID)?.invalidateDirectoryListings(for: event)
       },
-      treeEventConsumed: { [fileSearchRuntimeStore] scope, event in
+      treeEventConsumed: { [fileSearchRuntimeStore, fileTreeRuntimeStore] scope, event in
+        // A remote folder's palette index follows its own helper watch, not this one.
+        if case .treeRoot(let tree) = scope,
+          fileTreeRuntimeStore.model(for: tree.workspaceTabID)?.target?.remoteContext != nil
+        { return }
         fileSearchRuntimeStore.noteActiveRootChange(scope: scope)
       },
       watchStarted: { [filePreviewRuntimeStore] scope in

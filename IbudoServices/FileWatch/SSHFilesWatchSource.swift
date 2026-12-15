@@ -1,0 +1,94 @@
+import Foundation
+import IbudoCore
+
+/// Follows a folder on an SSH host with the helper's long poll (`ssh.files.watch`), as
+/// `ServerFilesWatchSource` follows a local one: the same events, the same pacing of back-to-back
+/// changes. A watch that cannot be made, or an older helper, only means the tree stays as it is, so failures
+/// retry quietly instead of raising a watcher failure; the first answer after a gap rescans the tree.
+public struct SSHFilesWatchSource: LocalFileWatchSource {
+  /// One poll of `root` after a position, authorised by whoever builds it; throws what a remote read throws.
+  public typealias Poll = @Sendable (LocalFileTreeWatchScope, UInt64) async throws -> SSHFileWatchChanges
+
+  let poll: Poll
+  let changePacing: Duration
+  /// The pause after a failed poll grows from `retryDelay` to `maximumRetryDelay`; a folder the helper cannot
+  /// watch waits `maximumRetryDelay` between asks.
+  let retryDelay: Duration
+  let maximumRetryDelay: Duration
+
+  public init(
+    changePacing: Duration = .milliseconds(250), retryDelay: Duration = .seconds(1),
+    maximumRetryDelay: Duration = .seconds(10), poll: @escaping Poll
+  ) {
+    self.poll = poll
+    self.changePacing = changePacing
+    self.retryDelay = retryDelay
+    self.maximumRetryDelay = maximumRetryDelay
+  }
+
+  public func stream(for scope: LocalFileWatchScope) async -> AsyncStream<LocalFileWatchSourceItem> {
+    guard case .treeRoot(let tree) = scope else { return AsyncStream { $0.finish() } }
+    return AsyncStream { continuation in
+      let task = Task {
+        let root = tree.rootPath
+        let prefix = root == "/" ? root : root + "/"
+        let absolutePath: (String) -> String = { $0 == "." ? root : prefix + $0 }
+        var after: UInt64 = 0
+        var lastChange: ContinuousClock.Instant?
+        var failures = 0
+        var gap = false
+        while !Task.isCancelled {
+          let change: SSHFileWatchChanges
+          do {
+            change = try await poll(tree, after)
+          } catch {
+            guard !Task.isCancelled else { break }
+            // The position may belong to a helper that is gone, and the gap may hide a change.
+            after = 0
+            gap = true
+            failures += 1
+            try? await Task.sleep(for: backoff(failures))
+            continue
+          }
+          guard change.watching else {
+            after = 0
+            gap = true
+            try? await Task.sleep(for: maximumRetryDelay)
+            continue
+          }
+          failures = 0
+          if change.rescan {
+            // The helper lost its place. The baseline that follows is where the tree is read again, so
+            // nothing between the two goes missing.
+            after = 0
+            gap = true
+            continue
+          }
+          if after != 0, change.changed, !change.directories.isEmpty {
+            continuation.yield(
+              .rawEvent(
+                scope: scope, kind: .directoryChanges, changedPaths: change.directories.map(absolutePath),
+                invalidatedDirectories: change.invalidatedDirectories.map(absolutePath)))
+          } else if after != 0 && change.changed || after == 0 && gap {
+            continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [root]))
+          }
+          gap = false
+          after = change.after
+          if change.changed {
+            // Back-to-back changes are a storm: take them in a few batches, not one poll per flush.
+            if let lastChange, ContinuousClock.now - lastChange < changePacing {
+              try? await Task.sleep(for: changePacing)
+            }
+            lastChange = .now
+          }
+        }
+        continuation.finish()
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    }
+  }
+
+  private func backoff(_ failures: Int) -> Duration {
+    min(maximumRetryDelay, retryDelay * (1 << min(failures - 1, 6)))
+  }
+}

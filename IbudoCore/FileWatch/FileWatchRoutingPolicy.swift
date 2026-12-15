@@ -133,7 +133,7 @@ public enum FileWatchRoutingPolicy {
   ) -> FileWatchTreeRoutingDecision {
     guard
       case .treeRoot(let scope) = event.scope,
-      let rootContext = panelState.rootContext, !rootContext.isRemote,
+      let rootContext = panelState.rootContext,
       rootContext.workspaceID == scope.workspaceID,
       rootContext.workspaceTabID == scope.workspaceTabID,
       rootContext.rootPath == scope.rootPath,

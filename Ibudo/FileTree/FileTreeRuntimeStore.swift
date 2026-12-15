@@ -20,6 +20,9 @@ final class FileTreeRuntimeStore {
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
   @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
+  /// Polls a remote tree root's changes through its SSH helper, as authorised as a listing of it; nil
+  /// where there is no SSH host.
+  @ObservationIgnored var remoteWatchPoll: SSHFilesWatchSource.Poll?
   /// Resolves a link row the user opens. Listing and expanding never use it.
   @ObservationIgnored private var remoteResolver: RemoteFileTreeRuntimeResolver?
   @ObservationIgnored private var remoteSourceContext:

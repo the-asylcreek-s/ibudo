@@ -95,6 +95,19 @@ struct FileWatchRoutingPolicySwiftPMTests {
   }
 
   @Test
+  func aRemoteRootRoutesLikeALocalOne() throws {
+    var state = try panelState(root: "/srv/app", loadedDirectories: ["/srv/app"])
+    state.rootContext = try FileTreeRootContext(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/srv/app",
+      sourcePaneContentID: "pane-1", isRemote: true)
+    let event = try treeEvent(kind: .directoryChanges, changedPaths: ["/srv/app"], root: "/srv/app")
+
+    let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: state)
+
+    #expect(decision.refreshKeys.map(\.directoryPath) == ["/srv/app"])
+  }
+
+  @Test
   func treeRoutingRejectsMismatchedScopeOrPanelRoot() throws {
     let state = try panelState(root: "/tmp/project", loadedDirectories: ["/tmp/project"])
     let otherRootEvent = try LocalFileWatchEvent(
@@ -235,14 +248,14 @@ struct FileWatchRoutingPolicySwiftPMTests {
     }
   }
 
-  private func treeEvent(kind: LocalFileWatchEventKind, changedPaths: [String]) throws
-    -> LocalFileWatchEvent
-  {
+  private func treeEvent(
+    kind: LocalFileWatchEventKind, changedPaths: [String], root: String = "/tmp/project"
+  ) throws -> LocalFileWatchEvent {
     try LocalFileWatchEvent(
       scope: .treeRoot(
         workspaceID: "workspace-1",
         workspaceTabID: "tab-1",
-        rootPath: "/tmp/project",
+        rootPath: root,
         sourcePaneContentID: "pane-1"
       ),
       kind: kind,

@@ -4,16 +4,19 @@ import Foundation
 /// server: `open` takes the snapshot, `page` reads a page of it, `refresh` brings a held index up to
 /// date from a cursor, and `changes` waits for the next change of a folder the helper watches (the
 /// open reply's `watching`). A folder the helper cannot watch is refreshed when the client wants it
-/// current.
+/// current. `watch` is the Files tree's long poll of a folder, which the helper answers when something under it
+/// changed (or after about 20 s with nothing).
 public enum SSHFileIndexRequest: Sendable, Equatable {
   case open(root: String)
   case page(root: String, token: String, page: Int)
   case refresh(root: String, indexGeneration: String, cursor: UInt64)
   case changes(root: String, indexGeneration: String, cursor: UInt64)
+  case watch(root: String, after: UInt64)
 
   public var root: String {
     switch self {
-    case .open(let root), .page(let root, _, _), .refresh(let root, _, _), .changes(let root, _, _):
+    case .open(let root), .page(let root, _, _), .refresh(let root, _, _), .changes(let root, _, _),
+      .watch(let root, _):
       root
     }
   }
@@ -108,8 +111,49 @@ public struct SSHFileIndexChanges: Decodable, Sendable, Equatable {
   }
 }
 
+/// What the helper saw change under a folder since `after`, in the shape of the server's `files.watch`: the
+/// folders whose listing changed (relative to the root, `.` for the root itself) and those whose cached
+/// listings are stale. `rescan` says the position was lost, so everything may have changed; `watching` is
+/// false for a folder the helper cannot watch.
+public struct SSHFileWatchChanges: Decodable, Sendable, Equatable {
+  public let after: UInt64
+  public let changed: Bool
+  public let watching: Bool
+  public let rescan: Bool
+  public let directories: [String]
+  public let invalidatedDirectories: [String]
+
+  public init(
+    after: UInt64, changed: Bool = false, watching: Bool = true, rescan: Bool = false,
+    directories: [String] = [], invalidatedDirectories: [String] = []
+  ) {
+    self.after = after
+    self.changed = changed
+    self.watching = watching
+    self.rescan = rescan
+    self.directories = directories
+    self.invalidatedDirectories = invalidatedDirectories
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case after, changed, watching, rescan, directories, invalidatedDirectories
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    after = try values.decode(UInt64.self, forKey: .after)
+    changed = try values.decode(Bool.self, forKey: .changed)
+    watching = try values.decodeIfPresent(Bool.self, forKey: .watching) ?? false
+    rescan = try values.decodeIfPresent(Bool.self, forKey: .rescan) ?? false
+    directories = try values.decodeIfPresent([String].self, forKey: .directories) ?? []
+    invalidatedDirectories =
+      try values.decodeIfPresent([String].self, forKey: .invalidatedDirectories) ?? []
+  }
+}
+
 public enum SSHFileIndexResponse: Sendable, Equatable {
   case opened(SSHFileIndexOpened)
   case page([SSHFileIndexRecord])
   case refreshed(SSHFileIndexChanges)
+  case watched(SSHFileWatchChanges)
 }

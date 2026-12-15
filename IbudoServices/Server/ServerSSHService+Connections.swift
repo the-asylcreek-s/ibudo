@@ -152,6 +152,13 @@ extension ServerSSHService {
             method: "ssh.files.index.changes", payload: route, identity: resource.owner,
             timeout: UnixServerServiceTransport.maxTimeout, returning: SSHFileIndexChanges.self
           ).value)
+      case .watch:
+        // Same long poll, same deadline: the helper's 20 s wait must end before the transport's.
+        return .watched(
+          try await client.execute(
+            method: "ssh.files.watch", payload: route, identity: resource.owner,
+            timeout: UnixServerServiceTransport.maxTimeout, returning: SSHFileWatchChanges.self
+          ).value)
       }
     } catch ServerServiceError.staleIdentity {
       throw SSHRemoteFilesError.staleContext
@@ -190,7 +197,7 @@ struct SSHConnectionReference: Encodable, Sendable {
   }
 }
 
-/// The fields of one `ssh.files.index.*` call; only those the method uses are sent.
+/// The fields of one `ssh.files.index.*` or `ssh.files.watch` call; only those the method uses are sent.
 private struct SSHFileIndexRoute: Encodable, Sendable {
   let connectionID: String
   let generation: String
@@ -200,6 +207,7 @@ private struct SSHFileIndexRoute: Encodable, Sendable {
   var page: Int?
   var indexGeneration: String?
   var cursor: UInt64?
+  var after: UInt64?
 
   init(connectionID: String, generation: String, sessionID: String, request: SSHFileIndexRequest) {
     self.connectionID = connectionID
@@ -214,6 +222,8 @@ private struct SSHFileIndexRoute: Encodable, Sendable {
     case .refresh(_, let indexGeneration, let cursor), .changes(_, let indexGeneration, let cursor):
       self.indexGeneration = indexGeneration
       self.cursor = cursor
+    case .watch(_, let after):
+      self.after = after
     }
   }
 }

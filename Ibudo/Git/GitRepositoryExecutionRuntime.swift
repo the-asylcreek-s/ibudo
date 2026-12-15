@@ -15,16 +15,20 @@ final class GitRepositoryExecutionRuntime {
     let receipt: GitRemoteExecutionReceipt
     let transport: any GitRemoteTransporting
     let githubTransport: (any GitHubRemoteTransporting)?
+    /// What follows the repository on its host; nil for a transport that cannot.
+    let watchStarter: (any GitRepositoryWatchStarting)?
     let isCurrent: @MainActor () -> Bool
 
     init(
       receipt: GitRemoteExecutionReceipt, transport: any GitRemoteTransporting,
       githubTransport: (any GitHubRemoteTransporting)? = nil,
+      watchStarter: (any GitRepositoryWatchStarting)? = nil,
       isCurrent: @escaping @MainActor () -> Bool
     ) {
       self.receipt = receipt
       self.transport = transport
       self.githubTransport = githubTransport ?? (transport as? any GitHubRemoteTransporting)
+      self.watchStarter = watchStarter ?? (transport as? any GitRepositoryWatchStarting)
       self.isCurrent = isCurrent
     }
     @MainActor static func commentRecovery(
@@ -137,6 +141,23 @@ final class GitRepositoryExecutionRuntime {
       source.receipt.hasSameConnection(as: receipt)
     else { return false }
     return source.isCurrent()
+  }
+
+  /// The connection that follows an SSH repository on its host: the pane the repository's bundle was
+  /// bound through when one is current, otherwise any current source of the same host.
+  func watchStarter(for repositoryID: GitRepositoryID) -> (any GitRepositoryWatchStarting)? {
+    guard case .ssh = repositoryID.endpoint else { return nil }
+    let candidates = sources.filter {
+      $0.value.1.receipt.endpoint == repositoryID.endpoint && $0.value.1.watchStarter != nil
+        && $0.value.1.isCurrent()
+    }
+    let bound = (Array(focused.values) + Array(captured.values))
+      .filter { $0.repositoryID == repositoryID }
+      .compactMap { $0.receipt?.terminalTarget.paneContentID }
+    let paneID =
+      bound.first(where: { candidates[$0] != nil })
+      ?? candidates.keys.min { $0.rawValue < $1.rawValue }
+    return paneID.flatMap { candidates[$0]?.1.watchStarter }
   }
 
   func githubBackend(for repositoryID: GitRepositoryID) async -> GitHubRemoteBackend? {

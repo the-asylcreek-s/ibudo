@@ -2,7 +2,9 @@ import Foundation
 import IbudoCore
 
 /// The viewer keeps only repository aliases and receipts. The server owns Git and authentication.
-public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransporting {
+public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransporting,
+  GitRepositoryWatchStarting
+{
   private let service: ServerSSHService
   private let git: ServerGitService
   private let connection: ServerSSHGitConnection
@@ -89,6 +91,18 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
       if !retained { await scope?.end() }
       throw error
     }
+  }
+
+  /// Follows the repository on its host through the owner's helper, with the signals a local watch gives. The
+  /// owner rejects a replaced helper session itself, and a host that cannot watch ends the start as unsupported.
+  public func startWatching(
+    _ repositoryID: GitRepositoryID, scope: GitRepositoryWatchScope
+  ) async -> any GitRepositoryWatchSubscription {
+    // The owner's bindings are keyed by the canonical root, not the coordinator's endpoint.
+    guard !uncertain, case .ssh = repositoryID.endpoint else {
+      return FailedGitRepositoryWatchSubscription(diagnosticCode: gitWatchUnavailableCode)
+    }
+    return await git.startWatching(GitRepositoryID(serverCanonicalRoot: repositoryID.root), scope: scope)
   }
 
   public func supportsGitHub(receipt: GitRemoteExecutionReceipt) async -> Bool {

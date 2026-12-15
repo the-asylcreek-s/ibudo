@@ -17,6 +17,8 @@ final class ForwardedFilesRuntime {
   nonisolated static let sshSearchMethods: Set<String> = [
     "ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh", "ssh.files.index.changes",
   ]
+  /// What an SSH folder's Files tree follows through the owner's helper connection.
+  nonisolated static let sshTreeWatchMethods: Set<String> = ["ssh.files.watch"]
   static let treeActionIDs: Set<ActionID> = [
     "file_tree.open_preview", "file_tree.refresh", "file_tree.copy_path",
     "file_tree.copy_relative_path",
@@ -402,6 +404,34 @@ final class ForwardedFilesRuntime {
       authorization: SSHSelectedRemoteFilesAuthorization(
         sourceIdentity: try registry.captureRemotePreviewSource(target: target),
         selectionRevision: graph.focusRevision, currentSelectionRevision: currentRevision))
+  }
+
+  /// One poll of an SSH tree root through the owner, authorised like a listing of it for the selected
+  /// terminal pane. A tree under a selected diff or file preview is not watched here.
+  func pollSSHTree(_ scope: LocalFileTreeWatchScope, after: UInt64) async throws -> SSHFileWatchChanges {
+    guard let graph else { throw SSHRemoteFilesError.unavailable }
+    let context = graph.actionContext()
+    guard let root = ForwardedFilesTree.rootTarget(graph: graph, context: context),
+      let target = root.remoteContext, SSHRemoteFilesRequest.pathsEqual(root.rootPath, scope.rootPath),
+      root.sourcePaneContentID == scope.sourcePaneContentID,
+      context.selectedPane?.id == target.paneContentID
+    else { throw SSHRemoteFilesError.staleContext }
+    let registry = graph.terminalRuntimeRegistry
+    let generation = presentationGeneration
+    let currentRevision: @MainActor @Sendable () -> UInt64? = { [weak self, weak graph] in
+      guard let self, let graph, self.presentationGeneration == generation else { return nil }
+      guard let current = ForwardedFilesTree.rootTarget(graph: graph, context: graph.actionContext()),
+        current.hasSameRetargetIdentity(as: root)
+      else { return nil }
+      return graph.focusRevision
+    }
+    let response = try await registry.readRemoteIndex(
+      target: target, request: .watch(root: scope.rootPath, after: after),
+      selected: SSHSelectedRemoteFilesAuthorization(
+        sourceIdentity: try registry.captureRemotePreviewSource(target: target),
+        selectionRevision: graph.focusRevision, currentSelectionRevision: currentRevision))
+    guard case .watched(let changes) = response else { throw SSHRemoteFilesError.protocolFailure }
+    return changes
   }
 
   func openSSHFilePreview(

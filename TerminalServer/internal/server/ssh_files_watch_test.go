@@ -1,0 +1,127 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+)
+
+type filesWatchReply struct {
+	After                  uint64   `json:"after"`
+	Changed                bool     `json:"changed"`
+	Rescan                 bool     `json:"rescan"`
+	Watching               bool     `json:"watching"`
+	Directories            []string `json:"directories"`
+	InvalidatedDirectories []string `json:"invalidatedDirectories"`
+}
+
+func TestSSHFilesWatchFollowsAFolderThroughTheHelper(t *testing.T) {
+	t.Parallel()
+	h, _ := sshLinkHost(t, "")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	call := func(after uint64) filesWatchReply {
+		t.Helper()
+		response := sshIndexCall(t, h, "ssh.files.watch", map[string]any{"root": root, "after": after})
+		var reply filesWatchReply
+		if response.Error != nil || json.Unmarshal(response.Result, &reply) != nil {
+			t.Fatalf("watch %+v %s", response.Error, response.Result)
+		}
+		return reply
+	}
+	baseline := call(0)
+	if !baseline.Watching || baseline.After == 0 || baseline.Changed {
+		t.Fatalf("baseline %+v", baseline)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "new.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cursor, found := baseline.After, false
+	for deadline := time.Now().Add(30 * time.Second); !found && time.Now().Before(deadline); {
+		reply := call(cursor)
+		cursor = reply.After
+		found = slices.Contains(reply.Directories, "") || slices.Contains(reply.Directories, ".")
+	}
+	if !found {
+		t.Fatal("the created file never arrived as a change of the root")
+	}
+}
+
+func TestSSHFilesWatchChecksTheConnectionBeforeTheHelper(t *testing.T) {
+	t.Parallel()
+	h, connection := sshLinkHost(t, "")
+	root := t.TempDir()
+	for name, tc := range map[string]struct {
+		fields map[string]any
+		code   string
+	}{
+		"another generation": {map[string]any{"root": root, "after": 0, "generation": "B0000000-0000-4000-8000-000000000002"}, "stale_generation"},
+		"another session":    {map[string]any{"root": root, "after": 0, "sessionID": "session-2"}, "stale_session"},
+		"no session":         {map[string]any{"root": root, "after": 0, "sessionID": ""}, "invalid_request"},
+		"no root":            {map[string]any{"root": "", "after": 0}, "invalid_request"},
+		"no cursor":          {map[string]any{"root": root}, "invalid_request"},
+		"an extra field":     {map[string]any{"root": root, "after": 0, "view": "paths"}, "invalid_request"},
+		"unknown connection": {map[string]any{"root": root, "after": 0, "connectionID": "missing"}, "stale_generation"},
+	} {
+		if got := sshIndexCode(sshIndexCall(t, h, "ssh.files.watch", tc.fields)); got != tc.code {
+			t.Errorf("%s: %q, want %q", name, got, tc.code)
+		}
+	}
+	if got := sshIndexCode(sshIndexCall(t, h, "ssh.files.watch", map[string]any{"root": filepath.Join(root, "missing"), "after": 0})); got != "not_found" {
+		t.Errorf("a missing root: %q", got)
+	}
+
+	connection.setHelper(h.owner, func(helper *sshHelperSnapshot) { helper.State = "starting" })
+	if got := sshIndexCode(sshIndexCall(t, h, "ssh.files.watch", map[string]any{"root": root, "after": 0})); got != "helper_unavailable" {
+		t.Errorf("a helper that is not ready: %q", got)
+	}
+}
+
+func TestSSHGitRemoteWatchReportsPathsThroughTheHelper(t *testing.T) {
+	t.Parallel()
+	h, _ := sshLinkHost(t, "")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	watch := h.owner.sshGitRemoteWatch(linkSSHConnectionID, linkSSHGeneration, "session-1")
+
+	baseline, code := watch(context.Background(), root, 0)
+	if code != "" || !baseline.Watching || baseline.After == 0 {
+		t.Fatalf("baseline %+v %q", baseline, code)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cursor, found := baseline.After, false
+	for deadline := time.Now().Add(30 * time.Second); !found && time.Now().Before(deadline); {
+		changes, code := watch(context.Background(), root, cursor)
+		if code != "" {
+			t.Fatalf("watch: %q", code)
+		}
+		cursor = changes.After
+		found = slices.Contains(changes.Paths, ".git/HEAD")
+	}
+	if !found {
+		t.Fatal("the HEAD write never arrived as a path")
+	}
+
+	stale := h.owner.sshGitRemoteWatch(linkSSHConnectionID, "B0000000-0000-4000-8000-000000000002", "session-1")
+	if _, code := stale(context.Background(), root, 0); code != "stale_generation" {
+		t.Errorf("another generation: %q", code)
+	}
+}

@@ -4,6 +4,7 @@ package remotefs
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,7 +36,10 @@ type inotifier struct {
 	fd     int
 	root   string
 	budget *watchBudget
-	out    *batcher
+	out    notifySink
+	// raw reports every change to a name as it is, for fs.watch; the index's rules drop edits and
+	// fold .git and .gitignore into their folder.
+	raw bool
 
 	mu     sync.Mutex
 	byWD   map[int]string // watch descriptor -> directory, relative to the root
@@ -44,6 +48,10 @@ type inotifier struct {
 }
 
 func platformNotifier(root string, budget *watchBudget, out *batcher) (notifier, error) {
+	return newInotifier(root, budget, out, false)
+}
+
+func newInotifier(root string, budget *watchBudget, out notifySink, raw bool) (*inotifier, error) {
 	fd, err := syscall.InotifyInit1(syscall.IN_CLOEXEC | syscall.IN_NONBLOCK)
 	if err != nil {
 		if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
@@ -53,7 +61,7 @@ func platformNotifier(root string, budget *watchBudget, out *batcher) (notifier,
 	}
 	n := &inotifier{
 		// A non-blocking descriptor is read through the runtime's poller, so Close unblocks the reader.
-		file: os.NewFile(uintptr(fd), "inotify"), fd: fd, root: root, budget: budget, out: out,
+		file: os.NewFile(uintptr(fd), "inotify"), fd: fd, root: root, budget: budget, out: out, raw: raw,
 		byWD: map[int]string{}, byRel: map[string]int{},
 	}
 	go n.read()
@@ -160,6 +168,21 @@ func (n *inotifier) handle(wd int, mask uint32, name string) {
 	}
 	entryChanged := mask&(syscall.IN_CREATE|syscall.IN_DELETE|syscall.IN_MOVED_FROM|syscall.IN_MOVED_TO) != 0
 	isDir := mask&syscall.IN_ISDIR != 0
+	if n.raw {
+		switch {
+		case name == "":
+			if mask&syscall.IN_ATTRIB != 0 {
+				n.out.addReread(rel)
+			}
+		case isDir && entryChanged:
+			n.out.addRescan(joinRelative(rel, name))
+		case isDir && mask&syscall.IN_ATTRIB != 0:
+			n.out.addReread(joinRelative(rel, name))
+		case !isDir:
+			n.out.addReconcile(joinRelative(rel, name))
+		}
+		return
+	}
 	switch {
 	case name == "":
 		if mask&syscall.IN_ATTRIB != 0 {
@@ -208,4 +231,25 @@ func (n *inotifier) forgetLocked(wd int, rel string, remove bool) {
 	if remove {
 		_, _ = syscall.InotifyRmWatch(n.fd, uint32(wd))
 	}
+}
+
+// platformTreeWatch watches every directory of root that fs.watch covers, with one inotify watch each.
+func platformTreeWatch(ctx context.Context, root string, budget *watchBudget, log *changeLog) (func(), error) {
+	ctx, cancel := context.WithCancel(ctx)
+	sink := &treeSink{ctx: ctx, root: root, log: log}
+	n, err := newInotifier(root, budget, sink, true)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	sink.notifier = n
+	if err := walkWatch(ctx, root, n, log, "", false); err != nil {
+		cancel()
+		n.close()
+		return nil, err
+	}
+	return func() {
+		cancel()
+		n.close()
+	}, nil
 }
