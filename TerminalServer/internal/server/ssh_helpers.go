@@ -340,6 +340,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 		h.tools = tools
 	}
 	h.mu.Unlock()
+	s.foregroundEdgeSSH(resource.ConnectionID)
 	channelConfiguration = ""
 	var configured struct {
 		Status                  string `json:"status"`

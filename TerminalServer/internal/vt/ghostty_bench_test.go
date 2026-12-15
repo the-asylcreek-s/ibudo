@@ -60,5 +60,19 @@ func BenchmarkPTYOutputPipeline(b *testing.B) {
 		if title, pwd := e.TakeMetadataChanges(); title || pwd {
 			_, _ = e.TitleReport(), e.PWDReport()
 		}
+		e.TakeScreenChange()
+	}
+}
+
+// BenchmarkTakeScreenChange is the per-chunk ACTIVE_SCREEN read alone.
+func BenchmarkTakeScreenChange(b *testing.B) {
+	e, err := New(200, 50, -1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer e.Close()
+	b.ReportAllocs()
+	for b.Loop() {
+		e.TakeScreenChange()
 	}
 }

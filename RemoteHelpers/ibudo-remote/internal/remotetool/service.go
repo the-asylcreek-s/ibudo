@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"ibudo-remote/foreground"
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/procinfo"
 	"os"
@@ -50,11 +51,16 @@ type Service struct {
 	observeTmux       func([]HostTmuxClient)
 	tmuxNotifications *tmuxNotifications
 	expiryTimer       *time.Timer
+	foreground        foreground.Tracker
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
 	return &Service{entries: map[string]*entry{}, generations: map[string]uint64{}, enqueue: enqueue, now: time.Now, done: make(chan struct{})}
 }
+
+// Foreground is where this service's pane foreground job is reported and where tool
+// discoverers register.
+func (s *Service) Foreground() *foreground.Tracker { return &s.foreground }
 
 // scheduleExpiry arms one timer for the earliest registration expiry, so an idle
 // service holds no ticker. Requires s.mu.

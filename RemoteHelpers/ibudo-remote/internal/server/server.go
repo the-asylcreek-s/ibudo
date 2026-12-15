@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"ibudo-remote/foreground"
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotecwd"
@@ -52,6 +53,8 @@ type Options struct {
 	RemoteCWDNamespace      string
 	HandshakeWiped          func(bool, bool, bool)
 	HandshakeBufferWiped    func(HandshakeBufferObservation)
+	// ForegroundDiscoverers observe the pane foreground alongside the tools this helper hosts.
+	ForegroundDiscoverers []foreground.Discoverer
 }
 
 type HandshakeBufferObservation struct {
@@ -352,11 +355,18 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 			Locator string `json:"locator"`
 		}
 		if decodeSingleJSON(request.Payload, &query) == nil {
-			if info, err := bridge.remoteCWD.Foreground(query.Locator); err == nil {
+			info, err := bridge.remoteCWD.Foreground(query.Locator)
+			if err == nil {
 				payload = map[string]any{"status": "ok", "foreground": remotecwd.NewForegroundProcess(info)}
 				kind = protocol.ResponseKind
+				if identity, identifyErr := foreground.Identify(info); identifyErr == nil {
+					bridge.remoteTools.Foreground().Update(identity)
+				}
 			} else {
 				payload = map[string]any{"code": remotecwd.ForegroundErrorCode(err)}
+				if errors.Is(err, remotecwd.ErrNoForeground) {
+					bridge.remoteTools.Foreground().Update(foreground.Identity{})
+				}
 			}
 		}
 	}
@@ -431,6 +441,9 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	bridge.remoteTools = remotetool.New(bridge.enqueueRemoteToolSnapshot)
 	bridge.remoteTools.SetCommentForwarder(bridge.forwardEditorRequest)
 	bridge.remoteTools.SetOpenForwarder(bridge.forwardEditorRequest)
+	for _, discoverer := range options.ForegroundDiscoverers {
+		bridge.remoteTools.Foreground().Add(discoverer)
+	}
 	return bridge
 }
 

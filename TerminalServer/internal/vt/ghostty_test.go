@@ -151,3 +151,24 @@ func TestResizeRedrawsWrappedZshPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestTakeScreenChange(t *testing.T) {
+	t.Parallel()
+	e, err := New(80, 24, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	step := func(input string, wantAlt, wantChanged bool) {
+		t.Helper()
+		e.Write([]byte(input))
+		if alt, changed := e.TakeScreenChange(); alt != wantAlt || changed != wantChanged {
+			t.Fatalf("after %q: alt=%v changed=%v, want alt=%v changed=%v", input, alt, changed, wantAlt, wantChanged)
+		}
+	}
+	step("plain output", false, false)
+	step("\x1b[?1049h", true, true)
+	step("more output", true, false)
+	step("\x1b[?1049l", false, true)
+	step("plain again", false, false)
+}
