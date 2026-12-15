@@ -112,6 +112,11 @@ type LocalSearchResult struct {
 }
 
 func LocalSearch(ctx context.Context, path string, count, depth, milliseconds int) (LocalSearchResult, string) {
+	return localSearch(ctx, path, count, depth, milliseconds, globalIgnoreSet())
+}
+
+// localSearch is LocalSearch with the global excludes given, so a test need not set the environment.
+func localSearch(ctx context.Context, path string, count, depth, milliseconds int, global *ignoreSet) (LocalSearchResult, string) {
 	result := LocalSearchResult{Records: []LocalSearchRecord{}, Reasons: []string{}}
 	canonical, _, err := LocalPath(path, path)
 	if err != nil {
@@ -131,7 +136,6 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 		level  int
 		ignore *ignoreStack
 	}
-	global := globalIgnoreSet()
 	queue := []queued{{".", 0, containingIgnoreStack(canonical, global)}}
 	scan := func(entry queued) error {
 		name, level, ignore := entry.name, entry.level, entry.ignore

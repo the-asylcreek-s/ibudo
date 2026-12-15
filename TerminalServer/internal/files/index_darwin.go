@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ibudo-remote/filesystem"
@@ -74,6 +75,7 @@ type indexEntry struct {
 	failure    string        // set before ready closes
 	cancel     context.CancelFunc
 	done       chan struct{} // closed when the goroutine has let go of its stream
+	attempts   atomic.Int64  // scans started, for tests
 
 	// Guarded by the registry's mutex.
 	refs     int
@@ -291,10 +293,19 @@ func (r *IndexRegistry) evictLocked(entry *indexEntry) {
 // cannot be trusted any more it starts over from a new stream, and the clients' cursors stay valid
 // because a rebuild is published as a delta. The last good snapshot serves meanwhile.
 func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
-	defer close(entry.done)
+	defer func() {
+		select {
+		case <-entry.ready:
+		default: // stopped before the first scan finished: nobody may wait for it any longer
+			entry.failure = "unavailable"
+			close(entry.ready)
+		}
+		close(entry.done)
+	}()
 	var lastRebuild time.Time
 	delay := r.backoffMin
 	for first := true; ctx.Err() == nil; first = false {
+		entry.attempts.Add(1)
 		stream, code := r.pool.openStream(entry.root)
 		if code != "" {
 			if first {
@@ -302,6 +313,7 @@ func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
 				return
 			}
 			sleepContext(ctx, delay)
+			delay = min(delay*2, r.backoffMax)
 			continue
 		}
 		cursor := stream.start()
@@ -318,6 +330,7 @@ func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
 				return
 			}
 			sleepContext(ctx, delay)
+			delay = min(delay*2, r.backoffMax)
 			continue
 		}
 		if first {
@@ -367,6 +380,9 @@ func (r *IndexRegistry) follow(ctx context.Context, entry *indexEntry, stream *i
 			entry.index.Apply(ctx, changes)
 		}
 		cursor = head
+		if entry.index.RefillNeeded() {
+			return // deletions made room for what the record cap turned away
+		}
 		// The global excludes file lives outside the root, so no event reports it.
 		if entry.index.GlobalExcludesChanged() {
 			return
