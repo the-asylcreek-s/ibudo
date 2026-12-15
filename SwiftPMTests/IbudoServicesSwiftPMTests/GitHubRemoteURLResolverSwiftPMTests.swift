@@ -17,6 +17,25 @@ struct GitHubRemoteURLResolverSwiftPMTests {
     #expect(invocation.arguments.contains("git"))
     #expect(invocation.arguments.contains("2222") == remote.contains("2222"))
   }
+
+  @Test(arguments: ["", "rel", ":rel"])
+  func ignoresEmptyAndRelativePathEntries(path: String) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(
+      at: root.appendingPathComponent("rel"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    for directory in [root, root.appendingPathComponent("rel")] {
+      let ssh = directory.appendingPathComponent("ssh")
+      try Data("#!/bin/sh\nexit 0\n".utf8).write(to: ssh)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
+    }
+    let process = AliasSSHProcess()
+    await #expect(throws: GitHubServiceError.repositoryUnresolved) {
+      try await GitHubRemoteURLResolver(executor: process).resolve(
+        "git@github-work:owner/repo.git", root: root.path, environment: ["PATH": path])
+    }
+    #expect(await process.invocations.isEmpty)
+  }
 }
 
 private actor AliasSSHProcess: GitProcessExecuting {

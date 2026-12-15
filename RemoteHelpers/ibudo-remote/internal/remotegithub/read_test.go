@@ -269,7 +269,7 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 	s.reads.closeAll()
 	s.network.clear()
 	before := calls
-	if _, code := s.Read(ctx, "github.pr.detail", request); code != "authenticationRequired" || calls != before {
+	if _, code := s.Read(ctx, "github.pr.detail", request); code != "credentialExecutableMissing" || calls != before {
 		t.Fatalf("missing owner token: %q, outbound=%d", code, calls-before)
 	}
 }

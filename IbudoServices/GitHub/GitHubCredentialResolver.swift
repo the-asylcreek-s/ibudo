@@ -26,7 +26,7 @@ public struct GitHubCredentialResolver: GitHubCredentialResolving {
   {
     if let token = Self.environmentToken(host: host, environment: environment) { return token }
     try Task.checkCancellation()
-    guard let executable = Self.executable(environment["PATH"] ?? "", root: root) else {
+    guard let executable = PathExecutableLookup.find("gh", in: environment["PATH"]) else {
       throw GitHubHTTPFailure.credentialExecutableMissing
     }
     var environment = environment
@@ -49,17 +49,5 @@ public struct GitHubCredentialResolver: GitHubCredentialResolving {
       !token.isEmpty, !token.contains("\n"), !token.contains("\r")
     else { throw GitHubHTTPFailure.authenticationRequired }
     return token
-  }
-
-  private static func executable(_ path: String, root: String) -> URL? {
-    for part in path.split(separator: ":", omittingEmptySubsequences: false) {
-      let directory =
-        part.hasPrefix("/")
-        ? URL(fileURLWithPath: String(part))
-        : URL(fileURLWithPath: root).appendingPathComponent(String(part))
-      let url = directory.appendingPathComponent("gh")
-      if FileManager.default.isExecutableFile(atPath: url.path) { return url }
-    }
-    return nil
   }
 }
