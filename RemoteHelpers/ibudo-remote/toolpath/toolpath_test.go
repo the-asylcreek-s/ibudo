@@ -277,3 +277,10 @@ func TestLimitedBufferKeepsPrefix(t *testing.T) {
 		t.Fatal("overflow kept")
 	}
 }
+
+func TestJoinPathsKeepsShellOrderAndAppendsNewEntries(t *testing.T) {
+	t.Parallel()
+	if got, want := joinPaths("/a:/b", "/b:/c::/a"), "/a:/b:/c"; got != want {
+		t.Fatalf("joinPaths = %q, want %q", got, want)
+	}
+}

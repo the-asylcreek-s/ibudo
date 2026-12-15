@@ -40,8 +40,14 @@ func loginShellPath(ctx context.Context) (string, error) {
 		return "", errors.New("toolpath: unsupported shell")
 	}
 	command := exec.CommandContext(ctx, shell, "-l", "-i", "-c", script)
-	command.Dir = account.HomeDir
-	command.Env = []string{"HOME=" + account.HomeDir, "USER=" + account.Username, "LOGNAME=" + account.Username,
+	// $HOME is the account's home in every real launch; honouring it keeps test helpers, which
+	// run with a temporary HOME, off the developer's shell startup files.
+	home := os.Getenv("HOME")
+	if !filepath.IsAbs(home) {
+		home = account.HomeDir
+	}
+	command.Dir = home
+	command.Env = []string{"HOME=" + home, "USER=" + account.Username, "LOGNAME=" + account.Username,
 		"SHELL=" + shell, "TERM=dumb", "PATH=" + os.Getenv("PATH")}
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
@@ -55,7 +61,21 @@ func loginShellPath(ctx context.Context) (string, error) {
 	if !ok {
 		return "", errors.New("toolpath: no PATH in shell output")
 	}
-	return path, nil
+	// The process PATH stays as a fallback: a system shell profile may rebuild PATH from scratch.
+	return joinPaths(path, os.Getenv("PATH")), nil
+}
+
+// joinPaths appends the entries of extra that list does not already hold.
+func joinPaths(list, extra string) string {
+	seen := map[string]bool{}
+	entries := []string{}
+	for _, entry := range strings.Split(list+string(os.PathListSeparator)+extra, string(os.PathListSeparator)) {
+		if entry != "" && !seen[entry] {
+			seen[entry] = true
+			entries = append(entries, entry)
+		}
+	}
+	return strings.Join(entries, string(os.PathListSeparator))
 }
 
 type limitedBuffer struct {
