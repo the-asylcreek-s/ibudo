@@ -30,9 +30,17 @@ final class GitRefreshCoordinator {
     var pollHistory = GitRemotePollHistoryPolicy()
     var restart: Task<Void, Never>?
     var restartBackoff = RetryBackoff()
+    /// An SSH watch that failed to start or died without a change reported since.
+    var watchFailures = 0
+    /// An SSH repository whose host cannot watch it, or whose watch keeps failing, polls instead
+    /// until its demand goes away.
+    var pollsInstead = false
 
     var needsWorkingTree: Bool { demands.values.contains { $0.needsWorkingTree } }
   }
+
+  /// An SSH watch that fails this many times in a row gives way to the poll.
+  private static let sshWatchFailureLimit = 3
 
   private let remotePollInterval: Duration
   private let restartBackoff: RetryBackoff
@@ -256,7 +264,7 @@ final class GitRefreshCoordinator {
     }
   }
 
-  /// SSH repositories have no watch, only the poll, and it runs for the working tree alone.
+  /// An SSH repository has no metadata-only watch, so it is watched, or polled, for the working tree alone.
   private static func watchScope(
     for repositoryID: GitRepositoryID, needsWorkingTree: Bool
   ) -> GitRepositoryWatchScope? {
@@ -378,20 +386,8 @@ final class GitRefreshCoordinator {
     else {
       return
     }
-    if case .ssh = repositoryID.endpoint {
-      guard runtime.consumer == nil else { return }
-      runtime.watchScope = scope
-      runtime.consumer = Task { @MainActor [weak self] in
-        while !Task.isCancelled {
-          do { try await Task.sleep(for: self?.remotePollInterval ?? .seconds(5)) } catch { return }
-          guard !Task.isCancelled, let self, let current = self.repositories[repositoryID],
-            !current.demands.isEmpty else { return }
-          await self.submitImmediate(repositoryID: repositoryID, trigger: .watcher,
-            slices: current.pollHistory.pollSlices(presented: current.presentedSlices),
-            consumerReceipts: Self.receipts(in: current.demands.values))
-        }
-      }
-      repositories[repositoryID] = runtime
+    if runtime.pollsInstead {
+      startPoll(repositoryID, scope: scope, runtime: runtime)
       return
     }
     if runtime.isInstalling, runtime.installEpoch != reconcileEpoch {
@@ -417,6 +413,11 @@ final class GitRefreshCoordinator {
     switch subscription.startOutcome {
     case .failed(let diagnosticCode):
       subscription.stop()
+      if fallsBackToPoll(repositoryID, unsupported: diagnosticCode == gitWatchUnsupportedCode) {
+        clearInstalling(repositoryID, generation: generation)
+        await installWatchIfNeeded(repositoryID, reconcileEpoch: reconcileEpoch)
+        return
+      }
       await recordWatchFailure(
         repositoryID: repositoryID,
         generation: generation,
@@ -459,6 +460,37 @@ final class GitRefreshCoordinator {
       await self?.watchStreamEnded(repositoryID: repositoryID, generation: generation)
     }
     repositories[repositoryID] = runtime
+  }
+
+  /// The poll that stands in for a watch the host of an SSH repository cannot give.
+  private func startPoll(
+    _ repositoryID: GitRepositoryID, scope: GitRepositoryWatchScope, runtime: RepositoryRuntime
+  ) {
+    guard runtime.consumer == nil else { return }
+    var runtime = runtime
+    runtime.watchScope = scope
+    runtime.consumer = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: self?.remotePollInterval ?? .seconds(5)) } catch { return }
+        guard !Task.isCancelled, let self, let current = self.repositories[repositoryID],
+          !current.demands.isEmpty
+        else { return }
+        await self.submitImmediate(
+          repositoryID: repositoryID, trigger: .watcher,
+          slices: current.pollHistory.pollSlices(presented: current.presentedSlices),
+          consumerReceipts: Self.receipts(in: current.demands.values))
+      }
+    }
+    repositories[repositoryID] = runtime
+  }
+
+  /// Counts a failed SSH watch and says whether the repository polls from now on.
+  private func fallsBackToPoll(_ repositoryID: GitRepositoryID, unsupported: Bool) -> Bool {
+    guard case .ssh = repositoryID.endpoint, var runtime = repositories[repositoryID] else { return false }
+    runtime.watchFailures += 1
+    if unsupported || runtime.watchFailures >= Self.sshWatchFailureLimit { runtime.pollsInstead = true }
+    repositories[repositoryID] = runtime
+    return runtime.pollsInstead
   }
 
   private func consume(
@@ -518,8 +550,10 @@ final class GitRefreshCoordinator {
       await watchDied(
         repositoryID: repositoryID, generation: generation,
         reason: "stream_failed", diagnosticCode: "git_watch_stream_failed",
-        repositoryGone: code == gitWatchInvalidRepositoryCode)
+        repositoryGone: code == gitWatchInvalidRepositoryCode,
+        unsupported: code == gitWatchUnsupportedCode)
     default:
+      repositories[repositoryID]?.watchFailures = 0
       let effect = GitRefreshRoutingPolicy.effect(for: signal)
       guard effect != .none else { return }
       if signal.requiresRescanDiagnostic {
@@ -549,9 +583,18 @@ final class GitRefreshCoordinator {
   /// Nothing else starts a dead watch again while demand remains.
   private func watchDied(
     repositoryID: GitRepositoryID, generation: Int, reason: String, diagnosticCode: String,
-    repositoryGone: Bool = false
+    repositoryGone: Bool = false, unsupported: Bool = false
   ) async {
     let startedAt = repositories[repositoryID]?.watchStartedAt
+    // A watch that outlived the cap was healthy, so its death starts the count over.
+    if let startedAt, Duration.seconds(Date().timeIntervalSince(startedAt)) > restartBackoff.maximum {
+      repositories[repositoryID]?.watchFailures = 0
+    }
+    if fallsBackToPoll(repositoryID, unsupported: unsupported) {
+      await clearWatch(repositoryID, generation: generation, reason: reason, cancelConsumer: false)
+      await installWatchIfNeeded(repositoryID)
+      return
+    }
     await recordWatchFailure(
       repositoryID: repositoryID, generation: generation, diagnosticCode: diagnosticCode)
     await clearWatch(repositoryID, generation: generation, reason: reason, cancelConsumer: false)

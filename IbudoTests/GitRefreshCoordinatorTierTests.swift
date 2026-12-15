@@ -67,27 +67,81 @@ final class GitRefreshCoordinatorTierTests: XCTestCase {
     await coordinator.stop()
   }
 
-  func testSSHRunsNoPollWithoutWorkingTreeDemand() async throws {
+  func testSSHWatchesTheWorkingTreeOnlyWhileSomethingShowsIt() async throws {
     let harness = TierHarness()
     let coordinator = harness.makeCoordinator(remotePollInterval: .milliseconds(5))
     let ssh = try sshRepositoryID()
 
     await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
-    try await Task.sleep(for: .milliseconds(60))
+    try await Task.sleep(for: .milliseconds(30))
     var count = await harness.refreshes.count
-    XCTAssertEqual(count, 0, "no catch-up and no poll")
+    XCTAssertEqual(count, 0, "no catch-up, no watch and no poll")
     XCTAssertTrue(harness.scopes.isEmpty)
 
     await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: true)])
-    _ = await harness.refreshes.waitForCount(3)
+    XCTAssertEqual(harness.scopes, [.all], "SSH has no metadata-only watch")
+    _ = await harness.refreshes.waitForCount(1)
+    try await Task.sleep(for: .milliseconds(40))
     count = await harness.refreshes.count
-    XCTAssertGreaterThanOrEqual(count, 3, "the catch-up and then the poll")
+    XCTAssertEqual(count, 1, "the catch-up only: a watch that is live is not also polled")
+
+    harness.watches[0].emit(.signal(.worktreeContent(.changed)))
+    let effects = await harness.refreshes.waitForCount(2)
+    XCTAssertEqual(effects[1].triggers, [.watcher])
+    XCTAssertTrue(effects[1].repositorySlices.contains(.workingTree))
+
+    await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
+    XCTAssertTrue(harness.watches[0].wasStopped, "the watch stops with the working-tree demand")
+    await coordinator.stop()
+  }
+
+  func testSSHPollsWhenTheHostCannotWatch() async throws {
+    let harness = TierHarness()
+    harness.failedStarts = 1000
+    harness.failedStartCode = gitWatchUnsupportedCode
+    let coordinator = harness.makeCoordinator(remotePollInterval: .milliseconds(5))
+    let ssh = try sshRepositoryID()
+
+    await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: true)])
+    _ = await harness.refreshes.waitForCount(3)
+    XCTAssertEqual(harness.scopes, [.all], "one ask, then the poll; nothing asks again")
 
     await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
     let settled = await harness.refreshes.count
-    try await Task.sleep(for: .milliseconds(60))
+    try await Task.sleep(for: .milliseconds(40))
     let after = await harness.refreshes.count
     XCTAssertEqual(after, settled, "the poll stops with the working-tree demand")
+    await coordinator.stop()
+  }
+
+  func testSSHPollsAfterThreeFailedStartsInARow() async throws {
+    let harness = TierHarness()
+    harness.failedStarts = 1000
+    let coordinator = harness.makeCoordinator(
+      remotePollInterval: .milliseconds(5),
+      restartBackoff: RetryBackoff(initial: .milliseconds(2), maximum: .milliseconds(2)))
+    await coordinator.reconcile(demands: [try demand(for: sshRepositoryID(), needsWorkingTree: true)])
+
+    _ = await harness.refreshes.waitForCount(3)
+    try await Task.sleep(for: .milliseconds(30))
+    XCTAssertEqual(harness.scopes.count, 3, "three failures end the asking")
+    await coordinator.stop()
+  }
+
+  func testSSHWatchThatChangesIsNotDemotedByEarlierFailures() async throws {
+    let harness = TierHarness()
+    let coordinator = harness.makeCoordinator(
+      remotePollInterval: .milliseconds(5),
+      restartBackoff: RetryBackoff(initial: .milliseconds(2), maximum: .milliseconds(2)))
+    await coordinator.reconcile(demands: [try demand(for: sshRepositoryID(), needsWorkingTree: true)])
+    for _ in 0..<5 {
+      // Each watch reports a change before it dies, so the count starts over every time.
+      let current = harness.watches.count - 1
+      harness.watches[current].emit(.signal(.worktreeContent(.changed)))
+      harness.watches[current].emit(.signal(.failure("server_git_watch_unavailable")))
+      await harness.waitForWatchCount(current + 2)
+    }
+    XCTAssertEqual(harness.watches.count, 6, "it kept being watched, never polled")
     await coordinator.stop()
   }
 

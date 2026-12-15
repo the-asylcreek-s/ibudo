@@ -68,6 +68,7 @@ enum GitRuntimeComposition {
           transport: GitObservedRemoteTransport(
             transport: source.1, recorder: traceRecorder),
           githubTransport: source.1 as? any GitHubRemoteTransporting,
+          watchStarter: source.1 as? any GitRepositoryWatchStarting,
           isCurrent: source.2)
       })
     executions.currentRemoteContext = { paneID in
@@ -726,6 +727,12 @@ enum GitRuntimeComposition {
       startWatching: { repositoryID, scope in
         if let startWatching = inputs?.watchStarter {
           return await startWatching(repositoryID, scope)
+        }
+        if case .ssh = repositoryID.endpoint {
+          // An SSH repository is followed on its host, through the connection its bundle runs on.
+          guard let starter = await MainActor.run(body: { executions.watchStarter(for: repositoryID) })
+          else { return FailedGitRepositoryWatchSubscription(diagnosticCode: gitWatchUnavailableCode) }
+          return await starter.startWatching(repositoryID, scope: scope)
         }
         if let server { return await server.startWatching(repositoryID, scope: scope) }
         return IdleGitRepositoryWatchSubscription()
