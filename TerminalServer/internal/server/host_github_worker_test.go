@@ -59,6 +59,8 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// Keep tests off the developer's login shell: use the PATH this process already has.
+	toolpath.Default = &toolpath.Resolver{Path: func(context.Context) (string, error) { return os.Getenv("PATH"), nil }}
 	// Every cached session commit in the suite must equal a fresh read.
 	sessionCacheCheckForTesting = func(cached, fresh sessionSnapshot) {
 		if !reflect.DeepEqual(cached, fresh) {

@@ -28,7 +28,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	home := t.TempDir()
 	os.Mkdir(filepath.Join(home, ".ibudo"), 0700)
 	helper := filepath.Join(home, "helper")
-	if out, err := exec.Command("go", "build", "-o", helper, "../../cmd/ibudo-remote").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-tags", "ibudo_test_path", "-o", helper, "../../cmd/ibudo-remote").CombinedOutput(); err != nil {
 		t.Fatalf("build %s %v", out, err)
 	}
 	entry, err := ingress.Create(base)
