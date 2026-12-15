@@ -19,8 +19,12 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
 
   public let root: String
   public let mirror = FileSearchMirror()
-  /// Bumps when the mirror's records change.
-  public private(set) var revision = 0
+  /// Bumps when the mirror's records change. A change after the first snapshot (a followed delta, a
+  /// catch-up refresh) is announced to `onChange`: an open palette ranks again without a keystroke.
+  public private(set) var revision = 0 {
+    didSet { if oldValue != 0, revision != oldValue { onChange?() } }
+  }
+  public var onChange: (@MainActor () -> Void)?
   public private(set) var status: FileSearchIndexStatus = .idle
 
   private var transport: Transport?
@@ -249,6 +253,9 @@ public final class SSHFileSearchIndexStore {
   private static let capacity = 4
   private var hosts: [(key: Key, host: SSHFileSearchIndexHost)] = []
 
+  /// Called when any held host's index changes after its first snapshot.
+  public var onIndexChanged: (@MainActor () -> Void)?
+
   public init() {}
 
   public func host(for key: Key) -> SSHFileSearchIndexHost? {
@@ -258,6 +265,7 @@ public final class SSHFileSearchIndexStore {
       return entry.host
     }
     guard let host = SSHFileSearchIndexHost(root: key.root) else { return nil }
+    host.onChange = { [weak self] in self?.onIndexChanged?() }
     hosts.append((key, host))
     if hosts.count > Self.capacity { hosts.removeFirst() }
     return host

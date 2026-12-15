@@ -146,11 +146,11 @@ extension ServerSSHService {
             timeout: 30, returning: SSHFileIndexChanges.self
           ).value)
       case .changes:
-        // The helper waits up to 20 s for a change; the owner relays it.
+        // The helper waits up to 20 s for a change; the owner relays it, within the longest deadline the transport takes.
         return .refreshed(
           try await client.execute(
             method: "ssh.files.index.changes", payload: route, identity: resource.owner,
-            timeout: 35, returning: SSHFileIndexChanges.self
+            timeout: UnixServerServiceTransport.maxTimeout, returning: SSHFileIndexChanges.self
           ).value)
       }
     } catch ServerServiceError.staleIdentity {

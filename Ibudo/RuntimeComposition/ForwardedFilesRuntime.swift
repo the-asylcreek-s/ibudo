@@ -104,6 +104,8 @@ final class ForwardedFilesRuntime {
           })
       },
       restoredShellTarget: { [weak self] location in self?.sshPreviewTarget(location) })
+    // A followed SSH folder changed: the open palette ranks again (the same refresh as a context change).
+    sshIndexes.onIndexChanged = { [weak self] in self?.onSSHSearchContextChanged?() }
   }
 
   func supports(_ methods: Set<String>) -> Bool {
