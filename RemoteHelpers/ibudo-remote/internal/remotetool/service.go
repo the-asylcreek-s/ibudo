@@ -25,6 +25,10 @@ type entry struct {
 	foreground          bool
 	sequence            uint64
 	expires             time.Time
+	// owned entries are produced by the helper itself (RegisterOwned), not by a tool's own
+	// heartbeats, so they never expire; their producer removes them with Unregister.
+	owned   bool
+	closeFn func() // runs once when the entry is removed; must not block or call the Service
 }
 type Service struct {
 	mu                sync.Mutex
@@ -61,7 +65,7 @@ func (s *Service) scheduleExpiry() {
 	}
 	var earliest time.Time
 	for _, e := range s.entries {
-		if earliest.IsZero() || e.expires.Before(earliest) {
+		if !e.owned && (earliest.IsZero() || e.expires.Before(earliest)) {
 			earliest = e.expires
 		}
 	}
@@ -99,7 +103,7 @@ func (s *Service) Configure(c Configuration) error {
 	s.address = c.Address
 	s.channel = channel
 	s.configured = true
-	s.entries = map[string]*entry{}
+	s.clearEntries()
 	s.generations = map[string]uint64{}
 	s.publish()
 	return nil
@@ -110,7 +114,7 @@ func (s *Service) Close() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.configured = false
-		s.entries = map[string]*entry{}
+		s.clearEntries()
 		s.publishHostTmuxClients()
 		s.publishTmuxNotifications()
 	})
@@ -153,7 +157,7 @@ func (s *Service) publish() Snapshot {
 	})
 	s.lastSnapshot = v
 	if s.enqueue != nil && !s.enqueue(v) {
-		s.entries = map[string]*entry{}
+		s.clearEntries()
 	}
 	s.publishHostTmuxClients()
 	s.publishTmuxNotifications()
@@ -163,8 +167,8 @@ func (s *Service) publish() Snapshot {
 func (s *Service) expire() {
 	changed := false
 	for id, e := range s.entries {
-		if !s.now().Before(e.expires) {
-			delete(s.entries, id)
+		if !e.owned && !s.now().Before(e.expires) {
+			s.removeEntry(id)
 			changed = true
 		}
 	}
@@ -183,8 +187,12 @@ func (s *Service) Observation() (Snapshot, time.Time) {
 	s.expire()
 	var until time.Time
 	for _, entry := range s.entries {
-		if until.IsZero() || entry.expires.Before(until) {
-			until = entry.expires
+		expires := entry.expires
+		if entry.owned { // no heartbeat renews these; the observer needs remaining time > 0
+			expires = s.now().Add(Lifetime)
+		}
+		if until.IsZero() || expires.Before(until) {
+			until = expires
 		}
 	}
 	return s.lastSnapshot, until
@@ -226,7 +234,7 @@ func (s *Service) Apply(r Request) (any, error) {
 		return nil, errors.New("stale_tool_identity")
 	}
 	if r.Method == "tool.register" {
-		return s.register(r, foreground)
+		return s.register(r, foreground, false, nil)
 	}
 	if r.ForegroundProcessID < 0 || r.ForegroundProcessID > 2147483647 || (r.Method != "tool.context.update" && r.ForegroundProcessID != 0) {
 		return nil, errors.New("invalid_tool_message")
@@ -271,7 +279,7 @@ func (s *Service) Apply(r Request) (any, error) {
 	e.sequence = r.Sequence
 	e.expires = s.now().Add(Lifetime)
 	if r.Method == "tool.unregister" {
-		delete(s.entries, r.RegistrationID)
+		s.removeEntry(r.RegistrationID)
 	}
 	snapshot := s.publish()
 	if r.Method == "context.current" {
@@ -279,7 +287,99 @@ func (s *Service) Apply(r Request) (any, error) {
 	}
 	return map[string]string{"status": "ok"}, nil
 }
-func (s *Service) register(r Request, foreground bool) (any, error) {
+
+// clearEntries drops every entry and runs their close functions. Requires s.mu.
+func (s *Service) clearEntries() {
+	for _, e := range s.entries {
+		s.closeEntry(e)
+	}
+	s.entries = map[string]*entry{}
+}
+
+// removeEntry drops one entry. Requires s.mu.
+func (s *Service) removeEntry(id string) {
+	if e := s.entries[id]; e != nil {
+		delete(s.entries, id)
+		s.closeEntry(e)
+	}
+}
+
+func (s *Service) closeEntry(e *entry) {
+	if e.closeFn != nil {
+		e.closeFn()
+		e.closeFn = nil
+	}
+}
+
+// RegisterOwned registers a tool the helper discovered itself. It takes the same tool.register
+// fields as Apply (Address, context, and the tool's own SocketPath/ClientID or RPCPath/ProcessID)
+// and returns the Registration whose RegistrationID later calls use. The entry lives until
+// Unregister, Configure or Close; ToolGeneration must keep rising per tool instance. closeFn,
+// if set, runs once when the entry is removed, whatever the reason, and must not block or call
+// the Service.
+func (s *Service) RegisterOwned(r Request, closeFn func()) (Registration, error) {
+	foreground := r.ProcessID > 0 && processForeground(r.ProcessID, r.ForegroundProcessID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire()
+	if !s.configured || r.Address.SessionAddress != s.address || !validAddress(r.Address) {
+		return Registration{}, errors.New("stale_tool_identity")
+	}
+	v, err := s.register(r, foreground, true, closeFn)
+	if err != nil {
+		return Registration{}, err
+	}
+	return v.(Registration), nil
+}
+
+// UpdateOwned replaces the context (CWD, Tmux, CurrentFile, Buffers) and foreground state of an
+// owned entry. Only those fields and ForegroundProcessID of r are read; identity stays as registered.
+func (s *Service) UpdateOwned(id string, r Request) error {
+	s.mu.Lock()
+	e := s.entries[id]
+	if e == nil || !e.owned {
+		s.mu.Unlock()
+		return errors.New("stale_tool_identity")
+	}
+	pid := e.processID
+	s.mu.Unlock()
+	foreground := pid > 0 && processForeground(pid, r.ForegroundProcessID)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.entries[id] != e {
+		return errors.New("stale_tool_identity")
+	}
+	r.Address = e.registration.Address
+	if err := validateContext(r); err != nil {
+		return err
+	}
+	candidate := e.registration
+	candidate.CWD, candidate.Tmux, candidate.CurrentFile, candidate.Buffers = r.CWD, r.Tmux, r.CurrentFile, r.Buffers
+	if candidate.Buffers == nil {
+		candidate.Buffers = []string{}
+	}
+	if !s.fits(candidate, id) {
+		return errors.New("snapshot_limit")
+	}
+	e.registration = candidate
+	e.foreground = foreground
+	e.foregroundProcessID = r.ForegroundProcessID
+	s.publish()
+	return nil
+}
+
+// Unregister removes an owned entry, if it is still there, and publishes the change.
+func (s *Service) Unregister(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.entries[id]; e != nil && e.owned {
+		s.removeEntry(id)
+		s.publish()
+	}
+}
+
+func (s *Service) register(r Request, foreground, owned bool, closeFn func()) (any, error) {
 	if r.RegistrationID != "" || r.CapabilityID != "" || r.RegistrationGeneration != 0 || r.Sequence != 0 || r.TargetID != "" || r.TargetKind != "" || r.AbsoluteRemotePath != "" || r.OpenMode != "" {
 		return nil, errors.New("invalid_tool_message")
 	}
@@ -332,9 +432,9 @@ func (s *Service) register(r Request, foreground bool) (any, error) {
 		return nil, errors.New("snapshot_limit")
 	}
 	if replacingID != "" {
-		delete(s.entries, replacingID)
+		s.removeEntry(replacingID)
 	}
-	s.entries[id] = &entry{registration: reg, socketPath: r.SocketPath, rpcPath: r.RPCPath, clientID: r.ClientID, processID: r.ProcessID, foregroundProcessID: r.ForegroundProcessID, foreground: foreground, expires: s.now().Add(Lifetime)}
+	s.entries[id] = &entry{registration: reg, socketPath: r.SocketPath, rpcPath: r.RPCPath, clientID: r.ClientID, processID: r.ProcessID, foregroundProcessID: r.ForegroundProcessID, foreground: foreground, expires: s.now().Add(Lifetime), owned: owned, closeFn: closeFn}
 	s.generations[key] = r.Address.ToolGeneration
 	s.publish()
 	return reg, nil
