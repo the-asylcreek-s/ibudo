@@ -586,7 +586,7 @@ final class GitHubWorkflowCoordinator {
         createCapability: nil)
     }
     guard live.state == .open else { return nil }
-    if forwardedMethods != nil, actionID == "github.checkout_pull_request",
+    if usesForwardedOwner(target.localRepositoryID), actionID == "github.checkout_pull_request",
       target.localHeadObjectID == nil
     { return nil }
     if actionID == "github.checkout_pull_request"
@@ -795,7 +795,9 @@ final class GitHubWorkflowCoordinator {
     let list = listProjection?.value ?? []
     var pullRequestTargetIDs: [GitHubPullRequestID: String] = [:]
     for summary in list {
-      guard let binding, forwardedMethods != nil || target.localHeadObjectID != nil else { continue }
+      guard let binding,
+        usesForwardedOwner(target.localRepositoryID) || target.localHeadObjectID != nil
+      else { continue }
       let id = captureTarget(
         binding: binding, currentQuery: currentQuery, pullRequest: summary,
         workspaceTabID: target.workspaceTabID,
