@@ -125,3 +125,30 @@ func TestSSHGitRemoteWatchReportsPathsThroughTheHelper(t *testing.T) {
 		t.Errorf("another generation: %q", code)
 	}
 }
+
+// A poll the caller ends (git.watch's bound, or a sibling root that woke first) is "cancelled", which
+// git.watch reads as no change. Anything else would be taken for a failed watch.
+func TestSSHGitRemoteWatchReportsAPollTheCallerEndedAsCancelled(t *testing.T) {
+	t.Parallel()
+	h, _ := sshLinkHost(t, "")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch := h.owner.sshGitRemoteWatch(linkSSHConnectionID, linkSSHGeneration, "session-1")
+	baseline, code := watch(context.Background(), root, 0)
+	if code != "" || baseline.After == 0 {
+		t.Fatalf("baseline %+v %q", baseline, code)
+	}
+
+	expired, stopExpired := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer stopExpired()
+	cancelled, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(100*time.Millisecond, cancel)
+	for name, ctx := range map[string]context.Context{"expired": expired, "cancelled": cancelled} {
+		if _, code := watch(ctx, root, baseline.After); code != "cancelled" {
+			t.Errorf("%s: %q, want cancelled", name, code)
+		}
+	}
+}
