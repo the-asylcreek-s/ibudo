@@ -154,14 +154,22 @@ func (s *server) superviseSSHHelpers(ctx context.Context, c *sshConnection, root
 		if installation == nil {
 			installation, failure = bootstrapSSHHelper(sessionCtx, root, run)
 		}
+		reachedReady := false
 		if installation != nil {
-			failure = s.runSSHHelperSession(c, h, snapshot, channelConfiguration, installation, launch, onReady)
+			failure = s.runSSHHelperSession(c, h, snapshot, channelConfiguration, installation, launch, func() {
+				reachedReady = true
+				onReady()
+			})
 		}
 		h.close()
 		if ctx.Err() != nil || failure.code == "" {
 			return
 		}
 		s.traceSSHHelperFailure(resource.Generation, failure)
+		if reachedReady {
+			// The retry budget is for consecutive failures; a session that was ready starts a new one.
+			attempt = 0
+		}
 		retryDelays := s.sshHelperRetryDelays
 		if len(retryDelays) == 0 {
 			retryDelays = sshHelperRetryDelays[:]
