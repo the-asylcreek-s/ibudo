@@ -27,11 +27,12 @@ type Client struct {
 	writeMu sync.Mutex // one writer at a time (Call and replies to Neovim's own requests)
 	nextID  uint32
 
-	mu        sync.Mutex
-	waitID    uint32
-	waiter    chan reply // nil when no Call is waiting; replies for other ids are discarded
-	onRequest func(method string, args []any) (any, error)
-	err       error
+	mu             sync.Mutex
+	waitID         uint32
+	waiter         chan reply // nil when no Call is waiting; replies for other ids are discarded
+	onRequest      func(method string, args []any) (any, error)
+	onNotification func(method string, args []any)
+	err            error
 
 	done      chan struct{}
 	closeOnce sync.Once
@@ -110,6 +111,15 @@ func CheckParents(path string) error {
 func (c *Client) SetOnRequest(handler func(method string, args []any) (any, error)) {
 	c.mu.Lock()
 	c.onRequest = handler
+	c.mu.Unlock()
+}
+
+// SetOnNotification sets the handler for notifications Neovim sends us (rpcnotify). It runs on
+// the reader goroutine, in order, so it must not block or call this client. Without one they are
+// dropped.
+func (c *Client) SetOnNotification(handler func(method string, args []any)) {
+	c.mu.Lock()
+	c.onNotification = handler
 	c.mu.Unlock()
 }
 
@@ -227,6 +237,15 @@ func (c *Client) read(d *decoder) {
 			method, _ := message[2].(string)
 			args, _ := message[3].([]any)
 			go c.serve(message[1], method, args)
+		case kind == 2 && len(message) == 3:
+			method, _ := message[1].(string)
+			args, _ := message[2].([]any)
+			c.mu.Lock()
+			handler := c.onNotification
+			c.mu.Unlock()
+			if handler != nil {
+				handler(method, args)
+			}
 		}
 	}
 }

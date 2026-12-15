@@ -46,6 +46,7 @@ func TestOwnedAndPluginEntriesMixInObservation(t *testing.T) {
 	}
 	plugin := r
 	plugin.Address.ToolInstanceID = "plugin"
+	plugin.ProcessID = 2 // another Neovim; the owned entry's own server would refuse a plugin entry
 	if _, err := s.Apply(plugin); err != nil {
 		t.Fatal(err)
 	}

@@ -30,6 +30,20 @@ def read(fd):
     return data
 pty.spawn(sys.argv[1:], read)`
 
+// PtyCommand returns a command that runs name with args on a pseudo-terminal, with env as its
+// environment, or skips the test when python3 is missing. Its stdin stays open for the test to
+// type into; the caller starts it and kills it (a kill ends the process group python3 leads).
+func PtyCommand(t *testing.T, env []string, name string, args ...string) *exec.Cmd {
+	t.Helper()
+	_, python := tools()
+	if python == "" {
+		t.Skip("python3 unavailable")
+	}
+	cmd := exec.Command(python, append([]string{"-c", ptySpawn, name}, args...)...)
+	cmd.Env = env
+	return cmd
+}
+
 // Lab is one tmux server with a session called main running sleep.
 type Lab struct {
 	t      *testing.T

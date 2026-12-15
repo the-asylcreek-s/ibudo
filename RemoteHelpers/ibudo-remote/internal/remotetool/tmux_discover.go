@@ -127,8 +127,8 @@ func (b *tmuxBinding) apply(state tmuxwatch.State) {
 	}
 	fingerprint, _ := json.Marshal(struct {
 		R Request
-		A [2]any
-	}{r, [2]any{anchor.panePID, anchor.paneTTY}})
+		A [4]any
+	}{r, [4]any{anchor.panePID, anchor.paneTTY, anchor.paneID, anchor.command}})
 	if b.regID != "" {
 		if slices.Equal(fingerprint, b.last) {
 			return
@@ -138,9 +138,10 @@ func (b *tmuxBinding) apply(state tmuxwatch.State) {
 			return
 		}
 		b.last = fingerprint
+		b.d.s.notifyTmuxPane(anchor.pane(b.tty), true)
 		return
 	}
-	session, ok := b.d.s.sessionAddress()
+	session, ok := b.d.s.Session()
 	if !ok {
 		return
 	}
@@ -150,6 +151,7 @@ func (b *tmuxBinding) apply(state tmuxwatch.State) {
 		return
 	}
 	b.regID, b.last = reg.RegistrationID, fingerprint
+	b.d.s.notifyTmuxPane(anchor.pane(b.tty), true)
 }
 
 func (b *tmuxBinding) teardown() {
@@ -170,6 +172,7 @@ func (b *tmuxBinding) teardownLocked() {
 	}
 	if b.regID != "" {
 		b.d.s.Unregister(b.regID)
+		b.d.s.notifyTmuxPane(TmuxPane{ClientTTY: b.tty}, false)
 	}
 	b.d.mu.Lock()
 	if b.d.cur == b {
@@ -204,7 +207,7 @@ func tmuxOwnedRequest(state tmuxwatch.State, tty string) (Request, tmuxAnchor, b
 	var anchor tmuxAnchor
 	for _, pane := range state.Panes {
 		if pane.PaneID == client.PaneID {
-			anchor = tmuxAnchor{pane.PID, pane.TTY}
+			anchor = tmuxAnchor{pane.PID, pane.TTY, pane.PaneID, pane.Command}
 			break
 		}
 	}

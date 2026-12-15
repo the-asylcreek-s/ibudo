@@ -40,6 +40,7 @@ type PaneRow struct {
 	PID                         int
 	TTY                         string
 	Active, WindowActive        bool
+	Command                     string // pane_current_command: changes when a program starts or ends in the pane
 }
 
 // State is the server's clients and panes at one moment.
@@ -63,10 +64,10 @@ const (
 	// coalesce groups a burst of notifications into one list.
 	coalesce = 30 * time.Millisecond
 
-	subscribe = `refresh-client -B 'v:%*:#{pane_current_path}#{pane_title}'` + "\n"
+	subscribe = `refresh-client -B 'v:%*:#{pane_current_path}#{pane_title}#{pane_current_command}'` + "\n"
 	// Tagged rows make each reply block identify itself.
 	list = "list-clients -F 'c\t#{client_pid}\t#{client_tty}\t#{client_control_mode}\t#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_current_path}'" +
-		" ; list-panes -a -F 'p\t#{session_id}\t#{window_id}\t#{pane_id}\t#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_title}\t#{pane_current_path}\t#{pane_pid}\t#{pane_tty}\t#{pane_active}\t#{window_active}'\n"
+		" ; list-panes -a -F 'p\t#{session_id}\t#{window_id}\t#{pane_id}\t#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_title}\t#{pane_current_path}\t#{pane_pid}\t#{pane_tty}\t#{pane_active}\t#{window_active}\t#{pane_current_command}'\n"
 )
 
 var structural = map[string]bool{
@@ -315,7 +316,7 @@ func parseClient(line string) (ClientRow, bool) {
 
 func parsePane(line string) (PaneRow, bool) {
 	f := strings.Split(line, "\t")
-	if len(f) != 14 {
+	if len(f) != 15 {
 		return PaneRow{}, false
 	}
 	windowIndex, e1 := strconv.Atoi(f[6])
@@ -327,6 +328,6 @@ func parsePane(line string) (PaneRow, bool) {
 	return PaneRow{
 		SessionID: f[1], WindowID: f[2], PaneID: f[3], SessionName: f[4], WindowName: f[5],
 		WindowIndex: windowIndex, PaneIndex: paneIndex, Title: f[8], CWD: f[9], PID: pid, TTY: f[11],
-		Active: f[12] == "1", WindowActive: f[13] == "1",
+		Active: f[12] == "1", WindowActive: f[13] == "1", Command: f[14],
 	}, true
 }

@@ -336,3 +336,59 @@ func TestRealNeovim(t *testing.T) {
 		t.Fatal("Done not closed after nvim died")
 	}
 }
+
+func TestNotificationsReachTheHandlerInOrderAndDoNotDisturbCalls(t *testing.T) {
+	t.Parallel()
+	f := startFake(t, shortDir(t))
+	c, err := Dial(f.path, os.Getpid(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	got := make(chan string, 4)
+	c.SetOnNotification(func(method string, args []any) { got <- method + ":" + args[0].(string) })
+	server, d := f.accept(t)
+	send(t, server, 2, "first", []any{"a"})
+	send(t, server, 2, "second", []any{"b"})
+	go func() {
+		id, _, _ := readRequest(t, d)
+		send(t, server, 2, "third", []any{"c"}) // a notification between request and reply
+		send(t, server, 1, id, nil, "ok")
+	}()
+	ctx, cancel := ctxFor(2 * time.Second)
+	defer cancel()
+	if result, err := c.Call(ctx, "x"); err != nil || result != "ok" {
+		t.Fatalf("call: %v, %v", result, err)
+	}
+	for _, want := range []string{"first:a", "second:b", "third:c"} {
+		select {
+		case have := <-got:
+			if have != want {
+				t.Fatalf("got %q, want %q", have, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no notification %q", want)
+		}
+	}
+}
+
+func TestNotificationsWithoutHandlerAreDropped(t *testing.T) {
+	t.Parallel()
+	f := startFake(t, shortDir(t))
+	c, err := Dial(f.path, os.Getpid(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	server, d := f.accept(t)
+	send(t, server, 2, "ignored", []any{"a"})
+	go func() {
+		id, _, _ := readRequest(t, d)
+		send(t, server, 1, id, nil, "ok")
+	}()
+	ctx, cancel := ctxFor(2 * time.Second)
+	defer cancel()
+	if result, err := c.Call(ctx, "x"); err != nil || result != "ok" {
+		t.Fatalf("call: %v, %v", result, err)
+	}
+}

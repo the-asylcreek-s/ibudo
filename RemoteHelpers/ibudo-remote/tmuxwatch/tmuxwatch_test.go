@@ -99,7 +99,7 @@ func TestWatchReportsClientsAndPanes(t *testing.T) {
 	if human != 1 || control != 1 {
 		t.Fatalf("clients %+v, want the attached client and the control client", state.Clients)
 	}
-	if len(state.Panes) != 1 || state.Panes[0].PID <= 0 || !strings.HasPrefix(state.Panes[0].TTY, "/dev/") || !state.Panes[0].Active || state.Panes[0].SessionName != "main" {
+	if len(state.Panes) != 1 || state.Panes[0].PID <= 0 || !strings.HasPrefix(state.Panes[0].TTY, "/dev/") || !state.Panes[0].Active || state.Panes[0].SessionName != "main" || state.Panes[0].Command != "sleep" {
 		t.Fatalf("panes %+v", state.Panes)
 	}
 	if history := rec.readyHistory(); len(history) != 1 || !history[0] {
@@ -126,6 +126,16 @@ func TestWatchSeesWorkingDirectoryChange(t *testing.T) {
 		}
 		return false
 	})
+}
+
+func TestWatchSeesCurrentCommandChange(t *testing.T) {
+	t.Parallel()
+	lab, _, hub, rec, key, session := watchLab(t)
+	release := hub.Watch(key, session, lab.Bin)
+	defer release()
+	rec.waitState(t, "first state", func(State) bool { return true })
+	lab.Tmux("respawn-pane", "-k", "-t", "main", "exec cat")
+	rec.waitState(t, "pane running cat", func(s State) bool { return len(s.Panes) == 1 && s.Panes[0].Command == "cat" })
 }
 
 func TestStructuralBurstSharesOneList(t *testing.T) {
@@ -207,7 +217,7 @@ func TestReadUsesOnlyOwnReplies(t *testing.T) {
 	st := &stream{hub: NewHub(rec.events()), key: ServerKey{"/s", 1}, session: "$0"}
 	const clients = "c\t10\t/dev/ttys001\t0\t$0\t@0\t%0\t/tmp"
 	const control = "c\t11\t\t1\t$0\t@0\t%0\t/tmp"
-	const pane = "p\t$0\t@0\t%0\tmain\tzsh\t0\t0\ttitle\t/tmp\t99\t/dev/ttys002\t1\t1"
+	const pane = "p\t$0\t@0\t%0\tmain\tzsh\t0\t0\ttitle\t/tmp\t99\t/dev/ttys002\t1\t1\tzsh"
 	input := strings.Join([]string{
 		"%begin 1 1 0", clients, control, "%end 1 1 0",
 		"%begin 1 2 0", pane, "%end 1 2 0",
@@ -226,7 +236,7 @@ func TestReadUsesOnlyOwnReplies(t *testing.T) {
 		t.Fatalf("%d states, want 1 from the two own replies", rec.count())
 	}
 	state, _ := rec.last()
-	if len(state.Clients) != 2 || len(state.Panes) != 1 || state.Panes[0].PID != 99 || state.Panes[0].Title != "title" || state.Clients[0].CWD != "/tmp" {
+	if len(state.Clients) != 2 || len(state.Panes) != 1 || state.Panes[0].PID != 99 || state.Panes[0].Command != "zsh" || state.Panes[0].Title != "title" || state.Clients[0].CWD != "/tmp" {
 		t.Fatalf("state %+v", state)
 	}
 }
@@ -237,7 +247,7 @@ func TestReadStopsWithoutHumanClient(t *testing.T) {
 	st := &stream{hub: NewHub(rec.events()), key: ServerKey{"/s", 1}, session: "$0"}
 	input := strings.Join([]string{
 		"%begin 1 1 1", "c\t11\t\t1\t$0\t@0\t%0\t/tmp", "%end 1 1 1",
-		"%begin 1 2 1", "p\t$0\t@0\t%0\tmain\tzsh\t0\t0\ttitle\t/tmp\t99\t/dev/ttys002\t1\t1", "%end 1 2 1",
+		"%begin 1 2 1", "p\t$0\t@0\t%0\tmain\tzsh\t0\t0\ttitle\t/tmp\t99\t/dev/ttys002\t1\t1\tzsh", "%end 1 2 1",
 		"%begin 1 3 1", "%end 1 3 1", // would be read next if the stream went on
 		"",
 	}, "\n")
