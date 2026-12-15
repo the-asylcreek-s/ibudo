@@ -72,7 +72,8 @@ build_platform() {
   # Only the macOS helper uses cgo (FSEvents, to follow a folder's changes). Its deployment target is pinned so
   # the same sources and toolchain give the same bytes, and the linker drops its debug map (-Wl,-S): ld derives
   # LC_UUID from it, and it names the cgo objects' temporary build folders, so the UUID differed between
-  # builds. The Linux helpers stay static and cgo-free.
+  # builds. The Linux helpers stay static and cgo-free. The macOS bytes also depend on the Xcode/SDK version: after an
+  # Xcode update `--check` reports the bundle stale, and `just remote-helper-sync` must run again.
   cgo=0
   ldflags="-buildid="
   if [ "$platform" = darwin-arm64 ]; then
