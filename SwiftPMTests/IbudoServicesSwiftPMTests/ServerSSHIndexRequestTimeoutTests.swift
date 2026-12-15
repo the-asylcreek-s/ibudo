@@ -30,6 +30,18 @@ struct ServerSSHIndexRequestTimeoutTests {
     // The long poll must outlast the helper's own 20 s wait.
     #expect(try #require(timeouts["ssh.files.index.changes"]) > 20)
   }
+
+  /// The local index long poll goes over the same transport, and must outlast the server's 24 s wait.
+  @Test
+  func theLocalIndexLongPollFitsTheTransportDeadline() async throws {
+    let transport = IndexTimeoutRecorder()
+    let service = ServerFilesService(client: ServerServiceClient(transport: transport))
+    _ = try? await service.indexChanges(
+      rootPath: "/repo", token: FileSearchIndexFeedToken(generation: "g", cursor: 1), generation: .initial)
+    let timeout = try #require(await transport.timeouts["files.index.changes"])
+    #expect(timeout <= UnixServerServiceTransport.maxTimeout)
+    #expect(timeout > 24)
+  }
 }
 
 private actor IndexTimeoutRecorder: ServerServiceTransport {

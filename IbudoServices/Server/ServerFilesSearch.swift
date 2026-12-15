@@ -96,7 +96,7 @@ extension ServerFilesService {
     let reply = try await client.execute(
       method: "files.index.changes",
       payload: Payload(root: rootPath, generation: token.generation, cursor: token.cursor),
-      identity: owner, timeout: 35, returning: Reply.self
+      identity: owner, timeout: UnixServerServiceTransport.maxTimeout, returning: Reply.self
     ).value
     if reply.reset { return .reset }
     let records = try reply.upserts.map {
