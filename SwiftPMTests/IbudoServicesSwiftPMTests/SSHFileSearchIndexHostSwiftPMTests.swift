@@ -140,6 +140,100 @@ struct SSHFileSearchIndexHostSwiftPMTests {
     #expect(remote.log.count == 2 && remote.log.allSatisfy { $0.hasPrefix("refresh") })
   }
 
+  // MARK: Following a watched folder
+
+  @Test
+  func aWatchedFolderIsFollowedByDeltasWithoutRefreshing() async throws {
+    let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
+    remote.watching = true
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+    #expect(host.reportsChanges)
+
+    remote.queuedChanges = [
+      .init(generation: remote.generation, cursor: 2, upserts: [.init(p: "created.txt", k: "file")]),
+      .init(generation: remote.generation, cursor: 3, removes: ["a.txt"]),
+    ]
+    try await eventually("the created file in results") {
+      try await paths(host, "txt") == ["created.txt"]
+    }
+
+    #expect(remote.log.first == "open")
+    #expect(remote.log.contains("changes \(remote.generation) 1"))
+    #expect(remote.log.contains("changes \(remote.generation) 2"))
+    #expect(!remote.log.contains { $0.hasPrefix("refresh") })
+    #expect(host.reportsChanges)
+    // A new palette session needs no refresh while the feed is live.
+    remote.log.removeAll()
+    await host.requestIndex(paletteSessionID: 2, transport: remote.transport)?.value
+    #expect(!remote.log.contains { $0.hasPrefix("refresh") || $0 == "open" })
+  }
+
+  @Test
+  func aFolderTheHelperCannotWatchIsNeverPolledAndRefreshesPerSession() async throws {
+    let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+    #expect(!host.reportsChanges)
+    try await Task.sleep(for: .milliseconds(30))
+    remote.changes = .init(generation: remote.generation, cursor: 1)
+    await host.requestIndex(paletteSessionID: 2, transport: remote.transport)?.value
+
+    #expect(!remote.log.contains { $0.hasPrefix("changes") })
+    #expect(remote.log.last == "refresh \(remote.generation) 1")
+  }
+
+  @Test
+  func aResetFromTheHelperEndsTheFeedAndTheNextRequestCatchesUp() async throws {
+    let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
+    remote.watching = true
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+
+    remote.queuedChanges = [.init(generation: remote.generation, cursor: 0, reset: true)]
+    try await eventually("the feed to end") { !host.reportsChanges }
+    let polls = remote.log.filter { $0.hasPrefix("changes") }.count
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(remote.log.filter { $0.hasPrefix("changes") }.count == polls, "an ended feed must not poll")
+
+    // Typing is a request without a new session: it catches up and follows again.
+    remote.changes = .init(
+      generation: remote.generation, cursor: 4, upserts: [.init(p: "later.txt", k: "file")])
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+    #expect(remote.log.contains("refresh \(remote.generation) 1"))
+    #expect(try await paths(host, "later") == ["later.txt"])
+    #expect(host.reportsChanges)
+  }
+
+  @Test
+  func theFeedStopsWhenNobodyAsksAndTheNextRequestResumesIt() async throws {
+    let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
+    remote.watching = true
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, followIdle: .milliseconds(30)))
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+
+    try await eventually("the idle feed to stop") { !host.reportsChanges }
+    remote.log.removeAll()
+    remote.changes = .init(generation: remote.generation, cursor: 1)
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+
+    #expect(remote.log.first == "refresh \(remote.generation) 1")
+    #expect(host.reportsChanges)
+  }
+
+  @Test
+  func anAuthorizationThatWentStaleEndsTheFeedWithoutRetrying() async throws {
+    let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
+    remote.watching = true
+    remote.pollError = .staleContext
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+
+    try await eventually("the feed to end") { !host.reportsChanges }
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(remote.log.filter { $0.hasPrefix("changes") }.count == 1)
+  }
+
   @Test
   func aRootThatIsNotACleanAbsolutePathHasNoHost() {
     #expect(SSHFileSearchIndexHost(root: "relative") == nil)
@@ -164,6 +258,20 @@ struct SSHFileSearchIndexHostSwiftPMTests {
     #expect(store.host(for: SSHFileSearchIndexStore.Key(connectionID: "c", generation: "g", sessionID: "s", root: "relative")) == nil)
   }
 
+  /// Polls a condition every few milliseconds for up to five seconds.
+  private func eventually(
+    _ what: String, _ condition: @MainActor () async throws -> Bool
+  ) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while try await !condition() {
+      if ContinuousClock.now > deadline {
+        Issue.record("timed out waiting for \(what)")
+        return
+      }
+      try await Task.sleep(for: .milliseconds(3))
+    }
+  }
+
   private func paths(_ host: SSHFileSearchIndexHost, _ text: String) async throws -> [String] {
     try await host.mirror.query(FileSearchQuery(rawText: text), limit: 20, filesOnly: true)
       .results.map(\.record.relativePath)
@@ -179,6 +287,12 @@ private final class FakeIndexRemote {
   var limited: [FileSearchLimitReason] = []
   var failOpen = false
   var failRefresh = false
+  /// What the open reply says: the helper watches the folder.
+  var watching = false
+  /// Deltas the next `changes` calls answer, oldest first; an empty queue ends the wait empty after ~20 ms,
+  /// as the helper's wait does.
+  var queuedChanges: [SSHFileIndexChanges] = []
+  var pollError: SSHRemoteFilesError?
   var log: [String] = []
   let generation = "gen-1"
   var token: String { "token-\(openCount)" }
@@ -189,10 +303,10 @@ private final class FakeIndexRemote {
   }
 
   var transport: SSHFileSearchIndexHost.Transport {
-    { [self] request in try handle(request) }
+    { [self] request in try await handle(request) }
   }
 
-  private func handle(_ request: SSHFileIndexRequest) throws -> SSHFileIndexResponse {
+  private func handle(_ request: SSHFileIndexRequest) async throws -> SSHFileIndexResponse {
     switch request {
     case .open:
       log.append("open")
@@ -201,7 +315,7 @@ private final class FakeIndexRemote {
       return .opened(
         .init(
           generation: generation, cursor: 1, token: token, pages: pages.count,
-          total: pages.reduce(0) { $0 + $1.count }, limited: limited))
+          total: pages.reduce(0) { $0 + $1.count }, limited: limited, watching: watching))
     case .page(_, let token, let page):
       log.append("page \(token) \(page)")
       return .page(pages[page])
@@ -209,6 +323,14 @@ private final class FakeIndexRemote {
       log.append("refresh \(indexGeneration) \(cursor)")
       if failRefresh { throw SSHRemoteFilesError.helperFailure }
       return .refreshed(changes ?? .init(generation: generation, cursor: cursor))
+    case .changes(_, let indexGeneration, let cursor):
+      log.append("changes \(indexGeneration) \(cursor)")
+      if let pollError { throw pollError }
+      for _ in 0..<10 {
+        if !queuedChanges.isEmpty { return .refreshed(queuedChanges.removeFirst()) }
+        try await Task.sleep(for: .milliseconds(2))
+      }
+      return .refreshed(.init(generation: generation, cursor: cursor))
     }
   }
 }

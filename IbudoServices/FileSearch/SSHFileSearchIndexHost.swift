@@ -2,9 +2,16 @@ import Foundation
 import IbudoCore
 
 /// The search index of one remote folder, read from the SSH helper through the owning server into
-/// a `FileSearchMirror`. `FileSearchRootIndex` decides when to rebuild; nothing reports changes
-/// under the folder, so each new palette session refreshes the index once (a delta from the held
-/// cursor) and typing sends no request.
+/// a `FileSearchMirror`. `FileSearchRootIndex` decides when to rebuild.
+///
+/// A folder the helper watches (`watching` in its open reply) is followed: while palette requests keep
+/// coming, a `FileSearchIndexFeed` long-polls the helper for deltas, so a file created, removed or
+/// renamed there shows in results within about a second. The feed stops after `followIdle` without a
+/// request (the helper then stops caring about the folder too, once its own idle time passes) or when the
+/// helper cannot continue it, and the next request catches up with a refresh from the held cursor.
+///
+/// A folder the helper cannot watch is not followed: each new palette session refreshes the index once
+/// (a delta from the held cursor) and typing sends no request.
 @MainActor
 public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   /// Sends one index request under the caller's current authorization.
@@ -17,19 +24,30 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   public private(set) var status: FileSearchIndexStatus = .idle
 
   private var transport: Transport?
+  /// Where the held index stands with the helper: its generation and the cursor the mirror has read to.
   private var feed: FileSearchIndexFeedToken?
   private var task: Task<Void, Never>?
   private var rootIndex: FileSearchRootIndex?
+  /// The helper watches this folder, so `changes` can follow it. Set by the last open.
+  private var isWatched = false
+  private var following: FileSearchIndexFeed?
+  /// The cursor of the delta the feed is applying: it becomes the held cursor once the mirror has it.
+  private var pendingCursor: UInt64?
+  /// The feed ended (idle, or the helper could not continue it): the next request catches up.
+  private var needsCatchUp = false
+  private var lastDemand = ContinuousClock.now
+  private let followIdle: Duration
   /// Callers with no palette session count down from here, so each of their requests is a new one.
   private var nextSessionlessID = -1
 
   /// Nil unless `root` is a clean absolute path, which record paths are built under.
-  public init?(root: String) {
+  public init?(root: String, followIdle: Duration = .seconds(60)) {
     guard SSHRemoteFilesRequest.isValidPath(root) else { return nil }
     self.root = root
+    self.followIdle = followIdle
   }
 
-  deinit { task?.cancel() }
+  deinit { task?.cancel() }  // the feed cancels itself when it goes with this host
 
   /// Asks for the index and returns the rebuild running or started, if any. A request carrying a
   /// palette session id refreshes at most once per session; one without refreshes every time.
@@ -37,6 +55,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   @discardableResult
   public func requestIndex(paletteSessionID: Int?, transport: @escaping Transport) -> Task<Void, Never>? {
     self.transport = transport
+    lastDemand = .now
     let index = rootIndex ?? FileSearchRootIndex(host: self)
     rootIndex = index
     var session = paletteSessionID
@@ -44,13 +63,16 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
       session = nextSessionlessID
       nextSessionlessID -= 1
     }
-    return index.request(paletteSessionID: session)
+    let rebuild = index.request(paletteSessionID: session)
+    // The feed ended while nobody asked: catch up from the held cursor, then follow again.
+    if rebuild == nil, needsCatchUp { return start(refreshing: feed != nil) }
+    return rebuild
   }
 
   // MARK: FileSearchIndexHost
 
   public var indexStatus: FileSearchIndexStatus { status }
-  public var reportsChanges: Bool { false }
+  public var reportsChanges: Bool { following?.isLive ?? false }
   public var inFlightRebuild: Task<Void, Never>? { task }
 
   /// The index exists only after a request, so it is always wanted and never marks stale.
@@ -75,6 +97,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   }
 
   private func load(_ transport: Transport, refreshing: Bool) async {
+    stopFollowing()
     do {
       if refreshing, await refresh(transport) { return }
       try await open(transport)
@@ -100,6 +123,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
       feed = FileSearchIndexFeedToken(generation: held.generation, cursor: changes.cursor)
       revision = update.revision
       status = status.updated(recordCount: update.recordCount, limited: Set(changes.limited))
+      follow(limited: Set(changes.limited))
       return true
     } catch {
       return false
@@ -128,6 +152,66 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
     self.revision = revision
     feed = FileSearchIndexFeedToken(generation: opened.generation, cursor: opened.cursor)
     status = reasons.isEmpty ? .ready(summary) : .limited(summary)
+    isWatched = opened.watching
+    follow(limited: reasons)
+  }
+
+  // MARK: Following
+
+  /// Starts following the helper's changes from the held cursor, if the helper watches the folder.
+  private func follow(limited: Set<FileSearchLimitReason>) {
+    needsCatchUp = false
+    guard isWatched, let token = feed else { return }
+    following = FileSearchIndexFeed(
+      token: token, limited: limited,
+      fetch: { [weak self] token in
+        guard let self else { return .reset }
+        return try await poll(token)
+      },
+      apply: { [weak self] delta, limited in await self?.applyFollowed(delta, limited: limited) },
+      reset: { [weak self] in self?.endFollowing() })
+  }
+
+  private func stopFollowing() {
+    following?.cancel()
+    following = nil
+  }
+
+  /// The feed ended without the index being lost: the next request refreshes from the held cursor.
+  private func endFollowing() {
+    following = nil
+    needsCatchUp = true
+  }
+
+  /// One long poll. An answer of reset, or an authorization or helper that cannot serve it any more, ends
+  /// the feed; a failed or timed out call is retried by the feed after a pause.
+  private func poll(_ token: FileSearchIndexFeedToken) async throws -> FileSearchIndexChange {
+    guard let transport, lastDemand.duration(to: .now) < followIdle else { return .reset }
+    do {
+      guard
+        case .refreshed(let changes) = try await transport(
+          .changes(root: root, indexGeneration: token.generation, cursor: token.cursor))
+      else { throw SSHRemoteFilesError.protocolFailure }
+      guard !changes.reset, changes.generation == token.generation else { return .reset }
+      let delta = FileSearchDelta(
+        upserts: try await records(changes.upserts), removedRelativePaths: changes.removes)
+      // A feed that was cancelled while it waited must not leave its cursor for the next feed to apply.
+      try Task.checkCancellation()
+      pendingCursor = changes.cursor
+      return .delta(delta, limited: Set(changes.limited), cursor: changes.cursor)
+    } catch SSHRemoteFilesError.staleContext, SSHRemoteFilesError.unavailable {
+      return .reset
+    }
+  }
+
+  private func applyFollowed(_ delta: FileSearchDelta, limited: Set<FileSearchLimitReason>) async {
+    let update = await mirror.apply(delta: delta)
+    guard !Task.isCancelled else { return }
+    if let cursor = pendingCursor, let held = feed {
+      feed = FileSearchIndexFeedToken(generation: held.generation, cursor: cursor)
+    }
+    revision = update.revision
+    status = status.updated(recordCount: update.recordCount, limited: limited)
   }
 
   /// Converting a page costs hidden and noise checks per record: up to 50k on a first open, so it

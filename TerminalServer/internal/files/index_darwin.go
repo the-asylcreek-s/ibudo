@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ibudo-remote/filesystem"
+	"ibudo-remote/fsevents"
 )
 
 const (
@@ -229,11 +230,11 @@ func (r *IndexRegistry) acquire(path string, exclusions []string) (*indexEntry, 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	entry := &indexEntry{
-		root: path, diskRoot: filesWatchDiskPath(path), index: index, ready: make(chan struct{}),
+		root: path, diskRoot: fsevents.DiskPath(path), index: index, ready: make(chan struct{}),
 		cancel: cancel, done: make(chan struct{}),
 	}
 	for _, exclusion := range exclusions {
-		entry.exclusions = append(entry.exclusions, filesWatchDiskPath(exclusion))
+		entry.exclusions = append(entry.exclusions, fsevents.DiskPath(exclusion))
 	}
 	r.entries[path] = entry
 	r.holdLocked(entry)
@@ -396,7 +397,7 @@ func (r *IndexRegistry) follow(ctx context.Context, entry *indexEntry, stream *i
 			return
 		}
 		if len(events) > 0 {
-			changes, rebuild := mapIndexEvents(events, entry.diskRoot, entry.exclusions)
+			changes, rebuild := filesystem.MapFSEvents(events, entry.diskRoot, entry.exclusions)
 			if rebuild {
 				return
 			}
@@ -444,12 +445,12 @@ func (p *watchPool) openStream(path string) (*indexStream, string) {
 // start is the cursor to take before scanning: every event after it is replayed to the scan's
 // result. A pooled stream may have been running for a while; what it logged earlier the scan sees.
 // A cursor is a position in the log, not an event id: see eventLog.position.
-func (s *indexStream) start() uint64 { return s.w.followPosition() }
+func (s *indexStream) start() uint64 { return s.w.FollowPosition() }
 
 // read returns the events after the cursor, the cursor that continues from them, and the channel
 // that closes at the next event, together. rescan says the log has a hole.
 func (s *indexStream) read(after uint64) (events []WatchEvent, head uint64, rescan bool, wake <-chan struct{}) {
-	return s.w.follow(after)
+	return s.w.Follow(after)
 }
 
 func (s *indexStream) close() { s.pool.release(s.w) }

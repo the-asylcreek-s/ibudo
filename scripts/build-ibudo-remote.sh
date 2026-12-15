@@ -69,7 +69,18 @@ build_platform() {
   goarch="${platform#*-}"
   output="$output_root/bin/ibudo-remote/$platform/ibudo-remote"
   mkdir -p "$(dirname "$output")"
-  (cd "$module_root" && GOTOOLCHAIN="$toolchain" CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -buildvcs=false -ldflags=-buildid= -o "$output" ./cmd/ibudo-remote)
+  # Only the macOS helper uses cgo (FSEvents, to follow a folder's changes). Its deployment target is pinned so
+  # the same sources and toolchain give the same bytes, and the linker drops its debug map (-Wl,-S): ld derives
+  # LC_UUID from it, and it names the cgo objects' temporary build folders, so the UUID differed between
+  # builds. The Linux helpers stay static and cgo-free. The macOS bytes also depend on the Xcode/SDK version: after an
+  # Xcode update `--check` reports the bundle stale, and `just remote-helper-sync` must run again.
+  cgo=0
+  ldflags="-buildid="
+  if [ "$platform" = darwin-arm64 ]; then
+    cgo=1
+    ldflags="-buildid= -extldflags=-Wl,-S"
+  fi
+  (cd "$module_root" && GOTOOLCHAIN="$toolchain" CGO_ENABLED="$cgo" MACOSX_DEPLOYMENT_TARGET=12.0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -buildvcs=false -ldflags="$ldflags" -o "$output" ./cmd/ibudo-remote)
   chmod 0755 "$output"
 }
 

@@ -1,4 +1,6 @@
-package files
+//go:build darwin && cgo
+
+package fsevents
 
 import (
 	"fmt"
@@ -8,6 +10,15 @@ import (
 	"time"
 )
 
+func watchRoot(t testing.TB) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 // IBD-708. With real FSEvents, a burst of file creations arrives with ids that are out of order
 // and repeat across batches. A reader that polled during the burst and kept the newest id as its
 // cursor skipped some of those events (6 and 11 of about 3,000 paths in two clean runs of the old
@@ -15,19 +26,19 @@ import (
 func TestWatchReaderSeesEveryEventOfARealBurst(t *testing.T) {
 	const directories, perDirectory = 20, 100
 	root := watchRoot(t)
-	w, code := startWatcher(root, 1<<20, 64<<20)
+	w, code := StartStream(root, 1<<20, 64<<20)
 	if code != "" {
 		t.Fatal(code)
 	}
-	defer w.destroy()
+	defer w.Destroy()
 
 	seen := map[string]bool{}
 	stop, finished := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(finished)
-		cursor := w.currentCursor()
+		cursor := w.CurrentCursor()
 		for {
-			result, _ := w.read(view{events: true}, cursor)
+			result, _ := w.Read(View{Events: true}, cursor)
 			for _, event := range result.Events {
 				seen[event.Path] = true
 			}
@@ -55,8 +66,8 @@ func TestWatchReaderSeesEveryEventOfARealBurst(t *testing.T) {
 		}
 	}
 	// Wait until the stream logs nothing new for a while.
-	for last, quiet := w.currentCursor(), 0; quiet < 5; time.Sleep(100 * time.Millisecond) {
-		if now := w.currentCursor(); now != last {
+	for last, quiet := w.CurrentCursor(), 0; quiet < 5; time.Sleep(100 * time.Millisecond) {
+		if now := w.CurrentCursor(); now != last {
 			last, quiet = now, 0
 		} else {
 			quiet++

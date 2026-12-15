@@ -1,4 +1,6 @@
-package files
+//go:build darwin && cgo
+
+package fsevents
 
 import (
 	"path/filepath"
@@ -13,10 +15,10 @@ type WatchEvent struct {
 	Path  string
 }
 
-// An event with any of these flags makes the stream's history untrustworthy: the
+// PoisonFlags: an event with any of these makes the stream's history untrustworthy: the
 // watched root moved, or events were dropped or merged.
-const poisonFlags = flagMustScanSubDirs | flagUserDropped | flagKernelDropped |
-	flagEventIDsWrapped | flagRootChanged | flagMount | flagUnmount
+const PoisonFlags = FlagMustScanSubDirs | FlagUserDropped | FlagKernelDropped |
+	FlagEventIDsWrapped | FlagRootChanged | FlagMount | FlagUnmount
 
 // maxWatchDirectories is how many distinct directories one answer lists before it
 // asks for a full rescan instead.
@@ -42,7 +44,7 @@ func newEventLog(maxEntries, maxBytes int) *eventLog {
 func (l *eventLog) poison() { l.poisoned = true }
 
 func (l *eventLog) add(event WatchEvent) {
-	if event.Flags&poisonFlags != 0 {
+	if event.Flags&PoisonFlags != 0 {
 		l.poisoned = true
 	}
 	// A root change carries id 0: it poisons but has no place in the history.
@@ -81,28 +83,28 @@ func (l *eventLog) since(position uint64) (events []WatchEvent, rescan bool) {
 	return slices.Clone(events), rescan
 }
 
-// view is what one reader cares about.
-type view struct {
-	// root is the on-disk spelling of the watched root, which directories are
+// View is what one reader cares about.
+type View struct {
+	// Root is the on-disk spelling of the watched root, which directories are
 	// reported relative to.
-	root string
-	// An empty target matches every event; otherwise an event must be on the
+	Root string
+	// An empty Target matches every event; otherwise an event must be on the
 	// target or the alias, or on one of their ancestors.
-	target, alias string
-	exclusions    []string // events under these are ignored by a collecting view
-	collect       bool     // derive the directories to reload
-	events        bool     // return the matching events
+	Target, Alias string
+	Exclusions    []string // events under these are ignored by a collecting view
+	Collect       bool     // derive the directories to reload
+	Events        bool     // return the matching events
 }
 
-func (v view) keeps(path string) bool {
-	if v.collect {
-		for _, exclusion := range v.exclusions {
+func (v View) keeps(path string) bool {
+	if v.Collect {
+		for _, exclusion := range v.Exclusions {
 			if path == exclusion || strings.HasPrefix(path, exclusion+"/") {
 				return false
 			}
 		}
 	}
-	return v.target == "" || implicates(path, v.target) || implicates(path, v.alias)
+	return v.Target == "" || implicates(path, v.Target) || implicates(path, v.Alias)
 }
 
 // implicates reports whether an event at path touches target: the path is the
@@ -116,7 +118,7 @@ func implicates(path, target string) bool {
 
 // read reports what happened after the position; its After is the position to continue from.
 // A reader that missed evicted events, or any reader of a poisoned log, gets a rescan.
-func (l *eventLog) read(v view, position uint64) WatchResult {
+func (l *eventLog) read(v View, position uint64) WatchResult {
 	result := WatchResult{After: l.position()}
 	entries, rescan := l.tail(position)
 	if rescan {
@@ -129,16 +131,16 @@ func (l *eventLog) read(v view, position uint64) WatchResult {
 			continue
 		}
 		result.Changed = true
-		if !v.collect && !v.events {
+		if !v.Collect && !v.Events {
 			break
 		}
 		kept = append(kept, event)
 	}
-	if v.events {
+	if v.Events {
 		result.Events = kept
 	}
-	if v.collect {
-		directories, invalidated, rescan := changedDirectories(v.root, kept)
+	if v.Collect {
+		directories, invalidated, rescan := changedDirectories(v.Root, kept)
 		result.Directories, result.InvalidatedDirectories, result.Rescan = directories, invalidated, rescan
 	}
 	return result
@@ -163,21 +165,21 @@ func changedDirectories(root string, events []WatchEvent) (paths, invalidated []
 	}
 	for _, event := range events {
 		flags := event.Flags
-		if flags&poisonFlags != 0 {
+		if flags&PoisonFlags != 0 {
 			return nil, nil, true
 		}
-		isDir := flags&flagItemIsDir != 0
-		entryChanged := flags&(flagItemCreated|flagItemRemoved|flagItemRenamed|flagItemCloned) != 0
-		fileModified := flags&flagItemModified != 0 && !isDir
+		isDir := flags&FlagItemIsDir != 0
+		entryChanged := flags&(FlagItemCreated|FlagItemRemoved|FlagItemRenamed|FlagItemCloned) != 0
+		fileModified := flags&FlagItemModified != 0 && !isDir
 		// A permission or owner change decides whether the directory can be listed, so reload it.
-		if !entryChanged && isDir && flags&(flagItemInodeMeta|flagItemChangeOwner) != 0 && !add(event.Path, false) {
+		if !entryChanged && isDir && flags&(FlagItemInodeMeta|FlagItemChangeOwner) != 0 && !add(event.Path, false) {
 			return nil, nil, true
 		}
 		if !entryChanged && !fileModified {
 			continue
 		}
 		// A hard link's size can also change in a directory absent from this batch.
-		if fileModified && flags&flagItemIsHardlink != 0 {
+		if fileModified && flags&FlagItemIsHardlink != 0 {
 			return nil, nil, true
 		}
 		separator := strings.LastIndexByte(event.Path, '/')

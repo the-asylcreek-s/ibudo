@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
 )
@@ -82,19 +83,26 @@ func TestSSHFilesIndexOpensPagesAndRefreshesThroughTheHelper(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "src", "new.go"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	refreshed := sshIndexCall(t, h, "ssh.files.index.refresh", map[string]any{"root": root, "indexGeneration": open.Generation, "cursor": open.Cursor})
-	var refresh struct {
-		Reset   bool `json:"reset"`
-		Upserts []struct {
-			Path string `json:"p"`
-		} `json:"upserts"`
-	}
-	if refreshed.Error != nil || json.Unmarshal(refreshed.Result, &refresh) != nil || refresh.Reset {
-		t.Fatalf("refresh %+v %s", refreshed.Error, refreshed.Result)
-	}
+	// A helper that watches the root serves what its watch has fed, which takes a moment after the write;
+	// one that does not scans the root on each refresh.
 	var paths []string
-	for _, upsert := range refresh.Upserts {
-		paths = append(paths, upsert.Path)
+	cursor := open.Cursor
+	for deadline := time.Now().Add(20 * time.Second); !slices.Contains(paths, "src/new.go") && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		refreshed := sshIndexCall(t, h, "ssh.files.index.refresh", map[string]any{"root": root, "indexGeneration": open.Generation, "cursor": cursor})
+		var refresh struct {
+			Cursor  uint64 `json:"cursor"`
+			Reset   bool   `json:"reset"`
+			Upserts []struct {
+				Path string `json:"p"`
+			} `json:"upserts"`
+		}
+		if refreshed.Error != nil || json.Unmarshal(refreshed.Result, &refresh) != nil || refresh.Reset {
+			t.Fatalf("refresh %+v %s", refreshed.Error, refreshed.Result)
+		}
+		cursor = refresh.Cursor
+		for _, upsert := range refresh.Upserts {
+			paths = append(paths, upsert.Path)
+		}
 	}
 	if !slices.Contains(paths, "src/new.go") {
 		t.Fatalf("upserts %q", paths)
@@ -166,5 +174,69 @@ func TestSSHFilesIndexChecksTheConnectionBeforeTheHelper(t *testing.T) {
 	connection.setHelper(h.owner, func(helper *sshHelperSnapshot) { helper.State = "starting" })
 	if got := sshIndexCode(sshIndexCall(t, h, "ssh.files.index.open", open)); got != "helper_unavailable" {
 		t.Errorf("a helper that is not ready: %q", got)
+	}
+}
+
+func TestSSHFilesIndexChangesFollowsAWatchedRootThroughTheHelper(t *testing.T) {
+	t.Parallel()
+	h, _ := sshLinkHost(t, "")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opened := sshIndexCall(t, h, "ssh.files.index.open", map[string]any{"root": root})
+	var open struct {
+		Generation string `json:"generation"`
+		Cursor     uint64 `json:"cursor"`
+		Watching   bool   `json:"watching"`
+	}
+	if opened.Error != nil || json.Unmarshal(opened.Result, &open) != nil || !open.Watching {
+		t.Fatalf("a macOS helper watches the root it indexes: %+v %s", opened.Error, opened.Result)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "new.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cursor, found := open.Cursor, false
+	deadline := time.Now().Add(20 * time.Second)
+	for !found && time.Now().Before(deadline) {
+		response := sshIndexCall(t, h, "ssh.files.index.changes", map[string]any{"root": root, "indexGeneration": open.Generation, "cursor": cursor})
+		var reply struct {
+			Cursor  uint64 `json:"cursor"`
+			Reset   bool   `json:"reset"`
+			Upserts []struct {
+				Path string `json:"p"`
+			} `json:"upserts"`
+		}
+		if response.Error != nil || json.Unmarshal(response.Result, &reply) != nil || reply.Reset {
+			t.Fatalf("changes %+v %s", response.Error, response.Result)
+		}
+		cursor = reply.Cursor
+		for _, upsert := range reply.Upserts {
+			found = found || upsert.Path == "new.txt"
+		}
+	}
+	if !found {
+		t.Fatal("the created file never arrived as a delta")
+	}
+
+	reset := sshIndexCall(t, h, "ssh.files.index.changes", map[string]any{"root": root, "indexGeneration": "other", "cursor": 0})
+	var resetReply struct {
+		Reset bool `json:"reset"`
+	}
+	if reset.Error != nil || json.Unmarshal(reset.Result, &resetReply) != nil || !resetReply.Reset {
+		t.Fatalf("an unknown index generation must reset: %+v %s", reset.Error, reset.Result)
+	}
+	for name, fields := range map[string]map[string]any{
+		"no cursor":     {"root": root, "indexGeneration": open.Generation},
+		"no generation": {"root": root, "cursor": 0},
+		"a token":       {"root": root, "indexGeneration": open.Generation, "cursor": 0, "token": "1"},
+	} {
+		if got := sshIndexCode(sshIndexCall(t, h, "ssh.files.index.changes", fields)); got != "invalid_request" {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }

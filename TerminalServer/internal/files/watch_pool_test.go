@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ibudo-remote/fsevents"
 )
 
 func watchRoot(t testing.TB) string {
@@ -137,9 +139,9 @@ func TestWatchWakesOnTheFirstChangeAndIdlesWithoutWakeups(t *testing.T) {
 	if w == nil {
 		t.Fatal("no pooled stream")
 	}
-	wakeups := w.wakeups.Load()
+	wakeups := w.Wakeups()
 	idle(t, p, root, after, 400*time.Millisecond)
-	if got := w.wakeups.Load(); got != wakeups {
+	if got := w.Wakeups(); got != wakeups {
 		t.Fatalf("an idle stream woke its waiters %d times", got-wakeups)
 	}
 
@@ -430,9 +432,7 @@ func TestWatchPoolLogOverflowAsksForARescan(t *testing.T) {
 		}
 	}
 	waitForPool(t, "the log to evict past the cursor", func() bool {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		return w.log.evicted > after&(1<<cursorPositionBits-1)
+		return w.Evicted() > after&(1<<fsevents.CursorPositionBits-1)
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -1,4 +1,6 @@
-package files
+//go:build darwin && cgo
+
+package fsevents
 
 import (
 	"fmt"
@@ -7,10 +9,10 @@ import (
 )
 
 const (
-	created  = flagItemCreated
-	removed  = flagItemRemoved
-	modified = flagItemModified
-	isDir    = flagItemIsDir
+	created  = FlagItemCreated
+	removed  = FlagItemRemoved
+	modified = FlagItemModified
+	isDir    = FlagItemIsDir
 )
 
 func TestChangedDirectories(t *testing.T) {
@@ -29,8 +31,8 @@ func TestChangedDirectories(t *testing.T) {
 		{"nothing", nil, []string{}, nil, false},
 		{"file created reloads its parent", []WatchEvent{{Flags: created, Path: "/r/a/f"}}, []string{"a"}, nil, false},
 		{"file removed", []WatchEvent{{Flags: removed, Path: "/r/a/f"}}, []string{"a"}, nil, false},
-		{"file renamed", []WatchEvent{{Flags: flagItemRenamed, Path: "/r/a/f"}}, []string{"a"}, nil, false},
-		{"file cloned", []WatchEvent{{Flags: flagItemCloned, Path: "/r/a/f"}}, []string{"a"}, nil, false},
+		{"file renamed", []WatchEvent{{Flags: FlagItemRenamed, Path: "/r/a/f"}}, []string{"a"}, nil, false},
+		{"file cloned", []WatchEvent{{Flags: FlagItemCloned, Path: "/r/a/f"}}, []string{"a"}, nil, false},
 		{"file modified reloads its parent", []WatchEvent{{Flags: modified, Path: "/r/a/f"}}, []string{"a"}, nil, false},
 		{"entry in the root", []WatchEvent{{Flags: created, Path: "/r/f"}}, []string{"."}, nil, false},
 		{
@@ -42,12 +44,12 @@ func TestChangedDirectories(t *testing.T) {
 			[]WatchEvent{{Flags: removed | isDir, Path: "/r/d"}}, []string{".", "d"}, []string{"d"}, false,
 		},
 		{"directory modified alone is not a listing change", []WatchEvent{{Flags: modified | isDir, Path: "/r/d"}}, []string{}, nil, false},
-		{"directory permissions reload that directory", []WatchEvent{{Flags: flagItemInodeMeta | isDir, Path: "/r/d"}}, []string{"d"}, nil, false},
-		{"directory owner change reloads that directory", []WatchEvent{{Flags: flagItemChangeOwner | isDir, Path: "/r/d"}}, []string{"d"}, nil, false},
-		{"file permissions change nothing listed", []WatchEvent{{Flags: flagItemInodeMeta, Path: "/r/d/f"}}, []string{}, nil, false},
-		{"hardlink modified rescans", []WatchEvent{{Flags: modified | flagItemIsHardlink, Path: "/r/a/f"}}, nil, nil, true},
-		{"hardlink created lists its parent", []WatchEvent{{Flags: created | flagItemIsHardlink, Path: "/r/a/f"}}, []string{"a"}, nil, false},
-		{"poison flag rescans", []WatchEvent{{Flags: created, Path: "/r/a"}, {Flags: flagMustScanSubDirs, Path: "/r"}}, nil, nil, true},
+		{"directory permissions reload that directory", []WatchEvent{{Flags: FlagItemInodeMeta | isDir, Path: "/r/d"}}, []string{"d"}, nil, false},
+		{"directory owner change reloads that directory", []WatchEvent{{Flags: FlagItemChangeOwner | isDir, Path: "/r/d"}}, []string{"d"}, nil, false},
+		{"file permissions change nothing listed", []WatchEvent{{Flags: FlagItemInodeMeta, Path: "/r/d/f"}}, []string{}, nil, false},
+		{"hardlink modified rescans", []WatchEvent{{Flags: modified | FlagItemIsHardlink, Path: "/r/a/f"}}, nil, nil, true},
+		{"hardlink created lists its parent", []WatchEvent{{Flags: created | FlagItemIsHardlink, Path: "/r/a/f"}}, []string{"a"}, nil, false},
+		{"poison flag rescans", []WatchEvent{{Flags: created, Path: "/r/a"}, {Flags: FlagMustScanSubDirs, Path: "/r"}}, nil, nil, true},
 		{"path without a separator rescans", []WatchEvent{{Flags: created, Path: "f"}}, nil, nil, true},
 		{"parent outside the root rescans", []WatchEvent{{Flags: created | isDir, Path: "/r"}}, nil, nil, true},
 		{"a sibling of the root rescans", []WatchEvent{{Flags: created, Path: "/other/f"}}, nil, nil, true},
@@ -116,16 +118,16 @@ func TestViewFilters(t *testing.T) {
 	}
 	tests := []struct {
 		name  string
-		v     view
+		v     View
 		after uint64
 		want  []uint64
 	}{
-		{"empty target matches all", view{events: true}, 0, []uint64{1, 2, 3, 4, 5}},
-		{"only events after the cursor", view{events: true}, 3, []uint64{4, 5}},
-		{"target matches itself and its ancestors", view{events: true, target: "/r/a/f"}, 0, []uint64{1, 4}},
-		{"the alias matches too", view{events: true, target: "/r/b/f", alias: "/r/a/f"}, 0, []uint64{1, 3, 4}},
-		{"exclusions drop the directory and what is under it", view{events: true, collect: true, root: "/r", exclusions: []string{"/r/state"}}, 0, []uint64{1, 3, 4}},
-		{"exclusions are for collecting views", view{events: true, exclusions: []string{"/r/state"}}, 0, []uint64{1, 2, 3, 4, 5}},
+		{"empty target matches all", View{Events: true}, 0, []uint64{1, 2, 3, 4, 5}},
+		{"only events after the cursor", View{Events: true}, 3, []uint64{4, 5}},
+		{"target matches itself and its ancestors", View{Events: true, Target: "/r/a/f"}, 0, []uint64{1, 4}},
+		{"the alias matches too", View{Events: true, Target: "/r/b/f", Alias: "/r/a/f"}, 0, []uint64{1, 3, 4}},
+		{"exclusions drop the directory and what is under it", View{Events: true, Collect: true, Root: "/r", Exclusions: []string{"/r/state"}}, 0, []uint64{1, 3, 4}},
+		{"exclusions are for collecting views", View{Events: true, Exclusions: []string{"/r/state"}}, 0, []uint64{1, 2, 3, 4, 5}},
 	}
 	for _, test := range tests {
 		result := log.read(test.v, test.after)
@@ -138,14 +140,14 @@ func TestViewFilters(t *testing.T) {
 		}
 	}
 	// A reader that only wants to know stops at the first match without collecting.
-	if result := log.read(view{}, 4); !result.Changed || result.Events != nil || result.Directories != nil {
+	if result := log.read(View{}, 4); !result.Changed || result.Events != nil || result.Directories != nil {
 		t.Fatalf("revision-only read: %+v", result)
 	}
-	if result := log.read(view{}, 5); result.Changed {
+	if result := log.read(View{}, 5); result.Changed {
 		t.Fatalf("nothing after the head: %+v", result)
 	}
 	// A collecting view with nothing to report is an empty list, not a rescan.
-	if result := log.read(view{collect: true, root: "/r", exclusions: []string{"/r"}}, 0); result.Changed || result.Rescan || result.Directories == nil || len(result.Directories) != 0 {
+	if result := log.read(View{Collect: true, Root: "/r", Exclusions: []string{"/r"}}, 0); result.Changed || result.Rescan || result.Directories == nil || len(result.Directories) != 0 {
 		t.Fatalf("excluded root: %+v", result)
 	}
 }
@@ -159,14 +161,14 @@ func TestEventLogOverflowByEntries(t *testing.T) {
 	if len(log.entries) != 3 || log.evicted != 2 {
 		t.Fatalf("entries = %d, evicted = %d", len(log.entries), log.evicted)
 	}
-	if result := log.read(view{}, 1); !result.Rescan || !result.Changed || result.After != 5 {
+	if result := log.read(View{}, 1); !result.Rescan || !result.Changed || result.After != 5 {
 		t.Fatalf("a position below the oldest entry kept missed events: %+v", result)
 	}
 	// At the oldest entry's predecessor every later event is still held.
-	if result := log.read(view{}, 2); result.Rescan || !result.Changed {
+	if result := log.read(View{}, 2); result.Rescan || !result.Changed {
 		t.Fatalf("a position at the evicted count: %+v", result)
 	}
-	if result := log.read(view{}, 4); result.Rescan || !result.Changed {
+	if result := log.read(View{}, 4); result.Rescan || !result.Changed {
 		t.Fatalf("a position above the evicted count: %+v", result)
 	}
 }
@@ -179,34 +181,34 @@ func TestEventLogOverflowByBytes(t *testing.T) {
 	if len(log.entries) != 1 || log.evicted != 1 || log.bytes != 7 {
 		t.Fatalf("entries = %d, evicted = %d, bytes = %d", len(log.entries), log.evicted, log.bytes)
 	}
-	if result := log.read(view{}, 0); !result.Rescan {
+	if result := log.read(View{}, 0); !result.Rescan {
 		t.Fatalf("position 0 is below the evicted count: %+v", result)
 	}
-	if result := log.read(view{}, 1); result.Rescan || !result.Changed {
+	if result := log.read(View{}, 1); result.Rescan || !result.Changed {
 		t.Fatalf("position at the evicted count: %+v", result)
 	}
 }
 
 func TestEventLogPoisonIsStickyAndRoot(t *testing.T) {
 	t.Parallel()
-	for _, flag := range []uint32{flagMustScanSubDirs, flagUserDropped, flagKernelDropped, flagEventIDsWrapped, flagRootChanged, flagMount, flagUnmount} {
+	for _, flag := range []uint32{FlagMustScanSubDirs, FlagUserDropped, FlagKernelDropped, FlagEventIDsWrapped, FlagRootChanged, FlagMount, FlagUnmount} {
 		log := newEventLog(10, 1<<10)
 		log.add(WatchEvent{ID: 0, Flags: flag, Path: "/r"})
 		if len(log.entries) != 0 {
 			t.Fatalf("flag %#x: an id 0 event was stored", flag)
 		}
-		result := log.read(view{collect: true, root: "/r"}, 9)
+		result := log.read(View{Collect: true, Root: "/r"}, 9)
 		if !result.Rescan || !result.Changed || result.Directories != nil || result.After != 0 {
 			t.Fatalf("flag %#x: %+v", flag, result)
 		}
 		log.add(WatchEvent{ID: 12, Flags: created, Path: "/r/f"})
-		if result := log.read(view{}, 12); !result.Rescan {
+		if result := log.read(View{}, 12); !result.Rescan {
 			t.Fatalf("flag %#x: poison did not stick: %+v", flag, result)
 		}
 	}
 	log := newEventLog(10, 1<<10)
 	log.poison()
-	if result := log.read(view{}, 0); !result.Rescan || result.After != 0 {
+	if result := log.read(View{}, 0); !result.Rescan || result.After != 0 {
 		t.Fatalf("overflowed batch: %+v", result)
 	}
 }
@@ -216,18 +218,18 @@ func TestEventLogReadsByArrivalOrderWhateverTheIDs(t *testing.T) {
 	t.Parallel()
 	log := newEventLog(10, 1<<10)
 	log.add(WatchEvent{ID: 900, Flags: created, Path: "/r/a"})
-	first := log.read(view{events: true}, 0)
+	first := log.read(View{Events: true}, 0)
 	// Lower than an id already read, and the same as one.
 	log.add(WatchEvent{ID: 40, Flags: created, Path: "/r/b"})
 	log.add(WatchEvent{ID: 900, Flags: created, Path: "/r/c"})
-	second := log.read(view{events: true}, first.After)
+	second := log.read(View{Events: true}, first.After)
 	if len(first.Events) != 1 || len(second.Events) != 2 || second.Events[0].Path != "/r/b" || second.Events[1].Path != "/r/c" {
 		t.Fatalf("first %v, second %v", first.Events, second.Events)
 	}
-	if result := log.read(view{}, second.After); result.Changed || result.After != 3 {
+	if result := log.read(View{}, second.After); result.Changed || result.After != 3 {
 		t.Fatalf("nothing new: %+v", result)
 	}
-	if result := log.read(view{}, 20); result.Changed || result.After != 3 {
+	if result := log.read(View{}, 20); result.Changed || result.After != 3 {
 		t.Fatalf("a position ahead of the log: %+v", result)
 	}
 }

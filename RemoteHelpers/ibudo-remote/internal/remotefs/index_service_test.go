@@ -23,6 +23,7 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 	f := &serviceFixture{t: t, clock: time.Unix(1_000_000, 0)}
 	f.service = NewService(IndexOptions{GlobalExcludes: filepath.Join(t.TempDir(), "global-ignore")})
 	f.service.now = func() time.Time { return f.clock }
+	f.service.newNotifier = nil // these tests are about a root that is scanned and refreshed; see service_watch_test.go
 	return f
 }
 

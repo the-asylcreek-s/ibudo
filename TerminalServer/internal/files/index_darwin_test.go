@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ibudo-remote/filesystem"
+	"ibudo-remote/fsevents"
 )
 
 // newTestRegistry is a registry on its own pool, with short timers and no way to reach the
@@ -309,7 +310,7 @@ func TestIndexRegistryRebuildsAfterOverflow(t *testing.T) {
 	if watcher == nil {
 		t.Fatal("the index should hold a pooled stream")
 	}
-	watcher.apply(nil, true) // the C callback's overflow report
+	watcher.Apply(nil, true) // the C callback's overflow report
 
 	// During the backoff the last good snapshot still serves.
 	opening, code := r.Open(context.Background(), root, nil)
@@ -659,7 +660,7 @@ func TestIndexRegistryBacksOffWhileTheRootIsGone(t *testing.T) {
 // every event that reaches the log after its cursor.
 func TestIndexStreamSeesEveryEventWhateverItsID(t *testing.T) {
 	t.Parallel()
-	w := &watcher{log: newEventLog(100, 1<<20), wake: make(chan struct{})}
+	w := &watcher{Stream: fsevents.NewDetachedStream(100, 1<<20)}
 	stream := &indexStream{w: w}
 	cursor := stream.start()
 	read := func() []string {
@@ -674,12 +675,12 @@ func TestIndexStreamSeesEveryEventWhateverItsID(t *testing.T) {
 		}
 		return paths
 	}
-	w.apply([]WatchEvent{{ID: 900, Flags: flagItemCreated, Path: "/r/a.txt"}}, false)
+	w.Apply([]fsevents.WatchEvent{{ID: 900, Flags: fsevents.FlagItemCreated, Path: "/r/a.txt"}}, false)
 	if got := read(); !slices.Equal(got, []string{"/r/a.txt"}) {
 		t.Fatalf("first read: %v", got)
 	}
 	// Lower than an id already read, and the same as one.
-	w.apply([]WatchEvent{{ID: 40, Flags: flagItemCreated, Path: "/r/b.txt"}, {ID: 900, Flags: flagItemCreated, Path: "/r/c.txt"}}, false)
+	w.Apply([]fsevents.WatchEvent{{ID: 40, Flags: fsevents.FlagItemCreated, Path: "/r/b.txt"}, {ID: 900, Flags: fsevents.FlagItemCreated, Path: "/r/c.txt"}}, false)
 	if got := read(); !slices.Equal(got, []string{"/r/b.txt", "/r/c.txt"}) {
 		t.Fatalf("second read: %v", got)
 	}
@@ -690,10 +691,10 @@ func TestIndexStreamSeesEveryEventWhateverItsID(t *testing.T) {
 
 func TestIndexStreamAsksForARescanWhenTheLogForgotEvents(t *testing.T) {
 	t.Parallel()
-	w := &watcher{log: newEventLog(2, 1<<20), wake: make(chan struct{})}
+	w := &watcher{Stream: fsevents.NewDetachedStream(2, 1<<20)}
 	stream := &indexStream{w: w}
 	cursor := stream.start()
-	w.apply([]WatchEvent{
+	w.Apply([]fsevents.WatchEvent{
 		{ID: 1, Path: "/r/a"}, {ID: 2, Path: "/r/b"}, {ID: 3, Path: "/r/c"},
 	}, false)
 	if _, _, rescan, _ := stream.read(cursor); !rescan {

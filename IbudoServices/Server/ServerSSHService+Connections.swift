@@ -145,6 +145,13 @@ extension ServerSSHService {
             method: "ssh.files.index.refresh", payload: route, identity: resource.owner,
             timeout: 30, returning: SSHFileIndexChanges.self
           ).value)
+      case .changes:
+        // The helper waits up to 20 s for a change; the owner relays it.
+        return .refreshed(
+          try await client.execute(
+            method: "ssh.files.index.changes", payload: route, identity: resource.owner,
+            timeout: 35, returning: SSHFileIndexChanges.self
+          ).value)
       }
     } catch ServerServiceError.staleIdentity {
       throw SSHRemoteFilesError.staleContext
@@ -204,7 +211,7 @@ private struct SSHFileIndexRoute: Encodable, Sendable {
     case .page(_, let token, let page):
       self.token = token
       self.page = page
-    case .refresh(_, let indexGeneration, let cursor):
+    case .refresh(_, let indexGeneration, let cursor), .changes(_, let indexGeneration, let cursor):
       self.indexGeneration = indexGeneration
       self.cursor = cursor
     }

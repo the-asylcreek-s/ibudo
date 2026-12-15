@@ -15,7 +15,7 @@ final class ForwardedFilesRuntime {
   static let watchMethods: Set<String> = ["files.watch"]
   /// What an SSH folder's palette search reads, through the owner's helper connection.
   nonisolated static let sshSearchMethods: Set<String> = [
-    "ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh",
+    "ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh", "ssh.files.index.changes",
   ]
   static let treeActionIDs: Set<ActionID> = [
     "file_tree.open_preview", "file_tree.refresh", "file_tree.copy_path",
