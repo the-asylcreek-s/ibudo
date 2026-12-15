@@ -94,7 +94,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
         !changes.reset, changes.generation == held.generation
       else { return false }
       let delta = FileSearchDelta(
-        upserts: try changes.upserts.map(record), removedRelativePaths: changes.removes)
+        upserts: try await records(changes.upserts), removedRelativePaths: changes.removes)
       let update = await mirror.apply(delta: delta)
       guard !Task.isCancelled else { return true }
       feed = FileSearchIndexFeedToken(generation: held.generation, cursor: changes.cursor)
@@ -117,7 +117,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
           .page(root: root, token: opened.token, page: page))
       else { throw SSHRemoteFilesError.protocolFailure }
       try Task.checkCancellation()
-      records += try values.map(record)
+      records += try await self.records(values)
     }
     let reasons = Set(opened.limited)
     let summary = FileSearchIndexSummary(
@@ -130,10 +130,16 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
     status = reasons.isEmpty ? .ready(summary) : .limited(summary)
   }
 
-  private func record(_ wire: SSHFileIndexRecord) throws -> FileSearchRecord {
-    try ServerFilesService.indexRecord(
-      relativePath: wire.p, kind: wire.k, size: wire.s, modified: wire.m, root: root,
-      generation: .initial)
+  /// Converting a page costs hidden and noise checks per record: up to 50k on a first open, so it
+  /// runs off the main actor, which only does the bookkeeping.
+  private func records(_ wire: [SSHFileIndexRecord]) async throws -> [FileSearchRecord] {
+    let root = root
+    return try await Task.detached(priority: .userInitiated) {
+      try wire.map {
+        try ServerFilesService.indexRecord(
+          relativePath: $0.p, kind: $0.k, size: $0.s, modified: $0.m, root: root, generation: .initial)
+      }
+    }.value
   }
 }
 
