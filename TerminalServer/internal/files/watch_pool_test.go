@@ -19,15 +19,26 @@ func watchRoot(t testing.TB) string {
 	return root
 }
 
-// baselineCursor is the first wait, then every replayed event until the root is
-// quiet, as the existing watch test drains.
+// baselineCursor is the first wait, then every event until the root is quiet.
+// FSEvents can deliver the root's own creation after the stream starts, late
+// under load, so it first waits for a marker written after the stream began:
+// anything that happened before it arrives no later than the marker does.
 func baselineCursor(t testing.TB, p *watchPool, root string) uint64 {
 	t.Helper()
 	result, code := p.wait(context.Background(), root, "", "", 0, nil, false)
 	if code != "" || result.After == 0 || result.Changed {
 		t.Fatalf("baseline: %+v %q", result, code)
 	}
-	return settle(t, p, root, result.After)
+	if err := os.WriteFile(filepath.Join(root, ".baseline"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	marked, code := p.wait(ctx, root, "", "", result.After, nil, false)
+	if code != "" || !marked.Changed {
+		t.Fatalf("baseline marker: %+v %q", marked, code)
+	}
+	return settle(t, p, root, marked.After)
 }
 
 // settle follows the cursor until a poll finds nothing for a moment.
