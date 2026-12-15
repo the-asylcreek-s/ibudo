@@ -188,7 +188,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let focusRevision = graph.focusRevision
     let remoteSection: RootSearchSection? =
       if searchesSSH, searchesFiles {
-        await graph.files.searchSSHFiles(query, context: captured, folder: sshFolder)
+        await graph.files.searchSSHFiles(
+          query, context: captured, folder: sshFolder, paletteSessionID: paletteSessionID)
       } else {
         nil
       }

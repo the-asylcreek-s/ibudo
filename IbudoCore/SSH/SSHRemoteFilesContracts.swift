@@ -4,8 +4,6 @@ public enum SSHRemoteFilesLimits {
   public static let maximumPathBytes = 4_096
   public static let maximumReadBytes = 65_536
   public static let maximumEntries = 2_000
-  public static let maximumSearchResults = 200
-  public static let maximumSearchQueryBytes = 1_024
   public static let maximumPayloadBytes = 512 * 1_024
 }
 
@@ -13,7 +11,6 @@ public enum SSHRemoteFilesMethod: String, Codable, Sendable, CaseIterable {
   case list = "fs.list"
   case stat = "fs.stat"
   case read = "fs.read"
-  case search = "fs.search"
   /// Follows every symlink of a path the user clicked or opened. Metadata only, and the path may
   /// lie outside `root`, which only names the session the request goes through.
   case resolve = "fs.resolve"
@@ -53,10 +50,9 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
   public let maxBytes: Int?
   public let encoding: SSHRemoteFilesReadEncoding?
   public let expectedRevision: String?
-  public let query: String?
 
   enum CodingKeys: String, CodingKey {
-    case method, root, path, offset, encoding, query
+    case method, root, path, offset, encoding
     case expectedRevision = "expected_revision"
     case maxBytes = "max_bytes"
   }
@@ -64,8 +60,7 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
   public init(
     method: SSHRemoteFilesMethod, root: String, path: String,
     offset: Int64? = nil, maxBytes: Int? = nil,
-    encoding: SSHRemoteFilesReadEncoding? = nil, expectedRevision: String? = nil,
-    query: String? = nil
+    encoding: SSHRemoteFilesReadEncoding? = nil, expectedRevision: String? = nil
   ) throws {
     guard Self.isValidPath(root), Self.isValidPath(path),
       method == .resolve || root == "/" || Self.pathsEqual(path, root)
@@ -87,14 +82,6 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
     } else if offset != nil || maxBytes != nil || encoding != nil || expectedRevision != nil {
       throw SSHRemoteFilesError.readFailure(.invalidPath)
     }
-    if method == .search {
-      guard Self.pathsEqual(root, path), let query,
-        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-        query.utf8.count <= SSHRemoteFilesLimits.maximumSearchQueryBytes
-      else { throw SSHRemoteFilesError.readFailure(.invalidPath) }
-    } else if query != nil {
-      throw SSHRemoteFilesError.readFailure(.invalidPath)
-    }
     self.method = method
     self.root = root
     self.path = path
@@ -102,7 +89,6 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
     self.maxBytes = maxBytes
     self.encoding = encoding
     self.expectedRevision = expectedRevision
-    self.query = query
   }
 
   public static func isValidRevision(_ revision: String) -> Bool {
@@ -185,6 +171,5 @@ public enum SSHRemoteFilesResponse: Sendable, Equatable {
   case truncatedList([SSHRemoteFileEntry], total: Int)
   case stat(SSHRemoteFileMetadata)
   case read(SSHRemoteFileRead)
-  case search(paths: [String], limited: Bool)
   case resolve(path: String, kind: SSHRemoteFileKind)
 }

@@ -281,6 +281,7 @@ extension CommandRoutingLaunchBootstrap {
     let tmuxSource: TmuxRootSearchSource
     let branchCache = CommandPaletteGitBranchCache()
     let searchSources = CommandPaletteSearchSources()
+    let sshIndexes = SSHFileSearchIndexStore()
 
     init(
       inputs: CommandPaletteControllerInputs,
