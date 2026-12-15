@@ -559,8 +559,12 @@ private struct CommandPaletteRows: View {
   let onRun: (CommandPaletteIndexedRow) -> Void
   @State private var scrollPosition = ScrollPosition()
   @State private var scrollTracker = ScrollOffsetBox()
+  /// The scroll offset snapped to `windowStep`; only rows near it are materialized.
+  @State private var windowOffset: CGFloat = 0
 
   var body: some View {
+    let window = CommandPaletteListLayout.renderedRowRange(
+      offset: windowOffset, sectionRowCounts: model.indexedSections.map(\.rows.count))
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         if let message = model.emptyResultsMessage {
@@ -579,7 +583,14 @@ private struct CommandPaletteRows: View {
               maxWidth: .infinity, minHeight: CommandPaletteListLayout.sectionHeaderHeight,
               maxHeight: CommandPaletteListLayout.sectionHeaderHeight, alignment: .leading)
 
-          ForEach(section.rows) { indexedRow in
+          let sectionStart = section.rows.first?.index ?? 0
+          let sectionEnd = sectionStart + section.rows.count
+          let shownStart = min(max(window.lowerBound, sectionStart), sectionEnd)
+          let shownEnd = min(max(window.upperBound, sectionStart), sectionEnd)
+          let hiddenAbove = shownStart - sectionStart
+          let hiddenBelow = sectionEnd - shownEnd
+          if hiddenAbove > 0 { rowSpacer(count: hiddenAbove) }
+          ForEach(section.rows[(shownStart - sectionStart)..<(shownEnd - sectionStart)]) { indexedRow in
             Button {
               onRun(indexedRow)
             } label: {
@@ -592,6 +603,7 @@ private struct CommandPaletteRows: View {
             }
             .buttonStyle(.plain)
           }
+          if hiddenBelow > 0 { rowSpacer(count: hiddenBelow) }
         }
         // Lets the last row scroll clear of the floating pills.
         Color.clear.frame(height: CommandPaletteListLayout.pillBand)
@@ -601,12 +613,20 @@ private struct CommandPaletteRows: View {
     .scrollPosition($scrollPosition)
     .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
       scrollTracker.offset = offset
+      let step = CommandPaletteListLayout.windowStep
+      let snapped = (max(0, offset) / step).rounded(.down) * step
+      if snapped != windowOffset { windowOffset = snapped }
     }
     .frame(maxHeight: CommandPaletteListLayout.resultsViewportHeight)
     .onAppear { revealSelectedRow(animated: false) }
     .onChange(of: model.selectionScrollRequest) {
       revealSelectedRow(animated: model.selectionScrollMotion.isAnimated)
     }
+  }
+
+  /// Stands in for rows outside the render window; rows have a fixed height.
+  private func rowSpacer(count: Int) -> some View {
+    Color.clear.frame(height: CommandPaletteListLayout.rowHeight * CGFloat(count))
   }
 
   private func revealSelectedRow(animated: Bool) {

@@ -61,6 +61,36 @@ enum CommandPaletteListLayout {
     return nil
   }
 
+  /// The render window follows the scroll offset in steps of this many rows, so scrolling re-renders
+  /// the list only every few rows. The overscan must cover this lag.
+  static let windowStepRows = 3
+  static let windowOverscanRows = 4
+
+  @MainActor static var windowStep: CGFloat { rowHeight * CGFloat(windowStepRows) }
+
+  /// Flat row indices worth materializing at `offset`: the viewport plus an overscan on each side.
+  /// Every row has a fixed height, so the rest are replaced by spacers instead of being laid out.
+  @MainActor static func renderedRowRange(
+    offset: CGFloat,
+    sectionRowCounts: [Int],
+    viewportHeight: CGFloat = resultsViewportHeight,
+    overscan: Int = windowOverscanRows
+  ) -> Range<Int> {
+    let total = sectionRowCounts.reduce(0, +)
+    let clamped = min(max(0, offset), max(0, contentHeight(sectionRowCounts: sectionRowCounts) - viewportHeight))
+    var first: Int?
+    var end = 0
+    for index in 0..<total {
+      guard let frame = rowFrame(index: index, sectionRowCounts: sectionRowCounts) else { break }
+      if frame.bottom > clamped, frame.top < clamped + viewportHeight {
+        first = first ?? index
+        end = index + 1
+      }
+    }
+    guard let first else { return 0..<0 }
+    return max(0, first - overscan)..<min(total, end + overscan)
+  }
+
   /// Minimal scroll offset that keeps the row inside the viewport and above the pills.
   static func scrollOffset(
     revealing index: Int,
