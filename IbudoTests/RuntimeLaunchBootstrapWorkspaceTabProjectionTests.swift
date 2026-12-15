@@ -96,6 +96,37 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertEqual(projection.selectedComposerProjection?.presentation.focusRequestNonce, 1)
   }
 
+  func testControlSocketSidebarTogglesReachTheObservableProjection() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore })
+    let observe = makeWorkspaceTabDispatchObserver(projectionProvider: { projection })
+    func toggle(_ id: ActionID) {
+      let request = ActionRequest(id: id)
+      let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+        request, context: runtime.currentActionContext(focusedWindowID: "window-1"),
+        runtime: runtime.commandRoutingRuntime, source: "test")
+      observe(request, result)
+    }
+    XCTAssertEqual(projection.selectedSidebarPresentation?.isVisible, false)
+
+    toggle("workspace_tab.toggle_git_sidebar")
+    XCTAssertEqual(
+      projection.selectedSidebarPresentation, .init(activeMode: .git, isVisible: true))
+
+    toggle("workspace_tab.toggle_files_sidebar")
+    XCTAssertEqual(
+      projection.selectedSidebarPresentation, .init(activeMode: .files, isVisible: true))
+    toggle("workspace_tab.toggle_files_sidebar")
+    XCTAssertEqual(
+      projection.selectedSidebarPresentation, .init(activeMode: .files, isVisible: false))
+  }
+
   func testSelectingWorkspaceTransitionsBonsplitSurfaceRegistry() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

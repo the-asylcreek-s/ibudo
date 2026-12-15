@@ -51,6 +51,18 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, terminalID)
   }
 
+  func testForwardedSidebarTogglesReachTheObservableProjection() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let graph = try fixture.activateRemote()
+
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    XCTAssertEqual(
+      graph.projection.selectedSidebarPresentation, .init(activeMode: .git, isVisible: true))
+
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    XCTAssertEqual(graph.projection.selectedSidebarPresentation?.isVisible, false)
+  }
+
   func testForwardedGitKeepsItsTargetBetweenPanesOfOneRepository() async throws {
     let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
     let tabID = WorkspaceTabID("tab-a")
