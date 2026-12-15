@@ -105,6 +105,33 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     await coordinator.stopRefreshRuntime()
   }
 
+  func testVisibleGitPanelPollsUntilFolderBecomesARepository() async throws {
+    let folder = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
+    runtime.gitRuntimeCoordinator.repositoryRecheckInterval = .milliseconds(50)
+    await reconcileWithVisibleGitPanel(runtime)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
+    XCTAssertTrue(model.showsNotARepository)
+
+    // A `git init` outside the panel's own pane reports no finished command; only the poll sees it.
+    try await gitInit(folder)
+    try await waitUntil { model.state.resolvedContext != nil }
+    await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
+  }
+
+  private func reconcileWithVisibleGitPanel(_ runtime: IbudoRuntime) async {
+    var context = runtime.currentActionContext()
+    context.activePanelMode = .git
+    await runtime.gitRuntimeCoordinator.reconcileFocusedRepoRuntime(context: context)
+    runtime.gitRuntimeCoordinator.scheduleRepositoryRecheck(context: context) { [weak self] in
+      await self?.reconcileWithVisibleGitPanel(runtime)
+    }
+  }
+
   private func gitInit(_ folder: URL) async throws {
     let result = await GitProcessCommandRunner().run(GitCommandRequest(repoRoot: folder.path,
       arguments: ["init", "-b", "main"], timeout: 5, requestID: GitRequestID("init")))

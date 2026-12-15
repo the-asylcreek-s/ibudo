@@ -13,6 +13,7 @@ final class GitRuntimeCoordinator {
   /// The palette reads the working tree behind its stage, revert and commit rows.
   private(set) var paletteIsOpen = false
   private var hadWorkingTreeDemand = false
+  private var repositoryRecheck: (tabID: WorkspaceTabID, task: Task<Void, Never>)?
   private let workspaceStore: WorkspaceStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   private let refreshCoordinator: GitRefreshCoordinator
@@ -175,7 +176,42 @@ final class GitRuntimeCoordinator {
     return model.requestRepositoryRecheck()
   }
 
+  var repositoryRecheckInterval: Duration = .seconds(5)
+
+  /// A finished command reports only `git init` in the panel's own pane, not one from another
+  /// pane, another app or a parent folder, so poll while the visible Git panel shows "No repository".
+  func scheduleRepositoryRecheck(
+    context: ActionContextSnapshot, reconcile: @escaping @MainActor () async -> Void
+  ) {
+    // A nil focused context means the refresh runtime stopped.
+    guard latestFocusedContext != nil, context.activePanelMode == .git,
+      let tabID = context.workspaceTab?.id,
+      gitFocusedRepoRuntimeStore.model(for: tabID)?.showsNotARepository == true
+    else {
+      cancelRepositoryRecheck()
+      return
+    }
+    guard repositoryRecheck?.tabID != tabID else { return }
+    repositoryRecheck?.task.cancel()
+    let recheckInterval = repositoryRecheckInterval
+    repositoryRecheck = (tabID, Task { @MainActor [weak self] in
+      try? await Task.sleep(for: recheckInterval)
+      guard let self, !Task.isCancelled else { return }
+      repositoryRecheck = nil
+      guard gitFocusedRepoRuntimeStore.model(for: tabID)?.requestRepositoryRecheck() == true
+      else { return }
+      // The reconcile reschedules this check while the folder is still not a repository.
+      await reconcile()
+    })
+  }
+
+  private func cancelRepositoryRecheck() {
+    repositoryRecheck?.task.cancel()
+    repositoryRecheck = nil
+  }
+
   func stopRefreshRuntime() async {
+    cancelRepositoryRecheck()
     latestFocusedContext = nil
     gitFocusedRepoRuntimeStore.executionRuntime?.beginFollowing(tabID: nil)
     await refreshCoordinator.stop()

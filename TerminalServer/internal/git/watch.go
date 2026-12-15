@@ -67,10 +67,12 @@ func (g *Service) watchLayout(ctx context.Context, repository, root, scope strin
 	default:
 		layout.classifier.root = files.DiskPath(covered)
 		layout.roots = []string{root}
-		if !isWithin(covered, gitDir) {
+		watchesCommon := commonDir != gitDir && !isWithin(covered, commonDir)
+		// A linked worktree's git directory usually sits inside the common one.
+		if !isWithin(covered, gitDir) && !(watchesCommon && isWithin(commonDir, gitDir)) {
 			layout.roots = append(layout.roots, gitDir)
 		}
-		if commonDir != gitDir && !isWithin(covered, commonDir) {
+		if watchesCommon {
 			layout.roots = append(layout.roots, commonDir)
 		}
 	}

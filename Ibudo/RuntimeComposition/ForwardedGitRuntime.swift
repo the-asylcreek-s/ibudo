@@ -255,6 +255,10 @@ final class ForwardedGitRuntime {
   private func reconcile() async {
     guard let graph, isCurrent, !Task.isCancelled else { return }
     await coordinator.reconcileFocusedRepoRuntime(context: graph.actionContext())
+    guard isCurrent, !Task.isCancelled else { return }
+    coordinator.scheduleRepositoryRecheck(context: graph.actionContext()) { [weak self] in
+      await self?.reconcile()
+    }
   }
 
   func invalidate() {

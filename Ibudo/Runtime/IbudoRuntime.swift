@@ -709,6 +709,9 @@ extension IbudoRuntime {
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()
     )
+    gitRuntimeCoordinator.scheduleRepositoryRecheck(context: currentActionContextSnapshot()) {
+      [weak self] in await self?.reconcileGitFocusedRepoRuntime()
+    }
   }
 
   func scheduleGitFocusedRepoRuntimeReconcile() {
