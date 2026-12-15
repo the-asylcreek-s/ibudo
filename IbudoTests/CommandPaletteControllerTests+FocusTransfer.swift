@@ -282,6 +282,23 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(responderDuringDispatch === window)
   }
 
+  func testRefusedDispatchReopensPaletteAskingForTheKeyboardBack() {
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "SSH", rows: [Self.row()])] },
+      dispatch: { _, _ in
+        .unavailable(ActionUnavailable(reason: "Busy", diagnosticCode: "busy"))
+      },
+      recordUsage: { _ in }
+    )
+    controller.open(context: ActionContextSnapshot())
+    let token = controller.parentSearchFocusRequestToken
+
+    controller.runSelected()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertGreaterThan(controller.parentSearchFocusRequestToken, token)
+  }
+
   func testCloseLeavesAnotherFieldsKeyboardAlone() throws {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled],

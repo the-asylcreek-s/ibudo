@@ -875,6 +875,8 @@ public final class CommandPaletteController {
     openedContext = context
     openedFocusRestorationHandle = focusRestorationHandle
     isOpen = true
+    // Dispatch released the field's keyboard; the field SwiftUI kept on screen asks for it back.
+    parentSearchFocusRequestToken += 1
     self.query = query
     self.selectedIndex = selectedIndex
     self.results = results
