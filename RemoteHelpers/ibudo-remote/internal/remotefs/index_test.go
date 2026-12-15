@@ -959,7 +959,7 @@ func TestIndexDirectoryUnreadableWhenCreated(t *testing.T) {
 	if err := os.Chmod(filepath.Join(f.root, "d"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f.apply(IndexChanges{Reconcile: []string{"d"}}) // the permission change is all the watch reports
+	f.apply(IndexChanges{Reconcile: []string{"d"}, Reread: []string{"d"}}) // the permission change is all the watch reports
 	f.assertConverged(replica)
 	if _, ok := replica.records["d/inside.txt"]; !ok {
 		t.Fatal("the directory's contents never appeared")
@@ -1005,14 +1005,32 @@ func TestIndexCaseCheckReadsAgainBeforeDenyingAFile(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(f.root, "d", "A.TXT")); err != nil {
 		t.Skip("the volume tells names apart by case")
 	}
-	cache := newApplyCache()
+	cache := newApplyCache(IndexChanges{})
 	cache.names["d"] = map[string]bool{"a.txt": true} // read before b.txt existed
 	f.write("d/b.txt", "x")
 	info, err := os.Lstat(filepath.Join(f.root, "d", "b.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.index.spelledOtherwise("d/b.txt", "d", info, cache) {
+	cache.batchFolded["d/b.txt"] = 2 // as if the batch also named D/B.txt
+	if f.index.spelledOtherwise("d/b.txt", "d", f.index.lookup("d"), info, cache) {
 		t.Fatal("a file created after the cached listing was refused")
+	}
+}
+
+// The directory listing is only worth reading when a differently cased sibling is known.
+func TestIndexCaseCheckSkipsTheListingWithoutACasedSibling(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t, IndexOptions{})
+	f.write("d/a.txt", "x")
+	f.build()
+	f.write("d/b.txt", "x")
+	info, err := os.Lstat(filepath.Join(f.root, "d", "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := newApplyCache(IndexChanges{Reconcile: []string{"d/b.txt"}})
+	if f.index.spelledOtherwise("d/b.txt", "d", f.index.lookup("d"), info, cache) || len(cache.names) != 0 {
+		t.Fatalf("a file with no cased sibling read the listing: %v", cache.names)
 	}
 }

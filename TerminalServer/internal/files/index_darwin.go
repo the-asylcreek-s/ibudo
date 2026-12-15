@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"ibudo-remote/filesystem"
@@ -35,6 +34,7 @@ type IndexRegistry struct {
 	idleTTL    time.Duration
 	backoffMin time.Duration
 	backoffMax time.Duration
+	sleep      func(context.Context, time.Duration) // tests record or skip the waits; nil sleeps for real
 	checkEvery time.Duration
 	options    filesystem.IndexOptions
 	// home is where an index is built once and not watched. Empty means the user's home folder.
@@ -75,7 +75,6 @@ type indexEntry struct {
 	failure    string        // set before ready closes
 	cancel     context.CancelFunc
 	done       chan struct{} // closed when the goroutine has let go of its stream
-	attempts   atomic.Int64  // scans started, for tests
 
 	// Guarded by the registry's mutex.
 	refs     int
@@ -322,14 +321,13 @@ func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
 	var lastRebuild time.Time
 	delay := r.backoffMin
 	for first := true; ctx.Err() == nil; first = false {
-		entry.attempts.Add(1)
 		stream, code := r.pool.openStream(entry.root)
 		if code != "" {
 			if first {
 				r.fail(entry, code)
 				return
 			}
-			sleepContext(ctx, delay)
+			r.wait(ctx, delay)
 			delay = min(delay*2, r.backoffMax)
 			continue
 		}
@@ -346,7 +344,7 @@ func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
 				r.fail(entry, ResolveCode(err))
 				return
 			}
-			sleepContext(ctx, delay)
+			r.wait(ctx, delay)
 			delay = min(delay*2, r.backoffMax)
 			continue
 		}
@@ -363,9 +361,17 @@ func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
 		} else {
 			delay = r.backoffMin
 		}
-		sleepContext(ctx, delay)
+		r.wait(ctx, delay)
 		lastRebuild = time.Now()
 	}
+}
+
+func (r *IndexRegistry) wait(ctx context.Context, d time.Duration) {
+	if r.sleep != nil {
+		r.sleep(ctx, d)
+		return
+	}
+	sleepContext(ctx, d)
 }
 
 // fail ends an entry whose first scan failed, and forgets it so the next request tries again.

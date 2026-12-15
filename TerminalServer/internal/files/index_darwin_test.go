@@ -621,19 +621,37 @@ func TestIndexRegistryOpenReturnsWhenStoppedBeforeTheFirstScan(t *testing.T) {
 func TestIndexRegistryBacksOffWhileTheRootIsGone(t *testing.T) {
 	t.Parallel()
 	r := newTestRegistry(t)
-	r.backoffMin, r.backoffMax = 20*time.Millisecond, 300*time.Millisecond
+	r.backoffMin, r.backoffMax = 20*time.Millisecond, 160*time.Millisecond
+	delays := make(chan time.Duration, 64)
+	r.sleep = func(ctx context.Context, d time.Duration) {
+		select {
+		case delays <- d:
+		default:
+		}
+		select { // a short real pause keeps the loop from spinning
+		case <-ctx.Done():
+		case <-time.After(time.Millisecond):
+		}
+	}
 	root := watchRoot(t)
 	write(t, root, "a.txt", "x")
 	newReplica(t, r, root)
-	r.mu.Lock()
-	entry := r.entries[root]
-	r.mu.Unlock()
 	if err := os.RemoveAll(root); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(600 * time.Millisecond)
-	if attempts := entry.attempts.Load(); attempts > 15 {
-		t.Fatalf("%d scan attempts in 0.6s against a deleted root", attempts)
+	var seen []time.Duration
+	deadline := time.After(10 * time.Second)
+	for len(seen) < 8 {
+		select {
+		case d := <-delays:
+			seen = append(seen, d)
+		case <-deadline:
+			t.Fatalf("only %v waits recorded", seen)
+		}
+	}
+	last := seen[len(seen)-1]
+	if last != r.backoffMax || !slices.IsSorted(seen[len(seen)-4:]) {
+		t.Fatalf("waits %v should grow to %v and stay there", seen, r.backoffMax)
 	}
 }
 

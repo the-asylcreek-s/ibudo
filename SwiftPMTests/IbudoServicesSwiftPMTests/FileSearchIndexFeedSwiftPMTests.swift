@@ -147,6 +147,58 @@ struct FileSearchIndexFeedSwiftPMTests {
     #expect(tokens[0] == tokens[1])
   }
 
+  private final class Calls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instants: [ContinuousClock.Instant] = []
+    func record() { lock.withLock { instants.append(.now) } }
+    var all: [ContinuousClock.Instant] { lock.withLock { instants } }
+  }
+
+  @Test
+  func failedPollsBackOffUpToTheLimit() async {
+    let calls = Calls()
+    let feed = FileSearchIndexFeed(
+      token: FileSearchIndexFeedToken(generation: "g", cursor: 1),
+      retryDelay: .milliseconds(10), maxRetryDelay: .milliseconds(40),
+      fetch: { _ in
+        calls.record()
+        throw Failure()
+      },
+      apply: { _, _ in },
+      reset: {})
+    while calls.all.count < 5 { try? await Task.sleep(nanoseconds: 1_000_000) }
+    feed.cancel()
+
+    let times = calls.all
+    let gaps = zip(times.dropFirst(), times).map { $0 - $1 }
+    #expect(gaps[0] >= .milliseconds(10))
+    #expect(gaps[1] >= .milliseconds(20))
+    #expect(gaps[2] >= .milliseconds(40))
+    #expect(gaps[3] >= .milliseconds(40))
+  }
+
+  @Test
+  func aDroppedFeedStopsPolling() async throws {
+    let calls = Calls()
+    var feed: FileSearchIndexFeed? = FileSearchIndexFeed(
+      token: FileSearchIndexFeedToken(generation: "g", cursor: 1),
+      retryDelay: .milliseconds(1),
+      fetch: { _ in
+        calls.record()
+        throw Failure()
+      },
+      apply: { _, _ in },
+      reset: {})
+    while calls.all.count < 2 { try await Task.sleep(nanoseconds: 1_000_000) }
+    feed = nil
+    try await Task.sleep(nanoseconds: 30_000_000)
+    let settled = calls.all.count
+    try await Task.sleep(nanoseconds: 30_000_000)
+
+    #expect(calls.all.count == settled)
+    _ = feed
+  }
+
   @Test
   func statusFollowsTheIndexCountAndLimits() {
     let ready = FileSearchIndexStatus.ready(FileSearchIndexSummary(indexedCount: 3))

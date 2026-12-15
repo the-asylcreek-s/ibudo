@@ -8,12 +8,20 @@ private final class FeedScript: @unchecked Sendable {
   private let lock = NSLock()
   private var changes: [FileSearchIndexChange]
   private var tokens: [FileSearchIndexFeedToken] = []
+  private var isHeld: Bool
 
-  init(_ changes: [FileSearchIndexChange]) { self.changes = changes }
+  /// A held script answers nothing until `release()`.
+  init(_ changes: [FileSearchIndexChange], held: Bool = false) {
+    self.changes = changes
+    isHeld = held
+  }
+
+  func release() { lock.withLock { isHeld = false } }
 
   var polledTokens: [FileSearchIndexFeedToken] { lock.withLock { tokens } }
 
   func next(_ token: FileSearchIndexFeedToken) async throws -> FileSearchIndexChange {
+    while lock.withLock({ isHeld }) { try await Task.sleep(for: .milliseconds(2)) }
     let change = lock.withLock { () -> FileSearchIndexChange? in
       tokens.append(token)
       return changes.isEmpty ? nil : changes.removeFirst()
@@ -77,5 +85,49 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(scans.count, 2)
     let paths = await store.recordsForTesting("tab-1").map(\.relativePath)
     XCTAssertEqual(paths, ["rebuilt.swift"])
+  }
+
+  /// The palette ranks in the mirror and refreshes on its revision; only a showing Files panel
+  /// needs its own query run again.
+  func testFeedDeltasRunThePanelQueryOnlyWhileThePanelShows() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.rebuildFeed = FileSearchIndexFeedToken(generation: "g", cursor: 1)
+    let script = FeedScript(
+      try (2...4).map { cursor in
+        .delta(
+          FileSearchDelta(upserts: [
+            try searchRecord(rootPath: "/workspace", path: "/workspace/new\(cursor).swift")
+          ]), limited: [], cursor: UInt64(cursor))
+      }, held: true)
+    harness.feedChanges = { _, token in try await script.next(token) }
+    let store = harness.store()
+    defer { store.stop() }
+    let panel = FileTreePanelState(rootContext: rootContext)
+    let hidden = actionContext(activePanelMode: nil)
+
+    await store.reconcileAndRequestIndex(
+      context: hidden, fileTreePanelState: panel, liveTabIDs: ["tab-1"])
+    await harness.waitForScanCount(1)
+    await harness.settle(store)
+    store.searchCurrentRoot(tabID: "tab-1", query: FileSearchQuery(rawText: "new"))
+    await harness.waitForSearchStartCount(1)
+    await harness.settle(store)
+    script.release()
+    for _ in 0..<1000 {
+      if await store.recordsForTesting("tab-1").count >= 4 { break }
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    await harness.settle(store)
+
+    let whileHidden = await harness.searchStartRootPaths()
+    XCTAssertEqual(whileHidden.count, 1, "deltas must not re-rank while no search is showing")
+
+    await store.reconcileSelectedTab(
+      context: actionContext(), fileTreePanelState: panel, liveTabIDs: ["tab-1"])
+    await harness.waitForSearchStartCount(2)
+    await harness.settle(store)
+    let afterShow = await harness.searchStartRootPaths()
+    XCTAssertEqual(afterShow.count, 2, "showing the panel runs the query once against the new mirror")
   }
 }

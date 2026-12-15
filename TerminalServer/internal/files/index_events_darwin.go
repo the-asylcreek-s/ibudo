@@ -55,6 +55,9 @@ func mapIndexEvents(events []WatchEvent, diskRoot string, exclusions []string) (
 			changes.Rescan = append(changes.Rescan, relative)
 		} else {
 			changes.Reconcile = append(changes.Reconcile, relative)
+			if event.Flags&flagItemIsDir != 0 && event.Flags&(flagItemInodeMeta|flagItemChangeOwner) != 0 {
+				changes.Reread = append(changes.Reread, relative) // it may have become readable
+			}
 		}
 	}
 	return changes, false

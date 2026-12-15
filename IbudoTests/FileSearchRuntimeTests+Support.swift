@@ -484,7 +484,8 @@ func actionContext(
   workspaceTabID: WorkspaceTabID = "tab-1",
   paneContentID: PaneContentID = "pane-1",
   localCWD: String = "/workspace",
-  remote: Bool = false
+  remote: Bool = false,
+  activePanelMode: PanelModeID? = .files
 ) -> ActionContextSnapshot {
   let terminalContext = ResolvedTerminalContextSnapshot(
     workspaceID: "workspace-1",
@@ -510,7 +511,7 @@ func actionContext(
       id: paneContentID, index: 0, kind: remote ? .sshTerminal : .terminal, title: "Terminal",
       resolvedTerminalContext: terminalContext),
     lastTerminalLikePane: pane,
-    activePanelMode: .files
+    activePanelMode: activePanelMode
   )
 }
 

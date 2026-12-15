@@ -17,7 +17,7 @@ import (
 )
 
 // Index is the file search records of one root, kept current from change reports instead of
-// rescanned. It applies the same rules as LocalSearch (hidden and noise names, .gitignore, symlink
+// rescanned. It applies the rules of a fresh scan (hidden and noise names, .gitignore, symlink
 // containment, the caps), so a root that changed converges to what a fresh scan would find.
 //
 // The index does not watch anything. A caller starts its watch first, scans with Build, then feeds
@@ -80,6 +80,9 @@ type IndexChanges struct {
 	// Rescan lists directories whose whole subtree is read again: a directory that was created,
 	// removed or renamed, or one whose ignore rules changed.
 	Rescan []string
+	// Reread lists directories whose permissions or owner changed: one that was never listed in
+	// full (it was unreadable) is read again; any other is left alone.
+	Reread []string
 }
 
 type IndexSnapshot struct {
@@ -115,6 +118,25 @@ type node struct {
 	isDir    bool
 	scanned  bool // the directory was listed in full; events under an unscanned one are dropped
 	children map[string]*node
+	// folds counts the children by lowercase name, to see whether a name has a differently cased
+	// sibling. Built on first use, kept by reconcile, dropped by a rescan's diff.
+	folds map[string]int
+}
+
+func (n *node) foldedCount(folded string) int {
+	if n.folds == nil {
+		n.folds = make(map[string]int, len(n.children))
+		for name := range n.children {
+			n.folds[strings.ToLower(name)]++
+		}
+	}
+	return n.folds[folded]
+}
+
+func (n *node) noteChild(name string, change int) {
+	if n.folds != nil {
+		n.folds[strings.ToLower(name)] += change
+	}
 }
 
 type indexBatch struct {
@@ -234,7 +256,7 @@ func (ix *Index) Apply(ctx context.Context, changes IndexChanges) {
 	for _, rel := range rescans {
 		covered[rel] = true
 	}
-	cache := newApplyCache()
+	cache := newApplyCache(changes)
 	// Shallow first, so a new directory exists before the entries inside it are looked at.
 	for _, rel := range rescans {
 		ix.reconcile(ctx, b, rel, true, cache)
@@ -254,6 +276,11 @@ func (ix *Index) Apply(ctx context.Context, changes IndexChanges) {
 	// A removal later in the batch may have made room for an entry the cap turned away.
 	for _, rel := range turnedAway {
 		ix.reconcile(ctx, b, rel, false, cache)
+	}
+	for _, rel := range changes.Reread {
+		if n := ix.lookup(rel); n != nil && n.isDir && !n.scanned && ctx.Err() == nil {
+			ix.rescanContents(ctx, b, rel, n)
+		}
 	}
 	ix.publish(b)
 }
@@ -510,7 +537,7 @@ func (ix *Index) reconcile(ctx context.Context, b *batch, rel string, deep bool,
 	if existing == nil && !parent.scanned {
 		return false // a directory that is only partly listed takes no additions, but still removals and updates
 	}
-	record, ok := ix.entryRecord(rel, parentRel, cache)
+	record, ok := ix.entryRecord(rel, parentRel, parent, cache)
 	if !ok {
 		if existing != nil {
 			ix.drop(b, parent, name, existing)
@@ -525,7 +552,7 @@ func (ix *Index) reconcile(ctx context.Context, b *batch, rel string, deep bool,
 			ix.mu.Unlock()
 			b.upsert(record)
 		}
-		if isDir && (deep || !existing.scanned) { // an unlisted directory may have become readable
+		if isDir && deep {
 			ix.rescanContents(ctx, b, rel, existing)
 		}
 		return false
@@ -543,6 +570,7 @@ func (ix *Index) reconcile(ctx context.Context, b *batch, rel string, deep bool,
 	}
 	ix.mu.Lock()
 	parent.children[name] = added
+	parent.noteChild(name, 1)
 	ix.count++
 	ix.mu.Unlock()
 	b.upsert(record)
@@ -552,15 +580,29 @@ func (ix *Index) reconcile(ctx context.Context, b *batch, rel string, deep bool,
 	return false
 }
 
-// applyCache is what one Apply learns once and reuses: ignore rules per directory, and the exact
-// names a directory lists, for volumes that match names without regard to case.
+// applyCache is what one Apply learns once and reuses: ignore rules per directory, the exact names
+// a directory lists (for volumes that match names without regard to case), and how many of the
+// batch's paths share a lowercase spelling.
 type applyCache struct {
-	stacks map[string]*ignoreStack
-	names  map[string]map[string]bool
+	stacks      map[string]*ignoreStack
+	names       map[string]map[string]bool
+	batchFolded map[string]int
 }
 
-func newApplyCache() *applyCache {
-	return &applyCache{stacks: map[string]*ignoreStack{}, names: map[string]map[string]bool{}}
+func newApplyCache(changes IndexChanges) *applyCache {
+	c := &applyCache{
+		stacks: map[string]*ignoreStack{}, names: map[string]map[string]bool{}, batchFolded: map[string]int{},
+	}
+	seen := map[string]bool{}
+	for _, list := range [][]string{changes.Rescan, changes.Reconcile} {
+		for _, rel := range list {
+			if !seen[rel] {
+				seen[rel] = true
+				c.batchFolded[strings.ToLower(rel)]++
+			}
+		}
+	}
+	return c
 }
 
 func (c *applyCache) reset() {
@@ -570,10 +612,18 @@ func (c *applyCache) reset() {
 
 // spelledOtherwise reports whether rel only exists on disk under another capitalization. A
 // case-insensitive volume answers a stat of a.txt with A.txt, so after a case-only rename both
-// names would stay in the index; only the directory listing tells which spelling exists.
-func (ix *Index) spelledOtherwise(rel, parentRel string, info os.FileInfo, cache *applyCache) bool {
-	name := rel[len(parentRel):]
-	name = strings.TrimPrefix(name, "/")
+// names would stay in the index; only the directory listing tells which spelling exists. That
+// listing is read only when a differently cased sibling is known: one the index already holds under
+// parent, or one named in the same batch.
+func (ix *Index) spelledOtherwise(rel, parentRel string, parent *node, info os.FileInfo, cache *applyCache) bool {
+	name := strings.TrimPrefix(rel[len(parentRel):], "/")
+	held := 0
+	if parent.children[name] != nil {
+		held = 1
+	}
+	if parent.foldedCount(strings.ToLower(name)) <= held && cache.batchFolded[strings.ToLower(rel)] <= 1 {
+		return false
+	}
 	flipped := flipCase(name)
 	if flipped == name {
 		return false
@@ -613,7 +663,7 @@ func flipCase(name string) string {
 }
 
 // entryRecord is the record the disk gives rel, if a scan would keep it.
-func (ix *Index) entryRecord(rel, parentRel string, cache *applyCache) (IndexRecord, bool) {
+func (ix *Index) entryRecord(rel, parentRel string, parent *node, cache *applyCache) (IndexRecord, bool) {
 	if name := rel[len(parentRel):]; strings.HasPrefix(strings.TrimPrefix(name, "/"), ".") || LocalNoiseName(strings.TrimPrefix(name, "/")) {
 		return IndexRecord{}, false
 	}
@@ -625,7 +675,7 @@ func (ix *Index) entryRecord(rel, parentRel string, cache *applyCache) (IndexRec
 	if err != nil {
 		return IndexRecord{}, false
 	}
-	if ix.spelledOtherwise(rel, parentRel, info, cache) {
+	if ix.spelledOtherwise(rel, parentRel, parent, info, cache) {
 		return IndexRecord{}, false
 	}
 	stack, known := cache.stacks[parentRel]
@@ -667,6 +717,7 @@ func (ix *Index) rescanContents(ctx context.Context, b *batch, rel string, n *no
 // returns how many records the tree gained. The caller holds mu.
 func (ix *Index) diff(b *batch, rel string, old, nw *node) int {
 	gained := 0
+	old.folds = nil
 	for name, was := range old.children {
 		if now := nw.children[name]; now == nil || now.isDir != was.isDir {
 			gained -= removeTree(b, was)
@@ -723,6 +774,7 @@ func (ix *Index) drop(b *batch, parent *node, name string, n *node) {
 	defer ix.mu.Unlock()
 	ix.count -= removeTree(b, n)
 	delete(parent.children, name)
+	parent.noteChild(name, -1)
 }
 
 func (ix *Index) addLimited(reason string) {

@@ -23,8 +23,8 @@ public enum FileSearchIndexChange: Sendable, Equatable {
 
 /// Keeps one mirror current from the server's change reports: it asks for changes in a loop, hands
 /// each delta to `apply`, and stops when the server says to start over (`reset`) or when cancelled.
-/// A failed call is retried after a pause with the same token, so a server that comes back resumes
-/// or answers `reset`.
+/// A failed call is retried with the same token after a pause that doubles up to `maxRetryDelay` and
+/// starts over after a success, so a server that comes back resumes or answers `reset`.
 @MainActor
 public final class FileSearchIndexFeed {
   public typealias Fetch = @Sendable (FileSearchIndexFeedToken) async throws -> FileSearchIndexChange
@@ -38,6 +38,7 @@ public final class FileSearchIndexFeed {
     token: FileSearchIndexFeedToken,
     limited: Set<FileSearchLimitReason> = [],
     retryDelay: Duration = .seconds(2),
+    maxRetryDelay: Duration = .seconds(30),
     fetch: @escaping Fetch,
     apply: @escaping @MainActor (FileSearchDelta, Set<FileSearchLimitReason>) async -> Void,
     reset: @escaping @MainActor () -> Void
@@ -45,10 +46,12 @@ public final class FileSearchIndexFeed {
     task = Task { [weak self] in
       var token = token
       var limited = limited
-      while !Task.isCancelled {
+      var delay = retryDelay
+      while !Task.isCancelled, self != nil {
         do {
           let change = try await fetch(token)
           guard !Task.isCancelled, let self else { return }
+          delay = retryDelay
           switch change {
           case .reset:
             isLive = false
@@ -64,13 +67,16 @@ public final class FileSearchIndexFeed {
             }
           }
         } catch {
-          guard !Task.isCancelled else { return }
-          self?.isLive = false
-          try? await Task.sleep(for: retryDelay)
+          guard !Task.isCancelled, let self else { return }
+          isLive = false
+          try? await Task.sleep(for: delay)
+          delay = min(delay * 2, maxRetryDelay)
         }
       }
     }
   }
+
+  deinit { task?.cancel() }
 
   public func cancel() {
     task?.cancel()

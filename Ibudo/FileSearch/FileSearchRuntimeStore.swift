@@ -20,6 +20,10 @@ final class FileSearchRuntimeStore {
   /// The server's change reports for each tab's published index, which keep its mirror current.
   @ObservationIgnored private var feeds: [WorkspaceTabID: FileSearchIndexFeed] = [:]
   @ObservationIgnored private var activeSearches: [WorkspaceTabID: FileSearchRequestIdentity] = [:]
+  /// Tabs whose Files panel is showing, where the panel's query is on screen and worth keeping fresh.
+  @ObservationIgnored private var filesPanelOpenTabs: Set<WorkspaceTabID> = []
+  /// Tabs whose panel query missed deltas while the panel was hidden; it runs again on the next show.
+  @ObservationIgnored private var staleQueryTabs: Set<WorkspaceTabID> = []
   /// Roots whose index was asked for. Reconcile only loads the retained snapshot; a scan, and the
   /// rebuilds that follow file changes, start only for these roots.
   @ObservationIgnored private var rootIndexes: [WantedRoot: FileSearchRootIndex] = [:]
@@ -122,6 +126,7 @@ final class FileSearchRuntimeStore {
     }
     select(workspaceTabID)
     let model = model(workspaceID: workspaceID, workspaceTabID: workspaceTabID)
+    trackFilesPanel(context.activePanelMode == .files, tabID: workspaceTabID, model: model)
     guard let rootContext = fileTreePanelState?.rootContext, !rootContext.isRemote else {
       cancelWork(for: workspaceTabID)
       snapshotReconciler.clearSelectedTarget()
@@ -501,6 +506,8 @@ final class FileSearchRuntimeStore {
     indexHosts = [:]
     cancelAll()
     selectedWorkspaceTabID = nil
+    filesPanelOpenTabs = []
+    staleQueryTabs = []
     snapshotReconciler.stop()
     retained.removeAll()
     activeSearches = [:]
@@ -648,7 +655,23 @@ final class FileSearchRuntimeStore {
     // The retained snapshot predates the delta; a tab switched back to rebuilds from the server.
     retained.markStale(root: current)
     trace("file.search.index_delta_applied", root: current, status: .succeeded)
-    if !model.query.normalizedText.isEmpty {
+    // The palette ranks in the mirror itself and refreshes when its revision moves. Only the Files
+    // panel's own query needs a re-run, and only while the panel shows it.
+    guard !model.query.normalizedText.isEmpty else { return }
+    if filesPanelOpenTabs.contains(tabID) {
+      searchCurrentRoot(tabID: tabID, query: model.query, preservingAcceptedPresentation: true)
+    } else {
+      staleQueryTabs.insert(tabID)
+    }
+  }
+
+  private func trackFilesPanel(_ isOpen: Bool, tabID: WorkspaceTabID, model: FileSearchRuntimeModel) {
+    guard isOpen else {
+      filesPanelOpenTabs.remove(tabID)
+      return
+    }
+    filesPanelOpenTabs.insert(tabID)
+    if staleQueryTabs.remove(tabID) != nil, !model.query.normalizedText.isEmpty {
       searchCurrentRoot(tabID: tabID, query: model.query, preservingAcceptedPresentation: true)
     }
   }
