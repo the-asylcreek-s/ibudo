@@ -636,3 +636,49 @@ func TestIndexRegistryBacksOffWhileTheRootIsGone(t *testing.T) {
 		t.Fatalf("%d scan attempts in 0.6s against a deleted root", attempts)
 	}
 }
+
+// FSEvents does not deliver ids in order, and gives several events one id. A follower must still see
+// every event that reaches the log after its cursor.
+func TestIndexStreamSeesEveryEventWhateverItsID(t *testing.T) {
+	t.Parallel()
+	w := &watcher{log: newEventLog(100, 1<<20, 5), wake: make(chan struct{})}
+	stream := &indexStream{w: w}
+	cursor := stream.start()
+	read := func() []string {
+		events, next, rescan, _ := stream.read(cursor)
+		if rescan {
+			t.Fatal("unexpected rescan")
+		}
+		cursor = next
+		var paths []string
+		for _, event := range events {
+			paths = append(paths, event.Path)
+		}
+		return paths
+	}
+	w.apply([]WatchEvent{{ID: 900, Flags: flagItemCreated, Path: "/r/a.txt"}}, false)
+	if got := read(); !slices.Equal(got, []string{"/r/a.txt"}) {
+		t.Fatalf("first read: %v", got)
+	}
+	// Lower than an id already read, and the same as one.
+	w.apply([]WatchEvent{{ID: 40, Flags: flagItemCreated, Path: "/r/b.txt"}, {ID: 900, Flags: flagItemCreated, Path: "/r/c.txt"}}, false)
+	if got := read(); !slices.Equal(got, []string{"/r/b.txt", "/r/c.txt"}) {
+		t.Fatalf("second read: %v", got)
+	}
+	if got := read(); len(got) != 0 {
+		t.Fatalf("nothing new, but read %v", got)
+	}
+}
+
+func TestIndexStreamAsksForARescanWhenTheLogForgotEvents(t *testing.T) {
+	t.Parallel()
+	w := &watcher{log: newEventLog(2, 1<<20, 0), wake: make(chan struct{})}
+	stream := &indexStream{w: w}
+	cursor := stream.start()
+	w.apply([]WatchEvent{
+		{ID: 1, Path: "/r/a"}, {ID: 2, Path: "/r/b"}, {ID: 3, Path: "/r/c"},
+	}, false)
+	if _, _, rescan, _ := stream.read(cursor); !rescan {
+		t.Fatal("a follower that missed evicted events must rescan")
+	}
+}

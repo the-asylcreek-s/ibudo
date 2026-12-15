@@ -335,6 +335,22 @@ func (w *watcher) read(v view, after uint64) (WatchResult, <-chan struct{}) {
 	return w.log.read(v, after), w.wake
 }
 
+// followPosition is how many events the stream has logged.
+func (w *watcher) followPosition() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.log.position()
+}
+
+// follow answers for a follower that tracks its place by position, with the wake channel taken in
+// the same critical section as the read.
+func (w *watcher) follow(position uint64) (events []WatchEvent, next uint64, rescan bool, wake <-chan struct{}) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	events, rescan = w.log.since(position)
+	return events, w.log.position(), rescan, w.wake
+}
+
 // head is the newest event id the stream has logged, or where it started.
 func (w *watcher) head() uint64 {
 	w.mu.Lock()

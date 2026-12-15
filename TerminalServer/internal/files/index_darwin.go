@@ -420,13 +420,13 @@ func (p *watchPool) openStream(path string) (*indexStream, string) {
 
 // start is the cursor to take before scanning: every event after it is replayed to the scan's
 // result. A pooled stream may have been running for a while; what it logged earlier the scan sees.
-func (s *indexStream) start() uint64 { return s.w.head() }
+// A cursor is a position in the log, not an event id: see eventLog.position.
+func (s *indexStream) start() uint64 { return s.w.followPosition() }
 
-// read returns the events after the cursor and the channel that closes at the next one, together.
-// rescan says the log has a hole.
+// read returns the events after the cursor, the cursor that continues from them, and the channel
+// that closes at the next event, together. rescan says the log has a hole.
 func (s *indexStream) read(after uint64) (events []WatchEvent, head uint64, rescan bool, wake <-chan struct{}) {
-	result, wake := s.w.read(view{events: true}, after)
-	return result.Events, result.After, result.Rescan, wake
+	return s.w.follow(after)
 }
 
 func (s *indexStream) close() { s.pool.release(s.w) }
