@@ -514,6 +514,12 @@ final class IbudoRuntime {
     workspacePaneRuntimeCoordinator.onSelectedWorkspaceChanged = { [weak self] in
       self?.focusSelectedLocalWorkspacePane()
     }
+    fileWatchRefreshCoordinator.scheduleReconcile = { [weak self] in
+      self?.scheduleFileWatchSubscriptionReconcile()
+    }
+    fileSearchRuntimeStore.indexRequested = { [weak fileWatchRefreshCoordinator] tabID in
+      fileWatchRefreshCoordinator?.noteIndexRequested(tabID: tabID)
+    }
     remoteServers.prepareUploadPicker = { [weak self] graph, request, context in
       self?.prepareUploadPicker(request, context: context, owner: graph)
     }

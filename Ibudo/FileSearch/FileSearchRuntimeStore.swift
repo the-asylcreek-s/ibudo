@@ -22,6 +22,8 @@ final class FileSearchRuntimeStore {
   @ObservationIgnored var watchRebuildMinimumCooldown: Duration =
     FileSearchRuntimeStore.defaultWatchRebuildMinimumCooldownForTesting ?? .seconds(1)
   @ObservationIgnored private var isLocalWorkspaceDisplayed = true
+  /// Called on every index request so the file watcher can keep the selected root watched.
+  @ObservationIgnored var indexRequested: (@MainActor (WorkspaceTabID) -> Void)?
   @ObservationIgnored private var deferredWatchChange: (scope: LocalFileWatchScope, reason: String)?
   @ObservationIgnored private var activeSearches: [WorkspaceTabID: FileSearchRequestIdentity] = [:]
   /// Roots whose index was asked for. Reconcile only loads the retained snapshot; a scan, and the
@@ -226,6 +228,7 @@ final class FileSearchRuntimeStore {
     else {
       return
     }
+    indexRequested?(tabID)
     // Reconcile starts the scan itself once the snapshot is published.
     guard wantedRoots.insert(WantedRoot(root)).inserted,
       !snapshotReconciler.isLoading(tabID: tabID),

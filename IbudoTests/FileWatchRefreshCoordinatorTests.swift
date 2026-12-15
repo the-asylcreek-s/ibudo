@@ -403,6 +403,7 @@ final class FileWatchCoordinatorHarness {
 
   init(
     scheduler: any FileWatchCoalescerScheduler = TaskFileWatchScheduler(),
+    retryBackoff: RetryBackoff = RetryBackoff(),
     treeRefreshResult: Bool = true,
     previewRefreshResult: Bool = true
   ) {
@@ -414,6 +415,7 @@ final class FileWatchCoordinatorHarness {
       },
       throttle: .milliseconds(1),
       scheduler: scheduler,
+      retryBackoff: retryBackoff,
       treeRefresh: { [events] _, path in
         _ = await events.recordTree(path)
         return treeRefreshResult.value
