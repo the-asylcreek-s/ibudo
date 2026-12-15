@@ -10,6 +10,28 @@ import (
 type Entry = remotefs.LocalEntry
 type SearchResult = remotefs.LocalSearchResult
 
+// The incremental search index: see remotefs.Index.
+type (
+	Index         = remotefs.Index
+	IndexOptions  = remotefs.IndexOptions
+	IndexLimits   = remotefs.IndexLimits
+	IndexRecord   = remotefs.IndexRecord
+	IndexChanges  = remotefs.IndexChanges
+	IndexSnapshot = remotefs.IndexSnapshot
+	IndexDelta    = remotefs.IndexDelta
+)
+
+const MaxIndexDelta = remotefs.MaxIndexDelta
+
+var DefaultIndexLimits = remotefs.DefaultIndexLimits
+
+func NewIndex(root string, options IndexOptions) (*Index, string) {
+	return remotefs.NewIndex(root, options)
+}
+
+// NoiseName reports whether searches leave out a file or folder of this name, such as node_modules.
+func NoiseName(name string) bool { return remotefs.LocalNoiseName(name) }
+
 func Read(payload []byte) ([]byte, string) { return remotefs.LocalRead(payload) }
 func List(root, path string, showHidden, showNoise bool) ([]Entry, bool, string) {
 	return remotefs.LocalList(root, path, showHidden, showNoise)

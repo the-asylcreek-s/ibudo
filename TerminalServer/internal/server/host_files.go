@@ -10,7 +10,26 @@ import (
 	"strings"
 
 	"ibudo-terminal-server/internal/files"
+	"ibudo-terminal-server/internal/hostapi"
 )
+
+// indexChangesReply is the wire shape of files.index.changes. A reset carries no changes: the
+// client opens the index again.
+type indexChangesReply struct {
+	Generation string                   `json:"generation"`
+	Cursor     uint64                   `json:"cursor"`
+	Reset      bool                     `json:"reset"`
+	Upserts    []filesystem.IndexRecord `json:"upserts"`
+	Removes    []string                 `json:"removes"`
+	Limited    []string                 `json:"limited"`
+}
+
+func nonNil(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}
 
 func (h *hostServices) executeFiles(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	var req struct {
@@ -24,6 +43,8 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 		Token        string  `json:"token"`
 		Page         int     `json:"page"`
 		After        *uint64 `json:"after"`
+		Generation   string  `json:"generation"`
+		Cursor       *uint64 `json:"cursor"`
 	}
 	if json.Unmarshal(payload, &req) != nil {
 		return nil, "invalid_request"
@@ -101,6 +122,61 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 			Pages   int    `json:"pages"`
 			Summary any    `json:"summary"`
 		}{token, pages, scan}, ""
+	case "files.index.open":
+		_, path, err := filesystem.Resolve(req.Root, req.Root)
+		if err != nil {
+			return nil, files.ResolveCode(err)
+		}
+		var exclusions []string
+		if h.trace != nil {
+			exclusions = files.TreeWatchExclusions(path, filepath.Dir(h.trace.Path()))
+		}
+		opening, code := files.OpenIndex(ctx, req.Root, exclusions)
+		if code != "" {
+			return nil, code
+		}
+		snapshot := opening.Snapshot
+		token, pages, code := files.StorePages(snapshot.Records, req.Root, h.identity)
+		if code != "" {
+			return nil, code
+		}
+		return struct {
+			Generation string   `json:"generation"`
+			Cursor     uint64   `json:"cursor"`
+			Token      string   `json:"token"`
+			Pages      int      `json:"pages"`
+			Total      int      `json:"total"`
+			Limited    []string `json:"limited"`
+			Watching   bool     `json:"watching"`
+			Skipped    int      `json:"skipped"`
+			Depth      int      `json:"depth"`
+			Elapsed    int64    `json:"elapsed"`
+		}{snapshot.Generation, snapshot.Cursor, token, pages, len(snapshot.Records), nonNil(snapshot.Limited), opening.Watching,
+			snapshot.Skipped, snapshot.Depth, snapshot.Elapsed.Milliseconds()}, ""
+	case "files.index.changes":
+		if req.Cursor == nil {
+			return nil, "invalid_request"
+		}
+		delta, code := files.IndexChanges(ctx, req.Root, req.Generation, *req.Cursor)
+		if code != "" {
+			return nil, code
+		}
+		reply := indexChangesReply{
+			Generation: delta.Generation, Cursor: delta.Cursor, Reset: delta.Reset,
+			Upserts: delta.Upserts, Removes: delta.Removes, Limited: nonNil(delta.Limited),
+		}
+		if reply.Upserts == nil {
+			reply.Upserts = []filesystem.IndexRecord{}
+		}
+		if reply.Removes == nil {
+			reply.Removes = []string{}
+		}
+		// Long names can make a delta of few entries too big to send: a fresh snapshot pages instead.
+		if encoded, err := json.Marshal(reply); err != nil || len(encoded) > hostapi.PayloadLimit/2 {
+			reply = indexChangesReply{Generation: delta.Generation, Cursor: delta.Cursor, Reset: true,
+				Upserts: []filesystem.IndexRecord{}, Removes: []string{}, Limited: reply.Limited}
+		}
+		return reply, ""
 	case "files.page":
 		value, code := files.Page(req.Token, req.Root, req.Page, h.identity)
 		if code != "" {
