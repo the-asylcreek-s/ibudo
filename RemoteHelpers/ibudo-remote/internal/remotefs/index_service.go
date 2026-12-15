@@ -262,7 +262,7 @@ func (s *Service) opened(root string, snapshot IndexSnapshot, watching bool) (an
 	}, ""
 }
 
-// refresh rescans the root and returns what changed after the cursor. It answers reset, without
+// refresh rescans the root (unless a watch keeps it current) and returns what changed after the cursor. It answers reset, without
 // scanning, when the generation is not the current one (the index was evicted, or the helper
 // restarted), or when the cursor cannot be continued.
 func (s *Service) refresh(ctx context.Context, request indexRequest) (any, string) {
@@ -283,8 +283,12 @@ func (s *Service) refresh(ctx context.Context, request indexRequest) (any, strin
 	if entry.failure != "" || entry.index.Generation() != request.Generation {
 		return reset, ""
 	}
-	if err := entry.index.Rebuild(ctx); err != nil {
-		return nil, scanCode(ctx, err)
+	// A watched root is current already (the watch feeds the index, and a client that lets go of
+	// the long poll catches up from its cursor); any other is scanned again.
+	if w := entry.watch.Load(); w == nil || !w.holds() {
+		if err := entry.index.Rebuild(ctx); err != nil {
+			return nil, scanCode(ctx, err)
+		}
 	}
 	delta, _ := entry.index.Since(*request.Cursor)
 	return deltaReply(delta), ""

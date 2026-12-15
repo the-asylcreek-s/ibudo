@@ -141,6 +141,12 @@ func TestWatchedOpenWatchesEveryCoveredDirectoryAndFollowsChanges(t *testing.T) 
 		t.Fatalf("changes %+v %q", reply, code)
 	}
 
+	// A refresh of a watched root serves what the watch fed: it does not scan the disk again.
+	writeSearchFile(t, filepath.Join(root, "unreported.go"))
+	if refreshed := f.refresh(root, opened); refreshed.Reset || len(refreshed.Upserts) != 1 || refreshed.Upserts[0].Path != "src/new.go" {
+		t.Fatalf("refresh %+v", refreshed)
+	}
+
 	// The wait ends empty when nothing changes, with the same cursor to ask again from.
 	quiet, code := f.changes(root, opened.Generation, reply.Cursor)
 	if code != "" || quiet.Reset || len(quiet.Upserts)+len(quiet.Removes) != 0 || quiet.Cursor != reply.Cursor {
