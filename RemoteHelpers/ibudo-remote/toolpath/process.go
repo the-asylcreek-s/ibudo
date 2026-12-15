@@ -31,7 +31,8 @@ func Tmux(ctx context.Context, serverPID int) (string, error) {
 
 func (r *Resolver) Tmux(ctx context.Context, serverPID int) (string, error) {
 	if serverPID > 0 {
-		if path, err := ProcessExecutable(serverPID); err == nil {
+		// A dead server's PID can be reused by another program; never run that as tmux.
+		if path, err := ProcessExecutable(serverPID); err == nil && filepath.Base(path) == "tmux" {
 			return path, nil
 		}
 	}

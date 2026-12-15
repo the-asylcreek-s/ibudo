@@ -404,7 +404,10 @@ struct TmuxContextProvider {
   /// The tmux client must be the binary of the running server, so a known server PID wins over
   /// any installed tmux. Nothing is cached: a newly installed tmux is found on the next call.
   static func defaultExecutableURL(serverPID: Int? = nil) -> URL? {
-    if let serverPID, let url = processExecutableURL(pid: serverPID) {
+    // A dead server's PID can be reused by another program; never run that as tmux.
+    if let serverPID, let url = processExecutableURL(pid: serverPID),
+      url.lastPathComponent == "tmux"
+    {
       return url
     }
     let environment = ProcessInfo.processInfo.environment
