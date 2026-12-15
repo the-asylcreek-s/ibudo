@@ -35,7 +35,10 @@ func startRealTree(t *testing.T, budget *watchBudget, prepare func(root string))
 		prepare(root)
 	}
 	log := newChangeLog(changeLogMaxEntries, changeLogMaxBytes)
-	stop, err := platformTreeWatch(context.Background(), root, budget, log)
+	// The request that started a watch ends once its reply is sent; the watch must outlive it.
+	startCtx, endRequest := context.WithCancel(context.Background())
+	stop, err := platformTreeWatch(startCtx, root, budget, log)
+	endRequest()
 	if err != nil {
 		t.Fatalf("the platform watch did not start: %v", err)
 	}

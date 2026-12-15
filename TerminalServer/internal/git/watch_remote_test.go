@@ -14,7 +14,8 @@ import (
 )
 
 // fakeRemoteWatch stands in for a helper's fs.watch: it answers what the test queued for a root and
-// records the roots and cursors it was asked about.
+// records the roots and cursors it was asked about. A poll the caller ends answers "cancelled", as the
+// owner's sshFilesChannel does (TestSSHGitRemoteWatchReportsAPollTheCallerEndedAsCancelled).
 type fakeRemoteWatch struct {
 	mu      sync.Mutex
 	calls   []remoteCall
@@ -258,5 +259,45 @@ func TestRemoteGitWatchReadsTheLayoutFromGitAloneForALinkedWorktree(t *testing.T
 	result := watchOnce(t, g, linked, baseline.After)
 	if !result.Changed || !slices.Equal(result.Roles, []string{"head"}) {
 		t.Fatalf("a linked worktree's HEAD change is seen through the common directory: %+v", result)
+	}
+}
+
+// The helper's reply to a quiet poll arrives after its own 20 s, and git.watch's bound ends the poll
+// before that: the caller gets "no change", not an error, so the client simply asks again.
+func TestRemoteGitWatchQuietPollPastTheBoundIsNoChange(t *testing.T) {
+	t.Parallel()
+	g, repo, _, _ := remoteFixture(t)
+	g.pollBound = 30 * time.Millisecond
+	baseline := watchOnce(t, g, repo, nil)
+	result := watchOnce(t, g, repo, baseline.After)
+	if result.Changed || len(result.Roles) != 0 || !slices.Equal(result.After, baseline.After) {
+		t.Fatalf("a quiet poll: %+v, want no change at %v", result, baseline.After)
+	}
+}
+
+// With two roots, the one that wakes ends the poll of the other; the other's "cancelled" must not
+// replace the change that was found.
+func TestRemoteGitWatchChangeInOneRootSurvivesTheOthersCancelledPoll(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	worktree := filepath.Join(t.TempDir(), "linked")
+	if output, err := exec.Command("git", "-C", repo.Root, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+		"commit", "--allow-empty", "-m", "initial").CombinedOutput(); err != nil {
+		t.Fatalf("commit: %s %v", output, err)
+	}
+	if output, err := exec.Command("git", "-C", repo.Root, "worktree", "add", "-b", "linked", worktree).CombinedOutput(); err != nil {
+		t.Fatalf("worktree add: %s %v", output, err)
+	}
+	worktree, _ = filepath.EvalSymlinks(worktree)
+	linked := bindRepository(t, g, worktree)
+	common := filepath.Join(repo.Root, ".git")
+	fake.answers[linked.Root] = []RemoteChanges{{After: 1<<40 + 1, Watching: true}}
+	fake.answers[common] = []RemoteChanges{{After: 2<<40 + 1, Watching: true}}
+	baseline := watchOnce(t, g, linked, nil)
+
+	fake.answers[common] = []RemoteChanges{{After: 2<<40 + 2, Changed: true, Watching: true, Paths: []string{"refs/heads/topic/x"}}}
+	result := watchOnce(t, g, linked, baseline.After)
+	if !result.Changed || !slices.Equal(result.Roles, []string{"refs"}) || !slices.Equal(result.After, []uint64{1<<40 + 1, 2<<40 + 2}) {
+		t.Fatalf("result %+v: the quiet root keeps its cursor, the other's change is reported", result)
 	}
 }

@@ -517,6 +517,9 @@ func (s *server) sshFilesChannel(ctx context.Context, connectionID, generation, 
 	}
 	frame, err := client.Request(ctx, sshclient.FilesystemChannel, payload)
 	if err != nil {
+		if ctx.Err() != nil { // the caller ended the request: not a failure of the helper
+			return sshclient.Frame{}, "cancelled"
+		}
 		return sshclient.Frame{}, "helper_unavailable"
 	}
 	s.mu.Lock()
