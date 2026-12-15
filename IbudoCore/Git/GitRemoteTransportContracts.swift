@@ -92,6 +92,7 @@ public struct GitRemoteResponse: Sendable {
 
 public enum GitRemoteTransportError: Error, Sendable, Equatable {
   case unavailable
+  case missingGit
   case staleContext
   case invalidRepository
   case tooLarge

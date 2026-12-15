@@ -113,6 +113,7 @@ public final class ServerGitService: @unchecked Sendable {
     var request = GitRemoteRequest(method: .discover)
     request.cwd = path
     let response = try await performGit(request, identity: identity, input: Data(), onStart: {})
+    if response.result.code == "missing_git" { throw GitRemoteTransportError.missingGit }
     guard response.result.exitCode == 0 else { throw GitRemoteTransportError.unavailable }
     let bindings = (response.result.repositories ?? []).map {
       ServerGitRepositoryBinding(identity: identity, repository: $0)

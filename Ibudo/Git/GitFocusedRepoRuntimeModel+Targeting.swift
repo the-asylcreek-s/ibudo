@@ -48,14 +48,15 @@ extension GitFocusedRepoPathKind {
 }
 
 extension GitFocusedRepoRuntimeModel {
-  var showsNotARepository: Bool {
+  /// Unavailable states that can resolve on their own: `git init`, or git installed later.
+  var showsRecheckableUnavailable: Bool {
     guard case .unavailable(let unavailable) = state else { return false }
-    return unavailable.reason == .notARepository
+    return unavailable.reason == .notARepository || unavailable.reason == .gitUnavailable
   }
 
   /// A folder can become a repository without a cwd change (`git init` here or in a parent).
   func requestRepositoryRecheck() -> Bool {
-    guard showsNotARepository, let target, isRechecking(target) else { return false }
+    guard showsRecheckableUnavailable, let target, isRechecking(target) else { return false }
     // Clearing the target lets the next reconcile resolve the same folder again.
     self.target = nil
     return true

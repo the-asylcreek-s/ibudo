@@ -202,7 +202,7 @@ final class GitRuntimeCoordinator {
     // A nil focused context means the refresh runtime stopped.
     guard latestFocusedContext != nil, context.activePanelMode == .git,
       let tabID = context.workspaceTab?.id,
-      gitFocusedRepoRuntimeStore.model(for: tabID)?.showsNotARepository == true
+      gitFocusedRepoRuntimeStore.model(for: tabID)?.showsRecheckableUnavailable == true
     else {
       cancelRepositoryRecheck()
       return

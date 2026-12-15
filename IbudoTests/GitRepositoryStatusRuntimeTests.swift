@@ -68,7 +68,7 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     await coordinator.reconcileFocusedRepoRuntime(context: runtime.currentActionContext())
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
-    XCTAssertTrue(model.showsNotARepository)
+    XCTAssertTrue(model.showsRecheckableUnavailable)
     let paneID = try XCTUnwrap(model.target?.sourcePaneContentID)
     XCTAssertFalse(coordinator.commandFinished(in: "other-pane"), "another pane's command says nothing")
 
@@ -91,7 +91,7 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     await coordinator.reconcileFocusedRepoRuntime(context: runtime.currentActionContext())
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
-    XCTAssertTrue(model.showsNotARepository)
+    XCTAssertTrue(model.showsRecheckableUnavailable)
     XCTAssertNil(coordinator.actionContextWithRepoContext(runtime.currentActionContext()).repo)
 
     try await gitInit(folder)
@@ -115,7 +115,7 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     await reconcileWithVisibleGitPanel(runtime)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
-    XCTAssertTrue(model.showsNotARepository)
+    XCTAssertTrue(model.showsRecheckableUnavailable)
 
     // A `git init` outside the panel's own pane reports no finished command; only the poll sees it.
     try await gitInit(folder)
@@ -140,7 +140,7 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
 
     try FileManager.default.removeItem(at: folder.appendingPathComponent(".git"))
     watches.last?.emit(.signal(.failure(gitWatchInvalidRepositoryCode)))
-    try await waitUntil { model.showsNotARepository }
+    try await waitUntil { model.showsRecheckableUnavailable }
     XCTAssertEqual(watches.count, 1, "the failed watch is not started again")
     XCTAssertNil(
       runtime.gitFocusedRepoRuntimeStore.sidebarDemand(

@@ -525,6 +525,8 @@ targets:
           - GitRepositoryExecutionRuntimeTests+Local.swift
           - GitRepositoryExecutionRecoveryTests.swift
           - GitRepositoryStatusRuntimeTests.swift
+          - ForwardedGitHubRoutingTests.swift
+          - GitMissingGitRecheckTests.swift
           - GitRefreshCoordinatorTests.swift
           - GitRefreshCoordinatorTests+QueuedBranch.swift
           - GitRefreshCoordinatorTests+WatchLifecycle.swift
@@ -1227,6 +1229,8 @@ targets:
       - IbudoTests/GitRepositoryExecutionRuntimeTests+Local.swift
       - IbudoTests/GitRepositoryExecutionRecoveryTests.swift
       - IbudoTests/GitRepositoryStatusRuntimeTests.swift
+      - IbudoTests/ForwardedGitHubRoutingTests.swift
+      - IbudoTests/GitMissingGitRecheckTests.swift
       - IbudoTests/GitRefreshCoordinatorTests.swift
       - IbudoTests/GitRefreshCoordinatorTests+QueuedBranch.swift
       - IbudoTests/GitRefreshCoordinatorTests+WatchLifecycle.swift
