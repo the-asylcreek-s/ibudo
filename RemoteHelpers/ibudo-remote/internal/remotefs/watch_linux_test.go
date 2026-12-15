@@ -80,7 +80,7 @@ func TestInotifyMapsEventsToIndexChanges(t *testing.T) {
 		got, _, err := out.take()
 		return err == nil && sameChanges(got, IndexChanges{Rescan: []string{"src"}})
 	})
-	wd := n.byRel["src"]
+	wd := watchDescriptor(n, "src")
 	cases := []struct {
 		name string
 		wd   int
@@ -178,7 +178,7 @@ func TestInotifyForgetsADirectoryThatLeftTheTree(t *testing.T) {
 	}
 	eventually(t, "the orphaned watches to be released", func() bool { return budget.inUse() == 2 })
 	n.mu.Lock()
-	_, siblingKept := n.byRel["moved-on"]
+	siblingKept := watchDescriptor(n, "moved-on") != 0
 	n.mu.Unlock()
 	if !siblingKept {
 		t.Fatal("a directory whose name only starts like the moved one keeps its watch")
@@ -205,8 +205,8 @@ func TestInotifyRenamedDirectoryKeepsItsWatchUnderTheNewPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	_, oldKept := n.byRel["old"]
-	_, newKept := n.byRel["new"]
+	oldKept := watchDescriptor(n, "old") != 0
+	newKept := watchDescriptor(n, "new") != 0
 	n.mu.Unlock()
 	if oldKept || !newKept || budget.inUse() != 2 {
 		t.Fatalf("old %v new %v in use %d", oldKept, newKept, budget.inUse())
@@ -292,7 +292,7 @@ func TestInotifyRawModeReportsEveryNameAsItIs(t *testing.T) {
 	eventually(t, "the kernel to report the new directory", func() bool {
 		return slices.Contains(sink.take(), "dir src")
 	})
-	wd := n.byRel["src"]
+	wd := watchDescriptor(n, "src")
 	cases := []struct {
 		name string
 		mask uint32
@@ -366,4 +366,15 @@ func TestTreeWatchFailsTheLogWhenNewDirectoriesExceedTheBudget(t *testing.T) {
 	if budget.inUse() != 0 {
 		t.Fatalf("stopping gives every watch back: %d", budget.inUse())
 	}
+}
+
+// watchDescriptor is the descriptor watching the directory, or 0 (inotify descriptors start at 1). The caller holds n.mu, or
+// no events are in flight.
+func watchDescriptor(n *inotifier, rel string) int {
+	for wd, dir := range n.byWD {
+		if dir == rel {
+			return wd
+		}
+	}
+	return 0
 }
