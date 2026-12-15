@@ -333,6 +333,7 @@ public final class CommandPaletteController {
     openedFocusRestorationHandle = nil
     results = RootSearchResult(sections: [])
     feedback = nil
+    releaseSearchFieldKeyboard()
     if restoringFocus, let context {
       restoreCapturedFocus(
         context: context,
@@ -340,6 +341,17 @@ public final class CommandPaletteController {
         reason: .commandPaletteClosed
       )
     }
+  }
+
+  /// The closed palette's field stays in the window while it animates out. If it kept the
+  /// keyboard, a pane focused by the dispatched action would yield to it as a text field the
+  /// user moved to (IBD-704), and typing would go into the closed palette.
+  private func releaseSearchFieldKeyboard() {
+    guard let window = currentFocusWindow(),
+      let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+      editor.delegate is CommandPaletteFocusableNSTextField
+    else { return }
+    window.makeFirstResponder(nil)
   }
 
   /// Ends the claim held for a dispatched scope row, unless the palette has since opened a scope.
