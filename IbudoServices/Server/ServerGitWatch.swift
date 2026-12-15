@@ -15,7 +15,11 @@ extension ServerGitService {
     let droppedDetail: Bool
     /// Absent from servers that cannot name what changed; those set `droppedDetail`.
     let roles: [String]?
+    /// False when an SSH host's helper cannot watch the repository; absent from everything else.
+    let watching: Bool?
   }
+
+  private struct WatchUnsupported: Error {}
 
   private typealias OpenWatch = (binding: ServerGitRepositoryBinding, cursor: [UInt64])
 
@@ -33,7 +37,7 @@ extension ServerGitService {
     } catch {
       return ServerGitWatchSubscription(
         items: AsyncStream { $0.finish() },
-        startOutcome: .failed(diagnosticCode: Self.watchFailureCode(error)), task: nil)
+        startOutcome: .failed(diagnosticCode: watchFailureCode(error)), task: nil)
     }
     let (items, continuation) = AsyncStream<GitRepositoryWatchItem>.makeStream(
       bufferingPolicy: .bufferingNewest(16))
@@ -83,7 +87,7 @@ extension ServerGitService {
         } catch {
           if !Task.isCancelled {
             if let open { invalidate(open.binding.identity) }
-            continuation.yield(.signal(.failure(Self.watchFailureCode(error))))
+            continuation.yield(.signal(.failure(watchFailureCode(error))))
           }
           return
         }
@@ -134,11 +138,14 @@ extension ServerGitService {
 
   /// The server rejecting the bound root, or no longer discovering it, means the repository is
   /// gone; anything else is a watch that failed for a reason the repository does not explain.
-  private static func watchFailureCode(_ error: Error) -> String {
+  private func watchFailureCode(_ error: Error) -> String {
     switch error {
     case ServerServiceError.remote(code: gitWatchInvalidRepositoryCode, _),
       GitRemoteTransportError.invalidRepository:
       gitWatchInvalidRepositoryCode
+    case is WatchUnsupported, ServerServiceError.unsupported, ServerServiceError.remote("unsupported_method", _):
+      // Only an SSH host can lack the watch: a local server always has it.
+      sshConnection == nil ? "server_git_watch_unavailable" : gitWatchUnsupportedCode
     default:
       "server_git_watch_unavailable"
     }
@@ -159,13 +166,16 @@ extension ServerGitService {
     _ binding: ServerGitRepositoryBinding, after: [UInt64], scope: GitRepositoryWatchScope
   ) async throws -> WatchReply {
     guard isCurrent(binding) else { throw GitRemoteTransportError.staleContext }
-    return try await client.execute(
+    let reply = try await execute(
       method: "git.watch",
       payload: WatchRequest(
         repository: binding.repository.token, root: binding.repository.root, after: after,
         scope: scope == .all ? nil : scope.rawValue),
-      identity: binding.identity, timeout: 30, returning: WatchReply.self
+      identity: binding.identity, timeout: UnixServerServiceTransport.maxTimeout,
+      returning: WatchReply.self
     ).value
+    if reply.watching == false { throw WatchUnsupported() }
+    return reply
   }
 }
 
