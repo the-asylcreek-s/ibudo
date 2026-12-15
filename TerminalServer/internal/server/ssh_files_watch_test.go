@@ -141,14 +141,31 @@ func TestSSHGitRemoteWatchReportsAPollTheCallerEndedAsCancelled(t *testing.T) {
 		t.Fatalf("baseline %+v %q", baseline, code)
 	}
 
-	expired, stopExpired := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer stopExpired()
-	cancelled, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	time.AfterFunc(100*time.Millisecond, cancel)
-	for name, ctx := range map[string]context.Context{"expired": expired, "cancelled": cancelled} {
-		if _, code := watch(ctx, root, baseline.After); code != "cancelled" {
-			t.Errorf("%s: %q, want cancelled", name, code)
+	ends := map[string]func() (context.Context, context.CancelFunc){
+		"expired": func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 100*time.Millisecond)
+		},
+		"cancelled": func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(100*time.Millisecond, cancel)
+			return ctx, cancel
+		},
+	}
+	cursor := baseline.After
+	for name, end := range ends {
+		// FSEvents can still report the temp root's own creation after the baseline; step past it.
+		for attempt := 0; ; attempt++ {
+			ctx, cancel := end()
+			changes, code := watch(ctx, root, cursor)
+			cancel()
+			if code == "" && attempt < 3 {
+				cursor = changes.After
+				continue
+			}
+			if code != "cancelled" {
+				t.Errorf("%s: %q, want cancelled", name, code)
+			}
+			break
 		}
 	}
 }
