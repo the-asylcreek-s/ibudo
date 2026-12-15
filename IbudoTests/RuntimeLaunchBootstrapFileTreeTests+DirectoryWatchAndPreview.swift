@@ -737,7 +737,9 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertTrue(beforeRequest.isEmpty, "Closed panel, no index request: nothing is watched.")
 
     let initial = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
-    XCTAssertEqual(initial?.records.map(\.relativePath), ["README.md"])
+    let initialPaths = await runtime.fileSearchRuntimeStore.recordsForTesting(tabID)
+    XCTAssertNotNil(initial)
+    XCTAssertEqual(initialPaths.map(\.relativePath), ["README.md"])
     let started = await watcher.waitForStartedCount(1)
     let scope = try XCTUnwrap(started.first)
     XCTAssertEqual(started.count, 1)
@@ -766,9 +768,11 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     runtime: IbudoRuntime, tabID: WorkspaceTabID, matching: ([String]) -> Bool
   ) async -> Bool {
     for _ in 0..<1000 {
-      let paths = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)?
-        .records.map(\.relativePath).sorted()
-      if let paths, matching(paths) { return true }
+      if runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID) != nil {
+        let paths = await runtime.fileSearchRuntimeStore.recordsForTesting(tabID)
+          .map(\.relativePath).sorted()
+        if matching(paths) { return true }
+      }
       try? await Task.sleep(for: .milliseconds(3))
     }
     return false

@@ -29,9 +29,8 @@ extension FileSearchRuntimeTests {
       liveTabIDs: ["tab-1"]
     )
 
-    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.records, [])
-    let rootCandidates = await store.currentRootSearchCandidates(for: "tab-1", matching: "cached")
-    XCTAssertEqual(rootCandidates?.records, [])
+    let mirrorRecords20 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords20, [])
   }
 
   func testNonLiveSelectedTabDeactivatesPreviousModel() async throws {
@@ -57,9 +56,8 @@ extension FileSearchRuntimeTests {
       liveTabIDs: ["tab-1"]
     )
 
-    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.records, [])
-    let rootCandidates = await store.currentRootSearchCandidates(for: "tab-1", matching: "cached")
-    XCTAssertEqual(rootCandidates?.records, [])
+    let mirrorRecords19 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords19, [])
   }
 
   func testSelectedLocalRootEnqueuesScanAndPublishesResult() async throws {
@@ -85,7 +83,8 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(scanRootPaths, ["/workspace"])
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.root.rootPath, "/workspace")
-    XCTAssertEqual(snapshot.records.map(\.relativePath), ["README.md"])
+    let mirrorRecords18 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords18.map(\.relativePath), ["README.md"])
     XCTAssertEqual(snapshot.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
   }
 
@@ -236,7 +235,8 @@ extension FileSearchRuntimeTests {
       let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
       let scanStartRootPaths = await harness.scanStartRootPaths()
       XCTAssertEqual(snapshot.status, status)
-      XCTAssertEqual(snapshot.records, [])
+      let mirrorRecords17 = await store.recordsForTesting("tab-1")
+      XCTAssertEqual(mirrorRecords17, [])
       XCTAssertEqual(scanStartRootPaths, [])
     }
   }
@@ -312,7 +312,8 @@ extension FileSearchRuntimeTests {
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.root.rootPath, "/workspace/two")
-    XCTAssertEqual(snapshot.records.map(\.relativePath), ["new.swift"])
+    let mirrorRecords16 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords16.map(\.relativePath), ["new.swift"])
     XCTAssertEqual(snapshot.results, [])
   }
 
@@ -363,7 +364,8 @@ extension FileSearchRuntimeTests {
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.root, secondSearchRoot)
-    XCTAssertEqual(snapshot.records.map(\.relativePath), ["current.swift"])
+    let mirrorRecords15 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords15.map(\.relativePath), ["current.swift"])
   }
 
   func testRemovedTabsCloseRuntimeModelsAndCancelWork() async throws {
@@ -434,11 +436,13 @@ extension FileSearchRuntimeTests {
 
     let oldSnapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(oldSnapshot.root.rootPath, "/workspace/one")
-    XCTAssertEqual(oldSnapshot.records, [])
+    let mirrorRecords14 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords14, [])
     XCTAssertEqual(oldSnapshot.results, [])
     let selectedSnapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-2"))
     XCTAssertEqual(selectedSnapshot.root.rootPath, "/workspace/two")
-    XCTAssertEqual(selectedSnapshot.records.map(\.relativePath), ["new.swift"])
+    let mirrorRecords13 = await store.recordsForTesting("tab-2")
+    XCTAssertEqual(mirrorRecords13.map(\.relativePath), ["new.swift"])
   }
 
   func testSameTabRetargetToReadySnapshotCancelsOldScan() async throws {
@@ -477,7 +481,8 @@ extension FileSearchRuntimeTests {
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.root.rootPath, "/workspace/two")
-    XCTAssertEqual(snapshot.records.map(\.relativePath), ["current.swift"])
+    let mirrorRecords12 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords12.map(\.relativePath), ["current.swift"])
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
   }
 

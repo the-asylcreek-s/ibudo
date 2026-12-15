@@ -520,6 +520,9 @@ final class IbudoRuntime {
     fileSearchRuntimeStore.indexRequested = { [weak fileWatchRefreshCoordinator] tabID in
       fileWatchRefreshCoordinator?.noteIndexRequested(tabID: tabID)
     }
+    fileSearchRuntimeStore.isIndexWatchLive = { [weak fileWatchRefreshCoordinator] tabID in
+      fileWatchRefreshCoordinator?.isTreeWatchLive(tabID: tabID) ?? false
+    }
     remoteServers.prepareUploadPicker = { [weak self] graph, request, context in
       self?.prepareUploadPicker(request, context: context, owner: graph)
     }

@@ -136,7 +136,8 @@ extension FileSearchRuntimeTests {
     let stale = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(scansAfterChange, [])
     XCTAssertEqual(stale.status, .stale(FileSearchIndexSummary(indexedCount: 1)))
-    XCTAssertEqual(stale.records.map(\.relativePath), ["Old.swift"], "Stale rows stay searchable.")
+    let mirrorRecords11 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords11.map(\.relativePath), ["Old.swift"], "Stale rows stay searchable.")
 
     // Further changes leave it stale, and the first request rebuilds.
     store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")

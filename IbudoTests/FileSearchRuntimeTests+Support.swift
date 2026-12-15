@@ -2,7 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoServices
+@testable import IbudoServices
 import XCTest
 
 private actor FileSearchRuntimeSuspensionGate {
@@ -133,7 +133,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   var storedSnapshots: [String: FileSearchRetainedSnapshot] = [:]
   var storedSnapshotsByIdentity: [FileSearchRootIdentity: FileSearchRetainedSnapshot] = [:]
   var rebuildResults: [String: LocalFileSearchIndexResult] = [:]
-  var searchResults: [String: FileSearchQueryResult] = [:]
+  var searchResults: [String: FileSearchMirrorResult] = [:]
   var throwingSearchRoots: Set<String> = []
   private let scanDelayNanoseconds: UInt64
   private let searchDelayNanoseconds: UInt64
@@ -162,7 +162,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
 
   @MainActor
   func store(
-    searchRecords: FileSearchRuntimeCachedSearcher? = nil
+    searchMirror: FileSearchRuntimeCachedSearcher? = nil
   ) -> FileSearchRuntimeStore {
     let store = FileSearchRuntimeStore(
       rebuildIndex: { [self] request in
@@ -202,7 +202,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
           )
         )
       },
-      searchRecords: searchRecords ?? { [self] records, root, query, limit in
+      searchMirror: searchMirror ?? { [self] mirror, root, query, limit in
         noteActivity()
         defer { noteActivity() }
         lock.withLock {
@@ -217,10 +217,10 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
           throw FileSearchRuntimeHarnessError.queryFailed
         }
         if let result = searchResults[root.rootPath] {
-          return FileSearchQueryResult(root: root, query: result.query, results: result.results)
+          return FileSearchMirrorResult(
+            revision: result.revision, query: result.query, results: result.results)
         }
-        return try await FileSearchQueryService().query(
-          records: records, root: root, query: query, limit: limit)
+        return try await mirror.query(query, limit: limit)
       },
       recordActivity: { [self] draft in
         lock.withLock {
@@ -524,9 +524,9 @@ func storedResult(
   root context: FileTreeRootContext,
   query: FileSearchQuery,
   records: [FileSearchRecord]
-) throws -> FileSearchQueryResult {
-  FileSearchQueryResult(
-    root: try rootIdentity(from: context),
+) throws -> FileSearchMirrorResult {
+  FileSearchMirrorResult(
+    revision: 0,
     query: query,
     results: records.map { FileSearchResult(record: $0, score: 100) }
   )
@@ -566,4 +566,12 @@ func rootIdentity(from context: FileTreeRootContext) throws -> FileSearchRootIde
 
 func searchRecord(rootPath: String, path: String) throws -> FileSearchRecord {
   try FileSearchRecord(rootPath: rootPath, absolutePath: path, kind: .file)
+}
+
+extension FileSearchRuntimeStore {
+  /// The paths the tab's mirror holds once every published snapshot has reached it.
+  func recordsForTesting(_ tabID: WorkspaceTabID) async -> [FileSearchRecord] {
+    guard let model = model(for: tabID) else { return [] }
+    return await model.settledMirror().recordsForTesting()
+  }
 }

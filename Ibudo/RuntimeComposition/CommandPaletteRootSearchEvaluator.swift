@@ -9,7 +9,9 @@ struct CommandPaletteRootSearchSnapshot: Sendable {
   let nonFileRows: [RootSearchRow]
   let usage: [ActionID: Int]
   let fileRoot: FileSearchRootIdentity?
-  let fileRecords: [FileSearchRecord]
+  /// The mirror to rank files in; the palette never holds the path list.
+  let fileMirror: FileSearchMirror?
+  var fileRecordCount = 0
   var allowsViewerPaths = true
   var forwardedNvimPayload: [String: ActionPayload]?
   var separatelyRankedFiles: [RootSearchRow] = []
@@ -25,7 +27,6 @@ struct CommandPaletteRootSearchEvaluation: Sendable {
 }
 
 struct CommandPaletteRootSearchEvaluator: Sendable {
-  private let fileSearch = FileSearchQueryService()
   private let searchEngine = RootSearchEngine()
 
   static func rank(
@@ -72,25 +73,26 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
       sections: sections,
       fileMilliseconds: fileMilliseconds,
       rankMilliseconds: rankMilliseconds,
-      fileRecordCount: snapshot.fileRecords.count
+      fileRecordCount: snapshot.fileRecordCount
     )
   }
 
   func fileRows(
     _ snapshot: CommandPaletteRootSearchSnapshot
   ) async throws -> [RootSearchRow] {
-    guard snapshot.scope?.kinds.contains(.file) == true, let root = snapshot.fileRoot else { return [] }
+    guard snapshot.scope?.kinds.contains(.file) == true, let root = snapshot.fileRoot,
+      let mirror = snapshot.fileMirror
+    else { return [] }
+    // The mirror already keeps hidden files and static noise out of palette candidates.
     let query = FileSearchQuery(
-      rawText: snapshot.query.rawValue, includeHidden: true, includeStaticNoise: true)
+      rawText: snapshot.query.rawValue, includeHidden: false, includeStaticNoise: false)
     let preparedQuery = FileSearchPolicy.PreparedQuery(query)
     // Include used files before truncation, even when alphabetical candidates fill the query limit.
     var records: [FileSearchRecord] = []
-    // Usage is small and the index is huge, so index used paths once instead of building an ID per record.
+    // Usage is small and the index is huge, so look up the used paths instead of building an ID per record.
     let usedPaths = Self.usedFileRelativePaths(snapshot.usage, rootPath: root.rootPath)
-    for record in snapshot.fileRecords {
-      try Task.checkCancellation()
-      guard !usedPaths.isEmpty, usedPaths.contains(record.relativePath),
-        record.rootPath == root.rootPath, record.kind == .file,
+    for record in try await mirror.searchableFiles(atRelativePaths: usedPaths) {
+      guard record.rootPath == root.rootPath,
         (snapshot.usage[FileSearchRootSearchSource.usageID(for: record)] ?? 0) > 0,
         snapshot.query.normalized.isEmpty
           || FileSearchPolicy.score(record: record, prepared: preparedQuery) > 0
@@ -98,9 +100,8 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
       records.append(record)
     }
     if !snapshot.query.normalized.isEmpty {
-      let result = try await fileSearch.query(
-        records: snapshot.fileRecords, root: root, query: query,
-        limit: FileSearchPolicy.defaultQueryLimit)
+      let result = try await mirror.query(
+        query, limit: FileSearchPolicy.defaultQueryLimit, filesOnly: true)
       let used = Set(records.map(\.id))
       records += result.results.map(\.record).filter { !used.contains($0.id) }
     }

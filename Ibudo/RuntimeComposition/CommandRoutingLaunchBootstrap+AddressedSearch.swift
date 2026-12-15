@@ -27,7 +27,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       ? await addressedFileSnapshot(captured, query: query) : nil
     var snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: [], usage: usage,
-      fileRoot: files?.root, fileRecords: files?.records ?? [])
+      fileRoot: files?.root, fileMirror: files?.mirror)
     snapshot.scope = scope
     let fileRows = try await CommandPaletteRootSearchEvaluator().fileRows(snapshot)
     let branchSnapshot = try await branches
@@ -45,9 +45,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   private func addressedFileSnapshot(
     _ context: ActionContextSnapshot, query: RootSearchQuery
-  ) async -> (root: FileSearchRootIdentity, records: [FileSearchRecord])? {
+  ) async -> (root: FileSearchRootIdentity, mirror: FileSearchMirror)? {
     guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id
     else { return nil }
+    _ = await inputs.fileSearchRuntimeStore.model(for: tabID)?.settledMirror()
     let cached = inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: tabID)
     let pane: PaneContentID
     let cwd: String
@@ -55,15 +56,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     case .none:
       return nil
     case .focusedPanel:
-      return cached.flatMap { $0.records.isEmpty ? nil : ($0.root, $0.records) }
+      return cached.flatMap { $0.recordCount == 0 ? nil : ($0.root, $0.mirror) }
     case .terminal(let id, let folder):
       pane = id
       cwd = folder
     }
 
     let root = try? FileTreePolicy.validateLocalAbsolutePath(cwd)
-    if let cached, cached.root.rootPath == root, !cached.records.isEmpty {
-      return (cached.root, cached.records)
+    if let cached, cached.root.rootPath == root, cached.recordCount > 0 {
+      return (cached.root, cached.mirror)
     }
 
     guard !query.normalized.isEmpty else { return nil }
@@ -73,7 +74,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         sourcePaneContentID: pane,
         budget: FileSearchScannerBudget(maxRecordCount: 5_000, maxElapsedMilliseconds: 750)
       ))
-    return index.rootIdentity.map { ($0, index.records) }
+    return index.rootIdentity.map { ($0, FileSearchMirror(records: index.records)) }
   }
 }
 

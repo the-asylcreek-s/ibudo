@@ -165,6 +165,11 @@ final class FileWatchRefreshCoordinator {
     scheduleReconcile()
   }
 
+  /// Whether a watch is reporting changes under the tab's root now. A failed one is not.
+  func isTreeWatchLive(tabID: WorkspaceTabID) -> Bool {
+    treeWatch?.scope.workspaceTabID == tabID
+  }
+
   func stop() {
     stopTreeWatch()
     stopPreviewWatch()

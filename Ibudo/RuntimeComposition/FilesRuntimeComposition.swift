@@ -108,7 +108,7 @@ enum FilesRuntimeComposition {
     let previewTree = inputs.previewTree
     let fileSearchRuntimeStore = FileSearchRuntimeStore(
       rebuildIndex: inputs.services.index,
-      searchRecords: inputs.runtimeSearcher,
+      searchMirror: inputs.runtimeSearcher,
       recordActivity: { [activityEventStore] draft in
         try? activityEventStore.submit(draft)
       },

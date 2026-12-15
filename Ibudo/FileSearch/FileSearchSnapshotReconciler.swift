@@ -10,8 +10,8 @@ typealias FileSearchRuntimeSnapshotLoader =
 typealias FileSearchRuntimeIndexer =
   @Sendable (LocalFileSearchIndexRequest) async -> LocalFileSearchIndexResult
 typealias FileSearchRuntimeCachedSearcher =
-  @Sendable ([FileSearchRecord], FileSearchRootIdentity, FileSearchQuery, Int) async throws
-  -> FileSearchQueryResult
+  @Sendable (FileSearchMirror, FileSearchRootIdentity, FileSearchQuery, Int) async throws
+  -> FileSearchMirrorResult
 typealias FileSearchRuntimeActivityRecorder =
   @Sendable (ActivityEventDraft) -> Void
 

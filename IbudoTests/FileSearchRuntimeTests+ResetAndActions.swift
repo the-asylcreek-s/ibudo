@@ -7,86 +7,29 @@ import XCTest
 
 @MainActor
 extension FileSearchRuntimeTests {
-  func testRootSearchCandidateRecordsUsePrecomputedBoundedFileCache() throws {
+  func testPublishedRecordsReachTheMirrorAndMainActorStateKeepsOnlyCountAndRevision() async throws {
     let model = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
     let root = try rootIdentity(from: rootContext)
     _ = model.retarget(rootIdentity: root)
-    let records =
-      (try (0..<300).flatMap { index in
-        [
-          try FileSearchRecord(
-            rootPath: "/workspace",
-            absolutePath: "/workspace/Dir-\(index)",
-            kind: .directory
-          ),
-          try FileSearchRecord(
-            rootPath: "/workspace",
-            absolutePath: "/workspace/Package-\(index).app",
-            kind: .package
-          ),
-        ]
-      })
-      + (try (0..<205).map { index in
-        try FileSearchRecord(
-          rootPath: "/workspace",
-          absolutePath: "/workspace/File-\(index).swift",
-          kind: .file
-        )
-      })
+    let records = try [
+      FileSearchRecord(rootPath: "/workspace", absolutePath: "/workspace/Dir", kind: .directory),
+      FileSearchRecord(rootPath: "/workspace", absolutePath: "/workspace/Needle.swift", kind: .file),
+    ]
+    let revisionBefore = model.mirrorRevision
+
     model.publishStored(
       root: root,
       status: .ready(FileSearchIndexSummary(indexedCount: records.count)),
       records: records
     )
 
-    let candidates = model.rootSearchCandidateRecords()
-
-    XCTAssertEqual(candidates.count, FileSearchPolicy.defaultQueryLimit)
-    XCTAssertEqual(candidates.first?.basename, "File-0.swift")
-    XCTAssertEqual(candidates.last?.basename, "File-199.swift")
-    XCTAssertFalse(candidates.contains { $0.kind != .file })
-    XCTAssertFalse(candidates.contains { $0.basename == "File-200.swift" })
-
-    let firstTen = model.rootSearchCandidateRecords(limit: 10).map(\.basename)
-    XCTAssertEqual(firstTen, (0..<10).map { "File-\($0).swift" })
-
-    let oversizedCandidates = model.rootSearchCandidateRecords(
-      limit: FileSearchPolicy.defaultQueryLimit + 50)
-    XCTAssertEqual(oversizedCandidates.count, 205)
-    XCTAssertTrue(oversizedCandidates.contains { $0.basename == "File-200.swift" })
-  }
-
-  func testRootSearchCandidateRecordsRankExactMatchesBeyondDefaultPrefix() async throws {
-    let model = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
-    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
-    let root = try rootIdentity(from: rootContext)
-    _ = model.retarget(rootIdentity: root)
-    let records =
-      try (0..<FileSearchPolicy.defaultQueryLimit).map { index in
-        try FileSearchRecord(
-          rootPath: "/workspace",
-          absolutePath: "/workspace/File-\(index).swift",
-          kind: .file
-        )
-      }
-      + [
-        try FileSearchRecord(
-          rootPath: "/workspace",
-          absolutePath: "/workspace/Sources/NeedleFile.swift",
-          kind: .file
-        )
-      ]
-    model.publishStored(
-      root: root,
-      status: .ready(FileSearchIndexSummary(indexedCount: records.count)),
-      records: records
-    )
-
-    let candidates = await model.rootSearchCandidateRecords(matching: "NeedleFile")
-
-    XCTAssertEqual(candidates.first?.basename, "NeedleFile.swift")
-    XCTAssertTrue(candidates.contains { $0.basename == "NeedleFile.swift" })
+    XCTAssertEqual(model.recordCount, 2)
+    let mirror = await model.settledMirror()
+    let files = try await mirror.query(FileSearchQuery(rawText: "e"), limit: 20, filesOnly: true)
+    XCTAssertEqual(files.results.map(\.record.basename), ["Needle.swift"])
+    XCTAssertGreaterThan(model.mirrorRevision, revisionBefore)
+    XCTAssertEqual(files.revision, model.mirrorRevision)
   }
 
   func testUserResetClearsCurrentRootAndRecordsActivity() async throws {
@@ -117,7 +60,8 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(result, .succeeded)
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.status, .idle)
-    XCTAssertEqual(snapshot.records, [])
+    let mirrorRecords22 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords22, [])
     XCTAssertEqual(snapshot.results, [])
     let resetActivityEventTypes = await harness.activityEventTypes()
     XCTAssertEqual(
@@ -157,7 +101,8 @@ extension FileSearchRuntimeTests {
 
     XCTAssertEqual(result, .succeeded)
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
-    XCTAssertEqual(snapshot.records, [])
+    let mirrorRecords21 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords21, [])
     XCTAssertEqual(snapshot.status, .idle)
   }
 
