@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,6 +51,7 @@ type Service struct {
 	sweepEvery  time.Duration // how often a watched root checks whether it is idle
 	startWatch  startTreeWatch
 	watchTTL    time.Duration // how long an fs.watch watcher outlives its last poll
+	home        string        // the canonical home folder, which is never watched
 
 	mu         sync.Mutex
 	entries    map[string]*serviceEntry
@@ -58,6 +60,10 @@ type Service struct {
 	watches    map[string]*watchEntry // fs.watch's watchers, by root
 	watchEpoch uint64
 }
+
+// isHome says whether the path is the home folder. Nothing in it is watched: on Linux it would spend the shared
+// inotify budget, and on macOS ~/Library changes all the time. It is indexed on request, as locally.
+func (s *Service) isHome(path string) bool { return s.home != "" && path == s.home }
 
 type serviceEntry struct {
 	index    *Index
@@ -87,13 +93,27 @@ type pageSet struct {
 }
 
 func NewService(options IndexOptions) *Service {
-	return &Service{
+	return &Service{home: canonicalHome(),
 		options: options, maxRoots: serviceMaxRoots, idleTTL: serviceIdleTTL, now: time.Now,
 		newNotifier: platformNotifier, budget: &watchBudget{max: defaultWatchBudget()},
 		changesWait: serviceChangesWait, coalesce: watchCoalesce, sweepEvery: serviceSweepEvery,
 		startWatch: platformTreeWatch, watchTTL: watchIdleTTL,
 		entries: map[string]*serviceEntry{}, pages: map[string]*pageSet{}, watches: map[string]*watchEntry{},
+		// The first epoch is random: a cursor from a helper process that was replaced must not match a new
+		// watcher of the same root. Index generations are random for the same reason.
+		watchEpoch: randomWatchEpoch(),
 	}
+}
+
+func canonicalHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		return resolved
+	}
+	return home
 }
 
 // Close evicts every root, which stops their watches and releases their descriptors.
@@ -463,7 +483,7 @@ func (s *Service) acquire(path string) (entry *serviceEntry, created bool, code 
 		s.evictLocked(s.leastRecentLocked())
 	}
 	entry = &serviceEntry{index: index, ready: make(chan struct{}), gone: make(chan struct{}), lastUsed: s.now()}
-	if s.newNotifier != nil {
+	if s.newNotifier != nil && !s.isHome(path) {
 		// A root that cannot be watched is scanned and refreshed on request instead.
 		if w, err := newIndexWatch(index, s.budget, s.newNotifier); err == nil {
 			entry.watch.Store(w)

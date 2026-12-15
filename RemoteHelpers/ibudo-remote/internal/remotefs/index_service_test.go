@@ -198,7 +198,7 @@ func TestServiceOpenAgainRescansANonWatchedRoot(t *testing.T) {
 	}
 }
 
-// The helper watches nothing, so a home folder is kept like any other root and refreshes as a delta.
+// A home folder is kept like any other root and refreshes as a delta; see service_watch_test.go for its watch.
 func TestServiceRefusesTheWholeDiskButKeepsHomeLikeAnyRoot(t *testing.T) {
 	t.Parallel()
 	f := newServiceFixture(t)

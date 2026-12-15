@@ -19,7 +19,7 @@ final class ForwardedFilesTree {
   private var visibleTabID: WorkspaceTabID?
   /// The owner scan of the root, held as the mirror it feeds; only its revision lives here.
   @ObservationIgnored private var searchMirror = FileSearchMirror()
-  @ObservationIgnored private var searchRoot: FileSearchRootIdentity?
+  @ObservationIgnored private(set) var searchRoot: FileSearchRootIdentity?
   @ObservationIgnored private var searchStatus: FileSearchIndexStatus = .idle
   /// Bumps when the mirror holds a new snapshot.
   @ObservationIgnored private(set) var searchRevision = 0
@@ -415,6 +415,10 @@ final class ForwardedFilesTree {
         hasAcceptedQueryPresentation: ranked != nil)
     }
   }
+
+  /// Whether the tree still holds this index: the revision restarts at 0 on a root change, so it only counts
+  /// within one root.
+  func holds(_ index: SearchIndex) -> Bool { searchRevision == index.revision && searchRoot == index.root }
 
   /// What a search reads: the mirror to rank in, and where the scan stands.
   struct SearchIndex {

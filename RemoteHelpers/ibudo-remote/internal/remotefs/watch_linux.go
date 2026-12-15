@@ -43,7 +43,6 @@ type inotifier struct {
 
 	mu     sync.Mutex
 	byWD   map[int]string // watch descriptor -> directory, relative to the root
-	byRel  map[string]int
 	closed bool
 }
 
@@ -62,7 +61,7 @@ func newInotifier(root string, budget *watchBudget, out notifySink, raw bool) (*
 	n := &inotifier{
 		// A non-blocking descriptor is read through the runtime's poller, so Close unblocks the reader.
 		file: os.NewFile(uintptr(fd), "inotify"), fd: fd, root: root, budget: budget, out: out, raw: raw,
-		byWD: map[int]string{}, byRel: map[string]int{},
+		byWD: map[int]string{},
 	}
 	go n.read()
 	return n, nil
@@ -86,14 +85,11 @@ func (n *inotifier) watch(rel string) error {
 	default:
 		return err
 	}
-	if old, known := n.byWD[wd]; known {
-		delete(n.byRel, old)
-	} else if !n.budget.take() {
+	if _, known := n.byWD[wd]; !known && !n.budget.take() {
 		_, _ = syscall.InotifyRmWatch(n.fd, uint32(wd))
 		return errWatchLimit
 	}
 	n.byWD[wd] = rel
-	n.byRel[rel] = wd
 	return nil
 }
 
@@ -108,7 +104,6 @@ func (n *inotifier) close() {
 		n.budget.give()
 	}
 	clear(n.byWD)
-	clear(n.byRel)
 	_ = n.file.Close() // closing the descriptor drops every watch
 }
 
@@ -226,7 +221,6 @@ func (n *inotifier) forgetLocked(wd int, rel string, remove bool) {
 		return
 	}
 	delete(n.byWD, wd)
-	delete(n.byRel, rel)
 	n.budget.give()
 	if remove {
 		_, _ = syscall.InotifyRmWatch(n.fd, uint32(wd))

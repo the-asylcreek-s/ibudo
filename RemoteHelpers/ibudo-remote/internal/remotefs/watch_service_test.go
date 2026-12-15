@@ -436,3 +436,94 @@ func TestWatchContextEndedBeforeTheStartIsReported(t *testing.T) {
 		t.Fatalf("code %q", code)
 	}
 }
+
+func TestWatchPollsInFlightAreNotEvictedByAnotherBaseline(t *testing.T) {
+	t.Parallel()
+	f := newFSWatchFixture(t)
+	f.service.changesWait = 2 * time.Second
+	type result struct {
+		root  string
+		reply treeWatchReply
+	}
+	done := make(chan result, serviceMaxWatches)
+	for i := 0; i < serviceMaxWatches; i++ {
+		root := f.root()
+		baseline := f.tree(root, 0)
+		go func() { done <- result{root, f.tree(root, baseline.After)} }()
+	}
+	eventually(t, "every watcher to have a poll in flight", func() bool {
+		f.service.mu.Lock()
+		defer f.service.mu.Unlock()
+		polling := 0
+		for _, entry := range f.service.watches {
+			polling += entry.polling
+		}
+		return polling == serviceMaxWatches
+	})
+	if reply := f.tree(f.root(), 0); reply.Watching || reply.After != 0 || f.fake.started() != serviceMaxWatches {
+		t.Fatalf("with every watcher polled the baseline starts nothing: %+v started %d", reply, f.fake.started())
+	}
+	select {
+	case r := <-done:
+		t.Fatalf("a poll was woken early: %+v", r)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if f.fake.stopped() != 0 {
+		t.Fatalf("stopped %d", f.fake.stopped())
+	}
+	for i := 0; i < serviceMaxWatches; i++ {
+		f.service.mu.Lock()
+		for _, entry := range f.service.watches {
+			entry.log.fail(errWatchOverflow) // ends the polls so the test does not wait out the long poll
+		}
+		f.service.mu.Unlock()
+	}
+}
+
+func TestWatchCursorFromAnotherServiceIsAnsweredRescan(t *testing.T) {
+	t.Parallel()
+	first, second := newFSWatchFixture(t), newFSWatchFixture(t)
+	root := first.root()
+	baseline := first.tree(root, 0)
+	other := second.tree(root, 0)
+	if splitEpoch(baseline.After) == splitEpoch(other.After) {
+		t.Fatalf("two helper processes share an epoch: %x", splitEpoch(baseline.After))
+	}
+	reply := second.tree(root, baseline.After)
+	if !reply.Rescan || reply.After != 0 {
+		t.Fatalf("a cursor from the old helper process must rescan: %+v", reply)
+	}
+}
+
+func TestWatchEpochStaysNonZeroAndWithinTheCursor(t *testing.T) {
+	t.Parallel()
+	f := newFSWatchFixture(t)
+	f.service.watchEpoch = watchMaxEpoch
+	for i := 0; i < 3; i++ {
+		f.tree(f.root(), 0)
+		for _, entry := range f.service.watches {
+			if entry.epoch == 0 || entry.epoch > watchMaxEpoch {
+				t.Fatalf("epoch %d", entry.epoch)
+			}
+		}
+	}
+}
+
+func TestWatchSaysNotWatchingForTheHomeFolder(t *testing.T) {
+	t.Parallel()
+	f := newFSWatchFixture(t)
+	home := f.root()
+	f.service.home = home
+	for _, view := range []string{watchViewTree, watchViewPaths} {
+		_, _, code := f.watch(context.Background(), home, view, 0)
+		if code != "" {
+			t.Fatalf("%s: %s", view, code)
+		}
+	}
+	if reply := f.tree(home, 0); reply.Watching || reply.After != 0 || f.fake.started() != 0 {
+		t.Fatalf("home is never watched: %+v started %d", reply, f.fake.started())
+	}
+	if reply := f.tree(f.root(), 0); !reply.Watching {
+		t.Fatalf("another root is: %+v", reply)
+	}
+}

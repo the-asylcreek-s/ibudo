@@ -25,8 +25,9 @@ The shapes are D1's (`files.index.open`, `files.page`, `files.index.changes`), m
 - `remotefs.Service` (new, per helper process) owns an LRU of `Index` per canonical root: 4 roots,
   3 min idle TTL, expired and over-cap entries dropped lazily on each call (no timers). It replaces
   `remotefs.ExecuteContext` as the channel's executor and forwards every other method to it.
-- `open`: `/` is `too_broad`. `$HOME` is kept like any root: the helper watches nothing, so D1's
-  scan-once guard buys nothing and a reset would rescan per palette session. Get-or-create the entry;
+- `open`: `/` is `too_broad`. `$HOME` is kept like any root but is never watched (E4): a watch would spend the Linux
+  inotify budget, and `~/Library` on macOS changes all the time. It is indexed on request, so open reports
+  `watching:false` and a reopen runs `Rebuild`, as for any unwatchable root. Get-or-create the entry;
   a new entry runs `Build`, an existing one runs `Rebuild` (nothing watches, so a reopen must not
   serve an old snapshot). Concurrent opens of one root wait on the entry's `ready` channel. The snapshot is cut into pages of at most 2048
   records and 256 KB (split in halves like `files.StorePages`), held by token for 1 minute, at most 4

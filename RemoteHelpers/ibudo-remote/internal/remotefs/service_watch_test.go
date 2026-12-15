@@ -426,3 +426,29 @@ func TestWatchedRootWhoseFirstScanRanOutOfTimeIsNotTrustedAsComplete(t *testing.
 		t.Fatal("an incomplete watch must not be reported as watching")
 	}
 }
+
+func TestTheHomeFolderIsIndexedOnRequestAndNeverWatched(t *testing.T) {
+	t.Parallel()
+	f := newWatchedFixture(t)
+	home := f.root("notes.txt")
+	f.service.home = home
+	opened := f.open(home)
+	if opened.Watching || opened.Total != 1 {
+		t.Fatalf("home opens unwatched: %+v", opened)
+	}
+	f.mu.Lock()
+	started := len(f.notifiers)
+	f.mu.Unlock()
+	if started != 0 {
+		t.Fatalf("home started %d watches", started)
+	}
+	if reply, code := f.changes(home, opened.Generation, opened.Cursor); code != "" || !reply.Reset {
+		t.Fatalf("home has nothing to follow: %+v %q", reply, code)
+	}
+	if got := f.refresh(home, opened); got.Reset {
+		t.Fatalf("home is kept, so a refresh answers a delta: %+v", got)
+	}
+	if other := f.open(f.root("a.txt")); !other.Watching {
+		t.Fatalf("another root is watched: %+v", other)
+	}
+}
