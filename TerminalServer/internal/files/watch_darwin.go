@@ -335,6 +335,13 @@ func (w *watcher) read(v view, after uint64) (WatchResult, <-chan struct{}) {
 	return w.log.read(v, after), w.wake
 }
 
+// head is the newest event id the stream has logged, or where it started.
+func (w *watcher) head() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.log.head
+}
+
 func (w *watcher) isPoisoned() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()

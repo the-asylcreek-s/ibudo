@@ -181,31 +181,15 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 					stopped = true
 					return nil
 				}
-				// Ignored names are dropped on the directory entry alone, before the per-entry lstat.
-				if ignore.isIgnored(child.Name(), child.IsDir()) {
-					result.Skipped++
-					continue
-				}
-				info, e := child.Info()
-				if e != nil {
-					result.Skipped++
-					continue
-				}
 				relative := filepath.Join(name, child.Name())
-				absolute := filepath.Join(path, relative)
-				if !validPath(absolute) {
+				record, ok := searchEntry(path, relative, child.IsDir(), child.Info, ignore)
+				if !ok {
 					result.Skipped++
 					continue
 				}
-				if info.Mode()&os.ModeSymlink != 0 {
-					if _, _, e := LocalPath(path, absolute); e != nil {
-						result.Skipped++
-						continue
-					}
-				}
-				result.Records = append(result.Records, LocalSearchRecord{absolute, metadata(info).Kind, info.Size(), float64(info.ModTime().UnixNano()) / 1e9})
+				result.Records = append(result.Records, record)
 				result.Depth = max(result.Depth, level+1)
-				if info.IsDir() {
+				if record.Kind == "directory" {
 					queue = append(queue, queued{relative, level + 1, ignore.entering(child.Name())})
 				}
 			}
@@ -231,6 +215,31 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 	}
 	return result, ""
 }
+
+// searchEntry is the record a search keeps for one directory entry, or false when it leaves the
+// entry out: ignored, unreadable, an invalid path, or a symlink that leaves base. relative is the
+// entry's path below base. Ignored names are dropped on the directory entry alone, before the
+// per-entry lstat. The LocalSearch walk and the incremental index share it.
+func searchEntry(base, relative string, isDir bool, stat func() (os.FileInfo, error), ignore *ignoreStack) (LocalSearchRecord, bool) {
+	if ignore.isIgnored(filepath.Base(relative), isDir) {
+		return LocalSearchRecord{}, false
+	}
+	info, err := stat()
+	if err != nil {
+		return LocalSearchRecord{}, false
+	}
+	absolute := filepath.Join(base, relative)
+	if !validPath(absolute) {
+		return LocalSearchRecord{}, false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if _, _, err := LocalPath(base, absolute); err != nil {
+			return LocalSearchRecord{}, false
+		}
+	}
+	return LocalSearchRecord{absolute, metadata(info).Kind, info.Size(), float64(info.ModTime().UnixNano()) / 1e9}, true
+}
+
 func LocalNoiseName(name string) bool {
 	switch name {
 	case ".DS_Store", ".build", ".cache", ".git", ".next", ".svelte-kit", ".swiftpm", "build", "dist", "node_modules", "target", "vendor":
