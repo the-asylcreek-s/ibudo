@@ -21,6 +21,7 @@ func fixture(t *testing.T) (*Service, remotegit.Request) {
 		t.Fatal(err)
 	}
 	git := remotegit.New()
+	git.Tools = processTools()
 	result := git.Execute(context.Background(), remotegit.Request{Method: "git.discover", CWD: root}, nil, func(remotegit.Event) error { return nil })
 	if len(result.Repositories) != 1 {
 		t.Fatal(result)
@@ -240,16 +241,19 @@ func TestInspectWireResolvesSSHWithoutRequiringStoredLogin(t *testing.T) {
 		}
 	}
 }
-func TestRelativeAndEmptyToolPathsUseRepositoryRoot(t *testing.T) {
+func TestToolPathIgnoresRelativeAndEmptyEntries(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "gh"), []byte("#!/bin/sh\nexit 0"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{".", "", ":/missing"} {
-		if got := executable("gh", map[string]string{"PATH": path}, root); got != filepath.Join(root, "gh") {
+	for _, path := range []string{".", "", ":/missing", "./", root[1:]} {
+		if got := executable("gh", map[string]string{"PATH": path}); got != "" {
 			t.Fatal(path, got)
 		}
+	}
+	if got := executable("gh", map[string]string{"PATH": ".:" + root}); got != filepath.Join(root, "gh") {
+		t.Fatal(got)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"runtime"
 	"sync"
 
 	"ibudo-remote/internal/protocol"
@@ -29,14 +30,20 @@ type gitCompletion struct {
 	acknowledged chan struct{}
 }
 
+func newGitServices() (*remotegit.Service, *remotegithub.Service) {
+	service := remotegit.New()
+	service.RestrictReadCommands = runtime.GOOS == "darwin"
+	github := remotegithub.New(service)
+	service.NetworkEnvironment = github.NetworkEnvironment
+	return service, github
+}
+
 func serveGit(reader *frameReaderTask, writer *outboundScheduler) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
 	pending := map[string]*gitPending{}
 	done := make(chan gitCompletion, 8)
-	service := remotegit.New()
-	github := remotegithub.New(service)
-	service.NetworkEnvironment = github.NetworkEnvironment
+	service, github := newGitServices()
 	defer github.Close()
 	defer func() {
 		cancel()

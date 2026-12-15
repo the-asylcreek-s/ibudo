@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"ibudo-remote/toolpath"
 )
 
 const MaximumBindings = 4096
@@ -17,9 +19,13 @@ type Service struct {
 	conflictAfterReplace func() // Test seam for external saves between publication and recapture.
 	Executable           string
 	RestrictReadCommands bool
+	// Tools finds git on the user's PATH; nil means toolpath.Default.
+	Tools *toolpath.Resolver
 	// NetworkEnvironment supplies the owner's repository shell environment for
 	// fetch, pull, push and ls-remote when the request has no snapshot.
 	NetworkEnvironment func(ctx context.Context, root string) (map[string]string, error)
+	devLink            string   // Test seam: the xcode-select link; empty means the system's.
+	developerDirs      []string // Test seam: Xcode locations tried last; nil means the system's.
 	mu                 sync.Mutex
 	repositories       map[string]string
 	conflictRoots      map[string]string
@@ -266,4 +272,10 @@ func validCheckoutArguments(arguments []string) bool {
 		return true
 	}
 	return len(arguments) == 6 && arguments[1] == "--track" && arguments[2] == "-b" && safeName(arguments[3]) && strings.HasPrefix(arguments[4], "refs/remotes/") && arguments[5] == "--"
+}
+
+func (service *Service) forgetGit() {
+	if service.Executable == "git" {
+		service.tools().Invalidate("git")
+	}
 }

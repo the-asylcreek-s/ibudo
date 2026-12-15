@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,7 +18,6 @@ func (service *Service) run(parent context.Context, root string, request Request
 		return Result{ExitCode: 1, Cancelled: true}
 	}
 	base := []string{"-C", root, "-c", "color.ui=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"}
-	executable := service.Executable
 	env := environment(request.Environment)
 	snapshot := request.Snapshot
 	if owner, err := service.networkSnapshot(ctx, root, request); err != nil {
@@ -28,28 +26,34 @@ func (service *Service) run(parent context.Context, root string, request Request
 		snapshot = owner
 	}
 	if snapshot != nil {
+		// A snapshot supplies the environment only; it never chooses the executable.
 		env = snapshotEnvironment(snapshot, request.Environment)
-		if executable == "git" {
-			executable = snapshotExecutable("git", snapshot, root)
-		}
+	}
+	cancelled := func() Result {
+		return Result{ExitCode: 1, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), Cancelled: parent.Err() != nil}
+	}
+	executable, found := service.gitBinary(ctx, env)
+	if ctx.Err() != nil {
+		return cancelled()
+	}
+	if !found {
+		return Result{ExitCode: 127, Code: "missing_git"}
 	}
 	arguments := append(base, request.Arguments...)
 	if service.RestrictReadCommands && readsWithoutTransport(request.Arguments) {
-		// Match exec.Command's lookup for relative executables before handing off to sandbox-exec.
-		resolved, err := exec.LookPath(executable)
-		if err != nil {
-			code := "start_failed"
-			if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-				code = "missing_git"
+		// Never retried unsandboxed: a Git that cannot run in the sandbox is replaced by the toolchain's.
+		real, ok := sandboxable(executable)
+		if !ok {
+			if toolchain, found := service.toolchainGit(env); found {
+				real, ok = sandboxable(toolchain)
 			}
-			return Result{ExitCode: 127, Code: code}
 		}
-		if resolved == "/usr/bin/git" {
-			resolved = launcherGit(ctx, env)
+		if !ok {
+			return Result{ExitCode: 127, Code: "missing_git"}
 		}
-		arguments, env = restrictedRead(ctx, resolved, base, request.Arguments, env)
+		arguments, env = restrictedRead(ctx, real, base, request.Arguments, env)
 		if ctx.Err() != nil {
-			return Result{ExitCode: 1, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), Cancelled: parent.Err() != nil}
+			return cancelled()
 		}
 		executable = "/usr/bin/sandbox-exec"
 	}
@@ -77,6 +81,7 @@ func (service *Service) run(parent context.Context, root string, request Request
 		code := "start_failed"
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			code = "missing_git"
+			service.forgetGit()
 		}
 		return Result{ExitCode: 127, Code: code}
 	}
@@ -113,6 +118,10 @@ func (service *Service) run(parent context.Context, root string, request Request
 	if err != nil && result.ExitCode == 0 {
 		result.ExitCode = 1
 		result.Code = "output_failed"
+	}
+	if result.ExitCode == 127 {
+		// The binary may have been removed under us; the next call resolves again. This run is not replayed.
+		service.forgetGit()
 	}
 	return result
 }
@@ -169,18 +178,6 @@ func environment(overrides map[string]string) []string {
 	return result
 }
 
-func snapshotExecutable(name string, snapshot map[string]string, root string) string {
-	for _, directory := range strings.Split(snapshot["PATH"], string(os.PathListSeparator)) {
-		if !filepath.IsAbs(directory) {
-			directory = filepath.Join(root, directory)
-		}
-		path := directory + "/" + name
-		if info, err := os.Stat(path); err == nil && !info.IsDir() && info.Mode()&0111 != 0 {
-			return path
-		}
-	}
-	return "/ibudo-missing-" + name
-}
 func snapshotEnvironment(snapshot, overrides map[string]string) []string {
 	values := map[string]string{}
 	for k, v := range snapshot {

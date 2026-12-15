@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"ibudo-remote/gitrepository"
+	"ibudo-remote/toolpath"
 
 	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/github"
@@ -276,6 +277,10 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 		return transport, nil
 	})
 	f.t.Cleanup(service.Close)
+	// The fixture's git wrapper is found through the resolver, not the owner environment.
+	service.SetToolsForTesting(&toolpath.Resolver{Path: func(context.Context) (string, error) {
+		return f.binaryDir + ":/usr/bin:/bin", nil
+	}})
 	h := &hostServices{
 		storage: storage.New(f.state, false), identity: hostapi.Identity{ServerID: "installation", Epoch: epoch},
 		git: git.New(), changed: make(chan struct{}), sshExchanges: newSSHExchanges(),

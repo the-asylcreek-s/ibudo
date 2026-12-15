@@ -57,7 +57,7 @@ func newNetworkFixture(t *testing.T, arguments []string, owner map[string]string
 	t.Helper()
 	fake := newFakeGit(t)
 	root := fixture(t)
-	service := New()
+	service := newTestService()
 	service.repositories["repository"] = root
 	calls := &atomic.Int32{}
 	service.NetworkEnvironment = func(context.Context, string) (map[string]string, error) {
@@ -85,8 +85,9 @@ func TestNetworkCommandUsesOwnerEnvironment(t *testing.T) {
 	t.Parallel()
 	for _, arguments := range [][]string{{"fetch", "origin"}, {"pull"}, {"push", "origin", "main"}, {"--literal-pathspecs", "fetch"}, {"ls-remote", "--", "origin", "HEAD"}} {
 		f := newNetworkFixture(t, arguments, nil, nil)
-		// Executable stays "git", so the captured PATH must also select the git binary.
-		owner := map[string]string{"PATH": f.fake.bin + ":/usr/bin:/bin", "FAKE_TOKEN": "owner-token"}
+		// Executable stays "git": the resolver, not the owner's PATH, selects the binary.
+		f.service.Tools = toolsOn(f.fake.bin)
+		owner := map[string]string{"PATH": "/usr/bin:/bin", "FAKE_TOKEN": "owner-token"}
 		f.service.NetworkEnvironment = func(context.Context, string) (map[string]string, error) {
 			f.calls.Add(1)
 			return owner, nil

@@ -24,7 +24,7 @@ func TestLocalBranchActionShapesAreAcceptedAndRun(t *testing.T) {
 	}
 	oid := strings.TrimSpace(string(two))
 	git(t, root, "update-ref", "refs/remotes/origin/topic", oid)
-	service := New()
+	service := newTestService()
 	binding := service.discover(context.Background(), root).Repositories[0]
 
 	run := func(args ...string) {

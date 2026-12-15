@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +232,14 @@ func TestGitStreamDiscoveryInputAndCancellation(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("git helper did not end on EOF")
+	}
+}
+
+func TestServeGitRestrictsReadsOnDarwin(t *testing.T) {
+	t.Parallel()
+	service, github := newGitServices()
+	defer github.Close()
+	if service.RestrictReadCommands != (runtime.GOOS == "darwin") {
+		t.Fatalf("RestrictReadCommands = %v on %s", service.RestrictReadCommands, runtime.GOOS)
 	}
 }

@@ -4,48 +4,12 @@ import (
 	"bytes"
 	"context"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 )
 
 const readSandbox = "(version 1) (allow default) (deny process-fork)"
-
-// The /usr/bin/git launcher may fork xcodebuild to locate the selected tool.
-var toolchainGit = sync.OnceValue(func() string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	selectDeveloperDir := exec.CommandContext(ctx, "/usr/bin/xcode-select", "-p")
-	selectDeveloperDir.Dir = "/"
-	output, err := selectDeveloperDir.Output()
-	directory := strings.TrimRight(string(output), "\r\n")
-	if err == nil && filepath.IsAbs(directory) {
-		git := filepath.Join(directory, "usr/bin/git")
-		if path, err := exec.LookPath(git); err == nil {
-			return path
-		}
-	}
-	return "/usr/bin/git"
-})
-
-// launcherGit asks xcrun which Git /usr/bin/git would run for this environment.
-func launcherGit(ctx context.Context, env []string) string {
-	if !slices.ContainsFunc(env, func(entry string) bool { return strings.HasPrefix(entry, "DEVELOPER_DIR=") }) {
-		return toolchainGit()
-	}
-	find := exec.CommandContext(ctx, "/usr/bin/xcrun", "--find", "git")
-	find.Env = env
-	if output, err := find.Output(); err == nil {
-		if git := strings.TrimRight(string(output), "\r\n"); filepath.IsAbs(git) {
-			return git
-		}
-	}
-	// Keep the launcher so the read fails the way a mutation with this environment would.
-	return "/usr/bin/git"
-}
 
 func readsWithoutTransport(args []string) bool {
 	if len(args) > 0 && args[0] == "--literal-pathspecs" {

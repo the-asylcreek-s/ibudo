@@ -45,7 +45,7 @@ func TestExecuteStagesAndUnstagesLiteralFileAndFolderPaths(t *testing.T) {
 			for _, path := range append(tracked, "folder/new file.txt") {
 				write(path, "after\n")
 			}
-			service := New()
+			service := newTestService()
 			binding := service.discover(context.Background(), root).Repositories[0]
 			for _, command := range []string{"add", "reset"} {
 				if command == "reset" {
@@ -120,7 +120,7 @@ func TestExecuteRevertsOnlySelectedUnstagedPaths(t *testing.T) {
 	write("tracked-decoy.txt", "keep\n")
 	write("untracked?.txt", "delete\n")
 	write("untracked-decoy.txt", "keep\n")
-	service := New()
+	service := newTestService()
 	binding := service.discover(context.Background(), root).Repositories[0]
 	for _, arguments := range [][]string{
 		{"--literal-pathspecs", "restore", "--worktree", "--", "tracked*.txt"},

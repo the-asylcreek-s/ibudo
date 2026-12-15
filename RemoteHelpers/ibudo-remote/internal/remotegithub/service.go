@@ -268,7 +268,7 @@ func validToken(token string) bool {
 	return token != "" && len(token) <= 128*1024 && !strings.ContainsAny(token, "\r\n\x00")
 }
 func storedToken(ctx context.Context, environment map[string]string, root, host string) (string, string) {
-	path := executable("gh", environment, root)
+	path := executable("gh", environment)
 	if path == "" {
 		return "", "credentialExecutableMissing"
 	}
