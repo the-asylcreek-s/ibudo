@@ -26,7 +26,7 @@ extension ServerGitService {
     let opened: OpenWatch?
     do {
       opened = try await openWatch(repositoryID, scope: scope)
-    } catch  where Self.watchCanRecover(error) {
+    } catch where Self.watchCanRecover(error) {
       // A lost reply or a restarted server says nothing about the repository,
       // and nothing starts a failed watch again, so the task below keeps trying.
       opened = nil
@@ -39,6 +39,7 @@ extension ServerGitService {
       bufferingPolicy: .bufferingNewest(16))
     let task = Task {
       var open = opened
+      var lastChange: ContinuousClock.Instant?
       // A watch that completed at least one poll and then lost a reply reopens at once;
       // if the next poll fails before completing, back off so broken watches cannot tight-loop.
       var completedPollSinceOpen = false
@@ -65,11 +66,14 @@ extension ServerGitService {
             continuation.yield(.signal(signal))
           }
           open = (current.binding, next.after ?? [])
-          // A build storm reaches the client in a few batches instead of one poll per flush.
-          if !signals.isEmpty, changePacing > .zero {
-            try await Task.sleep(for: changePacing)
+          if !signals.isEmpty {
+            // Back-to-back changes are a storm: take them in a few batches, not one poll per flush.
+            if let lastChange, ContinuousClock.now - lastChange < changePacing {
+              try await Task.sleep(for: changePacing)
+            }
+            lastChange = .now
           }
-        } catch  where Self.watchCanRecover(error) && !Task.isCancelled {
+        } catch where Self.watchCanRecover(error) && !Task.isCancelled {
           if case ServerServiceError.staleIdentity = error, let open {
             invalidate(open.binding.identity)
           }

@@ -3,8 +3,7 @@ import IbudoCore
 
 public struct ServerFilesWatchSource: LocalFileWatchSource {
   public let service: ServerFilesService
-  /// The pause after a round that reported a change, so a build storm's events reach the
-  /// client in a few batches instead of one poll per FSEvents flush.
+  /// The pause before polling again when changes arrive back to back, as in a build storm.
   let changePacing: Duration
   public init(service: ServerFilesService, changePacing: Duration = .milliseconds(250)) {
     self.service = service
@@ -27,6 +26,7 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
           let invalidatedDirectories: [String]?
         }
         var after: UInt64 = 0
+        var lastChange: ContinuousClock.Instant?
         var previousOwner: ServerIdentity?
         var reconnectPending = false
         while !Task.isCancelled {
@@ -71,8 +71,13 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
             }
             reconnectPending = false
             after = change.after
-            if change.changed, changePacing > .zero {
-              try? await Task.sleep(for: changePacing)
+            if change.changed, !isPreviewScope {
+              // Back-to-back tree changes are a storm: take them in a few batches, not one poll
+              // per flush. A preview watches one file and reloads at once.
+              if let lastChange, ContinuousClock.now - lastChange < changePacing {
+                try? await Task.sleep(for: changePacing)
+              }
+              lastChange = .now
             }
           } catch {
             guard !Task.isCancelled else { break }
