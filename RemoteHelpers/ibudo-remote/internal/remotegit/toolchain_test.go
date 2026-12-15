@@ -370,3 +370,25 @@ func TestStartNotFoundIsMissingGitAndForgetsGit(t *testing.T) {
 		t.Fatalf("resolved %q %v, want %q", got, err, installed)
 	}
 }
+
+func TestGitInstalledAheadOfLauncherIsPickedUpWithoutRestart(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("the /usr/bin/git launcher exists only on macOS")
+	}
+	directory := t.TempDir()
+	service := New()
+	service.Tools = &toolpath.Resolver{Path: func(context.Context) (string, error) { return directory + ":/usr/bin", nil }}
+	service.devLink = filepath.Join(t.TempDir(), "missing-link")
+	service.developerDirs = []string{}
+	if path, found := service.gitBinary(t.Context(), nil); found {
+		t.Fatalf("gitBinary = %q without a toolchain", path)
+	}
+	git := filepath.Join(directory, "git")
+	if err := os.WriteFile(git, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if path, found := service.gitBinary(t.Context(), nil); !found || path != git {
+		t.Fatalf("gitBinary = %q %v after install, want %q", path, found, git)
+	}
+}

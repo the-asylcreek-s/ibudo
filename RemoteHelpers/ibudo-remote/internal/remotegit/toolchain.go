@@ -74,7 +74,13 @@ func (service *Service) gitBinary(ctx context.Context, env []string) (string, bo
 		return "", false
 	}
 	if runtime.GOOS == "darwin" && isLauncher(path) {
-		return service.toolchainGit(env)
+		git, found := service.toolchainGit(env)
+		if !found {
+			// The launcher always exists, so a cached hit on it would hide a Git installed later
+			// earlier on PATH.
+			service.tools().Invalidate("git")
+		}
+		return git, found
 	}
 	return path, true
 }
