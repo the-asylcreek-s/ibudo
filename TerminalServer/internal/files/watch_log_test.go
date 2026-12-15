@@ -110,7 +110,7 @@ func TestImplicates(t *testing.T) {
 
 func TestViewFilters(t *testing.T) {
 	t.Parallel()
-	log := newEventLog(100, 1<<20, 0)
+	log := newEventLog(100, 1<<20)
 	for i, path := range []string{"/r/a/f", "/r/state/db", "/r/b/f", "/r/a", "/r/state"} {
 		log.add(WatchEvent{ID: uint64(i + 1), Flags: created, Path: path})
 	}
@@ -152,51 +152,51 @@ func TestViewFilters(t *testing.T) {
 
 func TestEventLogOverflowByEntries(t *testing.T) {
 	t.Parallel()
-	log := newEventLog(3, 1<<20, 0)
+	log := newEventLog(3, 1<<20)
 	for id := uint64(1); id <= 5; id++ {
 		log.add(WatchEvent{ID: id, Flags: modified, Path: "/r/f"})
 	}
-	if len(log.entries) != 3 || log.floor != 2 {
-		t.Fatalf("entries = %d, floor = %d", len(log.entries), log.floor)
+	if len(log.entries) != 3 || log.evicted != 2 {
+		t.Fatalf("entries = %d, evicted = %d", len(log.entries), log.evicted)
 	}
 	if result := log.read(view{}, 1); !result.Rescan || !result.Changed || result.After != 5 {
-		t.Fatalf("a cursor below the floor missed events: %+v", result)
+		t.Fatalf("a position below the oldest entry kept missed events: %+v", result)
 	}
-	// At the floor every later event is still held.
+	// At the oldest entry's predecessor every later event is still held.
 	if result := log.read(view{}, 2); result.Rescan || !result.Changed {
-		t.Fatalf("a cursor at the floor: %+v", result)
+		t.Fatalf("a position at the evicted count: %+v", result)
 	}
 	if result := log.read(view{}, 4); result.Rescan || !result.Changed {
-		t.Fatalf("a cursor above the floor: %+v", result)
+		t.Fatalf("a position above the evicted count: %+v", result)
 	}
 }
 
 func TestEventLogOverflowByBytes(t *testing.T) {
 	t.Parallel()
-	log := newEventLog(100, 10, 0)
+	log := newEventLog(100, 10)
 	log.add(WatchEvent{ID: 1, Flags: modified, Path: "/r/aaaa"}) // 7 bytes
 	log.add(WatchEvent{ID: 2, Flags: modified, Path: "/r/bbbb"}) // 14 bytes: evicts 1
-	if len(log.entries) != 1 || log.floor != 1 || log.bytes != 7 {
-		t.Fatalf("entries = %d, floor = %d, bytes = %d", len(log.entries), log.floor, log.bytes)
+	if len(log.entries) != 1 || log.evicted != 1 || log.bytes != 7 {
+		t.Fatalf("entries = %d, evicted = %d, bytes = %d", len(log.entries), log.evicted, log.bytes)
 	}
 	if result := log.read(view{}, 0); !result.Rescan {
-		t.Fatalf("cursor 0 is below the floor: %+v", result)
+		t.Fatalf("position 0 is below the evicted count: %+v", result)
 	}
 	if result := log.read(view{}, 1); result.Rescan || !result.Changed {
-		t.Fatalf("cursor at the floor: %+v", result)
+		t.Fatalf("position at the evicted count: %+v", result)
 	}
 }
 
 func TestEventLogPoisonIsStickyAndRoot(t *testing.T) {
 	t.Parallel()
 	for _, flag := range []uint32{flagMustScanSubDirs, flagUserDropped, flagKernelDropped, flagEventIDsWrapped, flagRootChanged, flagMount, flagUnmount} {
-		log := newEventLog(10, 1<<10, 7)
+		log := newEventLog(10, 1<<10)
 		log.add(WatchEvent{ID: 0, Flags: flag, Path: "/r"})
 		if len(log.entries) != 0 {
 			t.Fatalf("flag %#x: an id 0 event was stored", flag)
 		}
 		result := log.read(view{collect: true, root: "/r"}, 9)
-		if !result.Rescan || !result.Changed || result.Directories != nil || result.After != 9 {
+		if !result.Rescan || !result.Changed || result.Directories != nil || result.After != 0 {
 			t.Fatalf("flag %#x: %+v", flag, result)
 		}
 		log.add(WatchEvent{ID: 12, Flags: created, Path: "/r/f"})
@@ -204,26 +204,30 @@ func TestEventLogPoisonIsStickyAndRoot(t *testing.T) {
 			t.Fatalf("flag %#x: poison did not stick: %+v", flag, result)
 		}
 	}
-	log := newEventLog(10, 1<<10, 7)
+	log := newEventLog(10, 1<<10)
 	log.poison()
-	if result := log.read(view{}, 3); !result.Rescan || result.After != 7 {
+	if result := log.read(view{}, 0); !result.Rescan || result.After != 0 {
 		t.Fatalf("overflowed batch: %+v", result)
 	}
 }
 
-func TestEventLogHeadNeverMovesBackwards(t *testing.T) {
+// FSEvents ids arrive out of order and repeat; a reader by position still sees every event.
+func TestEventLogReadsByArrivalOrderWhateverTheIDs(t *testing.T) {
 	t.Parallel()
-	log := newEventLog(10, 1<<10, 10)
-	log.add(WatchEvent{ID: 8, Flags: created, Path: "/r/f"})
-	log.add(WatchEvent{ID: 15, Flags: created, Path: "/r/g"})
-	log.add(WatchEvent{ID: 12, Flags: created, Path: "/r/h"})
-	if result := log.read(view{}, 3); result.After != 15 {
-		t.Fatalf("head = %d", result.After)
+	log := newEventLog(10, 1<<10)
+	log.add(WatchEvent{ID: 900, Flags: created, Path: "/r/a"})
+	first := log.read(view{events: true}, 0)
+	// Lower than an id already read, and the same as one.
+	log.add(WatchEvent{ID: 40, Flags: created, Path: "/r/b"})
+	log.add(WatchEvent{ID: 900, Flags: created, Path: "/r/c"})
+	second := log.read(view{events: true}, first.After)
+	if len(first.Events) != 1 || len(second.Events) != 2 || second.Events[0].Path != "/r/b" || second.Events[1].Path != "/r/c" {
+		t.Fatalf("first %v, second %v", first.Events, second.Events)
 	}
-	if result := log.read(view{}, 20); result.After != 20 || result.Changed {
-		t.Fatalf("a cursor ahead of the head: %+v", result)
+	if result := log.read(view{}, second.After); result.Changed || result.After != 3 {
+		t.Fatalf("nothing new: %+v", result)
 	}
-	if got := log.read(view{events: true}, 9).Events; len(got) != 2 {
-		t.Fatalf("scan assumes no order: %v", got)
+	if result := log.read(view{}, 20); result.Changed || result.After != 3 {
+		t.Fatalf("a position ahead of the log: %+v", result)
 	}
 }

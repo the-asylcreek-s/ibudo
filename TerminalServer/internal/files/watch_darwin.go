@@ -119,8 +119,6 @@ static FilesWatch *files_start(const char *path, uint64_t since) {
  if (!FSEventStreamStart(watch->stream)) {files_abort(watch,1,1);return NULL;}
  return watch;
 }
-static uint64_t files_current_event_id(void) {return FSEventsGetCurrentEventId();}
-static uint64_t files_initial(FilesWatch *watch) {return watch->initial;}
 static int files_wake_read_fd(FilesWatch *watch) {return watch->wake_fds[0];}
 // Hands over everything appended since the last drain; the caller frees it.
 static char *files_drain(FilesWatch *watch, size_t *length, int *overflowed) {
@@ -181,8 +179,8 @@ const (
 	flagItemCloned      = C.kFSEventStreamEventFlagItemCloned
 )
 
-// WatchResult is what one wait reports. After is the OS event cursor to pass to
-// the next wait. Directories is nil unless the watch collects them: nil asks for
+// WatchResult is what one wait reports. After is the opaque cursor to pass to
+// the next wait: see watcher.cursor. Directories is nil unless the watch collects them: nil asks for
 // a full rescan, an empty list carries only a search invalidation. Events and
 // Rescan serve in-process readers and are not part of the wire reply.
 type WatchResult struct {
@@ -204,6 +202,8 @@ const (
 	watchPoolMaxStreams = 32
 	watchLogMaxEntries  = 4096
 	watchLogMaxBytes    = 512 * 1024
+	// A cursor is the stream's epoch above this many bits of log position.
+	cursorPositionBits = 40
 )
 
 func Wait(ctx context.Context, path string, after uint64) (WatchResult, string) {
@@ -233,8 +233,9 @@ func CloseWatchPool() { defaultWatchPool.close() }
 type watcher struct {
 	watch  *C.FilesWatch
 	reader *os.File
-	// start is the cursor the stream began at: it holds every event after it.
-	start uint64
+	// epoch tells this stream's cursors from any other stream's: positions only mean something
+	// in the log they came from.
+	epoch uint64
 	done  chan struct{} // closed when pump has exited
 
 	mu      sync.Mutex
@@ -251,20 +252,18 @@ type watcher struct {
 	idleSince time.Time
 }
 
-func startWatcher(path string, after uint64, maxEntries, maxBytes int) (*watcher, string) {
+func startWatcher(path string, maxEntries, maxBytes int) (*watcher, string) {
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
-	watch := C.files_start(cpath, C.uint64_t(after))
+	watch := C.files_start(cpath, 0)
 	if watch == nil {
 		return nil, "watch_failed"
 	}
-	start := uint64(C.files_initial(watch))
 	w := &watcher{
 		watch:  watch,
 		reader: os.NewFile(uintptr(C.files_wake_read_fd(watch)), "files-watch-wake"),
-		start:  start,
 		done:   make(chan struct{}),
-		log:    newEventLog(maxEntries, maxBytes, start),
+		log:    newEventLog(maxEntries, maxBytes),
 		wake:   make(chan struct{}),
 		path:   path,
 	}
@@ -327,12 +326,31 @@ func (w *watcher) apply(events []WatchEvent, overflowed bool) {
 	w.wake = make(chan struct{})
 }
 
+// cursor is what a reader at the log position carries between polls. The epoch is never 0, so
+// no cursor is the 0 that asks for a baseline, and a newer stream's cursors are larger.
+func (w *watcher) cursor(position uint64) uint64 {
+	return w.epoch<<cursorPositionBits | position&(1<<cursorPositionBits-1)
+}
+
+// currentCursor is the cursor of a reader that has seen everything logged so far.
+func (w *watcher) currentCursor() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.cursor(w.log.position())
+}
+
 // read answers for one reader and returns the channel that closes at the next
-// event, taken together so no event falls between them.
+// event, taken together so no event falls between them. A cursor from another stream says
+// nothing about this log, so its reader rescans.
 func (w *watcher) read(v view, after uint64) (WatchResult, <-chan struct{}) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.log.read(v, after), w.wake
+	if after>>cursorPositionBits != w.epoch {
+		return WatchResult{After: w.cursor(w.log.position()), Changed: true, Rescan: true}, w.wake
+	}
+	result := w.log.read(v, after&(1<<cursorPositionBits-1))
+	result.After = w.cursor(result.After)
+	return result, w.wake
 }
 
 // followPosition is how many events the stream has logged.
@@ -349,13 +367,6 @@ func (w *watcher) follow(position uint64) (events []WatchEvent, next uint64, res
 	defer w.mu.Unlock()
 	events, rescan = w.log.since(position)
 	return events, w.log.position(), rescan, w.wake
-}
-
-// head is the newest event id the stream has logged, or where it started.
-func (w *watcher) head() uint64 {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.log.head
 }
 
 func (w *watcher) isPoisoned() bool {
@@ -386,6 +397,7 @@ type watchPool struct {
 	closed  bool
 	started atomic.Int64 // streams started, for tests
 	stopped atomic.Int64
+	epochs  atomic.Uint64
 }
 
 var defaultWatchPool = newWatchPool(watchPoolIdleTTL)
@@ -412,15 +424,15 @@ func (p *watchPool) wait(ctx context.Context, path, target, alias string, after 
 }
 
 func (p *watchPool) waitView(ctx context.Context, path string, v view, after uint64) (WatchResult, string) {
-	w, code := p.acquire(path, after)
+	w, code := p.acquire(path)
 	if code != "" {
 		return WatchResult{}, code
 	}
 	defer p.release(w)
-	// First wait returns the baseline immediately. Subsequent waits replay from
-	// the OS event cursor so changes between service connections are not lost.
+	// First wait returns the baseline immediately. The pool keeps the stream through the gap
+	// between polls, so the next wait finds every change since.
 	if after == 0 {
-		baseline := WatchResult{After: uint64(C.files_current_event_id())}
+		baseline := WatchResult{After: w.currentCursor()}
 		if v.collect {
 			baseline.Directories = []string{}
 		}
@@ -444,10 +456,9 @@ func (p *watchPool) waitView(ctx context.Context, path string, v view, after uin
 	}
 }
 
-// acquire returns a stream with a reference held. A cursor the pooled stream
-// covers shares it; an older one gets a stream of its own that replays from the
-// cursor, stopped by release.
-func (p *watchPool) acquire(path string, after uint64) (*watcher, string) {
+// acquire returns the root's pooled stream with a reference held, starting one if there is none.
+// A closed pool hands out a stream of its own, stopped by release.
+func (p *watchPool) acquire(path string) (*watcher, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.closed {
@@ -459,39 +470,34 @@ func (p *watchPool) acquire(path string, after uint64) (*watcher, string) {
 			}
 		}
 		if w := p.entries[path]; w != nil {
-			if after == 0 || after >= w.start {
-				w.refs++
-				if w.idle != nil {
-					w.idle.Stop()
-				}
-				return w, ""
+			w.refs++
+			if w.idle != nil {
+				w.idle.Stop()
 			}
-		} else {
-			w, code := p.startLocked(path, after)
-			if code != "" {
-				return nil, code
-			}
-			w.pooled, w.refs = true, 1
-			p.entries[path] = w
 			return w, ""
 		}
 	}
-	w, code := p.startLocked(path, after)
+	w, code := p.startLocked(path)
 	if code != "" {
 		return nil, code
 	}
 	w.refs = 1
+	if !p.closed {
+		w.pooled = true
+		p.entries[path] = w
+	}
 	return w, ""
 }
 
 // startLocked starts under the lock, which only delays other starts: FSEvents
 // setup is brief.
-func (p *watchPool) startLocked(path string, after uint64) (*watcher, string) {
+func (p *watchPool) startLocked(path string) (*watcher, string) {
 	p.makeRoomLocked()
-	w, code := startWatcher(path, after, p.logEntries, p.logBytes)
+	w, code := startWatcher(path, p.logEntries, p.logBytes)
 	if code != "" {
 		return nil, code
 	}
+	w.epoch = p.epochs.Add(1)
 	p.started.Add(1)
 	p.live++
 	return w, ""

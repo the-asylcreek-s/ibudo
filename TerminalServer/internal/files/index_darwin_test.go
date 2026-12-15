@@ -659,7 +659,7 @@ func TestIndexRegistryBacksOffWhileTheRootIsGone(t *testing.T) {
 // every event that reaches the log after its cursor.
 func TestIndexStreamSeesEveryEventWhateverItsID(t *testing.T) {
 	t.Parallel()
-	w := &watcher{log: newEventLog(100, 1<<20, 5), wake: make(chan struct{})}
+	w := &watcher{log: newEventLog(100, 1<<20), wake: make(chan struct{})}
 	stream := &indexStream{w: w}
 	cursor := stream.start()
 	read := func() []string {
@@ -690,7 +690,7 @@ func TestIndexStreamSeesEveryEventWhateverItsID(t *testing.T) {
 
 func TestIndexStreamAsksForARescanWhenTheLogForgotEvents(t *testing.T) {
 	t.Parallel()
-	w := &watcher{log: newEventLog(2, 1<<20, 0), wake: make(chan struct{})}
+	w := &watcher{log: newEventLog(2, 1<<20), wake: make(chan struct{})}
 	stream := &indexStream{w: w}
 	cursor := stream.start()
 	w.apply([]WatchEvent{

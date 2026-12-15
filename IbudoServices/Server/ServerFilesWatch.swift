@@ -25,7 +25,8 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
         var reconnectPending = false
         while !Task.isCancelled {
           do {
-            let owner = try await service.identity()
+            // A failed round clears the cached handshake, so a replaced server is seen next round.
+            let owner = try await service.identity(reusingVerified: true)
             if let previousOwner, previousOwner != owner {
               after = 0
               reconnectPending = true

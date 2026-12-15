@@ -23,22 +23,20 @@ const poisonFlags = flagMustScanSubDirs | flagUserDropped | flagKernelDropped |
 const maxWatchDirectories = 64
 
 // eventLog is the bounded history of one stream. Each reader asks for the events
-// after its own cursor. It is not synchronized: the watcher guards it.
+// after its own position. It is not synchronized: the watcher guards it.
 type eventLog struct {
 	entries              []WatchEvent
 	bytes                int
 	maxEntries, maxBytes int
-	// floor is the highest id evicted: a cursor below it has missed events.
-	floor, head uint64
 	// evicted counts the entries dropped from the front, so entry i of the slice is the
-	// (evicted+i+1)th ever logged. A reader that follows by position needs no help from the ids.
+	// (evicted+i+1)th ever logged. A position below it has missed events.
 	evicted uint64
 	// poisoned is sticky: after it, every reader is told to rescan.
 	poisoned bool
 }
 
-func newEventLog(maxEntries, maxBytes int, head uint64) *eventLog {
-	return &eventLog{maxEntries: maxEntries, maxBytes: maxBytes, head: head}
+func newEventLog(maxEntries, maxBytes int) *eventLog {
+	return &eventLog{maxEntries: maxEntries, maxBytes: maxBytes}
 }
 
 func (l *eventLog) poison() { l.poisoned = true }
@@ -51,7 +49,6 @@ func (l *eventLog) add(event WatchEvent) {
 	if event.ID == 0 {
 		return
 	}
-	l.head = max(l.head, event.ID)
 	l.entries = append(l.entries, event)
 	l.bytes += len(event.Path)
 	for len(l.entries) > l.maxEntries || l.bytes > l.maxBytes {
@@ -60,23 +57,28 @@ func (l *eventLog) add(event WatchEvent) {
 		l.entries = l.entries[1:]
 		l.bytes -= len(evicted.Path)
 		l.evicted++
-		l.floor = max(l.floor, evicted.ID)
 	}
 }
 
-// position is how many events have been logged: a follower's cursor, which says where in the
+// position is how many events have been logged: a reader's cursor, which says where in the
 // arrival order it stands. FSEvents does not deliver its ids in order (events of one directory come
 // together, with ids that can be lower than a neighbour's that came before), so an id cursor would
 // skip events a later batch brings.
 func (l *eventLog) position() uint64 { return l.evicted + uint64(len(l.entries)) }
 
-// since returns the events logged after the position, in arrival order. rescan says the log cannot
-// answer: it is poisoned, or the follower is behind the oldest entry kept.
-func (l *eventLog) since(position uint64) (events []WatchEvent, rescan bool) {
+// tail returns the events logged after the position, in arrival order, without copying them.
+// rescan says the log cannot answer: it is poisoned, or the reader is behind the oldest entry kept.
+func (l *eventLog) tail(position uint64) (events []WatchEvent, rescan bool) {
 	if l.poisoned || position < l.evicted {
 		return nil, true
 	}
-	return slices.Clone(l.entries[min(position-l.evicted, uint64(len(l.entries))):]), false
+	return l.entries[min(position-l.evicted, uint64(len(l.entries))):], false
+}
+
+// since is tail for a reader that keeps the events past the next add.
+func (l *eventLog) since(position uint64) (events []WatchEvent, rescan bool) {
+	events, rescan = l.tail(position)
+	return slices.Clone(events), rescan
 }
 
 // view is what one reader cares about.
@@ -112,17 +114,18 @@ func implicates(path, target string) bool {
 	return path == target || (strings.HasPrefix(target, path) && len(target) > len(path) && target[len(path)] == '/')
 }
 
-// read reports what happened after the cursor. A reader that missed evicted
-// events, or any reader of a poisoned log, gets a rescan.
-func (l *eventLog) read(v view, after uint64) WatchResult {
-	head := max(l.head, after)
-	if l.poisoned || after < l.floor {
-		return WatchResult{After: head, Changed: true, Rescan: true}
+// read reports what happened after the position; its After is the position to continue from.
+// A reader that missed evicted events, or any reader of a poisoned log, gets a rescan.
+func (l *eventLog) read(v view, position uint64) WatchResult {
+	result := WatchResult{After: l.position()}
+	entries, rescan := l.tail(position)
+	if rescan {
+		result.Changed, result.Rescan = true, true
+		return result
 	}
-	result := WatchResult{After: head}
 	var kept []WatchEvent
-	for _, event := range l.entries {
-		if event.ID <= after || !v.keeps(event.Path) {
+	for _, event := range entries {
+		if !v.keeps(event.Path) {
 			continue
 		}
 		result.Changed = true
