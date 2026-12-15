@@ -73,38 +73,48 @@ func (service *Service) gitBinary(ctx context.Context, env []string) (string, bo
 	if err != nil {
 		return "", false
 	}
-	if runtime.GOOS == "darwin" && path == launcherGit {
+	if runtime.GOOS == "darwin" && isLauncher(path) {
 		return service.toolchainGit(env)
 	}
 	return path, true
 }
 
-// sandboxable returns the real path of a thin or fat Mach-O binary. The read sandbox
-// forbids forking, so scripts and launchers cannot run under it.
-func sandboxable(path string) (string, bool) {
+// isLauncher reports whether path is the /usr/bin/git launcher, also when reached through a symlink.
+func isLauncher(path string) bool {
+	if path == launcherGit {
+		return true
+	}
+	real, err := filepath.EvalSymlinks(path)
+	return err == nil && real == launcherGit
+}
+
+// sandboxable reports whether path leads to a thin or fat Mach-O binary. The read sandbox
+// forbids forking, so scripts and launchers cannot run under it. Callers must execute path
+// itself, not its target: multi-call binaries such as mise shims pick their behaviour from argv[0].
+func sandboxable(path string) bool {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", false
+		return false
 	}
 	file, err := os.Open(real)
 	if err != nil {
-		return "", false
+		return false
 	}
 	defer file.Close()
 	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		return "", false
+		return false
 	}
 	var magic [4]byte
 	if _, err := io.ReadFull(file, magic[:]); err != nil {
-		return "", false
+		return false
 	}
 	for _, accepted := range [][]byte{
 		{0xFE, 0xED, 0xFA, 0xCE}, {0xFE, 0xED, 0xFA, 0xCF}, {0xCE, 0xFA, 0xED, 0xFE}, {0xCF, 0xFA, 0xED, 0xFE},
 		{0xCA, 0xFE, 0xBA, 0xBE}, {0xBE, 0xBA, 0xFE, 0xCA},
 	} {
 		if bytes.Equal(magic[:], accepted) {
-			return real, true
+			return true
 		}
 	}
-	return "", false
+	return false
 }

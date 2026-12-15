@@ -42,16 +42,14 @@ func (service *Service) run(parent context.Context, root string, request Request
 	arguments := append(base, request.Arguments...)
 	if service.RestrictReadCommands && readsWithoutTransport(request.Arguments) {
 		// Never retried unsandboxed: a Git that cannot run in the sandbox is replaced by the toolchain's.
-		real, ok := sandboxable(executable)
-		if !ok {
-			if toolchain, found := service.toolchainGit(env); found {
-				real, ok = sandboxable(toolchain)
+		if !sandboxable(executable) {
+			toolchain, found := service.toolchainGit(env)
+			if !found || !sandboxable(toolchain) {
+				return Result{ExitCode: 127, Code: "missing_git"}
 			}
+			executable = toolchain
 		}
-		if !ok {
-			return Result{ExitCode: 127, Code: "missing_git"}
-		}
-		arguments, env = restrictedRead(ctx, real, base, request.Arguments, env)
+		arguments, env = restrictedRead(ctx, executable, base, request.Arguments, env)
 		if ctx.Err() != nil {
 			return cancelled()
 		}

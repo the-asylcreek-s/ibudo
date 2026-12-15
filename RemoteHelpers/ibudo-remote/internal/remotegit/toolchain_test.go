@@ -16,6 +16,9 @@ import (
 // TestMain lets the test binary stand in for a git that exits with a chosen code.
 func TestMain(m *testing.M) {
 	if code := os.Getenv("IBUDO_TEST_GIT_EXIT"); code != "" {
+		if file := os.Getenv("IBUDO_TEST_GIT_ARGV0"); file != "" {
+			_ = os.WriteFile(file, []byte(os.Args[0]), 0o600)
+		}
 		if counter := os.Getenv("IBUDO_TEST_GIT_COUNTER"); counter != "" {
 			if file, err := os.OpenFile(counter, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 				file.WriteString("run\n")
@@ -90,30 +93,21 @@ func TestSandboxable(t *testing.T) {
 	if err := os.Symlink("/bin/echo", machLink); err != nil {
 		t.Fatal(err)
 	}
-	realEcho, err := filepath.EvalSymlinks("/bin/echo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	realExecutable, err := filepath.EvalSymlinks(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for name, test := range map[string]struct {
 		path string
-		want string
+		want bool
 	}{
-		"script":           {script, ""},
-		"symlink to shell": {link, ""},
-		"empty file":       {empty, ""},
-		"directory":        {directory, ""},
-		"missing":          {filepath.Join(directory, "missing"), ""},
-		"thin Mach-O":      {executable, realExecutable},
-		"fat Mach-O":       {"/bin/echo", realEcho},
-		"link to fat":      {machLink, realEcho},
+		"script":           {script, false},
+		"symlink to shell": {link, false},
+		"empty file":       {empty, false},
+		"directory":        {directory, false},
+		"missing":          {filepath.Join(directory, "missing"), false},
+		"thin Mach-O":      {executable, true},
+		"fat Mach-O":       {"/bin/echo", true},
+		"link to fat":      {machLink, true},
 	} {
-		got, ok := sandboxable(test.path)
-		if got != test.want || ok != (test.want != "") {
-			t.Errorf("%s: %q %v, want %q", name, got, ok, test.want)
+		if got := sandboxable(test.path); got != test.want {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
 		}
 	}
 }
@@ -194,6 +188,75 @@ func TestRestrictedReadRunsToolchainWhenResolvedGitIsScript(t *testing.T) {
 	}
 	if _, err := os.Stat(scriptMarker); err == nil {
 		t.Fatal("script git ran")
+	}
+}
+
+func TestRestrictedReadExecutesTheSymlinkPathNotItsTarget(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Git read sandbox")
+	}
+	root := fixture(t)
+	link, _, environment := fakeExit(t, 0)
+	argv0 := filepath.Join(filepath.Dir(link), "argv0")
+	environment["IBUDO_TEST_GIT_ARGV0"] = argv0
+	service := New()
+	service.Tools = toolsIn(filepath.Dir(link))
+	service.RestrictReadCommands = true
+	result := service.run(context.Background(), root, Request{
+		Arguments: []string{"rev-parse", "HEAD"}, Environment: environment, TimeoutMS: 5000, StdoutLimit: 1024,
+	}, nil, discard)
+	if !result.DidStart || result.ExitCode != 0 {
+		t.Fatalf("result: %+v", result)
+	}
+	got, err := os.ReadFile(argv0)
+	if err != nil || string(got) != link {
+		t.Fatalf("argv[0] = %q (%v), want the symlink %q", got, err, link)
+	}
+}
+
+func TestSymlinkToLauncherNeverRunsTheLauncher(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS launcher")
+	}
+	root := fixture(t)
+	directory := t.TempDir()
+	if err := os.Symlink(launcherGit, filepath.Join(directory, "git")); err != nil {
+		t.Fatal(err)
+	}
+	toolchain := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(toolchain, "usr/bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/bin/echo", filepath.Join(toolchain, "usr/bin/git")); err != nil {
+		t.Fatal(err)
+	}
+	for _, restricted := range []bool{true, false} {
+		service := New()
+		service.Tools = toolsIn(directory)
+		service.RestrictReadCommands = restricted
+		service.devLink = filepath.Join(t.TempDir(), "missing-link")
+		service.developerDirs = []string{}
+		run := func(developerDir string) (Result, string) {
+			var stdout bytes.Buffer
+			result := service.run(context.Background(), root, Request{
+				Arguments: []string{"rev-parse", "HEAD"}, Environment: map[string]string{"DEVELOPER_DIR": developerDir},
+				TimeoutMS: 5000, StdoutLimit: 1024,
+			}, nil, func(event Event) error {
+				if event.Kind == "stdout" {
+					stdout.Write(event.Data)
+				}
+				return nil
+			})
+			return result, stdout.String()
+		}
+		if result, _ := run("/var/empty"); result.Code != "missing_git" || result.DidStart {
+			t.Fatalf("restricted=%v without toolchain: %+v", restricted, result)
+		}
+		if result, stdout := run(toolchain); result.ExitCode != 0 || !strings.HasSuffix(stdout, "rev-parse HEAD\n") {
+			t.Fatalf("restricted=%v with toolchain: %+v stdout=%q", restricted, result, stdout)
+		}
 	}
 }
 
