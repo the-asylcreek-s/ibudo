@@ -6,9 +6,12 @@ import (
 	"path/filepath"
 )
 
-// ProcessExecutable returns the absolute path of the binary a running process was started
-// from. It fails when the process is gone, the binary was replaced or removed, or the path
-// is not an executable regular file.
+// ProcessExecutable returns the absolute path of the binary a running process executes. On
+// macOS the kernel resolves symlinks, so the path names the running binary even if a symlink
+// it was started through now points elsewhere; on Linux it is /proc/<pid>/exe. It fails when
+// the process is gone, the binary was removed (Linux), or the path is not an executable
+// regular file. Where the binary was replaced in place at the same path, the path alone cannot
+// tell, so it names the new file.
 func ProcessExecutable(pid int) (string, error) {
 	if pid <= 0 {
 		return "", errors.New("toolpath: invalid pid")

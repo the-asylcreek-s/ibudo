@@ -89,6 +89,52 @@ func TestTmuxPrefersServerBinaryOverPath(t *testing.T) {
 	}
 }
 
+func TestProcessExecutableResolvesSymlinkItWasStartedThrough(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("process executables are only read on darwin and linux")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := t.TempDir()
+	target := filepath.Join(directory, "versioned-tmux")
+	if err := os.WriteFile(target, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(directory, "tmux")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(link, "-test.run=^TestTmuxServerStandIn$")
+	command.Env = append(os.Environ(), "IBUDO_TMUX_STAND_IN=1")
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+	want, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Right after fork the child still runs this test binary; wait for its exec.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+		if path, err := ProcessExecutable(command.Process.Pid); err == nil && filepath.Base(path) == "versioned-tmux" {
+			if got, err := filepath.EvalSymlinks(path); err != nil || got != want {
+				t.Fatalf("ProcessExecutable = %q (%v), want the symlink target %q", path, err, want)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stand-in never resolved to the symlink target")
+		}
+	}
+}
+
 func TestTmuxIgnoresServerPIDOfAnotherProgram(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
