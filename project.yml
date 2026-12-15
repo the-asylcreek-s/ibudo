@@ -530,6 +530,7 @@ targets:
           - GitRefreshCoordinatorTests+WatchLifecycle.swift
           - GitRefreshCoordinatorTierTests.swift
           - FileWatchRefreshCoordinatorTests.swift
+          - FileWatchRefreshCoordinatorTests+IndexWatch.swift
           - FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
           - FileWatchRefreshCoordinatorTests+PreviewWatching.swift
           - FileSearchRuntimeTests.swift
@@ -930,6 +931,7 @@ targets:
       - IbudoTests/FilePreviewSourceCommentEditingTests.swift
       - IbudoTests/FilePreviewSourceCommentDragTests.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests.swift
+      - IbudoTests/FileWatchRefreshCoordinatorTests+IndexWatch.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests+PreviewWatching.swift
       - IbudoTests/FileSearchRuntimeTests.swift
