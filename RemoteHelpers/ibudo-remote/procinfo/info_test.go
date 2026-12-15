@@ -67,8 +67,9 @@ func TestReadChildAndStop(t *testing.T) {
 	if info.PPID != os.Getpid() || info.PGID != pid || info.Inactive {
 		t.Fatalf("unexpected child: %+v", info)
 	}
-	if self, _ := Read(os.Getpid()); self.Start == info.Start {
-		t.Fatalf("child and parent share start %q", info.Start)
+	// Linux start times have clock-tick resolution, so only ordering is guaranteed, not distinctness.
+	if self, _ := Read(os.Getpid()); self.Start > info.Start {
+		t.Fatalf("parent %q started after child %q", self.Start, info.Start)
 	}
 	if err := child.Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
@@ -199,10 +200,10 @@ func TestGroupMembersListsTheWholeGroupInStartOrder(t *testing.T) {
 	if leader.PID != pgid || follower.PPID != pgid || leader.PGID != pgid || follower.PGID != pgid {
 		t.Fatalf("unexpected members: %+v", members)
 	}
-	if leader.Start >= follower.Start {
-		t.Fatalf("leader %q did not start before follower %q", leader.Start, follower.Start)
+	if leader.Start > follower.Start {
+		t.Fatalf("leader %q started after follower %q", leader.Start, follower.Start)
 	}
-	if self, _ := Read(os.Getpid()); self.Start >= leader.Start {
+	if self, _ := Read(os.Getpid()); self.Start > leader.Start {
 		t.Fatalf("parent %q did not start before child %q", self.Start, leader.Start)
 	}
 }

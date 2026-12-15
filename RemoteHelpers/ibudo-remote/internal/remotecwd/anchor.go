@@ -224,7 +224,8 @@ func selectForeground(members []procinfo.Info, pgid int, tty uint64) (procinfo.I
 		if member.PID == pgid {
 			return member, true
 		}
-		if !found || member.Start < selected.Start {
+		// Linux start times share clock ticks; the lower PID breaks ties.
+		if !found || member.Start < selected.Start || member.Start == selected.Start && member.PID < selected.PID {
 			selected, found = member, true
 		}
 	}
