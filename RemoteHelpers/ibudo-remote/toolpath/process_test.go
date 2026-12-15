@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestProcessExecutableOfCurrentProcess(t *testing.T) {
@@ -46,19 +47,21 @@ func TestTmuxPrefersServerBinaryOverPath(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("process executables are only read on darwin and linux")
 	}
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skip("sleep unavailable")
-	}
-	data, err := os.ReadFile(sleep)
+	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A copy of this test binary named tmux stands in for a tmux server.
 	server := filepath.Join(t.TempDir(), "tmux")
 	if err := os.WriteFile(server, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(server, "30")
+	command := exec.Command(server, "-test.run=^TestTmuxServerStandIn$")
+	command.Env = append(os.Environ(), "IBUDO_TMUX_STAND_IN=1")
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +69,15 @@ func TestTmuxPrefersServerBinaryOverPath(t *testing.T) {
 	want, err := filepath.EvalSymlinks(server)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Right after fork the child still runs this test binary; wait for its exec.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+		if path, err := ProcessExecutable(command.Process.Pid); err == nil && filepath.Base(path) == "tmux" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("tmux stand-in never started")
+		}
 	}
 	resolver := &Resolver{Path: func(context.Context) (string, error) { return "", nil }}
 	got, err := resolver.Tmux(t.Context(), command.Process.Pid)
@@ -105,4 +117,12 @@ func TestTmuxFallsBackToResolverWithoutServerPID(t *testing.T) {
 			t.Errorf("Tmux(%d) = %q (%v), want %q", pid, got, err, tmux)
 		}
 	}
+}
+
+// TestTmuxServerStandIn only idles, as the process TestTmuxPrefersServerBinaryOverPath resolves.
+func TestTmuxServerStandIn(t *testing.T) {
+	if os.Getenv("IBUDO_TMUX_STAND_IN") != "1" {
+		t.Skip("helper process only")
+	}
+	time.Sleep(30 * time.Second)
 }
