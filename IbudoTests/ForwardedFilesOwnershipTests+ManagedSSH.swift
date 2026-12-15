@@ -220,6 +220,49 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(contents.text, "owner preview")
   }
 
+  func testForwardedTreeRereadsARootRefusedWhileThePaneContextSettled() async throws {
+    let root = "/repo"
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, previewRoot: root)
+    await ssh.reportFileSearchCWD(root)
+    await ssh.allowCapturedFileReads(root: root)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == root
+    }
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    // The first read is refused as a new pane's context settles; later reads go through.
+    var reads = 0
+    graph.files.tree.store.configureRemote(
+      loader: { [weak graph] target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { target, rpc in
+          reads += 1
+          if reads == 1 { throw SSHRemoteFilesError.staleContext }
+          guard let graph else { throw SSHRemoteFilesError.unavailable }
+          return try await graph.files.readSSHTree(target: target, request: rpc)
+        }
+      },
+      launchIdentity: { [weak graph] paneID in
+        graph?.workspaceStore.selectedTabStore.selectedTab?.paneContents
+          .first { $0.id == paneID }?.sshTerminalContext?.launchIdentity
+      })
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    try await waitForFiles { reads == 1 }
+    try await waitForFiles {
+      graph.files.tree.presentation().state.directoryState == .unavailable(.remoteUnavailable)
+    }
+
+    graph.files.reconcile()
+    try await waitForFiles {
+      FileTreePanelModel(presentation: graph.files.tree.presentation()).visibleRows.map(\.entry.name)
+        == ["notes.txt"]
+    }
+    XCTAssertEqual(reads, 2)
+  }
+
   func testForwardedFilesRetriesTheOwnersHelperWithoutReconnecting() async throws {
     let (owner, ssh, resource) = try nestedToolOwner(reportsCWD: true)
     let (_, graph) = try await makeRuntime(
