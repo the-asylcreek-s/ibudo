@@ -34,7 +34,7 @@ extension ForwardedFilesOwnershipTests {
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: root.path)
         .plan(from: rows),
       serverSessionPersistence: ServerSessionPersistence(
-        service: service, revision: "remote", owner: .local(clientDatabase: nil)),
+        service: service, revision: "remote", owner: .local),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     owner.ordinaryTerminalTools?.pollInterval = .milliseconds(50)
     let palette = owner.commandPaletteController
@@ -183,7 +183,7 @@ extension ForwardedFilesOwnershipTests {
     let tmux = try XCTUnwrap(palette.selectedRow)
     XCTAssertEqual(tmux.primaryAction.actionID, RemoteToolActions.selectTmux)
     let requests = await owner.fileRequests
-    XCTAssertFalse(requests.contains("files.search"), "The unscoped palette must not scan the owner.")
+    XCTAssertFalse(requests.contains("files.index.open"), "The unscoped palette must not scan the owner.")
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
     let first = await owner.toolActions
@@ -488,7 +488,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(palette.flatRows.isEmpty)
     XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable for this remote folder.")
     let requests = await owner.fileRequests
-    XCTAssertFalse(requests.contains("files.search"))
+    XCTAssertFalse(requests.contains("files.index.open"))
   }
 
   func testForwardedFilesAndGitFollowSSHAndNeovimDirectories() async throws {
@@ -601,7 +601,7 @@ extension ForwardedFilesOwnershipTests {
     }
     XCTAssertTrue(helperCalls.contains("fs.read:" + path))
     let fileRequests = await owner.fileRequests
-    XCTAssertFalse(fileRequests.contains("files.search"))
+    XCTAssertFalse(fileRequests.contains("files.index.open"))
   }
 
   func assertForwardedSSHPreview(

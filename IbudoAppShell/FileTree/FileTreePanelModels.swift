@@ -195,11 +195,6 @@ public struct FileTreePanelModel: Equatable, Sendable {
       }
       return .message(title: "Search failed", detail: Self.display(reason))
     case .unavailable(let reason):
-      if reason == .storageUnavailable, searchSnapshot.hasAcceptedQueryPresentation {
-        return rows.isEmpty
-          ? .message(title: "No results", detail: nil)
-          : .results(limited: false, totalResultCount: rows.count)
-      }
       return .message(title: Self.title(reason), detail: Self.detail(reason))
     }
   }
@@ -504,8 +499,6 @@ public struct FileTreePanelModel: Equatable, Sendable {
       "Not a folder"
     case .outsideRoot:
       "Outside root"
-    case .storageUnavailable:
-      "Search unavailable"
     case .staleResult:
       "Search unavailable"
     }
@@ -550,8 +543,6 @@ public struct FileTreePanelModel: Equatable, Sendable {
       "The terminal path is not a folder."
     case .outsideRoot, .staleResult:
       nil
-    case .storageUnavailable:
-      "The file index is unavailable."
     }
   }
 

@@ -68,6 +68,7 @@ enum GitRuntimeComposition {
           transport: GitObservedRemoteTransport(
             transport: source.1, recorder: traceRecorder),
           githubTransport: source.1 as? any GitHubRemoteTransporting,
+          watchStarter: source.1 as? any GitRepositoryWatchStarting,
           isCurrent: source.2)
       })
     executions.currentRemoteContext = { paneID in
@@ -723,21 +724,18 @@ enum GitRuntimeComposition {
       }
     }
     let refreshCoordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, requestID in
-        if let resolveLayout = inputs?.watchLayoutResolver {
-          return try await resolveLayout(repositoryID, requestID)
-        }
-        return try await GitRepositoryWatchLayoutResolver(commandRunner: gitCommandRunner).resolve(
-          repositoryID: repositoryID,
-          requestID: requestID
-        )
-      },
-      startWatching: { layout in
+      startWatching: { repositoryID, scope in
         if let startWatching = inputs?.watchStarter {
-          return await startWatching(layout)
+          return await startWatching(repositoryID, scope)
         }
-        if let server { return await server.startWatching(layout) }
-        return await GitRepositoryWatchService().startWatching(layout)
+        if case .ssh = repositoryID.endpoint {
+          // An SSH repository is followed on its host, through the connection its bundle runs on.
+          guard let starter = await MainActor.run(body: { executions.watchStarter(for: repositoryID) })
+          else { return FailedGitRepositoryWatchSubscription(diagnosticCode: gitWatchUnavailableCode) }
+          return await starter.startWatching(repositoryID, scope: scope)
+        }
+        if let server { return await server.startWatching(repositoryID, scope: scope) }
+        return IdleGitRepositoryWatchSubscription()
       },
       submit: { repositoryID, effect, receipts in
         if effect.triggers.contains(.context) {
@@ -951,4 +949,18 @@ extension DiffPaneRuntimeDiagnostic {
     }
     return attributes
   }
+}
+
+/// Fallback for tests that set runtime seams without a watch starter and no server; production
+/// always has a server. Starts fine and yields nothing until stopped.
+private struct IdleGitRepositoryWatchSubscription: GitRepositoryWatchSubscription {
+  let items: AsyncStream<GitRepositoryWatchItem>
+  let startOutcome = GitRepositoryWatchStartOutcome.started(at: Date())
+  private let continuation: AsyncStream<GitRepositoryWatchItem>.Continuation
+
+  init() {
+    (items, continuation) = AsyncStream.makeStream()
+  }
+
+  func stop() { continuation.finish() }
 }

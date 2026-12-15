@@ -118,6 +118,16 @@ actor OwnerPaneService: ServerServiceTransport {
   private let readyHelper: Bool
   private let reportsCWD: Bool
   private var heldFileRequest: (method: String, root: String)?
+  private var heldIndexRoot: String?
+  /// What the helper's file index saw, as `open:/root`, `page:/root` and `refresh:/root`.
+  private(set) var indexRequests: [String] = []
+  /// The files the helper index holds below any root.
+  var indexedFiles = ["notes.txt", "other.txt"]
+  private var indexOpens = 0
+  /// The open reply says the helper watches the folder, and `ssh.files.index.changes` answers `indexChanges`.
+  private var indexWatching = false
+  private var indexChanges: [[String: Any]] = []
+  private var indexCursor: UInt64 = 1
   private var fileSearchCWD = "/srv/app"
   private var capturedFileRoot: String?
   private var missingFilePath: String?
@@ -129,7 +139,8 @@ actor OwnerPaneService: ServerServiceTransport {
   private var pausedFileSearches: [CheckedContinuation<Void, Never>] = []
   var isFileSearchPaused: Bool { !pausedFileSearches.isEmpty }
 
-  func holdFileSearch(root: String) { heldFileRequest = ("fs.search", root) }
+  /// Pauses the helper index's open of this root, the first request of a Files search.
+  func holdFileSearch(root: String) { heldIndexRoot = root }
 
   func holdPreviewRead(root: String) { heldFileRequest = ("fs.read", root) }
 
@@ -151,6 +162,18 @@ actor OwnerPaneService: ServerServiceTransport {
 
   func failResolve(_ path: String, code: String) { resolveErrors[path] = code }
 
+  func setIndexWatching(_ watching: Bool) { indexWatching = watching }
+
+  /// The next `ssh.files.index.changes` answers a delta that adds and removes these files.
+  func publishIndexChange(adding added: [String] = [], removing removed: [String] = []) {
+    indexCursor += 1
+    indexChanges.append([
+      "generation": "index-generation", "cursor": indexCursor, "reset": false,
+      "upserts": added.map { ["p": $0, "k": "file", "s": 1, "m": 1.0] as [String: Any] },
+      "removes": removed, "limited": [String](),
+    ])
+  }
+
   func reportFileSearchCWD(_ path: String) {
     fileSearchCWD = path
     fileSearchCWDSequence += 1
@@ -159,6 +182,7 @@ actor OwnerPaneService: ServerServiceTransport {
 
   func resumeFileSearch() {
     heldFileRequest = nil
+    heldIndexRoot = nil
     pausedFileSearches.forEach { $0.resume() }
     pausedFileSearches.removeAll()
   }
@@ -359,6 +383,10 @@ actor OwnerPaneService: ServerServiceTransport {
       return try await layout.exchange(request, timeout: timeout)
     }
 
+    if method.hasPrefix("ssh.files.index.") {
+      return try serviceResponse(
+        call, owner: identity, rawResult: try await filesIndex(method, payload))
+    }
     let result: [String: Any]
     if method == "server.info" {
       var info = Self.info(liveLayout: liveLayout)
@@ -372,6 +400,7 @@ actor OwnerPaneService: ServerServiceTransport {
           "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit",
           "ssh.upload.cancel", "ssh.upload.release",
         ])
+        advertised.formUnion(ForwardedFilesRuntime.sshSearchMethods)
       }
       if listsProfiles {
         advertised.formUnion(["ssh.profiles.list", "ssh.profiles.update"])
@@ -641,6 +670,50 @@ actor OwnerPaneService: ServerServiceTransport {
     return reply
   }
 
+  /// The owner's `ssh.files.index.*` methods in front of a helper that indexes `indexedFiles`.
+  private func filesIndex(_ method: String, _ payload: [String: Any]) async throws -> Any {
+    XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
+    XCTAssertEqual(payload["generation"] as? String, connection?.generation)
+    XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
+    let root = try XCTUnwrap(payload["root"] as? String)
+    let nvimCWD = toolSnapshot?.registrations.first { $0.address.toolKind == .nvim }?.cwd
+    XCTAssertTrue(
+      root == fileSearchCWD || root == nvimCWD || root == capturedFileRoot,
+      "index root \(root); cwd \(fileSearchCWD), nvim \(String(describing: nvimCWD)), "
+        + "captured \(String(describing: capturedFileRoot))")
+    indexRequests.append(String(method.dropFirst("ssh.files.index.".count)) + ":" + root)
+    switch method {
+    case "ssh.files.index.open":
+      if heldIndexRoot == root { await withCheckedContinuation { pausedFileSearches.append($0) } }
+      indexOpens += 1
+      return [
+        "generation": "index-generation", "cursor": 1, "token": "token-\(indexOpens)", "pages": 1,
+        "total": indexedFiles.count, "limited": [String](), "skipped": 0, "depth": 1, "elapsed": 1,
+        "watching": indexWatching,
+      ] as [String: Any]
+    case "ssh.files.index.page":
+      XCTAssertEqual(payload["token"] as? String, "token-\(indexOpens)")
+      XCTAssertEqual(payload["page"] as? Int, 0)
+      return indexedFiles.map { ["p": $0, "k": "file", "s": 1, "m": 1.0] as [String: Any] }
+    case "ssh.files.index.changes":
+      XCTAssertEqual(payload["indexGeneration"] as? String, "index-generation")
+      // The helper's wait: a change ends it, otherwise it answers empty after a moment.
+      for _ in 0..<10 where indexChanges.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+      return indexChanges.isEmpty
+        ? [
+          "generation": "index-generation", "cursor": indexCursor, "reset": false,
+          "upserts": [String](), "removes": [String](), "limited": [String](),
+        ] as [String: Any] : indexChanges.removeFirst()
+    default:
+      XCTAssertEqual(method, "ssh.files.index.refresh")
+      XCTAssertEqual(payload["indexGeneration"] as? String, "index-generation")
+      return [
+        "generation": "index-generation", "cursor": 1, "reset": false, "upserts": [String](),
+        "removes": [String](), "limited": [String](),
+      ] as [String: Any]
+    }
+  }
+
   private func files(_ payload: [String: Any]) throws -> Data {
     XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
     XCTAssertEqual(payload["generation"] as? String, connection?.generation)
@@ -655,15 +728,7 @@ actor OwnerPaneService: ServerServiceTransport {
     let response: [String: Any]
     var kind = RemoteCapabilityMessageKind.response
     let nvimCWD = toolSnapshot?.registrations.first { $0.address.toolKind == .nvim }?.cwd
-    if method == SSHRemoteFilesMethod.search.rawValue {
-      XCTAssertTrue(
-        path == fileSearchCWD || path == nvimCWD || path == capturedFileRoot,
-        "search root \(path); cwd \(fileSearchCWD), nvim \(String(describing: nvimCWD)), "
-          + "captured \(String(describing: capturedFileRoot)), earlier \(fileRequests.dropLast())")
-      XCTAssertEqual(request["root"] as? String, path)
-      let query = try XCTUnwrap(request["query"] as? String)
-      response = ["paths": [path + "/" + query + ".txt"], "limited": false]
-    } else if method == SSHRemoteFilesMethod.list.rawValue {
+    if method == SSHRemoteFilesMethod.list.rawValue {
       let name = copyBytes != nil ? "from-book.txt" : reportsCWD ? "notes.txt" : nil
       var entries: [[String: Any]] = name.map { [["name": $0, "kind": "file", "size": bytes.count]] } ?? []
       let folder = path == "/" ? "" : path

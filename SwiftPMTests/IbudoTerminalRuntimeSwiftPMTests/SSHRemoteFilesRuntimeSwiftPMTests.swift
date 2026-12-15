@@ -46,6 +46,47 @@ import Testing
     }
   }
 
+  @Test(arguments: ["stable", "session", "focus"])
+  func indexReadsGoToTheOwnerResourceUnderTheSameGuards(change: String) async throws {
+    let fixture = try Fixture()
+    let pane = fixture.target.paneContentID
+    let resource = fixture.resource
+    let opened = SSHFileIndexResponse.opened(
+      .init(generation: "g", cursor: 1, token: "", pages: 0, total: 0))
+    fixture.registry.bindManagedSSHIndexRequest { actual, session, request in
+      #expect(actual == resource && session == "session")
+      #expect(request == .open(root: "/project"))
+      await MainActor.run {
+        if change == "session" {
+          fixture.registry.sshRemoteCapabilityGenerations[pane]?.markEnded()
+        } else if change == "focus" {
+          fixture.registry.focusedPaneContentID = "other"
+          fixture.registry.focusedPaneContentID = pane
+        }
+      }
+      return opened
+    }
+    if change == "stable" {
+      #expect(
+        try await fixture.registry.readRemoteIndex(
+          target: fixture.target, request: .open(root: "/project")) == opened)
+    } else {
+      await #expect(throws: SSHRemoteFilesError.staleContext) {
+        try await fixture.registry.readRemoteIndex(
+          target: fixture.target, request: .open(root: "/project"))
+      }
+    }
+  }
+
+  @Test
+  func indexReadIsUnavailableWithoutABoundTransport() async throws {
+    let fixture = try Fixture()
+    await #expect(throws: SSHRemoteFilesError.unavailable) {
+      try await fixture.registry.readRemoteIndex(
+        target: fixture.target, request: .open(root: "/project"))
+    }
+  }
+
   @Test(arguments: [false, true])
   func focusABADiscardsLateSuccessAndFailure(fails: Bool) async throws {
     let fixture = try Fixture()

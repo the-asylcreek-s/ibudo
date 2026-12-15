@@ -15,6 +15,16 @@ import XCTest
 extension ForwardedFilesOwnershipTests {
   private static let unavailableNote = "File search is unavailable for this remote folder."
 
+  /// The helper index opens one search folder once; a later palette session refreshes it, and typing
+  /// sends nothing. These are the opens of the folder, in order.
+  func indexOpens(_ ssh: OwnerPaneService) async -> [String] {
+    await ssh.indexRequests.filter { $0.hasPrefix("open:") }
+  }
+
+  func indexRefreshes(_ ssh: OwnerPaneService) async -> [String] {
+    await ssh.indexRequests.filter { $0.hasPrefix("refresh:") }
+  }
+
   func sshGitOwner() throws -> (FilesOwnerFixture, OwnerPaneService) {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
     let connection = ServerSSHGitConnection(
@@ -127,8 +137,8 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
     XCTAssertEqual(palette.flatRows.first?.primaryAction.actionID, SSHPaletteFileSource.previewAction)
     XCTAssertNotEqual(palette.renderModel.feedback, Self.unavailableNote)
-    let searches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
-    XCTAssertEqual(searches, ["fs.search:/repo"])
+    let searches = await indexOpens(ssh)
+    XCTAssertEqual(searches, ["open:/repo"])
 
     // Open Preview from the diff's row; the preview pane is then the focused remote folder.
     palette.runSelected()
@@ -139,6 +149,75 @@ extension ForwardedFilesOwnershipTests {
 
     await searchFiles("other", in: palette, context: runtime.currentActionContextSnapshot())
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/other.txt"])
+  }
+
+  /// The palette opens the index once, then ranks every keystroke from the mirror: nothing more goes
+  /// to the remote host while the user types.
+  func testOwnerPaletteWarmTypingSendsNoRemoteRequest() async throws {
+    let (ssh, runtime) = try await ownerWithFocusedSSHDiff()
+    let palette = runtime.commandPaletteController
+    palette.open(context: runtime.currentActionContextSnapshot(), scope: PaletteScopes.scope(id: "files"))
+    palette.updateQuery("n")
+    await palette.waitForPendingSearchForTesting()
+    let warm = await ssh.indexRequests
+    XCTAssertEqual(warm, ["open:/repo", "page:/repo"])
+
+    for query in ["no", "not", "notes", "notes.t", "other"] {
+      palette.updateQuery(query)
+      await palette.waitForPendingSearchForTesting()
+    }
+
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/other.txt"])
+    let typed = await ssh.indexRequests
+    XCTAssertEqual(typed, warm)
+  }
+
+  /// A folder the helper watches is followed through the owner while the palette is open: a file
+  /// created or removed there shows in results without reopening the palette or typing.
+  func testViewerPaletteFollowsAWatchedSSHFolder() async throws {
+    let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
+    await ssh.setIndexWatching(true)
+    let palette = viewer.commandPaletteController
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
+    palette.updateQuery("created")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), [])
+
+    await ssh.publishIndexChange(adding: ["created.txt"], removing: ["notes.txt"])
+    // No keystroke: the followed delta alone makes the open palette rank again.
+    var created: [String?] = []
+    for _ in 0..<300 where created.isEmpty {
+      await palette.waitForPendingSearchForTesting()
+      created = palette.flatRows.map(\.subtitle)
+      if created.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    }
+    XCTAssertEqual(created, ["/repo/created.txt"])
+    palette.updateQuery("notes")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), [])
+    let requests = await ssh.indexRequests
+    XCTAssertEqual(requests.filter { $0.hasPrefix("open:") }, ["open:/repo"])
+    XCTAssertTrue(requests.contains("changes:/repo"))
+    XCTAssertFalse(requests.contains { $0.hasPrefix("refresh:") })
+  }
+
+  func testViewerPaletteWarmTypingSendsNoRemoteRequest() async throws {
+    let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
+    let palette = viewer.commandPaletteController
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
+    palette.updateQuery("n")
+    await palette.waitForPendingSearchForTesting()
+    let warm = await ssh.indexRequests
+    XCTAssertEqual(warm, ["open:/repo", "page:/repo"])
+
+    for query in ["no", "not", "notes", "notes.t", "other"] {
+      palette.updateQuery(query)
+      await palette.waitForPendingSearchForTesting()
+    }
+
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/other.txt"])
+    let typed = await ssh.indexRequests
+    XCTAssertEqual(typed, warm)
   }
 
   func testOwnerFilesScopeKeepsItsSSHSearchWhenTheRepoGitDataChanges() async throws {
@@ -165,8 +244,8 @@ extension ForwardedFilesOwnershipTests {
     await palette.waitForPendingSearchForTesting()
 
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
-    let searches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
-    XCTAssertEqual(searches, ["fs.search:/repo"])
+    let searches = await indexOpens(ssh)
+    XCTAssertEqual(searches, ["open:/repo"])
   }
 
   /// Snippets, SSH profiles and GitHub data load in the background and can land while the palette
@@ -176,8 +255,8 @@ extension ForwardedFilesOwnershipTests {
     let (owner, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff(sshProfiles: profiles)
     let palette = viewer.commandPaletteController
     await searchFiles("notes", in: palette, context: graph.actionContext())
-    let before = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
-    XCTAssertEqual(before, ["fs.search:/repo"])
+    let before = await indexOpens(ssh)
+    XCTAssertEqual(before, ["open:/repo"])
 
     viewer.refreshSnippets()
     graph.githubDidChange()
@@ -186,10 +265,10 @@ extension ForwardedFilesOwnershipTests {
     await palette.waitForPendingSearchForTesting()
 
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
-    let after = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    let after = await indexOpens(ssh)
     XCTAssertEqual(after, before)
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"))
+    XCTAssertFalse(ownerRequests.contains("files.index.open"))
   }
 
   func testOwnerPaletteDropsTheSSHDiffRootOnceAnotherPaneIsFocused() async throws {
@@ -226,10 +305,10 @@ extension ForwardedFilesOwnershipTests {
 
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
     XCTAssertEqual(palette.flatRows.first?.primaryAction.actionID, SSHPaletteFileSource.previewAction)
-    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
-    XCTAssertEqual(helperSearches, ["fs.search:/repo"])
+    let helperSearches = await indexOpens(ssh)
+    XCTAssertEqual(helperSearches, ["open:/repo"])
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"), "a remote folder must not search the owner's disk")
+    XCTAssertFalse(ownerRequests.contains("files.index.open"), "a remote folder must not search the owner's disk")
   }
 
   func testViewerPaletteSearchesTheFocusedSSHPreviewRoot() async throws {
@@ -248,8 +327,10 @@ extension ForwardedFilesOwnershipTests {
     await searchFiles("other", in: palette, context: graph.actionContext())
 
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/other.txt"])
-    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
-    XCTAssertEqual(helperSearches, ["fs.search:/repo", "fs.search:/repo"])
+    let helperSearches = await indexOpens(ssh)
+    XCTAssertEqual(helperSearches, ["open:/repo"], "the preview reads the same folder through the same session")
+    let refreshes = await indexRefreshes(ssh)
+    XCTAssertEqual(refreshes, ["refresh:/repo"], "a second palette session refreshes it once")
   }
 
   func testViewerPaletteDropsTheSSHDiffRootOnceAnotherPaneIsFocused() async throws {
@@ -284,13 +365,11 @@ extension ForwardedFilesOwnershipTests {
     let folder = try XCTUnwrap(graph.files.sshPaletteFolder(in: graph.actionContext()))
     XCTAssertEqual(folder.root, "/repo")
     XCTAssertEqual(folder.origin?.paneID, diffID)
-    let request = try SSHRemoteFilesRequest(
-      method: .search, root: "/repo", path: "/repo", query: "notes")
     await ssh.holdFileSearch(root: "/repo")
     addTeardownBlock { await ssh.resumeFileSearch() }
     let read = Task { @MainActor in
-      try await SSHPaletteFileSource.read(
-        folder, request, registry: graph.terminalRuntimeRegistry
+      try await SSHPaletteFileSource.readIndex(
+        folder, .open(root: "/repo"), registry: graph.terminalRuntimeRegistry
       ) { graph.actionContext().selectedPane?.id == diffID ? graph.focusRevision : nil }
     }
     for _ in 0..<200 {
@@ -319,7 +398,7 @@ extension ForwardedFilesOwnershipTests {
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
     let previewID = try await openedPreview(in: runtime.workspaceTabStore).id
-    let searchesBefore = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
+    let searchesBefore = await indexOpens(ssh).count
 
     await ssh.simulateClosedConnection()
     try await waitForFiles {
@@ -335,7 +414,7 @@ extension ForwardedFilesOwnershipTests {
       XCTAssertEqual(palette.flatRows.map(\.subtitle), [], "\(pane)")
       XCTAssertEqual(palette.renderModel.feedback, Self.unavailableNote, "\(pane)")
     }
-    let searchesAfter = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
+    let searchesAfter = await indexOpens(ssh).count
     XCTAssertEqual(searchesAfter, searchesBefore, "an ended session must not be searched")
   }
 
@@ -354,7 +433,7 @@ extension ForwardedFilesOwnershipTests {
       } == true
     }
     let previewID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
-    let searchesBefore = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
+    let searchesBefore = await indexOpens(ssh).count
 
     await ssh.simulateClosedConnection()
     try await waitForFiles {
@@ -367,10 +446,10 @@ extension ForwardedFilesOwnershipTests {
       XCTAssertEqual(palette.flatRows.map(\.subtitle), [], "\(pane)")
       XCTAssertEqual(palette.renderModel.feedback, Self.unavailableNote, "\(pane)")
     }
-    let searchesAfter = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
+    let searchesAfter = await indexOpens(ssh).count
     XCTAssertEqual(searchesAfter, searchesBefore, "an ended session must not be searched")
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"), "never the owner's disk")
+    XCTAssertFalse(ownerRequests.contains("files.index.open"), "never the owner's disk")
   }
 
   /// The state after `file_preview.refresh` recovered a preview to another SSH pane: the preview
@@ -446,8 +525,8 @@ extension ForwardedFilesOwnershipTests {
     await searchFiles("notes", in: runtime.commandPaletteController, context: context)
 
     XCTAssertEqual(runtime.commandPaletteController.flatRows.map(\.subtitle), ["/repo/notes.txt"])
-    let searches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
-    XCTAssertEqual(searches, ["fs.search:/repo"])
+    let searches = await indexOpens(ssh)
+    XCTAssertEqual(searches, ["open:/repo"])
   }
 
   func testViewerPaletteAndPreviewReadThroughASourceInAnotherTab() async throws {
@@ -473,10 +552,11 @@ extension ForwardedFilesOwnershipTests {
 
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
     let helperRequests = await ssh.fileRequests
-    XCTAssertEqual(helperRequests.filter { $0.hasPrefix("fs.search:") }, ["fs.search:/repo"])
+    let opens = await indexOpens(ssh)
+    XCTAssertEqual(opens, ["open:/repo"])
     XCTAssertTrue(helperRequests.contains("fs.read:/repo/notes.txt"))
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"), "never the owner's disk")
+    XCTAssertFalse(ownerRequests.contains("files.index.open"), "never the owner's disk")
   }
 
   // MARK: The preview of a picked result holds the keyboard on the Mac that picked it

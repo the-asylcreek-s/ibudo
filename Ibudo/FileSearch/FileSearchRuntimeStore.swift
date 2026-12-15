@@ -3,7 +3,6 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
-import IbudoStorage
 import Observation
 
 @MainActor
@@ -11,24 +10,24 @@ import Observation
 final class FileSearchRuntimeStore {
   private var models: [WorkspaceTabID: FileSearchRuntimeModel] = [:]
   @ObservationIgnored private let snapshotReconciler: FileSearchSnapshotReconciler
-  @ObservationIgnored private let markStoredStale: FileSearchRuntimeStaleMarker
-  @ObservationIgnored private let searchRecords: FileSearchRuntimeCachedSearcher
+  @ObservationIgnored private let retained = FileSearchRetainedIndexes()
+  @ObservationIgnored private let searchMirror: FileSearchRuntimeCachedSearcher
   @ObservationIgnored private let recordActivity: FileSearchRuntimeActivityRecorder?
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private var selectedWorkspaceTabID: WorkspaceTabID?
   @ObservationIgnored private var searchTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
-  @ObservationIgnored private var staleMarkerTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
-  @ObservationIgnored private var watchRebuildTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
-  @ObservationIgnored private var nextWatchRebuildAt: [WorkspaceTabID: ContinuousClock.Instant] = [:]
-  static var defaultWatchRebuildMinimumCooldownForTesting: Duration?
-  @ObservationIgnored var watchRebuildMinimumCooldown: Duration =
-    FileSearchRuntimeStore.defaultWatchRebuildMinimumCooldownForTesting ?? .seconds(1)
-  @ObservationIgnored private var isLocalWorkspaceDisplayed = true
-  @ObservationIgnored private var deferredWatchChange: (scope: LocalFileWatchScope, reason: String)?
+  @ObservationIgnored private let feedChanges: FileSearchRuntimeFeedFetcher?
+  /// The server's change reports for each tab's published index, which keep its mirror current.
+  @ObservationIgnored private var feeds: [WorkspaceTabID: FileSearchIndexFeed] = [:]
   @ObservationIgnored private var activeSearches: [WorkspaceTabID: FileSearchRequestIdentity] = [:]
-  /// Roots whose index was asked for. Reconcile only loads the stored snapshot; a scan, and the
+  /// Tabs whose Files panel is showing, where the panel's query is on screen and worth keeping fresh.
+  @ObservationIgnored private var filesPanelOpenTabs: Set<WorkspaceTabID> = []
+  /// Tabs whose panel query missed deltas while the panel was hidden; it runs again on the next show.
+  @ObservationIgnored private var staleQueryTabs: Set<WorkspaceTabID> = []
+  /// Roots whose index was asked for. Reconcile only loads the retained snapshot; a scan, and the
   /// rebuilds that follow file changes, start only for these roots.
-  @ObservationIgnored private var wantedRoots: Set<WantedRoot> = []
+  @ObservationIgnored private var rootIndexes: [WantedRoot: FileSearchRootIndex] = [:]
+  @ObservationIgnored private var indexHosts: [WorkspaceTabID: LocalIndexHost] = [:]
 
   private struct WantedRoot: Hashable {
     let workspaceTabID: WorkspaceTabID
@@ -43,91 +42,25 @@ final class FileSearchRuntimeStore {
   }
 
   init(
-    indexStore: FileSearchIndexStore,
     rebuildIndex: @escaping FileSearchRuntimeIndexer,
-    searchRecords overrideSearchRecords: FileSearchRuntimeCachedSearcher? = nil,
+    feedChanges: FileSearchRuntimeFeedFetcher? = nil,
+    searchMirror: FileSearchRuntimeCachedSearcher? = nil,
     recordActivity: FileSearchRuntimeActivityRecorder? = nil,
-    traceRecorder: RuntimeTraceRecorder?
+    traceRecorder: RuntimeTraceRecorder? = nil,
+    loadSnapshot: FileSearchRuntimeSnapshotLoader? = nil
   ) {
-    let loadSnapshot: FileSearchRuntimeSnapshotLoader = { rootContext, limit in
-      if let snapshot = try indexStore.latestSnapshotForRootScope(
-        rootContext: rootContext, limit: limit)
-      {
-        return snapshot
-      }
-      let root = try FileSearchRootIdentity(
-        workspaceID: rootContext.workspaceID,
-        workspaceTabID: rootContext.workspaceTabID,
-        rootPath: rootContext.rootPath,
-        sourcePaneContentID: rootContext.sourcePaneContentID,
-        rootGeneration: rootContext.contextGeneration
-      )
-      return try indexStore.recordsForRoot(root: root, limit: limit)
-    }
-    let writeStatus: FileSearchRuntimeStatusWriter = { root, status in
-      try indexStore.upsertRootStatus(
-        root: root,
-        status: status,
-        generation: root.indexGeneration,
-        contentRevision: root.contentRevision
-      )
-    }
-    let replaceRecords: FileSearchRuntimeRecordReplacer = { root, records in
-      try Task.checkCancellation()
-      try indexStore.replaceRecords(root: root, generation: root.indexGeneration, records: records)
-    }
+    let retained = retained
     self.snapshotReconciler = FileSearchSnapshotReconciler(
-      loadSnapshot: loadSnapshot,
-      writeStatus: writeStatus,
-      replaceRecords: replaceRecords,
-      statusWriteWillEnterGate: { _, _ in },
-      recordReplaceWillEnterGate: { _, _ in },
-      rootInvalidationWillEnterGate: { _ in },
-      clearRoot: { root in try indexStore.clearRootScope(root: root) },
+      loadSnapshot: { rootContext in
+        if let snapshot = await loadSnapshot?(rootContext) { return snapshot }
+        return retained.snapshot(for: rootContext)
+      },
       rebuildIndex: rebuildIndex,
       traceRecorder: traceRecorder
     )
-    self.markStoredStale = { root, reason in try indexStore.markStale(root: root, reason: reason) }
-    self.searchRecords =
-      overrideSearchRecords ?? { records, root, query, limit in
-        try await FileSearchQueryService().query(
-          records: records, root: root, query: query, limit: limit)
-      }
-    self.recordActivity = recordActivity
-    self.traceRecorder = traceRecorder
-  }
-
-  init(
-    loadSnapshot: @escaping FileSearchRuntimeSnapshotLoader,
-    writeStatus: @escaping FileSearchRuntimeStatusWriter = { _, _ in },
-    replaceRecords: @escaping FileSearchRuntimeRecordReplacer = { _, _ in },
-    statusWriteWillEnterGate: @escaping FileSearchRuntimeStatusWriteGateObserver = { _, _ in },
-    recordReplaceWillEnterGate: @escaping FileSearchRuntimeRecordReplaceGateObserver = { _, _ in },
-    rootInvalidationWillEnterGate: @escaping FileSearchRuntimeRootInvalidationGateObserver = { _ in
-    },
-    clearRoot: @escaping FileSearchRuntimeRootClearer = { _ in },
-    markStoredStale: @escaping FileSearchRuntimeStaleMarker = { _, _ in },
-    rebuildIndex: @escaping FileSearchRuntimeIndexer,
-    searchRecords: @escaping FileSearchRuntimeCachedSearcher = { records, root, query, limit in
-      try await FileSearchQueryService().query(
-        records: records, root: root, query: query, limit: limit)
-    },
-    recordActivity: FileSearchRuntimeActivityRecorder? = nil,
-    traceRecorder: RuntimeTraceRecorder? = nil
-  ) {
-    self.snapshotReconciler = FileSearchSnapshotReconciler(
-      loadSnapshot: loadSnapshot,
-      writeStatus: writeStatus,
-      replaceRecords: replaceRecords,
-      statusWriteWillEnterGate: statusWriteWillEnterGate,
-      recordReplaceWillEnterGate: recordReplaceWillEnterGate,
-      rootInvalidationWillEnterGate: rootInvalidationWillEnterGate,
-      clearRoot: clearRoot,
-      rebuildIndex: rebuildIndex,
-      traceRecorder: traceRecorder
-    )
-    self.markStoredStale = markStoredStale
-    self.searchRecords = searchRecords
+    self.searchMirror =
+      searchMirror ?? { mirror, _, query, limit in try await mirror.query(query, limit: limit) }
+    self.feedChanges = feedChanges
     self.recordActivity = recordActivity
     self.traceRecorder = traceRecorder
   }
@@ -154,24 +87,17 @@ final class FileSearchRuntimeStore {
     !activePresentationWorkIdentities(for: tabID).isEmpty
   }
 
-  func currentRootSearchCandidates(
-    for tabID: WorkspaceTabID,
-    matching rawQuery: String,
-    limit: Int = FileSearchPolicy.defaultQueryLimit
-  ) async -> (root: FileSearchRootIdentity, records: [FileSearchRecord])? {
-    guard let model = models[tabID], let root = model.rootIdentity else {
-      return nil
-    }
-    return (root, await model.rootSearchCandidateRecords(matching: rawQuery, limit: limit))
-  }
-
+  /// What a palette search needs: the mirror to rank in, and the revision to tell a stale answer.
   func currentRootSearchSnapshot(
     for tabID: WorkspaceTabID
-  ) -> (root: FileSearchRootIdentity, records: [FileSearchRecord], status: FileSearchIndexStatus)? {
+  ) -> (
+    root: FileSearchRootIdentity, mirror: FileSearchMirror, revision: Int, recordCount: Int,
+    status: FileSearchIndexStatus
+  )? {
     guard let model = models[tabID], let root = model.rootIdentity else {
       return nil
     }
-    return (root, model.rootSearchCandidateRecordSnapshot(), model.status)
+    return (root, model.mirror, model.mirrorRevision, model.recordCount, model.status)
   }
 
   func reconcileSelectedTab(
@@ -200,9 +126,9 @@ final class FileSearchRuntimeStore {
     }
     select(workspaceTabID)
     let model = model(workspaceID: workspaceID, workspaceTabID: workspaceTabID)
+    trackFilesPanel(context.activePanelMode == .files, tabID: workspaceTabID, model: model)
     guard let rootContext = fileTreePanelState?.rootContext, !rootContext.isRemote else {
-      let previousRoot = model.rootIdentity
-      cancelWork(for: workspaceTabID, invalidating: previousRoot)
+      cancelWork(for: workspaceTabID)
       snapshotReconciler.clearSelectedTarget()
       model.markUnavailable(
         unavailableReason(from: context, panelState: fileTreePanelState),
@@ -216,7 +142,7 @@ final class FileSearchRuntimeStore {
     let targetActivated =
       !model.isRootActive || previousRoot?.matches(rootContext: rootContext) != true
     if let previousRoot, !previousRoot.matches(rootContext: rootContext) {
-      cancelWork(for: workspaceTabID, invalidating: previousRoot)
+      cancelWork(for: workspaceTabID)
     }
     let preparation = snapshotReconciler.prepare(
       rootContext: rootContext,
@@ -232,7 +158,7 @@ final class FileSearchRuntimeStore {
       activatedRoot = try model.retarget(rootContext: rootContext)
     } catch {
       snapshotReconciler.failActivation(pendingLoad, error: error)
-      cancelWork(for: workspaceTabID, invalidating: previousRoot)
+      cancelWork(for: workspaceTabID)
       model.markUnavailable(
         .invalidPath, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
       trace("file.search.root_unavailable", root: nil, status: .failed)
@@ -246,11 +172,6 @@ final class FileSearchRuntimeStore {
       acceptsActivatedRoot: { model.accepts(activatedRoot) }
     )
     switch loadResult {
-    case .failed(let root):
-      model.publishStored(
-        root: root, status: .unavailable(.storageUnavailable), records: [])
-      trace("file.search.index_failed", root: root, status: .failed)
-      return
     case .stale(let root):
       trace("file.search.result_stale_discarded", root: root, status: .succeeded)
       return
@@ -271,7 +192,7 @@ final class FileSearchRuntimeStore {
       {
         searchCurrentRootIfInactive(tabID: workspaceTabID, root: root, query: model.query)
       }
-      if wantedRoots.contains(WantedRoot(root)) {
+      if isIndexWanted(root) {
         if returnedFromInactiveRoot || snapshotReconciler.shouldRebuild(status: snapshot.status) {
           enqueueRebuildKeepingStaleRecords(root: root, model: model, reason: "reconcile")
         }
@@ -286,27 +207,38 @@ final class FileSearchRuntimeStore {
   /// that status alone does not mean an index is coming.
   func isIndexWanted(tabID: WorkspaceTabID) -> Bool {
     guard let root = models[tabID]?.rootIdentity else { return false }
-    return wantedRoots.contains(WantedRoot(root))
+    return isIndexWanted(root)
   }
 
-  /// Asks for the selected tab's index: a search needs it. Only the first request for a root
-  /// scans; later ones are left to reconcile and the file watcher. A repeat scan on every search
-  /// would loop for a root that stays unavailable: each scan changes the status, which refreshes
-  /// the palette, which searches again.
-  func requestIndex(tabID: WorkspaceTabID) {
+  private func isIndexWanted(_ root: FileSearchRootIdentity) -> Bool {
+    rootIndexes[WantedRoot(root)]?.isWanted == true
+  }
+
+  private func rootIndex(for root: FileSearchRootIdentity) -> FileSearchRootIndex {
+    let key = WantedRoot(root)
+    if let existing = rootIndexes[key] { return existing }
+    let index = FileSearchRootIndex(host: indexHost(for: root.workspaceTabID))
+    rootIndexes[key] = index
+    return index
+  }
+
+  private func indexHost(for tabID: WorkspaceTabID) -> LocalIndexHost {
+    let host = indexHosts[tabID] ?? LocalIndexHost(store: self, tabID: tabID)
+    indexHosts[tabID] = host
+    return host
+  }
+
+  /// Asks for the selected tab's index: a search needs it. The first request builds it; after that
+  /// the server's delta feed keeps it current, and a new palette session rescans only an index that
+  /// failed or that has no feed. A repeat scan on every search would loop for a root that stays
+  /// unavailable: each scan changes the status, which refreshes the palette, which searches again.
+  func requestIndex(tabID: WorkspaceTabID, paletteSessionID: Int? = nil) {
     guard selectedWorkspaceTabID == tabID, let model = models[tabID], model.isRootActive,
       let root = model.rootIdentity
     else {
       return
     }
-    // Reconcile starts the scan itself once the snapshot is published.
-    guard wantedRoots.insert(WantedRoot(root)).inserted,
-      !snapshotReconciler.isLoading(tabID: tabID),
-      snapshotReconciler.shouldRebuild(status: model.status)
-    else {
-      return
-    }
-    enqueueRebuildKeepingStaleRecords(root: root, model: model, reason: "requested")
+    rootIndex(for: root).request(paletteSessionID: paletteSessionID)
   }
 
   private func enqueueRebuildKeepingStaleRecords(
@@ -316,7 +248,7 @@ final class FileSearchRuntimeStore {
       return
     }
     let preservingRoot: FileSearchRootIdentity?
-    if case .stale = model.status, !model.records.isEmpty {
+    if case .stale = model.status, model.recordCount > 0 {
       preservingRoot = root
     } else {
       preservingRoot = nil
@@ -345,11 +277,10 @@ final class FileSearchRuntimeStore {
       searchTasks[tabID] = nil
       return
     }
-    let records = model.records
     let status = model.status
     activeSearches[tabID] = requestIdentity
     trace("file.search.query_started", root: root, status: .succeeded)
-    searchTasks[tabID] = Task { [searchRecords, weak self] in
+    searchTasks[tabID] = Task { [searchMirror, weak self] in
       defer {
         Task { @MainActor [weak self] in
           if self?.activeSearches[tabID] == requestIdentity {
@@ -359,13 +290,20 @@ final class FileSearchRuntimeStore {
         }
       }
       do {
-        let result = try await searchRecords(records, root, query, query.limit)
-        guard !Task.isCancelled else {
-          return
-        }
+        // A snapshot published mid-query makes the answer stale; ask again.
+        var result: FileSearchMirrorResult
+        var revisionAtStart: Int?
+        repeat {
+          guard let model = self?.models[tabID] else { return }
+          let mirror = await model.settledMirror()
+          revisionAtStart = model.mirrorRevision
+          result = try await searchMirror(mirror, root, query, query.limit)
+          guard !Task.isCancelled else {
+            return
+          }
+        } while self?.models[tabID]?.mirrorRevision != revisionAtStart
         await MainActor.run {
           guard
-            result.root == requestIdentity.rootIdentity,
             self?.models[tabID]?.applySearchResult(
               requestIdentity: requestIdentity,
               query: result.query,
@@ -402,12 +340,7 @@ final class FileSearchRuntimeStore {
     }
   }
 
-  func retryFailedActiveRoot(
-    rootContext: FileTreeRootContext,
-    context: ActionContextSnapshot? = nil,
-    fileTreePanelState: FileTreePanelState? = nil,
-    liveTabIDs: Set<WorkspaceTabID> = []
-  ) {
+  func retryFailedActiveRoot(rootContext: FileTreeRootContext) {
     let tabID = rootContext.workspaceTabID
     guard
       selectedWorkspaceTabID == tabID,
@@ -418,11 +351,7 @@ final class FileSearchRuntimeStore {
       return
     }
     if case .failed(let reason, _) = model.status, reason == .failedQuery {
-      _ = model.applyIndexResult(
-        root: root,
-        status: .ready(.init(indexedCount: model.records.count)),
-        records: model.records
-      )
+      _ = model.markQueryRecovered(root: root)
       searchCurrentRootIfInactive(
         tabID: tabID,
         root: root,
@@ -432,24 +361,9 @@ final class FileSearchRuntimeStore {
       return
     }
     if case .failed = model.status {
-      wantedRoots.insert(WantedRoot(root))
+      rootIndex(for: root).want()
       enqueueRebuild(root: root, reason: "file_tree_refresh_retry")
       return
-    }
-    guard model.status == .unavailable(.storageUnavailable),
-      let context,
-      let fileTreePanelState,
-      !liveTabIDs.isEmpty
-    else {
-      return
-    }
-    Task { @MainActor [weak self] in
-      await self?.reconcileSelectedTab(
-        context: context,
-        fileTreePanelState: fileTreePanelState,
-        liveTabIDs: liveTabIDs,
-        revalidateActiveQueryAfterSnapshot: true
-      )
     }
   }
 
@@ -500,7 +414,7 @@ final class FileSearchRuntimeStore {
       root: root,
       context: context
     )
-    wantedRoots.insert(WantedRoot(root))
+    rootIndex(for: root).want()
     enqueueRebuild(
       root: root,
       reason: "user_invoked",
@@ -532,52 +446,25 @@ final class FileSearchRuntimeStore {
       context: context
     )
     trace("file.search.reset_started", root: root, status: .succeeded)
-    do {
-      try snapshotReconciler.resetStorage(for: root)
-      cancelWork(for: root.workspaceTabID, invalidating: root)
-      _ = models[root.workspaceTabID]?.clearIndex(root: root)
-      trace("file.search.reset_completed", root: root, status: .succeeded)
-      recordDiagnosticActivity(
-        eventType: "file_search.reset.succeeded",
-        severity: .success,
-        status: .succeeded,
-        summary: "File search reset completed",
-        actionID: actionID,
-        root: root,
-        context: context
-      )
-      return .succeeded
-    } catch {
-      trace("file.search.reset_failed", root: root, status: .failed)
-      recordDiagnosticActivity(
-        eventType: "file_search.reset.failed",
-        severity: .error,
-        status: .failed,
-        summary: "File search reset failed",
-        message: error.localizedDescription,
-        actionID: actionID,
-        diagnosticCode: "file_search_reset_failed",
-        root: root,
-        context: context
-      )
-      return .failed(
-        FileSearchDiagnosticActionHandlers.failure(
-          actionID,
-          "File search reset failed.",
-          "file_search_reset_failed"
-        ))
-    }
+    retained.remove(tabID: root.workspaceTabID)
+    cancelWork(for: root.workspaceTabID)
+    _ = models[root.workspaceTabID]?.clearIndex(root: root)
+    trace("file.search.reset_completed", root: root, status: .succeeded)
+    recordDiagnosticActivity(
+      eventType: "file_search.reset.succeeded",
+      severity: .success,
+      status: .succeeded,
+      summary: "File search reset completed",
+      actionID: actionID,
+      root: root,
+      context: context
+    )
+    return .succeeded
   }
 
-  func setLocalWorkspaceDisplayed(_ displayed: Bool) {
-    isLocalWorkspaceDisplayed = displayed
-    if displayed, let change = deferredWatchChange {
-      deferredWatchChange = nil
-      markActiveRootStaleAndRebuild(scope: change.scope, reason: change.reason)
-    }
-  }
-
-  func markActiveRootStaleAndRebuild(scope: LocalFileWatchScope, reason: String) {
+  /// A file under the tab's root changed. A root with an index hears of it from the feed; one with
+  /// only a loaded snapshot must stop counting it as current.
+  func noteActiveRootChange(scope: LocalFileWatchScope) {
     guard
       case .treeRoot(let treeScope) = scope,
       selectedWorkspaceTabID == treeScope.workspaceTabID,
@@ -590,45 +477,7 @@ final class FileSearchRuntimeStore {
     else {
       return
     }
-    guard isLocalWorkspaceDisplayed else {
-      deferredWatchChange = (scope, reason)
-      return
-    }
-    let tabID = treeScope.workspaceTabID
-    guard wantedRoots.contains(WantedRoot(current)) else {
-      markUnwantedRootStale(model: model, current: current, reason: reason)
-      return
-    }
-    guard watchRebuildTasks[tabID] == nil else { return }
-    let rebuild = snapshotReconciler.activeRebuildTask(for: tabID)
-    if rebuild != nil || nextWatchRebuildAt[tabID, default: .now] > .now {
-      watchRebuildTasks[tabID] = Task { [weak self] in
-        await rebuild?.value
-        if let deadline = self?.nextWatchRebuildAt[tabID] {
-          try? await ContinuousClock().sleep(until: deadline)
-        }
-        guard !Task.isCancelled, let self else { return }
-        watchRebuildTasks[tabID] = nil
-        markActiveRootStaleAndRebuild(scope: scope, reason: reason)
-      }
-      return
-    }
-    guard let nextRoot = model.nextIndexRoot() else { return }
-    staleMarkerTasks[tabID]?.cancel()
-    staleMarkerTasks[tabID] = Task { [markStoredStale] in
-      try? await markStoredStale(current, reason)
-    }
-    let preservePublishedIndex =
-      snapshotReconciler.isSearchableStatus(model.status) || !model.records.isEmpty
-    if !preservePublishedIndex {
-      let summary = snapshotReconciler.summary(model.status, count: model.records.count)
-      model.markActiveRootStale(root: nextRoot, summary: summary)
-    }
-    snapshotReconciler.clearLoadingState(for: tabID)
-    snapshotReconciler.invalidateStorage(for: current)
-    trace("file.search.index_stale_marked", root: nextRoot, status: .succeeded)
-    enqueueRebuild(
-      root: nextRoot, reason: reason, preservingRoot: preservePublishedIndex ? current : nil)
+    rootIndex(for: current).noteChange()
   }
 
   /// Nothing asked for this root's index, so there is nothing to rebuild. A loaded snapshot must
@@ -644,24 +493,23 @@ final class FileSearchRuntimeStore {
     }
     guard let nextRoot = model.nextIndexRoot() else { return }
     let tabID = current.workspaceTabID
-    staleMarkerTasks[tabID]?.cancel()
-    staleMarkerTasks[tabID] = Task { [markStoredStale] in
-      try? await markStoredStale(current, reason)
-    }
+    retained.markStale(root: current)
     model.markActiveRootStale(
       root: nextRoot,
-      summary: snapshotReconciler.summary(model.status, count: model.records.count))
+      summary: snapshotReconciler.summary(model.status, count: model.recordCount))
     snapshotReconciler.clearLoadingState(for: tabID)
-    snapshotReconciler.invalidateStorage(for: current)
     trace("file.search.index_stale_marked", root: nextRoot, status: .succeeded)
   }
 
   func stop() {
-    wantedRoots = []
+    rootIndexes = [:]
+    indexHosts = [:]
     cancelAll()
-    deferredWatchChange = nil
     selectedWorkspaceTabID = nil
+    filesPanelOpenTabs = []
+    staleQueryTabs = []
     snapshotReconciler.stop()
+    retained.removeAll()
     activeSearches = [:]
     for model in models.values {
       model.close()
@@ -713,15 +561,12 @@ final class FileSearchRuntimeStore {
     }
     let root: FileSearchRootIdentity
     if preservingRoot == nil || preservingRoot == requestedRoot {
-      watchRebuildTasks[tabID]?.cancel()
-      watchRebuildTasks[tabID] = nil
       // An explicit rebuild can replace the watch scan at its already reserved generation.
       root = model.retarget(
         rootIdentity: snapshotReconciler.activeRebuildRoot(for: tabID) ?? requestedRoot)
     } else {
       root = requestedRoot
     }
-    let startedAt = ContinuousClock.now
     let rebuild = snapshotReconciler.prepareRebuild(
       root: root,
       actionID: userActionID,
@@ -729,13 +574,12 @@ final class FileSearchRuntimeStore {
     )
     if preservingRoot == nil { model.markQueued(root: root) }
     trace("file.search.index_queued", root: root, status: .succeeded)
-    let activeRebuild = snapshotReconciler.activateStorage(for: rebuild)
     let state = FileSearchRebuildStateContext(
       acceptsActiveRoot: { [self] root in acceptsActiveRoot(preservingRoot ?? root) },
       markIndexing: { [model] root in
         if preservingRoot == nil { model.markIndexing(root: root) }
       },
-      applyIndexResult: { [self] root, status, records in
+      applyIndexResult: { [self] root, status, records, feed in
         guard acceptsActiveRoot(preservingRoot ?? root) else {
           return nil
         }
@@ -748,7 +592,10 @@ final class FileSearchRuntimeStore {
           }
           _ = model.retarget(rootIdentity: root)
         }
-        _ = model.applyIndexResult(root: root, status: status, records: records)
+        if model.applyIndexResult(root: root, status: status, records: records) {
+          retained.retain(root: root, status: status, records: records)
+          follow(root: root, status: status, feed: feed)
+        }
         return FileSearchRebuildAppliedState(query: model.query)
       },
       trace: { [self] name, root, status in trace(name, root: root, status: status) },
@@ -773,14 +620,69 @@ final class FileSearchRuntimeStore {
           tabID: tabID, query: query, preservingAcceptedPresentation: preservingRoot != nil)
       },
       finishRebuild: { [weak self] root, token in
-        guard let self, snapshotReconciler.finishRebuild(root: root, token: token) else {
-          return
-        }
-        let completedAt = ContinuousClock.now
-        nextWatchRebuildAt[tabID] = completedAt + max(watchRebuildMinimumCooldown, (completedAt - startedAt) * 10)
+        _ = self?.snapshotReconciler.finishRebuild(root: root, token: token)
       }
     )
-    snapshotReconciler.startRebuild(activeRebuild, state: state)
+    snapshotReconciler.startRebuild(rebuild, state: state)
+  }
+
+  /// Starts following the server's change reports for a published index, or stops following when
+  /// the result has none (a root the server scans once and does not watch).
+  private func follow(
+    root: FileSearchRootIdentity, status: FileSearchIndexStatus, feed: FileSearchIndexFeedToken?
+  ) {
+    let tabID = root.workspaceTabID
+    feeds[tabID]?.cancel()
+    feeds[tabID] = nil
+    guard let feed, let feedChanges, snapshotReconciler.isSearchableStatus(status) else { return }
+    let limited = status.completedSummary?.limitReasons ?? []
+    feeds[tabID] = FileSearchIndexFeed(
+      token: feed, limited: limited,
+      fetch: { token in try await feedChanges(root, token) },
+      apply: { [weak self] delta, limited in
+        self?.applyFeedDelta(root: root, delta: delta, limited: limited)
+      },
+      reset: { [weak self] in self?.feedDidReset(root: root) })
+  }
+
+  private func applyFeedDelta(
+    root: FileSearchRootIdentity, delta: FileSearchDelta, limited: Set<FileSearchLimitReason>
+  ) {
+    let tabID = root.workspaceTabID
+    guard selectedWorkspaceTabID == tabID, let model = models[tabID],
+      model.applyDelta(delta, limited: limited, scope: root), let current = model.rootIdentity
+    else { return }
+    // The retained snapshot predates the delta; a tab switched back to rebuilds from the server.
+    retained.markStale(root: current)
+    trace("file.search.index_delta_applied", root: current, status: .succeeded)
+    // The palette ranks in the mirror itself and refreshes when its revision moves. Only the Files
+    // panel's own query needs a re-run, and only while the panel shows it.
+    guard !model.query.normalizedText.isEmpty else { return }
+    if filesPanelOpenTabs.contains(tabID) {
+      searchCurrentRoot(tabID: tabID, query: model.query, preservingAcceptedPresentation: true)
+    } else {
+      staleQueryTabs.insert(tabID)
+    }
+  }
+
+  private func trackFilesPanel(_ isOpen: Bool, tabID: WorkspaceTabID, model: FileSearchRuntimeModel) {
+    guard isOpen else {
+      filesPanelOpenTabs.remove(tabID)
+      return
+    }
+    filesPanelOpenTabs.insert(tabID)
+    if staleQueryTabs.remove(tabID) != nil, !model.query.normalizedText.isEmpty {
+      searchCurrentRoot(tabID: tabID, query: model.query, preservingAcceptedPresentation: true)
+    }
+  }
+
+  /// The server cannot continue the feed: it restarted or dropped the index, or the change was too
+  /// big. The published index keeps serving while a new snapshot is read.
+  private func feedDidReset(root: FileSearchRootIdentity) {
+    let tabID = root.workspaceTabID
+    feeds[tabID] = nil
+    guard selectedWorkspaceTabID == tabID, models[tabID]?.rootIdentity != nil else { return }
+    _ = indexHost(for: tabID).rebuildStale(reason: "feed_reset")
   }
 
   private func currentRoot(for targetRootPath: String) -> FileSearchRootIdentity? {
@@ -867,7 +769,11 @@ final class FileSearchRuntimeStore {
       models[tabID]?.close()
       models[tabID] = nil
     }
-    wantedRoots = wantedRoots.filter { liveTabIDs.contains($0.workspaceTabID) }
+    for key in rootIndexes.keys where !liveTabIDs.contains(key.workspaceTabID) {
+      rootIndexes[key] = nil
+    }
+    indexHosts = indexHosts.filter { liveTabIDs.contains($0.key) }
+    retained.prune(liveTabIDs: liveTabIDs)
     if let selectedWorkspaceTabID, !liveTabIDs.contains(selectedWorkspaceTabID) {
       self.selectedWorkspaceTabID = nil
       snapshotReconciler.clearSelectedTarget()
@@ -876,9 +782,8 @@ final class FileSearchRuntimeStore {
 
   private func cancelAll() {
     for tabID in Set(searchTasks.keys)
-      .union(staleMarkerTasks.keys)
-      .union(watchRebuildTasks.keys)
-      .union(nextWatchRebuildAt.keys)
+      .union(feeds.keys)
+      .union(rootIndexes.keys.map(\.workspaceTabID))
       .union(activeSearches.keys)
       .union(snapshotReconciler.activeTabIDs)
     {
@@ -886,18 +791,13 @@ final class FileSearchRuntimeStore {
     }
   }
 
-  private func cancelWork(
-    for tabID: WorkspaceTabID, invalidating root: FileSearchRootIdentity? = nil
-  ) {
-    snapshotReconciler.cancel(tabID: tabID, invalidating: root ?? models[tabID]?.rootIdentity)
+  private func cancelWork(for tabID: WorkspaceTabID) {
+    snapshotReconciler.cancel(tabID: tabID)
     activeSearches[tabID] = nil
     searchTasks[tabID]?.cancel()
     searchTasks[tabID] = nil
-    staleMarkerTasks[tabID]?.cancel()
-    staleMarkerTasks[tabID] = nil
-    watchRebuildTasks[tabID]?.cancel()
-    watchRebuildTasks[tabID] = nil
-    nextWatchRebuildAt[tabID] = nil
+    feeds[tabID]?.cancel()
+    feeds[tabID] = nil
   }
 
   /// Like the Files panel, only the focused pane decides; the last terminal is not borrowed.
@@ -965,5 +865,72 @@ final class FileSearchRuntimeStore {
           "root_path": .string(FileSearchDiagnostics.displayPath(root.rootPath)),
         ]
       ))
+  }
+}
+
+extension FileSearchRuntimeStore {
+  /// The local side of a root index: paths come from the disk scan, changes from the file watcher.
+  @MainActor
+  fileprivate final class LocalIndexHost: FileSearchIndexHost {
+    private weak var store: FileSearchRuntimeStore?
+    private let tabID: WorkspaceTabID
+
+    init(store: FileSearchRuntimeStore, tabID: WorkspaceTabID) {
+      self.store = store
+      self.tabID = tabID
+    }
+
+    var indexStatus: FileSearchIndexStatus { store?.models[tabID]?.status ?? .idle }
+
+    var reportsChanges: Bool { store?.feeds[tabID]?.isLive == true }
+
+    var inFlightRebuild: Task<Void, Never>? { store?.snapshotReconciler.activeRebuildTask(for: tabID) }
+
+    func markIndexStale() {
+      guard let store, let model = store.models[tabID], let current = model.rootIdentity else { return }
+      store.markUnwantedRootStale(model: model, current: current, reason: "watch")
+    }
+
+    func startRebuild() -> Task<Void, Never>? {
+      guard let store, store.selectedWorkspaceTabID == tabID, let model = store.models[tabID],
+        model.isRootActive, let root = model.rootIdentity
+      else { return nil }
+      // Reconcile starts the scan itself once the snapshot is published.
+      guard !store.snapshotReconciler.isLoading(tabID: tabID),
+        store.snapshotReconciler.shouldRebuild(status: model.status)
+      else { return inFlightRebuild }
+      store.enqueueRebuildKeepingStaleRecords(root: root, model: model, reason: "requested")
+      return inFlightRebuild
+    }
+
+    func rebuildStale() -> Task<Void, Never>? { rebuildStale(reason: "watch") }
+
+    func rebuildStale(reason: String) -> Task<Void, Never>? {
+      guard let store, store.selectedWorkspaceTabID == tabID,
+        let model = store.models[tabID], let current = model.rootIdentity,
+        let nextRoot = model.nextIndexRoot()
+      else { return nil }
+      store.retained.markStale(root: current)
+      let preservePublishedIndex =
+        store.snapshotReconciler.isSearchableStatus(model.status) || model.recordCount > 0
+      if !preservePublishedIndex {
+        let summary = store.snapshotReconciler.summary(model.status, count: model.recordCount)
+        model.markActiveRootStale(root: nextRoot, summary: summary)
+      }
+      store.snapshotReconciler.clearLoadingState(for: tabID)
+      store.trace("file.search.index_stale_marked", root: nextRoot, status: .succeeded)
+      store.enqueueRebuild(
+        root: nextRoot, reason: reason, preservingRoot: preservePublishedIndex ? current : nil)
+      return inFlightRebuild
+    }
+  }
+}
+
+extension FileSearchIndexStatus {
+  fileprivate var completedSummary: FileSearchIndexSummary? {
+    switch self {
+    case .ready(let summary), .limited(let summary), .stale(let summary): summary
+    default: nil
+    }
   }
 }

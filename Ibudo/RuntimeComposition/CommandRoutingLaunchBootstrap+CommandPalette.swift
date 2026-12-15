@@ -281,6 +281,7 @@ extension CommandRoutingLaunchBootstrap {
     let tmuxSource: TmuxRootSearchSource
     let branchCache = CommandPaletteGitBranchCache()
     let searchSources = CommandPaletteSearchSources()
+    let sshIndexes = SSHFileSearchIndexStore()
 
     init(
       inputs: CommandPaletteControllerInputs,
@@ -299,6 +300,9 @@ extension CommandRoutingLaunchBootstrap {
         }
       )
       tmuxSource = TmuxRootSearchSource()
+      // A followed SSH folder changed: the open palette ranks again, with no keystroke.
+      let reference = inputs.controllerReference
+      sshIndexes.onIndexChanged = { [weak reference] in reference?.controller?.refreshResultsIfOpen() }
     }
 
     func makeController() -> CommandPaletteController {
@@ -699,8 +703,8 @@ private final class GitBranchPaletteObservation {
       Task { @MainActor [self] in
         let source = gitSource()
         let currentValue = value(model: currentModel(source), source: source)
-        if !trackedValue.isOpen, currentValue.isOpen {
-          Task { await runtimeReference.runtime?.refreshGitForOpenPalette() }
+        if trackedValue.isOpen != currentValue.isOpen {
+          Task { await runtimeReference.runtime?.gitPaletteVisibilityChanged(isOpen: currentValue.isOpen) }
         }
         if trackedValue.isOpen,
           currentValue.isOpen,
@@ -757,7 +761,7 @@ final class FileSearchPaletteObservation {
     let capturedTabID: WorkspaceTabID?
     let modelID: ObjectIdentifier?
     let root: FileSearchRootIdentity?
-    let records: [FileSearchRecord]
+    let revision: Int?
     let isLimited: Bool
     let isAwaitingIndex: Bool
 
@@ -765,7 +769,7 @@ final class FileSearchPaletteObservation {
       capturedTabID != other.capturedTabID
         || modelID != other.modelID
         || root != other.root
-        || records != other.records
+        || revision != other.revision
         || isLimited != other.isLimited
         || isAwaitingIndex != other.isAwaitingIndex
     }
@@ -795,7 +799,7 @@ final class FileSearchPaletteObservation {
       _ = controller.openedContext
       let model = currentModel()
       _ = model?.rootIdentity
-      _ = model?.rootSearchCandidateRecordCache
+      _ = model?.mirrorRevision
       _ = model?.status
     } onChange: {
       Task { @MainActor [self] in
@@ -826,7 +830,7 @@ final class FileSearchPaletteObservation {
       capturedTabID: controller?.openedContext?.workspaceTab?.id,
       modelID: model.map(ObjectIdentifier.init),
       root: model?.rootIdentity,
-      records: model?.rootSearchCandidateRecordCache ?? [],
+      revision: model?.mirrorRevision,
       isLimited: model?.status.isLimited == true,
       isAwaitingIndex: model?.status.isAwaitingIndex == true
     )

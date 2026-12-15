@@ -86,7 +86,6 @@ public enum FileSearchUnavailableReason: String, Sendable, Codable, Equatable, H
   case unreadable
   case notDirectory
   case outsideRoot
-  case storageUnavailable
   case staleResult
 }
 

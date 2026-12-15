@@ -11,6 +11,24 @@ import UniformTypeIdentifiers
 extension FilesRuntimeServices {
   static var localFixture: Self { diskFixture(server: nil) }
 
+  /// `localFixture` with a change feed that never reports, as a server-backed index has: the index
+  /// counts as kept current, so a new palette session does not rescan it.
+  static var localFixtureWithFeed: Self {
+    let base = diskFixture(server: nil)
+    return Self(
+      preview: base.preview, tree: base.tree,
+      index: { request in
+        var result = await base.index(request)
+        result.feed = FileSearchIndexFeedToken(generation: "fixture", cursor: 0)
+        return result
+      },
+      watch: base.watch, server: nil,
+      indexChanges: { _, _ in
+        try await Task.sleep(for: .seconds(3600))
+        throw CancellationError()
+      })
+  }
+
   /// The services production assembles, with the owner's server attached for its own reads.
   static func serverBackedFixture(server: ServerFilesService) -> Self {
     diskFixture(server: server)

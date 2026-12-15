@@ -6,6 +6,8 @@ import IbudoCore
 public struct UnixServerServiceTransport: ServerServiceTransport {
   static let uploadRequestLimit = 2 * 1024 * 1024
   public static let responseLimit = 2 * 1024 * 1024 + 4096
+  /// The longest deadline one exchange may ask for; a longer one fails at once with `timeout`.
+  public static let maxTimeout: TimeInterval = 30
   public let socketPath: String
 
   public init(socketPath: String) {
@@ -35,7 +37,7 @@ public struct UnixServerServiceTransport: ServerServiceTransport {
     -> Data
   {
     guard request.count <= Self.uploadRequestLimit else { throw ServerServiceError.tooLarge }
-    guard timeout.isFinite, timeout > 0, timeout <= 30 else { throw ServerServiceError.timeout }
+    guard timeout.isFinite, timeout > 0, timeout <= Self.maxTimeout else { throw ServerServiceError.timeout }
     let deadline = ProcessInfo.processInfo.systemUptime + timeout
     let fd = try NativeDescriptorInheritance.withCreationOrFork {
       let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)

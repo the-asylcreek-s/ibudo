@@ -23,7 +23,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       filesServices: .localFixture, configuration: nil, database: clientDatabase,
       serverSessionPersistence: ServerSessionPersistence(
         service: .init(client: .init(transport: local), identity: local.identity),
-        revision: "viewer", owner: .local(clientDatabase: nil)),
+        revision: "viewer", owner: .local),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
     let sources = StreamSources()
     let runtime = RemoteServersRuntime(client: .init(transport: local)) { _, epoch in
@@ -92,7 +92,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     let viewerWriter = ServerSessionPersistence(
       service: ServerSessionService(client: localServer.client, identity: viewerIdentity),
       revision: "viewer",
-      owner: .local(clientDatabase: clientDatabase))
+      owner: .local)
     let viewer = try RuntimeLaunchBootstrap.runtime(
       localServer: localServer, filesServices: .localFixture, configuration: nil,
       database: clientDatabase, sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),

@@ -2,8 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoServices
-import IbudoStorage
+@testable import IbudoServices
 import XCTest
 
 private actor FileSearchRuntimeSuspensionGate {
@@ -41,30 +40,6 @@ private actor FileSearchRuntimeSuspensionGate {
     suspendedRootPaths.remove(rootPath)
     startedRootPaths.remove(rootPath)
     releaseWaiters.removeValue(forKey: rootPath)?.forEach { $0.resume() }
-  }
-}
-
-private final class FileSearchAsyncTestGate: @unchecked Sendable {
-  private let started = FileSearchAsyncTestSignal()
-  private let released = FileSearchAsyncTestSignal()
-  private let completed = FileSearchAsyncTestSignal()
-
-  func enter() async throws {
-    started.signal()
-    defer { completed.signal() }
-    try await released.wait()
-  }
-
-  func waitUntilStarted() async throws {
-    try await started.wait()
-  }
-
-  func release() {
-    released.signal()
-  }
-
-  func waitUntilCompleted() async throws {
-    try await completed.wait()
   }
 }
 
@@ -155,217 +130,46 @@ extension FileSearchRuntimeStore {
 }
 
 final class FileSearchRuntimeHarness: @unchecked Sendable {
-  var storedSnapshots: [String: FileSearchStoredSnapshot] = [:]
-  var storedSnapshotsByIdentity: [FileSearchRootIdentity: FileSearchStoredSnapshot] = [:]
+  var storedSnapshots: [String: FileSearchRetainedSnapshot] = [:]
+  var storedSnapshotsByIdentity: [FileSearchRootIdentity: FileSearchRetainedSnapshot] = [:]
   var rebuildResults: [String: LocalFileSearchIndexResult] = [:]
-  var searchResults: [String: FileSearchStoredResult] = [:]
-  var throwingSnapshotRoots: Set<String> = []
+  var searchResults: [String: FileSearchMirrorResult] = [:]
   var throwingSearchRoots: Set<String> = []
-  var throwingClearRoots: Set<String> = []
-  var delayReplaceBeforeWrite = false
-  var suspendReplaceAfterCancellationCheck = false
-  var suspendReplaceAfterWrite = false
-  var suspendReplaceBeforeGate = false
+  /// Set both to give the rebuilt index a change feed: the token the snapshot continues from, and
+  /// what each poll of the feed answers.
+  var rebuildFeed: FileSearchIndexFeedToken?
+  var feedChanges: FileSearchRuntimeFeedFetcher?
   private let scanDelayNanoseconds: UInt64
   private let searchDelayNanoseconds: UInt64
-  private let statusWriteDelayNanoseconds: UInt64
-  private let replaceDelayNanoseconds: UInt64
-  private let staleMarkDelayNanoseconds: UInt64
   private let lock = NSLock()
   private let snapshotLoadGate = FileSearchRuntimeSuspensionGate()
   private let searchGate = FileSearchRuntimeSuspensionGate()
   private let rebuildGate = FileSearchRuntimeSuspensionGate()
-  private let suspendedStatusWriteGate = FileSearchAsyncTestGate()
-  private let replacePostCancellationCheckSignal = FileSearchAsyncTestSignal()
-  private let replacePostWriteSignal = FileSearchAsyncTestSignal()
-  private let replaceCompletionSignal = FileSearchAsyncTestSignal()
-  private let rootInvalidationStartSignal = FileSearchAsyncTestSignal()
   private let resetStartSignal = FileSearchAsyncTestSignal()
   private let staleResultDiscardSignal = FileSearchAsyncTestSignal()
-  private let replaceCondition = NSCondition()
-  private var suspendedStatusWrite: (rootPath: String, status: FileSearchIndexStatus)?
-  private var statusWriteStarts: [String] = []
   private var snapshotLoadStarts: [String] = []
-  private var replaceStarts: [String] = []
-  private var replacePreGateStarts: [String] = []
-  private var releaseSuspendedReplace = false
   private var scanStarts: [String] = []
   private var searchStarts: [String] = []
   private var searchRoots: [FileSearchRootIdentity] = []
   private var scans: [String] = []
-  private var replacedRoots: [String] = []
-  private var replacedRecords: [FileSearchRootIdentity: [FileSearchRecord]] = [:]
-  private var statusWrites: [(String, FileSearchIndexStatus)] = []
-  private var staleRoots: [String] = []
-  private var clearedRoots: [String] = []
   private var activityDrafts: [ActivityEventDraft] = []
   private var traceLines: [String] = []
   private var activity = 0
 
   init(
     scanDelayNanoseconds: UInt64 = 0,
-    searchDelayNanoseconds: UInt64 = 0,
-    statusWriteDelayNanoseconds: UInt64 = 0,
-    replaceDelayNanoseconds: UInt64 = 0,
-    staleMarkDelayNanoseconds: UInt64 = 0
+    searchDelayNanoseconds: UInt64 = 0
   ) {
     self.scanDelayNanoseconds = scanDelayNanoseconds
     self.searchDelayNanoseconds = searchDelayNanoseconds
-    self.statusWriteDelayNanoseconds = statusWriteDelayNanoseconds
-    self.replaceDelayNanoseconds = replaceDelayNanoseconds
-    self.staleMarkDelayNanoseconds = staleMarkDelayNanoseconds
   }
 
   @MainActor
   func store(
-    searchRecords: FileSearchRuntimeCachedSearcher? = nil
+    searchMirror: FileSearchRuntimeCachedSearcher? = nil
   ) -> FileSearchRuntimeStore {
+    let feedChanges = feedChanges
     let store = FileSearchRuntimeStore(
-      loadSnapshot: { [self] rootContext, _ in
-        noteActivity()
-        defer { noteActivity() }
-        lock.withLock {
-          snapshotLoadStarts.append(rootContext.rootPath)
-        }
-        await snapshotLoadGate.enter(rootPath: rootContext.rootPath)
-        if throwingSnapshotRoots.contains(rootContext.rootPath) {
-          throw FileSearchRuntimeHarnessError.snapshotFailed
-        }
-        let matching = lock.withLock {
-          storedSnapshotsByIdentity.values
-            .filter { snapshot in
-              snapshot.root.workspaceID == rootContext.workspaceID
-                && snapshot.root.workspaceTabID == rootContext.workspaceTabID
-                && snapshot.root.rootPath == rootContext.rootPath
-                && snapshot.root.sourcePaneContentID == rootContext.sourcePaneContentID
-                && snapshot.root.rootGeneration == rootContext.contextGeneration
-            }
-            .sorted { lhs, rhs in
-              if lhs.root.indexGeneration != rhs.root.indexGeneration {
-                return lhs.root.indexGeneration > rhs.root.indexGeneration
-              }
-              return lhs.root.contentRevision > rhs.root.contentRevision
-            }
-            .first
-        }
-        if let matching {
-          return matching
-        }
-        let root = try rootIdentity(from: rootContext)
-        return storedSnapshots[root.rootPath]
-          ?? FileSearchStoredSnapshot(root: root, status: .idle, records: [])
-      },
-      writeStatus: { [self] root, status in
-        noteActivity()
-        defer { noteActivity() }
-        lock.withLock {
-          statusWrites.append((root.rootPath, status))
-          storedSnapshotsByIdentity[root] = FileSearchStoredSnapshot(
-            root: root,
-            status: status,
-            records: replacedRecords[root] ?? storedSnapshotsByIdentity[root]?.records ?? []
-          )
-        }
-      },
-      replaceRecords: { [self] root, records in
-        noteActivity()
-        defer { noteActivity() }
-        lock.withLock {
-          replaceStarts.append(root.rootPath)
-        }
-        if delayReplaceBeforeWrite, replaceDelayNanoseconds > 0 {
-          Thread.sleep(forTimeInterval: TimeInterval(replaceDelayNanoseconds) / 1_000_000_000)
-        }
-        try Task.checkCancellation()
-        if suspendReplaceAfterCancellationCheck {
-          replacePostCancellationCheckSignal.signal()
-          replaceCondition.lock()
-          while !releaseSuspendedReplace {
-            replaceCondition.wait()
-          }
-          replaceCondition.unlock()
-        }
-        lock.withLock {
-          replacedRoots.append(root.rootPath)
-          replacedRecords[root] = records
-          storedSnapshotsByIdentity[root] = FileSearchStoredSnapshot(
-            root: root,
-            status: storedSnapshotsByIdentity[root]?.status
-              ?? .ready(FileSearchIndexSummary(indexedCount: records.count)),
-            records: records
-          )
-        }
-        if suspendReplaceAfterWrite {
-          replacePostWriteSignal.signal()
-          replaceCondition.lock()
-          while !releaseSuspendedReplace {
-            replaceCondition.wait()
-          }
-          replaceCondition.unlock()
-        }
-        if !delayReplaceBeforeWrite, replaceDelayNanoseconds > 0 {
-          Thread.sleep(forTimeInterval: TimeInterval(replaceDelayNanoseconds) / 1_000_000_000)
-        }
-        replaceCompletionSignal.signal()
-      },
-      statusWriteWillEnterGate: { [self] root, status in
-        noteActivity()
-        defer { noteActivity() }
-        lock.withLock {
-          statusWriteStarts.append(root.rootPath)
-        }
-        let shouldSuspend = lock.withLock {
-          suspendedStatusWrite?.rootPath == root.rootPath
-            && suspendedStatusWrite?.status == status
-        }
-        if shouldSuspend {
-          try await suspendedStatusWriteGate.enter()
-        }
-        if statusWriteDelayNanoseconds > 0 {
-          try await Task.sleep(nanoseconds: statusWriteDelayNanoseconds)
-        }
-      },
-      recordReplaceWillEnterGate: { [self] root, _ in
-        noteActivity()
-        defer { noteActivity() }
-        lock.withLock {
-          replacePreGateStarts.append(root.rootPath)
-        }
-        if suspendReplaceBeforeGate {
-          await pollUntil { lock.withLock { releaseSuspendedReplace } }
-        }
-      },
-      rootInvalidationWillEnterGate: { [self] _ in
-        rootInvalidationStartSignal.signal()
-      },
-      clearRoot: { [self] root in
-        noteActivity()
-        defer { noteActivity() }
-        if throwingClearRoots.contains(root.rootPath) {
-          throw FileSearchRuntimeHarnessError.clearFailed
-        }
-        lock.withLock {
-          clearedRoots.append(root.rootPath)
-          storedSnapshotsByIdentity = storedSnapshotsByIdentity.filter {
-            !$0.key.matchesScope(of: root)
-          }
-          storedSnapshots[root.rootPath] = nil
-        }
-      },
-      markStoredStale: { [self] root, _ in
-        noteActivity()
-        defer { noteActivity() }
-        if staleMarkDelayNanoseconds > 0 {
-          do {
-            try await Task.sleep(nanoseconds: staleMarkDelayNanoseconds)
-          } catch {
-            return
-          }
-        }
-        lock.withLock {
-          staleRoots.append(root.rootPath)
-        }
-      },
       rebuildIndex: { [self] request in
         noteActivity()
         defer { noteActivity() }
@@ -400,10 +204,12 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
             summary: FileSearchIndexSummary(indexedCount: 1),
             resultState: .ready,
             executedOnMainThread: false
-          )
+          ),
+          feed: rebuildFeed
         )
       },
-      searchRecords: searchRecords ?? { [self] records, root, query, limit in
+      feedChanges: feedChanges,
+      searchMirror: searchMirror ?? { [self] mirror, root, query, limit in
         noteActivity()
         defer { noteActivity() }
         lock.withLock {
@@ -418,14 +224,10 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
           throw FileSearchRuntimeHarnessError.queryFailed
         }
         if let result = searchResults[root.rootPath] {
-          return FileSearchQueryResult(
-            root: root,
-            query: result.query,
-            results: result.results
-          )
+          return FileSearchMirrorResult(
+            revision: result.revision, query: result.query, results: result.results)
         }
-        return try await FileSearchQueryService().query(
-          records: records, root: root, query: query, limit: limit)
+        return try await mirror.query(query, limit: limit)
       },
       recordActivity: { [self] draft in
         lock.withLock {
@@ -442,44 +244,38 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         if line.contains("\"name\":\"file.search.result_stale_discarded\"") {
           staleResultDiscardSignal.signal()
         }
-      })
+      }),
+      loadSnapshot: { [self] rootContext in
+        noteActivity()
+        defer { noteActivity() }
+        lock.withLock {
+          snapshotLoadStarts.append(rootContext.rootPath)
+        }
+        await snapshotLoadGate.enter(rootPath: rootContext.rootPath)
+        let matching = lock.withLock {
+          storedSnapshotsByIdentity.values
+            .filter { snapshot in
+              snapshot.root.workspaceID == rootContext.workspaceID
+                && snapshot.root.workspaceTabID == rootContext.workspaceTabID
+                && snapshot.root.rootPath == rootContext.rootPath
+                && snapshot.root.sourcePaneContentID == rootContext.sourcePaneContentID
+                && snapshot.root.rootGeneration == rootContext.contextGeneration
+            }
+            .sorted { lhs, rhs in
+              if lhs.root.indexGeneration != rhs.root.indexGeneration {
+                return lhs.root.indexGeneration > rhs.root.indexGeneration
+              }
+              return lhs.root.contentRevision > rhs.root.contentRevision
+            }
+            .first
+        }
+        if let matching {
+          return matching
+        }
+        return lock.withLock { storedSnapshots[rootContext.rootPath] }
+      }
     )
-    store.watchRebuildMinimumCooldown = .milliseconds(10)
     return store
-  }
-
-  func suspendStatusWrite(rootPath: String, status: FileSearchIndexStatus) {
-    lock.withLock {
-      suspendedStatusWrite = (rootPath, status)
-    }
-  }
-
-  func waitForSuspendedStatusWriteStart() async throws {
-    try await suspendedStatusWriteGate.waitUntilStarted()
-  }
-
-  func releaseSuspendedStatusWrite() {
-    suspendedStatusWriteGate.release()
-  }
-
-  func waitForSuspendedStatusWriteCompletion() async throws {
-    try await suspendedStatusWriteGate.waitUntilCompleted()
-  }
-
-  func waitForReplacePostCancellationCheckStart() async throws {
-    try await replacePostCancellationCheckSignal.wait()
-  }
-
-  func waitForReplacePostWriteStart() async throws {
-    try await replacePostWriteSignal.wait()
-  }
-
-  func waitForReplaceCompletion() async throws {
-    try await replaceCompletionSignal.wait()
-  }
-
-  func waitForRootInvalidationStart() async throws {
-    try await rootInvalidationStartSignal.wait()
   }
 
   func waitForResetStart() async throws {
@@ -526,31 +322,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
     await rebuildGate.release(rootPath: rootPath)
   }
 
-  func waitForStatusWriteStartCount(_ count: Int) async {
-    await pollUntil { await statusWriteStartRootPaths().count >= count }
-  }
-
   func waitForScanStartCount(_ count: Int) async {
     await pollUntil { await scanStartRootPaths().count >= count }
-  }
-
-  func waitForReplaceStartCount(_ count: Int) async {
-    await pollUntil { await replaceStartRootPaths().count >= count }
-  }
-
-  func waitForReplacePreGateStartCount(_ count: Int) async {
-    await pollUntil { await replacePreGateRootPaths().count >= count }
-  }
-
-  func releaseReplaceAfterCancellationCheck() {
-    replaceCondition.lock()
-    releaseSuspendedReplace = true
-    replaceCondition.broadcast()
-    replaceCondition.unlock()
-  }
-
-  func releaseReplaceAfterWrite() {
-    releaseReplaceAfterCancellationCheck()
   }
 
   func waitForSearchStartCount(_ count: Int) async {
@@ -588,9 +361,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   /// Waits until the harness has seen no activity for a quiet window. For tests that leave work
   /// suspended on purpose, where the store never goes idle.
   func settleQuiet() async {
-    let configuredDelay =
-      scanDelayNanoseconds + searchDelayNanoseconds + statusWriteDelayNanoseconds
-      + replaceDelayNanoseconds + staleMarkDelayNanoseconds
+    let configuredDelay = scanDelayNanoseconds + searchDelayNanoseconds
     let quietNanoseconds = configuredDelay > 0 ? configuredDelay + 20_000_000 : 12_000_000
     let deadline = ContinuousClock.now + Self.waitTimeout
     var seenActivity = currentActivity()
@@ -636,20 +407,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
     lock.withLock { snapshotLoadStarts }
   }
 
-  private func statusWriteStartRootPaths() async -> [String] {
-    lock.withLock { statusWriteStarts }
-  }
-
   func scanStartRootPaths() async -> [String] {
     lock.withLock { scanStarts }
-  }
-
-  private func replaceStartRootPaths() async -> [String] {
-    lock.withLock { replaceStarts }
-  }
-
-  private func replacePreGateRootPaths() async -> [String] {
-    lock.withLock { replacePreGateStarts }
   }
 
   func searchStartRootPaths() async -> [String] {
@@ -658,14 +417,6 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
 
   func searchRootIdentities() async -> [FileSearchRootIdentity] {
     lock.withLock { searchRoots }
-  }
-
-  func staleRootPaths() async -> [String] {
-    lock.withLock { staleRoots }
-  }
-
-  func clearedRootPaths() async -> [String] {
-    lock.withLock { clearedRoots }
   }
 
   func activityEventTypes() async -> [String] {
@@ -678,26 +429,6 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
 
   func activityDraftsSnapshot() async -> [ActivityEventDraft] {
     lock.withLock { activityDrafts }
-  }
-
-  func snapshot(for root: FileSearchRootIdentity) async -> FileSearchStoredSnapshot? {
-    lock.withLock { storedSnapshotsByIdentity[root] }
-  }
-
-  func recordCount(forRootPath rootPath: String) async -> Int {
-    lock.withLock {
-      storedSnapshotsByIdentity.values
-        .filter { $0.root.rootPath == rootPath }
-        .reduce(0) { $0 + $1.records.count }
-    }
-  }
-
-  func replacedRootPaths() async -> [String] {
-    lock.withLock { replacedRoots }
-  }
-
-  func writtenStatuses(for rootPath: String) async -> [FileSearchIndexStatus] {
-    lock.withLock { statusWrites.filter { $0.0 == rootPath }.map(\.1) }
   }
 
   func traceNames() async -> [String] {
@@ -731,19 +462,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
 }
 
 private enum FileSearchRuntimeHarnessError: Error {
-  case snapshotFailed
   case queryFailed
-  case clearFailed
-}
-
-extension FileSearchRootIdentity {
-  fileprivate func matchesScope(of root: FileSearchRootIdentity) -> Bool {
-    workspaceID == root.workspaceID
-      && workspaceTabID == root.workspaceTabID
-      && rootPath == root.rootPath
-      && sourcePaneContentID == root.sourcePaneContentID
-      && rootGeneration == root.rootGeneration
-  }
 }
 
 func fileTreeRootContext(
@@ -765,7 +484,8 @@ func actionContext(
   workspaceTabID: WorkspaceTabID = "tab-1",
   paneContentID: PaneContentID = "pane-1",
   localCWD: String = "/workspace",
-  remote: Bool = false
+  remote: Bool = false,
+  activePanelMode: PanelModeID? = .files
 ) -> ActionContextSnapshot {
   let terminalContext = ResolvedTerminalContextSnapshot(
     workspaceID: "workspace-1",
@@ -791,7 +511,7 @@ func actionContext(
       id: paneContentID, index: 0, kind: remote ? .sshTerminal : .terminal, title: "Terminal",
       resolvedTerminalContext: terminalContext),
     lastTerminalLikePane: pane,
-    activePanelMode: .files
+    activePanelMode: activePanelMode
   )
 }
 
@@ -799,8 +519,8 @@ func storedSnapshot(
   root context: FileTreeRootContext,
   status: FileSearchIndexStatus,
   records: [FileSearchRecord] = []
-) throws -> FileSearchStoredSnapshot {
-  FileSearchStoredSnapshot(
+) throws -> FileSearchRetainedSnapshot {
+  FileSearchRetainedSnapshot(
     root: try rootIdentity(from: context),
     status: status,
     records: records
@@ -811,11 +531,9 @@ func storedResult(
   root context: FileTreeRootContext,
   query: FileSearchQuery,
   records: [FileSearchRecord]
-) throws -> FileSearchStoredResult {
-  let root = try rootIdentity(from: context)
-  return FileSearchStoredResult(
-    root: root,
-    status: .ready(FileSearchIndexSummary(indexedCount: records.count)),
+) throws -> FileSearchMirrorResult {
+  FileSearchMirrorResult(
+    revision: 0,
     query: query,
     results: records.map { FileSearchResult(record: $0, score: 100) }
   )
@@ -855,4 +573,12 @@ func rootIdentity(from context: FileTreeRootContext) throws -> FileSearchRootIde
 
 func searchRecord(rootPath: String, path: String) throws -> FileSearchRecord {
   try FileSearchRecord(rootPath: rootPath, absolutePath: path, kind: .file)
+}
+
+extension FileSearchRuntimeStore {
+  /// The paths the tab's mirror holds once every published snapshot has reached it.
+  func recordsForTesting(_ tabID: WorkspaceTabID) async -> [FileSearchRecord] {
+    guard let model = model(for: tabID) else { return [] }
+    return await model.settledMirror().recordsForTesting()
+  }
 }

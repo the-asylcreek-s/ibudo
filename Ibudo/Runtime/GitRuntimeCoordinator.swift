@@ -10,8 +10,10 @@ import IbudoStorage
 @MainActor
 final class GitRuntimeCoordinator {
   private var latestFocusedContext: ActionContextSnapshot?
+  /// The palette reads the working tree behind its stage, revert and commit rows.
+  private(set) var paletteIsOpen = false
+  private var hadWorkingTreeDemand = false
   private var repositoryRecheck: (tabID: WorkspaceTabID, task: Task<Void, Never>)?
-  private var paletteRefreshInFlight = false
   private let workspaceStore: WorkspaceStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   private let refreshCoordinator: GitRefreshCoordinator
@@ -99,10 +101,42 @@ final class GitRuntimeCoordinator {
     let liveTabs = workspaceStore.workspaces.flatMap { $0.tabStore.tabs }
     gitFocusedRepoRuntimeStore.executionRuntime?.retain(
       tabs: Set(liveTabs.map(\.id)), panes: Set(liveTabs.flatMap { $0.paneContents.map(\.id) }))
-    let didResolveNewContext = await gitFocusedRepoRuntimeStore.reconcileSelectedTab(
+    _ = recheckWhenWorkingTreeDemandStarts(context: context)
+    _ = await gitFocusedRepoRuntimeStore.reconcileSelectedTab(
       context: context,
       liveTabIDs: Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
     )
+    await reconcileDemands()
+  }
+
+  /// Nothing reports `git init` to a "No repository" folder, so it is looked at again when
+  /// something starts showing the repository. Returns whether the folder will be resolved again.
+  private func recheckWhenWorkingTreeDemandStarts(context: ActionContextSnapshot) -> Bool {
+    let demanded = needsWorkingTree(context)
+    defer { hadWorkingTreeDemand = demanded }
+    guard demanded, !hadWorkingTreeDemand, let tabID = context.workspaceTab?.id else {
+      return false
+    }
+    return gitFocusedRepoRuntimeStore.model(for: tabID)?.requestRepositoryRecheck() == true
+  }
+
+  private func needsWorkingTree(_ context: ActionContextSnapshot) -> Bool {
+    context.activePanelMode == .git || paletteIsOpen
+  }
+
+  /// The open palette's stage, revert and commit rows read the working tree, so it counts as
+  /// demand. Returns whether the folder has to be resolved again, which takes a full reconcile.
+  func paletteVisibilityChanged(isOpen: Bool) async -> Bool {
+    guard paletteIsOpen != isOpen else { return false }
+    paletteIsOpen = isOpen
+    if let context = latestFocusedContext, recheckWhenWorkingTreeDemandStarts(context: context) {
+      return true
+    }
+    await reconcileDemands()
+    return false
+  }
+
+  private func reconcileDemands() async {
     guard let context = latestFocusedContext, gitFocusedRepoRuntimeStore.usesCoordinatedRefresh
     else {
       return
@@ -110,7 +144,8 @@ final class GitRuntimeCoordinator {
     gitFocusedRepoRuntimeStore.executionRuntime?.followRepositoryStatuses(
       tabID: context.workspaceTab?.id, polls: context.activePanelMode == .git)
     var demands: Set<GitRepositoryDemand> = []
-    let sidebarDemand = gitFocusedRepoRuntimeStore.sidebarDemand(context: context)
+    let sidebarDemand = gitFocusedRepoRuntimeStore.sidebarDemand(
+      context: context, needsWorkingTree: needsWorkingTree(context))
     if let sidebar = sidebarDemand {
       demands.insert(sidebar)
     }
@@ -129,52 +164,38 @@ final class GitRuntimeCoordinator {
       demands,
       presentedSlices: presentedSlices
     )
-    guard let currentContext = latestFocusedContext else { return }
-    if didResolveNewContext {
-      _ = await refreshWithoutVisiblePanel(context: currentContext)
-    }
   }
 
-  /// Nothing observes `git add` or `git init` while the Git panel is hidden, so each palette open
-  /// re-checks once. A refresh still running from an earlier open is not stacked. Returns whether
-  /// anything was refreshed.
-  func refreshForPalette(
-    context: ActionContextSnapshot, reconcile: @MainActor () async -> Void
-  ) async -> Bool {
-    guard !paletteRefreshInFlight, gitFocusedRepoRuntimeStore.usesCoordinatedRefresh,
-      let tabID = context.workspaceTab?.id
+  /// A finished command in a pane showing "No repository" may have run `git init`. Returns
+  /// whether the folder will be resolved again, so the caller reconciles.
+  func commandFinished(in paneID: PaneContentID) -> Bool {
+    guard let tabID = latestFocusedContext?.workspaceTab?.id,
+      let model = gitFocusedRepoRuntimeStore.model(for: tabID),
+      model.target?.sourcePaneContentID == paneID
     else { return false }
-    paletteRefreshInFlight = true
-    defer { paletteRefreshInFlight = false }
-    if gitFocusedRepoRuntimeStore.model(for: tabID)?.requestRepositoryRecheck() == true {
-      await reconcile()
-      return true
-    }
-    return await refreshWithoutVisiblePanel(context: context)
+    return model.requestRepositoryRecheck()
   }
 
-  /// One-shot branch and working-tree refresh for a resolved repo whose panel is not demanding it.
-  private func refreshWithoutVisiblePanel(context: ActionContextSnapshot) async -> Bool {
-    guard gitFocusedRepoRuntimeStore.sidebarDemand(context: context) == nil,
-      let oneShot = gitFocusedRepoRuntimeStore.sidebarDemand(
-        context: context,
-        requiresVisiblePanel: false
-      ),
-      case .sidebar(let receipt) = oneShot.source
+  /// A watch found the focused repository deleted. Returns whether the folder will be resolved
+  /// again, so the caller reconciles.
+  func repositoryGone(_ repositoryID: GitRepositoryID) -> Bool {
+    guard let tabID = latestFocusedContext?.workspaceTab?.id,
+      let model = gitFocusedRepoRuntimeStore.model(for: tabID)
     else { return false }
-    await refreshCoordinator.submitImmediate(
-      repositoryID: oneShot.repositoryID,
-      trigger: .context,
-      slices: [.branch, .workingTree],
-      consumerReceipts: [.sidebar(receipt)]
-    )
-    return true
+    return model.requestResolveAfterRepositoryGone(repositoryID)
+  }
+
+  /// Runs `reconcile` when a watch reports the focused repository deleted.
+  func reconcileWhenRepositoryGone(_ reconcile: @escaping @MainActor () -> Void) {
+    refreshCoordinator.repositoryGone = { [weak self] repositoryID in
+      if self?.repositoryGone(repositoryID) == true { reconcile() }
+    }
   }
 
   var repositoryRecheckInterval: Duration = .seconds(5)
 
-  /// Nothing reports a folder becoming a repository (`git init` from any app, or in a parent),
-  /// so poll while the visible Git panel shows "No repository".
+  /// A finished command reports only `git init` in the panel's own pane, not one from another
+  /// pane, another app or a parent folder, so poll while the visible Git panel shows "No repository".
   func scheduleRepositoryRecheck(
     context: ActionContextSnapshot, reconcile: @escaping @MainActor () async -> Void
   ) {

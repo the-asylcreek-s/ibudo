@@ -135,7 +135,7 @@ extension ForwardedFilesOwnershipTests {
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo")
         .plan(from: try Self.workspaceRows()),
       serverSessionPersistence: ServerSessionPersistence(
-        service: service, revision: "remote", owner: .local(clientDatabase: nil)),
+        service: service, revision: "remote", owner: .local),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     let tabID = owner.workspaceTabStore.selectedTabID
     _ = owner.workspaceTabStore.showSidebarMode(.files, for: tabID)

@@ -187,12 +187,13 @@ final class GitFocusedRepoRuntimeStore {
     self.recordActivity = recordActivity
   }
 
+  /// The active tab's repository always has demand, so its metadata stays live; only the Git panel
+  /// or the palette (`needsWorkingTree`) adds the working tree.
   func sidebarDemand(
     context: ActionContextSnapshot,
-    requiresVisiblePanel: Bool = true
+    needsWorkingTree: Bool
   ) -> GitRepositoryDemand? {
-    guard !requiresVisiblePanel || context.activePanelMode == .git,
-      let tabID = context.workspaceTab?.id,
+    guard let tabID = context.workspaceTab?.id,
       let model = models[tabID],
       sourceActionContext(context, matches: model),
       let resolved = model.state.resolvedContext,
@@ -203,7 +204,8 @@ final class GitFocusedRepoRuntimeStore {
     return try? GitRepositoryDemand(
       id: GitRepositoryDemandID("sidebar:\(resolved.workspaceTabID.rawValue)"),
       repositoryID: resolved.repositoryID,
-      source: .sidebar(receipt)
+      source: .sidebar(receipt),
+      needsWorkingTree: needsWorkingTree
     )
   }
 

@@ -3,7 +3,12 @@ import IbudoCore
 
 public struct ServerFilesWatchSource: LocalFileWatchSource {
   public let service: ServerFilesService
-  public init(service: ServerFilesService) { self.service = service }
+  /// The pause before polling again when changes arrive back to back, as in a build storm.
+  let changePacing: Duration
+  public init(service: ServerFilesService, changePacing: Duration = .milliseconds(250)) {
+    self.service = service
+    self.changePacing = changePacing
+  }
 
   public func stream(for scope: LocalFileWatchScope) async -> AsyncStream<LocalFileWatchSourceItem>
   {
@@ -21,11 +26,13 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
           let invalidatedDirectories: [String]?
         }
         var after: UInt64 = 0
+        var lastChange: ContinuousClock.Instant?
         var previousOwner: ServerIdentity?
         var reconnectPending = false
         while !Task.isCancelled {
           do {
-            let owner = try await service.identity()
+            // A failed round clears the cached handshake, so a replaced server is seen next round.
+            let owner = try await service.identity(reusingVerified: true)
             if let previousOwner, previousOwner != owner {
               after = 0
               reconnectPending = true
@@ -49,10 +56,11 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
               let root = scope.watchRootPath
               let prefix = root == "/" ? root : root + "/"
               let absolutePath: (String) -> String = { $0 == "." ? root : prefix + $0 }
-              continuation.yield(.rawEvent(
-                scope: scope, kind: .directoryChanges,
-                changedPaths: directories.map(absolutePath),
-                invalidatedDirectories: (change.invalidatedDirectories ?? []).map(absolutePath)))
+              continuation.yield(
+                .rawEvent(
+                  scope: scope, kind: .directoryChanges,
+                  changedPaths: directories.map(absolutePath),
+                  invalidatedDirectories: (change.invalidatedDirectories ?? []).map(absolutePath)))
             } else if change.changed || (after == 0 && (!isPreviewScope || reconnectPending)) {
               let path: String
               switch scope {
@@ -63,6 +71,14 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
             }
             reconnectPending = false
             after = change.after
+            if change.changed, !isPreviewScope {
+              // Back-to-back tree changes are a storm: take them in a few batches, not one poll
+              // per flush. A preview watches one file and reloads at once.
+              if let lastChange, ContinuousClock.now - lastChange < changePacing {
+                try? await Task.sleep(for: changePacing)
+              }
+              lastChange = .now
+            }
           } catch {
             guard !Task.isCancelled else { break }
             continuation.yield(

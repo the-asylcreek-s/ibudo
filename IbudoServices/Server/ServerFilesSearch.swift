@@ -2,30 +2,28 @@ import Foundation
 import IbudoCore
 
 extension ServerFilesService {
+  private struct IndexRecordWire: Decodable, Sendable {
+    let p: String
+    let k: String
+    let s: Int
+    let m: Double?
+  }
+
+  /// Opens the root's search index on the server and reads its snapshot. The server builds the
+  /// index on the first request and keeps it current; the result's `feed` continues from the
+  /// snapshot, and is nil for a root the server scans but does not watch (the home folder).
   public func rebuild(_ request: LocalFileSearchIndexRequest) async -> LocalFileSearchIndexResult {
-    struct Payload: Encodable, Sendable {
-      let root: String
-      let count: Int
-      let depth: Int
-      let milliseconds: Int
-    }
-    struct Summary: Decodable, Sendable {
-      let skipped: Int
-      let limited: Int
-      let depth: Int
-      let elapsed: Int
-      let reasons: Set<FileSearchLimitReason>
-    }
-    struct Index: Decodable, Sendable {
+    struct Payload: Encodable, Sendable { let root: String }
+    struct Opened: Decodable, Sendable {
+      let generation: String
+      let cursor: UInt64
       let token: String
       let pages: Int
-      let summary: Summary
-    }
-    struct Record: Decodable, Sendable {
-      let path: String
-      let kind: String
-      let size: Int
-      let modified: Double?
+      let limited: [FileSearchLimitReason]
+      let watching: Bool
+      let skipped: Int
+      let depth: Int
+      let elapsed: Int
     }
     let root = try! FileSearchRootIdentity(
       workspaceID: request.workspaceID,
@@ -37,33 +35,33 @@ extension ServerFilesService {
     var summary = FileSearchIndexSummary()
     var status: FileSearchIndexStatus
     var resultState: FileSearchResultState
+    var feed: FileSearchIndexFeedToken?
     do {
       let owner = try await identity()
-      let index = try await client.execute(
-        method: "files.search",
-        payload: Payload(
-          root: request.rootPath, count: min(50_000, request.budget.maxRecordCount),
-          depth: min(64, request.budget.maxDepthBelowRoot),
-          milliseconds: min(10_000, request.budget.maxElapsedMilliseconds)), identity: owner,
-        timeout: 15, returning: Index.self
+      let opened = try await client.execute(
+        method: "files.index.open", payload: Payload(root: request.rootPath), identity: owner,
+        timeout: 15, returning: Opened.self
       ).value
-      guard index.pages >= 0, index.pages <= 196 else { throw ServerServiceError.invalidResponse }
-      let pages: [[Record]] = try await fetchPages(
-        token: index.token, pages: index.pages, root: request.rootPath, owner: owner
+      guard opened.pages >= 0, opened.pages <= 196 else { throw ServerServiceError.invalidResponse }
+      let pages: [[IndexRecordWire]] = try await fetchPages(
+        token: opened.token, pages: opened.pages, root: request.rootPath, owner: owner
       ) { try Task.checkCancellation() }
       for values in pages {
         records += try values.map {
-          try Self.searchRecord(
-            path: $0.path, kind: $0.kind, size: $0.size, modified: $0.modified, root: root.rootPath,
+          try Self.indexRecord(
+            relativePath: $0.p, kind: $0.k, size: $0.s, modified: $0.m, root: root.rootPath,
             generation: request.indexGeneration)
         }
       }
+      let reasons = Set(opened.limited)
       summary = FileSearchIndexSummary(
-        indexedCount: records.count, skippedCount: index.summary.skipped,
-        limitedCount: index.summary.limited, maxDepthVisited: index.summary.depth,
-        elapsedMilliseconds: index.summary.elapsed, limitReasons: index.summary.reasons)
-      status = index.summary.reasons.isEmpty ? .ready(summary) : .limited(summary)
-      resultState = index.summary.reasons.isEmpty ? .ready : .limited
+        indexedCount: records.count, skippedCount: opened.skipped, limitedCount: reasons.count,
+        maxDepthVisited: opened.depth, elapsedMilliseconds: opened.elapsed, limitReasons: reasons)
+      status = reasons.isEmpty ? .ready(summary) : .limited(summary)
+      resultState = reasons.isEmpty ? .ready : .limited
+      if opened.watching {
+        feed = FileSearchIndexFeedToken(generation: opened.generation, cursor: opened.cursor)
+      }
     } catch {
       records = []
       status = .failed(.failedIndexing, nil)
@@ -74,35 +72,65 @@ extension ServerFilesService {
       summary: summary,
       diagnostics: FileSearchDiagnostics(
         rootIdentity: root, status: status,
-        summary: summary, resultState: resultState, executedOnMainThread: false))
+        summary: summary, resultState: resultState, executedOnMainThread: false),
+      feed: feed)
   }
 
-  /// The owner joins every path under the root, so a path normally needs no validation, which costs
-  /// several path splits per record on a 50k index. An unclean path still goes the validating way.
-  static func searchRecord(
-    path: String, kind: String, size: Int, modified: Double?, root: String,
+  /// Waits for the index's next changes after the token, up to the server's poll budget.
+  public func indexChanges(
+    rootPath: String, token: FileSearchIndexFeedToken, generation: FileSearchIndexGeneration
+  ) async throws -> FileSearchIndexChange {
+    struct Payload: Encodable, Sendable {
+      let root: String
+      let generation: String
+      let cursor: UInt64
+    }
+    struct Reply: Decodable, Sendable {
+      let reset: Bool
+      let cursor: UInt64
+      let upserts: [IndexRecordWire]
+      let removes: [String]
+      let limited: [FileSearchLimitReason]
+    }
+    let owner = try await identity()
+    let reply = try await client.execute(
+      method: "files.index.changes",
+      payload: Payload(root: rootPath, generation: token.generation, cursor: token.cursor),
+      identity: owner, timeout: UnixServerServiceTransport.maxTimeout, returning: Reply.self
+    ).value
+    if reply.reset { return .reset }
+    let records = try reply.upserts.map {
+      try Self.indexRecord(
+        relativePath: $0.p, kind: $0.k, size: $0.s, modified: $0.m, root: rootPath,
+        generation: generation)
+    }
+    return .delta(
+      FileSearchDelta(upserts: records, removedRelativePaths: reply.removes),
+      limited: Set(reply.limited), cursor: reply.cursor)
+  }
+
+  /// The server sends paths below the root, already clean, so a path normally needs no validation,
+  /// which costs several path splits per record on a 50k index. An unclean one goes the validating way.
+  static func indexRecord(
+    relativePath: String, kind: String, size: Int, modified: Double?, root: String,
     generation: FileSearchIndexGeneration
   ) throws -> FileSearchRecord {
-    let recordKind = entryKind(kind, path: path)
+    let prefix = root == "/" ? "/" : root + "/"
+    let absolutePath = prefix + relativePath
+    let recordKind = entryKind(kind, path: relativePath)
     let byteSize = kind == "file" ? size : nil
     let modificationDate = modified.map { Date(timeIntervalSince1970: $0) }
-    let prefix = root == "/" ? "/" : root + "/"
-    guard path.hasPrefix(prefix), path.count > prefix.count else {
-      return try FileSearchRecord(
-        rootPath: root, absolutePath: path, kind: recordKind, byteSize: byteSize,
-        modificationDate: modificationDate, generation: generation)
-    }
-    let relativePath = String(path.dropFirst(prefix.count))
     guard isCleanRelativePath(relativePath) else {
       return try FileSearchRecord(
-        rootPath: root, absolutePath: path, kind: recordKind, byteSize: byteSize,
+        rootPath: root, absolutePath: absolutePath, kind: recordKind, byteSize: byteSize,
         modificationDate: modificationDate, generation: generation)
     }
-    let basename = relativePath.lastIndex(of: "/").map { String(relativePath[relativePath.index(after: $0)...]) }
+    let basename =
+      relativePath.lastIndex(of: "/").map { String(relativePath[relativePath.index(after: $0)...]) }
       ?? relativePath
     return FileSearchRecord(
-      validatedRootPath: root, absolutePath: path, relativePath: relativePath, basename: basename,
-      kind: recordKind, byteSize: byteSize, modificationDate: modificationDate,
+      validatedRootPath: root, absolutePath: absolutePath, relativePath: relativePath,
+      basename: basename, kind: recordKind, byteSize: byteSize, modificationDate: modificationDate,
       isHidden: FileSearchPolicy.isHiddenRelativePath(relativePath),
       isStaticNoise: FileSearchPolicy.isStaticNoiseRelativePath(relativePath),
       generation: generation)

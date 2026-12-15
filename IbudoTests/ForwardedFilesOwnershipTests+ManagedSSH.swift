@@ -322,7 +322,7 @@ extension ForwardedFilesOwnershipTests {
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/srv/app").plan(
       from: loaded.snapshot.storageRows)
     let writer = ServerSessionPersistence(
-      service: session, revision: "remote", owner: .local(clientDatabase: nil))
+      service: session, revision: "remote", owner: .local)
     let ownerRuntime = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
       filesServices: .localFixture, configuration: nil,

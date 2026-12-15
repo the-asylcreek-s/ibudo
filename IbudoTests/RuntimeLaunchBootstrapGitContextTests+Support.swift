@@ -23,10 +23,8 @@ func makeRuntime(
   gitCoordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
   gitCapturedDiffAcquisition:
     DiffPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
-  gitWatchLayoutResolver:
-    (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
   gitWatchStarter:
-    (@Sendable (GitRepositoryWatchLayout) async -> any GitRepositoryWatchSubscription)? = nil,
+    GitRefreshCoordinator.StartWatching? = nil,
   gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
   gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
   gitStageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
@@ -58,7 +56,6 @@ func makeRuntime(
     gitRepositoryRefresh: gitRepositoryRefresh,
     gitCoordinatedRepositoryRefresh: gitCoordinatedRepositoryRefresh,
     gitCapturedDiffAcquisition: gitCapturedDiffAcquisition,
-    gitWatchLayoutResolver: gitWatchLayoutResolver,
     gitWatchStarter: gitWatchStarter,
     gitStageFile: gitStageFile,
     gitUnstageFile: gitUnstageFile,
@@ -579,8 +576,6 @@ class RuntimeLaunchBootstrapGitContextTestCase: XCTestCase {
     lineSink: @escaping @Sendable (String) -> Void = { _ in },
     diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
     resolver: GitFocusedRepoRuntimeResolver? = nil,
-    watchLayoutResolver:
-      (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
     stageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     unstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     commit: GitFocusedRepoRuntimeCommitMutation? = nil
@@ -595,13 +590,7 @@ class RuntimeLaunchBootstrapGitContextTestCase: XCTestCase {
       gitCoordinatedRepositoryRefresh: { request, store in
         await harness.acquire(request, store: store)
       },
-      gitWatchLayoutResolver: { repositoryID, requestID in
-        if let watchLayoutResolver {
-          return try await watchLayoutResolver(repositoryID, requestID)
-        }
-        return try RuntimeGitRefreshHarness.layout(repositoryID)
-      },
-      gitWatchStarter: { _ in
+      gitWatchStarter: { _, _ in
         await harness.startWatching()
       },
       gitStageFile: stageFile,

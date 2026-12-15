@@ -40,10 +40,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       gitCoordinatedRepositoryRefresh: { request, store in
         await harness.acquire(request, store: store)
       },
-      gitWatchLayoutResolver: { repositoryID, _ in
-        try RuntimeGitRefreshHarness.layout(repositoryID)
-      },
-      gitWatchStarter: { _ in await harness.startWatching() },
+      gitWatchStarter: { _, _ in await harness.startWatching() },
       gitStashMutationService: service
     )
     await runtime.reconcileGitFocusedRepoRuntime()
@@ -105,12 +102,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
     try Data("stashed\n".utf8).write(to: file)
     try runCapturedGit(["stash", "push", "-m", "pop-target"], in: repo)
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    // The working tree, which gives the snapshot its availability, loads once the panel shows.
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     let resolved = await waitUntilGitContext(timeout: 30) {
       runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
         .state.resolvedContext?.snapshot?.availability.state == .available
     }
     XCTAssertTrue(resolved)
-    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     XCTAssertEqual(
       runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
         .history,
@@ -302,12 +300,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
       gitStashMutationService: service
     )
     await runtime.reconcileGitFocusedRepoRuntime()
+    // The working tree, which gives the snapshot its availability, loads once the panel shows.
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     let resolved = await waitUntilGitContext {
       runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
         .state.resolvedContext?.snapshot?.availability.state == .available
     }
     XCTAssertTrue(resolved)
-    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     XCTAssertEqual(
       runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
         .history, context: runtime.currentActionContext()),

@@ -276,8 +276,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncDispatchTests: XCTestCase {
       workspaceStore: setup.runtime.workspaceStore,
       gitFocusedRepoRuntimeStore: setup.runtime.gitFocusedRepoRuntimeStore,
       refreshCoordinator: GitRefreshCoordinator(
-        resolveLayout: { _, _ in throw GitRepositoryWatchContractError.repositoryMismatch },
-        startWatching: { _ in fatalError("Unexpected remote-sync test watch") },
+        startWatching: { _, _ in fatalError("Unexpected remote-sync test watch") },
         submit: { _, _, _ in }, removeAllDemand: { _ in }),
       runtimeTraceRecorder: setup.runtime.runtimeTraceRecorder,
       activityEventStore: setup.runtime.activityEventStore,

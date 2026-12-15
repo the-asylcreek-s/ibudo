@@ -11,11 +11,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let watch = GitRefreshCoordinatorTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in
-        await events.append("layout")
-        return try Self.layout(repositoryID)
-      },
-      startWatching: { _ in
+      startWatching: { _, _ in
         await events.append("watch")
         return watch
       },
@@ -33,7 +29,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     await coordinator.reconcile(demands: [sidebar, changes])
 
     let values = await events.values()
-    XCTAssertEqual(values, ["layout", "watch", "refresh:context:2"])
+    XCTAssertEqual(values, ["watch", "refresh:context:2"])
   }
 
   func testIndependentSidebarAndChangesReconciliationSharesOneRepositoryAcquisition()
@@ -42,8 +38,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let refreshes = GitRefreshCoordinatorRefreshRecorder()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in GitRefreshCoordinatorTestWatch() },
+      startWatching: { _, _ in GitRefreshCoordinatorTestWatch() },
       submit: { _, effect, receipts in
         await refreshes.append(effect: effect, receipts: receipts)
       },
@@ -61,8 +56,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let refreshes = GitRefreshCoordinatorRefreshRecorder()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in GitRefreshCoordinatorTestWatch() },
+      startWatching: { _, _ in GitRefreshCoordinatorTestWatch() },
       submit: { _, effect, receipts in
         await refreshes.append(effect: effect, receipts: receipts)
       },
@@ -95,8 +89,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let refreshes = GitRefreshCoordinatorRefreshRecorder()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in GitRefreshCoordinatorTestWatch() },
+      startWatching: { _, _ in GitRefreshCoordinatorTestWatch() },
       submit: { _, effect, receipts in
         await refreshes.append(effect: effect, receipts: receipts)
       },
@@ -116,8 +109,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let refreshes = GitRefreshCoordinatorRefreshRecorder()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in GitRefreshCoordinatorTestWatch() },
+      startWatching: { _, _ in GitRefreshCoordinatorTestWatch() },
       submit: { _, effect, receipts in
         await refreshes.append(effect: effect, receipts: receipts)
       },
@@ -140,8 +132,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     })
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { _, _, _ in },
       removeAllDemand: { _ in await events.append("remove") }
     )
@@ -159,8 +150,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let watch = GitRefreshCoordinatorTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { _, effect, _ in
         await events.append(effect.triggers.first?.rawValue ?? "none")
         if effect.triggers == [.context] {
@@ -184,8 +174,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let second = GitRefreshCoordinatorTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in
+      startWatching: { _, _ in
         let count = await starts.increment()
         return count == 1 ? first : second
       },
@@ -209,8 +198,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let starts = GitRefreshCoordinatorCounter()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in
+      startWatching: { _, _ in
         _ = await starts.increment()
         return GitRefreshCoordinatorTestWatch()
       },
@@ -240,8 +228,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let second = GitRefreshCoordinatorTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in
+      startWatching: { _, _ in
         let count = await starts.increment()
         return count == 1 ? first : second
       },
@@ -271,8 +258,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let watch = GitRefreshCoordinatorTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { _, effect, receipts in
         await events.append(effect: effect, receipts: receipts)
       },
@@ -301,8 +287,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let sidebar = try sidebarDemand(repositoryID)
     let changes = try diffDemand(repositoryID)
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { _, effect, receipts in
         await events.append(effect: effect, receipts: receipts)
       },
@@ -333,8 +318,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let cleanup = GitRefreshCoordinatorGate()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { _, _, _ in },
       removeAllDemand: { _ in await cleanup.wait() }
     )
@@ -372,8 +356,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
       }
     )
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in watch },
+      startWatching: { _, _ in watch },
       submit: { repositoryID, effect, receipts in
         await coalescer.submit(
           repositoryID: repositoryID,
@@ -420,15 +403,14 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let events = GitRefreshCoordinatorEventRecorder()
     let oldRepository = GitRepositoryID(root: "/tmp/old")
     let visibleRepository = GitRepositoryID(root: "/tmp/visible")
+    let oldWatch = GitRefreshCoordinatorTestWatch()
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in
+      startWatching: { repositoryID, _ in
         if repositoryID == oldRepository {
           await gate.wait()
+          return oldWatch
         }
-        return try Self.layout(repositoryID)
-      },
-      startWatching: { layout in
-        await events.append("watch:\(layout.repositoryID.root)")
+        await events.append("watch:\(repositoryID.root)")
         return GitRefreshCoordinatorTestWatch()
       },
       submit: { repositoryID, _, _ in
@@ -452,7 +434,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     await older.value
 
     let values = await events.values()
-    XCTAssertFalse(values.contains("watch:\(oldRepository.root)"))
+    XCTAssertTrue(oldWatch.wasStopped)
     XCTAssertFalse(values.contains("refresh:\(oldRepository.root)"))
     XCTAssertEqual(values.filter { $0 == "watch:\(visibleRepository.root)" }.count, 1)
     XCTAssertEqual(values.filter { $0 == "refresh:\(visibleRepository.root)" }.count, 1)
@@ -461,19 +443,18 @@ final class GitRefreshCoordinatorTests: XCTestCase {
 
   func testNewerSameRepositoryReconcileTakesOverGatedInstall() async throws {
     let gate = GitRefreshCoordinatorGate()
-    let resolutions = GitRefreshCoordinatorCounter()
+    let starts = GitRefreshCoordinatorCounter()
     let events = GitRefreshCoordinatorEventRecorder()
+    let firstWatch = GitRefreshCoordinatorTestWatch()
+    let secondWatch = GitRefreshCoordinatorTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in
-        if await resolutions.increment() == 1 {
+      startWatching: { _, _ in
+        if await starts.increment() == 1 {
           await gate.wait()
+          return firstWatch
         }
-        return try Self.layout(repositoryID)
-      },
-      startWatching: { _ in
-        await events.append("watch")
-        return GitRefreshCoordinatorTestWatch()
+        return secondWatch
       },
       submit: { _, _, _ in await events.append("refresh") },
       removeAllDemand: { _ in }
@@ -489,9 +470,10 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     await older.value
 
     let values = await events.values()
-    let resolutionCount = await resolutions.value()
-    XCTAssertEqual(resolutionCount, 2)
-    XCTAssertEqual(values.filter { $0 == "watch" }.count, 1)
+    let startCount = await starts.value()
+    XCTAssertEqual(startCount, 2)
+    XCTAssertTrue(firstWatch.wasStopped)
+    XCTAssertFalse(secondWatch.wasStopped)
     XCTAssertEqual(values.filter { $0 == "refresh" }.count, 1)
   }
 
@@ -502,8 +484,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let watch = GitRefreshCoordinatorTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in
+      startWatching: { _, _ in
         await startGate.wait()
         await events.append("watch-returned")
         return watch
@@ -546,8 +527,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let events = GitRefreshCoordinatorEventRecorder()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in GitRefreshCoordinatorTestWatch() },
+      startWatching: { _, _ in GitRefreshCoordinatorTestWatch() },
       submit: { _, _, _ in await events.append("refresh") },
       removeAllDemand: { _ in await events.append("remove") }
     )
@@ -569,8 +549,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let events = GitRefreshCoordinatorEventRecorder()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in GitRefreshCoordinatorTestWatch() },
+      startWatching: { _, _ in GitRefreshCoordinatorTestWatch() },
       submit: { _, _, _ in
         await events.append("submit-entered")
         await submitGate.wait()
@@ -612,8 +591,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let events = GitRefreshCoordinatorEventRecorder()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in GitRefreshCoordinatorTestWatch() },
+      startWatching: { _, _ in GitRefreshCoordinatorTestWatch() },
       submit: { _, _, _ in },
       removeAllDemand: { _ in
         await events.append("remove")
@@ -660,8 +638,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let second = GitRefreshCoordinatorTestWatch()
     let repositoryID = GitRepositoryID(root: "/private/secret/project")
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
-      startWatching: { _ in
+      startWatching: { _, _ in
         await starts.increment() == 1 ? first : second
       },
       submit: { _, effect, receipts in
@@ -744,22 +721,6 @@ final class GitRefreshCoordinatorTests: XCTestCase {
       id: GitRepositoryDemandID("changes:changes"),
       repositoryID: repositoryID,
       source: .diffPane(receipt)
-    )
-  }
-
-  nonisolated private static func layout(_ repositoryID: GitRepositoryID) throws
-    -> GitRepositoryWatchLayout
-  {
-    try GitRepositoryWatchLayout(
-      repositoryID: repositoryID,
-      worktreeRoot: repositoryID.root,
-      worktreeGitDirectory: "\(repositoryID.root)/.git",
-      commonGitDirectory: "\(repositoryID.root)/.git",
-      indexPath: "\(repositoryID.root)/.git/index",
-      headPath: "\(repositoryID.root)/.git/HEAD",
-      refsDirectory: "\(repositoryID.root)/.git/refs",
-      packedRefsPath: "\(repositoryID.root)/.git/packed-refs",
-      stashRefPath: "\(repositoryID.root)/.git/refs/stash"
     )
   }
 

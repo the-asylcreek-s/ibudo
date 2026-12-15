@@ -46,6 +46,14 @@ extension TerminalRuntimeRegistry {
     managedSSHFilesRequest = request
   }
 
+  public func bindManagedSSHIndexRequest(
+    _ request:
+      @escaping @Sendable (ServerSSHConnectionResource, String, SSHFileIndexRequest) async throws ->
+      SSHFileIndexResponse
+  ) {
+    managedSSHIndexRequest = request
+  }
+
   public func managedSSHResource(for paneContentID: PaneContentID) -> ServerSSHConnectionResource? {
     sshRemoteCWDBindings[paneContentID]?.managedResource
   }

@@ -217,6 +217,9 @@ extension TerminalRuntimeRegistry {
     bindManagedSSHFilesRequest { resource, sessionID, payload in
       try await service.filesRequest(payload, resource: resource, sessionID: sessionID)
     }
+    bindManagedSSHIndexRequest { resource, sessionID, request in
+      try await service.indexRequest(request, resource: resource, sessionID: sessionID)
+    }
     bindManagedSSHTransferRequest { resource, sessionID, method, payload, beforeSubmit in
       try await service.transferRequest(
         resource: resource, sessionID: sessionID, method: method, payload: payload, beforeSubmit: beforeSubmit)

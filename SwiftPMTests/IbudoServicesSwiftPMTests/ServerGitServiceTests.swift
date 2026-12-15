@@ -221,9 +221,8 @@ final class ServerGitServiceTests: XCTestCase {
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
     let bindings = try await service.discover(path: "/server-only/repository")
     let repositoryID = try XCTUnwrap(bindings.first).repositoryID
-    let layout = try Self.watchLayout(repositoryID)
     for mode in [GitServerStub.Mode.watchUnanswered, .epochChanged] {
-      let subscription = await service.startWatching(layout, retryDelay: .milliseconds(1))
+      let subscription = await service.startWatching(repositoryID, retryDelay: .milliseconds(1))
       await transport.setMode(mode)
       var items = subscription.items.makeAsyncIterator()
       // The gap may hide a change, so recovery asks for a full refresh.
@@ -233,16 +232,31 @@ final class ServerGitServiceTests: XCTestCase {
     }
   }
 
+  func testWatchSendsItsScopeOnOpenAndOnEveryPoll() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let repositoryID = try XCTUnwrap(bindings.first).repositoryID
+    for (scope, expected) in [(GitRepositoryWatchScope.metadata, "metadata"), (.all, nil)] {
+      let before = await transport.counts().watchScopes.count
+      let subscription = await service.startWatching(repositoryID, scope: scope, changePacing: .zero)
+      while await transport.counts().watchScopes.count < before + 2 { await Task.yield() }
+      subscription.stop()
+      let sent = await transport.counts().watchScopes.dropFirst(before).prefix(2)
+      XCTAssertEqual(Array(sent), [expected, expected])
+    }
+  }
+
   func testWatchStartsEvenWhenOpeningItGoesUnanswered() async throws {
     let transport = GitServerStub()
     let known = ServerGitService(client: ServerServiceClient(transport: transport))
     let bindings = try await known.discover(path: "/server-only/repository")
-    let layout = try Self.watchLayout(try XCTUnwrap(bindings.first).repositoryID)
+    let repositoryID = try XCTUnwrap(bindings.first).repositoryID
     for mode in [GitServerStub.Mode.firstWatchUnanswered, .discoveryUnanswered] {
       // A service that has not bound the repository has to discover it first.
       let service = ServerGitService(client: ServerServiceClient(transport: transport))
       await transport.setMode(mode)
-      let subscription = await service.startWatching(layout, retryDelay: .milliseconds(1))
+      let subscription = await service.startWatching(repositoryID, retryDelay: .milliseconds(1))
       guard case .started = subscription.startOutcome else {
         return XCTFail("A watch that could not open on \(mode) was given up")
       }
@@ -251,17 +265,6 @@ final class ServerGitServiceTests: XCTestCase {
       XCTAssertEqual(item, .signal(.droppedDetail))
       subscription.stop()
     }
-  }
-
-  private static func watchLayout(_ repositoryID: GitRepositoryID) throws
-    -> GitRepositoryWatchLayout
-  {
-    let git = repositoryID.root + "/.git"
-    return try GitRepositoryWatchLayout(
-      repositoryID: repositoryID, worktreeRoot: repositoryID.root, worktreeGitDirectory: git,
-      commonGitDirectory: git, indexPath: git + "/index", headPath: git + "/HEAD",
-      refsDirectory: git + "/refs", packedRefsPath: git + "/packed-refs",
-      stashRefPath: git + "/refs/stash")
   }
 
   func testGitHubReadWorkflowSharesServerLeaseAcrossParallelCommands() async throws {
@@ -344,6 +347,7 @@ actor GitServerStub: ServerServiceTransport {
     var acquires = 0
     var releases = 0
     var leases: [String] = []
+    var watchScopes: [String?] = []
     var chunks: [Int] = []
     var maxEnvelope = 0
     var stdoutLimits: [UInt64] = []
@@ -389,6 +393,7 @@ actor GitServerStub: ServerServiceTransport {
       result = ["lease": "lease"]
     case "git.lease.release": count.releases += 1
     case "git.watch":
+      count.watchScopes.append(payload["scope"] as? String)
       if mode == .firstWatchUnanswered {
         mode = .normal
         throw ServerServiceError.disconnected

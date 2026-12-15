@@ -17,16 +17,20 @@ final class ForwardedFilesTree {
   private var visibleTarget: FileTreeRuntimeTarget?
   private var visibleReason: FileTreeUnavailableReason?
   private var visibleTabID: WorkspaceTabID?
-  private var scan: LocalFileSearchIndexResult?
-  @ObservationIgnored private var lastPaletteSearchSession: Int?
-  @ObservationIgnored private var indexTask: Task<LocalFileSearchIndexResult, Never>?
-  @ObservationIgnored private var watchSearchRefreshTask: Task<Void, Never>?
-  @ObservationIgnored private var nextWatchRefreshAt: ContinuousClock.Instant?
+  /// The owner scan of the root, held as the mirror it feeds; only its revision lives here.
+  @ObservationIgnored private var searchMirror = FileSearchMirror()
+  @ObservationIgnored private(set) var searchRoot: FileSearchRootIdentity?
+  @ObservationIgnored private var searchStatus: FileSearchIndexStatus = .idle
+  /// Bumps when the mirror holds a new snapshot.
+  @ObservationIgnored private(set) var searchRevision = 0
+  @ObservationIgnored private var rootIndex: FileSearchRootIndex?
+  @ObservationIgnored private var indexTask: Task<Void, Never>?
+  /// Called when a new scan lands, so an open palette can search it.
+  @ObservationIgnored var onIndexChanged: (() -> Void)?
   @ObservationIgnored private var watchTask: Task<Void, Never>?
   @ObservationIgnored private var watchSubscription: (any LocalFileWatchSubscription)?
-  /// Keeps the scan fresh while no Files panel watches the root, so a palette can reuse it.
-  @ObservationIgnored private var searchWatchTask: Task<Void, Never>?
-  @ObservationIgnored private var searchWatchIsLive = false
+  /// The owner's change reports for the published scan, which keep the mirror current.
+  @ObservationIgnored private var indexFeed: FileSearchIndexFeed?
   @ObservationIgnored private var queryTask: Task<Void, Never>?
   private var querySnapshot: FileTreePanelSearchSnapshot?
   private var searchGeneration = UUID()
@@ -238,32 +242,31 @@ final class ForwardedFilesTree {
         workspaceID: $0.workspaceID, workspaceTabID: $0.workspaceTabID,
         rootPath: $0.rootPath, sourcePaneContentID: $0.sourcePaneContentID)
     }
-    let canWatch = visible?.remoteContext == nil
-      && graph.files.supports(ForwardedFilesRuntime.watchMethods)
-    watchTask = Task { [weak self, store, service] in
+    let canWatch =
+      visible?.remoteContext == nil
+      ? graph.files.supports(ForwardedFilesRuntime.watchMethods)
+      : graph.files.supports(ForwardedFilesRuntime.sshTreeWatchMethods)
+    let source: any LocalFileWatchSource =
+      visible?.remoteContext == nil
+      ? ServerFilesWatchSource(service: service)
+      : SSHFilesWatchSource { [weak files = graph.files] scope, after in
+        guard let files else { throw SSHRemoteFilesError.unavailable }
+        return try await files.pollSSHTree(scope, after: after)
+      }
+    watchTask = Task { [weak self, store, source] in
       guard !Task.isCancelled else { return }
       await store.reconcileSelectedTab(context: context, liveTabIDs: [panelTabID])
       guard canWatch, !Task.isCancelled, let scope,
         let model = store.model(for: panelTabID)
       else { return }
-      let subscription = await LocalFileWatchService(
-        source: ServerFilesWatchSource(service: service)
-      )
-      .startWatching(scope)
+      let subscription = await LocalFileWatchService(source: source).startWatching(scope)
       defer { subscription.stop() }
       guard !Task.isCancelled else { return }
-      self?.searchWatchTask?.cancel()
-      self?.searchWatchTask = nil
-      self?.searchWatchIsLive = false
       self?.watchSubscription = subscription
-      var hasBaseline = false
       for await item in subscription.items {
         guard !Task.isCancelled, let self, store.model(for: panelTabID) === model
         else { return }
         guard case .event(let event) = item else { continue }
-        // The first replay closes the gap between listing and subscription.
-        if hasBaseline || scan != nil || indexTask != nil { scheduleWatchedSearchRefresh() }
-        hasBaseline = true
         if event.kind == .directoryChanges {
           let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: model.state)
           model.invalidateDirectoryListings(for: event)
@@ -305,25 +308,6 @@ final class ForwardedFilesTree {
     if let previousQuery { updateSearch(previousQuery.query, identity: previousQuery.identity) }
   }
 
-  private func scheduleWatchedSearchRefresh() {
-    guard watchSearchRefreshTask == nil, scan != nil || indexTask != nil else { return }
-    watchSearchRefreshTask = Task { [weak self, indexTask] in
-      _ = await indexTask?.value
-      // A busy root pauses between rebuilds; a quiet one refreshes at once.
-      if let resumeAt = self?.nextWatchRefreshAt {
-        try? await ContinuousClock().sleep(until: resumeAt)
-      }
-      guard !Task.isCancelled, let self else { return }
-      watchSearchRefreshTask = nil
-      scan = nil
-      if let snapshot = querySnapshot, !snapshot.query.normalizedText.isEmpty {
-        updateSearch(snapshot.query, identity: snapshot.identity, preservingResults: true)
-      } else {
-        querySnapshot = nil
-      }
-    }
-  }
-
   private static func sameRoot(
     _ current: FileTreeRuntimeTarget?, _ next: FileTreeRuntimeTarget?
   ) -> Bool {
@@ -331,51 +315,17 @@ final class ForwardedFilesTree {
     return current.hasSameTreeIdentity(as: next)
   }
 
-  /// Started with the scan, so the baseline event closes no gap and only later events refresh it.
-  /// The Files panel's own watch, when there is one, covers the same root.
-  private func watchRootForSearch(_ target: FileTreeRuntimeTarget) {
-    guard searchWatchTask == nil, watchSubscription == nil,
-      graph?.files.supports(ForwardedFilesRuntime.watchMethods) == true,
-      let scope = try? LocalFileWatchScope.treeRoot(
-        workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID,
-        rootPath: target.rootPath, sourcePaneContentID: target.sourcePaneContentID)
-    else { return }
-    searchWatchTask = Task { [weak self, service] in
-      let subscription = await LocalFileWatchService(
-        source: ServerFilesWatchSource(service: service)
-      )
-      .startWatching(scope)
-      defer { subscription.stop() }
-      guard !Task.isCancelled else { return }
-      var hasBaseline = false
-      for await item in subscription.items {
-        guard !Task.isCancelled, let self else { return }
-        guard case .event = item else { continue }
-        if hasBaseline {
-          scheduleWatchedSearchRefresh()
-        } else {
-          hasBaseline = true
-          searchWatchIsLive = true
-        }
-      }
-      if !Task.isCancelled {
-        self?.searchWatchIsLive = false
-        self?.searchWatchTask = nil
-      }
-    }
-  }
-
   private func clearSearch() {
-    searchWatchTask?.cancel()
-    searchWatchTask = nil
-    searchWatchIsLive = false
+    indexFeed?.cancel()
+    indexFeed = nil
     searchGeneration = UUID()
-    watchSearchRefreshTask?.cancel()
-    watchSearchRefreshTask = nil
-    nextWatchRefreshAt = nil
+    rootIndex = nil
     indexTask?.cancel()
     indexTask = nil
-    scan = nil
+    searchMirror = FileSearchMirror()
+    searchRoot = nil
+    searchStatus = .idle
+    searchRevision = 0
     queryTask?.cancel()
     queryTask = nil
     querySnapshot = nil
@@ -394,7 +344,7 @@ final class ForwardedFilesTree {
       searchSnapshot: searchIdentity.map {
         querySnapshot
           ?? FileTreePanelSearchSnapshot(
-            identity: $0, status: scan?.status ?? .idle, query: FileSearchQuery(rawText: ""),
+            identity: $0, status: searchStatus, query: FileSearchQuery(rawText: ""),
             results: [])
       },
       searchWorkIdentities: [])
@@ -444,69 +394,148 @@ final class ForwardedFilesTree {
     queryTask?.cancel()
     if !preservingResults {
       querySnapshot = FileTreePanelSearchSnapshot(
-        identity: identity, status: scan?.status ?? .queued, query: query, results: [],
+        identity: identity, status: searchStatus == .idle ? .queued : searchStatus, query: query,
+        results: [],
         isSearching: !query.normalizedText.isEmpty)
     }
     guard !query.normalizedText.isEmpty else { return }
+    let generation = searchGeneration
     queryTask = Task { [weak self] in
-      guard let self, let index = await index(for: identity.workspaceTabID),
-        let root = index.rootIdentity
+      guard let self, let index = await index(for: identity.workspaceTabID) else { return }
+      // A snapshot landing mid-query makes the answer stale; ask again.
+      var ranked: FileSearchMirrorResult?
+      while !Task.isCancelled {
+        ranked = try? await index.mirror.query(query, limit: query.limit)
+        if ranked == nil || ranked?.revision == searchRevision { break }
+      }
+      guard !Task.isCancelled, self.searchIdentity == identity, generation == searchGeneration
       else { return }
-      let ranked = try? await FileSearchQueryService().query(
-        records: index.records, root: root, query: query, limit: query.limit)
-      guard !Task.isCancelled, self.searchIdentity == identity else { return }
       querySnapshot = FileTreePanelSearchSnapshot(
         identity: identity, status: index.status, query: query, results: ranked?.results ?? [],
         hasAcceptedQueryPresentation: ranked != nil)
     }
   }
 
-  /// `retryingFailedScan` is for callers with no palette session to retire a failed scan, such as
-  /// local control: a scan that failed or was unavailable is dropped, so the owner is asked again.
+  /// Whether the tree still holds this index: the revision restarts at 0 on a root change, so it only counts
+  /// within one root.
+  func holds(_ index: SearchIndex) -> Bool { searchRevision == index.revision && searchRoot == index.root }
+
+  /// What a search reads: the mirror to rank in, and where the scan stands.
+  struct SearchIndex {
+    let root: FileSearchRootIdentity?
+    let status: FileSearchIndexStatus
+    let mirror: FileSearchMirror
+    let revision: Int
+    var searchFailed: Bool { status.isSearchFailure }
+  }
+
+  /// Asks for the root's index and returns what is searchable now. It waits for a scan only when
+  /// there is nothing to search yet, or when `retryingFailedScan` asks for a fresh one: a caller
+  /// with no palette session to retire a failed scan, such as local control.
   func index(
     for tabID: WorkspaceTabID, paletteSessionID: Int? = nil, retryingFailedScan: Bool = false
-  ) async -> LocalFileSearchIndexResult? {
+  ) async -> SearchIndex? {
     guard !Task.isCancelled, graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
       let target, target.workspaceTabID == tabID, target.remoteContext == nil
     else { return nil }
-    if retryingFailedScan, scan?.searchFailed == true { invalidateSearchResults() }
-    if let paletteSessionID, lastPaletteSearchSession != paletteSessionID {
-      if case .failed? = scan?.status {
-        invalidateSearchResults()
-      } else if watchSubscription == nil, !searchWatchIsLive,
-        scan != nil || lastPaletteSearchSession != nil
-      {
-        // Nothing reports changes under the root, so the scan may be stale.
-        invalidateSearchResults()
-      }
-      lastPaletteSearchSession = paletteSessionID
-    }
-    // Palette keystrokes can use the completed scan while a watch refresh waits.
-    if let scan { return scan }
     let generation = searchGeneration
-    let task: Task<LocalFileSearchIndexResult, Never>
-    if let indexTask {
-      task = indexTask
-    } else {
-      let request = LocalFileSearchIndexRequest(
-        workspaceID: target.workspaceID, workspaceTabID: tabID, rootPath: target.rootPath,
-        sourcePaneContentID: target.sourcePaneContentID, budget: Self.scanBudget)
-      task = Task { [weak self, service] in
-        let startedAt = ContinuousClock.now
-        let result = await service.rebuild(request)
-        if let self, generation == searchGeneration {
-          indexTask = nil
-          scan = result
-          let completedAt = ContinuousClock.now
-          nextWatchRefreshAt = completedAt + max(.seconds(1), (completedAt - startedAt) * 10)
-        }
-        return result
-      }
-      indexTask = task
-      watchRootForSearch(target)
+    let rebuild = requestedRootIndex().request(
+      paletteSessionID: paletteSessionID, retryingFailed: retryingFailedScan)
+    if let rebuild, searchRevision == 0 || retryingFailedScan { await rebuild.value }
+    guard !Task.isCancelled, generation == searchGeneration else { return nil }
+    return SearchIndex(
+      root: searchRoot, status: searchStatus, mirror: searchMirror, revision: searchRevision)
+  }
+
+  private func requestedRootIndex() -> FileSearchRootIndex {
+    if let rootIndex { return rootIndex }
+    let index = FileSearchRootIndex(host: self)
+    rootIndex = index
+    return index
+  }
+
+  private func startOwnerScan(markingStale: Bool) -> Task<Void, Never>? {
+    guard indexTask == nil, let target else { return indexTask }
+    let generation = searchGeneration
+    let request = LocalFileSearchIndexRequest(
+      workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID,
+      rootPath: target.rootPath, sourcePaneContentID: target.sourcePaneContentID,
+      budget: Self.scanBudget)
+    // The mirror keeps serving the last snapshot until the new one lands.
+    if markingStale, let summary = searchStatus.completedSummary {
+      searchStatus = .stale(summary)
+    } else if searchRevision == 0 {
+      searchStatus = .queued
     }
-    let result = await task.value
-    return !Task.isCancelled && generation == searchGeneration ? result : nil
+    let mirror = searchMirror
+    let task = Task { [weak self, service] in
+      let result = await service.rebuild(request)
+      guard let self, generation == searchGeneration else { return }
+      searchRoot = result.rootIdentity ?? searchRoot
+      searchStatus = result.status
+      switch result.status {
+      case .ready, .limited:
+        let revision = await mirror.replace(records: result.records)
+        guard generation == searchGeneration else { return }
+        searchRevision = revision
+        follow(
+          result.feed, status: result.status, rootPath: request.rootPath,
+          indexGeneration: request.indexGeneration)
+      default:
+        indexFeed?.cancel()
+        indexFeed = nil
+      }
+      indexTask = nil
+      indexDidChange()
+    }
+    indexTask = task
+    return task
+  }
+
+  /// Tells the palette the index changed, and asks again for an open query.
+  private func indexDidChange() {
+    onIndexChanged?()
+    if let snapshot = querySnapshot, !snapshot.query.normalizedText.isEmpty {
+      updateSearch(snapshot.query, identity: snapshot.identity, preservingResults: true)
+    }
+  }
+
+  /// Follows the owner's change reports for a scan just published, or stops following when there
+  /// are none (a root the owner scans once and does not watch).
+  private func follow(
+    _ token: FileSearchIndexFeedToken?, status: FileSearchIndexStatus, rootPath: String,
+    indexGeneration: FileSearchIndexGeneration
+  ) {
+    indexFeed?.cancel()
+    indexFeed = nil
+    guard let token else { return }
+    let generation = searchGeneration
+    let service = service
+    indexFeed = FileSearchIndexFeed(
+      token: token, limited: status.completedSummary?.limitReasons ?? [],
+      fetch: { token in
+        try await service.indexChanges(
+          rootPath: rootPath, token: token, generation: indexGeneration)
+      },
+      apply: { [weak self] delta, limited in
+        await self?.applyDelta(delta, limited: limited, generation: generation)
+      },
+      reset: { [weak self] in
+        guard let self, generation == searchGeneration else { return }
+        indexFeed = nil
+        _ = startOwnerScan(markingStale: true)
+      })
+  }
+
+  private func applyDelta(
+    _ delta: FileSearchDelta, limited: Set<FileSearchLimitReason>, generation: UUID
+  ) async {
+    let mirror = searchMirror
+    let update = await mirror.apply(delta: delta)
+    guard generation == searchGeneration else { return }
+    searchRevision = update.revision
+    searchStatus = searchStatus.updated(recordCount: update.recordCount, limited: limited)
+    indexDidChange()
   }
 
   func actions() -> FileTreeActionHandlers {
@@ -602,12 +631,32 @@ final class ForwardedFilesTree {
   }
 }
 
-extension LocalFileSearchIndexResult {
+extension ForwardedFilesTree: FileSearchIndexHost {
+  var indexStatus: FileSearchIndexStatus { searchStatus }
+  var reportsChanges: Bool { indexFeed?.isLive == true }
+  var inFlightRebuild: Task<Void, Never>? { indexTask }
+
+  /// The root index exists only after a request, so it is always wanted and never marks stale.
+  func markIndexStale() {}
+
+  func startRebuild() -> Task<Void, Never>? { startOwnerScan(markingStale: false) }
+
+  func rebuildStale() -> Task<Void, Never>? { startOwnerScan(markingStale: true) }
+}
+
+extension FileSearchIndexStatus {
   /// The owner scan did not produce an index to search.
-  var searchFailed: Bool {
-    switch status {
+  var isSearchFailure: Bool {
+    switch self {
     case .failed, .unavailable: true
     default: false
+    }
+  }
+
+  fileprivate var completedSummary: FileSearchIndexSummary? {
+    switch self {
+    case .ready(let summary), .limited(let summary), .stale(let summary): summary
+    default: nil
     }
   }
 }

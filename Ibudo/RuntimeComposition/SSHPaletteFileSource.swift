@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoTerminalRuntime
 
 /// The remote folder the palette searches, reached through one SSH pane's managed session.
@@ -55,24 +56,24 @@ enum SSHPaletteFileSource {
       target: target, root: location.rootPath, origin: .init(paneID: pane.id, location: location))
   }
 
-  /// A diff or preview reads through the pane's own root and only while it is focused; the
-  /// terminal reads its own folder.
+  /// One request for the folder's file index. A diff or preview reads through the pane's own root and
+  /// only while it is focused; the terminal reads its own folder.
   @MainActor
-  static func read(
-    _ folder: SSHPaletteFolder, _ request: SSHRemoteFilesRequest, registry: TerminalRuntimeRegistry,
+  static func readIndex(
+    _ folder: SSHPaletteFolder, _ request: SSHFileIndexRequest, registry: TerminalRuntimeRegistry,
     currentRevision: @escaping @MainActor @Sendable () -> UInt64?
-  ) async throws -> SSHRemoteFilesResponse {
+  ) async throws -> SSHFileIndexResponse {
     guard let revision = currentRevision() else { throw SSHRemoteFilesError.staleContext }
     guard let origin = folder.origin else {
-      return try await registry.readSelectedRemoteFiles(
+      return try await registry.readRemoteIndex(
         target: folder.target, request: request,
-        authorization: SSHSelectedRemoteFilesAuthorization(
+        selected: SSHSelectedRemoteFilesAuthorization(
           sourceIdentity: try registry.captureRemotePreviewSource(target: folder.target),
           selectionRevision: revision, currentSelectionRevision: currentRevision))
     }
-    return try await registry.readCapturedRemotePreview(
+    return try await registry.readRemoteIndex(
       target: folder.target, request: request,
-      authorization: SSHCapturedPreviewReadAuthorization(
+      captured: SSHCapturedPreviewReadAuthorization(
         previewPaneContentID: origin.paneID, sourceLaunchIdentity: origin.location.launchIdentity,
         sourceIdentity: try registry.captureRemoteResourceSource(
           target: folder.target, root: folder.root),
@@ -123,30 +124,53 @@ enum SSHPaletteFileSource {
     return resolved.contextTarget
   }
 
+  /// The folder's index, asked for: the host that holds it and the rebuild running or started.
+  struct IndexRequest {
+    let host: SSHFileSearchIndexHost
+    let rebuild: Task<Void, Never>?
+  }
+
+  /// Ranks the folder's files from the index mirror, the way local search does. An open palette
+  /// (`warmsBeforeTyping`) asks for the index before a query is typed, so the first keystroke finds
+  /// it warm; warm typing then sends nothing to the remote host. A caller with no palette reads the
+  /// folder only for a typed query.
   @MainActor
   static func search(
     _ query: RootSearchQuery, folder: SSHPaletteFolder?, nvimPayload: [String: ActionPayload]?,
-    read: (SSHPaletteFolder, SSHRemoteFilesRequest) async throws -> SSHRemoteFilesResponse
+    warmsBeforeTyping: Bool, index: (SSHPaletteFolder) -> IndexRequest?
   ) async -> RootSearchSection? {
+    let requested = query.normalized.isEmpty && !warmsBeforeTyping ? nil : folder.flatMap(index)
     guard !query.normalized.isEmpty else { return nil }
     let unavailable = RootSearchSection(
       title: "Files", rows: [], note: unavailableNote)
-    guard let folder,
-      let request = try? SSHRemoteFilesRequest(
-        method: .search, root: folder.root, path: folder.root, query: query.normalized),
-      case .search(let paths, let limited) = try? await read(folder, request),
+    guard let folder, let requested else { return unavailable }
+    let host = requested.host
+    // The first scan has nothing to serve yet; a refresh serves the index it holds meanwhile.
+    if let rebuild = requested.rebuild, host.revision == 0 { await rebuild.value }
+    guard !Task.isCancelled else { return unavailable }
+    switch host.status {
+    case .failed, .unavailable: return unavailable
+    default: break
+    }
+    let fileQuery = FileSearchQuery(
+      rawText: query.rawValue, includeHidden: false, includeStaticNoise: false)
+    guard
+      let ranked = try? await host.mirror.query(
+        fileQuery, limit: FileSearchPolicy.defaultQueryLimit, filesOnly: true),
       !Task.isCancelled
     else { return unavailable }
 
     let root = folder.root
     // Neovim belongs to the terminal's session; a diff or preview only offers the preview.
     let nvimPayload = folder.origin == nil ? nvimPayload : nil
-    let rows = paths.map {
-      row(path: $0, root: root, target: folder.target, nvimPayload: nvimPayload, query: query)
+    let rows = ranked.results.map {
+      row(path: $0.record.absolutePath, root: root, target: folder.target, nvimPayload: nvimPayload, query: query)
     }.sorted {
       if $0.score != $1.score { return $0.score > $1.score }
       return $0.id.localizedStandardCompare($1.id) == .orderedAscending
     }
+    var limited = false
+    if case .limited = host.status { limited = true }
     guard !rows.isEmpty || limited else { return nil }
     return RootSearchSection(
       title: "Files", rows: Array(rows.prefix(50)),
@@ -206,19 +230,44 @@ enum SSHPaletteFileSource {
   }
 }
 
+extension SSHFileSearchIndexStore {
+  /// Asks for the folder's index through its pane's managed session. Nil when the pane has no
+  /// managed connection or session.
+  @MainActor
+  func request(
+    _ folder: SSHPaletteFolder, paletteSessionID: Int?, registry: TerminalRuntimeRegistry,
+    currentRevision: @escaping @MainActor @Sendable () -> UInt64?
+  ) -> SSHPaletteFileSource.IndexRequest? {
+    guard let resource = registry.managedSSHResource(for: folder.target.paneContentID),
+      let sessionID = folder.target.remoteCapabilitySessionID,
+      let host = host(
+        for: Key(
+          connectionID: resource.connectionID, generation: resource.generation,
+          sessionID: sessionID, root: folder.root))
+    else { return nil }
+    let rebuild = host.requestIndex(paletteSessionID: paletteSessionID) { request in
+      try await SSHPaletteFileSource.readIndex(
+        folder, request, registry: registry, currentRevision: currentRevision)
+    }
+    return SSHPaletteFileSource.IndexRequest(host: host, rebuild: rebuild)
+  }
+}
+
 @MainActor
 extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func searchSSHFiles(
     _ query: RootSearchQuery, context: ActionContextSnapshot
   ) async -> CommandPaletteFileSearchResult {
     let builder = self
+    let sessionID = inputs.controllerReference.controller?.searchSessionID
     let section = await SSHPaletteFileSource.search(
       query, folder: sshPaletteFolder(in: context),
-      nvimPayload: SSHPaletteFileSource.localNvimPayload(in: context)
-    ) { folder, request in
-      guard let runtime = inputs.runtimeReference.runtime else { throw SSHRemoteFilesError.unavailable }
-      return try await SSHPaletteFileSource.read(
-        folder, request, registry: runtime.terminalRuntimeRegistry
+      nvimPayload: SSHPaletteFileSource.localNvimPayload(in: context),
+      warmsBeforeTyping: sessionID != nil
+    ) { folder in
+      guard let runtime = inputs.runtimeReference.runtime else { return nil }
+      return sshIndexes.request(
+        folder, paletteSessionID: sessionID, registry: runtime.terminalRuntimeRegistry
       ) { [weak runtime, builder] in
         guard let runtime, runtime.workspaceServices.isLocal else { return nil }
         let current = runtime.currentActionContextSnapshot(focusedWindowID: context.focusedWindowID)

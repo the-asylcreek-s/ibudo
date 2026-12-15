@@ -139,7 +139,7 @@ func StorePages[T any](values []T, root string, owner hostapi.Identity) (string,
 	return token, len(pages), ""
 }
 
-// Page returns one stored page of a files.search result. The last page
+// Page returns one stored page of a files.list or files.index.open result. The last page
 // releases the set.
 func Page(token, root string, page int, owner hostapi.Identity) (json.RawMessage, string) {
 	fileSearchPages.Lock()

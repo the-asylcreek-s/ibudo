@@ -40,28 +40,6 @@ struct SSHRemoteFilesSwiftPMTests {
   }
 
   @Test
-  func searchAcceptsOnlyContainedUniquePaths() throws {
-    let request = try SSHRemoteFilesRequest(
-      method: .search, root: "/work", path: "/work", query: "needle")
-    #expect(
-      try decode(#"{"paths":["/work/src/Needle.swift"],"limited":true}"#, request: request)
-        == .search(paths: ["/work/src/Needle.swift"], limited: true))
-    for paths in [
-      ["/work"], ["/work/../outside"], ["/workspace/file"], ["/work/a", "/work/a"],
-      Array(repeating: "/work/a", count: SSHRemoteFilesLimits.maximumSearchResults + 1),
-    ] {
-      let payload = try JSONEncoder().encode(paths)
-      let json = "{\"paths\":\(String(decoding: payload, as: UTF8.self)),\"limited\":false}"
-      #expect(throws: SSHRemoteFilesError.protocolFailure) {
-        try decode(json, request: request)
-      }
-    }
-    #expect(throws: SSHRemoteFilesError.readFailure(.invalidPath)) {
-      try SSHRemoteFilesRequest(method: .search, root: "/work", path: "/work/src", query: "file")
-    }
-  }
-
-  @Test
   func decodesTextBinaryAndMetadataWithoutLocalPathInterpretation() throws {
     let request = try readRequest()
     let text = try decode(

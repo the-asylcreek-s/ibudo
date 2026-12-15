@@ -339,7 +339,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let file = repo.appendingPathComponent("keep.txt")
     try "keep\n".write(to: file, atomically: true, encoding: .utf8)
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     await runtime.reconcileGitFocusedRepoRuntime()
+    let loaded = await waitUntilGitContext {
+      runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
+        .state.resolvedContext?.snapshot?.workingTree.changedFiles.isEmpty == false
+    }
+    XCTAssertTrue(loaded)
     let model = try focusedGitModel(in: runtime)
     let context = try resolvedContext(in: runtime)
     let files = try XCTUnwrap(context.snapshot?.workingTree.changedFiles)
@@ -805,10 +811,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       gitCoordinatedRepositoryRefresh: { request, store in
         await harness.acquire(request, store: store)
       },
-      gitWatchLayoutResolver: { repositoryID, _ in
-        try RuntimeGitRefreshHarness.layout(repositoryID)
-      },
-      gitWatchStarter: { _ in await harness.startWatching() },
+      gitWatchStarter: { _, _ in await harness.startWatching() },
       gitStageFile: stageFile
     )
   }

@@ -14,6 +14,13 @@ func jsonObject(_ data: Data) throws -> [String: Any] {
 func serviceResponse(
   _ call: [String: Any], owner: ServerIdentity, result: [String: Any], revision: UInt64 = 1
 ) throws -> Data {
+  try serviceResponse(call, owner: owner, rawResult: result, revision: revision)
+}
+
+/// A result that is not an object, such as the page of an index.
+func serviceResponse(
+  _ call: [String: Any], owner: ServerIdentity, rawResult result: Any, revision: UInt64 = 1
+) throws -> Data {
   try JSONSerialization.data(withJSONObject: [
     "type": "service",
     "service": [

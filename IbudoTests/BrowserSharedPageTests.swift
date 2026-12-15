@@ -50,7 +50,7 @@ final class BrowserSharedPageTests: XCTestCase {
     ServerSessionPersistence(
       service: ServerSessionService(
         client: ServerServiceClient(transport: transport), identity: transport.identity),
-      revision: "first", owner: .local(clientDatabase: try StorageTestFixture.migratedDatabase()))
+      revision: "first", owner: .local)
   }
 
   private func pageInRow(_ rows: SessionRowSnapshot?) throws -> String? {

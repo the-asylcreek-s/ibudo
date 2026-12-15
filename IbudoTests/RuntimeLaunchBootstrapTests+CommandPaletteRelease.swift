@@ -164,7 +164,7 @@ extension RuntimeLaunchBootstrapTests {
     let fileURL = rootURL.appendingPathComponent("NeedleFile.swift")
     try Data().write(to: fileURL)
     let runtime = try RuntimeLaunchBootstrap.runtime(
-      filesServices: .localFixture,
+      filesServices: .localFixtureWithFeed,
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
@@ -177,7 +177,7 @@ extension RuntimeLaunchBootstrapTests {
     let settled = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
     let snapshot = try XCTUnwrap(settled)
     let model = try XCTUnwrap(store.model(for: tabID))
-    let records = model.rootSearchCandidateRecordSnapshot()
+    let records = await store.recordsForTesting(tabID)
     let palette = runtime.commandPaletteController
 
     palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
@@ -259,10 +259,11 @@ extension RuntimeLaunchBootstrapTests {
       )
       activeStore.requestIndex(tabID: rootContext.workspaceTabID)
       let model = try XCTUnwrap(activeStore.model(for: rootContext.workspaceTabID))
-      for _ in 0..<100 where model.rootSearchCandidateRecordCache.isEmpty {
+      for _ in 0..<100 where model.recordCount == 0 {
         try? await Task.sleep(for: .milliseconds(10))
       }
-      XCTAssertEqual(model.rootSearchCandidateRecordCache, [record])
+      let indexedRecords = await activeStore.recordsForTesting(rootContext.workspaceTabID)
+      XCTAssertEqual(indexedRecords, [record])
       FileSearchPaletteObservation(
         controller: activeController,
         fileSearchRuntimeStore: activeStore

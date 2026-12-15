@@ -114,7 +114,7 @@ final class ServerFilesServiceTests: XCTestCase {
     for directories: [String]? in [nil, [], [".", "Expanded"]] {
       let service = ServerFilesService(
         client: ServerServiceClient(transport: Transport(watchedDirectories: directories)))
-      let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service))
+      let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service, changePacing: .zero))
         .startWatching(scope)
       defer { subscription.stop() }
       var items = subscription.items.makeAsyncIterator()
@@ -126,6 +126,21 @@ final class ServerFilesServiceTests: XCTestCase {
       XCTAssertEqual(change.changedPaths, directories?.map { $0 == "." ? "/owner" : "/owner/" + $0 } ?? ["/owner"])
       XCTAssertEqual(change.invalidatedDirectories, directories?.contains("Expanded") == true ? ["/owner/Expanded"] : [])
     }
+  }
+
+  func testWatchRoundsShareOneHandshake() async throws {
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: "workspace", workspaceTabID: "tab", rootPath: "/owner", sourcePaneContentID: "pane")
+    let transport = Transport()
+    let service = ServerFilesService(client: ServerServiceClient(transport: transport))
+    let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service, changePacing: .zero))
+      .startWatching(scope)
+    defer { subscription.stop() }
+    var items = subscription.items.makeAsyncIterator()
+    for _ in 0..<6 { _ = await items.next() }
+    let methods = await transport.methods
+    XCTAssertGreaterThanOrEqual(methods.filter { $0 == "files.watch" }.count, 6)
+    XCTAssertEqual(methods.filter { $0 == "server.info" }.count, 1)
   }
 
   private func request(root: String = "/owner") throws -> LocalFileTreeListRequest {
@@ -141,27 +156,26 @@ final class ServerFilesServiceTests: XCTestCase {
 
 final class ServerFilesSearchRecordTests: XCTestCase {
   private func record(_ path: String, root: String = "/repo") throws -> FileSearchRecord {
-    try ServerFilesService.searchRecord(
-      path: path, kind: "file", size: 3, modified: 1, root: root, generation: .initial)
+    try ServerFilesService.indexRecord(
+      relativePath: path, kind: "file", size: 3, modified: 1, root: root, generation: .initial)
   }
 
-  func testACleanOwnerPathBuildsTheSameRecordAsTheValidatingInit() throws {
-    for path in ["/repo/a.txt", "/repo/src/App.swift", "/repo/.hidden/x", "/repo/node_modules/p/i.js"] {
+  func testACleanRelativePathBuildsTheSameRecordAsTheValidatingInit() throws {
+    for path in ["a.txt", "src/App.swift", ".hidden/x", "node_modules/p/i.js"] {
       let expected = try FileSearchRecord(
-        rootPath: "/repo", absolutePath: path, kind: .file, byteSize: 3,
+        rootPath: "/repo", absolutePath: "/repo/" + path, kind: .file, byteSize: 3,
         modificationDate: Date(timeIntervalSince1970: 1))
       XCTAssertEqual(try record(path), expected, path)
     }
     let atRoot = try FileSearchRecord(
       rootPath: "/", absolutePath: "/etc/hosts", kind: .file, byteSize: 3,
       modificationDate: Date(timeIntervalSince1970: 1))
-    XCTAssertEqual(try record("/etc/hosts", root: "/"), atRoot)
+    XCTAssertEqual(try record("etc/hosts", root: "/"), atRoot)
   }
 
   func testAPathThatIsNotCleanIsStillValidated() throws {
-    XCTAssertThrowsError(try record("/other/a.txt"))
-    XCTAssertThrowsError(try record("/repo/../escape.txt"))
+    XCTAssertThrowsError(try record("../escape.txt"))
     // The validating init normalizes this one, so the record is the clean path's.
-    XCTAssertEqual(try record("/repo/src/./a.txt").relativePath, "src/a.txt")
+    XCTAssertEqual(try record("src/./a.txt").relativePath, "src/a.txt")
   }
 }

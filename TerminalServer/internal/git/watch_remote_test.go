@@ -1,0 +1,303 @@
+package git
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"ibudo-remote/gitrepository"
+)
+
+// fakeRemoteWatch stands in for a helper's fs.watch: it answers what the test queued for a root and
+// records the roots and cursors it was asked about. A poll the caller ends answers "cancelled", as the
+// owner's sshFilesChannel does (TestSSHGitRemoteWatchReportsAPollTheCallerEndedAsCancelled).
+type fakeRemoteWatch struct {
+	mu      sync.Mutex
+	calls   []remoteCall
+	answers map[string][]RemoteChanges
+	code    string
+	hold    chan struct{} // when set, an answer waits for it
+}
+
+type remoteCall struct {
+	root  string
+	after uint64
+}
+
+func (f *fakeRemoteWatch) watch(ctx context.Context, root string, after uint64) (RemoteChanges, string) {
+	f.mu.Lock()
+	f.calls = append(f.calls, remoteCall{root, after})
+	code, hold := f.code, f.hold
+	var answer RemoteChanges
+	quiet := false
+	switch queue := f.answers[root]; {
+	case len(queue) > 0:
+		answer, f.answers[root] = queue[0], queue[1:]
+	case after == 0:
+		answer = RemoteChanges{After: 1 << 40, Watching: true}
+	default:
+		quiet = true
+	}
+	f.mu.Unlock()
+	if quiet && code == "" { // a long poll with nothing to say waits for the caller to give up
+		<-ctx.Done()
+		return RemoteChanges{}, "cancelled"
+	}
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return RemoteChanges{}, "cancelled"
+		}
+	}
+	if code != "" {
+		return RemoteChanges{}, code
+	}
+	return answer, ""
+}
+
+func (f *fakeRemoteWatch) callsFor(root string) []remoteCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var calls []remoteCall
+	for _, call := range f.calls {
+		if call.root == root {
+			calls = append(calls, call)
+		}
+	}
+	return calls
+}
+
+// countingExecutor counts the git processes a service starts.
+type countingExecutor struct {
+	Executor
+	mu    sync.Mutex
+	runs  int
+	other int
+}
+
+func (c *countingExecutor) Execute(ctx context.Context, request gitrepository.Request, input *os.File, emit func(gitrepository.Event) error) gitrepository.Result {
+	c.mu.Lock()
+	if request.Method == "git.run" {
+		c.runs++
+	} else {
+		c.other++
+	}
+	c.mu.Unlock()
+	return c.Executor.Execute(ctx, request, input, emit)
+}
+
+func (c *countingExecutor) gitRuns() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.runs
+}
+
+func remoteFixture(t *testing.T) (*Service, gitrepository.Repository, *fakeRemoteWatch, *countingExecutor) {
+	t.Helper()
+	g, repo := gitFixture(t)
+	counting := &countingExecutor{Executor: g.Executor}
+	g.Executor = counting
+	fake := &fakeRemoteWatch{answers: map[string][]RemoteChanges{}}
+	g.RemoteWatch = fake.watch
+	return g, repo, fake, counting
+}
+
+func watchOnce(t *testing.T, g *Service, repo gitrepository.Repository, after []uint64) hostGitWatchResult {
+	t.Helper()
+	reply, code := g.watch(context.Background(), Request{Repository: repo.Token, Root: repo.Root, After: after})
+	if code != "" {
+		t.Fatalf("watch: %s", code)
+	}
+	return reply.(hostGitWatchResult)
+}
+
+func TestRemoteGitWatchBaselineAsksTheHelperForACursorAndSignalsNothing(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	fake.answers[repo.Root] = []RemoteChanges{{After: 1<<40 + 3, Watching: true}}
+	result := watchOnce(t, g, repo, nil)
+	if result.Changed || result.DroppedDetail || len(result.Roles) != 0 || !slices.Equal(result.After, []uint64{1<<40 + 3}) || result.Watching != nil {
+		t.Fatalf("result %+v", result)
+	}
+	if calls := fake.callsFor(repo.Root); len(calls) != 1 || calls[0].after != 0 {
+		t.Fatalf("the baseline asks with cursor 0: %+v", calls)
+	}
+}
+
+func TestRemoteGitWatchClassifiesTheHelpersPathsIntoRoles(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	cursor := uint64(1<<40 + 3)
+	fake.answers[repo.Root] = []RemoteChanges{
+		{After: cursor, Watching: true},
+		{After: cursor + 5, Changed: true, Watching: true, Paths: []string{
+			".git/HEAD", ".git/index", ".git/refs/heads/main", ".git/packed-refs", ".git/config", ".git/logs/refs/stash",
+			".git/index.lock", ".git/objects/ab", "src/a.go", ".github/ci.yml",
+		}},
+	}
+	baseline := watchOnce(t, g, repo, nil)
+	result := watchOnce(t, g, repo, baseline.After)
+	want := []string{"config", "head", "index", "packedRefs", "refs", "stash", "workingTree"}
+	if !result.Changed || result.DroppedDetail || !slices.Equal(result.Roles, want) || !slices.Equal(result.After, []uint64{cursor + 5}) {
+		t.Fatalf("result %+v, want roles %v", result, want)
+	}
+	if calls := fake.callsFor(repo.Root); len(calls) != 2 || calls[1].after != cursor {
+		t.Fatalf("the poll continues from the baseline cursor: %+v", calls)
+	}
+}
+
+func TestRemoteGitWatchRescanDropsDetailAndRestartsTheCursor(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	fake.answers[repo.Root] = []RemoteChanges{
+		{After: 1<<40 + 1, Watching: true},
+		{After: 0, Changed: true, Rescan: true, Watching: true},
+	}
+	baseline := watchOnce(t, g, repo, nil)
+	result := watchOnce(t, g, repo, baseline.After)
+	if !result.Changed || !result.DroppedDetail || !slices.Equal(result.After, []uint64{0}) {
+		t.Fatalf("result %+v", result)
+	}
+}
+
+func TestRemoteGitWatchSaysNotWatchingWhenTheHelperCannotOrDoesNotKnowHow(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]struct {
+		changes RemoteChanges
+		code    string
+	}{
+		"a watch that is off":     {changes: RemoteChanges{Watching: false}},
+		"a helper without the op": {code: "unsupported_method"},
+	} {
+		g, repo, fake, _ := remoteFixture(t)
+		fake.code = answer.code
+		fake.answers[repo.Root] = []RemoteChanges{answer.changes}
+		result := watchOnce(t, g, repo, nil)
+		if result.Watching == nil || *result.Watching || result.Changed || len(result.Roles) != 0 {
+			t.Errorf("%s: %+v", name, result)
+		}
+	}
+}
+
+func TestRemoteGitWatchReportsOtherHelperErrors(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	fake.code = "stale_session"
+	if _, code := g.watch(context.Background(), Request{Repository: repo.Token, Root: repo.Root}); code != "stale_session" {
+		t.Fatalf("code %q", code)
+	}
+}
+
+func TestRemoteGitWatchCanBeCancelled(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	fake.hold = make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, code := g.watch(ctx, Request{Repository: repo.Token, Root: repo.Root}); code != "cancelled" {
+		t.Fatalf("code %q", code)
+	}
+}
+
+func TestRemoteGitWatchRemembersTheLayoutBriefly(t *testing.T) {
+	t.Parallel()
+	g, repo, _, counting := remoteFixture(t)
+	g.RemoteLayoutTTL = time.Hour
+	for range 3 {
+		watchOnce(t, g, repo, nil)
+	}
+	if runs := counting.gitRuns(); runs != 1 {
+		t.Fatalf("git ran %d times for three polls", runs)
+	}
+	g.RemoteLayoutTTL = time.Nanosecond
+	g.layouts.entries = nil
+	watchOnce(t, g, repo, nil)
+	before := counting.gitRuns()
+	time.Sleep(2 * time.Millisecond)
+	watchOnce(t, g, repo, nil)
+	if counting.gitRuns() <= before {
+		t.Fatal("an expired layout is asked of git again")
+	}
+}
+
+func TestRemoteGitWatchReadsTheLayoutFromGitAloneForALinkedWorktree(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	if output, err := exec.Command("git", "-C", repo.Root, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+		"commit", "--allow-empty", "-m", "initial").CombinedOutput(); err != nil {
+		t.Fatalf("commit: %s %v", output, err)
+	}
+	worktree := filepath.Join(t.TempDir(), "linked")
+	if output, err := exec.Command("git", "-C", repo.Root, "worktree", "add", "-b", "linked", worktree).CombinedOutput(); err != nil {
+		t.Fatalf("worktree add: %s %v", output, err)
+	}
+	worktree, _ = filepath.EvalSymlinks(worktree)
+	linked := bindRepository(t, g, worktree)
+	gitDir := filepath.Join(repo.Root, ".git", "worktrees", "linked")
+	common := filepath.Join(repo.Root, ".git")
+	layout, code := g.watchLayout(context.Background(), linked.Token, linked.Root, watchScopeAll)
+	if code != "" || layout.classifier.gitDir != gitDir || layout.classifier.commonDir != common {
+		t.Fatalf("layout %+v (%s)", layout.classifier, code)
+	}
+	// A linked worktree keeps both outside its root, and the git directory sits inside the common one.
+	if !slices.Equal(layout.roots, []string{linked.Root, common}) {
+		t.Fatalf("roots %v", layout.roots)
+	}
+	fake.answers[linked.Root] = []RemoteChanges{{After: 1<<40 + 1, Watching: true}}
+	fake.answers[common] = []RemoteChanges{{After: 2<<40 + 1, Watching: true}}
+	baseline := watchOnce(t, g, linked, nil)
+	if !slices.Equal(baseline.After, []uint64{1<<40 + 1, 2<<40 + 1}) {
+		t.Fatalf("one cursor per root: %+v", baseline)
+	}
+	fake.answers[common] = []RemoteChanges{{After: 2<<40 + 2, Changed: true, Watching: true, Paths: []string{"worktrees/linked/HEAD"}}}
+	result := watchOnce(t, g, linked, baseline.After)
+	if !result.Changed || !slices.Equal(result.Roles, []string{"head"}) {
+		t.Fatalf("a linked worktree's HEAD change is seen through the common directory: %+v", result)
+	}
+}
+
+// The helper's reply to a quiet poll arrives after its own 20 s, and git.watch's bound ends the poll
+// before that: the caller gets "no change", not an error, so the client simply asks again.
+func TestRemoteGitWatchQuietPollPastTheBoundIsNoChange(t *testing.T) {
+	t.Parallel()
+	g, repo, _, _ := remoteFixture(t)
+	g.pollBound = 30 * time.Millisecond
+	baseline := watchOnce(t, g, repo, nil)
+	result := watchOnce(t, g, repo, baseline.After)
+	if result.Changed || len(result.Roles) != 0 || !slices.Equal(result.After, baseline.After) {
+		t.Fatalf("a quiet poll: %+v, want no change at %v", result, baseline.After)
+	}
+}
+
+// With two roots, the one that wakes ends the poll of the other; the other's "cancelled" must not
+// replace the change that was found.
+func TestRemoteGitWatchChangeInOneRootSurvivesTheOthersCancelledPoll(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	worktree := filepath.Join(t.TempDir(), "linked")
+	if output, err := exec.Command("git", "-C", repo.Root, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+		"commit", "--allow-empty", "-m", "initial").CombinedOutput(); err != nil {
+		t.Fatalf("commit: %s %v", output, err)
+	}
+	if output, err := exec.Command("git", "-C", repo.Root, "worktree", "add", "-b", "linked", worktree).CombinedOutput(); err != nil {
+		t.Fatalf("worktree add: %s %v", output, err)
+	}
+	worktree, _ = filepath.EvalSymlinks(worktree)
+	linked := bindRepository(t, g, worktree)
+	common := filepath.Join(repo.Root, ".git")
+	fake.answers[linked.Root] = []RemoteChanges{{After: 1<<40 + 1, Watching: true}}
+	fake.answers[common] = []RemoteChanges{{After: 2<<40 + 1, Watching: true}}
+	baseline := watchOnce(t, g, linked, nil)
+
+	fake.answers[common] = []RemoteChanges{{After: 2<<40 + 2, Changed: true, Watching: true, Paths: []string{"refs/heads/topic/x"}}}
+	result := watchOnce(t, g, linked, baseline.After)
+	if !result.Changed || !slices.Equal(result.Roles, []string{"refs"}) || !slices.Equal(result.After, []uint64{1<<40 + 1, 2<<40 + 2}) {
+		t.Fatalf("result %+v: the quiet root keeps its cursor, the other's change is reported", result)
+	}
+}

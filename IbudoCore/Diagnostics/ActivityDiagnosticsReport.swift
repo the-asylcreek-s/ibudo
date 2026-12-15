@@ -58,7 +58,7 @@ public struct DatabaseDiagnosticsReport: Equatable, Sendable {
     "schema_migrations", "storage_recovery_events", "session_windows", "session_workspaces",
     "session_workspace_tabs", "session_pane_tabs", "session_layout_snapshots", "snippets",
     "activity_events", "notification_records", "command_usage", "recent_locations",
-    "git_repo_cache", "github_cache", "file_tree_index", "search_records", "ssh_profiles",
+    "git_repo_cache", "github_cache", "ssh_profiles",
     "ssh_profile_identity_files", "ssh_profile_tags", "ssh_profile_credential_links",
     "ssh_profile_set_env", "ssh_profile_provenance_spans", "ssh_credentials",
     "ssh_credential_pending_deletions",

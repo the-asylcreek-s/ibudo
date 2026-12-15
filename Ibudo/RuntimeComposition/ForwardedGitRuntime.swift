@@ -185,6 +185,9 @@ final class ForwardedGitRuntime {
         graph: graph, server: server, store: store, runner: assembly.commandRunner,
         queue: assembly.operationQueue, trace: trace)
     }
+    coordinator.reconcileWhenRepositoryGone { [weak self] in
+      if self?.isCurrent == true { self?.scheduleReconcile() }
+    }
     store.didUpdateResolvedContext = { [weak self, weak graph] context in
       self?.github?.capture(context)
       graph?.githubDidChange()
@@ -243,17 +246,18 @@ final class ForwardedGitRuntime {
     }
   }
 
-  func refreshForPalette() async {
-    guard let graph, isCurrent else { return }
-    _ = await coordinator.refreshForPalette(context: graph.actionContext()) { [weak self] in
-      await self?.reconcile()
-    }
+  func gitPaletteVisibilityChanged(isOpen: Bool) async {
+    guard isCurrent, await coordinator.paletteVisibilityChanged(isOpen: isOpen) else { return }
+    await reconcile()
+  }
+
+  func commandFinished(in paneID: PaneContentID) {
+    if isCurrent, coordinator.commandFinished(in: paneID) { scheduleReconcile() }
   }
 
   private func reconcile() async {
     guard let graph, isCurrent, !Task.isCancelled else { return }
-    let context = graph.actionContext()
-    await coordinator.reconcileFocusedRepoRuntime(context: context)
+    await coordinator.reconcileFocusedRepoRuntime(context: graph.actionContext())
     guard isCurrent, !Task.isCancelled else { return }
     coordinator.scheduleRepositoryRecheck(context: graph.actionContext()) { [weak self] in
       await self?.reconcile()

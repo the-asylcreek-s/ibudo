@@ -147,11 +147,49 @@ extension TerminalRuntimeRegistry {
     try await readRemoteFiles(target: target, request: request, capturedPreview: authorization)
   }
 
+  /// A folder's file index, read under the same rules as any other read of that folder: the
+  /// pane's focus, session and connection generation must be the ones the caller captured, before
+  /// the request and after the reply.
+  public func readRemoteIndex(
+    target: TerminalContextTarget, request: SSHFileIndexRequest,
+    selected: SSHSelectedRemoteFilesAuthorization? = nil,
+    captured: SSHCapturedPreviewReadAuthorization? = nil
+  ) async throws -> SSHFileIndexResponse {
+    try await performRemoteFiles(
+      target: target, root: request.root, capturedPreview: captured, selectedSource: selected,
+      record: { _, _, _ in }
+    ) { resource, sessionID in
+      guard let managedSSHIndexRequest else { throw SSHRemoteFilesError.unavailable }
+      return try await managedSSHIndexRequest(resource, sessionID, request)
+    }
+  }
+
   private func readRemoteFiles(
     target: TerminalContextTarget, request: SSHRemoteFilesRequest,
     capturedPreview: SSHCapturedPreviewReadAuthorization?,
     selectedSource: SSHSelectedRemoteFilesAuthorization? = nil
   ) async throws -> SSHRemoteFilesResponse {
+    try await performRemoteFiles(
+      target: target, root: request.root, capturedPreview: capturedPreview,
+      selectedSource: selectedSource,
+      record: { response, error, started in
+        recordRemoteFiles(request: request, response: response, error: error, started: started)
+      }
+    ) { resource, sessionID in
+      guard let managedSSHFilesRequest else { throw SSHRemoteFilesError.unavailable }
+      let frame = try await managedSSHFilesRequest(
+        resource, sessionID, JSONEncoder().encode(request))
+      return try SSHRemoteFilesResponse.decode(frame: frame, for: request)
+    }
+  }
+
+  private func performRemoteFiles<Response: Sendable>(
+    target: TerminalContextTarget, root: String,
+    capturedPreview: SSHCapturedPreviewReadAuthorization?,
+    selectedSource: SSHSelectedRemoteFilesAuthorization?,
+    record: (Response?, SSHRemoteFilesError?, ContinuousClock.Instant) -> Void,
+    send: (ServerSSHConnectionResource, String) async throws -> Response
+  ) async throws -> Response {
     let started = ContinuousClock.now
     do {
       guard let binding = sshRemoteCWDBindings[target.paneContentID] else {
@@ -163,39 +201,37 @@ extension TerminalRuntimeRegistry {
         ? sshRemoteCWDTransitionRevisions[target.paneContentID]
         : remoteToolTransitionRevisions[target.paneContentID]
       try validateRemoteFiles(
-        target, request: request, binding: binding, focusRevision: focusRevision,
+        target, root: root, binding: binding, focusRevision: focusRevision,
         projectionRevision: projectionRevision, capturedPreview: capturedPreview,
         selectedSource: selectedSource)
       do {
-        guard let resource = binding.managedResource, let managedSSHFilesRequest,
+        guard let resource = binding.managedResource,
           let sessionID = target.remoteCapabilitySessionID
         else { throw SSHRemoteFilesError.unavailable }
-        let frame = try await managedSSHFilesRequest(
-          resource, sessionID, JSONEncoder().encode(request))
-        let response = try SSHRemoteFilesResponse.decode(frame: frame, for: request)
+        let response = try await send(resource, sessionID)
         try validateRemoteFiles(
-          target, request: request, binding: binding, focusRevision: focusRevision,
+          target, root: root, binding: binding, focusRevision: focusRevision,
           projectionRevision: projectionRevision, capturedPreview: capturedPreview,
           selectedSource: selectedSource)
         try Task.checkCancellation()
-        recordRemoteFiles(request: request, response: response, error: nil, started: started)
+        record(response, nil, started)
         return response
       } catch {
         try validateRemoteFiles(
-          target, request: request, binding: binding, focusRevision: focusRevision,
+          target, root: root, binding: binding, focusRevision: focusRevision,
           projectionRevision: projectionRevision, capturedPreview: capturedPreview,
           selectedSource: selectedSource, failure: SSHRemoteFilesContextValidation.error(error))
         throw error
       }
     } catch {
       let mapped = SSHRemoteFilesContextValidation.error(error)
-      recordRemoteFiles(request: request, response: nil, error: mapped, started: started)
+      record(nil, mapped, started)
       throw mapped
     }
   }
 
   private func validateRemoteFiles(
-    _ target: TerminalContextTarget, request: SSHRemoteFilesRequest,
+    _ target: TerminalContextTarget, root: String,
     binding: SSHRemoteCWDProcessBinding, focusRevision: UInt64, projectionRevision: UInt64?,
     capturedPreview: SSHCapturedPreviewReadAuthorization?,
     selectedSource: SSHSelectedRemoteFilesAuthorization?, failure: SSHRemoteFilesError? = nil
@@ -226,7 +262,7 @@ extension TerminalRuntimeRegistry {
       guard focusedPaneContentID == paneID else { throw SSHRemoteFilesError.staleContext }
     }
     guard target.locality == .remote,
-      (savedRoot ?? target.path).map { SSHRemoteFilesRequest.pathsEqual($0, request.root) } == true,
+      (savedRoot ?? target.path).map { SSHRemoteFilesRequest.pathsEqual($0, root) } == true,
       selectedSource != nil || capturedPreview?.requiresStableTerminalFocus == false
         || remoteFilesFocusRevision == focusRevision,
       let current = sshRemoteCWDBindings[paneID],
@@ -262,7 +298,7 @@ extension TerminalRuntimeRegistry {
     guard currentRevision == projectionRevision,
       snapshot.sessionID == target.remoteCapabilitySessionID,
       SSHRemoteFilesContextValidation.accepts(
-        target: target, root: request.root, processGeneration: binding.processGeneration,
+        target: target, root: root, processGeneration: binding.processGeneration,
         launchIdentity: binding.launchIdentity, cwd: sshRemoteCWDSnapshots[paneID],
         tools: remoteToolSnapshots[paneID])
     else { throw SSHRemoteFilesError.staleContext }

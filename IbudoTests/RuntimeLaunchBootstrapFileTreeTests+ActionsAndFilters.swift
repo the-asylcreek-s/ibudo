@@ -91,11 +91,12 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     )
     let model = try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: tabID))
     let root = try XCTUnwrap(model.rootIdentity)
+    let currentRecords = await runtime.fileSearchRuntimeStore.recordsForTesting(tabID)
     XCTAssertTrue(
       model.applyIndexResult(
         root: root,
-        status: .ready(.init(indexedCount: model.records.count)),
-        records: model.records
+        status: .ready(.init(indexedCount: model.recordCount)),
+        records: currentRecords
       )
     )
     let cachedRequest = try XCTUnwrap(model.beginSearch(root: root, query: query))
@@ -103,7 +104,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       model.applySearchResult(
         requestIdentity: cachedRequest,
         query: query,
-        status: .ready(.init(indexedCount: model.records.count)),
+        status: .ready(.init(indexedCount: model.recordCount)),
         results: []
       )
     )
@@ -154,8 +155,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
       defaultTerminalCWD: directory.path,
-      fileSearchRuntimeSearcher: { _, root, query, _ in
-        await searcher.search(root: root, query: query)
+      fileSearchRuntimeSearcher: { _, _, query, _ in
+        await searcher.search(query: query)
       }
     )
     let tabID = runtime.workspaceTabStore.selectedTabID
@@ -168,7 +169,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let root = try XCTUnwrap(model.rootIdentity)
     let query = FileSearchQuery(rawText: "missing")
     XCTAssertTrue(
-      model.applyIndexResult(root: root, status: .ready(.init()), records: model.records))
+      model.applyIndexResult(root: root, status: .ready(.init()), records: []))
     let acceptedRequest = try XCTUnwrap(model.beginSearch(root: root, query: query))
     XCTAssertTrue(
       model.applySearchResult(
@@ -681,15 +682,14 @@ private actor SuspendedFileSearchCachedSearcher {
   private var continuation: CheckedContinuation<Void, Never>?
 
   func search(
-    root: FileSearchRootIdentity,
     query: FileSearchQuery
-  ) async -> FileSearchQueryResult {
+  ) async -> FileSearchMirrorResult {
     starts += 1
     await withCheckedContinuation { continuation in
       self.continuation = continuation
     }
-    return FileSearchQueryResult(
-      root: root,
+    return FileSearchMirrorResult(
+      revision: 0,
       query: query,
       results: []
     )

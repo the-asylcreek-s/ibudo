@@ -83,33 +83,42 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
       *a*) set +a; __ibudo_remote_cwd_report_allexport=1 ;;
       *) __ibudo_remote_cwd_report_allexport= ;;
     esac
-    if [ "$PWD" = "$__ibudo_remote_cwd_last" ]; then
-      __ibudo_remote_cwd_sequence=$__ibudo_remote_cwd_receipt_sequence
-    else
-      __ibudo_remote_cwd_sequence=$__ibudo_remote_cwd_next_sequence
-    fi
-    if { printf '%%s\0%%s\0%%s\0%%s\0%%s\0' "$__ibudo_remote_cwd_channel" %s "$__ibudo_remote_cwd_instance" "$__ibudo_remote_cwd_sequence" "$PWD"; } | env -i HOME="$HOME" PATH=/usr/bin:/bin "$__ibudo_remote_cwd_reporter" internal-cwd-report >/dev/null 2>&1; then
-      if [ "$PWD" != "$__ibudo_remote_cwd_last" ]; then
-        __ibudo_remote_cwd_last=$PWD
-        __ibudo_remote_cwd_receipt_sequence=$__ibudo_remote_cwd_next_sequence
-        __ibudo_remote_cwd_next_sequence=$((__ibudo_remote_cwd_next_sequence + 1))
+    while :; do
+      unset __ibudo_remote_cwd_status
+      if [ "$PWD" = "$__ibudo_remote_cwd_last" ]; then
+        __ibudo_remote_cwd_sequence=$__ibudo_remote_cwd_receipt_sequence
+      else
+        __ibudo_remote_cwd_sequence=$__ibudo_remote_cwd_next_sequence
       fi
-      if [ "${1-}" != "__ibudo_retry" ]; then
-        __ibudo_remote_cwd_starting=
+      if { printf '%%s\0%%s\0%%s\0%%s\0%%s\0' "$__ibudo_remote_cwd_channel" %s "$__ibudo_remote_cwd_instance" "$__ibudo_remote_cwd_sequence" "$PWD"; } | env -i HOME="$HOME" PATH=/usr/bin:/bin "$__ibudo_remote_cwd_reporter" internal-cwd-report >/dev/null 2>&1; then
+        if [ "$PWD" != "$__ibudo_remote_cwd_last" ]; then
+          __ibudo_remote_cwd_last=$PWD
+          __ibudo_remote_cwd_receipt_sequence=$__ibudo_remote_cwd_next_sequence
+          __ibudo_remote_cwd_next_sequence=$((__ibudo_remote_cwd_next_sequence + 1))
+        fi
+        if [ "${1-}" != "__ibudo_retry" ]; then
+          __ibudo_remote_cwd_starting=
+        fi
+        break
+      else
+        __ibudo_remote_cwd_status=$?
+        if [ "$__ibudo_remote_cwd_status" -eq 3 ]; then
+          __ibudo_remote_cwd_next_sequence=$((__ibudo_remote_cwd_next_sequence + 1))
+          __ibudo_remote_cwd_last=
+        elif [ "$__ibudo_remote_cwd_status" -eq 4 ]; then
+          __ibudo_remote_cwd_instance="ibudo-$$-${RANDOM-0}-${RANDOM-0}"
+          __ibudo_remote_cwd_next_sequence=0
+          __ibudo_remote_cwd_receipt_sequence=0
+          __ibudo_remote_cwd_last=
+          if [ -z "${__ibudo_remote_cwd_resent-}" ]; then
+            __ibudo_remote_cwd_resent=1
+            continue
+          fi
+        fi
+        break
       fi
-    else
-      __ibudo_remote_cwd_status=$?
-      if [ "$__ibudo_remote_cwd_status" -eq 3 ]; then
-        __ibudo_remote_cwd_next_sequence=$((__ibudo_remote_cwd_next_sequence + 1))
-        __ibudo_remote_cwd_last=
-      elif [ "$__ibudo_remote_cwd_status" -eq 4 ]; then
-        __ibudo_remote_cwd_instance="ibudo-$$-${RANDOM-0}-${RANDOM-0}"
-        __ibudo_remote_cwd_next_sequence=0
-        __ibudo_remote_cwd_receipt_sequence=0
-        __ibudo_remote_cwd_last=
-      fi
-    fi
-    unset __ibudo_remote_cwd_sequence
+    done
+    unset __ibudo_remote_cwd_sequence __ibudo_remote_cwd_resent
     if [ -n "$__ibudo_remote_cwd_report_allexport" ]; then
       set -a
     fi

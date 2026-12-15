@@ -15,35 +15,29 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let file = directory.appendingPathComponent("README.md")
     try "readme".write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
-    let database = try AppDatabase.open(at: databaseURL)
-    do {
-      _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-      let runtime = try RuntimeLaunchBootstrap.runtime(
-        filesServices: .localFixture,
-        configuration: nil,
-        database: database,
-        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-        copyToPasteboard: { _ in },
-        defaultTerminalCWD: directory.path
-      )
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
 
-      await runtime.reconcileFileTreeRuntimes()
-      let tabID = runtime.workspaceTabStore.selectedTabID
-      let fileTreeRoot = try XCTUnwrap(
-        runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext)
-      let resolved = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
-      XCTAssertEqual(resolved?.root.rootPath, fileTreeRoot.rootPath)
-      XCTAssertEqual(resolved?.records, [], "Reconcile alone must not scan the root.")
-      let snapshot = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
+    await runtime.reconcileFileTreeRuntimes()
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let fileTreeRoot = try XCTUnwrap(
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext)
+    let resolved = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
+    XCTAssertEqual(resolved?.root.rootPath, fileTreeRoot.rootPath)
+    XCTAssertEqual(resolved?.recordCount, 0, "Reconcile alone must not scan the root.")
+    let snapshot = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
 
-      XCTAssertEqual(snapshot?.root.rootPath, fileTreeRoot.rootPath)
-      XCTAssertEqual(snapshot?.root.rootGeneration, fileTreeRoot.contextGeneration)
-      XCTAssertEqual(snapshot?.records.map(\.relativePath), ["README.md"])
-      runtime.fileSearchRuntimeStore.stop()
-    }
-    try? database.close()
-    try? FileManager.default.removeItem(at: databaseURL)
+    XCTAssertEqual(snapshot?.root.rootPath, fileTreeRoot.rootPath)
+    XCTAssertEqual(snapshot?.root.rootGeneration, fileTreeRoot.contextGeneration)
+    let indexedPaths = await runtime.fileSearchRuntimeStore.recordsForTesting(tabID)
+    XCTAssertEqual(indexedPaths.map(\.relativePath), ["README.md"])
+    runtime.fileSearchRuntimeStore.stop()
   }
 
   func testFileTreePanelSearchQueryUpdatesSelectedRootSnapshot() async throws {
@@ -53,69 +47,62 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "readme".write(to: readme, atomically: true, encoding: .utf8)
     try "secret".write(to: hidden, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
-    let database = try AppDatabase.open(at: databaseURL)
-    do {
-      _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-      let runtime = try RuntimeLaunchBootstrap.runtime(
-        filesServices: .localFixture,
-        configuration: nil,
-        database: database,
-        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-        copyToPasteboard: { _ in },
-        defaultTerminalCWD: directory.path
-      )
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
 
-      await runtime.reconcileFileTreeRuntimes()
-      let tabID = runtime.workspaceTabStore.selectedTabID
-      _ = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
-      let identity = try XCTUnwrap(runtime.fileTreePanelPresentation().searchSnapshot?.identity)
+    await runtime.reconcileFileTreeRuntimes()
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    _ = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
+    let identity = try XCTUnwrap(runtime.fileTreePanelPresentation().searchSnapshot?.identity)
 
-      runtime.updateFileTreePanelSearchQuery(
-        FileSearchQuery(rawText: "read", includeHidden: false, includeStaticNoise: false),
-        expectedIdentity: identity
-      )
-      var snapshot = await waitForFileSearchQuerySnapshot(
-        runtime: runtime,
-        tabID: tabID,
-        query: "read"
-      )
+    runtime.updateFileTreePanelSearchQuery(
+      FileSearchQuery(rawText: "read", includeHidden: false, includeStaticNoise: false),
+      expectedIdentity: identity
+    )
+    var snapshot = await waitForFileSearchQuerySnapshot(
+      runtime: runtime,
+      tabID: tabID,
+      query: "read"
+    )
 
-      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), ["README.md"])
-      XCTAssertEqual(
-        runtime.fileTreePanelSearchSnapshot()?.results.map(\.record.relativePath),
-        [
-          "README.md"
-        ])
-      XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.rawText, "read")
-      XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, false)
+    XCTAssertEqual(snapshot?.results.map(\.record.relativePath), ["README.md"])
+    XCTAssertEqual(
+      runtime.fileTreePanelSearchSnapshot()?.results.map(\.record.relativePath),
+      [
+        "README.md"
+      ])
+    XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.rawText, "read")
+    XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, false)
 
-      runtime.updateFileTreePanelSearchQuery(
-        FileSearchQuery(rawText: "secret", includeHidden: false, includeStaticNoise: false),
-        expectedIdentity: identity
-      )
-      snapshot = await waitForFileSearchQuerySnapshot(
-        runtime: runtime, tabID: tabID, query: "secret")
-      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [])
+    runtime.updateFileTreePanelSearchQuery(
+      FileSearchQuery(rawText: "secret", includeHidden: false, includeStaticNoise: false),
+      expectedIdentity: identity
+    )
+    snapshot = await waitForFileSearchQuerySnapshot(
+      runtime: runtime, tabID: tabID, query: "secret")
+    XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [])
 
-      runtime.updateFileTreePanelSearchQuery(
-        FileSearchQuery(rawText: "secret", includeHidden: true, includeStaticNoise: false),
-        expectedIdentity: identity
-      )
-      snapshot = await waitForFileSearchQuerySnapshot(
-        runtime: runtime,
-        tabID: tabID,
-        query: "secret",
-        includeHidden: true
-      )
-      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [])
-      XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.rawText, "secret")
-      XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, true)
+    runtime.updateFileTreePanelSearchQuery(
+      FileSearchQuery(rawText: "secret", includeHidden: true, includeStaticNoise: false),
+      expectedIdentity: identity
+    )
+    snapshot = await waitForFileSearchQuerySnapshot(
+      runtime: runtime,
+      tabID: tabID,
+      query: "secret",
+      includeHidden: true
+    )
+    XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [])
+    XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.rawText, "secret")
+    XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, true)
 
-      runtime.fileSearchRuntimeStore.stop()
-    }
-    try? database.close()
-    try? FileManager.default.removeItem(at: databaseURL)
+    runtime.fileSearchRuntimeStore.stop()
   }
 
   func testFileTreePanelSearchBoxRequestsTheIndexOnlyForAQuery() async throws {
@@ -123,36 +110,29 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "readme".write(
       to: directory.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
-    let database = try AppDatabase.open(at: databaseURL)
-    do {
-      _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-      let runtime = try RuntimeLaunchBootstrap.runtime(
-        filesServices: .localFixture,
-        configuration: nil,
-        database: database,
-        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-        copyToPasteboard: { _ in },
-        defaultTerminalCWD: directory.path
-      )
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
 
-      await runtime.reconcileFileTreeRuntimes()
-      let tabID = runtime.workspaceTabStore.selectedTabID
-      let identity = try XCTUnwrap(runtime.fileTreePanelPresentation().searchSnapshot?.identity)
+    await runtime.reconcileFileTreeRuntimes()
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let identity = try XCTUnwrap(runtime.fileTreePanelPresentation().searchSnapshot?.identity)
 
-      runtime.updateFileTreePanelSearchQuery(FileSearchQuery(rawText: ""), expectedIdentity: identity)
-      try await Task.sleep(for: .milliseconds(200))
-      XCTAssertEqual(runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)?.status, .idle)
+    runtime.updateFileTreePanelSearchQuery(FileSearchQuery(rawText: ""), expectedIdentity: identity)
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)?.status, .idle)
 
-      runtime.updateFileTreePanelSearchQuery(
-        FileSearchQuery(rawText: "read"), expectedIdentity: identity)
-      let snapshot = await waitForFileSearchQuerySnapshot(
-        runtime: runtime, tabID: tabID, query: "read")
-      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), ["README.md"])
-      runtime.fileSearchRuntimeStore.stop()
-    }
-    try? database.close()
-    try? FileManager.default.removeItem(at: databaseURL)
+    runtime.updateFileTreePanelSearchQuery(
+      FileSearchQuery(rawText: "read"), expectedIdentity: identity)
+    let snapshot = await waitForFileSearchQuerySnapshot(
+      runtime: runtime, tabID: tabID, query: "read")
+    XCTAssertEqual(snapshot?.results.map(\.record.relativePath), ["README.md"])
+    runtime.fileSearchRuntimeStore.stop()
   }
 
   func testFileTreePanelSearchQueryRequiresExactExpectedIdentity() async throws {

@@ -5,7 +5,6 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
-import IbudoStorage
 
 @MainActor
 struct FilesPreviewTreeAssembly {
@@ -34,7 +33,6 @@ enum FilesRuntimeComposition {
 
   struct SearchWatchInputs {
     let services: FilesRuntimeServices
-    let database: AppDatabase
     let runtimeSearcher: FileSearchRuntimeCachedSearcher?
     let localWatchStarter: LocalFileWatchStarter?
     let previewTree: FilesPreviewTreeAssembly
@@ -108,16 +106,10 @@ enum FilesRuntimeComposition {
     let runtimeTraceRecorder = inputs.runtimeTraceRecorder
     let activityEventStore = inputs.activityEventStore
     let previewTree = inputs.previewTree
-    let indexStore = FileSearchIndexStore(
-      database: inputs.database,
-      recordReadMeasurement: { [runtimeTraceRecorder] measurement in
-        recordReadMeasurement(measurement, traceRecorder: runtimeTraceRecorder)
-      }
-    )
     let fileSearchRuntimeStore = FileSearchRuntimeStore(
-      indexStore: indexStore,
       rebuildIndex: inputs.services.index,
-      searchRecords: inputs.runtimeSearcher,
+      feedChanges: inputs.services.indexChanges,
+      searchMirror: inputs.runtimeSearcher,
       recordActivity: { [activityEventStore] draft in
         try? activityEventStore.submit(draft)
       },
@@ -127,8 +119,16 @@ enum FilesRuntimeComposition {
       inputs.localWatchStarter ?? inputs.services.watch
     let fileTreeRuntimeStore = previewTree.treeStore
     let filePreviewRuntimeStore = previewTree.previewStore
+    // A remote tree follows its folder through its SSH helper; none is wired where there is no SSH host.
+    var remoteWatchStarter: LocalFileWatchStarter?
+    if let poll = fileTreeRuntimeStore.remoteWatchPoll {
+      remoteWatchStarter = { scope in
+        await LocalFileWatchService(source: SSHFilesWatchSource(poll: poll)).startWatching(scope)
+      }
+    }
     let fileWatchRefreshCoordinator = FileWatchRefreshCoordinator(
       startWatching: localFileWatchStarter,
+      startRemoteWatching: remoteWatchStarter,
       treeRefresh: { [fileTreeRuntimeStore] tabID, path in
         guard let model = fileTreeRuntimeStore.model(for: tabID) else {
           return false
@@ -142,11 +142,12 @@ enum FilesRuntimeComposition {
         guard case .treeRoot(let tree) = scope else { return }
         fileTreeRuntimeStore.model(for: tree.workspaceTabID)?.invalidateDirectoryListings(for: event)
       },
-      treeEventConsumed: { [fileSearchRuntimeStore] scope, event in
-        fileSearchRuntimeStore.markActiveRootStaleAndRebuild(
-          scope: scope,
-          reason: event.kind.rawValue
-        )
+      treeEventConsumed: { [fileSearchRuntimeStore, fileTreeRuntimeStore] scope, event in
+        // A remote folder's palette index follows its own helper watch, not this one.
+        if case .treeRoot(let tree) = scope,
+          fileTreeRuntimeStore.model(for: tree.workspaceTabID)?.target?.remoteContext != nil
+        { return }
+        fileSearchRuntimeStore.noteActiveRootChange(scope: scope)
       },
       watchStarted: { [filePreviewRuntimeStore] scope in
         guard case .previewPane(let preview) = scope else { return }
@@ -258,36 +259,5 @@ enum FilesRuntimeComposition {
           "context_generation": .number(Double(result.diagnostics.contextGeneration)),
         ]
       ))
-  }
-
-  nonisolated private static func recordReadMeasurement(
-    _ measurement: FileSearchStoredRecordReadMeasurement,
-    traceRecorder: RuntimeTraceRecorder
-  ) {
-    let totalDurationMilliseconds =
-      measurement.queryDurationMilliseconds + measurement.materializationDurationMilliseconds
-    let span = traceRecorder.startSpan(
-      name: "file.search.snapshot.records_read",
-      category: .storage,
-      attributes: [
-        "workspace_id": .string(measurement.root.workspaceID.rawValue),
-        "workspace_tab_id": .string(measurement.root.workspaceTabID.rawValue),
-        "source_pane_content_id": .string(measurement.root.sourcePaneContentID.rawValue),
-        "root_generation": .number(Double(measurement.root.rootGeneration.rawValue)),
-        "index_generation": .number(Double(measurement.root.indexGeneration.rawValue)),
-        "content_revision": .number(Double(measurement.root.contentRevision.rawValue)),
-        "root_path": .string(FileSearchDiagnostics.displayPath(measurement.root.rootPath)),
-      ],
-      startedAt: Date().addingTimeInterval(-totalDurationMilliseconds / 1_000)
-    )
-    span.finish(
-      attributes: [
-        "row_count": .number(Double(measurement.rowCount)),
-        "query_duration_ms": .number(measurement.queryDurationMilliseconds),
-        "materialization_duration_ms": .number(
-          measurement.materializationDurationMilliseconds
-        ),
-      ]
-    )
   }
 }

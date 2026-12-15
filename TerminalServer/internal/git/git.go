@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/files"
 )
 
 const gitPageBytes = 512 * 1024
@@ -35,6 +36,9 @@ type Request struct {
 	Stream      string                `json:"stream"`
 	Page        int                   `json:"page"`
 	After       []uint64              `json:"after"`
+	// Scope is git.watch's "all" (the default) or "metadata", which leaves the
+	// working tree out.
+	Scope string `json:"scope"`
 	// Inline asks git.command.start to wait briefly and return a finished, small,
 	// lease-free result in the same reply. Older servers ignore it.
 	Inline bool `json:"inline"`
@@ -58,6 +62,18 @@ type Service struct {
 	leases             map[string]*hostGitLease
 	jobs               map[string]*hostGitJob
 	inputs             map[string]*hostGitInput
+
+	// Test seams for git.watch; zero values use files.WaitEvents and watchPollBound.
+	waitEvents func(context.Context, string, uint64) (files.WatchResult, string)
+	pollBound  time.Duration
+
+	// RemoteWatch, when set, says the repositories live behind a helper: git.watch asks it for the
+	// changes under a root (paths relative to it) instead of watching this machine's disk, and finds
+	// the git directories through git alone.
+	RemoteWatch func(ctx context.Context, root string, after uint64) (RemoteChanges, string)
+	// RemoteLayoutTTL overrides how long remote git directories are remembered; zero uses the default.
+	RemoteLayoutTTL time.Duration
+	layouts         remoteLayouts
 }
 type hostGitInput struct {
 	owner, repository, root string

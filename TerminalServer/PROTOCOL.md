@@ -1260,6 +1260,108 @@ Terminal-only operations remain available. A direct-owner status request retries
 failed storage startup in the running helper, including activity interruption
 repair. Terminal sessions keep running during that retry.
 
+### Git watch
+
+`git.watch` is a long poll on one repository (`repository`, `root`). `after` is
+one event cursor per watched directory; empty returns the baseline cursors at
+once. A poll answers `{after, changed, droppedDetail, roles}` when a relevant
+change arrives, or unchanged with the advanced cursors after 22 s. Noise (object
+writes, lock files, `FETCH_HEAD`, reflogs, hooks, tags) never answers a poll.
+A cursor count that does not match the watched directories is `stale_cursor`.
+
+`scope` is `"all"` (the default when absent) or `"metadata"`; anything else is
+`invalid_request`. `all` watches the working tree plus the git directory and the
+common directory (a linked worktree keeps both outside its root). `metadata`
+watches only the git directory and the common directory, so working-tree changes
+never wake it, and it does not report `index`.
+
+`roles` is a sorted, deduplicated array of what the events changed, never null:
+
+- `head`: the worktree's `HEAD`.
+- `refs`: `refs/heads/**` and `refs/remotes/**`.
+- `packedRefs`: `packed-refs`.
+- `config`: the common `config` and the worktree's `config.worktree`.
+- `index`: the worktree's `index` (`all` only).
+- `stash`: `refs/stash` and `logs/refs/stash`.
+- `workingTree`: any path in the working tree outside the git directory, and `info/exclude`.
+
+`droppedDetail` is true only when the roles cannot be trusted: the event history
+was lost (overflow or an old cursor), an event is at a path the server cannot
+classify, or the watched directories changed (then `after` is null). The client
+refreshes everything. An older server always sets it and sends no roles.
+
+### File index and watch
+
+The Files tree and the file palette read a folder through these host methods. The file palette's
+`files.search` is removed: the client searches its own mirror of the index.
+
+#### `files.index.open`, `files.page` and `files.index.changes`
+
+`files.index.open {root}` scans the folder and replies
+`{generation, cursor, token, pages, total, limited[], watching, skipped, depth, elapsed}`.
+`token` and `pages` name the snapshot, read with `files.page {root, token, page}`
+(records `{p, k, s, m}`: relative path, kind, size, mtime in seconds). `limited` lists the
+coverage limits the scan hit. `watching` is true when a watch keeps the index current; otherwise
+the client opens again to refresh.
+
+`files.index.changes {root, generation, cursor}` is a long poll. It answers
+`{generation, cursor, reset, upserts[], removes[], limited[]}` when something changed after `cursor`,
+or an empty delta at the end of its wait. `reset` means the client cannot continue (the index was
+evicted, the server restarted, the cursor is too old, the delta is too large to send, or the root is
+not watched): it opens the index again.
+
+#### `ssh.files.index.*`
+
+The same index of a folder on a remote host, served by that connection's helper. Every request
+carries `connectionID`, `generation` (the connection's) and `sessionID` (the helper session), and
+fails with `stale_generation` or `stale_session` when either is not current, or `helper_unavailable`
+when there is no ready helper (or one that predates the method). `root` is the remote path.
+
+| Method | Fields besides the three above | Reply |
+| --- | --- | --- |
+| `ssh.files.index.open` | `root` | as `files.index.open` |
+| `ssh.files.index.page` | `root`, `token`, `page` | the page's records |
+| `ssh.files.index.refresh` | `root`, `indexGeneration`, `cursor` | as `files.index.changes`; scans the folder again unless a watch keeps it current |
+| `ssh.files.index.changes` | `root`, `indexGeneration`, `cursor` | as `files.index.changes` |
+
+Other fields are `invalid_request`. The helper holds at most 4 roots, least recently used out.
+The home folder is never watched: its open reports `watching: false` and its changes poll answers
+`reset`. Codes the helper can answer: `not_found`, `permission_denied`, `not_directory`,
+`too_broad` (`/`), `too_large`, `busy`, `stale_cursor`, `cancelled`, `timeout`, `invalid_path`,
+`unsupported_method`.
+
+#### `files.watch` and `ssh.files.watch`
+
+`files.watch {root, after}` is the Files tree's long poll of a local folder.
+`ssh.files.watch {connectionID, generation, sessionID, root, after}` is the same for a remote
+folder, through the helper's tree watch. `after` 0 starts a watch and returns the baseline cursor at
+once. The reply is
+`{after, changed, watching, rescan?, directories[], invalidatedDirectories?}`:
+
+- `watching: false` (with `after` 0): the folder cannot be watched (the platform has no watch, the
+  watch limit is reached, every watcher is in use, or it is the home folder). The tree stays manual.
+- `changed` with `directories`: those directories changed; the tree reloads them.
+- `rescan: true` (with `after` 0): the cursor is not the live watcher's (it was evicted, failed, or
+  the helper process was replaced) or too much changed. The tree reloads everything and asks for a
+  baseline again.
+- Unchanged, with the advanced `after`, when the wait ends with nothing to report.
+
+The helper waits up to 20 s for a change; the client's deadline is at most 30 s, so the helper
+always answers first. The helper keeps up to 8 watchers and drops one after a minute without a
+poll; a watcher with a poll waiting is never evicted. A cursor carries the watcher's random epoch
+above 40 bits of log position. Codes: `invalid_path`, `not_found`, `permission_denied`,
+`not_directory`, `too_broad` (`/`), `cancelled`, `timeout`, plus the connection codes above.
+
+#### `ssh.git.watch`
+
+`ssh.git.watch {connectionID, generation, sessionID, operation}` is `git.watch` of a repository on a
+remote host: `operation` is `git.watch`'s request (`repository`, `root`, `after`, `scope`) and the
+reply is its reply (see [Git watch](#git-watch)), with `after` cursors that the server derives from
+the helper's paths view of `fs.watch`. The reply adds `watching: false` when the repository cannot
+be watched (the helper predates the watch, or the root is the home folder or over the limit); the
+client then polls. One poll waits at most 22 s on the server, within the helper's 20 s per root
+and the client's 30 s deadline.
+
 ### GitHub pull request reads
 
 Both direct and forwarded peers can use the methods advertised in

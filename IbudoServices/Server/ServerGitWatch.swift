@@ -6,21 +6,30 @@ extension ServerGitService {
     let repository: String
     let root: String
     let after: [UInt64]
+    /// Absent means `all`, which servers without scopes already do.
+    let scope: String?
   }
-  private struct WatchReply: Decodable, Sendable {
+  struct WatchReply: Decodable, Sendable {
     let after: [UInt64]?
     let changed: Bool
     let droppedDetail: Bool
+    /// Absent from servers that cannot name what changed; those set `droppedDetail`.
+    let roles: [String]?
+    /// False when an SSH host's helper cannot watch the repository; absent from everything else.
+    let watching: Bool?
   }
+
+  private struct WatchUnsupported: Error {}
 
   private typealias OpenWatch = (binding: ServerGitRepositoryBinding, cursor: [UInt64])
 
   public func startWatching(
-    _ layout: GitRepositoryWatchLayout, retryDelay: Duration = .seconds(2)
+    _ repositoryID: GitRepositoryID, scope: GitRepositoryWatchScope = .all,
+    retryDelay: Duration = .seconds(2), changePacing: Duration = .milliseconds(250)
   ) async -> any GitRepositoryWatchSubscription {
     let opened: OpenWatch?
     do {
-      opened = try await openWatch(layout.repositoryID)
+      opened = try await openWatch(repositoryID, scope: scope)
     } catch where Self.watchCanRecover(error) {
       // A lost reply or a restarted server says nothing about the repository,
       // and nothing starts a failed watch again, so the task below keeps trying.
@@ -28,12 +37,13 @@ extension ServerGitService {
     } catch {
       return ServerGitWatchSubscription(
         items: AsyncStream { $0.finish() },
-        startOutcome: .failed(diagnosticCode: "server_git_watch_unavailable"), task: nil)
+        startOutcome: .failed(diagnosticCode: watchFailureCode(error)), task: nil)
     }
     let (items, continuation) = AsyncStream<GitRepositoryWatchItem>.makeStream(
       bufferingPolicy: .bufferingNewest(16))
     let task = Task {
       var open = opened
+      var lastChange: ContinuousClock.Instant?
       // A watch that completed at least one poll and then lost a reply reopens at once;
       // if the next poll fails before completing, back off so broken watches cannot tight-loop.
       var completedPollSinceOpen = false
@@ -47,20 +57,26 @@ extension ServerGitService {
             } else {
               try await Task.sleep(for: retryDelay)
             }
-            open = try await openWatch(layout.repositoryID)
+            open = try await openWatch(repositoryID, scope: scope)
             completedPollSinceOpen = false
             // The gap may hide a change.
             continuation.yield(.signal(.droppedDetail))
             continue
           }
-          let next = try await watch(current.binding, after: current.cursor)
+          let next = try await watch(current.binding, after: current.cursor, scope: scope)
           completedPollSinceOpen = true
-          if next.changed || next.after == nil
-            || zip(current.cursor, next.after ?? []).contains(where: { $1 < $0 })
-          {
-            continuation.yield(.signal(.droppedDetail))
+          let signals = Self.signals(for: next, after: current.cursor)
+          for signal in signals {
+            continuation.yield(.signal(signal))
           }
           open = (current.binding, next.after ?? [])
+          if !signals.isEmpty {
+            // Back-to-back changes are a storm: take them in a few batches, not one poll per flush.
+            if let lastChange, ContinuousClock.now - lastChange < changePacing {
+              try await Task.sleep(for: changePacing)
+            }
+            lastChange = .now
+          }
         } catch where Self.watchCanRecover(error) && !Task.isCancelled {
           if case ServerServiceError.staleIdentity = error, let open {
             invalidate(open.binding.identity)
@@ -71,7 +87,7 @@ extension ServerGitService {
         } catch {
           if !Task.isCancelled {
             if let open { invalidate(open.binding.identity) }
-            continuation.yield(.signal(.failure("server_git_watch_unavailable")))
+            continuation.yield(.signal(.failure(watchFailureCode(error))))
           }
           return
         }
@@ -83,13 +99,55 @@ extension ServerGitService {
   }
 
   /// Binds the repository and takes the cursor that later waits continue from.
-  private func openWatch(_ repositoryID: GitRepositoryID) async throws -> OpenWatch {
+  private func openWatch(
+    _ repositoryID: GitRepositoryID, scope: GitRepositoryWatchScope
+  ) async throws -> OpenWatch {
     let binding = try await binding(for: repositoryID)
     do {
-      return (binding, try await watch(binding, after: []).after ?? [])
+      return (binding, try await watch(binding, after: [], scope: scope).after ?? [])
     } catch ServerServiceError.staleIdentity {
       invalidate(binding.identity)
       throw ServerServiceError.staleIdentity
+    }
+  }
+
+  /// One signal per changed role, or a full refresh when the server dropped detail, the
+  /// cursors were lost, or a change names no role.
+  static func signals(for reply: WatchReply, after cursor: [UInt64]) -> [GitRepositoryWatchSignal] {
+    let roleSignals = (reply.roles ?? []).map(Self.signal(forRole:))
+    let cursorLost =
+      reply.after == nil || zip(cursor, reply.after ?? []).contains(where: { $1 < $0 })
+    if reply.droppedDetail || cursorLost || (reply.changed && roleSignals.isEmpty) {
+      return [.droppedDetail]
+    }
+    return roleSignals
+  }
+
+  private static func signal(forRole role: String) -> GitRepositoryWatchSignal {
+    switch role {
+    case "head": .headReplacement
+    case "refs": .refsChanged
+    case "packedRefs": .packedRefsChanged
+    case "config": .configChanged
+    case "index": .indexReplacement
+    case "stash": .stashRefChanged
+    case "workingTree": .worktreeContent(.changed)
+    default: .unknown
+    }
+  }
+
+  /// The server rejecting the bound root, or no longer discovering it, means the repository is
+  /// gone; anything else is a watch that failed for a reason the repository does not explain.
+  private func watchFailureCode(_ error: Error) -> String {
+    switch error {
+    case ServerServiceError.remote(code: gitWatchInvalidRepositoryCode, _),
+      GitRemoteTransportError.invalidRepository:
+      gitWatchInvalidRepositoryCode
+    case is WatchUnsupported, ServerServiceError.unsupported, ServerServiceError.remote("unsupported_method", _):
+      // Only an SSH host can lack the watch: a local server always has it.
+      sshConnection == nil ? "server_git_watch_unavailable" : gitWatchUnsupportedCode
+    default:
+      "server_git_watch_unavailable"
     }
   }
 
@@ -104,16 +162,20 @@ extension ServerGitService {
     }
   }
 
-  private func watch(_ binding: ServerGitRepositoryBinding, after: [UInt64]) async throws
-    -> WatchReply
-  {
+  private func watch(
+    _ binding: ServerGitRepositoryBinding, after: [UInt64], scope: GitRepositoryWatchScope
+  ) async throws -> WatchReply {
     guard isCurrent(binding) else { throw GitRemoteTransportError.staleContext }
-    return try await client.execute(
+    let reply = try await execute(
       method: "git.watch",
       payload: WatchRequest(
-        repository: binding.repository.token, root: binding.repository.root, after: after),
-      identity: binding.identity, timeout: 30, returning: WatchReply.self
+        repository: binding.repository.token, root: binding.repository.root, after: after,
+        scope: scope == .all ? nil : scope.rawValue),
+      identity: binding.identity, timeout: UnixServerServiceTransport.maxTimeout,
+      returning: WatchReply.self
     ).value
+    if reply.watching == false { throw WatchUnsupported() }
+    return reply
   }
 }
 

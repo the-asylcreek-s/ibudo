@@ -5,43 +5,121 @@ import (
 	"errors"
 	"ibudo-remote/gitrepository"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"ibudo-terminal-server/internal/files"
 )
 
+// hostGitWatchResult answers one git.watch poll. Roles name what the events
+// changed; DroppedDetail says the client cannot rely on them and must refresh
+// everything.
 type hostGitWatchResult struct {
 	After         []uint64 `json:"after"`
 	Changed       bool     `json:"changed"`
 	DroppedDetail bool     `json:"droppedDetail"`
+	Roles         []string `json:"roles"`
+	// Watching is false when a remote repository cannot be watched (the helper has no watch for it, or
+	// predates it): the client falls back to polling. Never set by a watch of the local disk.
+	Watching *bool `json:"watching,omitempty"`
 }
 
-// watchRoots lists the directories one git.watch covers: the working tree, plus
-// the git directory and the common directory when the recursive watch of the
-// working tree does not already reach them. A linked worktree keeps both outside
-// its root; an ordinary repository keeps both inside it.
-func (g *Service) watchRoots(ctx context.Context, repository, root string) ([]string, string) {
+// RemoteChanges is what a helper's watch of a root reports after a cursor: the paths that changed,
+// relative to the root. Rescan says the cursor could not be continued (After is then 0); Watching is
+// false when the helper cannot watch the root.
+type RemoteChanges struct {
+	After    uint64
+	Changed  bool
+	Rescan   bool
+	Watching bool
+	Paths    []string
+}
+
+const (
+	watchScopeAll      = "all"
+	watchScopeMetadata = "metadata"
+	// watchPollBound is how long one poll waits for a relevant event. It stays
+	// under the client's 30 s timeout.
+	watchPollBound = 22 * time.Second
+	// codeUnwatchable is what a root's wait answers when it cannot be watched at all.
+	codeUnwatchable = "unwatchable"
+	// remoteLayoutTTL is how long a remote repository's directories are trusted without asking git again.
+	remoteLayoutTTL = 10 * time.Second
+)
+
+// remoteLayouts remembers the directories of remote repositories: finding them costs a git process on the
+// far side, and every poll would pay it twice.
+type remoteLayouts struct {
+	mu      sync.Mutex
+	entries map[string]remoteLayout
+}
+
+type remoteLayout struct {
+	gitDir, commonDir string
+	expires           time.Time
+}
+
+// watchLayout is what one git.watch covers and how it reads the events.
+type watchLayout struct {
+	roots      []string
+	classifier watchClassifier
+}
+
+// watchLayout lists the directories one git.watch covers. Scope "all" watches the
+// working tree, plus the git directory and the common directory when the
+// recursive watch of the working tree does not already reach them; a linked
+// worktree keeps both outside its root, an ordinary repository keeps both inside
+// it. Scope "metadata" watches only the git directory and the common directory.
+func (g *Service) watchLayout(ctx context.Context, repository, root, scope string) (watchLayout, string) {
 	if !g.Executor.ValidateBinding(repository, root) {
-		return nil, "invalid_repository"
+		return watchLayout{}, "invalid_repository"
 	}
 	gitDir, commonDir, ok := g.gitDirectories(ctx, repository, root)
 	if !ok {
-		return nil, "invalid_repository"
+		return watchLayout{}, "invalid_repository"
 	}
 	covered := root
-	if canonical, err := filepath.EvalSymlinks(root); err == nil {
-		covered = canonical
+	if g.RemoteWatch == nil {
+		if canonical, err := filepath.EvalSymlinks(root); err == nil {
+			covered = canonical
+		}
 	}
-	roots := []string{root}
-	if !isWithin(covered, gitDir) {
-		roots = append(roots, gitDir)
+	layout := watchLayout{classifier: watchClassifier{
+		gitDir: g.diskPath(gitDir), commonDir: g.diskPath(commonDir), metadata: scope == watchScopeMetadata,
+	}}
+	switch {
+	case scope == watchScopeMetadata && gitDir == commonDir:
+		layout.roots = []string{gitDir}
+	case scope == watchScopeMetadata && isWithin(commonDir, gitDir):
+		layout.roots = []string{commonDir}
+	case scope == watchScopeMetadata:
+		layout.roots = []string{gitDir, commonDir}
+	default:
+		layout.classifier.root = g.diskPath(covered)
+		layout.roots = []string{root}
+		watchesCommon := commonDir != gitDir && !isWithin(covered, commonDir)
+		// A linked worktree's git directory usually sits inside the common one.
+		if !isWithin(covered, gitDir) && !(watchesCommon && isWithin(commonDir, gitDir)) {
+			layout.roots = append(layout.roots, gitDir)
+		}
+		if watchesCommon {
+			layout.roots = append(layout.roots, commonDir)
+		}
 	}
-	if commonDir != gitDir && !isWithin(covered, commonDir) {
-		roots = append(roots, commonDir)
+	return layout, ""
+}
+
+// diskPath spells a local path the way FSEvents reports it. A remote path is already spelled as its
+// helper reports it.
+func (g *Service) diskPath(p string) string {
+	if g.RemoteWatch != nil {
+		return p
 	}
-	return roots, ""
+	return files.DiskPath(p)
 }
 
 func isWithin(root, path string) bool {
@@ -53,6 +131,9 @@ func isWithin(root, path string) bool {
 // linked worktree or submodule (a .git file naming its git directory) need no
 // git process; anything unusual asks one git for both.
 func (g *Service) gitDirectories(ctx context.Context, repository, root string) (gitDir, commonDir string, ok bool) {
+	if g.RemoteWatch != nil {
+		return g.remoteGitDirectories(ctx, repository, root)
+	}
 	dotGit := filepath.Join(root, ".git")
 	if info, err := os.Lstat(dotGit); err == nil && info.IsDir() {
 		if _, err := os.Lstat(filepath.Join(dotGit, "commondir")); errors.Is(err, os.ErrNotExist) {
@@ -64,6 +145,20 @@ func (g *Service) gitDirectories(ctx context.Context, repository, root string) (
 			return gitDir, commonDir, true
 		}
 	}
+	lines, ok := g.revParseDirectories(ctx, repository, root)
+	if !ok {
+		return "", "", false
+	}
+	gitDir, err := filepath.EvalSymlinks(lines[0])
+	if err != nil {
+		return "", "", false
+	}
+	commonDir, err = filepath.EvalSymlinks(lines[1])
+	return gitDir, commonDir, err == nil
+}
+
+// revParseDirectories asks git for the absolute git directory and common directory.
+func (g *Service) revParseDirectories(ctx context.Context, repository, root string) ([]string, bool) {
 	var output strings.Builder
 	result := g.Executor.Execute(ctx, gitrepository.Request{Method: "git.run", Repository: repository, Root: root, Arguments: []string{"rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"}, TimeoutMS: 5000, StdoutLimit: 16384}, nil, func(e gitrepository.Event) error {
 		if e.Kind == "stdout" {
@@ -74,14 +169,40 @@ func (g *Service) gitDirectories(ctx context.Context, repository, root string) (
 	lines := strings.Split(strings.TrimSuffix(output.String(), "\n"), "\n")
 	if result.ExitCode != 0 || result.Code != "" || result.StdoutTruncated || len(lines) != 2 ||
 		!filepath.IsAbs(lines[0]) || !filepath.IsAbs(lines[1]) {
+		return nil, false
+	}
+	return lines, true
+}
+
+// remoteGitDirectories is gitDirectories for a repository behind a helper: the directories are the paths
+// git reports there, which this machine's disk cannot confirm, and they are remembered briefly.
+func (g *Service) remoteGitDirectories(ctx context.Context, repository, root string) (gitDir, commonDir string, ok bool) {
+	key := repository + "\x00" + root
+	now := time.Now()
+	g.layouts.mu.Lock()
+	cached, found := g.layouts.entries[key]
+	g.layouts.mu.Unlock()
+	if found && now.Before(cached.expires) {
+		return cached.gitDir, cached.commonDir, true
+	}
+	lines, ok := g.revParseDirectories(ctx, repository, root)
+	if !ok {
 		return "", "", false
 	}
-	gitDir, err := filepath.EvalSymlinks(lines[0])
-	if err != nil {
-		return "", "", false
+	ttl := g.RemoteLayoutTTL
+	if ttl == 0 {
+		ttl = remoteLayoutTTL
 	}
-	commonDir, err = filepath.EvalSymlinks(lines[1])
-	return gitDir, commonDir, err == nil
+	g.layouts.mu.Lock()
+	if g.layouts.entries == nil {
+		g.layouts.entries = map[string]remoteLayout{}
+	}
+	if len(g.layouts.entries) >= 64 {
+		clear(g.layouts.entries)
+	}
+	g.layouts.entries[key] = remoteLayout{lines[0], lines[1], now.Add(ttl)}
+	g.layouts.mu.Unlock()
+	return lines[0], lines[1], true
 }
 
 // linkedGitDirectories reads a `.git` file ("gitdir: <path>", relative to the
@@ -145,43 +266,140 @@ func readSmallFile(path string, size int64) (string, bool) {
 	return string(data), err == nil && len(data) <= 8192
 }
 
+// rootOutcome is what one root's wait loop learned.
+type rootOutcome struct {
+	after   uint64
+	roles   map[watchRole]bool
+	dropped bool
+	code    string
+}
+
+func (o rootOutcome) woke() bool { return o.dropped || len(o.roles) > 0 }
+
+// waitRoot reads events from the cursor until one has a role a client refreshes
+// for, or until ctx ends, so noise never answers a poll. It returns the cursor it
+// reached either way.
+func (g *Service) waitRoot(ctx context.Context, root string, after uint64, classifier watchClassifier) rootOutcome {
+	wait := g.eventWaiter()
+	outcome := rootOutcome{after: after, roles: map[watchRole]bool{}}
+	for {
+		value, code := wait(ctx, root, outcome.after)
+		if code != "" {
+			outcome.code = code
+			return outcome
+		}
+		outcome.after = value.After
+		if after == 0 { // the baseline cursor
+			return outcome
+		}
+		if value.Rescan {
+			outcome.dropped = true
+			return outcome
+		}
+		for _, event := range value.Events {
+			switch role := classifier.classify(event.Path); role {
+			case roleIgnored:
+			case roleUnclassifiable:
+				outcome.dropped = true
+			default:
+				outcome.roles[role] = true
+			}
+		}
+		if outcome.woke() {
+			return outcome
+		}
+	}
+}
+
+// eventWaiter is how a root's events are waited for: the local disk's watch, or the helper's for a
+// remote repository.
+func (g *Service) eventWaiter() func(context.Context, string, uint64) (files.WatchResult, string) {
+	switch {
+	case g.RemoteWatch != nil:
+		return g.waitRemoteEvents
+	case g.waitEvents != nil:
+		return g.waitEvents
+	}
+	return files.WaitEvents
+}
+
+func (g *Service) waitRemoteEvents(ctx context.Context, root string, after uint64) (files.WatchResult, string) {
+	changes, code := g.RemoteWatch(ctx, root, after)
+	switch {
+	case code == "unsupported_method":
+		return files.WatchResult{}, codeUnwatchable // a helper that predates the watch
+	case code != "":
+		return files.WatchResult{}, code
+	case !changes.Watching:
+		return files.WatchResult{}, codeUnwatchable
+	}
+	result := files.WatchResult{After: changes.After, Changed: changes.Changed, Rescan: changes.Rescan}
+	for _, rel := range changes.Paths {
+		result.Events = append(result.Events, files.WatchEvent{Path: path.Join(root, rel)})
+	}
+	return result, ""
+}
+
 func (g *Service) watch(ctx context.Context, r Request) (any, string) {
-	roots, code := g.watchRoots(ctx, r.Repository, r.Root)
+	scope := r.Scope
+	if scope == "" {
+		scope = watchScopeAll
+	}
+	if scope != watchScopeAll && scope != watchScopeMetadata {
+		return nil, "invalid_request"
+	}
+	layout, code := g.watchLayout(ctx, r.Repository, r.Root, scope)
 	if code != "" {
 		return nil, code
 	}
+	roots := layout.roots
 	if len(r.After) != 0 && len(r.After) != len(roots) {
 		return nil, "stale_cursor"
 	}
 	cursors := make([]uint64, len(roots))
 	copy(cursors, r.After)
-	result := hostGitWatchResult{After: cursors, DroppedDetail: true}
+	result := hostGitWatchResult{After: cursors, Roles: []string{}}
 	type response struct {
-		index int
-		value files.WatchResult
-		code  string
+		index   int
+		outcome rootOutcome
 	}
 	responses := make(chan response, len(roots))
-	waitCtx, cancel := context.WithCancel(ctx)
+	bound := g.pollBound
+	if bound == 0 {
+		bound = watchPollBound
+	}
+	boundedCtx, stop := context.WithTimeout(ctx, bound)
+	defer stop()
+	waitCtx, cancel := context.WithCancel(boundedCtx)
 	defer cancel()
 	for index, root := range roots {
-		go func() {
-			value, code := files.Wait(waitCtx, root, cursors[index])
-			responses <- response{index, value, code}
-		}()
+		go func(cursor uint64) {
+			responses <- response{index, g.waitRoot(waitCtx, root, cursor, layout.classifier)}
+		}(cursors[index])
 	}
+	roles := map[watchRole]bool{}
+	unwatchable := false
 	for range roots {
 		reply := <-responses
-		if reply.code != "" {
-			if reply.code != "cancelled" {
-				cancel()
-				code = reply.code
-			}
+		outcome := reply.outcome
+		if outcome.code == codeUnwatchable {
+			unwatchable = true
+			cancel()
 			continue
 		}
-		result.After[reply.index] = reply.value.After
-		if reply.value.Changed {
+		if outcome.code != "" && outcome.code != "cancelled" {
+			cancel()
+			code = outcome.code
+			continue
+		}
+		// A cancelled root keeps the cursor it reached.
+		result.After[reply.index] = outcome.after
+		if outcome.woke() {
 			result.Changed = true
+			result.DroppedDetail = result.DroppedDetail || outcome.dropped
+			for role := range outcome.roles {
+				roles[role] = true
+			}
 			cancel()
 		}
 	}
@@ -191,13 +409,22 @@ func (g *Service) watch(ctx context.Context, r Request) (any, string) {
 	if code != "" {
 		return nil, code
 	}
-	current, code := g.watchRoots(ctx, r.Repository, r.Root)
+	if unwatchable {
+		notWatching := false
+		return hostGitWatchResult{Roles: []string{}, Watching: &notWatching}, ""
+	}
+	current, code := g.watchLayout(ctx, r.Repository, r.Root, scope)
 	if code != "" {
 		return nil, code
 	}
-	if !slices.Equal(current, roots) {
+	if !slices.Equal(current.roots, roots) {
 		result.Changed = true
+		result.DroppedDetail = true
 		result.After = nil
 	}
+	for role := range roles {
+		result.Roles = append(result.Roles, string(role))
+	}
+	slices.Sort(result.Roles)
 	return result, ""
 }

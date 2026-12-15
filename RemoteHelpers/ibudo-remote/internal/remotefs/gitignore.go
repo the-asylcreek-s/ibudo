@@ -178,18 +178,26 @@ func matchBracket(pattern string, b byte) (matched bool, rest string, ok bool) {
 	return false, "", false
 }
 
-// globalIgnoreSet is git's default core.excludesFile. A custom core.excludesFile is not read.
-func globalIgnoreSet() *ignoreSet {
+// globalIgnoreFile is git's default core.excludesFile, or "" when the home directory is unknown.
+// A custom core.excludesFile is not read.
+func globalIgnoreFile() string {
 	configHome := os.Getenv("XDG_CONFIG_HOME")
 	if configHome == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil
+			return ""
 		}
 		configHome = filepath.Join(home, ".config")
 	}
-	text, ok := readIgnoreFile(filepath.Join(configHome, "git", "ignore"))
-	if !ok {
+	return filepath.Join(configHome, "git", "ignore")
+}
+
+func globalIgnoreSet() *ignoreSet { return loadIgnoreSet(globalIgnoreFile()) }
+
+// loadIgnoreSet parses the ignore file at path, or returns nil when there is none.
+func loadIgnoreSet(path string) *ignoreSet {
+	text, ok := readIgnoreFile(path)
+	if path == "" || !ok {
 		return nil
 	}
 	set := parseIgnoreSet(text, 0)

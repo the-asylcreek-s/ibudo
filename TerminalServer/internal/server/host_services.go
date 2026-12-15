@@ -229,7 +229,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 	case "server.info":
 		hostname, _ := os.Hostname()
 		home, _ := h.userHomeDir()
-		info := hostapi.Info{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "terminal.policy.set", "changes.wait", "storage.status", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "activity.acknowledge_terminal_notifications", "terminal.acknowledge_program_status", "activity.append", "activity.reclassify", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.retry_remote_helper", "ssh.close", "ssh.tools.read", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.resolve", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch", "session.subscribe", "session.command"}, ServerOwnedStorage: true, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
+		info := hostapi.Info{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "terminal.policy.set", "changes.wait", "storage.status", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "activity.acknowledge_terminal_notifications", "terminal.acknowledge_program_status", "activity.append", "activity.reclassify", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.retry_remote_helper", "ssh.close", "ssh.tools.read", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh", "ssh.files.index.changes", "ssh.files.watch", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.git.watch", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.resolve", "files.read", "files.page", "files.watch", "files.index.open", "files.index.changes", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch", "session.subscribe", "session.command"}, ServerOwnedStorage: true, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
 		info.LargeFileChunks = true
 		info.InputAcknowledgements = h.owner != nil
 		info.Methods = append(info.Methods, "composer.list", "composer.add", "composer.remove", "composer.update")
@@ -321,7 +321,19 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if code != "" {
 			return fail(code, "SSH upload: "+code)
 		}
-	case "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release":
+	case "ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh", "ssh.files.index.changes":
+		var code string
+		result, code = h.executeSSHFilesIndex(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH files index: "+code)
+		}
+	case "ssh.files.watch":
+		var code string
+		result, code = h.executeSSHFilesWatch(ctx, req.Payload)
+		if code != "" {
+			return fail(code, "SSH files watch: "+code)
+		}
+	case "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.git.watch":
 		var code string
 		result, code = h.executeSSHGit(ctx, req.Method, req.Payload)
 		if code != "" {
@@ -455,7 +467,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if code != "" {
 			return fail(code, "Upload service: "+code)
 		}
-	case "files.list", "files.stat", "files.resolve", "files.read", "files.search", "files.page", "files.watch":
+	case "files.list", "files.stat", "files.resolve", "files.read", "files.page", "files.watch", "files.index.open", "files.index.changes":
 		var code string
 		result, code = h.executeFiles(ctx, req.Method, req.Payload)
 		if code != "" {

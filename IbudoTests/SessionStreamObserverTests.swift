@@ -180,7 +180,7 @@ final class StreamHarness {
       from: viewState.load(loaded.value.snapshot.storageRows))
     let writer = ServerSessionPersistence(
       service: service, revision: heldRevision ?? loaded.value.sessionRevision,
-      owner: .local(clientDatabase: nil), viewState: viewState)
+      owner: .local, viewState: viewState)
     self.writer = writer
     let adapter = self.adapter
     weak var liveProjection: WorkspaceTabActionContextProjection?

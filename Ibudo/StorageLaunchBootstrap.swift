@@ -6,10 +6,9 @@ import IbudoStorage
 
 enum StorageLaunchBootstrap {
   static func openClient(
-    beside hostDatabaseURL: URL, hostGeneration: String? = nil,
-    recorder: AppLifecycleRecording
+    beside hostDatabaseURL: URL, recorder: AppLifecycleRecording
   ) throws -> AppDatabase {
-    try ClientDatabase.open(beside: hostDatabaseURL, hostGeneration: hostGeneration) { backupURL in
+    try ClientDatabase.open(beside: hostDatabaseURL) { backupURL in
       recorder.record(.storageBootstrapRecovered("database=client backup=\(backupURL.lastPathComponent)"))
     }
   }

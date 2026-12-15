@@ -130,7 +130,7 @@ struct ClientDatabaseWALSwiftPMTests {
 
     // Run in the foreground, the VACUUM would wait for the writer held above, so this call would
     // not return until that writer's own timeout.
-    let compaction = DatabaseBootstrapper.compactFileSearchStorageInBackground(database)
+    let compaction = ClientDatabase.compactStorageInBackground(database)
     release.signal()
     writerFinished.wait()
     let compacted = DispatchSemaphore(value: 0)

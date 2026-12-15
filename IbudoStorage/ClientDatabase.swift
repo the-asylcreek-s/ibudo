@@ -1,4 +1,6 @@
 import Foundation
+import GRDB
+import OSLog
 
 /// The GUI app's own database, beside the server-owned `server.sqlite`.
 public enum ClientDatabase {
@@ -9,7 +11,7 @@ public enum ClientDatabase {
   }
 
   public static func open(
-    beside hostDatabaseURL: URL, hostGeneration: String? = nil,
+    beside hostDatabaseURL: URL,
     onRecovery: (URL) -> Void = { _ in }
   ) throws -> AppDatabase {
     let clientURL = url(beside: hostDatabaseURL)
@@ -17,13 +19,41 @@ public enum ClientDatabase {
       at: clientURL.deletingLastPathComponent(), withIntermediateDirectories: true)
     let (database, backupURL) = try openWithRecovery(at: clientURL)
     if let backupURL { onRecovery(backupURL) }
-    if let hostGeneration,
-      FileSearchSnapshotCleanup.isComplete(
-        databaseURL: clientURL, databaseGeneration: hostGeneration)
-    {
-      DatabaseBootstrapper.compactFileSearchStorageInBackground(database)
-    }
+    // Obsolete marker from the removed file search cleanup; best-effort.
+    try? FileManager.default.removeItem(atPath: clientURL.path + ".file-search-backlog-v1")
+    compactStorageInBackground(database)
     return database
+  }
+
+  /// VACUUM rewrites the whole file, so it must not hold up launch. The returned task is for tests.
+  @discardableResult
+  static func compactStorageInBackground(_ database: AppDatabase) -> Task<Void, Never> {
+    Task.detached(priority: .background) {
+      compactStorage(database)
+    }
+  }
+
+  static func compactStorage(_ database: AppDatabase) {
+    do {
+      try database.queue.writeWithoutTransaction { db in
+        let freePages = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
+        let pageCount = try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0
+        let pageSize = try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 0
+        if shouldVacuum(pageCount: pageCount, freePages: freePages, pageSize: pageSize) {
+          try db.execute(sql: "VACUUM")
+        }
+      }
+    } catch {
+      Logger(subsystem: "Ibudo", category: "Storage")
+        .warning("Database compaction deferred: \(String(describing: error), privacy: .private)")
+    }
+  }
+
+  static func shouldVacuum(pageCount: Int, freePages: Int, pageSize: Int) -> Bool {
+    // A one-off VACUUM took about 7 seconds at 1 GB live. Cap how long it holds the writer.
+    let maximumLiveBytes = 1024 * 1024 * 1024
+    return freePages > pageCount / 2 && pageSize > 0
+      && pageCount - freePages <= maximumLiveBytes / pageSize
   }
 
   private static func openWithRecovery(at clientURL: URL) throws -> (AppDatabase, URL?) {
@@ -64,5 +94,8 @@ public enum ClientDatabase {
         + DatabaseMigration.fileSearchIndexSchema.statements
         + ["CREATE TABLE viewer_legacy_import (id INTEGER PRIMARY KEY CHECK (id = 1))"]),
     .actionUsageDailySchema,
+    DatabaseMigration(
+      version: 3, identifier: "file_search_persistence_removal",
+      statements: ["DROP TABLE IF EXISTS search_records", "DROP TABLE IF EXISTS file_tree_index"]),
   ]
 }

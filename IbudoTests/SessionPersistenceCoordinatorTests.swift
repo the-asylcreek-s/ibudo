@@ -115,7 +115,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let writer = ServerSessionPersistence(
       service: ServerSessionService(
         client: ServerServiceClient(transport: transport), identity: transport.identity),
-      revision: "initial", owner: .local(clientDatabase: database), viewState: viewState)
+      revision: "initial", owner: .local, viewState: viewState)
     let activityEventStore = InMemoryActivityEventSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

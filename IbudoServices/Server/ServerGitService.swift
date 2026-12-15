@@ -21,7 +21,7 @@ public final class ServerGitService: @unchecked Sendable {
   }
 
   func execute<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
-    method: String, payload: Payload, identity: ServerIdentity,
+    method: String, payload: Payload, identity: ServerIdentity, timeout: TimeInterval = 5,
     returning: Value.Type = Value.self
   ) async throws -> ServerServiceResult<Value> {
     if let sshConnection {
@@ -29,10 +29,10 @@ public final class ServerGitService: @unchecked Sendable {
       return try await client.execute(
         method: "ssh." + method,
         payload: ServerSSHGitRequest(connection: sshConnection, operation: payload),
-        identity: identity, returning: returning)
+        identity: identity, timeout: timeout, returning: returning)
     }
     return try await client.execute(
-      method: method, payload: payload, identity: identity, returning: returning)
+      method: method, payload: payload, identity: identity, timeout: timeout, returning: returning)
   }
 
   public func isCurrent(_ binding: ServerGitRepositoryBinding) -> Bool {

@@ -10,28 +10,6 @@ enum StorageTestFixture {
     return database
   }
 
-  /// One window, workspace and tab (`window-1`, `workspace-1`, `tab-1`) holding the given panes.
-  static func sessionRows(paneIDs: [String]) -> SessionRowSnapshot {
-    SessionRowSnapshot(
-      windows: [SessionWindowRow(id: "window-1", payload: "{}", updatedAt: .distantPast)],
-      workspaces: [
-        SessionWorkspaceRow(
-          id: "workspace-1", windowID: "window-1", position: 0, payload: "{}",
-          updatedAt: .distantPast)
-      ],
-      workspaceTabs: [
-        SessionWorkspaceTabRow(
-          id: "tab-1", windowID: "window-1", workspaceID: "workspace-1", position: 0,
-          payload: "{}", updatedAt: .distantPast)
-      ],
-      paneTabs: paneIDs.enumerated().map { position, id in
-        SessionPaneTabRow(
-          id: id, workspaceTabID: "tab-1", position: position, kind: "terminal", payload: "{}",
-          updatedAt: .distantPast)
-      },
-      layoutSnapshots: [], updatedAt: .distantPast)
-  }
-
   static func temporaryDatabaseURL() -> URL {
     processDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
   }

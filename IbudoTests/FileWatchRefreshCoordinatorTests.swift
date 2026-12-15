@@ -332,13 +332,15 @@ func pane(_ id: PaneContentID, kind: PaneKind) -> PaneActionContext {
 func fileTreePanel(
   rootPath: String,
   loadedDirectories: [String]? = nil,
-  expandedEntryIDs: Set<FileTreeEntryID> = []
+  expandedEntryIDs: Set<FileTreeEntryID> = [],
+  isRemote: Bool = false
 ) throws -> FileTreePanelState {
   let rootContext = try FileTreeRootContext(
     workspaceID: "workspace-1",
     workspaceTabID: "tab-1",
     rootPath: rootPath,
-    sourcePaneContentID: "pane-terminal"
+    sourcePaneContentID: "pane-terminal",
+    isRemote: isRemote
   )
   let identity = try FileTreeRequestIdentity(
     workspaceID: "workspace-1",
@@ -394,6 +396,8 @@ final class MutableFileWatchTestState<Value>: @unchecked Sendable {
 @MainActor
 final class FileWatchCoordinatorHarness {
   let watcher = RecordingFileWatchStarter()
+  /// What a remote tree root starts; the local `watcher` never sees those.
+  let remoteWatcher = RecordingFileWatchStarter()
   let events = RecordedRefreshEvents()
   let traceRecords = RecordedTraceEvents()
   let activityEvents = RecordedActivityEvents()
@@ -403,17 +407,25 @@ final class FileWatchCoordinatorHarness {
 
   init(
     scheduler: any FileWatchCoalescerScheduler = TaskFileWatchScheduler(),
+    retryBackoff: RetryBackoff = RetryBackoff(),
     treeRefreshResult: Bool = true,
-    previewRefreshResult: Bool = true
+    previewRefreshResult: Bool = true,
+    watchesRemoteTrees: Bool = false
   ) {
     let treeRefreshResult = MutableFileWatchTestState(treeRefreshResult)
     self.treeRefreshResult = treeRefreshResult
+    var remoteStarter: FileWatchRefreshCoordinator.StartWatching?
+    if watchesRemoteTrees {
+      remoteStarter = { [remoteWatcher] scope in await remoteWatcher.start(scope) }
+    }
     coordinator = FileWatchRefreshCoordinator(
       startWatching: { [watcher] scope in
         await watcher.start(scope)
       },
+      startRemoteWatching: remoteStarter,
       throttle: .milliseconds(1),
       scheduler: scheduler,
+      retryBackoff: retryBackoff,
       treeRefresh: { [events] _, path in
         _ = await events.recordTree(path)
         return treeRefreshResult.value

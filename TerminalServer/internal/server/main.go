@@ -1420,6 +1420,7 @@ func Main() {
 		for deadline := time.Now().Add(s.effectiveHangupGrace() + time.Second); s.running() && time.Now().Before(deadline); {
 			time.Sleep(20 * time.Millisecond)
 		}
+		files.CloseIndexes()
 		files.CloseWatchPool()
 		// Checkpoints the SQLite WAL so the next start finds a single file.
 		s.host.storage.Close()

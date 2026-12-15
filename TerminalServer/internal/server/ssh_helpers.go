@@ -154,14 +154,22 @@ func (s *server) superviseSSHHelpers(ctx context.Context, c *sshConnection, root
 		if installation == nil {
 			installation, failure = bootstrapSSHHelper(sessionCtx, root, run)
 		}
+		reachedReady := false
 		if installation != nil {
-			failure = s.runSSHHelperSession(c, h, snapshot, channelConfiguration, installation, launch, onReady)
+			failure = s.runSSHHelperSession(c, h, snapshot, channelConfiguration, installation, launch, func() {
+				reachedReady = true
+				onReady()
+			})
 		}
 		h.close()
 		if ctx.Err() != nil || failure.code == "" {
 			return
 		}
 		s.traceSSHHelperFailure(resource.Generation, failure)
+		if reachedReady {
+			// The retry budget is for consecutive failures; a session that was ready starts a new one.
+			attempt = 0
+		}
 		retryDelays := s.sshHelperRetryDelays
 		if len(retryDelays) == 0 {
 			retryDelays = sshHelperRetryDelays[:]
@@ -372,6 +380,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	}
 	c.git.ActivityContext = sshActivityContext(c)
 	c.git.ActivityScope = resource.ConnectionID + "/" + resource.Generation + "/" + sessionID
+	c.git.RemoteWatch = s.sshGitRemoteWatch(resource.ConnectionID, resource.Generation, sessionID)
 	c.gitSessionID = sessionID
 	snapshot.State = "ready"
 	snapshot.Capabilities = append(primary.Capabilities(), filesystem.Capabilities()...)
@@ -466,41 +475,174 @@ func (h *hostServices) executeSSHFiles(ctx context.Context, payload json.RawMess
 	if hostapi.Decode(payload, &request) != nil || len(request.Payload) == 0 || len(request.Payload) > 1024*1024 {
 		return nil, "invalid_request"
 	}
-	if h.owner == nil {
-		return nil, "unavailable"
+	frame, code := h.sshFilesChannel(ctx, request.ConnectionID, request.Generation, request.SessionID, request.Payload)
+	if code != "" {
+		return nil, code
 	}
-	s := h.owner
+	return frame, ""
+}
+
+// sshFilesChannel sends one request on the connection's helper filesystem channel. The connection
+// generation and the helper session must still be the ones the caller captured, before the request
+// and after the reply. An empty sessionID accepts any session.
+func (h *hostServices) sshFilesChannel(ctx context.Context, connectionID, generation, sessionID string, payload []byte) (sshclient.Frame, string) {
+	if h.owner == nil {
+		return sshclient.Frame{}, "unavailable"
+	}
+	return h.owner.sshFilesChannel(ctx, connectionID, generation, sessionID, payload)
+}
+
+func (s *server) sshFilesChannel(ctx context.Context, connectionID, generation, sessionID string, payload []byte) (sshclient.Frame, string) {
 	s.mu.Lock()
-	c := s.sshConnections[request.ConnectionID]
-	if c == nil || c.snapshot.Resource.Generation != request.Generation {
+	c := s.sshConnections[connectionID]
+	if c == nil || c.snapshot.Resource.Generation != generation {
 		s.mu.Unlock()
-		return nil, "stale_generation"
+		return sshclient.Frame{}, "stale_generation"
 	}
 	helper := c.helper
 	if c.snapshot.State != sshConnected || helper == nil || c.snapshot.Helper == nil || c.snapshot.Helper.State != "ready" {
 		s.mu.Unlock()
-		return nil, "helper_unavailable"
+		return sshclient.Frame{}, "helper_unavailable"
 	}
-	if request.SessionID != "" && c.snapshot.Helper.SessionID != request.SessionID {
+	if sessionID != "" && c.snapshot.Helper.SessionID != sessionID {
 		s.mu.Unlock()
-		return nil, "stale_session"
+		return sshclient.Frame{}, "stale_session"
 	}
 	s.mu.Unlock()
 	helper.mu.Lock()
 	client, closed := helper.filesystem, helper.closed
 	helper.mu.Unlock()
 	if closed || client == nil {
-		return nil, "helper_unavailable"
+		return sshclient.Frame{}, "helper_unavailable"
 	}
-	frame, err := client.Request(ctx, sshclient.FilesystemChannel, request.Payload)
+	frame, err := client.Request(ctx, sshclient.FilesystemChannel, payload)
 	if err != nil {
-		return nil, "helper_unavailable"
+		if ctx.Err() != nil { // the caller ended the request: not a failure of the helper
+			return sshclient.Frame{}, "cancelled"
+		}
+		return sshclient.Frame{}, "helper_unavailable"
 	}
 	s.mu.Lock()
-	current := c.helper == helper && c.snapshot.State == sshConnected && c.snapshot.Helper != nil && c.snapshot.Helper.State == "ready" && (request.SessionID == "" || c.snapshot.Helper.SessionID == request.SessionID)
+	current := c.helper == helper && c.snapshot.State == sshConnected && c.snapshot.Helper != nil && c.snapshot.Helper.State == "ready" && (sessionID == "" || c.snapshot.Helper.SessionID == sessionID)
 	s.mu.Unlock()
 	if !current {
-		return nil, "stale_session"
+		return sshclient.Frame{}, "stale_session"
 	}
 	return frame, ""
+}
+
+// executeSSHFilesIndex serves the four file index methods of a connection's helper. They are direct
+// host methods, not ssh.exchange entries: a palette session opens and refreshes the index, and a
+// client pages the snapshot, without waiting in the exchange's eight non-cancellable slots. The
+// client sends fields, never helper JSON; the reply is the helper's reply.
+func (h *hostServices) executeSSHFilesIndex(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+	var request struct {
+		ConnectionID    string  `json:"connectionID"`
+		Generation      string  `json:"generation"`
+		SessionID       string  `json:"sessionID"`
+		Root            string  `json:"root"`
+		Token           string  `json:"token,omitempty"`
+		Page            *int    `json:"page,omitempty"`
+		IndexGeneration string  `json:"indexGeneration,omitempty"`
+		Cursor          *uint64 `json:"cursor,omitempty"`
+	}
+	if hostapi.Decode(payload, &request) != nil || request.SessionID == "" || request.Root == "" {
+		return nil, "invalid_request"
+	}
+	var helperRequest map[string]any
+	switch method {
+	case "ssh.files.index.open":
+		if request.Token != "" || request.Page != nil || request.IndexGeneration != "" || request.Cursor != nil {
+			return nil, "invalid_request"
+		}
+		helperRequest = map[string]any{"method": "fs.index.open", "root": request.Root}
+	case "ssh.files.index.page":
+		if request.Token == "" || request.Page == nil || request.IndexGeneration != "" || request.Cursor != nil {
+			return nil, "invalid_request"
+		}
+		helperRequest = map[string]any{"method": "fs.index.page", "root": request.Root, "token": request.Token, "page": *request.Page}
+	case "ssh.files.index.refresh", "ssh.files.index.changes":
+		if request.IndexGeneration == "" || request.Cursor == nil || request.Token != "" || request.Page != nil {
+			return nil, "invalid_request"
+		}
+		// changes waits for the next change of a watched root; refresh scans the root again.
+		helperMethod := map[string]string{"ssh.files.index.refresh": "fs.index.refresh", "ssh.files.index.changes": "fs.index.changes"}[method]
+		helperRequest = map[string]any{"method": helperMethod, "root": request.Root, "generation": request.IndexGeneration, "cursor": *request.Cursor}
+	default:
+		return nil, "unsupported_method"
+	}
+	encoded, _ := json.Marshal(helperRequest)
+	frame, code := h.sshFilesChannel(ctx, request.ConnectionID, request.Generation, request.SessionID, encoded)
+	if code != "" {
+		return nil, code
+	}
+	return sshFilesReply(frame)
+}
+
+// sshFilesReply is a helper reply passed on as it is, or its error code if it is one the client knows.
+func sshFilesReply(frame sshclient.Frame) (any, string) {
+	if frame.MessageKind != "error" {
+		return json.RawMessage(frame.Payload), ""
+	}
+	var failure struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(frame.Payload, &failure) != nil {
+		return nil, "internal_error"
+	}
+	switch failure.Code {
+	case "not_found", "permission_denied", "not_directory", "too_broad", "too_large", "busy", "stale_cursor",
+		"cancelled", "timeout", "invalid_path", "unsupported_method":
+		return nil, failure.Code
+	}
+	return nil, "internal_error"
+}
+
+// executeSSHFilesWatch serves ssh.files.watch: the Files tree's long poll of a remote folder's changes,
+// the helper's fs.watch in its tree view. Like the index methods it is a direct host method that checks
+// the connection generation and the helper session, and the reply is the helper's, in files.watch's shape.
+func (h *hostServices) executeSSHFilesWatch(ctx context.Context, payload json.RawMessage) (any, string) {
+	var request struct {
+		ConnectionID string  `json:"connectionID"`
+		Generation   string  `json:"generation"`
+		SessionID    string  `json:"sessionID"`
+		Root         string  `json:"root"`
+		After        *uint64 `json:"after"`
+	}
+	if hostapi.Decode(payload, &request) != nil || request.SessionID == "" || request.Root == "" || request.After == nil {
+		return nil, "invalid_request"
+	}
+	encoded, _ := json.Marshal(map[string]any{"method": "fs.watch", "root": request.Root, "after": *request.After, "view": "tree"})
+	frame, code := h.sshFilesChannel(ctx, request.ConnectionID, request.Generation, request.SessionID, encoded)
+	if code != "" {
+		return nil, code
+	}
+	return sshFilesReply(frame)
+}
+
+// sshGitRemoteWatch is what a connection's git service asks of its helper: the changes under a root
+// (fs.watch's paths view), through the same connection and session checks as every filesystem request.
+func (s *server) sshGitRemoteWatch(connectionID, generation, sessionID string) func(context.Context, string, uint64) (git.RemoteChanges, string) {
+	return func(ctx context.Context, root string, after uint64) (git.RemoteChanges, string) {
+		encoded, _ := json.Marshal(map[string]any{"method": "fs.watch", "root": root, "after": after, "view": "paths"})
+		frame, code := s.sshFilesChannel(ctx, connectionID, generation, sessionID, encoded)
+		if code != "" {
+			return git.RemoteChanges{}, code
+		}
+		reply, code := sshFilesReply(frame)
+		if code != "" {
+			return git.RemoteChanges{}, code
+		}
+		var changes struct {
+			After    uint64   `json:"after"`
+			Changed  bool     `json:"changed"`
+			Rescan   bool     `json:"rescan"`
+			Watching bool     `json:"watching"`
+			Paths    []string `json:"paths"`
+		}
+		if json.Unmarshal(reply.(json.RawMessage), &changes) != nil {
+			return git.RemoteChanges{}, "internal_error"
+		}
+		return git.RemoteChanges{After: changes.After, Changed: changes.Changed, Rescan: changes.Rescan, Watching: changes.Watching, Paths: changes.Paths}, ""
+	}
 }

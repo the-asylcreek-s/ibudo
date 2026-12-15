@@ -75,9 +75,6 @@ private func fileTreePanelCompactFailure(
     if case .failed = searchSnapshot.status {
       return true
     }
-    if searchSnapshot.status == .unavailable(.storageUnavailable) {
-      return true
-    }
     return false
   }()
   guard treeFailed || searchFailed else { return nil }

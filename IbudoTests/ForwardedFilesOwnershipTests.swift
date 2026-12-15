@@ -18,14 +18,12 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
   override func setUp() {
     super.setUp()
     ComposerCommentObserver.retryDelayForTesting = .milliseconds(10)
-    FileSearchRuntimeStore.defaultWatchRebuildMinimumCooldownForTesting = .milliseconds(10)
     FileWatchRefreshCoordinator.defaultThrottleForTesting = .milliseconds(15)
     ForwardedToolsRuntime.defaultPollIntervalForTesting = .milliseconds(10)
   }
 
   override func tearDown() {
     ComposerCommentObserver.retryDelayForTesting = nil
-    FileSearchRuntimeStore.defaultWatchRebuildMinimumCooldownForTesting = nil
     FileWatchRefreshCoordinator.defaultThrottleForTesting = nil
     ForwardedToolsRuntime.defaultPollIntervalForTesting = nil
     super.tearDown()
@@ -36,7 +34,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
   /// Where the runtime `makeRuntime` builds copies to, unless the test needs the system one.
   lazy var pasteboard = makeTestPasteboard()
   static var fileMethods: Set<String> {
-    ["files.list", "files.page", "files.search", "files.watch", "files.stat", "files.read"]
+    let files: Set<String> = [
+      "files.list", "files.page", "files.index.open", "files.index.changes", "files.watch", "files.stat",
+      "files.read",
+    ]
+    return files.union(ForwardedFilesRuntime.sshSearchMethods)
   }
 
   func testRemoteOnlyFilePreviewUsesTheOwner() async throws {
@@ -599,7 +601,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     palette.updateQuery("late-owner")
     let searchStarted = try await owner.waitForRequests(["files.page"])
     XCTAssertTrue(searchStarted)
-    let ownerScans = await owner.fileRequests.filter { $0 == "files.search" }
+    let ownerScans = await owner.fileRequests.filter { $0 == "files.index.open" }
     XCTAssertEqual(ownerScans.count, 1)
     local.remoteServers.activateLocal()
     await owner.resumeRequests()
@@ -611,13 +613,12 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows.isEmpty)
   }
 
-  /// With the Files panel closed, the palette's own owner watch keeps the scan: reopening reuses it
-  /// until the owner reports a change, then the next search scans again.
-  func testReopeningPaletteWithFilesClosedKeepsTheScanUntilTheOwnerReportsAChange() async throws {
+  /// With the Files panel closed, the owner's change feed keeps the palette's index current:
+  /// reopening finds a new file without another scan.
+  func testReopeningPaletteWithFilesClosedFindsOwnerChangesWithoutRescanning() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
       files: ["/repo/matching-first.txt": "owner"])
-    await owner.notifyFileChange()
     let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
     defer { local.remoteServers.activateLocal() }
     let palette = local.commandPaletteController
@@ -634,69 +635,23 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let first = await fileTitles("matching", reopening: false)
     XCTAssertEqual(first, ["matching-first.txt"])
 
-    await owner.addFile("/repo/matching-second.txt")
-    let reused = await fileTitles("matching-second", reopening: true)
-    XCTAssertEqual(reused, [], "the owner reported nothing, so the scan is reused")
-    var requests = await owner.fileRequests
-    XCTAssertEqual(requests.filter { $0 == "files.search" }.count, 1)
-
-    await owner.notifyFileChange()
+    await owner.publishIndexChange(adding: ["/repo/matching-second.txt"])
     var found: [String] = []
     for _ in 0..<200 where found.isEmpty {
       try await Task.sleep(for: .milliseconds(10))
       found = await fileTitles("matching-second", reopening: true)
     }
     XCTAssertEqual(found, ["matching-second.txt"])
-    requests = await owner.fileRequests
-    XCTAssertEqual(requests.filter { $0 == "files.search" }.count, 2)
-  }
 
-  func testWatchChangesAllowForwardedSearchToPublishBeforeOneFollowUp() async throws {
-    let owner = FilesOwnerFixture(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
-      files: ["/repo/matching-first.txt": "owner"], paused: ["files.page"])
-    await owner.notifyFileChange()
-    let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
-    defer { local.remoteServers.activateLocal() }
-    let shown = graph.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
-    guard case .succeeded = shown else { return XCTFail("Files refused: \(shown)") }
-
-    func listCount() async -> Int { await owner.fileRequests.filter { $0 == "files.list" }.count }
-    func searchCount() async -> Int { await owner.fileRequests.filter { $0 == "files.search" }.count }
-    let baseline = try await owner.waitForRequests(["files.watch"])
-    XCTAssertTrue(baseline)
-    for _ in 0..<200 {
-      if await listCount() >= 2 { break }
+    await owner.publishIndexChange(removing: ["/repo/matching-second.txt"])
+    var remaining = ["matching-second.txt"]
+    for _ in 0..<200 where !remaining.isEmpty {
       try await Task.sleep(for: .milliseconds(10))
+      remaining = await fileTitles("matching-second", reopening: true)
     }
-    let baselineListings = await listCount()
-    XCTAssertEqual(baselineListings, 2)
-
-    let identity = try XCTUnwrap(local.fileTreePanelPresentation().searchSnapshot?.identity)
-    local.updateFileTreePanelSearchQuery(FileSearchQuery(rawText: "matching"), expectedIdentity: identity)
-    let paging = try await owner.waitForRequests(["files.page"])
-    XCTAssertTrue(paging)
-    // Added after the first scan was taken: only the follow-up scan can find it.
-    await owner.addFile("/repo/matching-second.txt")
-    for count in 3...5 {
-      await owner.notifyFileChange()
-      for _ in 0..<200 {
-        if await listCount() >= count { break }
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      let listings = await listCount()
-      XCTAssertEqual(listings, count)
-    }
-    let scansWhilePaging = await searchCount()
-    XCTAssertEqual(scansWhilePaging, 1)
-
-    await owner.resumeRequests()
-    try await waitForFiles { local.fileTreePanelPresentation().searchSnapshot?.results.count == 1 }
-    let scansAtPublication = await searchCount()
-    XCTAssertEqual(scansAtPublication, 1)
-    try await waitForFiles { local.fileTreePanelPresentation().searchSnapshot?.results.count == 2 }
-    let finalScans = await searchCount()
-    XCTAssertEqual(finalScans, 2)
+    XCTAssertEqual(remaining, [])
+    let requests = await owner.fileRequests
+    XCTAssertEqual(requests.filter { $0 == "files.index.open" }.count, 1, "deltas never rescan")
   }
 
   func testReopeningPaletteRetriesFailedScanWhileFilesIsWatching() async throws {
@@ -722,7 +677,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.filter { $0.kind == .file }.map(\.title), ["retry-owner.txt"])
     let requests = await owner.fileRequests
-    XCTAssertEqual(requests.filter { $0 == "files.search" }.count, 2)
+    XCTAssertEqual(requests.filter { $0 == "files.index.open" }.count, 2)
   }
 
   func testOwnerDirectoryReportRetargetsFilesAndAnOpenPalette() async throws {

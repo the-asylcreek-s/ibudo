@@ -236,8 +236,10 @@ func TestHostGitWatchLinkedWorktreeRoots(t *testing.T) {
 	}
 	discovered := g.Executor.Execute(context.Background(), gitrepository.Request{Method: "git.discover", CWD: linked}, nil, func(gitrepository.Event) error { return nil })
 	bound := discovered.Repositories[0]
-	roots, code := g.watchRoots(context.Background(), bound.Token, bound.Root)
-	if code != "" || len(roots) != 3 || roots[1] == roots[2] || roots[2] != filepath.Join(repo.Root, ".git") {
+	layout, code := g.watchLayout(context.Background(), bound.Token, bound.Root, watchScopeAll)
+	roots := layout.roots
+	// The linked git directory sits inside the common one, so one stream covers both.
+	if code != "" || len(roots) != 2 || roots[1] != filepath.Join(repo.Root, ".git") {
 		t.Fatalf("roots: %v %s", roots, code)
 	}
 
