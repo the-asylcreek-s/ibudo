@@ -520,7 +520,16 @@ struct AppShellView: View {
           .onChange(of: workspaceTabStripModel().selectedTabID) { _, _ in
             syncRightSidebarPresentationForSelectedTab()
           }
-          .onChange(of: rightSidebarState()) { _, _ in
+          .onChange(of: rightSidebarState()) { old, new in
+            // Swapping modes removes the panel, and a field in it would take the keyboard along.
+            if old.isVisible, new.isVisible, old.activeMode != new.activeMode,
+              rightSidebarSplitController.sidebarContentOwnsKeyboardFocus
+            {
+              let context = sidebarActionContext()
+              rightSidebarFocusRestorer.restorePaneFocusAfterSidebarClose(
+                openedContext: context, currentContext: context,
+                commandPaletteIsOpen: commandPaletteController?.isOpen == true)
+            }
             recordRightSidebarPresentation(isRightSidebarPresented)
           }
       }
