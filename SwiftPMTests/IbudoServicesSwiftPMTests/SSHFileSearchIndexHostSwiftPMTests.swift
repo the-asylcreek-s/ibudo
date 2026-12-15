@@ -235,6 +235,39 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   }
 
   @Test
+  func aFollowedDeltaTellsTheListenerWithoutAKeystroke() async throws {
+    let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
+    remote.watching = true
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    var heard = 0
+    host.onChange = { heard += 1 }
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+    #expect(heard == 0, "the first snapshot is what the request awaits, not a change")
+
+    // Typing in the open palette is a request with a new transport each time; the follow goes on.
+    for _ in 0..<3 { host.requestIndex(paletteSessionID: 1, transport: remote.transport) }
+    remote.queuedChanges = [
+      .init(generation: remote.generation, cursor: 2, upserts: [.init(p: "created.txt", k: "file")])
+    ]
+    try await eventually("the listener to hear of the delta") { heard == 1 }
+    #expect(try await paths(host, "created") == ["created.txt"])
+    #expect(host.reportsChanges)
+  }
+
+  @Test
+  func aCatchUpRefreshTellsTheListenerToo() async throws {
+    let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    var heard = 0
+    host.onChange = { heard += 1 }
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+    remote.changes = .init(
+      generation: remote.generation, cursor: 3, upserts: [.init(p: "new.txt", k: "file")])
+    await host.requestIndex(paletteSessionID: 2, transport: remote.transport)?.value
+    #expect(heard == 1)
+  }
+
+  @Test
   func aRootThatIsNotACleanAbsolutePathHasNoHost() {
     #expect(SSHFileSearchIndexHost(root: "relative") == nil)
     #expect(SSHFileSearchIndexHost(root: "/a/../b") == nil)

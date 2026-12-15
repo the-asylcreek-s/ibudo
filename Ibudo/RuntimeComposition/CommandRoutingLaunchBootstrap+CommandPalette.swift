@@ -300,6 +300,9 @@ extension CommandRoutingLaunchBootstrap {
         }
       )
       tmuxSource = TmuxRootSearchSource()
+      // A followed SSH folder changed: the open palette ranks again, with no keystroke.
+      let reference = inputs.controllerReference
+      sshIndexes.onIndexChanged = { [weak reference] in reference?.controller?.refreshResultsIfOpen() }
     }
 
     func makeController() -> CommandPaletteController {

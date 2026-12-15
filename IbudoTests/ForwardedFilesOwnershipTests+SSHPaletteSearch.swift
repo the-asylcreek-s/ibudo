@@ -173,7 +173,7 @@ extension ForwardedFilesOwnershipTests {
   }
 
   /// A folder the helper watches is followed through the owner while the palette is open: a file
-  /// created or removed there shows in results without reopening the palette.
+  /// created or removed there shows in results without reopening the palette or typing.
   func testViewerPaletteFollowsAWatchedSSHFolder() async throws {
     let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
     await ssh.setIndexWatching(true)
@@ -184,10 +184,9 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(palette.flatRows.map(\.subtitle), [])
 
     await ssh.publishIndexChange(adding: ["created.txt"], removing: ["notes.txt"])
+    // No keystroke: the followed delta alone makes the open palette rank again.
     var created: [String?] = []
-    for attempt in 0..<300 where created.isEmpty {
-      // A different text each time, so the palette ranks again.
-      palette.updateQuery(attempt % 2 == 0 ? "creat" : "create")
+    for _ in 0..<300 where created.isEmpty {
       await palette.waitForPendingSearchForTesting()
       created = palette.flatRows.map(\.subtitle)
       if created.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
