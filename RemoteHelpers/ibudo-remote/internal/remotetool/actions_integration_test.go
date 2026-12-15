@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-remote/procinfo"
 )
 
 // ptySpawn runs its arguments on a pseudo-terminal. Ending the copy loop at end-of-file keeps
@@ -197,9 +199,9 @@ func TestNvimDetachedCoreUsesAttachedForegroundTUI(t *testing.T) {
 	if process.Core == process.TUI {
 		t.Skip("Neovim does not split core and TUI")
 	}
-	state, err := processState(process.Core)
-	if err != nil || strings.Contains(state, "+") {
-		t.Fatalf("detached core repro missing: %q %v", state, err)
+	core, err := procinfo.Read(process.Core)
+	if err != nil || core.Foreground() {
+		t.Fatalf("detached core repro missing: %+v %v", core, err)
 	}
 	s, r := fixture(t)
 	r.ProcessID = process.Core

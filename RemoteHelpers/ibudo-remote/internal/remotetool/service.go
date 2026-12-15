@@ -1,16 +1,14 @@
 package remotetool
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/procinfo"
 	"os"
-	"os/exec"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -377,22 +375,6 @@ func validateContext(r Request) error {
 	return nil
 }
 
-// psTimeout only bounds a hung ps; spawning it can exceed 100 ms on a loaded host,
-// which made a foreground registration read as not current.
-const psTimeout = 2 * time.Second
-
-func processState(pid int) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), psTimeout)
-	defer cancel()
-	var output boundedOutput
-	cmd := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "stat=")
-	cmd.Stdout = &output
-	if err := cmd.Run(); err != nil {
-		return "", err
-	}
-	return output.String(), nil
-}
-
 func (s *Service) fits(candidate Registration, replacing string) bool {
 	registrations := []Registration{candidate}
 	for id, e := range s.entries {
@@ -404,10 +386,15 @@ func (s *Service) fits(candidate Registration, replacing string) bool {
 	return err == nil && len(data) <= 60*1024
 }
 
-type observedProcess struct {
-	parent     int
-	owner      int
-	foreground bool
+// observeProcesses reads each process from the kernel. A process that does not exist is absent from the result.
+func observeProcesses(pids []int) map[int]procinfo.Info {
+	processes := make(map[int]procinfo.Info, len(pids))
+	for _, pid := range pids {
+		if info, err := procinfo.Read(pid); err == nil {
+			processes[pid] = info
+		}
+	}
+	return processes
 }
 
 func processForeground(corePID, uiPID int) bool {
@@ -423,19 +410,16 @@ func foregroundProcessPID(corePID, uiPID int) int {
 	if uiPID > 0 && uiPID != corePID {
 		pids = append(pids, uiPID)
 	}
-	processes, ok := observeProcesses(pids)
-	if !ok {
-		return 0
-	}
+	processes := observeProcesses(pids)
 	core, ok := processes[corePID]
-	if !ok || core.owner != os.Geteuid() {
+	if !ok || core.EUID != os.Geteuid() {
 		return 0
 	}
-	if core.foreground {
+	if core.Foreground() {
 		return corePID
 	}
 	ui, ok := processes[uiPID]
-	if ok && uiPID != corePID && core.parent == uiPID && ui.owner == os.Geteuid() && ui.foreground {
+	if ok && uiPID != corePID && core.PPID == uiPID && ui.EUID == os.Geteuid() && ui.Foreground() {
 		return uiPID
 	}
 	return 0

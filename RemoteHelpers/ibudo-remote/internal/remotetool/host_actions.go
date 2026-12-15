@@ -2,11 +2,13 @@ package remotetool
 
 import (
 	"errors"
-	"path/filepath"
+	"os"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/procinfo"
 )
 
 type HostPTY struct {
@@ -106,8 +108,12 @@ func (s *Service) hostNvim(e *entry, pty HostPTY) bool {
 }
 
 func processHasTTY(pid int, tty string) bool {
-	result, err := commandOutput("/bin/ps", "-p", strconv.Itoa(pid), "-o", "tty=,stat=")
-	fields := strings.Fields(result)
-	return err == nil && len(fields) == 2 && filepath.Join("/dev", fields[0]) == tty &&
-		strings.Contains(fields[1], "+") && !strings.ContainsAny(fields[1], "TZ")
+	stat, err := os.Stat(tty)
+	if err != nil {
+		return false
+	}
+	device, ok := stat.Sys().(*syscall.Stat_t)
+	info, err := procinfo.Read(pid)
+	// Terminal device numbers fit in 32 bits; Darwin's Rdev is a signed int32.
+	return ok && err == nil && info.TTY == uint64(uint32(device.Rdev)) && info.Foreground() && !info.Inactive
 }

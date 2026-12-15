@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/procinfo"
 )
 
 type ttyRoute struct {
@@ -82,25 +83,22 @@ func processStart(pid int) (string, error) {
 	if pid <= 1 {
 		return "", errors.New("tool_unavailable")
 	}
-	value, err := commandOutput("/usr/bin/env", "LC_ALL=C", "ps", "-p", strconv.Itoa(pid), "-o", "lstart=")
-	if err != nil || strings.TrimSpace(value) == "" {
+	info, err := procinfo.Read(pid)
+	if err != nil {
 		return "", errors.New("tool_unavailable")
 	}
-	return strings.TrimSpace(value), nil
+	return info.Start, nil
 }
 func processDescendsFrom(pid, parent int) bool {
 	for i := 0; i < 32 && pid > 1; i++ {
 		if pid == parent {
 			return true
 		}
-		value, err := commandOutput("ps", "-p", strconv.Itoa(pid), "-o", "ppid=")
+		info, err := procinfo.Read(pid)
 		if err != nil {
 			return false
 		}
-		pid, err = strconv.Atoi(strings.TrimSpace(value))
-		if err != nil {
-			return false
-		}
+		pid = info.PPID
 	}
 	return false
 }
