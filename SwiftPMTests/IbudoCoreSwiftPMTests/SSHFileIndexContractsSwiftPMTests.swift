@@ -1,0 +1,45 @@
+import Foundation
+import Testing
+
+@testable import IbudoCore
+
+@Suite("SSHFileIndexContractsSwiftPMTests")
+struct SSHFileIndexContractsSwiftPMTests {
+  @Test
+  func decodesTheHelpersOpenPageAndRefreshReplies() throws {
+    let decoder = JSONDecoder()
+    let opened = try decoder.decode(
+      SSHFileIndexOpened.self,
+      from: Data(
+        #"{"generation":"g1","cursor":7,"token":"4","pages":2,"total":3000,"limited":["recordCount"],"skipped":5,"depth":3,"elapsed":120}"#
+          .utf8))
+    #expect(
+      opened
+        == SSHFileIndexOpened(
+          generation: "g1", cursor: 7, token: "4", pages: 2, total: 3000,
+          limited: [.recordCount], skipped: 5, depth: 3, elapsed: 120))
+
+    let page = try decoder.decode(
+      [SSHFileIndexRecord].self,
+      from: Data(#"[{"p":"src/a.go","k":"file","s":12,"m":1.5},{"p":"src","k":"directory","s":0,"m":2}]"#.utf8))
+    #expect(page == [.init(p: "src/a.go", k: "file", s: 12, m: 1.5), .init(p: "src", k: "directory", s: 0, m: 2)])
+
+    let changes = try decoder.decode(
+      SSHFileIndexChanges.self,
+      from: Data(
+        #"{"generation":"g1","cursor":9,"reset":false,"upserts":[{"p":"b.go","k":"file","s":1,"m":3}],"removes":["a.go"],"limited":[]}"#
+          .utf8))
+    #expect(
+      changes
+        == SSHFileIndexChanges(
+          generation: "g1", cursor: 9, upserts: [.init(p: "b.go", k: "file", s: 1, m: 3)],
+          removes: ["a.go"]))
+  }
+
+  @Test
+  func everyRequestNamesItsRoot() {
+    #expect(SSHFileIndexRequest.open(root: "/a").root == "/a")
+    #expect(SSHFileIndexRequest.page(root: "/b", token: "t", page: 0).root == "/b")
+    #expect(SSHFileIndexRequest.refresh(root: "/c", indexGeneration: "g", cursor: 1).root == "/c")
+  }
+}

@@ -16,7 +16,7 @@ extension SSHRemoteFilesResponse {
           throw SSHRemoteFilesError.protocolFailure
         }
         // An older helper does not know the method; a reconnect installs the current one.
-        if request.method == .search || request.method == .resolve, code == "unsupported_method" {
+        if request.method == .resolve, code == "unsupported_method" {
           throw SSHRemoteFilesError.unavailable
         }
         guard let failure = SSHRemoteFilesReadError(rawValue: code) else {
@@ -58,26 +58,6 @@ extension SSHRemoteFilesResponse {
           return .truncatedList(listing.entries, total: total)
         }
         return .list(listing.entries)
-      case .search:
-        guard Set(object.keys) == ["paths", "limited"] else {
-          throw SSHRemoteFilesError.protocolFailure
-        }
-        struct Search: Decodable {
-          let paths: [String]
-          let limited: Bool
-        }
-        let result = try decoder.decode(Search.self, from: frame.payload)
-        let prefix = request.root == "/" ? "/" : request.root + "/"
-        var paths: Set<Data> = []
-        guard result.paths.count <= SSHRemoteFilesLimits.maximumSearchResults,
-          result.paths.allSatisfy({
-            SSHRemoteFilesRequest.isValidPath($0)
-              && $0.utf8.starts(with: prefix.utf8)
-              && !SSHRemoteFilesRequest.pathsEqual($0, request.root)
-              && paths.insert(Data($0.utf8)).inserted
-          })
-        else { throw SSHRemoteFilesError.protocolFailure }
-        return .search(paths: result.paths, limited: result.limited)
       case .resolve:
         guard Set(object.keys) == ["path", "kind"] else { throw SSHRemoteFilesError.protocolFailure }
         struct Resolved: Decodable {

@@ -13,6 +13,10 @@ final class ForwardedFilesRuntime {
   static let treeMethods: Set<String> = ["files.list", "files.page"]
   static let searchMethods: Set<String> = ["files.index.open", "files.index.changes", "files.page"]
   static let watchMethods: Set<String> = ["files.watch"]
+  /// What an SSH folder's palette search reads, through the owner's helper connection.
+  nonisolated static let sshSearchMethods: Set<String> = [
+    "ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh",
+  ]
   static let treeActionIDs: Set<ActionID> = [
     "file_tree.open_preview", "file_tree.refresh", "file_tree.copy_path",
     "file_tree.copy_relative_path",
@@ -32,6 +36,7 @@ final class ForwardedFilesRuntime {
   /// The viewer's own downloads, so files land on this Mac under this Mac's settings.
   @ObservationIgnored var downloads: (@MainActor () -> FilePreviewDownloadService?)?
   let tree: ForwardedFilesTree
+  @ObservationIgnored private let sshIndexes = SSHFileSearchIndexStore()
   let previews: FilePreviewRuntimeStore
   let commentBridge: FilePreviewSourceCommentRuntimeBridge
   private(set) var presentationGeneration = UUID()
@@ -204,6 +209,7 @@ final class ForwardedFilesRuntime {
 
   func invalidate() {
     presentationGeneration = UUID()
+    sshIndexes.removeAll()
     tree.invalidate()
     clearPreviews()
   }
@@ -304,16 +310,18 @@ final class ForwardedFilesRuntime {
   }
 
   func searchSSHFiles(
-    _ query: RootSearchQuery, context: ActionContextSnapshot, folder: SSHPaletteFolder?
+    _ query: RootSearchQuery, context: ActionContextSnapshot, folder: SSHPaletteFolder?,
+    paletteSessionID: Int?
   ) async -> RootSearchSection? {
     await SSHPaletteFileSource.search(
       query, folder: folder,
-      nvimPayload: graph?.tools.nvimFilePayload(in: context, paneKind: .sshTerminal)
-    ) { folder, request in
-      guard let graph else { throw SSHRemoteFilesError.unavailable }
+      nvimPayload: graph?.tools.nvimFilePayload(in: context, paneKind: .sshTerminal),
+      warmsBeforeTyping: paletteSessionID != nil
+    ) { folder in
+      guard let graph, supports(Self.sshSearchMethods) else { return nil }
       let presentation = presentationGeneration
-      return try await SSHPaletteFileSource.read(
-        folder, request, registry: graph.terminalRuntimeRegistry
+      return sshIndexes.request(
+        folder, paletteSessionID: paletteSessionID, registry: graph.terminalRuntimeRegistry
       ) { [weak self, weak graph] in
         guard let self, let graph, self.presentationGeneration == presentation else { return nil }
         let current = graph.actionContext(focusedWindowID: context.focusedWindowID)

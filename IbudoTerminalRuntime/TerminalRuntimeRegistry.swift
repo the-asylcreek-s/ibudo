@@ -47,6 +47,9 @@ public final class TerminalRuntimeRegistry {
   internal var managedSSHHelperRetry: (@Sendable (ServerSSHConnectionResource) async throws -> Void)?
   internal var managedSSHFilesRequest:
     (@Sendable (ServerSSHConnectionResource, String, Data) async throws -> RemoteCapabilityFrame)?
+  internal var managedSSHIndexRequest:
+    (@Sendable (ServerSSHConnectionResource, String, SSHFileIndexRequest) async throws ->
+      SSHFileIndexResponse)?
   internal var managedSSHGitTransport:
     (
       @MainActor (ServerSSHConnectionResource, String, GitRemoteExecutionReceipt) throws ->

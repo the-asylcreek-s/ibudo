@@ -34,8 +34,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
   /// Where the runtime `makeRuntime` builds copies to, unless the test needs the system one.
   lazy var pasteboard = makeTestPasteboard()
   static var fileMethods: Set<String> {
-    ["files.list", "files.page", "files.index.open", "files.index.changes", "files.watch", "files.stat",
-      "files.read"]
+    let files: Set<String> = [
+      "files.list", "files.page", "files.index.open", "files.index.changes", "files.watch", "files.stat",
+      "files.read",
+    ]
+    return files.union(ForwardedFilesRuntime.sshSearchMethods)
   }
 
   func testRemoteOnlyFilePreviewUsesTheOwner() async throws {

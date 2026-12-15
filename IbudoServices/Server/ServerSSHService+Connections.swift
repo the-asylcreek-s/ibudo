@@ -116,6 +116,51 @@ extension ServerSSHService {
     }
   }
 
+  /// One request for a remote folder's file index. These are direct owner methods, not exchange
+  /// entries: an open can wait a few seconds on the helper's scan, and a page is read right after.
+  public func indexRequest(
+    _ request: SSHFileIndexRequest, resource: ServerSSHConnectionResource, sessionID: String
+  ) async throws -> SSHFileIndexResponse {
+    let route = SSHFileIndexRoute(
+      connectionID: resource.connectionID, generation: resource.generation, sessionID: sessionID,
+      request: request)
+    do {
+      try await requireOwner(resource)
+      switch request {
+      case .open:
+        return .opened(
+          try await client.execute(
+            method: "ssh.files.index.open", payload: route, identity: resource.owner,
+            timeout: 30, returning: SSHFileIndexOpened.self
+          ).value)
+      case .page:
+        return .page(
+          try await client.execute(
+            method: "ssh.files.index.page", payload: route, identity: resource.owner,
+            timeout: 15, returning: [SSHFileIndexRecord].self
+          ).value)
+      case .refresh:
+        return .refreshed(
+          try await client.execute(
+            method: "ssh.files.index.refresh", payload: route, identity: resource.owner,
+            timeout: 30, returning: SSHFileIndexChanges.self
+          ).value)
+      }
+    } catch ServerServiceError.staleIdentity {
+      throw SSHRemoteFilesError.staleContext
+    } catch ServerServiceError.remote(let code, _) {
+      switch code {
+      case "stale_generation", "stale_session": throw SSHRemoteFilesError.staleContext
+      case "helper_unavailable", "unsupported_method", "invalid_request":
+        // An owner or helper that predates the index methods; a reconnect installs the current one.
+        throw SSHRemoteFilesError.unavailable
+      case "cancelled": throw SSHRemoteFilesError.cancelled
+      case "timeout": throw SSHRemoteFilesError.deadline
+      default: throw SSHRemoteFilesError.readFailure(SSHRemoteFilesReadError(rawValue: code) ?? .internalError)
+      }
+    }
+  }
+
   func requireOwner(_ resource: ServerSSHConnectionResource) async throws {
     guard try await identity() == resource.owner else { throw ServerServiceError.staleIdentity }
   }
@@ -135,6 +180,34 @@ struct SSHConnectionReference: Encodable, Sendable {
   init(_ resource: ServerSSHConnectionResource) {
     connectionID = resource.connectionID
     generation = resource.generation
+  }
+}
+
+/// The fields of one `ssh.files.index.*` call; only those the method uses are sent.
+private struct SSHFileIndexRoute: Encodable, Sendable {
+  let connectionID: String
+  let generation: String
+  let sessionID: String
+  let root: String
+  var token: String?
+  var page: Int?
+  var indexGeneration: String?
+  var cursor: UInt64?
+
+  init(connectionID: String, generation: String, sessionID: String, request: SSHFileIndexRequest) {
+    self.connectionID = connectionID
+    self.generation = generation
+    self.sessionID = sessionID
+    root = request.root
+    switch request {
+    case .open: break
+    case .page(_, let token, let page):
+      self.token = token
+      self.page = page
+    case .refresh(_, let indexGeneration, let cursor):
+      self.indexGeneration = indexGeneration
+      self.cursor = cursor
+    }
   }
 }
 
