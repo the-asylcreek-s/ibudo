@@ -238,11 +238,7 @@ func (s *server) runTmuxNotificationStream(ctx context.Context, key tmuxServerKe
 }
 
 func tmuxNotificationCommand(ctx context.Context, binary string, key tmuxServerKey, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, binary, append([]string{"-u", "-S", key.socket}, args...)...)
-	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
-		return strings.HasPrefix(entry, "TMUX=") || strings.HasPrefix(entry, "TMUX_PANE=")
-	})
-	return cmd
+	return toolpath.TmuxCommand(ctx, binary, append([]string{"-S", key.socket}, args...)...)
 }
 
 // Keep the existing stream while its session contains the pane. Focus changes

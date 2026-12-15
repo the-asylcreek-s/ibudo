@@ -6,10 +6,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/toolpath"
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"strings"
 	"syscall"
 	"time"
@@ -120,7 +120,7 @@ func selectTmuxClient(e *entry, r Request) error {
 	defer cancel()
 	run := func(args ...string) (string, error) {
 		var output boundedOutput
-		cmd := exec.CommandContext(ctx, executable, append([]string{"-u", "-S", e.socketPath}, args...)...)
+		cmd := toolpath.TmuxCommand(ctx, executable, append([]string{"-S", e.socketPath}, args...)...)
 		cmd.Stdout = &output
 		cmd.Stderr = io.Discard
 		if err := cmd.Run(); err != nil {

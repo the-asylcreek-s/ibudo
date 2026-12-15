@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +16,7 @@ import (
 
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/terminalnotification"
+	"ibudo-remote/toolpath"
 )
 
 type tmuxNotifications struct {
@@ -120,10 +119,7 @@ func (n *tmuxNotifications) run(ctx context.Context, stream *tmuxNotificationStr
 	}
 	defer lock.Close()
 
-	cmd := exec.CommandContext(ctx, binary, "-u", "-S", client.SocketPath, "-C", "attach-session", "-t", client.SessionID, "-E", "-f", "ignore-size")
-	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
-		return strings.HasPrefix(entry, "TMUX=") || strings.HasPrefix(entry, "TMUX_PANE=")
-	})
+	cmd := toolpath.TmuxCommand(ctx, binary, "-S", client.SocketPath, "-C", "attach-session", "-t", client.SessionID, "-E", "-f", "ignore-size")
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		return

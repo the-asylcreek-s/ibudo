@@ -45,10 +45,10 @@ func TestTmuxObserverStopClosesTransportWhenWithdrawalQueueIsFull(t *testing.T) 
 	pid := strconv.Itoa(os.Getpid())
 	// No such process, so the fake tmux on the injected PATH runs instead of this test binary.
 	const noSuchPID = "1073741824"
-	t.Setenv("IBUDO_TEST_TMUX_PID", pid)
+	// tmux runs with a minimal environment, so the PID is baked into the script.
 	script := `#!/bin/sh
 case " $* " in
-	*" list-clients "*) printf '/dev/null\t%s\t0\n' "$IBUDO_TEST_TMUX_PID" ;;
+	*" list-clients "*) printf '/dev/null\t%s\t0\n' ` + pid + ` ;;
 	*" attach-session "*) printf '%%session-changed $0 test\n'; read -r command ;;
 esac
 `
