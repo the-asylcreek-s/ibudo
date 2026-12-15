@@ -70,6 +70,12 @@ func TestInotifyMapsEventsToIndexChanges(t *testing.T) {
 	if err := n.watch("src"); err != nil {
 		t.Fatal(err)
 	}
+	// The kernel reports the mkdir above on its own; let that event arrive before the cases feed events by hand,
+	// or it lands in one of their batches.
+	eventually(t, "the kernel to report the new directory", func() bool {
+		got, _, err := out.take()
+		return err == nil && sameChanges(got, IndexChanges{Rescan: []string{"src"}})
+	})
 	wd := n.byRel["src"]
 	cases := []struct {
 		name string
