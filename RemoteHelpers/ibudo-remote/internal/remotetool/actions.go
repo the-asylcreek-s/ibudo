@@ -104,13 +104,20 @@ func executeAction(e *entry, r Request) error {
 		return errors.New("unsupported_method")
 	}
 }
+
+// tmuxResolveTimeout covers the one-time login-shell capture (up to 10s) behind a tmux lookup.
+const tmuxResolveTimeout = 11 * time.Second
+
 func selectTmuxClient(e *entry, r Request) error {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	executable, err := tmuxResolver().Resolve(ctx, "tmux")
+	// The first resolution may wait for a login-shell PATH capture, which has its own limit.
+	resolveCtx, cancelResolve := context.WithTimeout(context.Background(), tmuxResolveTimeout)
+	executable, err := tmuxResolver().Resolve(resolveCtx, "tmux")
+	cancelResolve()
 	if err != nil {
 		return errors.New("tool_action_failed")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
 	run := func(args ...string) (string, error) {
 		var output boundedOutput
 		cmd := exec.CommandContext(ctx, executable, append([]string{"-u", "-S", e.socketPath}, args...)...)

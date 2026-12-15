@@ -47,7 +47,13 @@ func tmuxResolver() *toolpath.Resolver {
 }
 
 func tmuxOutput(args ...string) (string, error) {
-	executable, err := tmuxResolver().Resolve(context.Background(), "tmux")
+	return tmuxOutputForServer(0, args...)
+}
+
+// tmuxOutputForServer runs tmux with the binary of the server serverPID, so the client matches
+// the server's protocol version. A PID of 0 resolves tmux on the login-shell PATH.
+func tmuxOutputForServer(serverPID int, args ...string) (string, error) {
+	executable, err := tmuxResolver().Tmux(context.Background(), serverPID)
 	if err != nil {
 		return "", errors.New("tool_unavailable")
 	}

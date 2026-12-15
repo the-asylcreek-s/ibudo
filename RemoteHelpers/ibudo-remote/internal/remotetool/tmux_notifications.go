@@ -253,7 +253,7 @@ func tmuxObserverReady(directory, socket, tty string) bool {
 // including panes linked into multiple sessions. Elect one live observer by
 // TTY, independently of focus, so all observers agree even when focus changes.
 func tmuxNotificationOwner(directory string, client HostTmuxClient, pane string) (owns, active bool) {
-	rows, err := tmuxOutput("-S", client.SocketPath,
+	rows, err := tmuxOutputForServer(client.ServerPID, "-S", client.SocketPath,
 		"list-clients", "-F", "client\t#{pid}\t#{client_control_mode}\t#{client_tty}\t#{session_id}\t#{pane_id}",
 		";", "list-panes", "-a", "-F", "pane\t#{pane_id}\t#{session_id}")
 	if err != nil {
