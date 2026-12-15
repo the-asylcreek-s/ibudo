@@ -13,9 +13,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"ibudo-remote/toolpath"
 )
 
 type boundedOutput struct{ bytes.Buffer }
@@ -26,10 +29,33 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 	}
 	return b.Buffer.Write(p)
 }
+
+// tmuxToolsForTesting replaces the process-wide tmux lookup. It is nil outside tests.
+var tmuxToolsForTesting atomic.Pointer[toolpath.Resolver]
+
+// SetTmuxToolsForTesting makes tmux lookups use resolver until the returned restore runs.
+func SetTmuxToolsForTesting(resolver *toolpath.Resolver) (restore func()) {
+	previous := tmuxToolsForTesting.Swap(resolver)
+	return func() { tmuxToolsForTesting.Store(previous) }
+}
+
+func tmuxResolver() *toolpath.Resolver {
+	if resolver := tmuxToolsForTesting.Load(); resolver != nil {
+		return resolver
+	}
+	return toolpath.Default
+}
+
 func tmuxOutput(args ...string) (string, error) {
-	executable, err := tmuxExecutable(exec.LookPath)
+	return tmuxOutputForServer(0, args...)
+}
+
+// tmuxOutputForServer runs tmux with the binary of the server serverPID, so the client matches
+// the server's protocol version. A PID of 0 resolves tmux on the login-shell PATH.
+func tmuxOutputForServer(serverPID int, args ...string) (string, error) {
+	executable, err := tmuxResolver().Tmux(context.Background(), serverPID)
 	if err != nil {
-		return "", err
+		return "", errors.New("tool_unavailable")
 	}
 	return commandOutput(executable, append([]string{"-u"}, args...)...)
 }

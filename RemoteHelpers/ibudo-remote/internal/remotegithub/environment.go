@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"ibudo-remote/toolpath"
 )
 
 var sessionKeys = strings.Fields("PATH ZDOTDIR GH_CONFIG_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_RUNTIME_DIR XDG_CONFIG_DIRS XDG_DATA_DIRS SSH_AUTH_SOCK DBUS_SESSION_BUS_ADDRESS LANG LANGUAGE LC_ALL LC_CTYPE LC_COLLATE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME TZ HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE NODE_EXTRA_CA_CERTS GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN")
@@ -40,17 +42,11 @@ func copyEnvironment(values map[string]string) map[string]string {
 	}
 	return result
 }
-func executable(name string, env map[string]string, root string) string {
-	for _, dir := range strings.Split(env["PATH"], string(os.PathListSeparator)) {
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(root, dir)
-		}
-		path := filepath.Join(dir, name)
-		if info, err := os.Stat(path); err == nil && !info.IsDir() && info.Mode()&0111 != 0 {
-			return path
-		}
-	}
-	return ""
+
+// executable looks name up on the captured PATH. Empty and relative entries are ignored,
+// so the repository can never supply the tool.
+func executable(name string, env map[string]string) string {
+	return toolpath.Lookup(name, env["PATH"])
 }
 
 // Output and diagnostics never leave this package. A separate stdin pipe keeps

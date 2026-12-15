@@ -225,7 +225,7 @@ public struct GitUntrackedDiffLoader: Sendable {
   private static func isTransientTransportFailure(_ error: GitRemoteTransportError) -> Bool {
     switch error {
     case .unavailable, .staleContext, .interrupted, .protocolFailure: true
-    case .invalidRepository, .tooLarge: false
+    case .invalidRepository, .tooLarge, .missingGit: false
     }
   }
 

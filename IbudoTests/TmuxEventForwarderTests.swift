@@ -31,6 +31,18 @@ final class TmuxEventForwarderTests: XCTestCase {
     XCTAssertTrue(observer.isRunning)
   }
 
+  func testServerPIDResolvesToThatProcessExecutable() throws {
+    let pid = Int(ProcessInfo.processInfo.processIdentifier)
+    let url = try XCTUnwrap(TmuxContextProvider.processExecutableURL(pid: pid))
+    let expected = try XCTUnwrap(Bundle.main.executableURL)
+    XCTAssertEqual(url.resolvingSymlinksInPath().path, expected.resolvingSymlinksInPath().path)
+    XCTAssertNil(TmuxContextProvider.processExecutableURL(pid: Int(Int32.max)))
+    // A reused PID that runs another program is never taken for the tmux server.
+    XCTAssertNotEqual(
+      TmuxContextProvider.defaultExecutableURL(serverPID: pid)?.resolvingSymlinksInPath().path,
+      expected.resolvingSymlinksInPath().path)
+  }
+
   func testSessionSharesObserverAndStopsOnlyAfterLastOwnerLeaves() throws {
     let harness = TmuxEventForwarderHarness()
     harness.add("a")

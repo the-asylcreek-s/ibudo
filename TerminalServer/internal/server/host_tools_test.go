@@ -30,7 +30,6 @@ func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
 	info := hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
 	var advertised struct {
 		Methods []string
-		Tools   map[string]string
 	}
 	if info.Error != nil || json.Unmarshal(info.Result, &advertised) != nil {
 		t.Fatalf("host info: %+v", info)
@@ -38,11 +37,6 @@ func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
 	for _, method := range []string{"tools.read", "tools.action"} {
 		if !slices.Contains(advertised.Methods, method) {
 			t.Errorf("missing %s", method)
-		}
-	}
-	for _, name := range []string{"nvim", "tmux"} {
-		if state := advertised.Tools[name]; state != "found" && state != "missing" {
-			t.Errorf("missing discovery for %s: %q", name, state)
 		}
 	}
 	read := hostExchange(t, s, hostapi.Request{Version: 1, ID: "read", Identity: &h.identity, Method: "tools.read",

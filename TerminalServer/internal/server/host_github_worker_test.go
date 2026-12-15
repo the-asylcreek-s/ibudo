@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"ibudo-remote/gitrepository"
+	"ibudo-remote/toolpath"
 
 	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/github"
@@ -58,6 +59,8 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// Keep tests off the developer's login shell: use the PATH this process already has.
+	toolpath.Default = &toolpath.Resolver{Path: func(context.Context) (string, error) { return os.Getenv("PATH"), nil }}
 	// Every cached session commit in the suite must equal a fresh read.
 	sessionCacheCheckForTesting = func(cached, fresh sessionSnapshot) {
 		if !reflect.DeepEqual(cached, fresh) {
@@ -276,6 +279,10 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 		return transport, nil
 	})
 	f.t.Cleanup(service.Close)
+	// The fixture's git wrapper is found through the resolver, not the owner environment.
+	service.SetToolsForTesting(&toolpath.Resolver{Path: func(context.Context) (string, error) {
+		return f.binaryDir + ":/usr/bin:/bin", nil
+	}})
 	h := &hostServices{
 		storage: storage.New(f.state, false), identity: hostapi.Identity{ServerID: "installation", Epoch: epoch},
 		git: git.New(), changed: make(chan struct{}), sshExchanges: newSSHExchanges(),

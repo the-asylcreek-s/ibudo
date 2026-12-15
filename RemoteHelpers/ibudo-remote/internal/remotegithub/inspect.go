@@ -18,7 +18,7 @@ func (s *Service) inspect(ctx context.Context, w *workflow, request remotegit.Re
 		if request.SSHPort < 0 || request.SSHPort > 65535 || strings.ContainsAny(request.SSHUser, "\x00\r\n@ ") || strings.HasPrefix(request.SSHUser, "-") {
 			return failure("invalidRequest")
 		}
-		path := executable("ssh", w.environment, w.root)
+		path := executable("ssh", w.environment)
 		if path == "" {
 			return failure("environmentUnavailable")
 		}

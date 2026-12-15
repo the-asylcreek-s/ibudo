@@ -12,6 +12,7 @@ import (
 
 	"ibudo-remote/hosttools"
 	"ibudo-remote/terminalnotification"
+	"ibudo-remote/toolpath"
 )
 
 type tmuxServerKey struct {
@@ -154,8 +155,8 @@ func (s *server) runTmuxNotificationStream(ctx context.Context, key tmuxServerKe
 		close(stream.done)
 	}()
 
-	binary := findHostTool("tmux")
-	if binary == "" {
+	binary, err := toolpath.Tmux(ctx, key.pid)
+	if err != nil {
 		return
 	}
 	cmd := tmuxNotificationCommand(ctx, binary, key, "-C", "attach-session", "-t", stream.session, "-E", "-f", "ignore-size")

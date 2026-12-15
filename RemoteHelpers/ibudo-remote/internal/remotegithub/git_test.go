@@ -90,6 +90,7 @@ func TestCleanupFetchShapeUsesVerifiedRepositoryAllowlist(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(tools, "git"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+	service.git.Tools = processTools(tools)
 	service.resolve = func(context.Context, string, map[string]string) (map[string]string, error) {
 		return map[string]string{"PATH": tools + ":/usr/bin:/bin", "GH_TOKEN": "synthetic", "GIT_TRACE": "1", "GIT_CURL_VERBOSE": "1"}, nil
 	}

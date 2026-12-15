@@ -25,7 +25,8 @@ final class ForwardedGitHubRuntime {
 
   init(
     graph: ForwardedWorkspaceGraph, server: ServerGitService, store: GitFocusedRepoRuntimeStore,
-    runner: any GitCommandRunning, queue: GitOperationQueue, trace: RuntimeTraceRecorder
+    runner: any GitCommandRunning, queue: GitOperationQueue, trace: RuntimeTraceRecorder,
+    sshBackend: @escaping @MainActor (GitRepositoryID) async -> GitHubRemoteBackend?
   ) {
     self.graph = graph
     let methods = Set(graph.handshake.info.methods)
@@ -40,24 +41,28 @@ final class ForwardedGitHubRuntime {
       },
       coordinator: assembly.operationCoordinator,
       reconcile: { _ in })
-    let backend: GitHubBackendProvider = { [weak graph] repositoryID in
-      guard graph?.ownsDisplayedGit() == true, graph?.servicesAvailable == true,
-        let binding = try? await server.binding(for: repositoryID),
-        let service = try? ServerGitHubService.forwarded(
-          client: client, handshake: handshake, binding: binding)
-      else { return GitHubRemoteBackend(unavailable: repositoryID) }
-      return GitHubRemoteBackend(server: server, binding: binding, forwardedGitHub: service)
+    // The owner resolves local repositories. SSH repositories use the viewer's own SSH sources,
+    // because the owner cannot see this viewer's SSH sessions.
+    let ownerBackend: @MainActor (GitRepositoryID) async -> GitHubRemoteBackend? = {
+      [weak graph] repositoryID in
+      guard graph?.ownsDisplayedGit() == true, graph?.servicesAvailable == true else { return nil }
+      return await Self.routedBackend(
+        repositoryID: repositoryID,
+        owner: {
+          guard let binding = try? await server.binding(for: repositoryID),
+            let service = try? ServerGitHubService.forwarded(
+              client: client, handshake: handshake, binding: binding)
+          else { return nil }
+          return GitHubRemoteBackend(server: server, binding: binding, forwardedGitHub: service)
+        },
+        ssh: { await sshBackend(repositoryID) })
+    }
+    let backend: GitHubBackendProvider = { repositoryID in
+      await ownerBackend(repositoryID) ?? GitHubRemoteBackend(unavailable: repositoryID)
     }
     // Forwarded avatar reads use the owner's typed `github.pr.avatar` and `github.pr.commitAvatars`
     // RPCs because raw `github.*` commands are fenced to the local owner GUI.
-    avatarBackend = { [weak graph] repositoryID in
-      guard graph?.ownsDisplayedGit() == true, graph?.servicesAvailable == true,
-        let binding = try? await server.binding(for: repositoryID),
-        let service = try? ServerGitHubService.forwarded(
-          client: client, handshake: handshake, binding: binding)
-      else { return nil }
-      return GitHubRemoteBackend(server: server, binding: binding, forwardedGitHub: service)
-    }
+    avatarBackend = ownerBackend
     let service = GitHubService()
     let reference = GitHubWorkflowExecutorReference()
     let workflow = GitHubWorkflowCoordinator(
@@ -66,9 +71,10 @@ final class ForwardedGitHubRuntime {
       activityEventStore: nil, traceRecorder: trace, backendProvider: backend,
       resolveRepository: { try await service.resolveRepository(at: $0) },
       resolvePublishedHead: { try await GitHubPublishedHeadResolver().resolve(localRepositoryID: $0, upstream: $1) },
+      // Owner repositories read the head through the owner; SSH repositories through their scope.
       observeCreateHead: {
-        try await service.forwardedHead(
-          fullRef: $0.headFullRef, remote: $0.remote.remoteName, expected: $0.remote.repositoryID)
+        try await service.createHeadObservation(
+          repository: $0.remote.repositoryID, fullRef: $0.headFullRef, remote: $0.remote.remoteName)
       },
       resolveMergeAuthority: {
         try await service.mergeAuthority(repository: $0, number: $1, expectedBaseRefName: $2)
@@ -103,6 +109,15 @@ final class ForwardedGitHubRuntime {
     workflow.projectionDidChange = { [weak graph] in graph?.githubDidChange() }
   }
 
+  /// Only SSH repositories bypass the owner; local ones always go through its RPCs.
+  static func routedBackend(
+    repositoryID: GitRepositoryID,
+    owner: () async -> GitHubRemoteBackend?, ssh: () async -> GitHubRemoteBackend?
+  ) async -> GitHubRemoteBackend? {
+    if case .ssh = repositoryID.endpoint { return await ssh() }
+    return await owner()
+  }
+
   static func allows(_ id: ActionID, methods: Set<String>) -> Bool {
     switch id {
     case "github.open_create_pull_request_modal", "github.create_pull_request":
@@ -134,7 +149,7 @@ final class ForwardedGitHubRuntime {
   }
 
   func capture(_ context: GitFocusedRepoContext) {
-    guard isCurrent, context.repositoryID.endpoint == .local else { return }
+    guard isCurrent else { return }
     let target = workflow.captureLocalContext(context)
     guard selectedTargetID != target else { return }
     selectedTargetID = target

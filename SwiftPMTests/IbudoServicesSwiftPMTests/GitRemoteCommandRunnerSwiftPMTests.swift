@@ -82,6 +82,22 @@ import Testing
     #expect(await transport.request?.cwd == fixture.receipt.terminalTarget.path)
   }
 
+  @Test func discoveryReportsMissingGitOnTheRemote() async throws {
+    let fixture = try Fixture()
+    let backend = GitRemoteRepositoryDiscoveryBackend(
+      receipt: fixture.receipt, transport: RecordingGitTransport(resultCode: "missing_git"))
+    let context = GitRepositoryDiscoveryContext(
+      path: try #require(fixture.receipt.terminalTarget.path), endpoint: fixture.receipt.endpoint)
+    await #expect(throws: GitRemoteTransportError.missingGit) {
+      try await backend.verifiedRepositories(in: context, requestID: GitRequestID("no-git"))
+    }
+    await #expect(throws: GitRemoteTransportError.missingGit) {
+      try await backend.bindCapturedRepository(
+        GitRepositoryID(root: "/project", endpoint: context.endpoint),
+        requestID: GitRequestID("no-git"))
+    }
+  }
+
   private struct Fixture {
     let receipt: GitRemoteExecutionReceipt
     let binding = GitRemoteRepositoryBinding(root: "/project", token: "verified")
@@ -104,13 +120,18 @@ import Testing
 private actor RecordingGitTransport: GitRemoteTransporting {
   let error: GitRemoteTransportError?
   let discoveredRoots: [String]?
+  let resultCode: String?
   private(set) var request: GitRemoteRequest?
   private(set) var receipt: GitRemoteExecutionReceipt?
   private(set) var input = Data()
 
-  init(error: GitRemoteTransportError? = nil, discoveredRoots: [String]? = nil) {
+  init(
+    error: GitRemoteTransportError? = nil, discoveredRoots: [String]? = nil,
+    resultCode: String? = nil
+  ) {
     self.error = error
     self.discoveredRoots = discoveredRoots
+    self.resultCode = resultCode
   }
 
   func performGit(
@@ -121,6 +142,15 @@ private actor RecordingGitTransport: GitRemoteTransporting {
     self.receipt = receipt
     self.input = input
     if let error { throw error }
+    if let resultCode {
+      let payload: [String: Any] = [
+        "code": resultCode, "exitCode": 127, "didStart": false, "timedOut": false,
+        "cancelled": false, "stdoutTruncated": false, "stderrTruncated": false,
+      ]
+      let result = try JSONDecoder().decode(
+        GitRemoteResult.self, from: JSONSerialization.data(withJSONObject: payload))
+      return GitRemoteResponse(result: result)
+    }
     if let discoveredRoots {
       let payload: [String: Any] = [
         "exitCode": 0, "didStart": false, "timedOut": false, "cancelled": false,

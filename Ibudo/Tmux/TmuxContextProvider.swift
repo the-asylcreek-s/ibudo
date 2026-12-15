@@ -13,14 +13,17 @@ struct TmuxContextRefreshRequest: Sendable, Equatable {
 
 struct TmuxContextProvider {
   var runner: any TmuxCommandRunning
-  var executableResolver: @Sendable () -> URL?
+  /// Takes the tmux server PID when known.
+  var executableResolver: @Sendable (_ serverPID: Int?) -> URL?
   var timeout: TimeInterval
   var staleAfter: TimeInterval
   var identityStaleAfter: TimeInterval
 
   init(
     runner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
-    executableResolver: @escaping @Sendable () -> URL? = TmuxContextProvider.defaultExecutableURL,
+    executableResolver: @escaping @Sendable (_ serverPID: Int?) -> URL? = {
+      TmuxContextProvider.defaultExecutableURL(serverPID: $0)
+    },
     timeout: TimeInterval = 0.75,
     staleAfter: TimeInterval = 10,
     identityStaleAfter: TimeInterval = 30
@@ -66,7 +69,7 @@ struct TmuxContextProvider {
         now: request.now
       )
     }
-    guard let executableURL = executableResolver() else {
+    guard let executableURL = executableResolver(hint.serverPID) else {
       return staleFailure(
         .missing,
         previous: request.previousProvider,
@@ -398,7 +401,15 @@ struct TmuxContextProvider {
     }
   }
 
-  static func defaultExecutableURL() -> URL? {
+  /// The tmux client must be the binary of the running server, so a known server PID wins over
+  /// any installed tmux. Nothing is cached: a newly installed tmux is found on the next call.
+  static func defaultExecutableURL(serverPID: Int? = nil) -> URL? {
+    // A dead server's PID can be reused by another program; never run that as tmux.
+    if let serverPID, let url = processExecutableURL(pid: serverPID),
+      url.lastPathComponent == "tmux"
+    {
+      return url
+    }
     let environment = ProcessInfo.processInfo.environment
     if let path = environment["TMUX_EXECUTABLE"], !path.isEmpty {
       return URL(fileURLWithPath: path)
@@ -409,6 +420,17 @@ struct TmuxContextProvider {
       }
     }
     return nil
+  }
+
+  static func processExecutableURL(pid: Int) -> URL? {
+    guard pid > 0 else { return nil }
+    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    guard proc_pidpath(Int32(pid), &buffer, UInt32(buffer.count)) > 0 else { return nil }
+    let path = String(cString: buffer)
+    guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else {
+      return nil
+    }
+    return URL(fileURLWithPath: path)
   }
 }
 

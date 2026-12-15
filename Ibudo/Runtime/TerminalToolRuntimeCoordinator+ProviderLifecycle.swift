@@ -233,7 +233,7 @@ extension TerminalToolRuntimeCoordinator {
     for paneID: PaneContentID
   ) async -> LocalControlNvimTmuxIdentityValidationFailure? {
     guard currentPaneKind(for: paneID) == .terminal,
-      let executableURL = tmuxContextProvider.executableResolver()
+      let executableURL = tmuxContextProvider.executableResolver(identity.serverPID)
     else {
       return .paneMissing
     }
@@ -258,7 +258,8 @@ extension TerminalToolRuntimeCoordinator {
     terminalContextProviders.recordTmuxProvider(provider, for: paneID)
     if let binding = TmuxEventBinding(paneID: paneID, provider: provider) {
       tmuxEventForwarder.reconcile(
-        binding, for: paneID, executableURL: tmuxContextProvider.executableResolver())
+        binding, for: paneID,
+        executableURL: tmuxContextProvider.executableResolver(binding.session.serverPID))
     } else {
       tmuxEventForwarder.invalidateUnlessMatching(
         terminalContextProviders.tmuxIdentityHint(for: paneID), for: paneID)

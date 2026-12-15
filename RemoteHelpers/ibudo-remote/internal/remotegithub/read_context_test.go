@@ -4,6 +4,9 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -131,6 +134,26 @@ func TestReadContextIsEvictedWhenAuthenticationFailsAndOnClose(t *testing.T) {
 	live.w.mu.Unlock()
 	if closes == 0 || len(s.reads.entries) != 0 {
 		t.Fatalf("Close left a context: closes=%d entries=%d", closes, len(s.reads.entries))
+	}
+}
+
+func TestReadWithoutGHOrTokenReportsMissingExecutable(t *testing.T) {
+	t.Parallel()
+	s, binding, _ := readFixture(t)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	s.resolve = func(context.Context, string, map[string]string) (map[string]string, error) {
+		return map[string]string{"PATH": bin}, nil
+	}
+	request := ReadRequest{Root: binding.Root, Repository: binding.Repository, Number: 7}
+	if _, code := s.Read(context.Background(), "github.pr.detail", request); code != "credentialExecutableMissing" {
+		t.Fatalf("code = %q", code)
 	}
 }
 

@@ -62,7 +62,7 @@ func TestReadCommandForms(t *testing.T) {
 	}
 }
 
-func TestRestrictedReadKeepsSnapshotExecutable(t *testing.T) {
+func TestRestrictedReadUsesResolvedExecutable(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS Git read sandbox")
@@ -74,19 +74,21 @@ func TestRestrictedReadKeepsSnapshotExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := New()
+	service.Tools = toolsOn(bin)
 	service.RestrictReadCommands = true
 	var stdout bytes.Buffer
+	// The snapshot PATH carries no git: it supplies the environment only.
 	result := service.run(context.Background(), root, Request{
-		Arguments: []string{"rev-parse", "snapshot-executable-marker"},
-		Snapshot:  map[string]string{"PATH": bin}, TimeoutMS: 5000, StdoutLimit: 4096,
+		Arguments: []string{"rev-parse", "resolved-executable-marker"},
+		Snapshot:  map[string]string{"PATH": "/usr/bin:/bin"}, TimeoutMS: 5000, StdoutLimit: 4096,
 	}, nil, func(event Event) error {
 		if event.Kind == "stdout" {
 			stdout.Write(event.Data)
 		}
 		return nil
 	})
-	if result.ExitCode != 0 || !strings.HasSuffix(stdout.String(), "rev-parse snapshot-executable-marker\n") {
-		t.Fatalf("snapshot executable was not used: %+v stdout=%q", result, stdout.String())
+	if result.ExitCode != 0 || !strings.HasSuffix(stdout.String(), "rev-parse resolved-executable-marker\n") {
+		t.Fatalf("resolved executable was not used: %+v stdout=%q", result, stdout.String())
 	}
 }
 
@@ -113,7 +115,7 @@ func TestDiscoveryRunsGitOnlyInChildrenWithGitEntry(t *testing.T) {
 	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	service := New()
+	service := newTestService()
 	service.Executable = wrapper
 
 	result := service.discover(context.Background(), root)
@@ -141,7 +143,7 @@ func TestDiscoveryEnclosingChildrenAndWorktree(t *testing.T) {
 	git(t, root, "init", "nested/grandchild")
 	git(t, filepath.Join(root, "alpha"), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "fixture")
 	git(t, filepath.Join(root, "alpha"), "worktree", "add", "../linked", "-b", "linked")
-	service := New()
+	service := newTestService()
 	result := service.discover(context.Background(), root)
 	if len(result.Repositories) != 3 {
 		t.Fatalf("repositories: %+v", result)
@@ -185,7 +187,7 @@ func TestBinaryInputOutputAndBounds(t *testing.T) {
 	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", ".")
-	service := New()
+	service := newTestService()
 	data := bytes.Repeat([]byte{0, 1, 2, 255, '\n'}, 500000)
 	input, err := os.CreateTemp(root, "input")
 	if err != nil {
@@ -248,7 +250,7 @@ func TestCancellationTimeoutMissingGitAndWriteFailure(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\ntrap '' TERM\nsleep 30 &\nwait\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	service := New()
+	service := newTestService()
 	service.Executable = script
 	ctx, cancel := context.WithCancel(context.Background())
 	started := time.Now()
@@ -284,7 +286,7 @@ func TestRepositoryFilesAndLinkedAdministrativeMarker(t *testing.T) {
 	main := filepath.Join(root, "main")
 	git(t, main, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "fixture")
 	git(t, main, "worktree", "add", "../linked", "-b", "linked")
-	service := New()
+	service := newTestService()
 	result := service.discover(context.Background(), root)
 	binding := result.Repositories[0]
 	if filepath.Base(binding.Root) != "linked" {
@@ -351,7 +353,7 @@ func TestStartedPrecedesFastCommandOutput(t *testing.T) {
 	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", ".")
-	service := New()
+	service := newTestService()
 	for index := 0; index < 100; index++ {
 		started := false
 		result := service.run(context.Background(), root, Request{Arguments: []string{"rev-parse", "--show-toplevel"}, TimeoutMS: 5000, StdoutLimit: 16384}, nil, func(event Event) error {
@@ -372,7 +374,7 @@ func TestDiscoveryReusesBindingsAcrossRefreshes(t *testing.T) {
 	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", ".")
-	service := New()
+	service := newTestService()
 	first := service.discover(context.Background(), root)
 	for index := 0; index < MaximumBindings-1; index++ {
 		service.repositories[string(rune(index+1))] = "/unused"
@@ -396,7 +398,7 @@ func TestReadMissingFileAndDisappearanceAfterStat(t *testing.T) {
 	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", ".")
-	service := New()
+	service := newTestService()
 	binding := service.discover(context.Background(), root).Repositories[0]
 	request := Request{Method: "git.read", Repository: binding.Token, Root: binding.Root, Path: "untracked", MaxBytes: ChunkBytes}
 	execute := func() Result {
@@ -446,7 +448,7 @@ func TestGitHubCheckoutCommandForms(t *testing.T) {
 	oid := strings.TrimSpace(string(head))
 	git(t, root, "remote", "add", "origin", "https://github.com/owner/repository.git")
 	git(t, root, "update-ref", "refs/remotes/origin/topic", oid)
-	service := New()
+	service := newTestService()
 	binding := service.discover(context.Background(), root).Repositories[0]
 	for _, args := range [][]string{{"checkout", "main", "--"}, {"checkout", "-b", "pr", oid, "--"}, {"checkout", "--track", "-b", "topic", "refs/remotes/origin/topic", "--"}} {
 		result := service.Execute(context.Background(), Request{Method: "git.run", Repository: binding.Token, Root: root, Arguments: args, TimeoutMS: 5000, StdoutLimit: 1024, StderrLimit: 1024}, nil, func(Event) error { return nil })

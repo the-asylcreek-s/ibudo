@@ -66,6 +66,7 @@ func TestNetworkGitReceivesTokenFromPromptHook(t *testing.T) {
 	}
 
 	git := remotegit.New()
+	git.Tools = processTools()
 	git.Executable = realGit
 	discovered := git.Execute(context.Background(), remotegit.Request{Method: "git.discover", CWD: root}, nil, func(remotegit.Event) error { return nil })
 	if len(discovered.Repositories) != 1 {

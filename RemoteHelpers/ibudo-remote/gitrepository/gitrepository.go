@@ -11,6 +11,7 @@ import (
 
 	"ibudo-remote/internal/remotegit"
 	"ibudo-remote/internal/remotegithub"
+	"ibudo-remote/toolpath"
 )
 
 type Request = remotegit.Request
@@ -42,6 +43,9 @@ func NewWithOwnerGitHubRuntime(environment func(context.Context, string) (map[st
 	s.git.NetworkEnvironment = s.github.NetworkEnvironment
 	return s
 }
+
+// SetToolsForTesting replaces the resolver that finds git.
+func (s *Service) SetToolsForTesting(tools *toolpath.Resolver) { s.git.Tools = tools }
 
 func (s *Service) Close()                                  { s.github.Close() }
 func (s *Service) ValidateBinding(token, root string) bool { return s.git.ValidateBinding(token, root) }

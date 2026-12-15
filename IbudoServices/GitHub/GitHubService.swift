@@ -75,6 +75,8 @@ public struct GitHubService: Sendable {
       return result
     } catch ServerServiceError.remote("authenticationRequired", _) {
       throw GitHubServiceError.authenticationRequired(candidateHost: repository?.host)
+    } catch ServerServiceError.remote("credentialExecutableMissing", _) {
+      throw GitHubServiceError.executableMissing
     } catch ServerServiceError.remote("repositoryUnresolved", _) {
       throw GitHubServiceError.repositoryUnresolved
     }

@@ -547,7 +547,7 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
   private static let readConcurrencyLimiter = GitReadConcurrencyLimiter(
     limit: max(6, min(12, ProcessInfo.processInfo.activeProcessorCount))
   )
-  private static let cachedToolchainGitURL = OSAllocatedUnfairLock<URL??>(initialState: nil)
+  private static let cachedToolchainGitURL = OSAllocatedUnfairLock<URL?>(initialState: nil)
   private static let developerDirGitCache = OSAllocatedUnfairLock<[String: URL]>(initialState: [:])
 
   public init() {}
@@ -622,11 +622,10 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
 
   private static func cachedLauncherGitURL(environment: [String: String]) -> URL?? {
     if environment["DEVELOPER_DIR"] == nil {
-      guard let cached = cachedToolchainGitURL.withLock({ $0 }) else { return nil }
-      if let url = cached, !FileManager.default.isExecutableFile(atPath: url.path) {
-        return nil
-      }
-      return .some(cached)
+      guard let url = cachedToolchainGitURL.withLock({ $0 }),
+        FileManager.default.isExecutableFile(atPath: url.path)
+      else { return nil }
+      return .some(url)
     }
     guard let canonical = canonicalCacheableDeveloperDir(from: environment),
       let cached = developerDirGitCache.withLock({ $0[canonical] }),
@@ -655,11 +654,10 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
   }
 
   private static func resolveToolchainGitURL(processBox: GitProcessBox) -> URL? {
-    if let cached = cachedToolchainGitURL.withLock({ $0 }) {
-      if let url = cached, FileManager.default.isExecutableFile(atPath: url.path) {
-        return url
-      }
-      if cached == nil { return nil }
+    if let url = cachedToolchainGitURL.withLock({ $0 }),
+      FileManager.default.isExecutableFile(atPath: url.path)
+    {
+      return url
     }
     if processBox.cancelled { return nil }
     // /usr/bin/git may fork xcodebuild to locate Git. Resolve the active toolchain first.
@@ -684,7 +682,8 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     } else {
       resolved = nil
     }
-    cachedToolchainGitURL.withLock { $0 = .some(resolved) }
+    // A missing git is not cached: installing it must be picked up without a restart.
+    if let resolved { cachedToolchainGitURL.withLock { $0 = resolved } }
     return resolved
   }
 

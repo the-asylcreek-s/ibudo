@@ -320,6 +320,21 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertEqual(calls, 1)
   }
 
+  func testDiscoveryMapsMissingGitToATypedErrorAndOtherFailuresToUnavailable() async throws {
+    for (mode, expected) in [
+      (GitServerStub.Mode.discoveryMissingGit, GitRemoteTransportError.missingGit),
+      (.discoveryStartFailed, .unavailable),
+    ] {
+      let transport = GitServerStub()
+      await transport.setMode(mode)
+      let service = ServerGitService(client: ServerServiceClient(transport: transport))
+      do {
+        _ = try await service.discover(path: "/server-only/repository")
+        XCTFail("Expected discovery to fail")
+      } catch { XCTAssertEqual(error as? GitRemoteTransportError, expected) }
+    }
+  }
+
   private static func request(_ binding: ServerGitRepositoryBinding, arguments: [String])
     -> GitCommandRequest
   {
@@ -338,6 +353,7 @@ actor GitServerStub: ServerServiceTransport {
   enum Mode {
     case normal, lostReply, unknown, epochChanged, renewUnanswered, renewRejected, watchUnanswered
     case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered, startRejected
+    case discoveryMissingGit, discoveryStartFailed
   }
   struct Counts: Sendable {
     var starts = 0
@@ -417,6 +433,11 @@ actor GitServerStub: ServerServiceTransport {
         "cancelled": false, "stdoutTruncated": false, "stderrTruncated": false,
       ]
       if github { value["context"] = "github-context" }
+      if discovery, mode == .discoveryMissingGit || mode == .discoveryStartFailed {
+        value["exitCode"] = 127
+        value["didStart"] = false
+        value["code"] = mode == .discoveryMissingGit ? "missing_git" : "start_failed"
+      }
       if discovery {
         value["repositories"] = (discoveryRoots ?? [root]).map { ["root": $0, "token": "repository"] }
       } else {

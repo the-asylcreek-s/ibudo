@@ -303,8 +303,15 @@ final class GitRepositoryExecutionRuntime {
       let backend = GitRemoteRepositoryDiscoveryBackend(
         receipt: source.receipt, transport: source.transport)
       remoteBackend = backend
-      discovery = try await GitRepositoryDiscoveryService(backend: backend).discover(
-        in: context, selection: selection, requestID: requestID)
+      do {
+        discovery = try await GitRepositoryDiscoveryService(backend: backend).discover(
+          in: context, selection: selection, requestID: requestID)
+      } catch GitRemoteTransportError.missingGit {
+        guard source.isCurrent(), sources[target.sourcePaneContentID]?.0 == id else {
+          throw GitRemoteTransportError.staleContext
+        }
+        return (Self.missingGitExecution(context: context), nil)
+      }
       guard source.isCurrent(), sources[target.sourcePaneContentID]?.0 == id else {
         throw GitRemoteTransportError.staleContext
       }
@@ -320,7 +327,12 @@ final class GitRepositoryExecutionRuntime {
         bundle = nil
       }
     } else if let server {
-      let bindings = try await server.discover(path: context.path)
+      let bindings: [ServerGitRepositoryBinding]
+      do {
+        bindings = try await server.discover(path: context.path)
+      } catch GitRemoteTransportError.missingGit {
+        return (Self.missingGitExecution(context: context), nil)
+      }
       discovery = GitRepositoryDiscoveryResult(
         context: context, repositories: bindings.map(\.repositoryID),
         selection: selection)
@@ -344,6 +356,21 @@ final class GitRepositoryExecutionRuntime {
       throw GitRemoteTransportError.staleContext
     }
     return (GitFocusedRepositoryExecution(discovery: discovery, bundle: bundle), remoteBackend)
+  }
+
+  /// Git is not installed on the host. The unavailable state is recheckable, so a later install
+  /// is picked up without a restart.
+  private static func missingGitExecution(
+    context: GitRepositoryDiscoveryContext
+  ) -> GitFocusedRepositoryExecution {
+    GitFocusedRepositoryExecution(
+      discovery: GitRepositoryDiscoveryResult(
+        context: context, repositories: [],
+        error: GitContractError(
+          code: .gitUnavailable, diagnosticCode: "git_missing",
+          retrySuitability: .retryAfterUserAction,
+          message: "Git is not installed on this host.")),
+      bundle: nil)
   }
 
   /// Focus moved to another folder of the repository already shown: keep the retained discovery

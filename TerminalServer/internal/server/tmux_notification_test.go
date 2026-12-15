@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ibudo-remote/terminalnotification"
+	"ibudo-remote/toolpath"
 
 	"ibudo-terminal-server/internal/activity"
 )
@@ -68,7 +69,7 @@ func attachNotificationTmux(t *testing.T, s *server, home, socket, binary, id, s
 
 func TestTmuxNotificationLinkedWindowsAndOwnerFocus(t *testing.T) {
 	t.Parallel()
-	binary := findHostTool("tmux")
+	binary, _ := toolpath.Resolve(t.Context(), "tmux")
 	if binary == "" {
 		t.Skip("tmux is required")
 	}
@@ -114,7 +115,7 @@ func TestTmuxNotificationLinkedWindowsAndOwnerFocus(t *testing.T) {
 
 func TestTmuxNotificationPassthrough(t *testing.T) {
 	t.Parallel()
-	binary := findHostTool("tmux")
+	binary, _ := toolpath.Resolve(t.Context(), "tmux")
 	if binary == "" {
 		t.Skip("tmux is required")
 	}
@@ -192,7 +193,7 @@ func TestTmuxNotificationPassthrough(t *testing.T) {
 
 func TestTmuxNotificationObserverStops(t *testing.T) {
 	t.Parallel()
-	binary := findHostTool("tmux")
+	binary, _ := toolpath.Resolve(t.Context(), "tmux")
 	if binary == "" {
 		t.Skip("tmux is required")
 	}

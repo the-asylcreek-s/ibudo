@@ -13,11 +13,12 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+	"ibudo-remote/toolpath"
 )
 
 func TestSSHHelperRecordsLiveTmuxNotificationsAcrossReconnect(t *testing.T) {
 	t.Parallel()
-	tmux := findHostTool("tmux")
+	tmux, _ := toolpath.Resolve(t.Context(), "tmux")
 	if tmux == "" {
 		t.Skip("tmux is required")
 	}

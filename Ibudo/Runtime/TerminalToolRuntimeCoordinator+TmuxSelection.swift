@@ -229,7 +229,8 @@ extension TerminalToolRuntimeCoordinator {
     execution: TmuxSelectionExecution,
     traceRecorder: TmuxRuntimeTraceRecorder
   ) -> ActionDispatchResult {
-    guard let executableURL = tmuxContextProvider.executableResolver() else {
+    guard let executableURL = tmuxContextProvider.executableResolver(execution.provider.serverPID)
+    else {
       traceRecorder.recordSelectFailed(
         actionID: execution.actionID,
         workspaceID: execution.context.workspace?.id,

@@ -34,7 +34,7 @@ func conflictFixture(t *testing.T) (*Service, Repository) {
 		t.Fatal("expected conflict")
 	}
 
-	s := New()
+	s := newTestService()
 	r := s.discover(context.Background(), root)
 	if len(r.Repositories) != 1 {
 		t.Fatal(r)

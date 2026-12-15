@@ -2,9 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"maps"
-	"os/exec"
-	"sync"
 	"time"
 
 	"ibudo-remote/hosttools"
@@ -21,42 +18,6 @@ type hostToolObservation struct {
 	// ToolsRevision pairs with changes.wait's toolsAfter. It is read before the observation, so
 	// a change after this read always compares greater.
 	ToolsRevision uint64 `json:"toolsRevision"`
-}
-
-// hostToolDiscoveryTTL bounds how long server.info reuses the PATH lookups: every handshake
-// asks, and each lookup stats every PATH entry. A tool installed meanwhile shows up within the TTL.
-var hostToolDiscoveryTTL = 30 * time.Second
-
-var hostToolDiscovery struct {
-	sync.Mutex
-	at     time.Time
-	result map[string]string
-}
-
-func discoverHostTools() map[string]string {
-	hostToolDiscovery.Lock()
-	defer hostToolDiscovery.Unlock()
-	if hostToolDiscovery.result == nil || time.Since(hostToolDiscovery.at) >= hostToolDiscoveryTTL {
-		discovery := make(map[string]string, 2)
-		for _, name := range []string{"tmux", "nvim"} {
-			discovery[name] = "missing"
-			if findHostTool(name) != "" {
-				discovery[name] = "found"
-			}
-		}
-		hostToolDiscovery.result, hostToolDiscovery.at = discovery, time.Now()
-	}
-	// A copy: the caller owns the map it encodes.
-	return maps.Clone(hostToolDiscovery.result)
-}
-
-func findHostTool(name string) string {
-	for _, candidate := range []string{name, "/opt/homebrew/bin/" + name, "/usr/local/bin/" + name} {
-		if executable, err := exec.LookPath(candidate); err == nil {
-			return executable
-		}
-	}
-	return ""
 }
 
 func (h *hostServices) toolSession(id string) *hosttools.Session {
