@@ -396,3 +396,33 @@ func decodeRefreshed(t *testing.T, data []byte) indexRefreshed {
 	}
 	return reply
 }
+
+func TestWatchedRootWhoseFirstScanRanOutOfTimeIsNotTrustedAsComplete(t *testing.T) {
+	t.Parallel()
+	f := newWatchedFixture(t)
+	f.service.options.Limits.Scan = time.Nanosecond
+	root := f.root("top.go", "src/a.go", "src/deep/b.go")
+	opened := f.open(root)
+	if !slices.Contains(opened.Limited, "elapsedTime") {
+		t.Fatalf("the first scan should have run out of time: %v", opened.Limited)
+	}
+
+	f.service.mu.Lock()
+	f.service.entries[root].index.limits.Scan = time.Minute
+	f.service.mu.Unlock()
+	// The directories the first scan never listed carry no watch, so the watch cannot vouch for them:
+	// the refresh scans again, and the root is not reported as watched.
+	refreshed := f.refresh(root, opened)
+	var added []string
+	for _, record := range refreshed.Upserts {
+		added = append(added, record.Path)
+	}
+	slices.Sort(added)
+	want := []string{"src", "src/a.go", "src/deep", "src/deep/b.go", "top.go"}
+	if !slices.Equal(added, want) {
+		t.Fatalf("refresh upserts %v, want %v", added, want)
+	}
+	if opened.Watching {
+		t.Fatal("an incomplete watch must not be reported as watching")
+	}
+}

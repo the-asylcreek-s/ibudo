@@ -218,7 +218,9 @@ func (s *Service) open(ctx context.Context, root string) (any, string) {
 			entry.failure = scanCode(ctx, err)
 			s.drop(path, entry)
 		} else if w := entry.watch.Load(); w != nil {
-			if w.holds() {
+			// A scan that ran out of time never listed (so never watched) some directories: the watch
+			// cannot vouch for them, and the root is refreshed on request instead.
+			if w.holds() && !entry.index.LimitedBy("elapsedTime") {
 				go w.run(s.coalesce, s.sweepEvery, s.sweep, func() { s.drop(path, entry) })
 			} else {
 				// The scan could not watch everything: the root is kept, unwatched.

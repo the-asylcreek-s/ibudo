@@ -391,6 +391,13 @@ func (ix *Index) Since(cursor uint64) (IndexDelta, <-chan struct{}) {
 	return delta, ix.wake
 }
 
+// LimitedBy reports whether the last scan stopped for the reason ("depth", "recordCount" or "elapsedTime").
+func (ix *Index) LimitedBy(reason string) bool {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ix.limited[reason]
+}
+
 func (ix *Index) limitedLocked() []string {
 	var reasons []string
 	for _, reason := range []string{"depth", "recordCount", "elapsedTime"} {
