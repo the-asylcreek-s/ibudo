@@ -48,7 +48,7 @@ func Dial(path string, wantPID int, timeout time.Duration) (*Client, error) {
 	if wantPID <= 0 {
 		return nil, errors.New("nvimrpc: process id required")
 	}
-	if err := checkParents(path); err != nil {
+	if err := CheckParents(path); err != nil {
 		return nil, err
 	}
 	conn, err := net.DialTimeout("unix", path, timeout)
@@ -74,10 +74,10 @@ func Dial(path string, wantPID int, timeout time.Duration) (*Client, error) {
 	return c, nil
 }
 
-// checkParents walks every directory above path (symlinks resolved) up to "/" and refuses any
+// CheckParents walks every directory above path (symlinks resolved) up to "/" and refuses any
 // that another user could write to: not owned by this user or root, or group/world-writable
 // without the sticky bit.
-func checkParents(path string) error {
+func CheckParents(path string) error {
 	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
 		return err

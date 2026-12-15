@@ -441,6 +441,7 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	bridge.remoteTools = remotetool.New(bridge.enqueueRemoteToolSnapshot)
 	bridge.remoteTools.SetCommentForwarder(bridge.forwardEditorRequest)
 	bridge.remoteTools.SetOpenForwarder(bridge.forwardEditorRequest)
+	bridge.remoteTools.Foreground().Add(remotetool.NewTmuxDiscoverer(bridge.remoteTools, remotetool.SharedTmuxHub()))
 	for _, discoverer := range options.ForegroundDiscoverers {
 		bridge.remoteTools.Foreground().Add(discoverer)
 	}

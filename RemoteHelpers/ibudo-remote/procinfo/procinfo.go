@@ -1,6 +1,12 @@
 // Package procinfo reads process state from the kernel without spawning ps.
 package procinfo
 
+import "errors"
+
+// ErrArgsTooLarge is returned by Args when the process's arguments and environment do not fit
+// the limit the caller set.
+var ErrArgsTooLarge = errors.New("process arguments exceed the limit")
+
 // Info is one process as the kernel reports it at the moment of the read.
 type Info struct {
 	PID, PPID, PGID int

@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"ibudo-remote/tmuxwatch"
 	"ibudo-remote/toolpath"
 )
 
@@ -250,44 +251,61 @@ func tmuxContextAt(socket, client string) (Request, error) {
 	return r, nil
 }
 
+// tmuxTargets reads list-panes rows: session_id, window_id, pane_id, session_name, window_name,
+// window_index, pane_index and pane_title, tab separated.
 func tmuxTargets(rows string, current *Tmux) []Target {
-	groups := [3][]Target{}
-	seen := map[string]bool{}
+	var panes []tmuxwatch.PaneRow
 	for _, line := range strings.Split(rows, "\n") {
 		fields := strings.Split(line, "\t")
 		if len(fields) != 8 {
 			continue
 		}
+		windowIndex, e1 := strconv.Atoi(fields[5])
+		paneIndex, e2 := strconv.Atoi(fields[6])
+		if e1 != nil || e2 != nil {
+			continue
+		}
+		panes = append(panes, tmuxwatch.PaneRow{SessionID: fields[0], WindowID: fields[1], PaneID: fields[2],
+			SessionName: fields[3], WindowName: fields[4], WindowIndex: windowIndex, PaneIndex: paneIndex, Title: fields[7]})
+	}
+	return tmuxPaneTargets(panes, current)
+}
+
+func tmuxPaneTargets(panes []tmuxwatch.PaneRow, current *Tmux) []Target {
+	groups := [3][]Target{}
+	seen := map[string]bool{}
+	for _, pane := range panes {
 		add := func(group int, target Target) {
 			if !seen[target.ID] && text(target.Name) && text(target.Subtitle) {
 				seen[target.ID] = true
 				groups[group] = append(groups[group], target)
 			}
 		}
+		windowIndex, paneIndex := strconv.Itoa(pane.WindowIndex), strconv.Itoa(pane.PaneIndex)
 		sessionSubtitle := "Session"
-		if fields[0] == current.SessionID {
+		if pane.SessionID == current.SessionID {
 			sessionSubtitle = "Current session"
 		}
-		add(0, Target{Kind: "session", ID: fields[0], Name: tmuxLabel(fields[3], "Session"), Subtitle: sessionSubtitle})
-		if fields[0] != current.SessionID {
+		add(0, Target{Kind: "session", ID: pane.SessionID, Name: tmuxLabel(pane.SessionName, "Session"), Subtitle: sessionSubtitle})
+		if pane.SessionID != current.SessionID {
 			continue
 		}
-		windowSubtitle := "Window " + fields[5]
-		if fields[1] == current.WindowID {
+		windowSubtitle := "Window " + windowIndex
+		if pane.WindowID == current.WindowID {
 			windowSubtitle = "Current window"
 		}
-		add(1, Target{Kind: "window", ID: fields[1], Name: tmuxLabel(fields[4], "Window "+fields[5]), Subtitle: windowSubtitle})
-		if fields[1] != current.WindowID {
+		add(1, Target{Kind: "window", ID: pane.WindowID, Name: tmuxLabel(pane.WindowName, "Window "+windowIndex), Subtitle: windowSubtitle})
+		if pane.WindowID != current.WindowID {
 			continue
 		}
-		paneSubtitle := "Pane " + fields[6]
-		if fields[2] == current.PaneID {
+		paneSubtitle := "Pane " + paneIndex
+		if pane.PaneID == current.PaneID {
 			paneSubtitle = "Current pane"
 		}
-		if window := strings.TrimSpace(fields[4]); window != "" {
+		if window := strings.TrimSpace(pane.WindowName); window != "" {
 			paneSubtitle += " in " + shortTmuxLabel(window)
 		}
-		add(2, Target{Kind: "pane", ID: fields[2], Name: tmuxLabel(fields[7], "Pane "+fields[6]), Subtitle: paneSubtitle})
+		add(2, Target{Kind: "pane", ID: pane.PaneID, Name: tmuxLabel(pane.Title, "Pane "+paneIndex), Subtitle: paneSubtitle})
 	}
 	targets := []Target{}
 	for _, group := range groups {

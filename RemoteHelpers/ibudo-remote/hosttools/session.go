@@ -137,6 +137,7 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, forwa
 		s.service.SetCommentForwarder(forward)
 		s.service.SetOpenForwarder(forward)
 	}
+	s.service.Foreground().Add(remotetool.NewTmuxDiscoverer(s.service, remotetool.SharedTmuxHub()))
 	go s.accept()
 	return nil
 }

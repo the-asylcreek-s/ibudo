@@ -30,6 +30,13 @@ type entry struct {
 	// heartbeats, so they never expire; their producer removes them with Unregister.
 	owned   bool
 	closeFn func() // runs once when the entry is removed; must not block or call the Service
+	anchor  tmuxAnchor
+}
+
+// tmuxAnchor is the pane a discovered tmux client shows: where an owner can reach the tool.
+type tmuxAnchor struct {
+	panePID int
+	paneTTY string
 }
 type Service struct {
 	mu                sync.Mutex
@@ -52,6 +59,7 @@ type Service struct {
 	tmuxNotifications *tmuxNotifications
 	expiryTimer       *time.Timer
 	foreground        foreground.Tracker
+	closeHooks        []func()
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
@@ -118,12 +126,43 @@ func (s *Service) Close() {
 	s.closeOnce.Do(func() {
 		close(s.done)
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		s.configured = false
 		s.clearEntries()
 		s.publishHostTmuxClients()
 		s.publishTmuxNotifications()
+		hooks := s.closeHooks
+		s.closeHooks = nil
+		s.mu.Unlock()
+		for _, hook := range hooks {
+			hook()
+		}
 	})
+}
+
+// OnClose runs hook once, after the service has closed and dropped its entries, without the
+// service lock held. A hook added to a closed service runs at once.
+func (s *Service) OnClose(hook func()) {
+	s.mu.Lock()
+	select {
+	case <-s.done: // Close closes done before it takes the lock, so it cannot collect this hook
+		s.mu.Unlock()
+		hook()
+	default:
+		s.closeHooks = append(s.closeHooks, hook)
+		s.mu.Unlock()
+	}
+}
+
+// TmuxAnchor reports the pane the discovered tmux client on clientTTY shows.
+func (s *Service) TmuxAnchor(clientTTY string) (panePID int, paneTTY string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.entries {
+		if e.owned && e.registration.Address.ToolKind == "tmux" && e.clientID == clientTTY && e.anchor.panePID > 0 {
+			return e.anchor.panePID, e.anchor.paneTTY, true
+		}
+	}
+	return 0, "", false
 }
 func token() string {
 	b := make([]byte, 32)
@@ -324,6 +363,10 @@ func (s *Service) closeEntry(e *entry) {
 // if set, runs once when the entry is removed, whatever the reason, and must not block or call
 // the Service.
 func (s *Service) RegisterOwned(r Request, closeFn func()) (Registration, error) {
+	return s.registerOwned(r, closeFn, tmuxAnchor{})
+}
+
+func (s *Service) registerOwned(r Request, closeFn func(), anchor tmuxAnchor) (Registration, error) {
 	foreground := r.ProcessID > 0 && processForeground(r.ProcessID, r.ForegroundProcessID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -335,12 +378,25 @@ func (s *Service) RegisterOwned(r Request, closeFn func()) (Registration, error)
 	if err != nil {
 		return Registration{}, err
 	}
-	return v.(Registration), nil
+	reg := v.(Registration)
+	s.entries[reg.RegistrationID].anchor = anchor
+	return reg, nil
+}
+
+// sessionAddress is the address a registration must carry, with ok false while unconfigured.
+func (s *Service) sessionAddress() (SessionAddress, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.address, s.configured
 }
 
 // UpdateOwned replaces the context (CWD, Tmux, CurrentFile, Buffers) and foreground state of an
 // owned entry. Only those fields and ForegroundProcessID of r are read; identity stays as registered.
 func (s *Service) UpdateOwned(id string, r Request) error {
+	return s.updateOwned(id, r, nil)
+}
+
+func (s *Service) updateOwned(id string, r Request, anchor *tmuxAnchor) error {
 	s.mu.Lock()
 	e := s.entries[id]
 	if e == nil || !e.owned {
@@ -371,6 +427,9 @@ func (s *Service) UpdateOwned(id string, r Request) error {
 	e.registration = candidate
 	e.foreground = foreground
 	e.foregroundProcessID = r.ForegroundProcessID
+	if anchor != nil {
+		e.anchor = *anchor
+	}
 	s.publish()
 	return nil
 }
@@ -404,10 +463,14 @@ func (s *Service) register(r Request, foreground, owned bool, closeFn func()) (a
 			return nil, errors.New("invalid_tool_message")
 		}
 	}
+	var takeover []string
 	if r.Address.ToolKind == "tmux" {
-		for _, existing := range s.entries {
+		for id, existing := range s.entries {
 			if existing.registration.Address.ToolKind == "tmux" && existing.socketPath == r.SocketPath && existing.clientID == r.ClientID && existing.registration.Address.ToolInstanceID != r.Address.ToolInstanceID {
-				return nil, errors.New("duplicate_tool_owner")
+				if !owned || existing.owned {
+					return nil, errors.New("duplicate_tool_owner")
+				}
+				takeover = append(takeover, id) // the helper saw this client itself; the plugin's entry yields
 			}
 		}
 	}
@@ -439,6 +502,9 @@ func (s *Service) register(r Request, foreground, owned bool, closeFn func()) (a
 	}
 	if replacingID != "" {
 		s.removeEntry(replacingID)
+	}
+	for _, taken := range takeover {
+		s.removeEntry(taken)
 	}
 	s.entries[id] = &entry{registration: reg, socketPath: r.SocketPath, rpcPath: r.RPCPath, clientID: r.ClientID, processID: r.ProcessID, foregroundProcessID: r.ForegroundProcessID, foreground: foreground, expires: s.now().Add(Lifetime), owned: owned, closeFn: closeFn}
 	s.generations[key] = r.Address.ToolGeneration
