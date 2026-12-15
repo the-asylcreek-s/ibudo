@@ -180,7 +180,9 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 		return serveGit(readerTask, writer)
 	}
 	if options.Transport == protocol.Filesystem {
-		return serveFilesystem(readerTask, writer, state, remotefs.NewService(remotefs.IndexOptions{}).Execute)
+		service := remotefs.NewService(remotefs.IndexOptions{})
+		defer service.Close() // stops the watches of the indexed folders
+		return serveFilesystem(readerTask, writer, state, service.Execute)
 	}
 
 	for {

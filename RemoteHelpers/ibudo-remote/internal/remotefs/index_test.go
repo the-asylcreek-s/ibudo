@@ -1034,3 +1034,75 @@ func TestIndexCaseCheckSkipsTheListingWithoutACasedSibling(t *testing.T) {
 		t.Fatalf("a file with no cased sibling read the listing: %v", cache.names)
 	}
 }
+
+// A watch that reports only the directory that changed (kqueue-style) makes the index look at the
+// directory's names: what is new on the disk, and what is gone, with nothing below it read again.
+func TestIndexRelistReconcilesTheNamesOfAChangedDirectory(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t, IndexOptions{})
+	f.write("src/keep.go", "x")
+	f.write("src/gone.go", "x")
+	f.write("src/deep/inner.go", "x")
+	index := f.build()
+	replica := &indexReplica{}
+	f.assertConverged(replica)
+
+	f.write("src/new.go", "x")
+	f.write("src/newdir/inside.go", "x")
+	f.write("src/.hidden", "x")
+	f.write("src/node_modules/noise.js", "x")
+	f.remove("src/gone.go")
+	f.apply(IndexChanges{Relist: []string{"src", "missing", "src/keep.go"}})
+	f.assertConverged(replica)
+	if replica.resets != 0 {
+		t.Fatalf("a relist is a delta, not a reset: %d", replica.resets)
+	}
+	got := paths(index)
+	for _, want := range []string{"src/new.go", "src/newdir", "src/newdir/inside.go"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%s missing from %q", want, got)
+		}
+	}
+	if slices.Contains(got, "src/gone.go") {
+		t.Errorf("src/gone.go should be gone: %q", got)
+	}
+}
+
+// The directory hook runs before each listing, for the first scan and for a subtree read later, and
+// never for a directory the index does not cover.
+func TestIndexDirectoryHookRunsBeforeEachListing(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t, IndexOptions{})
+	f.write("a/b/file.txt", "x")
+	f.write("node_modules/p/x.js", "x")
+	f.write(".hidden/y/z.txt", "x")
+	f.write("ignored/x", "x")
+	f.write(".gitignore", "/ignored\n")
+	f.mkdir(".git")
+	var mu sync.Mutex
+	var heard []string
+	index, code := NewIndex(f.root, f.options)
+	if code != "" {
+		t.Fatal(code)
+	}
+	index.SetDirectoryHook(func(rel string) {
+		mu.Lock()
+		defer mu.Unlock()
+		heard = append(heard, rel)
+	})
+	f.index = index
+	if err := index.Build(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(heard)
+	if want := []string{"", "a", "a/b"}; !slices.Equal(heard, want) {
+		t.Fatalf("heard %q, want %q", heard, want)
+	}
+	heard = nil
+	f.write("a/c/d/new.txt", "x")
+	f.apply(IndexChanges{Rescan: []string{"a/c"}})
+	slices.Sort(heard)
+	if want := []string{"a/c", "a/c/d"}; !slices.Equal(heard, want) {
+		t.Fatalf("after a new directory: heard %q, want %q", heard, want)
+	}
+}

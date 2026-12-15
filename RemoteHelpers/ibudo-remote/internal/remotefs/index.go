@@ -47,6 +47,9 @@ type Index struct {
 	ring    []indexBatch
 	ringLen int
 	wake    chan struct{}
+
+	// directoryHook hears of each directory just before a scan lists it. Set before the first scan.
+	directoryHook func(rel string)
 }
 
 type IndexLimits struct {
@@ -83,6 +86,10 @@ type IndexChanges struct {
 	// Reread lists directories whose permissions or owner changed: one that was never listed in
 	// full (it was unreadable) is read again; any other is left alone.
 	Reread []string
+	// Relist lists directories whose entries changed, without saying which: a watch that reports
+	// the directory only. The names the disk and the index disagree on are reconciled; nothing else
+	// under the directory is read.
+	Relist []string
 }
 
 type IndexSnapshot struct {
@@ -183,6 +190,12 @@ func NewIndex(root string, options IndexOptions) (*Index, string) {
 func (ix *Index) Root() string       { return ix.root }
 func (ix *Index) Generation() string { return ix.generation }
 
+// SetDirectoryHook makes every scan, the first one and each later read of a subtree, call hook with
+// the path of each directory it is about to list (relative to the root, "" for the root itself).
+// A watch that starts watching a directory there, before the listing, loses nothing: what is
+// created afterwards is either in the listing or reported. Call it before Build.
+func (ix *Index) SetDirectoryHook(hook func(rel string)) { ix.directoryHook = hook }
+
 // Build scans the root into an empty index. It publishes nothing: the snapshot is the baseline.
 func (ix *Index) Build(ctx context.Context) error {
 	ix.writer.Lock()
@@ -251,6 +264,9 @@ func (ix *Index) Apply(ctx context.Context, changes IndexChanges) {
 	ix.writer.Lock()
 	defer ix.writer.Unlock()
 	b := newBatch()
+	if len(changes.Relist) > 0 {
+		changes.Reconcile = append(slices.Clone(changes.Reconcile), ix.listingDifferences(changes.Relist)...)
+	}
 	rescans := coveringPaths(changes.Rescan)
 	covered := map[string]bool{}
 	for _, rel := range rescans {
@@ -283,6 +299,38 @@ func (ix *Index) Apply(ctx context.Context, changes IndexChanges) {
 		}
 	}
 	ix.publish(b)
+}
+
+// listingDifferences lists the entries of each directory whose name is on the disk or in the index
+// but not both: what a changed directory gained or lost. Hidden and noise names the index never
+// held are left out. It runs on the writer, which owns the tree.
+func (ix *Index) listingDifferences(directories []string) []string {
+	var paths []string
+	for _, rel := range directories {
+		n := ix.lookup(rel)
+		if n == nil || !n.isDir {
+			continue // the directory is gone or not indexed: its parent's report covers it
+		}
+		file, err := os.Open(filepath.Join(ix.root, rel))
+		if err != nil {
+			continue
+		}
+		names, _ := file.Readdirnames(-1)
+		_ = file.Close()
+		onDisk := make(map[string]struct{}, len(names))
+		for _, name := range names {
+			onDisk[name] = struct{}{}
+			if n.children[name] == nil && !strings.HasPrefix(name, ".") && !LocalNoiseName(name) {
+				paths = append(paths, joinRelative(rel, name))
+			}
+		}
+		for name := range n.children {
+			if _, found := onDisk[name]; !found {
+				paths = append(paths, joinRelative(rel, name))
+			}
+		}
+	}
+	return paths
 }
 
 // Snapshot returns every record with the cursor that continues it.
@@ -436,6 +484,9 @@ func (ix *Index) scan(ctx context.Context, rel string, budget int, global *ignor
 		return stopped
 	}
 	scanDirectory := func(entry queued) error {
+		if ix.directoryHook != nil {
+			ix.directoryHook(entry.rel)
+		}
 		name := entry.rel
 		if name == "" {
 			name = "."

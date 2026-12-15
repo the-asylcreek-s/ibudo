@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -25,16 +26,28 @@ const (
 	// pageSetTTL and maxPageSets bound the snapshots held for clients that are still paging.
 	pageSetTTL  = time.Minute
 	maxPageSets = 4
+	// serviceChangesWait is how long fs.index.changes waits for a change before it answers empty.
+	serviceChangesWait = 20 * time.Second
+	// serviceSweepEvery is how often a watched root checks its idle time; lazy expiry on the next
+	// request would leave a watch running for a root nobody asks for.
+	serviceSweepEvery = 30 * time.Second
 )
 
 // Service executes the filesystem channel's requests: the index methods itself, and every other
 // method as ExecuteContext does. It holds one Index per root a client asked for, least recently used
-// out first. Nothing watches, so a client refreshes an index to bring it up to date.
+// out first. A root is watched where the platform allows it and the watch budget has room: the
+// client then follows its changes (fs.index.changes). A root that cannot be watched is scanned and
+// refreshed on request.
 type Service struct {
-	options  IndexOptions
-	maxRoots int
-	idleTTL  time.Duration
-	now      func() time.Time
+	options     IndexOptions
+	maxRoots    int
+	idleTTL     time.Duration
+	now         func() time.Time
+	newNotifier startNotifier
+	budget      *watchBudget
+	changesWait time.Duration // how long fs.index.changes waits for a change
+	coalesce    time.Duration // how long a watch gathers a burst of events
+	sweepEvery  time.Duration // how often a watched root checks whether it is idle
 
 	mu      sync.Mutex
 	entries map[string]*serviceEntry
@@ -47,6 +60,20 @@ type serviceEntry struct {
 	ready    chan struct{} // closed once the first scan has finished or failed
 	failure  string        // set before ready closes
 	lastUsed time.Time
+	polling  int // fs.index.changes calls waiting; guarded by the service's mutex
+
+	// watch is set before the entry is visible and cleared if the first scan could not be watched.
+	watch    atomic.Pointer[indexWatch]
+	gone     chan struct{} // closed when the entry is evicted or its watch fails
+	goneOnce sync.Once
+}
+
+// stop ends the entry's watch and tells the clients waiting on it that it is gone. Safe to call twice.
+func (e *serviceEntry) stop() {
+	e.goneOnce.Do(func() { close(e.gone) })
+	if w := e.watch.Load(); w != nil {
+		w.stop()
+	}
 }
 
 type pageSet struct {
@@ -58,7 +85,18 @@ type pageSet struct {
 func NewService(options IndexOptions) *Service {
 	return &Service{
 		options: options, maxRoots: serviceMaxRoots, idleTTL: serviceIdleTTL, now: time.Now,
+		newNotifier: platformNotifier, budget: &watchBudget{max: defaultWatchBudget()},
+		changesWait: serviceChangesWait, coalesce: watchCoalesce, sweepEvery: serviceSweepEvery,
 		entries: map[string]*serviceEntry{}, pages: map[string]*pageSet{},
+	}
+}
+
+// Close evicts every root, which stops their watches and releases their descriptors.
+func (s *Service) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for path, entry := range s.entries {
+		s.removeLocked(path, entry)
 	}
 }
 
@@ -81,6 +119,9 @@ type indexOpened struct {
 	Skipped    int      `json:"skipped"`
 	Depth      int      `json:"depth"`
 	Elapsed    int64    `json:"elapsed"`
+	// Watching says the index is kept current by a watch: the client follows it with fs.index.changes
+	// instead of refreshing. False for a root that cannot be watched or whose watch gave out.
+	Watching bool `json:"watching"`
 }
 
 type indexRefreshed struct {
@@ -112,6 +153,8 @@ func (s *Service) Execute(ctx context.Context, payload []byte) ([]byte, string) 
 		return s.page(request)
 	case "fs.index.refresh":
 		value, code = s.refresh(ctx, request)
+	case "fs.index.changes":
+		value, code = s.changes(ctx, request)
 	default:
 		return nil, "unsupported_method"
 	}
@@ -143,7 +186,7 @@ func decodeIndexRequest(payload []byte) (indexRequest, bool) {
 	case "fs.index.page":
 		return request, request.Token != "" && request.Page != nil && *request.Page >= 0 &&
 			request.Generation == "" && request.Cursor == nil
-	case "fs.index.refresh":
+	case "fs.index.refresh", "fs.index.changes":
 		return request, request.Generation != "" && request.Cursor != nil && request.Token == "" && request.Page == nil
 	}
 	return request, true // reported as unsupported
@@ -174,6 +217,14 @@ func (s *Service) open(ctx context.Context, root string) (any, string) {
 		if err != nil {
 			entry.failure = scanCode(ctx, err)
 			s.drop(path, entry)
+		} else if w := entry.watch.Load(); w != nil {
+			if w.holds() {
+				go w.run(s.coalesce, s.sweepEvery, s.sweep, func() { s.drop(path, entry) })
+			} else {
+				// The scan could not watch everything: the root is kept, unwatched.
+				entry.watch.Store(nil)
+				w.stop()
+			}
 		}
 		close(entry.ready)
 		if err != nil {
@@ -188,15 +239,18 @@ func (s *Service) open(ctx context.Context, root string) (any, string) {
 		if entry.failure != "" {
 			return nil, entry.failure
 		}
-		// Nothing watches the root, so a reopened index must look at the disk again.
-		if err := entry.index.Rebuild(ctx); err != nil {
-			return nil, scanCode(ctx, err)
+		// A watched root is kept current; any other must look at the disk again.
+		if w := entry.watch.Load(); w == nil || !w.holds() {
+			if err := entry.index.Rebuild(ctx); err != nil {
+				return nil, scanCode(ctx, err)
+			}
 		}
 	}
-	return s.opened(root, entry.index.Snapshot())
+	w := entry.watch.Load()
+	return s.opened(root, entry.index.Snapshot(), w != nil && w.holds())
 }
 
-func (s *Service) opened(root string, snapshot IndexSnapshot) (any, string) {
+func (s *Service) opened(root string, snapshot IndexSnapshot, watching bool) (any, string) {
 	token, pages, code := s.storePages(root, snapshot.Records)
 	if code != "" {
 		return nil, code
@@ -204,7 +258,7 @@ func (s *Service) opened(root string, snapshot IndexSnapshot) (any, string) {
 	return indexOpened{
 		Generation: snapshot.Generation, Cursor: snapshot.Cursor, Token: token, Pages: pages,
 		Total: len(snapshot.Records), Limited: nonNilStrings(snapshot.Limited), Skipped: snapshot.Skipped,
-		Depth: snapshot.Depth, Elapsed: snapshot.Elapsed.Milliseconds(),
+		Depth: snapshot.Depth, Elapsed: snapshot.Elapsed.Milliseconds(), Watching: watching,
 	}, ""
 }
 
@@ -233,6 +287,12 @@ func (s *Service) refresh(ctx context.Context, request indexRequest) (any, strin
 		return nil, scanCode(ctx, err)
 	}
 	delta, _ := entry.index.Since(*request.Cursor)
+	return deltaReply(delta), ""
+}
+
+// deltaReply is the wire form of a delta. Long names can make a delta of few entries too big to send: a
+// fresh snapshot pages instead, so it answers reset.
+func deltaReply(delta IndexDelta) indexRefreshed {
 	reply := indexRefreshed{
 		Generation: delta.Generation, Cursor: delta.Cursor, Reset: delta.Reset, Upserts: delta.Upserts,
 		Removes: delta.Removes, Limited: nonNilStrings(delta.Limited),
@@ -246,14 +306,55 @@ func (s *Service) refresh(ctx context.Context, request indexRequest) (any, strin
 	if reply.Reset {
 		reply.Upserts, reply.Removes = []IndexRecord{}, []string{}
 	}
-	// Long names can make a delta of few entries too big to send: a fresh snapshot pages instead.
 	if encoded, err := json.Marshal(reply); err != nil || len(encoded) > servicePageBytes {
 		reply = indexRefreshed{
 			Generation: delta.Generation, Cursor: delta.Cursor, Reset: true,
 			Upserts: []IndexRecord{}, Removes: []string{}, Limited: reply.Limited,
 		}
 	}
-	return reply, ""
+	return reply
+}
+
+// changes waits up to changesWait for what changed in a watched root after the cursor, and answers
+// it, or an empty delta at the end of the wait. It answers reset, without waiting, when the root is not
+// watched, the generation is not the current one (evicted, or the helper restarted) or the cursor cannot be
+// continued; and when the root is evicted or its watch fails while it waits.
+func (s *Service) changes(ctx context.Context, request indexRequest) (any, string) {
+	reset := indexRefreshed{Reset: true, Upserts: []IndexRecord{}, Removes: []string{}, Limited: []string{}}
+	_, path, err := LocalPath(request.Root, request.Root)
+	if err != nil {
+		return nil, errorCode(err)
+	}
+	entry := s.beginPoll(path)
+	if entry == nil {
+		return reset, ""
+	}
+	defer s.endPoll(entry)
+	select {
+	case <-entry.ready:
+	default:
+		return reset, ""
+	}
+	if w := entry.watch.Load(); entry.failure != "" || w == nil || !w.holds() || entry.index.Generation() != request.Generation {
+		return reset, ""
+	}
+	wait := time.NewTimer(s.changesWait)
+	defer wait.Stop()
+	for {
+		delta, wake := entry.index.Since(*request.Cursor)
+		if delta.Reset || len(delta.Upserts)+len(delta.Removes) > 0 {
+			return deltaReply(delta), ""
+		}
+		select {
+		case <-ctx.Done():
+			return nil, contextCode(ctx)
+		case <-wait.C:
+			return deltaReply(delta), ""
+		case <-entry.gone:
+			return reset, ""
+		case <-wake:
+		}
+	}
 }
 
 // page returns one stored page of a snapshot. The last page releases the set.
@@ -332,7 +433,13 @@ func (s *Service) acquire(path string) (entry *serviceEntry, created bool, code 
 	for len(s.entries) >= s.maxRoots {
 		s.evictLocked(s.leastRecentLocked())
 	}
-	entry = &serviceEntry{index: index, ready: make(chan struct{}), lastUsed: s.now()}
+	entry = &serviceEntry{index: index, ready: make(chan struct{}), gone: make(chan struct{}), lastUsed: s.now()}
+	if s.newNotifier != nil {
+		// A root that cannot be watched is scanned and refreshed on request instead.
+		if w, err := newIndexWatch(index, s.budget, s.newNotifier); err == nil {
+			entry.watch.Store(w)
+		}
+	}
 	s.entries[path] = entry
 	return entry, true, ""
 }
@@ -349,19 +456,55 @@ func (s *Service) hold(path string) *serviceEntry {
 	return entry
 }
 
+// beginPoll is hold for a long poll, which keeps the root from expiring while it waits.
+func (s *Service) beginPoll(path string) *serviceEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireLocked()
+	entry := s.entries[path]
+	if entry != nil {
+		entry.lastUsed = s.now()
+		entry.polling++
+	}
+	return entry
+}
+
+func (s *Service) endPoll(entry *serviceEntry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry.polling--
+	entry.lastUsed = s.now()
+}
+
+// drop removes a root: its failed first scan, or its failed watch. The next open scans it afresh, and
+// watches it again if it can.
 func (s *Service) drop(path string, entry *serviceEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.removeLocked(path, entry)
+}
+
+// sweep expires idle roots; a watched root calls it on a timer, because lazy expiry on the next request
+// would leave its watch running for as long as nobody asks.
+func (s *Service) sweep() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireLocked()
+}
+
+// removeLocked forgets the entry and stops its watch, which releases its descriptors.
+func (s *Service) removeLocked(path string, entry *serviceEntry) {
 	if s.entries[path] == entry {
 		delete(s.entries, path)
 	}
+	entry.stop()
 }
 
 func (s *Service) expireLocked() {
 	now := s.now()
 	for path, entry := range s.entries {
-		if now.Sub(entry.lastUsed) > s.idleTTL {
-			delete(s.entries, path)
+		if entry.polling == 0 && now.Sub(entry.lastUsed) > s.idleTTL {
+			s.removeLocked(path, entry)
 		}
 	}
 }
@@ -376,7 +519,7 @@ func (s *Service) leastRecentLocked() string {
 	return oldest
 }
 
-func (s *Service) evictLocked(path string) { delete(s.entries, path) }
+func (s *Service) evictLocked(path string) { s.removeLocked(path, s.entries[path]) }
 
 // contextCode is the error code of a request whose context ended, or "" while it is live.
 func contextCode(ctx context.Context) string {
