@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -14,6 +15,7 @@ const MaximumChannelBytes = 128
 var (
 	serverProofDomain = []byte("ibudo.remote-cwd.v1.server\x00")
 	clientProofDomain = []byte("ibudo.remote-cwd.v1.client\x00")
+	anchorProofDomain = []byte("ibudo.remote-anchor.v1.client\x00")
 )
 
 type Channel struct {
@@ -62,11 +64,11 @@ func (channel Channel) EqualLocator(value string) bool {
 }
 
 func (channel Channel) ServerProof(clientChallenge, serverChallenge []byte) []byte {
-	return channel.proof(serverProofDomain, clientChallenge, serverChallenge)
+	return channel.proof(serverProofDomain, clientChallenge, serverChallenge, nil)
 }
 
 func (channel Channel) ClientProof(clientChallenge, serverChallenge []byte) []byte {
-	return channel.proof(clientProofDomain, clientChallenge, serverChallenge)
+	return channel.proof(clientProofDomain, clientChallenge, serverChallenge, nil)
 }
 
 func (channel Channel) VerifyServerProof(clientChallenge, serverChallenge, proof []byte) bool {
@@ -77,11 +79,21 @@ func (channel Channel) VerifyClientProof(clientChallenge, serverChallenge, proof
 	return hmac.Equal(channel.ClientProof(clientChallenge, serverChallenge), proof)
 }
 
-func (channel Channel) proof(domain, clientChallenge, serverChallenge []byte) []byte {
+// AnchorProof binds the submitted pid to the handshake, so a report proof cannot register an anchor.
+func (channel Channel) AnchorProof(clientChallenge, serverChallenge []byte, pid int) []byte {
+	return channel.proof(anchorProofDomain, clientChallenge, serverChallenge, binary.BigEndian.AppendUint64(nil, uint64(pid)))
+}
+
+func (channel Channel) VerifyAnchorProof(clientChallenge, serverChallenge []byte, pid int, proof []byte) bool {
+	return hmac.Equal(channel.AnchorProof(clientChallenge, serverChallenge, pid), proof)
+}
+
+func (channel Channel) proof(domain, clientChallenge, serverChallenge, extra []byte) []byte {
 	mac := hmac.New(sha256.New, channel.secret[:])
 	_, _ = mac.Write(domain)
 	_, _ = mac.Write(channel.locator[:])
 	_, _ = mac.Write(clientChallenge)
 	_, _ = mac.Write(serverChallenge)
+	_, _ = mac.Write(extra)
 	return mac.Sum(nil)
 }

@@ -3,9 +3,10 @@
 package procinfo
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
-	"strconv"
 	"syscall"
 	"unsafe"
 )
@@ -25,6 +26,11 @@ const (
 	kinfoTDevOff      = 572
 	kinfoTPGIDOff     = 576
 
+	ctlKern      = 1  // CTL_KERN
+	kernProc     = 14 // KERN_PROC
+	kernProcPID  = 1  // KERN_PROC_PID
+	kernProcPGRP = 2  // KERN_PROC_PGRP
+
 	procControlTTY = 0x2 // P_CONTROLT
 	statStop       = 4   // SSTOP
 	statZombie     = 5   // SZOMB
@@ -37,30 +43,99 @@ func Read(pid int) (Info, error) {
 	if pid <= 0 || pid > 2147483647 {
 		return Info{}, notFound
 	}
-	mib := [4]int32{1 /* CTL_KERN */, 14 /* KERN_PROC */, 1 /* KERN_PROC_PID */, int32(pid)}
+	mib := [4]int32{ctlKern, kernProc, kernProcPID, int32(pid)}
 	var buffer [kinfoProcSize]byte
 	size := uintptr(len(buffer))
-	if _, _, errno := syscall.Syscall6(syscall.SYS___SYSCTL, uintptr(unsafe.Pointer(&mib[0])), 4,
-		uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)), 0, 0); errno != 0 || size != kinfoProcSize {
+	if err := sysctl(mib[:], &buffer[0], &size); err != nil || size != kinfoProcSize {
 		return Info{}, notFound
 	}
+	info := parseKinfo(buffer[:])
+	if info.PID != pid {
+		return Info{}, notFound
+	}
+	return info, nil
+}
+
+// GroupMembers lists the processes in process group pgid with sysctl KERN_PROC_PGRP.
+func GroupMembers(pgid int) ([]Info, error) {
+	if pgid <= 0 || pgid > 2147483647 {
+		return nil, fmt.Errorf("process group %d: %w", pgid, fs.ErrNotExist)
+	}
+	mib := [4]int32{ctlKern, kernProc, kernProcPGRP, int32(pgid)}
+	for attempt := 0; attempt < 3; attempt++ {
+		var size uintptr
+		if err := sysctl(mib[:], nil, &size); err != nil {
+			return nil, err
+		}
+		// Room for members forked between the size query and the read.
+		buffer := make([]byte, size+4*kinfoProcSize)
+		size = uintptr(len(buffer))
+		if err := sysctl(mib[:], &buffer[0], &size); err != nil {
+			if err == syscall.ENOMEM {
+				continue
+			}
+			return nil, err
+		}
+		members := make([]Info, 0, size/kinfoProcSize)
+		for offset := 0; offset+kinfoProcSize <= int(size); offset += kinfoProcSize {
+			if info := parseKinfo(buffer[offset : offset+kinfoProcSize]); info.PGID == pgid {
+				members = append(members, info)
+			}
+		}
+		return members, nil
+	}
+	return nil, errors.New("process group changed while reading")
+}
+
+func sysctl(mib []int32, out *byte, size *uintptr) error {
+	if _, _, errno := syscall.Syscall6(syscall.SYS___SYSCTL, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)),
+		uintptr(unsafe.Pointer(out)), uintptr(unsafe.Pointer(size)), 0, 0); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func parseKinfo(buffer []byte) Info {
 	field := func(offset int) int32 { return *(*int32)(unsafe.Pointer(&buffer[offset])) }
-	if int(field(kinfoPIDOff)) != pid {
-		return Info{}, notFound
-	}
 	info := Info{
-		PID:  pid,
+		PID:  int(field(kinfoPIDOff)),
 		PPID: int(field(kinfoPPIDOff)),
 		PGID: int(field(kinfoPGIDOff)),
 		UID:  int(field(kinfoRUIDOff)),
 		EUID: int(field(kinfoEUIDOff)),
-		Start: strconv.FormatInt(*(*int64)(unsafe.Pointer(&buffer[kinfoStartSecOff])), 10) + "." +
-			strconv.FormatInt(int64(field(kinfoStartUsecOff)), 10),
+		// Zero-padded so Start values order lexically.
+		Start:    fmt.Sprintf("%d.%06d", *(*int64)(unsafe.Pointer(&buffer[kinfoStartSecOff])), field(kinfoStartUsecOff)),
 		Inactive: buffer[kinfoStatOff] == statStop || buffer[kinfoStatOff] == statZombie,
 	}
 	if tdev := field(kinfoTDevOff); field(kinfoFlagOff)&procControlTTY != 0 && tdev != noDevice {
 		info.TTY = uint64(uint32(tdev))
 		info.TPGID = int(field(kinfoTPGIDOff))
 	}
-	return info, nil
+	return info
+}
+
+const (
+	procInfoCallPIDInfo = 2  // PROC_INFO_CALL_PIDINFO
+	procPIDPathInfo     = 11 // PROC_PIDPATHINFO
+	procPIDPathMaxSize  = 4 * 1024
+)
+
+// Executable asks the kernel for the process's vnode path, as proc_pidpath does. Unlike
+// KERN_PROCARGS2 it resolves symlinks, so it names the binary the process really runs even after
+// a package manager repointed the symlink it was started through. It needs no cgo.
+func Executable(pid int) (string, error) {
+	if pid <= 0 {
+		return "", fmt.Errorf("process %d: %w", pid, fs.ErrNotExist)
+	}
+	buffer := make([]byte, procPIDPathMaxSize)
+	if _, _, errno := syscall.Syscall6(syscall.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo, 0,
+		uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer))); errno != 0 {
+		return "", errno
+	}
+	// The raw syscall does not return the length through Go's r1; the path is NUL-terminated.
+	path, _, _ := bytes.Cut(buffer, []byte{0})
+	if len(path) == 0 {
+		return "", errors.New("process executable unavailable")
+	}
+	return string(path), nil
 }

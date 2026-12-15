@@ -346,6 +346,20 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 			}
 		}
 	}
+	if request.Channel == protocol.ControlChannel && requestPayload.Method == remotecwd.ForegroundMethod && bridge != nil && bridge.remoteCWD != nil {
+		var query struct {
+			Method  string `json:"method"`
+			Locator string `json:"locator"`
+		}
+		if decodeSingleJSON(request.Payload, &query) == nil {
+			if info, err := bridge.remoteCWD.Foreground(query.Locator); err == nil {
+				payload = map[string]any{"status": "ok", "foreground": remotecwd.NewForegroundProcess(info)}
+				kind = protocol.ResponseKind
+			} else {
+				payload = map[string]any{"code": remotecwd.ForegroundErrorCode(err)}
+			}
+		}
+	}
 	if request.Channel == protocol.ControlChannel && requestPayload.Method == "control.shutdown" {
 		payload = map[string]any{"status": "shutting_down"}
 		kind = protocol.ResponseKind

@@ -48,7 +48,7 @@ func Read(pid int) (Info, error) {
 		PID:      pid,
 		PPID:     ppid,
 		PGID:     pgrp,
-		Start:    bootID() + ":" + fields[19],
+		Start:    bootID() + ":" + padStart(fields[19]),
 		Inactive: strings.Contains("TtZX", fields[0]),
 	}
 	if tty > 0 {
@@ -65,6 +65,45 @@ func Read(pid int) (Info, error) {
 		return Info{}, fmt.Errorf("process %d: %w", pid, err)
 	}
 	return info, nil
+}
+
+// padStart zero-pads the jiffies counter so Start values order lexically within one boot.
+func padStart(ticks string) string {
+	if len(ticks) >= 20 {
+		return ticks
+	}
+	return strings.Repeat("0", 20-len(ticks)) + ticks
+}
+
+// GroupMembers scans /proc for the processes in process group pgid.
+func GroupMembers(pgid int) ([]Info, error) {
+	if pgid <= 0 {
+		return nil, fmt.Errorf("process group %d: %w", pgid, fs.ErrNotExist)
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	var members []Info
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		if info, err := Read(pid); err == nil && info.PGID == pgid {
+			members = append(members, info)
+		}
+	}
+	return members, nil
+}
+
+// Executable reads the /proc/<pid>/exe link. The kernel appends " (deleted)" once the binary
+// was replaced or removed; callers decide what to do with that.
+func Executable(pid int) (string, error) {
+	if pid <= 0 {
+		return "", fmt.Errorf("process %d: %w", pid, fs.ErrNotExist)
+	}
+	return os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
 }
 
 func readProc(path string) (string, error) {

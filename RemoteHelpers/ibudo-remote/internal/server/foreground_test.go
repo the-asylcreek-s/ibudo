@@ -1,0 +1,150 @@
+package server
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"testing"
+	"time"
+
+	"ibudo-remote/internal/protocol"
+	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/procinfo"
+)
+
+var foregroundAnchorMarker = regexp.MustCompile(`ANCHOR=(\d+)`)
+
+func TestControlForegroundReportsTheRegisteredPaneForeground(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 unavailable")
+	}
+	base, err := os.MkdirTemp("/tmp", "ibudo-fg-server-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(base)
+	home := t.TempDir()
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(outputWriter, inputReader, Options{Transport: protocol.Primary, Platform: "darwin-arm64", BuildDigest: fmt.Sprintf("%064d", 1), IngressBase: base, RemoteCWDNamespace: remotecwd.DefaultNamespace(home), IngressReady: func(path string) { ready <- path }})
+	}()
+	writeClientHello(t, inputWriter)
+	stdio := bufio.NewReader(outputReader)
+	if _, err := stdio.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	<-ready
+	requests := 0
+	request := func(payload string) protocol.Frame {
+		t.Helper()
+		requests++
+		line, _ := protocol.EncodeFrameLine(protocol.Frame{ProtocolVersion: 1, Channel: protocol.ControlChannel, RequestID: "fg-" + strconv.Itoa(requests), Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(payload)})
+		if _, err := inputWriter.Write(line); err != nil {
+			t.Fatal(err)
+		}
+		responseLine, err := stdio.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := protocol.DecodeFrameLine(responseLine, protocol.Primary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	channel := "v1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8.ICEiIyQlJicoKSorLC0uLw"
+	locator := "202122232425262728292a2b2c2d2e2f"
+	if response := request(`{"method":"control.configure_remote_cwd","channel":"` + channel + `"}`); response.MessageKind != protocol.ResponseKind {
+		t.Fatalf("configure: %s", response.Payload)
+	}
+	query := `{"method":"control.foreground","locator":"` + locator + `"}`
+	if response := request(query); response.MessageKind != protocol.ErrorKind || string(response.Payload) != `{"code":"no_anchor"}` {
+		t.Fatalf("before registration: %s", response.Payload)
+	}
+	if response := request(`{"method":"control.foreground","locator":"nope"}`); response.MessageKind != protocol.ErrorKind || string(response.Payload) != `{"code":"no_anchor"}` {
+		t.Fatalf("bad locator: %s", response.Payload)
+	}
+	if response := request(`{"method":"control.foreground"}`); response.MessageKind != protocol.ErrorKind || string(response.Payload) != `{"code":"no_anchor"}` {
+		t.Fatalf("missing locator: %s", response.Payload)
+	}
+
+	shell := exec.Command("python3", "-c", ptySpawn, "bash", "--noprofile", "--norc", "-i")
+	shell.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
+	input, _ := shell.StdinPipe()
+	output, _ := shell.StdoutPipe()
+	if err := shell.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { input.Close(); shell.Process.Kill(); shell.Wait() }()
+	pids := make(chan int, 1)
+	go func() {
+		scanner := bufio.NewScanner(output)
+		for scanner.Scan() {
+			if match := foregroundAnchorMarker.FindStringSubmatch(scanner.Text()); match != nil {
+				pid, _ := strconv.Atoi(match[1])
+				select {
+				case pids <- pid:
+				default:
+				}
+			}
+		}
+	}()
+	input.Write([]byte("echo ANCHOR=$$\n"))
+	var shellPID int
+	select {
+	case shellPID = <-pids:
+	case <-time.After(10 * time.Second):
+		t.Fatal("shell did not report its pid")
+	}
+	if err := remotecwd.RegisterAnchor(home, locator, shellPID, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	foreground := func() (remotecwd.ForegroundProcess, protocol.Frame) {
+		response := request(query)
+		var body struct {
+			Status     string                      `json:"status"`
+			Foreground remotecwd.ForegroundProcess `json:"foreground"`
+		}
+		if response.MessageKind == protocol.ResponseKind {
+			if err := json.Unmarshal(response.Payload, &body); err != nil || body.Status != "ok" {
+				t.Fatalf("response %s: %v", response.Payload, err)
+			}
+		}
+		return body.Foreground, response
+	}
+	if got, response := foreground(); got.PID != shellPID {
+		t.Fatalf("idle prompt: %s", response.Payload)
+	}
+	input.Write([]byte("sleep 30\n"))
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, response := foreground()
+		if got.PID != 0 && got.PID != shellPID {
+			if filepath.Base(got.Executable) != "sleep" || got.PPID != shellPID {
+				t.Fatalf("foreground %s", response.Payload)
+			}
+			if info, err := procinfo.Read(got.PID); err != nil || info.TPGID != got.PGID {
+				t.Fatalf("not the terminal foreground group: %+v %v", info, err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sleep never became foreground: %s", response.Payload)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	shutdownPrimary(t, inputWriter, stdio)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

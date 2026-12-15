@@ -146,6 +146,32 @@ func run(arguments []string) error {
 		_, err = fmt.Fprint(os.Stdout, channel)
 		return err
 	}
+	if len(arguments) == 4 && arguments[0] == "internal-shell-anchor" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return errors.New("shell anchor unavailable")
+		}
+		pid, err := strconv.Atoi(arguments[3])
+		if err != nil {
+			return errors.New("shell anchor unavailable")
+		}
+		deadline := time.Now().Add(remotecwd.SessionClaimWait)
+		if value, err := strconv.ParseInt(arguments[2], 10, 64); err == nil {
+			deadline = time.Unix(value, 0)
+		}
+		return remotecwd.RegisterAnchor(home, arguments[1], pid, deadline)
+	}
+	if len(arguments) == 2 && arguments[0] == "internal-foreground" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return errors.New("foreground unavailable")
+		}
+		info, err := remotecwd.Foreground(home, arguments[1])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(remotecwd.NewForegroundProcess(info))
+	}
 	if len(arguments) == 1 && arguments[0] == "internal-cwd-report" {
 		home, err := remotecwd.UserHome()
 		if err != nil {

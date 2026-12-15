@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
+	"strings"
+
+	"ibudo-remote/procinfo"
 )
 
 // ProcessExecutable returns the absolute path of the binary a running process executes. On
@@ -16,9 +20,14 @@ func ProcessExecutable(pid int) (string, error) {
 	if pid <= 0 {
 		return "", errors.New("toolpath: invalid pid")
 	}
-	path, err := processExecutable(pid)
+	path, err := procinfo.Executable(pid)
 	if err != nil {
 		return "", err
+	}
+	// The kernel appends this once the binary was replaced or removed; the path then names
+	// a file that is no longer what the process runs.
+	if runtime.GOOS == "linux" && strings.HasSuffix(path, " (deleted)") {
+		return "", errors.New("toolpath: process executable deleted")
 	}
 	if !filepath.IsAbs(path) || !executable(path) {
 		return "", errors.New("toolpath: process executable unavailable")

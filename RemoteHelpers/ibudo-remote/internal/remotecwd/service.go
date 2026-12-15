@@ -25,10 +25,11 @@ type Service struct {
 	admission     *Admission
 	enqueue       func(Event) bool
 	beforeReceipt func()
+	anchors       *anchorStore
 }
 
 func NewService(namespace, socketPath string, enqueue func(Event) bool) *Service {
-	return &Service{namespace: namespace, socketPath: socketPath, admission: NewAdmission(), enqueue: enqueue}
+	return &Service{namespace: namespace, socketPath: socketPath, admission: NewAdmission(), enqueue: enqueue, anchors: newAnchorStore(namespace)}
 }
 
 func (service *Service) Configure(encodedChannel string) (uint64, error) {
@@ -52,6 +53,7 @@ func (service *Service) Configure(encodedChannel string) (uint64, error) {
 	if old != nil {
 		_ = old.Close()
 	}
+	service.anchors.revalidate(channel.LocatorHex())
 	return generation, nil
 }
 
@@ -97,7 +99,16 @@ func (service *Service) Handle(connection *net.UnixConn, firstLine []byte, reade
 		return true
 	}
 	var submission reporterSubmission
-	if decodeWire(line, &submission) != nil || len(submission.ClientProof) != 32 || !channel.VerifyClientProof(hello.ClientChallenge, serverChallenge, submission.ClientProof) {
+	if decodeWire(line, &submission) != nil || len(submission.ClientProof) != 32 || (submission.Report == nil) == (submission.Anchor == nil) {
+		return true
+	}
+	if submission.Anchor != nil {
+		if channel.VerifyAnchorProof(hello.ClientChallenge, serverChallenge, submission.Anchor.PID, submission.ClientProof) {
+			service.handleAnchor(connection, generation, hello.Locator, submission.Anchor.PID)
+		}
+		return true
+	}
+	if !channel.VerifyClientProof(hello.ClientChallenge, serverChallenge, submission.ClientProof) {
 		return true
 	}
 	service.mu.Lock()
@@ -105,7 +116,7 @@ func (service *Service) Handle(connection *net.UnixConn, firstLine []byte, reade
 		service.mu.Unlock()
 		return true
 	}
-	result := service.admission.AcceptWithCommit(submission.Report, func(event Event) bool {
+	result := service.admission.AcceptWithCommit(*submission.Report, func(event Event) bool {
 		event.ConfigurationGeneration = generation
 		return service.enqueue(event)
 	})
@@ -139,9 +150,11 @@ type reporterChallenge struct {
 	ServerProof     []byte `json:"serverProof"`
 }
 
+// A submission carries exactly one of Report or Anchor.
 type reporterSubmission struct {
-	ClientProof []byte `json:"clientProof"`
-	Report      Report `json:"report"`
+	ClientProof []byte            `json:"clientProof"`
+	Report      *Report           `json:"report,omitempty"`
+	Anchor      *anchorSubmission `json:"anchor,omitempty"`
 }
 
 type reporterAcknowledgement struct {
@@ -150,6 +163,7 @@ type reporterAcknowledgement struct {
 	Receipt                     bool   `json:"receipt"`
 	CurrentRejected             bool   `json:"currentRejected,omitempty"`
 	ReporterReplacementRequired bool   `json:"reporterReplacementRequired,omitempty"`
+	AnchorRegistered            bool   `json:"anchorRegistered,omitempty"`
 }
 
 func decodeWire(data []byte, value any) error {
