@@ -197,20 +197,20 @@ func TestServiceOpenAgainRescansANonWatchedRoot(t *testing.T) {
 	}
 }
 
-func TestServiceRefusesTheWholeDiskAndDoesNotKeepHome(t *testing.T) {
+// The helper watches nothing, so a home folder is kept like any other root and refreshes as a delta.
+func TestServiceRefusesTheWholeDiskButKeepsHomeLikeAnyRoot(t *testing.T) {
 	t.Parallel()
 	f := newServiceFixture(t)
 	if _, code := f.call(map[string]any{"method": "fs.index.open", "root": "/"}); code != "too_broad" {
 		t.Fatalf("/: %q", code)
 	}
 	home := f.root("notes.txt")
-	f.service.home = home
 	opened := f.open(home)
 	if opened.Total != 1 || len(f.pages(home, opened)) != 1 {
-		t.Fatalf("home is scanned once: %+v", opened)
+		t.Fatalf("home opens: %+v", opened)
 	}
-	if got := f.refresh(home, opened); !got.Reset {
-		t.Fatalf("home is not kept, so a refresh resets: %+v", got)
+	if got := f.refresh(home, opened); got.Reset {
+		t.Fatalf("home is kept, so a refresh answers a delta: %+v", got)
 	}
 }
 

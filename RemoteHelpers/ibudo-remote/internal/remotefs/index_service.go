@@ -32,7 +32,6 @@ const (
 // out first. Nothing watches, so a client refreshes an index to bring it up to date.
 type Service struct {
 	options  IndexOptions
-	home     string // where an index is scanned once and not kept; empty means the user's home folder
 	maxRoots int
 	idleTTL  time.Duration
 	now      func() time.Time
@@ -165,16 +164,6 @@ func (s *Service) open(ctx context.Context, root string) (any, string) {
 		return nil, errorCode(err)
 	} else if !info.IsDir() {
 		return nil, "not_directory"
-	}
-	if s.isHome(path) {
-		index, code := NewIndex(path, s.options)
-		if code != "" {
-			return nil, code
-		}
-		if err := index.Build(ctx); err != nil {
-			return nil, scanCode(ctx, err)
-		}
-		return s.opened(root, index.Snapshot())
 	}
 	entry, created, code := s.acquire(path)
 	if code != "" {
@@ -388,18 +377,6 @@ func (s *Service) leastRecentLocked() string {
 }
 
 func (s *Service) evictLocked(path string) { delete(s.entries, path) }
-
-func (s *Service) isHome(path string) bool {
-	home := s.home
-	if home == "" {
-		var err error
-		if home, err = os.UserHomeDir(); err != nil {
-			return false
-		}
-	}
-	_, resolved, err := LocalPath(home, home)
-	return err == nil && resolved == path
-}
 
 // contextCode is the error code of a request whose context ended, or "" while it is live.
 func contextCode(ctx context.Context) string {

@@ -25,10 +25,10 @@ The shapes are D1's (`files.index.open`, `files.page`, `files.index.changes`), m
 - `remotefs.Service` (new, per helper process) owns an LRU of `Index` per canonical root: 4 roots,
   3 min idle TTL, expired and over-cap entries dropped lazily on each call (no timers). It replaces
   `remotefs.ExecuteContext` as the channel's executor and forwards every other method to it.
-- `open`: `/` is `too_broad`. `$HOME` is scanned once and not kept (D1's guard), so its `refresh`
-  answers reset. Any other root: get-or-create the entry; a new entry runs `Build`, an existing one
-  runs `Rebuild` (nothing watches, so a reopen must not serve an old snapshot). Concurrent opens of
-  one root wait on the entry's `ready` channel. The snapshot is cut into pages of at most 2048
+- `open`: `/` is `too_broad`. `$HOME` is kept like any root: the helper watches nothing, so D1's
+  scan-once guard buys nothing and a reset would rescan per palette session. Get-or-create the entry;
+  a new entry runs `Build`, an existing one runs `Rebuild` (nothing watches, so a reopen must not
+  serve an old snapshot). Concurrent opens of one root wait on the entry's `ready` channel. The snapshot is cut into pages of at most 2048
   records and 256 KB (split in halves like `files.StorePages`), held by token for 1 minute, at most 4
   sets, released with the last page. Caps are `DefaultIndexLimits` (50k records, depth 32, 5 s).
 - `refresh`: unknown root or generation, or cursor the ring cannot continue, replies `reset` without
@@ -59,7 +59,7 @@ workspace calls them through the owner like `ssh.upload.*`.
   the same focus/session/generation rules that guarded `fs.search` guard the index calls. The
   validation core of `readRemoteFiles` is extracted and shared; the new path does not record
   `terminal.ssh.remote_files_operation` per call.
-- **IbudoServices** `SSHFileSearchIndexHost` (`FileSearchIndexHost`, `@MainActor`): one remote root
+- **IbudoServices** `SSHFileSearchIndexHost` (`FileSearchIndexHost`, `@MainActor`; wire records convert off main): one remote root
   per host. `reportsChanges` is false, so `FileSearchRootIndex` gives the rules unchanged: first
   request builds (`open`: snapshot pages into `mirror.replace`), a new palette session
   refreshes (`rebuildStale`: `refresh` into `mirror.apply(delta:)`, or `open` on reset or error),
