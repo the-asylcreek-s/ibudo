@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -170,5 +171,74 @@ func TestReadMatchesPS(t *testing.T) {
 	}
 	if compared < 10 {
 		t.Fatalf("compared only %d processes", compared)
+	}
+}
+
+func TestGroupMembersListsTheWholeGroupInStartOrder(t *testing.T) {
+	t.Parallel()
+	group := exec.Command("sh", "-c", "sleep 30 & wait")
+	group.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := group.Start(); err != nil {
+		t.Skip("sh unavailable")
+	}
+	t.Cleanup(func() {
+		syscall.Kill(-group.Process.Pid, syscall.SIGKILL)
+		group.Wait()
+	})
+	pgid := group.Process.Pid
+	var members []Info
+	eventually(t, "shell and its background sleep to join the group", func() bool {
+		var err error
+		members, err = GroupMembers(pgid)
+		return err == nil && len(members) == 2
+	})
+	leader, follower := members[0], members[1]
+	if leader.PID != pgid {
+		leader, follower = follower, leader
+	}
+	if leader.PID != pgid || follower.PPID != pgid || leader.PGID != pgid || follower.PGID != pgid {
+		t.Fatalf("unexpected members: %+v", members)
+	}
+	if leader.Start >= follower.Start {
+		t.Fatalf("leader %q did not start before follower %q", leader.Start, follower.Start)
+	}
+	if self, _ := Read(os.Getpid()); self.Start >= leader.Start {
+		t.Fatalf("parent %q did not start before child %q", self.Start, leader.Start)
+	}
+}
+
+func TestGroupMembersOfEmptyGroupIsEmpty(t *testing.T) {
+	t.Parallel()
+	child := startSleeper(t)
+	pgid := child.Process.Pid
+	child.Process.Kill()
+	child.Wait()
+	members, err := GroupMembers(pgid)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if len(members) != 0 {
+		t.Fatalf("members of an exited group: %+v", members)
+	}
+}
+
+func TestExecutableOfSelfIsTheTestBinary(t *testing.T) {
+	t.Parallel()
+	want, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, err = filepath.EvalSymlinks(want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Executable(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err = filepath.EvalSymlinks(got); err != nil || got != want {
+		t.Fatalf("Executable = %q (%v), want %q", got, err, want)
+	}
+	if _, err := Executable(0); err == nil {
+		t.Fatal("pid 0 accepted")
 	}
 }

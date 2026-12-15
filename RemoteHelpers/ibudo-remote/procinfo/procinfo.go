@@ -7,7 +7,7 @@ type Info struct {
 	UID, EUID       int    // real / effective
 	TTY             uint64 // controlling tty rdev; 0 = none
 	TPGID           int    // tty foreground pgrp; 0 if no tty
-	Start           string // opaque, comparable identity; reused PIDs get a different value
+	Start           string // identity of this process incarnation: reused PIDs get a different value; orders lexically (earlier starts first) among processes of one boot
 	Inactive        bool   // stopped or zombie
 }
 
