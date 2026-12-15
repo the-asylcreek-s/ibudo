@@ -757,7 +757,7 @@ final class FileSearchPaletteObservation {
     let capturedTabID: WorkspaceTabID?
     let modelID: ObjectIdentifier?
     let root: FileSearchRootIdentity?
-    let records: [FileSearchRecord]
+    let revision: Int?
     let isLimited: Bool
     let isAwaitingIndex: Bool
 
@@ -765,7 +765,7 @@ final class FileSearchPaletteObservation {
       capturedTabID != other.capturedTabID
         || modelID != other.modelID
         || root != other.root
-        || records != other.records
+        || revision != other.revision
         || isLimited != other.isLimited
         || isAwaitingIndex != other.isAwaitingIndex
     }
@@ -795,7 +795,7 @@ final class FileSearchPaletteObservation {
       _ = controller.openedContext
       let model = currentModel()
       _ = model?.rootIdentity
-      _ = model?.rootSearchCandidateRecordCache
+      _ = model?.mirrorRevision
       _ = model?.status
     } onChange: {
       Task { @MainActor [self] in
@@ -826,7 +826,7 @@ final class FileSearchPaletteObservation {
       capturedTabID: controller?.openedContext?.workspaceTab?.id,
       modelID: model.map(ObjectIdentifier.init),
       root: model?.rootIdentity,
-      records: model?.rootSearchCandidateRecordCache ?? [],
+      revision: model?.mirrorRevision,
       isLimited: model?.status.isLimited == true,
       isAwaitingIndex: model?.status.isAwaitingIndex == true
     )

@@ -33,7 +33,8 @@ extension FileSearchRuntimeTests {
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.status, .stale(.init(indexedCount: 1)))
-    XCTAssertEqual(snapshot.records.map(\.relativePath), ["Cached.swift"])
+    let mirrorRecords5 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords5.map(\.relativePath), ["Cached.swift"])
     await harness.releaseRebuild(rootPath: "/workspace")
   }
 
@@ -60,7 +61,8 @@ extension FileSearchRuntimeTests {
     await harness.waitForTraceName("file.search.index_completed")
     let published = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(published.root, firstRoot)
-    XCTAssertEqual(published.records.map(\.relativePath), ["rebuilt.swift"])
+    let mirrorRecords4 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords4.map(\.relativePath), ["rebuilt.swift"])
     let scansAtPublication = await harness.scanStartRootPaths()
     XCTAssertEqual(scansAtPublication.count, 1)
 
@@ -145,6 +147,38 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(onscreenScans, ["/workspace"])
   }
 
+  func testPacedWatchChangeHeldByHiddenLocalWorkspaceReplaysOnceOnRedisplay() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(root: rootContext, status: .idle)
+    await harness.suspendRebuild(rootPath: "/workspace")
+    let store = harness.store()
+    store.watchRebuildMinimumCooldown = .zero
+    defer { store.stop() }
+    await store.reconcileAndRequestIndex(
+      context: actionContext(), fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+    await harness.waitForScanStartCount(1)
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/workspace",
+      sourcePaneContentID: "pane-1")
+    store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
+    store.setLocalWorkspaceDisplayed(false)
+    await harness.releaseRebuild(rootPath: "/workspace")
+    await harness.waitForTraceName("file.search.index_completed")
+    await harness.settle(store)
+    let hiddenScans = await harness.scanStartRootPaths()
+    XCTAssertEqual(hiddenScans.count, 1)
+    // Lets the paced follow-up run while hidden; a late run would only weaken this test.
+    try await Task.sleep(nanoseconds: 50_000_000)
+
+    store.setLocalWorkspaceDisplayed(true)
+    await harness.waitForScanStartCount(2)
+    await harness.settle(store)
+    let redisplayedScans = await harness.scanStartRootPaths()
+    XCTAssertEqual(redisplayedScans.count, 2)
+  }
+
   func testWatcherEventForActiveMatchingRootMarksStaleAndEnqueuesRebuild() async throws {
     let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 40_000_000)
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
@@ -170,13 +204,15 @@ extension FileSearchRuntimeTests {
       ),
       reason: "changed"
     )
+    let mirrorRecords3 = await store.recordsForTesting("tab-1")
     XCTAssertEqual(
-      store.currentRootSnapshot(for: "tab-1")?.records.map(\.relativePath), ["README.md"])
+      mirrorRecords3.map(\.relativePath), ["README.md"])
     await harness.waitForScanCount(1)
     await harness.settle(store)
 
+    let mirrorRecords2 = await store.recordsForTesting("tab-1")
     XCTAssertEqual(
-      store.currentRootSnapshot(for: "tab-1")?.records.map(\.relativePath), ["rebuilt.swift"])
+      mirrorRecords2.map(\.relativePath), ["rebuilt.swift"])
     XCTAssertEqual(
       store.currentRootSnapshot(for: "tab-1")?.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
   }
@@ -247,7 +283,8 @@ extension FileSearchRuntimeTests {
     await harness.settle(store)
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
-    XCTAssertEqual(snapshot.records.map(\.relativePath), ["README.md"])
+    let mirrorRecords1 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords1.map(\.relativePath), ["README.md"])
     XCTAssertEqual(snapshot.status, .stale(.init(indexedCount: 1)))
     let activities = await harness.activityDraftsSnapshot()
     let activity = try XCTUnwrap(activities.first)

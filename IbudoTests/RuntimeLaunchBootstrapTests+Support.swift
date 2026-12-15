@@ -494,7 +494,9 @@ func waitForCommandPaletteFileSearchSnapshot(
   runtime.fileSearchRuntimeStore.requestIndex(tabID: tabID)  // the app indexes only searched roots
   for _ in 0..<1_000 {
     if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
-      snapshot.records.contains(where: { $0.basename == expectedBasename })
+      await runtime.fileSearchRuntimeStore.recordsForTesting(tabID).contains(where: {
+        $0.basename == expectedBasename
+      })
     {
       return snapshot
     }

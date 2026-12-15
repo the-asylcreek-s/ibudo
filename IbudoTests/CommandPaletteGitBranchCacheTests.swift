@@ -20,7 +20,7 @@ final class CommandPaletteGitBranchCacheTests: XCTestCase {
           query: RootSearchQuery(query),
           context: RootSearchContext(
             capturedActionContext: context, activeContexts: [.gitPanel], paletteOpen: true),
-          nonFileRows: reused.candidates, usage: [:], fileRoot: nil, fileRecords: []))
+          nonFileRows: reused.candidates, usage: [:], fileRoot: nil, fileMirror: nil))
       calls.reset()
       let rows = CommandPaletteGitBranchCache.materialize(
         result.sections, snapshot: snapshot, context: context,

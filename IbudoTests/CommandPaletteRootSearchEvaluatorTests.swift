@@ -1,6 +1,7 @@
 @testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoServices
 import IbudoStorage
 import XCTest
 
@@ -22,20 +23,20 @@ final class CommandPaletteRootSearchEvaluatorTests: XCTestCase {
       let evaluation = try await CommandPaletteRootSearchEvaluator().evaluate(
         CommandPaletteRootSearchSnapshot(
           query: RootSearchQuery(rawQuery), context: context, nonFileRows: [action],
-          usage: [:], fileRoot: root, fileRecords: [record]
+          usage: [:], fileRoot: root, fileMirror: FileSearchMirror(records: [record])
         ))
       XCTAssertEqual(evaluation.sections, expected)
     }
     let unscoped = try await CommandPaletteRootSearchEvaluator().evaluate(
       CommandPaletteRootSearchSnapshot(
         query: "Needle", context: context, nonFileRows: [action],
-        usage: [:], fileRoot: root, fileRecords: [record]
+        usage: [:], fileRoot: root, fileMirror: FileSearchMirror(records: [record])
       ))
     XCTAssertTrue(unscoped.sections.isEmpty)
     let typed = try await CommandPaletteRootSearchEvaluator().evaluate(
       CommandPaletteRootSearchSnapshot(
         query: "Needle", context: context, nonFileRows: [action],
-        usage: [:], fileRoot: root, fileRecords: [record],
+        usage: [:], fileRoot: root, fileMirror: FileSearchMirror(records: [record]),
         scope: PaletteScopes.scope(id: "files")
       ))
     XCTAssertEqual(typed.sections.flatMap(\.rows).map(\.kind), [.file])
@@ -59,7 +60,7 @@ final class CommandPaletteRootSearchEvaluatorTests: XCTestCase {
       let result = try await CommandPaletteRootSearchEvaluator().evaluate(
         CommandPaletteRootSearchSnapshot(
           query: RootSearchQuery(query), context: .empty, nonFileRows: [],
-          usage: usage, fileRoot: root, fileRecords: records + [used],
+          usage: usage, fileRoot: root, fileMirror: FileSearchMirror(records: records + [used]),
           scope: PaletteScopes.scope(id: "files")))
       XCTAssertEqual(result.sections.first?.rows.first?.title, "Needle-Zulu.swift")
       XCTAssertFalse(result.sections.flatMap(\.rows).contains { $0.title == "Deleted.swift" })

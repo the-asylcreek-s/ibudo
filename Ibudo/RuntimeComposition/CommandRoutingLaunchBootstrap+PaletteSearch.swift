@@ -14,6 +14,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       controller?.refreshResultsIfOpen()
     }
     graph.files.onSSHSearchContextChanged = graph.files.tree.onRootChanged
+    graph.files.tree.onIndexChanged = graph.files.tree.onRootChanged
     graph.toolsDidChange = { [weak controller = inputs.controllerReference.controller] in
       controller?.refreshResultsIfOpen()
     }
@@ -191,7 +192,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       } else {
         nil
       }
-    let index: LocalFileSearchIndexResult? =
+    let index: ForwardedFilesTree.SearchIndex? =
       if !searchesSSH, searchesFiles,
         let tabID = forwardedIndexTabID(graph, context: captured)
       {
@@ -217,12 +218,13 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context,
       nonFileRows: forwardedRows(graph, context: context) + (branches?.candidates ?? []),
-      usage: inputs.usageScoreCache.scores, fileRoot: index?.rootIdentity,
-      fileRecords: index?.records ?? [], allowsViewerPaths: false,
+      usage: inputs.usageScoreCache.scores, fileRoot: index?.root,
+      fileMirror: index?.mirror, allowsViewerPaths: false,
       forwardedNvimPayload: searchesSSH ? nil : graph.tools.nvimFilePayload(in: captured),
       separatelyRankedFiles: remoteSection?.rows ?? [], scope: scope)
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       isCurrent(),
+      paletteSessionID == nil || index.map({ graph.files.tree.searchRevision == $0.revision }) ?? true,
       CommandPaletteGitBranchInput.searchIsCurrent(
         branchInput, CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured))
     else { return .stale }
@@ -231,7 +233,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       availability: ActionDispatcher(registry: graph.actionRegistry).availability)
     var sections = addingFileSearchNote(
       to: materialized, query: query, status: index?.status,
-      rootPath: index?.rootIdentity?.rootPath)
+      rootPath: index?.root?.rootPath)
     if let remoteSection { sections.append(remoteSection) }
     let fileSearch: ForwardedFileSearch =
       if !searchesFiles {
@@ -469,8 +471,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let fileTabID = paletteFileSearchTabID(captured)
     // Entering the Files scope builds the index so it is ready by the first keystroke.
     if let fileTabID, searchesFiles {
-      inputs.fileSearchRuntimeStore.requestIndex(tabID: fileTabID)
+      inputs.fileSearchRuntimeStore.requestIndex(
+        tabID: fileTabID, paletteSessionID: inputs.controllerReference.controller?.searchSessionID)
     }
+    // A snapshot published a moment ago may still be on its way into the mirror.
+    if let fileTabID { _ = await inputs.fileSearchRuntimeStore.model(for: fileTabID)?.settledMirror() }
     let fileSnapshot = fileTabID.flatMap {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
@@ -478,7 +483,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       && (fileSnapshot != nil || sshPaletteFolder(in: captured) != nil)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: [], usage: usage,
-      fileRoot: fileSnapshot?.root, fileRecords: fileSnapshot?.records ?? [],
+      fileRoot: fileSnapshot?.root, fileMirror: fileSnapshot?.mirror,
+      fileRecordCount: fileSnapshot?.recordCount ?? 0,
       forwardedNvimPayload: inputs.runtimeReference.runtime?.ordinaryTerminalTools?.nvimFilePayload(
         in: captured),
       scope: scope)
@@ -493,6 +499,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     var materializeMilliseconds = 0.0
     var outcome = "completed"
     let branchCache = self.branchCache
+    // A new snapshot in the mirror makes the answer stale; the palette refreshes when one lands.
+    let fileSourceIsCurrent: @MainActor () -> Bool = { [inputs] in
+      let model = fileTabID.flatMap { inputs.fileSearchRuntimeStore.model(for: $0) }
+      return model?.rootIdentity == fileSnapshot?.root
+        && model?.mirrorRevision == fileSnapshot?.revision
+    }
     await CommandPaletteSearchSources.enrich(
       git: { try await branchCache.snapshot(for: branchInput) },
       files: {
@@ -536,10 +548,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         searchSources.branches = branches
         branchMilliseconds = duration
       case .files(let files, let duration):
-        let root = fileTabID.flatMap {
-          inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity
-        }
-        guard root == fileSnapshot?.root else {
+        guard fileSourceIsCurrent() else {
           discard()
           return true
         }
@@ -562,10 +571,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           CommandPaletteGitBranchInput.capture(
             store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured))
       } else {
-        sourceIsCurrent =
-          fileTabID.flatMap {
-            inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity
-          } == fileSnapshot?.root
+        sourceIsCurrent = fileSourceIsCurrent()
       }
       guard let sections, !Task.isCancelled, searchSources.generation == generation,
         sourceIdentity() == identity, sourceIsCurrent
@@ -601,7 +607,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       snapshotMilliseconds: snapshotMilliseconds,
       evaluation: CommandPaletteRootSearchEvaluation(
         sections: finalSections, fileMilliseconds: fileMilliseconds,
-        rankMilliseconds: rankMilliseconds, fileRecordCount: snapshot.fileRecords.count),
+        rankMilliseconds: rankMilliseconds, fileRecordCount: snapshot.fileRecordCount),
       branchCacheHit: branchCache.preparationCount == preparationCount,
       branchCandidateCount: searchSources.branches?.candidates.count ?? 0,
       branchPreparationMilliseconds: branchMilliseconds,

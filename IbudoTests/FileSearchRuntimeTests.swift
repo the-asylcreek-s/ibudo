@@ -20,8 +20,8 @@ final class FileSearchRuntimeTests: XCTestCase {
       status: .ready(FileSearchIndexSummary(indexedCount: records.count)),
       records: records
     )
-    let store = harness.store(searchRecords: { records, root, query, limit in
-      try await gate.query(records: records, root: root, query: query, limit: limit)
+    let store = harness.store(searchMirror: { mirror, _, query, limit in
+      try await gate.query(mirror: mirror, query: query, limit: limit)
     })
 
     await store.reconcileAndRequestIndex(
@@ -51,10 +51,9 @@ final class FileSearchRuntimeTests: XCTestCase {
       records: [searchRecord(rootPath: rootContext.rootPath, path: "/workspace/Cached.swift")]
     )
     let invocationCount = LockedCounter()
-    let store = harness.store(searchRecords: { records, root, query, limit in
+    let store = harness.store(searchMirror: { mirror, _, query, limit in
       invocationCount.increment()
-      return try await FileSearchQueryService().query(
-        records: records, root: root, query: query, limit: limit)
+      return try await mirror.query(query, limit: limit)
     })
 
     await store.reconcileAndRequestIndex(
@@ -173,7 +172,8 @@ final class FileSearchRuntimeTests: XCTestCase {
 
     XCTAssertEqual(rootAfterReuse, rebuildingRoot)
     XCTAssertEqual(settledAfterReuse?.root.indexGeneration, rebuildingRoot.indexGeneration.next())
-    XCTAssertEqual(settledAfterReuse?.records.map(\.basename), ["rebuilt.swift"])
+    let mirrorRecords28 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords28.map(\.basename), ["rebuilt.swift"])
     XCTAssertEqual(settledAfterReuse?.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
     XCTAssertEqual(snapshotLoadCount, 1)
   }
@@ -316,7 +316,8 @@ final class FileSearchRuntimeTests: XCTestCase {
 
     await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
     await reconcile.value
-    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.records, [])
+    let mirrorRecords27 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords27, [])
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .idle)
     XCTAssertFalse(store.hasActivePresentationWork(for: "tab-1"))
 
@@ -391,7 +392,8 @@ final class FileSearchRuntimeTests: XCTestCase {
     let settled = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
 
     XCTAssertEqual(settled, rebuilt)
-    XCTAssertEqual(settled.records.map(\.basename), ["rebuilt.swift"])
+    let mirrorRecords26 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords26.map(\.basename), ["rebuilt.swift"])
     XCTAssertEqual(settled.root.indexGeneration, FileSearchIndexGeneration(1))
     XCTAssertFalse(store.hasActivePresentationWork(for: "tab-1"))
   }
@@ -447,8 +449,9 @@ final class FileSearchRuntimeTests: XCTestCase {
     let finalLoadCount = await harness.snapshotLoadStartCount(rootPath: firstRoot.rootPath)
     XCTAssertEqual(loadCountWhileSuspended, 2)
     XCTAssertEqual(finalLoadCount, 2)
+    let mirrorRecords25 = await store.recordsForTesting("tab-1")
     XCTAssertEqual(
-      store.currentRootSnapshot(for: "tab-1")?.records.map(\.basename), ["Current.swift"])
+      mirrorRecords25.map(\.basename), ["Current.swift"])
   }
 
   func testTabReturnShowsRetainedIndexBeforeTheNextRebuildFinishes() async throws {
@@ -475,12 +478,14 @@ final class FileSearchRuntimeTests: XCTestCase {
       fileTreePanelState: FileTreePanelState(rootContext: first), liveTabIDs: liveTabs)
     await indexer.waitUntilSuspended()
 
+    let mirrorRecords24 = await store.recordsForTesting("tab-1")
     XCTAssertEqual(
-      store.currentRootSnapshot(for: "tab-1")?.records.map(\.relativePath), ["rebuilt.swift"])
+      mirrorRecords24.map(\.relativePath), ["rebuilt.swift"])
 
     await indexer.release()
     await waitUntil { store.currentRootSnapshot(for: "tab-1")?.status.isReady == true }
-    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.records.map(\.relativePath), ["rebuilt.swift"])
+    let mirrorRecords23 = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(mirrorRecords23.map(\.relativePath), ["rebuilt.swift"])
   }
 
   func testRetainedSnapshotOfEarlierRootGenerationComesBackStale() throws {
@@ -588,18 +593,16 @@ private actor SuspendedFileSearchQueryGate {
   private var releaseWaiters: [String: CheckedContinuation<Void, Never>] = [:]
 
   func query(
-    records: [FileSearchRecord],
-    root: FileSearchRootIdentity,
+    mirror: FileSearchMirror,
     query: FileSearchQuery,
     limit: Int
-  ) async throws -> FileSearchQueryResult {
+  ) async throws -> FileSearchMirrorResult {
     started.insert(query.rawText)
     startWaiters.removeValue(forKey: query.rawText)?.forEach { $0.resume() }
     await withCheckedContinuation { continuation in
       releaseWaiters[query.rawText] = continuation
     }
-    return try await FileSearchQueryService().query(
-      records: records, root: root, query: query, limit: limit)
+    return try await mirror.query(query, limit: limit)
   }
 
   func waitUntilStarted(_ rawQuery: String) async {

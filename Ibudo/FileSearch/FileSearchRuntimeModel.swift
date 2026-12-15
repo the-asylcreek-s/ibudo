@@ -1,11 +1,12 @@
 import Foundation
 import IbudoCore
+import IbudoServices
 import Observation
 
 struct FileSearchRuntimeSnapshot: Equatable, Sendable {
   var root: FileSearchRootIdentity
   var status: FileSearchIndexStatus
-  var records: [FileSearchRecord]
+  var recordCount: Int
   var query: FileSearchQuery
   var results: [FileSearchResult]
   var hasAcceptedQueryPresentation: Bool
@@ -34,8 +35,12 @@ final class FileSearchRuntimeModel {
   private(set) var workspaceTabID: WorkspaceTabID
   private(set) var rootIdentity: FileSearchRootIdentity?
   private(set) var status: FileSearchIndexStatus = .unavailable(.noSelectedRoot)
-  private(set) var records: [FileSearchRecord] = []
-  private(set) var rootSearchCandidateRecordCache: [FileSearchRecord] = []
+  /// The paths live in `mirror`, off the main actor; main-actor state holds only counts and a revision.
+  private(set) var recordCount = 0
+  /// Bumps when the mirror holds a new snapshot; observers watch this, never the paths.
+  private(set) var mirrorRevision = 0
+  @ObservationIgnored let mirror = FileSearchMirror()
+  @ObservationIgnored private var mirrorSync: Task<Void, Never>?
   private(set) var query = FileSearchQuery(rawText: "")
   private(set) var results: [FileSearchResult] = []
   private(set) var hasAcceptedQueryPresentation = false
@@ -60,7 +65,7 @@ final class FileSearchRuntimeModel {
     return FileSearchRuntimeSnapshot(
       root: rootIdentity,
       status: status,
-      records: records,
+      recordCount: recordCount,
       query: query,
       results: results,
       hasAcceptedQueryPresentation: hasAcceptedQueryPresentation,
@@ -68,70 +73,10 @@ final class FileSearchRuntimeModel {
     )
   }
 
-  func rootSearchCandidateRecords(limit: Int = FileSearchPolicy.defaultQueryLimit)
-    -> [FileSearchRecord]
-  {
-    guard limit > 0 else {
-      return []
-    }
-
-    return Array(rootSearchCandidateRecordCache.prefix(limit))
-  }
-
-  func rootSearchCandidateRecordSnapshot() -> [FileSearchRecord] {
-    rootSearchCandidateRecordCache
-  }
-
-  /// Scores the cached candidates away from the main actor; the array is copy-on-write, so handing
-  /// it to the task copies nothing.
-  func rootSearchCandidateRecords(
-    matching rawQuery: String,
-    limit: Int = FileSearchPolicy.defaultQueryLimit
-  ) async -> [FileSearchRecord] {
-    guard limit > 0 else {
-      return []
-    }
-    let query = FileSearchQuery(rawText: rawQuery, includeHidden: true, includeStaticNoise: true)
-    let resultLimit = FileSearchPolicy.clampedQueryLimit(limit)
-    let candidates = rootSearchCandidateRecordCache
-    guard !query.normalizedText.isEmpty else {
-      return Array(candidates.prefix(resultLimit))
-    }
-    let task = Task.detached(priority: .userInitiated) {
-      Self.bestMatches(in: candidates, query: query, limit: resultLimit)
-    }
-    return await withTaskCancellationHandler {
-      await task.value
-    } onCancel: {
-      task.cancel()
-    }
-  }
-
-  private nonisolated static func bestMatches(
-    in candidates: [FileSearchRecord],
-    query: FileSearchQuery,
-    limit: Int
-  ) -> [FileSearchRecord] {
-    let prepared = FileSearchPolicy.PreparedQuery(query)
-    var best = FileSearchBoundedSelection<FileSearchResult>(limit: limit) { lhs, rhs in
-      if lhs.score != rhs.score {
-        return lhs.score > rhs.score
-      }
-      if lhs.record.relativePath != rhs.record.relativePath {
-        return lhs.record.relativePath < rhs.record.relativePath
-      }
-      return lhs.record.id.rawValue < rhs.record.id.rawValue
-    }
-    for (index, record) in candidates.enumerated() {
-      if index & 0xFF == 0, Task.isCancelled {
-        return []
-      }
-      let score = FileSearchPolicy.score(record: record, prepared: prepared)
-      if score > 0 {
-        best.insert(FileSearchResult(record: record, score: score))
-      }
-    }
-    return best.elements.map(\.record)
+  /// The mirror once every snapshot published so far has reached it.
+  func settledMirror() async -> FileSearchMirror {
+    await mirrorSync?.value
+    return mirror
   }
 
   func retarget(rootContext: FileTreeRootContext) throws -> FileSearchRootIdentity {
@@ -180,7 +125,7 @@ final class FileSearchRuntimeModel {
     results = []
     hasAcceptedQueryPresentation = false
     isSearching = false
-    replaceRecords([], root: identity)
+    replaceRecords([])
     status = .idle
     rootIdentity = identity
     restoredInactiveRoot = restorePresentation(for: identity)
@@ -231,7 +176,7 @@ final class FileSearchRuntimeModel {
       return
     }
     self.status = status
-    replaceRecords(records, root: root)
+    replaceRecords(records)
   }
 
   func clearIndex(root: FileSearchRootIdentity) -> Bool {
@@ -256,6 +201,15 @@ final class FileSearchRuntimeModel {
     status = .queued
   }
 
+  /// A failed query left the records intact, so the index is current again.
+  func markQueryRecovered(root: FileSearchRootIdentity) -> Bool {
+    guard accepts(root) else {
+      return false
+    }
+    status = .ready(FileSearchIndexSummary(indexedCount: recordCount))
+    return true
+  }
+
   func markIndexing(
     root: FileSearchRootIdentity, summary: FileSearchIndexSummary = FileSearchIndexSummary()
   ) {
@@ -274,11 +228,11 @@ final class FileSearchRuntimeModel {
     self.status = status
     switch status {
     case .ready, .limited:
-      replaceRecords(records, root: root)
+      replaceRecords(records)
     case .failed:
       break
     default:
-      replaceRecords(records, root: root)
+      replaceRecords(records)
     }
     return true
   }
@@ -398,14 +352,25 @@ final class FileSearchRuntimeModel {
     rootIdentity == root && isRootActive && !isClosed
   }
 
-  private func replaceRecords(_ records: [FileSearchRecord], root: FileSearchRootIdentity) {
-    self.records = records
-    rootSearchCandidateRecordCache = Self.rootSearchCandidateRecords(root: root, records: records)
+  private func replaceRecords(_ records: [FileSearchRecord]) {
+    recordCount = records.count
+    scheduleMirrorReplace(records)
   }
 
   private func clearRecords() {
-    records = []
-    rootSearchCandidateRecordCache = []
+    recordCount = 0
+    scheduleMirrorReplace([])
+  }
+
+  /// Snapshots reach the mirror in order; handing over the array copies nothing.
+  private func scheduleMirrorReplace(_ records: [FileSearchRecord]) {
+    let previous = mirrorSync
+    let mirror = mirror
+    mirrorSync = Task { [weak self] in
+      await previous?.value
+      let revision = await mirror.replace(records: records)
+      self?.mirrorRevision = revision
+    }
   }
 
   private func cacheCurrentPresentation() {
@@ -482,25 +447,5 @@ final class FileSearchRuntimeModel {
       && root.rootPath == context.rootPath
       && root.sourcePaneContentID == context.sourcePaneContentID
       && root.rootGeneration == context.contextGeneration
-  }
-
-  private nonisolated static func rootSearchCandidateRecords(
-    root: FileSearchRootIdentity,
-    records: [FileSearchRecord]
-  ) -> [FileSearchRecord] {
-    var candidates: [FileSearchRecord] = []
-    candidates.reserveCapacity(min(records.count, FileSearchPolicy.defaultScannerRecordLimit))
-    for record in records {
-      guard candidates.count < FileSearchPolicy.defaultScannerRecordLimit else {
-        break
-      }
-      guard !record.isHidden, !record.isStaticNoise,
-        record.rootPath == root.rootPath, record.kind == .file
-      else {
-        continue
-      }
-      candidates.append(record)
-    }
-    return candidates
   }
 }

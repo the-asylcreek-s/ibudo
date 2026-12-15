@@ -283,7 +283,7 @@ func waitForFileSearchSnapshot(
   runtime.fileSearchRuntimeStore.requestIndex(tabID: tabID)  // the app indexes only searched roots
   for _ in 0..<100 {
     if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
-      !snapshot.records.isEmpty
+      snapshot.recordCount > 0
     {
       return snapshot
     }

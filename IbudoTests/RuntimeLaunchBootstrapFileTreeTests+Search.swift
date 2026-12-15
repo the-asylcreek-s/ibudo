@@ -30,12 +30,13 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext)
     let resolved = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
     XCTAssertEqual(resolved?.root.rootPath, fileTreeRoot.rootPath)
-    XCTAssertEqual(resolved?.records, [], "Reconcile alone must not scan the root.")
+    XCTAssertEqual(resolved?.recordCount, 0, "Reconcile alone must not scan the root.")
     let snapshot = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
 
     XCTAssertEqual(snapshot?.root.rootPath, fileTreeRoot.rootPath)
     XCTAssertEqual(snapshot?.root.rootGeneration, fileTreeRoot.contextGeneration)
-    XCTAssertEqual(snapshot?.records.map(\.relativePath), ["README.md"])
+    let indexedPaths = await runtime.fileSearchRuntimeStore.recordsForTesting(tabID)
+    XCTAssertEqual(indexedPaths.map(\.relativePath), ["README.md"])
     runtime.fileSearchRuntimeStore.stop()
   }
 
