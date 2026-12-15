@@ -1,14 +1,12 @@
 package remotetool
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/nvimrpc"
 	"ibudo-remote/toolpath"
 	"io"
-	"net"
 	"os"
 	"strings"
 	"syscall"
@@ -55,7 +53,7 @@ func (s *Service) Action(r Request) error {
 	err := executeAction(&copy, r)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.entries[r.RegistrationID] != e || !s.now().Before(e.expires) {
+	if s.entries[r.RegistrationID] != e || !e.owned && !s.now().Before(e.expires) {
 		return errors.New("stale_tool_identity")
 	}
 	return err
@@ -99,7 +97,7 @@ func executeAction(e *entry, r Request) error {
 		if r.OpenMode != "current_window" && r.OpenMode != "vertical_split" && r.OpenMode != "horizontal_split" {
 			return errors.New("invalid_tool_action")
 		}
-		return openNvim(e.rpcPath, r.AbsoluteRemotePath, r.OpenMode)
+		return openNvim(e.rpcPath, e.processID, r.AbsoluteRemotePath, r.OpenMode)
 	default:
 		return errors.New("unsupported_method")
 	}
@@ -212,35 +210,24 @@ func ownedSocket(path string) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == uint32(os.Geteuid())
 }
-func packString(b *bytes.Buffer, s string) {
-	if len(s) < 32 {
-		b.WriteByte(0xa0 | byte(len(s)))
-	} else {
-		b.WriteByte(0xda)
-		_ = binary.Write(b, binary.BigEndian, uint16(len(s)))
-	}
-	b.WriteString(s)
-}
-func openNvim(socket, path, mode string) error {
-	connection, err := net.DialTimeout("unix", socket, time.Second)
+
+// nvimOpenTimeout bounds the whole open: connect plus call. An open is never retried, because
+// a retry could open the file twice.
+const nvimOpenTimeout = 2 * time.Second
+
+const openLua = `local p,m=...; local c=({current_window='edit',vertical_split='vsplit',horizontal_split='split'})[m]; vim.api.nvim_cmd({cmd=c,args={p},magic={file=false,bar=false}},{}); return true`
+
+// openNvim runs the open in the Neovim process that owns socket; pid must be that process.
+func openNvim(socket string, pid int, path, mode string) error {
+	deadline := time.Now().Add(nvimOpenTimeout)
+	client, err := nvimrpc.Dial(socket, pid, nvimOpenTimeout)
 	if err != nil {
 		return errors.New("tool_action_failed")
 	}
-	defer connection.Close()
-	_ = connection.SetDeadline(time.Now().Add(time.Second))
-	var b bytes.Buffer
-	b.Write([]byte{0x94, 0, 1})
-	packString(&b, "nvim_exec_lua")
-	b.WriteByte(0x92)
-	packString(&b, `local p,m=...; local c=({current_window='edit',vertical_split='vsplit',horizontal_split='split'})[m]; vim.api.nvim_cmd({cmd=c,args={p},magic={file=false,bar=false}},{}); return true`)
-	b.WriteByte(0x92)
-	packString(&b, path)
-	packString(&b, mode)
-	if _, err := connection.Write(b.Bytes()); err != nil {
-		return errors.New("tool_action_failed")
-	}
-	response := make([]byte, 5)
-	if _, err := io.ReadFull(connection, response); err != nil || !bytes.Equal(response, []byte{0x94, 1, 1, 0xc0, 0xc3}) {
+	defer client.Close()
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	if result, err := client.Call(ctx, "nvim_exec_lua", openLua, []any{path, mode}); err != nil || result != true {
 		return errors.New("tool_action_failed")
 	}
 	return nil
