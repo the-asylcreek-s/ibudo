@@ -195,6 +195,8 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
       guard !changes.reset, changes.generation == token.generation else { return .reset }
       let delta = FileSearchDelta(
         upserts: try await records(changes.upserts), removedRelativePaths: changes.removes)
+      // A feed that was cancelled while it waited must not leave its cursor for the next feed to apply.
+      try Task.checkCancellation()
       pendingCursor = changes.cursor
       return .delta(delta, limited: Set(changes.limited), cursor: changes.cursor)
     } catch SSHRemoteFilesError.staleContext, SSHRemoteFilesError.unavailable {
