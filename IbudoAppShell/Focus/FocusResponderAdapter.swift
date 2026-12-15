@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-enum FocusResponderAdapter {
+public enum FocusResponderAdapter {
   static func paletteEditor(in window: NSWindow?) -> NSTextView? {
     guard let window, let editor = window.firstResponder as? NSTextView,
       editor.isFieldEditor,
@@ -50,7 +50,7 @@ enum FocusResponderAdapter {
       || fieldEditor.delegate is BrowserOwnedTextInputResponder
   }
 
-  static func isComposerTextInput(_ responder: NSResponder?) -> Bool {
+  public static func isComposerTextInput(_ responder: NSResponder?) -> Bool {
     responder is ComposerOwnedTextInputResponder
   }
 
