@@ -2,6 +2,7 @@ import Foundation
 import IbudoCore
 import IbudoServices
 import XCTest
+
 @testable import IbudoAppShell
 
 @MainActor
@@ -43,14 +44,18 @@ private struct Fixture {
   let target: GitFocusedRepoTarget
 
   init(behavior: DiscoveryTransport.Behavior) throws {
-    let profile = try SSHProfileEditableDraft(displayName: "fixture", address: "missing-git.invalid")
-      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    let profile = try SSHProfileEditableDraft(
+      displayName: "fixture", address: "missing-git.invalid"
+    )
+    .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
     let endpoint = GitRepositoryEndpoint.ssh(try SSHPaneLaunchIdentity(profile: profile))
     let context = ResolvedTerminalContextSnapshot(
-      workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "pane", paneKind: .sshTerminal,
+      workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "pane",
+      paneKind: .sshTerminal,
       resolvedAt: Date(), remoteConnectionGeneration: .init(),
       remoteCapabilitySessionID: UUID().uuidString,
-      remoteCWD: RemoteLocation(authority: "missing-git.invalid", path: "/work/repo", trust: .reported),
+      remoteCWD: RemoteLocation(
+        authority: "missing-git.invalid", path: "/work/repo", trust: .reported),
       cwdSource: .sshRemote)
     let receipt = try XCTUnwrap(
       GitRemoteExecutionReceipt(endpoint: endpoint, terminalTarget: context.contextTarget))

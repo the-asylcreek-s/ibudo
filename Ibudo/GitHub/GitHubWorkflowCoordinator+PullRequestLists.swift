@@ -60,7 +60,9 @@ extension GitHubWorkflowCoordinator {
       }
       let current = await refreshCurrentAuthority(
         targetID: targetID, target: preparedTarget, binding: binding)
-      guard let refreshedTarget = current ?? (usesForwardedOwner(target.localRepositoryID) ? targets[targetID] : nil),
+      guard
+        let refreshedTarget = current
+          ?? (usesForwardedOwner(target.localRepositoryID) ? targets[targetID] : nil),
         isCurrentRepositoryTarget(targetID, target: refreshedTarget)
       else { throw GitHubServiceError.malformedOutput }
       guard

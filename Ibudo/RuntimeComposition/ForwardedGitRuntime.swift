@@ -184,7 +184,9 @@ final class ForwardedGitRuntime {
       github = ForwardedGitHubRuntime(
         graph: graph, server: server, store: store, runner: assembly.commandRunner,
         queue: assembly.operationQueue, trace: trace,
-        sshBackend: { [executions = assembly.executions] in await executions.githubBackend(for: $0) })
+        sshBackend: { [executions = assembly.executions] in
+          await executions.githubBackend(for: $0)
+        })
     }
     coordinator.reconcileWhenRepositoryGone { [weak self] in
       if self?.isCurrent == true { self?.scheduleReconcile() }
