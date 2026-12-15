@@ -69,7 +69,11 @@ build_platform() {
   goarch="${platform#*-}"
   output="$output_root/bin/ibudo-remote/$platform/ibudo-remote"
   mkdir -p "$(dirname "$output")"
-  (cd "$module_root" && GOTOOLCHAIN="$toolchain" CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -buildvcs=false -ldflags=-buildid= -o "$output" ./cmd/ibudo-remote)
+  # Only the macOS helper uses cgo (FSEvents, to follow a folder's changes); its deployment target is pinned so
+  # the same sources and toolchain give the same bytes. The Linux helpers stay static and cgo-free.
+  cgo=0
+  if [ "$platform" = darwin-arm64 ]; then cgo=1; fi
+  (cd "$module_root" && GOTOOLCHAIN="$toolchain" CGO_ENABLED="$cgo" MACOSX_DEPLOYMENT_TARGET=12.0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -buildvcs=false -ldflags=-buildid= -o "$output" ./cmd/ibudo-remote)
   chmod 0755 "$output"
 }
 
