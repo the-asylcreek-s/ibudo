@@ -43,6 +43,7 @@ func (h *hostServices) executeSSHToolsDetailed(ctx context.Context, method strin
 	}
 	switch method {
 	case "ssh.tools.read":
+		h.owner.foregroundEdgeSSH(request.ConnectionID)
 		result, code := tools.read()
 		return result, code, ""
 	case "ssh.tools.action":

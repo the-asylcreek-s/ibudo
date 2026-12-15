@@ -227,6 +227,7 @@ type terminal struct {
 	tmuxNotificationCovered atomic.Bool
 	remoteTmuxNotifications atomic.Pointer[sshToolBridge]
 	tools                   *hosttools.Session
+	probe                   *foregroundProbe // nil unless the owner serves host requests
 	toolsReady              chan struct{}
 	toolSlave               *os.File
 	activityContext         activity.Context
@@ -535,6 +536,13 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		return nil, err
 	}
 	t.pid = t.cmd.Process.Pid
+	if s.host != nil {
+		if tools != nil {
+			t.probe = newForegroundProbe(localForegroundRun(t.master, t.pid, tools))
+		} else if managed != nil {
+			t.probe = newForegroundProbe(s.sshForegroundRun(*managed))
+		}
+	}
 	scrollbackLimit := uint64(vt.DefaultScrollbackLimit)
 	if r.ScrollbackLimit != nil {
 		scrollbackLimit = *r.ScrollbackLimit
@@ -610,6 +618,11 @@ func (s *server) read(t *terminal) {
 		statusEvents := t.emu.TakeStatusEvents() // always taken, so the buffer stays empty
 		// The emulator flags a title or directory change, so a flood of output copies no strings.
 		titleChanged, pwdChanged := t.emu.TakeMetadataChanges()
+		foregroundMayHaveChanged := false
+		if t.probe != nil {
+			_, altChanged := t.emu.TakeScreenChange()
+			foregroundMayHaveChanged = altChanged || slices.ContainsFunc(statusEvents, func(e vt.StatusEvent) bool { return e.Type == vt.StatusPromptStart })
+		}
 		metadata := lastMetadata
 		if s.host != nil {
 			if titleChanged {
@@ -621,6 +634,9 @@ func (s *server) read(t *terminal) {
 		}
 		t.sendOutput(b)
 		t.mu.Unlock()
+		if foregroundMayHaveChanged {
+			t.probe.edge()
+		}
 		if metadata != lastMetadata {
 			lastMetadata = metadata
 			s.recordTerminalMetadata(t, metadata)
@@ -630,6 +646,7 @@ func (s *server) read(t *terminal) {
 		}
 	})
 	t.cmd.Wait()
+	t.probe.close()
 	if t.tools != nil {
 		t.tools.Close()
 	}
