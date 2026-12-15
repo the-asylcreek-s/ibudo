@@ -23,6 +23,8 @@ type sshFilesystem struct {
 	done     chan struct{}
 	closed   bool
 	err      error
+	// Reports budget retirements ("retired", "gave_up") with the client's request and in-flight counts.
+	traceBudget func(code string, requests, pending int)
 }
 
 func newSSHFilesystem(client *sshclient.Client, start func() (*sshclient.Client, error)) *sshFilesystem {
@@ -120,15 +122,24 @@ func (f *sshFilesystem) Request(ctx context.Context, channel sshclient.Channel, 
 			return frame, err
 		}
 		f.mu.Lock()
+		code := ""
 		if f.client == client {
+			code = "retired"
 			if len(f.retired) >= 2 {
-				f.mu.Unlock()
-				return sshclient.Frame{}, sshclient.ErrRequestBudget
+				code = "gave_up"
+			} else {
+				f.client = nil
+				f.retired[client] = true
 			}
-			f.client = nil
-			f.retired[client] = true
 		}
 		f.mu.Unlock()
+		if code != "" && f.traceBudget != nil {
+			requests, pending := client.Stats()
+			f.traceBudget(code, requests, pending)
+		}
+		if code == "gave_up" {
+			return sshclient.Frame{}, sshclient.ErrRequestBudget
+		}
 		client.Retire()
 	}
 	return sshclient.Frame{}, sshclient.ErrRequestBudget

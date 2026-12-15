@@ -310,6 +310,9 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 		}
 		return client, nil
 	})
+	files.traceBudget = func(code string, requests, pending int) {
+		s.traceSSHFilesystemBudget(resource.Generation, code, requests, pending)
+	}
 	h.primary, h.filesystem, h.installation = primary, files, installation
 	h.mu.Unlock()
 	configuration, _ := json.Marshal(map[string]string{"method": "control.configure_remote_cwd", "channel": channelConfiguration})
