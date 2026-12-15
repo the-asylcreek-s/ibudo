@@ -102,9 +102,11 @@ func TestSSHFilesystemBudgetGivesUpWhileRetiredClientsDrain(t *testing.T) {
 		clear(files.retired)
 		files.mu.Unlock()
 	}()
-	_, err := files.Request(context.Background(), sshclient.FilesystemChannel, []byte(`{}`))
-	if !errors.Is(err, sshclient.ErrRequestBudget) || len(*events) != 1 || (*events)[0] != (budgetEvent{"gave_up", 4096, 0}) {
-		t.Fatalf("err=%v events=%v", err, *events)
+	for range 2 { // every refusal fails, but only the first one is traced
+		_, err := files.Request(context.Background(), sshclient.FilesystemChannel, []byte(`{}`))
+		if !errors.Is(err, sshclient.ErrRequestBudget) || len(*events) != 1 || (*events)[0] != (budgetEvent{"gave_up", 4096, 0}) {
+			t.Fatalf("err=%v events=%v", err, *events)
+		}
 	}
 }
 
