@@ -47,3 +47,15 @@ func (s *server) traceSSHHelperFailure(generation string, failure sshHelperFailu
 		Metadata:   map[string]any{"stage": failure.stage, "connection_generation": generation},
 	})
 }
+
+// IBD-721 trigger signal: a filesystem client hit its request budget ("retired") or the
+// replacement was refused because two retired clients are still draining ("gave_up").
+func (s *server) traceSSHFilesystemBudget(generation, code string, requests, pending int) {
+	if s.host == nil || !hostapi.ValidUUID(generation) {
+		return
+	}
+	s.host.trace.Append(trace.Record{
+		Name: "ssh.filesystem.budget", Status: code, Code: code,
+		Metadata: map[string]any{"connection_generation": generation, "requests": requests, "pending": pending},
+	})
+}
