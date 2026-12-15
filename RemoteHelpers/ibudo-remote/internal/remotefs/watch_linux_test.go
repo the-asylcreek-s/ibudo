@@ -3,11 +3,15 @@
 package remotefs
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func startedInotify(t *testing.T, root string, budget *watchBudget) (*inotifier, *batcher) {
@@ -235,4 +239,131 @@ func TestServiceBudgetCapDegradesToAnUnwatchedIndexAndFreesTheWatches(t *testing
 	}
 	watched.service.Close()
 	eventually(t, "Close to give every watch back", func() bool { return watched.service.budget.inUse() == 0 })
+}
+
+// recordingSink notes what a notifier reports, in order.
+type recordingSink struct {
+	mu     sync.Mutex
+	events []string
+	err    error
+}
+
+func (r *recordingSink) note(kind, rel string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, kind+" "+rel)
+}
+func (r *recordingSink) addReconcile(rel string) { r.note("file", rel) }
+func (r *recordingSink) addRescan(rel string)    { r.note("dir", rel) }
+func (r *recordingSink) addReread(rel string)    { r.note("meta", rel) }
+func (r *recordingSink) fail(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.err = err
+}
+
+func (r *recordingSink) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	events := r.events
+	r.events = nil
+	return events
+}
+
+func TestInotifyRawModeReportsEveryNameAsItIs(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	sink := &recordingSink{}
+	n, err := newInotifier(root, &watchBudget{max: 10}, sink, true)
+	if err != nil {
+		t.Skipf("inotify is not available here: %v", err)
+	}
+	t.Cleanup(n.close)
+	if err := n.watch(""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.watch("src"); err != nil {
+		t.Fatal(err)
+	}
+	// The kernel reports the mkdir on its own; drain it before the cases feed events by hand.
+	eventually(t, "the kernel to report the new directory", func() bool {
+		return slices.Contains(sink.take(), "dir src")
+	})
+	wd := n.byRel["src"]
+	cases := []struct {
+		name string
+		mask uint32
+		file string
+		want string
+	}{
+		{"a file created", syscall.IN_CREATE, "a.go", "file src/a.go"},
+		{"a file edited", syscall.IN_CLOSE_WRITE, "a.go", "file src/a.go"},
+		{"a file's permissions", syscall.IN_ATTRIB, "a.go", "file src/a.go"},
+		{"a file removed", syscall.IN_DELETE, "a.go", "file src/a.go"},
+		{".gitignore written", syscall.IN_CLOSE_WRITE, ".gitignore", "file src/.gitignore"},
+		{"a directory created", syscall.IN_CREATE | syscall.IN_ISDIR, "d", "dir src/d"},
+		{"a repository appears", syscall.IN_CREATE | syscall.IN_ISDIR, ".git", "dir src/.git"},
+		{"a directory moved away", syscall.IN_MOVED_FROM | syscall.IN_ISDIR, "e", "dir src/e"},
+		{"a directory's permissions", syscall.IN_ATTRIB | syscall.IN_ISDIR, "f", "meta src/f"},
+		{"the watched directory's permissions", syscall.IN_ATTRIB, "", "meta src"},
+	}
+	for _, tc := range cases {
+		n.handle(wd, tc.mask, tc.file)
+		if got := sink.take(); !slices.Equal(got, []string{tc.want}) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	n.handle(-1, syscall.IN_Q_OVERFLOW, "")
+	if !errors.Is(sink.err, errWatchOverflow) {
+		t.Fatalf("overflow: %v", sink.err)
+	}
+}
+
+func TestTreeWatchOverTheBudgetFailsTheStartAndGivesTheWatchesBack(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, rel := range []string{"a/x", "b", "c"} {
+		if err := os.MkdirAll(filepath.Join(root, rel), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	budget := &watchBudget{max: 3}
+	if _, err := platformTreeWatch(context.Background(), root, budget, newChangeLog(10, 1024)); !errors.Is(err, errWatchLimit) {
+		t.Fatalf("a tree of five directories against a budget of three: %v", err)
+	}
+	if budget.inUse() != 0 {
+		t.Fatalf("a failed start holds %d", budget.inUse())
+	}
+}
+
+func TestTreeWatchFailsTheLogWhenNewDirectoriesExceedTheBudget(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	budget := &watchBudget{max: 3}
+	log := newChangeLog(100, 4096)
+	stop, err := platformTreeWatch(context.Background(), root, budget, log)
+	if err != nil {
+		t.Skipf("inotify is not available here: %v", err)
+	}
+	t.Cleanup(stop)
+	for _, rel := range []string{"a/b/c/d", "e"} {
+		if err := os.MkdirAll(filepath.Join(root, rel), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-log.failed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("directories past the budget must fail the watch")
+	}
+	if !errors.Is(log.failure(), errWatchLimit) {
+		t.Fatalf("failure %v", log.failure())
+	}
+	stop()
+	if budget.inUse() != 0 {
+		t.Fatalf("stopping gives every watch back: %d", budget.inUse())
+	}
 }

@@ -48,11 +48,15 @@ type Service struct {
 	changesWait time.Duration // how long fs.index.changes waits for a change
 	coalesce    time.Duration // how long a watch gathers a burst of events
 	sweepEvery  time.Duration // how often a watched root checks whether it is idle
+	startWatch  startTreeWatch
+	watchTTL    time.Duration // how long an fs.watch watcher outlives its last poll
 
-	mu      sync.Mutex
-	entries map[string]*serviceEntry
-	pages   map[string]*pageSet
-	next    uint64
+	mu         sync.Mutex
+	entries    map[string]*serviceEntry
+	pages      map[string]*pageSet
+	next       uint64
+	watches    map[string]*watchEntry // fs.watch's watchers, by root
+	watchEpoch uint64
 }
 
 type serviceEntry struct {
@@ -87,7 +91,8 @@ func NewService(options IndexOptions) *Service {
 		options: options, maxRoots: serviceMaxRoots, idleTTL: serviceIdleTTL, now: time.Now,
 		newNotifier: platformNotifier, budget: &watchBudget{max: defaultWatchBudget()},
 		changesWait: serviceChangesWait, coalesce: watchCoalesce, sweepEvery: serviceSweepEvery,
-		entries: map[string]*serviceEntry{}, pages: map[string]*pageSet{},
+		startWatch: platformTreeWatch, watchTTL: watchIdleTTL,
+		entries: map[string]*serviceEntry{}, pages: map[string]*pageSet{}, watches: map[string]*watchEntry{},
 	}
 }
 
@@ -97,6 +102,9 @@ func (s *Service) Close() {
 	defer s.mu.Unlock()
 	for path, entry := range s.entries {
 		s.removeLocked(path, entry)
+	}
+	for path := range s.watches {
+		s.removeWatchLocked(path)
 	}
 }
 
@@ -137,7 +145,22 @@ func (s *Service) Execute(ctx context.Context, payload []byte) ([]byte, string) 
 	var head struct {
 		Method string `json:"method"`
 	}
-	if json.Unmarshal(payload, &head) != nil || !strings.HasPrefix(head.Method, "fs.index.") {
+	if json.Unmarshal(payload, &head) == nil && head.Method == "fs.watch" {
+		request, ok := decodeWatchRequest(payload)
+		if !ok {
+			return nil, "invalid_path"
+		}
+		value, code := s.watch(ctx, request)
+		if code != "" {
+			return nil, code
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, "internal_error"
+		}
+		return encoded, ""
+	}
+	if !strings.HasPrefix(head.Method, "fs.index.") {
 		return ExecuteContext(ctx, payload)
 	}
 	request, ok := decodeIndexRequest(payload)
