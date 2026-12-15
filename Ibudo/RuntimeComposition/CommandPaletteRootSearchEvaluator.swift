@@ -83,7 +83,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
     guard snapshot.scope?.kinds.contains(.file) == true, let root = snapshot.fileRoot,
       let mirror = snapshot.fileMirror
     else { return [] }
-    // The mirror already keeps hidden files and static noise out of palette candidates.
+    // The mirror holds every record; these flags keep hidden files and static noise out of the results.
     let query = FileSearchQuery(
       rawText: snapshot.query.rawValue, includeHidden: false, includeStaticNoise: false)
     let preparedQuery = FileSearchPolicy.PreparedQuery(query)

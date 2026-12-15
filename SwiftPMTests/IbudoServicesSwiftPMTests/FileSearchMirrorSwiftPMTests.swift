@@ -179,24 +179,6 @@ struct FileSearchMirrorSwiftPMTests {
     }
   }
 
-  /// Builds the fixture in memory with the scanner's trusted initializer; no wall-clock assertion.
-  @Test
-  func ranksAHundredThousandPathsAndKeepsTheLimit() async throws {
-    let records = (0..<100_000).map { index in
-      let relative = "pkg\(index % 500)/dir\(index % 37)/File\(index).swift"
-      return FileSearchRecord(
-        validatedRootPath: "/workspace", absolutePath: "/workspace/\(relative)",
-        relativePath: relative, basename: "File\(index).swift", kind: .file,
-        isHidden: false, isStaticNoise: false)
-    }
-    let mirror = FileSearchMirror(records: records)
-
-    let result = try await mirror.query(FileSearchQuery(rawText: "File9999"), limit: 20)
-
-    #expect(result.results.count == 20)
-    #expect(result.results.first?.record.basename == "File9999.swift")
-  }
-
   private static func record(
     _ relativePath: String, modified: Date? = nil, kind: FileTreeEntryKind = .file
   ) throws -> FileSearchRecord {

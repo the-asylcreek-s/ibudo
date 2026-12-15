@@ -223,7 +223,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       forwardedNvimPayload: searchesSSH ? nil : graph.tools.nvimFilePayload(in: captured),
       separatelyRankedFiles: remoteSection?.rows ?? [], scope: scope)
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
-      isCurrent(), index.map({ graph.files.tree.searchRevision == $0.revision }) ?? true,
+      isCurrent(),
+      paletteSessionID == nil || index.map({ graph.files.tree.searchRevision == $0.revision }) ?? true,
       CommandPaletteGitBranchInput.searchIsCurrent(
         branchInput, CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured))
     else { return .stale }

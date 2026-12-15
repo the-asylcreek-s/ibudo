@@ -629,9 +629,8 @@ extension ForwardedFilesTree: FileSearchIndexHost {
     if let target { watchRootForSearch(target) }
   }
 
-  func markIndexStale() {
-    if let summary = searchStatus.completedSummary { searchStatus = .stale(summary) }
-  }
+  /// The root index exists only after a request, so it is always wanted and never marks stale.
+  func markIndexStale() {}
 
   func startRebuild() -> Task<Void, Never>? { startOwnerScan(markingStale: false) }
 

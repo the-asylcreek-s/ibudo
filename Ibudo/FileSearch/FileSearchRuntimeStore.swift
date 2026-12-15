@@ -856,10 +856,20 @@ extension FileSearchRuntimeStore {
     }
 
     func rebuildStale() -> Task<Void, Never>? {
-      guard let store, store.selectedWorkspaceTabID == tabID, store.isLocalWorkspaceDisplayed,
+      guard let store, store.selectedWorkspaceTabID == tabID,
         let model = store.models[tabID], let current = model.rootIdentity,
         let nextRoot = model.nextIndexRoot()
       else { return nil }
+      guard store.isLocalWorkspaceDisplayed else {
+        // Redisplay replays the change, as it does for changes that arrive while hidden.
+        if let scope = try? LocalFileWatchScope.treeRoot(
+          workspaceID: current.workspaceID, workspaceTabID: tabID, rootPath: current.rootPath,
+          sourcePaneContentID: current.sourcePaneContentID)
+        {
+          store.deferredWatchChange = (scope, "watch")
+        }
+        return nil
+      }
       store.retained.markStale(root: current)
       let preservePublishedIndex =
         store.snapshotReconciler.isSearchableStatus(model.status) || model.recordCount > 0

@@ -147,6 +147,38 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(onscreenScans, ["/workspace"])
   }
 
+  func testPacedWatchChangeHeldByHiddenLocalWorkspaceReplaysOnceOnRedisplay() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(root: rootContext, status: .idle)
+    await harness.suspendRebuild(rootPath: "/workspace")
+    let store = harness.store()
+    store.watchRebuildMinimumCooldown = .zero
+    defer { store.stop() }
+    await store.reconcileAndRequestIndex(
+      context: actionContext(), fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+    await harness.waitForScanStartCount(1)
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/workspace",
+      sourcePaneContentID: "pane-1")
+    store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
+    store.setLocalWorkspaceDisplayed(false)
+    await harness.releaseRebuild(rootPath: "/workspace")
+    await harness.waitForTraceName("file.search.index_completed")
+    await harness.settle(store)
+    let hiddenScans = await harness.scanStartRootPaths()
+    XCTAssertEqual(hiddenScans.count, 1)
+    // Lets the paced follow-up run while hidden; a late run would only weaken this test.
+    try await Task.sleep(nanoseconds: 50_000_000)
+
+    store.setLocalWorkspaceDisplayed(true)
+    await harness.waitForScanStartCount(2)
+    await harness.settle(store)
+    let redisplayedScans = await harness.scanStartRootPaths()
+    XCTAssertEqual(redisplayedScans.count, 2)
+  }
+
   func testWatcherEventForActiveMatchingRootMarksStaleAndEnqueuesRebuild() async throws {
     let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 40_000_000)
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
