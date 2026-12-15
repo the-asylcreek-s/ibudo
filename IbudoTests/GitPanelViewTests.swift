@@ -829,6 +829,16 @@ final class GitPanelViewTests: XCTestCase {
     }
   }
 
+  func testUnavailableStateHidesLeftoverDiffFailure() {
+    let model = GitPanelModel(
+      state: .unavailable(GitFocusedRepoUnavailableState(reason: .remoteGitUnavailable)),
+      transient: GitPanelTransientState(workingTreeRefreshPhase: .failed)
+    )
+
+    XCTAssertEqual(model.statusTitle, "Remote Git unavailable")
+    XCTAssertNil(model.workingTreeRefreshMessage)
+  }
+
   func testResolvingStateKeepsControlsWithoutASnapshot() throws {
     let model = GitPanelModel(
       state: .resolving(target: target(localCWD: fixtureRepoRoot + "/Sources"))

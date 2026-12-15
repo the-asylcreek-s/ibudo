@@ -158,7 +158,13 @@ struct GitPanelModel: Equatable, Sendable {
     hasPendingFileOperations = !transient.pendingRowOperations.isEmpty
     isBulkOperationPending = transient.isBulkOperationPending
     isRetargeting = transient.isRetargeting
-    workingTreeRefreshPhase = transient.workingTreeRefreshPhase
+    switch state {
+    case .resolved, .refreshFailed:
+      workingTreeRefreshPhase = transient.workingTreeRefreshPhase
+    case .resolving, .unavailable:
+      // The status already says why there is no diff; a leftover phase would add a stray line.
+      workingTreeRefreshPhase = .idle
+    }
     historyRefreshPhase = transient.historyRefreshPhase
     stashRefreshPhase = transient.stashRefreshPhase
     diffScope = transient.diffScope
