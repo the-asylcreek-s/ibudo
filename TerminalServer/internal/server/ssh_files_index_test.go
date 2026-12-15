@@ -83,19 +83,26 @@ func TestSSHFilesIndexOpensPagesAndRefreshesThroughTheHelper(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "src", "new.go"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	refreshed := sshIndexCall(t, h, "ssh.files.index.refresh", map[string]any{"root": root, "indexGeneration": open.Generation, "cursor": open.Cursor})
-	var refresh struct {
-		Reset   bool `json:"reset"`
-		Upserts []struct {
-			Path string `json:"p"`
-		} `json:"upserts"`
-	}
-	if refreshed.Error != nil || json.Unmarshal(refreshed.Result, &refresh) != nil || refresh.Reset {
-		t.Fatalf("refresh %+v %s", refreshed.Error, refreshed.Result)
-	}
+	// A helper that watches the root serves what its watch has fed, which takes a moment after the write;
+	// one that does not scans the root on each refresh.
 	var paths []string
-	for _, upsert := range refresh.Upserts {
-		paths = append(paths, upsert.Path)
+	cursor := open.Cursor
+	for deadline := time.Now().Add(20 * time.Second); !slices.Contains(paths, "src/new.go") && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		refreshed := sshIndexCall(t, h, "ssh.files.index.refresh", map[string]any{"root": root, "indexGeneration": open.Generation, "cursor": cursor})
+		var refresh struct {
+			Cursor  uint64 `json:"cursor"`
+			Reset   bool   `json:"reset"`
+			Upserts []struct {
+				Path string `json:"p"`
+			} `json:"upserts"`
+		}
+		if refreshed.Error != nil || json.Unmarshal(refreshed.Result, &refresh) != nil || refresh.Reset {
+			t.Fatalf("refresh %+v %s", refreshed.Error, refreshed.Result)
+		}
+		cursor = refresh.Cursor
+		for _, upsert := range refresh.Upserts {
+			paths = append(paths, upsert.Path)
+		}
 	}
 	if !slices.Contains(paths, "src/new.go") {
 		t.Fatalf("upserts %q", paths)
