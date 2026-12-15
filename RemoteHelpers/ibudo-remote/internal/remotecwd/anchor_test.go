@@ -295,6 +295,11 @@ func TestForegroundReadsRecordAndKernelOnly(t *testing.T) {
 	if _, err := store.foreground(anchorLocator); !errors.Is(err, ErrNoForeground) {
 		t.Fatalf("empty group: %v", err)
 	}
+	store.groupMembers = func(int) ([]procinfo.Info, error) { return nil, errors.New("group changed while reading") }
+	if _, err := store.foreground(anchorLocator); err == nil || ForegroundErrorCode(err) != "foreground_unavailable" {
+		t.Fatalf("failed group read: %v", err)
+	}
+	store.groupMembers = kernel.members
 	anchor.TPGID = 0
 	kernel.set(anchor)
 	if _, err := store.foreground(anchorLocator); !errors.Is(err, ErrNoForeground) {

@@ -202,9 +202,10 @@ func (store *anchorStore) foreground(locator string) (procinfo.Info, error) {
 	if anchor.TTY == 0 || anchor.TPGID <= 0 {
 		return procinfo.Info{}, ErrNoForeground
 	}
+	// A failed read says nothing about the foreground, so it must not report "shell is foreground".
 	members, err := store.groupMembers(anchor.TPGID)
 	if err != nil {
-		return procinfo.Info{}, errors.Join(ErrNoForeground, err)
+		return procinfo.Info{}, err
 	}
 	selected, ok := selectForeground(members, anchor.TPGID, anchor.TTY)
 	if !ok {
