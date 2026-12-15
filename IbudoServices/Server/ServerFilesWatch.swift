@@ -3,7 +3,13 @@ import IbudoCore
 
 public struct ServerFilesWatchSource: LocalFileWatchSource {
   public let service: ServerFilesService
-  public init(service: ServerFilesService) { self.service = service }
+  /// The pause after a round that reported a change, so a build storm's events reach the
+  /// client in a few batches instead of one poll per FSEvents flush.
+  let changePacing: Duration
+  public init(service: ServerFilesService, changePacing: Duration = .milliseconds(250)) {
+    self.service = service
+    self.changePacing = changePacing
+  }
 
   public func stream(for scope: LocalFileWatchScope) async -> AsyncStream<LocalFileWatchSourceItem>
   {
@@ -50,10 +56,11 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
               let root = scope.watchRootPath
               let prefix = root == "/" ? root : root + "/"
               let absolutePath: (String) -> String = { $0 == "." ? root : prefix + $0 }
-              continuation.yield(.rawEvent(
-                scope: scope, kind: .directoryChanges,
-                changedPaths: directories.map(absolutePath),
-                invalidatedDirectories: (change.invalidatedDirectories ?? []).map(absolutePath)))
+              continuation.yield(
+                .rawEvent(
+                  scope: scope, kind: .directoryChanges,
+                  changedPaths: directories.map(absolutePath),
+                  invalidatedDirectories: (change.invalidatedDirectories ?? []).map(absolutePath)))
             } else if change.changed || (after == 0 && (!isPreviewScope || reconnectPending)) {
               let path: String
               switch scope {
@@ -64,6 +71,9 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
             }
             reconnectPending = false
             after = change.after
+            if change.changed, changePacing > .zero {
+              try? await Task.sleep(for: changePacing)
+            }
           } catch {
             guard !Task.isCancelled else { break }
             continuation.yield(

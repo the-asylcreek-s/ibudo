@@ -239,7 +239,7 @@ final class ServerGitServiceTests: XCTestCase {
     let repositoryID = try XCTUnwrap(bindings.first).repositoryID
     for (scope, expected) in [(GitRepositoryWatchScope.metadata, "metadata"), (.all, nil)] {
       let before = await transport.counts().watchScopes.count
-      let subscription = await service.startWatching(repositoryID, scope: scope)
+      let subscription = await service.startWatching(repositoryID, scope: scope, changePacing: .zero)
       while await transport.counts().watchScopes.count < before + 2 { await Task.yield() }
       subscription.stop()
       let sent = await transport.counts().watchScopes.dropFirst(before).prefix(2)

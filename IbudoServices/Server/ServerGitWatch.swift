@@ -21,12 +21,12 @@ extension ServerGitService {
 
   public func startWatching(
     _ repositoryID: GitRepositoryID, scope: GitRepositoryWatchScope = .all,
-    retryDelay: Duration = .seconds(2)
+    retryDelay: Duration = .seconds(2), changePacing: Duration = .milliseconds(250)
   ) async -> any GitRepositoryWatchSubscription {
     let opened: OpenWatch?
     do {
       opened = try await openWatch(repositoryID, scope: scope)
-    } catch where Self.watchCanRecover(error) {
+    } catch  where Self.watchCanRecover(error) {
       // A lost reply or a restarted server says nothing about the repository,
       // and nothing starts a failed watch again, so the task below keeps trying.
       opened = nil
@@ -60,11 +60,16 @@ extension ServerGitService {
           }
           let next = try await watch(current.binding, after: current.cursor, scope: scope)
           completedPollSinceOpen = true
-          for signal in Self.signals(for: next, after: current.cursor) {
+          let signals = Self.signals(for: next, after: current.cursor)
+          for signal in signals {
             continuation.yield(.signal(signal))
           }
           open = (current.binding, next.after ?? [])
-        } catch where Self.watchCanRecover(error) && !Task.isCancelled {
+          // A build storm reaches the client in a few batches instead of one poll per flush.
+          if !signals.isEmpty, changePacing > .zero {
+            try await Task.sleep(for: changePacing)
+          }
+        } catch  where Self.watchCanRecover(error) && !Task.isCancelled {
           if case ServerServiceError.staleIdentity = error, let open {
             invalidate(open.binding.identity)
           }

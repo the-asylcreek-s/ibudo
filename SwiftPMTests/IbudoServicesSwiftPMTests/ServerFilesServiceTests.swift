@@ -114,7 +114,7 @@ final class ServerFilesServiceTests: XCTestCase {
     for directories: [String]? in [nil, [], [".", "Expanded"]] {
       let service = ServerFilesService(
         client: ServerServiceClient(transport: Transport(watchedDirectories: directories)))
-      let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service))
+      let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service, changePacing: .zero))
         .startWatching(scope)
       defer { subscription.stop() }
       var items = subscription.items.makeAsyncIterator()
@@ -133,7 +133,7 @@ final class ServerFilesServiceTests: XCTestCase {
       workspaceID: "workspace", workspaceTabID: "tab", rootPath: "/owner", sourcePaneContentID: "pane")
     let transport = Transport()
     let service = ServerFilesService(client: ServerServiceClient(transport: transport))
-    let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service))
+    let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service, changePacing: .zero))
       .startWatching(scope)
     defer { subscription.stop() }
     var items = subscription.items.makeAsyncIterator()
