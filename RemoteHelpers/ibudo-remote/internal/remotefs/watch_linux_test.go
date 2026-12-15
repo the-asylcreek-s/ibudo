@@ -158,10 +158,13 @@ func TestInotifyForgetsADirectoryThatLeftTheTree(t *testing.T) {
 	outside := t.TempDir()
 	budget := &watchBudget{max: 10}
 	n, _ := startedInotify(t, root, budget)
-	if err := os.Mkdir(filepath.Join(root, "moved"), 0o700); err != nil {
-		t.Fatal(err)
+	// "moved-on" shares a prefix with "moved" and stays; "moved/deep/er" goes with its parent.
+	for _, rel := range []string{"moved/deep/er", "moved-on"} {
+		if err := os.MkdirAll(filepath.Join(root, rel), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, rel := range []string{"", "moved"} {
+	for _, rel := range []string{"", "moved", "moved/deep", "moved/deep/er", "moved-on"} {
 		if err := n.watch(rel); err != nil {
 			t.Fatal(err)
 		}
@@ -169,7 +172,13 @@ func TestInotifyForgetsADirectoryThatLeftTheTree(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "moved"), filepath.Join(outside, "moved")); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the orphaned watch to be released", func() bool { return budget.inUse() == 1 })
+	eventually(t, "the orphaned watches to be released", func() bool { return budget.inUse() == 2 })
+	n.mu.Lock()
+	_, siblingKept := n.byRel["moved-on"]
+	n.mu.Unlock()
+	if !siblingKept {
+		t.Fatal("a directory whose name only starts like the moved one keeps its watch")
+	}
 }
 
 func TestInotifyRenamedDirectoryKeepsItsWatchUnderTheNewPath(t *testing.T) {

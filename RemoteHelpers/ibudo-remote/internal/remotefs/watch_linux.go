@@ -180,12 +180,25 @@ func (n *inotifier) forgetUnlessPresent(wd int, rel string) {
 	if _, err := os.Lstat(filepath.Join(n.root, rel)); err == nil {
 		return
 	}
-	n.forget(wd, rel, true)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.forgetLocked(wd, rel, true)
+	// Everything below it left too (no event says so), unless a rescan already gave it a new path.
+	below := rel + string(filepath.Separator)
+	for descendant, path := range n.byWD {
+		if strings.HasPrefix(path, below) {
+			n.forgetLocked(descendant, path, true)
+		}
+	}
 }
 
 func (n *inotifier) forget(wd int, rel string, remove bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.forgetLocked(wd, rel, remove)
+}
+
+func (n *inotifier) forgetLocked(wd int, rel string, remove bool) {
 	if n.closed || n.byWD[wd] != rel {
 		return
 	}
