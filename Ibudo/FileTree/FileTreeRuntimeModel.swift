@@ -139,7 +139,7 @@ final class FileTreeRuntimeModel {
 
   /// A remote read can come back refused because focus moved to the same folder's preview or diff
   /// before the retarget ran. The retarget then asks for those listings again.
-  private var hasRemoteUnavailableListing: Bool {
+  var hasRemoteUnavailableListing: Bool {
     guard state.rootContext?.isRemote == true else { return false }
     return state.refreshFailures.values.contains(.unavailable(.remoteUnavailable))
       || state.directoryStates.contains { path, directoryState in
