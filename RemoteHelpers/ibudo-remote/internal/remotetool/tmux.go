@@ -57,12 +57,16 @@ func tmuxOutputForServer(serverPID int, args ...string) (string, error) {
 	if err != nil {
 		return "", errors.New("tool_unavailable")
 	}
-	return commandOutput(executable, append([]string{"-u"}, args...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return runOutput(toolpath.TmuxCommand(ctx, executable, args...))
 }
 func commandOutput(binary string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, binary, args...)
+	return runOutput(exec.CommandContext(ctx, binary, args...))
+}
+func runOutput(command *exec.Cmd) (string, error) {
 	var output boundedOutput
 	command.Stdout = &output
 	command.Stderr = io.Discard
@@ -225,11 +229,8 @@ func tmuxClientPID(socket, client string) (int, error) {
 	return pid, nil
 }
 func tmuxContext(client string) (Request, error) {
-	socket, err := tmuxOutput("display-message", "-p", "#{socket_path}")
-	if err != nil {
-		return Request{}, err
-	}
-	return tmuxContextAt(socket, client)
+	// The tmux client no longer inherits TMUX, so name the server's socket explicitly.
+	return tmuxContextAt(strings.Split(os.Getenv("TMUX"), ",")[0], client)
 }
 func tmuxContextAt(socket, client string) (Request, error) {
 	if !validPath(socket) {
