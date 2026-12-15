@@ -33,30 +33,51 @@ pty.spawn(sys.argv[1:], read)`
 // Lab is one tmux server with a session called main running sleep.
 type Lab struct {
 	t      *testing.T
-	Dir    string // private temporary directory holding the socket
+	Dir    string // private temporary directory holding the socket; "" for a labelled lab
 	Socket string
 	Bin    string
+	server []string // how clients name the server: -S socket, or -L label
 }
 
 // New starts a server, or skips the test when tmux or python3 is missing.
 func New(t *testing.T) *Lab {
 	t.Helper()
-	bin, python := tools()
-	if bin == "" || python == "" {
-		t.Skip("tmux or python3 unavailable")
-	}
+	bin := requireTools(t)
 	// Unix socket paths are short on macOS, so the directory is in /tmp rather than TMPDIR.
 	dir, err := os.MkdirTemp("/tmp", "ibt-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	lab := &Lab{t: t, Dir: dir, Socket: filepath.Join(dir, "s"), Bin: bin}
-	t.Cleanup(func() {
-		_ = exec.Command(bin, "-S", lab.Socket, "kill-server").Run()
-		os.RemoveAll(dir)
-	})
-	lab.Tmux("-f", "/dev/null", "new-session", "-d", "-s", "main", "sleep 300")
+	socket := filepath.Join(dir, "s")
+	lab := &Lab{t: t, Dir: dir, Socket: socket, Bin: bin, server: []string{"-S", socket}}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return lab.start()
+}
+
+// NewLabelled starts a server under a unique -L label in tmux's default socket directory, so
+// its clients name it the way a plain tmux does: by label, with no socket path in their argv.
+func NewLabelled(t *testing.T) *Lab {
+	t.Helper()
+	bin := requireTools(t)
+	label := "ibt-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	lab := &Lab{t: t, Bin: bin, server: []string{"-L", label}}
+	lab.start()
+	lab.Socket = lab.Tmux("display-message", "-p", "#{socket_path}")
 	return lab
+}
+
+func requireTools(t *testing.T) string {
+	bin, python := tools()
+	if bin == "" || python == "" {
+		t.Skip("tmux or python3 unavailable")
+	}
+	return bin
+}
+
+func (l *Lab) start() *Lab {
+	l.t.Cleanup(func() { _ = exec.Command(l.Bin, append(l.server, "kill-server")...).Run() })
+	l.Tmux("-f", "/dev/null", "new-session", "-d", "-s", "main", "sleep 300")
+	return l
 }
 
 // Env is the environment for tmux clients: the test's own without a surrounding $TMUX.
@@ -73,7 +94,7 @@ func Env() []string {
 // Tmux runs a tmux command against the lab's server and returns its trimmed output.
 func (l *Lab) Tmux(args ...string) string {
 	l.t.Helper()
-	cmd := exec.Command(l.Bin, append([]string{"-u", "-S", l.Socket}, args...)...)
+	cmd := exec.Command(l.Bin, append(append([]string{"-u"}, l.server...), args...)...)
 	cmd.Env = Env()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -122,7 +143,7 @@ func (l *Lab) Attach(session string) *Client {
 	for _, row := range l.humanClients() {
 		known[row[1]] = true
 	}
-	cmd := exec.Command(python, "-c", ptySpawn, l.Bin, "-S", l.Socket, "attach-session", "-t", session)
+	cmd := exec.Command(python, append(append([]string{"-c", ptySpawn, l.Bin}, l.server...), "attach-session", "-t", session)...)
 	cmd.Env = Env()
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -161,7 +182,7 @@ func (l *Lab) ControlClients() []int {
 }
 
 func (l *Lab) clients(control string) [][]string {
-	cmd := exec.Command(l.Bin, "-u", "-S", l.Socket, "list-clients", "-F", "#{client_control_mode} #{client_pid} #{client_tty}")
+	cmd := exec.Command(l.Bin, append(append([]string{"-u"}, l.server...), "list-clients", "-F", "#{client_control_mode} #{client_pid} #{client_tty}")...)
 	cmd.Env = Env()
 	out, _ := cmd.Output()
 	var rows [][]string

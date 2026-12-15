@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -349,7 +348,7 @@ func resolveTmuxClient(ctx context.Context, member foreground.Process) (tmuxClie
 		}
 	}
 	var hits []tmuxClient
-	for _, socket := range tmuxSocketCandidates(argv, env, os.Geteuid(), runtime.GOOS) {
+	for _, socket := range tmuxSocketCandidates(argv, env, os.Geteuid()) {
 		if checkTmuxSocket(socket) != nil {
 			continue
 		}
@@ -367,8 +366,11 @@ func resolveTmuxClient(ctx context.Context, member foreground.Process) (tmuxClie
 			}
 			clientPID, e1 := strconv.Atoi(f[0])
 			serverPID, e2 := strconv.Atoi(f[3])
-			if e1 == nil && e2 == nil && clientPID == member.PID {
-				hits = append(hits, tmuxClient{socket: socket, binary: binary, session: f[4], tty: f[1], serverPID: serverPID})
+			hit := tmuxClient{socket: socket, binary: binary, session: f[4], tty: f[1], serverPID: serverPID}
+			// Two candidate paths can name one socket ($TMUX holds the resolved path, the label /tmp).
+			same := func(other tmuxClient) bool { return other.serverPID == hit.serverPID && other.tty == hit.tty }
+			if e1 == nil && e2 == nil && clientPID == member.PID && !slices.ContainsFunc(hits, same) {
+				hits = append(hits, hit)
 			}
 		}
 	}
@@ -394,7 +396,7 @@ func checkTmuxSocket(path string) error {
 
 // tmuxSocketCandidates lists the sockets a tmux client with this argv and environment could be
 // attached to. -S and -L win over $TMUX; a relative -S names no socket we can vouch for.
-func tmuxSocketCandidates(argv, env []string, euid int, goos string) []string {
+func tmuxSocketCandidates(argv, env []string, euid int) []string {
 	var path, label string
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
@@ -434,17 +436,11 @@ func tmuxSocketCandidates(argv, env []string, euid int, goos string) []string {
 		}
 	}
 	labelled := func(label string) {
-		tmp := environment("TMUX_TMPDIR")
-		directories := []string{tmp}
-		if tmp == "" {
-			directories = []string{"/tmp"}
-			if goos == "darwin" {
-				directories = append(directories, "/private/tmp")
-			}
+		directory := environment("TMUX_TMPDIR")
+		if directory == "" {
+			directory = "/tmp"
 		}
-		for _, directory := range directories {
-			add(filepath.Join(directory, "tmux-"+strconv.Itoa(euid), label))
-		}
+		add(filepath.Join(directory, "tmux-"+strconv.Itoa(euid), label))
 	}
 	switch {
 	case path != "":

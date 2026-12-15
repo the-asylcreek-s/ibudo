@@ -34,25 +34,23 @@ func TestTmuxSocketCandidates(t *testing.T) {
 		name string
 		argv []string
 		env  []string
-		goos string
 		want []string
 	}{
-		{"absolute -S", []string{"tmux", "-S", "/run/t.sock", "attach"}, nil, "linux", []string{"/run/t.sock"}},
-		{"-S glued to the flag", []string{"tmux", "-S/run/t.sock"}, nil, "linux", []string{"/run/t.sock"}},
-		{"-S is cleaned", []string{"tmux", "-S", "/run/x/../t.sock"}, nil, "linux", []string{"/run/t.sock"}},
-		{"relative -S is dropped", []string{"tmux", "-S", "rel.sock", "attach"}, []string{"TMUX=/tmp/tmux-501/default,1,0"}, "linux", nil},
-		{"-S wins over -L and $TMUX", []string{"tmux", "-L", "x", "-S", "/s"}, []string{"TMUX=/tmp/other,1,0"}, "linux", []string{"/s"}},
-		{"-L label", []string{"tmux", "-L", "work", "attach"}, nil, "linux", []string{"/tmp/tmux-501/work"}},
-		{"-L label on darwin also tries /private/tmp", []string{"tmux", "-L", "work"}, nil, "darwin", []string{"/tmp/tmux-501/work", "/private/tmp/tmux-501/work"}},
-		{"-L wins over $TMUX", []string{"tmux", "-L", "work"}, []string{"TMUX=/tmp/other,1,0"}, "linux", []string{"/tmp/tmux-501/work"}},
-		{"TMUX_TMPDIR", []string{"tmux", "-L", "work"}, []string{"TMUX_TMPDIR=/var/t"}, "darwin", []string{"/var/t/tmux-501/work"}},
-		{"flags before the command", []string{"tmux", "-2u", "-f", "/dev/null", "-L", "a", "new"}, nil, "linux", []string{"/tmp/tmux-501/a"}},
-		{"flags after the command belong to it", []string{"tmux", "attach", "-L", "a"}, nil, "linux", []string{"/tmp/tmux-501/default"}},
-		{"$TMUX then the default label", []string{"tmux", "attach"}, []string{"TMUX=/tmp/tmux-501/main,123,0"}, "linux", []string{"/tmp/tmux-501/main", "/tmp/tmux-501/default"}},
-		{"default label", []string{"tmux"}, nil, "linux", []string{"/tmp/tmux-501/default"}},
-		{"relative $TMUX is dropped", []string{"tmux"}, []string{"TMUX=rel,1,0"}, "linux", []string{"/tmp/tmux-501/default"}},
+		{"absolute -S", []string{"tmux", "-S", "/run/t.sock", "attach"}, nil, []string{"/run/t.sock"}},
+		{"-S glued to the flag", []string{"tmux", "-S/run/t.sock"}, nil, []string{"/run/t.sock"}},
+		{"-S is cleaned", []string{"tmux", "-S", "/run/x/../t.sock"}, nil, []string{"/run/t.sock"}},
+		{"relative -S is dropped", []string{"tmux", "-S", "rel.sock", "attach"}, []string{"TMUX=/tmp/tmux-501/default,1,0"}, nil},
+		{"-S wins over -L and $TMUX", []string{"tmux", "-L", "x", "-S", "/s"}, []string{"TMUX=/tmp/other,1,0"}, []string{"/s"}},
+		{"-L label", []string{"tmux", "-L", "work", "attach"}, nil, []string{"/tmp/tmux-501/work"}},
+		{"-L wins over $TMUX", []string{"tmux", "-L", "work"}, []string{"TMUX=/tmp/other,1,0"}, []string{"/tmp/tmux-501/work"}},
+		{"TMUX_TMPDIR", []string{"tmux", "-L", "work"}, []string{"TMUX_TMPDIR=/var/t"}, []string{"/var/t/tmux-501/work"}},
+		{"flags before the command", []string{"tmux", "-2u", "-f", "/dev/null", "-L", "a", "new"}, nil, []string{"/tmp/tmux-501/a"}},
+		{"flags after the command belong to it", []string{"tmux", "attach", "-L", "a"}, nil, []string{"/tmp/tmux-501/default"}},
+		{"$TMUX then the default label", []string{"tmux", "attach"}, []string{"TMUX=/tmp/tmux-501/main,123,0"}, []string{"/tmp/tmux-501/main", "/tmp/tmux-501/default"}},
+		{"default label", []string{"tmux"}, nil, []string{"/tmp/tmux-501/default"}},
+		{"relative $TMUX is dropped", []string{"tmux"}, []string{"TMUX=rel,1,0"}, []string{"/tmp/tmux-501/default"}},
 	} {
-		if got := tmuxSocketCandidates(test.argv, test.env, 501, test.goos); !slices.Equal(got, test.want) {
+		if got := tmuxSocketCandidates(test.argv, test.env, 501); !slices.Equal(got, test.want) {
 			t.Errorf("%s: got %q, want %q", test.name, got, test.want)
 		}
 	}
@@ -164,6 +162,21 @@ func TestResolveTmuxClient(t *testing.T) {
 	check(reattached, "main")
 	check(sameSession, "main")
 	check(otherSession, "other")
+}
+
+// A plain tmux, or one given only -L, names no socket path: the discoverer must find it in tmux's
+// default directory, which on macOS is reachable as both /tmp and /private/tmp.
+func TestResolveTmuxClientByLabel(t *testing.T) {
+	t.Parallel()
+	lab := tmuxtest.NewLabelled(t)
+	client := lab.Attach("main")
+	got, err := resolveTmuxClient(context.Background(), member(t, client.PID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.tty != client.TTY || got.serverPID != lab.ServerPID() {
+		t.Fatalf("resolved %+v for client %+v", got, client)
+	}
 }
 
 const impostorEnvironment = "IBUDO_TEST_IMPOSTOR"
