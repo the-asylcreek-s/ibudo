@@ -5,7 +5,7 @@ import XCTest
 @testable import IbudoServices
 
 final class ServerFilesPagesTests: XCTestCase {
-  /// Serves `files.list` / `files.search` with `pages` stored pages. Like the server, it frees the
+  /// Serves `files.list` / `files.index.open` with `pages` stored pages. Like the server, it frees the
   /// token once the last page is served, so any page asked for afterwards fails.
   private actor Transport: ServerServiceTransport {
     let pages: Int
@@ -35,10 +35,10 @@ final class ServerFilesPagesTests: XCTestCase {
         value = ["hostname": "h", "home": "/root", "os": "darwin", "methods": []] as [String: Any]
       case "files.list":
         value = ["entries": [], "limited": false, "token": "t", "pages": pages] as [String: Any]
-      case "files.search":
+      case "files.index.open":
         value = [
-          "token": "t", "pages": pages,
-          "summary": ["skipped": 0, "limited": 0, "depth": 1, "elapsed": 1, "reasons": []],
+          "generation": "g", "cursor": 1, "token": "t", "pages": pages, "total": pages,
+          "limited": [], "watching": true, "skipped": 0, "depth": 1, "elapsed": 1,
         ] as [String: Any]
       case "files.page":
         let page = (service["payload"] as! [String: Any])["page"] as! Int
@@ -50,7 +50,10 @@ final class ServerFilesPagesTests: XCTestCase {
         served.append(page)
         onServed?(page)
         value = [
-          ["name": "p\(page)", "path": "/root/p\(page)", "kind": "file", "size": 1]
+          [
+            "name": "p\(page)", "path": "/root/p\(page)", "kind": "file", "size": 1,
+            "p": "p\(page)", "k": "file", "s": 1,
+          ] as [String: Any]
         ]
       default: throw ServerServiceError.unsupported
       }
@@ -159,6 +162,7 @@ final class ServerFilesPagesTests: XCTestCase {
     XCTAssertEqual(result.records.count, 20)
     XCTAssertEqual(result.records.map(\.absolutePath), (0..<20).map { "/root/p\($0)" })
     guard case .ready = result.status else { return XCTFail("Not ready") }
+    XCTAssertEqual(result.feed, FileSearchIndexFeedToken(generation: "g", cursor: 1))
   }
 
   func testCancelledSearchStopsIssuingPages() async throws {

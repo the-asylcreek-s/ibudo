@@ -14,11 +14,33 @@ public struct FileSearchMirrorResult: Equatable, Sendable {
   }
 }
 
+/// What changed under a root since the mirror's last update: records to add or replace, and the
+/// relative paths of records to drop.
+public struct FileSearchDelta: Sendable, Equatable {
+  public var upserts: [FileSearchRecord]
+  public var removedRelativePaths: [String]
+
+  public init(upserts: [FileSearchRecord] = [], removedRelativePaths: [String] = []) {
+    self.upserts = upserts
+    self.removedRelativePaths = removedRelativePaths
+  }
+
+  public var isEmpty: Bool { upserts.isEmpty && removedRelativePaths.isEmpty }
+}
+
+public struct FileSearchMirrorUpdate: Sendable, Equatable {
+  public let revision: Int
+  public let recordCount: Int
+}
+
 /// The records of one search root, held and ranked off the main actor. Local and forwarded
-/// workspaces both fill it; callers observe `replace`'s revision number, never the records.
+/// workspaces both fill it; callers observe the revision number of `replace` and `apply`, never
+/// the records.
 /// A query runs on the actor, so it delays later calls: it checks for cancellation as it scores.
 public actor FileSearchMirror {
   private var records: [FileSearchRecord]
+  /// Where each record sits, built by the first delta and kept after: `replace` drops it.
+  private var positions: [String: Int]?
   private var revision: Int
   private let hooks: QueryHooks
 
@@ -38,8 +60,42 @@ public actor FileSearchMirror {
   @discardableResult
   public func replace(records: [FileSearchRecord]) -> Int {
     self.records = records
+    positions = nil
     revision += 1
     return revision
+  }
+
+  /// Adds, replaces and drops records in place. An empty delta changes nothing, not the revision.
+  @discardableResult
+  public func apply(delta: FileSearchDelta) -> FileSearchMirrorUpdate {
+    guard !delta.isEmpty else {
+      return FileSearchMirrorUpdate(revision: revision, recordCount: records.count)
+    }
+    var positions =
+      positions
+      ?? Dictionary(
+        records.enumerated().map { ($1.relativePath, $0) }, uniquingKeysWith: { _, last in last })
+    self.positions = nil  // so the mutations below do not copy the table
+    for path in delta.removedRelativePaths {
+      guard let index = positions.removeValue(forKey: path) else { continue }
+      let last = records.count - 1
+      if index != last {
+        records[index] = records[last]
+        positions[records[index].relativePath] = index
+      }
+      records.removeLast()
+    }
+    for record in delta.upserts {
+      if let index = positions[record.relativePath] {
+        records[index] = record
+      } else {
+        positions[record.relativePath] = records.count
+        records.append(record)
+      }
+    }
+    self.positions = positions
+    revision += 1
+    return FileSearchMirrorUpdate(revision: revision, recordCount: records.count)
   }
 
   /// `filesOnly` drops folders, for callers that open files.

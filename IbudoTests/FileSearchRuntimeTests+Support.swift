@@ -135,6 +135,10 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   var rebuildResults: [String: LocalFileSearchIndexResult] = [:]
   var searchResults: [String: FileSearchMirrorResult] = [:]
   var throwingSearchRoots: Set<String> = []
+  /// Set both to give the rebuilt index a change feed: the token the snapshot continues from, and
+  /// what each poll of the feed answers.
+  var rebuildFeed: FileSearchIndexFeedToken?
+  var feedChanges: FileSearchRuntimeFeedFetcher?
   private let scanDelayNanoseconds: UInt64
   private let searchDelayNanoseconds: UInt64
   private let lock = NSLock()
@@ -164,6 +168,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   func store(
     searchMirror: FileSearchRuntimeCachedSearcher? = nil
   ) -> FileSearchRuntimeStore {
+    let feedChanges = feedChanges
     let store = FileSearchRuntimeStore(
       rebuildIndex: { [self] request in
         noteActivity()
@@ -199,9 +204,11 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
             summary: FileSearchIndexSummary(indexedCount: 1),
             resultState: .ready,
             executedOnMainThread: false
-          )
+          ),
+          feed: rebuildFeed
         )
       },
+      feedChanges: feedChanges,
       searchMirror: searchMirror ?? { [self] mirror, root, query, limit in
         noteActivity()
         defer { noteActivity() }
@@ -268,7 +275,6 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         return lock.withLock { storedSnapshots[rootContext.rootPath] }
       }
     )
-    store.watchRebuildMinimumCooldown = .milliseconds(10)
     return store
   }
 
@@ -478,7 +484,8 @@ func actionContext(
   workspaceTabID: WorkspaceTabID = "tab-1",
   paneContentID: PaneContentID = "pane-1",
   localCWD: String = "/workspace",
-  remote: Bool = false
+  remote: Bool = false,
+  activePanelMode: PanelModeID? = .files
 ) -> ActionContextSnapshot {
   let terminalContext = ResolvedTerminalContextSnapshot(
     workspaceID: "workspace-1",
@@ -504,7 +511,7 @@ func actionContext(
       id: paneContentID, index: 0, kind: remote ? .sshTerminal : .terminal, title: "Terminal",
       resolvedTerminalContext: terminalContext),
     lastTerminalLikePane: pane,
-    activePanelMode: .files
+    activePanelMode: activePanelMode
   )
 }
 

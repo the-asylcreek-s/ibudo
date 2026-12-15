@@ -141,27 +141,26 @@ final class ServerFilesServiceTests: XCTestCase {
 
 final class ServerFilesSearchRecordTests: XCTestCase {
   private func record(_ path: String, root: String = "/repo") throws -> FileSearchRecord {
-    try ServerFilesService.searchRecord(
-      path: path, kind: "file", size: 3, modified: 1, root: root, generation: .initial)
+    try ServerFilesService.indexRecord(
+      relativePath: path, kind: "file", size: 3, modified: 1, root: root, generation: .initial)
   }
 
-  func testACleanOwnerPathBuildsTheSameRecordAsTheValidatingInit() throws {
-    for path in ["/repo/a.txt", "/repo/src/App.swift", "/repo/.hidden/x", "/repo/node_modules/p/i.js"] {
+  func testACleanRelativePathBuildsTheSameRecordAsTheValidatingInit() throws {
+    for path in ["a.txt", "src/App.swift", ".hidden/x", "node_modules/p/i.js"] {
       let expected = try FileSearchRecord(
-        rootPath: "/repo", absolutePath: path, kind: .file, byteSize: 3,
+        rootPath: "/repo", absolutePath: "/repo/" + path, kind: .file, byteSize: 3,
         modificationDate: Date(timeIntervalSince1970: 1))
       XCTAssertEqual(try record(path), expected, path)
     }
     let atRoot = try FileSearchRecord(
       rootPath: "/", absolutePath: "/etc/hosts", kind: .file, byteSize: 3,
       modificationDate: Date(timeIntervalSince1970: 1))
-    XCTAssertEqual(try record("/etc/hosts", root: "/"), atRoot)
+    XCTAssertEqual(try record("etc/hosts", root: "/"), atRoot)
   }
 
   func testAPathThatIsNotCleanIsStillValidated() throws {
-    XCTAssertThrowsError(try record("/other/a.txt"))
-    XCTAssertThrowsError(try record("/repo/../escape.txt"))
+    XCTAssertThrowsError(try record("../escape.txt"))
     // The validating init normalizes this one, so the record is the clean path's.
-    XCTAssertEqual(try record("/repo/src/./a.txt").relativePath, "src/a.txt")
+    XCTAssertEqual(try record("src/./a.txt").relativePath, "src/a.txt")
   }
 }

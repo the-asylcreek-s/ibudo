@@ -34,6 +34,7 @@ type IndexRegistry struct {
 	idleTTL    time.Duration
 	backoffMin time.Duration
 	backoffMax time.Duration
+	sleep      func(context.Context, time.Duration) // tests record or skip the waits; nil sleeps for real
 	checkEvery time.Duration
 	options    filesystem.IndexOptions
 	// home is where an index is built once and not watched. Empty means the user's home folder.
@@ -95,6 +96,9 @@ type IndexOpening struct {
 // The root is refused when it is the whole disk. The home folder is scanned once, within the
 // usual caps, and not kept or watched: its churn is not worth a stream.
 func (r *IndexRegistry) Open(ctx context.Context, root string, exclusions []string) (IndexOpening, string) {
+	if code := contextCode(ctx); code != "" {
+		return IndexOpening{}, code
+	}
 	_, path, err := filesystem.Resolve(root, root)
 	if err != nil {
 		return IndexOpening{}, ResolveCode(err)
@@ -108,6 +112,9 @@ func (r *IndexRegistry) Open(ctx context.Context, root string, exclusions []stri
 			return IndexOpening{}, code
 		}
 		if err := index.Build(ctx); err != nil {
+			if code := contextCode(ctx); code != "" {
+				return IndexOpening{}, code
+			}
 			return IndexOpening{}, ResolveCode(err)
 		}
 		return IndexOpening{Snapshot: index.Snapshot()}, ""
@@ -120,12 +127,23 @@ func (r *IndexRegistry) Open(ctx context.Context, root string, exclusions []stri
 	select {
 	case <-entry.ready:
 	case <-ctx.Done():
-		return IndexOpening{}, "cancelled"
+		return IndexOpening{}, contextCode(ctx)
 	}
 	if entry.failure != "" {
 		return IndexOpening{}, entry.failure
 	}
 	return IndexOpening{Snapshot: entry.index.Snapshot(), Watching: true}, ""
+}
+
+// contextCode is the error code of a request whose context ended, or "" while it is live.
+func contextCode(ctx context.Context) string {
+	switch ctx.Err() {
+	case context.Canceled:
+		return "cancelled"
+	case context.DeadlineExceeded:
+		return "timeout"
+	}
+	return ""
 }
 
 // Changes waits for what changed in the root's index after cursor, for up to watchWaitBudget. It
@@ -291,7 +309,15 @@ func (r *IndexRegistry) evictLocked(entry *indexEntry) {
 // cannot be trusted any more it starts over from a new stream, and the clients' cursors stay valid
 // because a rebuild is published as a delta. The last good snapshot serves meanwhile.
 func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
-	defer close(entry.done)
+	defer func() {
+		select {
+		case <-entry.ready:
+		default: // stopped before the first scan finished: nobody may wait for it any longer
+			entry.failure = "unavailable"
+			close(entry.ready)
+		}
+		close(entry.done)
+	}()
 	var lastRebuild time.Time
 	delay := r.backoffMin
 	for first := true; ctx.Err() == nil; first = false {
@@ -301,7 +327,8 @@ func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
 				r.fail(entry, code)
 				return
 			}
-			sleepContext(ctx, delay)
+			r.wait(ctx, delay)
+			delay = min(delay*2, r.backoffMax)
 			continue
 		}
 		cursor := stream.start()
@@ -317,7 +344,8 @@ func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
 				r.fail(entry, ResolveCode(err))
 				return
 			}
-			sleepContext(ctx, delay)
+			r.wait(ctx, delay)
+			delay = min(delay*2, r.backoffMax)
 			continue
 		}
 		if first {
@@ -333,9 +361,17 @@ func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
 		} else {
 			delay = r.backoffMin
 		}
-		sleepContext(ctx, delay)
+		r.wait(ctx, delay)
 		lastRebuild = time.Now()
 	}
+}
+
+func (r *IndexRegistry) wait(ctx context.Context, d time.Duration) {
+	if r.sleep != nil {
+		r.sleep(ctx, d)
+		return
+	}
+	sleepContext(ctx, d)
 }
 
 // fail ends an entry whose first scan failed, and forgets it so the next request tries again.
@@ -367,6 +403,9 @@ func (r *IndexRegistry) follow(ctx context.Context, entry *indexEntry, stream *i
 			entry.index.Apply(ctx, changes)
 		}
 		cursor = head
+		if entry.index.RefillNeeded() {
+			return // deletions made room for what the record cap turned away
+		}
 		// The global excludes file lives outside the root, so no event reports it.
 		if entry.index.GlobalExcludesChanged() {
 			return
@@ -404,13 +443,13 @@ func (p *watchPool) openStream(path string) (*indexStream, string) {
 
 // start is the cursor to take before scanning: every event after it is replayed to the scan's
 // result. A pooled stream may have been running for a while; what it logged earlier the scan sees.
-func (s *indexStream) start() uint64 { return s.w.head() }
+// A cursor is a position in the log, not an event id: see eventLog.position.
+func (s *indexStream) start() uint64 { return s.w.followPosition() }
 
-// read returns the events after the cursor and the channel that closes at the next one, together.
-// rescan says the log has a hole.
+// read returns the events after the cursor, the cursor that continues from them, and the channel
+// that closes at the next event, together. rescan says the log has a hole.
 func (s *indexStream) read(after uint64) (events []WatchEvent, head uint64, rescan bool, wake <-chan struct{}) {
-	result, wake := s.w.read(view{events: true}, after)
-	return result.Events, result.After, result.Rescan, wake
+	return s.w.follow(after)
 }
 
 func (s *indexStream) close() { s.pool.release(s.w) }

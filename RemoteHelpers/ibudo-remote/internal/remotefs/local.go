@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 )
 
 // Local operations follow contained symlinks, unlike the managed SSH protocol.
@@ -96,148 +95,36 @@ func LocalList(rootPath, path string, showHidden, showNoise bool) ([]LocalEntry,
 	return entries, len(children) == 32001, ""
 }
 
-type LocalSearchRecord struct {
-	Path     string  `json:"path"`
-	Kind     string  `json:"kind"`
-	Size     int64   `json:"size"`
-	Modified float64 `json:"modified"`
-}
-type LocalSearchResult struct {
-	Records []LocalSearchRecord `json:"records"`
-	Skipped int                 `json:"skipped"`
-	Limited int                 `json:"limited"`
-	Depth   int                 `json:"depth"`
-	Elapsed int64               `json:"elapsed"`
-	Reasons []string            `json:"reasons"`
-}
-
-func LocalSearch(ctx context.Context, path string, count, depth, milliseconds int) (LocalSearchResult, string) {
-	result := LocalSearchResult{Records: []LocalSearchRecord{}, Reasons: []string{}}
-	canonical, _, err := LocalPath(path, path)
-	if err != nil {
-		return result, errorCode(err)
-	}
-	root, err := os.OpenRoot(canonical)
-	if err != nil {
-		return result, errorCode(err)
-	}
-	defer root.Close()
-	started := time.Now()
-	reasons := map[string]bool{}
-	stopped := false
-	// Breadth-first: a limited index covers every top-level folder before any folder goes deep.
-	type queued struct {
-		name   string
-		level  int
-		ignore *ignoreStack
-	}
-	global := globalIgnoreSet()
-	queue := []queued{{".", 0, containingIgnoreStack(canonical, global)}}
-	scan := func(entry queued) error {
-		name, level, ignore := entry.name, entry.level, entry.ignore
-		f, err := openLocalDirectory(root, name)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		directory := filepath.Join(canonical, name)
-		if level > 0 && pathExists(filepath.Join(directory, ".git")) {
-			ignore = repositoryIgnoreStack(directory, global)
-		}
-		ignore = ignore.withGitignore(directory)
-		for {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if time.Since(started).Milliseconds() > int64(milliseconds) {
-				reasons["elapsedTime"] = true
-				stopped = true
-				return nil
-			}
-			children, err := f.ReadDir(64)
-			if err != nil && err != io.EOF {
-				return err
-			}
-			for _, child := range children {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if time.Since(started).Milliseconds() > int64(milliseconds) {
-					reasons["elapsedTime"] = true
-					stopped = true
-					return nil
-				}
-				if strings.HasPrefix(child.Name(), ".") || LocalNoiseName(child.Name()) {
-					result.Skipped++
-					continue
-				}
-				if level+1 > depth {
-					reasons["depth"] = true
-					result.Skipped++
-					continue
-				}
-				if len(result.Records) >= count {
-					reasons["recordCount"] = true
-					stopped = true
-					return nil
-				}
-				relative := filepath.Join(name, child.Name())
-				record, ok := searchEntry(path, relative, child.IsDir(), child.Info, ignore)
-				if !ok {
-					result.Skipped++
-					continue
-				}
-				result.Records = append(result.Records, record)
-				result.Depth = max(result.Depth, level+1)
-				if record.Kind == "directory" {
-					queue = append(queue, queued{relative, level + 1, ignore.entering(child.Name())})
-				}
-			}
-			if err == io.EOF {
-				return nil
-			}
-		}
-	}
-	for i := 0; i < len(queue) && !stopped; i++ {
-		if err := scan(queue[i]); err != nil {
-			if i == 0 || ctx.Err() != nil {
-				return result, errorCode(err)
-			}
-			result.Skipped++
-		}
-	}
-	result.Elapsed = time.Since(started).Milliseconds()
-	for _, reason := range []string{"depth", "recordCount", "elapsedTime"} {
-		if reasons[reason] {
-			result.Reasons = append(result.Reasons, reason)
-			result.Limited++
-		}
-	}
-	return result, ""
+// searchRecord is what a search keeps of one entry; Path is absolute.
+type searchRecord struct {
+	Path     string
+	Kind     string
+	Size     int64
+	Modified float64
 }
 
 // searchEntry is the record a search keeps for one directory entry, or false when it leaves the
 // entry out: ignored, unreadable, an invalid path, or a symlink that leaves base. relative is the
 // entry's path below base. Ignored names are dropped on the directory entry alone, before the
-// per-entry lstat. The LocalSearch walk and the incremental index share it.
-func searchEntry(base, relative string, isDir bool, stat func() (os.FileInfo, error), ignore *ignoreStack) (LocalSearchRecord, bool) {
+// per-entry lstat. The incremental index uses it, and so does the reference walk in the tests.
+func searchEntry(base, relative string, isDir bool, stat func() (os.FileInfo, error), ignore *ignoreStack) (searchRecord, bool) {
 	if ignore.isIgnored(filepath.Base(relative), isDir) {
-		return LocalSearchRecord{}, false
+		return searchRecord{}, false
 	}
 	info, err := stat()
 	if err != nil {
-		return LocalSearchRecord{}, false
+		return searchRecord{}, false
 	}
 	absolute := filepath.Join(base, relative)
 	if !validPath(absolute) {
-		return LocalSearchRecord{}, false
+		return searchRecord{}, false
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		if _, _, err := LocalPath(base, absolute); err != nil {
-			return LocalSearchRecord{}, false
+			return searchRecord{}, false
 		}
 	}
-	return LocalSearchRecord{absolute, metadata(info).Kind, info.Size(), float64(info.ModTime().UnixNano()) / 1e9}, true
+	return searchRecord{absolute, metadata(info).Kind, info.Size(), float64(info.ModTime().UnixNano()) / 1e9}, true
 }
 
 func LocalNoiseName(name string) bool {

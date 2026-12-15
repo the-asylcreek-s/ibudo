@@ -25,7 +25,7 @@ func TestMapIndexEvents(t *testing.T) {
 		{name: "a created file", event: WatchEvent{Flags: flagItemCreated, Path: root + "/a.go"}, want: filesystem.IndexChanges{Reconcile: []string{"a.go"}}},
 		{name: "a created directory", event: WatchEvent{Flags: created, Path: root + "/src/new"}, want: filesystem.IndexChanges{Rescan: []string{"src/new"}}},
 		{name: "a renamed directory", event: WatchEvent{Flags: flagItemRenamed | flagItemIsDir, Path: root + "/old"}, want: filesystem.IndexChanges{Rescan: []string{"old"}}},
-		{name: "a directory whose permissions changed", event: WatchEvent{Flags: flagItemInodeMeta | flagItemIsDir, Path: root + "/src"}, want: filesystem.IndexChanges{Reconcile: []string{"src"}}},
+		{name: "a directory whose permissions changed", event: WatchEvent{Flags: flagItemInodeMeta | flagItemIsDir, Path: root + "/src"}, want: filesystem.IndexChanges{Reconcile: []string{"src"}, Reread: []string{"src"}}},
 		{name: "the top .gitignore", event: WatchEvent{Flags: file, Path: root + "/.gitignore"}, want: filesystem.IndexChanges{Rescan: []string{""}}},
 		{name: "a nested .gitignore", event: WatchEvent{Flags: flagItemCreated, Path: root + "/pkg/inner/.gitignore"}, want: filesystem.IndexChanges{Rescan: []string{"pkg/inner"}}},
 		{name: "a .gitignore in a hidden folder", event: WatchEvent{Flags: file, Path: root + "/.cache/.gitignore"}},
@@ -47,7 +47,7 @@ func TestMapIndexEvents(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got, rebuild := mapIndexEvents([]WatchEvent{c.event}, root, c.exclusions)
-			if rebuild != c.rebuild || !slices.Equal(got.Reconcile, c.want.Reconcile) || !slices.Equal(got.Rescan, c.want.Rescan) {
+			if rebuild != c.rebuild || !slices.Equal(got.Reconcile, c.want.Reconcile) || !slices.Equal(got.Rescan, c.want.Rescan) || !slices.Equal(got.Reread, c.want.Reread) {
 				t.Fatalf("got %+v rebuild=%v, want %+v rebuild=%v", got, rebuild, c.want, c.rebuild)
 			}
 		})

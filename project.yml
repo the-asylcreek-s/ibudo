@@ -536,6 +536,7 @@ targets:
           - FileSearchMirrorHandoffTests.swift
           - FileSearchRuntimeTests.swift
           - FileSearchRuntimeTests+CacheAndPendingState.swift
+          - FileSearchRuntimeTests+IndexFeed.swift
           - FileSearchRuntimeTests+IndexLifecycle.swift
           - FileSearchRuntimeTests+LazyIndex.swift
           - FileSearchRuntimeTests+ResetAndActions.swift
@@ -938,6 +939,7 @@ targets:
       - IbudoTests/FileSearchMirrorHandoffTests.swift
       - IbudoTests/FileSearchRuntimeTests.swift
       - IbudoTests/FileSearchRuntimeTests+CacheAndPendingState.swift
+      - IbudoTests/FileSearchRuntimeTests+IndexFeed.swift
       - IbudoTests/FileSearchRuntimeTests+IndexLifecycle.swift
       - IbudoTests/FileSearchRuntimeTests+LazyIndex.swift
       - IbudoTests/FileSearchRuntimeTests+ResetAndActions.swift

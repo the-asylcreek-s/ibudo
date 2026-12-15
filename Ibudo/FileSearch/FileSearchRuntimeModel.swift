@@ -41,6 +41,9 @@ final class FileSearchRuntimeModel {
   private(set) var mirrorRevision = 0
   @ObservationIgnored let mirror = FileSearchMirror()
   @ObservationIgnored private var mirrorSync: Task<Void, Never>?
+  /// Counts the snapshots handed to the mirror, so a delta that a newer snapshot overtook leaves the
+  /// counts alone.
+  @ObservationIgnored private var mirrorSnapshotCount = 0
   private(set) var query = FileSearchQuery(rawText: "")
   private(set) var results: [FileSearchResult] = []
   private(set) var hasAcceptedQueryPresentation = false
@@ -237,6 +240,32 @@ final class FileSearchRuntimeModel {
     return true
   }
 
+  /// Applies the server's changes to the published index. False when the root is not the active one
+  /// or holds no index yet, so a late delta never fills a snapshot that has not landed.
+  func applyDelta(
+    _ delta: FileSearchDelta, limited: Set<FileSearchLimitReason>, scope root: FileSearchRootIdentity
+  ) -> Bool {
+    guard let rootIdentity, hasSameActiveScope(rootIdentity, root), isRootActive, !isClosed else {
+      return false
+    }
+    switch status {
+    case .ready, .limited, .stale: break
+    default: return false
+    }
+    let previous = mirrorSync
+    let mirror = mirror
+    let snapshotCount = mirrorSnapshotCount
+    mirrorSync = Task { [weak self] in
+      await previous?.value
+      let update = await mirror.apply(delta: delta)
+      guard let self, snapshotCount == mirrorSnapshotCount else { return }
+      recordCount = update.recordCount
+      mirrorRevision = update.revision
+      status = status.updated(recordCount: update.recordCount, limited: limited)
+    }
+    return true
+  }
+
   func nextIndexRoot() -> FileSearchRootIdentity? {
     guard let current = rootIdentity else { return nil }
     return try? FileSearchRootIdentity(
@@ -366,6 +395,7 @@ final class FileSearchRuntimeModel {
   private func scheduleMirrorReplace(_ records: [FileSearchRecord]) {
     let previous = mirrorSync
     let mirror = mirror
+    mirrorSnapshotCount += 1
     mirrorSync = Task { [weak self] in
       await previous?.value
       let revision = await mirror.replace(records: records)

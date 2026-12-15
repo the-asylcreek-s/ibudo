@@ -174,6 +174,7 @@ func paths(index *Index) []string {
 }
 
 func TestIndexMatchesLocalSearch(t *testing.T) {
+	t.Parallel()
 	f := newIndexFixture(t, IndexOptions{})
 	f.write(".gitignore", "*.log\n/build-out\n!keep.log\n")
 	f.mkdir(".git")
@@ -201,8 +202,7 @@ func TestIndexMatchesLocalSearch(t *testing.T) {
 	}
 	f.build()
 
-	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(f.options.GlobalExcludes)) // LocalSearch reads the environment
-	scan, code := LocalSearch(context.Background(), f.root, 50000, 32, 5000)
+	scan, code := localSearch(context.Background(), f.root, 50000, 32, 5000, loadIgnoreSet(f.options.GlobalExcludes))
 	if code != "" {
 		t.Fatal(code)
 	}
@@ -832,5 +832,205 @@ func BenchmarkIndexSnapshot100k(b *testing.B) {
 		if got := len(index.Snapshot().Records); got != 101000 {
 			b.Fatalf("records %d", got)
 		}
+	}
+}
+
+// partlyListed returns a directory the cap cut off mid-listing: some children in, not all.
+func partlyListed(t *testing.T, index *Index) (string, *node) {
+	t.Helper()
+	var found *node
+	var foundPath string
+	var walk func(rel string, n *node)
+	walk = func(rel string, n *node) {
+		for name, child := range n.children {
+			childRel := joinRelative(rel, name)
+			if child.isDir && !child.scanned && len(child.children) > 0 && found == nil {
+				found, foundPath = child, childRel
+			}
+			if child.isDir {
+				walk(childRel, child)
+			}
+		}
+	}
+	walk("", index.top)
+	if found == nil {
+		t.Fatal("expected a directory the cap cut off mid-listing")
+	}
+	return foundPath, found
+}
+
+func TestIndexPartlyListedDirectoryStillTakesRemovalsAndUpdates(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t, IndexOptions{Limits: IndexLimits{Records: 3, Depth: 32}})
+	for _, name := range []string{"d1", "d2", "d3", "d4"} {
+		f.write("p/"+name+"/f.txt", "x")
+	}
+	f.build()
+	dir, node := partlyListed(t, f.index)
+	var names []string
+	for name := range node.children {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	// A removal under a directory the cap cut off is still a removal.
+	gone := joinRelative(dir, names[0])
+	f.remove(gone)
+	f.apply(IndexChanges{Reconcile: []string{gone}})
+	if _, ok := recordMap(f.index.Snapshot().Records)[gone]; ok {
+		t.Fatalf("%s was removed from disk but stayed in the index", gone)
+	}
+
+	// So is a rename: the old name goes, and the new one is not added to a directory that is not listed.
+	if len(names) > 1 {
+		old := joinRelative(dir, names[1])
+		renamed := joinRelative(dir, "renamed")
+		if err := os.Rename(filepath.Join(f.root, old), filepath.Join(f.root, renamed)); err != nil {
+			t.Fatal(err)
+		}
+		f.apply(IndexChanges{Rescan: []string{old, renamed}})
+		records := recordMap(f.index.Snapshot().Records)
+		if _, ok := records[old]; ok {
+			t.Fatalf("%s was renamed away but stayed in the index", old)
+		}
+		if _, ok := records[renamed]; ok {
+			t.Fatalf("%s was added to a directory that is only partly listed", renamed)
+		}
+	}
+}
+
+func TestIndexCaseOnlyRename(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t, IndexOptions{})
+	f.write("a.txt", "x")
+	f.write("Foo/inside.txt", "x")
+	f.build()
+	replica := &indexReplica{}
+	f.assertConverged(replica)
+
+	if err := os.Rename(filepath.Join(f.root, "a.txt"), filepath.Join(f.root, "tmp.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(f.root, "tmp.txt"), filepath.Join(f.root, "A.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// The watch reports both names, in either order.
+	f.apply(IndexChanges{Reconcile: []string{"A.txt", "a.txt"}})
+	f.assertConverged(replica)
+	if err := os.Rename(filepath.Join(f.root, "A.txt"), filepath.Join(f.root, "tmp.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(f.root, "tmp.txt"), filepath.Join(f.root, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	f.apply(IndexChanges{Reconcile: []string{"a.txt", "A.txt"}})
+	f.assertConverged(replica)
+
+	if err := os.Rename(filepath.Join(f.root, "Foo"), filepath.Join(f.root, "tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(f.root, "tmp"), filepath.Join(f.root, "foo")); err != nil {
+		t.Fatal(err)
+	}
+	f.apply(IndexChanges{Rescan: []string{"Foo", "foo"}})
+	f.assertConverged(replica)
+}
+
+func TestIndexDirectoryUnreadableWhenCreated(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	f := newIndexFixture(t, IndexOptions{})
+	f.write("keep.txt", "x")
+	f.build()
+	replica := &indexReplica{}
+	f.assertConverged(replica)
+
+	f.write("d/inside.txt", "x")
+	if err := os.Chmod(filepath.Join(f.root, "d"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(f.root, "d"), 0o700) })
+	f.apply(IndexChanges{Rescan: []string{"d"}}) // created while unreadable
+	if _, ok := recordMap(f.index.Snapshot().Records)["d/inside.txt"]; ok {
+		t.Fatal("an unreadable directory should list nothing")
+	}
+	if err := os.Chmod(filepath.Join(f.root, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.apply(IndexChanges{Reconcile: []string{"d"}, Reread: []string{"d"}}) // the permission change is all the watch reports
+	f.assertConverged(replica)
+	if _, ok := replica.records["d/inside.txt"]; !ok {
+		t.Fatal("the directory's contents never appeared")
+	}
+}
+
+func TestIndexRecordCapReasonClearsOnceARebuildFillsTheRoom(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t, IndexOptions{Limits: IndexLimits{Records: 10, Depth: 32}})
+	for i := 0; i < 15; i++ {
+		f.write(fmt.Sprintf("f%02d.txt", i), "x")
+	}
+	f.build()
+	if got := f.index.Snapshot().Limited; !slices.Equal(got, []string{"recordCount"}) || f.index.RefillNeeded() {
+		t.Fatalf("limited %v, refill %v", got, f.index.RefillNeeded())
+	}
+	// Deleting files does not make the index complete: the ones the cap turned away are missing.
+	for i := 0; i < 15; i++ {
+		rel := fmt.Sprintf("f%02d.txt", i)
+		if _, kept := recordMap(f.index.Snapshot().Records)[rel]; kept {
+			f.remove(rel)
+			f.apply(IndexChanges{Reconcile: []string{rel}})
+		}
+	}
+	if !f.index.RefillNeeded() {
+		t.Fatalf("an index with room again, after being cut off, should ask for a rebuild: %d records", len(f.index.Snapshot().Records))
+	}
+	if err := f.index.Rebuild(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := f.index.Snapshot()
+	if len(snapshot.Records) != 5 || len(snapshot.Limited) != 0 || f.index.RefillNeeded() {
+		t.Fatalf("after the rebuild: %d records, limited %v", len(snapshot.Records), snapshot.Limited)
+	}
+}
+
+// A directory listing cached earlier in a batch must not hide a file created after it was read.
+func TestIndexCaseCheckReadsAgainBeforeDenyingAFile(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t, IndexOptions{})
+	f.write("d/a.txt", "x")
+	f.build()
+	if _, err := os.Lstat(filepath.Join(f.root, "d", "A.TXT")); err != nil {
+		t.Skip("the volume tells names apart by case")
+	}
+	cache := newApplyCache(IndexChanges{})
+	cache.names["d"] = map[string]bool{"a.txt": true} // read before b.txt existed
+	f.write("d/b.txt", "x")
+	info, err := os.Lstat(filepath.Join(f.root, "d", "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache.batchFolded["d/b.txt"] = 2 // as if the batch also named D/B.txt
+	if f.index.spelledOtherwise("d/b.txt", "d", f.index.lookup("d"), info, cache) {
+		t.Fatal("a file created after the cached listing was refused")
+	}
+}
+
+// The directory listing is only worth reading when a differently cased sibling is known.
+func TestIndexCaseCheckSkipsTheListingWithoutACasedSibling(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t, IndexOptions{})
+	f.write("d/a.txt", "x")
+	f.build()
+	f.write("d/b.txt", "x")
+	info, err := os.Lstat(filepath.Join(f.root, "d", "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := newApplyCache(IndexChanges{Reconcile: []string{"d/b.txt"}})
+	if f.index.spelledOtherwise("d/b.txt", "d", f.index.lookup("d"), info, cache) || len(cache.names) != 0 {
+		t.Fatalf("a file with no cased sibling read the listing: %v", cache.names)
 	}
 }

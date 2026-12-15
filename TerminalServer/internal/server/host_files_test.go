@@ -16,7 +16,7 @@ import (
 	"ibudo-terminal-server/internal/hostapi"
 )
 
-func TestHostFilesSearchReportsContextErrors(t *testing.T) {
+func TestHostFilesIndexOpenReportsContextErrors(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "file.txt"), nil, 0600); err != nil {
@@ -24,7 +24,7 @@ func TestHostFilesSearchReportsContextErrors(t *testing.T) {
 	}
 	owner := hostapi.Identity{ServerID: "owner", Epoch: "epoch"}
 	h := &hostServices{identity: owner}
-	payload, err := json.Marshal(map[string]any{"root": root, "count": 10000, "depth": 32, "milliseconds": 5000})
+	payload, err := json.Marshal(map[string]any{"root": root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,9 +44,9 @@ func TestHostFilesSearchReportsContextErrors(t *testing.T) {
 			if ctx.Err() != want.err {
 				t.Fatal(ctx.Err())
 			}
-			reply := h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: want.code, Identity: &owner, Method: "files.search", Payload: payload})
+			reply := h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: want.code, Identity: &owner, Method: "files.index.open", Payload: payload})
 			if reply.Error == nil || reply.Error.Code != want.code {
-				t.Errorf("with %v, files.search returned %+v, want %s", ctx.Err(), reply.Error, want.code)
+				t.Errorf("with %v, files.index.open returned %+v, want %s", ctx.Err(), reply.Error, want.code)
 			}
 		})
 	}
@@ -150,13 +150,13 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 			cursor = next
 		}
 	}
-	search, err := json.Marshal(map[string]any{"root": watched, "count": 10000, "depth": 32, "milliseconds": 5000})
+	search, err := json.Marshal(map[string]any{"root": watched})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	reply := h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: "search", Identity: &h.identity, Method: "files.search", Payload: search})
+	reply := h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: "search", Identity: &h.identity, Method: "files.index.open", Payload: search})
 	if reply.Error == nil {
 		t.Fatal("cancelled search succeeded")
 	}
@@ -248,7 +248,7 @@ func TestHostFilesReadContainedSymlinkAndRevision(t *testing.T) {
 		t.Fatalf("escape: %s", code)
 	}
 }
-func TestHostFilesListingAndSearchBounds(t *testing.T) {
+func TestHostFilesListingBounds(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	for i := 0; i < 2100; i++ {
@@ -280,25 +280,6 @@ func TestHostFilesListingAndSearchBounds(t *testing.T) {
 	}
 	if len(listing.Entries) != 2100 {
 		t.Fatalf("entries %d", len(listing.Entries))
-	}
-	data, code = filesCall(t, "files.search", map[string]any{"root": root, "count": 12, "depth": 32, "milliseconds": 5000})
-	if code != "" {
-		t.Fatal(code)
-	}
-	var index struct {
-		Token   string
-		Pages   int
-		Summary struct{ Reasons []string }
-	}
-	_ = json.Unmarshal(data, &index)
-	if index.Pages != 1 || len(index.Summary.Reasons) != 1 || index.Summary.Reasons[0] != "recordCount" {
-		t.Fatalf("%s", data)
-	}
-	data, code = filesCall(t, "files.page", map[string]any{"root": root, "token": index.Token, "page": 0})
-	var records []any
-	_ = json.Unmarshal(data, &records)
-	if code != "" || len(records) != 12 {
-		t.Fatalf("page %s %s", code, data)
 	}
 }
 

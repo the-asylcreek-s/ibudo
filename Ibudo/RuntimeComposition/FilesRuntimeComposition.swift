@@ -108,6 +108,7 @@ enum FilesRuntimeComposition {
     let previewTree = inputs.previewTree
     let fileSearchRuntimeStore = FileSearchRuntimeStore(
       rebuildIndex: inputs.services.index,
+      feedChanges: inputs.services.indexChanges,
       searchMirror: inputs.runtimeSearcher,
       recordActivity: { [activityEventStore] draft in
         try? activityEventStore.submit(draft)
@@ -134,10 +135,7 @@ enum FilesRuntimeComposition {
         fileTreeRuntimeStore.model(for: tree.workspaceTabID)?.invalidateDirectoryListings(for: event)
       },
       treeEventConsumed: { [fileSearchRuntimeStore] scope, event in
-        fileSearchRuntimeStore.markActiveRootStaleAndRebuild(
-          scope: scope,
-          reason: event.kind.rawValue
-        )
+        fileSearchRuntimeStore.noteActiveRootChange(scope: scope)
       },
       watchStarted: { [filePreviewRuntimeStore] scope in
         guard case .previewPane(let preview) = scope else { return }

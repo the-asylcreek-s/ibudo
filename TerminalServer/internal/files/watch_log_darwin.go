@@ -2,6 +2,7 @@ package files
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -29,6 +30,9 @@ type eventLog struct {
 	maxEntries, maxBytes int
 	// floor is the highest id evicted: a cursor below it has missed events.
 	floor, head uint64
+	// evicted counts the entries dropped from the front, so entry i of the slice is the
+	// (evicted+i+1)th ever logged. A reader that follows by position needs no help from the ids.
+	evicted uint64
 	// poisoned is sticky: after it, every reader is told to rescan.
 	poisoned bool
 }
@@ -55,8 +59,24 @@ func (l *eventLog) add(event WatchEvent) {
 		l.entries[0] = WatchEvent{} // let the path go
 		l.entries = l.entries[1:]
 		l.bytes -= len(evicted.Path)
+		l.evicted++
 		l.floor = max(l.floor, evicted.ID)
 	}
+}
+
+// position is how many events have been logged: a follower's cursor, which says where in the
+// arrival order it stands. FSEvents does not deliver its ids in order (events of one directory come
+// together, with ids that can be lower than a neighbour's that came before), so an id cursor would
+// skip events a later batch brings.
+func (l *eventLog) position() uint64 { return l.evicted + uint64(len(l.entries)) }
+
+// since returns the events logged after the position, in arrival order. rescan says the log cannot
+// answer: it is poisoned, or the follower is behind the oldest entry kept.
+func (l *eventLog) since(position uint64) (events []WatchEvent, rescan bool) {
+	if l.poisoned || position < l.evicted {
+		return nil, true
+	}
+	return slices.Clone(l.entries[min(position-l.evicted, uint64(len(l.entries))):]), false
 }
 
 // view is what one reader cares about.

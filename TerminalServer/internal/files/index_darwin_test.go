@@ -148,6 +148,7 @@ func (r *replica) difference() string {
 func (r *replica) has(path string) bool { _, ok := r.records[path]; return ok }
 
 func TestIndexRegistryServesASnapshotThenDeltas(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	root := watchRoot(t)
 	write(t, root, "a.txt", "1")
@@ -175,6 +176,7 @@ func TestIndexRegistryServesASnapshotThenDeltas(t *testing.T) {
 }
 
 func TestIndexRegistryFolderRename(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	root := watchRoot(t)
 	for i := 0; i < 300; i++ {
@@ -194,6 +196,7 @@ func TestIndexRegistryFolderRename(t *testing.T) {
 }
 
 func TestIndexRegistryGitignoreEdit(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	root := watchRoot(t)
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
@@ -219,6 +222,7 @@ func TestIndexRegistryGitignoreEdit(t *testing.T) {
 }
 
 func TestIndexRegistryLinkedWorktree(t *testing.T) {
+	t.Parallel()
 	git, err := exec.LookPath("xcrun")
 	if err != nil {
 		t.Skip("no xcrun")
@@ -267,6 +271,7 @@ func TestIndexRegistryLinkedWorktree(t *testing.T) {
 }
 
 func TestIndexRegistryCheckoutStorm(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	root := watchRoot(t)
 	write(t, root, "keep.txt", "x")
@@ -290,6 +295,7 @@ func TestIndexRegistryCheckoutStorm(t *testing.T) {
 // A poisoned log (overflow, dropped events) rebuilds on a new stream, serves the last snapshot
 // meanwhile, and keeps clients' cursors valid.
 func TestIndexRegistryRebuildsAfterOverflow(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	r.backoffMin, r.backoffMax = 300*time.Millisecond, 300*time.Millisecond
 	root := watchRoot(t)
@@ -319,6 +325,7 @@ func TestIndexRegistryRebuildsAfterOverflow(t *testing.T) {
 }
 
 func TestIndexRegistryGlobalExcludesChange(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	root := watchRoot(t)
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
@@ -340,6 +347,7 @@ func TestIndexRegistryGlobalExcludesChange(t *testing.T) {
 }
 
 func TestIndexRegistryIgnoresExcludedDirectories(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	root := watchRoot(t)
 	state := filepath.Join(root, "state")
@@ -372,6 +380,7 @@ func TestIndexRegistryIgnoresExcludedDirectories(t *testing.T) {
 }
 
 func TestIndexRegistryRestartAndUnknownCursorsReset(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	root := watchRoot(t)
 	write(t, root, "a.txt", "x")
@@ -402,6 +411,7 @@ func TestIndexRegistryRestartAndUnknownCursorsReset(t *testing.T) {
 }
 
 func TestIndexRegistryRefusesBroadRoots(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	if _, code := r.Open(context.Background(), "/", nil); code != "too_broad" {
 		t.Fatalf("/ gave %q", code)
@@ -424,6 +434,7 @@ func TestIndexRegistryRefusesBroadRoots(t *testing.T) {
 }
 
 func TestIndexRegistryEvictsLeastRecentlyUsedRoot(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	r.maxRoots = 2
 	roots := []string{watchRoot(t), watchRoot(t), watchRoot(t)}
@@ -460,6 +471,7 @@ func streamRefs(p *watchPool, path string) int {
 
 // The index holds a stream while it lives, and gives it back after the idle TTL.
 func TestIndexRegistryHoldsAndReleasesItsPoolStream(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	r.idleTTL = 60 * time.Millisecond
 	r.pool.idleTTL = 40 * time.Millisecond
@@ -491,6 +503,7 @@ func TestIndexRegistryHoldsAndReleasesItsPoolStream(t *testing.T) {
 
 // Held streams never block the pool from stopping idle ones, such as a git or tree watch's.
 func TestIndexRegistryStreamsDoNotStarveIdleWatches(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	r.pool.maxStreams = 2
 	indexed, watched, another := watchRoot(t), watchRoot(t), watchRoot(t)
@@ -514,6 +527,7 @@ func TestIndexRegistryStreamsDoNotStarveIdleWatches(t *testing.T) {
 }
 
 func TestIndexRegistryOpensOneBuildForConcurrentRequests(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	root := watchRoot(t)
 	for i := 0; i < 200; i++ {
@@ -545,6 +559,7 @@ func TestIndexRegistryOpensOneBuildForConcurrentRequests(t *testing.T) {
 }
 
 func TestIndexRegistryClosePendingPollsReset(t *testing.T) {
+	t.Parallel()
 	r := newTestRegistry(t)
 	root := watchRoot(t)
 	rep := newReplica(t, r, root)
@@ -553,7 +568,11 @@ func TestIndexRegistryClosePendingPollsReset(t *testing.T) {
 		delta, _ := r.Changes(context.Background(), root, rep.generation, rep.cursor)
 		done <- delta
 	}()
-	time.Sleep(100 * time.Millisecond)
+	waitForPool(t, "the poll to hold the index", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.entries[root] != nil && r.entries[root].refs == 1
+	})
 	r.Close()
 	select {
 	case delta := <-done:
@@ -562,5 +581,122 @@ func TestIndexRegistryClosePendingPollsReset(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("a pending poll outlived Close")
+	}
+}
+
+// Eviction or Close may cancel an entry before its goroutine has scanned anything; a request
+// waiting for that scan must be answered, not left hanging.
+func TestIndexRegistryOpenReturnsWhenStoppedBeforeTheFirstScan(t *testing.T) {
+	t.Parallel()
+	r := newTestRegistry(t)
+	root := watchRoot(t)
+	index, code := filesystem.NewIndex(root, r.options)
+	if code != "" {
+		t.Fatal(code)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	entry := &indexEntry{root: root, diskRoot: root, index: index, ready: make(chan struct{}), cancel: cancel, done: make(chan struct{})}
+	r.mu.Lock()
+	r.entries[root] = entry
+	r.mu.Unlock()
+	go r.run(ctx, entry)
+	answered := make(chan string, 1)
+	go func() {
+		_, code := r.Open(context.Background(), root, nil)
+		answered <- code
+	}()
+	select {
+	case code := <-answered:
+		if code != "unavailable" {
+			t.Fatalf("code %q", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Open never returned")
+	}
+}
+
+// A root that is gone fails every rebuild; the retries must slow down instead of repeating at the
+// shortest delay until the idle TTL.
+func TestIndexRegistryBacksOffWhileTheRootIsGone(t *testing.T) {
+	t.Parallel()
+	r := newTestRegistry(t)
+	r.backoffMin, r.backoffMax = 20*time.Millisecond, 160*time.Millisecond
+	delays := make(chan time.Duration, 64)
+	r.sleep = func(ctx context.Context, d time.Duration) {
+		select {
+		case delays <- d:
+		default:
+		}
+		select { // a short real pause keeps the loop from spinning
+		case <-ctx.Done():
+		case <-time.After(time.Millisecond):
+		}
+	}
+	root := watchRoot(t)
+	write(t, root, "a.txt", "x")
+	newReplica(t, r, root)
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	var seen []time.Duration
+	deadline := time.After(10 * time.Second)
+	for len(seen) < 8 {
+		select {
+		case d := <-delays:
+			seen = append(seen, d)
+		case <-deadline:
+			t.Fatalf("only %v waits recorded", seen)
+		}
+	}
+	last := seen[len(seen)-1]
+	if last != r.backoffMax || !slices.IsSorted(seen[len(seen)-4:]) {
+		t.Fatalf("waits %v should grow to %v and stay there", seen, r.backoffMax)
+	}
+}
+
+// FSEvents does not deliver ids in order, and gives several events one id. A follower must still see
+// every event that reaches the log after its cursor.
+func TestIndexStreamSeesEveryEventWhateverItsID(t *testing.T) {
+	t.Parallel()
+	w := &watcher{log: newEventLog(100, 1<<20, 5), wake: make(chan struct{})}
+	stream := &indexStream{w: w}
+	cursor := stream.start()
+	read := func() []string {
+		events, next, rescan, _ := stream.read(cursor)
+		if rescan {
+			t.Fatal("unexpected rescan")
+		}
+		cursor = next
+		var paths []string
+		for _, event := range events {
+			paths = append(paths, event.Path)
+		}
+		return paths
+	}
+	w.apply([]WatchEvent{{ID: 900, Flags: flagItemCreated, Path: "/r/a.txt"}}, false)
+	if got := read(); !slices.Equal(got, []string{"/r/a.txt"}) {
+		t.Fatalf("first read: %v", got)
+	}
+	// Lower than an id already read, and the same as one.
+	w.apply([]WatchEvent{{ID: 40, Flags: flagItemCreated, Path: "/r/b.txt"}, {ID: 900, Flags: flagItemCreated, Path: "/r/c.txt"}}, false)
+	if got := read(); !slices.Equal(got, []string{"/r/b.txt", "/r/c.txt"}) {
+		t.Fatalf("second read: %v", got)
+	}
+	if got := read(); len(got) != 0 {
+		t.Fatalf("nothing new, but read %v", got)
+	}
+}
+
+func TestIndexStreamAsksForARescanWhenTheLogForgotEvents(t *testing.T) {
+	t.Parallel()
+	w := &watcher{log: newEventLog(2, 1<<20, 0), wake: make(chan struct{})}
+	stream := &indexStream{w: w}
+	cursor := stream.start()
+	w.apply([]WatchEvent{
+		{ID: 1, Path: "/r/a"}, {ID: 2, Path: "/r/b"}, {ID: 3, Path: "/r/c"},
+	}, false)
+	if _, _, rescan, _ := stream.read(cursor); !rescan {
+		t.Fatal("a follower that missed evicted events must rescan")
 	}
 }
