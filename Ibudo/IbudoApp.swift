@@ -368,9 +368,8 @@ struct IbudoApp: App {
         // outside the view; the tab store is not.
         if usesLocalPanels {
           return workspaceTabActionContextProjection?.selectedSidebarPresentation
-            ?? runtime?.selectedWorkspaceTabStore.selectedTab.map {
-              RightSidebarPresentationState(
-                activeMode: $0.sidebarState.activeMode, isVisible: $0.sidebarState.isVisible)
+            ?? runtime.flatMap {
+              WorkspaceTabActionContextProjection.sidebarPresentation(of: $0.selectedWorkspaceTabStore)
             }
             ?? RightSidebarPresentationState()
         }
