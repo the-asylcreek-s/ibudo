@@ -516,7 +516,7 @@ func (h *hostServices) sshFilesChannel(ctx context.Context, connectionID, genera
 	return frame, ""
 }
 
-// executeSSHFilesIndex serves the three file index methods of a connection's helper. They are direct
+// executeSSHFilesIndex serves the four file index methods of a connection's helper. They are direct
 // host methods, not ssh.exchange entries: a palette session opens and refreshes the index, and a
 // client pages the snapshot, without waiting in the exchange's eight non-cancellable slots. The
 // client sends fields, never helper JSON; the reply is the helper's reply.
@@ -546,11 +546,13 @@ func (h *hostServices) executeSSHFilesIndex(ctx context.Context, method string, 
 			return nil, "invalid_request"
 		}
 		helperRequest = map[string]any{"method": "fs.index.page", "root": request.Root, "token": request.Token, "page": *request.Page}
-	case "ssh.files.index.refresh":
+	case "ssh.files.index.refresh", "ssh.files.index.changes":
 		if request.IndexGeneration == "" || request.Cursor == nil || request.Token != "" || request.Page != nil {
 			return nil, "invalid_request"
 		}
-		helperRequest = map[string]any{"method": "fs.index.refresh", "root": request.Root, "generation": request.IndexGeneration, "cursor": *request.Cursor}
+		// changes waits for the next change of a watched root; refresh scans the root again.
+		helperMethod := map[string]string{"ssh.files.index.refresh": "fs.index.refresh", "ssh.files.index.changes": "fs.index.changes"}[method]
+		helperRequest = map[string]any{"method": helperMethod, "root": request.Root, "generation": request.IndexGeneration, "cursor": *request.Cursor}
 	default:
 		return nil, "unsupported_method"
 	}
