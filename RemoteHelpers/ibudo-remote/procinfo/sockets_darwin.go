@@ -10,7 +10,6 @@ import (
 
 // proc_info(2) flavors and struct socket_fdinfo offsets (identical on arm64 and amd64 macOS).
 const (
-	procInfoCallPIDInfo   = 2 // PROC_INFO_CALL_PIDINFO
 	procInfoCallPIDFDInfo = 3 // PROC_INFO_CALL_PIDFDINFO; 2 silently returns a 136-byte vnode_fdinfo
 	procPIDListFDs        = 1 // PROC_PIDLISTFDS
 	procPIDFDSocketInfo   = 3 // PROC_PIDFDSOCKETINFO
