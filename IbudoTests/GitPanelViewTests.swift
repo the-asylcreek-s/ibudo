@@ -801,7 +801,7 @@ final class GitPanelViewTests: XCTestCase {
       (
         .pathNotAbsolute, "Local folder unavailable", "The focused terminal folder is not absolute."
       ),
-      (.gitUnavailable, "Git unavailable", "Local Git is not available for the focused folder."),
+      (.gitUnavailable, "Git unavailable", "Git is not available for the focused folder."),
       (
         .repoUnavailable, "Repository unavailable",
         "Git context is not available for the focused folder."

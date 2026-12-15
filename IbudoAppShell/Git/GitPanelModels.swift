@@ -811,7 +811,7 @@ struct GitPanelModel: Equatable, Sendable {
     case .notARepository:
       ("No repository", "Current folder is not in a Git repository.")
     case .gitUnavailable:
-      ("Git unavailable", "Local Git is not available for the focused folder.")
+      ("Git unavailable", "Git is not available for the focused folder.")
     case .repoUnavailable, .staleResult:
       ("Repository unavailable", "Git context is not available for the focused folder.")
     case .refreshFailed:
