@@ -349,6 +349,9 @@ public final class WorkspaceTabActionContextProjection {
   public private(set) var model: WorkspaceTabStripModel
   public private(set) var workspaceSwitcherModel: WorkspaceSwitcherModel?
   public private(set) var selectedComposerProjection: WorkspaceTabComposerProjection?
+  /// Observable mirror of the selected tab's sidebar state, so toggles dispatched outside the view
+  /// (control socket, palette) reach the window.
+  public private(set) var selectedSidebarPresentation: RightSidebarPresentationState?
   public private(set) var viewMenuAvailabilityRevision = 0
   private var composerProjectionRevision = 0
   /// Lets transient pane state (such as a paste spinner) survive a surface being rebuilt.
@@ -422,6 +425,7 @@ public final class WorkspaceTabActionContextProjection {
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
     self.model = workspaceTabStore.workspaceTabStripModel()
     self.selectedComposerProjection = workspaceTabStore.selectedTabComposerProjection
+    self.selectedSidebarPresentation = Self.sidebarPresentation(of: workspaceTabStore)
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
     self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
@@ -476,6 +480,7 @@ public final class WorkspaceTabActionContextProjection {
     let initialTabStore = selectedTabStore()
     self.model = initialTabStore.workspaceTabStripModel()
     self.selectedComposerProjection = initialTabStore.selectedTabComposerProjection
+    self.selectedSidebarPresentation = Self.sidebarPresentation(of: initialTabStore)
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
     self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
@@ -702,6 +707,13 @@ public final class WorkspaceTabActionContextProjection {
     refreshModels(from: workspaceTabStore)
   }
 
+  static func sidebarPresentation(of store: WorkspaceTabStore) -> RightSidebarPresentationState? {
+    store.selectedTab.map {
+      RightSidebarPresentationState(
+        activeMode: $0.sidebarState.activeMode, isVisible: $0.sidebarState.isVisible)
+    }
+  }
+
   private func refreshModels(from workspaceTabStore: WorkspaceTabStore) {
     composerProjectionRevision &+= 1
     // Each assignment would invalidate its readers even for an equal value, and refresh runs after
@@ -710,6 +722,8 @@ public final class WorkspaceTabActionContextProjection {
     if model != tabStrip { model = tabStrip }
     let composer = composerProjection(for: workspaceTabStore.selectedTabID)
     if selectedComposerProjection != composer { selectedComposerProjection = composer }
+    let sidebar = Self.sidebarPresentation(of: workspaceTabStore)
+    if selectedSidebarPresentation != sidebar { selectedSidebarPresentation = sidebar }
     let switcher = workspaceSwitcherModelProvider()
     if workspaceSwitcherModel != switcher { workspaceSwitcherModel = switcher }
   }
