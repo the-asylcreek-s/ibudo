@@ -13,7 +13,8 @@ extension GitHubWorkflowCoordinator {
     else { return Self.staleAuthorityReason() }
     return Self.pullRequestRefusal(
       for: actionID, pullRequest: live,
-      forwardedWithoutLocalHead: forwardedMethods != nil && target.localHeadObjectID == nil)
+      forwardedWithoutLocalHead: usesForwardedOwner(target.localRepositoryID)
+        && target.localHeadObjectID == nil)
       ?? Self.staleAuthorityReason()
   }
 

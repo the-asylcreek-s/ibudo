@@ -51,6 +51,12 @@ extension GitHubWorkflowCoordinator {
     }
   }
 
+  /// Only repositories on the owner's own machine are resolved by the owner. SSH repositories of a
+  /// forwarded workspace resolve through this viewer's SSH sources, like a local workspace does.
+  func usesForwardedOwner(_ id: GitRepositoryID) -> Bool {
+    forwardedMethods != nil && id.endpoint == .local
+  }
+
   var supportsOwnerRecovery: Bool {
     forwardedMethods.map { ServerGitHubService.recoveryMethods.isSubset(of: $0) } ?? true
   }

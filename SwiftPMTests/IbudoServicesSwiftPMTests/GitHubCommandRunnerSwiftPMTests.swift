@@ -42,6 +42,29 @@ struct GitHubCredentialResolverSwiftPMTests {
     }
   }
 
+  @Test(arguments: [":/x", "", "rel", nil] as [String?])
+  func relativeOrMissingPathNeverRunsGHFromTheRepository(path: String?) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(
+      at: root.appendingPathComponent("rel"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    for directory in [root, root.appendingPathComponent("rel"), root.appendingPathComponent("x")] {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let gh = directory.appendingPathComponent("gh")
+      try Data("#!/bin/sh\nexit 0\n".utf8).write(to: gh)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: gh.path)
+    }
+    let executor = RecordingGitHubProcessExecutor(
+      .init(stdout: Data("fixture-token\n".utf8), stderr: Data(), exitCode: 0, timedOut: false))
+    var environment: [String: String] = [:]
+    environment["PATH"] = path
+    await #expect(throws: GitHubHTTPFailure.credentialExecutableMissing) {
+      try await GitHubCredentialResolver(executor: executor).token(
+        host: "github.com", root: root.path, environment: environment)
+    }
+    #expect(await executor.invocations.isEmpty)
+  }
+
   @Test func credentialAdapterPreservesConfigAndNeverPutsTokenInArguments() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

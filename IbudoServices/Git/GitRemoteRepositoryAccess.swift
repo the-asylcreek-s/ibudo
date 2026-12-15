@@ -30,6 +30,7 @@ public actor GitRemoteRepositoryDiscoveryBackend: GitRepositoryDiscoveryBackend 
     request.correlationID = requestID.rawValue
     let response = try await transport.performGit(
       request, receipt: captured, input: Data(), onStart: {})
+    if response.result.code == "missing_git" { throw GitRemoteTransportError.missingGit }
     guard response.result.exitCode == 0 else { throw GitRemoteTransportError.unavailable }
     return response.result.repositories?.first { $0.root == repositoryID.root }
   }
@@ -45,6 +46,7 @@ public actor GitRemoteRepositoryDiscoveryBackend: GitRepositoryDiscoveryBackend 
     request.correlationID = requestID.rawValue
     let response = try await transport.performGit(
       request, receipt: receipt, input: Data(), onStart: {})
+    if response.result.code == "missing_git" { throw GitRemoteTransportError.missingGit }
     guard response.result.exitCode == 0 else { throw GitRemoteTransportError.unavailable }
     repositories = response.result.repositories ?? []
     return repositories.map { GitRepositoryID(root: $0.root, endpoint: receipt.endpoint) }

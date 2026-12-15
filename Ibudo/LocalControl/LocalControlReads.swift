@@ -23,7 +23,6 @@ final class LocalControlReads {
   weak var gitStore: GitFocusedRepoRuntimeStore?
   var search: LocalControlPaletteSearch?
   var forwardedSearch: LocalControlForwardedSearch?
-  private let localGit = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
 
   /// A control request addresses a pane, which need not be the focused one.
   static func addressed(_ context: ActionContextSnapshot) -> ActionContextSnapshot {
@@ -37,27 +36,19 @@ final class LocalControlReads {
     guard !Self.isRemote(context) else {
       return LocalControlReadProjection.gitUnavailable(reason: "remote_git_unavailable")
     }
-    let cwd: String
-    if let gitStore {
-      switch gitStore.focusedSource(context) {
-      case .unavailable(let reason):
-        return LocalControlReadProjection.gitUnavailable(reason: reason.rawValue)
-      case .source(let source):
-        guard source.remote == nil else {
-          return LocalControlReadProjection.gitUnavailable(reason: "remote_git_unavailable")
-        }
-        cwd = source.cwd
+    guard let store = gitStore else {
+      return LocalControlReadProjection.gitUnavailable(reason: "no_terminal_context")
+    }
+    switch store.focusedSource(context) {
+    case .unavailable(let reason):
+      return LocalControlReadProjection.gitUnavailable(reason: reason.rawValue)
+    case .source(let source):
+      guard source.remote == nil else {
+        return LocalControlReadProjection.gitUnavailable(reason: "remote_git_unavailable")
       }
-    } else {
-      guard let pane = context.lastTerminalLikePane, pane.id == context.selectedPane?.id,
-        let localCWD = pane.localCWD
-      else { return LocalControlReadProjection.gitUnavailable(reason: "no_terminal_context") }
-      cwd = localCWD
     }
     let requestID = GitRequestID(UUID().uuidString)
-    if let store = gitStore,
-      let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id
-    {
+    if let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id {
       if let model = store.models[tabID], store.sourceActionContext(context, matches: model),
         let bundle = model.executionBundle, bundle.repositoryID.endpoint == .local
       {
@@ -75,12 +66,7 @@ final class LocalControlReads {
         return unavailable(execution.discovery)
       }
     }
-    let discovery = try await GitRepositoryDiscoveryService().discover(
-      in: GitRepositoryDiscoveryContext(path: cwd, endpoint: .local), requestID: requestID)
-    guard let repositoryID = discovery.selectedRepositoryID else {
-      return unavailable(discovery)
-    }
-    return try await status(repositoryID, service: localGit, requestID: requestID)
+    return LocalControlReadProjection.gitUnavailable(reason: "no_terminal_context")
   }
 
   static func isRemote(_ context: ActionContextSnapshot) -> Bool {

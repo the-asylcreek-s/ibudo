@@ -144,9 +144,6 @@ func readFailure(ctx context.Context, code string) string {
 	if ctx.Err() != nil {
 		return contextFailure(ctx)
 	}
-	if code == "credentialExecutableMissing" {
-		return "authenticationRequired"
-	}
 	return code
 }
 

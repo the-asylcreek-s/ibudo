@@ -45,14 +45,7 @@ struct GitHubRemoteURLResolver: Sendable {
       return try GitHubRepositoryID(
         host: inspection.hostname!, nameWithOwner: candidate.nameWithOwner)
     }
-    let directories = (environment["PATH"] ?? "/usr/bin:/bin").split(
-      separator: ":", omittingEmptySubsequences: false)
-    let executable = directories.map { directory in
-      (directory.hasPrefix("/")
-        ? URL(fileURLWithPath: String(directory))
-        : URL(fileURLWithPath: root).appendingPathComponent(String(directory)))
-        .appendingPathComponent("ssh")
-    }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    let executable = PathExecutableLookup.find("ssh", in: environment["PATH"] ?? "/usr/bin:/bin")
     guard let executable else { throw GitHubServiceError.repositoryUnresolved }
     var arguments = ["-G"]
     if let components = URLComponents(string: remoteURL), components.scheme == "ssh" {

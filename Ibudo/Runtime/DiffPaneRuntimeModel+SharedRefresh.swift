@@ -222,7 +222,7 @@ extension DiffPaneRuntimeModel {
     if let contract = error as? GitContractError {
       unavailable = contract.code == .remoteGitUnavailable && contract.diagnosticCode == "git_execution_unavailable"
     } else if let transport = error as? GitRemoteTransportError {
-      unavailable = transport == .unavailable || transport == .staleContext
+      unavailable = [.unavailable, .missingGit, .staleContext].contains(transport)
     } else { unavailable = false }
     guard unavailable else { return false }
     isWaitingForExecution = true

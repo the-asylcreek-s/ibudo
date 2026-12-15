@@ -130,7 +130,7 @@ extension DiffPaneRuntimeModel {
       executionInvalid = [GitErrorCode.gitUnavailable, .pathNotAbsolute, .pathMissing, .notARepository,
         .repoUnavailable, .remoteGitUnavailable, .staleResult].contains(error.code)
     } else if let error = error as? GitRemoteTransportError {
-      executionInvalid = error == .unavailable || error == .staleContext || error == .invalidRepository
+      executionInvalid = [.unavailable, .missingGit, .staleContext, .invalidRepository].contains(error)
     } else {
       executionInvalid = error is DiffPaneRuntimeError
     }
