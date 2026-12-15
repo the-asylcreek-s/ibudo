@@ -27,6 +27,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
   var snippetRequests: [String] { requests.filter { $0.hasPrefix("snippets.") } }
   private var watchRevision: UInt64 = 0
   private var searchPage: [[String: Any]] = []
+  private var indexRoot = "/"
+  private var indexCursor: UInt64 = 1
+  private var indexChangeQueue: [[String: Any]] = []
   private var watchCancelled = false
   private(set) var watchedFiles: [String] = []
   private var failFirstSearch: Bool
@@ -38,6 +41,22 @@ actor FilesOwnerFixture: ServerServiceTransport {
 
   func setToolReadsDisconnected(_ disconnected: Bool) {
     toolReadsDisconnected = disconnected
+  }
+
+  private func indexRecord(_ file: String, body: String) -> [String: Any] {
+    ["p": String(file.dropFirst(indexRoot.count + 1)), "k": "file", "s": body.utf8.count]
+  }
+
+  /// What the next `files.index.changes` poll answers: the owner's disk changed under the root.
+  func publishIndexChange(adding added: [String] = [], removing removed: [String] = [], reset: Bool = false) {
+    for path in added { files[path] = "owner" }
+    for path in removed { files[path] = nil }
+    indexCursor += 1
+    indexChangeQueue.append([
+      "generation": "gen", "cursor": indexCursor, "reset": reset,
+      "upserts": added.map { indexRecord($0, body: "owner") },
+      "removes": removed.map { String($0.dropFirst(indexRoot.count + 1)) }, "limited": [],
+    ])
   }
 
   func removeTools(for paneID: String) {
@@ -234,22 +253,25 @@ actor FilesOwnerFixture: ServerServiceTransport {
         ]
       }
       result = ["entries": entries, "limited": false, "token": "", "pages": 0]
-    case "files.search":
+    case "files.index.open":
       if failFirstSearch {
         failFirstSearch = false
         throw ServerServiceError.disconnected
       }
-      // Like the server, a scan keeps what it found; later changes need another scan.
+      indexRoot = root
+      indexChangeQueue.removeAll()
       searchPage = files.sorted { $0.key < $1.key }.compactMap { file, body in
         guard file.hasPrefix(root + "/") else { return nil }
-        return ["path": file, "kind": "file", "size": body.utf8.count]
+        return indexRecord(file, body: body)
       }
       result = [
-        "token": "search", "pages": 1,
-        "summary": [
-          "skipped": 0, "limited": 0, "depth": 1, "elapsed": 1, "reasons": [],
-        ],
+        "generation": "gen", "cursor": indexCursor, "token": "search", "pages": 1,
+        "total": searchPage.count, "limited": [], "watching": true, "skipped": 0, "depth": 1,
+        "elapsed": 1,
       ]
+    case "files.index.changes":
+      while indexChangeQueue.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+      result = indexChangeQueue.removeFirst()
     case "files.page":
       result = searchPage
     case "files.watch":

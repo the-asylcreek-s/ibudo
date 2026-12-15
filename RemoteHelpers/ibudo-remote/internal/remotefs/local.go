@@ -111,6 +111,8 @@ type LocalSearchResult struct {
 	Reasons []string            `json:"reasons"`
 }
 
+// LocalSearch walks the root once. The server no longer serves it; the incremental Index is tested
+// against it as the reference for what a fresh scan finds.
 func LocalSearch(ctx context.Context, path string, count, depth, milliseconds int) (LocalSearchResult, string) {
 	return localSearch(ctx, path, count, depth, milliseconds, globalIgnoreSet())
 }

@@ -23,8 +23,9 @@ struct FileSearchRebuildStateContext: Sendable {
   let acceptsActiveRoot: @MainActor @Sendable (FileSearchRootIdentity) -> Bool
   let markIndexing: @MainActor @Sendable (FileSearchRootIdentity) -> Void
   let applyIndexResult:
-    @MainActor @Sendable (FileSearchRootIdentity, FileSearchIndexStatus, [FileSearchRecord])
-      -> FileSearchRebuildAppliedState?
+    @MainActor @Sendable (
+      FileSearchRootIdentity, FileSearchIndexStatus, [FileSearchRecord], FileSearchIndexFeedToken?
+    ) -> FileSearchRebuildAppliedState?
   let trace: @MainActor @Sendable (String, FileSearchRootIdentity, RuntimeTraceStatus) -> Void
   let recordSuccess: @MainActor @Sendable (FileSearchRebuildOperation) -> Void
   let recordFailure: @MainActor @Sendable (FileSearchRebuildOperation, String?, String) -> Void
@@ -107,7 +108,8 @@ struct FileSearchRebuildCoordinator: Sendable {
         let appliedState = state.applyIndexResult(
           operation.root,
           result.status,
-          result.records
+          result.records,
+          result.feed
         )
       else {
         traceStaleDiscard()

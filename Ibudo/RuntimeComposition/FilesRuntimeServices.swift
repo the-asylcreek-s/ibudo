@@ -10,6 +10,8 @@ struct FilesRuntimeServices {
   let index: FileSearchRuntimeIndexer
   let watch: LocalFileWatchStarter
   let server: ServerFilesService?
+  /// Follows a built index's changes; nil where nothing reports them.
+  var indexChanges: FileSearchRuntimeFeedFetcher?
 
   static func server(_ service: ServerFilesService) -> Self {
     Self(
@@ -19,6 +21,10 @@ struct FilesRuntimeServices {
         await LocalFileWatchService(source: ServerFilesWatchSource(service: service)).startWatching(
           $0)
       },
-      server: service)
+      server: service,
+      indexChanges: { root, token in
+        try await service.indexChanges(
+          rootPath: root.rootPath, token: token, generation: root.indexGeneration)
+      })
   }
 }

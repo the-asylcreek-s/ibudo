@@ -97,6 +97,9 @@ type IndexOpening struct {
 // The root is refused when it is the whole disk. The home folder is scanned once, within the
 // usual caps, and not kept or watched: its churn is not worth a stream.
 func (r *IndexRegistry) Open(ctx context.Context, root string, exclusions []string) (IndexOpening, string) {
+	if code := contextCode(ctx); code != "" {
+		return IndexOpening{}, code
+	}
 	_, path, err := filesystem.Resolve(root, root)
 	if err != nil {
 		return IndexOpening{}, ResolveCode(err)
@@ -110,6 +113,9 @@ func (r *IndexRegistry) Open(ctx context.Context, root string, exclusions []stri
 			return IndexOpening{}, code
 		}
 		if err := index.Build(ctx); err != nil {
+			if code := contextCode(ctx); code != "" {
+				return IndexOpening{}, code
+			}
 			return IndexOpening{}, ResolveCode(err)
 		}
 		return IndexOpening{Snapshot: index.Snapshot()}, ""
@@ -122,12 +128,23 @@ func (r *IndexRegistry) Open(ctx context.Context, root string, exclusions []stri
 	select {
 	case <-entry.ready:
 	case <-ctx.Done():
-		return IndexOpening{}, "cancelled"
+		return IndexOpening{}, contextCode(ctx)
 	}
 	if entry.failure != "" {
 		return IndexOpening{}, entry.failure
 	}
 	return IndexOpening{Snapshot: entry.index.Snapshot(), Watching: true}, ""
+}
+
+// contextCode is the error code of a request whose context ended, or "" while it is live.
+func contextCode(ctx context.Context) string {
+	switch ctx.Err() {
+	case context.Canceled:
+		return "cancelled"
+	case context.DeadlineExceeded:
+		return "timeout"
+	}
+	return ""
 }
 
 // Changes waits for what changed in the root's index after cursor, for up to watchWaitBudget. It

@@ -517,17 +517,10 @@ final class IbudoRuntime {
     fileWatchRefreshCoordinator.scheduleReconcile = { [weak self] in
       self?.scheduleFileWatchSubscriptionReconcile()
     }
-    fileSearchRuntimeStore.indexRequested = { [weak fileWatchRefreshCoordinator] tabID in
-      fileWatchRefreshCoordinator?.noteIndexRequested(tabID: tabID)
-    }
-    fileSearchRuntimeStore.isIndexWatchLive = { [weak fileWatchRefreshCoordinator] tabID in
-      fileWatchRefreshCoordinator?.isTreeWatchLive(tabID: tabID) ?? false
-    }
     remoteServers.prepareUploadPicker = { [weak self] graph, request, context in
       self?.prepareUploadPicker(request, context: context, owner: graph)
     }
-    remoteServers.onLocalWorkspaceDisplayChanged = { [weak self, weak fileSearchRuntimeStore] displayed in
-      fileSearchRuntimeStore?.setLocalWorkspaceDisplayed(displayed)
+    remoteServers.onLocalWorkspaceDisplayChanged = { [weak self] _ in
       self?.observeOwnerComposerTabs()
     }
     gitRuntimeCoordinator.reconcileWhenRepositoryGone { [weak self] in

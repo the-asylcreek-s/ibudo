@@ -91,18 +91,22 @@ public struct LocalFileSearchIndexResult: Sendable, Equatable {
   public var status: FileSearchIndexStatus
   public var summary: FileSearchIndexSummary
   public var diagnostics: FileSearchDiagnostics
+  /// Where the server's change reports for this snapshot continue; nil when nothing reports them.
+  public var feed: FileSearchIndexFeedToken?
 
   public init(
     rootIdentity: FileSearchRootIdentity?,
     records: [FileSearchRecord],
     status: FileSearchIndexStatus,
     summary: FileSearchIndexSummary,
-    diagnostics: FileSearchDiagnostics
+    diagnostics: FileSearchDiagnostics,
+    feed: FileSearchIndexFeedToken? = nil
   ) {
     self.rootIdentity = rootIdentity
     self.records = records
     self.status = status
     self.summary = summary
     self.diagnostics = diagnostics
+    self.feed = feed
   }
 }

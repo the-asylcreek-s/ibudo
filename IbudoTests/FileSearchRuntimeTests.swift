@@ -146,15 +146,7 @@ final class FileSearchRuntimeTests: XCTestCase {
     )
 
     await harness.suspendRebuild(rootPath: rootContext.rootPath)
-    store.markActiveRootStaleAndRebuild(
-      scope: try .treeRoot(
-        workspaceID: rootContext.workspaceID,
-        workspaceTabID: rootContext.workspaceTabID,
-        rootPath: rootContext.rootPath,
-        sourcePaneContentID: rootContext.sourcePaneContentID
-      ),
-      reason: "changed"
-    )
+    store.requestIndex(tabID: "tab-1", paletteSessionID: 1)
     await harness.waitForScanStartCount(1)
     let rebuildingRoot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1")?.root)
     await store.reconcileAndRequestIndex(
@@ -351,50 +343,6 @@ final class FileSearchRuntimeTests: XCTestCase {
     await reconcile.value
 
     XCTAssertNil(store.model(for: "tab-1"))
-    XCTAssertFalse(store.hasActivePresentationWork(for: "tab-1"))
-  }
-
-  func testSameScopeRebuildFinishingBeforeSnapshotCannotBeRolledBack() async throws {
-    let harness = FileSearchRuntimeHarness()
-    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
-    harness.storedSnapshots[rootContext.rootPath] = try storedSnapshot(
-      root: rootContext,
-      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
-      records: [try searchRecord(rootPath: rootContext.rootPath, path: "/workspace/Old.swift")]
-    )
-    let store = harness.store()
-    await harness.suspendSnapshotLoad(rootPath: rootContext.rootPath)
-
-    let reconcile = Task { @MainActor in
-      await store.reconcileSelectedTab(
-        context: actionContext(localCWD: rootContext.rootPath),
-        fileTreePanelState: FileTreePanelState(rootContext: rootContext),
-        liveTabIDs: ["tab-1"]
-      )
-    }
-    await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
-    store.requestIndex(tabID: "tab-1")
-    store.markActiveRootStaleAndRebuild(
-      scope: try .treeRoot(
-        workspaceID: rootContext.workspaceID,
-        workspaceTabID: rootContext.workspaceTabID,
-        rootPath: rootContext.rootPath,
-        sourcePaneContentID: rootContext.sourcePaneContentID
-      ),
-      reason: "changed"
-    )
-    await harness.waitForScanCount(1)
-    await harness.settle(store)
-    let rebuilt = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
-
-    await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
-    await reconcile.value
-    let settled = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
-
-    XCTAssertEqual(settled, rebuilt)
-    let mirrorRecords26 = await store.recordsForTesting("tab-1")
-    XCTAssertEqual(mirrorRecords26.map(\.basename), ["rebuilt.swift"])
-    XCTAssertEqual(settled.root.indexGeneration, FileSearchIndexGeneration(1))
     XCTAssertFalse(store.hasActivePresentationWork(for: "tab-1"))
   }
 

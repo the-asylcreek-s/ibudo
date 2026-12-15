@@ -189,7 +189,7 @@ extension ForwardedFilesOwnershipTests {
     let after = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(after, before)
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"))
+    XCTAssertFalse(ownerRequests.contains("files.index.open"))
   }
 
   func testOwnerPaletteDropsTheSSHDiffRootOnceAnotherPaneIsFocused() async throws {
@@ -229,7 +229,7 @@ extension ForwardedFilesOwnershipTests {
     let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(helperSearches, ["fs.search:/repo"])
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"), "a remote folder must not search the owner's disk")
+    XCTAssertFalse(ownerRequests.contains("files.index.open"), "a remote folder must not search the owner's disk")
   }
 
   func testViewerPaletteSearchesTheFocusedSSHPreviewRoot() async throws {
@@ -370,7 +370,7 @@ extension ForwardedFilesOwnershipTests {
     let searchesAfter = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
     XCTAssertEqual(searchesAfter, searchesBefore, "an ended session must not be searched")
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"), "never the owner's disk")
+    XCTAssertFalse(ownerRequests.contains("files.index.open"), "never the owner's disk")
   }
 
   /// The state after `file_preview.refresh` recovered a preview to another SSH pane: the preview
@@ -476,7 +476,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(helperRequests.filter { $0.hasPrefix("fs.search:") }, ["fs.search:/repo"])
     XCTAssertTrue(helperRequests.contains("fs.read:/repo/notes.txt"))
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"), "never the owner's disk")
+    XCTAssertFalse(ownerRequests.contains("files.index.open"), "never the owner's disk")
   }
 
   // MARK: The preview of a picked result holds the keyboard on the Mac that picked it

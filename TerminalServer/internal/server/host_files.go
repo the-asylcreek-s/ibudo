@@ -98,30 +98,6 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 			Token   string `json:"token"`
 			Pages   int    `json:"pages"`
 		}{visible[:min(512, len(visible))], limited, token, pages}, ""
-	case "files.search":
-		if req.Count < 1 || req.Count > 50000 || req.Depth < 0 || req.Depth > 64 || req.Milliseconds < 1 || req.Milliseconds > 10000 {
-			return nil, "invalid_request"
-		}
-		scan, code := filesystem.Search(ctx, req.Root, req.Count, req.Depth, req.Milliseconds)
-		switch ctx.Err() {
-		case context.Canceled:
-			return nil, "cancelled"
-		case context.DeadlineExceeded:
-			return nil, "timeout"
-		}
-		if code != "" {
-			return nil, code
-		}
-		token, pages, code := files.StorePages(scan.Records, req.Root, h.identity)
-		if code != "" {
-			return nil, code
-		}
-		scan.Records = nil
-		return struct {
-			Token   string `json:"token"`
-			Pages   int    `json:"pages"`
-			Summary any    `json:"summary"`
-		}{token, pages, scan}, ""
 	case "files.index.open":
 		_, path, err := filesystem.Resolve(req.Root, req.Root)
 		if err != nil {

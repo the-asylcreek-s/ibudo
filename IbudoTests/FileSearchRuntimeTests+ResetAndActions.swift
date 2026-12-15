@@ -279,15 +279,7 @@ extension FileSearchRuntimeTests {
         "file_search.rebuild.succeeded",
       ])
 
-    store.markActiveRootStaleAndRebuild(
-      scope: try .treeRoot(
-        workspaceID: "workspace-1",
-        workspaceTabID: "tab-1",
-        rootPath: "/workspace",
-        sourcePaneContentID: "pane-1"
-      ),
-      reason: "changed"
-    )
+    store.requestIndex(tabID: "tab-1", paletteSessionID: 1)
     await harness.waitForScanCount(2)
     await harness.settle(store)
 

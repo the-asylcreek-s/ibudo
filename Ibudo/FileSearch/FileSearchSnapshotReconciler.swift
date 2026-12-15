@@ -9,6 +9,9 @@ typealias FileSearchRuntimeSnapshotLoader =
   @Sendable (FileTreeRootContext) async -> FileSearchRetainedSnapshot?
 typealias FileSearchRuntimeIndexer =
   @Sendable (LocalFileSearchIndexRequest) async -> LocalFileSearchIndexResult
+/// Waits for the index's next changes after the token, for the root whose snapshot the token continues.
+typealias FileSearchRuntimeFeedFetcher =
+  @Sendable (FileSearchRootIdentity, FileSearchIndexFeedToken) async throws -> FileSearchIndexChange
 typealias FileSearchRuntimeCachedSearcher =
   @Sendable (FileSearchMirror, FileSearchRootIdentity, FileSearchQuery, Int) async throws
   -> FileSearchMirrorResult

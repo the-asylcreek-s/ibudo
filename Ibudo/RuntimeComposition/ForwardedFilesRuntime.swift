@@ -11,7 +11,7 @@ import SwiftUI
 @MainActor @Observable
 final class ForwardedFilesRuntime {
   static let treeMethods: Set<String> = ["files.list", "files.page"]
-  static let searchMethods: Set<String> = ["files.search", "files.page"]
+  static let searchMethods: Set<String> = ["files.index.open", "files.index.changes", "files.page"]
   static let watchMethods: Set<String> = ["files.watch"]
   static let treeActionIDs: Set<ActionID> = [
     "file_tree.open_preview", "file_tree.refresh", "file_tree.copy_path",

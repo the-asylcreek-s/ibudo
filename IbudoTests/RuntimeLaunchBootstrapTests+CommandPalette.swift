@@ -364,7 +364,7 @@ extension RuntimeLaunchBootstrapTests {
       encoding: .utf8
     )
     let runtime = try RuntimeLaunchBootstrap.runtime(
-      filesServices: .localFixture,
+      filesServices: .localFixtureWithFeed,
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),

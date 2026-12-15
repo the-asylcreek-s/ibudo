@@ -90,7 +90,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(response.ok, String(describing: response.error))
     XCTAssertEqual(response.data?["results"]?.arrayValue?.compactMap { $0.objectValue?["title"] },
       [.string("NeedleFile.swift")])
-    let scans = await owner.fileRequests.filter { $0 == "files.search" }
+    let scans = await owner.fileRequests.filter { $0 == "files.index.open" }
     XCTAssertEqual(scans.count, 1)
   }
 
@@ -108,7 +108,7 @@ extension ForwardedFilesOwnershipTests {
     let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(helperSearches, ["fs.search:/srv/next"])
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"), "a remote folder must not search the owner's disk")
+    XCTAssertFalse(ownerRequests.contains("files.index.open"), "a remote folder must not search the owner's disk")
   }
 
   func testViewerLocalControlSearchesTheFocusedSSHDiffRootWithOneRequest() async throws {
@@ -124,7 +124,7 @@ extension ForwardedFilesOwnershipTests {
     let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(helperSearches, ["fs.search:/repo"])
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"), "a remote folder must not search the owner's disk")
+    XCTAssertFalse(ownerRequests.contains("files.index.open"), "a remote folder must not search the owner's disk")
   }
 
   private func assertRefused(
@@ -158,7 +158,7 @@ extension ForwardedFilesOwnershipTests {
     let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(helperSearches, [])
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"))
+    XCTAssertFalse(ownerRequests.contains("files.index.open"))
   }
 
   func testViewerLocalControlRefusesATabTheGraphIsNotDisplaying() async throws {
@@ -178,7 +178,7 @@ extension ForwardedFilesOwnershipTests {
     let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(helperSearches, [])
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"))
+    XCTAssertFalse(ownerRequests.contains("files.index.open"))
   }
 
   func testViewerLocalControlRefusesAPaneThatIsNotTheFocusedOne() async throws {
@@ -198,7 +198,7 @@ extension ForwardedFilesOwnershipTests {
     let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(helperSearches, [])
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"))
+    XCTAssertFalse(ownerRequests.contains("files.index.open"))
   }
 
   /// A scan the owner failed is refused, not reported as "no matches", and the next query asks the
@@ -220,7 +220,7 @@ extension ForwardedFilesOwnershipTests {
 
     assertRefused(
       failed, "forwarded_search_index_failed", reason: "The owning server could not search this folder.")
-    var scans = await owner.fileRequests.filter { $0 == "files.search" }
+    var scans = await owner.fileRequests.filter { $0 == "files.index.open" }
     XCTAssertEqual(scans.count, 1)
 
     let recovered = try await filesSearch("needlefile", viewer: viewer, graph: graph, capture: capture)
@@ -229,7 +229,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(
       recovered.data?["results"]?.arrayValue?.compactMap { $0.objectValue?["title"] },
       [.string("NeedleFile.swift")])
-    scans = await owner.fileRequests.filter { $0 == "files.search" }
+    scans = await owner.fileRequests.filter { $0 == "files.index.open" }
     XCTAssertEqual(scans.count, 2, "the failed scan must not be reused")
   }
 
@@ -249,7 +249,7 @@ extension ForwardedFilesOwnershipTests {
     let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(helperSearches, [])
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"))
+    XCTAssertFalse(ownerRequests.contains("files.index.open"))
   }
 
   /// An owner without file methods has nothing to read; that is a refusal too.
@@ -267,7 +267,7 @@ extension ForwardedFilesOwnershipTests {
     assertRefused(
       response, "workspace_files_unavailable", reason: "Files are unavailable on the owning server.")
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"))
+    XCTAssertFalse(ownerRequests.contains("files.index.open"))
   }
 
   /// With nothing slow to read, an unscoped search answers with the rows the palette shows first.
@@ -296,6 +296,6 @@ extension ForwardedFilesOwnershipTests {
     }
     XCTAssertEqual(Set(titles), expected)
     let ownerRequests = await owner.fileRequests
-    XCTAssertFalse(ownerRequests.contains("files.search"), "an unscoped search never scans files")
+    XCTAssertFalse(ownerRequests.contains("files.index.open"), "an unscoped search never scans files")
   }
 }

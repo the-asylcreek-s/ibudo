@@ -129,7 +129,7 @@ extension FileSearchRuntimeTests {
       workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/workspace",
       sourcePaneContentID: "pane-1")
 
-    store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
+    store.noteActiveRootChange(scope: scope)
     await harness.settle(store)
 
     let scansAfterChange = await harness.scanStartRootPaths()
@@ -140,7 +140,7 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(mirrorRecords11.map(\.relativePath), ["Old.swift"], "Stale rows stay searchable.")
 
     // Further changes leave it stale, and the first request rebuilds.
-    store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
+    store.noteActiveRootChange(scope: scope)
     await harness.settle(store)
     XCTAssertEqual(
       store.currentRootSnapshot(for: "tab-1")?.status, .stale(FileSearchIndexSummary(indexedCount: 1)))
@@ -204,11 +204,10 @@ extension FileSearchRuntimeTests {
       fileTreePanelState: FileTreePanelState(rootContext: rootContext),
       liveTabIDs: ["tab-1"])
 
-    store.markActiveRootStaleAndRebuild(
+    store.noteActiveRootChange(
       scope: try .treeRoot(
         workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/workspace",
-        sourcePaneContentID: "pane-1"),
-      reason: "changed")
+        sourcePaneContentID: "pane-1"))
     await harness.settle(store)
 
     let scans = await harness.scanStartRootPaths()

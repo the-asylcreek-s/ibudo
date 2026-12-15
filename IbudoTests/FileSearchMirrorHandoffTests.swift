@@ -98,12 +98,11 @@ final class FileSearchMirrorHandoffTests: XCTestCase {
     controller.close()
   }
 
-  func testNewPaletteSessionRescansLocalRootOnlyWhenNothingWatchesIt() async throws {
+  func testNewPaletteSessionRescansLocalRootWhenNothingReportsChanges() async throws {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
     let store = harness.store()
-    var watched = false
-    store.isIndexWatchLive = { _ in watched }
+    defer { store.stop() }
     await store.reconcileSelectedTab(
       context: actionContext(), fileTreePanelState: FileTreePanelState(rootContext: rootContext),
       liveTabIDs: ["tab-1"], revalidateActiveQueryAfterSnapshot: false)
@@ -118,13 +117,30 @@ final class FileSearchMirrorHandoffTests: XCTestCase {
     store.requestIndex(tabID: "tab-1", paletteSessionID: 2)
     await harness.settle(store)
     scans = await harness.scanStartRootPaths().count
-    XCTAssertEqual(scans, 2, "Nothing watches the root, so a new session rescans it.")
+    XCTAssertEqual(scans, 2, "Nothing reports changes, so a new session rescans.")
+  }
 
-    watched = true
-    store.requestIndex(tabID: "tab-1", paletteSessionID: 3)
+  func testNewPaletteSessionKeepsALocalIndexTheFeedKeepsCurrent() async throws {
+    let harness = FileSearchRuntimeHarness()
+    harness.rebuildFeed = FileSearchIndexFeedToken(generation: "g", cursor: 1)
+    harness.feedChanges = { _, _ in
+      try await Task.sleep(for: .seconds(60))
+      throw CancellationError()
+    }
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    let store = harness.store()
+    defer { store.stop() }
+    await store.reconcileSelectedTab(
+      context: actionContext(), fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"], revalidateActiveQueryAfterSnapshot: false)
+
+    store.requestIndex(tabID: "tab-1", paletteSessionID: 1)
     await harness.settle(store)
-    scans = await harness.scanStartRootPaths().count
-    XCTAssertEqual(scans, 2, "A live watch keeps the index current.")
+    store.requestIndex(tabID: "tab-1", paletteSessionID: 2)
+    await harness.settle(store)
+
+    let scans = await harness.scanStartRootPaths().count
+    XCTAssertEqual(scans, 1, "A live feed keeps the index current.")
   }
 
   private static func records(count: Int) -> [FileSearchRecord] {

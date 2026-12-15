@@ -38,10 +38,6 @@ final class FileWatchRefreshCoordinator {
     var scope: LocalFileWatchScope
     var subscription: any LocalFileWatchSubscription
     var consumer: Task<Void, Never>
-    /// The Files panel was open at the last reconcile. A closed→open change refreshes the root.
-    var panelOpen = false
-    /// A watch started for search alone: its first event only reports the state the scan just read.
-    var skipsBaselineEvent = false
   }
 
   /// A failed or ended watch restarts after a growing delay; its first event resets the delay.
@@ -70,10 +66,6 @@ final class FileWatchRefreshCoordinator {
   private var previewWatch: ActiveWatch?
   private var treeRetry: WatchRetry
   private var previewRetry: WatchRetry
-  /// Set by `noteIndexRequested`, resolved to a scope at the next reconcile.
-  private var pendingIndexRequestTabID: WorkspaceTabID?
-  /// A root a search asked for stays watched while it remains the selected tab's root.
-  private var indexRequestedScope: LocalFileWatchScope?
   /// Runs a full reconcile through the runtime, which serializes it with the other callers.
   var scheduleReconcile: @MainActor () -> Void = {}
   private var currentActionContextProvider: ActionContextProvider?
@@ -156,27 +148,11 @@ final class FileWatchRefreshCoordinator {
     )
   }
 
-  /// A search asked for this tab's index, so its root stays watched even with the Files panel closed.
-  func noteIndexRequested(tabID: WorkspaceTabID) {
-    guard pendingIndexRequestTabID != tabID, indexRequestedScope?.workspaceTabID != tabID else {
-      return
-    }
-    pendingIndexRequestTabID = tabID
-    scheduleReconcile()
-  }
-
-  /// Whether a watch is reporting changes under the tab's root now. A failed one is not.
-  func isTreeWatchLive(tabID: WorkspaceTabID) -> Bool {
-    treeWatch?.scope.workspaceTabID == tabID
-  }
-
   func stop() {
     stopTreeWatch()
     stopPreviewWatch()
     resetRetryState(.tree)
     resetRetryState(.preview)
-    pendingIndexRequestTabID = nil
-    indexRequestedScope = nil
     currentActionContextProvider = nil
     currentTreePanelStateProvider = { nil }
     currentPreviewCandidateProvider = { _ in nil }
@@ -300,21 +276,12 @@ final class FileWatchRefreshCoordinator {
         sourcePaneContentID: rootContext.sourcePaneContentID
       )
     else {
-      pendingIndexRequestTabID = nil
-      indexRequestedScope = nil
       stopTreeWatch()
       resetRetryState(.tree)
       return
     }
 
-    if pendingIndexRequestTabID == scope.workspaceTabID {
-      indexRequestedScope = scope
-    }
-    pendingIndexRequestTabID = nil
-    if indexRequestedScope != scope {
-      indexRequestedScope = nil
-    }
-    guard panelOpen || indexRequestedScope == scope else {
+    guard panelOpen else {
       stopTreeWatch()
       resetRetryState(.tree)
       return
@@ -323,28 +290,13 @@ final class FileWatchRefreshCoordinator {
       resetRetryState(.tree)
     }
 
-    if let watch = treeWatch, watch.scope == scope {
-      guard watch.panelOpen != panelOpen else { return }
-      treeWatch?.panelOpen = panelOpen
-      if panelOpen {
-        treeWatch?.skipsBaselineEvent = false
-        if await treeRefresh(rootContext.workspaceTabID, rootContext.rootPath) {
-          clearFailureActivityKeys(for: scope)
-        }
-      }
-      return
-    }
+    if let watch = treeWatch, watch.scope == scope { return }
 
     stopTreeWatch()
-    if panelOpen, await treeRefresh(rootContext.workspaceTabID, rootContext.rootPath) {
+    if await treeRefresh(rootContext.workspaceTabID, rootContext.rootPath) {
       clearFailureActivityKeys(for: scope)
     }
-    // After a failure the baseline closes the gap; otherwise the search scan has just read the root.
-    let isRetry = treeRetry.scope == scope
-    var watch = await start(scope)
-    watch.panelOpen = panelOpen
-    watch.skipsBaselineEvent = !panelOpen && !isRetry
-    treeWatch = watch
+    treeWatch = await start(scope)
   }
 
   private func reconcilePreviewWatch(
@@ -662,13 +614,9 @@ final class FileWatchRefreshCoordinator {
     }
   }
 
-  /// With the panel closed only the search index cares: listings are invalidated and the index is
+  /// An event that arrives as the panel closes: listings are invalidated and an unwanted index is
   /// marked stale; nothing is refreshed.
   private func receiveClosedPanelTreeEvent(_ event: LocalFileWatchEvent, scope: LocalFileWatchScope) {
-    if treeWatch?.skipsBaselineEvent == true {
-      treeWatch?.skipsBaselineEvent = false
-      return
-    }
     if !event.invalidatedDirectories.isEmpty {
       invalidateTreeListings(scope, event)
     }

@@ -164,7 +164,7 @@ extension RuntimeLaunchBootstrapTests {
     let fileURL = rootURL.appendingPathComponent("NeedleFile.swift")
     try Data().write(to: fileURL)
     let runtime = try RuntimeLaunchBootstrap.runtime(
-      filesServices: .localFixture,
+      filesServices: .localFixtureWithFeed,
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
