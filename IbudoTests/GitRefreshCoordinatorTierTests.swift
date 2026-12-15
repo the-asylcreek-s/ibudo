@@ -67,31 +67,57 @@ final class GitRefreshCoordinatorTierTests: XCTestCase {
     await coordinator.stop()
   }
 
-  func testSSHWatchesTheWorkingTreeOnlyWhileSomethingShowsIt() async throws {
+  func testSSHKeepsMetadataWatchAndWatchesTheWorkingTreeOnlyWhileSomethingShowsIt() async throws {
     let harness = TierHarness()
     let coordinator = harness.makeCoordinator(remotePollInterval: .milliseconds(5))
     let ssh = try sshRepositoryID()
 
     await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
+    XCTAssertEqual(harness.scopes, [.metadata])
+    var effects = await harness.refreshes.waitForCount(1)
+    XCTAssertFalse(effects[0].repositorySlices.contains(.workingTree), "the metadata catch-up skips the status")
     try await Task.sleep(for: .milliseconds(30))
     var count = await harness.refreshes.count
-    XCTAssertEqual(count, 0, "no catch-up, no watch and no poll")
-    XCTAssertTrue(harness.scopes.isEmpty)
+    XCTAssertEqual(count, 1, "a live metadata watch is not also polled")
 
     await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: true)])
-    XCTAssertEqual(harness.scopes, [.all], "SSH has no metadata-only watch")
-    _ = await harness.refreshes.waitForCount(1)
+    XCTAssertEqual(harness.scopes, [.metadata, .all])
+    XCTAssertTrue(harness.watches[0].wasStopped, "one watch per repository")
+    effects = await harness.refreshes.waitForCount(2)
+    XCTAssertTrue(effects[1].repositorySlices.contains(.workingTree))
     try await Task.sleep(for: .milliseconds(40))
     count = await harness.refreshes.count
-    XCTAssertEqual(count, 1, "the catch-up only: a watch that is live is not also polled")
+    XCTAssertEqual(count, 2, "the catch-up only: a watch that is live is not also polled")
 
-    harness.watches[0].emit(.signal(.worktreeContent(.changed)))
-    let effects = await harness.refreshes.waitForCount(2)
-    XCTAssertEqual(effects[1].triggers, [.watcher])
-    XCTAssertTrue(effects[1].repositorySlices.contains(.workingTree))
+    harness.watches[1].emit(.signal(.worktreeContent(.changed)))
+    effects = await harness.refreshes.waitForCount(3)
+    XCTAssertEqual(effects[2].triggers, [.watcher])
+    XCTAssertTrue(effects[2].repositorySlices.contains(.workingTree))
 
     await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
-    XCTAssertTrue(harness.watches[0].wasStopped, "the watch stops with the working-tree demand")
+    XCTAssertEqual(harness.scopes, [.metadata, .all, .metadata])
+    XCTAssertTrue(harness.watches[1].wasStopped, "the full watch narrows back to metadata")
+    count = await harness.refreshes.count
+    try await Task.sleep(for: .milliseconds(30))
+    let settled = await harness.refreshes.count
+    XCTAssertEqual(settled, count, "narrowing costs no refresh and starts no poll")
+    await coordinator.stop()
+  }
+
+  func testSSHHostThatCannotWatchDoesNothingForMetadataOnlyDemand() async throws {
+    let harness = TierHarness()
+    harness.failedStarts = 1000
+    harness.failedStartCode = gitWatchUnsupportedCode
+    let coordinator = harness.makeCoordinator(remotePollInterval: .milliseconds(5))
+    let ssh = try sshRepositoryID()
+
+    await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
+    await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
+    try await Task.sleep(for: .milliseconds(40))
+
+    XCTAssertEqual(harness.scopes, [.metadata], "one ask, then nothing asks again")
+    let count = await harness.refreshes.count
+    XCTAssertEqual(count, 0, "no poll for metadata alone")
     await coordinator.stop()
   }
 
