@@ -367,6 +367,12 @@ enum RuntimeFocusComposition {
           terminalRuntimeRegistry.cancelPendingFocus()
           foundation.runtimeReference.runtime?.diffRuntimeCoordinator.cancelPendingFocus()
           bonsplitWorkspaceTabSurfaceRegistry.cancelPendingInteractionFocus()
+        },
+        currentActionContext: { context in
+          context.workspaceTab.flatMap {
+            workspaceRuntimeAccess.actionContext(
+              tabID: $0.id, focusedWindowID: context.focusedWindowID)
+          }
         }
       )
       browser.addressFocusRegistry.focusRealized = {

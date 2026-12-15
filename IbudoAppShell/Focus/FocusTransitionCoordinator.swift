@@ -27,6 +27,7 @@ public final class FocusTransitionCoordinator {
   private let isPaneFocusRealized: PaneFocusRealizationProvider
   private let restorePaneResponder: @MainActor (PaneContentID, NSResponder, NSWindow) -> Bool?
   private let cancelPendingPaneFocus: @MainActor () -> Void
+  private let currentActionContext: @MainActor (ActionContextSnapshot) -> ActionContextSnapshot?
   private var focusRevision = 0
   private var lastPresentationKey: PresentationKey?
   private var pendingPaneFocus: PendingPaneFocus?
@@ -64,7 +65,9 @@ public final class FocusTransitionCoordinator {
     restorePaneResponder: @escaping @MainActor (PaneContentID, NSResponder, NSWindow) -> Bool? = {
       _, _, _ in nil
     },
-    cancelPendingPaneFocus: @escaping @MainActor () -> Void = {}
+    cancelPendingPaneFocus: @escaping @MainActor () -> Void = {},
+    currentActionContext:
+      @escaping @MainActor (ActionContextSnapshot) -> ActionContextSnapshot? = { _ in nil }
   ) {
     self.dispatchPaneFocus = dispatchPaneFocus
     self.dispatchPaneFocusWithoutDiagnostics = dispatchPaneFocusWithoutDiagnostics
@@ -80,6 +83,7 @@ public final class FocusTransitionCoordinator {
     self.isPaneFocusRealized = isPaneFocusRealized
     self.restorePaneResponder = restorePaneResponder
     self.cancelPendingPaneFocus = cancelPendingPaneFocus
+    self.currentActionContext = currentActionContext
   }
 
   public func beginRestorableFocusClaim(
@@ -663,27 +667,11 @@ extension FocusTransitionCoordinator {
           diagnosticCode: "pane_restore_missing"
         )
       }
-      updateFocusPresentation(
-        paneID: paneID,
-        owner: snapshot.capturedOwner,
-        actionContext: snapshot.actionContext
-      )
-      let dispatcher =
-        recordsDiagnostics
-        ? dispatchPaneFocus : dispatchPaneFocusWithoutDiagnostics ?? dispatchPaneFocus
-      let result = dispatcher(paneID, snapshot.actionContext)
-      let realized = result.succeeded && isPaneFocusRealized(paneID, snapshot.actionContext)
-      if result.succeeded && !realized {
-        pendingPaneFocus = PendingPaneFocus(
-          paneID: paneID, owner: snapshot.capturedOwner, actionContext: snapshot.actionContext)
-      }
-      return FocusRestorationResult(
-        succeeded: realized,
-        restoredOwner: realized ? snapshot.capturedOwner : .none,
-        restoredPaneID: realized ? paneID : nil,
-        diagnosticCode: realized
-          ? nil : result.succeeded ? "pane_focus_realization_pending" : "pane_focus_restore_failed"
-      )
+      return restorePane(
+        paneID, owner: snapshot.capturedOwner, actionContext: snapshot.actionContext,
+        dispatcher: recordsDiagnostics
+          ? dispatchPaneFocus : dispatchPaneFocusWithoutDiagnostics ?? dispatchPaneFocus,
+        realizedDiagnosticCode: nil)
     case .commandPalette, .modal, .none:
       return FocusRestorationResult(
         succeeded: false,
@@ -756,24 +744,40 @@ extension FocusTransitionCoordinator {
         diagnosticCode: diagnosticCode
       )
     }
-    let restoredOwner = paneOwner(for: paneID, in: snapshot.actionContext)
-    updateFocusPresentation(
-      paneID: paneID,
-      owner: restoredOwner,
-      actionContext: snapshot.actionContext
-    )
-    let result = dispatchPaneFocus(paneID, snapshot.actionContext)
-    let realized = result.succeeded && isPaneFocusRealized(paneID, snapshot.actionContext)
+    return restorePane(
+      paneID, owner: paneOwner(for: paneID, in: snapshot.actionContext),
+      actionContext: snapshot.actionContext, dispatcher: dispatchPaneFocus,
+      realizedDiagnosticCode: diagnosticCode)
+  }
+
+  private func restorePane(
+    _ paneID: PaneContentID,
+    owner: FocusTransitionOwner,
+    actionContext: ActionContextSnapshot,
+    dispatcher: PaneFocusDispatcher,
+    realizedDiagnosticCode: String?
+  ) -> FocusRestorationResult {
+    updateFocusPresentation(paneID: paneID, owner: owner, actionContext: actionContext)
+    let result = dispatcher(paneID, actionContext)
+    // The captured pane closed while focus was away, e.g. Close Pane from the palette.
+    // Its tab's current pane takes the keyboard instead of leaving it with the window.
+    if !result.succeeded, let current = currentActionContext(actionContext),
+      let replacement = current.selectedPane?.id, replacement != paneID
+    {
+      return restorePane(
+        replacement, owner: paneOwner(for: replacement, in: current), actionContext: current,
+        dispatcher: dispatcher, realizedDiagnosticCode: realizedDiagnosticCode)
+    }
+    let realized = result.succeeded && isPaneFocusRealized(paneID, actionContext)
     if result.succeeded && !realized {
-      pendingPaneFocus = PendingPaneFocus(
-        paneID: paneID, owner: restoredOwner, actionContext: snapshot.actionContext)
+      pendingPaneFocus = PendingPaneFocus(paneID: paneID, owner: owner, actionContext: actionContext)
     }
     return FocusRestorationResult(
       succeeded: realized,
-      restoredOwner: realized ? restoredOwner : .none,
+      restoredOwner: realized ? owner : .none,
       restoredPaneID: realized ? paneID : nil,
       diagnosticCode: realized
-        ? diagnosticCode
+        ? realizedDiagnosticCode
         : result.succeeded ? "pane_focus_realization_pending" : "pane_focus_restore_failed"
     )
   }
