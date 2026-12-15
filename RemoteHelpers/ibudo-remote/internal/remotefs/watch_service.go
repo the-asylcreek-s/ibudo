@@ -111,6 +111,9 @@ func (s *Service) watch(ctx context.Context, request watchRequest) (any, string)
 		return nil, "not_directory"
 	}
 	if *request.After == 0 {
+		if s.isHome(path) {
+			return watchAnswer(request.View, 0, false, false, false, nil), ""
+		}
 		entry, code := s.watcher(ctx, path)
 		if code != "" {
 			return nil, code
@@ -205,9 +208,16 @@ func (s *Service) watcher(ctx context.Context, path string) (*watchEntry, string
 		return entry, ""
 	}
 	for len(s.watches) >= serviceMaxWatches {
-		s.removeWatchLocked(s.leastRecentWatchLocked())
+		// A watcher with a poll in flight is in use: evicting it would send the poller a rescan, whose
+		// baseline would evict the next one, and so on.
+		idle := s.leastRecentIdleWatchLocked()
+		if idle == "" {
+			s.mu.Unlock()
+			return nil, ""
+		}
+		s.removeWatchLocked(idle)
 	}
-	s.watchEpoch++
+	s.watchEpoch = nextWatchEpoch(s.watchEpoch)
 	entry := &watchEntry{
 		epoch: s.watchEpoch, log: newChangeLog(changeLogMaxEntries, changeLogMaxBytes),
 		ready: make(chan struct{}), gone: make(chan struct{}), lastUsed: s.now(),
@@ -307,9 +317,13 @@ func (s *Service) expireWatchesLocked() {
 	}
 }
 
-func (s *Service) leastRecentWatchLocked() string {
+// leastRecentIdleWatchLocked is the least recently used watcher no poll is waiting on, or "" if every one is polled.
+func (s *Service) leastRecentIdleWatchLocked() string {
 	oldest := ""
 	for path, entry := range s.watches {
+		if entry.polling > 0 {
+			continue
+		}
 		if oldest == "" || entry.lastUsed.Before(s.watches[oldest].lastUsed) {
 			oldest = path
 		}

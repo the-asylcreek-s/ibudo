@@ -1,6 +1,7 @@
 package remotefs
 
 import (
+	"math/rand/v2"
 	"path"
 	"strings"
 	"sync"
@@ -31,6 +32,8 @@ const (
 	changeLogMaxBytes   = 512 * 1024
 	// A cursor is the watcher's epoch above this many bits of log position.
 	watchCursorPositionBits = 40
+	// watchMaxEpoch is the largest epoch a cursor can carry in the bits above the position.
+	watchMaxEpoch = 1<<(64-watchCursorPositionBits) - 1
 	// One tree answer lists at most this many directories before it asks for a rescan.
 	maxTreeDirectories = 64
 )
@@ -38,6 +41,17 @@ const (
 // watchCursor tells one watcher's positions from any other's: a position means something only in the
 // log it came from. Epochs start at 1, so no cursor is 0, which asks for a baseline.
 func watchCursor(epoch, position uint64) uint64 { return epoch<<watchCursorPositionBits | position }
+
+// randomWatchEpoch is a non-zero epoch to start a Service's counter from.
+func randomWatchEpoch() uint64 { return rand.Uint64N(watchMaxEpoch) + 1 }
+
+// nextWatchEpoch counts on, wrapping within the cursor's bits and skipping 0.
+func nextWatchEpoch(epoch uint64) uint64 {
+	if epoch >= watchMaxEpoch {
+		return 1
+	}
+	return epoch + 1
+}
 
 func splitWatchCursor(cursor uint64) (epoch, position uint64) {
 	return cursor >> watchCursorPositionBits, cursor & (1<<watchCursorPositionBits - 1)
