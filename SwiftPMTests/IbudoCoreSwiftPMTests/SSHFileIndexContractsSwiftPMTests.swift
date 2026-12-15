@@ -50,5 +50,29 @@ struct SSHFileIndexContractsSwiftPMTests {
     #expect(SSHFileIndexRequest.page(root: "/b", token: "t", page: 0).root == "/b")
     #expect(SSHFileIndexRequest.refresh(root: "/c", indexGeneration: "g", cursor: 1).root == "/c")
     #expect(SSHFileIndexRequest.changes(root: "/d", indexGeneration: "g", cursor: 1).root == "/d")
+    #expect(SSHFileIndexRequest.watch(root: "/e", after: 1).root == "/e")
+  }
+
+  @Test
+  func decodesTheHelpersWatchReplies() throws {
+    let decoder = JSONDecoder()
+    let changed = try decoder.decode(
+      SSHFileWatchChanges.self,
+      from: Data(
+        #"{"after":1099511627778,"changed":true,"watching":true,"directories":[".","src"],"invalidatedDirectories":["src/new"]}"#
+          .utf8))
+    #expect(
+      changed
+        == SSHFileWatchChanges(
+          after: 1_099_511_627_778, changed: true, directories: [".", "src"],
+          invalidatedDirectories: ["src/new"]))
+
+    // A lost position and a folder that cannot be watched leave the lists out.
+    let rescan = try decoder.decode(
+      SSHFileWatchChanges.self, from: Data(#"{"after":0,"changed":true,"watching":true,"rescan":true,"directories":null}"#.utf8))
+    #expect(rescan.rescan && rescan.directories.isEmpty)
+    let unwatched = try decoder.decode(
+      SSHFileWatchChanges.self, from: Data(#"{"after":0,"changed":false,"watching":false}"#.utf8))
+    #expect(!unwatched.watching && !unwatched.changed)
   }
 }

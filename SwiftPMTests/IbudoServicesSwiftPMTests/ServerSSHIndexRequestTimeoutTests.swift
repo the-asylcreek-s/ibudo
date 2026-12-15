@@ -14,7 +14,7 @@ struct ServerSSHIndexRequestTimeoutTests {
     let requests: [SSHFileIndexRequest] = [
       .open(root: "/repo"), .page(root: "/repo", token: "t", page: 0),
       .refresh(root: "/repo", indexGeneration: "g", cursor: 1),
-      .changes(root: "/repo", indexGeneration: "g", cursor: 1),
+      .changes(root: "/repo", indexGeneration: "g", cursor: 1), .watch(root: "/repo", after: 1),
     ]
     for request in requests {
       _ = try? await service.indexRequest(
@@ -23,12 +23,14 @@ struct ServerSSHIndexRequestTimeoutTests {
     let timeouts = await transport.timeouts
     #expect(timeouts.keys.sorted() == [
       "ssh.files.index.changes", "ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh",
+      "ssh.files.watch",
     ])
     for (method, timeout) in timeouts {
       #expect(timeout <= UnixServerServiceTransport.maxTimeout, "\(method) asks for \(timeout) s")
     }
     // The long poll must outlast the helper's own 20 s wait.
     #expect(try #require(timeouts["ssh.files.index.changes"]) > 20)
+    #expect(try #require(timeouts["ssh.files.watch"]) > 20)
   }
 
   /// The local index long poll goes over the same transport, and must outlast the server's 24 s wait.
