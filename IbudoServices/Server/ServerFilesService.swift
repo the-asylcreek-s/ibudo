@@ -12,8 +12,13 @@ public actor ServerFilesService {
 
   public init(client: ServerServiceClient) { self.client = client }
 
-  public func identity() async throws -> ServerIdentity {
-    let handshake = try await client.handshake(expectedServerID: serverID)
+  /// `reusingVerified` skips `server.info` while no failed call has cast doubt on the server run,
+  /// for loops that would otherwise handshake every round.
+  public func identity(reusingVerified: Bool = false) async throws -> ServerIdentity {
+    let handshake =
+      reusingVerified
+      ? try await client.verifiedHandshake(expectedServerID: serverID)
+      : try await client.handshake(expectedServerID: serverID)
     if let serverID, handshake.cursor.identity.serverID != serverID {
       throw ServerServiceError.staleIdentity
     }

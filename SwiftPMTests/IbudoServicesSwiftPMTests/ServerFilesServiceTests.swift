@@ -128,6 +128,21 @@ final class ServerFilesServiceTests: XCTestCase {
     }
   }
 
+  func testWatchRoundsShareOneHandshake() async throws {
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: "workspace", workspaceTabID: "tab", rootPath: "/owner", sourcePaneContentID: "pane")
+    let transport = Transport()
+    let service = ServerFilesService(client: ServerServiceClient(transport: transport))
+    let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service))
+      .startWatching(scope)
+    defer { subscription.stop() }
+    var items = subscription.items.makeAsyncIterator()
+    for _ in 0..<6 { _ = await items.next() }
+    let methods = await transport.methods
+    XCTAssertGreaterThanOrEqual(methods.filter { $0 == "files.watch" }.count, 6)
+    XCTAssertEqual(methods.filter { $0 == "server.info" }.count, 1)
+  }
+
   private func request(root: String = "/owner") throws -> LocalFileTreeListRequest {
     LocalFileTreeListRequest(
       identity: try FileTreeRequestIdentity(
