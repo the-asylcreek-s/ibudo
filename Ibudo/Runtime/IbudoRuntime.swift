@@ -521,6 +521,9 @@ final class IbudoRuntime {
       fileSearchRuntimeStore?.setLocalWorkspaceDisplayed(displayed)
       self?.observeOwnerComposerTabs()
     }
+    gitRuntimeCoordinator.reconcileWhenRepositoryGone { [weak self] in
+      self?.scheduleGitFocusedRepoRuntimeReconcile()
+    }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
       guard let self else { return }
       let workflow = gitHubWorkflowCoordinator

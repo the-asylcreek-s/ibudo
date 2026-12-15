@@ -185,6 +185,9 @@ final class ForwardedGitRuntime {
         graph: graph, server: server, store: store, runner: assembly.commandRunner,
         queue: assembly.operationQueue, trace: trace)
     }
+    coordinator.reconcileWhenRepositoryGone { [weak self] in
+      if self?.isCurrent == true { self?.scheduleReconcile() }
+    }
     store.didUpdateResolvedContext = { [weak self, weak graph] context in
       self?.github?.capture(context)
       graph?.githubDidChange()

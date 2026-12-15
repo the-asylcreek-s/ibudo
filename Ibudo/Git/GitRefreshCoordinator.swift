@@ -42,6 +42,9 @@ final class GitRefreshCoordinator {
   private let beginMutationGate: MutationBoundary
   private let endMutationGate: MutationBoundary
   private let diagnostics: GitRefreshDiagnostics
+  /// A watch reported that the repository is gone. The owner re-resolves its targets; dropping
+  /// the demand then ends the restarts.
+  var repositoryGone: (@MainActor (GitRepositoryID) -> Void)?
   private var repositories: [GitRepositoryID: RepositoryRuntime] = [:]
   private var sidebarDemands: Set<GitRepositoryDemand> = []
   private var diffPaneDemands: Set<GitRepositoryDemand> = []
@@ -420,7 +423,9 @@ final class GitRefreshCoordinator {
         diagnosticCode: diagnosticCode
       )
       clearInstalling(repositoryID, generation: generation)
-      scheduleWatchRestart(repositoryID, generation: generation, startedAt: nil)
+      scheduleWatchRestart(
+        repositoryID, generation: generation, startedAt: nil,
+        repositoryGone: diagnosticCode == gitWatchInvalidRepositoryCode)
       return
     case .started(let startedAt):
       runtime = repositories[repositoryID] ?? RepositoryRuntime(restartBackoff: restartBackoff)
@@ -509,10 +514,11 @@ final class GitRefreshCoordinator {
       await watchDied(
         repositoryID: repositoryID, generation: generation,
         reason: "stream_finished", diagnosticCode: "git_watch_stream_finished")
-    case .failure:
+    case .failure(let code):
       await watchDied(
         repositoryID: repositoryID, generation: generation,
-        reason: "stream_failed", diagnosticCode: "git_watch_stream_failed")
+        reason: "stream_failed", diagnosticCode: "git_watch_stream_failed",
+        repositoryGone: code == gitWatchInvalidRepositoryCode)
     default:
       let effect = GitRefreshRoutingPolicy.effect(for: signal)
       guard effect != .none else { return }
@@ -542,17 +548,22 @@ final class GitRefreshCoordinator {
 
   /// Nothing else starts a dead watch again while demand remains.
   private func watchDied(
-    repositoryID: GitRepositoryID, generation: Int, reason: String, diagnosticCode: String
+    repositoryID: GitRepositoryID, generation: Int, reason: String, diagnosticCode: String,
+    repositoryGone: Bool = false
   ) async {
     let startedAt = repositories[repositoryID]?.watchStartedAt
     await recordWatchFailure(
       repositoryID: repositoryID, generation: generation, diagnosticCode: diagnosticCode)
     await clearWatch(repositoryID, generation: generation, reason: reason, cancelConsumer: false)
-    scheduleWatchRestart(repositoryID, generation: generation, startedAt: startedAt)
+    scheduleWatchRestart(
+      repositoryID, generation: generation, startedAt: startedAt, repositoryGone: repositoryGone)
   }
 
+  /// A gone repository keeps its backoff too: the owner may find it again, and only dropping
+  /// the demand cancels the restart. Only a call that schedules a restart reports, so a
+  /// repository that stays unwatchable reports once per backoff step.
   private func scheduleWatchRestart(
-    _ repositoryID: GitRepositoryID, generation: Int, startedAt: Date?
+    _ repositoryID: GitRepositoryID, generation: Int, startedAt: Date?, repositoryGone: Bool = false
   ) {
     guard isStopped == false, isCurrent(repositoryID, generation: generation),
       var runtime = repositories[repositoryID],
@@ -569,6 +580,7 @@ final class GitRefreshCoordinator {
       await self?.restartWatch(repositoryID)
     }
     repositories[repositoryID] = runtime
+    if repositoryGone { self.repositoryGone?(repositoryID) }
   }
 
   private func restartWatch(_ repositoryID: GitRepositoryID) async {

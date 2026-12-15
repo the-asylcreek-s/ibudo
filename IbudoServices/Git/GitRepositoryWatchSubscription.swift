@@ -1,6 +1,9 @@
 import Foundation
 import IbudoCore
 
+/// What a watch reports when the server no longer sees a repository at the bound root.
+public let gitWatchInvalidRepositoryCode = "invalid_repository"
+
 public enum GitRepositoryWatchStartOutcome: Sendable, Equatable {
   case started(at: Date)
   case failed(diagnosticCode: String)

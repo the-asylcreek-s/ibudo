@@ -33,7 +33,7 @@ extension ServerGitService {
     } catch {
       return ServerGitWatchSubscription(
         items: AsyncStream { $0.finish() },
-        startOutcome: .failed(diagnosticCode: "server_git_watch_unavailable"), task: nil)
+        startOutcome: .failed(diagnosticCode: Self.watchFailureCode(error)), task: nil)
     }
     let (items, continuation) = AsyncStream<GitRepositoryWatchItem>.makeStream(
       bufferingPolicy: .bufferingNewest(16))
@@ -74,7 +74,7 @@ extension ServerGitService {
         } catch {
           if !Task.isCancelled {
             if let open { invalidate(open.binding.identity) }
-            continuation.yield(.signal(.failure("server_git_watch_unavailable")))
+            continuation.yield(.signal(.failure(Self.watchFailureCode(error))))
           }
           return
         }
@@ -120,6 +120,18 @@ extension ServerGitService {
     case "stash": .stashRefChanged
     case "workingTree": .worktreeContent(.changed)
     default: .unknown
+    }
+  }
+
+  /// The server rejecting the bound root, or no longer discovering it, means the repository is
+  /// gone; anything else is a watch that failed for a reason the repository does not explain.
+  private static func watchFailureCode(_ error: Error) -> String {
+    switch error {
+    case ServerServiceError.remote(code: gitWatchInvalidRepositoryCode, _),
+      GitRemoteTransportError.invalidRepository:
+      gitWatchInvalidRepositoryCode
+    default:
+      "server_git_watch_unavailable"
     }
   }
 

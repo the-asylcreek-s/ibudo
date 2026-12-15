@@ -123,6 +123,38 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
   }
 
+  func testDeletedRepositoryReportedByItsWatchShowsNoRepository() async throws {
+    let folder = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try await gitInit(folder)
+    try Data("added\n".utf8).write(to: folder.appendingPathComponent("new.txt"))
+    let watches = StatusWatchLog()
+    let runtime = try makeRuntime(defaultTerminalCWD: folder.path, gitWatchStarter: { _, _ in watches.start() })
+    let coordinator = runtime.gitRuntimeCoordinator
+    await coordinator.reconcileFocusedRepoRuntime(context: runtime.currentActionContext())
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
+    try await waitUntil { model.state.resolvedContext != nil && watches.count == 1 }
+
+    try FileManager.default.removeItem(at: folder.appendingPathComponent(".git"))
+    watches.last?.emit(.signal(.failure(gitWatchInvalidRepositoryCode)))
+    try await waitUntil { model.showsNotARepository }
+    XCTAssertEqual(watches.count, 1, "the failed watch is not started again")
+    XCTAssertNil(
+      runtime.gitFocusedRepoRuntimeStore.sidebarDemand(
+        context: runtime.currentActionContext(), needsWorkingTree: false))
+
+    // A later `git init` is still noticed when the pane's command finishes.
+    try await gitInit(folder)
+    let paneID = try XCTUnwrap(model.target?.sourcePaneContentID)
+    XCTAssertTrue(coordinator.commandFinished(in: paneID))
+    await coordinator.reconcileFocusedRepoRuntime(context: runtime.currentActionContext())
+    try await waitUntil { model.state.resolvedContext != nil }
+    await coordinator.stopRefreshRuntime()
+  }
+
   private func reconcileWithVisibleGitPanel(_ runtime: IbudoRuntime) async {
     var context = runtime.currentActionContext()
     context.activePanelMode = .git
@@ -519,6 +551,33 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertTrue(predicate())
   }
+}
+
+private final class StatusWatchLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var watches: [StatusWatch] = []
+
+  var count: Int { lock.withLock { watches.count } }
+  var last: StatusWatch? { lock.withLock { watches.last } }
+
+  func start() -> StatusWatch {
+    let watch = StatusWatch()
+    lock.withLock { watches.append(watch) }
+    return watch
+  }
+}
+
+private final class StatusWatch: GitRepositoryWatchSubscription, @unchecked Sendable {
+  let items: AsyncStream<GitRepositoryWatchItem>
+  let startOutcome = GitRepositoryWatchStartOutcome.started(at: Date())
+  private let continuation: AsyncStream<GitRepositoryWatchItem>.Continuation
+
+  init() {
+    (items, continuation) = AsyncStream.makeStream()
+  }
+
+  func emit(_ item: GitRepositoryWatchItem) { continuation.yield(item) }
+  func stop() { continuation.finish() }
 }
 
 private actor StatusTestGate {

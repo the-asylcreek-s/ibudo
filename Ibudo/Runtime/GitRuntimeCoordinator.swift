@@ -176,6 +176,22 @@ final class GitRuntimeCoordinator {
     return model.requestRepositoryRecheck()
   }
 
+  /// A watch found the focused repository deleted. Returns whether the folder will be resolved
+  /// again, so the caller reconciles.
+  func repositoryGone(_ repositoryID: GitRepositoryID) -> Bool {
+    guard let tabID = latestFocusedContext?.workspaceTab?.id,
+      let model = gitFocusedRepoRuntimeStore.model(for: tabID)
+    else { return false }
+    return model.requestResolveAfterRepositoryGone(repositoryID)
+  }
+
+  /// Runs `reconcile` when a watch reports the focused repository deleted.
+  func reconcileWhenRepositoryGone(_ reconcile: @escaping @MainActor () -> Void) {
+    refreshCoordinator.repositoryGone = { [weak self] repositoryID in
+      if self?.repositoryGone(repositoryID) == true { reconcile() }
+    }
+  }
+
   var repositoryRecheckInterval: Duration = .seconds(5)
 
   /// A finished command reports only `git init` in the panel's own pane, not one from another
