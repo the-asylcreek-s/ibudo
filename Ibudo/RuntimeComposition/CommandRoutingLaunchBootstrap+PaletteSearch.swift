@@ -225,7 +225,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       separatelyRankedFiles: remoteSection?.rows ?? [], scope: scope)
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       isCurrent(),
-      paletteSessionID == nil || index.map({ graph.files.tree.searchRevision == $0.revision }) ?? true,
+      paletteSessionID == nil || index.map({ graph.files.tree.holds($0) }) ?? true,
       CommandPaletteGitBranchInput.searchIsCurrent(
         branchInput, CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured))
     else { return .stale }
