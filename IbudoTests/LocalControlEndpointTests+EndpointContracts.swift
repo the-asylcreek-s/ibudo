@@ -16,9 +16,13 @@ extension LocalControlEndpointTests {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
     XCTAssertTrue(tabStore.recordTerminalReportedCWD(directory.path, for: "pane-one-a-1"))
+    let gitStore = makeLocalGitStore()
+    defer { withExtendedLifetime(gitStore) {} }  // `reads.gitStore` is weak
+    let endpoint = fixture.endpoint()
+    endpoint.reads.gitStore = gitStore
 
     let response = try await fixture.responseAsync(
-      from: fixture.endpoint(),
+      from: endpoint,
       request: Self.request(
         address: ["workspace": "workspace:base", "workspace_tab": "tab:tab-one-a"],
         intent: ["kind": "git.status"]))
@@ -26,6 +30,34 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(response.target?["workspace_tab"], "tab:tab-one-a")
     XCTAssertEqual(response.data?["available"], .bool(false))
     XCTAssertEqual(response.data?["reason"], .string("not_a_repository"))
+  }
+
+  func testGitStatusWithoutTerminalContextIsUnavailable() async throws {
+    let fixture = LocalControlEndpointFixture()
+    let response = try await fixture.responseAsync(
+      from: fixture.endpoint(),
+      request: Self.request(
+        address: ["workspace": "workspace:base", "workspace_tab": "tab:tab-one-a"],
+        intent: ["kind": "git.status"]))
+    XCTAssertTrue(response.ok)
+    XCTAssertEqual(response.data?["available"], .bool(false))
+    XCTAssertEqual(response.data?["reason"], .string("no_terminal_context"))
+  }
+
+  private func makeLocalGitStore() -> GitFocusedRepoRuntimeStore {
+    let repositoryStore = GitRepositoryStore()
+    let operations = GitOperationQueue(repositoryStore: repositoryStore)
+    let gitStore = GitFocusedRepoRuntimeStore(
+      repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: repositoryStore),
+      repositoryMutationService: GitRepositoryMutationService(operationQueue: operations),
+      traceRecorder: nil)
+    gitStore.executionRuntime = GitRepositoryExecutionRuntime(
+      repositoryStore: repositoryStore, operationQueue: operations,
+      captureRemote: { _ in
+        XCTFail("Local Git status attempted SSH")
+        throw GitRemoteTransportError.unavailable
+      })
+    return gitStore
   }
 
   func testGitStatusReadsRealRepositoryThroughAddressedTab() async throws {
@@ -50,18 +82,7 @@ extension LocalControlEndpointTests {
     let fixture = LocalControlEndpointFixture()
     let tabStore = try XCTUnwrap(fixture.workspaceStore.selectedWorkspace?.tabStore)
     XCTAssertTrue(tabStore.recordTerminalReportedCWD(repo.path, for: "pane-one-b-1"))
-    let repositoryStore = GitRepositoryStore()
-    let operations = GitOperationQueue(repositoryStore: repositoryStore)
-    let gitStore = GitFocusedRepoRuntimeStore(
-      repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: repositoryStore),
-      repositoryMutationService: GitRepositoryMutationService(operationQueue: operations),
-      traceRecorder: nil)
-    gitStore.executionRuntime = GitRepositoryExecutionRuntime(
-      repositoryStore: repositoryStore, operationQueue: operations,
-      captureRemote: { _ in
-        XCTFail("Local Git status attempted SSH")
-        throw GitRemoteTransportError.unavailable
-      })
+    let gitStore = makeLocalGitStore()
     let endpoint = fixture.endpoint()
     endpoint.reads.gitStore = gitStore
     let request = Self.request(
