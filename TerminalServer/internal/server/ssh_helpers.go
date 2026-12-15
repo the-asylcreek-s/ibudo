@@ -466,41 +466,112 @@ func (h *hostServices) executeSSHFiles(ctx context.Context, payload json.RawMess
 	if hostapi.Decode(payload, &request) != nil || len(request.Payload) == 0 || len(request.Payload) > 1024*1024 {
 		return nil, "invalid_request"
 	}
+	frame, code := h.sshFilesChannel(ctx, request.ConnectionID, request.Generation, request.SessionID, request.Payload)
+	if code != "" {
+		return nil, code
+	}
+	return frame, ""
+}
+
+// sshFilesChannel sends one request on the connection's helper filesystem channel. The connection
+// generation and the helper session must still be the ones the caller captured, before the request
+// and after the reply. An empty sessionID accepts any session.
+func (h *hostServices) sshFilesChannel(ctx context.Context, connectionID, generation, sessionID string, payload []byte) (sshclient.Frame, string) {
 	if h.owner == nil {
-		return nil, "unavailable"
+		return sshclient.Frame{}, "unavailable"
 	}
 	s := h.owner
 	s.mu.Lock()
-	c := s.sshConnections[request.ConnectionID]
-	if c == nil || c.snapshot.Resource.Generation != request.Generation {
+	c := s.sshConnections[connectionID]
+	if c == nil || c.snapshot.Resource.Generation != generation {
 		s.mu.Unlock()
-		return nil, "stale_generation"
+		return sshclient.Frame{}, "stale_generation"
 	}
 	helper := c.helper
 	if c.snapshot.State != sshConnected || helper == nil || c.snapshot.Helper == nil || c.snapshot.Helper.State != "ready" {
 		s.mu.Unlock()
-		return nil, "helper_unavailable"
+		return sshclient.Frame{}, "helper_unavailable"
 	}
-	if request.SessionID != "" && c.snapshot.Helper.SessionID != request.SessionID {
+	if sessionID != "" && c.snapshot.Helper.SessionID != sessionID {
 		s.mu.Unlock()
-		return nil, "stale_session"
+		return sshclient.Frame{}, "stale_session"
 	}
 	s.mu.Unlock()
 	helper.mu.Lock()
 	client, closed := helper.filesystem, helper.closed
 	helper.mu.Unlock()
 	if closed || client == nil {
-		return nil, "helper_unavailable"
+		return sshclient.Frame{}, "helper_unavailable"
 	}
-	frame, err := client.Request(ctx, sshclient.FilesystemChannel, request.Payload)
+	frame, err := client.Request(ctx, sshclient.FilesystemChannel, payload)
 	if err != nil {
-		return nil, "helper_unavailable"
+		return sshclient.Frame{}, "helper_unavailable"
 	}
 	s.mu.Lock()
-	current := c.helper == helper && c.snapshot.State == sshConnected && c.snapshot.Helper != nil && c.snapshot.Helper.State == "ready" && (request.SessionID == "" || c.snapshot.Helper.SessionID == request.SessionID)
+	current := c.helper == helper && c.snapshot.State == sshConnected && c.snapshot.Helper != nil && c.snapshot.Helper.State == "ready" && (sessionID == "" || c.snapshot.Helper.SessionID == sessionID)
 	s.mu.Unlock()
 	if !current {
-		return nil, "stale_session"
+		return sshclient.Frame{}, "stale_session"
 	}
 	return frame, ""
+}
+
+// executeSSHFilesIndex serves the three file index methods of a connection's helper. They are direct
+// host methods, not ssh.exchange entries: a palette session opens and refreshes the index, and a
+// client pages the snapshot, without waiting in the exchange's eight non-cancellable slots. The
+// client sends fields, never helper JSON; the reply is the helper's reply.
+func (h *hostServices) executeSSHFilesIndex(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+	var request struct {
+		ConnectionID    string  `json:"connectionID"`
+		Generation      string  `json:"generation"`
+		SessionID       string  `json:"sessionID"`
+		Root            string  `json:"root"`
+		Token           string  `json:"token,omitempty"`
+		Page            *int    `json:"page,omitempty"`
+		IndexGeneration string  `json:"indexGeneration,omitempty"`
+		Cursor          *uint64 `json:"cursor,omitempty"`
+	}
+	if hostapi.Decode(payload, &request) != nil || request.SessionID == "" || request.Root == "" {
+		return nil, "invalid_request"
+	}
+	var helperRequest map[string]any
+	switch method {
+	case "ssh.files.index.open":
+		if request.Token != "" || request.Page != nil || request.IndexGeneration != "" || request.Cursor != nil {
+			return nil, "invalid_request"
+		}
+		helperRequest = map[string]any{"method": "fs.index.open", "root": request.Root}
+	case "ssh.files.index.page":
+		if request.Token == "" || request.Page == nil || request.IndexGeneration != "" || request.Cursor != nil {
+			return nil, "invalid_request"
+		}
+		helperRequest = map[string]any{"method": "fs.index.page", "root": request.Root, "token": request.Token, "page": *request.Page}
+	case "ssh.files.index.refresh":
+		if request.IndexGeneration == "" || request.Cursor == nil || request.Token != "" || request.Page != nil {
+			return nil, "invalid_request"
+		}
+		helperRequest = map[string]any{"method": "fs.index.refresh", "root": request.Root, "generation": request.IndexGeneration, "cursor": *request.Cursor}
+	default:
+		return nil, "unsupported_method"
+	}
+	encoded, _ := json.Marshal(helperRequest)
+	frame, code := h.sshFilesChannel(ctx, request.ConnectionID, request.Generation, request.SessionID, encoded)
+	if code != "" {
+		return nil, code
+	}
+	if frame.MessageKind != "error" {
+		return json.RawMessage(frame.Payload), ""
+	}
+	var failure struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(frame.Payload, &failure) != nil {
+		return nil, "internal_error"
+	}
+	switch failure.Code {
+	case "not_found", "permission_denied", "not_directory", "too_broad", "too_large", "busy", "stale_cursor",
+		"cancelled", "timeout", "invalid_path", "unsupported_method":
+		return nil, failure.Code
+	}
+	return nil, "internal_error"
 }
