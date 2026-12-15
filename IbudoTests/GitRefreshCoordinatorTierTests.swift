@@ -108,6 +108,31 @@ final class GitRefreshCoordinatorTierTests: XCTestCase {
     await coordinator.stop()
   }
 
+  func testDeletedRepositoryIsReportedAndDroppingItsDemandStopsTheRestarts() async throws {
+    let harness = TierHarness()
+    let coordinator = harness.makeCoordinator(
+      restartBackoff: RetryBackoff(initial: .milliseconds(2), maximum: .milliseconds(2)))
+    var reported: [GitRepositoryID] = []
+    coordinator.repositoryGone = { reported.append($0) }
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
+
+    harness.watches[0].emit(.signal(.failure("server_git_watch_unavailable")))
+    await harness.waitForWatchCount(2)
+    XCTAssertEqual(reported, [], "a watch that failed for another reason says nothing about the repository")
+
+    harness.failedStarts = 1000
+    harness.failedStartCode = gitWatchInvalidRepositoryCode
+    harness.watches[1].emit(.signal(.failure(gitWatchInvalidRepositoryCode)))
+    while reported.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+    XCTAssertEqual(reported.first, repositoryID)
+
+    await coordinator.reconcile(demands: [])
+    let starts = harness.scopes.count
+    try await Task.sleep(for: .milliseconds(30))
+    XCTAssertEqual(harness.scopes.count, starts, "no watch starts once the demand is dropped")
+    await coordinator.stop()
+  }
+
   func testFailedStartRetriesAndStopCancelsTheRestart() async throws {
     let harness = TierHarness()
     harness.failedStarts = 2
@@ -151,6 +176,7 @@ private final class TierHarness {
   private(set) var watches: [TierWatch] = []
   /// Starts that fail before one succeeds.
   var failedStarts = 0
+  var failedStartCode = "server_git_watch_unavailable"
 
   func makeCoordinator(
     remotePollInterval: Duration = .seconds(5),
@@ -168,7 +194,7 @@ private final class TierHarness {
     scopes.append(scope)
     if failedStarts > 0 {
       failedStarts -= 1
-      return TierWatch(startOutcome: .failed(diagnosticCode: "server_git_watch_unavailable"))
+      return TierWatch(startOutcome: .failed(diagnosticCode: failedStartCode))
     }
     let watch = TierWatch()
     watches.append(watch)

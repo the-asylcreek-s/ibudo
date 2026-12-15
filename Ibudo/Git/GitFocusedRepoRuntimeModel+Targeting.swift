@@ -61,6 +61,14 @@ extension GitFocusedRepoRuntimeModel {
     return true
   }
 
+  /// The repository on screen was deleted. Clearing the target lets the next reconcile resolve
+  /// the folder again, which finds no repository (or the one around it).
+  func requestResolveAfterRepositoryGone(_ repositoryID: GitRepositoryID) -> Bool {
+    guard target != nil, state.resolvedContext?.repositoryID == repositoryID else { return false }
+    target = nil
+    return true
+  }
+
   /// A recheck keeps showing the unavailable state instead of flashing "resolving".
   func isRechecking(_ target: GitFocusedRepoTarget) -> Bool {
     guard case .unavailable(let unavailable) = state else { return false }
