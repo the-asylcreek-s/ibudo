@@ -1,23 +1,25 @@
-package files
+//go:build darwin && cgo
+
+package remotefs
 
 import (
 	"slices"
 	"strings"
 
-	"ibudo-remote/filesystem"
+	"ibudo-remote/fsevents"
 )
 
-// mapIndexEvents turns watch events into what the search index must re-read. Paths come in as the
+// MapFSEvents turns watch events into what the search index must re-read. Paths come in as the
 // stream spells them (diskRoot is the root's on-disk spelling) and go out relative to the root.
 // rebuild asks for a full rescan: the log cannot be trusted, or the change is one no single path
 // describes (.git/info/exclude).
 //
 // The events are only hints about where to look. The index decides from the disk, so an event that
 // says too much, arrives twice, or arrives after the scan already saw its file does no harm.
-func mapIndexEvents(events []WatchEvent, diskRoot string, exclusions []string) (changes filesystem.IndexChanges, rebuild bool) {
+func MapFSEvents(events []fsevents.WatchEvent, diskRoot string, exclusions []string) (changes IndexChanges, rebuild bool) {
 	prefix := strings.TrimSuffix(diskRoot, "/") + "/"
 	for _, event := range events {
-		if event.Flags&poisonFlags != 0 {
+		if event.Flags&fsevents.PoisonFlags != 0 {
 			return changes, true
 		}
 		if !strings.HasPrefix(event.Path, prefix) || underAny(event.Path, exclusions) {
@@ -25,7 +27,7 @@ func mapIndexEvents(events []WatchEvent, diskRoot string, exclusions []string) (
 		}
 		relative := event.Path[len(prefix):]
 		components := strings.Split(relative, "/")
-		entryChanged := event.Flags&(flagItemCreated|flagItemRemoved|flagItemRenamed|flagItemCloned) != 0
+		entryChanged := event.Flags&(fsevents.FlagItemCreated|fsevents.FlagItemRemoved|fsevents.FlagItemRenamed|fsevents.FlagItemCloned) != 0
 		parent := ""
 		if i := strings.LastIndexByte(relative, '/'); i >= 0 {
 			parent = relative[:i]
@@ -51,11 +53,11 @@ func mapIndexEvents(events []WatchEvent, diskRoot string, exclusions []string) (
 		if !searchable(components) {
 			continue
 		}
-		if event.Flags&flagItemIsDir != 0 && entryChanged {
+		if event.Flags&fsevents.FlagItemIsDir != 0 && entryChanged {
 			changes.Rescan = append(changes.Rescan, relative)
 		} else {
 			changes.Reconcile = append(changes.Reconcile, relative)
-			if event.Flags&flagItemIsDir != 0 && event.Flags&(flagItemInodeMeta|flagItemChangeOwner) != 0 {
+			if event.Flags&fsevents.FlagItemIsDir != 0 && event.Flags&(fsevents.FlagItemInodeMeta|fsevents.FlagItemChangeOwner) != 0 {
 				changes.Reread = append(changes.Reread, relative) // it may have become readable
 			}
 		}
@@ -67,7 +69,7 @@ func mapIndexEvents(events []WatchEvent, diskRoot string, exclusions []string) (
 // hidden or static noise.
 func searchable(components []string) bool {
 	for _, name := range components {
-		if strings.HasPrefix(name, ".") || filesystem.NoiseName(name) {
+		if strings.HasPrefix(name, ".") || LocalNoiseName(name) {
 			return false
 		}
 	}
