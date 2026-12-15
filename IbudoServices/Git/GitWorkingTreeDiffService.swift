@@ -7,6 +7,11 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
     boundedFallbackBytes: 262_144
   )
 
+  /// Untracked files counted per sidebar pass. Each costs a stat (a round trip over SSH) on every
+  /// status refresh and the pass restarts on each one, so thousands of build outputs would never
+  /// settle; rows past the limit show no counts.
+  static let sidebarUntrackedStatisticsLimit = 128
+
   private let commandRunner: any GitCommandRunning
   private let parser: GitUnifiedPatchParser
   private let untrackedLoader: GitUntrackedDiffLoader
@@ -143,6 +148,7 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
     let lanes = Self.trackedLanes(request)
     let untrackedPaths = request.workingTree.changedFiles
       .filter { $0.isInUncommittedScope && Self.isUntracked($0) }.map(\.path)
+      .prefix(Self.sidebarUntrackedStatisticsLimit).map { $0 }
     let loader = untrackedLoader
     async let stagedStats: [String: DiffStats] =
       lanes.contains(.staged) ? sidebarLaneStatistics(.staged, request: request) : [:]
