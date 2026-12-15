@@ -533,6 +533,7 @@ targets:
           - FileWatchRefreshCoordinatorTests+IndexWatch.swift
           - FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
           - FileWatchRefreshCoordinatorTests+PreviewWatching.swift
+          - FileWatchRefreshCoordinatorTests+RemoteTree.swift
           - FileSearchMirrorHandoffTests.swift
           - FileSearchRuntimeTests.swift
           - FileSearchRuntimeTests+CacheAndPendingState.swift
@@ -936,6 +937,7 @@ targets:
       - IbudoTests/FileWatchRefreshCoordinatorTests+IndexWatch.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests+PreviewWatching.swift
+      - IbudoTests/FileWatchRefreshCoordinatorTests+RemoteTree.swift
       - IbudoTests/FileSearchMirrorHandoffTests.swift
       - IbudoTests/FileSearchRuntimeTests.swift
       - IbudoTests/FileSearchRuntimeTests+CacheAndPendingState.swift
