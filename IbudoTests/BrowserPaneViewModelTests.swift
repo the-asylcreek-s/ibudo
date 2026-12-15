@@ -123,6 +123,21 @@ final class BrowserPaneViewModelTests: XCTestCase {
     XCTAssertTrue(registry.isFocusRealized(paneID: "pane-one", intendedWindowID: windowID))
   }
 
+  func testAddressFocusRegistryReplaysPendingFocusWithoutAnIntendedWindow() {
+    let registry = BrowserAddressFieldFocusRegistry()
+    let window = NSWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let field = BrowserAddressTextField(string: "address")
+    XCTAssertEqual(registry.focus(paneID: "pane-one", intendedWindowID: nil), .missing)
+    field.updateFocusRegistration(paneID: "pane-one", registry: registry)
+
+    window.contentView?.addSubview(field)
+
+    XCTAssertTrue(
+      registry.isFocusRealized(paneID: "pane-one", intendedWindowID: String(window.windowNumber)))
+  }
+
   func testAddressFocusRegistryDiscardsCancelledFocusOnAttach() {
     let registry = BrowserAddressFieldFocusRegistry()
     let window = NSWindow()
