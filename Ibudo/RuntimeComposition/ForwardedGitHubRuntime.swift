@@ -71,9 +71,10 @@ final class ForwardedGitHubRuntime {
       activityEventStore: nil, traceRecorder: trace, backendProvider: backend,
       resolveRepository: { try await service.resolveRepository(at: $0) },
       resolvePublishedHead: { try await GitHubPublishedHeadResolver().resolve(localRepositoryID: $0, upstream: $1) },
+      // Owner repositories read the head through the owner; SSH repositories through their scope.
       observeCreateHead: {
-        try await service.forwardedHead(
-          fullRef: $0.headFullRef, remote: $0.remote.remoteName, expected: $0.remote.repositoryID)
+        try await service.createHeadObservation(
+          repository: $0.remote.repositoryID, fullRef: $0.headFullRef, remote: $0.remote.remoteName)
       },
       resolveMergeAuthority: {
         try await service.mergeAuthority(repository: $0, number: $1, expectedBaseRefName: $2)

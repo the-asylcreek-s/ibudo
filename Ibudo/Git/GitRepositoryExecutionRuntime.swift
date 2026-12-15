@@ -307,6 +307,9 @@ final class GitRepositoryExecutionRuntime {
         discovery = try await GitRepositoryDiscoveryService(backend: backend).discover(
           in: context, selection: selection, requestID: requestID)
       } catch GitRemoteTransportError.missingGit {
+        guard source.isCurrent(), sources[target.sourcePaneContentID]?.0 == id else {
+          throw GitRemoteTransportError.staleContext
+        }
         return (Self.missingGitExecution(context: context), nil)
       }
       guard source.isCurrent(), sources[target.sourcePaneContentID]?.0 == id else {
