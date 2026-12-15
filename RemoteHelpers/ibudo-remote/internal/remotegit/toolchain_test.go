@@ -8,7 +8,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"ibudo-remote/toolpath"
 )
@@ -388,6 +390,40 @@ func TestGitInstalledAheadOfLauncherIsPickedUpWithoutRestart(t *testing.T) {
 	if err := os.WriteFile(git, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if path, found := service.gitBinary(t.Context(), nil); !found || path != git {
+		t.Fatalf("gitBinary = %q %v after install, want %q", path, found, git)
+	}
+}
+
+func TestGitInNewPathDirectoryIsPickedUpWithoutRestart(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("the /usr/bin/git launcher exists only on macOS")
+	}
+	added := t.TempDir()
+	var captures atomic.Int32
+	var clock atomic.Int64
+	service := New()
+	service.Tools = &toolpath.Resolver{
+		Path: func(context.Context) (string, error) {
+			if captures.Add(1) == 1 {
+				return "/usr/bin", nil
+			}
+			return added + ":/usr/bin", nil
+		},
+		Now: func() time.Time { return time.Unix(clock.Load(), 0) },
+	}
+	service.devLink = filepath.Join(t.TempDir(), "missing-link")
+	service.developerDirs = []string{}
+	if path, found := service.gitBinary(t.Context(), nil); found {
+		t.Fatalf("gitBinary = %q without a toolchain", path)
+	}
+	git := filepath.Join(added, "git")
+	if err := os.WriteFile(git, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clock.Add(31)
+	service.gitBinary(t.Context(), nil) // recaptures PATH: the shell profile now adds the directory
 	if path, found := service.gitBinary(t.Context(), nil); !found || path != git {
 		t.Fatalf("gitBinary = %q %v after install, want %q", path, found, git)
 	}

@@ -95,6 +95,12 @@ func (r *Resolver) Resolve(ctx context.Context, name string) (string, error) {
 	return "", ErrNotFound
 }
 
+// Refresh recaptures the base PATH unless the last capture is younger than Throttle, for
+// callers that found a lookup's hit unusable and want directories added since to count.
+func (r *Resolver) Refresh(ctx context.Context) {
+	_, _ = r.pathList(ctx, true)
+}
+
 // Invalidate forgets the cached location of name.
 func (r *Resolver) Invalidate(name string) {
 	r.mu.Lock()
