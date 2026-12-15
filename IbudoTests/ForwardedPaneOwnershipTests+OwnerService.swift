@@ -124,6 +124,10 @@ actor OwnerPaneService: ServerServiceTransport {
   /// The files the helper index holds below any root.
   var indexedFiles = ["notes.txt", "other.txt"]
   private var indexOpens = 0
+  /// The open reply says the helper watches the folder, and `ssh.files.index.changes` answers `indexChanges`.
+  private var indexWatching = false
+  private var indexChanges: [[String: Any]] = []
+  private var indexCursor: UInt64 = 1
   private var fileSearchCWD = "/srv/app"
   private var capturedFileRoot: String?
   private var missingFilePath: String?
@@ -157,6 +161,18 @@ actor OwnerPaneService: ServerServiceTransport {
   }
 
   func failResolve(_ path: String, code: String) { resolveErrors[path] = code }
+
+  func setIndexWatching(_ watching: Bool) { indexWatching = watching }
+
+  /// The next `ssh.files.index.changes` answers a delta that adds and removes these files.
+  func publishIndexChange(adding added: [String] = [], removing removed: [String] = []) {
+    indexCursor += 1
+    indexChanges.append([
+      "generation": "index-generation", "cursor": indexCursor, "reset": false,
+      "upserts": added.map { ["p": $0, "k": "file", "s": 1, "m": 1.0] as [String: Any] },
+      "removes": removed, "limited": [String](),
+    ])
+  }
 
   func reportFileSearchCWD(_ path: String) {
     fileSearchCWD = path
@@ -673,11 +689,21 @@ actor OwnerPaneService: ServerServiceTransport {
       return [
         "generation": "index-generation", "cursor": 1, "token": "token-\(indexOpens)", "pages": 1,
         "total": indexedFiles.count, "limited": [String](), "skipped": 0, "depth": 1, "elapsed": 1,
+        "watching": indexWatching,
       ] as [String: Any]
     case "ssh.files.index.page":
       XCTAssertEqual(payload["token"] as? String, "token-\(indexOpens)")
       XCTAssertEqual(payload["page"] as? Int, 0)
       return indexedFiles.map { ["p": $0, "k": "file", "s": 1, "m": 1.0] as [String: Any] }
+    case "ssh.files.index.changes":
+      XCTAssertEqual(payload["indexGeneration"] as? String, "index-generation")
+      // The helper's wait: a change ends it, otherwise it answers empty after a moment.
+      for _ in 0..<10 where indexChanges.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+      return indexChanges.isEmpty
+        ? [
+          "generation": "index-generation", "cursor": indexCursor, "reset": false,
+          "upserts": [String](), "removes": [String](), "limited": [String](),
+        ] as [String: Any] : indexChanges.removeFirst()
     default:
       XCTAssertEqual(method, "ssh.files.index.refresh")
       XCTAssertEqual(payload["indexGeneration"] as? String, "index-generation")

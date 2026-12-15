@@ -19,6 +19,14 @@ struct SSHFileIndexContractsSwiftPMTests {
           generation: "g1", cursor: 7, token: "4", pages: 2, total: 3000,
           limited: [.recordCount], skipped: 5, depth: 3, elapsed: 120))
 
+    // A helper that watches the folder says so; one that predates watching says nothing.
+    let watched = try decoder.decode(
+      SSHFileIndexOpened.self,
+      from: Data(
+        #"{"generation":"g1","cursor":7,"token":"","pages":0,"total":0,"limited":[],"skipped":0,"depth":0,"elapsed":1,"watching":true}"#
+          .utf8))
+    #expect(watched.watching && !opened.watching)
+
     let page = try decoder.decode(
       [SSHFileIndexRecord].self,
       from: Data(#"[{"p":"src/a.go","k":"file","s":12,"m":1.5},{"p":"src","k":"directory","s":0,"m":2}]"#.utf8))
@@ -41,5 +49,6 @@ struct SSHFileIndexContractsSwiftPMTests {
     #expect(SSHFileIndexRequest.open(root: "/a").root == "/a")
     #expect(SSHFileIndexRequest.page(root: "/b", token: "t", page: 0).root == "/b")
     #expect(SSHFileIndexRequest.refresh(root: "/c", indexGeneration: "g", cursor: 1).root == "/c")
+    #expect(SSHFileIndexRequest.changes(root: "/d", indexGeneration: "g", cursor: 1).root == "/d")
   }
 }

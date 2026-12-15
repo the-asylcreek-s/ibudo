@@ -172,6 +172,36 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(typed, warm)
   }
 
+  /// A folder the helper watches is followed through the owner while the palette is open: a file
+  /// created or removed there shows in results without reopening the palette.
+  func testViewerPaletteFollowsAWatchedSSHFolder() async throws {
+    let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
+    await ssh.setIndexWatching(true)
+    let palette = viewer.commandPaletteController
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
+    palette.updateQuery("created")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), [])
+
+    await ssh.publishIndexChange(adding: ["created.txt"], removing: ["notes.txt"])
+    var created: [String?] = []
+    for attempt in 0..<300 where created.isEmpty {
+      // A different text each time, so the palette ranks again.
+      palette.updateQuery(attempt % 2 == 0 ? "creat" : "create")
+      await palette.waitForPendingSearchForTesting()
+      created = palette.flatRows.map(\.subtitle)
+      if created.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    }
+    XCTAssertEqual(created, ["/repo/created.txt"])
+    palette.updateQuery("notes")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), [])
+    let requests = await ssh.indexRequests
+    XCTAssertEqual(requests.filter { $0.hasPrefix("open:") }, ["open:/repo"])
+    XCTAssertTrue(requests.contains("changes:/repo"))
+    XCTAssertFalse(requests.contains { $0.hasPrefix("refresh:") })
+  }
+
   func testViewerPaletteWarmTypingSendsNoRemoteRequest() async throws {
     let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
     let palette = viewer.commandPaletteController
