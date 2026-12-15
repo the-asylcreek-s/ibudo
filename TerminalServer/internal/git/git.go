@@ -66,6 +66,14 @@ type Service struct {
 	// Test seams for git.watch; zero values use files.WaitEvents and watchPollBound.
 	waitEvents func(context.Context, string, uint64) (files.WatchResult, string)
 	pollBound  time.Duration
+
+	// RemoteWatch, when set, says the repositories live behind a helper: git.watch asks it for the
+	// changes under a root (paths relative to it) instead of watching this machine's disk, and finds
+	// the git directories through git alone.
+	RemoteWatch func(ctx context.Context, root string, after uint64) (RemoteChanges, string)
+	// RemoteLayoutTTL overrides how long remote git directories are remembered; zero uses the default.
+	RemoteLayoutTTL time.Duration
+	layouts         remoteLayouts
 }
 type hostGitInput struct {
 	owner, repository, root string
