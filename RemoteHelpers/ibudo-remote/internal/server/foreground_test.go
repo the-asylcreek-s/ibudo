@@ -9,10 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
+	"ibudo-remote/foreground"
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/procinfo"
@@ -35,8 +38,9 @@ func TestControlForegroundReportsTheRegisteredPaneForeground(t *testing.T) {
 	outputReader, outputWriter := io.Pipe()
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
+	recorder := &foregroundRecorder{}
 	go func() {
-		done <- Serve(outputWriter, inputReader, Options{Transport: protocol.Primary, Platform: "darwin-arm64", BuildDigest: fmt.Sprintf("%064d", 1), IngressBase: base, RemoteCWDNamespace: remotecwd.DefaultNamespace(home), IngressReady: func(path string) { ready <- path }})
+		done <- Serve(outputWriter, inputReader, Options{Transport: protocol.Primary, Platform: "darwin-arm64", BuildDigest: fmt.Sprintf("%064d", 1), IngressBase: base, RemoteCWDNamespace: remotecwd.DefaultNamespace(home), IngressReady: func(path string) { ready <- path }, ForegroundDiscoverers: []foreground.Discoverer{recorder}})
 	}()
 	writeClientHello(t, inputWriter)
 	stdio := bufio.NewReader(outputReader)
@@ -109,7 +113,7 @@ func TestControlForegroundReportsTheRegisteredPaneForeground(t *testing.T) {
 	if err := remotecwd.RegisterAnchor(home, locator, shellPID, time.Now().Add(5*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	foreground := func() (remotecwd.ForegroundProcess, protocol.Frame) {
+	foregroundOf := func() (remotecwd.ForegroundProcess, protocol.Frame) {
 		response := request(query)
 		var body struct {
 			Status     string                      `json:"status"`
@@ -122,13 +126,17 @@ func TestControlForegroundReportsTheRegisteredPaneForeground(t *testing.T) {
 		}
 		return body.Foreground, response
 	}
-	if got, response := foreground(); got.PID != shellPID {
+	if got, response := foregroundOf(); got.PID != shellPID {
 		t.Fatalf("idle prompt: %s", response.Payload)
+	}
+	// The earlier no_anchor refusals did not reach the tool discoverers.
+	if calls := recorder.calls(); len(calls) != 1 || calls[0].PGID != shellPID || !slices.ContainsFunc(calls[0].Members, func(p foreground.Process) bool { return p.PID == shellPID }) {
+		t.Fatalf("idle prompt discoverer calls = %+v", recorder.calls())
 	}
 	input.Write([]byte("sleep 30\n"))
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		got, response := foreground()
+		got, response := foregroundOf()
 		if got.PID != 0 && got.PID != shellPID {
 			if filepath.Base(got.Executable) != "sleep" || got.PPID != shellPID {
 				t.Fatalf("foreground %s", response.Payload)
@@ -147,4 +155,21 @@ func TestControlForegroundReportsTheRegisteredPaneForeground(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+type foregroundRecorder struct {
+	mu  sync.Mutex
+	got []foreground.Identity
+}
+
+func (r *foregroundRecorder) Foreground(i foreground.Identity) {
+	r.mu.Lock()
+	r.got = append(r.got, i)
+	r.mu.Unlock()
+}
+
+func (r *foregroundRecorder) calls() []foreground.Identity {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.got)
 }

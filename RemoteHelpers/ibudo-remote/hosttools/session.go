@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"ibudo-remote/foreground"
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/internal/remotetool"
@@ -188,6 +189,16 @@ func (s *Session) Observation() (Snapshot, time.Time) {
 
 func (s *Session) ObserveTmuxClients(tty string, observe func([]TmuxClient)) {
 	s.service.ObserveHostTmuxClients(tty, observe)
+}
+
+// AddForegroundDiscoverer registers d for this pane's foreground changes.
+func (s *Session) AddForegroundDiscoverer(d foreground.Discoverer) {
+	s.service.Foreground().Add(d)
+}
+
+// ObserveForeground reports the pane's current foreground job to the tool discoverers.
+func (s *Session) ObserveForeground(identity foreground.Identity) {
+	s.service.Foreground().Update(identity)
 }
 
 func (s *Session) Action(incarnation string, payload json.RawMessage) error {
