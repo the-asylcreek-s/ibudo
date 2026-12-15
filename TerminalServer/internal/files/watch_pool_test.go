@@ -187,43 +187,39 @@ func TestWatchPoolSharesOneStreamAmongConcurrentPolls(t *testing.T) {
 	}
 }
 
-func TestWatchPoolAnOlderCursorGetsItsOwnReplayingStream(t *testing.T) {
+// A reader behind a re-pooled stream (its stream was evicted) used to get a replay stream on every
+// poll, because a quiet poll never moved its cursor. Now the first poll answers with a rescan and
+// the cursor of the pooled stream, and the later polls share it.
+func TestWatchPoolACursorFromAnEvictedStreamRescansOnceThenShares(t *testing.T) {
 	p := newWatchPool(time.Minute)
 	defer p.close()
 	root := watchRoot(t)
 	old := baselineCursor(t, p, root)
-	if err := os.WriteFile(filepath.Join(root, "before"), []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	moved, code := p.wait(ctx, root, "", "", old, nil, false)
-	if code != "" || !moved.Changed {
-		t.Fatalf("%+v %q", moved, code)
-	}
-	// Retire the stream, then let a poll from the newer cursor pool a new one.
 	p.mu.Lock()
 	p.evictLocked(p.entries[root])
 	p.mu.Unlock()
-	settled := settle(t, p, root, moved.After)
-	p.mu.Lock()
-	newer := p.entries[root]
-	p.mu.Unlock()
-	if newer == nil || newer.start != moved.After {
-		t.Fatalf("pooled stream = %+v", newer)
+	// Another reader pools a new stream.
+	if _, code := p.wait(context.Background(), root, "", "", 0, nil, false); code != "" {
+		t.Fatal(code)
 	}
-	// A client that last saw `old` is older than that stream and must still hear
-	// of the change, from a stream of its own that replays it.
-	_ = settled
-	replay, code := p.wait(ctx, root, "", "", old, nil, false)
-	if code != "" || !replay.Changed || replay.After < moved.After {
-		t.Fatalf("replay from an older cursor: %+v %q", replay, code)
+	cursor := old
+	var started []int64
+	for i := range 3 {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		result, code := p.wait(ctx, root, "", "", cursor, nil, false)
+		cancel()
+		if i == 0 {
+			if code != "" || !result.Changed || !result.Rescan || result.After <= old {
+				t.Fatalf("the first poll from the old stream: %+v %q", result, code)
+			}
+			cursor = result.After
+		} else if code != "cancelled" {
+			t.Fatalf("poll %d: %+v %q", i, result, code)
+		}
+		started = append(started, p.started.Load())
 	}
-	p.mu.Lock()
-	pooled := p.entries[root]
-	p.mu.Unlock()
-	if pooled != newer || p.started.Load() != 3 {
-		t.Fatalf("the replay replaced the pooled stream or reused it: started=%d", p.started.Load())
+	if started[0] != 2 || started[2] != 2 {
+		t.Fatalf("streams started after each poll = %v, want the two pooled ones and no more", started)
 	}
 }
 
@@ -245,10 +241,11 @@ func TestWatchPoolRootRemovedAndRecreated(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	removed, code := p.wait(ctx, root, "", "", after, nil, false)
-	if code != "" || !removed.Changed {
+	if code != "" || !removed.Changed || !removed.Rescan {
 		t.Fatalf("root replacement not reported: %+v %q", removed, code)
 	}
-	// The next poll rebuilds the stream and sees writes in the new directory.
+	// The stream is rebuilt, and a write in the new directory is reported either way: by the
+	// rebuilt stream's event, or by the rescan its newer epoch asks for.
 	if err := os.WriteFile(filepath.Join(root, "new"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +421,7 @@ func TestWatchPoolLogOverflowAsksForARescan(t *testing.T) {
 	waitForPool(t, "the log to evict past the cursor", func() bool {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		return w.log.floor > after
+		return w.log.evicted > after&(1<<cursorPositionBits-1)
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -465,7 +462,7 @@ func TestWatchPoolCapNeverRefusesAWaitWhenEveryStreamIsHeld(t *testing.T) {
 	first, second, third := watchRoot(t), watchRoot(t), watchRoot(t)
 	var held []*watcher
 	for _, root := range []string{first, second} {
-		w, code := p.acquire(root, 0)
+		w, code := p.acquire(root)
 		if code != "" {
 			t.Fatal(code)
 		}

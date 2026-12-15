@@ -434,7 +434,7 @@ type indexStream struct {
 }
 
 func (p *watchPool) openStream(path string) (*indexStream, string) {
-	w, code := p.acquire(path, 0)
+	w, code := p.acquire(path)
 	if code != "" {
 		return nil, code
 	}
