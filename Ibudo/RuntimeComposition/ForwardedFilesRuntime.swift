@@ -14,7 +14,7 @@ final class ForwardedFilesRuntime {
   static let searchMethods: Set<String> = ["files.index.open", "files.index.changes", "files.page"]
   static let watchMethods: Set<String> = ["files.watch"]
   /// What an SSH folder's palette search reads, through the owner's helper connection.
-  static let sshSearchMethods: Set<String> = [
+  nonisolated static let sshSearchMethods: Set<String> = [
     "ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh",
   ]
   static let treeActionIDs: Set<ActionID> = [
@@ -315,7 +315,8 @@ final class ForwardedFilesRuntime {
   ) async -> RootSearchSection? {
     await SSHPaletteFileSource.search(
       query, folder: folder,
-      nvimPayload: graph?.tools.nvimFilePayload(in: context, paneKind: .sshTerminal)
+      nvimPayload: graph?.tools.nvimFilePayload(in: context, paneKind: .sshTerminal),
+      warmsBeforeTyping: paletteSessionID != nil
     ) { folder in
       guard let graph, supports(Self.sshSearchMethods) else { return nil }
       let presentation = presentationGeneration

@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoTerminalRuntime
 
 /// The remote folder the palette searches, reached through one SSH pane's managed session.
@@ -129,15 +130,16 @@ enum SSHPaletteFileSource {
     let rebuild: Task<Void, Never>?
   }
 
-  /// Ranks the folder's files from the index mirror, the way local search does. Asking for the
-  /// index starts it even before a query is typed, so the first keystroke finds it warm; warm
-  /// typing then sends nothing to the remote host.
+  /// Ranks the folder's files from the index mirror, the way local search does. An open palette
+  /// (`warmsBeforeTyping`) asks for the index before a query is typed, so the first keystroke finds
+  /// it warm; warm typing then sends nothing to the remote host. A caller with no palette reads the
+  /// folder only for a typed query.
   @MainActor
   static func search(
     _ query: RootSearchQuery, folder: SSHPaletteFolder?, nvimPayload: [String: ActionPayload]?,
-    index: (SSHPaletteFolder) -> IndexRequest?
+    warmsBeforeTyping: Bool, index: (SSHPaletteFolder) -> IndexRequest?
   ) async -> RootSearchSection? {
-    let requested = folder.flatMap(index)
+    let requested = query.normalized.isEmpty && !warmsBeforeTyping ? nil : folder.flatMap(index)
     guard !query.normalized.isEmpty else { return nil }
     let unavailable = RootSearchSection(
       title: "Files", rows: [], note: unavailableNote)
@@ -260,7 +262,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let sessionID = inputs.controllerReference.controller?.searchSessionID
     let section = await SSHPaletteFileSource.search(
       query, folder: sshPaletteFolder(in: context),
-      nvimPayload: SSHPaletteFileSource.localNvimPayload(in: context)
+      nvimPayload: SSHPaletteFileSource.localNvimPayload(in: context),
+      warmsBeforeTyping: sessionID != nil
     ) { folder in
       guard let runtime = inputs.runtimeReference.runtime else { return nil }
       return sshIndexes.request(

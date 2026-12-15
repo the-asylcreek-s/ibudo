@@ -105,8 +105,8 @@ extension ForwardedFilesOwnershipTests {
 
     XCTAssertTrue(response.ok, String(describing: response.error))
     XCTAssertEqual(subtitles(response), ["/srv/next/notes.txt"])
-    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
-    XCTAssertEqual(helperSearches, ["fs.search:/srv/next"])
+    let helperSearches = await indexOpens(ssh)
+    XCTAssertEqual(helperSearches, ["open:/srv/next"])
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.index.open"), "a remote folder must not search the owner's disk")
   }
@@ -121,8 +121,8 @@ extension ForwardedFilesOwnershipTests {
 
     XCTAssertTrue(response.ok, String(describing: response.error))
     XCTAssertEqual(subtitles(response), ["/repo/notes.txt"])
-    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
-    XCTAssertEqual(helperSearches, ["fs.search:/repo"])
+    let helperSearches = await indexOpens(ssh)
+    XCTAssertEqual(helperSearches, ["open:/repo"])
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.index.open"), "a remote folder must not search the owner's disk")
   }
@@ -155,7 +155,7 @@ extension ForwardedFilesOwnershipTests {
     assertRefused(
       response, "forwarded_search_remote_folder_unavailable",
       reason: "File search is unavailable for this remote folder.")
-    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    let helperSearches = await indexOpens(ssh)
     XCTAssertEqual(helperSearches, [])
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.index.open"))
@@ -175,7 +175,7 @@ extension ForwardedFilesOwnershipTests {
     assertRefused(
       response, "forwarded_search_tab_not_displayed",
       reason: "Search is only available for the displayed tab of a remote workspace.")
-    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    let helperSearches = await indexOpens(ssh)
     XCTAssertEqual(helperSearches, [])
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.index.open"))
@@ -195,7 +195,7 @@ extension ForwardedFilesOwnershipTests {
     assertRefused(
       response, "forwarded_search_pane_not_focused",
       reason: "Search on a remote workspace follows the displayed tab's focused pane.")
-    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    let helperSearches = await indexOpens(ssh)
     XCTAssertEqual(helperSearches, [])
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.index.open"))
@@ -246,7 +246,7 @@ extension ForwardedFilesOwnershipTests {
     assertRefused(
       response, "forwarded_search_query_required",
       reason: "Type a query to search files in a remote folder.")
-    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    let helperSearches = await indexOpens(ssh)
     XCTAssertEqual(helperSearches, [])
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.index.open"))
