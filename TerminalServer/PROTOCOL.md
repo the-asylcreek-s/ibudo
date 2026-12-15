@@ -1773,9 +1773,7 @@ the same installation and epoch as its ordinary terminal.
 
 ### Owner terminal tools
 
-An owner server advertises `tools.read` and `tools.action` together. Its
-`server.info.tools` map optionally reports `found` or `missing` for `nvim`
-and `tmux`. Discovery does not include executable paths.
+An owner server advertises `tools.read` and `tools.action` together.
 
 `tools.read` accepts `{"terminalID":"pane-id"}` and returns the terminal ID,
 `state`, and an opaque `incarnation` when a bridge exists for that PTY.

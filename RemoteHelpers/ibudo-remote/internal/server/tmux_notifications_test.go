@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotetool"
+	"ibudo-remote/toolpath"
 )
 
 func TestTmuxObserverStopClosesTransportWhenWithdrawalQueueIsFull(t *testing.T) {
@@ -41,6 +43,8 @@ func TestTmuxObserverStopClosesTransportWhenWithdrawalQueueIsFull(t *testing.T) 
 
 	// Emulate tmux's ownership query and a control client that stays attached until canceled.
 	pid := strconv.Itoa(os.Getpid())
+	// No such process, so the fake tmux on the injected PATH runs instead of this test binary.
+	const noSuchPID = "1073741824"
 	t.Setenv("IBUDO_TEST_TMUX_PID", pid)
 	script := `#!/bin/sh
 case " $* " in
@@ -51,7 +55,9 @@ esac
 	if err := os.WriteFile(filepath.Join(root, "tmux"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	defer remotetool.SetTmuxToolsForTesting(&toolpath.Resolver{
+		Path: func(context.Context) (string, error) { return root, nil },
+	})()
 
 	const channel = "v1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8.ICEiIyQlJicoKSorLC0uLw"
 	if _, err := bridge.configureRemoteCWD(channel); err != nil {
@@ -74,7 +80,7 @@ esac
 	registration, err := bridge.remoteTools.Apply(remotetool.Request{
 		Method: "tool.register", Address: remotetool.Address{SessionAddress: address, ToolKind: "tmux", ToolInstanceID: "test", ToolGeneration: 1},
 		SocketPath: entry.Path, ClientID: "/dev/null",
-		Tmux: &remotetool.Tmux{ServerID: pid, SessionID: "$0", WindowID: "@0", PaneID: "%0"},
+		Tmux: &remotetool.Tmux{ServerID: noSuchPID, SessionID: "$0", WindowID: "@0", PaneID: "%0"},
 	})
 	if err != nil {
 		t.Fatal(err)

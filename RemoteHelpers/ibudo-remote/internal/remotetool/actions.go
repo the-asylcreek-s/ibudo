@@ -105,12 +105,12 @@ func executeAction(e *entry, r Request) error {
 	}
 }
 func selectTmuxClient(e *entry, r Request) error {
-	executable, err := tmuxExecutable(exec.LookPath)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	executable, err := tmuxResolver().Resolve(ctx, "tmux")
 	if err != nil {
 		return errors.New("tool_action_failed")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
 	run := func(args ...string) (string, error) {
 		var output boundedOutput
 		cmd := exec.CommandContext(ctx, executable, append([]string{"-u", "-S", e.socketPath}, args...)...)
@@ -195,15 +195,6 @@ func owningTmuxClientFields(output, client string) ([]string, error) {
 		return nil, errors.New("tmux_unavailable")
 	}
 	return found, nil
-}
-
-func tmuxExecutable(lookup func(string) (string, error)) (string, error) {
-	for _, candidate := range []string{"tmux", "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"} {
-		if executable, err := lookup(candidate); err == nil {
-			return executable, nil
-		}
-	}
-	return "", errors.New("tool_unavailable")
 }
 
 func ownedSocket(path string) bool {

@@ -47,15 +47,14 @@ type Response struct {
 }
 
 type Info struct {
-	DeviceKind         string            `json:"deviceKind,omitempty"`
-	Hostname           string            `json:"hostname"`
-	Home               string            `json:"home"`
-	OS                 string            `json:"os"`
-	Methods            []string          `json:"methods"`
-	Tools              map[string]string `json:"tools,omitempty"`
-	ServerOwnedStorage bool              `json:"serverOwnedStorage"`
-	DirectOwnerGUI     bool              `json:"directOwnerGUI"`
-	HostDefaults       bool              `json:"hostDefaults"`
+	DeviceKind         string   `json:"deviceKind,omitempty"`
+	Hostname           string   `json:"hostname"`
+	Home               string   `json:"home"`
+	OS                 string   `json:"os"`
+	Methods            []string `json:"methods"`
+	ServerOwnedStorage bool     `json:"serverOwnedStorage"`
+	DirectOwnerGUI     bool     `json:"directOwnerGUI"`
+	HostDefaults       bool     `json:"hostDefaults"`
 	// ChangeDomains lists the optional domains changes.wait publishes; clients poll for any not listed.
 	ChangeDomains     []string `json:"changeDomains,omitempty"`
 	SessionCleanup    bool     `json:"sessionLayoutCleanup,omitempty"`

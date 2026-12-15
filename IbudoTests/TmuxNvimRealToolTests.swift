@@ -41,7 +41,7 @@ final class TmuxNvimRealToolTests: XCTestCase {
     XCTAssertEqual(facts.count, 3)
 
     let runner = CountingTmuxRunner()
-    let provider = TmuxContextProvider(runner: runner, executableResolver: { tmux })
+    let provider = TmuxContextProvider(runner: runner, executableResolver: { _ in tmux })
     let now = Date()
     let snapshot = await provider.refresh(
       TmuxContextRefreshRequest(

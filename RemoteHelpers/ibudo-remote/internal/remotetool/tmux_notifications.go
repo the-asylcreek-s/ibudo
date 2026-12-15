@@ -106,7 +106,7 @@ func (n *tmuxNotifications) run(ctx context.Context, stream *tmuxNotificationStr
 		n.stop(stream)
 	}()
 	client := stream.client
-	binary, err := tmuxExecutable(exec.LookPath)
+	binary, err := tmuxResolver().Tmux(ctx, client.ServerPID)
 	if err != nil || !n.ownsClient(client, channel) {
 		return
 	}
