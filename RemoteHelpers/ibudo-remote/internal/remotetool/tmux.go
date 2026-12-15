@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -59,14 +58,7 @@ func tmuxOutputForServer(serverPID int, args ...string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	return runOutput(toolpath.TmuxCommand(ctx, executable, args...))
-}
-func commandOutput(binary string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	return runOutput(exec.CommandContext(ctx, binary, args...))
-}
-func runOutput(command *exec.Cmd) (string, error) {
+	command := toolpath.TmuxCommand(ctx, executable, args...)
 	var output boundedOutput
 	command.Stdout = &output
 	command.Stderr = io.Discard
