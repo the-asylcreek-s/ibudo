@@ -220,7 +220,7 @@ final class GitRefreshCoordinator {
       runtime.demands = updatedDemands
       runtime.presentedSlices = updatedPresentedSlices
       repositories[repositoryID] = runtime
-      let desiredScope = Self.watchScope(for: repositoryID, needsWorkingTree: needsWorkingTree)
+      let desiredScope = Self.watchScope(needsWorkingTree: needsWorkingTree)
       var narrowed = false
       if runtime.watchScope != nil, runtime.watchScope != desiredScope {
         // One watch per repository: a scope change reopens it. Widening catches up on the gap;
@@ -250,8 +250,9 @@ final class GitRefreshCoordinator {
           reconcileEpoch: epoch
         )
         record(.awaitReturned, .installWatchIfNeeded, repositoryID: repositoryID)
-        // SSH with nothing on screen has no watch and no poll, so nothing reads the result.
-        if desiredScope != nil, narrowed == false || needsConsumerCatchUp {
+        // An SSH host that cannot watch is polled for the working tree only; metadata alone has no reader.
+        let unwatched = repositories[repositoryID]?.pollsInstead == true && desiredScope != .all
+        if unwatched == false, narrowed == false || needsConsumerCatchUp {
           record(.awaitEntered, .submitCatchUp, repositoryID: repositoryID)
           await submitCatchUp(
             repositoryID,
@@ -264,13 +265,8 @@ final class GitRefreshCoordinator {
     }
   }
 
-  /// An SSH repository has no metadata-only watch, so it is watched, or polled, for the working tree alone.
-  private static func watchScope(
-    for repositoryID: GitRepositoryID, needsWorkingTree: Bool
-  ) -> GitRepositoryWatchScope? {
-    if needsWorkingTree { return .all }
-    if case .ssh = repositoryID.endpoint { return nil }
-    return .metadata
+  private static func watchScope(needsWorkingTree: Bool) -> GitRepositoryWatchScope {
+    needsWorkingTree ? .all : .metadata
   }
 
   func submitImmediate(
@@ -381,13 +377,14 @@ final class GitRefreshCoordinator {
     guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false) else { return }
     guard var runtime = repositories[repositoryID],
       runtime.demands.isEmpty == false,
-      runtime.subscription == nil,
-      let scope = Self.watchScope(for: repositoryID, needsWorkingTree: runtime.needsWorkingTree)
+      runtime.subscription == nil
     else {
       return
     }
+    let scope = Self.watchScope(needsWorkingTree: runtime.needsWorkingTree)
     if runtime.pollsInstead {
-      startPoll(repositoryID, scope: scope, runtime: runtime)
+      // A poll reads the working tree too, so metadata alone is not worth one.
+      if scope == .all { startPoll(repositoryID, scope: scope, runtime: runtime) }
       return
     }
     if runtime.isInstalling, runtime.installEpoch != reconcileEpoch {

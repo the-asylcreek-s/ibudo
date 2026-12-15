@@ -130,6 +130,21 @@ func TestRemoteGitWatchBaselineAsksTheHelperForACursorAndSignalsNothing(t *testi
 	}
 }
 
+func TestRemoteGitWatchMetadataScopeAsksTheHelperOnlyForTheGitDirectory(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	request := Request{Repository: repo.Token, Root: repo.Root, Scope: watchScopeMetadata}
+	if _, code := g.watch(context.Background(), request); code != "" {
+		t.Fatalf("watch: %s", code)
+	}
+	if calls := fake.callsFor(repo.Root); len(calls) != 0 {
+		t.Fatalf("a metadata watch leaves the working tree alone: %+v", calls)
+	}
+	if calls := fake.callsFor(filepath.Join(repo.Root, ".git")); len(calls) != 1 {
+		t.Fatalf("a metadata watch asks for the git directory: %+v", fake.calls)
+	}
+}
+
 func TestRemoteGitWatchClassifiesTheHelpersPathsIntoRoles(t *testing.T) {
 	t.Parallel()
 	g, repo, fake, _ := remoteFixture(t)

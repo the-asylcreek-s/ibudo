@@ -9,7 +9,7 @@ import Observation
 @MainActor @Observable
 final class ForwardedFilesTree {
   private static let scanBudget = FileSearchScannerBudget()
-  private let store: FileTreeRuntimeStore
+  let store: FileTreeRuntimeStore
   private let service: ServerFilesService
   private weak var graph: ForwardedWorkspaceGraph?
   private var target: FileTreeRuntimeTarget?
@@ -217,7 +217,10 @@ final class ForwardedFilesTree {
       || visibleTabID != panelTabID
     else {
       // The same folder under another pane keeps its tree; the header and the read target follow.
-      if let visible, let panelTabID, visible != visibleTarget {
+      // A read refused while a new pane's context settled is retried by the next reconcile.
+      if let visible, let panelTabID,
+        visible != visibleTarget || store.model(for: panelTabID)?.hasRemoteUnavailableListing == true
+      {
         visibleTarget = visible
         Task { [store] in
           await store.reconcileSelectedTab(context: context, liveTabIDs: [panelTabID])

@@ -102,3 +102,16 @@ func TestRetirementPreservesReplyQueuedWhileNextStartsWaiting(t *testing.T) {
 		}
 	}
 }
+
+func TestStatsReportsAdmittedAndPendingRequests(t *testing.T) {
+	t.Parallel()
+	c := &Client{stream: &retirementStream{}, transport: Filesystem, pending: map[string]*Request{}, seen: map[string]bool{}, ignored: map[string]ignoredRequest{}, events: newFrameQueue(), done: make(chan struct{}), requestCount: 10}
+	for i := 0; i < 2; i++ {
+		if _, err := c.StartRequest(FilesystemChannel, []byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if requests, pending := c.Stats(); requests != 12 || pending != 2 {
+		t.Fatal(requests, pending)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func byteRead(t *testing.T, root, name string, offset int64, count int, revision string) (ByteReadResult, string) {
@@ -141,8 +142,8 @@ func TestByteReadRejectsModifiedOrReplacedFileRevision(t *testing.T) {
 				if err := os.Rename(root+"/replacement", name); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := os.WriteFile(name, []byte("mutated!"), 0600); err != nil {
-				t.Fatal(err)
+			} else {
+				rewriteUntilChangeTimeMoves(t, name, []byte("mutated!"), old)
 			}
 			if err := os.Chtimes(name, old.ModTime(), old.ModTime()); err != nil {
 				t.Fatal(err)
@@ -151,6 +152,31 @@ func TestByteReadRejectsModifiedOrReplacedFileRevision(t *testing.T) {
 				t.Fatalf("wanted file_changed, got %s", code)
 			}
 		})
+	}
+}
+
+// rewriteUntilChangeTimeMoves overwrites name in place. Linux before 6.13 stamps ctime from a coarse
+// clock tick, so a rewrite within the tick of the file's creation leaves ctime, and so the revision,
+// unchanged; no stat-based check can see that edit, so the test waits for the next tick.
+func rewriteUntilChangeTimeMoves(t *testing.T, name string, data []byte, original os.FileInfo) {
+	t.Helper()
+	originalSeconds, originalNanos := changeTime(original.Sys().(*syscall.Stat_t))
+	deadline := time.Now().Add(time.Second)
+	for {
+		if err := os.WriteFile(name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seconds, nanos := changeTime(info.Sys().(*syscall.Stat_t)); seconds != originalSeconds || nanos != originalNanos {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("ctime did not advance within a second")
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 

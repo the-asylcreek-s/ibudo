@@ -6,6 +6,13 @@ import "errors"
 // Callers may replace the transport and retry only this admission failure.
 var ErrRequestBudget = errors.New("helper request history exhausted")
 
+// Stats reports how many requests this client has admitted and how many are in flight.
+func (c *Client) Stats() (requests, pending int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.requestCount, len(c.pending)
+}
+
 // Retire rejects new requests while allowing accepted requests to finish.
 func (c *Client) Retire() {
 	c.mu.Lock()

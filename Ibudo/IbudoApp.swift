@@ -364,17 +364,17 @@ struct IbudoApp: App {
           && runtime?.remoteServers.activeGraph?.workspaceStore.selectedWorkspaceID == panelWorkspace
       }
       let rightSidebarState: @MainActor @Sendable () -> RightSidebarPresentationState = {
-        let tab = usesLocalPanels
-          ? runtime?.selectedWorkspaceTabStore.selectedTab
-          : runtime?.remoteServers.activeGraph?.workspaceStore.selectedTabStore.selectedTab
-        guard let sidebarState = tab?.sidebarState else {
-          return usesLocalPanels ? RightSidebarPresentationState()
-            : RightSidebarPresentationState(activeMode: .git, isVisible: true)
+        // The projection is @Observable, so reading it re-renders the window on toggles dispatched
+        // outside the view; the tab store is not.
+        if usesLocalPanels {
+          return workspaceTabActionContextProjection?.selectedSidebarPresentation
+            ?? runtime.flatMap {
+              WorkspaceTabActionContextProjection.sidebarPresentation(of: $0.selectedWorkspaceTabStore)
+            }
+            ?? RightSidebarPresentationState()
         }
-        return RightSidebarPresentationState(
-          activeMode: sidebarState.activeMode,
-          isVisible: sidebarState.isVisible
-        )
+        return runtime?.remoteServers.activeGraph?.projection.selectedSidebarPresentation
+          ?? RightSidebarPresentationState(activeMode: .git, isVisible: true)
       }
       let dispatchAsyncSnippetAction = makeAsyncSnippetPanelDispatcher(
         runtime: runtime, recorder: lifecycleRecorder)
