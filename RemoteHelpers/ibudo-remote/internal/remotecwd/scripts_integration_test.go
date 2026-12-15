@@ -295,50 +295,63 @@ __ibudo_remote_cwd_report
 	}
 }
 
-func TestBashReporterReplacementRequiredRotatesReporter(t *testing.T) {
+func TestReporterReplacementRequiredRotatesAndResendsInTheSamePrompt(t *testing.T) {
 	t.Parallel()
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash unavailable")
-	}
-	directory := t.TempDir()
-	reporter, inputs := sequencedReporterFixture(t, directory, []int{0, 4, 0})
-	script, err := RenderScript(Bash, reporter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scriptPath := filepath.Join(directory, "ibudo.bash")
-	if err := os.WriteFile(scriptPath, script, 0600); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command("bash", "--noprofile", "--norc", "-c", `
-set -e
+	for _, shell := range []struct {
+		name Shell
+		args []string
+	}{
+		{Bash, []string{"--noprofile", "--norc"}},
+		{Zsh, []string{"-f"}},
+	} {
+		t.Run(string(shell.name), func(t *testing.T) {
+			t.Parallel()
+			if _, err := exec.LookPath(string(shell.name)); err != nil {
+				t.Skip(shell.name, "unavailable")
+			}
+			directory := t.TempDir()
+			// A helper restart: the first report after it needs a new reporter.
+			reporter, inputs := sequencedReporterFixture(t, directory, []int{0, 4, 0})
+			script, err := RenderScript(shell.name, reporter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scriptPath := filepath.Join(directory, "ibudo."+string(shell.name))
+			if err := os.WriteFile(scriptPath, script, 0600); err != nil {
+				t.Fatal(err)
+			}
+			command := exec.Command(string(shell.name), append(shell.args, "-c", `
 IBUDO_REMOTE_CWD_CHANNEL=private-channel
 export IBUDO_REMOTE_CWD_CHANNEL
-PWD=/initial
+cd /
 . "$1"
-PWD=/changed
+cd /usr
 __ibudo_remote_cwd_report
-__ibudo_remote_cwd_report
-`, "bash", scriptPath)
-	if output, err := command.CombinedOutput(); err != nil || len(output) != 0 {
-		t.Fatalf("bash err=%v output=%q", err, output)
-	}
-	var reporters []string
-	var sequences []string
-	for index := 1; index <= 3; index++ {
-		data, err := os.ReadFile(filepath.Join(inputs, fmt.Sprint(index)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		fields := strings.Split(string(data[:len(data)-1]), "\x00")
-		reporters = append(reporters, fields[2])
-		sequences = append(sequences, fields[3])
-	}
-	if reporters[0] != reporters[1] || reporters[1] == reporters[2] {
-		t.Fatalf("reporters=%q", reporters)
-	}
-	if !slices.Equal([]string{"0", "1", "0"}, sequences) {
-		t.Fatalf("sequences=%q", sequences)
+`, string(shell.name), scriptPath)...)
+			if output, err := command.CombinedOutput(); err != nil || len(output) != 0 {
+				t.Fatalf("%s err=%v output=%q", shell.name, err, output)
+			}
+			var reporters, sequences, paths []string
+			for index := 1; index <= 3; index++ {
+				data, err := os.ReadFile(filepath.Join(inputs, fmt.Sprint(index)))
+				if err != nil {
+					t.Fatalf("report %d was not sent: %v", index, err)
+				}
+				fields := strings.Split(string(data[:len(data)-1]), "\x00")
+				reporters = append(reporters, fields[2])
+				sequences = append(sequences, fields[3])
+				paths = append(paths, fields[4])
+			}
+			if reporters[0] != reporters[1] || reporters[1] == reporters[2] {
+				t.Fatalf("reporters=%q", reporters)
+			}
+			if !slices.Equal([]string{"0", "1", "0"}, sequences) || !slices.Equal([]string{"/", "/usr", "/usr"}, paths) {
+				t.Fatalf("sequences=%q paths=%q", sequences, paths)
+			}
+			if _, err := os.Stat(filepath.Join(inputs, "4")); err == nil {
+				t.Fatal("resent more than once")
+			}
+		})
 	}
 }
 
