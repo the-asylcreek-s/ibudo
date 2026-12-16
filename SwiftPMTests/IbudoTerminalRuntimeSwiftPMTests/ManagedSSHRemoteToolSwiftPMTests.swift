@@ -134,6 +134,30 @@ import Testing
     #expect(await gate.reads == 3)
   }
 
+  @MainActor @Test func aCapabilityNotReadyWhenAReadEndsDoesNotStopLaterRefreshes() async throws {
+    let pane: PaneContentID = "viewer-pane"
+    let registry = try readyRegistry(for: pane)
+    let ready = try #require(registry.sshRemoteCapabilitySnapshots[pane])
+    let gate = ReadGate()
+    registry.bindManagedSSHTools(
+      ManagedSSHRemoteToolOperations(
+        read: { _, _ in await gate.read() },
+        action: { _, _, _ in throw ServerServiceError.unsupported }))
+
+    let first = Task { @MainActor in await registry.refreshManagedSSHTools(for: pane) }
+    let deadline = ContinuousClock.now + .seconds(10)
+    while await gate.reads < 1, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    registry.sshRemoteCapabilitySnapshots[pane] = nil
+    await gate.release()
+    await first.value
+    registry.sshRemoteCapabilitySnapshots[pane] = ready
+
+    await registry.refreshManagedSSHTools(for: pane)
+    #expect(await gate.reads == 2)
+  }
+
   private func nvim(_ address: RemoteToolSessionAddress) -> RemoteToolRegistration {
     RemoteToolRegistration(
       address: RemoteToolContextAddress(

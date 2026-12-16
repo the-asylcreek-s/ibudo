@@ -47,7 +47,14 @@ extension TerminalRuntimeRegistry {
         generation: generation)
       guard
         currentManagedToolResource(resource, sessionID: sessionID, paneID: paneID, stateID: stateID)
-      else { return }
+      else {
+        // A state that survived the gap, such as a capability that left `.ready` and came back,
+        // must not stay `.running`: every later request would only mark it pending.
+        if managedSSHRemoteTools.states[paneID]?.id == stateID {
+          managedSSHRemoteTools.states[paneID]?.refresh = .idle
+        }
+        return
+      }
       guard !Task.isCancelled, managedSSHRemoteTools.states[paneID]?.refresh == .runningWithPending
       else {
         managedSSHRemoteTools.states[paneID]?.refresh = .idle
