@@ -429,7 +429,6 @@ final class ForwardedFilesTree {
     let status: FileSearchIndexStatus
     let mirror: FileSearchMirror
     let revision: Int
-    var searchFailed: Bool { status.isSearchFailure }
   }
 
   /// Asks for the root's index and returns what is searchable now. It waits for a scan only when
@@ -651,14 +650,4 @@ extension ForwardedFilesTree: FileSearchIndexHost {
   func startRebuild() -> Task<Void, Never>? { startOwnerScan(markingStale: false) }
 
   func rebuildStale() -> Task<Void, Never>? { startOwnerScan(markingStale: true) }
-}
-
-extension FileSearchIndexStatus {
-  /// The owner scan did not produce an index to search.
-  var isSearchFailure: Bool {
-    switch self {
-    case .failed, .unavailable: true
-    default: false
-    }
-  }
 }

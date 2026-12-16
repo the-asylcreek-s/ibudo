@@ -47,7 +47,7 @@ struct PaletteSearchRun {
 /// The workspace a palette searches: this Mac's own, or another Mac's server seen through the viewer.
 @MainActor
 protocol CommandPaletteOwner: Sendable {
-  /// The context every search reads; for a forwarded workspace, the owner's focus.
+  /// The context every search reads; a forwarded workspace uses the viewer's own focus.
   func capturedContext() -> ActionContextSnapshot
   /// Retained rows stay valid while this stays the same.
   func sourceIdentity() -> CommandPaletteSourceIdentity

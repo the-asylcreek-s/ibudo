@@ -139,7 +139,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let preparationCount = branchCache.preparationCount
     var finalSections: [RootSearchSection] = []
     var remoteFileSection: RootSearchSection?
-    var fileSnapshot: PaletteFileSnapshot?
+    // The git phase keeps the previous file rows, so it keeps their index note too.
+    var fileSnapshot = fileTabID.flatMap(owner.currentFiles)
+    // The palette searches again when the index moves; a search without a session gets no retry.
+    let dropsMovedIndex = sessionID != nil
     var filesCompleted = false
     var fileOutcome: FileSearchOutcome = searchesFiles ? .stale : .notRequested
     var fileMilliseconds = 0.0
@@ -201,7 +204,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         sources.setBranches(branches, input: branchInput)
         branchMilliseconds = duration
       case .files(let files, let duration):
-        guard files.snapshot?.isCurrent() ?? true else {
+        guard !dropsMovedIndex || files.snapshot?.isCurrent() ?? true else {
           discard()
           return true
         }
@@ -226,7 +229,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           branchInput,
           CommandPaletteGitBranchInput.capture(store: owner.gitStore, context: captured))
       } else {
-        sourceIsCurrent = fileSnapshot?.isCurrent() ?? true
+        sourceIsCurrent = !dropsMovedIndex || fileSnapshot?.isCurrent() ?? true
       }
       guard let sections, !Task.isCancelled, sources.generation == generation,
         owner.sourceIdentity() == identity, sourceIsCurrent
