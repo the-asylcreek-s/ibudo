@@ -11,10 +11,23 @@ extension TerminalRuntimeRegistry {
     clearRemoteToolSnapshot(for: paneID)
   }
 
-  /// Called by the managed connection observation on every listing; the server publishes one
-  /// after each tool snapshot. A request that arrives mid-read is remembered and served by one
-  /// more read, so the last change is never dropped.
-  public func refreshManagedSSHTools(for paneID: PaneContentID) async {
+  /// The owner terminal to watch and the tools revision its snapshot is current to. Nil until a
+  /// read has reported one for the current attempt.
+  public func managedSSHToolsTarget(
+    for paneID: PaneContentID
+  ) -> (terminalID: String, after: UInt64)? {
+    guard let state = managedSSHRemoteTools.states[paneID], let cursor = state.toolsRevision,
+      currentManagedToolResource(
+        state.resource, sessionID: state.sessionID, paneID: paneID, stateID: state.id)
+    else { return nil }
+    return (state.resource.terminalID, cursor)
+  }
+
+  /// Called when the observation sees the attempt's helper ready or the server stamps the tools.
+  /// A request that arrives mid-read is remembered and served by one more read, so the last change
+  /// is never dropped. Returns false only when the read failed for the current attempt.
+  @discardableResult
+  public func refreshManagedSSHTools(for paneID: PaneContentID) async -> Bool {
     guard let resource = managedSSHResource(for: paneID),
       let capability = sshRemoteCapabilitySnapshots[paneID], capability.state == .ready,
       let sessionID = capability.sessionID,
@@ -22,7 +35,7 @@ extension TerminalRuntimeRegistry {
       sshRemoteCapabilityGenerations[paneID] != nil
     else {
       clearManagedSSHRemoteTools(for: paneID)
-      return
+      return true
     }
     if managedSSHRemoteTools.states[paneID]?.resource != resource
       || managedSSHRemoteTools.states[paneID]?.sessionID != sessionID
@@ -33,22 +46,22 @@ extension TerminalRuntimeRegistry {
         bridge: ManagedSSHRemoteToolBridge(resource: resource, sessionID: sessionID, paneID: paneID)
       )
     }
-    guard let stateID = managedSSHRemoteTools.states[paneID]?.id else { return }
+    guard let stateID = managedSSHRemoteTools.states[paneID]?.id else { return true }
     switch managedSSHRemoteTools.states[paneID]?.refresh {
     case .idle: break
     case .running:
       managedSSHRemoteTools.states[paneID]?.refresh = .runningWithPending
-      return
-    case .runningWithPending, nil: return
+      return true
+    case .runningWithPending, nil: return true
     }
     managedSSHRemoteTools.states[paneID]?.refresh = .running
     while true {
       // Read the generation each pass: a pending read may follow a capability that came back newer.
       guard let generation = sshRemoteCapabilityGenerations[paneID] else {
         managedSSHRemoteTools.states[paneID]?.refresh = .idle
-        return
+        return true
       }
-      await readManagedSSHTools(
+      let succeeded = await readManagedSSHTools(
         operations, resource: resource, sessionID: sessionID, paneID: paneID, stateID: stateID,
         generation: generation)
       guard
@@ -59,12 +72,12 @@ extension TerminalRuntimeRegistry {
         if managedSSHRemoteTools.states[paneID]?.id == stateID {
           managedSSHRemoteTools.states[paneID]?.refresh = .idle
         }
-        return
+        return succeeded
       }
       guard !Task.isCancelled, managedSSHRemoteTools.states[paneID]?.refresh == .runningWithPending
       else {
         managedSSHRemoteTools.states[paneID]?.refresh = .idle
-        return
+        return succeeded
       }
       managedSSHRemoteTools.states[paneID]?.refresh = .running
     }
@@ -74,12 +87,22 @@ extension TerminalRuntimeRegistry {
     _ operations: ManagedSSHRemoteToolOperations, resource: ServerSSHConnectionResource,
     sessionID: String, paneID: PaneContentID, stateID: UUID,
     generation: SSHCapabilityConnectionGeneration
-  ) async {
+  ) async -> Bool {
+    let read: ServerSSHToolRead
     do {
-      let read = try await operations.read(resource, sessionID)
-      guard !Task.isCancelled,
+      read = try await operations.read(resource, sessionID)
+    } catch {
+      guard
         currentManagedToolResource(resource, sessionID: sessionID, paneID: paneID, stateID: stateID)
-      else { return }
+      else { return true }
+      clearRemoteToolSnapshot(for: paneID)
+      return false
+    }
+    guard !Task.isCancelled,
+      currentManagedToolResource(resource, sessionID: sessionID, paneID: paneID, stateID: stateID)
+    else { return true }
+    managedSSHRemoteTools.states[paneID]?.toolsRevision = read.toolsRevision
+    do {
       try managedSSHRemoteTools.states[paneID]?.bridge.accept(read)
       if let snapshot = managedSSHRemoteTools.states[paneID]?.bridge.viewerBridge.snapshot {
         if remoteToolSnapshots[paneID] != snapshot {
@@ -91,12 +114,9 @@ extension TerminalRuntimeRegistry {
         clearRemoteToolSnapshot(for: paneID)
       }
     } catch {
-      if currentManagedToolResource(
-        resource, sessionID: sessionID, paneID: paneID, stateID: stateID)
-      {
-        clearRemoteToolSnapshot(for: paneID)
-      }
+      clearRemoteToolSnapshot(for: paneID)
     }
+    return true
   }
 
   internal func performManagedSSHRemoteToolAction(_ action: RemoteToolActionRequest) async throws {

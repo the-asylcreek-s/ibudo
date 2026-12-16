@@ -84,6 +84,8 @@ public final class ManagedSSHRemoteToolCoordinator {
     let sessionID: String
     var bridge: ManagedSSHRemoteToolBridge
     var refresh = Refresh.idle
+    /// The server's tools counter at the last accepted read; nil until the first one.
+    var toolsRevision: UInt64?
 
     enum Refresh {
       case idle, running, runningWithPending
