@@ -32,15 +32,19 @@ final class GitBranchPaletteObservation {
   /// The git store the palette reads and the context to read it with: the viewer's own, or the owner's when forwarded.
   private let gitSource: @MainActor () -> (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
   private let runtimeReference: RuntimeReference
+  /// Reloads the open scope when what its load depends on changed since it last ran.
+  private let retryScopeLoad: @MainActor () -> Void
 
   init(
     controller: CommandPaletteController,
     runtimeReference: RuntimeReference,
-    gitSource: @escaping @MainActor () -> (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
+    gitSource: @escaping @MainActor () -> (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?,
+    retryScopeLoad: @escaping @MainActor () -> Void
   ) {
     self.controller = controller
     self.runtimeReference = runtimeReference
     self.gitSource = gitSource
+    self.retryScopeLoad = retryScopeLoad
   }
 
   func start() {
@@ -56,6 +60,8 @@ final class GitBranchPaletteObservation {
       _ = controller.isOpen
       _ = controller.openedContext
       _ = source?.store.followedWorkspaceTabID
+      // Looked up inside the tracking so a model that appears after this ran is observed too.
+      _ = currentModel(source)
       _ = trackedModel?.branchPaletteRevision
       _ = trackedModel?.scopeData
     } onChange: {
@@ -72,6 +78,7 @@ final class GitBranchPaletteObservation {
             controller?.refreshResultsIfOpenKeepingRows()
           }
         }
+        retryScopeLoad()
         trackChanges()
       }
     }

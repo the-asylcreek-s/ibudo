@@ -32,6 +32,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     facts.remoteCount = model.state.resolvedContext?.snapshot?.configuredRemoteNames.count ?? 0
     let projection = model.gitHubProjection
     facts.hasGitHubRepository = projection.repositoryTargetID != nil
+    facts.failedScopeReasons = scopeLoads.failures
     if model.scopeData.isLoading { facts.loadingScopeIDs.formUnion(["stash", "history"]) }
     let list = projection.repository.flatMap { $0.lists[$0.selectedList] }
     if facts.hasGitHubRepository, list?.value == nil, list?.lastError == nil {

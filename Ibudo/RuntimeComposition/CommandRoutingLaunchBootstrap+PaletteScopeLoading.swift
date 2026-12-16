@@ -22,6 +22,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   /// Loads what a scope needs when it opens. Data the rest of the app only loads on demand has no other trigger.
   func scopeChanged(_ scope: PaletteScope?) {
+    if scope == nil { scopeLoads.reset() }
     guard let source = gitScopeSource() else {
       // A dispatched row can release its claim after the palette closed; that needs no context.
       if scope == nil {
@@ -31,26 +32,91 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       return
     }
     source.store.paletteScopeChanged(scope?.loads, context: source.context)
-    if scope?.loads == .pullRequests { refreshPullRequests(source) }
+    if let scope, scope.loads == .pullRequests { refreshPullRequests(scope, source) }
+  }
+
+  /// Runs the open scope's load again once what it depends on has changed, such as the repository
+  /// target resolving after the scope opened. The attempt key keeps an unchanged scope from looping.
+  func retryScopeLoadIfNeeded() {
+    guard let controller = inputs.controllerReference.controller, controller.isOpen,
+      let scope = controller.activeScope, scope.loads == .pullRequests,
+      let source = gitScopeSource(),
+      scopeLoads.lastAttempt != PaletteScopeLoadState.Attempt(scope: scope, source: source)
+    else { return }
+    controller.scopeChanged(scope)
   }
 
   private func refreshPullRequests(
+    _ scope: PaletteScope,
     _ source: (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)
   ) {
-    guard let targetID = source.store.currentActionGitHubProjection(context: source.context)?
-      .repositoryTargetID
-    else { return }
+    let attempt = PaletteScopeLoadState.Attempt(scope: scope, source: source)
+    scopeLoads.begin(attempt)
+    guard let targetID = attempt.repositoryTargetID else { return }
     let request = ActionRequest(
       id: "github.refresh_pull_requests", payload: ["target_id": .string(targetID)])
     let target = dispatchTarget()
     let context = actionContext(for: request, openedContext: source.context, target: target)
     let runtime = trace.commandRoutingRuntime
+    let loads = scopeLoads
+    let controllerReference = inputs.controllerReference
     Task { @MainActor in
-      _ = try? await RemoteServersRuntime.$actionTarget.withValue(target) {
-        try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-          request, context: context, runtime: runtime, source: "command_palette_scope")
+      let reason: String?
+      do {
+        let result = try await RemoteServersRuntime.$actionTarget.withValue(target) {
+          try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+            request, context: context, runtime: runtime, source: "command_palette_scope")
+        }
+        switch result {
+        case .unavailable(let unavailable): reason = unavailable.reason
+        case .failed(let failure): reason = failure.message
+        case .succeeded, .requiresConfirmation: reason = nil
+        }
+      } catch {
+        reason = error.localizedDescription
       }
+      guard let reason, loads.fail(attempt, reason: reason) else { return }
+      controllerReference.controller?.refreshResultsIfOpenKeepingRows()
     }
+  }
+}
+
+/// What the open scope's load last tried and why it failed; the facts show the reason instead of "Loading…".
+@MainActor
+final class PaletteScopeLoadState {
+  /// What a load depends on: a new key means the previous attempt no longer applies.
+  struct Attempt: Equatable {
+    let scopeID: String
+    let model: ObjectIdentifier?
+    let repositoryTargetID: String?
+
+    @MainActor
+    init(scope: PaletteScope, source: (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)) {
+      let model = source.store.currentActionModel(context: source.context)
+      scopeID = scope.id
+      self.model = model.map(ObjectIdentifier.init)
+      repositoryTargetID = model?.gitHubProjection.repositoryTargetID
+    }
+  }
+
+  private(set) var lastAttempt: Attempt?
+  private(set) var failures: [String: String] = [:]
+
+  func begin(_ attempt: Attempt) {
+    lastAttempt = attempt
+    failures[attempt.scopeID] = nil
+  }
+
+  /// False when the scope moved on, so a late result is dropped.
+  func fail(_ attempt: Attempt, reason: String) -> Bool {
+    guard lastAttempt == attempt else { return false }
+    failures[attempt.scopeID] = reason
+    return true
+  }
+
+  func reset() {
+    lastAttempt = nil
+    failures = [:]
   }
 }
 

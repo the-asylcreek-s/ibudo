@@ -92,7 +92,8 @@ extension CommandRoutingLaunchBootstrap {
     GitBranchPaletteObservation(
       controller: controller,
       runtimeReference: runtimeReference,
-      gitSource: { builder.gitScopeSource() }
+      gitSource: { builder.gitScopeSource() },
+      retryScopeLoad: { builder.retryScopeLoadIfNeeded() }
     ).start()
     FileSearchPaletteObservation(
       controller: controller,
@@ -284,6 +285,7 @@ extension CommandRoutingLaunchBootstrap {
     let branchCache = CommandPaletteGitBranchCache()
     let searchSources = CommandPaletteSearchSources()
     let openedForwardedPane = OpenedForwardedPane()
+    let scopeLoads = PaletteScopeLoadState()
     let sshIndexes = SSHFileSearchIndexStore()
 
     init(
