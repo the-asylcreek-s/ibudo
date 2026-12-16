@@ -91,39 +91,32 @@ public enum RemoteToolActions {
   public static func refreshedContext(
     for request: ActionRequest,
     captured: ActionContextSnapshot,
-    current: ActionContextSnapshot,
-    now: Date = Date()
+    current: ActionContextSnapshot
   ) -> ActionContextSnapshot? {
-    let resolved =
-      captured.commandDeliveryTargetPane?.resolvedTerminalContext
-      ?? captured.lastTerminalLikePane?.resolvedTerminalContext
-    guard let capturedAt = resolved?.resolvedAt,
-      let capturedAction = action(request, context: captured, now: capturedAt),
-      let currentAction = action(request, context: current, now: now),
+    guard let capturedAction = action(request, context: captured),
+      let currentAction = action(request, context: current),
       capturedAction == currentAction
     else { return nil }
     return current
   }
 
   public static func snapshot(
-    in context: ActionContextSnapshot, now: Date = Date(), paneKind: PaneKind = .sshTerminal
+    in context: ActionContextSnapshot, paneKind: PaneKind = .sshTerminal
   ) -> RemoteToolProviderSnapshot? {
     let resolved =
       context.commandDeliveryTargetPane?.resolvedTerminalContext
       ?? context.lastTerminalLikePane?.resolvedTerminalContext
     guard resolved?.paneKind == paneKind,
       let snapshot = resolved?.remoteTools,
-      snapshot.address.paneContentID == resolved?.paneContentID.rawValue,
-      snapshot.isFresh(at: now)
+      snapshot.address.paneContentID == resolved?.paneContentID.rawValue
     else { return nil }
     return snapshot
   }
 
   public static func action(
-    _ request: ActionRequest, context: ActionContextSnapshot,
-    now: Date = Date(), paneKind: PaneKind = .sshTerminal
+    _ request: ActionRequest, context: ActionContextSnapshot, paneKind: PaneKind = .sshTerminal
   ) -> RemoteToolActionRequest? {
-    guard let snapshot = snapshot(in: context, now: now, paneKind: paneKind),
+    guard let snapshot = snapshot(in: context, paneKind: paneKind),
       case .string(let registrationID) = request.payload["registration_id"],
       let registration = snapshot.registrations.first(where: { $0.registrationID == registrationID }
       ),

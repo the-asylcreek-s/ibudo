@@ -37,7 +37,7 @@ struct TerminalContextProviderAuthoritySwiftPMTests {
     #expect(removed.localCWD == "/shell")
   }
 
-  @Test func remoteTransportRefreshPreservesAuthorityAndRenewsFreshness() {
+  @Test func remoteTransportRefreshPreservesAuthority() {
     var store = TerminalContextProviderStore()
     store.recordRemoteToolProvider(remote(revision: 1), for: "remote")
     let initial = resolve(store, paneID: "remote", remotePane: true).providerGeneration
@@ -49,8 +49,6 @@ struct TerminalContextProviderAuthoritySwiftPMTests {
     let latest = store.snapshot().remoteToolProvider(for: "remote")
     #expect(latest?.revision == 2)
     #expect(latest?.receivedAt == refreshedAt)
-    #expect(latest?.isFresh(at: now.addingTimeInterval(20)) == true)
-    #expect(latest?.isFresh(at: now.addingTimeInterval(26)) == false)
 
     store.recordRemoteToolProvider(remote(revision: 3, cwd: "/changed"), for: "remote")
     let changed = resolve(store, paneID: "remote", remotePane: true).providerGeneration

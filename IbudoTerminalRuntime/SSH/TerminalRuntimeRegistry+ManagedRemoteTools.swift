@@ -11,7 +11,9 @@ extension TerminalRuntimeRegistry {
     clearRemoteToolSnapshot(for: paneID)
   }
 
-  /// Called by the existing managed connection refresh loop after helper projection.
+  /// Called by the managed connection observation on every listing; the server publishes one
+  /// after each tool snapshot. A request that arrives mid-read is remembered and served by one
+  /// more read, so the last change is never dropped.
   public func refreshManagedSSHTools(for paneID: PaneContentID) async {
     guard let resource = managedSSHResource(for: paneID),
       let capability = sshRemoteCapabilitySnapshots[paneID], capability.state == .ready,
@@ -31,29 +33,42 @@ extension TerminalRuntimeRegistry {
         bridge: ManagedSSHRemoteToolBridge(resource: resource, sessionID: sessionID, paneID: paneID)
       )
     }
-    guard managedSSHRemoteTools.states[paneID]?.refreshing == false,
-      let stateID = managedSSHRemoteTools.states[paneID]?.id
-    else { return }
-    managedSSHRemoteTools.states[paneID]?.refreshing = true
-    defer {
-      if currentManagedToolResource(
-        resource, sessionID: sessionID, paneID: paneID, stateID: stateID)
-      {
-        managedSSHRemoteTools.states[paneID]?.refreshing = false
-      }
+    guard let stateID = managedSSHRemoteTools.states[paneID]?.id else { return }
+    switch managedSSHRemoteTools.states[paneID]?.refresh {
+    case .idle: break
+    case .running: managedSSHRemoteTools.states[paneID]?.refresh = .runningWithPending
+      return
+    case .runningWithPending, nil: return
     }
+    managedSSHRemoteTools.states[paneID]?.refresh = .running
+    while true {
+      await readManagedSSHTools(
+        operations, resource: resource, sessionID: sessionID, paneID: paneID, stateID: stateID,
+        generation: generation)
+      guard
+        currentManagedToolResource(resource, sessionID: sessionID, paneID: paneID, stateID: stateID)
+      else { return }
+      guard !Task.isCancelled, managedSSHRemoteTools.states[paneID]?.refresh == .runningWithPending
+      else {
+        managedSSHRemoteTools.states[paneID]?.refresh = .idle
+        return
+      }
+      managedSSHRemoteTools.states[paneID]?.refresh = .running
+    }
+  }
+
+  private func readManagedSSHTools(
+    _ operations: ManagedSSHRemoteToolOperations, resource: ServerSSHConnectionResource,
+    sessionID: String, paneID: PaneContentID, stateID: UUID,
+    generation: SSHCapabilityConnectionGeneration
+  ) async {
     do {
-      let started = ContinuousClock.now
       let read = try await operations.read(resource, sessionID)
       guard !Task.isCancelled,
         currentManagedToolResource(resource, sessionID: sessionID, paneID: paneID, stateID: stateID)
       else { return }
-      try managedSSHRemoteTools.states[paneID]?.bridge.accept(
-        read,
-        elapsed: Double(SSHRemoteCapabilityDiagnosticEvent.elapsedMilliseconds(since: started))
-          / 1_000)
-      let snapshot = managedSSHRemoteTools.states[paneID]?.bridge.viewerBridge.snapshot
-      if let snapshot, managedSSHRemoteTools.states[paneID]?.bridge.isFresh() == true {
+      try managedSSHRemoteTools.states[paneID]?.bridge.accept(read)
+      if let snapshot = managedSSHRemoteTools.states[paneID]?.bridge.viewerBridge.snapshot {
         if remoteToolSnapshots[paneID] != snapshot {
           applyRemoteToolSnapshot(
             snapshot, revision: remoteToolPublicationRevisions[paneID, default: 0] &+ 1,

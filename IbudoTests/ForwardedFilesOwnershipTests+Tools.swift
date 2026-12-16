@@ -13,7 +13,6 @@ extension ForwardedFilesOwnershipTests {
     let server = try hostToolOwner()
     let (_, graph) = try await makeRuntime(
       owner: server, methods: ["tools.read", "tools.action"])
-    graph.tools.pollInterval = .milliseconds(50)
     // The owner's terminal and its Neovim both sit in the searched folder, so the runtime's own
     // file search root (Neovim's cwd first) is that folder and cannot replace the one this test sets.
     let root = try runtimeTemporaryDirectory()
@@ -36,7 +35,6 @@ extension ForwardedFilesOwnershipTests {
       serverSessionPersistence: ServerSessionPersistence(
         service: service, revision: "remote", owner: .local),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
-    owner.ordinaryTerminalTools?.pollInterval = .milliseconds(50)
     let palette = owner.commandPaletteController
     palette.open(context: owner.currentActionContextSnapshot())
     palette.updateQuery("tool-buffer")
@@ -82,76 +80,46 @@ extension ForwardedFilesOwnershipTests {
     palette.close()
   }
 
-  func testToolReadDisconnectKeepsRegistrationUntilExpiry() async throws {
-    // The expiry runs on the real monotonic clock with no seam, so the TTL has to outlast a loaded
-    // worker between the last good read and the "still registered" check.
-    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 2_000)
-    XCTAssertNotNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
-    let deadline = ContinuousClock.now + .seconds(8)
-    while graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools != nil,
-      ContinuousClock.now < deadline
-    {
-      try await Task.sleep(for: .milliseconds(5))
-    }
-    XCTAssertNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
-    let failures = await server.failedToolReads
-    XCTAssertGreaterThanOrEqual(failures, 1)
-  }
-
-  func testAuthoritativeToolUnavailabilityClearsFreshRegistration() async throws {
-    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 15_000)
-    XCTAssertNotNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
-    await server.removeTools(for: "files-terminal")
-    await server.setToolReadsDisconnected(false)
-    try await waitForFiles {
-      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
-    }
-  }
-
-  private func showToolsBeforeDisconnect(ttl: Int) async throws -> (FilesOwnerFixture, ForwardedWorkspaceGraph) {
+  func testFailedToolReadClearsTheRegistrationAndALaterReadRestoresIt() async throws {
     let server = try hostToolOwner()
-    await server.setToolExpiryFixture(ttl: ttl, unixMillis: 1)
     await server.publishTools(hostToolSnapshot())
     let (viewer, graph) = try await makeRuntime(
       owner: server, methods: ["tools.read", "tools.action"])
-    graph.tools.pollInterval = .milliseconds(50)
     try await waitForHostToolRow("tool-buffer", local: viewer, graph: graph)
     await server.setToolReadsDisconnected(true)
-    for _ in 0..<150 {
-      if await server.failedToolReads > 0 { break }
-      try await Task.sleep(for: .milliseconds(10))
+    await server.publishTools(hostToolSnapshot(incarnation: "after-failure"))
+    try await waitForFiles {
+      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
     }
     let failures = await server.failedToolReads
-    XCTAssertGreaterThan(failures, 0)
-    await Task.yield()
-    return (server, graph)
+    XCTAssertGreaterThanOrEqual(failures, 1)
+    await server.setToolReadsDisconnected(false)
+    try await waitForHostToolRow(
+      "tool-buffer", local: viewer, graph: graph, incarnation: "after-failure")
   }
 
-  func testOrdinaryToolExpiryUsesMonotonicTimeUnderClockSkew() async throws {
-    let owner = try hostToolOwner()
-    await owner.publishTools(hostToolSnapshot())
-    await owner.setToolExpiryFixture(ttl: 15_000, unixMillis: 1)
-    let (local, graph) = try await makeRuntime(
-      owner: owner, methods: ["tools.read", "tools.action"])
-    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
-    await owner.setToolExpiryFixture(ttl: 0, unixMillis: .max)
+  func testAuthoritativeToolUnavailabilityClearsTheRegistration() async throws {
+    let server = try hostToolOwner()
+    await server.publishTools(hostToolSnapshot())
+    let (viewer, graph) = try await makeRuntime(
+      owner: server, methods: ["tools.read", "tools.action"])
+    try await waitForHostToolRow("tool-buffer", local: viewer, graph: graph)
+    await server.removeTools(for: "files-terminal")
     try await waitForFiles {
       graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
     }
   }
 
-  func testForwardedFilesAndPaletteFollowOwnerToolDirectoryAndExpiry() async throws {
+  func testForwardedFilesAndPaletteFollowOwnerToolDirectoryAndRemoval() async throws {
     let owner = try hostToolOwner()
     await owner.addFile("/nvim-root/needle-tool.txt")
     await owner.addFile("/repo/needle-shell.txt")
     let (local, graph) = try await makeRuntime(
       owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
-    graph.tools.pollInterval = .milliseconds(50)
     guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
       return XCTFail("Could not open Files")
     }
     try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/repo" }
-    await owner.setToolExpiryFixture(ttl: 250, unixMillis: .max)
     await owner.publishTools(hostToolSnapshot(cwd: "/nvim-root"))
     try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/nvim-root" }
 
@@ -160,11 +128,8 @@ extension ForwardedFilesOwnershipTests {
     palette.updateQuery("needle")
     try await waitForFiles { palette.flatRows.contains { $0.title == "needle-tool.txt" } }
     XCTAssertFalse(palette.flatRows.contains { $0.title == "needle-shell.txt" })
-    await owner.setToolReadsDisconnected(true)
-    for _ in 0..<350 {
-      if palette.flatRows.contains(where: { $0.title == "needle-shell.txt" }) { break }
-      try await Task.sleep(for: .milliseconds(10))
-    }
+    await owner.removeTools(for: "files-terminal")
+    try await waitForFiles { palette.flatRows.contains { $0.title == "needle-shell.txt" } }
     XCTAssertEqual(graph.files.tree.presentation().state.rootContext?.rootPath, "/repo")
     XCTAssertTrue(palette.flatRows.contains { $0.title == "needle-shell.txt" })
     XCTAssertFalse(palette.flatRows.contains { $0.title == "needle-tool.txt" })
@@ -769,8 +734,7 @@ extension ForwardedFilesOwnershipTests {
       handlers.toggleNoiseAvailability(ActionRequest(id: "file_tree.toggle_noise"), context), unavailable)
   }
 
-  func testForwardedToolsChangesWaitWakesWithoutPolling() async throws {
-    ForwardedToolsRuntime.defaultPollIntervalForTesting = .seconds(60)
+  func testForwardedToolsReadOnceThenOnlyOnAToolsChange() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))])
     let (local, graph) = try await makeRuntime(
@@ -778,21 +742,24 @@ extension ForwardedFilesOwnershipTests {
       methods: ["tools.read", "tools.action", "changes.wait"],
       changeDomains: ["tools"])
 
-    // Wait for the initial read and the idle `changes.wait` subscription.
-    for _ in 0..<200 {
+    // The first read is done once its `changes.wait` is pending.
+    for _ in 0..<400 {
       if await owner.toolsWaitCount >= 1 { break }
       try await Task.sleep(for: .milliseconds(5))
     }
     let initialWaits = await owner.toolsWaitCount
     XCTAssertGreaterThanOrEqual(initialWaits, 1, "Expected ForwardedToolsRuntime to subscribe via changes.wait")
-    let readsWhileIdle = await owner.toolRequests.count
+    func toolReads() async -> Int { await owner.toolRequests.filter { $0 == "tools.read" }.count }
+    let readsWhileIdle = await toolReads()
+    XCTAssertEqual(readsWhileIdle, 1)
     try await Task.sleep(for: .milliseconds(50))
-    let readsAfterIdle = await owner.toolRequests.count
-    XCTAssertEqual(readsAfterIdle, readsWhileIdle, "Idle changes.wait must not poll tools.read")
+    let readsAfterIdle = await toolReads()
+    XCTAssertEqual(readsAfterIdle, 1, "A snapshot stays valid, so nothing re-reads without a change")
 
-    // Publishing tools wakes `changes.wait` immediately despite the 60s poll interval.
     await owner.publishTools(hostToolSnapshot(incarnation: "wake-1", epoch: "epoch"))
     try await waitForHostToolRow("tool-buffer", local: local, graph: graph, incarnation: "wake-1")
+    let readsAfterChange = await toolReads()
+    XCTAssertEqual(readsAfterChange, 2)
     let waitsAfterWake = await owner.toolsWaitCount
     XCTAssertGreaterThanOrEqual(waitsAfterWake, initialWaits + 1)
   }

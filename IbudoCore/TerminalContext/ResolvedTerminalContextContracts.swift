@@ -12,7 +12,6 @@ public enum TerminalContextCWDSource: String, Sendable, Codable, Equatable {
 public enum TerminalContextProviderStatus: String, Sendable, Codable, Equatable {
   case available
   case unavailable
-  case stale
   case invalid
   case notRegistered = "not_registered"
   case notApplicable = "not_applicable"
@@ -36,7 +35,6 @@ public enum TerminalContextUnavailableReason: String, Sendable, Codable, Equatab
   case providerUnavailable = "provider_unavailable"
   case providerNotRegistered = "provider_not_registered"
   case providerNotApplicable = "provider_not_applicable"
-  case staleContext = "stale_context"
   case invalidContext = "invalid_context"
   case unsupportedPaneKind = "unsupported_pane_kind"
   case noReportedCWD = "no_reported_cwd"

@@ -25,8 +25,8 @@ extension ForwardedFilesOwnershipTests {
       serverSessionPersistence: ServerSessionPersistence(
         service: service, revision: "remote", owner: .local),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
-    // Only on-demand reads and the first read of the focused pane happen during a test.
-    owner.ordinaryTerminalTools?.pollInterval = .seconds(60)
+    // The fixture advertises no tools domain, so only on-demand reads and the first read of the
+    // focused pane happen during a test.
     return owner
   }
 

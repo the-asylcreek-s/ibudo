@@ -110,8 +110,7 @@ enum SSHPaletteFileSource {
     ]
     for case (let tool?, let source) in tools {
       let (snapshot, registration) = tool
-      guard snapshot.isFresh(at: now),
-        let root = registration.cwd, SSHRemoteFilesRequest.isValidPath(root),
+      guard let root = registration.cwd, SSHRemoteFilesRequest.isValidPath(root),
         registration.address.paneContentID == resolved.paneContentID.rawValue,
         registration.address.remoteCapabilitySessionID == resolved.remoteCapabilitySessionID
       else { continue }

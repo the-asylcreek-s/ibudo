@@ -266,7 +266,7 @@ extension ForwardedWorkspaceGraph {
   nonisolated static func linkCWD(tools: RemoteToolProviderSnapshot?, paneID: PaneContentID, shell: String?)
     -> String?
   {
-    if let tools, tools.address.paneContentID == paneID.rawValue, tools.isFresh(at: Date()),
+    if let tools, tools.address.paneContentID == paneID.rawValue,
       let cwd = tools.selectedResourceTool?.cwd
     {
       return cwd

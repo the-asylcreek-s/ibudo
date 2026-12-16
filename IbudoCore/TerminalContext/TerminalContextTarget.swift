@@ -32,8 +32,7 @@ public struct TerminalContextTarget: Codable, Sendable, Equatable {
 extension ResolvedTerminalContextSnapshot {
   public var selectedRemoteTool: RemoteToolRegistration? {
     guard paneKind == .sshTerminal, let remoteTools,
-      remoteTools.address.paneContentID == paneContentID.rawValue,
-      remoteTools.isFresh(at: resolvedAt)
+      remoteTools.address.paneContentID == paneContentID.rawValue
     else { return nil }
     return remoteTools.selectedResourceTool
   }

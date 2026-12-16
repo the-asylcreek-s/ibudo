@@ -426,10 +426,7 @@ actor OwnerPaneService: ServerServiceTransport {
         guard payload["sessionID"] as? String == helperID else {
           throw ServerServiceError.staleIdentity
         }
-        let read = ServerSSHToolRead(
-          snapshot: toolSnapshot,
-          snapshotReceivedAt: Int64(Date().timeIntervalSince1970 * 1000),
-          snapshotAgeMilliseconds: 0)
+        let read = ServerSSHToolRead(snapshot: toolSnapshot)
         result = try jsonObject(JSONEncoder().encode(read))
       case "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release":
         result = try upload(method, payload)

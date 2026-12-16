@@ -37,14 +37,13 @@ extension TerminalContextResolverSwiftPMTests {
     expectEqual(status(.nvimPlugin, in: missing), .available)
   }
 
-  @Test func expiredServerToolsFallBackToShellAndResolveAsStale() {
-    let expired = RemoteToolProviderSnapshot(
+  @Test func anOldServerToolSnapshotStaysAvailable() {
+    let old = RemoteToolProviderSnapshot(
       address: Self.toolAddress, revision: 1, registrations: [serverTool(.nvim, cwd: "/nvim")],
-      receivedAt: now.addingTimeInterval(-60))
-    let snapshot = resolveLocal(snapshot: expired)
-    expectEqual(snapshot.localCWD, "/reported")
-    expectEqual(status(.nvimPlugin, in: snapshot), .stale)
-    expectEqual(snapshot.unavailableReasons, [.staleContext])
+      receivedAt: now.addingTimeInterval(-3_600))
+    let snapshot = resolveLocal(snapshot: old)
+    expectEqual(snapshot.localCWD, "/nvim")
+    expectEqual(status(.nvimPlugin, in: snapshot), .available)
   }
 
   @Test func onlyCurrentRegistrationsOfThisPaneCount() {

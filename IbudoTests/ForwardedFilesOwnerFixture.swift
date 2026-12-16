@@ -69,7 +69,6 @@ actor FilesOwnerFixture: ServerServiceTransport {
   /// Every later request fails at the transport, like a server whose host went away.
   func setUnreachable() { unreachable = true }
 
-  private var toolExpiryFixture: (ttl: Int, unixMillis: Int64)?
   private var toolReplyEpoch: String?
   private var refusedToolPath: String?
   private(set) var toolActions: [RemoteToolActionRequest] = []
@@ -79,10 +78,6 @@ actor FilesOwnerFixture: ServerServiceTransport {
   func publishTools(_ snapshot: RemoteToolSnapshotEvent) {
     toolSnapshots[snapshot.address.paneContentID] = snapshot
     toolsRevision += 1
-  }
-
-  func setToolExpiryFixture(ttl: Int, unixMillis: Int64) {
-    toolExpiryFixture = (ttl, unixMillis)
   }
 
   func refuseToolOpen(_ path: String) { refusedToolPath = path }
@@ -410,8 +405,6 @@ actor FilesOwnerFixture: ServerServiceTransport {
         result = [
           "terminalID": terminal, "state": "available",
           "incarnation": snapshot.address.remoteCapabilitySessionID,
-          "expiresInMs": toolExpiryFixture?.ttl ?? 15_000,
-          "expiresAtUnixMs": toolExpiryFixture?.unixMillis ?? Int64(Date().addingTimeInterval(15).timeIntervalSince1970 * 1000),
           "toolsRevision": toolsRevision,
           "snapshot": try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)),
         ]

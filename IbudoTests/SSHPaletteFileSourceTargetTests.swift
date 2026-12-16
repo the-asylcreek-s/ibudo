@@ -39,8 +39,7 @@ final class SSHPaletteFileSourceTargetTests: XCTestCase {
       registrationID: "reg-\(kind)", registrationGeneration: 1, capabilityID: "cap", cwd: cwd,
       capabilities: kind == .nvim ? ["nvim.open"] : [])
     let snapshot = RemoteToolProviderSnapshot(
-      address: address, revision: 1, registrations: [registration], receivedAt: Date(),
-      expiresAt: .now + .seconds(60))
+      address: address, revision: 1, registrations: [registration], receivedAt: Date())
     return (snapshot, registration)
   }
 

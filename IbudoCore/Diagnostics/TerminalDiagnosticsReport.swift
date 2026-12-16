@@ -59,7 +59,7 @@ public struct TerminalDiagnosticsReport: Equatable, Sendable {
     sshCapabilities = Array((ssh?.remoteCapabilitySummary?.capabilities ?? []).prefix(16))
     let validOwner = tools?.address.paneContentID == resolved.paneContentID.rawValue
     remoteBridgeStatus = !remote ? .notApplicable : tools == nil ? .unavailable
-      : !validOwner ? .invalid : tools!.isFresh(at: now) ? .available : .stale
+      : !validOwner ? .invalid : .available
     registeredToolCount = min(tools?.registrations.count ?? 0, 64)
     registeredToolKinds = [RemoteToolKind.nvim, .tmux].filter { kind in
       tools?.registrations.contains { $0.address.toolKind == kind } == true
