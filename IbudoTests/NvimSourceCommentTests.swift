@@ -77,7 +77,7 @@ final class NvimSourceCommentTests: XCTestCase {
   private func register(
     _ runtime: IbudoRuntime, paneID: PaneContentID, instance: String = "nvim-comments"
   ) {
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       NvimTerminalContextProviderSnapshot(
         status: .available, workingDirectory: "/repo", instanceID: instance,
         currentFilePath: "/repo/unsaved.swift", bufferFilePaths: ["/repo/unsaved.swift"],

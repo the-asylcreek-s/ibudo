@@ -27,11 +27,11 @@ struct TerminalContextProviderAuthoritySwiftPMTests {
   @Test func owningPaneChangesAndRemovalInvalidateAuthority() {
     var store = TerminalContextProviderStore()
     let initial = resolve(store, paneID: "local")
-    store.recordTmuxProvider(tmux(cwd: "/first"), for: "local")
+    store.recordRemoteToolProvider(remote(revision: 1, pane: "local", cwd: "/first"), for: "local")
     let first = resolve(store, paneID: "local")
     #expect(first.providerGeneration != initial.providerGeneration)
     #expect(first.localCWD == "/first")
-    store.recordTmuxProvider(tmux(cwd: "/second"), for: "local")
+    store.recordRemoteToolProvider(remote(revision: 2, pane: "local", cwd: "/second"), for: "local")
     let second = resolve(store, paneID: "local")
     #expect(second.providerGeneration != first.providerGeneration)
     #expect(second.localCWD == "/second")
@@ -85,10 +85,11 @@ struct TerminalContextProviderAuthoritySwiftPMTests {
   }
 
   private func remote(
-    revision: UInt64, receivedAt: Date? = nil, connection: String = "connection", cwd: String = "/remote"
+    revision: UInt64, receivedAt: Date? = nil, connection: String = "connection", pane: String = "remote",
+    cwd: String = "/remote"
   ) -> RemoteToolProviderSnapshot {
     let address = RemoteToolSessionAddress(
-      remoteCapabilitySessionID: "session", paneContentID: "remote", connectionGeneration: connection
+      remoteCapabilitySessionID: "session", paneContentID: pane, connectionGeneration: connection
     )
     let registration = RemoteToolRegistration(
       address: RemoteToolContextAddress(session: address, toolKind: .tmux, toolInstanceID: "tmux", toolGeneration: 1),

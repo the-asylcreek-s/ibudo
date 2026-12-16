@@ -668,7 +668,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   ) -> [RootSearchRow] {
     workspaceSwitcherRows() + remoteServerRows() + actionSource.rows(context: searchContext)
       + composerRows(context: searchContext)
-      + tmuxSource.rows(context: searchContext)
       + remoteToolRows(context: searchContext)
       + SnippetRootSearchSource(
         snippets: snippets(),

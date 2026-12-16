@@ -124,7 +124,7 @@ extension RuntimeLaunchBootstrapTests {
   ) {
     let tmuxPaneID = "%\(index + 1)"
     let now = Date()
-    runtime.recordTmuxTerminalContextProvider(
+    runtime.recordToolCWD(
       TmuxTerminalContextProviderSnapshot(
         status: .available,
         socketPath: "/private/tmp/ibudo-navigation-test",
@@ -136,7 +136,7 @@ extension RuntimeLaunchBootstrapTests {
       ),
       for: paneID
     )
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       NvimTerminalContextProviderSnapshot(
         status: .available,
         workingDirectory: "/repo",

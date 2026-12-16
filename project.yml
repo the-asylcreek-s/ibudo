@@ -703,6 +703,8 @@ targets:
           - PaneCloseCommandTests.swift
           - LayoutChangeSignalTests.swift
           - ForwardedFilesOwnershipTests+Tools.swift
+          - ForwardedFilesOwnershipTests+LocalTools.swift
+          - LocalToolSnapshotFixture.swift
           - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
           - ForwardedFilesOwnershipTests+ManagedSSH.swift
@@ -1171,6 +1173,8 @@ targets:
       - IbudoTests/PaneCloseCommandTests.swift
       - IbudoTests/LayoutChangeSignalTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+LocalTools.swift
+      - IbudoTests/LocalToolSnapshotFixture.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift

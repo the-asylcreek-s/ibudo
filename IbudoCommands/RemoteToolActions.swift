@@ -53,7 +53,7 @@ public enum RemoteToolActions {
     }
   }
 
-  private static func actionFailure(_ error: Error, for actionID: ActionID) -> ActionDispatchResult {
+  public static func actionFailure(_ error: Error, for actionID: ActionID) -> ActionDispatchResult {
     guard actionID == openNvim else { return .unavailable(unavailable) }
     let code: RemoteToolHelperFailureCode?
     switch error {

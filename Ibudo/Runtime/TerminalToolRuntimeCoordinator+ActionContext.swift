@@ -56,6 +56,8 @@ extension IbudoRuntime {
   func contextForCwdSensitiveAction(
     focusedWindowID: String? = nil
   ) async -> ActionContextSnapshot {
+    await refreshTools(for: terminalToolRuntimeCoordinator.currentActionContextSnapshot(
+      focusedWindowID: focusedWindowID))
     let context = await terminalToolRuntimeCoordinator.contextForCwdSensitiveAction(
       focusedWindowID: focusedWindowID)
     return ordinaryTerminalTools?.resolve(context) ?? context
@@ -64,8 +66,17 @@ extension IbudoRuntime {
   func contextForCwdSensitiveAction(
     from context: ActionContextSnapshot
   ) async -> ActionContextSnapshot {
+    await refreshTools(for: context)
     let refreshed = await terminalToolRuntimeCoordinator.contextForCwdSensitiveAction(from: context)
     return ordinaryTerminalTools?.resolve(refreshed) ?? refreshed
+  }
+
+  /// The pane a cwd-sensitive action targets, read from the server so its cwd is current.
+  private func refreshTools(for context: ActionContextSnapshot) async {
+    guard let tools = ordinaryTerminalTools,
+      let target = terminalToolRuntimeCoordinator.toolsRefreshTarget(in: context)
+    else { return }
+    await tools.refresh(pane: target)
   }
 
   func refreshLocalPorts(
@@ -81,7 +92,8 @@ extension IbudoRuntime {
   }
 
   func needsCwdSensitiveActionPreflight(for context: ActionContextSnapshot) -> Bool {
-    terminalToolRuntimeCoordinator.needsCwdSensitiveActionPreflight(for: context)
+    ordinaryTerminalTools != nil
+      && terminalToolRuntimeCoordinator.toolsRefreshTarget(in: context) != nil
   }
 
   func needsTmuxPaletteDispatchContextPreflight(
@@ -159,47 +171,21 @@ extension TerminalToolRuntimeCoordinator {
     let context = workspacePaneRuntimeCoordinator.selectedActionContext(
       focusedWindowID: focusedWindowID
     )
-    let target = tmuxRefreshTarget(in: context)
-    if let target, canRefreshTmuxContext(for: target) {
-      await refreshTmuxContextForCwdSensitiveAction(target)
-    }
-    var refreshedContext = workspacePaneRuntimeCoordinator.selectedActionContext(
-      focusedWindowID: focusedWindowID
-    )
-    if let target,
-      let refreshedTarget = tmuxRefreshTarget(in: refreshedContext),
-      !tmuxRefreshTargetsMatch(target, refreshedTarget),
-      canRefreshTmuxContext(for: refreshedTarget)
-    {
-      await refreshTmuxContextForCwdSensitiveAction(refreshedTarget)
-      refreshedContext = workspacePaneRuntimeCoordinator.selectedActionContext(
-        focusedWindowID: focusedWindowID
-      )
-    }
-    recordTerminalContextTrace(in: refreshedContext)
-    return refreshedContext
+    recordTerminalContextTrace(in: context)
+    return context
   }
 
   func contextForCwdSensitiveAction(
     from context: ActionContextSnapshot
   ) async -> ActionContextSnapshot {
-    let target = tmuxRefreshTarget(in: context)
-    if let target, canRefreshTmuxContext(for: target) {
-      await refreshTmuxContextForCwdSensitiveAction(target)
-    }
     let refreshedContext = refreshedActionContext(preserving: context)
     recordTerminalContextTrace(in: refreshedContext)
     return refreshedContext
   }
 
-  func refreshTmuxContextForCwdSensitiveAction(
-    _ target: (id: PaneContentID, kind: PaneKind)
-  ) async {
-    if let scheduledRefresh = pendingTmuxWork.scheduledRefreshTask(for: target.id) {
-      await scheduledRefresh.value
-      return
-    }
-    await refreshTmuxTerminalContext(for: target.id, paneKind: target.kind, now: tmuxNow())
+  /// The local terminal pane whose tools decide a cwd-sensitive action's directory.
+  func toolsRefreshTarget(in context: ActionContextSnapshot) -> PaneContentID? {
+    tmuxRefreshTarget(in: context).flatMap { $0.kind == .terminal ? $0.id : nil }
   }
 
   func refreshLocalPorts(
@@ -216,13 +202,6 @@ extension TerminalToolRuntimeCoordinator {
       context: localPortRequestContext(from: context),
       force: force
     )
-  }
-
-  func needsCwdSensitiveActionPreflight(for context: ActionContextSnapshot) -> Bool {
-    guard let target = tmuxRefreshTarget(in: context) else {
-      return false
-    }
-    return canRefreshTmuxContext(for: target)
   }
 
   func localPortRequestContext(

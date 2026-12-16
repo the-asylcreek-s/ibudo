@@ -123,7 +123,7 @@ final class RuntimeLaunchBootstrapGitFocusedPaneTests: RuntimeLaunchBootstrapGit
     XCTAssertEqual(runtime.currentActionContext().repo?.sourcePaneContentID, terminalID)
 
     // Another repository is a real retarget.
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: other.path), for: terminalID)
     await runtime.reconcileGitFocusedRepoRuntime()
     let moved = try resolvedContext(in: runtime)
@@ -164,7 +164,7 @@ final class RuntimeLaunchBootstrapGitFocusedPaneTests: RuntimeLaunchBootstrapGit
     let adoption = Task { await runtime.reconcileGitFocusedRepoRuntime() }
     try await resolver.waitUntilHeld()
     // The terminal moves to another repository while the diff is still being resolved.
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: other.path), for: terminalID)
     try refocusLastTerminal(in: runtime)
     await runtime.reconcileGitFocusedRepoRuntime()

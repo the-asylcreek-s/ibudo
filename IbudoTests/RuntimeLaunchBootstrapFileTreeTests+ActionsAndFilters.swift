@@ -269,7 +269,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
     await runtime.reconcileFileTreeRuntimes()
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondDirectory.path),
       for: "pane-1"
     )
@@ -553,7 +553,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
     await runtime.reconcileFileTreeRuntimes()
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondDirectory.path),
       for: "pane-1"
     )

@@ -181,12 +181,12 @@ final class RuntimeLaunchBootstrapGitMutationsAndCommitTests: RuntimeLaunchBoots
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
     )
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID
     )
     await runtime.reconcileGitFocusedRepoRuntime()
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: firstRepo.path),
       for: paneID
     )
@@ -373,7 +373,7 @@ final class RuntimeLaunchBootstrapGitMutationsAndCommitTests: RuntimeLaunchBoots
     XCTAssertEqual(try focusedGitModel(in: runtime).commitDraft, "  keep spacing  ")
     let staleContext = runtime.currentActionContext()
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID
     )
@@ -408,7 +408,7 @@ final class RuntimeLaunchBootstrapGitMutationsAndCommitTests: RuntimeLaunchBoots
       .succeeded
     )
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: subdirectory.path),
       for: paneID
     )
@@ -450,7 +450,7 @@ final class RuntimeLaunchBootstrapGitMutationsAndCommitTests: RuntimeLaunchBoots
     firstModel.setExpandedPanelNodeIDs(["section:tracked"])
     firstModel.setPanelScrollAnchor("Sources/First.swift")
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID
     )
@@ -469,7 +469,7 @@ final class RuntimeLaunchBootstrapGitMutationsAndCommitTests: RuntimeLaunchBoots
       .succeeded
     )
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: firstRepo.path),
       for: paneID
     )

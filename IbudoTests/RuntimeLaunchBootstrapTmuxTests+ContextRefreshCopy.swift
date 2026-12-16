@@ -11,52 +11,6 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapTmuxTests {
-  func testCopyActionContextRefreshesTmuxContextBeforeFormatting() async throws {
-    let runner = RecordingTmuxCommandRunner()
-    await runner.setOutputs(
-      .available(
-        socketPath: "/private/tmp/tmux-501/default",
-        activePaneCWD: "/fresh-copy",
-        listedPaneCWD: "/fresh-copy"
-      )
-    )
-    let copiedText = CopiedTextRecorder()
-    let runtime = try RuntimeLaunchBootstrapTests.runtime(
-      copyToPasteboard: { copiedText.record($0) },
-      tmuxCommandRunner: runner
-    )
-    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    XCTAssertTrue(
-      runtime.recordTmuxIdentityHint(
-        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
-        instanceID: "tmux-1"
-      )
-    )
-    var stale = Self.availableProvider()
-    stale.activePaneCWD = "/old-copy"
-    stale.lastSeenAt = Date(timeIntervalSince1970: 1)
-    stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
-    runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
-    await runtime.waitForPendingTmuxWork()
-    await runner.resetCommands()
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "diagnostics.copy_action_context"),
-      context: runtime.currentActionContext()
-    )
-
-    XCTAssertEqual(
-      result, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context")))
-    let value = try await copiedText.waitForValue()
-    XCTAssertEqual(
-      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.localCWD,
-      "/fresh-copy")
-    XCTAssertTrue(value.contains("cwd_source=tmux_active_pane"))
-    XCTAssertFalse(value.contains("/fresh-copy"))
-    XCTAssertFalse(value.contains("/old-copy"))
-  }
 }
 
 extension RuntimeLaunchBootstrapTests {

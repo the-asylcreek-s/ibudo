@@ -545,7 +545,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       NvimTerminalContextProviderSnapshot(
         status: .available,
         workingDirectory: directory.path,
