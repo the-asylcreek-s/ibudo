@@ -64,6 +64,8 @@ final class GitBranchPaletteObservation {
       _ = currentModel(source)
       _ = trackedModel?.branchPaletteRevision
       _ = trackedModel?.scopeData
+      // The PR scope's load retries when the repository's GitHub target changes.
+      _ = trackedModel?.gitHubProjection.repositoryTargetID
     } onChange: {
       Task { @MainActor [self] in
         let source = gitSource()

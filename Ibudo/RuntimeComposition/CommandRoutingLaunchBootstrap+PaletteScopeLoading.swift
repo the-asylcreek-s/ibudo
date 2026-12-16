@@ -43,7 +43,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let source = gitScopeSource(),
       scopeLoads.lastAttempt != PaletteScopeLoadState.Attempt(scope: scope, source: source)
     else { return }
-    controller.scopeChanged(scope)
+    scopeChanged(scope)
   }
 
   private func refreshPullRequests(
