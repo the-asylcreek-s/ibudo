@@ -260,6 +260,15 @@ type terminal struct {
 
 	busyCached    bool
 	busyCheckedAt time.Time
+
+	// metadata is the last title and directory read() or a fallback commit settled on, under mu.
+	// cwdGeneration counts OSC 7 reports and fallbackCWD is the kernel directory of the shell in
+	// front when that shell reports none; an OSC 7 clears it. Both under mu. publishMu orders
+	// publishes so the latest metadata is always the last one recorded.
+	metadata      terminalMetadata
+	fallbackCWD   string
+	cwdGeneration uint64
+	publishMu     sync.Mutex
 }
 
 // defaultBusyPollInterval is how often an attached terminal's foreground job is checked. The
@@ -541,7 +550,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	t.pid = t.cmd.Process.Pid
 	if s.host != nil {
 		if tools != nil {
-			t.probe = newForegroundProbe(localForegroundRun(t.master, tools))
+			t.probe = newForegroundProbe(s.localForegroundRun(t, tools))
 			s.observeTmux()
 			s.addTmuxTerminal(t)
 		} else if managed != nil {
@@ -611,7 +620,6 @@ func (t *terminal) sendOutput(b []byte) {
 
 func (s *server) read(t *terminal) {
 	var notifications terminalnotification.Parser
-	var lastMetadata terminalMetadata
 	readPTYOutput(t.master, func(b []byte) {
 		if s.host != nil {
 			notifications.Consume(b, func(title, body string) {
@@ -628,23 +636,28 @@ func (s *server) read(t *terminal) {
 			_, altChanged := t.emu.TakeScreenChange()
 			foregroundMayHaveChanged = altChanged || slices.ContainsFunc(statusEvents, func(e vt.StatusEvent) bool { return e.Type == vt.StatusPromptStart })
 		}
-		metadata := lastMetadata
+		metadata := t.metadata
 		if s.host != nil {
 			if titleChanged {
 				metadata.Title = t.emu.TitleReport()
 			}
 			if pwdChanged && t.managed == nil {
+				// A report is the shell's own word; it replaces the kernel fallback and wins over
+				// a fallback read still in flight.
+				t.cwdGeneration++
+				t.fallbackCWD = ""
 				metadata.CWD = t.emu.PWDReport()
 			}
 		}
+		metadataChanged := metadata != t.metadata
+		t.metadata = metadata
 		t.sendOutput(b)
 		t.mu.Unlock()
 		if foregroundMayHaveChanged {
 			t.probe.edge()
 		}
-		if metadata != lastMetadata {
-			lastMetadata = metadata
-			s.recordTerminalMetadata(t, metadata)
+		if metadataChanged {
+			s.publishTerminalMetadata(t)
 		}
 		if s.host != nil && len(statusEvents) > 0 {
 			s.recordProgramStatus(t, statusEvents)

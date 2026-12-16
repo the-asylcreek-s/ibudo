@@ -26,6 +26,9 @@ type sshHelperSnapshot struct {
 	Diagnostic   string                 `json:"diagnostic,omitempty"`
 	Capabilities []sshclient.Capability `json:"capabilities,omitempty"`
 	CWD          *sshclient.CWDEvent    `json:"cwd,omitempty"`
+	// FallbackCWD is the kernel directory of the shell in front when it is not the pane's
+	// reporting shell, as the helper last said. It outranks CWD while set.
+	FallbackCWD string `json:"fallbackCwd,omitempty"`
 }
 type sshHelperSession struct {
 	tools        *sshToolBridge
@@ -71,6 +74,10 @@ func (s *server) publishSSHHelper(c *sshConnection, h *sshHelperSession, snapsho
 }
 
 func (s *server) publishSSHHelperLocked(c *sshConnection, snapshot sshHelperSnapshot) {
+	// CWD events republish the session's snapshot; the fallback belongs to the foreground probe.
+	if old := c.snapshot.Helper; old != nil && old.SessionID == snapshot.SessionID && snapshot.State == "ready" {
+		snapshot.FallbackCWD = old.FallbackCWD
+	}
 	s.recordSSHHelperOwnerEvent(c, snapshot)
 	c.snapshot.Helper = &snapshot
 	switch snapshot.State {
