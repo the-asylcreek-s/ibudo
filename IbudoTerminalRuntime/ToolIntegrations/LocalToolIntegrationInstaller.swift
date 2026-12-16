@@ -19,7 +19,6 @@ public enum LocalToolIntegrationChannel: Equatable, Sendable {
 
 public enum LocalToolIntegration: String, CaseIterable, Equatable, Sendable {
   case nvim = "ibudo.nvim"
-  case tmux = "ibudo-tmux"
 }
 
 public struct LocalToolIntegrationInstallationFailure: Equatable, Sendable {

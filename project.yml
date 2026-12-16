@@ -906,7 +906,6 @@ targets:
           - IbudoAppLaunch.swift
           - fonts
           - shell-integration
-          - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
       - IbudoTests/CommandRoutingLaunchBootstrapRouteTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests.swift
@@ -1312,7 +1311,6 @@ targets:
           - IbudoAppLaunch.swift
           - fonts
           - shell-integration
-          - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
       - IbudoTests/TmuxNvimRealToolTests.swift
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
