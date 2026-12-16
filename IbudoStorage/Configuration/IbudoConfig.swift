@@ -146,9 +146,11 @@ public struct IbudoConfig: Equatable, Sendable {
     public var whenLastPaneExits: TerminalLastPaneExitPolicy
     public var newPanePosition: NewItemPosition = .default
     public var newTabPosition: NewItemPosition = .default
-    /// Find unconfigured nvim from a pane's foreground job. Off leaves only the plugin.
+    /// Find unconfigured nvim from a pane's foreground job. Off also stops the plugin commands,
+    /// which talk to Ibudo on the channel set when it attaches.
     public var nvimDiscovery = true
-    /// Find unconfigured tmux from a pane's foreground job.
+    /// Find unconfigured tmux from a pane's foreground job. Off also hides nvim running inside
+    /// tmux, which Ibudo reaches through tmux.
     public var tmuxDiscovery = true
 
     public struct Global: Equatable, Sendable {

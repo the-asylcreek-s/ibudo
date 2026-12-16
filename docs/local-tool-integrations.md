@@ -29,13 +29,24 @@ No configuration is needed for Ibudo to find a running Neovim, locally, in forwa
 workspaces and over SSH. Ibudo attaches to it, follows its current file, working
 directory and buffers, and sets `vim.g.ibudo_channel` in it.
 
+To follow changes without polling, Ibudo adds one autocommand group to the editor,
+`ibudo_discovery_<channel>`. On `BufEnter`, `BufAdd`, `BufDelete`, `BufFilePost` and
+`DirChanged` it sends Ibudo a bare "changed" notice, and Ibudo then reads the paths it
+needs; no buffer text is read. The group removes itself once Ibudo's connection is gone.
+When two Ibudo panes follow one editor, `vim.g.ibudo_channel` names the last one to
+attach, and passes to the other when that pane lets go.
+
 The plugin above only adds commands: `:IbudoComment`, `:IbudoCommentRetry` and the
 `:IbudoOpen*` commands (see the plugin's README). They send requests to Ibudo on
 that channel. Without the plugin, Ibudo still shows the editor and opens files in it.
 
 Set `nvim_discovery = false` or `tmux_discovery = false` in the `[terminal]` section
-of the Ibudo configuration to stop Ibudo attaching to that tool. With Neovim off the
-channel is never set, so the plugin commands report that Ibudo is not attached.
+of the Ibudo configuration to stop Ibudo attaching to that tool:
+
+- With Neovim off, the channel is never set, so the plugin commands report that Ibudo
+  is not attached.
+- With tmux off, Ibudo also stops finding a Neovim running inside tmux, because it
+  reaches that editor through tmux. A Neovim run directly in a pane is still found.
 
 Ibudo only accepts a path from the plugin when it is the editor's current file or
 loaded in one of its buffers. Opening any other file in Ibudo is refused with
@@ -50,10 +61,10 @@ with one control-mode client per tmux session. Run ordinary `tmux`.
 tmux 3.2 or newer is required: Ibudo runs tmux with `-N`, attaches control clients
 with the `ignore-size` flag and subscribes with `refresh-client -B`, all added in 3.2.
 
-Earlier versions asked for `run-shell … ibudo.tmux` in `tmux.conf`. A line left
-over from then only prints an error when tmux starts, and can be removed.
-Installations from those versions keep an unused `ibudo-tmux` folder under
-`~/.ibudo/integrations`; remote hosts have it removed on the next connection.
+Earlier versions asked for `run-shell … ibudo.tmux` in `tmux.conf`. Ibudo removes
+the old `ibudo-tmux` folder under `~/.ibudo/integrations`, on this Mac when it starts
+and on remote hosts at the next connection, so a line left over from then only prints
+an error when tmux starts, and can be removed.
 
 ## Debug
 
