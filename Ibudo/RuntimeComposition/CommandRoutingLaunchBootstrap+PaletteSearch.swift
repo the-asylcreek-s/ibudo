@@ -7,24 +7,6 @@ import IbudoServices
 
 @MainActor
 extension CommandRoutingLaunchBootstrap.ControllerBuilder {
-  func bindForwardedPalette(_ graph: ForwardedWorkspaceGraph) {
-    graph.files.tree.onRootChanged = { [weak controller = inputs.controllerReference.controller] in
-      controller?.refreshResultsIfOpen()
-    }
-    graph.files.onSSHSearchContextChanged = graph.files.tree.onRootChanged
-    graph.files.tree.onIndexChanged = graph.files.tree.onRootChanged
-    graph.toolsDidChange = { [weak controller = inputs.controllerReference.controller] in
-      controller?.refreshResultsIfOpen()
-    }
-    graph.tools.reconcile()
-    graph.composerDidChange = { [weak controller = inputs.controllerReference.controller] in
-      controller?.refreshResultsIfOpen()
-    }
-    graph.githubDidChange = { [weak controller = inputs.controllerReference.controller] in
-      controller?.refreshResultsIfOpen(whenShowing: [.pullRequest, .action, .scope])
-    }
-  }
-
   /// Local control's forwarded `search.query`: the palette's search for the displayed tab's
   /// focused pane, read through the owner. Whatever it can't search it refuses, so a caller never
   /// mistakes "not searched" for "no matches".

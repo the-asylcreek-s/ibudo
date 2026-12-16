@@ -137,3 +137,21 @@ struct ForwardedPaletteOwner: CommandPaletteOwner {
       rootLabel: index.root?.rootPath, isCurrent: { tree.holds(index) })
   }
 }
+
+extension ForwardedWorkspaceGraph {
+  /// An open palette ranks again when a source it reads changes, with no keystroke. File and
+  /// index ticks leave the other rows as they were.
+  func bindPalette(to controller: CommandPaletteController) {
+    let refreshKeepingRows: () -> Void = { [weak controller] in
+      controller?.refreshResultsIfOpenKeepingRows()
+    }
+    files.tree.onRootChanged = refreshKeepingRows
+    files.tree.onIndexChanged = refreshKeepingRows
+    files.onSSHSearchContextChanged = refreshKeepingRows
+    toolsDidChange = { [weak controller] in controller?.refreshResultsIfOpen() }
+    composerDidChange = { [weak controller] in controller?.refreshResultsIfOpen() }
+    githubDidChange = { [weak controller] in
+      controller?.refreshResultsIfOpen(whenShowing: [.pullRequest, .action, .scope])
+    }
+  }
+}

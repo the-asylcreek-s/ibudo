@@ -312,10 +312,7 @@ extension CommandRoutingLaunchBootstrap {
     func makeController() -> CommandPaletteController {
       let controller = CommandPaletteController(
         searchRows: { query in
-          if let owner = paletteOwner() {
-            if let owner = owner as? ForwardedPaletteOwner { bindForwardedPalette(owner.graph) }
-            return readySections(owner: owner, query)
-          }
+          if let owner = paletteOwner() { return readySections(owner: owner, query) }
           let snapshot =
             inputs.runtimeReference.runtime?.activeActionContext(focusedWindowID: "main-window")
             ?? ActionContextSnapshot()
@@ -447,6 +444,7 @@ extension CommandRoutingLaunchBootstrap {
           openedForwardedPane.target = nil
           return
         }
+        graph.tools.reconcile()
         let context = graph.actionContext()
         if let tab = context.workspaceTab?.id, let pane = context.selectedOrCurrentPane?.id {
           openedForwardedPane.target = (tab, pane)
