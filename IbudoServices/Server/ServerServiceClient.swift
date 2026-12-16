@@ -149,7 +149,9 @@ public struct ServerServiceClient: Sendable {
   public func waitForChanges(
     after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil
   ) async throws -> ServerChangeCursor {
-    try await wait(after: cursor, domains: domains, toolsAfter: nil, terminalID: nil, returning: Empty.self).cursor
+    try await wait(
+      after: cursor, domains: domains, toolsAfter: nil, terminalID: nil, returning: Empty.self
+    ).cursor
   }
 
   /// Waits for a `tools` change. `toolsAfter` is the `toolsRevision` of the caller's last
@@ -255,7 +257,8 @@ public struct ServerServiceClient: Sendable {
     }
     let limit: Int
     switch method {
-    case "files.upload.append", "ssh.upload.append": limit = UnixServerServiceTransport.uploadRequestLimit
+    case "files.upload.append", "ssh.upload.append":
+      limit = UnixServerServiceTransport.uploadRequestLimit
     case "composer.add": limit = 1_024 * 1_024
     default: limit = 64 * 1_024
     }
