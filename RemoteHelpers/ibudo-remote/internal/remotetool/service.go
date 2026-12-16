@@ -610,7 +610,7 @@ func (s *Service) fits(candidate Registration, replacing string) bool {
 		}
 	}
 	data, err := json.Marshal(Snapshot{Method: "tool.snapshot", Address: s.address, Revision: s.revision + 1, Registrations: registrations})
-	return err == nil && len(data) <= 60*1024
+	return err == nil && len(data) <= MaximumSnapshotBytes
 }
 
 // observeProcesses reads each process from the kernel. A process that does not exist is absent from the result.

@@ -3,11 +3,14 @@ package sshclient
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
 	"ibudo-remote/internal/protocol"
+	"ibudo-remote/internal/remotetool"
 )
 
 func TestToolReplyCompletesOnlyOwnedRequest(t *testing.T) {
@@ -62,5 +65,19 @@ func TestToolCancellationRetiresPendingRequest(t *testing.T) {
 	}
 	if err := c.ReplyTool(request.RequestID, ""); err == nil {
 		t.Fatal("cancelled reply accepted")
+	}
+}
+
+func TestDecodeToolSnapshotAcceptsSnapshotLargerThanMessageLimit(t *testing.T) {
+	t.Parallel()
+	large := "/" + strings.Repeat("a", 40*1024)
+	payload, err := json.Marshal(ToolSnapshot{Method: "tool.snapshot", Registrations: []remotetool.Registration{{Buffers: []string{large}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := Frame{ProtocolVersion: 1, Channel: RemoteToolChannel, RequestID: "tool-snapshot-large", MessageKind: protocol.EventKind, Payload: payload}
+	snapshot, err := DecodeToolSnapshot(frame)
+	if err != nil || snapshot.Registrations[0].Buffers[0] != large {
+		t.Fatalf("40 KiB snapshot: %v", err)
 	}
 }

@@ -12,6 +12,9 @@ import (
 )
 
 const MaximumBytes = 32768
+
+// MaximumSnapshotBytes is the largest tool.snapshot the service publishes and Decode accepts.
+const MaximumSnapshotBytes = 60 * 1024
 const MaximumCommentBytes = 512 * 1024
 const CommentMethod = "tool.nvim.comment"
 const OpenInIbudoMethod = "tool.nvim.open_in_ibudo"
@@ -132,7 +135,12 @@ func decode(data []byte, value any, forwarded bool) error {
 				Method string `json:"method"`
 			} `json:"request"`
 		}
-		if json.Unmarshal(data, &envelope) != nil || (envelope.Method != CommentMethod && (envelope.Request == nil || envelope.Request.Method != CommentMethod)) {
+		if json.Unmarshal(data, &envelope) != nil {
+			return errors.New("invalid_tool_message")
+		}
+		comment := envelope.Method == CommentMethod || (envelope.Request != nil && envelope.Request.Method == CommentMethod)
+		snapshot := envelope.Method == "tool.snapshot" && len(data) <= MaximumSnapshotBytes
+		if !comment && !snapshot {
 			return errors.New("invalid_tool_message")
 		}
 	}
