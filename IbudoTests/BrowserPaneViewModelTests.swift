@@ -108,6 +108,35 @@ final class BrowserPaneViewModelTests: XCTestCase {
     XCTAssertEqual(registry.focus(paneID: "never-rendered", intendedWindowID: nil), .missing)
   }
 
+  func testAddressFocusRequestLeavesAFieldBeingEditedAlone() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: .titled,
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let field = BrowserAddressTextField(string: "")
+    window.contentView?.addSubview(field)
+    var text = ""
+    var isFocused = false
+    var claims = 0
+    let coordinator = BrowserAddressField.Coordinator(
+      text: Binding(get: { text }, set: { text = $0 }), placeholder: "",
+      isFocused: Binding(get: { isFocused }, set: { isFocused = $0 }),
+      claimPaneFocus: { claims += 1 }, onSubmit: {})
+
+    coordinator.applyFocusRequest(1, to: field)
+    let editor = try XCTUnwrap(field.currentEditor())
+    XCTAssertTrue(isFocused)
+    XCTAssertEqual(claims, 1)
+
+    editor.insertText("z")
+    coordinator.applyFocusRequest(2, to: field)
+
+    XCTAssertEqual(editor.string, "z")
+    XCTAssertEqual(editor.selectedRange, NSRange(location: 1, length: 0))
+    XCTAssertEqual(claims, 1)
+  }
+
   func testAddressFocusRegistryReplaysPendingFocusOnAttach() {
     let registry = BrowserAddressFieldFocusRegistry()
     let window = NSWindow()
