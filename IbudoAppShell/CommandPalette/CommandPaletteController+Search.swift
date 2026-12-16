@@ -126,7 +126,7 @@ extension CommandPaletteController {
       selectedRow.primaryAction == actionListRow.primaryAction,
       selectedRow.secondaryActions == actionListRow.secondaryActions
     else {
-      closeActionList()
+      closeActionListRequestingParentSearchFocus()
       return
     }
   }
