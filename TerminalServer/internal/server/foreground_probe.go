@@ -92,16 +92,13 @@ func ttyForegroundGroup(master *os.File) int {
 	return int(group)
 }
 
-// localForegroundRun reads the foreground job from this machine's kernel. Its pane is a PTY
-// this server owns, so the shell's own group means nothing runs in front of it.
-func localForegroundRun(master *os.File, shellPID int, tools *hosttools.Session) func() {
+// localForegroundRun reads the foreground job from this machine's kernel. The pane's own
+// process is reported like any other job, so a pane that runs tmux or nvim directly (a launch
+// command, or `exec tmux`) is found too; discoverers ignore a job without their tool in it.
+func localForegroundRun(master *os.File, tools *hosttools.Session) func() {
 	return func() {
 		pgid := ttyForegroundGroup(master)
-		switch {
-		case pgid <= 0:
-			return
-		case pgid == shellPID:
-			tools.ObserveForeground(foreground.Identity{})
+		if pgid <= 0 {
 			return
 		}
 		leader, err := procinfo.Read(pgid)

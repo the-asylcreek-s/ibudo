@@ -124,8 +124,7 @@ func TestLocalForegroundProbeSeesTheJobAndThePrompt(t *testing.T) {
 	recorder := &recordingDiscoverer{}
 	terminal.tools.AddForegroundDiscoverer(recorder)
 
-	// The shell is in front: nothing changed, so no discoverer call.
-	s.foregroundEdge(id)
+	s.foregroundEdge(id) // the shell is in front
 	c.send(t, request{Op: "input", Data: []byte("sleep 30\r")})
 	waitFor(t, "sleep in the foreground", func() bool {
 		s.foregroundEdge(id)
@@ -134,7 +133,12 @@ func TestLocalForegroundProbeSeesTheJobAndThePrompt(t *testing.T) {
 	c.send(t, request{Op: "input", Data: []byte{3}})
 	waitFor(t, "the prompt again", func() bool {
 		s.foregroundEdge(id)
+		// The pane's shell is reported as the job, without sleep.
 		calls := recorder.calls()
-		return len(calls) > 1 && calls[len(calls)-1].IsZero()
+		if len(calls) < 2 {
+			return false
+		}
+		last := calls[len(calls)-1]
+		return last.Leader.PID == terminal.pid && !slices.ContainsFunc(last.Members, func(p foreground.Process) bool { return filepath.Base(p.Exe) == "sleep" })
 	})
 }

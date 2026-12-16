@@ -541,7 +541,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	t.pid = t.cmd.Process.Pid
 	if s.host != nil {
 		if tools != nil {
-			t.probe = newForegroundProbe(localForegroundRun(t.master, t.pid, tools))
+			t.probe = newForegroundProbe(localForegroundRun(t.master, tools))
 			s.observeTmux()
 			s.addTmuxTerminal(t)
 		} else if managed != nil {

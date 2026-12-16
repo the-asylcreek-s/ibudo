@@ -35,10 +35,9 @@ func (i Identity) equal(other Identity) bool {
 }
 
 // Discoverer learns which job is in the foreground. The Identity is the current foreground
-// job; the zero Identity means the pane's own shell is in the foreground. A discoverer must
-// clear its registration whenever its tool is not among Members, which covers an SSH idle
-// prompt, where the foreground is the interactive shell. Callbacks run serially, so a
-// discoverer must do its I/O asynchronously.
+// job, which at a prompt is the shell itself; the zero Identity means no job could be named. A
+// discoverer must clear its registration whenever its tool is not among Members. Callbacks run
+// serially, so a discoverer must do its I/O asynchronously.
 type Discoverer interface {
 	Foreground(Identity)
 }
