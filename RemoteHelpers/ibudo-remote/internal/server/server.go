@@ -57,6 +57,8 @@ type Options struct {
 	HandshakeBufferWiped    func(HandshakeBufferObservation)
 	// ForegroundDiscoverers observe the pane foreground alongside the tools this helper hosts.
 	ForegroundDiscoverers []foreground.Discoverer
+	// ToolActionForTesting replaces the tool action a control request runs. Nil outside tests.
+	ToolActionForTesting func(remotetool.Request) error
 }
 
 type HandshakeBufferObservation struct {
@@ -190,15 +192,20 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 		return serveFilesystem(readerTask, writer, state, service.Execute)
 	}
 
+	actions := newToolActionRunner(writer)
 	for {
 		var result frameReadResult
 		select {
 		case err := <-writer.failures():
 			return err
+		case err := <-actions.failures:
+			return err
 		case result = <-readerTask.results:
 		}
 		select {
 		case err := <-writer.failures():
+			return err
+		case err := <-actions.failures:
 			return err
 		default:
 		}
@@ -234,7 +241,16 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 		if frame.MessageKind != protocol.RequestKind {
 			return errors.New("unexpected client frame")
 		}
-		response, shutdown := localResponse(frame, bridge)
+		var response protocol.Frame
+		shutdown := false
+		if bridge != nil && isToolAction(frame) {
+			if actions.start(frame, bridge) {
+				continue
+			}
+			response = replyFrame(frame, protocol.ErrorKind, map[string]any{"code": "tool_action_busy"})
+		} else {
+			response, shutdown = localResponse(frame, bridge)
+		}
 		receipt, err := writer.enqueue(response)
 		if err != nil {
 			return err
@@ -301,6 +317,60 @@ func (task *frameReaderTask) stop(timeout time.Duration) {
 	}
 }
 
+// maximumToolActions bounds the tool actions in flight, so a stalled tool cannot hold the
+// control loop or pile up goroutines.
+const maximumToolActions = 4
+
+// toolActionRunner runs control tool actions off the control loop, which must keep answering
+// health checks while a tmux or Neovim call is slow.
+type toolActionRunner struct {
+	writer   *outboundScheduler
+	slots    chan struct{}
+	failures chan error // the first reply that could not be delivered; the loop ends on it
+}
+
+func newToolActionRunner(writer *outboundScheduler) *toolActionRunner {
+	return &toolActionRunner{writer: writer, slots: make(chan struct{}, maximumToolActions), failures: make(chan error, 1)}
+}
+
+func isToolAction(request protocol.Frame) bool {
+	var payload struct {
+		Method string `json:"method"`
+	}
+	_ = json.Unmarshal(request.Payload, &payload)
+	return request.Channel == protocol.ControlChannel && (payload.Method == "tool.tmux.select" || payload.Method == "tool.nvim.open")
+}
+
+// start runs the action in the background and reports false, without starting it, when
+// maximumToolActions are already running.
+func (runner *toolActionRunner) start(request protocol.Frame, bridge *ingressBridge) bool {
+	select {
+	case runner.slots <- struct{}{}:
+	default:
+		return false
+	}
+	go func() {
+		defer func() { <-runner.slots }()
+		response, _ := localResponse(request, bridge)
+		receipt, err := runner.writer.enqueue(response)
+		if err == nil {
+			err = <-receipt
+		}
+		if err != nil {
+			select {
+			case runner.failures <- err:
+			default:
+			}
+		}
+	}()
+	return true
+}
+
+func replyFrame(request protocol.Frame, kind protocol.MessageKind, payload any) protocol.Frame {
+	encoded, _ := json.Marshal(payload)
+	return protocol.Frame{ProtocolVersion: protocol.ProtocolVersion, Channel: request.Channel, RequestID: request.RequestID, Sequence: request.Sequence + 1, MessageKind: kind, Payload: encoded}
+}
+
 func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Frame, bool) {
 	payload := map[string]any{"code": "unsupported_method", "message": "method is not supported"}
 	kind := protocol.ErrorKind
@@ -343,7 +413,7 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 		if requestPayload.Method == "tool.tmux.select" || requestPayload.Method == "tool.nvim.open" {
 			var action remotetool.Request
 			if remotetool.Decode(request.Payload, &action) == nil {
-				if err := bridge.remoteTools.Action(action); err == nil {
+				if err := bridge.toolAction(action); err == nil {
 					payload = map[string]any{"status": "ok"}
 					kind = protocol.ResponseKind
 				} else {
@@ -378,8 +448,7 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 		kind = protocol.ResponseKind
 		shutdown = true
 	}
-	encoded, _ := json.Marshal(payload)
-	return protocol.Frame{ProtocolVersion: protocol.ProtocolVersion, Channel: request.Channel, RequestID: request.RequestID, Sequence: request.Sequence + 1, MessageKind: kind, Payload: encoded}, shutdown
+	return replyFrame(request, kind, payload), shutdown
 }
 
 type ingressBridge struct {
@@ -398,6 +467,7 @@ type ingressBridge struct {
 	commentTimeout   time.Duration
 	remoteCWD        *remotecwd.Service
 	remoteTools      *remotetool.Service
+	toolAction       func(remotetool.Request) error
 	tmuxLockRoot     string
 }
 
@@ -443,6 +513,10 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	bridge.remoteCWD = remotecwd.NewService(namespace, entry.Path, bridge.enqueueRemoteCWDEvent)
 	bridge.commentWaiters = map[string]chan protocol.Frame{}
 	bridge.remoteTools = remotetool.New(bridge.enqueueRemoteToolSnapshot)
+	bridge.toolAction = bridge.remoteTools.Action
+	if options.ToolActionForTesting != nil {
+		bridge.toolAction = options.ToolActionForTesting
+	}
 	bridge.remoteTools.SetCommentForwarder(bridge.forwardEditorRequest)
 	bridge.remoteTools.SetOpenForwarder(bridge.forwardEditorRequest)
 	for _, discoverer := range options.ForegroundDiscoverers {
