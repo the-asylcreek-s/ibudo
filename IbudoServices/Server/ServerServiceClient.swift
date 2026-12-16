@@ -19,7 +19,6 @@ public enum ServerChangeDomain: String, Encodable, Sendable {
   case tools
 }
 
-/// Every call opens one independent connection. No terminal attachment or local fallback.
 public struct ServerToolsWaitTarget: Encodable, Sendable, Equatable {
   public let terminalID: String
   public let after: UInt64
@@ -30,6 +29,7 @@ public struct ServerToolsWaitTarget: Encodable, Sendable, Equatable {
   }
 }
 
+/// Every call opens one independent connection. No terminal attachment or local fallback.
 public struct ServerServiceClient: Sendable {
   private static let protocolVersion = ServerProtocol.envelopeVersion
   private let transport: any ServerServiceTransport
