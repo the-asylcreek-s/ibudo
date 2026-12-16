@@ -362,8 +362,14 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 			t.Fatalf("open in tmux Neovim: %+v", result.Error)
 		}
 		owner("switch-client", "-c", ownerTTY, "-t", "second")
-		if result := toolActionRequest(t, s, editor, open); result.Error == nil || result.Error.Code != "stale_tool_identity" {
-			t.Fatalf("inactive tmux editor accepted action: %+v", result.Error)
+		// The helper learns of the switch from tmux's control stream, a few milliseconds later.
+		refused := false
+		for deadline := time.Now().Add(4 * time.Second); !refused && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			result := toolActionRequest(t, s, editor, open)
+			refused = result.Error != nil && result.Error.Code == "stale_tool_identity"
+		}
+		if !refused {
+			t.Fatal("inactive tmux editor kept accepting actions")
 		}
 	}
 	closer := connectTest(t, s)
