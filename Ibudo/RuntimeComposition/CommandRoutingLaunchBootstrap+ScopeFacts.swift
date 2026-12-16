@@ -34,6 +34,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     facts.hasGitHubRepository = projection.repositoryTargetID != nil
     if model.scopeData.isLoading { facts.loadingScopeIDs.formUnion(["stash", "history"]) }
     let list = projection.repository.flatMap { $0.lists[$0.selectedList] }
+    // A list that arrived another way, such as the GitHub panel's refresh, outranks an old failure.
+    if list?.value == nil { facts.failedScopeReasons = scopeLoads.failures }
     if facts.hasGitHubRepository, list?.value == nil, list?.lastError == nil {
       facts.loadingScopeIDs.insert("pull_requests")
     }

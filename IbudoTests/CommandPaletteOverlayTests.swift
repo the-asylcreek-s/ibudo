@@ -174,6 +174,19 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(model.selectedRowID, "action:second")
   }
 
+  func testSelectionScrollRequestChangesWhenOnlyTheRowIndexDoes() {
+    let rows = [row(id: "action:same", title: "First"), row(id: "action:same", title: "Second")]
+    func request(selecting index: Int) -> CommandPaletteSelectionScrollRequest {
+      CommandPaletteRenderModel(
+        sections: [RootSearchSection(title: "System", rows: rows)],
+        selectedIndex: index,
+        feedback: nil
+      ).selectionScrollRequest
+    }
+
+    XCTAssertNotEqual(request(selecting: 0), request(selecting: 1))
+  }
+
   func testActionListRenderRowsExposeStableIDsAndSelectedState() {
     let row = actionListSourceRow()
 

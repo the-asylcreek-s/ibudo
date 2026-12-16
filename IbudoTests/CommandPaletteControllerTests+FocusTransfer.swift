@@ -7,6 +7,26 @@ import XCTest
 
 @MainActor
 extension CommandPaletteControllerTests {
+  func testActionListInvalidatedByNewResultsHandsFocusBackToTheSearchField() {
+    var replaced = false
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Results", rows: [replaced ? Self.row() : Self.snippetLikeRow()])]
+      },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "snippet.paste")) },
+      recordUsage: { _ in }
+    )
+    controller.open(context: ActionContextSnapshot())
+    controller.openActionList()
+    let token = controller.parentSearchFocusRequestToken
+
+    replaced = true
+    controller.refreshResultsIfOpen()
+
+    XCTAssertFalse(controller.isActionListOpen)
+    XCTAssertEqual(controller.parentSearchFocusRequestToken, token + 1)
+  }
+
   func testBranchModalFocusTransfersUntilClaimedAndFinishesExactlyOnce() throws {
     var restoreReasons: [FocusTransitionReason] = []
     let coordinator = FocusTransitionCoordinator(
