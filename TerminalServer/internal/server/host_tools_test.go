@@ -270,7 +270,8 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 		c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id, HostDefaults: true})
 		c.kind(t, "snapshot")
 		drainToolTerminal(t, c)
-		c.send(t, request{Op: "input", Data: []byte("exec " + sshprofile.ShellQuote(tmux) + " -S " + sshprofile.ShellQuote(socket) + " attach-session -t old\r")})
+		// Typed into the shell, so tmux runs as the job in front and the foreground probe finds it.
+		c.send(t, request{Op: "input", Data: []byte(sshprofile.ShellQuote(tmux) + " -S " + sshprofile.ShellQuote(socket) + " attach-session -t old\r")})
 		var tty string
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			tty = run("list-clients", "-F", "#{client_tty}")
@@ -281,12 +282,6 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 		if tty == "" {
 			t.Fatal("tmux client did not attach")
 		}
-		helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tmux-monitor", socket, tty)
-		helper.Env = append(os.Environ(), "HOME="+home)
-		if err := helper.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { helper.Process.Kill(); helper.Wait() })
 		return run, tty
 	}
 	owner, ownerTTY := attach("owner-tmux")

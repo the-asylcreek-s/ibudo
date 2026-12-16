@@ -17,7 +17,7 @@ func ToolIntegrationPayload(root string) ([]byte, error) {
 	unavailable := errors.New("tool integrations unavailable")
 	request := toolintegration.Request{}
 	count, total := 0, 0
-	for _, name := range []string{"ibudo.nvim", "ibudo-tmux"} {
+	for _, name := range []string{"ibudo.nvim"} {
 		plugin := toolintegration.Plugin{Name: name}
 		base := filepath.Join(root, name)
 		err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {

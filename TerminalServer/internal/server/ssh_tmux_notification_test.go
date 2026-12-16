@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,17 +58,18 @@ func TestSSHHelperRecordsLiveTmuxNotificationsAcrossReconnect(t *testing.T) {
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.State = sshConnected
 	resource := snapshot.Resource
-	c := &sshConnection{snapshot: snapshot}
+	c := &sshConnection{snapshot: snapshot, cwdChannel: channel}
 	ref := managedTerminalReference{resource.ConnectionID, resource.Generation}
 	// This PTY plays the role of SSH's data stream. There is no local tmux
-	// observer. The bundled helper sees tmux over the normal authenticated IPC.
+	// observer. The bundled helper finds the tmux client in the pane's foreground.
 	cmd := exec.Command("/bin/sh", "-c", `
 		printf '\033]9;Before tmux\007'
 		read -r ready
 		"$1" internal-publish-tool-route "$(tty)" "$$" || exit
+		"$1" internal-shell-anchor "$4" "$5" "$$" || exit
 		"$2" -S "$3" attach-session -t old
 		exec /bin/sleep 60
-	`, "fixture", helper, tmux, socket)
+	`, "fixture", helper, tmux, socket, channel.Locator(), strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10))
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "IBUDO_REMOTE_TOOL_CHANNEL="+string(derived))
 	s.mu.Lock()
 	s.sshConnections = map[string]*sshConnection{resource.ConnectionID: c}
@@ -127,19 +129,9 @@ func TestSSHHelperRecordsLiveTmuxNotificationsAcrossReconnect(t *testing.T) {
 	if _, err := terminal.master.Write([]byte("ready\n")); err != nil {
 		t.Fatal(err)
 	}
-	var tty string
 	awaitTmuxNotification(t, "remote tmux TTY", func() bool {
-		tty = run("list-clients", "-f", "#{==:#{client_control_mode},0}", "-F", "#{client_tty}")
-		return tty != ""
+		return run("list-clients", "-f", "#{==:#{client_control_mode},0}", "-F", "#{client_tty}") != ""
 	})
-	monitor := exec.Command(helper, "internal-tmux-monitor", socket, tty)
-	monitor.Env = append(os.Environ(), "HOME="+home)
-	if err := monitor.Start(); err != nil {
-		t.Fatal(err)
-	}
-	monitorDone := make(chan error, 1)
-	go func() { monitorDone <- monitor.Wait() }()
-	t.Cleanup(func() { _ = monitor.Process.Kill() })
 	awaitTmuxNotification(t, "remote observer coverage", before.tmuxCovered.Load)
 
 	drain := func(marker string) {
@@ -164,11 +156,6 @@ func TestSSHHelperRecordsLiveTmuxNotificationsAcrossReconnect(t *testing.T) {
 		t.Fatal("closed helper retained coverage")
 	}
 
-	select {
-	case err := <-monitorDone:
-		t.Fatalf("monitor exited during helper reconnect backoff: %v", err)
-	case <-time.After(2 * time.Second):
-	}
 	after, stopAfter := start(before.address.RemoteCapabilitySessionID)
 	defer stopAfter(false)
 	awaitTmuxNotification(t, "replacement observer coverage", after.tmuxCovered.Load)

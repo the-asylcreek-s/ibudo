@@ -50,6 +50,7 @@ func (t *terminal) busyThrottled() bool {
 // and hangs up its background jobs, which a SIGKILL would leave running.
 func (t *terminal) terminate() {
 	t.probe.close()
+	t.forgetTmux()
 	if t.tools != nil {
 		t.tools.Close()
 	}

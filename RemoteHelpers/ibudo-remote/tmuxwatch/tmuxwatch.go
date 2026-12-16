@@ -1,17 +1,20 @@
 // Package tmuxwatch keeps a snapshot of a tmux server's clients and panes current through one
-// control-mode client per (server, session). It reports state only; it never reads pane output.
+// control-mode client per (server, session), and reports the terminal notifications the session's
+// panes print. It reads pane output only to find those notifications.
 package tmuxwatch
 
 import (
 	"bufio"
 	"context"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"ibudo-remote/terminalnotification"
 	"ibudo-remote/toolpath"
 )
 
@@ -58,6 +61,13 @@ type Events struct {
 	// stream stops for any reason other than its last release; there is no retry, the next
 	// resolve starts a new one.
 	Ready func(ServerKey, string, bool)
+	// Notification delivers one terminal notification (OSC 9, 777 or 99) a pane printed, with the
+	// stream's latest snapshot so the receiver can route it. Nothing is reported before the first
+	// snapshot, and none for output inside a command reply.
+	Notification func(key ServerKey, session, paneID, title, body string, state State)
+	// Stopped comes once per stream when it ends for any reason, its last release included. It
+	// precedes any later Watch of the same session, so a receiver may forget the stream on it.
+	Stopped func(ServerKey, string)
 }
 
 const (
@@ -102,14 +112,24 @@ type stream struct {
 
 	lists atomic.Int64 // chained lists sent, for tests
 
-	mu       sync.Mutex // guards the fields below
-	stdin    io.WriteCloser
-	timer    *time.Timer
-	stopped  bool
-	released bool // stopped by its last release
-	ready    bool
-	pid      int
+	mu          sync.Mutex // guards the fields below
+	stdin       io.WriteCloser
+	timer       *time.Timer
+	stopped     bool
+	released    bool // stopped by its last release
+	ready       bool
+	ended       bool  // Stopped was reported
+	outstanding int   // lists sent whose snapshot has not been published
+	state       State // the latest published snapshot
+	pid         int
+
+	pending []queued // notifications of panes the snapshot lacked; only read touches it
 }
+
+// queued is a notification waiting for a snapshot that lists its pane.
+type queued struct{ pane, title, body string }
+
+const maxPending = 64
 
 // Watch starts, or joins, the control client for session on key's server, run with binary.
 // Release it when the state is no longer needed; the last release stops the client.
@@ -139,6 +159,7 @@ func (h *Hub) Watch(key ServerKey, session, binary string) (release func()) {
 		h.mu.Unlock()
 		if last {
 			st.stop(true)
+			st.report()
 		}
 	})
 }
@@ -174,6 +195,18 @@ func (st *stream) run(ctx context.Context) {
 	if !released && st.hub.ev.Ready != nil {
 		st.hub.ev.Ready(st.key, st.session, false)
 	}
+	st.report()
+}
+
+// report tells the hub's receiver, once, that the stream ended.
+func (st *stream) report() {
+	st.mu.Lock()
+	first := !st.ended
+	st.ended = true
+	st.mu.Unlock()
+	if first && st.hub.ev.Stopped != nil {
+		st.hub.ev.Stopped(st.key, st.session)
+	}
 }
 
 // stop ends the control client: it is killed and run reaps it. Safe to repeat.
@@ -206,7 +239,17 @@ func (st *stream) send(command string) {
 
 func (st *stream) sendList() {
 	st.lists.Add(1)
+	st.mu.Lock()
+	st.outstanding++
+	st.mu.Unlock()
 	st.send(list)
+}
+
+// settled says the latest snapshot is current: no structural change waits for a list.
+func (st *stream) settled() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.timer == nil && st.outstanding == 0
 }
 
 // markDirty schedules one list; notifications arriving before it fires share it.
@@ -225,11 +268,13 @@ func (st *stream) markDirty() {
 }
 
 // read frames the control-mode stream. Only replies to our own commands (begin flag 1) are used.
+// Pane output outside a reply feeds one notification parser per pane.
 func (st *stream) read(output io.Reader) {
 	lines := bufio.NewScanner(output)
 	lines.Buffer(make([]byte, 8192), 1<<20)
 	var clients []ClientRow
 	var panes []PaneRow
+	parsers := map[string]*terminalnotification.Parser{}
 	haveClients, inBlock, mine, fresh := false, false, false, false
 	for lines.Scan() {
 		line := lines.Text()
@@ -246,6 +291,9 @@ func (st *stream) read(output io.Reader) {
 			case strings.HasPrefix(line, "%error "):
 				inBlock = false
 				clients, panes, haveClients = nil, nil, false
+				st.mu.Lock()
+				st.outstanding = max(st.outstanding-1, 0)
+				st.mu.Unlock()
 			case mine && strings.HasPrefix(line, "c\t"):
 				if fresh {
 					clients, haveClients, fresh = nil, true, false
@@ -270,10 +318,73 @@ func (st *stream) read(output io.Reader) {
 			inBlock, mine, fresh = true, len(fields) == 3 && fields[2] == "1", true
 		case kind == "%exit":
 			return
+		case kind == "%output":
+			pane, data, _ := strings.Cut(value, " ")
+			st.consume(parsers, pane, data)
+		case kind == "%extended-output": // %extended-output %pane age ... : data
+			pane, rest, _ := strings.Cut(value, " ")
+			_, data, _ := strings.Cut(rest, " : ")
+			st.consume(parsers, pane, data)
 		case structural[kind]:
 			st.markDirty()
 		}
 	}
+}
+
+// consume feeds one pane's escaped output to its parser and reports each notification found.
+// Output before the first snapshot is skipped: nobody could route it.
+func (st *stream) consume(parsers map[string]*terminalnotification.Parser, pane, escaped string) {
+	if st.hub.ev.Notification == nil || !validPaneID(pane) {
+		return
+	}
+	st.mu.Lock()
+	live := st.ready && !st.stopped
+	st.mu.Unlock()
+	if !live {
+		return
+	}
+	parser := parsers[pane]
+	if parser == nil {
+		parser = terminalnotification.NewTmuxParser()
+	}
+	parser.Consume(terminalnotification.DecodeTmuxOutput(escaped), func(title, body string) {
+		st.mu.Lock()
+		state := st.state
+		st.mu.Unlock()
+		// A pane the snapshot lacks is new, and a snapshot with a change waiting for its list is
+		// stale: the notification waits for the next snapshot, and so does everything behind it,
+		// to keep the order. A new pane arrives with a structural notification, which schedules
+		// that list.
+		if len(st.pending) > 0 || !st.settled() || !hasPane(state, pane) {
+			if len(st.pending) < maxPending {
+				st.pending = append(st.pending, queued{pane, title, body})
+			}
+			return
+		}
+		st.hub.ev.Notification(st.key, st.session, pane, title, body, state)
+	})
+	if parser.Idle() {
+		delete(parsers, pane)
+	} else {
+		parsers[pane] = parser
+	}
+}
+
+func hasPane(state State, pane string) bool {
+	return slices.ContainsFunc(state.Panes, func(p PaneRow) bool { return p.PaneID == pane })
+}
+
+func validPaneID(id string) bool {
+	digits, ok := strings.CutPrefix(id, "%")
+	if !ok || digits == "" {
+		return false
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // publish reports state and says whether the stream should go on.
@@ -288,6 +399,8 @@ func (st *stream) publish(state State) bool {
 	st.mu.Lock()
 	first := !st.ready
 	st.ready = true
+	st.state = state
+	st.outstanding = max(st.outstanding-1, 0)
 	stopped := st.stopped
 	st.mu.Unlock()
 	if stopped {
@@ -298,6 +411,16 @@ func (st *stream) publish(state State) bool {
 	}
 	if st.hub.ev.State != nil {
 		st.hub.ev.State(st.key, st.session, state)
+	}
+	if !st.settled() {
+		return true // another snapshot is coming; what waits is read against that one
+	}
+	pending := st.pending
+	st.pending = nil
+	for _, n := range pending {
+		if hasPane(state, n.pane) && st.hub.ev.Notification != nil {
+			st.hub.ev.Notification(st.key, st.session, n.pane, n.title, n.body, state)
+		}
 	}
 	return true
 }

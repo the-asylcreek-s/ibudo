@@ -33,8 +33,9 @@ type tmuxRoute struct {
 
 // tmuxRouter hands the hub's events to the discoverers whose bindings watch that server and session.
 type tmuxRouter struct {
-	mu     sync.Mutex
-	routes map[tmuxRoute]map[*tmuxBinding]struct{}
+	mu        sync.Mutex
+	routes    map[tmuxRoute]map[*tmuxBinding]struct{}
+	observers []*TmuxObserver
 }
 
 func (r *tmuxRouter) add(b *tmuxBinding) {
@@ -69,6 +70,30 @@ func (r *tmuxRouter) state(key tmuxwatch.ServerKey, session string, state tmuxwa
 	for _, b := range r.bindings(tmuxRoute{key, session}) {
 		b.apply(state)
 	}
+	for _, o := range r.observing() {
+		if o.State != nil {
+			o.State(key, session, state)
+		}
+	}
+}
+
+func (r *tmuxRouter) notification(key tmuxwatch.ServerKey, session, pane, title, body string, state tmuxwatch.State) {
+	for _, b := range r.bindings(tmuxRoute{key, session}) {
+		b.notify(pane, title, body, state)
+	}
+	for _, o := range r.observing() {
+		if o.Notification != nil {
+			o.Notification(key, session, pane, title, body, state)
+		}
+	}
+}
+
+func (r *tmuxRouter) stopped(key tmuxwatch.ServerKey, session string) {
+	for _, o := range r.observing() {
+		if o.Stopped != nil {
+			o.Stopped(key, session)
+		}
+	}
 }
 
 func (r *tmuxRouter) ready(key tmuxwatch.ServerKey, session string, ready bool) {
@@ -85,7 +110,7 @@ var tmuxRouters sync.Map // *tmuxwatch.Hub -> *tmuxRouter
 // NewTmuxHub returns a hub whose events reach the discoverers made with NewTmuxDiscoverer.
 func NewTmuxHub() *tmuxwatch.Hub {
 	router := &tmuxRouter{routes: map[tmuxRoute]map[*tmuxBinding]struct{}{}}
-	hub := tmuxwatch.NewHub(tmuxwatch.Events{State: router.state, Ready: router.ready})
+	hub := tmuxwatch.NewHub(tmuxwatch.Events{State: router.state, Ready: router.ready, Notification: router.notification, Stopped: router.stopped})
 	tmuxRouters.Store(hub, router)
 	return hub
 }
@@ -103,11 +128,12 @@ type tmuxBinding struct {
 
 	gone atomic.Bool // the Service dropped the entry; set from the entry's closeFn, so it cannot lock
 
-	mu      sync.Mutex // guards the fields below
-	dead    bool
-	release func()
-	regID   string
-	last    []byte
+	mu        sync.Mutex // guards the fields below
+	dead      bool
+	release   func()
+	regID     string
+	last      []byte
+	notifying tmuxNotifying
 }
 
 // apply publishes state as the binding's owned registration.
@@ -122,6 +148,7 @@ func (b *tmuxBinding) apply(state tmuxwatch.State) {
 		b.teardownLocked()
 		return
 	}
+	defer b.observeLocked(state)
 	if b.gone.Swap(false) {
 		b.regID, b.last = "", nil
 	}
@@ -166,6 +193,7 @@ func (b *tmuxBinding) teardownLocked() {
 		return
 	}
 	b.dead = true
+	b.withdrawLocked()
 	b.d.router.remove(b)
 	if b.release != nil {
 		b.release()

@@ -806,10 +806,15 @@ local function recovery_helper_path()
 end
 
 local function configure_recovery()
+  -- The ibudo-tmux helper is no longer shipped; without it there is no route to recover.
+  local helper_path = recovery_helper_path()
+  if (vim.uv or vim.loop).fs_stat(helper_path) == nil then
+    return
+  end
   state.recovery = recovery_module.new({
     tmux = vim.env.TMUX,
     pane = vim.env.TMUX_PANE,
-    helper_path = recovery_helper_path(),
+    helper_path = helper_path,
     decode = decode,
     handshake = recovery_handshake,
     commit = commit_recovered_route,
@@ -829,7 +834,7 @@ local function configure_recovery()
 end
 
 local function begin_initial_registration()
-  if vim.env.TMUX_PANE and vim.env.TMUX_PANE ~= "" then
+  if state.recovery and vim.env.TMUX_PANE and vim.env.TMUX_PANE ~= "" then
     state.lifecycle_suspended = true
     state.recovery:start("startup")
     return
