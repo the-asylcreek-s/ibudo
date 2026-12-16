@@ -150,7 +150,7 @@ extension ForwardedWorkspaceGraph {
     files.onSSHSearchContextChanged = refreshKeepingRows
     toolsDidChange = { [weak controller] in controller?.refreshResultsIfOpen() }
     composerDidChange = { [weak controller] in controller?.refreshResultsIfOpen() }
-    panels.bindPalette { [weak controller] in controller?.refreshResultsIfOpen() }
+    panels.bindPalette(to: controller)
     githubDidChange = { [weak controller] in
       controller?.refreshResultsIfOpen(whenShowing: [.pullRequest, .action, .scope])
     }

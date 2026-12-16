@@ -115,14 +115,18 @@ final class ForwardedWorkspacePanels {
     }
   }
 
-  /// The open palette ranks again when the owner's snippets or profiles change. A hidden graph
-  /// has no palette to refresh.
-  func bindPalette(refresh: @escaping @MainActor () -> Void) {
-    let refreshWhenDisplayed: @MainActor () -> Void = { [weak self] in
-      if self?.graph?.isDisplayed == true { refresh() }
+  /// The open palette ranks again when the owner's snippets or profiles change, unless its scope
+  /// shows neither. A hidden graph must not refresh the palette another workspace is showing.
+  func bindPalette(to controller: CommandPaletteController) {
+    snippets.didChange = { [weak self, weak controller] in
+      guard self?.graph?.isDisplayed == true else { return }
+      controller?.refreshResultsIfOpen(whenShowing: [.snippet])
     }
-    snippets.didChange = refreshWhenDisplayed
-    paletteProfileObservation = profiles.addObserver(for: [.databaseSnapshot], refreshWhenDisplayed)
+    paletteProfileObservation = profiles.addObserver(for: [.databaseSnapshot]) {
+      [weak self, weak controller] in
+      guard self?.graph?.isDisplayed == true else { return }
+      controller?.refreshResultsIfOpen(whenShowing: [.ssh])
+    }
   }
 
   func supports(_ methods: Set<String>) -> Bool {

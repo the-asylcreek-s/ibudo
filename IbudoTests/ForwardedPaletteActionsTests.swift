@@ -146,6 +146,35 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(paletteTitles(palette, .snippet), ["Owner renamed"])
   }
 
+  /// The Files scope shows no snippets; refreshing it would only repeat its file search.
+  func testForwardedSnippetRenameLeavesTheFilesScopeAlone() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      snippetTitle: "Owner snippet")
+    let (viewer, graph) = try await makeRuntime(owner: owner, methods: Self.snippetEditMethods)
+    try await waitForFiles { graph.panels.snippets.snippets.map(\.title) == ["Owner snippet"] }
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(
+        ActionRequest(id: "palette.scope.files"),
+        context: viewer.activeActionContext(focusedWindowID: "main-window")),
+      .succeeded(ActionDispatchReceipt(actionID: "palette.scope.files")))
+    let palette = viewer.commandPaletteController
+    XCTAssertEqual(palette.activeScope?.id, "files")
+    await palette.waitForPendingSearchForTesting()
+    let revision = palette.searchRowsRevision
+
+    let rename = ActionRequest(
+      id: "snippet.update",
+      payload: [
+        "snippet_id": .string("same-snippet"), "title": .string("Owner renamed"),
+        "body": .string("body"),
+      ])
+    guard case .succeeded = try await graph.dispatchAsync(rename, context: graph.actionContext())
+    else { return XCTFail("Could not rename the owner snippet") }
+    try await waitForFiles { graph.panels.snippets.snippets.map(\.title) == ["Owner renamed"] }
+    XCTAssertEqual(palette.searchRowsRevision, revision)
+  }
+
   func testForwardedSSHProfileRenameRefreshesTheOpenPalette() async throws {
     let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, listsProfiles: true)
     await ssh.reportFileSearchCWD("/repo")
