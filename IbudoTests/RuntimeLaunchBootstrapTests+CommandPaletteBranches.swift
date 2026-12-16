@@ -248,6 +248,67 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.commandPaletteController.searchRowsRevision, rowsRevision)
   }
 
+  func testReacceptingIdenticalBranchesKeepsRevisionAndRenamingBumpsIt() async throws {
+    let repository = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repository) }
+    let repoRoot = canonicalPath(repository)
+    let initialModel = try paletteBranchModel(repoRoot: repoRoot, branchName: "topic")
+    let reacceptedModel = try paletteBranchModel(
+      repoRoot: repoRoot, branchName: "topic", acceptedAt: 2)
+    let renamedModel = try paletteBranchModel(
+      repoRoot: repoRoot, branchName: "renamed-topic", acceptedAt: 3)
+    let refreshModel = PaletteBranchRefreshModelBox(initialModel)
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repoRoot,
+      gitRepositoryCacheLookup: { root in
+        root == GitRepositoryID(root: repoRoot) ? initialModel : nil
+      },
+      gitRepositoryRefresh: { request in
+        paletteBranchOutcome(request: request, model: refreshModel.current())
+      }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    let revision = model.branchPaletteRevision
+
+    refreshModel.replace(with: reacceptedModel)
+    try await model.refreshSnapshot(kind: .automatic, operationID: nil, slices: [.branch])
+    XCTAssertEqual(
+      model.branchPaletteValue.acceptedBranchValueAt, Date(timeIntervalSince1970: 2))
+    XCTAssertEqual(model.branchPaletteRevision, revision)
+
+    refreshModel.replace(with: renamedModel)
+    try await model.refreshSnapshot(kind: .automatic, operationID: nil, slices: [.branch])
+    XCTAssertGreaterThan(model.branchPaletteRevision, revision)
+  }
+
+  func testBranchRowsAppearWhileTypingBeforeTheGitPhaseAnswers() async throws {
+    let repository = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repository) }
+    let repoRoot = canonicalPath(repository)
+    let cachedModel = try paletteBranchModel(repoRoot: repoRoot, branchName: "topic")
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repoRoot,
+      gitRepositoryCacheLookup: { root in
+        root == GitRepositoryID(root: repoRoot) ? cachedModel : nil
+      },
+      gitRepositoryRefresh: { request in
+        paletteBranchOutcome(request: request, model: cachedModel)
+      }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let palette = runtime.commandPaletteController
+    palette.open(context: runtime.currentActionContext())
+    // A query no branch matches publishes no branch rows, yet the prepared candidates stay known.
+    palette.updateQuery("zzzz-no-branch")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(palette.flatRows.filter { $0.kind == .gitBranch }.isEmpty)
+
+    palette.updateQuery("topic")
+
+    XCTAssertEqual(palette.flatRows.filter { $0.kind == .gitBranch }.map(\.title), ["topic"])
+  }
+
   func testCommandPaletteRejectsCapturedBranchRowsAfterSameRepoGenerationReturns() async throws {
     let firstRepository = try makeGitRepository()
     let secondRepository = try makeGitRepository()
@@ -389,7 +450,8 @@ extension RuntimeLaunchBootstrapTests {
 private func paletteBranchModel(
   repoRoot: String,
   branchName: String,
-  workingTree: GitWorkingTreeSnapshot = GitWorkingTreeSnapshot()
+  workingTree: GitWorkingTreeSnapshot = GitWorkingTreeSnapshot(),
+  acceptedAt: TimeInterval = 1
 ) throws -> GitRepositoryStoreModel {
   let snapshot = GitRepositorySnapshot(
     repositoryID: GitRepositoryID(root: repoRoot),
@@ -419,7 +481,7 @@ private func paletteBranchModel(
     lastKnownGoodSnapshot: snapshot,
     branchRefresh: GitRepositorySliceRefreshState(
       freshness: GitRepositoryStoreFreshness(
-        lastKnownGoodUpdatedAt: Date(timeIntervalSince1970: 1)
+        lastKnownGoodUpdatedAt: Date(timeIntervalSince1970: acceptedAt)
       )
     )
   )

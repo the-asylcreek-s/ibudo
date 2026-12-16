@@ -24,7 +24,8 @@ final class CommandPaletteSearchSources {
   private(set) var generation = 0
   private var context: ActionContextSnapshot?
   private var identity: CommandPaletteSourceIdentity?
-  var branches: GitBranchSearchSnapshot?
+  private var branchSearch: (snapshot: GitBranchSearchSnapshot?, input: CommandPaletteGitBranchInput?)?
+  var branches: GitBranchSearchSnapshot? { branchSearch?.snapshot }
   var files: [RootSearchRow] = []
   var publishedSlowRows: [RootSearchRow] = []
   private var nonFileRowCache: (key: CommandPaletteRowCacheKey, rows: [RootSearchRow])?
@@ -44,6 +45,19 @@ final class CommandPaletteSearchSources {
     return rows
   }
 
+  func setBranches(_ snapshot: GitBranchSearchSnapshot?, input: CommandPaletteGitBranchInput?) {
+    branchSearch = (snapshot, input)
+  }
+
+  /// The last search's branch candidates, only while the repository's accepted branches are
+  /// still the ones they were prepared from; typing re-filters them before the git phase answers.
+  func branchCandidates(for input: CommandPaletteGitBranchInput?) -> [RootSearchRow] {
+    guard let branchSearch,
+      CommandPaletteGitBranchInput.searchIsCurrent(branchSearch.input, input)
+    else { return [] }
+    return branchSearch.snapshot?.candidates ?? []
+  }
+
   // The caller re-filters this bounded cache for every new query.
   func retainedCandidates(
     context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
@@ -59,7 +73,7 @@ final class CommandPaletteSearchSources {
   ) -> Int {
     generation += 1
     if self.context != context || self.identity != identity {
-      branches = nil
+      branchSearch = nil
       files = []
       publishedSlowRows = []
     }

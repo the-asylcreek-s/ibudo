@@ -364,7 +364,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let sections = RootSearchEngine().search(
       query,
       rows: readyRows(cachedNonFileRows(captured: captured, searchContext: context), waitingForFiles: waitsForFiles)
-        + retained.filter { $0.kind == .gitBranch }
+        + searchSources.branchCandidates(
+          for: CommandPaletteGitBranchInput.capture(
+            store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured))
         + cachedGithubRows(captured: captured, searchContext: context)
         + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
@@ -551,7 +553,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           discard()
           return true
         }
-        searchSources.branches = branches
+        searchSources.setBranches(branches, input: branchInput)
         branchMilliseconds = duration
       case .files(let files, let duration):
         guard fileSourceIsCurrent() else {
@@ -599,8 +601,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       if publish(materialized, completion.phase) {
         finalSections = materialized
         searchSources.publishedSlowRows = materialized.flatMap(\.rows).filter {
-          $0.kind == .gitBranch
-            || (!searchesSSH && RootSearchEngine.isIndexedFileRow($0))
+          !searchesSSH && RootSearchEngine.isIndexedFileRow($0)
         }
       } else {
         outcome = "discarded"

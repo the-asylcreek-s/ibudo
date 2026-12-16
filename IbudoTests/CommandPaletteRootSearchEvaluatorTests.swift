@@ -225,22 +225,25 @@ extension CommandPaletteRootSearchEvaluatorTests {
       repo: RepoActionContext(root: "/repo", contextGeneration: 1))
     let identity = CommandPaletteSourceIdentity(
       repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
+    let entries = try ["branch-topic", "brandy", "release-topic"].map {
+      GitBranchEntry(
+        fullRefName: "refs/heads/\($0)", displayName: $0, kind: .local,
+        objectID: try GitObjectID(String(repeating: "a", count: 40)))
+    }
+    let status = GitBranchSnapshot(currentName: "main")
     let snapshot = try GitBranchSearchSnapshot(
-      repositoryID: GitRepositoryID(root: "/repo"),
-      branches: ["branch-topic", "brandy", "release-topic"].map {
-        GitBranchEntry(
-          fullRefName: "refs/heads/\($0)", displayName: $0, kind: .local,
-          objectID: try GitObjectID(String(repeating: "a", count: 40)))
-      }, status: GitBranchSnapshot(currentName: "main"))
+      repositoryID: GitRepositoryID(root: "/repo"), branches: entries, status: status)
     let action = RootSearchRowFixture.action(actionID: "test.file").primaryAction
     let file = RootSearchRow(
       id: "file", kind: .file, title: "branch.swift", subtitle: nil, category: "Files",
       typeLabel: "File", actionID: nil,
       primaryAction: action, secondaryActions: [])
     _ = sources.begin(context: context, identity: identity)
-    sources.branches = snapshot
+    let branchInput = CommandPaletteGitBranchInput(
+      repositoryID: snapshot.repositoryID, branches: entries, status: status, acceptedAt: nil)
+    sources.setBranches(snapshot, input: branchInput)
     sources.files = [file]
-    sources.publishedSlowRows = snapshot.candidates + [file]
+    sources.publishedSlowRows = [file]
     let gate = PaletteSourceGate<CommandPaletteFileSearchResult>()
     let cases: [(String, Set<String>)] = [
       ("bran", ["branch-topic", "branch.swift", "brandy", "release-topic"]),
@@ -256,7 +259,9 @@ extension CommandPaletteRootSearchEvaluatorTests {
     let controller = CommandPaletteController(
       searchRows: { query in
         let sections = RootSearchEngine().search(
-          query, rows: sources.retainedCandidates(context: context, identity: identity),
+          query,
+          rows: sources.retainedCandidates(context: context, identity: identity)
+            + sources.branchCandidates(for: branchInput),
           usage: [:], context: .empty, limit: 50
         ).sections
         return CommandPaletteGitBranchCache.materialize(
