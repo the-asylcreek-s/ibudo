@@ -151,7 +151,8 @@ final class ForwardedToolsRuntime {
       .first { $0.id == binding.target.paneID }?.sshTerminalContext?.launchIdentity
     return RemoteToolRootSearchSource(
       endpoint: endpoint.map { .ssh($0) }, paneKind: binding.target.kind,
-      scopePayload: scope(binding, address: snapshot.address)
+      scopePayload: scope(binding, address: snapshot.address),
+      isRemote: graph != nil || binding.target.kind == .sshTerminal
     ).rows(context: context)
   }
 
