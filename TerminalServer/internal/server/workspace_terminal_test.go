@@ -122,8 +122,8 @@ func testWorkspaceNeovimViews(t *testing.T, ownerPublished bool) {
 				client.output(t, "CONTROL:unset")
 			}
 			drainToolTerminal(t, client)
-			args := []string{nvim, "-u", "NONE", "-i", "NONE", "--cmd", "set runtimepath^=" +
-				filepath.Join(s.resourcesRoot, "tool-integrations", "ibudo.nvim"), "-c", "lua require('ibudo').setup()", "--", file}
+			// No plugin: the server discovers the editor from the pane's foreground.
+			args := []string{nvim, "-u", "NONE", "-i", "NONE", "--", file}
 			line := ""
 			for _, arg := range args {
 				line += sshprofile.ShellQuote(arg) + " "
