@@ -37,9 +37,11 @@ extension ForwardedWorkspaceGraph {
       updateSSHPane(paneID) { $0.updateSSHTerminalRemoteCapability(snapshot, for: paneID) }
       sshFileAndGitContextChanged(paneID)
     }
-    terminalRuntimeRegistry.bindSSHRemoteCWDTransitionHandler { [weak self] paneID, snapshot in
+    terminalRuntimeRegistry.bindSSHRemoteCWDTransitionHandler { [weak self] paneID, snapshot, fallback in
       guard let self else { return }
-      updateSSHPane(paneID) { $0.updateSSHTerminalReportedRemoteCWD(snapshot?.location, for: paneID) }
+      updateSSHPane(paneID) {
+        $0.updateSSHTerminalReportedRemoteCWD(snapshot?.location, fallback: fallback, for: paneID)
+      }
       guard isDisplayed else { return }
       sshFileAndGitContextChanged(paneID)
       if workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID {

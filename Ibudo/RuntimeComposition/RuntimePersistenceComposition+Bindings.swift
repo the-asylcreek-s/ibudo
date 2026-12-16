@@ -121,13 +121,14 @@ extension RuntimePersistenceComposition {
         dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
       }
     }
-    registry.bindSSHRemoteCWDTransitionHandler { paneContentID, snapshot in
+    registry.bindSSHRemoteCWDTransitionHandler { paneContentID, snapshot, fallback in
       guard
         let owner = inputs.activeWorkspaceStore.workspace(
           containingPaneContentID: paneContentID
         ),
         owner.tabStore.updateSSHTerminalReportedRemoteCWD(
           snapshot?.location,
+          fallback: fallback,
           for: paneContentID
         )
       else {

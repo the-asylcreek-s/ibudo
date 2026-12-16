@@ -106,7 +106,7 @@ extension TerminalRuntimeRegistry {
     sshRemoteCWDSnapshots.removeValue(forKey: paneContentID)
     sshRemoteFallbackCWDs.removeValue(forKey: paneContentID)
     clearManagedSSHRemoteTools(for: paneContentID)
-    sshRemoteCWDTransitionHandler?(paneContentID, nil)
+    sshRemoteCWDTransitionHandler?(paneContentID, nil, nil)
   }
 
   public func applyManagedSSHConnection(
@@ -152,16 +152,21 @@ extension TerminalRuntimeRegistry {
           launchIdentity: binding.launchIdentity)
       }
     }
-    sshRemoteFallbackCWDs[paneContentID] =
+    let fallback =
       capability.state == .ready
       ? RemoteLocation(
         helperFallbackPath: snapshot.helper?.fallbackCwd,
         launchIdentity: binding.launchIdentity)
       : nil
-    if sshRemoteCWDSnapshots[paneContentID] != cwd {
+    let fallbackChanged = sshRemoteFallbackCWDs[paneContentID] != fallback
+    sshRemoteFallbackCWDs[paneContentID] = fallback
+    let cwdChanged = sshRemoteCWDSnapshots[paneContentID] != cwd
+    if cwdChanged {
       sshRemoteCWDTransitionRevisions[paneContentID, default: 0] &+= 1
       sshRemoteCWDSnapshots[paneContentID] = cwd
-      sshRemoteCWDTransitionHandler?(paneContentID, cwd)
+    }
+    if cwdChanged || fallbackChanged {
+      sshRemoteCWDTransitionHandler?(paneContentID, cwd, fallback)
     }
   }
 }

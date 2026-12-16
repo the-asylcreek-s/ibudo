@@ -77,10 +77,12 @@ extension WorkspaceTabStore {
   @discardableResult
   public func updateSSHTerminalReportedRemoteCWD(
     _ remoteCWD: RemoteLocation?,
+    fallback: RemoteLocation? = nil,
     for paneContentID: PaneContentID
   ) -> Bool {
     updateSSHTerminalContext(for: paneContentID) { context in
       context.reportedRemoteCWD = remoteCWD
+      context.fallbackRemoteCWD = fallback
     }
   }
 

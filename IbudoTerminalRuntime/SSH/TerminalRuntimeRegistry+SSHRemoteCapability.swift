@@ -15,7 +15,7 @@ extension TerminalRuntimeRegistry {
   }
 
   public func bindSSHRemoteCWDTransitionHandler(
-    _ handler: (@MainActor (PaneContentID, SSHRemoteCWDSnapshot?) -> Void)?
+    _ handler: (@MainActor (PaneContentID, SSHRemoteCWDSnapshot?, RemoteLocation?) -> Void)?
   ) {
     sshRemoteCWDTransitionHandler = handler
   }
@@ -77,7 +77,7 @@ extension TerminalRuntimeRegistry {
     sshRemoteCWDSnapshots[paneContentID] = nil
     sshRemoteFallbackCWDs[paneContentID] = nil
     sshRemoteCWDTransitionRevisions[paneContentID] = nil
-    sshRemoteCWDTransitionHandler?(paneContentID, nil)
+    sshRemoteCWDTransitionHandler?(paneContentID, nil, nil)
     if hadSnapshot {
       recordSSHRemoteCWDTransition(
         paneContentID: paneContentID,
