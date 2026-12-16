@@ -333,6 +333,8 @@ public final class CommandPaletteController {
     openedFocusRestorationHandle = nil
     results = RootSearchResult(sections: [])
     feedback = nil
+    releaseSearchFieldKeyboard()
+    traceSearchFieldOutlivingClose()
     if restoringFocus, let context {
       restoreCapturedFocus(
         context: context,
@@ -340,6 +342,37 @@ public final class CommandPaletteController {
         reason: .commandPaletteClosed
       )
     }
+  }
+
+  /// The closed palette's field stays in the window while it animates out. If it kept the
+  /// keyboard, a pane focused by the dispatched action would yield to it as a text field the
+  /// user moved to (IBD-704), and typing would go into the closed palette.
+  private func releaseSearchFieldKeyboard() {
+    guard let window = currentFocusWindow(),
+      let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+      editor.delegate is CommandPaletteFocusableNSTextField
+    else { return }
+    window.makeFirstResponder(nil)
+  }
+
+  /// IBD-704: once a closed palette stayed on screen, with keys going into its field. Records when
+  /// the search field is still in the window well after the palette closed.
+  private func traceSearchFieldOutlivingClose() {
+    let generation = paletteSessionGeneration
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+      guard let self, !self.isOpen, self.paletteSessionGeneration == generation,
+        let window = self.currentFocusWindow(), let contentView = window.contentView,
+        Self.containsSearchField(contentView)
+      else { return }
+      CommandPaletteFocusDiagnostics.recordLifecycle(
+        "field_outlived_close",
+        ["focus.window_first_responder": .string(
+          window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")])
+    }
+  }
+
+  private static func containsSearchField(_ view: NSView) -> Bool {
+    view is CommandPaletteNSTextField || view.subviews.contains(where: containsSearchField)
   }
 
   /// Ends the claim held for a dispatched scope row, unless the palette has since opened a scope.
@@ -863,6 +896,8 @@ public final class CommandPaletteController {
     openedContext = context
     openedFocusRestorationHandle = focusRestorationHandle
     isOpen = true
+    // Dispatch released the field's keyboard; the field SwiftUI kept on screen asks for it back.
+    parentSearchFocusRequestToken += 1
     self.query = query
     self.selectedIndex = selectedIndex
     self.results = results

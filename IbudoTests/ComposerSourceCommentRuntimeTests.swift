@@ -283,6 +283,23 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(refreshCount, 0)
   }
 
+  func testHidingAComposerThatHoldsTheKeyboardAfterASupersededClaimFocusesItsTarget() throws {
+    for (claimRestored, holdsKeyboard) in [(false, true), (false, false), (true, true)] {
+      let harness = try ComposerRuntimeHarness(
+        draft: ComposerDraft(),
+        claimComposerFocus: { _, _, _ in FocusRestorationHandle(id: 1, capturedOwner: .terminal) },
+        finishComposerFocusRestoration: { _, _, _ in claimRestored },
+        composerHoldsKeyboard: { holdsKeyboard })
+
+      _ = harness.dispatch("composer.toggle", context: harness.context)
+      _ = harness.dispatch("composer.toggle", context: harness.context)
+
+      XCTAssertEqual(
+        harness.focusedPaneIDs, !claimRestored && holdsKeyboard ? [harness.paneID] : [],
+        "restored: \(claimRestored), holds keyboard: \(holdsKeyboard)")
+    }
+  }
+
   func testCommentsOnlySendPastesExactTextClearsDraftAndRestoresFocus() throws {
     let comment = try Self.comment()
     let draft = ComposerDraft(sourceComments: [comment])
@@ -791,199 +808,4 @@ private final class FilePreviewCommentPersistenceWork: SessionPersistenceSchedul
 
 private enum FilePreviewCommentRuntimeFixtureError: Error {
   case previewUnavailable
-}
-
-@MainActor
-private final class ComposerRuntimeHarness: @unchecked Sendable {
-  let store: WorkspaceTabStore
-  let adapter: ComposerRuntimeTerminalAdapter
-  let pasteboard = ComposerRuntimePasteboard()
-  let traceLines = ComposerRuntimeTraceLines()
-  let tabID: WorkspaceTabID
-  let paneID: PaneContentID
-  let context: ActionContextSnapshot
-  lazy var traceRecorder = RuntimeTraceRecorder(lineSink: traceLines.append)
-  private var handlers: ComposerActionHandlers?
-  var focusedPaneIDs: [PaneContentID] = []
-  var refreshCount = 0
-  var sendFailureMessages: [String] = []
-
-  init(
-    draft: ComposerDraft,
-    pasteSucceeds: Bool = true,
-    rejectExplicitContextStore: Bool = false
-  ) throws {
-    store = WorkspaceTabStore(
-      idGenerator: .deterministic(prefix: "tab"),
-      defaultTerminalCWD: "/repo"
-    )
-    tabID = store.selectedTabID
-    paneID = try XCTUnwrap(store.selectedTab?.paneContents.first?.id)
-    _ = store.clearComposerDraft(for: tabID)
-    _ = store.updateComposerDraftBody(draft.bodyText, for: tabID)
-    for comment in draft.sourceComments {
-      _ = store.addComposerSourceComment(comment, for: tabID)
-    }
-    var presentation = try XCTUnwrap(store.selectedTab?.composerState.presentation)
-    presentation.isVisible = false
-    presentation.sendError = .deliveryUnavailable(diagnosticCode: .terminalPasteNotRunning)
-    _ = store.updateComposerPresentation(presentation, for: tabID)
-
-    adapter = ComposerRuntimeTerminalAdapter(pasteSucceeds: pasteSucceeds)
-    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
-    _ = registry.prepareLocalTerminal(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: tabID,
-        paneContentID: paneID,
-        paneIndex: 0,
-        requestedCWD: "/repo"
-      )
-    )
-    context = store.actionContext(tabID: tabID)
-    let contextStoreProvider: WorkspaceTabStoreForActionContextProvider?
-    if rejectExplicitContextStore {
-      contextStoreProvider = { _ in nil }
-    } else {
-      contextStoreProvider = nil
-    }
-    handlers = ComposerActionHandlers.storeBacked(
-      storeProvider: { self.store },
-      storeProviderForContext: contextStoreProvider,
-      storeProviderForTabID: { $0 == self.tabID ? self.store : nil },
-      terminalRuntimeRegistry: registry,
-      runtimeTraceRecorder: traceRecorder,
-      refreshActionProjection: { [weak self] in self?.refreshCount += 1 },
-      notifySendFailure: { [weak self] in self?.sendFailureMessages.append($0) },
-      claimComposerFocus: { _, _, _ in nil },
-      finishComposerFocusRestoration: { _, _, _ in false },
-      focusPaneKeyboardOwner: { [weak self] _, paneID, _, _ in
-        self?.focusedPaneIDs.append(paneID)
-        return Self.success("pane.focus")
-      }
-    )
-  }
-
-  var currentDraft: ComposerDraft {
-    store.selectedTabComposerState?.composerDraft ?? ComposerDraft()
-  }
-
-  var currentPresentation: ComposerPresentationState {
-    store.selectedTabComposerState?.presentation ?? ComposerPresentationState()
-  }
-
-  var traceText: String {
-    traceLines.values.joined(separator: "\n")
-  }
-
-  func send() -> ActionDispatchResult {
-    handlers!.send(ActionRequest(id: "composer.send"), context, .none)
-  }
-
-  func clear() -> ActionDispatchResult {
-    handlers!.clear(ActionRequest(id: "composer.clear"), context, .none)
-  }
-
-  func dispatch(_ actionID: ActionID, context: ActionContextSnapshot) -> ActionDispatchResult {
-    let request = ActionRequest(id: actionID)
-    switch actionID.rawValue {
-    case "composer.send":
-      return handlers!.send(request, context, .none)
-    case "composer.clear":
-      return handlers!.clear(request, context, .none)
-    case "composer.toggle":
-      return handlers!.toggle(request, context, .none)
-    case "composer.expand":
-      return handlers!.expand(request, context, .none)
-    case "composer.compact":
-      return handlers!.compact(request, context, .none)
-    default:
-      return .unavailable(
-        ActionUnavailable(reason: "Unknown test action.", diagnosticCode: "unknown")
-      )
-    }
-  }
-
-  func apply(_ mutation: RuntimeDraftMutation) throws {
-    switch mutation {
-    case .body:
-      _ = store.updateComposerDraftBody("new body", for: tabID)
-    case .addComment:
-      _ = store.addComposerSourceComment(try RuntimeDraftMutation.newComment(), for: tabID)
-    case .updateComment:
-      _ = store.updateComposerSourceComment(
-        try XCTUnwrap(currentDraft.sourceComments.first?.id),
-        commentText: "updated",
-        for: tabID
-      )
-    case .deleteComment:
-      _ = store.removeComposerSourceComment(
-        try XCTUnwrap(currentDraft.sourceComments.first?.id),
-        for: tabID
-      )
-    case .removeAllComments:
-      _ = store.removeAllComposerSourceComments(for: tabID)
-    }
-  }
-
-  func assertPrivateValuesAbsentFromTraces(draft: ComposerDraft) {
-    for value in [
-      draft.bodyText,
-      draft.sourceComments.first?.commentText ?? "",
-      draft.sourceComments.first?.selectedText ?? "",
-      draft.sourceComments.first?.location.path ?? "",
-    ] where !value.isEmpty {
-      XCTAssertFalse(traceText.contains(value), value)
-    }
-  }
-
-  private static func success(_ actionID: ActionID) -> ActionDispatchResult {
-    .succeeded(ActionDispatchReceipt(actionID: actionID))
-  }
-}
-
-@MainActor
-private final class ComposerRuntimeTerminalAdapter: TerminalRuntimeAdapter,
-  TerminalClipboardPasteDeliveringAdapter
-{
-  private let pasteSucceeds: Bool
-  var onPaste: (() -> Void)?
-
-  init(pasteSucceeds: Bool) {
-    self.pasteSucceeds = pasteSucceeds
-  }
-
-  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    .running(request.paneContentID)
-  }
-
-  func hostView(for _: PaneContentID) -> NSView { NSView() }
-  func focus(_: PaneContentID) {}
-  func blur(_: PaneContentID) {}
-  func resize(_: PaneContentID, to _: CGSize, scale _: CGFloat) {}
-  func close(_ paneContentID: PaneContentID, reason _: TerminalCloseReason)
-    -> TerminalClosePolicyResult
-  {
-    .closed(paneContentID)
-  }
-  func destroy(_: PaneContentID) {}
-  func debugSnapshot(for _: PaneContentID) -> TerminalRuntimeDebugSnapshot? { nil }
-
-  func pasteFromClipboard(to _: PaneContentID) -> Bool {
-    onPaste?()
-    return pasteSucceeds
-  }
-}
-
-@MainActor
-private final class ComposerRuntimePasteboard: TerminalPasteboard {
-  private(set) var writtenStrings: [String] = []
-  var restoreSucceeds = true
-
-  func snapshot() -> TerminalPasteboardSnapshot? { TerminalPasteboardSnapshot(string: "before") }
-  func canRestore(_: TerminalPasteboardSnapshot) -> Bool { true }
-  func writeString(_ string: String) -> Bool {
-    writtenStrings.append(string)
-    return true
-  }
-  func restore(_: TerminalPasteboardSnapshot) -> Bool { restoreSucceeds }
 }

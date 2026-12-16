@@ -22,6 +22,7 @@ public enum FocusTransitionReason: String, Sendable {
   case rightSidebarClosed = "right_sidebar_closed"
   case routeContext = "route_context"
   case sessionRestore = "session_restore"
+  case sheetDismissed = "sheet_dismissed"
 }
 
 public struct FocusRestorationHandle: Sendable, Equatable {

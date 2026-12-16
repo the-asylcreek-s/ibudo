@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 
 extension IbudoRuntime {
   func openSettings(addServer: Bool = false) {
@@ -8,6 +9,13 @@ extension IbudoRuntime {
     if settingsWindowController == nil {
       settingsWindowController = SettingsWindowController(
         configuration: settingsConfiguration, remoteServers: remoteServers)
+      // Opening Settings from the palette parks the palette's focus until Settings closes.
+      settingsWindowController?.didClose = { [weak self] in
+        guard let palette = self?.commandPaletteController,
+          let claim = palette.claimTransferredFocus()
+        else { return }
+        palette.finishTransferredFocus(claim)
+      }
     }
     settingsWindowController?.present(addServer: addServer)
   }

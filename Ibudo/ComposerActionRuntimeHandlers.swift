@@ -57,6 +57,9 @@ extension ComposerActionHandlers {
       ) -> ActionDispatchResult,
     copyToPasteboard: @escaping @Sendable (String) -> Bool = { text in
       NSPasteboard.general.replaceContents(withText: text)
+    },
+    composerHoldsKeyboard: @escaping @MainActor () -> Bool = {
+      FocusResponderAdapter.isComposerTextInput(NSApp.keyWindow?.firstResponder)
     }
   ) -> ComposerActionHandlers {
     let focusRestorations = ComposerFocusRestorations()
@@ -217,8 +220,11 @@ extension ComposerActionHandlers {
             return
           }
           if let handle = focusRestorations.take(for: state.workspaceTabID) {
-            _ = finishComposerFocusRestoration(state.workspaceTabID, handle, .composerAction)
-            return
+            let restored = finishComposerFocusRestoration(
+              state.workspaceTabID, handle, .composerAction)
+            // A superseded claim means focus moved after the composer opened. Only a composer
+            // that holds the keyboard again loses it by hiding, so only then does its target take it.
+            guard !restored, composerHoldsKeyboard() else { return }
           }
           guard case .available(let target) = state.targetAvailability,
             let store = storeProviderForTabID(state.workspaceTabID)

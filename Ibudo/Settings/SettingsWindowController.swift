@@ -8,6 +8,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   private let configuration: AppConfigurationOwner
   private let remoteServers: RemoteServersRuntime?
   private weak var previousWindow: NSWindow?
+  var didClose: (@MainActor () -> Void)?
   private var splitController: NSSplitViewController?
   private var sidebarController: SettingsSidebarController?
   private var sidebarItem: NSSplitViewItem?
@@ -78,6 +79,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     model.showsAddServer = false
     installContent()
     previousWindow?.makeKeyAndOrderFront(nil)
+    didClose?()
   }
 
   private func installContent() {

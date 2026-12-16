@@ -363,6 +363,12 @@ struct BrowserAddressField: NSViewRepresentable {
       guard pendingFocusRequest != nil, let window = textField.window else {
         return
       }
+      // Typing claims the pane, which asks for focus again; refocusing an editing field would
+      // select what was typed so far, so the next key replaces it.
+      guard textField.currentEditor() == nil else {
+        pendingFocusRequest = nil
+        return
+      }
       claimPaneFocus()
       let didFocus = window.firstResponder === textField || window.makeFirstResponder(textField)
       guard didFocus else {
