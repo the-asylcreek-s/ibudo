@@ -50,11 +50,18 @@ type Tracker struct {
 	callMu      sync.Mutex // serialises discoverer calls
 }
 
-// Add registers a discoverer. It is called on the next change.
+// Add registers a discoverer. It is told the current job at once when one is known, then every
+// change. It must not be called from a discoverer's Foreground.
 func (t *Tracker) Add(d Discoverer) {
+	t.callMu.Lock()
+	defer t.callMu.Unlock()
 	t.mu.Lock()
 	t.discoverers = append(t.discoverers, d)
+	last := t.last
 	t.mu.Unlock()
+	if !last.IsZero() {
+		d.Foreground(last)
+	}
 }
 
 // Update records the current foreground job and, only when it differs from the last one,

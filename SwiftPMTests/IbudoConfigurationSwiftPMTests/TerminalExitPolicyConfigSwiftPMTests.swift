@@ -32,6 +32,12 @@ struct TerminalExitPolicyConfigSwiftPMTests {
     #expect(config.terminal.newTabPosition == .afterCurrent)
   }
 
+  @Test
+  func toolDiscoveryDefaultsOnAndCanBeTurnedOff() throws {
+    #expect(try loadConfig("[terminal]").terminal.toolDiscovery)
+    #expect(try loadConfig("[terminal]\ntool_discovery = false").terminal.toolDiscovery == false)
+  }
+
   @Test(arguments: ["new_pane_position", "new_tab_position"])
   func rejectsAnInvalidNewItemPosition(key: String) throws {
     let directory = FileManager.default.temporaryDirectory

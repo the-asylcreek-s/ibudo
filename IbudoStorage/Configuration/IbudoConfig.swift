@@ -146,6 +146,8 @@ public struct IbudoConfig: Equatable, Sendable {
     public var whenLastPaneExits: TerminalLastPaneExitPolicy
     public var newPanePosition: NewItemPosition = .default
     public var newTabPosition: NewItemPosition = .default
+    /// Find unconfigured nvim and tmux from a pane's foreground job. Off leaves only the plugin.
+    public var toolDiscovery = true
 
     public struct Global: Equatable, Sendable {
       public var shellIntegration: Bool

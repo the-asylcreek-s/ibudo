@@ -38,6 +38,9 @@ type terminalPolicy struct {
 	NewTabPosition       string            `json:"newTabPosition,omitempty"`
 	ScrollbackLimit      *uint64           `json:"scrollbackLimit,omitempty"`
 	ScrollbackLimitLines *uint64           `json:"scrollbackLimitLines,omitempty"`
+	// ToolDiscovery false turns off finding unconfigured tmux and nvim from a pane's foreground
+	// job; absent means on.
+	ToolDiscovery *bool `json:"toolDiscovery,omitempty"`
 	// Appearance is the owner Mac's theme, used to answer program colour queries.
 	Appearance *vt.Appearance `json:"appearance,omitempty"`
 }
@@ -80,6 +83,16 @@ func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
 		return terminalPolicy{}, errInvalidTerminalPolicy
 	}
 	return policy, nil
+}
+
+// toolDiscoveryEnabled reads the policy as published now, so it applies to terminals and SSH
+// sessions that start after a change. A missing or invalid policy leaves discovery on.
+func (s *server) toolDiscoveryEnabled() bool {
+	if s.host == nil {
+		return true
+	}
+	policy, _ := loadTerminalPolicy(s.host.terminalPolicyPath)
+	return policy.ToolDiscovery == nil || *policy.ToolDiscovery
 }
 
 // policyCache keeps the last valid policy per path. The file is replaced by rename, so an

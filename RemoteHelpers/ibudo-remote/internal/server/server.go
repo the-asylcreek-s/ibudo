@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ibudo-remote/foreground"
@@ -334,6 +335,9 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 		if requestPayload.Method == "control.configure_remote_tools" {
 			var configuration remotetool.Configuration
 			if remotetool.Decode(request.Payload, &configuration) == nil && bridge.remoteTools.Configure(configuration) == nil {
+				if configuration.DiscoveryEnabled() {
+					bridge.addDiscoverers()
+				}
 				payload = map[string]any{"status": "configured"}
 				kind = protocol.ResponseKind
 			}
@@ -385,6 +389,7 @@ type ingressBridge struct {
 	writer           *outboundScheduler
 	state            *protocol.TransportState
 	mu               sync.Mutex
+	discoverers      atomic.Bool // set once the tmux and nvim discoverers were added
 	connections      map[*ingressClient]bool
 	pending          map[string]*ingressClient
 	commentWaiters   map[string]chan protocol.Frame
@@ -442,12 +447,20 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	bridge.remoteTools = remotetool.New(bridge.enqueueRemoteToolSnapshot)
 	bridge.remoteTools.SetCommentForwarder(bridge.forwardEditorRequest)
 	bridge.remoteTools.SetOpenForwarder(bridge.forwardEditorRequest)
-	bridge.remoteTools.Foreground().Add(remotetool.NewTmuxDiscoverer(bridge.remoteTools, remotetool.SharedTmuxHub()))
-	bridge.remoteTools.Foreground().Add(nvimdisc.New(bridge.remoteTools))
 	for _, discoverer := range options.ForegroundDiscoverers {
 		bridge.remoteTools.Foreground().Add(discoverer)
 	}
 	return bridge
+}
+
+// addDiscoverers starts looking for unconfigured tmux and nvim, once. It waits for the
+// configuration so [terminal] tool_discovery = false can keep it from ever running; the tracker
+// tells the discoverers about a job that was already in front.
+func (bridge *ingressBridge) addDiscoverers() {
+	if bridge.discoverers.CompareAndSwap(false, true) {
+		bridge.remoteTools.Foreground().Add(remotetool.NewTmuxDiscoverer(bridge.remoteTools, remotetool.SharedTmuxHub()))
+		bridge.remoteTools.Foreground().Add(nvimdisc.New(bridge.remoteTools))
+	}
 }
 
 func (bridge *ingressBridge) start() { go bridge.acceptLoop() }

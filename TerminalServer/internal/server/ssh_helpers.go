@@ -258,6 +258,16 @@ func bootstrapSSHHelper(ctx context.Context, root string, run sshclient.RunComma
 	return installation, sshHelperFailure{}
 }
 
+// remoteToolsConfiguration is the control.configure_remote_tools payload; toolDiscovery is
+// only sent when it is off, which keeps it compatible with helpers that predate the field.
+func remoteToolsConfiguration(address sshclient.ToolSessionAddress, channel string, discovery bool) map[string]any {
+	configuration := map[string]any{"method": "control.configure_remote_tools", "address": address, "channel": channel}
+	if !discovery {
+		configuration["toolDiscovery"] = false
+	}
+	return configuration
+}
+
 func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snapshot sshHelperSnapshot, channelConfiguration string, installation *sshclient.Installation, launch func(context.Context, string) (*sshHelperProcess, error), onReady func()) sshHelperFailure {
 	ctx := h.context
 	sessionID := snapshot.SessionID
@@ -322,7 +332,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	clear(configuration)
 	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: sessionID, PaneContentID: resource.TerminalID, ConnectionGeneration: resource.Generation}
 	tools := &sshToolBridge{address: address}
-	toolConfiguration, _ := json.Marshal(map[string]any{"method": "control.configure_remote_tools", "address": address, "channel": channelConfiguration})
+	toolConfiguration, _ := json.Marshal(remoteToolsConfiguration(address, channelConfiguration, s.toolDiscoveryEnabled()))
 	toolCtx, toolCancel := context.WithTimeout(ctx, 5*time.Second)
 	toolResponse, toolError := primary.Request(toolCtx, sshclient.ControlChannel, toolConfiguration)
 	toolCancel()
