@@ -306,7 +306,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(hostRequests, [])
   }
 
-  func testForwardedPaletteWaitsForIndexBeforeShowingMatchingBuffer() async throws {
+  func testForwardedPaletteKeepsOneRowForAnOpenFileWhileTheIndexLoads() async throws {
     let owner = try hostToolOwner()
     await owner.addFile("/repo/notes.txt")
     await owner.publishTools(hostToolSnapshot(buffers: ["/repo/tool-buffer.txt", "/repo/notes.txt"]))
@@ -316,11 +316,15 @@ extension ForwardedFilesOwnershipTests {
     let palette = local.commandPaletteController
     openFilesScope(local, graph: graph)
     palette.updateQuery("not")
-    XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
+    let buffer = palette.flatRows.filter { $0.title == "notes.txt" }
+    XCTAssertEqual(buffer.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
+    XCTAssertFalse(buffer.contains { $0.secondaryActions.contains { $0.actionID == "file_preview.open" } })
     await palette.waitForPendingSearchForTesting()
     let notes = palette.flatRows.filter { $0.title == "notes.txt" }
     XCTAssertEqual(notes.map(\.kind), [.file])
     XCTAssertEqual(notes.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
+    XCTAssertEqual(notes.map(\.id), buffer.map(\.id))
+    XCTAssertTrue(notes.allSatisfy { $0.secondaryActions.contains { $0.actionID == "file_preview.open" } })
   }
 
   func testForwardedOwnerFileOffersNeovimActionsAndDispatchesToHost() async throws {
