@@ -552,7 +552,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 		toolsTerminals := payload.ToolsTerminals
 		if toolsTerminals != nil {
-			valid := len(toolsTerminals) > 0 && len(toolsTerminals) <= maxToolsTerminals && payload.ToolsAfter == nil && payload.ToolsTerminalID == nil
+			valid := toolsDomain && len(toolsTerminals) > 0 && len(toolsTerminals) <= maxToolsTerminals && payload.ToolsAfter == nil && payload.ToolsTerminalID == nil
 			for _, cursor := range toolsTerminals {
 				valid = valid && cursor.After != nil && hostapi.ValidTerminalID(cursor.TerminalID)
 			}
@@ -569,7 +569,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 				toolsChanged, toolsRelevant = h.toolsWaitState(*payload.ToolsAfter, toolsTerminalID)
 				relevant = relevant || toolsRelevant
 			}
-			if toolsTerminals != nil && toolsDomain {
+			if toolsTerminals != nil {
 				toolsChanged, toolsTerminalIDs = h.toolsTerminalsWaitState(toolsTerminals)
 				relevant = relevant || len(toolsTerminalIDs) > 0
 			}

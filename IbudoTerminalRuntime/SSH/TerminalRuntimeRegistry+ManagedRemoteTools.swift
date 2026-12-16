@@ -25,7 +25,8 @@ extension TerminalRuntimeRegistry {
 
   /// Called when the observation sees the attempt's helper ready or the server stamps the tools.
   /// A request that arrives mid-read is remembered and served by one more read, so the last change
-  /// is never dropped. Returns false only when the read failed for the current attempt.
+  /// is never dropped. Returns false only when a read ran and failed for the current attempt; a
+  /// request merged into a running read returns true.
   @discardableResult
   public func refreshManagedSSHTools(for paneID: PaneContentID) async -> Bool {
     guard let resource = managedSSHResource(for: paneID),

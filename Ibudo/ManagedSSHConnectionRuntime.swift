@@ -271,6 +271,7 @@ final class ManagedSSHConnectionRuntime {
   private func refreshChangedTools(_ terminalIDs: Set<String>) async -> Bool {
     var failed = false
     for paneID in Array(viewers.keys) {
+      guard !Task.isCancelled else { break }
       guard let target = registry.managedSSHToolsTarget(for: paneID),
         terminalIDs.contains(target.terminalID)
       else { continue }

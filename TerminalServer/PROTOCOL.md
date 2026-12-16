@@ -421,7 +421,7 @@ An optional `toolsTerminalID` (a valid terminal ID, else `invalid_request`) narr
 `tools` wake to changes in that terminal; other terminals' changes do not wake the wait.
 The reply's `toolsRevision` equals `toolsAfter` until that terminal changes, then it is the
 current server-wide tools revision. Without `toolsTerminalID`, any terminal's change wakes.
-`toolsTerminals` (`[{"terminalID", "after"}]`, 1 to 256 entries, each with a valid terminal ID and
+`toolsTerminals` (`[{"terminalID", "after"}]`, with `tools` in `domains`, 1 to 256 entries, each with a valid terminal ID and
 an `after`) waits on several terminals at once, each from its own `toolsRevision`. It replaces
 `toolsAfter` and `toolsTerminalID`; combining them is `invalid_request`. The wait ends when any
 listed terminal's tools revision passes its `after`, and the reply is

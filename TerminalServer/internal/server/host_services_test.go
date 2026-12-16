@@ -595,15 +595,16 @@ func TestHostWaitToolsTerminalsRejectsInvalidRequests(t *testing.T) {
 	}
 	tooMany := strings.TrimSuffix(strings.Repeat(`{"terminalID":"x","after":0},`, maxToolsTerminals+1), ",")
 	for name, tail := range map[string]string{
-		"empty":            `"toolsTerminals":[]`,
-		"with toolsAfter":  `"toolsAfter":0,"toolsTerminals":[{"terminalID":"x","after":0}]`,
-		"with terminal ID": `"toolsTerminalID":"x","toolsTerminals":[{"terminalID":"x","after":0}]`,
-		"empty ID":         `"toolsTerminals":[{"terminalID":"","after":0}]`,
-		"bad ID":           `"toolsTerminals":[{"terminalID":"a\nb","after":0}]`,
-		"missing after":    `"toolsTerminals":[{"terminalID":"x"}]`,
-		"too many":         `"toolsTerminals":[` + tooMany + `]`,
+		"empty":            `"domains":["tools"],"toolsTerminals":[]`,
+		"with toolsAfter":  `"domains":["tools"],"toolsAfter":0,"toolsTerminals":[{"terminalID":"x","after":0}]`,
+		"with terminal ID": `"domains":["tools"],"toolsTerminalID":"x","toolsTerminals":[{"terminalID":"x","after":0}]`,
+		"empty ID":         `"domains":["tools"],"toolsTerminals":[{"terminalID":"","after":0}]`,
+		"bad ID":           `"domains":["tools"],"toolsTerminals":[{"terminalID":"a\nb","after":0}]`,
+		"missing after":    `"domains":["tools"],"toolsTerminals":[{"terminalID":"x"}]`,
+		"without tools":    `"domains":["storage"],"toolsTerminals":[{"terminalID":"x","after":0}]`,
+		"too many":         `"domains":["tools"],"toolsTerminals":[` + tooMany + `]`,
 	} {
-		_, reply := startHostWait(t, h, `{"after":0,"domains":["tools"],`+tail+`}`)
+		_, reply := startHostWait(t, h, `{"after":0,`+tail+`}`)
 		if r := <-reply; r.Error == nil || r.Error.Code != "invalid_request" {
 			t.Fatalf("%s: want invalid_request, got %+v", name, r)
 		}
