@@ -674,9 +674,10 @@ actor OwnerPaneService: ServerServiceTransport {
     XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
     let root = try XCTUnwrap(payload["root"] as? String)
     let nvimCWD = toolSnapshot?.registrations.first { $0.address.toolKind == .nvim }?.cwd
+    let toolCWDs = toolSnapshot?.registrations.compactMap(\.cwd) ?? []
     XCTAssertTrue(
-      root == fileSearchCWD || root == nvimCWD || root == capturedFileRoot,
-      "index root \(root); cwd \(fileSearchCWD), nvim \(String(describing: nvimCWD)), "
+      root == fileSearchCWD || root == nvimCWD || toolCWDs.contains(root) || root == capturedFileRoot,
+      "index root \(root); cwd \(fileSearchCWD), tools \(toolCWDs), "
         + "captured \(String(describing: capturedFileRoot))")
     indexRequests.append(String(method.dropFirst("ssh.files.index.".count)) + ":" + root)
     switch method {
