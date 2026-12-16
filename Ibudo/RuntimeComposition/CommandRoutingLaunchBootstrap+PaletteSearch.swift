@@ -232,7 +232,17 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       var materialized = addingFileSearchNote(
         to: materializedSections, query: query, status: fileSnapshot?.status,
         rootPath: fileSnapshot?.rootLabel)
-      if let remoteFileSection { materialized.append(remoteFileSection) }
+      if let remoteFileSection {
+        // An open buffer's folder row already shows in the buffer's place.
+        let shownIDs = Set(materialized.flatMap(\.rows).map(\.id))
+        let rows = remoteFileSection.rows.filter { !shownIDs.contains($0.id) }
+        if !rows.isEmpty || remoteFileSection.rows.isEmpty || remoteFileSection.note != nil {
+          materialized.append(
+            RootSearchSection(
+              title: remoteFileSection.title, rows: rows, note: remoteFileSection.note,
+              emptyMessage: remoteFileSection.emptyMessage))
+        }
+      }
       materializeMilliseconds += milliseconds(from: materializeStart, to: clock.now)
       if publish(materialized, completion.phase) {
         finalSections = materialized
