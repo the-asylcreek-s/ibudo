@@ -377,6 +377,28 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(accepted.map(\.absoluteRemotePath), [path, outsidePath])
   }
 
+  func testFocusingAnotherPaneDropsRetainedFileRowsCarryingTheOldPanesNeovim() async throws {
+    let owner = try hostToolOwner(secondPane: true)
+    await owner.publishTools(hostToolSnapshot())
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let palette = local.commandPaletteController
+    openFilesScope(local, graph: graph)
+    palette.updateQuery("other.tx")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.primaryAction.actionID, RemoteToolActions.openNvim)
+
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.id)
+    _ = graph.claimFocus("other-terminal", in: tab, realizeFocus: false)
+    // Only the synchronous pass has run here, so these rows are the retained ones.
+    palette.updateQuery("other.txt")
+    XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.kind, .file)
+    XCTAssertNotEqual(palette.selectedRow?.primaryAction.actionID, RemoteToolActions.openNvim)
+  }
+
   func testForwardedNvimFileActionsSurviveRemovingPreview() async throws {
     let path = "/repo/other.txt"
     let owner = FilesOwnerFixture(

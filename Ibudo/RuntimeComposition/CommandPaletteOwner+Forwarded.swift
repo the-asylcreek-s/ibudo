@@ -16,11 +16,15 @@ struct ForwardedPaletteOwner: CommandPaletteOwner {
     graph.actionContext(focusedWindowID: "main-window")
   }
 
+  var usageOwner: String? { graph.serverID }
+
   func sourceIdentity() -> CommandPaletteSourceIdentity {
     let captured = capturedContext()
     let ssh = sshFolder(in: captured)
     return CommandPaletteSourceIdentity(
-      repository: captured.repo?.repositoryID, fileRootPath: ssh?.root ?? graph.files.tree.rootPath,
+      owner: usageOwner, focusedPane: captured.selectedPane?.id,
+      repository: captured.repo?.repositoryID,
+      fileRootPath: ssh?.root ?? graph.files.tree.rootPath,
       filePane: ssh?.target.paneContentID)
   }
 

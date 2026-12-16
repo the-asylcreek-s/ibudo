@@ -309,6 +309,45 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(palette.flatRows.filter { $0.kind == .gitBranch }.map(\.title), ["topic"])
   }
 
+  func testStagingAChangeKeepsTheSourceIdentityAndTheBranchRows() async throws {
+    let repository = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repository) }
+    let repoRoot = canonicalPath(repository)
+    let cachedModel = try paletteBranchModel(repoRoot: repoRoot, branchName: "topic")
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repoRoot,
+      gitRepositoryCacheLookup: { root in
+        root == GitRepositoryID(root: repoRoot) ? cachedModel : nil
+      },
+      gitRepositoryRefresh: { request in
+        paletteBranchOutcome(request: request, model: cachedModel)
+      }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let palette = runtime.commandPaletteController
+    let opened = runtime.currentActionContext()
+    palette.open(context: opened)
+    palette.updateQuery("topic")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.filter { $0.kind == .gitBranch }.map(\.title), ["topic"])
+    let identity = palette.searchState.sourceIdentity()
+    let repo = try XCTUnwrap(opened.repo)
+    XCTAssertFalse(repo.hasStagedChanges)
+
+    palette.refreshResultsIfOpen(
+      updatingRepo: RepoActionContext(
+        root: repo.root, repositoryID: repo.repositoryID, branch: repo.branch,
+        contextGeneration: repo.contextGeneration, hasStagedChanges: true,
+        hasUnstagedChanges: repo.hasUnstagedChanges, selectedTarget: repo.selectedTarget,
+        sourcePaneContentID: repo.sourcePaneContentID))
+
+    XCTAssertEqual(palette.searchState.sourceIdentity(), identity)
+    // The ready pass reads the retained branches before any async search answers.
+    XCTAssertEqual(palette.flatRows.filter { $0.kind == .gitBranch }.map(\.title), ["topic"])
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.filter { $0.kind == .gitBranch }.map(\.title), ["topic"])
+  }
+
   func testBranchStatusTickKeepsTheOpenBranchActionList() async throws {
     let repository = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repository) }

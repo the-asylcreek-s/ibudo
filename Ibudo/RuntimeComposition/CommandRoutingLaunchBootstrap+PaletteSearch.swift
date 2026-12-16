@@ -31,8 +31,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func readySections(owner: any CommandPaletteOwner, _ query: RootSearchQuery) -> [RootSearchSection] {
     let captured = owner.capturedContext()
     let context = rootSearchContext(captured)
-    let retained = searchSources.retainedCandidates(
-      context: captured, identity: owner.sourceIdentity())
+    let retained = searchSources.retainedCandidates(identity: owner.sourceIdentity())
     let files = owner.fileTabID(in: captured).flatMap { owner.currentFiles($0) }
     let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles
       && owner.hasFileSource(in: captured)
@@ -42,7 +41,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         cachedNonFileRows(owner: owner, captured: captured, searchContext: context, sources: searchSources),
         waitingForFiles: waitsForFiles)
         + searchSources.branchCandidates(
-          for: CommandPaletteGitBranchInput.capture(store: owner.gitStore, context: captured))
+          for: CommandPaletteGitBranchInput.capture(store: owner.gitStore, context: captured),
+          owner: owner.usageOwner)
         + cachedGithubRows(owner: owner, captured: captured, searchContext: context, sources: searchSources)
         + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
@@ -120,7 +120,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let context = run.rootContext(captured)
     let identity = owner.sourceIdentity()
     let sources = run.sources
-    let generation = sources.begin(context: captured, identity: identity)
+    let generation = sources.begin(identity: identity)
+    let usageOwner = owner.usageOwner
     let ready = cachedNonFileRows(
       owner: owner, captured: captured, searchContext: context, sources: sources)
     let github = cachedGithubRows(
@@ -159,7 +160,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let searchFiles: @Sendable () async throws -> CommandPaletteFileSearchResult = {
       if searchesSSH {
         return await CommandPaletteFileSearchResult(
-          remoteSection: owner.searchSSHFiles(query, context: captured, paletteSessionID: sessionID))
+          remoteSection: owner.searchSSHFiles(query, context: captured, paletteSessionID: sessionID)?
+            .scopingUsage(toOwner: usageOwner))
       }
       guard let fileTabID,
         let files = await owner.readyFiles(
@@ -168,7 +170,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let snapshot = CommandPaletteRootSearchSnapshot(
         query: query, context: context, nonFileRows: [], usage: usage, fileRoot: files.root,
         fileMirror: files.mirror, fileRecordCount: files.recordCount,
-        allowsViewerPaths: allowsViewerPaths, forwardedNvimPayload: nvimPayload, scope: scope)
+        allowsViewerPaths: allowsViewerPaths, forwardedNvimPayload: nvimPayload, scope: scope,
+        usageOwner: usageOwner)
       return try await CommandPaletteFileSearchResult(
         rows: CommandPaletteRootSearchEvaluator().fileRows(snapshot), snapshot: files)
     }
@@ -217,7 +220,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         fileMilliseconds = duration
       }
       let rows = readyRows(ready, waitingForFiles: waitsForFiles && !filesCompleted)
-        + (sources.branches?.candidates ?? []) + github + sources.files
+        + sources.branchCandidates(for: branchInput, owner: usageOwner) + github + sources.files
       let rankStart = clock.now
       let sections = try? await CommandPaletteRootSearchEvaluator.rank(
         query, rows: rows, usage: usage, context: context, limit: 50,
@@ -299,7 +302,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     return RemoteToolPaletteContext.refreshing(captured, current: current)
   }
 
-  private func rowCacheKey(_ captured: ActionContextSnapshot) -> CommandPaletteRowCacheKey {
+  private func rowCacheKey(
+    _ captured: ActionContextSnapshot, owner: any CommandPaletteOwner
+  ) -> CommandPaletteRowCacheKey {
     let controller = inputs.controllerReference.controller
     let runtime = inputs.runtimeReference.runtime
     let composerDraft = captured.workspaceTab.flatMap { tabContext in
@@ -307,7 +312,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         .first(where: { $0.id == tabContext.id })?.composerState.composerDraft
     }
     return CommandPaletteRowCacheKey(
-      session: controller?.searchSessionID ?? 0, revision: controller?.searchRowsRevision ?? 0,
+      owner: owner.usageOwner, session: controller?.searchSessionID ?? 0, revision: controller?.searchRowsRevision ?? 0,
       context: captured, scopeID: activeScope?.id, composerDraft: composerDraft,
       remoteServersRevision: runtime?.remoteServers.snapshotRevision ?? 0)
   }
@@ -317,7 +322,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     owner: any CommandPaletteOwner, captured: ActionContextSnapshot,
     searchContext: RootSearchContext, sources: CommandPaletteSearchSources
   ) -> [RootSearchRow] {
-    sources.nonFileRows(key: rowCacheKey(captured)) {
+    sources.nonFileRows(key: rowCacheKey(captured, owner: owner)) {
       nonFileRows(owner: owner, context: searchContext)
     }
   }
@@ -326,7 +331,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     owner: any CommandPaletteOwner, captured: ActionContextSnapshot,
     searchContext: RootSearchContext, sources: CommandPaletteSearchSources
   ) -> [RootSearchRow] {
-    sources.githubRows(key: rowCacheKey(captured)) {
+    sources.githubRows(key: rowCacheKey(captured, owner: owner)) {
       githubRows(owner: owner, context: searchContext)
     }
   }
