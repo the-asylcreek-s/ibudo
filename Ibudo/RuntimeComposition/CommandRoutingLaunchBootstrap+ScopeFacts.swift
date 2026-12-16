@@ -39,13 +39,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   private func localScopeFacts() -> PaletteScopeFacts {
     let opened = inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot()
-    let context = rootSearchContext(refreshedRemoteToolSearchContext(opened))
+    let captured = refreshedRemoteToolSearchContext(opened)
     var facts = PaletteScopeFacts(
       hasRepository: opened.repo != nil, hasFileSource: sourceIdentity().fileRootPath != nil)
     facts.hasSnippets = !snippets().isEmpty
     facts.hasSSHProfiles = !inputs.sshProfilesProvider().isEmpty
-    facts.hasTmux = remoteToolRows(context: context).contains(where: PaletteScopes.isTmuxRow)
-    facts.hasComments = !composerRows(context: context).isEmpty
+    // The rows the search just built; typing reuses them, so asking costs no new row building.
+    let rows = cachedNonFileRows(captured: captured, searchContext: rootSearchContext(captured))
+    facts.hasTmux = rows.contains(where: PaletteScopes.isTmuxRow)
+    facts.hasComments = rows.contains { $0.kind == .comment }
     return facts
   }
 
