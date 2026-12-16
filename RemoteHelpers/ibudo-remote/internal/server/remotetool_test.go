@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -180,4 +181,47 @@ func TestSilentIngressFloodReleasesCapacity(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestToolSnapshotRedeliveredAfterQueueDrains(t *testing.T) {
+	t.Parallel()
+	output := newGatedWriter()
+	writer := newOutboundScheduler(output)
+	defer writer.close()
+	for i := 0; i < maximumOutboundFramesPerChannel; i++ { // the first is held in the blocked write
+		if _, err := writer.enqueue(testOutboundFrame("fill-"+strconv.Itoa(i), protocol.RemoteToolChannel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bridge := &ingressBridge{writer: writer}
+	service := remotetool.New(bridge.enqueueRemoteToolSnapshot)
+	defer service.Close()
+	address := remotetool.SessionAddress{RemoteCapabilitySessionID: "session", PaneContentID: "pane", ConnectionGeneration: "generation"}
+	channel := "v1." + base64.RawURLEncoding.EncodeToString(make([]byte, 32)) + "." + base64.RawURLEncoding.EncodeToString(make([]byte, 16))
+	if err := service.Configure(remotetool.Configuration{Address: address, Channel: channel}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.RegisterOwned(remotetool.Request{Method: "tool.register", Address: remotetool.Address{SessionAddress: address, ToolKind: "nvim", ToolInstanceID: "editor", ToolGeneration: 1}, ProcessID: os.Getpid(), RPCPath: "/remote/nvim.sock"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(output.bytes(), []byte("tool-snapshot-")) {
+		t.Fatal("snapshot written past a full queue")
+	}
+	want, _ := service.Observation()
+	if len(want.Registrations) != 1 {
+		t.Fatalf("full queue dropped the registration: %+v", want)
+	}
+	close(output.release)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, line := range bytes.Split(output.bytes(), []byte{'\n'}) {
+			frame, err := protocol.DecodeFrameLine(append(line, '\n'), protocol.Primary)
+			var snapshot remotetool.Snapshot
+			if err == nil && strings.HasPrefix(frame.RequestID, "tool-snapshot-") && json.Unmarshal(frame.Payload, &snapshot) == nil && snapshot.Revision == want.Revision {
+				return
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("latest snapshot never delivered: %s", output.bytes())
 }

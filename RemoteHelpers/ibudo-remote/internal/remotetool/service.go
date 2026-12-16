@@ -73,13 +73,17 @@ type Service struct {
 	forwardOpen       func(Request) (any, error)
 	tmuxNotifications *tmuxNotifications
 	expiryTimer       *time.Timer
+	retryTimer        *time.Timer // redelivers lastSnapshot after the sink refused it
+	retryDelay        time.Duration
+	retryArmed        bool
+	pending           bool // the sink has not yet accepted lastSnapshot
 	foreground        foreground.Tracker
 	closeHooks        []func()
 	tmuxPaneHook      func(TmuxPane, bool)
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
-	return &Service{entries: map[string]*entry{}, generations: map[string]uint64{}, enqueue: enqueue, now: time.Now, done: make(chan struct{})}
+	return &Service{entries: map[string]*entry{}, generations: map[string]uint64{}, enqueue: enqueue, now: time.Now, retryDelay: defaultRetryDelay, done: make(chan struct{})}
 }
 
 // Foreground is where this service's pane foreground job is reported and where tool
@@ -144,6 +148,10 @@ func (s *Service) Close() {
 		s.mu.Lock()
 		s.configured = false
 		s.clearEntries()
+		s.pending = false
+		if s.retryTimer != nil {
+			s.retryTimer.Stop()
+		}
 		hooks := s.closeHooks
 		s.closeHooks = nil
 		s.mu.Unlock()
@@ -243,11 +251,62 @@ func (s *Service) publish() Snapshot {
 		return v.Registrations[i].RegistrationGeneration < v.Registrations[j].RegistrationGeneration
 	})
 	s.lastSnapshot = v
-	if s.enqueue != nil && !s.enqueue(v) {
-		s.clearEntries()
-	}
+	s.deliver()
 	s.scheduleExpiry()
 	return v
+}
+
+// defaultRetryDelay is how long a refused snapshot waits before the next delivery attempt.
+const defaultRetryDelay = 250 * time.Millisecond
+
+// deliver hands lastSnapshot to the sink. A refusal keeps the entries and retries the latest
+// snapshot until the sink accepts one, so the observer converges once its queue drains. Requires s.mu.
+func (s *Service) deliver() {
+	if s.enqueue == nil {
+		return
+	}
+	if s.enqueue(s.lastSnapshot) {
+		s.pending = false
+		s.retryArmed = false
+		if s.retryTimer != nil {
+			s.retryTimer.Stop()
+		}
+		return
+	}
+	s.pending = true
+	s.armRetry()
+}
+
+// armRetry schedules one redelivery unless one is already scheduled. Requires s.mu.
+func (s *Service) armRetry() {
+	select {
+	case <-s.done:
+		return
+	default:
+	}
+	if s.retryArmed {
+		return
+	}
+	s.retryArmed = true
+	if s.retryTimer == nil {
+		s.retryTimer = time.AfterFunc(s.retryDelay, s.redeliver)
+	} else {
+		s.retryTimer.Reset(s.retryDelay)
+	}
+}
+
+func (s *Service) redeliver() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retryArmed = false
+	select {
+	case <-s.done:
+		return
+	default:
+	}
+	if s.pending {
+		s.deliver()
+	}
 }
 func (s *Service) expire() {
 	changed := false
