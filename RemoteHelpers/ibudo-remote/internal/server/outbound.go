@@ -289,6 +289,14 @@ func (scheduler *outboundScheduler) write(data []byte) error {
 	defer scheduler.writeTimer.Stop()
 	select {
 	case err := <-scheduler.results:
+		// close() shuts the output, so a write it cut short reports the close, not the pipe.
+		select {
+		case <-scheduler.done:
+			if err != nil {
+				return errOutboundClosed
+			}
+		default:
+		}
 		return err
 	case <-scheduler.writeTimer.C:
 		scheduler.closeOutput()
