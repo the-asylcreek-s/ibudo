@@ -392,6 +392,17 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(finished, ["pane-1", "pane-1"])
   }
 
+  func testServerCommandsFinishedCounterReportsEachRiseButNotTheFirstObservation() throws {
+    var finished: [PaneContentID] = []
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      onCommandFinished: { finished.append($0) })
+
+    harness.coordinator.applyServerMetadata(.init(terminal: ["pane-1": .init(commandsFinished: 4)]))
+    XCTAssertEqual(finished, [])
+    harness.coordinator.applyServerMetadata(.init(terminal: ["pane-1": .init(commandsFinished: 6)]))
+    XCTAssertEqual(finished, ["pane-1"])
+  }
+
   func testHiddenWorkspaceTitleMetadataUpdatesOwnerWithoutVisibleSync() throws {
     let adapter = RecordingMetadataTerminalRuntimeAdapter()
     var visibleSyncs: [(WorkspaceTabID, PaneContentID)] = []
