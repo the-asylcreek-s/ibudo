@@ -47,8 +47,8 @@ func TestReadReportsNotificationsPerPane(t *testing.T) {
 		`%output %0 \033]9;before the snapshot\007`,
 		"%begin 1 1 1",
 		"c\t10\t/dev/ttys001\t0\t$0\t@0\t%0\t/tmp",
-		"p\t$0\t@0\t%0\tmain\tzsh\t0\t0\ttitle\t/tmp\t99\t/dev/ttys002\t1\t1",
-		"p\t$0\t@0\t%1\tmain\tzsh\t0\t1\ttitle\t/tmp\t98\t/dev/ttys003\t0\t1",
+		"p\t$0\t@0\t%0\tmain\tzsh\t0\t0\ttitle\t/tmp\t99\t/dev/ttys002\t1\t1\tzsh",
+		"p\t$0\t@0\t%1\tmain\tzsh\t0\t1\ttitle\t/tmp\t98\t/dev/ttys003\t0\t1\tzsh",
 		"%end 1 1 1",
 		`%output %0 \033]9;first\007`,
 		"%begin 1 2 0",
@@ -133,7 +133,7 @@ func TestNotificationOfNewPaneWaitsForSnapshot(t *testing.T) {
 	st := &stream{hub: NewHub(rec.events()), key: ServerKey{"/s", 1}, session: "$0"}
 	const client = "c\t10\t/dev/ttys001\t0\t$0\t@0\t%0\t/tmp"
 	pane := func(id string) string {
-		return "p\t$0\t@0\t" + id + "\tmain\tzsh\t0\t0\ttitle\t/tmp\t99\t/dev/ttys002\t1\t1"
+		return "p\t$0\t@0\t" + id + "\tmain\tzsh\t0\t0\ttitle\t/tmp\t99\t/dev/ttys002\t1\t1\tzsh"
 	}
 	st.read(strings.NewReader(strings.Join([]string{
 		"%begin 1 1 1", client, pane("%0"), "%end 1 1 1",
