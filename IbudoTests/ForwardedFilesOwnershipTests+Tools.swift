@@ -14,15 +14,15 @@ extension ForwardedFilesOwnershipTests {
     let (_, graph) = try await makeRuntime(
       owner: server, methods: ["tools.read", "tools.action"])
     graph.tools.pollInterval = .milliseconds(50)
-    await server.publishTools(hostToolSnapshot())
+    // The owner's terminal and its Neovim both sit in the searched folder, so the runtime's own
+    // file search root (Neovim's cwd first) is that folder and cannot replace the one this test sets.
+    let root = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    await server.publishTools(hostToolSnapshot(cwd: root.path))
     try await waitForFiles {
       graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools != nil
     }
 
-    // The owner's terminal starts in the searched folder, so the runtime's own file search root
-    // is that folder and cannot replace the one this test sets.
-    let root = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
     let rows = try Self.workspaceRows(reportedCWD: root.path)
     let info = try JSONDecoder().decode(ServerInfo.self, from: Data(
       #"{"hostname":"owner","home":"/repo","os":"darwin","methods":["tools.read","tools.action"],"directOwnerGUI":true,"serverOwnedStorage":true}"#.utf8))
