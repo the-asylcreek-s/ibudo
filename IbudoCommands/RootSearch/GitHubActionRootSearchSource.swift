@@ -77,7 +77,10 @@ public struct GitHubActionRootSearchSource: Sendable {
         == .available
       else { return nil }
       return RootSearchRow(
-        id: "\(idPrefix):\(target)", kind: .pullRequest,
+        // The target ID is new on every projection, so the row ID names the pull request instead.
+        id: "\(idPrefix):\(summary.id.repositoryID.host):\(summary.id.repositoryID.nameWithOwner):"
+          + "\(summary.id.number)",
+        kind: .pullRequest,
         title: "#\(summary.id.number) \(summary.title)", subtitle: "Pull request",
         category: "GitHub", typeLabel: RootSearchResultKind.pullRequest.typeLabel,
         actionID: action, context: .gitPanel,

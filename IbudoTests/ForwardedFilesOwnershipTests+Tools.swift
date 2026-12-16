@@ -306,7 +306,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(hostRequests, [])
   }
 
-  func testForwardedPaletteWaitsForIndexBeforeShowingMatchingBuffer() async throws {
+  func testForwardedPaletteKeepsOneRowForAnOpenFileWhileTheIndexLoads() async throws {
     let owner = try hostToolOwner()
     await owner.addFile("/repo/notes.txt")
     await owner.publishTools(hostToolSnapshot(buffers: ["/repo/tool-buffer.txt", "/repo/notes.txt"]))
@@ -316,11 +316,15 @@ extension ForwardedFilesOwnershipTests {
     let palette = local.commandPaletteController
     openFilesScope(local, graph: graph)
     palette.updateQuery("not")
-    XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
+    let buffer = palette.flatRows.filter { $0.title == "notes.txt" }
+    XCTAssertEqual(buffer.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
+    XCTAssertFalse(buffer.contains { $0.secondaryActions.contains { $0.actionID == "file_preview.open" } })
     await palette.waitForPendingSearchForTesting()
     let notes = palette.flatRows.filter { $0.title == "notes.txt" }
     XCTAssertEqual(notes.map(\.kind), [.file])
     XCTAssertEqual(notes.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
+    XCTAssertEqual(notes.map(\.id), buffer.map(\.id))
+    XCTAssertTrue(notes.allSatisfy { $0.secondaryActions.contains { $0.actionID == "file_preview.open" } })
   }
 
   func testForwardedOwnerFileOffersNeovimActionsAndDispatchesToHost() async throws {
@@ -559,12 +563,10 @@ extension ForwardedFilesOwnershipTests {
     let row = try XCTUnwrap(palette.selectedRow)
     XCTAssertEqual(palette.flatRows.map(\.title), ["notes.txt"])
     XCTAssertEqual(palette.flatRows.map(\.subtitle), [path])
-    XCTAssertEqual(row.primaryAction.title, "Open Preview")
+    XCTAssertEqual(row.primaryAction.payload?["open_mode"], .string("current_window"))
     XCTAssertEqual(
-      row.secondaryActions.compactMap { $0.payload?["open_mode"] },
-      [
-        .string("current_window"), .string("vertical_split"),
-      ])
+      row.secondaryActions.compactMap { $0.payload?["open_mode"] }, [.string("vertical_split")])
+    XCTAssertEqual(row.secondaryActions.last?.title, "Open Preview")
     palette.openActionList()
     palette.updateActionListQuery("Vertical Split")
     palette.runActionListSelected()
@@ -575,7 +577,9 @@ extension ForwardedFilesOwnershipTests {
     palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("notes")
     await palette.waitForPendingSearchForTesting()
-    palette.runSelected()
+    palette.openActionList()
+    palette.updateActionListQuery("Open Preview")
+    palette.runActionListSelected()
     let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
       .filePreviewContext?.location.remote
     XCTAssertEqual(preview?.path, path)

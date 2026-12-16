@@ -37,7 +37,7 @@ struct FileSearchRootSearchSourceSwiftPMTests {
 
     let row = try #require(source.rows(context: .empty).first)
 
-    expectEqual(row.id, "file:/workspace:Sources/App/View.swift")
+    expectEqual(row.id, "file:/workspace/Sources/App/View.swift")
     expectEqual(row.kind, .file)
     expectEqual(row.title, "View.swift")
     expectEqual(row.subtitle, "Sources/App/View.swift")
@@ -104,11 +104,11 @@ struct FileSearchRootSearchSourceSwiftPMTests {
     let files = PaletteScopes.scope(id: "files")
 
     expectEqual(Self.ids(engine.search("View", rows: rows, usage: [:], context: .empty, limit: 10, scope: files)), [
-      "file:/qqqzroot:Sources/App/View.swift"
+      "file:/qqqzroot/Sources/App/View.swift"
     ])
     expectEqual(
       Self.ids(engine.search("Sources", rows: rows, usage: [:], context: .empty, limit: 10, scope: files)),
-      ["file:/qqqzroot:Sources/App/View.swift"]
+      ["file:/qqqzroot/Sources/App/View.swift"]
     )
     expectEqual(
       Self.ids(engine.search("qqqzroot", rows: rows, usage: [:], context: .empty, limit: 10, scope: files)),

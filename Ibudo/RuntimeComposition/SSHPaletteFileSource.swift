@@ -225,17 +225,22 @@ enum SSHPaletteFileSource {
         "session_id": .string(target.remoteCapabilitySessionID ?? ""),
       ],
       enabled: true)
-    let actions: [RootSearchAction] =
-      nvimPayload.map { payload in
-        let actions = RemoteToolRootSearchSource.nvimOpenActions(
-          payload: payload.merging(["remote_path": .string(path)]) { _, path in path })
-        return [actions.primary] + Array(actions.splits.prefix(1))
-      } ?? []
+    // With nvim open, Enter opens the file there, as the buffer row of the same file does.
+    var primary = preview
+    var secondaries: [RootSearchAction] = []
+    if let nvimPayload {
+      let nvim = RemoteToolRootSearchSource.nvimOpenActions(
+        payload: nvimPayload.merging(["remote_path": .string(path)]) { _, path in path })
+      primary = nvim.primary
+      secondaries = Array(nvim.splits.prefix(1)) + [preview]
+    }
     let row = RootSearchRow(
-      id: "ssh-file:\(target.paneContentID.rawValue):\(path)", kind: .file, title: name,
+      id: RootSearchRow.fileRowID(path: path), kind: .file, title: name,
       subtitle: path,
       category: "Files", typeLabel: "File", actionID: nil,
-      primaryAction: preview, secondaryActions: actions)
+      primaryAction: primary, secondaryActions: secondaries,
+      // The ID this row had before rows were shared with nvim buffers, so its history carries over.
+      usageID: RootSearchRow.itemUsageID("ssh-file:\(target.paneContentID.rawValue):\(path)"))
     let match = RootSearchFuzzy.match(query: query.normalized, row: row)
     return row.scored(
       match?.score ?? 0, matchedRanges: match?.ranges ?? [],

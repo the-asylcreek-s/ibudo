@@ -93,8 +93,12 @@ public struct RemoteToolRootSearchSource: Sendable {
     let nvimActions = actionID == RemoteToolActions.openNvim
       ? Self.nvimOpenActions(payload: payload) : nil
     let kind: RootSearchResultKind = nvimActions == nil ? .action : .file
+    // A buffer is the open file's row, so it shares the ID of the file's indexed row.
+    let id =
+      nvimActions == nil
+      ? "remote-tool:\(registration.registrationID):\(suffix)" : RootSearchRow.fileRowID(path: suffix)
     return RootSearchRow(
-      id: "remote-tool:\(registration.registrationID):\(suffix)", kind: kind,
+      id: id, kind: kind,
       title: title, subtitle: subtitle, category: ActionCategory.terminal.rawValue,
       typeLabel: kind.typeLabel, actionID: nil, context: .terminalPane,
       primaryAction: nvimActions?.primary ?? RootSearchAction(

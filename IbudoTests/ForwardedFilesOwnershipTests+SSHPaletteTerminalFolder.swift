@@ -17,7 +17,8 @@ extension ForwardedFilesOwnershipTests {
   }
 
   private func publishTool(
-    _ kind: RemoteToolKind, cwd: String, to ssh: OwnerPaneService, runtime: IbudoRuntime
+    _ kind: RemoteToolKind, cwd: String, buffers: [String] = [], to ssh: OwnerPaneService,
+    runtime: IbudoRuntime
   ) async throws {
     let resource = OwnerPaneService.persistedResource(
       owner: ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch"))
@@ -29,7 +30,7 @@ extension ForwardedFilesOwnershipTests {
       registrationID: "fixture-\(kind)", registrationGeneration: 1, capabilityID: "\(kind)-capability",
       cwd: cwd,
       tmux: kind == .tmux ? .init(serverID: "51", sessionID: "$0", windowID: "@0", paneID: "%0") : nil,
-      capabilities: kind == .nvim ? ["nvim.open"] : ["tmux.select"])
+      capabilities: kind == .nvim ? ["nvim.open"] : ["tmux.select"], buffers: buffers)
     await ssh.publishTools(
       RemoteToolSnapshotEvent(address: session, revision: 1, registrations: [registration]))
     let source: TerminalContextCWDSource = kind == .nvim ? .nvimPlugin : .tmuxActivePane
@@ -85,5 +86,33 @@ extension ForwardedFilesOwnershipTests {
     await searchFiles("notes", in: palette, context: runtime.currentActionContextSnapshot())
 
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/nvim/notes.txt"])
+  }
+
+  /// The open buffer and the folder's search result of the same file are one row, so the
+  /// selection survives the index answering.
+  func testOwnerPaletteKeepsTheIDOfAnOpenBufferWhenItsFolderSearchAnswers() async throws {
+    let (ssh, runtime) = try await ownerWithFocusedSSHDiff()
+    focusTerminal(in: runtime)
+    try await publishTool(
+      .nvim, cwd: "/srv/nvim", buffers: ["/srv/nvim/notes.txt"], to: ssh, runtime: runtime)
+    let palette = runtime.commandPaletteController
+
+    palette.close()
+    palette.open(
+      context: runtime.currentActionContextSnapshot(), scope: PaletteScopes.scope(id: "files"))
+    palette.updateQuery("notes")
+    let buffer = palette.flatRows.filter { $0.primaryAction.actionID == RemoteToolActions.openNvim }
+    XCTAssertEqual(buffer.map(\.title), ["notes.txt"])
+    await palette.waitForPendingSearchForTesting()
+
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/nvim/notes.txt"])
+    XCTAssertEqual(palette.flatRows.map(\.id), buffer.map(\.id))
+    // Enter still opens the file in nvim, and the folder row keeps the usage it recorded before.
+    XCTAssertEqual(palette.flatRows.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
+    guard case .string(let pane)? = palette.flatRows.first?.secondaryActions.last?.payload?["pane_id"]
+    else { return XCTFail("The folder row lost its Open Preview action") }
+    XCTAssertEqual(
+      palette.flatRows.first?.usageID,
+      RootSearchRow.itemUsageID("ssh-file:\(pane):/srv/nvim/notes.txt"))
   }
 }

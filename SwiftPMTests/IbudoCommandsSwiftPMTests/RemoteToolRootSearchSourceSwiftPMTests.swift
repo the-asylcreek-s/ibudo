@@ -88,22 +88,34 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
     }
   }
 
-  @Test func fileResultsReplaceMatchingBuffersIncludingPrivateAlias() {
+  @Test func bufferAndIndexedRowOfOneFileShareAnIDThatSurvivesTheIndexAnswering() throws {
+    let context = context(targets: [], files: ["/private/tmp/repo/notes.txt"])
+    let buffers = RemoteToolRootSearchSource().rows(context: context)
+    let files = try Self.indexedRows(["/tmp/repo/notes.txt"], root: "/tmp/repo")
+    let filesScope = PaletteScopes.scope(id: "files")
+    func ids(_ rows: [RootSearchRow]) -> [String] {
+      RootSearchEngine().search(
+        "notes", rows: rows, usage: [:], context: context, limit: 10, scope: filesScope
+      ).sections.flatMap(\.rows).map(\.id)
+    }
+
+    let before = ids(buffers)
+    let after = ids(buffers + files)
+
+    #expect(before.count == 1)
+    #expect(after == before)
+    #expect(try #require(buffers.first).id == files[0].id)
+  }
+
+  @Test func fileResultsReplaceMatchingBuffersIncludingPrivateAlias() throws {
     let context = context(
       targets: [],
       files: [
         "/private/tmp/repo/notes.txt", "/tmp/repo/other-notes.txt", "/elsewhere/notes.txt",
       ])
     let buffers = RemoteToolRootSearchSource().rows(context: context)
-    let files = ["/tmp/repo/notes.txt", "/tmp/repo/other-notes.txt"].map { path in
-      RootSearchRow(
-        id: path, kind: .file, title: (path as NSString).lastPathComponent,
-        subtitle: path, category: "Files", typeLabel: "File", actionID: nil,
-        primaryAction: RootSearchAction(
-          title: "Open Preview", actionID: "file_preview.open", payload: ["path": .string(path)],
-          enabled: true),
-        secondaryActions: [])
-    }
+    let files = try Self.indexedRows(
+      ["/tmp/repo/notes.txt", "/tmp/repo/other-notes.txt"], root: "/tmp/repo")
     let rows = RootSearchEngine().search(
       "notes", rows: buffers + files, usage: [:], context: context, limit: 10,
       scope: PaletteScopes.scope(id: "files")
@@ -131,9 +143,19 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
       endpoint: .ssh(try SSHPaneLaunchIdentity(profile: other))
     )
     .rows(context: context(targets: [], files: ["/repo/main.swift"]))
-    #expect(initial.first?.id != reconnected.first?.id)
+    #expect(initial.first?.id == reconnected.first?.id)
     #expect(initial.first?.usageID == reconnected.first?.usageID)
     #expect(initial.first?.usageID != otherHost.first?.usageID)
+  }
+
+  private static func indexedRows(_ paths: [String], root: String) throws -> [RootSearchRow] {
+    let identity = try FileSearchRootIdentity(
+      workspaceID: "workspace", workspaceTabID: "tab", rootPath: root, sourcePaneContentID: "pane")
+    return FileSearchRootSearchSource(
+      root: identity,
+      records: try paths.map { try FileSearchRecord(rootPath: root, absolutePath: $0, kind: .file) },
+      forwardedNvimPayload: ["registration_id": .string("opaque-registration")]
+    ).rows(context: .empty)
   }
 
   private func context(

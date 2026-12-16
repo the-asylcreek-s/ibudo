@@ -7,13 +7,6 @@ import IbudoServices
 
 @MainActor
 extension CommandRoutingLaunchBootstrap.ControllerBuilder {
-  private func readyRows(
-    _ rows: [RootSearchRow], waitingForFiles: Bool
-  ) -> [RootSearchRow] {
-    guard waitingForFiles else { return rows }
-    return rows.filter { $0.primaryAction.actionID != RemoteToolActions.openNvim }
-  }
-
   static func githubRows(
     projection: GitFocusedRepoGitHubProjection, idPrefix: String, context: RootSearchContext,
     availability: @escaping @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability
@@ -33,13 +26,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let context = rootSearchContext(captured)
     let retained = searchSources.retainedCandidates(identity: owner.sourceIdentity())
     let files = owner.fileTabID(in: captured).flatMap { owner.currentFiles($0) }
-    let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles
-      && owner.hasFileSource(in: captured)
     let sections = RootSearchEngine().search(
       query,
-      rows: readyRows(
-        cachedNonFileRows(owner: owner, captured: captured, searchContext: context, sources: searchSources),
-        waitingForFiles: waitsForFiles)
+      rows: cachedNonFileRows(
+        owner: owner, captured: captured, searchContext: context, sources: searchSources)
         + searchSources.branchCandidates(
           for: CommandPaletteGitBranchInput.capture(store: owner.gitStore, context: captured),
           owner: owner.usageOwner)
@@ -131,7 +121,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let branchInput = CommandPaletteGitBranchInput.capture(store: owner.gitStore, context: captured)
     let searchesSSH = owner.searchesSSHFiles(in: captured)
     let fileTabID = owner.fileTabID(in: captured)
-    let waitsForFiles = !query.normalized.isEmpty && searchesFiles && owner.hasFileSource(in: captured)
     let nvimPayload = owner.tools?.nvimFilePayload(in: captured)
     let allowsViewerPaths = owner.allowsViewerPaths
     let sessionID = run.sessionID
@@ -144,7 +133,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     var fileSnapshot = fileTabID.flatMap(owner.currentFiles)
     // The palette searches again when the index moves; a search without a session gets no retry.
     let dropsMovedIndex = sessionID != nil
-    var filesCompleted = false
     var fileOutcome: FileSearchOutcome = searchesFiles ? .stale : .notRequested
     var fileMilliseconds = 0.0
     var rankMilliseconds = 0.0
@@ -211,7 +199,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           discard()
           return true
         }
-        filesCompleted = true
         fileSnapshot = files.snapshot
         fileOutcome = Self.fileOutcome(
           query: query, searchesSSH: searchesSSH, snapshot: files.snapshot)
@@ -219,8 +206,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         remoteFileSection = files.remoteSection
         fileMilliseconds = duration
       }
-      let rows = readyRows(ready, waitingForFiles: waitsForFiles && !filesCompleted)
-        + sources.branchCandidates(for: branchInput, owner: usageOwner) + github + sources.files
+      let rows = ready + sources.branchCandidates(for: branchInput, owner: usageOwner) + github + sources.files
       let rankStart = clock.now
       let sections = try? await CommandPaletteRootSearchEvaluator.rank(
         query, rows: rows, usage: usage, context: context, limit: 50,
