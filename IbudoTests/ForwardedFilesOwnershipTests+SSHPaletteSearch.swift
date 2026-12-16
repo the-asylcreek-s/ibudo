@@ -71,7 +71,7 @@ extension ForwardedFilesOwnershipTests {
   }
 
   /// The owner's own runtime with the SSH diff pane focused, like the viewer fixture above.
-  private func ownerWithFocusedSSHDiff() async throws -> (OwnerPaneService, IbudoRuntime) {
+  func ownerWithFocusedSSHDiff() async throws -> (OwnerPaneService, IbudoRuntime) {
     let (owner, ssh) = try sshGitOwner()
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
     await ssh.reportFileSearchCWD("/repo")
@@ -120,7 +120,7 @@ extension ForwardedFilesOwnershipTests {
     return (ssh, runtime)
   }
 
-  private func searchFiles(_ query: String, in palette: CommandPaletteController, context: ActionContextSnapshot)
+  func searchFiles(_ query: String, in palette: CommandPaletteController, context: ActionContextSnapshot)
     async
   {
     palette.close()
