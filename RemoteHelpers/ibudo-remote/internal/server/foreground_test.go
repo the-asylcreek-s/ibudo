@@ -175,7 +175,9 @@ func TestControlForegroundReportsTheRegisteredPaneForeground(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		got, response := foregroundOf()
-		if got.PID != 0 && got.PID != shellPID {
+		// Between fork and exec the job is still a bash child of the shell.
+		forking := filepath.Base(got.Executable) == "bash" && got.PPID == shellPID
+		if got.PID != 0 && got.PID != shellPID && !forking {
 			if filepath.Base(got.Executable) != "sleep" || got.PPID != shellPID {
 				t.Fatalf("foreground %s", response.Payload)
 			}
