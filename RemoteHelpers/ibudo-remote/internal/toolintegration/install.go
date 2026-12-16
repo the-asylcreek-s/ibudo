@@ -1,4 +1,4 @@
-// Package toolintegration installs the two bundled plugins at stable remote paths.
+// Package toolintegration installs the bundled plugin at stable remote paths.
 package toolintegration
 
 import (
@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -19,7 +20,10 @@ const maxContents = 2 << 20
 const maxFiles = 512
 
 var unavailable = errors.New("tool integrations unavailable")
-var names = []string{"ibudo.nvim", "ibudo-tmux"}
+var names = []string{"ibudo.nvim"}
+
+// legacy lists plugins earlier versions installed and this one no longer ships.
+var legacy = []string{"ibudo-tmux"}
 
 type File struct {
 	Path       string `json:"path"`
@@ -75,6 +79,7 @@ func install(input io.Reader, home string, debug bool) (result string, err error
 		return "", err
 	}
 	defer lock.Close() // flock is released even when the process exits unexpectedly.
+	removeLegacy(base, debug)
 	// Inspect all owned trees before recovery or replacement mutates any of them.
 	for _, name := range names {
 		for _, suffix := range []string{"", ".stage", ".backup"} {
@@ -131,6 +136,27 @@ func install(input io.Reader, home string, debug bool) (result string, err error
 	return "unchanged", nil
 }
 
+// removeLegacy deletes what earlier versions installed for the plugins in legacy: the tree, its
+// stage and backup, and for a production install the debug copy under dev. It runs with the
+// install lock held. A tree that is not ours to remove is left alone, and a failure does not
+// stop the install.
+func removeLegacy(base string, debug bool) {
+	roots := []string{base}
+	if !debug {
+		roots = append(roots, filepath.Join(base, "dev"))
+	}
+	for _, root := range roots {
+		for _, name := range legacy {
+			for _, suffix := range []string{"", ".stage", ".backup"} {
+				tree := treePath(root, name, suffix)
+				if inspectTree(tree) == nil {
+					_ = os.RemoveAll(tree)
+				}
+			}
+		}
+	}
+}
+
 func decode(input io.Reader) (Request, error) {
 	var request Request
 	data, err := io.ReadAll(io.LimitReader(input, maxInput+1))
@@ -142,13 +168,13 @@ func decode(input io.Reader) (Request, error) {
 	if err := decoder.Decode(&request); err != nil {
 		return request, unavailable
 	}
-	if decoder.Decode(new(any)) != io.EOF || len(request.Plugins) != 2 {
+	if decoder.Decode(new(any)) != io.EOF || len(request.Plugins) != len(names) {
 		return request, unavailable
 	}
 	seen := map[string]bool{}
 	count, size := 0, 0
 	for _, plugin := range request.Plugins {
-		if (plugin.Name != names[0] && plugin.Name != names[1]) || seen[plugin.Name] || len(plugin.Files) == 0 {
+		if !slices.Contains(names, plugin.Name) || seen[plugin.Name] || len(plugin.Files) == 0 {
 			return request, unavailable
 		}
 		seen[plugin.Name] = true

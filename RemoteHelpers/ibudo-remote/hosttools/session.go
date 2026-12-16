@@ -22,7 +22,6 @@ import (
 type Snapshot = remotetool.Snapshot
 type Registration = remotetool.Registration
 type Request = remotetool.Request
-type TmuxClient = remotetool.HostTmuxClient
 
 type Comment = remotetool.Comment
 
@@ -188,9 +187,11 @@ func (s *Session) Observation() (Snapshot, time.Time) {
 	return s.service.Observation()
 }
 
-func (s *Session) ObserveTmuxClients(tty string, observe func([]TmuxClient)) {
-	s.service.ObserveHostTmuxClients(tty, observe)
-}
+// TmuxObserver receives what the process's tmux hub sees on every session it watches.
+type TmuxObserver = remotetool.TmuxObserver
+
+// ObserveTmux adds o to the hub every pane's tmux discoverer shares, until stop runs.
+func ObserveTmux(o TmuxObserver) (stop func()) { return remotetool.ObserveTmux(o) }
 
 // AddForegroundDiscoverer registers d for this pane's foreground changes.
 func (s *Session) AddForegroundDiscoverer(d foreground.Discoverer) {

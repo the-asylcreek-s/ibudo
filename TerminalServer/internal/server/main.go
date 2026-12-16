@@ -230,6 +230,8 @@ type terminal struct {
 	probe                   *foregroundProbe // nil unless the owner serves host requests
 	toolsReady              chan struct{}
 	toolSlave               *os.File
+	toolTTY                 string // the owner PTY's slave device, where a tmux client of this terminal runs
+	tmuxRoutes              *tmuxNotifications
 	activityContext         activity.Context
 	protectedInput          sshProtectedInputGate
 	managed                 *managedTerminalReference
@@ -466,8 +468,6 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		tty := t.toolSlave.Name()
 		if err := tools.PublishTTY(tty, t.pid); err != nil && !errors.Is(err, net.ErrClosed) {
 			log.Printf("owner tool TTY discovery unavailable: %v", err)
-		} else if err == nil && s.host != nil {
-			tools.ObserveTmuxClients(tty, s.observeTerminalTmux(t))
 		}
 		t.toolSlave.Close()
 		close(t.toolsReady)
@@ -529,6 +529,9 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		t.tools = tools
 		t.toolsReady = make(chan struct{})
 		t.master, t.toolSlave, err = startOwnerToolPTY(t.cmd, winsize(r, cols, rows))
+		if err == nil {
+			t.toolTTY = t.toolSlave.Name()
+		}
 	} else {
 		t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
 	}
@@ -539,6 +542,8 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	if s.host != nil {
 		if tools != nil {
 			t.probe = newForegroundProbe(localForegroundRun(t.master, t.pid, tools))
+			s.observeTmux()
+			s.addTmuxTerminal(t)
 		} else if managed != nil {
 			t.probe = newForegroundProbe(s.sshForegroundRun(*managed))
 		}
@@ -647,6 +652,7 @@ func (s *server) read(t *terminal) {
 	})
 	t.cmd.Wait()
 	t.probe.close()
+	t.forgetTmux()
 	if t.tools != nil {
 		t.tools.Close()
 	}

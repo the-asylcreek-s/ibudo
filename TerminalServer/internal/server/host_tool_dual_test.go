@@ -179,18 +179,8 @@ func testOwnerAppNeovimRoutes(t *testing.T, nvim, scenario string) {
 		for tmuxRun("list-clients") == "" && time.Now().Before(deadline) {
 			time.Sleep(20 * time.Millisecond)
 		}
-		// Load the updated integration after attaching a new outer PTY to the old tmux server.
 		seed := tmuxRun("display-message", "-p", "-t", "old", "#{socket_path},#{pid},0")
 		pane := tmuxRun("display-message", "-p", "-t", "old", "#{pane_id}")
-		plugin := filepath.Join(home, ".ibudo", "integrations", "ibudo-tmux", "ibudo.tmux")
-		install := exec.Command(plugin)
-		install.Env = append(os.Environ(), "HOME="+home, "TMUX="+seed, "TMUX_PANE="+pane)
-		if output, err := install.CombinedOutput(); err != nil {
-			t.Fatalf("load tmux plugin: %v: %s", err, output)
-		}
-		if tmuxRun("show-options", "-gqv", "@ibudo-tmux-diagnostic") != "supported" {
-			t.Fatalf("tmux plugin did not load: %s", tmuxRun("show-options", "-gqv", "@ibudo-tmux-diagnostic"))
-		}
 		tmuxRun("set-option", "-sg", "escape-time", "0")
 		if _, err := os.Stat(filepath.Join(home, ".ibudo", "tool-routes")); !os.IsNotExist(err) {
 			t.Fatalf("dual route leaked into the legacy discovery directory: %v", err)
@@ -243,24 +233,15 @@ func testOwnerAppNeovimRoutes(t *testing.T, nvim, scenario string) {
 		}
 		t.Fatalf("server did not receive %s", file)
 	}
-	appAvailable := scenario != "app-unavailable"
+	// Inside tmux the app route used to be mediated by a tmux plugin that is gone; only the
+	// helper route is expected.
+	appAvailable := scenario != "app-unavailable" && !insideTmux
 	helperAvailable := scenario != "helper-unavailable" && scenario != "legacy-direct"
 	if appAvailable {
 		waitApp("tool_context.nvim.register", "", initial)
 	}
 	if helperAvailable {
 		waitTool(initial)
-	}
-	if insideTmux {
-		deadline := time.Now().Add(8 * time.Second)
-		for !slices.ContainsFunc(terminal.tools.Snapshot().Registrations, func(reg hosttools.Registration) bool {
-			return reg.Address.ToolKind == "tmux" && reg.IsCurrent
-		}) {
-			if time.Now().After(deadline) {
-				t.Fatal("tmux monitor did not register alongside the editor")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
 	}
 	c.send(t, request{Op: "input", Data: []byte("\x1b")})
 	time.Sleep(60 * time.Millisecond)

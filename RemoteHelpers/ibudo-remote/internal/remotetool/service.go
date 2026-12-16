@@ -54,8 +54,6 @@ type Service struct {
 	closeOnce         sync.Once
 	forwardComment    func(Request) (any, error)
 	forwardOpen       func(Request) (any, error)
-	hostTmuxTTY       string
-	observeTmux       func([]HostTmuxClient)
 	tmuxNotifications *tmuxNotifications
 	expiryTimer       *time.Timer
 	foreground        foreground.Tracker
@@ -128,8 +126,6 @@ func (s *Service) Close() {
 		s.mu.Lock()
 		s.configured = false
 		s.clearEntries()
-		s.publishHostTmuxClients()
-		s.publishTmuxNotifications()
 		hooks := s.closeHooks
 		s.closeHooks = nil
 		s.mu.Unlock()
@@ -204,8 +200,6 @@ func (s *Service) publish() Snapshot {
 	if s.enqueue != nil && !s.enqueue(v) {
 		s.clearEntries()
 	}
-	s.publishHostTmuxClients()
-	s.publishTmuxNotifications()
 	s.scheduleExpiry()
 	return v
 }

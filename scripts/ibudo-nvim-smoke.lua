@@ -502,7 +502,7 @@ local function run_recovery_state_machine_test()
   local controller = require("ibudo.recovery").new({
     tmux = "/private/tmp/tmux-test/default,43210,0",
     pane = "%3",
-    helper_path = "/plugin/bin/ibudo-tmux",
+    helper_path = "/plugin/bin/recovery-helper",
     decode = decode,
     run = run,
     defer = defer,
@@ -541,7 +541,7 @@ local function run_recovery_state_machine_test()
   assert_equal(committed.tmux_identity.tmux_pane, "%3", "recovery should keep inherited tmux pane identity")
   assert_equal(committed.tmux_identity.pane_tty, "/dev/ttys777", "recovery should keep validated pane proof")
   assert_true(
-    vim.deep_equal(argv_calls[1], { "/plugin/bin/ibudo-tmux", "identity", "--pane", "%3" }),
+    vim.deep_equal(argv_calls[1], { "/plugin/bin/recovery-helper", "identity", "--pane", "%3" }),
     "binding query must use argv"
   )
   assert_equal(argv_calls[2][1], "tmux", "pane ownership probe must use argv")
@@ -571,7 +571,7 @@ local function run_recovery_rejection_and_cancellation_test()
     local controller = require("ibudo.recovery").new({
       tmux = "/private/tmp/tmux-test/default,43210,0",
       pane = "%3",
-      helper_path = "/plugin/bin/ibudo-tmux",
+      helper_path = "/plugin/bin/recovery-helper",
       decode = decode,
       run = function(_, callback)
         vim.schedule(function()
@@ -605,7 +605,7 @@ local function run_recovery_rejection_and_cancellation_test()
   local mismatched_probe = require("ibudo.recovery").new({
     tmux = "/private/tmp/tmux-test/default,43210,0",
     pane = "%3",
-    helper_path = "/plugin/bin/ibudo-tmux",
+    helper_path = "/plugin/bin/recovery-helper",
     decode = decode,
     run = function(_, callback)
       probe_invocation = probe_invocation + 1
@@ -636,7 +636,7 @@ local function run_recovery_rejection_and_cancellation_test()
   local hanging = require("ibudo.recovery").new({
     tmux = "/private/tmp/tmux-test/default,43210,0",
     pane = "%3",
-    helper_path = "/plugin/bin/ibudo-tmux",
+    helper_path = "/plugin/bin/recovery-helper",
     decode = decode,
     run = function()
       return {
@@ -659,7 +659,7 @@ local function run_recovery_rejection_and_cancellation_test()
   local waiting = require("ibudo.recovery").new({
     tmux = "/private/tmp/tmux-test/default,43210,0",
     pane = "%3",
-    helper_path = "/plugin/bin/ibudo-tmux",
+    helper_path = "/plugin/bin/recovery-helper",
     decode = decode,
     run = function(_, callback)
       invocation = invocation + 1
@@ -689,7 +689,7 @@ local function run_recovery_rejection_and_cancellation_test()
 
   local outside_tmux = require("ibudo.recovery").new({
     pane = nil,
-    helper_path = "/plugin/bin/ibudo-tmux",
+    helper_path = "/plugin/bin/recovery-helper",
     decode = decode,
     handshake = function() end,
     commit = function() end,
@@ -700,7 +700,7 @@ local function run_recovery_rejection_and_cancellation_test()
   local untrusted_reason = require("ibudo.recovery").new({
     tmux = "/private/tmp/tmux-test/default,43210,0",
     pane = "%3",
-    helper_path = "/plugin/bin/ibudo-tmux",
+    helper_path = "/plugin/bin/recovery-helper",
     decode = decode,
     run = function()
       untrusted_reason_runs = untrusted_reason_runs + 1

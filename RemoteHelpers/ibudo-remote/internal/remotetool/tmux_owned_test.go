@@ -1,9 +1,6 @@
 package remotetool
 
 import (
-	"net"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 )
@@ -122,32 +119,6 @@ func TestTmuxAnchorFollowsTheOwnedEntry(t *testing.T) {
 	s.Unregister(reg.RegistrationID)
 	if _, _, ok := s.TmuxAnchor(ownedClientTTY); ok {
 		t.Fatal("anchor outlived the entry")
-	}
-}
-
-func TestOwnedTmuxIsVisibleToHostObservers(t *testing.T) {
-	t.Parallel()
-	s, base := fixture(t)
-	dir, err := os.MkdirTemp("/tmp", "ibt-own-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { listener.Close() })
-	var seen atomic.Value
-	s.ObserveHostTmuxClients(ownedClientTTY, func(clients []HostTmuxClient) { seen.Store(clients) })
-	r := tmuxRequest(base, "owned", 1)
-	r.SocketPath = filepath.Join(dir, "s")
-	if _, err := s.RegisterOwned(r, nil); err != nil {
-		t.Fatal(err)
-	}
-	want := HostTmuxClient{SocketPath: r.SocketPath, ServerPID: 4242, SessionID: "$1", TTY: ownedClientTTY}
-	if clients, _ := seen.Load().([]HostTmuxClient); len(clients) != 1 || clients[0] != want {
-		t.Fatalf("host clients %+v, want [%+v]", clients, want)
 	}
 }
 

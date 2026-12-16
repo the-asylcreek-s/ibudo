@@ -50,7 +50,7 @@ func TestHostDefaultsInstallsToolIntegrations(t *testing.T) {
 
 	attach(source)
 	before := make(map[string]fs.FileInfo)
-	for _, plugin := range []string{"ibudo.nvim/lua/ibudo/init.lua", "ibudo-tmux/ibudo.tmux"} {
+	for _, plugin := range []string{"ibudo.nvim/lua/ibudo/init.lua"} {
 		path := filepath.Join(home, ".ibudo", "integrations", plugin)
 		info, err := os.Stat(path)
 		if err != nil {
@@ -112,7 +112,7 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 				command := sshprofile.ShellQuote(nvim) + " -u NONE --cmd " + sshprofile.ShellQuote("set runtimepath^="+plugin) +
 					" -c 'lua require(\"ibudo\").setup()' -- " + sshprofile.ShellQuote(file)
 				if insideTmux {
-					socketFile, err := os.CreateTemp("/tmp", "ibudo-tmux-test-")
+					socketFile, err := os.CreateTemp("/tmp", "ibudo-host-tmux-test-")
 					if err != nil {
 						t.Fatal(err)
 					}

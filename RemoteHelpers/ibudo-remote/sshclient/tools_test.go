@@ -28,7 +28,7 @@ func TestToolIntegrationPayloadRejectsSymlinksAndOversizedContents(t *testing.T)
 	t.Parallel()
 	for _, symlink := range []bool{true, false} {
 		root := t.TempDir()
-		for _, name := range []string{"ibudo.nvim", "ibudo-tmux"} {
+		for _, name := range []string{"ibudo.nvim"} {
 			if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
 				t.Fatal(err)
 			}

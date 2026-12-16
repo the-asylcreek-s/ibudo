@@ -231,13 +231,6 @@ func run(arguments []string) error {
 		}
 		return remotetool.PublishTTYRoute(home, os.Getenv("IBUDO_REMOTE_TOOL_CHANNEL"), arguments[1], pid)
 	}
-	if len(arguments) == 3 && arguments[0] == "internal-tmux-monitor" {
-		home, err := remotecwd.UserHome()
-		if err != nil {
-			return err
-		}
-		return remotetool.MonitorTmux(home, arguments[1], arguments[2])
-	}
 	if len(arguments) == 1 && arguments[0] == "internal-tool-channel-file" {
 		home, err := remotecwd.UserHome()
 		if err != nil {

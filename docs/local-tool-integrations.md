@@ -1,7 +1,7 @@
 # Local Tool Integrations
 
-Ibudo installs its bundled Neovim and tmux integrations into stable local paths
-when the application launches.
+Ibudo installs its bundled Neovim integration into a stable local path when the
+application launches. tmux needs no integration; see [tmux](#tmux).
 
 ## Release
 
@@ -9,7 +9,6 @@ when the application launches.
 
 ```text
 ~/.ibudo/integrations/ibudo.nvim
-~/.ibudo/integrations/ibudo-tmux
 ```
 
 Example Neovim configuration:
@@ -22,12 +21,19 @@ Example Neovim configuration:
 }
 ```
 
-Example tmux configuration:
+## tmux
 
-```tmux
-set -g @ibudo-tmux-enabled on
-run-shell -b "$HOME/.ibudo/integrations/ibudo-tmux/ibudo.tmux"
-```
+No tmux configuration is needed. Ibudo finds a tmux client by watching each pane's
+foreground process, locally, in forwarded workspaces and over SSH, and follows it
+with one control-mode client per tmux session. Run ordinary `tmux`.
+
+tmux 3.2 or newer is required: Ibudo runs tmux with `-N`, attaches control clients
+with the `ignore-size` flag and subscribes with `refresh-client -B`, all added in 3.2.
+
+Earlier versions asked for `run-shell … ibudo.tmux` in `tmux.conf`. A line left
+over from then only prints an error when tmux starts, and can be removed.
+Installations from those versions keep an unused `ibudo-tmux` folder under
+`~/.ibudo/integrations`; remote hosts have it removed on the next connection.
 
 ## Debug
 
@@ -35,17 +41,12 @@ run-shell -b "$HOME/.ibudo/integrations/ibudo-tmux/ibudo.tmux"
 
 ```text
 ~/.ibudo/integrations/dev/ibudo.nvim
-~/.ibudo/integrations/dev/ibudo-tmux
 ```
 
-Use these paths only while developing an integration:
+Use this path only while developing the integration:
 
 ```lua
 dir = vim.fn.expand("~/.ibudo/integrations/dev/ibudo.nvim")
-```
-
-```tmux
-run-shell -b "$HOME/.ibudo/integrations/dev/ibudo-tmux/ibudo.tmux"
 ```
 
 ## Local control discovery
@@ -62,39 +63,39 @@ channel. Matching trees are left untouched. Changed trees are staged, verified,
 and replaced without creating version directories. Stale files from the previous
 installed copy are removed.
 
-Ibudo does not edit user configuration, reload Neovim or tmux, or change tmux
-runtime state. A newly built or installed application must launch once before its
+Ibudo does not edit user configuration, reload Neovim, or change tmux runtime
+state. A newly built or installed application must launch once before its
 channel is available.
 
 ## Remote SSH tools
 
 Each managed SSH connection installs or refreshes the bundled canonical plugins on
-the remote host before starting remote services:
+the remote host before starting remote services, and removes the `ibudo-tmux`
+plugin earlier versions installed:
 
 ```text
 ~/.ibudo/integrations/ibudo.nvim
-~/.ibudo/integrations/ibudo-tmux
 ```
 
-These paths are the same on Linux and macOS and contain no version component.
-Both Ibudo and IbudoDebug use these canonical remote paths. The connecting app's
+This path is the same on Linux and macOS and contains no version component.
+Both Ibudo and IbudoDebug use this canonical remote path. The connecting app's
 bundled files determine their contents; local release/debug isolation is unchanged.
 The helper compares file contents and executable permissions, reuses matching trees,
 and replaces changed trees while removing stale files. Concurrent installations
 are serialized, and an interrupted replacement is recovered on the next attempt.
 
-Configure Neovim and tmux once using the release-path examples above. Ibudo deploys
-the files but does not edit tool configuration or reload running tools. Start a new
-tool or explicitly reload its configuration after an update. A reconnect also
+Configure Neovim once using the release-path example above. Ibudo deploys the files
+but does not edit tool configuration or reload running tools. Start a new Neovim or
+reload its configuration after an update. A reconnect also
 retries a failed installation. Plugin installation failures appear in SSH startup
 details and do not prevent the terminal or remote file services from working.
 
 Managed SSH sessions activate shell integration through their session launcher.
 They do not require manual shell startup sourcing or SSH `AcceptEnv` changes.
 
-Run ordinary `tmux` and `nvim`. The tmux plugin starts remote context publication
-from its existing hooks. The Neovim plugin selects the remote bridge automatically;
-no alternate tool launch command is required.
+Run ordinary `tmux` and `nvim`. The remote helper finds tmux from the pane's
+foreground process. The Neovim plugin selects the remote bridge automatically; no
+alternate tool launch command is required.
 
 Load the Neovim plugin for remote sessions too. A plugin-manager condition that
 requires `IBUDO_SOCKET_PATH` prevents loading over SSH, where the remote bridge

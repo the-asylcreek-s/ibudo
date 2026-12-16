@@ -17,8 +17,10 @@ import (
 
 func fixture() Request {
 	return Request{Plugins: []Plugin{
-		{Name: "ibudo.nvim", Files: []File{{Path: "lua/ibudo/init.lua", Contents: []byte("return {}")}}},
-		{Name: "ibudo-tmux", Files: []File{{Path: "ibudo.tmux", Contents: []byte("#!/bin/sh\n"), Executable: true}}},
+		{Name: "ibudo.nvim", Files: []File{
+			{Path: "lua/ibudo/init.lua", Contents: []byte("return {}")},
+			{Path: "bin/tool", Contents: []byte("#!/bin/sh\n"), Executable: true},
+		}},
 	}}
 }
 func runInstall(t *testing.T, home string, request Request) (string, error) {
@@ -41,7 +43,7 @@ func TestInstallReuseUpdate(t *testing.T) {
 	request := fixture()
 	requireInstall(t, home, request, "installed")
 	base := filepath.Join(home, ".ibudo", "integrations")
-	script := filepath.Join(base, "ibudo-tmux", "ibudo.tmux")
+	script := filepath.Join(base, "ibudo.nvim", "bin", "tool")
 	before, _ := os.Stat(script)
 	if before.Mode().Perm()&0100 == 0 {
 		t.Fatal("script not executable")
@@ -59,7 +61,7 @@ func TestInstallReuseUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireInstall(t, home, request, "unchanged")
-	stale := filepath.Join(base, "ibudo-tmux", "stale")
+	stale := filepath.Join(base, "ibudo.nvim", "stale")
 	if err := os.WriteFile(stale, []byte("old"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +69,7 @@ func TestInstallReuseUpdate(t *testing.T) {
 	if err := os.Mkdir(unrelated, 0755); err != nil {
 		t.Fatal(err)
 	}
-	request.Plugins[1].Files[0].Executable = false
+	request.Plugins[0].Files[1].Executable = false
 	request.Plugins[0].Files[0].Contents = []byte("return {updated=true}")
 	requireInstall(t, home, request, "installed")
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
@@ -87,7 +89,7 @@ func TestInvalidRequestsDoNotMutate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			request := fixture()
-			request.Plugins[1].Files[0].Path = name
+			request.Plugins[0].Files[1].Path = name
 			if _, err := runInstall(t, home, request); err == nil {
 				t.Fatal("accepted invalid path")
 			}
@@ -97,8 +99,9 @@ func TestInvalidRequestsDoNotMutate(t *testing.T) {
 		})
 	}
 	for _, modify := range []func(*Request){
-		func(r *Request) { r.Plugins[1].Name = r.Plugins[0].Name },
-		func(r *Request) { r.Plugins[1].Files = nil },
+		func(r *Request) { r.Plugins = append(r.Plugins, r.Plugins[0]) },
+		func(r *Request) { r.Plugins[0].Name = "ibudo-tmux" },
+		func(r *Request) { r.Plugins[0].Files = nil },
 		func(r *Request) { r.Plugins[0].Files = append(r.Plugins[0].Files, r.Plugins[0].Files[0]) },
 		func(r *Request) { r.Plugins[0].Files = append(r.Plugins[0].Files, File{Path: "lua"}) },
 		func(r *Request) { r.Plugins[0].Files[0].Contents = make([]byte, maxContents+1) },
@@ -145,7 +148,7 @@ func TestRejectUnsafeDestinations(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			home := t.TempDir()
 			requireInstall(t, home, fixture(), "installed")
-			target := filepath.Join(home, ".ibudo/integrations/ibudo-tmux/ibudo.tmux")
+			target := filepath.Join(home, ".ibudo/integrations/ibudo.nvim/bin/tool")
 			switch kind {
 			case "writable":
 				if err := os.Chmod(target, 0777); err != nil {
@@ -286,4 +289,88 @@ func TestLockReleasedAfterProcessDeath(t *testing.T) {
 		t.Fatal(err)
 	}
 	lock.Close()
+}
+
+// Versions that shipped ibudo-tmux left it behind; an install removes it, and only what is ours.
+func TestInstallRemovesLegacyIntegrations(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		t.Run("debug="+strconv.FormatBool(debug), func(t *testing.T) {
+			home := t.TempDir()
+			base := filepath.Join(home, ".ibudo", "integrations")
+			root := base
+			if debug {
+				root = filepath.Join(base, "dev")
+			}
+			write := func(name string) {
+				t.Helper()
+				if err := os.MkdirAll(name, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(name, "ibudo.tmux"), []byte("old"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			legacyTrees := []string{
+				filepath.Join(root, "ibudo-tmux"), filepath.Join(root, ".ibudo-tmux.stage"), filepath.Join(root, ".ibudo-tmux.backup"),
+			}
+			if !debug {
+				legacyTrees = append(legacyTrees, filepath.Join(base, "dev", "ibudo-tmux"))
+			}
+			for _, tree := range legacyTrees {
+				write(tree)
+			}
+			keep := filepath.Join(base, "dev", "other")
+			write(keep)
+
+			data, err := json.Marshal(fixture())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result, err := install(bytes.NewReader(data), home, debug); err != nil || result != "installed" {
+				t.Fatalf("install: %q %v", result, err)
+			}
+			for _, tree := range legacyTrees {
+				if _, err := os.Lstat(tree); !os.IsNotExist(err) {
+					t.Errorf("legacy tree remains: %s", tree)
+				}
+			}
+			if _, err := os.Stat(keep); err != nil {
+				t.Error("unrelated tree removed")
+			}
+			if _, err := os.Stat(filepath.Join(root, "ibudo.nvim", "lua", "ibudo", "init.lua")); err != nil {
+				t.Error("plugin not installed")
+			}
+		})
+	}
+}
+
+func TestInstallLeavesLegacyPathsItDoesNotOwn(t *testing.T) {
+	home := t.TempDir()
+	outside := t.TempDir()
+	precious := filepath.Join(outside, "precious")
+	if err := os.WriteFile(precious, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	requireInstall(t, home, fixture(), "installed")
+	base := filepath.Join(home, ".ibudo", "integrations")
+	link := filepath.Join(base, "ibudo-tmux")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	writable := filepath.Join(base, ".ibudo-tmux.stage")
+	if err := os.Mkdir(writable, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(writable, 0777); err != nil {
+		t.Fatal(err)
+	}
+	requireInstall(t, home, fixture(), "unchanged")
+	if _, err := os.Stat(precious); err != nil {
+		t.Fatal("followed a symlink out of the integrations root")
+	}
+	for _, kept := range []string{link, writable} {
+		if _, err := os.Lstat(kept); err != nil {
+			t.Errorf("removed a path that is not ours: %s", kept)
+		}
+	}
 }
