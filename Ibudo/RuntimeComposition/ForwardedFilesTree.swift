@@ -429,7 +429,6 @@ final class ForwardedFilesTree {
     let status: FileSearchIndexStatus
     let mirror: FileSearchMirror
     let revision: Int
-    var searchFailed: Bool { status.isSearchFailure }
   }
 
   /// Asks for the root's index and returns what is searchable now. It waits for a scan only when
@@ -438,14 +437,20 @@ final class ForwardedFilesTree {
   func index(
     for tabID: WorkspaceTabID, paletteSessionID: Int? = nil, retryingFailedScan: Bool = false
   ) async -> SearchIndex? {
-    guard !Task.isCancelled, graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
-      let target, target.workspaceTabID == tabID, target.remoteContext == nil
-    else { return nil }
+    guard currentIndex(for: tabID) != nil else { return nil }
     let generation = searchGeneration
     let rebuild = requestedRootIndex().request(
       paletteSessionID: paletteSessionID, retryingFailed: retryingFailedScan)
     if let rebuild, searchRevision == 0 || retryingFailedScan { await rebuild.value }
-    guard !Task.isCancelled, generation == searchGeneration else { return nil }
+    guard generation == searchGeneration else { return nil }
+    return currentIndex(for: tabID)
+  }
+
+  /// What `index(for:)` would return right now, without asking for a scan or waiting for one.
+  func currentIndex(for tabID: WorkspaceTabID) -> SearchIndex? {
+    guard !Task.isCancelled, graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
+      let target, target.workspaceTabID == tabID, target.remoteContext == nil
+    else { return nil }
     return SearchIndex(
       root: searchRoot, status: searchStatus, mirror: searchMirror, revision: searchRevision)
   }
@@ -645,21 +650,4 @@ extension ForwardedFilesTree: FileSearchIndexHost {
   func startRebuild() -> Task<Void, Never>? { startOwnerScan(markingStale: false) }
 
   func rebuildStale() -> Task<Void, Never>? { startOwnerScan(markingStale: true) }
-}
-
-extension FileSearchIndexStatus {
-  /// The owner scan did not produce an index to search.
-  var isSearchFailure: Bool {
-    switch self {
-    case .failed, .unavailable: true
-    default: false
-    }
-  }
-
-  fileprivate var completedSummary: FileSearchIndexSummary? {
-    switch self {
-    case .ready(let summary), .limited(let summary), .stale(let summary): summary
-    default: nil
-    }
-  }
 }

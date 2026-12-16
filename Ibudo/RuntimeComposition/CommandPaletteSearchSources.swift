@@ -142,4 +142,6 @@ enum CommandPaletteSourceCompletion: Sendable {
 struct CommandPaletteFileSearchResult: Sendable {
   var rows: [RootSearchRow] = []
   var remoteSection: RootSearchSection?
+  /// The index the rows were ranked from, to check it is still the one the owner holds.
+  var snapshot: PaletteFileSnapshot?
 }

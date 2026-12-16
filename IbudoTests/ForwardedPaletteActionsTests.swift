@@ -98,6 +98,63 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(adapter.pastes.map(\.text), ["body"])
   }
 
+  func testForwardedTypingReusesTheCachedNonFileRows() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      snippetTitle: "Owner snippet")
+    let (viewer, graph) = try await makeRuntime(owner: owner, methods: Self.snippetEditMethods)
+    try await waitForFiles { graph.panels.snippets.snippets.map(\.title) == ["Owner snippet"] }
+    try await assertTypingReusesCachedRows(viewer, graph)
+  }
+
+  func testForwardedSSHTypingReusesTheCachedNonFileRows() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, snippetTitle: "Owner snippet")
+    await ssh.reportFileSearchCWD("/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: Self.snippetEditMethods.union(Self.fileMethods)
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == "/repo"
+        && graph.panels.snippets.snippets.map(\.title) == ["Owner snippet"]
+    }
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    XCTAssertEqual(graph.actionContext().selectedPane?.kind, .sshTerminal)
+    try await assertTypingReusesCachedRows(viewer, graph)
+  }
+
+  private static let snippetEditMethods = ForwardedWorkspacePanels.snippetsMethods
+    .union(ForwardedWorkspacePanels.snippetReadMethods).union(["snippets.update"])
+
+  /// Typing is not a source refresh: a snippet renamed on the owner shows once the palette refreshes.
+  private func assertTypingReusesCachedRows(
+    _ viewer: IbudoRuntime, _ graph: ForwardedWorkspaceGraph
+  ) async throws {
+    func snippetTitles(_ palette: CommandPaletteController) -> [String] {
+      palette.flatRows.filter { $0.kind == .snippet }.map(\.title)
+    }
+    let palette = await openForwardedPalette(viewer, query: "Own")
+    XCTAssertEqual(snippetTitles(palette), ["Owner snippet"])
+
+    let rename = ActionRequest(
+      id: "snippet.update",
+      payload: [
+        "snippet_id": .string("same-snippet"), "title": .string("Owner renamed"),
+        "body": .string("body"),
+      ])
+    guard case .succeeded = try await graph.dispatchAsync(rename, context: graph.actionContext())
+    else { return XCTFail("Could not rename the owner snippet") }
+    try await waitForFiles { graph.panels.snippets.snippets.map(\.title) == ["Owner renamed"] }
+
+    palette.updateQuery("Owne")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(snippetTitles(palette), ["Owner snippet"])
+    palette.refreshResultsIfOpen()
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(snippetTitles(palette), ["Owner renamed"])
+  }
+
   func testRemotePaletteCopiesAndEditsOwnerSnippets() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],

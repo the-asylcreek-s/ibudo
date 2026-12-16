@@ -38,6 +38,9 @@ final class RemoteServersRuntime {
     ForwardedWorkspaceGraph, ActionRequest, ActionContextSnapshot
   ) -> (@MainActor () -> Void)? = { _, _, _ in nil }
 
+  /// Called for each graph as it loads, before it is displayed: the palette follows its sources.
+  var bindPalette: @MainActor (ForwardedWorkspaceGraph) -> Void = { _ in }
+
   typealias ActionTarget = WorkspaceServices
   @TaskLocal nonisolated static var actionTarget: ActionTarget?
 
@@ -763,6 +766,7 @@ final class RemoteServersRuntime {
           guard let self, let graph else { return false }
           return activeGraph === graph && isCurrent(graph)
         }
+        bindPalette(graph)
         entries[row.id]?.graph = graph
         entries[row.id]?.status = .connected
         if pendingDisplayedServerID == row.installationID {

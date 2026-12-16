@@ -312,15 +312,10 @@ extension CommandRoutingLaunchBootstrap {
     func makeController() -> CommandPaletteController {
       let controller = CommandPaletteController(
         searchRows: { query in
-          let runtime = inputs.runtimeReference.runtime
-          let snapshot: ActionContextSnapshot
-          switch runtime?.workspaceServices ?? .local {
-          case .local: return readySections(query)
-          case .forwarded(let graph): return forwardedReadySections(query, graph: graph)
-          case .unavailable:
-            snapshot = runtime?.activeActionContext(focusedWindowID: "main-window")
-              ?? ActionContextSnapshot()
-          }
+          if let owner = paletteOwner() { return readySections(owner: owner, query) }
+          let snapshot =
+            inputs.runtimeReference.runtime?.activeActionContext(focusedWindowID: "main-window")
+            ?? ActionContextSnapshot()
           let context = rootSearchContext(snapshot)
           return RootSearchEngine().search(
             query,
@@ -330,29 +325,19 @@ extension CommandRoutingLaunchBootstrap {
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in
-          switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
-          case .local: await searchRowsAsync(query, trigger: trigger, publish: publish)
-          case .forwarded(let graph): await forwardedSearch(query, graph: graph, publish: publish)
-          case .unavailable: break
+          if let owner = paletteOwner() {
+            await search(
+              owner: owner, query, scope: activeScope,
+              run: PaletteSearchRun(
+                sources: searchSources, branchCache: branchCache,
+                sessionID: inputs.controllerReference.controller?.searchSessionID,
+                trigger: trigger, rootContext: { rootSearchContext($0) }),
+              publish: publish)
           }
         },
         searchSourceIdentity: {
-          if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
-            // A queued Enter must not carry over to results from another directory.
-            guard case .forwarded(let graph) = runtime.workspaceServices else {
-              return runtime.paletteWorkspaceIdentity
-            }
-            let ssh = graph.files.sshPaletteFolder(in: graph.actionContext())
-            return AnyHashable([
-              runtime.paletteWorkspaceIdentity, AnyHashable(graph.files.tree.rootPath),
-              AnyHashable(graph.actionContext().repo?.repositoryID),
-              AnyHashable(ssh?.root), AnyHashable(ssh?.target.paneContentID),
-              AnyHashable(ssh?.target.remoteCapabilitySessionID),
-              AnyHashable(ssh?.target.remoteConnectionGeneration),
-              AnyHashable(ssh?.origin?.paneID),
-            ])
-          }
-          return sourceIdentity()
+          paletteOwner()?.controllerSourceIdentity()
+            ?? inputs.runtimeReference.runtime?.paletteWorkspaceIdentity
         },
         searchTrace: recordSearchPublication,
         dispatchWithConfirmation: { request, context, confirmation in
@@ -459,6 +444,7 @@ extension CommandRoutingLaunchBootstrap {
           openedForwardedPane.target = nil
           return
         }
+        graph.tools.reconcile()
         let context = graph.actionContext()
         if let tab = context.workspaceTab?.id, let pane = context.selectedOrCurrentPane?.id {
           openedForwardedPane.target = (tab, pane)
