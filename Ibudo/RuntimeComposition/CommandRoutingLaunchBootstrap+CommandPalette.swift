@@ -313,14 +313,12 @@ extension CommandRoutingLaunchBootstrap {
       let controller = CommandPaletteController(
         searchRows: { query in
           let runtime = inputs.runtimeReference.runtime
-          let snapshot: ActionContextSnapshot
-          switch runtime?.workspaceServices ?? .local {
-          case .local: return readySections(query)
-          case .forwarded(let graph): return forwardedReadySections(query, graph: graph)
-          case .unavailable:
-            snapshot = runtime?.activeActionContext(focusedWindowID: "main-window")
-              ?? ActionContextSnapshot()
+          if let owner = paletteOwner() { return readySections(owner: owner, query) }
+          if case .forwarded(let graph) = runtime?.workspaceServices {
+            return forwardedReadySections(query, graph: graph)
           }
+          let snapshot =
+            runtime?.activeActionContext(focusedWindowID: "main-window") ?? ActionContextSnapshot()
           let context = rootSearchContext(snapshot)
           return RootSearchEngine().search(
             query,
@@ -330,10 +328,16 @@ extension CommandRoutingLaunchBootstrap {
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in
-          switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
-          case .local: await searchRowsAsync(query, trigger: trigger, publish: publish)
-          case .forwarded(let graph): await forwardedSearch(query, graph: graph, publish: publish)
-          case .unavailable: break
+          if let owner = paletteOwner() {
+            await search(
+              owner: owner, query, scope: activeScope,
+              run: PaletteSearchRun(
+                sources: searchSources, branchCache: branchCache,
+                sessionID: inputs.controllerReference.controller?.searchSessionID,
+                trigger: trigger, rootContext: { rootSearchContext($0) }),
+              publish: publish)
+          } else if case .forwarded(let graph) = inputs.runtimeReference.runtime?.workspaceServices {
+            await forwardedSearch(query, graph: graph, publish: publish)
           }
         },
         searchSourceIdentity: {
@@ -352,7 +356,7 @@ extension CommandRoutingLaunchBootstrap {
               AnyHashable(ssh?.origin?.paneID),
             ])
           }
-          return sourceIdentity()
+          return paletteOwner()?.controllerSourceIdentity()
         },
         searchTrace: recordSearchPublication,
         dispatchWithConfirmation: { request, context, confirmation in

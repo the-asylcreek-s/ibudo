@@ -269,18 +269,17 @@ extension SSHFileSearchIndexStore {
 @MainActor
 extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func searchSSHFiles(
-    _ query: RootSearchQuery, context: ActionContextSnapshot
-  ) async -> CommandPaletteFileSearchResult {
+    _ query: RootSearchQuery, context: ActionContextSnapshot, paletteSessionID: Int?
+  ) async -> RootSearchSection? {
     let builder = self
-    let sessionID = inputs.controllerReference.controller?.searchSessionID
-    let section = await SSHPaletteFileSource.search(
+    return await SSHPaletteFileSource.search(
       query, folder: sshPaletteFolder(in: context),
       nvimPayload: SSHPaletteFileSource.localNvimPayload(in: context),
-      warmsBeforeTyping: sessionID != nil
+      warmsBeforeTyping: paletteSessionID != nil
     ) { folder in
       guard let runtime = inputs.runtimeReference.runtime else { return nil }
       return sshIndexes.request(
-        folder, paletteSessionID: sessionID, registry: runtime.terminalRuntimeRegistry
+        folder, paletteSessionID: paletteSessionID, registry: runtime.terminalRuntimeRegistry
       ) { [weak runtime, builder] in
         guard let runtime, runtime.workspaceServices.isLocal else { return nil }
         let current = runtime.currentActionContextSnapshot(focusedWindowID: context.focusedWindowID)
@@ -291,7 +290,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         return runtime.focusTransitionCoordinator.transitionRevision
       }
     }
-    return CommandPaletteFileSearchResult(remoteSection: section)
   }
 
   /// The remote folder the focused pane searches: an SSH terminal's own, or the root of the

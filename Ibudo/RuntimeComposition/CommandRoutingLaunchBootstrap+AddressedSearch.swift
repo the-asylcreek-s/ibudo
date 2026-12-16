@@ -13,8 +13,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       capturedActionContext: captured,
       activeContexts: ActionContextDeriver.paletteContexts(for: captured),
       paletteOpen: false)
-    let ready = nonFileRows(searchContext: context)
-    let github = githubRows(capturedContext: captured, searchContext: context)
+    let owner = LocalPaletteOwner(builder: self)
+    let ready = nonFileRows(owner: owner, context: context)
+    let github = githubRows(owner: owner, context: context)
     let usage = inputs.usageScoreCache.scores
     let branchInput = CommandPaletteGitBranchInput.capture(
       runtime: inputs.runtimeReference.runtime, context: captured)
