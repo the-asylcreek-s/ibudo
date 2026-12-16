@@ -193,7 +193,11 @@ func (s *server) setSSHFallbackCWD(ref managedTerminalReference, helper *sshHelp
 		c.snapshot.Helper == nil || c.snapshot.Helper.State != "ready" || c.snapshot.Helper.FallbackCWD == cwd {
 		return
 	}
-	c.snapshot.Helper.FallbackCWD = cwd
+	// Readers copy the connection snapshot and follow Helper outside s.mu, so replace it, never
+	// write through it.
+	helperSnapshot := *c.snapshot.Helper
+	helperSnapshot.FallbackCWD = cwd
+	c.snapshot.Helper = &helperSnapshot
 	if s.host != nil {
 		s.host.invalidate(hostapi.DomainSSHConnections)
 	}
