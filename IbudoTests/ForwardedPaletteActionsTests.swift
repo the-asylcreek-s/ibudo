@@ -454,6 +454,30 @@ extension ForwardedFilesOwnershipTests {
     ])
   }
 
+  func testRemotePaletteClosesThePaneFocusedWhenItOpened() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true)))
+    ])
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let tab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
+    let channel = RecordingCommandChannel.install(on: graph.sessionWriter)
+    XCTAssertEqual(
+      graph.claimFocus("files-terminal", in: tab),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    let palette = await openForwardedPalette(viewer, query: "Close Pane")
+    XCTAssertEqual(
+      graph.claimFocus("other-terminal", in: tab),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+
+    let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == "pane.close" })
+    palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
+    await palette.waitForPendingDispatchForTesting()
+
+    let closes = channel.sent.filter { $0.operation == "pane.close" }
+    XCTAssertEqual(closes.map { $0.arguments["paneID"] }, ["files-terminal"])
+  }
+
   func testRemotePaletteCopiesSelectedBrowserURL() async throws {
     let owner = FilesOwnerFixture(replies: [
       .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),

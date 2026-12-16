@@ -267,6 +267,12 @@ extension CommandRoutingLaunchBootstrap {
     let focusTraceRecorder: FocusTransitionTraceRecorder
   }
 
+  /// The owner pane focused when the palette opened, so `pane.close` still closes it after focus moves.
+  @MainActor
+  final class OpenedForwardedPane {
+    var target: (tab: WorkspaceTabID, pane: PaneContentID)?
+  }
+
   @MainActor
   struct ControllerBuilder {
     let inputs: CommandPaletteControllerInputs
@@ -274,6 +280,7 @@ extension CommandRoutingLaunchBootstrap {
     let actionSource: ActionRootSearchSource
     let branchCache = CommandPaletteGitBranchCache()
     let searchSources = CommandPaletteSearchSources()
+    let openedForwardedPane = OpenedForwardedPane()
     let sshIndexes = SSHFileSearchIndexStore()
 
     init(
@@ -441,21 +448,32 @@ extension CommandRoutingLaunchBootstrap {
       controller.scopeFacts = { scopeFacts() }
       controller.scopeChanged = { scopeChanged($0) }
       controller.prepareDispatchRequest = captureForwardedPaneCloseTarget
+      let openedForwardedPane = openedForwardedPane
+      controller.didOpen = {
+        guard case .forwarded(let graph) = dispatchTarget() else {
+          openedForwardedPane.target = nil
+          return
+        }
+        let context = graph.actionContext()
+        if let tab = context.workspaceTab?.id, let pane = context.selectedOrCurrentPane?.id {
+          openedForwardedPane.target = (tab, pane)
+        } else {
+          openedForwardedPane.target = nil
+        }
+      }
       return controller
     }
 
     private func captureForwardedPaneCloseTarget(_ request: ActionRequest) -> ActionRequest {
       guard inputs.registry.canonicalID(for: request.id) == "pane.close",
-        case .forwarded(let graph) = dispatchTarget()
-      else { return request }
-      let context = graph.actionContext()
-      guard let tabID = context.workspaceTab?.id, let paneID = context.selectedOrCurrentPane?.id
+        case .forwarded = dispatchTarget(),
+        let target = openedForwardedPane.target
       else { return request }
 
-      // The palette's focus context is window-only. Keep the owner target in the request.
+      // The palette's focus context is window-only. Keep the owner target from open in the request.
       var payload = request.payload
-      payload["workspace_tab_id"] = payload["workspace_tab_id"] ?? .string(tabID.rawValue)
-      payload["pane_id"] = payload["pane_id"] ?? .string(paneID.rawValue)
+      payload["workspace_tab_id"] = payload["workspace_tab_id"] ?? .string(target.tab.rawValue)
+      payload["pane_id"] = payload["pane_id"] ?? .string(target.pane.rawValue)
       return ActionRequest(id: request.id, payload: payload)
     }
 
