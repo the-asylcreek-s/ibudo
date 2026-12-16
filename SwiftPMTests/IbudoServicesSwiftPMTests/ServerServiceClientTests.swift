@@ -101,17 +101,21 @@ final class ServerServiceClientTests: XCTestCase {
         inspectWaitPayload: { payload in
           XCTAssertEqual(payload["domains"] as? [String], ["tools"])
           XCTAssertEqual(payload["toolsAfter"] as? UInt64, 7)
+          XCTAssertEqual(payload["toolsTerminalID"] as? String, "pane")
         },
         change: { $0["result"] = ["toolsRevision": 7] })
-    ).waitForToolsChange(after: cursor, toolsAfter: 7)
+    ).waitForToolsChange(after: cursor, toolsAfter: 7, terminalID: "pane")
     XCTAssertEqual(reply.toolsRevision, 7)
     let oldServer = try await ServerServiceClient(
       transport: Stub(change: { $0["result"] = [:] })
-    ).waitForToolsChange(after: cursor, toolsAfter: 7)
+    ).waitForToolsChange(after: cursor, toolsAfter: 7, terminalID: "pane")
     XCTAssertNil(oldServer.toolsRevision, "A server that does not report it leaves the caller to read")
     _ = try await ServerServiceClient(
       transport: Stub(
-        inspectWaitPayload: { XCTAssertNil($0["toolsAfter"]) }, change: { $0["result"] = [:] })
+        inspectWaitPayload: {
+          XCTAssertNil($0["toolsAfter"])
+          XCTAssertNil($0["toolsTerminalID"])
+        }, change: { $0["result"] = [:] })
     ).waitForChanges(after: cursor, domains: [.session])
   }
 

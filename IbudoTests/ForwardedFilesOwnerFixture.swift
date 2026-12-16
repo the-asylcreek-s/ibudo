@@ -36,6 +36,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
   private(set) var toolsRevision: UInt64 = 0
   private(set) var toolsWaitCount = 0
+  private(set) var toolsWaitTerminalIDs: [String] = []
   private var toolsWaitTimeouts = 0
   private var toolReadsDisconnected = false
   private(set) var failedToolReads = 0
@@ -200,6 +201,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
       payload["domains"] as? [String] == ["tools"]
     {
       toolsWaitCount += 1
+      toolsWaitTerminalIDs.append(payload["toolsTerminalID"] as? String ?? "")
       let after = (payload["toolsAfter"] as? UInt64)
         ?? (payload["toolsAfter"] as? Int).map(UInt64.init) ?? 0
       if toolsRevision <= after, toolsWaitTimeouts > 0 {

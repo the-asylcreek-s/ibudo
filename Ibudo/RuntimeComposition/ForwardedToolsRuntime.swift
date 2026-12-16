@@ -62,6 +62,7 @@ final class ForwardedToolsRuntime {
   private struct ToolsWake: Sendable {
     let cursor: ServerChangeCursor
     let revision: UInt64
+    let terminalID: String
   }
 
   /// What the read loop does after one read.
@@ -387,10 +388,10 @@ final class ForwardedToolsRuntime {
     while !Task.isCancelled {
       guard
         let reply = try? await client.waitForToolsChange(
-          after: wake.cursor, toolsAfter: wake.revision)
+          after: wake.cursor, toolsAfter: wake.revision, terminalID: wake.terminalID)
       else { return false }
       if reply.toolsRevision != wake.revision { return true }
-      wake = ToolsWake(cursor: reply.cursor, revision: wake.revision)
+      wake = ToolsWake(cursor: reply.cursor, revision: wake.revision, terminalID: wake.terminalID)
     }
     return false
   }
@@ -456,7 +457,9 @@ final class ForwardedToolsRuntime {
       method: "tools.read", payload: ReadRequest(terminalID: paneID.rawValue),
       identity: identity, returning: Read.self)
     let read = result.value
-    let wake = read.toolsRevision.map { ToolsWake(cursor: result.cursor, revision: $0) }
+    let wake = read.toolsRevision.map {
+      ToolsWake(cursor: result.cursor, revision: $0, terminalID: paneID.rawValue)
+    }
     if read.terminalID == paneID.rawValue && read.state == "unavailable" {
       return (nil, wake)
     }
