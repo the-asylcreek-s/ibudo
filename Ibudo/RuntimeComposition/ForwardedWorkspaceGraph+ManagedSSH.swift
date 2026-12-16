@@ -36,6 +36,7 @@ extension ForwardedWorkspaceGraph {
       guard let self else { return }
       updateSSHPane(paneID) { $0.updateSSHTerminalRemoteCapability(snapshot, for: paneID) }
       sshFileAndGitContextChanged(paneID)
+      sshSearchContextChanged(paneID)
     }
     terminalRuntimeRegistry.bindSSHRemoteCWDTransitionHandler { [weak self] paneID, snapshot, fallback in
       guard let self else { return }
@@ -44,9 +45,7 @@ extension ForwardedWorkspaceGraph {
       }
       guard isDisplayed else { return }
       sshFileAndGitContextChanged(paneID)
-      if workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID {
-        files.onSSHSearchContextChanged?()
-      }
+      sshSearchContextChanged(paneID)
     }
     terminalBootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
       service: service, registry: terminalRuntimeRegistry, workspaceStore: { [workspaceStore] in
@@ -144,6 +143,14 @@ extension ForwardedWorkspaceGraph {
     else { return }
     files.reconcile()
     git?.scheduleReconcile()
+  }
+
+  /// Only the selected pane decides what the palette searches.
+  private func sshSearchContextChanged(_ paneID: PaneContentID) {
+    guard isDisplayed,
+      workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID
+    else { return }
+    files.onSSHSearchContextChanged?()
   }
 
   private func updateSSHPane(_ paneID: PaneContentID, _ update: (WorkspaceTabStore) -> Bool) {

@@ -23,7 +23,7 @@ public struct RootSearchEngine: Sendable {
     // A palette scope ranks only its own rows, so other rows cannot crowd out the limit.
     // Indexed files live in the Files scope; mixed into the root list they outrank commands on any
     // name match. Open nvim buffers stay, they are not index results.
-    let rows = Self.removingDuplicateBuffers(
+    let rows = Self.mergingDuplicateBuffers(
       scope.map { scope in rows.filter(scope.accepts) }
         ?? rows.filter { !Self.isIndexedFileRow($0) },
       matching: normalizedQuery, separatelyRankedFiles: scope == nil ? [] : separatelyRankedFiles)
@@ -57,26 +57,26 @@ public struct RootSearchEngine: Sendable {
       sections: matches.isEmpty ? [] : [RootSearchSection(title: "Results", rows: Array(matches))])
   }
 
-  private static func removingDuplicateBuffers(
+  private static func mergingDuplicateBuffers(
     _ rows: [RootSearchRow], matching query: String, separatelyRankedFiles: [RootSearchRow]
   ) -> [RootSearchRow] {
-    guard rows.contains(where: { $0.primaryAction.actionID == RemoteToolActions.openNvim })
-    else { return rows }
+    guard rows.contains(where: isBufferRow) else { return rows }
 
-    let filePaths = Set(
-      rows.compactMap { row -> String? in
-        guard let path = fileResultPath(row),
-          query.isEmpty || RootSearchFuzzy.match(query: query, row: row) != nil
-        else { return nil }
-        return path
-      }
-    ).union(separatelyRankedFiles.compactMap(fileResultPath))
-    return rows.filter { row in
-      guard row.primaryAction.actionID == RemoteToolActions.openNvim, !isIndexedFileRow(row),
-        case .string(let path) = row.primaryAction.payload?["remote_path"]
-      else { return true }
-      return !filePaths.contains(comparablePath(path))
+    // A buffer and the indexed row of its file share an ID; the indexed row has the file actions.
+    let indexedIDs = Set(
+      rows.filter { row in
+        isIndexedFileRow(row) && (query.isEmpty || RootSearchFuzzy.match(query: query, row: row) != nil)
+      }.map(\.id))
+    // A separately ranked row takes the buffer's place, so the open file keeps its section.
+    let separateRows = Dictionary(separatelyRankedFiles.map { ($0.id, $0) }) { first, _ in first }
+    return rows.compactMap { row in
+      guard isBufferRow(row) else { return row }
+      return indexedIDs.contains(row.id) ? nil : separateRows[row.id] ?? row
     }
+  }
+
+  private static func isBufferRow(_ row: RootSearchRow) -> Bool {
+    row.primaryAction.actionID == RemoteToolActions.openNvim && !isIndexedFileRow(row)
   }
 
   public static func isIndexedFileRow(_ row: RootSearchRow) -> Bool {
@@ -89,14 +89,7 @@ public struct RootSearchEngine: Sendable {
       case .string(let path) = row.primaryAction.payload?["path"] ?? preview?.payload?["path"],
       path.hasPrefix("/")
     else { return nil }
-    return comparablePath(path)
-  }
-
-  private static func comparablePath(_ path: String) -> String {
-    // These macOS aliases may exist only on the owner. Compare without consulting the viewer's disk.
-    let aliases = ["/private/tmp", "/private/var", "/private/etc"]
-    guard aliases.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { return path }
-    return String(path.dropFirst("/private".count))
+    return path
   }
 
   private func emptyQuerySections(

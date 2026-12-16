@@ -17,6 +17,8 @@ struct CommandPaletteRootSearchSnapshot: Sendable {
   var separatelyRankedFiles: [RootSearchRow] = []
   /// The active palette scope; nil searches everything.
   var scope: PaletteScope?
+  /// `CommandPaletteOwner.usageOwner`: file usage in `usage` is keyed under it.
+  var usageOwner: String?
 }
 
 struct CommandPaletteRootSearchEvaluation: Sendable {
@@ -90,10 +92,12 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
     // Include used files before truncation, even when alphabetical candidates fill the query limit.
     var records: [FileSearchRecord] = []
     // Usage is small and the index is huge, so look up the used paths instead of building an ID per record.
-    let usedPaths = Self.usedFileRelativePaths(snapshot.usage, rootPath: root.rootPath)
+    let usedPaths = Self.usedFileRelativePaths(
+      snapshot.usage, rootPath: root.rootPath, owner: snapshot.usageOwner)
     for record in try await mirror.searchableFiles(atRelativePaths: usedPaths) {
-      guard record.rootPath == root.rootPath,
-        (snapshot.usage[FileSearchRootSearchSource.usageID(for: record)] ?? 0) > 0,
+      let usageID = RootSearchRow.scopedUsageID(
+        FileSearchRootSearchSource.usageID(for: record), toOwner: snapshot.usageOwner)
+      guard record.rootPath == root.rootPath, (snapshot.usage[usageID] ?? 0) > 0,
         snapshot.query.normalized.isEmpty
           || FileSearchPolicy.score(record: record, prepared: preparedQuery) > 0
       else { continue }
@@ -106,22 +110,26 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
       records += result.results.map(\.record).filter { !used.contains($0.id) }
     }
     try Task.checkCancellation()
-    let rows = FileSearchRootSearchSource(
+    // Unranked: every caller ranks these together with the other rows.
+    return FileSearchRootSearchSource(
       root: root, records: records, limit: records.count,
       allowsViewerPaths: snapshot.allowsViewerPaths, forwardedNvimPayload: snapshot.forwardedNvimPayload)
-      .rows(context: snapshot.context)
-    return RootSearchEngine().search(
-      snapshot.query, rows: rows, usage: snapshot.usage, context: snapshot.context,
-      limit: FileSearchPolicy.defaultQueryLimit, scope: snapshot.scope
-    ).sections.flatMap(\.rows)
+      .rows(context: snapshot.context).scopingUsage(toOwner: snapshot.usageOwner)
   }
 
   /// Relative paths of used files under `rootPath`, read from the length-prefixed usage IDs.
   /// A hit is still confirmed against the exact ID, so a malformed entry can only be skipped.
-  static func usedFileRelativePaths(_ usage: [ActionID: Int], rootPath: String) -> Set<String> {
+  static func usedFileRelativePaths(
+    _ usage: [ActionID: Int], rootPath: String, owner: String? = nil
+  ) -> Set<String> {
     var paths: Set<String> = []
     for (id, score) in usage where score > 0 {
-      let components = itemUsageComponents(id.rawValue)
+      var unscoped = id
+      if let owner {
+        guard let inner = RootSearchRow.unscopedUsageID(id, fromOwner: owner) else { continue }
+        unscoped = inner
+      }
+      let components = itemUsageComponents(unscoped.rawValue)
       if components.count == 3, components[0] == "file", components[1] == rootPath { paths.insert(components[2]) }
     }
     return paths

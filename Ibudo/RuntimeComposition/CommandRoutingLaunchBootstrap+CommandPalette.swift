@@ -76,6 +76,7 @@ extension CommandRoutingLaunchBootstrap {
       delayMilliseconds: (dependencies.inputs.core.configuration?.config ?? .defaults).keymap
         .paletteNumberHintDelayMilliseconds)
     controller.hasPendingSearchSource = builder.hasPendingFileIndex
+    controller.expectsSlowSearchSource = builder.expectsSlowSearchSource
     dependencies.foundation.controllerReference.controller = controller
     dependencies.foundation.usageScoreCache.onScoresChanged = { [weak controller] in
       controller?.refreshResultsIfOpen()
@@ -91,7 +92,8 @@ extension CommandRoutingLaunchBootstrap {
     GitBranchPaletteObservation(
       controller: controller,
       runtimeReference: runtimeReference,
-      gitSource: { builder.gitScopeSource() }
+      gitSource: { builder.gitScopeSource() },
+      retryScopeLoad: { builder.retryScopeLoadIfNeeded() }
     ).start()
     FileSearchPaletteObservation(
       controller: controller,
@@ -144,27 +146,29 @@ extension CommandRoutingLaunchBootstrap {
     scope: PaletteScope? = nil,
     inputs: RuntimeLaunchShellActionInputs
   ) -> ActionDispatchResult {
-    if shouldPreflightCwdSensitiveContext(
+    let preflight = shouldPreflightCwdSensitiveContext(
       context,
       needsCwdSensitiveContextPreflight: inputs.needsCwdSensitiveContextPreflight
-    ) {
-      runOnMainActor {
-        let owner = inputs.workspaceServicesIdentity()
-        Task { @MainActor in
-          let context = await inputs.cwdSensitiveContext(context)
-          guard inputs.workspaceServicesIdentity() == owner else { return }
-          let span = inputs.runtimeTraceRecorder.startSpan(
-            name: "palette.open", category: .action, attributes: contextAttributes(for: context))
-          inputs.controllerReference.controller?.open(context: context, scope: scope)
-          span.finish(status: .succeeded)
-        }
+    )
+    let span = inputs.runtimeTraceRecorder.startSpan(
+      name: "palette.open", category: .action, attributes: contextAttributes(for: context))
+    runOnMainActor {
+      guard let controller = inputs.controllerReference.controller else { return }
+      let previousSession = controller.searchSessionID
+      controller.open(context: context, scope: scope)
+      let session = controller.searchSessionID
+      guard preflight, session != previousSession else { return }
+      // The palette opens at once; the resolved cwd swaps in if it arrives while this session is open.
+      let owner = inputs.workspaceServicesIdentity()
+      Task { @MainActor in
+        let refreshed = await inputs.cwdSensitiveContext(context)
+        guard inputs.workspaceServicesIdentity() == owner, controller.isOpen,
+          controller.searchSessionID == session, refreshed != controller.openedContext
+        else { return }
+        controller.refreshResultsIfOpen(replacingContext: refreshed)
       }
-    } else {
-      let span = inputs.runtimeTraceRecorder.startSpan(
-        name: "palette.open", category: .action, attributes: contextAttributes(for: context))
-      runOnMainActor { inputs.controllerReference.controller?.open(context: context, scope: scope) }
-      span.finish(status: .succeeded)
     }
+    span.finish(status: .succeeded)
     return .succeeded(ActionDispatchReceipt(actionID: scope?.actionID ?? "command_palette.open"))
   }
 
@@ -267,6 +271,12 @@ extension CommandRoutingLaunchBootstrap {
     let focusTraceRecorder: FocusTransitionTraceRecorder
   }
 
+  /// The owner pane focused when the palette opened, so `pane.close` still closes it after focus moves.
+  @MainActor
+  final class OpenedForwardedPane {
+    var target: (tab: WorkspaceTabID, pane: PaneContentID)?
+  }
+
   @MainActor
   struct ControllerBuilder {
     let inputs: CommandPaletteControllerInputs
@@ -274,6 +284,8 @@ extension CommandRoutingLaunchBootstrap {
     let actionSource: ActionRootSearchSource
     let branchCache = CommandPaletteGitBranchCache()
     let searchSources = CommandPaletteSearchSources()
+    let openedForwardedPane = OpenedForwardedPane()
+    let scopeLoads = PaletteScopeLoadState()
     let sshIndexes = SSHFileSearchIndexStore()
 
     init(
@@ -294,21 +306,18 @@ extension CommandRoutingLaunchBootstrap {
       )
       // A followed SSH folder changed: the open palette ranks again, with no keystroke.
       let reference = inputs.controllerReference
-      sshIndexes.onIndexChanged = { [weak reference] in reference?.controller?.refreshResultsIfOpen() }
+      sshIndexes.onIndexChanged = { [weak reference] in
+        reference?.controller?.refreshResultsIfOpenKeepingRows()
+      }
     }
 
     func makeController() -> CommandPaletteController {
       let controller = CommandPaletteController(
         searchRows: { query in
-          let runtime = inputs.runtimeReference.runtime
-          let snapshot: ActionContextSnapshot
-          switch runtime?.workspaceServices ?? .local {
-          case .local: return readySections(query)
-          case .forwarded(let graph): return forwardedReadySections(query, graph: graph)
-          case .unavailable:
-            snapshot = runtime?.activeActionContext(focusedWindowID: "main-window")
-              ?? ActionContextSnapshot()
-          }
+          if let owner = paletteOwner() { return readySections(owner: owner, query) }
+          let snapshot =
+            inputs.runtimeReference.runtime?.activeActionContext(focusedWindowID: "main-window")
+            ?? ActionContextSnapshot()
           let context = rootSearchContext(snapshot)
           return RootSearchEngine().search(
             query,
@@ -318,29 +327,19 @@ extension CommandRoutingLaunchBootstrap {
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in
-          switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
-          case .local: await searchRowsAsync(query, trigger: trigger, publish: publish)
-          case .forwarded(let graph): await forwardedSearch(query, graph: graph, publish: publish)
-          case .unavailable: break
+          if let owner = paletteOwner() {
+            await search(
+              owner: owner, query, scope: activeScope,
+              run: PaletteSearchRun(
+                sources: searchSources, branchCache: branchCache,
+                sessionID: inputs.controllerReference.controller?.searchSessionID,
+                trigger: trigger, rootContext: { rootSearchContext($0) }),
+              publish: publish)
           }
         },
         searchSourceIdentity: {
-          if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
-            // A queued Enter must not carry over to results from another directory.
-            guard case .forwarded(let graph) = runtime.workspaceServices else {
-              return runtime.paletteWorkspaceIdentity
-            }
-            let ssh = graph.files.sshPaletteFolder(in: graph.actionContext())
-            return AnyHashable([
-              runtime.paletteWorkspaceIdentity, AnyHashable(graph.files.tree.rootPath),
-              AnyHashable(graph.actionContext().repo?.repositoryID),
-              AnyHashable(ssh?.root), AnyHashable(ssh?.target.paneContentID),
-              AnyHashable(ssh?.target.remoteCapabilitySessionID),
-              AnyHashable(ssh?.target.remoteConnectionGeneration),
-              AnyHashable(ssh?.origin?.paneID),
-            ])
-          }
-          return sourceIdentity()
+          paletteOwner()?.controllerSourceIdentity()
+            ?? inputs.runtimeReference.runtime?.paletteWorkspaceIdentity
         },
         searchTrace: recordSearchPublication,
         dispatchWithConfirmation: { request, context, confirmation in
@@ -429,7 +428,8 @@ extension CommandRoutingLaunchBootstrap {
           trace.commandRoutingRuntime.announceSSHSecretInsertion(message)
         },
         recordUsage: { actionID in
-          if !inputs.registry.contains(id: actionID) {
+          // Owner-scoped item usage is kept per server; anything else is only this Mac's own.
+          if !inputs.registry.contains(id: actionID), !RootSearchRow.isOwnerScopedUsageID(actionID) {
             guard let runtime = inputs.runtimeReference.runtime,
               inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
             else { return }
@@ -441,21 +441,33 @@ extension CommandRoutingLaunchBootstrap {
       controller.scopeFacts = { scopeFacts() }
       controller.scopeChanged = { scopeChanged($0) }
       controller.prepareDispatchRequest = captureForwardedPaneCloseTarget
+      let openedForwardedPane = openedForwardedPane
+      controller.didOpen = {
+        guard case .forwarded(let graph) = dispatchTarget() else {
+          openedForwardedPane.target = nil
+          return
+        }
+        graph.tools.reconcile()
+        let context = graph.actionContext()
+        if let tab = context.workspaceTab?.id, let pane = context.selectedOrCurrentPane?.id {
+          openedForwardedPane.target = (tab, pane)
+        } else {
+          openedForwardedPane.target = nil
+        }
+      }
       return controller
     }
 
     private func captureForwardedPaneCloseTarget(_ request: ActionRequest) -> ActionRequest {
       guard inputs.registry.canonicalID(for: request.id) == "pane.close",
-        case .forwarded(let graph) = dispatchTarget()
-      else { return request }
-      let context = graph.actionContext()
-      guard let tabID = context.workspaceTab?.id, let paneID = context.selectedOrCurrentPane?.id
+        case .forwarded = dispatchTarget(),
+        let target = openedForwardedPane.target
       else { return request }
 
-      // The palette's focus context is window-only. Keep the owner target in the request.
+      // The palette's focus context is window-only. Keep the owner target from open in the request.
       var payload = request.payload
-      payload["workspace_tab_id"] = payload["workspace_tab_id"] ?? .string(tabID.rawValue)
-      payload["pane_id"] = payload["pane_id"] ?? .string(paneID.rawValue)
+      payload["workspace_tab_id"] = payload["workspace_tab_id"] ?? .string(target.tab.rawValue)
+      payload["pane_id"] = payload["pane_id"] ?? .string(target.pane.rawValue)
       return ActionRequest(id: request.id, payload: payload)
     }
 
@@ -636,114 +648,6 @@ extension CommandRoutingLaunchBootstrap {
 }
 
 @MainActor
-private final class GitBranchPaletteObservation {
-  private struct Value: Equatable {
-    let isOpen: Bool
-    let capturedTabID: WorkspaceTabID?
-    let capturedRepoRoot: String?
-    let capturedContextGeneration: Int?
-    let followedTabID: WorkspaceTabID?
-    let modelID: ObjectIdentifier?
-    let revision: Int?
-    let scopeData: GitFocusedRepoScopeData?
-
-    func branchInputsDiffer(from other: Value) -> Bool {
-      capturedTabID != other.capturedTabID
-        || capturedRepoRoot != other.capturedRepoRoot
-        || capturedContextGeneration != other.capturedContextGeneration
-        || followedTabID != other.followedTabID
-        || modelID != other.modelID
-        || revision != other.revision
-        || scopeData != other.scopeData
-    }
-  }
-
-  private weak var controller: CommandPaletteController?
-  /// The git store the palette reads and the context to read it with: the viewer's own, or the owner's when forwarded.
-  private let gitSource: @MainActor () -> (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
-  private let runtimeReference: RuntimeReference
-
-  init(
-    controller: CommandPaletteController,
-    runtimeReference: RuntimeReference,
-    gitSource: @escaping @MainActor () -> (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
-  ) {
-    self.controller = controller
-    self.runtimeReference = runtimeReference
-    self.gitSource = gitSource
-  }
-
-  func start() {
-    trackChanges()
-  }
-
-  private func trackChanges() {
-    let source = gitSource()
-    let trackedModel = currentModel(source)
-    let trackedValue = value(model: trackedModel, source: source)
-    withObservationTracking {
-      guard let controller else { return }
-      _ = controller.isOpen
-      _ = controller.openedContext
-      _ = source?.store.followedWorkspaceTabID
-      _ = trackedModel?.branchPaletteRevision
-      _ = trackedModel?.scopeData
-    } onChange: {
-      Task { @MainActor [self] in
-        let source = gitSource()
-        let currentValue = value(model: currentModel(source), source: source)
-        if trackedValue.isOpen != currentValue.isOpen {
-          Task { await runtimeReference.runtime?.gitPaletteVisibilityChanged(isOpen: currentValue.isOpen) }
-        }
-        if trackedValue.isOpen,
-          currentValue.isOpen,
-          trackedValue.branchInputsDiffer(from: currentValue),
-          showsGitRows
-        {
-          controller?.refreshResultsIfOpen()
-        }
-        trackChanges()
-      }
-    }
-  }
-
-  /// Kinds of row built from the focused repo's Git data. A scope with none of them, like Files,
-  /// would only repeat its other searches (a remote file search is a request to the host).
-  private static let gitFedKinds: Set<RootSearchResultKind> = [
-    .action, .scope, .gitBranch, .pullRequest, .gitStash, .gitCommit, .gitRemote,
-  ]
-
-  private var showsGitRows: Bool {
-    guard let kinds = controller?.activeScope?.kinds else { return true }
-    return !kinds.isDisjoint(with: Self.gitFedKinds)
-  }
-
-  private func currentModel(
-    _ source: (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
-  ) -> GitFocusedRepoRuntimeModel? {
-    guard let source else { return nil }
-    return source.store.currentActionModel(context: source.context)
-  }
-
-  private func value(
-    model: GitFocusedRepoRuntimeModel?,
-    source: (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
-  ) -> Value {
-    let context = controller?.openedContext
-    return Value(
-      isOpen: controller?.isOpen == true,
-      capturedTabID: context?.workspaceTab?.id,
-      capturedRepoRoot: context?.repo?.root,
-      capturedContextGeneration: context?.repo?.contextGeneration,
-      followedTabID: source?.store.followedWorkspaceTabID,
-      modelID: model.map(ObjectIdentifier.init),
-      revision: model?.branchPaletteRevision,
-      scopeData: model?.scopeData
-    )
-  }
-}
-
-@MainActor
 final class FileSearchPaletteObservation {
   private struct Value: Equatable {
     let isOpen: Bool
@@ -797,7 +701,7 @@ final class FileSearchPaletteObservation {
           currentValue.isOpen,
           trackedValue.snapshotInputsDiffer(from: currentValue)
         {
-          controller?.refreshResultsIfOpen()
+          controller?.refreshResultsIfOpenKeepingRows()
         }
         trackChanges()
       }

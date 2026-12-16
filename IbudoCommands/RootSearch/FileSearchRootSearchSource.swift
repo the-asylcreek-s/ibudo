@@ -91,7 +91,7 @@ public struct FileSearchRootSearchSource: Sendable {
       }
       rows.append(
         RootSearchRow(
-          id: "file:\(root.rootPath):\(record.relativePath)",
+          id: RootSearchRow.fileRowID(path: record.absolutePath),
           kind: .file,
           title: record.basename,
           subtitle: record.relativePath,

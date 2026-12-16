@@ -41,7 +41,7 @@ enum RootSearchRowFixture {
   static func file(_ relativePath: String, root: String = "/workspace") -> RootSearchRow {
     let basename = relativePath.split(separator: "/").last.map(String.init) ?? relativePath
     return RootSearchRow(
-      id: "file:\(root):\(relativePath)", kind: .file, title: basename, subtitle: relativePath,
+      id: RootSearchRow.fileRowID(path: "\(root)/\(relativePath)"), kind: .file, title: basename, subtitle: relativePath,
       category: "Files", typeLabel: RootSearchResultKind.file.typeLabel, actionID: nil,
       context: .workspaceTab,
       primaryAction: RootSearchAction(

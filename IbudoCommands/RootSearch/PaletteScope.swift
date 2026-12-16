@@ -9,6 +9,8 @@ public struct PaletteScopeFacts: Equatable, Sendable {
   public var remoteCount: Int
   /// Scopes whose data is still loading; they show "Loading…" instead of the empty text.
   public var loadingScopeIDs: Set<String>
+  /// Why a scope's load did not produce data; shown instead of "Loading…".
+  public var failedScopeReasons: [String: String] = [:]
   public var hasSnippets = false
   public var hasSSHProfiles = false
   public var hasTmux = false
@@ -75,9 +77,11 @@ public struct PaletteScope: Sendable, Identifiable {
     kinds.contains(row.kind) && (refine?(row) ?? true)
   }
 
-  /// The empty list's text: the reason there is no data, else "Loading…", else the scope's own empty text.
+  /// The empty list's text: the reason there is no data, else why loading failed, else "Loading…",
+  /// else the scope's own empty text.
   public func emptyMessage(_ facts: PaletteScopeFacts, query: RootSearchQuery = "") -> String {
     if let reason = unavailableReason(facts) { return reason }
+    if let failure = facts.failedScopeReasons[id] { return failure }
     if facts.loadingScopeIDs.contains(id) { return "Loading…" }
     return query.rawValue.isEmpty ? emptyQueryText ?? emptyText : emptyText
   }

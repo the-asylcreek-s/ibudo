@@ -157,7 +157,7 @@ public struct RootSearchMatchRange: Equatable, Sendable {
 public struct RootSearchRow: Equatable, Identifiable, Sendable {
   public let id: String
   public let kind: RootSearchResultKind
-  public let usageID: ActionID
+  public private(set) var usageID: ActionID
   public let title: String
   public let subtitle: String?
   public let category: String
@@ -304,6 +304,18 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     ActionID("palette-item:" + components.map { "\($0.utf8.count):\($0)" }.joined())
   }
 
+  /// One ID per file, so an open buffer and the indexed row of the same file are one row. A palette
+  /// searches one file space at a time (local, one forwarded server or one SSH pane), so the path alone
+  /// is unambiguous.
+  public static func fileRowID(path: String) -> String { "file:" + comparableFilePath(path) }
+
+  public static func comparableFilePath(_ path: String) -> String {
+    // These macOS aliases may exist only on the owner. Compare without consulting the viewer's disk.
+    let aliases = ["/private/tmp", "/private/var", "/private/etc"]
+    guard aliases.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { return path }
+    return String(path.dropFirst("/private".count))
+  }
+
   public static func usageScope(for endpoint: GitRepositoryEndpoint) -> String {
     switch endpoint {
     case .local: "local"
@@ -313,6 +325,46 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
         String(snapshot.port ?? 22)
       ).rawValue
     }
+  }
+
+  private static let itemUsagePrefix = "palette-item:"
+
+  /// The start of every item usage ID scoped to `owner`.
+  private static func ownerUsagePrefix(_ owner: String) -> String {
+    itemUsageID("owner", owner).rawValue
+  }
+
+  /// Item usage IDs carry no server, so two servers with the same path or branch would share a score.
+  /// Local rows (nil owner) keep their IDs, so history recorded before servers were told apart still counts.
+  /// Scoping again is a no-op, so rows that were already scoped pass through unchanged.
+  public static func scopedUsageID(_ id: ActionID, toOwner owner: String?) -> ActionID {
+    guard let owner, id.rawValue.hasPrefix(itemUsagePrefix), !isOwnerScopedUsageID(id) else { return id }
+    return ActionID(ownerUsagePrefix(owner) + id.rawValue.dropFirst(itemUsagePrefix.count))
+  }
+
+  /// The ID `scopedUsageID` was made from; nil when `id` is not scoped to `owner`.
+  public static func unscopedUsageID(_ id: ActionID, fromOwner owner: String) -> ActionID? {
+    let prefix = ownerUsagePrefix(owner)
+    guard id.rawValue.hasPrefix(prefix) else { return nil }
+    return ActionID(itemUsagePrefix + id.rawValue.dropFirst(prefix.count))
+  }
+
+  /// Whether the ID already names its server, which is what lets a forwarded workspace record it.
+  public static func isOwnerScopedUsageID(_ id: ActionID) -> Bool {
+    id.rawValue.hasPrefix(itemUsageID("owner").rawValue)
+  }
+
+  public func scopingUsage(toOwner owner: String?) -> RootSearchRow {
+    var copy = self
+    copy.usageID = Self.scopedUsageID(usageID, toOwner: owner)
+    return copy
+  }
+
+  /// A row rebuilt from live state keeps the usage identity of the candidate it replaces.
+  public func keepingUsage(of candidate: RootSearchRow) -> RootSearchRow {
+    var copy = self
+    copy.usageID = candidate.usageID
+    return copy
   }
 
   /// Keeps the row's subtitle ranges unless new ones are given.
@@ -359,6 +411,18 @@ public struct RootSearchSection: Equatable, Sendable {
     self.rows = rows
     self.note = note
     self.emptyMessage = emptyMessage
+  }
+
+  public func scopingUsage(toOwner owner: String?) -> RootSearchSection {
+    RootSearchSection(
+      title: title, rows: rows.scopingUsage(toOwner: owner), note: note, emptyMessage: emptyMessage)
+  }
+}
+
+extension Array where Element == RootSearchRow {
+  /// Rows owned by a server, so their scores and recorded use stay per server.
+  public func scopingUsage(toOwner owner: String?) -> [RootSearchRow] {
+    owner == nil ? self : map { $0.scopingUsage(toOwner: owner) }
   }
 }
 

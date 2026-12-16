@@ -28,6 +28,8 @@ public struct RemoteToolRootSearchSource: Sendable {
     let scope =
       endpoint.map { RootSearchRow.usageScope(for: $0) }
       ?? "session:\(snapshot.address.remoteCapabilitySessionID)"
+    // Two Neovims with one file open would give two rows with the file's ID; the first keeps it.
+    var bufferPaths = Set<String>()
     return snapshot.registrations.flatMap { registration -> [RootSearchRow] in
       switch registration.address.toolKind {
       case .tmux:
@@ -46,7 +48,11 @@ public struct RemoteToolRootSearchSource: Sendable {
       case .nvim:
         guard registration.capabilities.contains("nvim.open") else { return [] }
         let paths = Set(registration.buffers + [registration.currentFile].compactMap { $0 })
-        return paths.filter { $0.hasPrefix("/") && $0 != "/" }.sorted().map { path in
+        let newPaths = paths.filter {
+          $0.hasPrefix("/") && $0 != "/"
+            && bufferPaths.insert(RootSearchRow.comparableFilePath($0)).inserted
+        }
+        return newPaths.sorted().map { path in
           let separator = path.lastIndex(of: "/")!
           let parent = separator == path.startIndex ? "/" : String(path[..<separator])
           return row(
@@ -93,8 +99,12 @@ public struct RemoteToolRootSearchSource: Sendable {
     let nvimActions = actionID == RemoteToolActions.openNvim
       ? Self.nvimOpenActions(payload: payload) : nil
     let kind: RootSearchResultKind = nvimActions == nil ? .action : .file
+    // A buffer is the open file's row, so it shares the ID of the file's indexed row.
+    let id =
+      nvimActions == nil
+      ? "remote-tool:\(registration.registrationID):\(suffix)" : RootSearchRow.fileRowID(path: suffix)
     return RootSearchRow(
-      id: "remote-tool:\(registration.registrationID):\(suffix)", kind: kind,
+      id: id, kind: kind,
       title: title, subtitle: subtitle, category: ActionCategory.terminal.rawValue,
       typeLabel: kind.typeLabel, actionID: nil, context: .terminalPane,
       primaryAction: nvimActions?.primary ?? RootSearchAction(

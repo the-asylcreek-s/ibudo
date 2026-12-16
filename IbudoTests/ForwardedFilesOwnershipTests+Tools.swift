@@ -306,7 +306,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(hostRequests, [])
   }
 
-  func testForwardedPaletteWaitsForIndexBeforeShowingMatchingBuffer() async throws {
+  func testForwardedPaletteKeepsOneRowForAnOpenFileWhileTheIndexLoads() async throws {
     let owner = try hostToolOwner()
     await owner.addFile("/repo/notes.txt")
     await owner.publishTools(hostToolSnapshot(buffers: ["/repo/tool-buffer.txt", "/repo/notes.txt"]))
@@ -316,11 +316,15 @@ extension ForwardedFilesOwnershipTests {
     let palette = local.commandPaletteController
     openFilesScope(local, graph: graph)
     palette.updateQuery("not")
-    XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
+    let buffer = palette.flatRows.filter { $0.title == "notes.txt" }
+    XCTAssertEqual(buffer.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
+    XCTAssertFalse(buffer.contains { $0.secondaryActions.contains { $0.actionID == "file_preview.open" } })
     await palette.waitForPendingSearchForTesting()
     let notes = palette.flatRows.filter { $0.title == "notes.txt" }
     XCTAssertEqual(notes.map(\.kind), [.file])
     XCTAssertEqual(notes.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
+    XCTAssertEqual(notes.map(\.id), buffer.map(\.id))
+    XCTAssertTrue(notes.allSatisfy { $0.secondaryActions.contains { $0.actionID == "file_preview.open" } })
   }
 
   func testForwardedOwnerFileOffersNeovimActionsAndDispatchesToHost() async throws {
@@ -375,6 +379,28 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(requests.filter { $0 == "tools.action" }.count, 3)
     let accepted = await owner.toolActions
     XCTAssertEqual(accepted.map(\.absoluteRemotePath), [path, outsidePath])
+  }
+
+  func testFocusingAnotherPaneDropsRetainedFileRowsCarryingTheOldPanesNeovim() async throws {
+    let owner = try hostToolOwner(secondPane: true)
+    await owner.publishTools(hostToolSnapshot())
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let palette = local.commandPaletteController
+    openFilesScope(local, graph: graph)
+    palette.updateQuery("other.tx")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.primaryAction.actionID, RemoteToolActions.openNvim)
+
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.id)
+    _ = graph.claimFocus("other-terminal", in: tab, realizeFocus: false)
+    // Only the synchronous pass has run here, so these rows are the retained ones.
+    palette.updateQuery("other.txt")
+    XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.kind, .file)
+    XCTAssertNotEqual(palette.selectedRow?.primaryAction.actionID, RemoteToolActions.openNvim)
   }
 
   func testForwardedNvimFileActionsSurviveRemovingPreview() async throws {
@@ -537,12 +563,10 @@ extension ForwardedFilesOwnershipTests {
     let row = try XCTUnwrap(palette.selectedRow)
     XCTAssertEqual(palette.flatRows.map(\.title), ["notes.txt"])
     XCTAssertEqual(palette.flatRows.map(\.subtitle), [path])
-    XCTAssertEqual(row.primaryAction.title, "Open Preview")
+    XCTAssertEqual(row.primaryAction.payload?["open_mode"], .string("current_window"))
     XCTAssertEqual(
-      row.secondaryActions.compactMap { $0.payload?["open_mode"] },
-      [
-        .string("current_window"), .string("vertical_split"),
-      ])
+      row.secondaryActions.compactMap { $0.payload?["open_mode"] }, [.string("vertical_split")])
+    XCTAssertEqual(row.secondaryActions.last?.title, "Open Preview")
     palette.openActionList()
     palette.updateActionListQuery("Vertical Split")
     palette.runActionListSelected()
@@ -553,7 +577,9 @@ extension ForwardedFilesOwnershipTests {
     palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("notes")
     await palette.waitForPendingSearchForTesting()
-    palette.runSelected()
+    palette.openActionList()
+    palette.updateActionListQuery("Open Preview")
+    palette.runActionListSelected()
     let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
       .filePreviewContext?.location.remote
     XCTAssertEqual(preview?.path, path)
@@ -597,7 +623,8 @@ extension ForwardedFilesOwnershipTests {
   func nestedToolOwner(
     reportsCWD: Bool = false, otherSplit: Bool = false, git: GitOwnerFixture? = nil,
     snippetTitle: String? = nil, previewRoot: String? = nil, initialOtherTab: Bool = false,
-    extraMutations: Int = 0, laterMutations: [String] = [], resourceOwner: ServerIdentity? = nil
+    extraMutations: Int = 0, laterMutations: [String] = [], resourceOwner: ServerIdentity? = nil,
+    listsProfiles: Bool = false
   ) throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {
@@ -637,7 +664,8 @@ extension ForwardedFilesOwnershipTests {
           slotIDs: (otherSplit ? ["other-slot", "nested-slot"] : ["nested-slot"]) + (preview == nil ? [] : ["preview-slot"])),
       ] + (initialOtherTab ? [SessionRestoreFixture.layoutPayload(
         tabID: initialTab, paneIDs: [initialPane], slotIDs: ["initial-slot"])] : []))
-    let ssh = OwnerPaneService(rows: rows, readyHelper: true, reportsCWD: reportsCWD)
+    let ssh = OwnerPaneService(
+      rows: rows, listsProfiles: listsProfiles, readyHelper: true, reportsCWD: reportsCWD)
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows))]
         + (reportsCWD ? [.mutation("preview")] : [])

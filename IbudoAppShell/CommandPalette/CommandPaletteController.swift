@@ -101,12 +101,16 @@ public final class CommandPaletteController {
   @ObservationIgnored let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
   @ObservationIgnored let searchState: CommandPaletteSearchState
   @ObservationIgnored public var hasPendingSearchSource: @MainActor () -> Bool = { false }
+  /// Whether a typed query can wait on a slow source; when false the first publication is final.
+  @ObservationIgnored public var expectsSlowSearchSource: @MainActor () -> Bool = { true }
   /// What the palette can search right now; decides which scope rows appear.
   @ObservationIgnored public var scopeFacts: @MainActor () -> PaletteScopeFacts = { .init() }
   /// Called when a scope opens (non-nil) or closes (nil), so the host can load its data.
   @ObservationIgnored public var scopeChanged: @MainActor (PaletteScope?) -> Void = { _ in }
   @ObservationIgnored public var prepareDispatchRequest:
     @MainActor (ActionRequest) -> ActionRequest = { $0 }
+  /// Called once the palette has opened, with the opening context already captured.
+  @ObservationIgnored public var didOpen: @MainActor () -> Void = {}
   @ObservationIgnored private let dispatch:
     @MainActor (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) ->
       ActionDispatchResult
@@ -145,6 +149,8 @@ public final class CommandPaletteController {
   @ObservationIgnored var pendingDispatchCount = 0
   /// A scope's row ran: its data claim (e.g. history targets) outlives the closing palette until the dispatch finishes.
   @ObservationIgnored private var holdScopeRelease = false
+  /// The scope a dispatch closed the palette from; a failed dispatch reopens the palette in it.
+  @ObservationIgnored private var preservedStepState = PaletteStepState()
   @ObservationIgnored var pendingDispatchWaiters: [CheckedContinuation<Void, Never>] = []
   @ObservationIgnored var paletteSessionGeneration = 0
 
@@ -292,6 +298,7 @@ public final class CommandPaletteController {
     paletteSessionGeneration += 1
     searchState.openedWorkspaceIdentity = searchState.workspaceIdentity()
     openedContext = context
+    didOpen()
     openedFocusRestorationHandle = focusCoordinator?.beginRestorableFocusClaim(
       owner: .commandPalette,
       window: currentFocusWindow(),
@@ -490,6 +497,7 @@ public final class CommandPaletteController {
       payload: action.payload ?? [:]
     )
     holdScopeRelease = stepState.scope != nil
+    preservedStepState = stepState
     close(restoringFocus: false)
     cancelPendingDynamicConfirmationRetry()
     pendingDispatchTask?.cancel()
@@ -896,6 +904,8 @@ public final class CommandPaletteController {
     openedContext = context
     openedFocusRestorationHandle = focusRestorationHandle
     isOpen = true
+    // Re-entering the scope runs its load again, which the restored rows may depend on.
+    stepState = preservedStepState
     // Dispatch released the field's keyboard; the field SwiftUI kept on screen asks for it back.
     parentSearchFocusRequestToken += 1
     self.query = query

@@ -75,5 +75,6 @@ public struct GitBranchSearchSnapshot: Sendable {
       for: branch, index: index, status: status, repositoryID: repositoryID)
     return source.row(for: branch, resolved: (policy, index), context: context)
       .scored(candidate.score, matchedRanges: candidate.matchedRanges)
+      .keepingUsage(of: candidate)
   }
 }

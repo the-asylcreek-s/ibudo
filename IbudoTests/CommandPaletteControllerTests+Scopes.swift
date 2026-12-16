@@ -64,6 +64,25 @@ extension CommandPaletteControllerTests {
     XCTAssertNil(controller.feedback)
   }
 
+  func testFailedDispatchInsideAScopeReturnsToThatScope() {
+    var changes: [String?] = []
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: [Self.row()])] },
+      dispatch: { _, _ in .unavailable(ActionUnavailable(reason: "Busy", diagnosticCode: "busy")) },
+      recordUsage: { _ in }
+    )
+    controller.scopeChanged = { changes.append($0?.id) }
+
+    controller.open(context: ActionContextSnapshot(), scope: PaletteScopes.scope(id: "branches"))
+    controller.runSelected()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertEqual(controller.feedback, "Busy")
+    XCTAssertEqual(controller.activeScope?.id, "branches")
+    // Returning loads the scope again, so a refresh that depends on it still runs.
+    XCTAssertEqual(changes, ["branches", "branches"])
+  }
+
   func testScopeHookFiresOnEnterAndLeaveAndRowsAppearWhenLoadingFinishesWithoutTyping() {
     var loaded = false
     var facts = PaletteScopeFacts(hasRepository: true, loadingScopeIDs: ["branches"])

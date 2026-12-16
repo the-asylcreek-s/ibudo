@@ -68,6 +68,28 @@ final class CommandPaletteRootSearchEvaluatorTests: XCTestCase {
     }
   }
 
+  func testUsedFilesAreLookedUpUnderTheSearchOwnersUsage() async throws {
+    let root = try FileSearchRootIdentity(
+      workspaceID: "w", workspaceTabID: "t", rootPath: "/repo", sourcePaneContentID: "p")
+    let onServer = try FileSearchRecord(rootPath: "/repo", absolutePath: "/repo/server.swift", kind: .file)
+    let onThisMac = try FileSearchRecord(rootPath: "/repo", absolutePath: "/repo/local.swift", kind: .file)
+    let usage = [
+      RootSearchRow.scopedUsageID(
+        FileSearchRootSearchSource.usageID(for: onServer), toOwner: "server-a"): 100,
+      FileSearchRootSearchSource.usageID(for: onThisMac): 100,
+    ]
+    let mirror = FileSearchMirror(records: [onServer, onThisMac])
+    for (owner, expected) in [(nil, ["local.swift"]), ("server-a", ["server.swift"]), ("server-b", [])]
+      as [(String?, [String])]
+    {
+      let rows = try await CommandPaletteRootSearchEvaluator().fileRows(
+        CommandPaletteRootSearchSnapshot(
+          query: "", context: .empty, nonFileRows: [], usage: usage, fileRoot: root,
+          fileMirror: mirror, scope: PaletteScopes.scope(id: "files"), usageOwner: owner))
+      XCTAssertEqual(rows.map(\.title), expected, "owner: \(owner ?? "local")")
+    }
+  }
+
 }
 
 @MainActor
@@ -224,23 +246,26 @@ extension CommandPaletteRootSearchEvaluatorTests {
     let context = ActionContextSnapshot(
       repo: RepoActionContext(root: "/repo", contextGeneration: 1))
     let identity = CommandPaletteSourceIdentity(
-      repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
+      owner: nil, focusedPane: nil, repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
+    let entries = try ["branch-topic", "brandy", "release-topic"].map {
+      GitBranchEntry(
+        fullRefName: "refs/heads/\($0)", displayName: $0, kind: .local,
+        objectID: try GitObjectID(String(repeating: "a", count: 40)))
+    }
+    let status = GitBranchSnapshot(currentName: "main")
     let snapshot = try GitBranchSearchSnapshot(
-      repositoryID: GitRepositoryID(root: "/repo"),
-      branches: ["branch-topic", "brandy", "release-topic"].map {
-        GitBranchEntry(
-          fullRefName: "refs/heads/\($0)", displayName: $0, kind: .local,
-          objectID: try GitObjectID(String(repeating: "a", count: 40)))
-      }, status: GitBranchSnapshot(currentName: "main"))
+      repositoryID: GitRepositoryID(root: "/repo"), branches: entries, status: status)
     let action = RootSearchRowFixture.action(actionID: "test.file").primaryAction
     let file = RootSearchRow(
       id: "file", kind: .file, title: "branch.swift", subtitle: nil, category: "Files",
       typeLabel: "File", actionID: nil,
       primaryAction: action, secondaryActions: [])
-    _ = sources.begin(context: context, identity: identity)
-    sources.branches = snapshot
+    _ = sources.begin(identity: identity)
+    let branchInput = CommandPaletteGitBranchInput(
+      repositoryID: snapshot.repositoryID, branches: entries, status: status, acceptedAt: nil)
+    sources.setBranches(snapshot, input: branchInput)
     sources.files = [file]
-    sources.publishedSlowRows = snapshot.candidates + [file]
+    sources.publishedSlowRows = [file]
     let gate = PaletteSourceGate<CommandPaletteFileSearchResult>()
     let cases: [(String, Set<String>)] = [
       ("bran", ["branch-topic", "branch.swift", "brandy", "release-topic"]),
@@ -256,7 +281,9 @@ extension CommandPaletteRootSearchEvaluatorTests {
     let controller = CommandPaletteController(
       searchRows: { query in
         let sections = RootSearchEngine().search(
-          query, rows: sources.retainedCandidates(context: context, identity: identity),
+          query,
+          rows: sources.retainedCandidates(identity: identity)
+            + sources.branchCandidates(for: branchInput, owner: nil),
           usage: [:], context: .empty, limit: 50
         ).sections
         return CommandPaletteGitBranchCache.materialize(
@@ -264,7 +291,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
           availability: { _, _ in .available })
       },
       searchRowsAsync: { _, _, _ in
-        _ = sources.begin(context: context, identity: identity)
+        _ = sources.begin(identity: identity)
         started[request].fulfill()
         request += 1
         _ = try? await gate.wait()
@@ -283,35 +310,30 @@ extension CommandPaletteRootSearchEvaluatorTests {
     await gate.resolve(.success(.init()))
   }
 
-  func testRetainedSlowRowsAreScopedToContextRepositoryAndEndpoint() throws {
+  func testRetainedSlowRowsAreScopedToRepositoryAndEndpoint() throws {
     let sources = CommandPaletteSearchSources()
-    let context = ActionContextSnapshot()
     let identity = CommandPaletteSourceIdentity(
-      repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
+      owner: nil, focusedPane: nil, repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
     let rows = [RootSearchRowFixture.action(actionID: "test.retained")]
-    _ = sources.begin(context: context, identity: identity)
+    _ = sources.begin(identity: identity)
     sources.publishedSlowRows = rows
-    XCTAssertEqual(sources.retainedCandidates(context: context, identity: identity), rows)
-    XCTAssertTrue(
-      sources.retainedCandidates(
-        context: ActionContextSnapshot(focusedWindowID: "other"), identity: identity
-      ).isEmpty)
+    XCTAssertEqual(sources.retainedCandidates(identity: identity), rows)
     let other = CommandPaletteSourceIdentity(
-      repository: GitRepositoryID(root: "/elsewhere"), fileRootPath: "/repo", filePane: "pane")
-    XCTAssertTrue(sources.retainedCandidates(context: context, identity: other).isEmpty)
+      owner: nil, focusedPane: nil, repository: GitRepositoryID(root: "/elsewhere"), fileRootPath: "/repo", filePane: "pane")
+    XCTAssertTrue(sources.retainedCandidates(identity: other).isEmpty)
     let profile = try SSHProfile(
       id: UUID(), profileRevision: 1, displayName: "Test", address: "example.com",
       username: "test", createdAt: Date(), updatedAt: Date())
     let remote = CommandPaletteSourceIdentity(
-      repository: GitRepositoryID(
+      owner: nil, focusedPane: nil, repository: GitRepositoryID(
         root: "/repo", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile))),
       fileRootPath: "/repo", filePane: "pane")
-    XCTAssertTrue(sources.retainedCandidates(context: context, identity: remote).isEmpty)
+    XCTAssertTrue(sources.retainedCandidates(identity: remote).isEmpty)
     let otherFileRoot = CommandPaletteSourceIdentity(
-      repository: identity.repository, fileRootPath: "/other", filePane: "pane")
+      owner: nil, focusedPane: nil, repository: identity.repository, fileRootPath: "/other", filePane: "pane")
     XCTAssertTrue(
-      sources.retainedCandidates(context: context, identity: otherFileRoot).isEmpty)
-    _ = sources.begin(context: context, identity: other)
+      sources.retainedCandidates(identity: otherFileRoot).isEmpty)
+    _ = sources.begin(identity: other)
     XCTAssertTrue(sources.publishedSlowRows.isEmpty)
   }
 }

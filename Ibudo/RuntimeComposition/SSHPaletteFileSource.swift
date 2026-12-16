@@ -225,17 +225,22 @@ enum SSHPaletteFileSource {
         "session_id": .string(target.remoteCapabilitySessionID ?? ""),
       ],
       enabled: true)
-    let actions: [RootSearchAction] =
-      nvimPayload.map { payload in
-        let actions = RemoteToolRootSearchSource.nvimOpenActions(
-          payload: payload.merging(["remote_path": .string(path)]) { _, path in path })
-        return [actions.primary] + Array(actions.splits.prefix(1))
-      } ?? []
+    // With nvim open, Enter opens the file there, as the buffer row of the same file does.
+    var primary = preview
+    var secondaries: [RootSearchAction] = []
+    if let nvimPayload {
+      let nvim = RemoteToolRootSearchSource.nvimOpenActions(
+        payload: nvimPayload.merging(["remote_path": .string(path)]) { _, path in path })
+      primary = nvim.primary
+      secondaries = Array(nvim.splits.prefix(1)) + [preview]
+    }
     let row = RootSearchRow(
-      id: "ssh-file:\(target.paneContentID.rawValue):\(path)", kind: .file, title: name,
+      id: RootSearchRow.fileRowID(path: path), kind: .file, title: name,
       subtitle: path,
       category: "Files", typeLabel: "File", actionID: nil,
-      primaryAction: preview, secondaryActions: actions)
+      primaryAction: primary, secondaryActions: secondaries,
+      // The ID this row had before rows were shared with nvim buffers, so its history carries over.
+      usageID: RootSearchRow.itemUsageID("ssh-file:\(target.paneContentID.rawValue):\(path)"))
     let match = RootSearchFuzzy.match(query: query.normalized, row: row)
     return row.scored(
       match?.score ?? 0, matchedRanges: match?.ranges ?? [],
@@ -269,18 +274,17 @@ extension SSHFileSearchIndexStore {
 @MainActor
 extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func searchSSHFiles(
-    _ query: RootSearchQuery, context: ActionContextSnapshot
-  ) async -> CommandPaletteFileSearchResult {
+    _ query: RootSearchQuery, context: ActionContextSnapshot, paletteSessionID: Int?
+  ) async -> RootSearchSection? {
     let builder = self
-    let sessionID = inputs.controllerReference.controller?.searchSessionID
-    let section = await SSHPaletteFileSource.search(
+    return await SSHPaletteFileSource.search(
       query, folder: sshPaletteFolder(in: context),
       nvimPayload: SSHPaletteFileSource.localNvimPayload(in: context),
-      warmsBeforeTyping: sessionID != nil
+      warmsBeforeTyping: paletteSessionID != nil
     ) { folder in
       guard let runtime = inputs.runtimeReference.runtime else { return nil }
       return sshIndexes.request(
-        folder, paletteSessionID: sessionID, registry: runtime.terminalRuntimeRegistry
+        folder, paletteSessionID: paletteSessionID, registry: runtime.terminalRuntimeRegistry
       ) { [weak runtime, builder] in
         guard let runtime, runtime.workspaceServices.isLocal else { return nil }
         let current = runtime.currentActionContextSnapshot(focusedWindowID: context.focusedWindowID)
@@ -291,7 +295,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         return runtime.focusTransitionCoordinator.transitionRevision
       }
     }
-    return CommandPaletteFileSearchResult(remoteSection: section)
   }
 
   /// The remote folder the focused pane searches: an SSH terminal's own, or the root of the

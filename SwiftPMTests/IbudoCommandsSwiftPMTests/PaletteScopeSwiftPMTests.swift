@@ -49,6 +49,22 @@ struct PaletteScopeSwiftPMTests {
   }
 
   @Test
+  func aFailedLoadExplainsItselfInsteadOfLoading() {
+    let pullRequests = PaletteScopes.scope(id: "pull_requests")!
+    let loading = PaletteScopeFacts(
+      hasGitHubRepository: true, loadingScopeIDs: ["pull_requests"])
+    expectEqual(pullRequests.emptyMessage(loading), "Loading…")
+
+    var failed = loading
+    failed.failedScopeReasons["pull_requests"] = "GitHub is unreachable"
+    expectEqual(pullRequests.emptyMessage(failed), "GitHub is unreachable")
+
+    // Missing data still wins over a stale failure.
+    failed.hasGitHubRepository = false
+    expectEqual(pullRequests.emptyMessage(failed), "Not in a GitHub repository")
+  }
+
+  @Test
   func filesAppearOnlyInTheFilesScope() {
     let switchToBase = RootSearchRowFixture.action(
       actionID: "workspace.switch_base", title: "Switch to base")

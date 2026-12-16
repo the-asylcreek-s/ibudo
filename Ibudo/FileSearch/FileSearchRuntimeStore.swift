@@ -927,7 +927,15 @@ extension FileSearchRuntimeStore {
 }
 
 extension FileSearchIndexStatus {
-  fileprivate var completedSummary: FileSearchIndexSummary? {
+  /// The scan did not produce an index to search.
+  var isSearchFailure: Bool {
+    switch self {
+    case .failed, .unavailable: true
+    default: false
+    }
+  }
+
+  var completedSummary: FileSearchIndexSummary? {
     switch self {
     case .ready(let summary), .limited(let summary), .stale(let summary): summary
     default: nil

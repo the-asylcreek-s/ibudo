@@ -13,6 +13,8 @@ public struct CommandPaletteSelectionScrollMotion: Equatable {
 
 struct CommandPaletteSelectionScrollRequest: Equatable {
   let rowID: String?
+  /// Row IDs can repeat, so the position is part of what the request names.
+  let rowIndex: Int?
   let motion: CommandPaletteSelectionScrollMotion
 }
 
@@ -93,7 +95,9 @@ public struct CommandPaletteRenderModel: Equatable {
   }
 
   var selectionScrollRequest: CommandPaletteSelectionScrollRequest {
-    CommandPaletteSelectionScrollRequest(rowID: selectedRowID, motion: selectionScrollMotion)
+    CommandPaletteSelectionScrollRequest(
+      rowID: selectedRowID, rowIndex: selectedRow == nil ? nil : selectedIndex,
+      motion: selectionScrollMotion)
   }
 
   public var bottomPrimaryActionTitle: String {
@@ -214,7 +218,9 @@ public struct CommandPaletteActionListRenderModel: Equatable {
   }
 
   var selectionScrollRequest: CommandPaletteSelectionScrollRequest {
-    CommandPaletteSelectionScrollRequest(rowID: selectedRowID, motion: selectionScrollMotion)
+    CommandPaletteSelectionScrollRequest(
+      rowID: selectedRowID, rowIndex: rows.firstIndex(where: \.isSelected),
+      motion: selectionScrollMotion)
   }
 }
 

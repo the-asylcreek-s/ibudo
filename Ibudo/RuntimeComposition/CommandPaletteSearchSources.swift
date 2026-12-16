@@ -4,6 +4,10 @@ import IbudoCore
 
 /// Revisions are checked on publication; only a change of location invalidates retained rows.
 struct CommandPaletteSourceIdentity: Hashable {
+  /// `CommandPaletteOwner.usageOwner`: two servers can share a repository or folder path.
+  let owner: String?
+  /// File rows carry the focused pane's Neovim target, so a focus change invalidates them.
+  let focusedPane: PaneContentID?
   let repository: GitRepositoryID?
   let fileRootPath: String?
   let filePane: PaneContentID?
@@ -11,6 +15,7 @@ struct CommandPaletteSourceIdentity: Hashable {
 
 /// Rows that only change when the palette opens or a source refreshes, so typing reuses them.
 struct CommandPaletteRowCacheKey: Equatable {
+  let owner: String?
   let session: Int
   let revision: Int
   let context: ActionContextSnapshot
@@ -22,9 +27,9 @@ struct CommandPaletteRowCacheKey: Equatable {
 @MainActor
 final class CommandPaletteSearchSources {
   private(set) var generation = 0
-  private var context: ActionContextSnapshot?
   private var identity: CommandPaletteSourceIdentity?
-  var branches: GitBranchSearchSnapshot?
+  private var branchSearch: (snapshot: GitBranchSearchSnapshot?, input: CommandPaletteGitBranchInput?)?
+  var branches: GitBranchSearchSnapshot? { branchSearch?.snapshot }
   var files: [RootSearchRow] = []
   var publishedSlowRows: [RootSearchRow] = []
   private var nonFileRowCache: (key: CommandPaletteRowCacheKey, rows: [RootSearchRow])?
@@ -44,32 +49,41 @@ final class CommandPaletteSearchSources {
     return rows
   }
 
+  func setBranches(_ snapshot: GitBranchSearchSnapshot?, input: CommandPaletteGitBranchInput?) {
+    branchSearch = (snapshot, input)
+  }
+
+  /// The last search's branch candidates while the repository is the same, so typing re-filters
+  /// them and a branch refresh keeps their row IDs (and the selection) until the git phase answers.
+  /// Rows are materialized against live branch state, so a deleted branch shows disabled until then.
+  func branchCandidates(for input: CommandPaletteGitBranchInput?, owner: String?) -> [RootSearchRow] {
+    // Two servers can hold a repository at the same path, so the candidates must come from this owner.
+    guard let branchSearch, identity?.owner == owner,
+      branchSearch.input?.repositoryID == input?.repositoryID
+    else { return [] }
+    return (branchSearch.snapshot?.candidates ?? []).scopingUsage(toOwner: owner)
+  }
+
   // The caller re-filters this bounded cache for every new query.
-  func retainedCandidates(
-    context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
-  ) -> [RootSearchRow] {
-    guard self.context == context, self.identity == identity else {
-      return []
-    }
+  func retainedCandidates(identity: CommandPaletteSourceIdentity) -> [RootSearchRow] {
+    guard self.identity == identity else { return [] }
     return publishedSlowRows
   }
 
-  func begin(
-    context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
-  ) -> Int {
+  /// Retention follows the location only: a context change such as staging a file leaves the rows valid.
+  func begin(identity: CommandPaletteSourceIdentity) -> Int {
     generation += 1
-    if self.context != context || self.identity != identity {
-      branches = nil
+    if self.identity != identity {
+      branchSearch = nil
       files = []
       publishedSlowRows = []
     }
-    self.context = context
     self.identity = identity
     return generation
   }
   static func enrich(
     git: @escaping @Sendable () async throws -> GitBranchSearchSnapshot?,
-    files: @escaping @Sendable () async throws -> CommandPaletteFileSearchResult,
+    files: (@Sendable () async throws -> CommandPaletteFileSearchResult)?,
     receive: @MainActor (CommandPaletteSourceCompletion) async -> Bool
   ) async {
     await withTaskGroup(of: CommandPaletteSourceCompletion.self) { group in
@@ -83,15 +97,17 @@ final class CommandPaletteSearchSources {
           return .cancelled("git")
         } catch { return .failed("git") }
       }
-      group.addTask {
-        let start = ContinuousClock().now
-        do {
-          let result = try await files()
-          try Task.checkCancellation()
-          return .files(result, elapsed(since: start))
-        } catch is CancellationError {
-          return .cancelled("files")
-        } catch { return .failed("files") }
+      if let files {
+        group.addTask {
+          let start = ContinuousClock().now
+          do {
+            let result = try await files()
+            try Task.checkCancellation()
+            return .files(result, elapsed(since: start))
+          } catch is CancellationError {
+            return .cancelled("files")
+          } catch { return .failed("files") }
+        }
       }
       for await completion in group {
         if !(await receive(completion)) { group.cancelAll() }
@@ -125,4 +141,6 @@ enum CommandPaletteSourceCompletion: Sendable {
 struct CommandPaletteFileSearchResult: Sendable {
   var rows: [RootSearchRow] = []
   var remoteSection: RootSearchSection?
+  /// The index the rows were ranked from, to check it is still the one the owner holds.
+  var snapshot: PaletteFileSnapshot?
 }
