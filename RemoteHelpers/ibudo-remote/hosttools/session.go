@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"path/filepath"
 	"reflect"
 	"sync"
 
 	"ibudo-remote/foreground"
+	"ibudo-remote/internal/ingress"
+	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/internal/remotetool"
 	"ibudo-remote/nvimdisc"
 )
@@ -31,9 +34,13 @@ const DebugEnvironmentKey = remotetool.DebugEnvironmentKey
 
 type Session struct {
 	service *remotetool.Service
-	root    string
-	helper  string
-	channel string
+	// ingress and publication give the tty route a socket to resolve to: a route names its channel
+	// by locator, and the host verifies that locator is this session's before it acts.
+	ingress     *ingress.Entry
+	publication *remotecwd.Publication
+	root        string
+	helper      string
+	channel     string
 
 	mu        sync.Mutex
 	closeOnce sync.Once
@@ -79,7 +86,12 @@ func Start(home, helper string, debug bool, discovery Discovery, terminalID, epo
 	if err != nil {
 		return nil, err
 	}
+	entry, err := ingress.Create("/tmp")
+	if err != nil {
+		return nil, err
+	}
 	session := &Session{
+		ingress: entry,
 		root:    remotetool.OwnerToolRoot(home, debug),
 		helper:  helper,
 		channel: channel,
@@ -96,6 +108,14 @@ func Start(home, helper string, debug bool, discovery Discovery, terminalID, epo
 }
 
 func (s *Session) listen(config string, address remotetool.SessionAddress, forwardEditorRequest EditorRequestForwarder, discovery Discovery) error {
+	channel, err := remotecwd.ParseChannel(s.channel)
+	if err != nil {
+		return err
+	}
+	s.publication, err = remotecwd.Publish(filepath.Join(s.root, "remote-cwd-v1"), channel.LocatorHex(), s.ingress.Path)
+	if err != nil {
+		return err
+	}
 	s.service = remotetool.New(func(snapshot Snapshot) bool {
 		s.mu.Lock()
 		open := !s.closed
@@ -123,7 +143,19 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, forwa
 	if discovery.Nvim {
 		s.service.Foreground().Add(nvimdisc.New(s.service))
 	}
+	go s.drain()
 	return nil
+}
+
+// drain closes whatever connects to the published socket: nothing speaks to it any more.
+func (s *Session) drain() {
+	for {
+		conn, err := s.ingress.Accept()
+		if err != nil {
+			return
+		}
+		conn.Close()
+	}
 }
 
 func (s *Session) Environment() []string {
@@ -194,8 +226,12 @@ func (s *Session) Close() {
 		s.mu.Lock()
 		s.closed = true
 		s.mu.Unlock()
+		_ = s.ingress.Close()
 		if s.service != nil {
 			s.service.Close()
+		}
+		if s.publication != nil {
+			_ = s.publication.Close()
 		}
 		if s.unroute != nil {
 			s.unroute()
