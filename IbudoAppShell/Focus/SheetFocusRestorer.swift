@@ -11,6 +11,7 @@ public final class SheetFocusRestorer {
   private let coordinator: FocusTransitionCoordinator
   private let actionContext: @MainActor () -> ActionContextSnapshot
   private var handle: FocusRestorationHandle?
+  private var openSheets = 0
   private var observers: [NSObjectProtocol] = []
 
   public init(
@@ -40,6 +41,7 @@ public final class SheetFocusRestorer {
   }
 
   private func sheetWillBegin(in window: NSWindow?) {
+    openSheets += 1
     // A sheet that follows another keeps the focus captured before the first one.
     guard handle == nil, let window else { return }
     handle = coordinator.beginRestorableFocusClaim(
@@ -47,10 +49,11 @@ public final class SheetFocusRestorer {
   }
 
   private func sheetDidEnd(in window: NSWindow?) {
+    openSheets = max(0, openSheets - 1)
     guard let handle else { return }
     // Runs after the sheet's completion handler, which may restore focus itself.
     DispatchQueue.main.async { [weak self, weak window] in
-      guard let self, self.handle == handle, window?.attachedSheet == nil else { return }
+      guard let self, self.handle == handle, self.openSheets == 0 else { return }
       self.handle = nil
       if let window, window.firstResponder === window || window.firstResponder == nil {
         self.coordinator.finishRestorableFocusClaim(handle, reason: .sheetDismissed)

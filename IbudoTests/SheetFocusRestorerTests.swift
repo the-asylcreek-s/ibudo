@@ -50,6 +50,18 @@ final class SheetFocusRestorerTests: XCTestCase {
     XCTAssertEqual(focusedPaneIDs, [])
   }
 
+  func testASheetThatFollowsAnotherRestoresOnceAfterTheLastEnds() async {
+    post(NSWindow.willBeginSheetNotification)
+    post(NSWindow.didEndSheetNotification)
+    post(NSWindow.willBeginSheetNotification)
+    await drainMainQueue()
+    XCTAssertEqual(focusedPaneIDs, [])
+
+    post(NSWindow.didEndSheetNotification)
+    await drainMainQueue()
+    XCTAssertEqual(focusedPaneIDs, ["pane-1"])
+  }
+
   private func post(_ name: Notification.Name) {
     NotificationCenter.default.post(name: name, object: window)
   }
