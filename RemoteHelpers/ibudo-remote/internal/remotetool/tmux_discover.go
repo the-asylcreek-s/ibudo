@@ -215,7 +215,10 @@ func tmuxOwnedRequest(state tmuxwatch.State, tty string) (Request, tmuxAnchor, b
 }
 
 type tmuxDiscoverer struct {
-	s          *Service
+	s *Service
+	// instance names this discoverer's registrations; one per discoverer, not per client, keeps
+	// the service's generation table from filling up as clients come and go.
+	instance   string
 	hub        *tmuxwatch.Hub
 	router     *tmuxRouter
 	generation atomic.Uint64
@@ -234,7 +237,7 @@ func NewTmuxDiscoverer(s *Service, hub *tmuxwatch.Hub) foreground.Discoverer {
 	if !ok {
 		panic("remotetool: NewTmuxDiscoverer needs a hub from NewTmuxHub")
 	}
-	d := &tmuxDiscoverer{s: s, hub: hub, router: router.(*tmuxRouter)}
+	d := &tmuxDiscoverer{s: s, instance: token(), hub: hub, router: router.(*tmuxRouter)}
 	s.OnClose(d.close)
 	return d
 }
@@ -295,7 +298,7 @@ func (d *tmuxDiscoverer) resolve(ctx context.Context, gen uint64, id foreground.
 	if err != nil {
 		return
 	}
-	b := &tmuxBinding{d: d, member: member, tty: client.tty, instance: token(),
+	b := &tmuxBinding{d: d, member: member, tty: client.tty, instance: d.instance,
 		route: tmuxRoute{tmuxwatch.ServerKey{Socket: client.socket, PID: client.serverPID}, client.session}}
 	d.mu.Lock()
 	if !d.current(gen) {

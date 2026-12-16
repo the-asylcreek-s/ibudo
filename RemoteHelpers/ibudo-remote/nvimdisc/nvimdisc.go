@@ -18,8 +18,11 @@ import (
 // kept until the next one replaces it: the pane's foreground job, and the active pane of a tmux
 // client the tmux discoverer follows.
 type Discoverer struct {
-	s          *remotetool.Service
-	sys        system
+	s   *remotetool.Service
+	sys system
+	// instance names every registration this discoverer makes. One per discoverer, not per
+	// editor, keeps the service's generation table from filling up as editors come and go.
+	instance   string
 	generation atomic.Uint64
 	kick       chan struct{} // capacity 1: inputs changed, resolve again
 	done       chan struct{}
@@ -41,7 +44,7 @@ func New(s *remotetool.Service) foreground.Discoverer {
 
 // newDiscoverer leaves run to the caller, so a test can reconcile by hand.
 func newDiscoverer(s *remotetool.Service, sys system) *Discoverer {
-	d := &Discoverer{s: s, sys: sys, kick: make(chan struct{}, 1), done: make(chan struct{})}
+	d := &Discoverer{s: s, sys: sys, instance: token(), kick: make(chan struct{}, 1), done: make(chan struct{})}
 	s.OnClose(d.close)
 	s.OnTmuxPane(d.tmuxPane)
 	return d

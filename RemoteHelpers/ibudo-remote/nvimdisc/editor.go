@@ -122,7 +122,7 @@ func (d *Discoverer) attach(t target) *editor {
 		client.Close()
 		return nil
 	}
-	request.Address = remotetool.Address{SessionAddress: session, ToolKind: "nvim", ToolInstanceID: token(), ToolGeneration: d.generation.Add(1)}
+	request.Address = remotetool.Address{SessionAddress: session, ToolKind: "nvim", ToolInstanceID: d.instance, ToolGeneration: d.generation.Add(1)}
 	request.RPCPath = socket
 	request.ProcessID = serverPID
 	request.TmuxPaneID = t.paneID

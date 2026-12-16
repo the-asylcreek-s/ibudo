@@ -390,6 +390,18 @@ func TestForegroundLeavingDetaches(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the connection to the editor stayed open")
 	}
+
+	// A second attach reuses the discoverer's instance, so editors coming and going never fill
+	// the service's generation table.
+	first := cur.target
+	d.Foreground(identityOf(t, e.leader))
+	again := waitRegistration(t, s, "the second registration", hasBuffers(l.file("a.txt")))
+	d.mu.Lock()
+	second := d.cur
+	d.mu.Unlock()
+	if second == cur || second.target != first || again.Address.ToolInstanceID != d.instance {
+		t.Fatalf("second attach used instance %q, want %q", again.Address.ToolInstanceID, d.instance)
+	}
 }
 
 func TestAutocommandsRemoveThemselvesOnceWeAreGone(t *testing.T) {
