@@ -44,7 +44,9 @@ func (h *hostServices) executeSSHToolsDetailed(ctx context.Context, method strin
 	switch method {
 	case "ssh.tools.read":
 		h.owner.foregroundEdgeSSH(request.ConnectionID)
+		toolsRevision := h.currentToolsRevision() // Before the read, as in tools.read.
 		result, code := tools.read()
+		result.ToolsRevision = toolsRevision
 		return result, code, ""
 	case "ssh.tools.action":
 		var action sshclient.ToolRequest

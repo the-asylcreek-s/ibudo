@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -559,6 +560,52 @@ func TestHostWaitToolsRejectsInvalidTerminalID(t *testing.T) {
 		_, reply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":0,"toolsTerminalID":`+id+`}`)
 		if r := <-reply; r.Error == nil || r.Error.Code != "invalid_request" {
 			t.Fatalf("terminal ID %s: want invalid_request, got %+v", id, r)
+		}
+	}
+}
+
+func TestHostWaitToolsTerminalsReportsChangedTerminals(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitTimeout = 2 * time.Second
+	h.notifyToolsChanged("x")
+	// A change before the wait is not lost, and only listed terminals past their cursor count.
+	_, reply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsTerminals":[{"terminalID":"x","after":0},{"terminalID":"y","after":0},{"terminalID":"z","after":1}]}`)
+	if r := <-reply; r.Error != nil || string(r.Result) != `{"toolsTerminalIDs":["x"]}` {
+		t.Fatalf("got %+v (%s)", r, r.Result)
+	}
+
+	// A wake from another requested domain reports no terminal.
+	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["tools","storage"],"toolsTerminals":[{"terminalID":"y","after":0}]}`)
+	awaitWait()
+	h.invalidate(hostapi.DomainStorage)
+	if r := <-reply; r.Error != nil || r.Revision != 1 || string(r.Result) != `{"toolsTerminalIDs":[]}` {
+		t.Fatalf("got %+v (%s)", r, r.Result)
+	}
+}
+
+func TestHostWaitToolsTerminalsRejectsInvalidRequests(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tooMany := strings.TrimSuffix(strings.Repeat(`{"terminalID":"x","after":0},`, maxToolsTerminals+1), ",")
+	for name, tail := range map[string]string{
+		"empty":            `"toolsTerminals":[]`,
+		"with toolsAfter":  `"toolsAfter":0,"toolsTerminals":[{"terminalID":"x","after":0}]`,
+		"with terminal ID": `"toolsTerminalID":"x","toolsTerminals":[{"terminalID":"x","after":0}]`,
+		"empty ID":         `"toolsTerminals":[{"terminalID":"","after":0}]`,
+		"bad ID":           `"toolsTerminals":[{"terminalID":"a\nb","after":0}]`,
+		"missing after":    `"toolsTerminals":[{"terminalID":"x"}]`,
+		"too many":         `"toolsTerminals":[` + tooMany + `]`,
+	} {
+		_, reply := startHostWait(t, h, `{"after":0,"domains":["tools"],`+tail+`}`)
+		if r := <-reply; r.Error == nil || r.Error.Code != "invalid_request" {
+			t.Fatalf("%s: want invalid_request, got %+v", name, r)
 		}
 	}
 }

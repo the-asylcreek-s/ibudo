@@ -70,7 +70,8 @@ Discoverers own registrations in `remotetool.Service` through `RegisterOwned`,
 registration or heartbeat loop is required.
 
 The app reads `RemoteToolProviderSnapshot` values through `tools.read` for local and
-forwarded panes and `ssh.tools.read` for SSH panes.
+forwarded panes and `ssh.tools.read` for SSH panes. An SSH tool snapshot stamps its terminal's
+tools revision and wakes `changes.wait` `toolsTerminals` instead of invalidating `sshConnections`.
 `IbudoPaneRuntime/TerminalContext/TerminalContextProviderStore.swift` stores them per
 pane, and `IbudoPaneRuntime/TerminalContext/TerminalContextResolver.swift` resolves
 context for all local, forwarded, and SSH consumers. Cwd precedence matches ADR 27:

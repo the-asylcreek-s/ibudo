@@ -175,6 +175,30 @@ func (h *hostServices) toolsWaitState(toolsAfter uint64, terminalID string) (cha
 	return h.toolsChanged, h.toolsRevision > toolsAfter
 }
 
+const maxToolsTerminals = 256
+
+type toolsTerminalCursor struct {
+	TerminalID string  `json:"terminalID"`
+	After      *uint64 `json:"after"`
+}
+
+// toolsTerminalsWaitState is toolsWaitState for a set of terminals. It returns the requested IDs
+// whose tools changed after their cursor, never nil.
+func (h *hostServices) toolsTerminalsWaitState(cursors []toolsTerminalCursor) (changed <-chan struct{}, terminalIDs []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.toolsChanged == nil {
+		h.toolsChanged = make(chan struct{})
+	}
+	terminalIDs = []string{}
+	for _, cursor := range cursors {
+		if h.toolsRevisions[cursor.TerminalID] > *cursor.After {
+			terminalIDs = append(terminalIDs, cursor.TerminalID)
+		}
+	}
+	return h.toolsChanged, terminalIDs
+}
+
 // toolsReplyRevision is the toolsRevision a changes.wait reply carries. A terminal-scoped wait
 // echoes toolsAfter until that terminal changes, so another terminal's change never looks like a wake.
 func (h *hostServices) toolsReplyRevision(toolsAfter uint64, terminalID string) uint64 {
@@ -509,12 +533,16 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			ToolsAfter *uint64 `json:"toolsAfter"`
 			// ToolsTerminalID scopes the tools wake to one terminal. Empty or absent waits on any.
 			ToolsTerminalID *string `json:"toolsTerminalID"`
+			// ToolsTerminals waits on several terminals, each from its own cursor, and replaces
+			// toolsAfter and toolsTerminalID. The reply lists the terminals that changed.
+			ToolsTerminals []toolsTerminalCursor `json:"toolsTerminals"`
 		}
 		if json.Unmarshal(req.Payload, &payload) != nil || payload.After == nil {
 			return fail("invalid_request", "A revision cursor is required.")
 		}
 		after := *payload.After
-		watchTools := payload.ToolsAfter != nil && slices.Contains(payload.Domains, hostapi.DomainTools)
+		toolsDomain := slices.Contains(payload.Domains, hostapi.DomainTools)
+		watchTools := payload.ToolsAfter != nil && toolsDomain
 		toolsTerminalID := ""
 		if watchTools && payload.ToolsTerminalID != nil {
 			toolsTerminalID = *payload.ToolsTerminalID
@@ -522,6 +550,17 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 				return fail("invalid_request", "A valid tools terminal ID is required.")
 			}
 		}
+		toolsTerminals := payload.ToolsTerminals
+		if toolsTerminals != nil {
+			valid := len(toolsTerminals) > 0 && len(toolsTerminals) <= maxToolsTerminals && payload.ToolsAfter == nil && payload.ToolsTerminalID == nil
+			for _, cursor := range toolsTerminals {
+				valid = valid && cursor.After != nil && hostapi.ValidTerminalID(cursor.TerminalID)
+			}
+			if !valid {
+				return fail("invalid_request", "Invalid tools terminals.")
+			}
+		}
+		toolsTerminalIDs := []string{}
 		state := func() (uint64, <-chan struct{}, <-chan struct{}, bool) {
 			revision, changed, relevant := h.changeWaitState(after, payload.Domains)
 			var toolsChanged <-chan struct{}
@@ -529,6 +568,10 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 				var toolsRelevant bool
 				toolsChanged, toolsRelevant = h.toolsWaitState(*payload.ToolsAfter, toolsTerminalID)
 				relevant = relevant || toolsRelevant
+			}
+			if toolsTerminals != nil && toolsDomain {
+				toolsChanged, toolsTerminalIDs = h.toolsTerminalsWaitState(toolsTerminals)
+				relevant = relevant || len(toolsTerminalIDs) > 0
 			}
 			return revision, changed, toolsChanged, relevant
 		}
@@ -568,7 +611,11 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			response.Revision = after
 		}
 		result = struct{}{}
-		if payload.ToolsAfter != nil {
+		if toolsTerminals != nil {
+			result = struct {
+				ToolsTerminalIDs []string `json:"toolsTerminalIDs"`
+			}{toolsTerminalIDs}
+		} else if payload.ToolsAfter != nil {
 			// A timeout and a tools wake both leave the host revision alone; the tools revision
 			// tells the client which one it got.
 			result = struct {
