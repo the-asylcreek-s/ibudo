@@ -231,6 +231,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertTrue(runtime.commandPaletteController.isActionListOpen)
     XCTAssertEqual(runtime.commandPaletteController.actionListRow?.title, "topic")
 
+    let rowsRevision = runtime.commandPaletteController.searchRowsRevision
     refreshModel.replace(with: changedBranchModel)
     try await focusedGitModel(in: runtime).refreshSnapshot(
       kind: .automatic,
@@ -244,6 +245,7 @@ extension RuntimeLaunchBootstrapTests {
           .map(\.title) == ["renamed-topic"]
     }
     XCTAssertTrue(branchRowsRefreshed)
+    XCTAssertEqual(runtime.commandPaletteController.searchRowsRevision, rowsRevision)
   }
 
   func testCommandPaletteRejectsCapturedBranchRowsAfterSameRepoGenerationReturns() async throws {

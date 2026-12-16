@@ -73,6 +73,13 @@ extension CommandPaletteController {
     refresh(trigger: .sourceRefresh)
   }
 
+  /// Refreshes for a source whose change leaves the action rows as they were (a file index tick),
+  /// so their cached rows stay valid.
+  public func refreshResultsIfOpenKeepingRows() {
+    guard isOpen else { return }
+    refresh(trigger: .sourceRefresh, invalidatesRows: false)
+  }
+
   /// Refreshes for a source that feeds only rows of `kinds`. A scope that shows none of them,
   /// like Files, would only repeat its own searches (a remote file search is a request to the host).
   public func refreshResultsIfOpen(whenShowing kinds: Set<RootSearchResultKind>) {
@@ -133,9 +140,9 @@ extension CommandPaletteController {
       context: openedContext, source: searchState.sourceIdentity())
   }
 
-  func refresh(trigger: CommandPaletteSearchTrigger) {
+  func refresh(trigger: CommandPaletteSearchTrigger, invalidatesRows: Bool = true) {
     guard searchState.workspaceIsCurrent else { return }
-    if trigger != .input { searchState.rowsRevision += 1 }
+    if trigger != .input && invalidatesRows { searchState.rowsRevision += 1 }
     let query = RootSearchQuery(query)
     let identity = currentSearchIdentity
     let retaining = trigger == .sourceRefresh && searchState.identity == identity

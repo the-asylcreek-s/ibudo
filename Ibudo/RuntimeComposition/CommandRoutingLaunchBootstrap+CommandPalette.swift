@@ -295,7 +295,9 @@ extension CommandRoutingLaunchBootstrap {
       )
       // A followed SSH folder changed: the open palette ranks again, with no keystroke.
       let reference = inputs.controllerReference
-      sshIndexes.onIndexChanged = { [weak reference] in reference?.controller?.refreshResultsIfOpen() }
+      sshIndexes.onIndexChanged = { [weak reference] in
+        reference?.controller?.refreshResultsIfOpenKeepingRows()
+      }
     }
 
     func makeController() -> CommandPaletteController {
@@ -648,13 +650,13 @@ private final class GitBranchPaletteObservation {
     let revision: Int?
     let scopeData: GitFocusedRepoScopeData?
 
-    func branchInputsDiffer(from other: Value) -> Bool {
+    /// Everything but the branch revision: a change here can alter rows other than the branch ones.
+    func nonBranchInputsDiffer(from other: Value) -> Bool {
       capturedTabID != other.capturedTabID
         || capturedRepoRoot != other.capturedRepoRoot
         || capturedContextGeneration != other.capturedContextGeneration
         || followedTabID != other.followedTabID
         || modelID != other.modelID
-        || revision != other.revision
         || scopeData != other.scopeData
     }
   }
@@ -696,12 +698,12 @@ private final class GitBranchPaletteObservation {
         if trackedValue.isOpen != currentValue.isOpen {
           Task { await runtimeReference.runtime?.gitPaletteVisibilityChanged(isOpen: currentValue.isOpen) }
         }
-        if trackedValue.isOpen,
-          currentValue.isOpen,
-          trackedValue.branchInputsDiffer(from: currentValue),
-          showsGitRows
-        {
-          controller?.refreshResultsIfOpen()
+        if trackedValue.isOpen, currentValue.isOpen, showsGitRows {
+          if trackedValue.nonBranchInputsDiffer(from: currentValue) {
+            controller?.refreshResultsIfOpen()
+          } else if trackedValue.revision != currentValue.revision {
+            controller?.refreshResultsIfOpenKeepingRows()
+          }
         }
         trackChanges()
       }
@@ -798,7 +800,7 @@ final class FileSearchPaletteObservation {
           currentValue.isOpen,
           trackedValue.snapshotInputsDiffer(from: currentValue)
         {
-          controller?.refreshResultsIfOpen()
+          controller?.refreshResultsIfOpenKeepingRows()
         }
         trackChanges()
       }

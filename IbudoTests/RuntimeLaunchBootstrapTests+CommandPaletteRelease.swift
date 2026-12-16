@@ -324,6 +324,48 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(palette.renderModel.emptyResultsMessage, "No matching files")
   }
 
+  func testFileIndexTickKeepsActionRowsWhileADraftChangeRebuildsThem() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path)
+    let context = runtime.currentActionContext()
+    let tabID = try XCTUnwrap(context.workspaceTab?.id)
+    await runtime.reconcileFileTreeRuntimes()
+    runtime.fileSearchRuntimeStore.requestIndex(tabID: tabID)
+    let model = try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: tabID))
+    for _ in 0..<100 {
+      if case .ready = model.status { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let identity = try XCTUnwrap(model.rootIdentity)
+    let palette = runtime.commandPaletteController
+    palette.open(context: context)
+    let revision = palette.searchRowsRevision
+
+    let record = try searchRecord(
+      rootPath: rootURL.path, path: rootURL.appendingPathComponent("Tick.swift").path)
+    let mirrorRevision = model.mirrorRevision
+    model.publishStored(root: identity, status: .ready(.init()), records: [record])
+    for _ in 0..<500 where model.mirrorRevision == mirrorRevision {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    XCTAssertNotEqual(model.mirrorRevision, mirrorRevision)
+    for _ in 0..<5 { await Task.yield() }
+    XCTAssertEqual(palette.searchRowsRevision, revision)
+
+    _ = runtime.selectedWorkspaceTabStore.updateComposerDraftBody("draft", for: tabID)
+    for _ in 0..<500 where palette.searchRowsRevision == revision {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    XCTAssertGreaterThan(palette.searchRowsRevision, revision)
+  }
+
   func testPaletteQueryOnAMissingRootSettlesInsteadOfLoopingScans() async throws {
     let searches = LockedCounter()
     let missing = "/ibudo-missing-root-\(UUID().uuidString)"
