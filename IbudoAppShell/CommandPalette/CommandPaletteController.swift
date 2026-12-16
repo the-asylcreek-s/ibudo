@@ -107,6 +107,8 @@ public final class CommandPaletteController {
   @ObservationIgnored public var scopeChanged: @MainActor (PaletteScope?) -> Void = { _ in }
   @ObservationIgnored public var prepareDispatchRequest:
     @MainActor (ActionRequest) -> ActionRequest = { $0 }
+  /// Called once the palette has opened, with the opening context already captured.
+  @ObservationIgnored public var didOpen: @MainActor () -> Void = {}
   @ObservationIgnored private let dispatch:
     @MainActor (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) ->
       ActionDispatchResult
@@ -292,6 +294,7 @@ public final class CommandPaletteController {
     paletteSessionGeneration += 1
     searchState.openedWorkspaceIdentity = searchState.workspaceIdentity()
     openedContext = context
+    didOpen()
     openedFocusRestorationHandle = focusCoordinator?.beginRestorableFocusClaim(
       owner: .commandPalette,
       window: currentFocusWindow(),
