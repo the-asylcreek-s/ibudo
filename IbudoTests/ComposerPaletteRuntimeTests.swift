@@ -51,6 +51,30 @@ final class ComposerPaletteRuntimeTests: XCTestCase {
     palette.close()
   }
 
+  func testCommentsScopeRowAppearsOnceADraftCommentExists() async throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil, database: RuntimeLaunchBootstrapTests.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(), copyToPasteboard: { _ in })
+    let store = runtime.selectedWorkspaceTabStore
+    let tabID = store.selectedTabID
+    let palette = runtime.commandPaletteController
+    func hasCommentsScopeRow() -> Bool { palette.flatRows.contains { $0.id == "scope:comments" } }
+    palette.open(context: runtime.currentActionContext(focusedWindowID: "window-1"))
+    palette.updateQuery("comm")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertFalse(hasCommentsScopeRow())
+
+    let comment = try ComposerSourceComment(
+      id: ComposerSourceCommentID("scope-comment"),
+      location: LocalFileLocation(path: "/not-present/file.swift", rootPath: "/not-present"),
+      lineRange: ComposerSourceLineRange(startLine: 1, endLine: 2),
+      selectedText: "text", commentText: "note")
+    _ = store.addComposerSourceComment(comment, for: tabID)
+    for _ in 0..<5 { await Task.yield() }
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(hasCommentsScopeRow())
+  }
+
   func testComposerPaletteCapturesMutationsImmediatelyAfterOpenAndReopen() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: RuntimeLaunchBootstrapTests.migratedDatabase(),

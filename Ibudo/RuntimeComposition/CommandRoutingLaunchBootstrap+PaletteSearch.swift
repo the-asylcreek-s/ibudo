@@ -364,7 +364,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let sections = RootSearchEngine().search(
       query,
       rows: readyRows(cachedNonFileRows(captured: captured, searchContext: context), waitingForFiles: waitsForFiles)
-        + retained.filter { $0.kind == .gitBranch }
+        + searchSources.branchCandidates(
+          for: CommandPaletteGitBranchInput.capture(
+            store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured))
         + cachedGithubRows(captured: captured, searchContext: context)
         + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
@@ -394,6 +396,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   private func paletteFileSearchTabID(_ context: ActionContextSnapshot) -> WorkspaceTabID? {
     isSSHFileSearchContext(context) ? nil : context.workspaceTab?.id
+  }
+
+  /// Typing can only wait on a file or forwarded search; branch rows come from the last git phase.
+  func expectsSlowSearchSource() -> Bool {
+    scopeSearchesFiles || inputs.runtimeReference.runtime?.workspaceServices.isLocal == false
   }
 
   func hasPendingFileIndex() -> Bool {
@@ -506,14 +513,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       return model?.rootIdentity == fileSnapshot?.root
         && model?.mirrorRevision == fileSnapshot?.revision
     }
+    let searchFiles: @Sendable () async throws -> CommandPaletteFileSearchResult = {
+      if searchesSSH { return await searchSSHFiles(query, context: captured) }
+      return try await CommandPaletteFileSearchResult(
+        rows: CommandPaletteRootSearchEvaluator().fileRows(snapshot))
+    }
     await CommandPaletteSearchSources.enrich(
       git: { try await branchCache.snapshot(for: branchInput) },
-      files: {
-        guard searchesFiles else { return CommandPaletteFileSearchResult() }
-        if searchesSSH { return await searchSSHFiles(query, context: captured) }
-        return try await CommandPaletteFileSearchResult(
-          rows: CommandPaletteRootSearchEvaluator().fileRows(snapshot))
-      }
+      files: searchesFiles ? searchFiles : nil
     ) { completion in
       @MainActor func discard() {
         outcome = "discarded"
@@ -546,7 +553,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           discard()
           return true
         }
-        searchSources.branches = branches
+        searchSources.setBranches(branches, input: branchInput)
         branchMilliseconds = duration
       case .files(let files, let duration):
         guard fileSourceIsCurrent() else {
@@ -594,8 +601,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       if publish(materialized, completion.phase) {
         finalSections = materialized
         searchSources.publishedSlowRows = materialized.flatMap(\.rows).filter {
-          $0.kind == .gitBranch
-            || (!searchesSSH && RootSearchEngine.isIndexedFileRow($0))
+          !searchesSSH && RootSearchEngine.isIndexedFileRow($0)
         }
       } else {
         outcome = "discarded"

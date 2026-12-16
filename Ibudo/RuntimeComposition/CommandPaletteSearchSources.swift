@@ -24,7 +24,8 @@ final class CommandPaletteSearchSources {
   private(set) var generation = 0
   private var context: ActionContextSnapshot?
   private var identity: CommandPaletteSourceIdentity?
-  var branches: GitBranchSearchSnapshot?
+  private var branchSearch: (snapshot: GitBranchSearchSnapshot?, input: CommandPaletteGitBranchInput?)?
+  var branches: GitBranchSearchSnapshot? { branchSearch?.snapshot }
   var files: [RootSearchRow] = []
   var publishedSlowRows: [RootSearchRow] = []
   private var nonFileRowCache: (key: CommandPaletteRowCacheKey, rows: [RootSearchRow])?
@@ -44,6 +45,20 @@ final class CommandPaletteSearchSources {
     return rows
   }
 
+  func setBranches(_ snapshot: GitBranchSearchSnapshot?, input: CommandPaletteGitBranchInput?) {
+    branchSearch = (snapshot, input)
+  }
+
+  /// The last search's branch candidates while the repository is the same, so typing re-filters
+  /// them and a branch refresh keeps their row IDs (and the selection) until the git phase answers.
+  /// Rows are materialized against live branch state, so a deleted branch shows disabled until then.
+  func branchCandidates(for input: CommandPaletteGitBranchInput?) -> [RootSearchRow] {
+    guard let branchSearch, branchSearch.input?.repositoryID == input?.repositoryID else {
+      return []
+    }
+    return branchSearch.snapshot?.candidates ?? []
+  }
+
   // The caller re-filters this bounded cache for every new query.
   func retainedCandidates(
     context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
@@ -59,7 +74,7 @@ final class CommandPaletteSearchSources {
   ) -> Int {
     generation += 1
     if self.context != context || self.identity != identity {
-      branches = nil
+      branchSearch = nil
       files = []
       publishedSlowRows = []
     }
@@ -69,7 +84,7 @@ final class CommandPaletteSearchSources {
   }
   static func enrich(
     git: @escaping @Sendable () async throws -> GitBranchSearchSnapshot?,
-    files: @escaping @Sendable () async throws -> CommandPaletteFileSearchResult,
+    files: (@Sendable () async throws -> CommandPaletteFileSearchResult)?,
     receive: @MainActor (CommandPaletteSourceCompletion) async -> Bool
   ) async {
     await withTaskGroup(of: CommandPaletteSourceCompletion.self) { group in
@@ -83,15 +98,17 @@ final class CommandPaletteSearchSources {
           return .cancelled("git")
         } catch { return .failed("git") }
       }
-      group.addTask {
-        let start = ContinuousClock().now
-        do {
-          let result = try await files()
-          try Task.checkCancellation()
-          return .files(result, elapsed(since: start))
-        } catch is CancellationError {
-          return .cancelled("files")
-        } catch { return .failed("files") }
+      if let files {
+        group.addTask {
+          let start = ContinuousClock().now
+          do {
+            let result = try await files()
+            try Task.checkCancellation()
+            return .files(result, elapsed(since: start))
+          } catch is CancellationError {
+            return .cancelled("files")
+          } catch { return .failed("files") }
+        }
       }
       for await completion in group {
         if !(await receive(completion)) { group.cancelAll() }

@@ -13,6 +13,16 @@ struct GitBranchPaletteValue: Equatable {
   var branches: [GitBranchEntry] = []
   var acceptedBranchValueAt: Date?
   var isMutationPending = false
+
+  /// Re-accepting the same branches only moves the timestamp, which no palette row reads;
+  /// the first accepted value (nil to non-nil) still counts.
+  func differsBeyondTimestamp(from other: Self) -> Bool {
+    var aligned = other
+    if aligned.acceptedBranchValueAt != nil, acceptedBranchValueAt != nil {
+      aligned.acceptedBranchValueAt = acceptedBranchValueAt
+    }
+    return self != aligned
+  }
 }
 
 @MainActor
@@ -47,7 +57,8 @@ extension GitFocusedRepoRuntimeModel {
       isMutationPending: branchOperationState.activeOperationID != nil
     )
     guard value != branchPaletteValue else { return }
+    let changesRows = value.differsBeyondTimestamp(from: branchPaletteValue)
     branchPaletteValue = value
-    branchPaletteRevision += 1
+    if changesRows { branchPaletteRevision += 1 }
   }
 }
