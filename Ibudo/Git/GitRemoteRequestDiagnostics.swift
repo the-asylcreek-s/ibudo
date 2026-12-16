@@ -39,9 +39,41 @@ struct GitObservedRemoteTransport: GitRemoteTransporting {
         outcome["command.possibly_dispatched"] = .bool(dispatched)
       }
       outcome["result"] = .string("unavailable")
+      outcome["error.kind"] = .string(Self.errorKind(error))
       recorder.startSpan(name: "git.remote.response", category: .asyncService, attributes: outcome).finish(status: .failed)
       span.finish(status: .failed)
       throw error
+    }
+  }
+
+  /// A stable name for the thrown case, without messages or paths.
+  static func errorKind(_ error: Error) -> String {
+    switch error {
+    case is CancellationError: "cancelled"
+    case let error as GitRemoteTransportError:
+      switch error {
+      case .unavailable: "unavailable"
+      case .missingGit: "missing_git"
+      case .staleContext: "stale_context"
+      case .invalidRepository: "invalid_repository"
+      case .tooLarge: "too_large"
+      case .protocolFailure: "protocol_failure"
+      case .interrupted: "interrupted"
+      }
+    case let error as ServerServiceError:
+      switch error {
+      case .unsupported: "server_unsupported"
+      case .versionMismatch: "server_version_mismatch"
+      case .invalidResponse: "server_invalid_response"
+      case .staleIdentity: "server_stale_identity"
+      case .requestMismatch: "server_request_mismatch"
+      case .tooLarge: "server_too_large"
+      case .timeout: "server_timeout"
+      case .disconnected: "server_disconnected"
+      case .transport: "server_transport"
+      case .remote(let code, _), .remoteWithPhase(let code, _, _): "server_remote:\(code)"
+      }
+    default: String(describing: type(of: error))
     }
   }
 }
