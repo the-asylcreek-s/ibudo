@@ -2,6 +2,8 @@ package remotecwd
 
 import (
 	"errors"
+	"strconv"
+	"strings"
 
 	"ibudo-remote/foreground"
 	"ibudo-remote/procinfo"
@@ -29,23 +31,40 @@ func NewForegroundProcess(info procinfo.Info) ForegroundProcess {
 }
 
 // ForegroundWithCWD is Foreground plus the kernel-CWD fallback, using kernel for the reads. The
-// fallback is empty while the anchored shell reports its own directory (an authenticated report
-// exists) and is in front, and while tmux or nvim is.
+// fallback is empty while the reporting shell is in front, and while tmux or nvim is.
+//
+// The anchor is the session launcher, not the interactive shell it starts, so the reporting
+// shell is named by the admitted reporter instead. Without a reporter the anchor stands in.
 func (service *Service) ForegroundWithCWD(locator string, kernel foreground.CWDKernel) (ForegroundProcess, procinfo.Info, error) {
 	info, shell, err := service.anchors.foregroundWithShell(locator)
 	if err != nil {
 		return ForegroundProcess{}, procinfo.Info{}, err
 	}
+	reporter := service.admission.ReporterPID()
+	if reporter > 0 {
+		shell = reporter
+	}
 	process := NewForegroundProcess(info)
-	process.CWD = kernel.KernelCWD(info, shell, service.admission.HasReporter())
+	process.CWD = kernel.KernelCWD(info, shell, reporter > 0)
 	return process, info, nil
 }
 
-// HasReporter reports whether a reporter has been admitted for the current configuration.
-func (admission *Admission) HasReporter() bool {
+// ReporterPID is the pid of the shell whose reports are admitted, or 0 when none is. The
+// integration script names each reporter "ibudo-$$-…", and reports are authenticated, so the
+// pid is the reporting shell's own.
+func (admission *Admission) ReporterPID() int {
 	admission.mu.Lock()
-	defer admission.mu.Unlock()
-	return admission.active != ""
+	active := admission.active
+	admission.mu.Unlock()
+	fields := strings.Split(active, "-")
+	if len(fields) < 2 || fields[0] != "ibudo" {
+		return 0
+	}
+	pid, err := strconv.Atoi(fields[1])
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
 }
 
 // ForegroundErrorCode names a Foreground failure on the wire.

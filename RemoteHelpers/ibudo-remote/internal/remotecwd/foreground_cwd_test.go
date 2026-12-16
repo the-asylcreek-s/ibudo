@@ -10,21 +10,29 @@ import (
 	"ibudo-remote/procinfo"
 )
 
-func TestForegroundWithCWDNamesTheShellInFrontOfTheAnchor(t *testing.T) {
+func TestForegroundWithCWDNamesTheShellInFrontOfTheReportingShell(t *testing.T) {
 	t.Parallel()
-	const subshellPID = 5000
+	// The anchor is the session launcher; the interactive shell is its child and reports as
+	// "ibudo-<its pid>-…", as the integration script names it.
+	const launcherPID, shellPID, subshellPID, jobPID = 4242, 4300, 5000, 6000
 	service := NewService(DefaultNamespace(t.TempDir()), filepath.Join(t.TempDir(), "cwd.sock"), func(Event) bool { return true })
 	kernel := newFakeKernel()
 	kernel.attach(service.anchors)
-	anchor := shellProcess(4242)
-	kernel.set(anchor)
-	if err := service.anchors.register(anchorLocator, anchor); err != nil {
+	launcher := shellProcess(launcherPID)
+	kernel.set(launcher)
+	if err := service.anchors.register(anchorLocator, launcher); err != nil {
 		t.Fatal(err)
 	}
-	subshell := procinfo.Info{PID: subshellPID, PPID: 4242, PGID: subshellPID, UID: os.Geteuid(), EUID: os.Geteuid(), TTY: 7, TPGID: subshellPID, Start: "100.000010"}
-	kernel.set(subshell)
-	directories := map[int]string{4242: "/home/anchor", subshellPID: "/srv/sub"}
-	executables := map[int]string{4242: "/bin/zsh", subshellPID: "/bin/bash"}
+	child := func(pid, parent int) procinfo.Info {
+		return procinfo.Info{PID: pid, PPID: parent, PGID: pid, UID: os.Geteuid(), EUID: os.Geteuid(), TTY: 7, TPGID: pid, Start: "100.000010"}
+	}
+	shell, subshell, job := child(shellPID, launcherPID), child(subshellPID, shellPID), child(jobPID, shellPID)
+	for _, process := range []procinfo.Info{shell, subshell, job} {
+		kernel.set(process)
+		kernel.groups[process.PID] = []procinfo.Info{process}
+	}
+	directories := map[int]string{launcherPID: "/home", shellPID: "/home/shell", subshellPID: "/srv/sub", jobPID: "/srv/job"}
+	executables := map[int]string{launcherPID: "/bin/sh", shellPID: "/bin/zsh", subshellPID: "/bin/bash", jobPID: "/usr/bin/make"}
 	reads := foreground.CWDKernel{
 		Read:       kernel.read,
 		Cwd:        func(pid int) (string, error) { return directories[pid], nil },
@@ -32,8 +40,10 @@ func TestForegroundWithCWDNamesTheShellInFrontOfTheAnchor(t *testing.T) {
 		IsDir:      func(string) bool { return true },
 		EUID:       os.Geteuid(),
 	}
-	cwdOf := func() string {
+	cwdWith := func(front int) string {
 		t.Helper()
+		launcher.TPGID = front
+		kernel.set(launcher)
 		process, _, err := service.ForegroundWithCWD(anchorLocator, reads)
 		if err != nil {
 			t.Fatal(err)
@@ -41,32 +51,39 @@ func TestForegroundWithCWDNamesTheShellInFrontOfTheAnchor(t *testing.T) {
 		return process.CWD
 	}
 
-	// The subshell is in front of an anchored shell that never reported.
-	anchor.TPGID = subshellPID
-	kernel.set(anchor)
-	kernel.groups[subshellPID] = []procinfo.Info{subshell}
-	if got := cwdOf(); got != "/srv/sub" {
-		t.Fatalf("subshell in front, no reporter: cwd = %q", got)
+	// No reporter: the kernel names whichever shell is in front.
+	if got := cwdWith(shellPID); got != "/home/shell" {
+		t.Fatalf("shell in front, no reporter: cwd = %q", got)
 	}
-	// The anchored shell is in front and has no reports: the kernel is the only source.
-	anchor.TPGID = 4242
-	kernel.set(anchor)
-	kernel.groups[4242] = []procinfo.Info{anchor}
-	if got := cwdOf(); got != "/home/anchor" {
-		t.Fatalf("anchored shell in front, no reporter: cwd = %q", got)
-	}
-	// Once the anchored shell has an authenticated report, it is in front: its report stands.
-	if result := service.admission.Accept(Report{ReporterInstanceID: "reporter", Shell: Zsh, Path: "/home/anchor"}); result.Kind != AdmittedValid {
+	if result := service.admission.Accept(Report{ReporterInstanceID: "ibudo-4300-17-3", Shell: Zsh, Path: "/home/shell"}); result.Kind != AdmittedValid {
 		t.Fatalf("report not admitted: %+v", result)
 	}
-	if got := cwdOf(); got != "" {
+	// The reporting shell in front, or a job it runs, keeps its report.
+	if got := cwdWith(shellPID); got != "" {
 		t.Fatalf("reporting shell in front: cwd = %q, want none", got)
 	}
-	// With the subshell in front again, the kernel names it.
-	anchor.TPGID = subshellPID
-	kernel.set(anchor)
-	if got := cwdOf(); got != "/srv/sub" {
-		t.Fatalf("subshell in front of a reporting shell: cwd = %q", got)
+	if got := cwdWith(jobPID); got != "" {
+		t.Fatalf("job of the reporting shell in front: cwd = %q, want none", got)
+	}
+	// A subshell that reports nothing is named by the kernel.
+	if got := cwdWith(subshellPID); got != "/srv/sub" {
+		t.Fatalf("subshell in front of the reporting shell: cwd = %q", got)
+	}
+}
+
+func TestReporterPIDComesFromTheInstanceName(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]int{"ibudo-4300-17-3": 4300, "ibudo-x-1-2": 0, "reporter": 0, "ibudo-0-1-2": 0} {
+		admission := NewAdmission()
+		if result := admission.Accept(Report{ReporterInstanceID: name, Shell: Zsh, Path: "/home"}); result.Kind != AdmittedValid {
+			t.Fatalf("%s: report not admitted: %+v", name, result)
+		}
+		if got := admission.ReporterPID(); got != want {
+			t.Fatalf("%s: ReporterPID = %d, want %d", name, got, want)
+		}
+	}
+	if got := NewAdmission().ReporterPID(); got != 0 {
+		t.Fatalf("no reporter: ReporterPID = %d", got)
 	}
 }
 
