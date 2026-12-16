@@ -284,17 +284,19 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testHidingAComposerThatHoldsTheKeyboardAfterASupersededClaimFocusesItsTarget() throws {
-    for holdsKeyboard in [true, false] {
+    for (claimRestored, holdsKeyboard) in [(false, true), (false, false), (true, true)] {
       let harness = try ComposerRuntimeHarness(
         draft: ComposerDraft(),
         claimComposerFocus: { _, _, _ in FocusRestorationHandle(id: 1, capturedOwner: .terminal) },
-        finishComposerFocusRestoration: { _, _, _ in false },
+        finishComposerFocusRestoration: { _, _, _ in claimRestored },
         composerHoldsKeyboard: { holdsKeyboard })
 
       _ = harness.dispatch("composer.toggle", context: harness.context)
       _ = harness.dispatch("composer.toggle", context: harness.context)
 
-      XCTAssertEqual(harness.focusedPaneIDs, holdsKeyboard ? [harness.paneID] : [])
+      XCTAssertEqual(
+        harness.focusedPaneIDs, !claimRestored && holdsKeyboard ? [harness.paneID] : [],
+        "restored: \(claimRestored), holds keyboard: \(holdsKeyboard)")
     }
   }
 

@@ -46,6 +46,20 @@ struct AppShellRightSidebarFocusRestorer {
     )
   }
 
+  /// Swapping modes removes the panel, and a field in it would take the keyboard along.
+  func restorePaneFocusAfterModeSwap(
+    from old: RightSidebarPresentationState,
+    to new: RightSidebarPresentationState,
+    sidebarOwnsKeyboard: Bool,
+    context: ActionContextSnapshot,
+    commandPaletteIsOpen: Bool
+  ) {
+    guard old.isVisible, new.isVisible, old.activeMode != new.activeMode, sidebarOwnsKeyboard
+    else { return }
+    restorePaneFocusAfterSidebarClose(
+      openedContext: context, currentContext: context, commandPaletteIsOpen: commandPaletteIsOpen)
+  }
+
   private func restoreTargetPaneID(in context: ActionContextSnapshot) -> PaneContentID? {
     context.deliveryTargetPane?.id
       ?? context.selectedPane?.id

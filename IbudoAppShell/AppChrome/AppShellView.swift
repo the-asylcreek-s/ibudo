@@ -521,15 +521,11 @@ struct AppShellView: View {
             syncRightSidebarPresentationForSelectedTab()
           }
           .onChange(of: rightSidebarState()) { old, new in
-            // Swapping modes removes the panel, and a field in it would take the keyboard along.
-            if old.isVisible, new.isVisible, old.activeMode != new.activeMode,
-              rightSidebarSplitController.sidebarContentOwnsKeyboardFocus
-            {
-              let context = sidebarActionContext()
-              rightSidebarFocusRestorer.restorePaneFocusAfterSidebarClose(
-                openedContext: context, currentContext: context,
-                commandPaletteIsOpen: commandPaletteController?.isOpen == true)
-            }
+            rightSidebarFocusRestorer.restorePaneFocusAfterModeSwap(
+              from: old, to: new,
+              sidebarOwnsKeyboard: rightSidebarSplitController.sidebarContentOwnsKeyboardFocus,
+              context: sidebarActionContext(),
+              commandPaletteIsOpen: commandPaletteController?.isOpen == true)
             recordRightSidebarPresentation(isRightSidebarPresented)
           }
       }
