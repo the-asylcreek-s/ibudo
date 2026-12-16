@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"ibudo-remote/hosttools"
+
 	"ibudo-terminal-server/internal/linktarget"
 )
 
@@ -145,7 +147,13 @@ func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 	}}
 	location := prepared.Create.Location
 	if source.kind == "terminal" {
-		location.Path, location.RootPath, err = prepareLocalLink(h, args, source.cwd, text)
+		// Read after readLinkSource returns: toolSession takes locks that call holds. A cwd the
+		// app sent for a local pane is ignored, as a stale one is what this lookup replaces.
+		cwd := source.cwd
+		if tool := toolLinkCWD(h, args.SourcePaneID); tool != "" {
+			cwd = tool
+		}
+		location.Path, location.RootPath, err = prepareLocalLink(h, cwd, text)
 	} else {
 		location.SSHPaneID = args.SourcePaneID
 		location.Path, location.RootPath, prepared.SSH, err = prepareSSHLink(ctx, h, args, source.resource, text)
@@ -159,15 +167,37 @@ func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 	return json.Marshal(prepared)
 }
 
-// prepareLocalLink returns the path and root to preview. cwd is the server's
-// own lookup unless the app sent one.
-func prepareLocalLink(h *hostServices, args *linkOpenArguments, cwd, text string) (file, root string, err error) {
-	if args.CWD != nil {
-		// Cleaned, not refused: a shell may report its directory with a trailing slash.
-		if cwd = path.Clean(*args.CWD); !validLocalPath(cwd) {
-			return "", "", sessionRefusal("invalid_request")
+// toolLinkCWD is the folder of the pane's current Neovim or tmux, "" when the pane has none.
+func toolLinkCWD(h *hostServices, paneID string) string {
+	tools := h.toolSession(paneID)
+	if tools == nil {
+		return ""
+	}
+	return toolCWD(tools.Snapshot())
+}
+
+// toolCWD picks the folder a link resolves against, as the app's selectedResourceTool does:
+// Neovim's, else tmux's, from the one current registration of that kind for this session.
+func toolCWD(snapshot hosttools.Snapshot) string {
+	for _, kind := range []string{"nvim", "tmux"} {
+		var found []string
+		for _, r := range snapshot.Registrations {
+			if r.Address.ToolKind != kind || r.Address.SessionAddress != snapshot.Address || !r.IsCurrent || r.CWD == nil {
+				continue
+			}
+			if cwd := path.Clean(*r.CWD); validLocalPath(cwd) {
+				found = append(found, cwd)
+			}
+		}
+		if len(found) == 1 {
+			return found[0]
 		}
 	}
+	return ""
+}
+
+// prepareLocalLink returns the path and root to preview against cwd.
+func prepareLocalLink(h *hostServices, cwd, text string) (file, root string, err error) {
 	home, _ := h.userHomeDir()
 	file, ok := linktarget.ResolvePath(text, cwd, home)
 	if !ok {
