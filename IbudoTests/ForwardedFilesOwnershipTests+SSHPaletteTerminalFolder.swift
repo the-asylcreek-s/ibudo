@@ -107,5 +107,12 @@ extension ForwardedFilesOwnershipTests {
 
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/nvim/notes.txt"])
     XCTAssertEqual(palette.flatRows.map(\.id), buffer.map(\.id))
+    // Enter still opens the file in nvim, and the folder row keeps the usage it recorded before.
+    XCTAssertEqual(palette.flatRows.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
+    guard case .string(let pane)? = palette.flatRows.first?.secondaryActions.last?.payload?["pane_id"]
+    else { return XCTFail("The folder row lost its Open Preview action") }
+    XCTAssertEqual(
+      palette.flatRows.first?.usageID,
+      RootSearchRow.itemUsageID("ssh-file:\(pane):/srv/nvim/notes.txt"))
   }
 }

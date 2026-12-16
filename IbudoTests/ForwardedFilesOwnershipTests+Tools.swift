@@ -563,12 +563,10 @@ extension ForwardedFilesOwnershipTests {
     let row = try XCTUnwrap(palette.selectedRow)
     XCTAssertEqual(palette.flatRows.map(\.title), ["notes.txt"])
     XCTAssertEqual(palette.flatRows.map(\.subtitle), [path])
-    XCTAssertEqual(row.primaryAction.title, "Open Preview")
+    XCTAssertEqual(row.primaryAction.payload?["open_mode"], .string("current_window"))
     XCTAssertEqual(
-      row.secondaryActions.compactMap { $0.payload?["open_mode"] },
-      [
-        .string("current_window"), .string("vertical_split"),
-      ])
+      row.secondaryActions.compactMap { $0.payload?["open_mode"] }, [.string("vertical_split")])
+    XCTAssertEqual(row.secondaryActions.last?.title, "Open Preview")
     palette.openActionList()
     palette.updateActionListQuery("Vertical Split")
     palette.runActionListSelected()
@@ -579,7 +577,9 @@ extension ForwardedFilesOwnershipTests {
     palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("notes")
     await palette.waitForPendingSearchForTesting()
-    palette.runSelected()
+    palette.openActionList()
+    palette.updateActionListQuery("Open Preview")
+    palette.runActionListSelected()
     let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
       .filePreviewContext?.location.remote
     XCTAssertEqual(preview?.path, path)
