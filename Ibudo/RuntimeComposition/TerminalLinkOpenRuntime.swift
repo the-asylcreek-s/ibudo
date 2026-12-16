@@ -10,7 +10,8 @@ struct TerminalLinkOpenRequest: Equatable, Sendable {
   let sourcePaneID: PaneContentID
   /// The clicked text as written.
   let text: String
-  /// The directory this Mac resolved for the pane. Nil leaves it to the server.
+  /// The directory this Mac resolved for an SSH pane. Nil for a local pane and when unknown: the
+  /// server resolves a local pane's folder itself, and ignores one sent for it.
   let cwd: String?
 }
 
@@ -33,7 +34,8 @@ struct TerminalLinkOpener {
 
   let side: LinkTiming.Side
   let pane: @MainActor (PaneContentID) -> (tabID: WorkspaceTabID, kind: PaneKind)?
-  let cwd: @MainActor (PaneContentID, WorkspaceTabID, PaneKind) -> String?
+  /// The directory of an SSH pane's shell. A local pane's folder is the server's to resolve.
+  let sshCWD: @MainActor (PaneContentID, WorkspaceTabID) -> String?
   /// Nil when the session stream is not available.
   let sender: @MainActor () -> Sender?
   let isPresent: @MainActor (PaneContentID, WorkspaceTabID) -> Bool
@@ -78,7 +80,7 @@ struct TerminalLinkOpener {
     }
     let request = TerminalLinkOpenRequest(
       tabID: source.tabID, sourcePaneID: paneID, text: text,
-      cwd: cwd(paneID, source.tabID, source.kind))
+      cwd: source.kind == .sshTerminal ? sshCWD(paneID, source.tabID) : nil)
     let sent = ContinuousClock.now
     LinkTiming.log("command_sent")
     let opened: LinkOpenResult
@@ -185,10 +187,8 @@ extension IbudoRuntime {
     let lookup = TerminalLinkOpener.store(workspaceStore)
     let opener = TerminalLinkOpener(
       side: .owner, pane: lookup.pane,
-      cwd: { [weak self] paneID, tabID, kind in
-        guard let context = self?.refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)
-        else { return nil }
-        return kind == .sshTerminal ? context.remoteCWD : context.localCWD
+      sshCWD: { [weak self] paneID, tabID in
+        self?.refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)?.remoteCWD
       },
       sender: { [weak self] in
         TerminalLinkOpener.sender(
@@ -234,10 +234,8 @@ extension ForwardedWorkspaceGraph {
     let lookup = TerminalLinkOpener.store(workspaceStore)
     let opener = TerminalLinkOpener(
       side: .viewer, pane: lookup.pane,
-      cwd: { [weak self] paneID, tabID, kind in
-        // A viewer's directory for an owner shell is a copy of the server's own, so the server's
-        // is used: it is never older, and it has no home directory standing in for a missing one.
-        guard kind == .sshTerminal, let registry = self?.terminalRuntimeRegistry else { return nil }
+      sshCWD: { [weak self] paneID, _ in
+        guard let registry = self?.terminalRuntimeRegistry else { return nil }
         return Self.linkCWD(
           tools: registry.remoteToolSnapshot(for: paneID), paneID: paneID,
           shell: registry.sshTrustedRemoteCWD(for: paneID)?.path)

@@ -864,14 +864,14 @@ app and a viewer take the same path. Arguments:
 - `text` is the clicked text, 1 to 4096 bytes. The server reads it as a path
   with an optional `:line[:column]` suffix, a `file:` URL, or something else.
   The column is parsed and dropped.
-- `cwd` is the directory the app resolved for the pane (the owner app also
-  knows the tmux or Neovim directory; the server knows only the one the shell
-  reported). When present it overrides the server's own lookup. The server
-  cleans it (a trailing slash, `.` and `..`); it must then be absolute (for an
-  SSH pane, valid under the remote file rules), else `invalid_request`. When absent the server uses the pane's own directory: the
-  one its shell reported, else the one it was started in. With neither, a
-  relative path is `link_unresolved`; no other pane's directory and no home
-  directory stands in.
+- `cwd` applies to an `sshTerminal` source only: the directory the app resolved
+  for the pane. The server cleans it (a trailing slash, `.` and `..`); it must
+  then be valid under the remote file rules, else `invalid_request`. For a
+  `terminal` source the server ignores `cwd` and uses the folder of the pane's
+  current Neovim, else of its tmux active pane, else the directory its shell
+  reported, else the one it was started in. With none, a relative path is
+  `link_unresolved`; no other pane's directory and no home directory stands in.
+  An empty `cwd` is `invalid_request` for either kind.
 - The path is resolved as the Swift app did: `~` and `~/…` expand to the
   server's home directory, `~user` and `$VAR…` are unresolved, a relative path
   joins the directory. The preview's root is the directory when it contains the

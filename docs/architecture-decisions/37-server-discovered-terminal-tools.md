@@ -77,6 +77,8 @@ context for all local, forwarded, and SSH consumers. Cwd precedence matches ADR 
 discovered Neovim cwd, discovered tmux active pane cwd, shell-reported cwd (or SSH
 remote cwd), then requested cwd fallback.
 
+`link.open` on a local pane applies the same precedence on the server, so apps send no folder for it.
+
 ## Actions
 
 - Palette tmux switching uses `tool.remote.tmux.select`
