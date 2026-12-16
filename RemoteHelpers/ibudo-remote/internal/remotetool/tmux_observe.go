@@ -82,7 +82,7 @@ func (b *tmuxBinding) observeLocked(state tmuxwatch.State) {
 	if n == nil {
 		return
 	}
-	address, configured := b.d.s.sessionAddress()
+	address, configured := b.d.s.Session()
 	covered := false
 	for _, c := range state.Clients {
 		if configured && !c.Control && c.TTY == b.tty && c.SessionID == b.route.session {
