@@ -177,7 +177,10 @@ func (b *tmuxBinding) apply(state tmuxwatch.State) {
 			return
 		}
 		if err := b.d.s.updateOwned(b.regID, r, &anchor); err != nil {
+			// A rejected update can leave the old entry up, and nothing else would ever remove it.
+			b.d.s.Unregister(b.regID)
 			b.regID, b.last = "", nil
+			b.d.s.notifyTmuxPane(TmuxPane{ClientTTY: b.tty}, false)
 			return
 		}
 		b.last = fingerprint
