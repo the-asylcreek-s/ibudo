@@ -41,13 +41,7 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
     let workspaceID = try XCTUnwrap(runtime.workspaceStore.selectedWorkspaceID)
 
     runtime.recordToolCWD(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/provider-cwd",
-        instanceID: "nvim-1",
-        lastSeenAt: Date(timeIntervalSince1970: 1),
-        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970
-      ),
+      LocalToolFixture(workingDirectory: "/provider-cwd", instanceID: "nvim-1"),
       for: paneID
     )
 

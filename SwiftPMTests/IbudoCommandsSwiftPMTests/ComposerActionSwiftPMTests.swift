@@ -250,7 +250,7 @@ struct ComposerActionSwiftPMTests {
       rootPath: "/repo", path: "/repo/Remote.swift")
     let target = TerminalContextTarget(locality: .remote, paneContentID: "ssh", cwdSource: .sshRemote,
       path: "/repo", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: "private-session",
-      remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+      remoteSession: nil, remoteTool: nil, registrationGeneration: nil)
     let remote = try ComposerSourceComment(id: .init("remote"), location: .remote(location),
       lineRange: .init(startLine: 1, endLine: 1), selectedText: "private source", commentText: "Remote note",
       remoteTarget: target)

@@ -185,7 +185,7 @@ struct ComposerDiffSelectionSwiftPMTests {
     let target = TerminalContextTarget(locality: .remote, paneContentID: "ssh-a",
       cwdSource: .sshRemote, path: "/", remoteConnectionGeneration: .init(),
       remoteCapabilitySessionID: "session", remoteSession: nil, remoteTool: nil,
-      registrationGeneration: nil, localToolInstanceID: nil)
+      registrationGeneration: nil)
     let selection = try #require(ComposerDiffSelection.resolve(range(.old), in: document(),
       repoRoot: repository.root, repositoryID: repository, remoteTarget: target))
     #expect(selection.location.local == nil)
@@ -210,7 +210,7 @@ struct ComposerDiffSelectionSwiftPMTests {
     let reconnected = TerminalContextTarget(locality: .remote, paneContentID: "ssh-a",
       cwdSource: .sshRemote, path: "/", remoteConnectionGeneration: .init(),
       remoteCapabilitySessionID: "new-helper", remoteSession: nil, remoteTool: nil,
-      registrationGeneration: nil, localToolInstanceID: nil)
+      registrationGeneration: nil)
     #expect(ComposerDiffCommentProjection.project(comment, in: document(), repoRoot: "/repo",
       repositoryID: repository, remoteTarget: reconnected) == nil)
     #expect(ComposerDiffSelection.resolve(range(.old), in: document(), repoRoot: "/repo",

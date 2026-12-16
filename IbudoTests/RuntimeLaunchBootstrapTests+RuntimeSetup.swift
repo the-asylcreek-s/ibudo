@@ -546,13 +546,7 @@ extension RuntimeLaunchBootstrapTests {
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
 
     runtime.recordToolCWD(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: directory.path,
-        instanceID: "nvim-1",
-        lastSeenAt: Date(),
-        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970
-      ),
+      LocalToolFixture(workingDirectory: directory.path, instanceID: "nvim-1"),
       for: paneID
     )
 

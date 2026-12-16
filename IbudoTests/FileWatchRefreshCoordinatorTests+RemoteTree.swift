@@ -102,7 +102,7 @@ final class RemoteTreeFollowTests: XCTestCase {
         locality: .remote, paneContentID: "source", cwdSource: .sshRemote, path: "/srv/app",
         remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
         remoteCapabilitySessionID: "session", remoteSession: nil, remoteTool: nil,
-        registrationGeneration: nil, localToolInstanceID: nil),
+        registrationGeneration: nil),
       launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.invalid"))
   }
 }

@@ -14,8 +14,6 @@ struct RemoteToolContextResolverSwiftPMTests {
     #expect(result.remoteCWD?.path == "/nvim")
     #expect(result.cwdSource == .nvimPlugin)
     #expect(result.localCWD == nil)
-    #expect(result.nvim.rpcAddress == nil)
-    #expect(result.tmux.socketPath == nil)
     #expect(result.contextTarget.locality == .remote)
     #expect(resolve([registration(.tmux, cwd: "/tmux")]).remoteCWD?.path == "/tmux")
     #expect(resolve([]).remoteCWD?.path == "/shell")

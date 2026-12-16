@@ -617,35 +617,6 @@ extension LocalControlEndpointTests {
 
 }
 
-extension LocalControlEndpointTests {
-
-  private static func freshTmuxProvider(cwd: String) -> TmuxTerminalContextProviderSnapshot {
-    TmuxTerminalContextProviderSnapshot(
-      status: .available,
-      socketPath: "/private/tmp/tmux-501/default",
-      activeSessionID: "$1",
-      activeWindowID: "@2",
-      activePaneID: "%3",
-      activePaneCWD: cwd,
-      lastSeenAt: Date(timeIntervalSinceReferenceDate: 1_000),
-      staleAfter: Date(timeIntervalSinceReferenceDate: 1_030).timeIntervalSince1970,
-      capabilities: [.reportActivePane, .reportLocalCWD]
-    )
-  }
-
-  private static func degradedTmuxProvider() -> TmuxTerminalContextProviderSnapshot {
-    TmuxTerminalContextProviderSnapshot(
-      status: .stale,
-      socketPath: "/private/tmp/tmux-501/default",
-      toolContext: TerminalToolContextSnapshot(
-        providerKind: .tmux,
-        displayDetails: ["tmux_timeout"]
-      ),
-      unavailableReasons: [.staleContext]
-    )
-  }
-}
-
 private final class LocalControlEndpointCounter: @unchecked Sendable {
   private let lock = NSLock()
   private var count = 0

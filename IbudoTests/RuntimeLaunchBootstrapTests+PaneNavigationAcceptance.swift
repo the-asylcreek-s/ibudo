@@ -113,38 +113,8 @@ extension RuntimeLaunchBootstrapTests {
     paneID: PaneContentID,
     index: Int
   ) {
-    let tmuxPaneID = "%\(index + 1)"
-    let now = Date()
     runtime.recordToolCWD(
-      TmuxTerminalContextProviderSnapshot(
-        status: .available,
-        socketPath: "/private/tmp/ibudo-navigation-test",
-        serverPID: 1234,
-        activePaneID: tmuxPaneID,
-        activePaneCurrentCommand: "nvim",
-        lastSeenAt: now,
-        staleAfter: now.addingTimeInterval(60).timeIntervalSince1970
-      ),
-      for: paneID
-    )
-    runtime.recordToolCWD(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/repo",
-        instanceID: "nvim-\(index + 1)",
-        rpcAddress: "/private/tmp/ibudo-nvim-\(index + 1).sock",
-        tmuxPaneID: tmuxPaneID,
-        surfaceIdentity: .tmux(
-          NvimTmuxTerminalSurfaceIdentity(
-            socketPath: "/private/tmp/ibudo-navigation-test",
-            serverPID: 1234,
-            tmuxPaneID: tmuxPaneID
-          )),
-        lastSeenAt: now,
-        staleAfter: now.addingTimeInterval(60).timeIntervalSince1970
-      ),
-      for: paneID
-    )
+      LocalToolFixture(workingDirectory: "/repo", instanceID: "nvim-\(index + 1)"), for: paneID)
   }
 }
 

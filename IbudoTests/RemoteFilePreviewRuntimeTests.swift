@@ -673,6 +673,6 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
       locality: .remote, paneContentID: "ssh", cwdSource: source,
       path: "/project", remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
       remoteCapabilitySessionID: sessionID, remoteSession: nil, remoteTool: nil,
-      registrationGeneration: nil, localToolInstanceID: nil)
+      registrationGeneration: nil)
   }
 }

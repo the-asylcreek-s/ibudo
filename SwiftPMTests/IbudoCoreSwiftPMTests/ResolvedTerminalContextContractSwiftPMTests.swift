@@ -15,208 +15,10 @@ struct ResolvedTerminalContextContractSwiftPMTests {
   }
 
   @Test
-  func tmuxSnapshotDecodesLegacyMinimalPayloadWithNewDefaults() throws {
-    let data = """
-      {
-        "status": "available",
-        "activePaneID": "%3",
-        "activePaneCWD": "/Users/asyl/project"
-      }
-      """.data(using: .utf8)!
-
-    let snapshot = try JSONDecoder().decode(TmuxTerminalContextProviderSnapshot.self, from: data)
-
-    #expect(snapshot.status == .available)
-    #expect(snapshot.activePaneID == "%3")
-    #expect(snapshot.activePaneCWD == "/Users/asyl/project")
-    #expect(snapshot.socketPath == nil)
-    #expect(snapshot.socketName == nil)
-    #expect(snapshot.serverPID == nil)
-    #expect(snapshot.activeSessionID == nil)
-    #expect(snapshot.activeWindowID == nil)
-    #expect(snapshot.selectableSessions.isEmpty)
-    #expect(snapshot.selectableWindows.isEmpty)
-    #expect(snapshot.selectablePanes.isEmpty)
-    #expect(snapshot.clientIdentity == nil)
-    #expect(snapshot.lastSeenAt == nil)
-    #expect(snapshot.staleAfter == nil)
-    #expect(snapshot.tmuxCapabilities.isEmpty)
-  }
-
-  @Test
-  func tmuxSnapshotRoundTripsPositiveServerPIDAndNormalizesNonpositiveValues() throws {
-    let snapshot = TmuxTerminalContextProviderSnapshot(
-      status: .available,
-      serverPID: 12_345
-    )
-
-    let roundTripped = try JSONDecoder().decode(
-      TmuxTerminalContextProviderSnapshot.self,
-      from: JSONEncoder().encode(snapshot)
-    )
-
-    #expect(roundTripped.serverPID == 12_345)
-    #expect(TmuxTerminalContextProviderSnapshot(serverPID: 0).serverPID == nil)
-    #expect(TmuxTerminalContextProviderSnapshot(serverPID: -1).serverPID == nil)
-
-    let nonpositiveData = """
-      {
-        "status": "available",
-        "serverPID": -1
-      }
-      """.data(using: .utf8)!
-    let decodedNonpositive = try JSONDecoder().decode(
-      TmuxTerminalContextProviderSnapshot.self,
-      from: nonpositiveData
-    )
-    #expect(decodedNonpositive.serverPID == nil)
-  }
-
-  @Test
   func nvimOpenFileModesUseStablePluginRawValues() {
     #expect(NvimOpenFileMode.currentWindow.rawValue == "current_window")
     #expect(NvimOpenFileMode.verticalSplit.rawValue == "vertical_split")
     #expect(NvimOpenFileMode.horizontalSplit.rawValue == "horizontal_split")
-  }
-
-  @Test
-  func nvimSurfaceIdentityDefaultsLocalAndRoundTripsNestedSnapshot() throws {
-    let legacyData = """
-      {
-        "status": "available",
-        "workingDirectory": "/Users/asyl/project"
-      }
-      """.data(using: .utf8)!
-
-    let legacy = try JSONDecoder().decode(
-      NvimTerminalContextProviderSnapshot.self,
-      from: legacyData
-    )
-    #expect(legacy.surfaceIdentity == .local)
-
-    let identity = NvimTerminalSurfaceIdentity.tmux(
-      NvimTmuxTerminalSurfaceIdentity(
-        socketPath: "/private/tmp/tmux-501/default",
-        serverPID: 12_345,
-        tmuxPaneID: "%7"
-      )
-    )
-    let snapshot = NvimTerminalContextProviderSnapshot(
-      status: .available,
-      instanceID: "nvim-1",
-      surfaceIdentity: identity
-    )
-
-    let data = try JSONEncoder().encode(snapshot)
-    let decoded = try JSONDecoder().decode(NvimTerminalContextProviderSnapshot.self, from: data)
-
-    #expect(decoded.surfaceIdentity == identity)
-    #expect(decoded == snapshot)
-  }
-
-  @Test
-  func nvimTmuxSurfaceIdentityBoundsDurableStringFields() {
-    let longValue = String(repeating: "x", count: 400)
-    let identity = NvimTmuxTerminalSurfaceIdentity(
-      socketPath: "/" + longValue,
-      serverPID: 12_345,
-      tmuxPaneID: "%" + longValue
-    )
-
-    #expect(identity.socketPath.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(identity.tmuxPaneID.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(identity.serverPID == 12_345)
-  }
-
-  @Test
-  func nvimTmuxSurfaceIdentityDecodingCannotBypassBounds() throws {
-    let longValue = String(repeating: "x", count: 400)
-    let data = """
-      {
-        "socketPath": "/\(longValue)",
-        "serverPID": 12345,
-        "tmuxPaneID": "%\(longValue)"
-      }
-      """.data(using: .utf8)!
-
-    let identity = try JSONDecoder().decode(NvimTmuxTerminalSurfaceIdentity.self, from: data)
-
-    #expect(identity.socketPath.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(identity.tmuxPaneID.count == TerminalContextProviderDetailLimits.maxStringLength)
-  }
-
-  @Test
-  func nvimSnapshotCodableDefaultsAndAliasesStaySourceCompatible() throws {
-    let legacyData = """
-      {
-        "status": "available",
-        "focusedFilePath": "/Users/asyl/project/Sources/App.swift",
-        "workingDirectory": "/Users/asyl/project"
-      }
-      """.data(using: .utf8)!
-
-    let decoded = try JSONDecoder().decode(
-      NvimTerminalContextProviderSnapshot.self, from: legacyData)
-
-    #expect(decoded.status == .available)
-    #expect(decoded.currentFilePath == "/Users/asyl/project/Sources/App.swift")
-    #expect(decoded.focusedFilePath == "/Users/asyl/project/Sources/App.swift")
-    #expect(decoded.workingDirectory == "/Users/asyl/project")
-    #expect(decoded.instanceID == nil)
-    #expect(decoded.bufferFilePaths.isEmpty)
-    #expect(decoded.rpcAddress == nil)
-    #expect(decoded.supportedOpenModes.isEmpty)
-    #expect(decoded.nvimCapabilities.isEmpty)
-    #expect(decoded.lastSeenAt == nil)
-    #expect(decoded.staleAfter == nil)
-    #expect(decoded.surfaceIdentity == .local)
-  }
-
-  @Test
-  func nvimSnapshotRejectsMovementCapabilities() throws {
-    let data = """
-      {
-        "status": "available",
-        "nvimCapabilities": [
-          "open_file_current_window",
-          "tool.nvim.try_move",
-          "tool.nvim.focus_edge"
-        ]
-      }
-      """.data(using: .utf8)!
-
-    #expect(throws: DecodingError.self) {
-      try JSONDecoder().decode(NvimTerminalContextProviderSnapshot.self, from: data)
-    }
-  }
-
-  @Test
-  func nvimSnapshotStoresBoundedProviderDetails() throws {
-    let longValue =
-      "/Users/asyl/"
-      + Array(repeating: "long-path-component", count: 30)
-      .joined(separator: "/")
-    let snapshot = NvimTerminalContextProviderSnapshot(
-      status: .available,
-      workingDirectory: longValue,
-      instanceID: String(repeating: "i", count: 400),
-      currentFilePath: longValue,
-      bufferFilePaths: Array(repeating: longValue, count: 40),
-      rpcAddress: String(repeating: "r", count: 400),
-      supportedOpenModes: Array(repeating: .verticalSplit, count: 40),
-      nvimCapabilities: Array(repeating: .openFileInVerticalSplit, count: 40)
-    )
-
-    #expect(snapshot.instanceID?.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(snapshot.currentFilePath?.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(snapshot.focusedFilePath == snapshot.currentFilePath)
-    #expect(snapshot.workingDirectory?.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(snapshot.bufferFilePaths.count == TerminalContextProviderDetailLimits.maxListCount)
-    #expect(
-      snapshot.bufferFilePaths.first?.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(snapshot.rpcAddress?.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(snapshot.supportedOpenModes.count == TerminalContextProviderDetailLimits.maxListCount)
-    #expect(snapshot.nvimCapabilities.count == TerminalContextProviderDetailLimits.maxListCount)
   }
 
   @Test
@@ -259,8 +61,6 @@ struct ResolvedTerminalContextContractSwiftPMTests {
         ),
         capabilities: [.reportRemoteCWD, .describeRemoteLocation]
       ),
-      tmux: TmuxTerminalContextProviderSnapshot(status: .notRegistered),
-      nvim: NvimTerminalContextProviderSnapshot(status: .notRegistered),
       capabilities: [.reportRemoteCWD],
       unavailableReasons: [.providerNotRegistered]
     )
@@ -305,8 +105,6 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(snapshot.shell.status == .notRegistered)
     #expect(snapshot.requestedCWD.status == .notRegistered)
     #expect(snapshot.ssh.status == .notRegistered)
-    #expect(snapshot.tmux.status == .notRegistered)
-    #expect(snapshot.nvim.status == .notRegistered)
     #expect(snapshot.capabilities.isEmpty)
     #expect(snapshot.unavailableReasons.isEmpty)
   }
@@ -319,10 +117,10 @@ struct ResolvedTerminalContextContractSwiftPMTests {
       displayName: longValue,
       displayDetails: Array(repeating: longValue, count: 40)
     )
-    let provider = NvimTerminalContextProviderSnapshot(
+    let provider = ShellTerminalContextProviderSnapshot(
       status: .available,
       toolContext: toolContext,
-      capabilities: Array(repeating: .reportFocusedFile, count: 40),
+      capabilities: Array(repeating: .reportLocalCWD, count: 40),
       unavailableReasons: Array(repeating: .providerUnavailable, count: 40)
     )
 
@@ -350,22 +148,10 @@ struct ResolvedTerminalContextContractSwiftPMTests {
       status: .available,
       remoteCWD: RemoteLocation(authority: "prod-web", path: longValue, trust: .reported)
     )
-    let tmux = TmuxTerminalContextProviderSnapshot(
-      status: .available,
-      activePaneCWD: longValue
-    )
-    let nvim = NvimTerminalContextProviderSnapshot(
-      status: .available,
-      focusedFilePath: longValue,
-      workingDirectory: longValue
-    )
 
     #expect(shell.reportedCWD == longValue)
     #expect(requested.requestedCWD == longValue)
     #expect(ssh.remoteCWD?.path == longValue)
-    #expect(tmux.activePaneCWD == longValue)
-    #expect(nvim.focusedFilePath?.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(nvim.workingDirectory?.count == TerminalContextProviderDetailLimits.maxStringLength)
 
     let data = """
       {
@@ -381,18 +167,6 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     let decoded = try JSONDecoder().decode(SSHTerminalContextProviderSnapshot.self, from: data)
 
     #expect(decoded.remoteCWD?.path == longValue)
-
-    let tmuxData = """
-      {
-        "status": "available",
-        "activePaneCWD": "\(longValue)"
-      }
-      """.data(using: .utf8)!
-
-    let decodedTmux = try JSONDecoder().decode(
-      TmuxTerminalContextProviderSnapshot.self, from: tmuxData)
-
-    #expect(decodedTmux.activePaneCWD == longValue)
   }
 
   @Test

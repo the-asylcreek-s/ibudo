@@ -107,8 +107,7 @@ struct PaletteScopeSwiftPMTests {
   func commandsScopeLeavesOutRowsThatHaveTheirOwnScope() {
     let commands = PaletteScopes.scope(id: "commands")!
     let rows = [
-      "pane.close", "workspace.select", "servers.turn_on", "tool.tmux.select_window",
-      RemoteToolActions.selectTmux.rawValue,
+      "pane.close", "workspace.select", "servers.turn_on", RemoteToolActions.selectTmux.rawValue,
     ].map { RootSearchRowFixture.action(actionID: ActionID($0)) }
 
     expectEqual(rows.filter(commands.accepts).map(\.id), ["action:pane.close"])

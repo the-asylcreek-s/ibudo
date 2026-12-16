@@ -242,7 +242,7 @@ final class GitSidebarCommentTests: XCTestCase {
     func target() -> TerminalContextTarget {
       TerminalContextTarget(locality: .remote, paneContentID: "pane", cwdSource: .sshRemote,
         path: "/repo", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: UUID().uuidString,
-        remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+        remoteSession: nil, remoteTool: nil, registrationGeneration: nil)
     }
     let capturedTarget = target()
     let file = file(lane: .staged)

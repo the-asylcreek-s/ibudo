@@ -7,128 +7,6 @@ import Testing
 struct TerminalContextResolverSwiftPMTests {
   let now = Date(timeIntervalSince1970: 42)
 
-  @Test func testRecordingSameTmuxProviderDoesNotAdvanceGeneration() {
-    var providers = TerminalContextProviderStore()
-    let tmuxProvider = TmuxTerminalContextProviderSnapshot(
-      status: .available,
-      activePaneCWD: "/tmux",
-      lastSeenAt: now,
-      staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
-    )
-
-    providers.recordTmuxProvider(tmuxProvider, for: "pane-1")
-    let generation = providers.generation
-
-    providers.recordTmuxProvider(tmuxProvider, for: "pane-1")
-
-    expectEqual(providers.generation, generation)
-  }
-
-  @Test func testRecordingTmuxFreshnessRewritePreservesGenerationAndUpdatesTimestamps() {
-    var providers = TerminalContextProviderStore()
-    providers.recordTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(
-        status: .available,
-        socketName: "ibudo",
-        activePaneID: "%3",
-        activePaneCWD: "/tmux",
-        activePaneCurrentCommand: "zsh",
-        lastSeenAt: now,
-        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
-      ),
-      for: "pane-1"
-    )
-    let generation = providers.generation
-
-    providers.recordTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(
-        status: .available,
-        socketName: "ibudo",
-        activePaneID: "%3",
-        activePaneCWD: "/tmux",
-        activePaneCurrentCommand: "zsh",
-        lastSeenAt: now.addingTimeInterval(1),
-        staleAfter: now.addingTimeInterval(16).timeIntervalSince1970
-      ),
-      for: "pane-1"
-    )
-
-    expectEqual(providers.generation, generation)
-    let refreshed = providers.snapshot().tmuxProvider(for: "pane-1")
-    expectEqual(refreshed.lastSeenAt, now.addingTimeInterval(1))
-    expectEqual(refreshed.staleAfter, now.addingTimeInterval(16).timeIntervalSince1970)
-  }
-
-  @Test func testTmuxContextChangesAndRecordedStatusRevivalAdvanceGeneration() {
-    var providers = TerminalContextProviderStore()
-    var provider = TmuxTerminalContextProviderSnapshot(
-      status: .available,
-      activePaneID: "%1",
-      activePaneCWD: "/tmux",
-      lastSeenAt: now,
-      staleAfter: now.addingTimeInterval(10).timeIntervalSince1970
-    )
-    providers.recordTmuxProvider(provider, for: "pane-1")
-    var generation = providers.generation
-
-    provider.activePaneCWD = "/changed"
-    providers.recordTmuxProvider(provider, for: "pane-1")
-    expectEqual(providers.generation, generation + 1)
-    generation = providers.generation
-
-    provider.activePaneID = "%2"
-    providers.recordTmuxProvider(provider, for: "pane-1")
-    expectEqual(providers.generation, generation + 1)
-    generation = providers.generation
-
-    provider.capabilities = [.reportLocalCWD]
-    providers.recordTmuxProvider(provider, for: "pane-1")
-    expectEqual(providers.generation, generation + 1)
-    generation = providers.generation
-
-    for providerStatus in [
-      TerminalContextProviderStatus.stale, .available, .unavailable, .available,
-    ] {
-      provider.status = providerStatus
-      providers.recordTmuxProvider(provider, for: "pane-1")
-      expectEqual(providers.generation, generation + 1)
-      generation = providers.generation
-    }
-  }
-
-  @Test func testRemoveRecordedProvidersRemovesTmuxAndNvimForPane() {
-    var providers = TerminalContextProviderStore()
-    providers.recordTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(
-        status: .available,
-        activePaneCWD: "/tmux",
-        lastSeenAt: now,
-        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
-      ),
-      for: "pane-1"
-    )
-    providers.recordNvimRegistration(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/nvim",
-        instanceID: "nvim-1",
-        lastSeenAt: now,
-        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
-      ),
-      for: "pane-1"
-    )
-    let generation = providers.generation
-
-    providers.removeRecordedProviders(for: "pane-1")
-    let removalGeneration = providers.generation
-    providers.removeRecordedProviders(for: "pane-1")
-
-    expectEqual(providers.snapshot().tmuxProvider(for: "pane-1").status, .notRegistered)
-    expectEqual(providers.snapshot().nvimProvider(for: "pane-1").status, .notRegistered)
-    #expect(removalGeneration != generation)
-    expectEqual(providers.generation, removalGeneration)
-  }
-
   @Test func testRequestedCWDIsFallbackOnly() {
     let snapshot = TerminalContextResolver.resolve(
       pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: nil),
@@ -142,31 +20,6 @@ struct TerminalContextResolverSwiftPMTests {
     expectEqual(snapshot.cwdSource, .requested)
     expectEqual(snapshot.shell.status, .notRegistered)
     expectEqual(snapshot.requestedCWD.status, .available)
-  }
-
-  @Test func testProviderSnapshotsAreScopedToOwningPane() {
-    var providers = TerminalContextProviderStore()
-    providers.setNvimProvider(
-      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: "/other-nvim"),
-      for: "other-pane"
-    )
-    providers.setTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/other-tmux"),
-      for: "other-pane"
-    )
-
-    let snapshot = TerminalContextResolver.resolve(
-      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: nil),
-      workspaceID: "workspace-1",
-      workspaceTabID: "tab-1",
-      providers: providers.snapshot(),
-      now: now
-    )
-
-    expectEqual(snapshot.localCWD, "/requested")
-    expectEqual(snapshot.cwdSource, .requested)
-    expectEqual(snapshot.nvim.status, .notRegistered)
-    expectEqual(snapshot.tmux.status, .notRegistered)
   }
 
   @Test func testLocalTerminalWithoutValidCWDReportsUnavailableReason() {
@@ -311,52 +164,6 @@ struct TerminalContextResolverSwiftPMTests {
     }
   }
 
-  @Test func testSSHPaneDoesNotSurfaceLocalTmuxOrNvimProviders() {
-    var providers = TerminalContextProviderStore()
-    providers.setNvimProvider(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/nvim",
-        toolContext: TerminalToolContextSnapshot(providerKind: .nvimPlugin, displayName: "nvim"),
-        capabilities: [.reportFocusedFile]
-      ),
-      for: "ssh-pane"
-    )
-    providers.setTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(
-        status: .available,
-        activePaneCWD: "/tmux",
-        toolContext: TerminalToolContextSnapshot(providerKind: .tmux, displayName: "tmux"),
-        capabilities: [.reportActivePane]
-      ),
-      for: "ssh-pane"
-    )
-    let remote = RemoteLocation(authority: "server", path: "/srv/app", trust: .reported)
-    let pane = PaneContentRecord(
-      id: "ssh-pane",
-      displayIndex: 1,
-      kind: .sshTerminal,
-      sshTerminalContext: SSHTerminalPaneContext(
-        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "server"),
-        reportedRemoteCWD: remote
-      ),
-      fallbackTitle: "SSH"
-    )
-
-    let snapshot = TerminalContextResolver.resolve(
-      pane: pane,
-      workspaceID: "workspace-1",
-      workspaceTabID: "tab-1",
-      providers: providers.snapshot(),
-      now: now
-    )
-
-    expectEqual(snapshot.tmux.status, .notApplicable)
-    expectEqual(snapshot.nvim.status, .notApplicable)
-    expectEqual(snapshot.toolContexts.map(\.providerKind), [])
-    expectEqual(snapshot.capabilities, [.reportRemoteCWD, .describeRemoteLocation])
-  }
-
   @Test func testFocusedAndLastTerminalLikeResolutionUseFocusState() {
     let tab = tabRecord(
       selectedPaneContentID: "browser-pane",
@@ -414,16 +221,6 @@ struct TerminalContextResolverSwiftPMTests {
     #expect(lastTerminalLike == nil)
   }
 
-  func storedNvimProvider(
-    in providers: TerminalContextProviderStore
-  ) -> NvimTerminalContextProviderSnapshot {
-    providers.snapshot().nvimProvider(
-      for: "pane-1",
-      tmuxProvider: TmuxTerminalContextProviderSnapshot(),
-      now: nil
-    )
-  }
-
   func terminalPane(
     id: PaneContentID,
     requestedCWD: String,
@@ -435,31 +232,6 @@ struct TerminalContextResolverSwiftPMTests {
       kind: .terminal,
       terminalContext: TerminalPaneContext(requestedCWD: requestedCWD, reportedCWD: reportedCWD),
       fallbackTitle: "Terminal"
-    )
-  }
-
-  func freshTmuxProvider(
-    activePaneCWD: String,
-    staleAfterInterval: TimeInterval = 15
-  ) -> TmuxTerminalContextProviderSnapshot {
-    TmuxTerminalContextProviderSnapshot(
-      status: .available,
-      socketPath: "/private/tmp/tmux/default",
-      serverPID: 123,
-      activePaneID: "%3",
-      activePaneCWD: activePaneCWD,
-      lastSeenAt: now,
-      staleAfter: now.addingTimeInterval(staleAfterInterval).timeIntervalSince1970
-    )
-  }
-
-  var tmuxSurface: NvimTerminalSurfaceIdentity {
-    .tmux(
-      NvimTmuxTerminalSurfaceIdentity(
-        socketPath: "/private/tmp/tmux/default",
-        serverPID: 123,
-        tmuxPaneID: "%3"
-      )
     )
   }
 

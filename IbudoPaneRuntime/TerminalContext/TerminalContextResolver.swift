@@ -96,12 +96,6 @@ public enum TerminalContextResolver {
     }
     let nvimTool = serverTool(.nvim, in: remoteTools, now: now)
     let tmuxTool = serverTool(.tmux, in: remoteTools, now: now)
-    let nvim = NvimTerminalContextProviderSnapshot(
-      status: nvimTool.status,
-      unavailableReasons: nvimTool.status == .stale ? [.staleContext] : [])
-    let tmux = TmuxTerminalContextProviderSnapshot(
-      status: tmuxTool.status,
-      unavailableReasons: tmuxTool.status == .stale ? [.staleContext] : [])
     let shell = shellProvider(from: terminalContext)
     let requested = requestedProvider(from: terminalContext)
     let candidates: [(String?, TerminalContextCWDSource, TerminalContextProviderStatus)] = [
@@ -115,7 +109,8 @@ public enum TerminalContextResolver {
     }
     let localUnavailableReasons = localUnavailableReasons(
       selectedLocalCWD: selected?.0,
-      providers: [shell, requested, tmux, nvim]
+      providerReasons: unavailableReasons(shell, requested)
+        + ([tmuxTool.status, nvimTool.status].contains(.stale) ? [.staleContext] : [])
     )
 
     return ResolvedTerminalContextSnapshot(
@@ -133,16 +128,14 @@ public enum TerminalContextResolver {
         shell: shell,
         requested: requested,
         ssh: SSHTerminalContextProviderSnapshot(status: .notApplicable),
-        tmux: tmux,
-        nvim: nvim
+        tmux: tmuxTool.status,
+        nvim: nvimTool.status
       ),
       toolContexts: registeredToolContexts(nvim: nvimTool.registration, tmux: tmuxTool.registration)
         + toolContexts(shell, requested),
       shell: shell,
       requestedCWD: requested,
       ssh: SSHTerminalContextProviderSnapshot(status: .notApplicable),
-      tmux: tmux,
-      nvim: nvim,
       capabilities: capabilities(shell, requested),
       unavailableReasons: localUnavailableReasons
     )
@@ -182,8 +175,6 @@ public enum TerminalContextResolver {
           == provider.address.remoteCapabilitySessionID
         && provider.address.paneContentID == pane.id.rawValue ? provider : nil
     }
-    let tmux = TmuxTerminalContextProviderSnapshot(status: .notApplicable)
-    let nvim = NvimTerminalContextProviderSnapshot(status: .notApplicable)
     let requested = pane.sshTerminalContext?.requestedRemoteCWD.flatMap {
       ResolvedTerminalContextSnapshot.acceptedRemotePath($0.path) ? $0 : nil
     }
@@ -204,15 +195,13 @@ public enum TerminalContextResolver {
         shell: ShellTerminalContextProviderSnapshot(status: .notApplicable),
         requested: RequestedCWDTerminalContextProviderSnapshot(status: .notApplicable),
         ssh: ssh,
-        tmux: tmux,
-        nvim: nvim
+        tmux: .notApplicable,
+        nvim: .notApplicable
       ),
       toolContexts: toolContexts(ssh),
       shell: ShellTerminalContextProviderSnapshot(status: .notApplicable),
       requestedCWD: RequestedCWDTerminalContextProviderSnapshot(status: .notApplicable),
       ssh: ssh,
-      tmux: tmux,
-      nvim: nvim,
       capabilities: capabilities(ssh),
       unavailableReasons: unavailableReasons(ssh)
     )
@@ -329,12 +318,12 @@ public enum TerminalContextResolver {
     shell: ShellTerminalContextProviderSnapshot,
     requested: RequestedCWDTerminalContextProviderSnapshot,
     ssh: SSHTerminalContextProviderSnapshot,
-    tmux: TmuxTerminalContextProviderSnapshot,
-    nvim: NvimTerminalContextProviderSnapshot
+    tmux: TerminalContextProviderStatus,
+    nvim: TerminalContextProviderStatus
   ) -> [TerminalContextProviderStatusSnapshot] {
     [
-      TerminalContextProviderStatusSnapshot(kind: .nvimPlugin, status: nvim.status),
-      TerminalContextProviderStatusSnapshot(kind: .tmux, status: tmux.status),
+      TerminalContextProviderStatusSnapshot(kind: .nvimPlugin, status: nvim),
+      TerminalContextProviderStatusSnapshot(kind: .tmux, status: tmux),
       TerminalContextProviderStatusSnapshot(kind: .shell, status: shell.status),
       TerminalContextProviderStatusSnapshot(kind: .requestedCWD, status: requested.status),
       TerminalContextProviderStatusSnapshot(kind: .ssh, status: ssh.status),
@@ -361,9 +350,9 @@ public enum TerminalContextResolver {
 
   private static func localUnavailableReasons(
     selectedLocalCWD: String?,
-    providers: [UnavailableReasonProviding]
+    providerReasons: [TerminalContextUnavailableReason]
   ) -> [TerminalContextUnavailableReason] {
-    let providerReasons = providers.flatMap(\.unavailableReasons).deduplicated()
+    let providerReasons = providerReasons.deduplicated()
     guard selectedLocalCWD == nil else {
       return providerReasons
     }
@@ -391,12 +380,6 @@ extension RequestedCWDTerminalContextProviderSnapshot:
   ToolContextProviding, CapabilityProviding, UnavailableReasonProviding
 {}
 extension SSHTerminalContextProviderSnapshot:
-  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding
-{}
-extension TmuxTerminalContextProviderSnapshot:
-  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding
-{}
-extension NvimTerminalContextProviderSnapshot:
   ToolContextProviding, CapabilityProviding, UnavailableReasonProviding
 {}
 

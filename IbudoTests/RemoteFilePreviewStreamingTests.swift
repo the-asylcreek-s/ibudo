@@ -131,7 +131,7 @@ final class RemoteFilePreviewStreamingTests: XCTestCase {
       locality: .remote, paneContentID: "ssh", cwdSource: .sshRemote, path: "/project",
       remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
       remoteCapabilitySessionID: "helper", remoteSession: nil, remoteTool: nil,
-      registrationGeneration: nil, localToolInstanceID: nil)
+      registrationGeneration: nil)
     var inFlight = 0
     var maxInFlight = 0
     let runtime = RemoteFilePreviewRuntime(
@@ -178,7 +178,7 @@ final class RemoteFilePreviewStreamingTests: XCTestCase {
     let target = TerminalContextTarget(
       locality: .remote, paneContentID: "ssh", cwdSource: .sshRemote, path: "/project",
       remoteConnectionGeneration: nil, remoteCapabilitySessionID: "helper", remoteSession: nil,
-      remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+      remoteTool: nil, registrationGeneration: nil)
     let runtime = RemoteFilePreviewRuntime(
       capture: { _, _ in
         .init(
@@ -241,7 +241,7 @@ final class RemoteFilePreviewStreamingTests: XCTestCase {
         locality: .remote, paneContentID: "ssh", cwdSource: .sshRemote, path: "/project",
         remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
         remoteCapabilitySessionID: "helper", remoteSession: nil, remoteTool: nil,
-        registrationGeneration: nil, localToolInstanceID: nil)
+        registrationGeneration: nil)
       runtime = RemoteFilePreviewRuntime(
         capture: { [weak self] _, _ in
           .init(

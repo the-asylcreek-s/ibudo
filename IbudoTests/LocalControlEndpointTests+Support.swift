@@ -161,14 +161,15 @@ final class LocalControlEndpointFixture {
     terminalContextProviders.generation
   }
 
-  func tmuxProvider(for paneID: PaneContentID) -> TmuxTerminalContextProviderSnapshot {
-    terminalContextProviders.snapshot().tmuxProvider(for: paneID)
-  }
-
-  func recordTmuxProvider(
-    _ provider: TmuxTerminalContextProviderSnapshot, for paneID: PaneContentID
-  ) {
-    terminalContextProviders.recordTmuxProvider(provider, for: paneID)
+  func recordToolProvider(for paneID: PaneContentID) {
+    let session = RemoteToolSessionAddress(
+      remoteCapabilitySessionID: "fixture", paneContentID: paneID.rawValue,
+      connectionGeneration: "fixture")
+    terminalContextProviders.recordRemoteToolProvider(
+      RemoteToolProviderSnapshot(
+        address: session, revision: 1, registrations: [], receivedAt: Date(),
+        expiresAt: .now + .seconds(3600)),
+      for: paneID)
     identity.recordContextMutation(from: workspaceStore)
   }
 

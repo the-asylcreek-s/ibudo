@@ -56,10 +56,7 @@ extension LocalControlEndpointTests {
       appBootID: fixture.identity.appBootID,
       contextGeneration: fixture.identity.contextGeneration
     )
-    fixture.recordTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, socketPath: "/tmp/tmux-test"),
-      for: "pane-one-a-1"
-    )
+    fixture.recordToolProvider(for: "pane-one-a-1")
 
     let result = fixture.bridge().normalizedAction(
       requestID: "stale-provider-context",

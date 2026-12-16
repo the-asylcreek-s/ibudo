@@ -80,7 +80,7 @@ struct GitConflictRemoteAccessSwiftPMTests {
       let endpoint = GitRepositoryEndpoint.ssh(try SSHPaneLaunchIdentity(profile: profile))
       let target = TerminalContextTarget(locality: .remote, paneContentID: "conflict-test", cwdSource: .sshRemote,
         path: "/project", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: "session",
-        remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+        remoteSession: nil, remoteTool: nil, registrationGeneration: nil)
       receipt = try #require(GitRemoteExecutionReceipt(endpoint: endpoint, terminalTarget: target))
     }
     func files(_ transport: any GitRemoteTransporting) -> GitRemoteRepositoryFiles {

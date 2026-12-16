@@ -30,9 +30,6 @@ public enum TerminalContextCapability: String, Sendable, Codable, Equatable {
   case reportLocalCWD = "report_local_cwd"
   case reportRemoteCWD = "report_remote_cwd"
   case describeRemoteLocation = "describe_remote_location"
-  case reportFocusedFile = "report_focused_file"
-  case reportActivePane = "report_active_pane"
-  case reportRunningProgram = "report_running_program"
 }
 
 public enum TerminalContextUnavailableReason: String, Sendable, Codable, Equatable {
@@ -50,12 +47,6 @@ public enum NvimOpenFileMode: String, Sendable, Codable, Equatable {
   case currentWindow = "current_window"
   case verticalSplit = "vertical_split"
   case horizontalSplit = "horizontal_split"
-}
-
-public enum NvimTerminalContextCapability: String, Sendable, Codable, Equatable {
-  case openFileInCurrentWindow = "open_file_current_window"
-  case openFileInVerticalSplit = "open_file_vertical_split"
-  case openFileInHorizontalSplit = "open_file_horizontal_split"
 }
 
 public enum NvimTerminalContextDiagnosticCode: String, Sendable, Codable, Equatable {
@@ -92,23 +83,9 @@ public enum TerminalContextProviderDetailLimits {
     return value
   }
 
-  static func diagnosticLocalCWD(_ value: String?) -> String? {
-    guard let value, !value.isEmpty else {
-      return nil
-    }
-    if let accepted = acceptedLocalCWD(value) {
-      return accepted
-    }
-    guard !hasControlCharacters(value) else {
-      return nil
-    }
-    return bounded(value)
-  }
-
   private static func hasControlCharacters(_ value: String) -> Bool {
     value.unicodeScalars.contains { $0.value < 32 || $0.value == 127 }
   }
-
 }
 
 public struct TerminalToolContextSnapshot: Sendable, Codable, Equatable {
@@ -311,306 +288,6 @@ public struct SSHTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
   }
 }
 
-public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
-  public var status: TerminalContextProviderStatus
-  public var socketPath: String?
-  public var socketName: String?
-  public let serverPID: Int?
-  public var activeSessionID: String?
-  public var activeSessionName: String?
-  public var activeWindowID: String?
-  public var activeWindowName: String?
-  public var activePaneID: String?
-  public var activePaneCWD: String?
-  public var activePaneCurrentCommand: String?
-  public var activePanePID: Int?
-  public var selectableSessions: [TmuxSessionSnapshot]
-  public var selectableWindows: [TmuxWindowSnapshot]
-  public var selectablePanes: [TmuxPaneSnapshot]
-  public var clientIdentity: TmuxClientSnapshot?
-  public var lastSeenAt: Date?
-  public var staleAfter: TimeInterval?
-  public var tmuxCapabilities: [TmuxTerminalContextSwitchCapability]
-  public var toolContext: TerminalToolContextSnapshot?
-  public var capabilities: [TerminalContextCapability]
-  public var unavailableReasons: [TerminalContextUnavailableReason]
-
-  public init(
-    status: TerminalContextProviderStatus = .notRegistered,
-    socketPath: String? = nil,
-    socketName: String? = nil,
-    serverPID: Int? = nil,
-    activeSessionID: String? = nil,
-    activeSessionName: String? = nil,
-    activeWindowID: String? = nil,
-    activeWindowName: String? = nil,
-    activePaneID: String? = nil,
-    activePaneCWD: String? = nil,
-    activePaneCurrentCommand: String? = nil,
-    activePanePID: Int? = nil,
-    selectableSessions: [TmuxSessionSnapshot] = [],
-    selectableWindows: [TmuxWindowSnapshot] = [],
-    selectablePanes: [TmuxPaneSnapshot] = [],
-    clientIdentity: TmuxClientSnapshot? = nil,
-    lastSeenAt: Date? = nil,
-    staleAfter: TimeInterval? = nil,
-    tmuxCapabilities: [TmuxTerminalContextSwitchCapability] = [],
-    toolContext: TerminalToolContextSnapshot? = nil,
-    capabilities: [TerminalContextCapability] = [],
-    unavailableReasons: [TerminalContextUnavailableReason] = []
-  ) {
-    self.status = status
-    self.socketPath = TerminalContextProviderDetailLimits.bounded(socketPath)
-    self.socketName = TerminalContextProviderDetailLimits.bounded(socketName)
-    self.serverPID = serverPID.flatMap { $0 > 0 ? $0 : nil }
-    self.activeSessionID = TerminalContextProviderDetailLimits.bounded(activeSessionID)
-    self.activeSessionName = TerminalContextProviderDetailLimits.bounded(activeSessionName)
-    self.activeWindowID = TerminalContextProviderDetailLimits.bounded(activeWindowID)
-    self.activeWindowName = TerminalContextProviderDetailLimits.bounded(activeWindowName)
-    self.activePaneID = TerminalContextProviderDetailLimits.bounded(activePaneID)
-    self.activePaneCWD = TerminalContextProviderDetailLimits.diagnosticLocalCWD(activePaneCWD)
-    self.activePaneCurrentCommand = TerminalContextProviderDetailLimits.bounded(
-      activePaneCurrentCommand
-    )
-    self.activePanePID = activePanePID
-    self.selectableSessions = TerminalContextProviderDetailLimits.bounded(selectableSessions)
-    self.selectableWindows = TerminalContextProviderDetailLimits.bounded(selectableWindows)
-    self.selectablePanes = TerminalContextProviderDetailLimits.bounded(selectablePanes)
-    self.clientIdentity = clientIdentity
-    self.lastSeenAt = lastSeenAt
-    self.staleAfter = staleAfter
-    self.tmuxCapabilities = TerminalContextProviderDetailLimits.bounded(tmuxCapabilities)
-    self.toolContext = toolContext
-    self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
-    self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case status
-    case socketPath
-    case socketName
-    case serverPID
-    case activeSessionID
-    case activeSessionName
-    case activeWindowID
-    case activeWindowName
-    case activePaneID
-    case activePaneCWD
-    case activePaneCurrentCommand
-    case activePanePID
-    case selectableSessions
-    case selectableWindows
-    case selectablePanes
-    case clientIdentity
-    case lastSeenAt
-    case staleAfter
-    case tmuxCapabilities
-    case toolContext
-    case capabilities
-    case unavailableReasons
-  }
-
-  public init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.init(
-      status: try container.decodeIfPresent(TerminalContextProviderStatus.self, forKey: .status)
-        ?? .notRegistered,
-      socketPath: try container.decodeIfPresent(String.self, forKey: .socketPath),
-      socketName: try container.decodeIfPresent(String.self, forKey: .socketName),
-      serverPID: try container.decodeIfPresent(Int.self, forKey: .serverPID),
-      activeSessionID: try container.decodeIfPresent(String.self, forKey: .activeSessionID),
-      activeSessionName: try container.decodeIfPresent(String.self, forKey: .activeSessionName),
-      activeWindowID: try container.decodeIfPresent(String.self, forKey: .activeWindowID),
-      activeWindowName: try container.decodeIfPresent(String.self, forKey: .activeWindowName),
-      activePaneID: try container.decodeIfPresent(String.self, forKey: .activePaneID),
-      activePaneCWD: try container.decodeIfPresent(String.self, forKey: .activePaneCWD),
-      activePaneCurrentCommand: try container.decodeIfPresent(
-        String.self,
-        forKey: .activePaneCurrentCommand
-      ),
-      activePanePID: try container.decodeIfPresent(Int.self, forKey: .activePanePID),
-      selectableSessions: try container.decodeIfPresent(
-        [TmuxSessionSnapshot].self,
-        forKey: .selectableSessions
-      ) ?? [],
-      selectableWindows: try container.decodeIfPresent(
-        [TmuxWindowSnapshot].self,
-        forKey: .selectableWindows
-      ) ?? [],
-      selectablePanes: try container.decodeIfPresent(
-        [TmuxPaneSnapshot].self,
-        forKey: .selectablePanes
-      ) ?? [],
-      clientIdentity: try container.decodeIfPresent(
-        TmuxClientSnapshot.self,
-        forKey: .clientIdentity
-      ),
-      lastSeenAt: try container.decodeIfPresent(Date.self, forKey: .lastSeenAt),
-      staleAfter: try container.decodeIfPresent(TimeInterval.self, forKey: .staleAfter),
-      tmuxCapabilities: try container.decodeIfPresent(
-        [TmuxTerminalContextSwitchCapability].self,
-        forKey: .tmuxCapabilities
-      ) ?? [],
-      toolContext: try container.decodeIfPresent(
-        TerminalToolContextSnapshot.self,
-        forKey: .toolContext
-      ),
-      capabilities: try container.decodeIfPresent(
-        [TerminalContextCapability].self,
-        forKey: .capabilities
-      ) ?? [],
-      unavailableReasons: try container.decodeIfPresent(
-        [TerminalContextUnavailableReason].self,
-        forKey: .unavailableReasons
-      ) ?? []
-    )
-  }
-}
-
-public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
-  public var status: TerminalContextProviderStatus
-  public var instanceID: String?
-  public var currentFilePath: String?
-  public var workingDirectory: String?
-  public var bufferFilePaths: [String]
-  public var rpcAddress: String?
-  public var tmuxPaneID: String?
-  public var surfaceIdentity: NvimTerminalSurfaceIdentity
-  public var supportedOpenModes: [NvimOpenFileMode]
-  public private(set) var nvimCapabilities: [NvimTerminalContextCapability]
-  public var lastSeenAt: Date?
-  public var staleAfter: TimeInterval?
-  public var toolContext: TerminalToolContextSnapshot?
-  public var capabilities: [TerminalContextCapability]
-  public var unavailableReasons: [TerminalContextUnavailableReason]
-
-  public var focusedFilePath: String? {
-    get {
-      currentFilePath
-    }
-    set {
-      currentFilePath = TerminalContextProviderDetailLimits.bounded(newValue)
-    }
-  }
-
-  public init(
-    status: TerminalContextProviderStatus = .notRegistered,
-    focusedFilePath: String? = nil,
-    workingDirectory: String? = nil,
-    instanceID: String? = nil,
-    currentFilePath: String? = nil,
-    bufferFilePaths: [String] = [],
-    rpcAddress: String? = nil,
-    tmuxPaneID: String? = nil,
-    surfaceIdentity: NvimTerminalSurfaceIdentity = .local,
-    supportedOpenModes: [NvimOpenFileMode] = [],
-    nvimCapabilities: [NvimTerminalContextCapability] = [],
-    lastSeenAt: Date? = nil,
-    staleAfter: TimeInterval? = nil,
-    toolContext: TerminalToolContextSnapshot? = nil,
-    capabilities: [TerminalContextCapability] = [],
-    unavailableReasons: [TerminalContextUnavailableReason] = []
-  ) {
-    self.status = status
-    self.instanceID = TerminalContextProviderDetailLimits.bounded(instanceID)
-    self.currentFilePath = TerminalContextProviderDetailLimits.bounded(
-      currentFilePath ?? focusedFilePath
-    )
-    self.workingDirectory = TerminalContextProviderDetailLimits.bounded(workingDirectory)
-    self.bufferFilePaths = TerminalContextProviderDetailLimits.bounded(bufferFilePaths)
-    self.rpcAddress = TerminalContextProviderDetailLimits.bounded(rpcAddress)
-    self.tmuxPaneID = TerminalContextProviderDetailLimits.bounded(tmuxPaneID)
-    self.surfaceIdentity = surfaceIdentity
-    self.supportedOpenModes = TerminalContextProviderDetailLimits.bounded(supportedOpenModes)
-    self.nvimCapabilities = TerminalContextProviderDetailLimits.bounded(nvimCapabilities)
-    self.lastSeenAt = lastSeenAt
-    self.staleAfter = staleAfter
-    self.toolContext = toolContext
-    self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
-    self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case status
-    case instanceID
-    case currentFilePath
-    case focusedFilePath
-    case workingDirectory
-    case bufferFilePaths
-    case rpcAddress
-    case tmuxPaneID
-    case surfaceIdentity
-    case supportedOpenModes
-    case nvimCapabilities
-    case lastSeenAt
-    case staleAfter
-    case toolContext
-    case capabilities
-    case unavailableReasons
-  }
-
-  public init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.init(
-      status: try container.decodeIfPresent(TerminalContextProviderStatus.self, forKey: .status)
-        ?? .notRegistered,
-      focusedFilePath: try container.decodeIfPresent(String.self, forKey: .focusedFilePath),
-      workingDirectory: try container.decodeIfPresent(String.self, forKey: .workingDirectory),
-      instanceID: try container.decodeIfPresent(String.self, forKey: .instanceID),
-      currentFilePath: try container.decodeIfPresent(String.self, forKey: .currentFilePath),
-      bufferFilePaths: try container.decodeIfPresent([String].self, forKey: .bufferFilePaths) ?? [],
-      rpcAddress: try container.decodeIfPresent(String.self, forKey: .rpcAddress),
-      tmuxPaneID: try container.decodeIfPresent(String.self, forKey: .tmuxPaneID),
-      surfaceIdentity: try container.decodeIfPresent(
-        NvimTerminalSurfaceIdentity.self,
-        forKey: .surfaceIdentity
-      ) ?? .local,
-      supportedOpenModes: try container.decodeIfPresent(
-        [NvimOpenFileMode].self,
-        forKey: .supportedOpenModes
-      ) ?? [],
-      nvimCapabilities: try container.decodeIfPresent(
-        [NvimTerminalContextCapability].self,
-        forKey: .nvimCapabilities
-      ) ?? [],
-      lastSeenAt: try container.decodeIfPresent(Date.self, forKey: .lastSeenAt),
-      staleAfter: try container.decodeIfPresent(TimeInterval.self, forKey: .staleAfter),
-      toolContext: try container.decodeIfPresent(
-        TerminalToolContextSnapshot.self,
-        forKey: .toolContext
-      ),
-      capabilities: try container.decodeIfPresent(
-        [TerminalContextCapability].self,
-        forKey: .capabilities
-      ) ?? [],
-      unavailableReasons: try container.decodeIfPresent(
-        [TerminalContextUnavailableReason].self,
-        forKey: .unavailableReasons
-      ) ?? []
-    )
-  }
-
-  public func encode(to encoder: Encoder) throws {
-    var container = encoder.container(keyedBy: CodingKeys.self)
-    try container.encode(status, forKey: .status)
-    try container.encodeIfPresent(instanceID, forKey: .instanceID)
-    try container.encodeIfPresent(currentFilePath, forKey: .currentFilePath)
-    try container.encodeIfPresent(focusedFilePath, forKey: .focusedFilePath)
-    try container.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
-    try container.encode(bufferFilePaths, forKey: .bufferFilePaths)
-    try container.encodeIfPresent(rpcAddress, forKey: .rpcAddress)
-    try container.encodeIfPresent(tmuxPaneID, forKey: .tmuxPaneID)
-    try container.encode(surfaceIdentity, forKey: .surfaceIdentity)
-    try container.encode(supportedOpenModes, forKey: .supportedOpenModes)
-    try container.encode(nvimCapabilities, forKey: .nvimCapabilities)
-    try container.encodeIfPresent(lastSeenAt, forKey: .lastSeenAt)
-    try container.encodeIfPresent(staleAfter, forKey: .staleAfter)
-    try container.encodeIfPresent(toolContext, forKey: .toolContext)
-    try container.encode(capabilities, forKey: .capabilities)
-    try container.encode(unavailableReasons, forKey: .unavailableReasons)
-  }
-}
-
 public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
   public var workspaceID: WorkspaceID
   public var workspaceTabID: WorkspaceTabID
@@ -630,8 +307,6 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
   public var shell: ShellTerminalContextProviderSnapshot
   public var requestedCWD: RequestedCWDTerminalContextProviderSnapshot
   public var ssh: SSHTerminalContextProviderSnapshot
-  public var tmux: TmuxTerminalContextProviderSnapshot
-  public var nvim: NvimTerminalContextProviderSnapshot
   public var capabilities: [TerminalContextCapability]
   public var unavailableReasons: [TerminalContextUnavailableReason]
 
@@ -655,8 +330,6 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     requestedCWD: RequestedCWDTerminalContextProviderSnapshot =
       RequestedCWDTerminalContextProviderSnapshot(),
     ssh: SSHTerminalContextProviderSnapshot = SSHTerminalContextProviderSnapshot(),
-    tmux: TmuxTerminalContextProviderSnapshot = TmuxTerminalContextProviderSnapshot(),
-    nvim: NvimTerminalContextProviderSnapshot = NvimTerminalContextProviderSnapshot(),
     capabilities: [TerminalContextCapability] = [],
     unavailableReasons: [TerminalContextUnavailableReason] = []
   ) {
@@ -678,8 +351,6 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     self.shell = shell
     self.requestedCWD = requestedCWD
     self.ssh = ssh
-    self.tmux = tmux
-    self.nvim = nvim
     self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
     self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
   }
@@ -700,8 +371,6 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     case shell
     case requestedCWD
     case ssh
-    case tmux
-    case nvim
     case capabilities
     case unavailableReasons
   }
@@ -748,10 +417,6 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
       ) ?? RequestedCWDTerminalContextProviderSnapshot(),
       ssh: try container.decodeIfPresent(SSHTerminalContextProviderSnapshot.self, forKey: .ssh)
         ?? SSHTerminalContextProviderSnapshot(),
-      tmux: try container.decodeIfPresent(TmuxTerminalContextProviderSnapshot.self, forKey: .tmux)
-        ?? TmuxTerminalContextProviderSnapshot(),
-      nvim: try container.decodeIfPresent(NvimTerminalContextProviderSnapshot.self, forKey: .nvim)
-        ?? NvimTerminalContextProviderSnapshot(),
       capabilities: try container.decodeIfPresent(
         [TerminalContextCapability].self,
         forKey: .capabilities
@@ -780,8 +445,6 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     try container.encode(shell, forKey: .shell)
     try container.encode(requestedCWD, forKey: .requestedCWD)
     try container.encode(ssh, forKey: .ssh)
-    try container.encode(tmux, forKey: .tmux)
-    try container.encode(nvim, forKey: .nvim)
     try container.encode(capabilities, forKey: .capabilities)
     try container.encode(unavailableReasons, forKey: .unavailableReasons)
   }

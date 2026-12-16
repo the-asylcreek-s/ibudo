@@ -95,19 +95,7 @@ struct TerminalContextTraceRecorder {
   }
 
   private func providers(_ context: ResolvedTerminalContextSnapshot) -> [ProviderTraceSnapshot] {
-    [
-      ProviderTraceSnapshot(
-        kind: .nvimPlugin,
-        status: context.nvim.status,
-        capabilities: context.nvim.capabilities,
-        unavailableReasons: context.nvim.unavailableReasons
-      ),
-      ProviderTraceSnapshot(
-        kind: .tmux,
-        status: context.tmux.status,
-        capabilities: context.tmux.capabilities,
-        unavailableReasons: context.tmux.unavailableReasons
-      ),
+    [toolProvider(.nvimPlugin, in: context), toolProvider(.tmux, in: context)] + [
       ProviderTraceSnapshot(
         kind: .shell,
         status: context.shell.status,
@@ -127,6 +115,16 @@ struct TerminalContextTraceRecorder {
         unavailableReasons: context.ssh.unavailableReasons
       ),
     ]
+  }
+
+  /// Server-discovered tools carry only a status; a stale lease is their one unavailable reason.
+  private func toolProvider(
+    _ kind: TerminalContextProviderKind, in context: ResolvedTerminalContextSnapshot
+  ) -> ProviderTraceSnapshot {
+    let status = context.providerStatuses.first { $0.kind == kind }?.status ?? .notRegistered
+    return ProviderTraceSnapshot(
+      kind: kind, status: status, capabilities: [],
+      unavailableReasons: status == .stale ? [.staleContext] : [])
   }
 
   private func providerKind(

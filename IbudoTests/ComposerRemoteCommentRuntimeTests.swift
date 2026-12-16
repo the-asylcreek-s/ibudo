@@ -261,7 +261,7 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
   private func target(pane: PaneContentID, sessionID: String = "session") -> TerminalContextTarget {
     TerminalContextTarget(locality: .remote, paneContentID: pane, cwdSource: .sshRemote,
       path: "/project", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: sessionID,
-      remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+      remoteSession: nil, remoteTool: nil, registrationGeneration: nil)
   }
 
   private func document(lineID: String = "line", content: String = "text") -> DiffDocument {

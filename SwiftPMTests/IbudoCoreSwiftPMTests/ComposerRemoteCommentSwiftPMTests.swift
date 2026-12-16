@@ -65,6 +65,6 @@ struct ComposerRemoteCommentSwiftPMTests {
   private func target(pane: PaneContentID = "ssh", sessionID: String = "secret-session") -> TerminalContextTarget {
     TerminalContextTarget(locality: .remote, paneContentID: pane, cwdSource: .sshRemote,
       path: "/project", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: sessionID,
-      remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+      remoteSession: nil, remoteTool: nil, registrationGeneration: nil)
   }
 }
