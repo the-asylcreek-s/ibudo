@@ -80,6 +80,8 @@ type Service struct {
 	foreground        foreground.Tracker
 	closeHooks        []func()
 	tmuxPaneHook      func(TmuxPane, bool)
+	// hostActionForTesting, when set, replaces the unlocked checks and action of HostAction.
+	hostActionForTesting func(entry, Request) error
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
