@@ -212,6 +212,32 @@ func TestLocalKernelCWDFallbackAndOSC7(t *testing.T) {
 	waitFor(t, "the OSC 7 directory again", func() bool { probe(t, s, terminal); return published() == osc })
 }
 
+// A nested shell that reports its directory keeps the path it reported, though the kernel names
+// the same directory by its physical path.
+func TestLocalKernelCWDFallbackKeepsANestedShellsOwnPath(t *testing.T) {
+	t.Parallel()
+	c, s, terminal, home, published := cwdPane(t)
+	real, link := filepath.Join(home, "real"), filepath.Join(home, "link")
+	if err := os.Mkdir(real, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	c.send(t, request{Op: "input", Data: []byte("sh\r")})
+	c.send(t, request{Op: "input", Data: []byte("cd " + link + " && printf '\\033]7;file://localhost%s\\007' \"$PWD\"\r")})
+	waitFor(t, "the nested shell's OSC 7", func() bool { return published() == link })
+	for range 3 {
+		probe(t, s, terminal)
+	}
+	if got := published(); got != link {
+		t.Fatalf("the kernel path replaced the reported one: %q", got)
+	}
+	// Elsewhere, without a report, the kernel directory still follows it.
+	c.send(t, request{Op: "input", Data: []byte("cd " + home + "\r")})
+	waitFor(t, "the nested shell's next directory", func() bool { probe(t, s, terminal); return published() == home })
+}
+
 func TestLocalKernelCWDFallbackIgnoresADeletedDirectory(t *testing.T) {
 	t.Parallel()
 	c, s, terminal, home, published := cwdPane(t)

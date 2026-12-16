@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -120,15 +121,22 @@ func (s *server) localForegroundRun(t *terminal, tools *hosttools.Session) func(
 // applyKernelCWD asks the kernel for the directory of the shell in front when that shell is not
 // the pane's reporting shell, and publishes it as the pane's directory until the next report. An
 // OSC 7 that lands while the kernel is read wins: the generation it bumps no longer matches.
+// So does one naming the same directory, which a nested shell that reports sends with the path
+// it was given (/tmp, a symlinked repository) where the kernel knows only the physical one.
 func (s *server) applyKernelCWD(t *terminal, leader procinfo.Info) {
 	t.mu.Lock()
 	if t.emu == nil || t.exited {
 		t.mu.Unlock()
 		return
 	}
-	generation, reports := t.cwdGeneration, t.emu.PWDReport() != ""
+	generation, report := t.cwdGeneration, t.emu.PWDReport()
 	t.mu.Unlock()
-	fallback := foreground.SystemCWDKernel().KernelCWD(leader, t.pid, reports)
+	fallback := foreground.SystemCWDKernel().KernelCWD(leader, t.pid, report != "")
+	if fallback != "" && report != "" {
+		if physical, err := filepath.EvalSymlinks(uploadReportedPath(report)); err == nil && physical == fallback {
+			fallback = ""
+		}
+	}
 	t.mu.Lock()
 	if t.emu == nil || t.exited || t.cwdGeneration != generation || t.fallbackCWD == fallback {
 		t.mu.Unlock()
