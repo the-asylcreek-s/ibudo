@@ -20,7 +20,6 @@ type ttyRoute struct {
 	Channel    string `json:"channel"`
 	ShellPID   int    `json:"shellPID"`
 	ShellStart string `json:"shellStart"`
-	Dual       bool   `json:"-"`
 	Comments   bool   `json:"comments,omitempty"`
 	Open       bool   `json:"open,omitempty"`
 }
@@ -51,15 +50,12 @@ func PrepareOwnerToolRoot(home string, debug bool) error {
 
 func toolNamespace(home string) string { return filepath.Join(toolRoot(home), "remote-cwd-v1") }
 
-func ttyRouteDirectory(root string, dual bool) string {
-	if dual {
-		return filepath.Join(root, "tool-routes-dual")
-	}
+func ttyRouteDirectory(root string) string {
 	return filepath.Join(root, "tool-routes")
 }
 
 func routeDirectory(home string) string {
-	return ttyRouteDirectory(toolRoot(home), false)
+	return ttyRouteDirectory(toolRoot(home))
 }
 
 func routePath(home, tty string) string {
@@ -107,11 +103,11 @@ func PublishTTYRoute(home, channel, tty string, shellPID int) error {
 	if err != nil {
 		return err
 	}
-	_, err = PublishOwnerTTYRoute(filepath.Join(home, ".ibudo"), helper, channel, tty, shellPID, false, false, false)
+	_, err = PublishOwnerTTYRoute(filepath.Join(home, ".ibudo"), helper, channel, tty, shellPID, false, false)
 	return err
 }
 
-func PublishOwnerTTYRoute(root, helper, channel, tty string, shellPID int, dual, comments, open bool) (func(), error) {
+func PublishOwnerTTYRoute(root, helper, channel, tty string, shellPID int, comments, open bool) (func(), error) {
 	if !validPath(root) || !validPath(tty) {
 		return nil, errors.New("tool_unavailable")
 	}
@@ -126,7 +122,7 @@ func PublishOwnerTTYRoute(root, helper, channel, tty string, shellPID int, dual,
 	if err != nil {
 		return nil, err
 	}
-	directory := ttyRouteDirectory(root, dual)
+	directory := ttyRouteDirectory(root)
 	for _, path := range []string{root, directory} {
 		if err := privateDirectory(path); err != nil {
 			return nil, err
@@ -186,23 +182,16 @@ func SecureOwnerToolHelper(path string) bool {
 }
 
 func channelForTTY(home, tty string, clientPID int) (string, error) {
-	route, err := provenTTYRoute(home, tty, clientPID)
+	route, err := readTTYRoute(home, tty, clientPID)
 	return route.Channel, err
 }
 
-func provenTTYRoute(home, tty string, clientPID int) (ttyRoute, error) {
-	if route, err := readTTYRoute(home, tty, clientPID, true); err == nil {
-		return route, nil
-	}
-	return readTTYRoute(home, tty, clientPID, false)
+func readTTYRoute(home, tty string, clientPID int) (ttyRoute, error) {
+	return readTTYRouteInRoot(toolRoot(home), tty, clientPID)
 }
 
-func readTTYRoute(home, tty string, clientPID int, dual bool) (ttyRoute, error) {
-	return readTTYRouteInRoot(toolRoot(home), tty, clientPID, dual)
-}
-
-func readTTYRouteInRoot(root, tty string, clientPID int, dual bool) (ttyRoute, error) {
-	route, err := readTTYRouteIdentity(root, tty, clientPID, dual)
+func readTTYRouteInRoot(root, tty string, clientPID int) (ttyRoute, error) {
+	route, err := readTTYRouteIdentity(root, tty, clientPID)
 	if err != nil {
 		return ttyRoute{}, err
 	}
@@ -212,8 +201,8 @@ func readTTYRouteInRoot(root, tty string, clientPID int, dual bool) (ttyRoute, e
 	return route, nil
 }
 
-func readTTYRouteIdentity(root, tty string, clientPID int, dual bool) (ttyRoute, error) {
-	dir := ttyRouteDirectory(root, dual)
+func readTTYRouteIdentity(root, tty string, clientPID int) (ttyRoute, error) {
+	dir := ttyRouteDirectory(root)
 	path := routePathInDirectory(dir, tty)
 	if !secureAsset(root, true) || !secureAsset(dir, true) || !secureAsset(path, false) {
 		return ttyRoute{}, errors.New("tool_unavailable")
@@ -235,7 +224,6 @@ func readTTYRouteIdentity(root, tty string, clientPID int, dual bool) (ttyRoute,
 	if err != nil || start != route.ShellStart || !processDescendsFrom(clientPID, route.ShellPID) {
 		return ttyRoute{}, errors.New("tool_unavailable")
 	}
-	route.Dual = dual
 	return route, nil
 }
 
@@ -247,11 +235,11 @@ func resolveTTYIngress(root, channel string) (string, error) {
 	return remotecwd.Resolve(filepath.Join(root, "remote-cwd-v1"), parsed.LocatorHex())
 }
 func tmuxPaneChannel(home, socket, pane string) (string, error) {
-	route, err := tmuxPaneRoute(home, socket, pane, true)
+	route, err := tmuxPaneRoute(home, socket, pane)
 	return route.Channel, err
 }
 
-func tmuxPaneRoute(home, socket, pane string, dualSupported bool) (ttyRoute, error) {
+func tmuxPaneRoute(home, socket, pane string) (ttyRoute, error) {
 	if !validPath(socket) || !validID(pane, '%') || !ownedSocket(socket) {
 		return ttyRoute{}, errors.New("tool_unavailable")
 	}
@@ -277,23 +265,21 @@ func tmuxPaneRoute(home, socket, pane string, dualSupported bool) (ttyRoute, err
 	if err != nil {
 		return ttyRoute{}, err
 	}
-	if dualSupported {
-		return provenTTYRoute(home, owner[0], pid)
-	}
-	return readTTYRoute(home, owner[0], pid, false)
+	return readTTYRoute(home, owner[0], pid)
 }
 
 var ErrNoRemoteRoute = errors.New("no_remote_route")
 
-func ProbeToolRoute(home string, dualSupported bool) (string, error) {
+// ProbeToolRoute reports ErrNoRemoteRoute when the tmux pane has no owner route.
+func ProbeToolRoute(home string) error {
 	socket := strings.Split(os.Getenv("TMUX"), ",")[0]
 	pane := os.Getenv("TMUX_PANE")
 	if !validPath(socket) || !validID(pane, '%') || !ownedSocket(socket) {
-		return "", errors.New("tool_unavailable")
+		return errors.New("tool_unavailable")
 	}
 	panes, err := tmuxOutput("-S", socket, "list-panes", "-a", "-F", "#{session_id}\t#{pane_id}")
 	if err != nil {
-		return "", err
+		return err
 	}
 	sessions := map[string]bool{}
 	for _, row := range strings.Split(panes, "\n") {
@@ -303,11 +289,11 @@ func ProbeToolRoute(home string, dualSupported bool) (string, error) {
 		}
 	}
 	if len(sessions) == 0 {
-		return "", errors.New("tool_unavailable")
+		return errors.New("tool_unavailable")
 	}
 	rows, err := tmuxOutput("-S", socket, "list-clients", "-F", "#{client_tty}\t#{session_id}\t#{client_control_mode}")
 	if err != nil {
-		return "", err
+		return err
 	}
 	owners := 0
 	for _, row := range strings.Split(rows, "\n") {
@@ -316,28 +302,14 @@ func ProbeToolRoute(home string, dualSupported bool) (string, error) {
 			continue
 		}
 		owners++
-		_, legacyErr := os.Lstat(routePath(home, fields[0]))
-		_, dualErr := os.Lstat(routePathInDirectory(ttyRouteDirectory(toolRoot(home), true), fields[0]))
-		if legacyErr != nil && (!dualSupported || dualErr != nil) {
+		if _, err := os.Lstat(routePath(home, fields[0])); err != nil {
 			continue
 		}
-		route, err := tmuxPaneRoute(home, socket, pane, dualSupported)
-		if err != nil {
-			return "", err
-		}
-		if route.Dual {
-			if route.Open {
-				return "dual-comments-open", nil
-			}
-			if route.Comments {
-				return "dual-comments", nil
-			}
-			return "dual", nil
-		}
-		return "remote", nil
+		_, err := tmuxPaneRoute(home, socket, pane)
+		return err
 	}
 	if owners == 0 && (os.Getenv("IBUDO_REMOTE_TOOL_CHANNEL") != "" || os.Getenv("IBUDO_REMOTE_TOOL_CHANNEL_FILE") != "") {
-		return "", errors.New("tool_unavailable")
+		return errors.New("tool_unavailable")
 	}
-	return "", ErrNoRemoteRoute
+	return ErrNoRemoteRoute
 }

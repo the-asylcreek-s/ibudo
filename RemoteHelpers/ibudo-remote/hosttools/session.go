@@ -39,7 +39,6 @@ type Session struct {
 	root           string
 	helper         string
 	channel        string
-	dual           bool
 	editorRequests bool
 
 	mu        sync.Mutex
@@ -69,7 +68,7 @@ func (s *Session) notifyChange() {
 	}
 }
 
-func Start(home, helper string, debug, dual, discovery bool, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
+func Start(home, helper string, debug, discovery bool, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -93,7 +92,6 @@ func Start(home, helper string, debug, dual, discovery bool, terminalID, epoch s
 		root:           remotetool.OwnerToolRoot(home, debug),
 		helper:         helper,
 		channel:        channel,
-		dual:           dual,
 		editorRequests: forwardEditorRequest != nil,
 	}
 	if err := session.listen(configChannel, remotetool.SessionAddress{
@@ -170,12 +168,7 @@ func (s *Session) accept() {
 }
 
 func (s *Session) Environment() []string {
-	key := "IBUDO_REMOTE_TOOL_HELPER"
-	if s.dual {
-		// Plugins that predate dual registration only recognize the original key.
-		key = "IBUDO_REMOTE_TOOL_DUAL_HELPER"
-	}
-	environment := []string{key + "=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
+	environment := []string{"IBUDO_REMOTE_TOOL_HELPER=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
 	if s.editorRequests {
 		environment = append(environment, "IBUDO_REMOTE_TOOL_COMMENTS=1", "IBUDO_REMOTE_TOOL_OPEN=1")
 	}
@@ -230,10 +223,10 @@ func (s *Session) PublishTTY(tty string, pid int) error {
 	if s.closed {
 		return net.ErrClosed
 	}
-	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.dual, s.editorRequests, s.editorRequests)
+	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.editorRequests, s.editorRequests)
 	if err == nil {
 		s.unroute = unroute
-		s.pty.TTY, s.pty.RouteRoot, s.pty.Dual = tty, s.root, s.dual
+		s.pty.TTY, s.pty.RouteRoot = tty, s.root
 	}
 	return err
 }

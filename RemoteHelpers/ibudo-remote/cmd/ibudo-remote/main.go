@@ -179,23 +179,12 @@ func run(arguments []string) error {
 		}
 		return remotecwd.ReportFromStdin(os.Stdin, home)
 	}
-	if len(arguments) == 1 && (arguments[0] == "internal-tool-route" || arguments[0] == "internal-tool-route-mode") {
+	if len(arguments) == 1 && arguments[0] == "internal-tool-route" {
 		home, err := remotecwd.UserHome()
 		if err != nil {
 			return err
 		}
-		dualSupported := arguments[0] == "internal-tool-route-mode"
-		mode, err := remotetool.ProbeToolRoute(home, dualSupported)
-		if !dualSupported {
-			return err
-		}
-		if errors.Is(err, remotetool.ErrNoRemoteRoute) {
-			mode = "none"
-		} else if err != nil {
-			mode = "unavailable"
-		}
-		_, err = fmt.Fprint(os.Stdout, mode)
-		return err
+		return remotetool.ProbeToolRoute(home)
 	}
 	if len(arguments) == 1 && arguments[0] == "internal-tool-report" {
 		home, err := remotecwd.UserHome()
