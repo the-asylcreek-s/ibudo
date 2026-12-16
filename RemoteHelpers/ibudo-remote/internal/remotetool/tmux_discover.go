@@ -101,7 +101,13 @@ func (r *tmuxRouter) ready(key tmuxwatch.ServerKey, session string, ready bool) 
 		return
 	}
 	for _, b := range r.bindings(tmuxRoute{key, session}) {
-		b.teardown() // the stream ended; the next foreground edge resolves again
+		// The stream ended while the client may still be in front: another client ran
+		// detach-client -a, or the session went away and the client moved on. The foreground
+		// job is unchanged, so no edge would come; resolve again now. Only a stream that had
+		// worked does this, so a watch that cannot start never loops.
+		if b.teardown() {
+			b.d.again()
+		}
 	}
 }
 
@@ -199,10 +205,14 @@ func (b *tmuxBinding) followSessionLocked(session string) {
 	previous()
 }
 
-func (b *tmuxBinding) teardown() {
+// teardown stops following the client and reports whether the binding had been live, that is
+// had published the client at least once.
+func (b *tmuxBinding) teardown() (wasLive bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	wasLive = !b.dead && b.last != nil
 	b.teardownLocked()
+	return wasLive
 }
 
 // teardownLocked stops following the client: no more events, no watch, no registration.
@@ -274,6 +284,7 @@ type tmuxDiscoverer struct {
 	gen    uint64 // counts Foreground calls; a resolve whose number is stale drops its result
 	cancel context.CancelFunc
 	cur    *tmuxBinding
+	last   foreground.Identity // the latest foreground job, for again
 }
 
 // NewTmuxDiscoverer finds the tmux client in a pane's foreground and registers it on s as an
@@ -308,13 +319,28 @@ func (d *tmuxDiscoverer) Foreground(id foreground.Identity) {
 	if d.closed {
 		return
 	}
+	d.last = id
+	d.startLocked()
+}
+
+// again resolves the latest foreground job once more, when nothing follows it.
+func (d *tmuxDiscoverer) again() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.closed && d.cur == nil {
+		d.startLocked()
+	}
+}
+
+// startLocked supersedes any resolve in flight with one for d.last. Requires d.mu.
+func (d *tmuxDiscoverer) startLocked() {
 	if d.cancel != nil {
 		d.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	d.gen++
-	go d.resolve(ctx, d.gen, id)
+	go d.resolve(ctx, d.gen, d.last)
 }
 
 func (d *tmuxDiscoverer) current(gen uint64) bool {

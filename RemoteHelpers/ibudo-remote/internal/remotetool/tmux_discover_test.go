@@ -382,3 +382,25 @@ func TestSwitchClientMovesTheWatchToTheNewSession(t *testing.T) {
 		return slices.Contains(rows, "1 "+other) && !slices.Contains(rows, "1 "+main)
 	})
 }
+
+func TestKickedControlClientIsReplacedWhileTheClientStaysInFront(t *testing.T) {
+	t.Parallel()
+	s, lab := discoveryFixture(t)
+	client := lab.Attach("main")
+	s.Foreground().Update(tmuxIdentity(t, client))
+	first := waitRegistration(t, s, func(Registration) bool { return true })
+	eventually(t, "a control client", func() bool { return len(lab.ControlClients()) == 1 })
+	kicked := lab.ControlClients()[0]
+
+	// Another client detaches everyone else, our control client included; the human client and
+	// so the foreground job stay the same, and no foreground edge comes.
+	lab.Tmux("detach-client", "-a", "-t", client.TTY)
+	eventually(t, "a new control client", func() bool {
+		controls := lab.ControlClients()
+		return len(controls) == 1 && controls[0] != kicked
+	})
+	again := waitRegistration(t, s, func(r Registration) bool { return r.RegistrationID != first.RegistrationID })
+	if again.Tmux == nil || again.Tmux.SessionID != first.Tmux.SessionID {
+		t.Fatalf("registration after the kick: %+v", again)
+	}
+}
