@@ -1,6 +1,12 @@
 # Tool-Owned Navigation And Local Integration Endpoint
 
-Status: agreed.
+> **Partially superseded:** [ADR 37](37-server-discovered-terminal-tools.md) supersedes
+> `ibudo-tmux`, the context role of `ibudo.nvim`, the `tool.tmux.select_*` actions,
+> Neovim file requests through the local endpoint, and the helper ban on directional
+> focus (now allowed per IBD-95). Tool-owned navigation, `pane.focus_*` for Ibudo panes
+> only, and key routing still stand.
+
+Status: agreed, with plugin-based tool context and the helper directional-focus ban superseded by ADR 37.
 
 This ADR extends `12-keymaps-and-shortcut-routing-architecture.md`,
 `25-leader-key-shortcut-sequences.md`, and the terminal tool-context direction in

@@ -1,12 +1,15 @@
 # Remote Tmux And Nvim Context Bridge
 
 > **Partially superseded:** ADR 34 supersedes trust mutation as an observable bridge
-> invalidation trigger. Connection generation, launch identity, helper session, pane,
-> registration, and tool generation remain the current invalidation boundaries. This
-> ADR excludes directional movement and edge delegation; terminal input and the
-> remote tools own that behavior.
+> invalidation trigger. [ADR 37](37-server-discovered-terminal-tools.md) supersedes
+> tmux plugin hooks, `tool.heartbeat` and plugin registration, remote `ibudo-tmux`
+> deployment, and the rule that ordinary `nvim` registers only when the plugin is
+> loaded. Connection generation, launch identity, helper session, pane, registration,
+> and tool generation remain the current invalidation boundaries, and the
+> no-escalation-to-generic-actions rule still stands. This ADR excludes directional
+> movement and edge delegation; terminal input and the remote tools own that behavior.
 
-Status: agreed, with trust-state observation superseded by ADR 34.
+Status: agreed, with trust-state observation superseded by ADR 34 and plugin-based discovery superseded by ADR 37.
 
 ## Decision
 
