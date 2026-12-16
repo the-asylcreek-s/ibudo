@@ -10,6 +10,7 @@ final class SheetFocusRestorerTests: XCTestCase {
   private var window: NSWindow!
   private var focusedPaneIDs: [PaneContentID] = []
   private var restorer: SheetFocusRestorer!
+  private var coordinator: FocusTransitionCoordinator!
 
   override func setUp() async throws {
     window = NSWindow(
@@ -17,7 +18,7 @@ final class SheetFocusRestorerTests: XCTestCase {
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     focusedPaneIDs = []
-    let coordinator = FocusTransitionCoordinator(dispatchPaneFocus: { [weak self] paneID, _ in
+    coordinator = FocusTransitionCoordinator(dispatchPaneFocus: { [weak self] paneID, _ in
       self?.focusedPaneIDs.append(paneID)
       return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
     })
@@ -28,6 +29,7 @@ final class SheetFocusRestorerTests: XCTestCase {
 
   override func tearDown() async throws {
     restorer = nil
+    coordinator = nil
     window = nil
   }
 
@@ -60,6 +62,23 @@ final class SheetFocusRestorerTests: XCTestCase {
     post(NSWindow.didEndSheetNotification)
     await drainMainQueue()
     XCTAssertEqual(focusedPaneIDs, ["pane-1"])
+  }
+
+  func testAForwardedWorkspaceTakesFocusInsteadOfTheLocalClaim() async {
+    var forwardedFocuses = 0
+    restorer = SheetFocusRestorer(
+      window: window, coordinator: coordinator,
+      actionContext: { FocusTransitionCoordinatorTests.context(focusedPaneKind: .terminal) },
+      focusForwardedWorkspace: {
+        forwardedFocuses += 1
+        return true
+      })
+    post(NSWindow.willBeginSheetNotification)
+    post(NSWindow.didEndSheetNotification)
+    await drainMainQueue()
+
+    XCTAssertEqual(forwardedFocuses, 1)
+    XCTAssertEqual(focusedPaneIDs, [])
   }
 
   private func post(_ name: Notification.Name) {

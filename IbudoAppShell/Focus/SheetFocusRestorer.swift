@@ -10,6 +10,8 @@ import IbudoCore
 public final class SheetFocusRestorer {
   private let coordinator: FocusTransitionCoordinator
   private let actionContext: @MainActor () -> ActionContextSnapshot
+  // A forwarded workspace's panes live outside the coordinator's stores; true when one took focus.
+  private let focusForwardedWorkspace: @MainActor () -> Bool
   private var handle: FocusRestorationHandle?
   private var openSheets = 0
   private var observers: [NSObjectProtocol] = []
@@ -17,10 +19,12 @@ public final class SheetFocusRestorer {
   public init(
     window: NSWindow,
     coordinator: FocusTransitionCoordinator,
-    actionContext: @escaping @MainActor () -> ActionContextSnapshot
+    actionContext: @escaping @MainActor () -> ActionContextSnapshot,
+    focusForwardedWorkspace: @escaping @MainActor () -> Bool = { false }
   ) {
     self.coordinator = coordinator
     self.actionContext = actionContext
+    self.focusForwardedWorkspace = focusForwardedWorkspace
     let center = NotificationCenter.default
     observers = [
       center.addObserver(
@@ -56,7 +60,11 @@ public final class SheetFocusRestorer {
       guard let self, self.handle == handle, self.openSheets == 0 else { return }
       self.handle = nil
       if let window, window.firstResponder === window || window.firstResponder == nil {
-        self.coordinator.finishRestorableFocusClaim(handle, reason: .sheetDismissed)
+        if self.focusForwardedWorkspace() {
+          self.coordinator.cancelRestorableFocusClaim(handle, reason: .sheetDismissed)
+        } else {
+          self.coordinator.finishRestorableFocusClaim(handle, reason: .sheetDismissed)
+        }
       } else {
         self.coordinator.cancelRestorableFocusClaim(handle, reason: .sheetDismissed)
       }
