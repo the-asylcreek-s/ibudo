@@ -103,9 +103,11 @@ extension ForwardedFilesOwnershipTests {
     palette.updateQuery("notes")
     let buffer = palette.flatRows.filter { $0.primaryAction.actionID == RemoteToolActions.openNvim }
     XCTAssertEqual(buffer.map(\.title), ["notes.txt"])
+    let bufferSections = palette.results.sections.map(\.title)
     await palette.waitForPendingSearchForTesting()
 
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/nvim/notes.txt"])
+    XCTAssertEqual(palette.results.sections.filter { !$0.rows.isEmpty }.map(\.title), bufferSections)
     XCTAssertEqual(palette.flatRows.map(\.id), buffer.map(\.id))
     // Enter still opens the file in nvim, and the folder row keeps the usage it recorded before.
     XCTAssertEqual(palette.flatRows.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
