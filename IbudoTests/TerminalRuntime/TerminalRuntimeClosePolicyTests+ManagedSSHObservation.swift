@@ -69,15 +69,7 @@ extension TerminalRuntimeClosePolicyTests {
   func testManagedSSHRowsChangedRefreshesToolsOnlyWhenAttemptChanges() async throws {
     let toolReads = ToolReadCounter()
     let (runtime, managed, owner, _) = try await makeManagedSSHObservation(
-      helperReady: true,
-      onBindTools: { registry in
-        registry.bindManagedSSHTools(ManagedSSHRemoteToolOperations(
-          read: { resource, _ in
-            await toolReads.record(resource.connectionID)
-            throw ServerServiceError.unsupported
-          },
-          action: { _, _, _ in throw ServerServiceError.unsupported }))
-      })
+      helperReady: true, toolReads: toolReads)
     defer { managed.cancelPreparations() }
     try await observeSSHCondition { await toolReads.count == 1 }
 
@@ -89,18 +81,117 @@ extension TerminalRuntimeClosePolicyTests {
     let countAfterUnrelated = await toolReads.count
     XCTAssertEqual(countAfterUnrelated, 1)
 
-    // Pre-register a replacement attempt in the listing so rowsChanged() switches
-    // to it directly without waiting for another listing.
+    // A new listing does not read a pane whose tools are watched.
     let next = await owner.addConnection()
     try await observeSSHCondition { await owner.listings == 2 }
-    try await observeSSHCondition { await toolReads.count == 2 }
-    let beforeSwitch = await toolReads.count
+    try await Task.sleep(for: .milliseconds(50))
+    let countAfterListing = await toolReads.count
+    XCTAssertEqual(countAfterListing, 1)
 
     try Self.seedSSHRow(next, state: .connected, paneID: "pane-1", in: runtime)
     managed.rowsChanged()
-    try await observeSSHCondition { await toolReads.count == beforeSwitch + 1 }
+    try await observeSSHCondition { await toolReads.count == 2 }
     let lastConnectionID = await toolReads.lastConnectionID
     XCTAssertEqual(lastConnectionID, next.connectionID)
+  }
+
+  func testManagedSSHToolsStampReadsOnlyThatTerminalWithoutAListing() async throws {
+    let toolReads = ToolReadCounter()
+    let (_, managed, owner, resource) = try await makeManagedSSHObservation(
+      helperReady: true, toolReads: toolReads)
+    defer { managed.cancelPreparations() }
+    try await observeSSHCondition { await toolReads.count == 1 }
+    try await observeSSHCondition { await owner.toolsWaits.count == 1 }
+
+    await owner.publishTools(terminalID: resource.terminalID)
+    try await observeSSHCondition { await toolReads.count == 2 }
+    try await Task.sleep(for: .milliseconds(50))
+    let reads = await toolReads.count
+    let listings = await owner.listings
+    XCTAssertEqual(reads, 2)
+    XCTAssertEqual(listings, 1)
+  }
+
+  func testManagedSSHListingBumpAndUnrelatedStampReadNothing() async throws {
+    let toolReads = ToolReadCounter()
+    let (_, managed, owner, _) = try await makeManagedSSHObservation(
+      helperReady: true, toolReads: toolReads)
+    defer { managed.cancelPreparations() }
+    try await observeSSHCondition { await toolReads.count == 1 }
+    try await observeSSHCondition { await owner.toolsWaits.count == 1 }
+
+    await owner.publish(state: "connected")
+    try await observeSSHCondition { await owner.listings == 2 }
+    await owner.publishTools(terminalID: "ssh-unrelated")
+    try await Task.sleep(for: .milliseconds(50))
+    let reads = await toolReads.count
+    let waits = await owner.toolsWaits.count
+    XCTAssertEqual(reads, 1)
+    XCTAssertEqual(waits, 1, "Neither a listing nor a stamp for another terminal restarts the wait")
+  }
+
+  func testManagedSSHToolsReadFailureBacksOffAndRetries() async throws {
+    let toolReads = ToolReadCounter()
+    let (_, managed, owner, resource) = try await makeManagedSSHObservation(
+      helperReady: true, toolReads: toolReads)
+    defer { managed.cancelPreparations() }
+    try await observeSSHCondition { await toolReads.count == 1 }
+    try await observeSSHCondition { await owner.toolsWaits.count == 1 }
+
+    await toolReads.failNext(3)
+    let start = ContinuousClock.now
+    await owner.publishTools(terminalID: resource.terminalID)
+    try await observeSSHCondition { await toolReads.count == 5 }
+    XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .milliseconds(30))
+    try await Task.sleep(for: .milliseconds(50))
+    let reads = await toolReads.count
+    XCTAssertEqual(reads, 5, "A successful read stops the retries")
+  }
+
+  func testManagedSSHToolsWaitFollowsAReplacedAttempt() async throws {
+    let toolReads = ToolReadCounter()
+    let (runtime, managed, owner, initial) = try await makeManagedSSHObservation(
+      helperReady: true, toolReads: toolReads)
+    defer { managed.cancelPreparations() }
+    try await observeSSHCondition {
+      await owner.toolsWaits.last?.keys.contains(initial.terminalID) == true
+    }
+
+    let next = await owner.addConnection()
+    try await observeSSHCondition { await owner.listings == 2 }
+    try Self.seedSSHRow(next, state: .connected, paneID: "pane-1", in: runtime)
+    managed.rowsChanged()
+    try await observeSSHCondition {
+      await owner.toolsWaits.last.map { Set($0.keys) == [next.terminalID] } == true
+    }
+  }
+
+  func testManagedSSHToolsWaitCoversEveryPaneAndReadsOnlyTheStampedOne() async throws {
+    let toolReads = ToolReadCounter()
+    let (runtime, managed, owner, first) = try await makeManagedSSHObservation(
+      helperReady: true, toolReads: toolReads)
+    defer { managed.cancelPreparations() }
+    try await observeSSHCondition { await toolReads.count == 1 }
+
+    let second = await owner.addConnection()
+    try await observeSSHCondition { await owner.listings == 2 }
+    guard case .created = runtime.workspaceTabStore.createSSHTerminalPane(
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"), paneID: "pane-2")
+    else { return XCTFail("Could not add the second SSH pane") }
+    try Self.seedSSHRow(second, state: .connected, paneID: "pane-2", in: runtime)
+    let pane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == "pane-2" })
+    managed.prepare(pane, configuration: nil)
+    try await observeSSHCondition {
+      await owner.toolsWaits.last.map { Set($0.keys) == [first.terminalID, second.terminalID] }
+        == true
+    }
+
+    await owner.publishTools(terminalID: second.terminalID)
+    try await observeSSHCondition { await toolReads.counts[second.connectionID] == 2 }
+    try await Task.sleep(for: .milliseconds(50))
+    let firstReads = await toolReads.counts[first.connectionID]
+    XCTAssertEqual(firstReads, 1)
   }
 
   /// Writes the server-owned keys on a pane row, as the server does.
@@ -118,12 +209,11 @@ extension TerminalRuntimeClosePolicyTests {
   func makeManagedSSHObservation(
     state: String? = "connected",
     helperReady: Bool = false,
-    onBindTools: ((TerminalRuntimeRegistry) -> Void)? = nil
+    toolReads: ToolReadCounter? = nil
   ) async throws
     -> (IbudoRuntime, ManagedSSHConnectionRuntime, ManagedSSHObservationTransport, ServerSSHConnectionResource)
   {
     let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
-    onBindTools?(runtime.terminalRuntimeRegistry)
     try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
     runtime.terminalRuntimeRegistry.detachFromLayout("pane-1")
     let unbound = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
@@ -139,6 +229,14 @@ extension TerminalRuntimeClosePolicyTests {
     let pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
     let transport = ManagedSSHObservationTransport(
       resource: resource, state: state, helperReady: helperReady)
+    if let toolReads {
+      runtime.terminalRuntimeRegistry.bindManagedSSHTools(ManagedSSHRemoteToolOperations(
+        read: { resource, _ in
+          try await toolReads.record(resource.connectionID)
+          return ServerSSHToolRead(snapshot: nil, toolsRevision: await transport.toolsRevision)
+        },
+        action: { _, _, _ in throw ServerServiceError.unsupported }))
+    }
     let managed = ManagedSSHConnectionRuntime(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)),
       registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
@@ -160,13 +258,22 @@ extension TerminalRuntimeClosePolicyTests {
   }
 }
 
-private actor ToolReadCounter {
+actor ToolReadCounter {
   private(set) var count = 0
+  private(set) var counts: [String: Int] = [:]
   private(set) var lastConnectionID: String?
+  private var failures = 0
 
-  func record(_ connectionID: String) {
+  func failNext(_ reads: Int) { failures = reads }
+
+  func record(_ connectionID: String) throws {
     count += 1
+    counts[connectionID, default: 0] += 1
     lastConnectionID = connectionID
+    if failures > 0 {
+      failures -= 1
+      throw ServerServiceError.unsupported
+    }
   }
 }
 
@@ -177,6 +284,10 @@ actor ManagedSSHObservationTransport: ServerServiceTransport {
   private let helperReady: Bool
   private var revision: UInt64 = 1
   private var dropWait = false
+  private var toolsStamps: [String: UInt64] = [:]
+  private(set) var toolsRevision: UInt64 = 0
+  /// The `terminalID: after` map of every tools wait, in order.
+  private(set) var toolsWaits: [[String: UInt64]] = []
   private(set) var methods: [String] = []
   private(set) var listings = 0
 
@@ -192,6 +303,11 @@ actor ManagedSSHObservationTransport: ServerServiceTransport {
   }
 
   func dropNextWait() { dropWait = true }
+
+  func publishTools(terminalID: String) {
+    toolsRevision += 1
+    toolsStamps[terminalID] = toolsRevision
+  }
 
   func replaceConnection() -> ServerSSHConnectionResource {
     let connectionID = UUID().uuidString
@@ -249,6 +365,21 @@ actor ManagedSSHObservationTransport: ServerServiceTransport {
       result = ["connections": connections]
     case "changes.wait":
       let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+      if let targets = payload["toolsTerminals"] as? [[String: Any]] {
+        var wanted: [String: UInt64] = [:]
+        for target in targets {
+          wanted[try XCTUnwrap(target["terminalID"] as? String)] = try XCTUnwrap(
+            target["after"] as? UInt64)
+        }
+        toolsWaits.append(wanted)
+        var changed: [String] = []
+        while changed.isEmpty {
+          changed = wanted.filter { toolsStamps[$0.key, default: 0] > $0.value }.map(\.key)
+          if changed.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        return try serviceResponse(
+          call, owner: resource.owner, result: ["toolsTerminalIDs": changed], revision: revision)
+      }
       let after = try XCTUnwrap(payload["after"] as? UInt64)
       while revision == after {
         if dropWait {

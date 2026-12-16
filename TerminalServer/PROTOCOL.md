@@ -421,6 +421,12 @@ An optional `toolsTerminalID` (a valid terminal ID, else `invalid_request`) narr
 `tools` wake to changes in that terminal; other terminals' changes do not wake the wait.
 The reply's `toolsRevision` equals `toolsAfter` until that terminal changes, then it is the
 current server-wide tools revision. Without `toolsTerminalID`, any terminal's change wakes.
+`toolsTerminals` (`[{"terminalID", "after"}]`, with `tools` in `domains`, 1 to 256 entries, each with a valid terminal ID and
+an `after`) waits on several terminals at once, each from its own `toolsRevision`. It replaces
+`toolsAfter` and `toolsTerminalID`; combining them is `invalid_request`. The wait ends when any
+listed terminal's tools revision passes its `after`, and the reply is
+`{"toolsTerminalIDs": [...]}`: the listed IDs that changed, `[]` on a timeout or a wake from
+another requested domain. The host revision of the reply follows the usual rules.
 `storage` always counts so a viewer can refresh when storage becomes ready.
 `activity` advances only for `activity.append` and `activity.reclassify`.
 Events the server records itself, such as SSH connection lifecycle events, do
@@ -1805,6 +1811,11 @@ tool exits. Viewers re-read only after `changes.wait` on the `tools` domain, sen
 with their terminal's ID as `toolsTerminalID`, reports a newer `toolsRevision`. `unavailable` omits the snapshot. Reattaching
 preserves the incarnation. A
 replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
+
+`ssh.tools.read` accepts `{connectionID,generation,sessionID}` and returns `{snapshot?,toolsRevision}`.
+`toolsRevision` is read before the snapshot. A newer helper snapshot stamps the SSH terminal's
+(`ssh-<connectionID>`) tools revision and wakes `changes.wait` on `tools` for that terminal in
+`toolsTerminals`; it does not move the host revision or `sshConnections`.
 
 `tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.
 The action uses the tool snapshot's address, registration ID, registration

@@ -194,6 +194,67 @@ import Testing
     #expect(registry.remoteToolSnapshots[pane] != nil)
   }
 
+  @Test func toolReadDecodesWithAndWithoutTheToolsRevision() throws {
+    let with = try JSONDecoder().decode(ServerSSHToolRead.self, from: Data(#"{"toolsRevision":9}"#.utf8))
+    #expect(with.toolsRevision == 9)
+    #expect(with.snapshot == nil)
+    let without = try JSONDecoder().decode(ServerSSHToolRead.self, from: Data("{}".utf8))
+    #expect(without.toolsRevision == nil)
+  }
+
+  @MainActor @Test func theToolsTargetFollowsTheLastSuccessfulRead() async throws {
+    let pane: PaneContentID = "viewer-pane"
+    let registry = try readyRegistry(for: pane)
+    let reads = ScriptedReads([.success(5), .success(8), .failure, .success(nil)])
+    registry.bindManagedSSHTools(reads.operations)
+    #expect(registry.managedSSHToolsTarget(for: pane) == nil)
+
+    await registry.refreshManagedSSHTools(for: pane)
+    #expect(registry.managedSSHToolsTarget(for: pane)?.terminalID == "owner-terminal")
+    #expect(registry.managedSSHToolsTarget(for: pane)?.after == 5)
+    await registry.refreshManagedSSHTools(for: pane)
+    #expect(registry.managedSSHToolsTarget(for: pane)?.after == 8)
+
+    await registry.refreshManagedSSHTools(for: pane)
+    #expect(registry.managedSSHToolsTarget(for: pane)?.after == 8, "A failed read keeps the cursor")
+    #expect(registry.remoteToolSnapshots[pane] == nil)
+
+    await registry.refreshManagedSSHTools(for: pane)
+    #expect(
+      registry.managedSSHToolsTarget(for: pane) == nil,
+      "A server that reports no revision leaves nothing to watch")
+  }
+
+  @MainActor @Test func aFirstReadWithoutARevisionOrWithAFailureLeavesNoTarget() async throws {
+    let pane: PaneContentID = "viewer-pane"
+    let registry = try readyRegistry(for: pane)
+    let reads = ScriptedReads([.failure, .success(nil)])
+    registry.bindManagedSSHTools(reads.operations)
+    await registry.refreshManagedSSHTools(for: pane)
+    #expect(registry.managedSSHToolsTarget(for: pane) == nil)
+    await registry.refreshManagedSSHTools(for: pane)
+    #expect(registry.managedSSHToolsTarget(for: pane) == nil)
+  }
+
+  @MainActor @Test func aSessionChangeOrAnUnreadyCapabilityDropsTheTarget() async throws {
+    let pane: PaneContentID = "viewer-pane"
+    let registry = try readyRegistry(for: pane)
+    let ready = try #require(registry.sshRemoteCapabilitySnapshots[pane])
+    registry.bindManagedSSHTools(ScriptedReads([.success(5)]).operations)
+    await registry.refreshManagedSSHTools(for: pane)
+    #expect(registry.managedSSHToolsTarget(for: pane) != nil)
+
+    registry.sshRemoteCapabilitySnapshots[pane] = nil
+    #expect(registry.managedSSHToolsTarget(for: pane) == nil)
+    registry.sshRemoteCapabilitySnapshots[pane] = ready
+    #expect(registry.managedSSHToolsTarget(for: pane) != nil)
+
+    registry.clearManagedSSHRemoteTools(for: pane)
+    #expect(registry.managedSSHToolsTarget(for: pane) == nil, "A recreated state starts without a cursor")
+    await registry.refreshManagedSSHTools(for: pane)
+    #expect(registry.managedSSHToolsTarget(for: pane)?.after == 5)
+  }
+
   private func nvim(_ address: RemoteToolSessionAddress) -> RemoteToolRegistration {
     RemoteToolRegistration(
       address: RemoteToolContextAddress(
@@ -224,5 +285,29 @@ private actor ReadGate {
     released = true
     held?.resume()
     held = nil
+  }
+}
+
+/// Replays reads in order; the last one repeats. `.success(nil)` reads without a revision.
+private final class ScriptedReads: @unchecked Sendable {
+  enum Step { case success(UInt64?), failure }
+  private let lock = NSLock()
+  private var steps: [Step]
+
+  init(_ steps: [Step]) { self.steps = steps }
+
+  var operations: ManagedSSHRemoteToolOperations {
+    ManagedSSHRemoteToolOperations(
+      read: { [self] _, _ in
+        switch next() {
+        case .success(let revision): return ServerSSHToolRead(snapshot: nil, toolsRevision: revision)
+        case .failure: throw ServerServiceError.unsupported
+        }
+      },
+      action: { _, _, _ in throw ServerServiceError.unsupported })
+  }
+
+  private func next() -> Step {
+    lock.withLock { steps.count > 1 ? steps.removeFirst() : steps[0] }
   }
 }

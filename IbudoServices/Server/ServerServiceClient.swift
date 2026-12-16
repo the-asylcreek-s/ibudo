@@ -19,6 +19,16 @@ public enum ServerChangeDomain: String, Encodable, Sendable {
   case tools
 }
 
+public struct ServerToolsWaitTarget: Encodable, Sendable, Equatable {
+  public let terminalID: String
+  public let after: UInt64
+
+  public init(terminalID: String, after: UInt64) {
+    self.terminalID = terminalID
+    self.after = after
+  }
+}
+
 /// Every call opens one independent connection. No terminal attachment or local fallback.
 public struct ServerServiceClient: Sendable {
   private static let protocolVersion = ServerProtocol.envelopeVersion
@@ -150,7 +160,8 @@ public struct ServerServiceClient: Sendable {
     after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil
   ) async throws -> ServerChangeCursor {
     try await wait(
-      after: cursor, domains: domains, toolsAfter: nil, terminalID: nil, returning: Empty.self
+      after: cursor, domains: domains, toolsAfter: nil, terminalID: nil, toolsTerminals: nil,
+      returning: Empty.self
     ).cursor
   }
 
@@ -163,20 +174,32 @@ public struct ServerServiceClient: Sendable {
   ) async throws -> (cursor: ServerChangeCursor, toolsRevision: UInt64?) {
     let response = try await wait(
       after: cursor, domains: [.tools], toolsAfter: toolsAfter, terminalID: terminalID,
-      returning: ToolsWaitResult.self)
+      toolsTerminals: nil, returning: ToolsWaitResult.self)
     return (response.cursor, response.result?.toolsRevision)
+  }
+
+  /// Waits for a `tools` change in any of `terminals`, each past its own `after` stamp. The reply
+  /// names the terminals that changed; it is empty on a timeout and nil on a server that does not
+  /// report it.
+  public func waitForToolsChange(
+    after cursor: ServerChangeCursor, terminals: [ServerToolsWaitTarget]
+  ) async throws -> (cursor: ServerChangeCursor, toolsTerminalIDs: [String]?) {
+    let response = try await wait(
+      after: cursor, domains: [.tools], toolsAfter: nil, terminalID: nil,
+      toolsTerminals: terminals, returning: ToolsWaitResult.self)
+    return (response.cursor, response.result?.toolsTerminalIDs)
   }
 
   private func wait<Result: Decodable>(
     after cursor: ServerChangeCursor, domains: [ServerChangeDomain]?, toolsAfter: UInt64?,
-    terminalID: String?, returning: Result.Type
+    terminalID: String?, toolsTerminals: [ServerToolsWaitTarget]?, returning: Result.Type
   ) async throws -> Response<Result> {
     do {
       return try await call(
         method: "changes.wait", identity: cursor.identity,
         payload: Wait(
           after: cursor.revision, domains: domains, toolsAfter: toolsAfter,
-          toolsTerminalID: terminalID),
+          toolsTerminalID: terminalID, toolsTerminals: toolsTerminals),
         timeout: 30, minimumRevision: cursor.revision)
     } catch is RejectedOwnerEpoch {
       throw ServerServiceError.staleIdentity
@@ -340,12 +363,16 @@ public struct ServerServiceClient: Sendable {
   }
 
   private struct Empty: Codable {}
-  private struct ToolsWaitResult: Decodable { let toolsRevision: UInt64? }
+  private struct ToolsWaitResult: Decodable {
+    let toolsRevision: UInt64?
+    let toolsTerminalIDs: [String]?
+  }
   private struct Wait: Encodable {
     let after: UInt64
     let domains: [ServerChangeDomain]?
     let toolsAfter: UInt64?
     let toolsTerminalID: String?
+    let toolsTerminals: [ServerToolsWaitTarget]?
   }
   private struct Envelope<P: Encodable>: Encodable {
     let op = "service"

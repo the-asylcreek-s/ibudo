@@ -9,7 +9,6 @@ import (
 	"ibudo-remote/sshclient"
 
 	"ibudo-terminal-server/internal/activity"
-	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshToolBridge struct {
@@ -22,6 +21,8 @@ type sshToolBridge struct {
 
 type sshToolRead struct {
 	Snapshot *sshclient.ToolSnapshot `json:"snapshot,omitempty"`
+	// ToolsRevision pairs with changes.wait's toolsTerminals. It is read before the snapshot.
+	ToolsRevision uint64 `json:"toolsRevision"`
 }
 
 func (b *sshToolBridge) close() {
@@ -32,20 +33,22 @@ func (b *sshToolBridge) close() {
 	b.tmuxCovered.Store(false)
 }
 
-func (b *sshToolBridge) acceptSnapshot(frame sshclient.Frame) error {
+// acceptSnapshot reports whether the snapshot replaced the stored one; a stale revision is dropped.
+func (b *sshToolBridge) acceptSnapshot(frame sshclient.Frame) (stored bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
-		return errors.New("helper_unavailable")
+		return false, errors.New("helper_unavailable")
 	}
 	snapshot, err := sshclient.DecodeToolSnapshot(frame)
 	if err != nil || snapshot.Address != b.address {
-		return errors.New("invalid_tool_message")
+		return false, errors.New("invalid_tool_message")
 	}
 	if b.snapshot == nil || snapshot.Revision > b.snapshot.Revision {
 		b.snapshot = &snapshot
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 func (b *sshToolBridge) replyToEditorRequest(frame sshclient.Frame, perform func(sshclient.ToolRequest) string, reply func(string, string) error) error {
@@ -121,11 +124,13 @@ func (b *sshToolBridge) accept(s *server, c *sshConnection, h *sshHelperSession,
 		})
 		return nil
 	default:
-		if err := b.acceptSnapshot(frame); err != nil {
+		stored, err := b.acceptSnapshot(frame)
+		if err != nil {
 			return err
 		}
-		if s.host != nil {
-			s.host.invalidate(hostapi.DomainSSHConnections)
+		// PaneContentID is the SSH terminal's ID. No lock is held here, unlike the tmux cases.
+		if stored && s.host != nil {
+			s.host.notifyToolsChanged(b.address.PaneContentID)
 		}
 		return nil
 	}
