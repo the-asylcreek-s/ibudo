@@ -319,6 +319,6 @@ final class WorkspaceTabActionContextTests: XCTestCase {
           address: .init(session: session, toolKind: kind, toolInstanceID: kind.rawValue, toolGeneration: 1),
           registrationID: kind.rawValue, registrationGeneration: 1, capabilityID: "capability", cwd: cwd)
       ],
-      receivedAt: Date(), expiresAt: .now + .seconds(60))
+      receivedAt: Date())
   }
 }

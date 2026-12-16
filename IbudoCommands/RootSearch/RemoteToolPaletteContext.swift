@@ -18,7 +18,7 @@ public enum RemoteToolPaletteContext {
       let original = resolved.remoteTools,
       original.address.paneContentID == resolved.paneContentID.rawValue
     else { return captured }
-    if let current, current.address == original.address, current.isFresh(at: now) {
+    if let current, current.address == original.address {
       resolved.remoteTools = current
     } else {
       resolved.remoteTools = RemoteToolProviderSnapshot(

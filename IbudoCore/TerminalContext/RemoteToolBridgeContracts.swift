@@ -120,29 +120,15 @@ public struct RemoteToolProviderSnapshot: Sendable, Equatable, Codable {
   public let revision: UInt64
   public let registrations: [RemoteToolRegistration]
   public let receivedAt: Date
-  private var expiresAt: ContinuousClock.Instant? = nil
-
-  private enum CodingKeys: String, CodingKey {
-    case address, revision, registrations, receivedAt
-  }
 
   public init(
     address: RemoteToolSessionAddress, revision: UInt64,
-    registrations: [RemoteToolRegistration], receivedAt: Date,
-    expiresAt: ContinuousClock.Instant? = nil
+    registrations: [RemoteToolRegistration], receivedAt: Date
   ) {
     self.address = address
     self.revision = revision
     self.registrations = registrations
     self.receivedAt = receivedAt
-    self.expiresAt = expiresAt
-  }
-
-  public func isFresh(
-    at now: Date, clockNow: ContinuousClock.Instant = .now
-  ) -> Bool {
-    if let expiresAt { return clockNow < expiresAt }
-    return now >= receivedAt && now.timeIntervalSince(receivedAt) < 15
   }
 }
 

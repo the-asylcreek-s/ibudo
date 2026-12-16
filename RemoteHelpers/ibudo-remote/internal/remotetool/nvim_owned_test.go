@@ -12,44 +12,22 @@ func nvimRequest(base Request, instance string, generation uint64, pid int) Requ
 	return r
 }
 
-func TestOwnedNvimTakesOverPluginEntryAndPluginIsRefusedAfterwards(t *testing.T) {
+func TestNvimServerHoldsOneEntryAndFreesItOnUnregister(t *testing.T) {
 	t.Parallel()
 	s, base := fixture(t)
-	if _, err := s.Apply(nvimRequest(base, "plugin", 1, 10)); err != nil {
-		t.Fatal(err)
-	}
-	other := nvimRequest(base, "plugin-other", 1, 11) // another Neovim, same socket path reused
-	if _, err := s.Apply(other); err != nil {
-		t.Fatal(err)
-	}
-
-	owned, err := s.RegisterOwned(nvimRequest(base, "owned", 1, 10), nil)
+	first, err := s.RegisterOwned(nvimRequest(base, "first", 1, 10), nil)
 	if err != nil {
-		t.Fatalf("owned registration refused: %v", err)
+		t.Fatal(err)
 	}
-	snapshot := s.Current()
-	if len(snapshot.Registrations) != 2 {
-		t.Fatalf("snapshot %+v: want the owned entry and the plugin entry of the other Neovim", snapshot.Registrations)
+	if _, err := s.RegisterOwned(nvimRequest(base, "other-server", 1, 11), nil); err != nil {
+		t.Fatalf("another Neovim refused: %v", err)
 	}
-	ids := map[string]bool{}
-	for _, r := range snapshot.Registrations {
-		ids[r.Address.ToolInstanceID] = true
+	if _, err := s.RegisterOwned(nvimRequest(base, "second", 1, 10), nil); err == nil || err.Error() != "duplicate_tool_owner" {
+		t.Fatalf("second entry for the server: %v, want duplicate_tool_owner", err)
 	}
-	if !ids["owned"] || !ids["plugin-other"] || ids["plugin"] {
-		t.Fatalf("instances %v", ids)
-	}
-	for _, instance := range []string{"plugin", "plugin-again"} {
-		if _, err := s.Apply(nvimRequest(base, instance, 2, 10)); err == nil || err.Error() != "duplicate_tool_owner" {
-			t.Fatalf("plugin %s after takeover: %v, want duplicate_tool_owner", instance, err)
-		}
-	}
-	if _, err := s.RegisterOwned(nvimRequest(base, "owned-again", 1, 10), nil); err == nil || err.Error() != "duplicate_tool_owner" {
-		t.Fatalf("second owned entry for the server: %v, want duplicate_tool_owner", err)
-	}
-	// Once the owned entry is gone, the plugin may register again.
-	s.Unregister(owned.RegistrationID)
-	if _, err := s.Apply(nvimRequest(base, "plugin", 3, 10)); err != nil {
-		t.Fatalf("plugin after the owned entry left: %v", err)
+	s.Unregister(first.RegistrationID)
+	if _, err := s.RegisterOwned(nvimRequest(base, "second", 1, 10), nil); err != nil {
+		t.Fatalf("after the first entry left: %v", err)
 	}
 }
 

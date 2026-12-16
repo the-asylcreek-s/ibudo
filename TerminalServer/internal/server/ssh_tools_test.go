@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"testing"
-	"time"
 
 	"ibudo-remote/hosttools"
 	"ibudo-remote/sshclient"
@@ -34,7 +33,7 @@ func TestSSHToolCommentAcknowledgesOnlyAfterCommittedAppend(t *testing.T) {
 	s.sshConnections = map[string]*sshConnection{resource.ConnectionID: connection}
 	root := "/repo"
 	request := sshclient.ToolRequest{Method: "tool.nvim.comment", CWD: &root, RegistrationGeneration: 7,
-		RegistrationID: "registration", CapabilityID: "capability", Sequence: 1}
+		RegistrationID: "registration", CapabilityID: "capability"}
 	request.Address.SessionAddress = address
 	request.Address.ToolKind, request.Address.ToolInstanceID, request.Address.ToolGeneration = "nvim", "editor", 3
 	request.Comment = &hosttools.Comment{CommentID: "original", Path: "/repo/file", StartLine: 1, EndLine: 1,
@@ -72,7 +71,6 @@ func TestSSHToolCommentAcknowledgesOnlyAfterCommittedAppend(t *testing.T) {
 		if err != nil || !replied {
 			t.Fatalf("missing reply: %v", err)
 		}
-		request.Sequence++
 	}
 	submit("stale_tool_context", 0)
 	panePayload, err := json.Marshal(map[string]any{"sshTerminalContext": map[string]any{
@@ -90,27 +88,35 @@ func TestSSHToolCommentAcknowledgesOnlyAfterCommittedAppend(t *testing.T) {
 	submit("stale_tool_identity", 1)
 }
 
-func TestSSHToolReadPreservesOriginalSnapshotFreshness(t *testing.T) {
+func TestSSHToolReadKeepsSnapshotUntilReplaced(t *testing.T) {
 	t.Parallel()
 	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: "session", PaneContentID: "terminal", ConnectionGeneration: "generation"}
 	bridge := &sshToolBridge{address: address}
 	defer bridge.close()
-	payload, _ := json.Marshal(map[string]any{"method": "tool.snapshot", "address": address, "revision": 1, "registrations": []any{}})
-	frame := sshclient.Frame{Channel: sshclient.RemoteToolChannel, MessageKind: "event", Payload: payload}
-	if err := bridge.acceptSnapshot(frame); err != nil {
-		t.Fatal(err)
-	}
-	original := time.Now().Add(-20 * time.Second)
-	bridge.mu.Lock()
-	bridge.receivedAt = original
-	bridge.mu.Unlock()
-	if err := bridge.acceptSnapshot(frame); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		read, code := bridge.read()
-		if code != "" || read.SnapshotReceivedAt == nil || *read.SnapshotReceivedAt != original.UnixMilli() || read.SnapshotAgeMilliseconds == nil || *read.SnapshotAgeMilliseconds < 20000 {
-			t.Fatal("cached snapshot revived by replay or read", read, code)
+	accept := func(revision int) {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]any{"method": "tool.snapshot", "address": address, "revision": revision, "registrations": []any{}})
+		frame := sshclient.Frame{Channel: sshclient.RemoteToolChannel, MessageKind: "event", Payload: payload}
+		if err := bridge.acceptSnapshot(frame); err != nil {
+			t.Fatal(err)
 		}
+	}
+	revision := func() uint64 {
+		t.Helper()
+		read, code := bridge.read()
+		if code != "" || read.Snapshot == nil {
+			t.Fatalf("read = %+v, %q", read, code)
+		}
+		return read.Snapshot.Revision
+	}
+	accept(1)
+	if revision() != 1 || revision() != 1 {
+		t.Fatal("a read changed or dropped the snapshot")
+	}
+	accept(1)
+	accept(3)
+	accept(2)
+	if got := revision(); got != 3 {
+		t.Fatalf("revision %d, want the newest, 3", got)
 	}
 }

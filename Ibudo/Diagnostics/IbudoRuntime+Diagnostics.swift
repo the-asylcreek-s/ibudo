@@ -110,7 +110,7 @@ extension IbudoRuntime {
       let capability = terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id)
       report.sshCapabilityStates[capability?.state ?? .notStarted, default: 0] += 1
       let tools = terminalRuntimeRegistry.remoteToolSnapshot(for: pane.id)
-      let bridge: DiagnosticsServiceState = tools.map { $0.isFresh(at: Date()) ? .ready : .stale } ?? .unavailable
+      let bridge: DiagnosticsServiceState = tools == nil ? .unavailable : .ready
       report.remoteBridgeStates[bridge, default: 0] += 1
       report.registeredToolCount += tools?.registrations.count ?? 0
     }

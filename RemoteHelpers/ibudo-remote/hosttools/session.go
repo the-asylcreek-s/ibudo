@@ -2,7 +2,6 @@
 package hosttools
 
 import (
-	"bufio"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"sync"
-	"time"
 
 	"ibudo-remote/foreground"
 	"ibudo-remote/internal/ingress"
@@ -23,6 +21,8 @@ import (
 type Snapshot = remotetool.Snapshot
 type Registration = remotetool.Registration
 type Request = remotetool.Request
+type Service = remotetool.Service
+type Address = remotetool.Address
 
 type Comment = remotetool.Comment
 
@@ -33,13 +33,14 @@ type EditorRequestForwarder func(*Session, Request) (any, error)
 const DebugEnvironmentKey = remotetool.DebugEnvironmentKey
 
 type Session struct {
-	service        *remotetool.Service
-	ingress        *ingress.Entry
-	publication    *remotecwd.Publication
-	root           string
-	helper         string
-	channel        string
-	editorRequests bool
+	service *remotetool.Service
+	// ingress and publication give the tty route a socket to resolve to: a route names its channel
+	// by locator, and the host verifies that locator is this session's before it acts.
+	ingress     *ingress.Entry
+	publication *remotecwd.Publication
+	root        string
+	helper      string
+	channel     string
 
 	mu        sync.Mutex
 	closeOnce sync.Once
@@ -51,8 +52,7 @@ type Session struct {
 }
 
 // SetOnChange registers a callback for every change of the observed registrations,
-// including their disappearance when the session closes. Heartbeats that only extend a
-// lease do not call it. It must not block.
+// including their disappearance when the session closes. It must not block.
 func (s *Session) SetOnChange(onChange func()) {
 	s.mu.Lock()
 	s.onChange = onChange
@@ -91,11 +91,10 @@ func Start(home, helper string, debug bool, discovery Discovery, terminalID, epo
 		return nil, err
 	}
 	session := &Session{
-		ingress:        entry,
-		root:           remotetool.OwnerToolRoot(home, debug),
-		helper:         helper,
-		channel:        channel,
-		editorRequests: forwardEditorRequest != nil,
+		ingress: entry,
+		root:    remotetool.OwnerToolRoot(home, debug),
+		helper:  helper,
+		channel: channel,
 	}
 	if err := session.listen(configChannel, remotetool.SessionAddress{
 		RemoteCapabilitySessionID: rand.Text(),
@@ -144,50 +143,30 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, forwa
 	if discovery.Nvim {
 		s.service.Foreground().Add(nvimdisc.New(s.service))
 	}
-	go s.accept()
+	go s.drain()
 	return nil
 }
 
-func (s *Session) accept() {
-	slots := make(chan struct{}, 16)
+// drain closes whatever connects to the published socket: nothing speaks to it any more.
+func (s *Session) drain() {
 	for {
 		conn, err := s.ingress.Accept()
 		if err != nil {
 			return
 		}
-		select {
-		case slots <- struct{}{}:
-			go func() {
-				defer func() { <-slots }()
-				defer conn.Close()
-				_ = conn.SetDeadline(time.Now().Add(time.Second))
-				reader := bufio.NewReaderSize(conn, 4096)
-				if line, err := reader.ReadSlice('\n'); err == nil {
-					s.service.Handle(conn, line, reader)
-				}
-			}()
-		default:
-			conn.Close()
-		}
+		conn.Close()
 	}
 }
 
 func (s *Session) Environment() []string {
-	environment := []string{"IBUDO_REMOTE_TOOL_HELPER=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
-	if s.editorRequests {
-		environment = append(environment, "IBUDO_REMOTE_TOOL_COMMENTS=1", "IBUDO_REMOTE_TOOL_OPEN=1")
-	}
-	return environment
+	return []string{"IBUDO_REMOTE_TOOL_HELPER=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
 }
 
-func (s *Session) Snapshot() Snapshot {
-	snapshot, _ := s.Observation()
-	return snapshot
-}
+// Service is the pane's tool service. Production code reaches it only through the discoverers
+// Start installs; tests use it to stand in for one.
+func (s *Session) Service() *Service { return s.service }
 
-func (s *Session) Observation() (Snapshot, time.Time) {
-	return s.service.Observation()
-}
+func (s *Session) Snapshot() Snapshot { return s.service.Observation() }
 
 // TmuxObserver receives what the process's tmux hub sees on every session it watches.
 type TmuxObserver = remotetool.TmuxObserver
@@ -228,7 +207,7 @@ func (s *Session) PublishTTY(tty string, pid int) error {
 	if s.closed {
 		return net.ErrClosed
 	}
-	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.editorRequests, s.editorRequests)
+	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid)
 	if err == nil {
 		s.unroute = unroute
 		s.pty.TTY, s.pty.RouteRoot = tty, s.root

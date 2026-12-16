@@ -77,11 +77,10 @@ func TestTmuxActionsNavigateOwningClientAcrossHiddenWindows(t *testing.T) {
 			r.ClientID = owner
 			r.Tmux = context.Tmux
 			r.Tmux.Targets = append(r.Tmux.Targets, Target{Kind: "pane", ID: pane, Name: "pane"}, Target{Kind: "window", ID: window, Name: "window"})
-			value, err := s.Apply(r)
+			reg, err := s.RegisterOwned(r, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			reg := value.(Registration)
 			t.Setenv("LC_ALL", "C")
 			t.Setenv("LC_CTYPE", "C")
 			t.Setenv("LANG", "C")
@@ -119,8 +118,7 @@ func TestTmuxActionsNavigateOwningClientAcrossHiddenWindows(t *testing.T) {
 				t.Fatal(err)
 			}
 			linked.Tmux.Targets = append(linked.Tmux.Targets, Target{Kind: "pane", ID: pane, Name: "pane"})
-			update := Request{Method: "tool.context.update", Address: reg.Address, RegistrationID: reg.RegistrationID, RegistrationGeneration: reg.RegistrationGeneration, CapabilityID: reg.CapabilityID, Sequence: 1, Tmux: linked.Tmux, CWD: linked.CWD}
-			if _, err := s.Apply(update); err != nil {
+			if err := s.UpdateOwned(reg.RegistrationID, Request{Tmux: linked.Tmux, CWD: linked.CWD}); err != nil {
 				t.Fatal(err)
 			}
 			action := Request{Method: "tool.tmux.select", Address: reg.Address, RegistrationID: reg.RegistrationID, RegistrationGeneration: reg.RegistrationGeneration, CapabilityID: reg.CapabilityID, TargetKind: "pane", TargetID: pane}

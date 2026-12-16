@@ -24,7 +24,7 @@ struct TerminalContextResourceGenerationSwiftPMTests {
     var previous: UInt64 = 0
     let transitions: [RemoteToolProviderSnapshot?] = [
       remote(), remote(activePane: "%2"), remote(), remote(registration: "replacement"),
-      remote(connection: "reconnected"), nil, remote(), remote(receivedAt: 120)
+      remote(connection: "reconnected"), nil, remote()
     ]
     for provider in transitions {
       store.recordRemoteToolProvider(provider, for: pane)

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -176,6 +177,14 @@ func requireHostWaitRevision(t *testing.T, reply hostapi.Response, revision uint
 	}
 }
 
+func requireHostWaitToolsRevision(t *testing.T, reply hostapi.Response, revision, toolsRevision uint64) {
+	t.Helper()
+	want := fmt.Sprintf(`{"toolsRevision":%d}`, toolsRevision)
+	if reply.Error != nil || reply.Revision != revision || string(reply.Result) != want {
+		t.Fatalf("want revision %d and result %s, got %+v", revision, want, reply)
+	}
+}
+
 func TestHostWaitFiltersUnrelatedWrites(t *testing.T) {
 	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "epoch")
@@ -209,14 +218,11 @@ func TestHostWaitFiltersUnrelatedWrites(t *testing.T) {
 }
 
 func TestHostWaitFilteredTimeoutPreservesCursor(t *testing.T) {
-	originalTimeout := changesWaitTimeout
-	changesWaitTimeout = 250 * time.Millisecond
-	t.Cleanup(func() { changesWaitTimeout = originalTimeout })
-
 	h, err := newHostServices(t.TempDir(), "epoch")
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.waitTimeout = 250 * time.Millisecond
 	h.invalidate(hostapi.DomainActivity)
 	h.invalidate(hostapi.DomainActivity)
 	awaitWait, reply := startHostWait(t, h, `{"after":1,"domains":["session","unknown"]}`)
@@ -443,10 +449,10 @@ func TestHostWaitWakesOnToolsWithoutMovingHostRevision(t *testing.T) {
 	sessionOnly, sessionReply := startHostWait(t, h, `{"after":0,"domains":["session"]}`)
 	sessionOnly()
 
-	h.notifyToolsChanged()
+	h.notifyToolsChanged("terminal")
 	select {
 	case r := <-toolsReply:
-		requireHostWaitRevision(t, r, 0)
+		requireHostWaitToolsRevision(t, r, 0, 1)
 	case <-time.After(2 * time.Second):
 		t.Fatal("tools change did not wake the tools waiter")
 	}
@@ -463,8 +469,96 @@ func TestHostWaitWakesOnToolsWithoutMovingHostRevision(t *testing.T) {
 	_, staleReply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":0}`)
 	select {
 	case r := <-staleReply:
-		requireHostWaitRevision(t, r, 0)
+		requireHostWaitToolsRevision(t, r, 0, 1)
 	case <-time.After(2 * time.Second):
 		t.Fatal("a tools change before the wait was missed")
+	}
+}
+
+// A timed-out tools wait reports the unchanged tools revision, so the client can tell it from a
+// tools wake and skip the read.
+func TestHostWaitToolsTimeoutReportsUnchangedToolsRevision(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitTimeout = 20 * time.Millisecond
+	h.notifyToolsChanged("terminal")
+	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":1}`)
+	awaitWait()
+	requireHostWaitToolsRevision(t, <-reply, 0, 1)
+}
+
+func TestHostWaitToolsWakeReportsNewToolsRevision(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":0}`)
+	awaitWait()
+	h.notifyToolsChanged("terminal")
+	requireHostWaitToolsRevision(t, <-reply, 0, 1)
+}
+
+// A tools change in one terminal must not wake a waiter bound to another.
+func TestHostWaitToolsChangeInAnotherTerminalDoesNotWake(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":0,"toolsTerminalID":"y"}`)
+	awaitWait()
+	h.notifyToolsChanged("x")
+	select {
+	case r := <-reply:
+		t.Fatalf("a change in another terminal woke the waiter: %+v", r)
+	case <-time.After(50 * time.Millisecond):
+	}
+	h.notifyToolsChanged("y")
+	select {
+	case r := <-reply:
+		requireHostWaitToolsRevision(t, r, 0, 2)
+	case <-time.After(2 * time.Second):
+		t.Fatal("a change in the waited terminal did not wake the waiter")
+	}
+
+	// A change that landed between the client's tools.read and its wait is not lost.
+	_, staleReply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":0,"toolsTerminalID":"y"}`)
+	select {
+	case r := <-staleReply:
+		requireHostWaitToolsRevision(t, r, 0, 2)
+	case <-time.After(2 * time.Second):
+		t.Fatal("a change in the waited terminal before the wait was missed")
+	}
+}
+
+// A timeout must look unchanged to the client even when another terminal moved the counter.
+func TestHostWaitToolsTimeoutForATerminalEchoesToolsAfter(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitTimeout = 20 * time.Millisecond
+	h.notifyToolsChanged("x")
+	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":0,"toolsTerminalID":"y"}`)
+	awaitWait()
+	requireHostWaitToolsRevision(t, <-reply, 0, 0)
+}
+
+func TestHostWaitToolsRejectsInvalidTerminalID(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{`""`, `"a\nb"`} {
+		_, reply := startHostWait(t, h, `{"after":0,"domains":["tools"],"toolsAfter":0,"toolsTerminalID":`+id+`}`)
+		if r := <-reply; r.Error == nil || r.Error.Code != "invalid_request" {
+			t.Fatalf("terminal ID %s: want invalid_request, got %+v", id, r)
+		}
 	}
 }

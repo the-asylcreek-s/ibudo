@@ -30,7 +30,9 @@ enum SSHPaletteFileSource {
   static func target(in context: ActionContextSnapshot) -> TerminalContextTarget? {
     guard let resolved = selectedSSHContext(in: context) else { return nil }
     let snapshot = RemoteToolActions.snapshot(in: context)
-    return target(from: resolved, nvim: localNvimRegistration(in: snapshot, resolved: resolved))
+    return target(
+      from: resolved, nvim: localRegistration(.nvim, in: snapshot, resolved: resolved),
+      tmux: localRegistration(.tmux, in: snapshot, resolved: resolved))
   }
 
   static func folder(in context: ActionContextSnapshot) -> SSHPaletteFolder? {
@@ -93,22 +95,30 @@ enum SSHPaletteFileSource {
     return resolved
   }
 
+  typealias ToolRegistration = (
+    snapshot: RemoteToolProviderSnapshot, registration: RemoteToolRegistration
+  )
+
+  /// Folder precedence follows the terminal context: nvim, tmux active pane, shell-reported cwd.
   static func target(
-    from context: ResolvedTerminalContextSnapshot,
-    nvim: (snapshot: RemoteToolProviderSnapshot, registration: RemoteToolRegistration)?
+    from context: ResolvedTerminalContextSnapshot, nvim: ToolRegistration?, tmux: ToolRegistration?
   ) -> TerminalContextTarget? {
     var resolved = context
     let now = Date()
-    if let (snapshot, registration) = nvim, snapshot.isFresh(at: now),
-      let root = registration.cwd, SSHRemoteFilesRequest.isValidPath(root),
-      registration.address.paneContentID == resolved.paneContentID.rawValue,
-      registration.address.remoteCapabilitySessionID == resolved.remoteCapabilitySessionID
-    {
+    let tools: [(ToolRegistration?, TerminalContextCWDSource)] = [
+      (nvim, .nvimPlugin), (tmux, .tmuxActivePane),
+    ]
+    for case (let tool?, let source) in tools {
+      let (snapshot, registration) = tool
+      guard let root = registration.cwd, SSHRemoteFilesRequest.isValidPath(root),
+        registration.address.paneContentID == resolved.paneContentID.rawValue,
+        registration.address.remoteCapabilitySessionID == resolved.remoteCapabilitySessionID
+      else { continue }
       // The registry authorizes the root against the registration carried by the target.
       resolved.remoteCWD = RemoteLocation(
         authority: resolved.remoteCWD?.authority ?? resolved.ssh.remoteCWD?.authority ?? "",
         path: root, trust: .reported)
-      resolved.cwdSource = .nvimPlugin
+      resolved.cwdSource = source
       resolved.resolvedAt = now
       resolved.remoteTools = RemoteToolProviderSnapshot(
         address: snapshot.address, revision: snapshot.revision,
@@ -177,15 +187,17 @@ enum SSHPaletteFileSource {
       note: limited ? "Search stopped early in \(root). Open a project folder to search everything." : nil)
   }
 
-  private static func localNvimRegistration(
-    in snapshot: RemoteToolProviderSnapshot?, resolved: ResolvedTerminalContextSnapshot
-  ) -> (snapshot: RemoteToolProviderSnapshot, registration: RemoteToolRegistration)? {
+  private static func localRegistration(
+    _ kind: RemoteToolKind, in snapshot: RemoteToolProviderSnapshot?,
+    resolved: ResolvedTerminalContextSnapshot
+  ) -> ToolRegistration? {
     guard let snapshot else { return nil }
     let registrations = snapshot.registrations.filter {
       $0.address.session == snapshot.address
         && $0.address.paneContentID == resolved.paneContentID.rawValue
         && $0.address.remoteCapabilitySessionID == resolved.remoteCapabilitySessionID
-        && $0.address.toolKind == .nvim && $0.isCurrent && $0.capabilities.contains("nvim.open")
+        && $0.address.toolKind == kind && $0.isCurrent
+        && (kind != .nvim || $0.capabilities.contains("nvim.open"))
     }
     guard registrations.count == 1, let registration = registrations.first else { return nil }
     return (snapshot, registration)
@@ -193,7 +205,8 @@ enum SSHPaletteFileSource {
 
   static func localNvimPayload(in context: ActionContextSnapshot) -> [String: ActionPayload]? {
     guard let resolved = selectedSSHContext(in: context),
-      let nvim = localNvimRegistration(in: RemoteToolActions.snapshot(in: context), resolved: resolved)
+      let nvim = localRegistration(
+        .nvim, in: RemoteToolActions.snapshot(in: context), resolved: resolved)
     else { return nil }
     return ["registration_id": .string(nvim.registration.registrationID)]
   }

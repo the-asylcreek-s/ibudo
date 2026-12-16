@@ -6,37 +6,24 @@ import Testing
 struct RemoteToolActionSwiftPMTests {
   private let now = Date(timeIntervalSince1970: 1000)
 
-  @Test func ownerToolDeadlineIgnoresWallClockChanges() {
-    let clockNow = ContinuousClock.now
-    let expiry = clockNow + .seconds(3)
-    let snapshot = RemoteToolProviderSnapshot(
-      address: .init(remoteCapabilitySessionID: "pty", paneContentID: "pane", connectionGeneration: "epoch"),
-      revision: 1, registrations: [], receivedAt: now, expiresAt: expiry)
-    #expect(snapshot.isFresh(at: .distantPast, clockNow: clockNow))
-    #expect(snapshot.isFresh(at: .distantFuture, clockNow: clockNow))
-    #expect(!snapshot.isFresh(at: now, clockNow: expiry))
-  }
-
-  @Test func rejectsExpiredAndCrossPaneContext() {
+  @Test func rejectsCrossPaneContext() {
     let request = openRequest(path: "/work/file")
-    #expect(RemoteToolActions.action(request, context: context(), now: now) != nil)
-    #expect(
-      RemoteToolActions.action(request, context: context(), now: now.addingTimeInterval(16)) == nil)
-    #expect(RemoteToolActions.action(request, context: context(pane: "other"), now: now) == nil)
-    #expect(RemoteToolActions.action(request, context: context(kind: .terminal), now: now) == nil)
+    #expect(RemoteToolActions.action(request, context: context()) != nil)
+    #expect(RemoteToolActions.action(request, context: context(pane: "other")) == nil)
+    #expect(RemoteToolActions.action(request, context: context(kind: .terminal)) == nil)
   }
 
   @Test func unopenedAbsoluteRemotePathsCanOpen() {
     #expect(
-      RemoteToolActions.action(openRequest(path: "/work/file"), context: context(), now: now) != nil
+      RemoteToolActions.action(openRequest(path: "/work/file"), context: context()) != nil
     )
     #expect(
-      RemoteToolActions.action(openRequest(path: "/outside/file"), context: context(), now: now)?
+      RemoteToolActions.action(openRequest(path: "/outside/file"), context: context())?
         .absoluteRemotePath == "/outside/file")
     #expect(
-      RemoteToolActions.action(openRequest(path: "file:///work/file"), context: context(), now: now)
+      RemoteToolActions.action(openRequest(path: "file:///work/file"), context: context())
         == nil)
-    #expect(RemoteToolActions.action(openRequest(path: "/"), context: context(), now: now) == nil)
+    #expect(RemoteToolActions.action(openRequest(path: "/"), context: context()) == nil)
   }
 
   @Test(arguments: [
@@ -74,7 +61,7 @@ struct RemoteToolActionSwiftPMTests {
           "registration_id": .string("registration"), "remote_path": .string("/work/file"),
           "open_mode": .string(mode.rawValue),
         ])
-      #expect(RemoteToolActions.action(request, context: context(), now: now)?.openMode == mode)
+      #expect(RemoteToolActions.action(request, context: context())?.openMode == mode)
     }
     let request = ActionRequest(
       id: RemoteToolActions.openNvim,
@@ -82,7 +69,7 @@ struct RemoteToolActionSwiftPMTests {
         "registration_id": .string("registration"), "remote_path": .string("/work/file"),
         "open_mode": .string("execute"),
       ])
-    #expect(RemoteToolActions.action(request, context: context(), now: now) == nil)
+    #expect(RemoteToolActions.action(request, context: context()) == nil)
   }
 
   @Test func remoteDescriptorsHaveNoSynchronousTransportOrGenericMethod() throws {
@@ -102,7 +89,7 @@ struct RemoteToolActionSwiftPMTests {
   @Test func diagnosticsContainOnlyBoundedRemoteBridgeStatus() {
     let formatted = ShellActionContextFormatter.format(context())
     #expect(
-      formatted.contains("remote_bridge: status=stale tools=nvim count=1 selected=none"))
+      formatted.contains("remote_bridge: status=available tools=nvim count=1 selected=nvim"))
     for privateValue in ["/work", "registration", "instance", "connection-secret"] {
       #expect(!formatted.contains(privateValue))
     }
@@ -139,27 +126,26 @@ struct RemoteToolActionSwiftPMTests {
         "registration_id": .string("registration"), "target_kind": .string("pane"),
         "target_id": .string("%3"),
       ])
-    #expect(RemoteToolActions.action(valid, context: captured, now: now)?.targetID == "%2")
-    #expect(RemoteToolActions.action(invalid, context: captured, now: now) == nil)
+    #expect(RemoteToolActions.action(valid, context: captured)?.targetID == "%2")
+    #expect(RemoteToolActions.action(invalid, context: captured) == nil)
   }
 
-  @Test func preflightRenewsHeartbeatWithoutRetargetingRegistration() throws {
+  @Test func preflightRejectsAnyRetargetingOfTheRegistration() throws {
     let request = openRequest(path: "/work/file")
     let later = now.addingTimeInterval(30)
     let captured = context()
-    #expect(RemoteToolActions.action(request, context: captured, now: later) == nil)
     let refreshed = try #require(
       RemoteToolActions.refreshedContext(
-        for: request, captured: captured, current: context(receivedAt: later), now: later))
-    #expect(RemoteToolActions.action(request, context: refreshed, now: later) != nil)
+        for: request, captured: captured, current: context(receivedAt: later)))
+    #expect(RemoteToolActions.action(request, context: refreshed) != nil)
     #expect(
       RemoteToolActions.refreshedContext(
         for: request, captured: captured,
-        current: context(generation: 2, receivedAt: later), now: later) == nil)
+        current: context(generation: 2, receivedAt: later)) == nil)
     #expect(
       RemoteToolActions.refreshedContext(
         for: request, captured: captured,
-        current: context(pane: "other", receivedAt: later), now: later) == nil)
+        current: context(pane: "other", receivedAt: later)) == nil)
   }
 
   @Test func samePathWithDifferentToolGenerationChangesActionContextIdentity() {

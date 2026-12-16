@@ -8,14 +8,13 @@ import (
 	"ibudo-remote/foreground"
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/procinfo"
+	"math"
 	"os"
 	"reflect"
 	"sort"
 	"sync"
 	"time"
 )
-
-const Lifetime = 15 * time.Second
 
 type entry struct {
 	registration        Registration
@@ -25,13 +24,8 @@ type entry struct {
 	processID           int
 	foregroundProcessID int
 	foreground          bool
-	sequence            uint64
-	expires             time.Time
-	// owned entries are produced by the helper itself (RegisterOwned), not by a tool's own
-	// heartbeats, so they never expire; their producer removes them with Unregister.
-	owned   bool
-	closeFn func() // runs once when the entry is removed; must not block or call the Service
-	anchor  tmuxAnchor
+	closeFn             func() // runs once when the entry is removed; must not block or call the Service
+	anchor              tmuxAnchor
 }
 
 // tmuxAnchor is the pane a discovered tmux client shows: where an owner can reach the tool.
@@ -61,64 +55,34 @@ type Service struct {
 	channel           remotecwd.Channel
 	configured        bool
 	entries           map[string]*entry
-	generations       map[string]uint64
 	generation        uint64
 	revision          uint64
 	lastSnapshot      Snapshot
 	enqueue           func(Snapshot) bool
-	now               func() time.Time
 	done              chan struct{}
 	closeOnce         sync.Once
 	forwardComment    func(Request) (any, error)
 	forwardOpen       func(Request) (any, error)
 	tmuxNotifications *tmuxNotifications
-	expiryTimer       *time.Timer
+	retryTimer        *time.Timer // redelivers lastSnapshot after the sink refused it
+	retryDelay        time.Duration
+	retryArmed        bool
+	pending           bool // the sink has not yet accepted lastSnapshot
 	foreground        foreground.Tracker
 	closeHooks        []func()
 	tmuxPaneHook      func(TmuxPane, bool)
+	// hostActionForTesting, when set, replaces the unlocked checks and action of HostAction.
+	hostActionForTesting func(entry, Request) error
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
-	return &Service{entries: map[string]*entry{}, generations: map[string]uint64{}, enqueue: enqueue, now: time.Now, done: make(chan struct{})}
+	return &Service{entries: map[string]*entry{}, enqueue: enqueue, retryDelay: defaultRetryDelay, done: make(chan struct{})}
 }
 
 // Foreground is where this service's pane foreground job is reported and where tool
 // discoverers register.
 func (s *Service) Foreground() *foreground.Tracker { return &s.foreground }
 
-// scheduleExpiry arms one timer for the earliest registration expiry, so an idle
-// service holds no ticker. Requires s.mu.
-func (s *Service) scheduleExpiry() {
-	if s.expiryTimer != nil {
-		s.expiryTimer.Stop()
-		s.expiryTimer = nil
-	}
-	var earliest time.Time
-	for _, e := range s.entries {
-		if !e.owned && (earliest.IsZero() || e.expires.Before(earliest)) {
-			earliest = e.expires
-		}
-	}
-	select {
-	case <-s.done:
-		return
-	default:
-	}
-	if earliest.IsZero() {
-		return
-	}
-	s.expiryTimer = time.AfterFunc(max(earliest.Sub(s.now()), 50*time.Millisecond), func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		select {
-		case <-s.done:
-			return
-		default:
-		}
-		s.expire()
-		s.scheduleExpiry()
-	})
-}
 func (s *Service) Configure(c Configuration) error {
 	derived, err := DeriveChannel(c.Channel)
 	if err != nil {
@@ -134,7 +98,6 @@ func (s *Service) Configure(c Configuration) error {
 	s.channel = channel
 	s.configured = true
 	s.clearEntries()
-	s.generations = map[string]uint64{}
 	s.publish()
 	return nil
 }
@@ -144,6 +107,10 @@ func (s *Service) Close() {
 		s.mu.Lock()
 		s.configured = false
 		s.clearEntries()
+		s.pending = false
+		if s.retryTimer != nil {
+			s.retryTimer.Stop()
+		}
 		hooks := s.closeHooks
 		s.closeHooks = nil
 		s.mu.Unlock()
@@ -176,7 +143,7 @@ func (s *Service) OnTmuxPane(hook func(pane TmuxPane, present bool)) {
 	s.tmuxPaneHook = hook
 	var known []TmuxPane
 	for _, e := range s.entries {
-		if e.owned && e.registration.Address.ToolKind == "tmux" && e.anchor.panePID > 0 {
+		if e.registration.Address.ToolKind == "tmux" && e.anchor.panePID > 0 {
 			known = append(known, e.anchor.pane(e.clientID))
 		}
 	}
@@ -200,7 +167,7 @@ func (s *Service) TmuxAnchor(clientTTY string) (panePID int, paneTTY string, ok 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.entries {
-		if e.owned && e.registration.Address.ToolKind == "tmux" && e.clientID == clientTTY && e.anchor.panePID > 0 {
+		if e.registration.Address.ToolKind == "tmux" && e.clientID == clientTTY && e.anchor.panePID > 0 {
 			return e.anchor.panePID, e.anchor.paneTTY, true
 		}
 	}
@@ -243,134 +210,72 @@ func (s *Service) publish() Snapshot {
 		return v.Registrations[i].RegistrationGeneration < v.Registrations[j].RegistrationGeneration
 	})
 	s.lastSnapshot = v
-	if s.enqueue != nil && !s.enqueue(v) {
-		s.clearEntries()
-	}
-	s.scheduleExpiry()
+	s.deliver()
 	return v
 }
-func (s *Service) expire() {
-	changed := false
-	for id, e := range s.entries {
-		if !e.owned && !s.now().Before(e.expires) {
-			s.removeEntry(id)
-			changed = true
-		}
+
+// defaultRetryDelay is how long a refused snapshot waits before the next delivery attempt.
+const defaultRetryDelay = 250 * time.Millisecond
+
+// deliver hands lastSnapshot to the sink. A refusal keeps the entries and retries the latest
+// snapshot until the sink accepts one, so the observer converges once its queue drains. Requires s.mu.
+func (s *Service) deliver() {
+	if s.enqueue == nil {
+		return
 	}
-	if changed {
-		s.publish()
+	if s.enqueue(s.lastSnapshot) {
+		s.pending = false
+		s.retryArmed = false
+		if s.retryTimer != nil {
+			s.retryTimer.Stop()
+		}
+		return
+	}
+	s.pending = true
+	s.armRetry()
+}
+
+// armRetry schedules one redelivery unless one is already scheduled. Requires s.mu.
+func (s *Service) armRetry() {
+	select {
+	case <-s.done:
+		return
+	default:
+	}
+	if s.retryArmed {
+		return
+	}
+	s.retryArmed = true
+	if s.retryTimer == nil {
+		s.retryTimer = time.AfterFunc(s.retryDelay, s.redeliver)
+	} else {
+		s.retryTimer.Reset(s.retryDelay)
 	}
 }
 
-// Observation preserves the revision published by the tool engine.
-func (s *Service) Observation() (Snapshot, time.Time) {
+func (s *Service) redeliver() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retryArmed = false
+	select {
+	case <-s.done:
+		return
+	default:
+	}
+	if s.pending {
+		s.deliver()
+	}
+}
+
+// Observation returns the snapshot the service last published. A snapshot stays valid until a
+// later one replaces it; the registrations' producers remove them with Unregister.
+func (s *Service) Observation() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.configured {
-		return Snapshot{}, time.Time{}
+		return Snapshot{}
 	}
-	s.expire()
-	var until time.Time
-	for _, entry := range s.entries {
-		expires := entry.expires
-		if entry.owned { // no heartbeat renews these; the observer needs remaining time > 0
-			expires = s.now().Add(Lifetime)
-		}
-		if until.IsZero() || expires.Before(until) {
-			until = expires
-		}
-	}
-	return s.lastSnapshot, until
-}
-
-func (s *Service) Current() Snapshot {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.expire()
-	return s.publish()
-}
-func (s *Service) Apply(r Request) (any, error) {
-	if IsEditorRequest(r.Method) {
-		return s.forwardEditorRequest(r)
-	}
-	if r.Comment != nil {
-		return nil, errors.New("invalid_tool_message")
-	}
-	pid := r.ProcessID
-	uiPID := r.ForegroundProcessID
-	if r.Method != "tool.register" {
-		s.mu.Lock()
-		if e := s.entries[r.RegistrationID]; e != nil && e.registration.CapabilityID == r.CapabilityID {
-			pid = e.processID
-			if r.Method != "tool.context.update" {
-				uiPID = e.foregroundProcessID
-			}
-		}
-		s.mu.Unlock()
-	}
-	foreground := false
-	if pid > 0 {
-		foreground = processForeground(pid, uiPID)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.expire()
-	if !s.configured || r.Address.SessionAddress != s.address || !validAddress(r.Address) {
-		return nil, errors.New("stale_tool_identity")
-	}
-	if r.Method == "tool.register" {
-		return s.register(r, foreground, false, nil)
-	}
-	if r.ForegroundProcessID < 0 || r.ForegroundProcessID > 2147483647 || (r.Method != "tool.context.update" && r.ForegroundProcessID != 0) {
-		return nil, errors.New("invalid_tool_message")
-	}
-	if r.Method != "tool.context.update" && r.Method != "tool.heartbeat" && r.Method != "tool.unregister" && r.Method != "context.current" {
-		return nil, errors.New("unsupported_method")
-	}
-	if r.ProcessID != 0 || r.TmuxPaneID != "" || r.ClientID != "" || r.SocketPath != "" || r.RPCPath != "" || r.TargetID != "" || r.TargetKind != "" || r.AbsoluteRemotePath != "" || r.OpenMode != "" {
-		return nil, errors.New("invalid_tool_message")
-	}
-	e := s.entries[r.RegistrationID]
-	if e == nil || e.registration.Address != r.Address || e.registration.CapabilityID != r.CapabilityID || e.registration.RegistrationGeneration != r.RegistrationGeneration || r.Sequence != e.sequence+1 {
-		return nil, errors.New("stale_tool_identity")
-	}
-	if r.Method != "tool.context.update" && (r.CWD != nil || r.Tmux != nil || r.CurrentFile != nil || len(r.Buffers) > 0) {
-		return nil, errors.New("invalid_tool_message")
-	}
-	if r.Method == "tool.context.update" {
-		if err := validateContext(r); err != nil {
-			return nil, err
-		}
-		candidate := e.registration
-		candidate.CWD = r.CWD
-		candidate.Tmux = r.Tmux
-		candidate.CurrentFile = r.CurrentFile
-		candidate.Buffers = r.Buffers
-		if candidate.Buffers == nil {
-			candidate.Buffers = []string{}
-		}
-		if !s.fits(candidate, e.registration.RegistrationID) {
-			return nil, errors.New("snapshot_limit")
-		}
-		e.registration.CWD = r.CWD
-		e.registration.Tmux = r.Tmux
-		e.registration.CurrentFile = r.CurrentFile
-		e.registration.Buffers = candidate.Buffers
-	}
-	e.foreground = foreground
-	if r.Method == "tool.context.update" {
-		e.foregroundProcessID = uiPID
-	}
-	e.sequence = r.Sequence
-	e.expires = s.now().Add(Lifetime)
-	if r.Method == "tool.unregister" {
-		s.removeEntry(r.RegistrationID)
-	}
-	snapshot := s.publish()
-	if r.Method == "context.current" {
-		return snapshot, nil
-	}
-	return map[string]string{"status": "ok"}, nil
+	return s.lastSnapshot
 }
 
 // clearEntries drops every entry and runs their close functions. Requires s.mu.
@@ -396,12 +301,11 @@ func (s *Service) closeEntry(e *entry) {
 	}
 }
 
-// RegisterOwned registers a tool the helper discovered itself. It takes the same tool.register
-// fields as Apply (Address, context, and the tool's own SocketPath/ClientID or RPCPath/ProcessID)
-// and returns the Registration whose RegistrationID later calls use. The entry lives until
-// Unregister, Configure or Close; ToolGeneration must keep rising per tool instance. closeFn,
-// if set, runs once when the entry is removed, whatever the reason, and must not block or call
-// the Service.
+// RegisterOwned registers a tool the helper discovered itself. It takes the Address, the context
+// and the tool's own SocketPath/ClientID or RPCPath/ProcessID, and returns the Registration whose
+// RegistrationID later calls use. The entry lives until Unregister, Configure or Close, never
+// on a timer; a producer that stops without Unregister leaves its row up. closeFn, if set, runs
+// once when the entry is removed, whatever the reason, and must not block or call the Service.
 func (s *Service) RegisterOwned(r Request, closeFn func()) (Registration, error) {
 	return s.registerOwned(r, closeFn, tmuxAnchor{})
 }
@@ -410,15 +314,13 @@ func (s *Service) registerOwned(r Request, closeFn func(), anchor tmuxAnchor) (R
 	foreground := r.ProcessID > 0 && processForeground(r.ProcessID, r.ForegroundProcessID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.expire()
 	if !s.configured || r.Address.SessionAddress != s.address || !validAddress(r.Address) {
 		return Registration{}, errors.New("stale_tool_identity")
 	}
-	v, err := s.register(r, foreground, true, closeFn)
+	reg, err := s.register(r, foreground, closeFn)
 	if err != nil {
 		return Registration{}, err
 	}
-	reg := v.(Registration)
 	s.entries[reg.RegistrationID].anchor = anchor
 	return reg, nil
 }
@@ -431,7 +333,7 @@ func (s *Service) Session() (SessionAddress, bool) {
 }
 
 // UpdateOwned replaces the context (CWD, Tmux, CurrentFile, Buffers) and foreground state of an
-// owned entry. Only those fields and ForegroundProcessID of r are read; identity stays as registered.
+// entry. Only those fields and ForegroundProcessID of r are read; identity stays as registered.
 func (s *Service) UpdateOwned(id string, r Request) error {
 	return s.updateOwned(id, r, nil)
 }
@@ -439,7 +341,7 @@ func (s *Service) UpdateOwned(id string, r Request) error {
 func (s *Service) updateOwned(id string, r Request, anchor *tmuxAnchor) error {
 	s.mu.Lock()
 	e := s.entries[id]
-	if e == nil || !e.owned {
+	if e == nil {
 		s.mu.Unlock()
 		return errors.New("stale_tool_identity")
 	}
@@ -477,61 +379,44 @@ func (s *Service) updateOwned(id string, r Request, anchor *tmuxAnchor) error {
 	return nil
 }
 
-// Unregister removes an owned entry, if it is still there, and publishes the change.
+// Unregister removes an entry, if it is still there, and publishes the change.
 func (s *Service) Unregister(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e := s.entries[id]; e != nil && e.owned {
+	if e := s.entries[id]; e != nil {
 		s.removeEntry(id)
 		s.publish()
 	}
 }
 
-func (s *Service) register(r Request, foreground, owned bool, closeFn func()) (any, error) {
-	if r.RegistrationID != "" || r.CapabilityID != "" || r.RegistrationGeneration != 0 || r.Sequence != 0 || r.TargetID != "" || r.TargetKind != "" || r.AbsoluteRemotePath != "" || r.OpenMode != "" {
-		return nil, errors.New("invalid_tool_message")
+func (s *Service) register(r Request, foreground bool, closeFn func()) (Registration, error) {
+	if r.RegistrationID != "" || r.CapabilityID != "" || r.RegistrationGeneration != 0 || r.TargetID != "" || r.TargetKind != "" || r.AbsoluteRemotePath != "" || r.OpenMode != "" {
+		return Registration{}, errors.New("invalid_tool_message")
 	}
 	if err := validateContext(r); err != nil {
-		return nil, err
+		return Registration{}, err
 	}
 	if r.Address.ToolKind == "tmux" {
 		if r.ProcessID != 0 || r.ForegroundProcessID != 0 || r.TmuxPaneID != "" {
-			return nil, errors.New("invalid_tool_message")
+			return Registration{}, errors.New("invalid_tool_message")
 		}
 		if !validPath(r.SocketPath) || !validPath(r.ClientID) || r.RPCPath != "" {
-			return nil, errors.New("invalid_tool_message")
+			return Registration{}, errors.New("invalid_tool_message")
 		}
 	} else {
 		if !validPath(r.RPCPath) || r.SocketPath != "" || r.ClientID != "" || r.ProcessID <= 0 || r.ProcessID > 2147483647 || r.ForegroundProcessID < 0 || r.ForegroundProcessID > 2147483647 || (r.TmuxPaneID != "" && !validID(r.TmuxPaneID, '%')) {
-			return nil, errors.New("invalid_tool_message")
+			return Registration{}, errors.New("invalid_tool_message")
 		}
 	}
-	var takeover []string
-	if r.Address.ToolKind == "tmux" {
-		for id, existing := range s.entries {
-			if existing.registration.Address.ToolKind == "tmux" && existing.socketPath == r.SocketPath && existing.clientID == r.ClientID && existing.registration.Address.ToolInstanceID != r.Address.ToolInstanceID {
-				if !owned || existing.owned {
-					return nil, errors.New("duplicate_tool_owner")
-				}
-				takeover = append(takeover, id) // the helper saw this client itself; the plugin's entry yields
-			}
+	for _, existing := range s.entries {
+		sameTmux := r.Address.ToolKind == "tmux" && existing.socketPath == r.SocketPath && existing.clientID == r.ClientID
+		sameNvim := r.Address.ToolKind == "nvim" && existing.rpcPath == r.RPCPath && existing.processID == r.ProcessID
+		if existing.registration.Address.ToolKind == r.Address.ToolKind && (sameTmux || sameNvim) && existing.registration.Address.ToolInstanceID != r.Address.ToolInstanceID {
+			return Registration{}, errors.New("duplicate_tool_owner")
 		}
 	}
-	if r.Address.ToolKind == "nvim" {
-		for id, existing := range s.entries {
-			if existing.registration.Address.ToolKind == "nvim" && existing.rpcPath == r.RPCPath && existing.processID == r.ProcessID && existing.registration.Address.ToolInstanceID != r.Address.ToolInstanceID {
-				if existing.owned {
-					return nil, errors.New("duplicate_tool_owner")
-				}
-				if owned {
-					takeover = append(takeover, id) // the helper found this Neovim itself; the plugin's entry yields
-				}
-			}
-		}
-	}
-	key := r.Address.ToolKind + ":" + r.Address.ToolInstanceID
-	if r.Address.ToolGeneration <= s.generations[key] || len(s.generations) >= 1024 || len(s.entries) >= 16 {
-		return nil, errors.New("registration_limit")
+	if len(s.entries) >= 16 {
+		return Registration{}, errors.New("registration_limit")
 	}
 	replacingID := ""
 	for id, e := range s.entries {
@@ -541,7 +426,7 @@ func (s *Service) register(r Request, foreground, owned bool, closeFn func()) (a
 	}
 	id, capability := token(), token()
 	if id == "" || capability == "" {
-		return nil, errors.New("unavailable")
+		return Registration{}, errors.New("unavailable")
 	}
 	s.generation++
 	caps := []string{"nvim.open"}
@@ -553,16 +438,12 @@ func (s *Service) register(r Request, foreground, owned bool, closeFn func()) (a
 		reg.Buffers = []string{}
 	}
 	if !s.fits(reg, replacingID) {
-		return nil, errors.New("snapshot_limit")
+		return Registration{}, errors.New("snapshot_limit")
 	}
 	if replacingID != "" {
 		s.removeEntry(replacingID)
 	}
-	for _, taken := range takeover {
-		s.removeEntry(taken)
-	}
-	s.entries[id] = &entry{registration: reg, socketPath: r.SocketPath, rpcPath: r.RPCPath, clientID: r.ClientID, processID: r.ProcessID, foregroundProcessID: r.ForegroundProcessID, foreground: foreground, expires: s.now().Add(Lifetime), owned: owned, closeFn: closeFn}
-	s.generations[key] = r.Address.ToolGeneration
+	s.entries[id] = &entry{registration: reg, socketPath: r.SocketPath, rpcPath: r.RPCPath, clientID: r.ClientID, processID: r.ProcessID, foregroundProcessID: r.ForegroundProcessID, foreground: foreground, closeFn: closeFn}
 	s.publish()
 	return reg, nil
 }
@@ -609,8 +490,9 @@ func (s *Service) fits(candidate Registration, replacing string) bool {
 			registrations = append(registrations, e.registration)
 		}
 	}
-	data, err := json.Marshal(Snapshot{Method: "tool.snapshot", Address: s.address, Revision: s.revision + 1, Registrations: registrations})
-	return err == nil && len(data) <= 60*1024
+	// Sized at the widest revision: later publishes raise it without checking the size again.
+	data, err := json.Marshal(Snapshot{Method: "tool.snapshot", Address: s.address, Revision: math.MaxUint64, Registrations: registrations})
+	return err == nil && len(data) <= MaximumSnapshotBytes
 }
 
 // observeProcesses reads each process from the kernel. A process that does not exist is absent from the result.

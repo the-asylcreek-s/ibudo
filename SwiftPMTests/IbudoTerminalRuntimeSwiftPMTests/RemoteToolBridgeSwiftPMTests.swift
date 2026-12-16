@@ -27,25 +27,22 @@ import Testing
     #expect(bridge.snapshot?.revision == 1)
   }
 
-  @Test func actionRequiresFullLiveRegistrationAndExpires() throws {
+  @Test func actionRequiresFullLiveRegistrationAndNothingAgesOut() throws {
     var bridge = RemoteToolBridge(address: address)
     let registration = nvim()
-    try bridge.accept(encode([registration]), now: now)
+    try bridge.accept(encode([registration]), now: .distantPast)
     let action = RemoteToolActionRequest(
       registration: registration, method: .openNvim, absoluteRemotePath: "/project/main.swift"
     )
-    try bridge.validate(action, now: now.addingTimeInterval(14))
-    #expect(throws: RemoteToolBridgeError.staleRegistration) {
-      try bridge.validate(action, now: now.addingTimeInterval(15))
-    }
+    try bridge.validate(action)
     let replacement = nvim(generation: 2)
     try bridge.accept(encode([replacement], revision: 2), now: now)
     #expect(throws: RemoteToolBridgeError.staleRegistration) {
-      try bridge.validate(action, now: now)
+      try bridge.validate(action)
     }
     bridge.invalidate()
     #expect(throws: RemoteToolBridgeError.staleRegistration) {
-      try bridge.validate(action, now: now)
+      try bridge.validate(action)
     }
   }
 
@@ -56,20 +53,19 @@ import Testing
     let action = RemoteToolActionRequest(
       registration: registration, method: .openNvim, absoluteRemotePath: "/outside/file"
     )
-    try bridge.validate(action, now: now)
+    try bridge.validate(action)
     for path in ["relative", "/project/../file", "/bad\npath"] {
       #expect(throws: RemoteToolBridgeError.unsupportedAction) {
         try bridge.validate(
           RemoteToolActionRequest(
-            registration: registration, method: .openNvim, absoluteRemotePath: path),
-          now: now)
+            registration: registration, method: .openNvim, absoluteRemotePath: path))
       }
     }
     #expect(throws: RemoteToolBridgeError.unsupportedAction) {
       try bridge.validate(
         RemoteToolActionRequest(
           registration: registration, method: .selectTmux,
-          targetKind: .pane, targetID: "%1"), now: now
+          targetKind: .pane, targetID: "%1")
       )
     }
   }
@@ -107,12 +103,12 @@ import Testing
     try bridge.validate(
       RemoteToolActionRequest(
         registration: registration, method: .selectTmux,
-        targetKind: .pane, targetID: "%2"), now: now)
+        targetKind: .pane, targetID: "%2"))
     #expect(throws: RemoteToolBridgeError.unsupportedAction) {
       try bridge.validate(
         RemoteToolActionRequest(
           registration: registration, method: .selectTmux,
-          targetKind: .pane, targetID: "%3"), now: now)
+          targetKind: .pane, targetID: "%3"))
     }
   }
 
@@ -179,11 +175,11 @@ import Testing
     try bridge.validate(
       RemoteToolActionRequest(
         registration: nvim, method: .openNvim,
-        absoluteRemotePath: "/remote/project/main.go", openMode: .verticalSplit), now: now)
+        absoluteRemotePath: "/remote/project/main.go", openMode: .verticalSplit))
     try bridge.validate(
       RemoteToolActionRequest(
         registration: tmux, method: .selectTmux,
-        targetKind: .pane, targetID: "%0"), now: now)
+        targetKind: .pane, targetID: "%0"))
   }
 
   @Test func replayDiagnosticRemainsStaleAfterSnapshotInvalidation() throws {

@@ -32,17 +32,16 @@ struct ActionDiagnosticsSwiftPMTests {
   }
 
   @Test func resolvedRemoteStatusesAndSelectableWinnerAreDistinctFromRegistrations() {
-    for (count, current, age, winner) in [(1, true, 0.0, true), (1, false, 0, false),
-                                          (2, true, 0, false), (1, true, 20, false)] {
+    for (count, current, winner) in [(1, true, true), (1, false, false), (2, true, false)] {
       let resolved = remote(count: count, current: current)
-      let report = TerminalDiagnosticsReport(resolved: resolved, now: now.addingTimeInterval(age))
+      let report = TerminalDiagnosticsReport(resolved: resolved, now: now)
       #expect(report.providerStatuses == [.init(kind: .nvimPlugin, status: .available)])
       #expect(report.registeredToolCount == count)
       #expect((report.selectedToolKind == .nvim) == winner)
       #expect(report.toolGenerationPresent)
       #expect(report.connectionGenerationPresent)
       #expect(report.helperSessionPresent)
-      #expect(report.remoteBridgeStatus == (age == 0 ? .available : .stale))
+      #expect(report.remoteBridgeStatus == .available)
       #expect(!String(reflecting: report).contains(sentinel))
     }
   }
@@ -50,7 +49,7 @@ struct ActionDiagnosticsSwiftPMTests {
   @Test func boundedReportsRejectCrossPaneToolOwnerAndKeepAbsentRelationsUnknown() {
     var resolved = remote(count: 100, current: true)
     resolved.paneContentID = "different"
-    resolved.providerStatuses = Array(repeating: .init(kind: .nvimPlugin, status: .stale), count: 200)
+    resolved.providerStatuses = Array(repeating: .init(kind: .nvimPlugin, status: .unavailable), count: 200)
     let report = TerminalDiagnosticsReport(resolved: resolved, now: now)
     #expect(report.registeredToolCount == 64)
     #expect(report.providerStatuses.count == 16)

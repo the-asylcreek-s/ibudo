@@ -307,7 +307,8 @@ final class ForwardedFilesRuntime {
       remoteConnectionGeneration: capability.generation,
       remoteCapabilitySessionID: sessionID, ssh: .init(remoteCWD: cwd))
     guard let target = SSHPaletteFileSource.target(
-      from: resolved, nvim: graph.tools.sshNvimFileRegistration(in: context)),
+      from: resolved, nvim: graph.tools.sshNvimFileRegistration(in: context),
+      tmux: graph.tools.sshTmuxRegistration(in: context)),
       (try? graph.terminalRuntimeRegistry.captureRemotePreviewSource(target: target)) != nil
     else { return nil }
     return target

@@ -36,8 +36,18 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
   private(set) var toolsRevision: UInt64 = 0
   private(set) var toolsWaitCount = 0
+  private(set) var toolsWaitTerminalIDs: [String] = []
+  private var toolsWaitTimeouts = 0
   private var toolReadsDisconnected = false
   private(set) var failedToolReads = 0
+
+  /// Makes the server.info this owner answers advertise these change domains.
+  func advertiseChangeDomains(_ domains: [String]) async { await session.advertiseChangeDomains(domains) }
+
+  /// The next `count` tools waits end as the server's own timeout does: no change, same revision.
+  func timeOutToolsWaits(_ count: Int) { toolsWaitTimeouts = count }
+
+  func failNextServerInfo(with error: Error) async { await session.failNextServerInfo(with: error) }
 
   func setToolReadsDisconnected(_ disconnected: Bool) {
     toolReadsDisconnected = disconnected
@@ -69,7 +79,6 @@ actor FilesOwnerFixture: ServerServiceTransport {
   /// Every later request fails at the transport, like a server whose host went away.
   func setUnreachable() { unreachable = true }
 
-  private var toolExpiryFixture: (ttl: Int, unixMillis: Int64)?
   private var toolReplyEpoch: String?
   private var refusedToolPath: String?
   private(set) var toolActions: [RemoteToolActionRequest] = []
@@ -79,10 +88,6 @@ actor FilesOwnerFixture: ServerServiceTransport {
   func publishTools(_ snapshot: RemoteToolSnapshotEvent) {
     toolSnapshots[snapshot.address.paneContentID] = snapshot
     toolsRevision += 1
-  }
-
-  func setToolExpiryFixture(ttl: Int, unixMillis: Int64) {
-    toolExpiryFixture = (ttl, unixMillis)
   }
 
   func refuseToolOpen(_ path: String) { refusedToolPath = path }
@@ -196,9 +201,15 @@ actor FilesOwnerFixture: ServerServiceTransport {
       payload["domains"] as? [String] == ["tools"]
     {
       toolsWaitCount += 1
+      toolsWaitTerminalIDs.append(payload["toolsTerminalID"] as? String ?? "")
       let after = (payload["toolsAfter"] as? UInt64)
         ?? (payload["toolsAfter"] as? Int).map(UInt64.init) ?? 0
-      while toolsRevision <= after { try await Task.sleep(for: .milliseconds(5)) }
+      if toolsRevision <= after, toolsWaitTimeouts > 0 {
+        toolsWaitTimeouts -= 1
+        try await Task.sleep(for: .milliseconds(5))
+      } else {
+        while toolsRevision <= after { try await Task.sleep(for: .milliseconds(5)) }
+      }
       return try JSONSerialization.data(withJSONObject: [
         "type": "service",
         "service": [
@@ -410,8 +421,6 @@ actor FilesOwnerFixture: ServerServiceTransport {
         result = [
           "terminalID": terminal, "state": "available",
           "incarnation": snapshot.address.remoteCapabilitySessionID,
-          "expiresInMs": toolExpiryFixture?.ttl ?? 15_000,
-          "expiresAtUnixMs": toolExpiryFixture?.unixMillis ?? Int64(Date().addingTimeInterval(15).timeIntervalSince1970 * 1000),
           "toolsRevision": toolsRevision,
           "snapshot": try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)),
         ]

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"ibudo-remote/sshclient"
 
@@ -17,15 +16,12 @@ type sshToolBridge struct {
 	mu          sync.Mutex
 	address     sshclient.ToolSessionAddress
 	snapshot    *sshclient.ToolSnapshot
-	receivedAt  time.Time
 	closed      bool
 	tmuxCovered atomic.Bool
 }
 
 type sshToolRead struct {
-	Snapshot                *sshclient.ToolSnapshot `json:"snapshot,omitempty"`
-	SnapshotReceivedAt      *int64                  `json:"snapshotReceivedAt,omitempty"`
-	SnapshotAgeMilliseconds *int64                  `json:"snapshotAgeMilliseconds,omitempty"`
+	Snapshot *sshclient.ToolSnapshot `json:"snapshot,omitempty"`
 }
 
 func (b *sshToolBridge) close() {
@@ -48,7 +44,6 @@ func (b *sshToolBridge) acceptSnapshot(frame sshclient.Frame) error {
 	}
 	if b.snapshot == nil || snapshot.Revision > b.snapshot.Revision {
 		b.snapshot = &snapshot
-		b.receivedAt = time.Now()
 	}
 	return nil
 }
@@ -81,14 +76,7 @@ func (b *sshToolBridge) read() (sshToolRead, string) {
 	if b.closed {
 		return sshToolRead{}, "helper_unavailable"
 	}
-	result := sshToolRead{Snapshot: b.snapshot}
-	if b.snapshot != nil {
-		received := b.receivedAt.UnixMilli()
-		age := time.Since(b.receivedAt).Milliseconds()
-		result.SnapshotReceivedAt = &received
-		result.SnapshotAgeMilliseconds = &age
-	}
-	return result, ""
+	return sshToolRead{Snapshot: b.snapshot}, ""
 }
 
 // An authenticated primary helper may report notifications only for its live

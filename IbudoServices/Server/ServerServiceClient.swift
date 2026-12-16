@@ -146,18 +146,38 @@ public struct ServerServiceClient: Sendable {
     return server.info.largeFileChunks == true
   }
 
-  /// `toolsAfter` is the `toolsRevision` of the caller's last `tools.read`. The `tools` domain wakes
-  /// on it without moving the host revision.
   public func waitForChanges(
-    after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil,
-    toolsAfter: UInt64? = nil
+    after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil
   ) async throws -> ServerChangeCursor {
+    try await wait(
+      after: cursor, domains: domains, toolsAfter: nil, terminalID: nil, returning: Empty.self
+    ).cursor
+  }
+
+  /// Waits for a `tools` change. `toolsAfter` is the `toolsRevision` of the caller's last
+  /// `tools.read`. A timeout and a tools change both leave the host revision alone, so the reply's
+  /// `toolsRevision` tells them apart: it equals `toolsAfter` on a timeout. It is nil on a server
+  /// that does not report it. Only changes in `terminalID` wake the wait.
+  public func waitForToolsChange(
+    after cursor: ServerChangeCursor, toolsAfter: UInt64, terminalID: String
+  ) async throws -> (cursor: ServerChangeCursor, toolsRevision: UInt64?) {
+    let response = try await wait(
+      after: cursor, domains: [.tools], toolsAfter: toolsAfter, terminalID: terminalID,
+      returning: ToolsWaitResult.self)
+    return (response.cursor, response.result?.toolsRevision)
+  }
+
+  private func wait<Result: Decodable>(
+    after cursor: ServerChangeCursor, domains: [ServerChangeDomain]?, toolsAfter: UInt64?,
+    terminalID: String?, returning: Result.Type
+  ) async throws -> Response<Result> {
     do {
-      let response: Response<Empty> = try await call(
+      return try await call(
         method: "changes.wait", identity: cursor.identity,
-        payload: Wait(after: cursor.revision, domains: domains, toolsAfter: toolsAfter), timeout: 30,
-        minimumRevision: cursor.revision)
-      return response.cursor
+        payload: Wait(
+          after: cursor.revision, domains: domains, toolsAfter: toolsAfter,
+          toolsTerminalID: terminalID),
+        timeout: 30, minimumRevision: cursor.revision)
     } catch is RejectedOwnerEpoch {
       throw ServerServiceError.staleIdentity
     }
@@ -237,7 +257,8 @@ public struct ServerServiceClient: Sendable {
     }
     let limit: Int
     switch method {
-    case "files.upload.append", "ssh.upload.append": limit = UnixServerServiceTransport.uploadRequestLimit
+    case "files.upload.append", "ssh.upload.append":
+      limit = UnixServerServiceTransport.uploadRequestLimit
     case "composer.add": limit = 1_024 * 1_024
     default: limit = 64 * 1_024
     }
@@ -319,10 +340,12 @@ public struct ServerServiceClient: Sendable {
   }
 
   private struct Empty: Codable {}
+  private struct ToolsWaitResult: Decodable { let toolsRevision: UInt64? }
   private struct Wait: Encodable {
     let after: UInt64
     let domains: [ServerChangeDomain]?
     let toolsAfter: UInt64?
+    let toolsTerminalID: String?
   }
   private struct Envelope<P: Encodable>: Encodable {
     let op = "service"

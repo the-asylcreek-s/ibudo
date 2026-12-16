@@ -12,55 +12,6 @@ import (
 	"time"
 )
 
-func TestOwnedEntryNeverExpiresAndObservationStaysPositive(t *testing.T) {
-	s, r := fixture(t)
-	now := time.Now()
-	s.now = func() time.Time { return now }
-	closed := 0
-	reg, err := s.RegisterOwned(r, func() { closed++ })
-	if err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(10 * Lifetime)
-	snapshot, until := s.Observation()
-	if len(snapshot.Registrations) != 1 || snapshot.Registrations[0].RegistrationID != reg.RegistrationID {
-		t.Fatalf("owned entry expired: %+v", snapshot)
-	}
-	if remaining := until.Sub(now); remaining <= 0 || remaining > Lifetime {
-		t.Fatalf("observation window %v, want within (0, %v]", remaining, Lifetime)
-	}
-	if closed != 0 {
-		t.Fatal("closeFn ran early")
-	}
-	if len(s.Current().Registrations) != 1 {
-		t.Fatal("Current dropped the owned entry")
-	}
-}
-
-func TestOwnedAndPluginEntriesMixInObservation(t *testing.T) {
-	s, r := fixture(t)
-	now := time.Now()
-	s.now = func() time.Time { return now }
-	if _, err := s.RegisterOwned(r, nil); err != nil {
-		t.Fatal(err)
-	}
-	plugin := r
-	plugin.Address.ToolInstanceID = "plugin"
-	plugin.ProcessID = 2 // another Neovim; the owned entry's own server would refuse a plugin entry
-	if _, err := s.Apply(plugin); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(Lifetime - time.Second)
-	if _, until := s.Observation(); until.Sub(now) != time.Second {
-		t.Fatalf("until %v: the plugin entry's expiry should bound the window", until.Sub(now))
-	}
-	now = now.Add(time.Second)
-	snapshot, _ := s.Observation()
-	if len(snapshot.Registrations) != 1 || snapshot.Registrations[0].Address.ToolInstanceID != r.Address.ToolInstanceID {
-		t.Fatalf("only the owned entry should remain: %+v", snapshot)
-	}
-}
-
 func TestOwnedLifecycle(t *testing.T) {
 	s, r := fixture(t)
 	closed := 0
@@ -72,7 +23,7 @@ func TestOwnedLifecycle(t *testing.T) {
 	if err := s.UpdateOwned(reg.RegistrationID, Request{CWD: &cwd, Buffers: []string{"/elsewhere/a.txt"}}); err != nil {
 		t.Fatal(err)
 	}
-	got := s.Current().Registrations[0]
+	got := s.Observation().Registrations[0]
 	if *got.CWD != cwd || len(got.Buffers) != 1 || got.RegistrationID != reg.RegistrationID {
 		t.Fatalf("update not applied: %+v", got)
 	}
@@ -95,25 +46,10 @@ func TestOwnedLifecycle(t *testing.T) {
 	s.entries[replacement.RegistrationID].closeFn = func() { closedReplacement = true }
 	s.mu.Unlock()
 	s.Unregister(replacement.RegistrationID)
-	if !closedReplacement || len(s.Current().Registrations) != 0 {
+	if !closedReplacement || len(s.Observation().Registrations) != 0 {
 		t.Fatal("Unregister did not remove and close the entry")
 	}
 	s.Unregister(replacement.RegistrationID) // idempotent
-}
-
-func TestUnregisterLeavesPluginEntries(t *testing.T) {
-	s, r := fixture(t)
-	v, err := s.Apply(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Unregister(v.(Registration).RegistrationID)
-	if len(s.Current().Registrations) != 1 {
-		t.Fatal("Unregister removed a plugin entry")
-	}
-	if err := s.UpdateOwned(v.(Registration).RegistrationID, Request{}); err == nil {
-		t.Fatal("UpdateOwned touched a plugin entry")
-	}
 }
 
 func TestCloseRunsOwnedCloseFuncs(t *testing.T) {

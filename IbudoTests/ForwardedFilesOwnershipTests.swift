@@ -19,13 +19,13 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     super.setUp()
     ComposerCommentObserver.retryDelayForTesting = .milliseconds(10)
     FileWatchRefreshCoordinator.defaultThrottleForTesting = .milliseconds(15)
-    ForwardedToolsRuntime.defaultPollIntervalForTesting = .milliseconds(10)
+    ForwardedToolsRuntime.retryDelayForTesting = .milliseconds(10)
   }
 
   override func tearDown() {
     ComposerCommentObserver.retryDelayForTesting = nil
     FileWatchRefreshCoordinator.defaultThrottleForTesting = nil
-    ForwardedToolsRuntime.defaultPollIntervalForTesting = nil
+    ForwardedToolsRuntime.retryDelayForTesting = nil
     super.tearDown()
   }
 
@@ -775,8 +775,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     localControlEndpointFactory: LocalControlEndpointFactory? = nil,
     sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] }),
     usesSystemPasteboard: Bool = false,
-    changeDomains: [String] = []
+    changeDomains requestedDomains: [String] = []
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
+    // A tools-capable owner advertises the tools domain, so the runtime waits for changes as a real one does.
+    let changeDomains = requestedDomains.isEmpty && methods.contains("tools.read")
+      ? ["tools"] : requestedDomains
     // Ghostty reads `.general` itself, so a test pasting through a real terminal needs it.
     let board = usesSystemPasteboard ? NSPasteboard.general : pasteboard
     let processState = FilesFixtureProcessState()
@@ -836,9 +839,6 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     runtime.apply(listing, identity: viewer.identity)
     try await waitForFiles { runtime.connectedGraph(for: owner.identity.serverID) != nil }
     let graph = try XCTUnwrap(runtime.connectedGraph(for: owner.identity.serverID))
-    if changeDomains.isEmpty {
-      graph.tools.pollInterval = .milliseconds(10)
-    }
     paneServer = graph.standInPaneCreateServer()
     let selection = runtime.dispatchSwitcherAction(
       .select(

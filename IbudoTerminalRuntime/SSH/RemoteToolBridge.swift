@@ -43,8 +43,8 @@ public struct RemoteToolBridge: Sendable {
     snapshot = nil
   }
 
-  public func validate(_ request: RemoteToolActionRequest, now: Date = Date()) throws {
-    guard let snapshot, snapshot.isFresh(at: now), request.address.session == address,
+  public func validate(_ request: RemoteToolActionRequest) throws {
+    guard let snapshot, request.address.session == address,
       let registration = snapshot.registrations.first(where: {
         $0.address == request.address && $0.registrationID == request.registrationID
           && $0.registrationGeneration == request.registrationGeneration

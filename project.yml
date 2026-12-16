@@ -692,6 +692,7 @@ targets:
           - ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
           - ForwardedFilesOwnershipTests+SSHDiffRoot.swift
           - ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
+          - ForwardedFilesOwnershipTests+SSHPaletteTerminalFolder.swift
           - ForwardedFilesOwnershipTests+LocalControlSearch.swift
           - ForwardedFilesOwnershipTests+PaletteRetained.swift
           - ForwardedFilesOwnershipTests+FocusedPane.swift
@@ -763,6 +764,7 @@ targets:
           - SSHProfilesRuntimeIntegrationTestSupport.swift
           - SSHProfilesConfirmationFailureRecoveryTests.swift
           - SSHProfilesRuntimePublicationTests.swift
+          - SSHPaletteFileSourceTargetTests.swift
           - SSHProfilesPrivacyAcceptanceTests.swift
           - SSHProfilesPrivacyAcceptanceSentinels.swift
           - StorageLaunchBootstrapTests.swift
@@ -1111,6 +1113,7 @@ targets:
       - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
       - IbudoTests/SSHProfilesConfirmationFailureRecoveryTests.swift
       - IbudoTests/SSHProfilesRuntimePublicationTests.swift
+      - IbudoTests/SSHPaletteFileSourceTargetTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialRuntimeCompositionTests.swift
@@ -1141,6 +1144,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHDiffRoot.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+SSHPaletteTerminalFolder.swift
       - IbudoTests/ForwardedFilesOwnershipTests+LocalControlSearch.swift
       - IbudoTests/ForwardedFilesOwnershipTests+PaletteRetained.swift
       - IbudoTests/ForwardedFilesOwnershipTests+FocusedPane.swift

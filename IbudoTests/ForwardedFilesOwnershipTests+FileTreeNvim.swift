@@ -125,6 +125,7 @@ extension ForwardedFilesOwnershipTests {
 
   func testOwnerFilesPanelOffersTheNvimReportedByItsLocalServer() async throws {
     let server = try toolOwner()
+    await server.advertiseChangeDomains(["tools"])
     let info = try JSONDecoder().decode(ServerInfo.self, from: Data(
       #"{"hostname":"owner","home":"/repo","os":"darwin","methods":["tools.read","tools.action"],"directOwnerGUI":true,"serverOwnedStorage":true}"#.utf8))
     let handshake = ServerHandshake(info: info, cursor: .init(identity: server.identity, revision: 1))

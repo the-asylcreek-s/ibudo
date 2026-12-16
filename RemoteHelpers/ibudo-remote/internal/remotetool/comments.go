@@ -11,24 +11,13 @@ func (s *Service) SetCommentForwarder(forward func(Request) (any, error)) { s.fo
 
 func (s *Service) SetOpenForwarder(forward func(Request) (any, error)) { s.forwardOpen = forward }
 
-func (s *Service) forwardEditorRequest(r Request) (any, error) {
-	s.mu.Lock()
-	s.expire()
-	e := s.entries[r.RegistrationID]
-	if !s.configured || !validAddress(r.Address) || r.Address.SessionAddress != s.address || r.Address.ToolKind != "nvim" || e == nil || e.registration.Address != r.Address || e.registration.CapabilityID != r.CapabilityID || e.registration.RegistrationGeneration != r.RegistrationGeneration || r.Sequence != e.sequence+1 {
-		s.mu.Unlock()
-		return nil, errors.New("stale_tool_identity")
-	}
-	return s.forwardEntryRequest(e, r)
-}
-
-// EditorRequest is forwardEditorRequest for an owned nvim entry, called by the helper that owns
-// it: the identity comes from the entry, so r carries only the method and its payload.
+// EditorRequest forwards a comment or open request of the discovered nvim entry regID, called by
+// the helper that owns it: the identity comes from the entry, so r carries only the method and
+// its payload.
 func (s *Service) EditorRequest(regID string, r Request) (any, error) {
 	s.mu.Lock()
-	s.expire()
 	e := s.entries[regID]
-	if !s.configured || e == nil || !e.owned || e.registration.Address.ToolKind != "nvim" {
+	if !s.configured || e == nil || e.registration.Address.ToolKind != "nvim" {
 		s.mu.Unlock()
 		return nil, errors.New("stale_tool_identity")
 	}
@@ -36,11 +25,10 @@ func (s *Service) EditorRequest(regID string, r Request) (any, error) {
 	r.Address = e.registration.Address
 	r.CapabilityID = e.registration.CapabilityID
 	r.RegistrationGeneration = e.registration.RegistrationGeneration
-	r.Sequence = e.sequence + 1
 	return s.forwardEntryRequest(e, r)
 }
 
-// forwardEntryRequest validates r against e, bumps the sequence and forwards. s.mu is held on
+// forwardEntryRequest validates r against e and forwards it. s.mu is held on
 // entry and released here.
 func (s *Service) forwardEntryRequest(e *entry, r Request) (any, error) {
 	path, forward, err := s.editorRequestPayload(r)
@@ -56,8 +44,6 @@ func (s *Service) forwardEntryRequest(e *entry, r Request) (any, error) {
 		s.mu.Unlock()
 		return nil, errors.New("stale_tool_context")
 	}
-	e.sequence = r.Sequence
-	e.expires = s.now().Add(Lifetime)
 	r.CWD = e.registration.CWD
 	s.mu.Unlock()
 	if forward == nil {

@@ -13,7 +13,6 @@ const (
 func tmuxRequest(base Request, instance string, generation uint64) Request {
 	cwd := "/work"
 	return Request{
-		Method:     "tool.register",
 		Address:    Address{SessionAddress: base.Address.SessionAddress, ToolKind: "tmux", ToolInstanceID: instance, ToolGeneration: generation},
 		CWD:        &cwd,
 		SocketPath: ownedSocketPath,
@@ -22,36 +21,16 @@ func tmuxRequest(base Request, instance string, generation uint64) Request {
 	}
 }
 
-func TestOwnedTmuxTakesOverPluginEntryAndPluginIsRefusedAfterwards(t *testing.T) {
+func TestSingleTmuxEntryIsCurrent(t *testing.T) {
 	t.Parallel()
 	s, base := fixture(t)
-	value, err := s.Apply(tmuxRequest(base, "plugin", 1))
+	owned, err := s.RegisterOwned(tmuxRequest(base, "owned", 1), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plugin := value.(Registration)
-
-	owned, err := s.RegisterOwned(tmuxRequest(base, "owned", 1), nil)
-	if err != nil {
-		t.Fatalf("owned registration refused: %v", err)
-	}
-	snapshot := s.Current()
-	if len(snapshot.Registrations) != 1 || snapshot.Registrations[0].RegistrationID != owned.RegistrationID {
-		t.Fatalf("snapshot %+v, want only the owned entry", snapshot.Registrations)
-	}
-	if !snapshot.Registrations[0].IsCurrent {
-		t.Fatal("the single tmux entry should be current")
-	}
-	// The displaced plugin's heartbeats fail, so it registers again; it is refused.
-	heartbeat := Request{Method: "tool.heartbeat", Address: plugin.Address, RegistrationID: plugin.RegistrationID, RegistrationGeneration: plugin.RegistrationGeneration, CapabilityID: plugin.CapabilityID, Sequence: 1}
-	if _, err := s.Apply(heartbeat); err == nil || err.Error() != "stale_tool_identity" {
-		t.Fatalf("displaced plugin heartbeat: %v", err)
-	}
-	if _, err := s.Apply(tmuxRequest(base, "plugin", 2)); err == nil || err.Error() != "duplicate_tool_owner" {
-		t.Fatalf("later plugin registration: %v, want duplicate_tool_owner", err)
-	}
-	if _, err := s.Apply(tmuxRequest(base, "plugin-again", 1)); err == nil || err.Error() != "duplicate_tool_owner" {
-		t.Fatalf("another plugin instance: %v, want duplicate_tool_owner", err)
+	snapshot := s.Observation()
+	if len(snapshot.Registrations) != 1 || snapshot.Registrations[0].RegistrationID != owned.RegistrationID || !snapshot.Registrations[0].IsCurrent {
+		t.Fatalf("snapshot %+v, want the one tmux entry, current", snapshot.Registrations)
 	}
 }
 
@@ -66,19 +45,19 @@ func TestOwnedTmuxRefusedWhileAnotherOwnedEntryHoldsTheClient(t *testing.T) {
 	}
 }
 
-func TestOwnedTmuxTakeoverKeepsPluginEntriesOfOtherClients(t *testing.T) {
+func TestTmuxEntriesOfOtherClientsCoexist(t *testing.T) {
 	t.Parallel()
 	s, base := fixture(t)
-	elsewhere := tmuxRequest(base, "plugin-other", 1)
+	elsewhere := tmuxRequest(base, "elsewhere", 1)
 	elsewhere.ClientID = "/dev/ttys099"
-	if _, err := s.Apply(elsewhere); err != nil {
+	if _, err := s.RegisterOwned(elsewhere, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.RegisterOwned(tmuxRequest(base, "owned", 1), nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(s.Current().Registrations); got != 2 {
-		t.Fatalf("%d registrations: a plugin entry for another client must stay", got)
+	if got := len(s.Observation().Registrations); got != 2 {
+		t.Fatalf("%d registrations, want 2", got)
 	}
 }
 
@@ -88,12 +67,14 @@ func TestTmuxAnchorFollowsTheOwnedEntry(t *testing.T) {
 	if _, _, ok := s.TmuxAnchor(ownedClientTTY); ok {
 		t.Fatal("anchor without an entry")
 	}
-	if _, err := s.Apply(tmuxRequest(base, "plugin", 1)); err != nil {
+	unanchored, err := s.RegisterOwned(tmuxRequest(base, "unanchored", 1), nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok := s.TmuxAnchor(ownedClientTTY); ok {
-		t.Fatal("a plugin entry has no anchor")
+		t.Fatal("an entry without a pane has no anchor")
 	}
+	s.Unregister(unanchored.RegistrationID)
 	reg, err := s.registerOwned(tmuxRequest(base, "owned", 1), nil, tmuxAnchor{panePID: 77, paneTTY: "/dev/ttys050"})
 	if err != nil {
 		t.Fatal(err)

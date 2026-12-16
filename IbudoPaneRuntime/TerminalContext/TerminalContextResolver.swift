@@ -94,8 +94,8 @@ public enum TerminalContextResolver {
     let remoteTools = providers.remoteToolProvider(for: pane.id).flatMap {
       $0.address.paneContentID == pane.id.rawValue ? $0 : nil
     }
-    let nvimTool = serverTool(.nvim, in: remoteTools, now: now)
-    let tmuxTool = serverTool(.tmux, in: remoteTools, now: now)
+    let nvimTool = serverTool(.nvim, in: remoteTools)
+    let tmuxTool = serverTool(.tmux, in: remoteTools)
     let shell = shellProvider(from: terminalContext)
     let requested = requestedProvider(from: terminalContext)
     let candidates: [(String?, TerminalContextCWDSource, TerminalContextProviderStatus)] = [
@@ -110,7 +110,6 @@ public enum TerminalContextResolver {
     let localUnavailableReasons = localUnavailableReasons(
       selectedLocalCWD: selected?.0,
       providerReasons: unavailableReasons(shell, requested)
-        + ([tmuxTool.status, nvimTool.status].contains(.stale) ? [.staleContext] : [])
     )
 
     return ResolvedTerminalContextSnapshot(
@@ -148,16 +147,16 @@ public enum TerminalContextResolver {
       + (tmux == nil ? [] : [.init(providerKind: .tmux, displayName: "tmux")])
   }
 
-  /// The server's registration of `kind` for the pane, and whether its lease still holds.
+  /// The server's registration of `kind` for the pane.
   private static func serverTool(
-    _ kind: RemoteToolKind, in snapshot: RemoteToolProviderSnapshot?, now: Date
+    _ kind: RemoteToolKind, in snapshot: RemoteToolProviderSnapshot?
   ) -> (registration: RemoteToolRegistration?, status: TerminalContextProviderStatus) {
     guard
       let registration = snapshot?.registrations.first(where: {
         $0.address.toolKind == kind && $0.isCurrent && $0.address.session == snapshot?.address
       })
     else { return (nil, .notRegistered) }
-    return (registration, snapshot?.isFresh(at: now) == true ? .available : .stale)
+    return (registration, .available)
   }
 
   private static func resolveSSHTerminal(
@@ -219,9 +218,7 @@ public enum TerminalContextResolver {
     for kind in [RemoteToolKind.nvim, .tmux] {
       let providerKind: TerminalContextProviderKind = kind == .nvim ? .nvimPlugin : .tmux
       let registered = remoteTools?.registrations.contains { $0.address.toolKind == kind } == true
-      let status: TerminalContextProviderStatus =
-        registered
-        ? (remoteTools?.isFresh(at: now) == true ? .available : .stale) : .notRegistered
+      let status: TerminalContextProviderStatus = registered ? .available : .notRegistered
       result.providerStatuses.removeAll { $0.kind == providerKind }
       result.providerStatuses.append(.init(kind: providerKind, status: status))
       if registered {

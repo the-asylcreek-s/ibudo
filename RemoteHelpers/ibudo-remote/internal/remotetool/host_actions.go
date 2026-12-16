@@ -3,8 +3,6 @@ package remotetool
 import (
 	"errors"
 	"os"
-	"strconv"
-	"strings"
 	"syscall"
 
 	"ibudo-remote/internal/remotecwd"
@@ -18,38 +16,68 @@ type HostPTY struct {
 
 var staleToolIdentity = errors.New("stale_tool_identity")
 
-// HostAction keeps expiry and PTY teardown serialized with the checked action.
+// HostAction runs a tool action for the terminal on pty. Under s.mu it finds the one r names
+// and copies what the checks need; the tmux, kernel and Neovim I/O runs with the lock released,
+// so a slow tool cannot stall the service. If the entry was replaced or removed meanwhile, the
+// result is stale_tool_identity, as in Action.
 func (s *Service) HostAction(r Request, pty HostPTY) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.expire()
 	e := s.actionEntry(r)
 	if e == nil || pty.TTY == "" {
+		s.mu.Unlock()
 		return staleToolIdentity
 	}
-	if r.Method == "tool.tmux.select" && e.registration.Tmux != nil {
-		if !s.hostTmuxClient(e, pty) {
-			return staleToolIdentity
-		}
-	} else if r.Method == "tool.nvim.open" && e.registration.Address.ToolKind == "nvim" {
-		if !s.hostNvim(e, pty) {
-			return staleToolIdentity
-		}
+	verify, err := s.hostVerifier(e, r, pty)
+	copy := *e
+	seam := s.hostActionForTesting
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if seam != nil {
+		err = seam(copy, r)
 	} else {
-		return errors.New("invalid_tool_action")
+		if verify != nil && !verify() {
+			return staleToolIdentity
+		}
+		err = executeAction(&copy, r)
 	}
-	if !e.owned && !s.now().Before(e.expires) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.entries[r.RegistrationID] != e {
 		return staleToolIdentity
 	}
-	return executeAction(e, r)
+	return err
 }
 
-func (s *Service) hostTmuxClient(e *entry, pty HostPTY) bool {
+// hostVerifier validates r against e and returns the check that must pass before the action
+// runs, or nil when nothing is left to check. The check reads only copies, so it can run without
+// s.mu. Requires s.mu.
+func (s *Service) hostVerifier(e *entry, r Request, pty HostPTY) (func() bool, error) {
+	channel := s.channel
+	if r.Method == "tool.tmux.select" && e.registration.Tmux != nil {
+		client := *e
+		return func() bool { return hostTmuxClient(&client, channel, pty) }, nil
+	}
+	if r.Method != "tool.nvim.open" || e.registration.Address.ToolKind != "nvim" {
+		return nil, errors.New("invalid_tool_action")
+	}
+	foregroundPID := foregroundProcessPID(e.processID, e.foregroundProcessID)
+	if foregroundPID == 0 {
+		return nil, staleToolIdentity
+	}
+	if !s.nvimOn(e, foregroundPID, pty.TTY) {
+		return nil, staleToolIdentity
+	}
+	return nil, nil
+}
+
+func hostTmuxClient(e *entry, channel remotecwd.Channel, pty HostPTY) bool {
 	if e.clientID != pty.TTY || !ownedSocket(e.socketPath) {
 		return false
 	}
 	pid, err := tmuxClientPID(e.socketPath, e.clientID)
-	if err != nil || !s.hostRouteOwns(pty, pid) {
+	if err != nil || !hostRouteOwns(channel, pty, pid) {
 		return false
 	}
 	rows, err := tmuxOutput("-S", e.socketPath, "list-clients", "-F", tmuxClientFormat)
@@ -60,64 +88,23 @@ func (s *Service) hostTmuxClient(e *entry, pty HostPTY) bool {
 	return err == nil && fields[0] == e.registration.Tmux.ServerID
 }
 
-func (s *Service) hostRouteOwns(pty HostPTY, pid int) bool {
+func hostRouteOwns(channel remotecwd.Channel, pty HostPTY, pid int) bool {
 	route, err := readTTYRouteInRoot(pty.RouteRoot, pty.TTY, pid)
 	if err != nil {
 		return false
 	}
-	channel, err := remotecwd.ParseChannel(route.Channel)
-	return err == nil && s.channel == channel
+	routed, err := remotecwd.ParseChannel(route.Channel)
+	return err == nil && routed == channel
 }
 
-func (s *Service) hostNvim(e *entry, pty HostPTY) bool {
-	foregroundPID := foregroundProcessPID(e.processID, e.foregroundProcessID)
-	if foregroundPID == 0 {
-		return false
-	}
-	if e.owned { // the helper found it in this pane's own service; no plugin route to check
-		return s.ownedNvimOn(e, foregroundPID, pty.TTY)
-	}
-	if e.registration.TmuxPaneID == "" {
-		return processHasTTY(foregroundPID, pty.TTY) && s.hostRouteOwns(pty, foregroundPID)
-	}
-	var owner *entry
-	for _, candidate := range s.entries {
-		if candidate.registration.Tmux != nil && candidate.registration.Tmux.PaneID == e.registration.TmuxPaneID {
-			if owner != nil {
-				return false
-			}
-			owner = candidate
-		}
-	}
-	if owner == nil || !s.hostTmuxClient(owner, pty) {
-		return false
-	}
-	rows, err := tmuxOutput("-S", owner.socketPath, "list-clients", "-F", tmuxClientFormat)
-	if err != nil {
-		return false
-	}
-	fields, err := owningTmuxClientFields(rows, owner.clientID)
-	if err != nil || fields[3] != e.registration.TmuxPaneID {
-		return false
-	}
-	pane, err := tmuxOutput("-S", owner.socketPath, "display-message", "-p", "-t", fields[3], "#{pane_pid}\t#{pane_tty}")
-	parts := strings.Split(pane, "\t")
-	if err != nil || len(parts) != 2 {
-		return false
-	}
-	pid, err := strconv.Atoi(parts[0])
-	return err == nil && processHasTTY(foregroundPID, parts[1]) && processDescendsFrom(foregroundPID, pid)
-}
-
-// ownedNvimOn says whether the helper-discovered Neovim e, whose foreground process is
-// foregroundPID, runs on the terminal tty: directly, or in the pane the owned tmux client on tty
-// shows. An empty tty accepts any client. It asks the kernel only. Requires s.mu.
-func (s *Service) ownedNvimOn(e *entry, foregroundPID int, tty string) bool {
+// nvimOn says whether the discovered Neovim e, whose foreground process is foregroundPID, runs
+// on the terminal tty: directly, or in the pane the discovered tmux client on tty shows. An empty tty accepts any client. It asks the kernel only. Requires s.mu.
+func (s *Service) nvimOn(e *entry, foregroundPID int, tty string) bool {
 	if e.registration.TmuxPaneID == "" {
 		return tty == "" || processHasTTY(foregroundPID, tty)
 	}
 	for _, owner := range s.entries {
-		if owner.owned && owner.registration.Address.ToolKind == "tmux" && owner.registration.Tmux != nil &&
+		if owner.registration.Address.ToolKind == "tmux" && owner.registration.Tmux != nil &&
 			owner.registration.Tmux.PaneID == e.registration.TmuxPaneID && (tty == "" || owner.clientID == tty) && owner.anchor.panePID > 0 {
 			return processHasTTY(foregroundPID, owner.anchor.paneTTY) && processDescendsFrom(foregroundPID, owner.anchor.panePID)
 		}

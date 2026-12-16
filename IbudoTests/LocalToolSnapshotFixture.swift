@@ -25,8 +25,7 @@ extension IbudoRuntime {
       capabilityID: "fixture", cwd: tool.workingDirectory, capabilities: ["nvim.open"],
       currentFile: tool.currentFilePath, buffers: tool.bufferFilePaths)
     let snapshot = RemoteToolProviderSnapshot(
-      address: session, revision: 1, registrations: [registration], receivedAt: Date(),
-      expiresAt: .now + .seconds(3600))
+      address: session, revision: 1, registrations: [registration], receivedAt: Date())
     terminalToolRuntimeCoordinator.recordRemoteToolProvider(snapshot, for: paneID)
     terminalToolRuntimeCoordinator.terminalContextProviderDidMutate()
   }

@@ -233,7 +233,7 @@ func discoveryFixture(t *testing.T) (*Service, *tmuxtest.Lab) {
 
 func tmuxRegistrations(s *Service) []Registration {
 	var out []Registration
-	for _, r := range s.Current().Registrations {
+	for _, r := range s.Observation().Registrations {
 		if r.Address.ToolKind == "tmux" {
 			out = append(out, r)
 		}

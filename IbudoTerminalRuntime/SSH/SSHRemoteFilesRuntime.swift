@@ -11,7 +11,7 @@ enum SSHRemoteFilesContextValidation {
       target.path.map { SSHRemoteFilesRequest.pathsEqual($0, root) } == true
     else { return false }
     if let address = target.remoteTool {
-      guard let tools, tools.isFresh(at: Date()), tools.address == target.remoteSession,
+      guard let tools, tools.address == target.remoteSession,
         address.session == tools.address,
         tools.address.remoteCapabilitySessionID == target.remoteCapabilitySessionID,
         tools.address.paneContentID == target.paneContentID.rawValue,

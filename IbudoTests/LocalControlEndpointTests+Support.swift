@@ -167,8 +167,7 @@ final class LocalControlEndpointFixture {
       connectionGeneration: "fixture")
     terminalContextProviders.recordRemoteToolProvider(
       RemoteToolProviderSnapshot(
-        address: session, revision: 1, registrations: [], receivedAt: Date(),
-        expiresAt: .now + .seconds(3600)),
+        address: session, revision: 1, registrations: [], receivedAt: Date()),
       for: paneID)
     identity.recordContextMutation(from: workspaceStore)
   }

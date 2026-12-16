@@ -7,7 +7,6 @@ struct ManagedSSHRemoteToolBridge {
   let viewerAddress: RemoteToolSessionAddress
   private var ownerBridge: RemoteToolBridge
   private(set) var viewerBridge: RemoteToolBridge
-  private var expiresAt: ContinuousClock.Instant?
 
   init(resource: ServerSSHConnectionResource, sessionID: String, paneID: PaneContentID) {
     ownerAddress = RemoteToolSessionAddress(
@@ -22,43 +21,24 @@ struct ManagedSSHRemoteToolBridge {
     viewerBridge.invalidate()
   }
 
-  mutating func accept(
-    _ read: ServerSSHToolRead, elapsed: TimeInterval, now: Date = Date(),
-    clockNow: ContinuousClock.Instant = .now
-  ) throws {
+  mutating func accept(_ read: ServerSSHToolRead) throws {
     guard let event = read.snapshot else {
-      expiresAt = clockNow
       ownerBridge.invalidate()
       viewerBridge.invalidate()
       return
     }
     guard event.address == ownerAddress else { throw RemoteToolBridgeError.invalidSnapshot }
-    guard let age = read.snapshotAgeMilliseconds, age >= 0,
-      let received = read.snapshotReceivedAt, received > 0,
-      elapsed >= 0, elapsed.isFinite
-    else { throw RemoteToolBridgeError.invalidSnapshot }
-    let deadline = clockNow.advanced(by: .seconds(max(0, 15 - Double(age) / 1_000 - elapsed)))
-    if event.revision == ownerBridge.snapshot?.revision {
-      expiresAt = min(expiresAt ?? deadline, deadline)
-      return
-    }
-    let receivedAt = min(
-      Date(timeIntervalSince1970: Double(received) / 1_000),
-      now.addingTimeInterval(-Double(age) / 1_000 - elapsed))
+    if event.revision == ownerBridge.snapshot?.revision { return }
     let payload = try JSONEncoder().encode(event)
-    try ownerBridge.accept(payload, now: receivedAt)
-    try viewerBridge.accept(
-      Self.remap(payload, from: ownerAddress, to: viewerAddress), now: receivedAt)
-    expiresAt = deadline
+    try ownerBridge.accept(payload)
+    try viewerBridge.accept(Self.remap(payload, from: ownerAddress, to: viewerAddress))
   }
 
-  func isFresh(now: Date = Date(), clockNow: ContinuousClock.Instant = .now) -> Bool {
-    guard let expiresAt, clockNow < expiresAt else { return false }
-    return viewerBridge.snapshot?.isFresh(at: now) == true
-  }
+  /// A snapshot stays live until a later read replaces or invalidates it.
+  var isLive: Bool { viewerBridge.snapshot != nil }
 
   func ownerAction(_ action: RemoteToolActionRequest) throws -> Data {
-    guard isFresh() else { throw RemoteToolBridgeError.staleRegistration }
+    guard isLive else { throw RemoteToolBridgeError.staleRegistration }
     try viewerBridge.validate(action)
     let data = try Self.remap(
       JSONEncoder().encode(action), from: viewerAddress, to: ownerAddress)
@@ -103,7 +83,11 @@ public final class ManagedSSHRemoteToolCoordinator {
     let resource: ServerSSHConnectionResource
     let sessionID: String
     var bridge: ManagedSSHRemoteToolBridge
-    var refreshing = false
+    var refresh = Refresh.idle
+
+    enum Refresh {
+      case idle, running, runningWithPending
+    }
   }
 
   public init() {}

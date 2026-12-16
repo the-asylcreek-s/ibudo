@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -49,26 +48,12 @@ func TestHostToolCommentsUseLiveTerminalAndCommittedTab(t *testing.T) {
 	if err != nil || terminal.tools == nil {
 		t.Fatalf("start owner tools: %v", err)
 	}
-	report := func(request hosttools.Request) (string, error) {
-		t.Helper()
-		input, err := json.Marshal(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tool-report")
-		helper.Env = append(append(os.Environ(), "HOME="+home), terminal.tools.Environment()...)
-		helper.Stdin = bytes.NewReader(input)
-		output, err := helper.CombinedOutput()
-		return string(output), err
-	}
-
-	register := hosttools.Request{Method: "tool.register", CurrentFile: &path, CWD: &home,
-		ProcessID: terminal.pid, RPCPath: filepath.Join(home, "nvim.sock")}
-	register.Address.ToolKind, register.Address.ToolInstanceID, register.Address.ToolGeneration = "nvim", "editor", 1
-	raw, err := report(register)
-	var registered hosttools.Registration
-	if err != nil || json.Unmarshal([]byte(raw), &registered) != nil {
-		t.Fatalf("register: %v: %s", err, raw)
+	service := terminal.tools.Service()
+	registered, err := service.RegisterOwned(hosttools.Request{CurrentFile: &path, CWD: &home,
+		ProcessID: terminal.pid, RPCPath: filepath.Join(home, "nvim.sock"),
+		Address: hosttools.Address{SessionAddress: terminal.tools.Snapshot().Address, ToolKind: "nvim", ToolInstanceID: "editor", ToolGeneration: 1}}, nil)
+	if err != nil {
+		t.Fatalf("register: %v", err)
 	}
 	request := toolAction("tool.nvim.comment", registered)
 	request.Comment = &hosttools.Comment{
@@ -77,10 +62,9 @@ func TestHostToolCommentsUseLiveTerminalAndCommittedTab(t *testing.T) {
 	}
 	submit := func(want string) {
 		t.Helper()
-		request.Sequence++
-		output, err := report(request)
-		if (want == "ok") != (err == nil) || !strings.Contains(output, want) {
-			t.Fatalf("sequence %d: want %s, got %v: %s", request.Sequence, want, err, output)
+		_, err := service.EditorRequest(registered.RegistrationID, request)
+		if (want == "ok") != (err == nil) || (err != nil && err.Error() != want) {
+			t.Fatalf("want %s, got %v", want, err)
 		}
 	}
 	submit("stale_tool_context")

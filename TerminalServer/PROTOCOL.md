@@ -411,7 +411,16 @@ with the same name creates no session batch.
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,
 the wait checks `session`, `snippets`, `sshProfiles`, `sshConnections`, `servers`,
-`activity`, `github`, and `storage` as requested. Unknown names are ignored.
+`activity`, `github`, `storage`, and `tools` as requested. Unknown names are ignored.
+The `tools` domain needs `toolsAfter`, the `toolsRevision` from the caller's last
+`tools.read`; it wakes when the owner's tools revision passes it without moving the
+host revision. A wait that carries `toolsAfter` returns `{"toolsRevision": N}`, the
+current tools revision, so a caller can tell a tools change from a timeout: on a
+timeout it equals `toolsAfter`.
+An optional `toolsTerminalID` (a valid terminal ID, else `invalid_request`) narrows the
+`tools` wake to changes in that terminal; other terminals' changes do not wake the wait.
+The reply's `toolsRevision` equals `toolsAfter` until that terminal changes, then it is the
+current server-wide tools revision. Without `toolsTerminalID`, any terminal's change wakes.
 `storage` always counts so a viewer can refresh when storage becomes ready.
 `activity` advances only for `activity.append` and `activity.reclassify`.
 Events the server records itself, such as SSH connection lifecycle events, do
@@ -859,14 +868,14 @@ app and a viewer take the same path. Arguments:
 - `text` is the clicked text, 1 to 4096 bytes. The server reads it as a path
   with an optional `:line[:column]` suffix, a `file:` URL, or something else.
   The column is parsed and dropped.
-- `cwd` is the directory the app resolved for the pane (the owner app also
-  knows the tmux or Neovim directory; the server knows only the one the shell
-  reported). When present it overrides the server's own lookup. The server
-  cleans it (a trailing slash, `.` and `..`); it must then be absolute (for an
-  SSH pane, valid under the remote file rules), else `invalid_request`. When absent the server uses the pane's own directory: the
-  one its shell reported, else the one it was started in. With neither, a
-  relative path is `link_unresolved`; no other pane's directory and no home
-  directory stands in.
+- `cwd` applies to an `sshTerminal` source only: the directory the app resolved
+  for the pane. The server cleans it (a trailing slash, `.` and `..`); it must
+  then be valid under the remote file rules, else `invalid_request`. For a
+  `terminal` source the server ignores `cwd` and uses the folder of the pane's
+  current Neovim, else of its tmux active pane, else the directory its shell
+  reported, else the one it was started in. With none, a relative path is
+  `link_unresolved`; no other pane's directory and no home directory stands in.
+  An empty `cwd` is `invalid_request` for either kind.
 - The path is resolved as the Swift app did: `~` and `~/…` expand to the
   server's home directory, `~user` and `$VAR…` are unresolved, a relative path
   joins the directory. The preview's root is the directory when it contains the
@@ -1789,10 +1798,12 @@ An owner server advertises `tools.read` and `tools.action` together.
 
 `tools.read` accepts `{"terminalID":"pane-id"}` and returns the terminal ID,
 `state`, and an opaque `incarnation` when a bridge exists for that PTY.
-`available` includes the existing tool snapshot with its original revision
-and `expiresInMs`, the remaining time until the earliest registration expiry.
-Viewers use a monotonic clock to age this observation. `unavailable` omits the
-snapshot and TTL. Reattaching preserves the incarnation. A
+`available` includes the existing tool snapshot with its original revision.
+Every reply carries `toolsRevision`. A snapshot stays valid until a later read
+replaces it: registrations do not expire, and the helper removes them when the
+tool exits. Viewers re-read only after `changes.wait` on the `tools` domain, sent
+with their terminal's ID as `toolsTerminalID`, reports a newer `toolsRevision`. `unavailable` omits the snapshot. Reattaching
+preserves the incarnation. A
 replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
 
 `tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.

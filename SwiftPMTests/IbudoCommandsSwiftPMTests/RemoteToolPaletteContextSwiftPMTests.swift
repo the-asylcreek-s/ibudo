@@ -7,12 +7,12 @@ struct RemoteToolPaletteContextSwiftPMTests {
   private let openedAt = Date(timeIntervalSince1970: 1000)
   private var later: Date { openedAt.addingTimeInterval(30) }
 
-  @Test func queryRefreshRenewsProviderWithoutRetargetingCapturedFocus() throws {
+  @Test func queryRefreshReplacesProviderWithoutRetargetingCapturedFocus() throws {
     let captured = context(snapshot: snapshot(at: openedAt))
     let current = snapshot(at: later, revision: 8)
-    #expect(RemoteToolActions.snapshot(in: captured, now: later) == nil)
+    #expect(RemoteToolActions.snapshot(in: captured) == snapshot(at: openedAt))
     let refreshed = RemoteToolPaletteContext.refreshing(captured, current: current, now: later)
-    #expect(RemoteToolActions.snapshot(in: refreshed, now: later) == current)
+    #expect(RemoteToolActions.snapshot(in: refreshed) == current)
     #expect(refreshed.deliveryTargetPane?.resolvedTerminalContext?.resolvedAt == later)
     #expect(refreshed.focusedWindowID == captured.focusedWindowID)
     #expect(refreshed.keyboardOwnerPane == captured.keyboardOwnerPane)
@@ -27,8 +27,7 @@ struct RemoteToolPaletteContextSwiftPMTests {
     let request = openRequest("/remote/old")
     #expect(
       RemoteToolActions.refreshedContext(
-        for: request, captured: captured,
-        current: refreshed, now: later) != nil)
+        for: request, captured: captured, current: refreshed) != nil)
   }
 
   @Test func newlyAdvertisedBufferKeepsCapturedActionValidThroughDispatchPreflight() throws {
@@ -36,18 +35,18 @@ struct RemoteToolPaletteContextSwiftPMTests {
     let current = snapshot(at: later, paths: ["/remote/old", "/remote/new"])
     let request = openRequest("/remote/new")
     #expect(
-      RemoteToolActions.action(request, context: captured, now: openedAt)?.absoluteRemotePath
+      RemoteToolActions.action(request, context: captured)?.absoluteRemotePath
         == "/remote/new")
     let refreshed = RemoteToolPaletteContext.refreshing(captured, current: current, now: later)
     let dispatchContext = try #require(
       RemoteToolActions.refreshedContext(
-        for: request, captured: captured, current: refreshed, now: later))
+        for: request, captured: captured, current: refreshed))
     #expect(
-      RemoteToolActions.action(request, context: dispatchContext, now: later)?.absoluteRemotePath
+      RemoteToolActions.action(request, context: dispatchContext)?.absoluteRemotePath
         == "/remote/new")
   }
 
-  @Test func expiredMissingAndReplacedConnectionSourcesDoNotRenewRows() {
+  @Test func missingAndReplacedConnectionSourcesDoNotRenewRows() {
     let captured = context(snapshot: snapshot(at: openedAt))
     let wrongAddresses = [
       RemoteToolSessionAddress(
@@ -61,18 +60,18 @@ struct RemoteToolPaletteContextSwiftPMTests {
         connectionGeneration: "replacement"),
     ]
     let invalid: [RemoteToolProviderSnapshot?] =
-      [nil, snapshot(at: openedAt)]
+      [nil]
       + wrongAddresses.map {
         snapshot(at: later, address: $0)
       }
     for current in invalid {
       let refreshed = RemoteToolPaletteContext.refreshing(captured, current: current, now: later)
-      #expect(RemoteToolActions.snapshot(in: refreshed, now: later)?.registrations.isEmpty ?? true)
+      #expect(RemoteToolActions.snapshot(in: refreshed)?.registrations.isEmpty ?? true)
       #expect(
         refreshed.deliveryTargetPane?.resolvedTerminalContext?.remoteTools?.address
           == snapshot(at: openedAt).address)
       #expect(
-        RemoteToolActions.action(openRequest("/remote/old"), context: refreshed, now: later) == nil)
+        RemoteToolActions.action(openRequest("/remote/old"), context: refreshed) == nil)
     }
   }
 
@@ -81,10 +80,10 @@ struct RemoteToolPaletteContextSwiftPMTests {
     let unavailable = RemoteToolPaletteContext.refreshing(captured, current: nil, now: later)
     let current = snapshot(at: later)
     let recovered = RemoteToolPaletteContext.refreshing(unavailable, current: current, now: later)
-    #expect(RemoteToolActions.snapshot(in: recovered, now: later) == current)
+    #expect(RemoteToolActions.snapshot(in: recovered) == current)
   }
 
-  @Test func heartbeatDoesNotRefreshUnchangedRowsButMembershipChangesDo() {
+  @Test func anUnchangedRegistrationSetDoesNotRefreshRowsButMembershipChangesDo() {
     let previous = snapshot(at: openedAt)
     #expect(
       !RemoteToolPaletteContext.rowsChanged(
@@ -110,7 +109,7 @@ struct RemoteToolPaletteContextSwiftPMTests {
       captured, current: snapshot(at: later), now: later)
     #expect(RemoteToolPaletteContext.owningPaneID(in: refreshed) == "pane")
     #expect(refreshed.deliveryTargetPane == nil)
-    #expect(RemoteToolActions.snapshot(in: refreshed, now: later) != nil)
+    #expect(RemoteToolActions.snapshot(in: refreshed) != nil)
     #expect(RemoteToolPaletteContext.owningPaneID(in: ActionContextSnapshot()) == nil)
     #expect(
       RemoteToolPaletteContext.refreshing(
@@ -122,14 +121,14 @@ struct RemoteToolPaletteContextSwiftPMTests {
     let snapshot = snapshot(at: openedAt)
     let request = openRequest("/remote/unopened")
     let ssh = context(snapshot: snapshot)
-    let sshAction = RemoteToolActions.action(request, context: ssh, now: openedAt)
+    let sshAction = RemoteToolActions.action(request, context: ssh)
     #expect(sshAction?.absoluteRemotePath == "/remote/unopened")
 
     let host = context(snapshot: snapshot, paneKind: .terminal)
-    let action = RemoteToolActions.action(request, context: host, now: openedAt, paneKind: .terminal)
+    let action = RemoteToolActions.action(request, context: host, paneKind: .terminal)
     #expect(action?.absoluteRemotePath == "/remote/unopened")
     #expect(action?.openMode == .currentWindow)
-    #expect(RemoteToolActions.action(openRequest("relative"), context: host, now: openedAt, paneKind: .terminal) == nil)
+    #expect(RemoteToolActions.action(openRequest("relative"), context: host, paneKind: .terminal) == nil)
   }
 
   private func openRequest(_ path: String) -> ActionRequest {

@@ -82,11 +82,6 @@ struct TerminalContextTraceRecorder {
       return "terminal.context.provider_selected"
     }
     switch provider.status {
-    case .stale:
-      if provider.kind == .nvimPlugin {
-        return "terminal.context.nvim.stale"
-      }
-      return "terminal.context.provider_stale"
     case .invalid:
       return "terminal.context.provider_invalid"
     case .available, .unavailable, .notRegistered, .notApplicable:
@@ -117,14 +112,13 @@ struct TerminalContextTraceRecorder {
     ]
   }
 
-  /// Server-discovered tools carry only a status; a stale lease is their one unavailable reason.
+  /// Server-discovered tools carry only a status, so they have no unavailable reasons.
   private func toolProvider(
     _ kind: TerminalContextProviderKind, in context: ResolvedTerminalContextSnapshot
   ) -> ProviderTraceSnapshot {
     let status = context.providerStatuses.first { $0.kind == kind }?.status ?? .notRegistered
     return ProviderTraceSnapshot(
-      kind: kind, status: status, capabilities: [],
-      unavailableReasons: status == .stale ? [.staleContext] : [])
+      kind: kind, status: status, capabilities: [], unavailableReasons: [])
   }
 
   private func providerKind(

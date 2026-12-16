@@ -38,26 +38,23 @@ final class ForwardedToolsRuntime {
     let terminalID: String
     let state: String
     let incarnation: String?
-    let expiresInMs: Int64?
     let toolsRevision: UInt64?
     let snapshot: RemoteToolSnapshotEvent?
 
-    func provider(
-      for pane: PaneContentID, epoch: String, requestedAt: ContinuousClock.Instant
-    ) -> RemoteToolProviderSnapshot? {
+    func provider(for pane: PaneContentID, epoch: String) -> RemoteToolProviderSnapshot? {
       guard terminalID == pane.rawValue, state == "available", let incarnation,
         !incarnation.isEmpty,
         let snapshot, snapshot.method == "tool.snapshot",
         snapshot.address.paneContentID == terminalID,
         snapshot.address.remoteCapabilitySessionID == incarnation,
-        snapshot.address.connectionGeneration == epoch, let expiresInMs, expiresInMs >= 0
+        snapshot.address.connectionGeneration == epoch
       else { return nil }
       return .init(
         address: snapshot.address, revision: snapshot.revision,
         registrations: snapshot.registrations.filter {
           $0.isCurrent && $0.address.session == snapshot.address
         },
-        receivedAt: Date(), expiresAt: requestedAt + .milliseconds(expiresInMs))
+        receivedAt: Date())
     }
   }
 
@@ -65,8 +62,14 @@ final class ForwardedToolsRuntime {
   private struct ToolsWake: Sendable {
     let cursor: ServerChangeCursor
     let revision: UInt64
-    /// When the registrations read last stop being valid, if any were.
-    let leaseEnd: ContinuousClock.Instant?
+    let terminalID: String
+  }
+
+  /// What the read loop does after one read.
+  private enum Step {
+    case stop
+    case retry
+    case wait(ToolsWake)
   }
 
   private struct ReadRequest: Encodable, Sendable { let terminalID: String }
@@ -90,7 +93,6 @@ final class ForwardedToolsRuntime {
   private var observation: RemoteToolProviderSnapshot?
   private var managedSnapshot: RemoteToolProviderSnapshot?
   private var readTask: Task<Void, Never>?
-  private var toolsWake: ToolsWake?
   private var actions: [UUID: Task<Void, Error>] = [:]
   private var lastPayloadMiss: String?
   /// The last on-demand read of each local pane, and when it was taken.
@@ -101,14 +103,7 @@ final class ForwardedToolsRuntime {
   /// Views that offer Neovim actions read this, so a registration that arrives later redraws them.
   private let revision = ObservedRevision()
   var onChange: (@MainActor () -> Void)?
-  static var defaultPollIntervalForTesting: Duration?
-  var pollInterval: Duration = ForwardedToolsRuntime.defaultPollIntervalForTesting ?? .seconds(1) {
-    didSet {
-      guard pollInterval != oldValue, let binding, binding.target.kind == .terminal, readTask != nil
-      else { return }
-      startReadTask(for: binding)
-    }
-  }
+  static var retryDelayForTesting: Duration?
 
   private func changed() {
     revision.bump()
@@ -175,6 +170,20 @@ final class ForwardedToolsRuntime {
     return (snapshot, nvim)
   }
 
+  /// The one current tmux registration of the bound SSH pane's session.
+  func sshTmuxRegistration(in context: ActionContextSnapshot)
+    -> (snapshot: RemoteToolProviderSnapshot, registration: RemoteToolRegistration)?
+  {
+    guard let (binding, snapshot) = boundSnapshot(in: context).value,
+      binding.target.kind == .sshTerminal
+    else { return nil }
+    let registrations = snapshot.registrations.filter {
+      $0.address.session == snapshot.address && $0.address.toolKind == .tmux && $0.isCurrent
+    }
+    guard registrations.count == 1, let tmux = registrations.first else { return nil }
+    return (snapshot, tmux)
+  }
+
   private func nvimFileRegistration(in context: ActionContextSnapshot, paneKind: PaneKind)
     -> (Binding, RemoteToolProviderSnapshot, RemoteToolRegistration)?
   {
@@ -225,9 +234,7 @@ final class ForwardedToolsRuntime {
     else { return }
     let previous = managedSnapshot
     managedSnapshot = snapshot
-    if RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot)
-      || (previous?.isFresh(at: Date()) == false && snapshot != nil)
-    {
+    if RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot) {
       changed()
     }
   }
@@ -255,9 +262,7 @@ final class ForwardedToolsRuntime {
     if local != nil && captured?.paneContentID != target.paneID { return context }
     let directory = graph?.ownerDirectory(for: pane)
     if graph != nil && directory == nil { return context }
-    let now = Date()
-    let candidate = read ?? (binding?.target == target ? liveObservation : nil)
-    let snapshot = candidate.flatMap { $0.isFresh(at: now) ? $0 : nil }
+    let snapshot = read ?? (binding?.target == target ? liveObservation : nil)
     if local != nil && snapshot == nil && captured?.remoteTools == nil { return context }
     let base =
       if let local, captured?.remoteTools != nil {
@@ -351,102 +356,93 @@ final class ForwardedToolsRuntime {
     if local == nil { changed() }
   }
 
+  /// Read, ingest, then wait for the server's next tools change. A snapshot stays valid until a
+  /// later read replaces it, so nothing re-reads on a timer.
   private func startReadTask(for binding: Binding) {
     readTask?.cancel()
     readTask = Task { [weak self] in
-      var idleReads = 0
+      var backoff = RetryBackoff()
       while !Task.isCancelled {
-        guard await self?.update(binding) == true else { return }
-        if let self, let wake = await self.toolsWake {
-          await self.waitForToolsChange(wake)
-          continue
+        guard let self else { return }
+        switch await self.update(binding) {
+        case .stop:
+          return
+        case .retry:
+          try? await Task.sleep(for: Self.retryDelayForTesting ?? backoff.nextDelay())
+        case .wait(let wake):
+          if await self.waitForToolsChange(wake) {
+            backoff.reset()
+          } else {
+            try? await Task.sleep(for: Self.retryDelayForTesting ?? backoff.nextDelay())
+          }
         }
-        // A registration expires after its lease, so live tools keep the configured cadence.
-        // With none, back off to 4x: nothing to keep fresh, and a new one only needs noticing.
-        // Rebinding (focus, server or pane change) starts a new task and so resets this.
-        idleReads = await self?.hasLiveObservation == true ? 0 : idleReads + 1
-        let base = self?.pollInterval ?? .seconds(1)
-        try? await Task.sleep(for: base * (1 << min(max(idleReads - 1, 0), 2)))
       }
     }
   }
 
-  private var hasLiveObservation: Bool { liveObservation != nil }
-
-  /// Heartbeats that only extend a lease do not wake the server, so re-read before the lease ends.
-  /// With nothing live, a change still wakes the wait; the cap only bounds a missed one.
-  private func toolsRefreshDelay(_ wake: ToolsWake) -> Duration {
-    let cap = pollInterval * 10
-    guard let leaseEnd = wake.leaseEnd else { return cap }
-    return min(max(leaseEnd - ContinuousClock.now - .seconds(2), pollInterval), cap)
-  }
-
-  private func waitForToolsChange(_ wake: ToolsWake) async {
-    guard let client = serviceClient else { return }
-    let refresh = toolsRefreshDelay(wake)
-    let woke = await withTaskGroup(of: Bool.self) { group in
-      group.addTask {
-        (try? await client.waitForChanges(
-          after: wake.cursor, domains: [.tools], toolsAfter: wake.revision)) != nil
-      }
-      group.addTask {
-        try? await Task.sleep(for: refresh)
-        return true
-      }
-      let first = await group.next() ?? true
-      group.cancelAll()
-      return first
+  /// True once the tools changed; false when the wait failed. A timeout reports the unchanged
+  /// revision, so it waits again without a read.
+  private func waitForToolsChange(_ wake: ToolsWake) async -> Bool {
+    guard let client = serviceClient else { return false }
+    var wake = wake
+    while !Task.isCancelled {
+      guard
+        let reply = try? await client.waitForToolsChange(
+          after: wake.cursor, toolsAfter: wake.revision, terminalID: wake.terminalID)
+      else { return false }
+      if reply.toolsRevision != wake.revision { return true }
+      wake = ToolsWake(cursor: reply.cursor, revision: wake.revision, terminalID: wake.terminalID)
     }
-    // A wait that failed outright must not turn the loop into a tight retry.
-    if !woke { try? await Task.sleep(for: pollInterval) }
+    return false
   }
 
-  private var toolsDomainAdvertised: Bool {
-    get async {
-      if let graph { return graph.handshake.info.changeDomains?.contains("tools") == true }
-      let handshake = try? await localService?.client.verifiedHandshake()
-      return handshake?.info.changeDomains?.contains("tools") == true
-    }
+  /// Nil when a local handshake failed, which says nothing about the domain.
+  private func toolsDomainAdvertised() async -> Bool? {
+    if let graph { return graph.handshake.info.changeDomains?.contains("tools") == true }
+    guard let handshake = try? await localService?.client.verifiedHandshake() else { return nil }
+    return handshake.info.changeDomains?.contains("tools") == true
   }
 
-  private func update(_ binding: Binding) async -> Bool {
+  private func update(_ binding: Binding) async -> Step {
     guard self.binding == binding, activeTarget() == binding.target else {
       reconcile()
-      return false
+      return .stop
     }
-    // A failed poll has no new observation. Keep the previous deadline.
     let read: RemoteToolProviderSnapshot?
     var wake: ToolsWake?
+    var failed = false
     do {
       let result = try await self.read(binding.target.paneID)
       read = result.snapshot
       wake = result.wake
       ingest(result.snapshot, for: binding.target.paneID)
     } catch {
-      read = observation
+      read = nil
+      failed = true
     }
-    if wake != nil, await !toolsDomainAdvertised { wake = nil }
-    toolsWake = wake
     guard !Task.isCancelled, self.binding == binding, activeTarget() == binding.target else {
       reconcile()
-      return false
+      return .stop
     }
-    let now = Date()
+    if failed { ingest(nil, for: binding.target.paneID) }
     let old = liveObservation
-    let new = read.flatMap {
-      $0.address.connectionGeneration == ownerIdentity?.epoch && $0.isFresh(at: now) ? $0 : nil
-    }
-    let expired = observation != nil && old == nil
+    let new = read.flatMap { $0.address.connectionGeneration == ownerIdentity?.epoch ? $0 : nil }
     observation = new
-    if expired || RemoteToolPaletteContext.rowsChanged(previous: old, current: new) {
+    if RemoteToolPaletteContext.rowsChanged(previous: old, current: new) {
       changed()
     }
-    return true
+    if failed { return .retry }
+    // Without the tools change domain there is nothing to wait on: the first read is the last.
+    guard let wake else { return .stop }
+    switch await toolsDomainAdvertised() {
+    case true: return .wait(wake)
+    case false: return .stop
+    case nil: return .retry
+    }
   }
 
   private var liveObservation: RemoteToolProviderSnapshot? {
-    guard let observation, observation.address.connectionGeneration == ownerIdentity?.epoch,
-      observation.isFresh(at: Date())
+    guard let observation, observation.address.connectionGeneration == ownerIdentity?.epoch
     else { return nil }
     return observation
   }
@@ -457,20 +453,17 @@ final class ForwardedToolsRuntime {
     guard let serviceClient, let identity = ownerIdentity else {
       throw RemoteToolBridgeError.unavailable
     }
-    let requestedAt = ContinuousClock.now
     let result = try await serviceClient.execute(
       method: "tools.read", payload: ReadRequest(terminalID: paneID.rawValue),
       identity: identity, returning: Read.self)
     let read = result.value
     let wake = read.toolsRevision.map {
-      ToolsWake(
-        cursor: result.cursor, revision: $0,
-        leaseEnd: read.expiresInMs.map { requestedAt + .milliseconds($0) })
+      ToolsWake(cursor: result.cursor, revision: $0, terminalID: paneID.rawValue)
     }
     if read.terminalID == paneID.rawValue && read.state == "unavailable" {
       return (nil, wake)
     }
-    guard let provider = read.provider(for: paneID, epoch: identity.epoch, requestedAt: requestedAt)
+    guard let provider = read.provider(for: paneID, epoch: identity.epoch)
     else { throw ServerServiceError.invalidResponse }
     return (provider, wake)
   }
