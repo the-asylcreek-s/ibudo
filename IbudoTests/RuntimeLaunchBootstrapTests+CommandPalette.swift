@@ -725,6 +725,94 @@ extension RuntimeLaunchBootstrapTests {
       diagnostics: []
     )
   }
+
+  func testPaletteOpensBeforeCwdRefreshAndAppliesItOnArrival() async throws {
+    let fixture = try Self.cwdRefreshFixture()
+    fixture.open(fixture.context(cwd: "/before"))
+    await fixture.gate.waitUntilWaiting(count: 1)
+
+    XCTAssertEqual(fixture.palette.openedContext?.selectedPane?.localCWD, "/before")
+
+    fixture.gate.releaseOldest(fixture.context(cwd: "/after"))
+    await Self.pollUntil { fixture.palette.openedContext?.selectedPane?.localCWD == "/after" }
+    XCTAssertEqual(fixture.palette.openedContext?.selectedPane?.localCWD, "/after")
+  }
+
+  func testStaleCwdRefreshDoesNotReplaceReopenedPaletteContext() async throws {
+    let fixture = try Self.cwdRefreshFixture()
+    fixture.open(fixture.context(cwd: "/first"))
+    await fixture.gate.waitUntilWaiting(count: 1)
+    fixture.palette.close()
+    fixture.open(fixture.context(cwd: "/second"))
+    await fixture.gate.waitUntilWaiting(count: 2)
+
+    fixture.gate.releaseOldest(fixture.context(cwd: "/stale"))
+    await Task { @MainActor in }.value  // runs after the released refresh has resumed
+    XCTAssertEqual(fixture.palette.openedContext?.selectedPane?.localCWD, "/second")
+
+    fixture.gate.releaseOldest(fixture.context(cwd: "/second"))
+  }
+
+  private struct CwdRefreshFixture {
+    let palette: CommandPaletteController
+    let gate: CwdRefreshGate
+    let open: (ActionContextSnapshot) -> ActionDispatchResult
+    let baseContext: ActionContextSnapshot
+
+    func context(cwd: String) -> ActionContextSnapshot {
+      var context = baseContext
+      let pane = baseContext.selectedPane!
+      context.selectedPane = PaneActionContext(
+        id: pane.id, index: pane.index, kind: pane.kind, title: pane.title, localCWD: cwd)
+      return context
+    }
+  }
+
+  private static func cwdRefreshFixture() throws -> CwdRefreshFixture {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: migratedDatabase(),
+      runtimeTraceRecorder: testTraceRecorder(),
+      copyToPasteboard: { _ in })
+    let reference = CommandPaletteControllerReference()
+    reference.controller = runtime.commandPaletteController
+    let gate = CwdRefreshGate()
+    let inputs = RuntimeLaunchShellActionInputs(
+      controllerReference: reference,
+      runtimeTraceRecorder: testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      needsCwdSensitiveContextPreflight: { _ in true },
+      cwdSensitiveContext: { _ in await gate.wait() })
+    return CwdRefreshFixture(
+      palette: runtime.commandPaletteController,
+      gate: gate,
+      open: CommandRoutingLaunchBootstrap.makeDefaultShellActions(inputs).openCommandPalette,
+      baseContext: runtime.currentActionContext())
+  }
+
+  private static func pollUntil(_ condition: @MainActor () -> Bool) async {
+    for _ in 0..<1_000 where !condition() {
+      try? await Task.sleep(for: .milliseconds(2))
+    }
+  }
+}
+
+/// Holds cwd refreshes until the test releases them, oldest first, with the context each resolves to.
+@MainActor
+private final class CwdRefreshGate {
+  private var waiters: [CheckedContinuation<ActionContextSnapshot, Never>] = []
+
+  func wait() async -> ActionContextSnapshot {
+    await withCheckedContinuation { waiters.append($0) }
+  }
+
+  func waitUntilWaiting(count: Int) async {
+    while waiters.count < count { try? await Task.sleep(for: .milliseconds(2)) }
+  }
+
+  func releaseOldest(_ context: ActionContextSnapshot) {
+    waiters.removeFirst().resume(returning: context)
+  }
 }
 
 private final class CommandPaletteSSHProfileLoaderRecorder: @unchecked Sendable {

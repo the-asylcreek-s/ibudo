@@ -144,27 +144,28 @@ extension CommandRoutingLaunchBootstrap {
     scope: PaletteScope? = nil,
     inputs: RuntimeLaunchShellActionInputs
   ) -> ActionDispatchResult {
-    if shouldPreflightCwdSensitiveContext(
+    let preflight = shouldPreflightCwdSensitiveContext(
       context,
       needsCwdSensitiveContextPreflight: inputs.needsCwdSensitiveContextPreflight
-    ) {
-      runOnMainActor {
-        let owner = inputs.workspaceServicesIdentity()
-        Task { @MainActor in
-          let context = await inputs.cwdSensitiveContext(context)
-          guard inputs.workspaceServicesIdentity() == owner else { return }
-          let span = inputs.runtimeTraceRecorder.startSpan(
-            name: "palette.open", category: .action, attributes: contextAttributes(for: context))
-          inputs.controllerReference.controller?.open(context: context, scope: scope)
-          span.finish(status: .succeeded)
-        }
+    )
+    let span = inputs.runtimeTraceRecorder.startSpan(
+      name: "palette.open", category: .action, attributes: contextAttributes(for: context))
+    runOnMainActor {
+      guard let controller = inputs.controllerReference.controller else { return }
+      controller.open(context: context, scope: scope)
+      guard preflight else { return }
+      // The palette opens at once; the resolved cwd swaps in if it arrives while this session is open.
+      let owner = inputs.workspaceServicesIdentity()
+      let session = controller.searchSessionID
+      Task { @MainActor in
+        let refreshed = await inputs.cwdSensitiveContext(context)
+        guard inputs.workspaceServicesIdentity() == owner, controller.isOpen,
+          controller.searchSessionID == session, refreshed != controller.openedContext
+        else { return }
+        controller.refreshResultsIfOpen(replacingContext: refreshed)
       }
-    } else {
-      let span = inputs.runtimeTraceRecorder.startSpan(
-        name: "palette.open", category: .action, attributes: contextAttributes(for: context))
-      runOnMainActor { inputs.controllerReference.controller?.open(context: context, scope: scope) }
-      span.finish(status: .succeeded)
     }
+    span.finish(status: .succeeded)
     return .succeeded(ActionDispatchReceipt(actionID: scope?.actionID ?? "command_palette.open"))
   }
 
