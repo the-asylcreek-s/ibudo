@@ -318,10 +318,11 @@ func TestForegroundReattachSwitchesRegistration(t *testing.T) {
 	first.Detach()
 	second := lab.Attach("main")
 	s.Foreground().Update(tmuxIdentity(t, second))
-	waitRegistration(t, s, func(r Registration) bool { return r.Address.ToolInstanceID != old.Address.ToolInstanceID })
+	waitRegistration(t, s, func(r Registration) bool { return r.RegistrationID != old.RegistrationID })
 	eventually(t, "the old registration is gone", func() bool { return len(tmuxRegistrations(s)) == 1 })
-	if r := tmuxRegistrations(s)[0]; r.Address.ToolGeneration == 0 {
-		t.Fatalf("registration %+v", r)
+	// One instance per discoverer, with a rising generation, keeps the generation table small.
+	if r := tmuxRegistrations(s)[0]; r.Address.ToolInstanceID != old.Address.ToolInstanceID || r.Address.ToolGeneration <= old.Address.ToolGeneration {
+		t.Fatalf("registration %+v after %+v", r, old)
 	}
 	if _, _, ok := s.TmuxAnchor(second.TTY); !ok {
 		t.Fatal("no anchor for the new client")

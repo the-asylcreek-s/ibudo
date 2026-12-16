@@ -9,6 +9,7 @@ import (
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/procinfo"
 	"os"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
@@ -37,7 +38,23 @@ type entry struct {
 type tmuxAnchor struct {
 	panePID int
 	paneTTY string
+	paneID  string
+	command string // pane_current_command; a change tells observers a program started or ended
 }
+
+// TmuxPane is the active pane of a discovered tmux client.
+type TmuxPane struct {
+	ClientTTY string
+	PaneID    string
+	PID       int // the pane's own process, usually its shell
+	TTY       string
+	Command   string // pane_current_command
+}
+
+func (a tmuxAnchor) pane(clientTTY string) TmuxPane {
+	return TmuxPane{ClientTTY: clientTTY, PaneID: a.paneID, PID: a.panePID, TTY: a.paneTTY, Command: a.command}
+}
+
 type Service struct {
 	mu                sync.Mutex
 	address           SessionAddress
@@ -60,6 +77,7 @@ type Service struct {
 	expiryTimer       *time.Timer
 	foreground        foreground.Tracker
 	closeHooks        []func()
+	tmuxPaneHook      func(TmuxPane, bool)
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
@@ -150,6 +168,34 @@ func (s *Service) OnClose(hook func()) {
 	default:
 		s.closeHooks = append(s.closeHooks, hook)
 		s.mu.Unlock()
+	}
+}
+
+// OnTmuxPane sets the one observer of discovered tmux clients' active panes. It is called with
+// present true when a client's pane, or the command running in it, changes (and once for each
+// client already known), and with present false when the helper stops following the client. It
+// runs without the service lock, but on the discoverer's goroutine, so it must not block.
+func (s *Service) OnTmuxPane(hook func(pane TmuxPane, present bool)) {
+	s.mu.Lock()
+	s.tmuxPaneHook = hook
+	var known []TmuxPane
+	for _, e := range s.entries {
+		if e.owned && e.registration.Address.ToolKind == "tmux" && e.anchor.panePID > 0 {
+			known = append(known, e.anchor.pane(e.clientID))
+		}
+	}
+	s.mu.Unlock()
+	for _, pane := range known {
+		hook(pane, true)
+	}
+}
+
+func (s *Service) notifyTmuxPane(pane TmuxPane, present bool) {
+	s.mu.Lock()
+	hook := s.tmuxPaneHook
+	s.mu.Unlock()
+	if hook != nil {
+		hook(pane, present)
 	}
 }
 
@@ -383,8 +429,8 @@ func (s *Service) registerOwned(r Request, closeFn func(), anchor tmuxAnchor) (R
 	return reg, nil
 }
 
-// sessionAddress is the address a registration must carry, with ok false while unconfigured.
-func (s *Service) sessionAddress() (SessionAddress, bool) {
+// Session is the address a registration must carry, with ok false while unconfigured.
+func (s *Service) Session() (SessionAddress, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.address, s.configured
@@ -424,13 +470,16 @@ func (s *Service) updateOwned(id string, r Request, anchor *tmuxAnchor) error {
 	if !s.fits(candidate, id) {
 		return errors.New("snapshot_limit")
 	}
+	changed := !reflect.DeepEqual(e.registration, candidate) || e.foreground != foreground || e.foregroundProcessID != r.ForegroundProcessID
 	e.registration = candidate
 	e.foreground = foreground
 	e.foregroundProcessID = r.ForegroundProcessID
 	if anchor != nil {
 		e.anchor = *anchor
 	}
-	s.publish()
+	if changed { // an anchor-only update, such as a new pane command, is not news to the app
+		s.publish()
+	}
 	return nil
 }
 
@@ -471,6 +520,18 @@ func (s *Service) register(r Request, foreground, owned bool, closeFn func()) (a
 					return nil, errors.New("duplicate_tool_owner")
 				}
 				takeover = append(takeover, id) // the helper saw this client itself; the plugin's entry yields
+			}
+		}
+	}
+	if r.Address.ToolKind == "nvim" {
+		for id, existing := range s.entries {
+			if existing.registration.Address.ToolKind == "nvim" && existing.rpcPath == r.RPCPath && existing.processID == r.ProcessID && existing.registration.Address.ToolInstanceID != r.Address.ToolInstanceID {
+				if existing.owned {
+					return nil, errors.New("duplicate_tool_owner")
+				}
+				if owned {
+					takeover = append(takeover, id) // the helper found this Neovim itself; the plugin's entry yields
+				}
 			}
 		}
 	}

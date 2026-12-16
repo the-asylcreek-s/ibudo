@@ -17,6 +17,7 @@ import (
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/internal/remotetool"
+	"ibudo-remote/nvimdisc"
 )
 
 type Snapshot = remotetool.Snapshot
@@ -138,6 +139,7 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, forwa
 		s.service.SetOpenForwarder(forward)
 	}
 	s.service.Foreground().Add(remotetool.NewTmuxDiscoverer(s.service, remotetool.SharedTmuxHub()))
+	s.service.Foreground().Add(nvimdisc.New(s.service))
 	go s.accept()
 	return nil
 }

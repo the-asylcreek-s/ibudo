@@ -21,6 +21,7 @@ import (
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/internal/remotefs"
 	"ibudo-remote/internal/remotetool"
+	"ibudo-remote/nvimdisc"
 )
 
 type SelfCheckResult struct {
@@ -442,6 +443,7 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	bridge.remoteTools.SetCommentForwarder(bridge.forwardEditorRequest)
 	bridge.remoteTools.SetOpenForwarder(bridge.forwardEditorRequest)
 	bridge.remoteTools.Foreground().Add(remotetool.NewTmuxDiscoverer(bridge.remoteTools, remotetool.SharedTmuxHub()))
+	bridge.remoteTools.Foreground().Add(nvimdisc.New(bridge.remoteTools))
 	for _, discoverer := range options.ForegroundDiscoverers {
 		bridge.remoteTools.Foreground().Add(discoverer)
 	}

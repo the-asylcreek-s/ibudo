@@ -39,7 +39,7 @@ func (s *Service) HostAction(r Request, pty HostPTY) error {
 	} else {
 		return errors.New("invalid_tool_action")
 	}
-	if !s.now().Before(e.expires) {
+	if !e.owned && !s.now().Before(e.expires) {
 		return staleToolIdentity
 	}
 	return executeAction(e, r)
@@ -75,6 +75,9 @@ func (s *Service) hostNvim(e *entry, pty HostPTY) bool {
 	if foregroundPID == 0 {
 		return false
 	}
+	if e.owned { // the helper found it in this pane's own service; no plugin route to check
+		return s.ownedNvimOn(e, foregroundPID, pty.TTY)
+	}
 	if e.registration.TmuxPaneID == "" {
 		return processHasTTY(foregroundPID, pty.TTY) && s.hostRouteOwns(pty, foregroundPID)
 	}
@@ -105,6 +108,22 @@ func (s *Service) hostNvim(e *entry, pty HostPTY) bool {
 	}
 	pid, err := strconv.Atoi(parts[0])
 	return err == nil && processHasTTY(foregroundPID, parts[1]) && processDescendsFrom(foregroundPID, pid)
+}
+
+// ownedNvimOn says whether the helper-discovered Neovim e, whose foreground process is
+// foregroundPID, runs on the terminal tty: directly, or in the pane the owned tmux client on tty
+// shows. An empty tty accepts any client. It asks the kernel only. Requires s.mu.
+func (s *Service) ownedNvimOn(e *entry, foregroundPID int, tty string) bool {
+	if e.registration.TmuxPaneID == "" {
+		return tty == "" || processHasTTY(foregroundPID, tty)
+	}
+	for _, owner := range s.entries {
+		if owner.owned && owner.registration.Address.ToolKind == "tmux" && owner.registration.Tmux != nil &&
+			owner.registration.Tmux.PaneID == e.registration.TmuxPaneID && (tty == "" || owner.clientID == tty) && owner.anchor.panePID > 0 {
+			return processHasTTY(foregroundPID, owner.anchor.paneTTY) && processDescendsFrom(foregroundPID, owner.anchor.panePID)
+		}
+	}
+	return false
 }
 
 func processHasTTY(pid int, tty string) bool {

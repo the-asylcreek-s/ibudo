@@ -24,7 +24,17 @@ func (s *Service) Action(r Request) error {
 	copy := *e
 	channel := s.channel
 	tmuxSocket := ""
-	if e.registration.TmuxPaneID != "" {
+	if e.owned {
+		// The helper found it in this service's own pane, so there is no plugin channel to check;
+		// an editor in a tmux pane must still be in a pane an owned tmux client shows.
+		if e.registration.TmuxPaneID != "" {
+			foregroundPID := foregroundProcessPID(e.processID, e.foregroundProcessID)
+			if foregroundPID == 0 || !s.ownedNvimOn(e, foregroundPID, "") {
+				s.mu.Unlock()
+				return errors.New("stale_tool_identity")
+			}
+		}
+	} else if e.registration.TmuxPaneID != "" {
 		for _, candidate := range s.entries {
 			if candidate.registration.Tmux != nil && candidate.registration.Tmux.PaneID == e.registration.TmuxPaneID {
 				if tmuxSocket != "" {
@@ -36,7 +46,7 @@ func (s *Service) Action(r Request) error {
 		}
 	}
 	s.mu.Unlock()
-	if copy.registration.TmuxPaneID != "" {
+	if copy.registration.TmuxPaneID != "" && !copy.owned {
 		home, err := remotecwd.UserHome()
 		if err != nil {
 			return err

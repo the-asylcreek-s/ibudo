@@ -192,6 +192,10 @@ func validSession(a SessionAddress) bool {
 func validAddress(a Address) bool {
 	return validSession(a.SessionAddress) && text(a.ToolInstanceID) && a.ToolGeneration > 0 && (a.ToolKind == "tmux" || a.ToolKind == "nvim")
 }
+
+// ValidPath says whether value is a path a registration may carry: absolute, clean, bounded.
+func ValidPath(value string) bool { return validPath(value) }
+
 func validPath(value string) bool {
 	return len(value) > 0 && len(value) <= 4096 && utf8.ValidString(value) && strings.HasPrefix(value, "/") && path.Clean(value) == value && !hasControls(value)
 }
