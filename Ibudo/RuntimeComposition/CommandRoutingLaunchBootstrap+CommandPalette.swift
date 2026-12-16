@@ -426,7 +426,8 @@ extension CommandRoutingLaunchBootstrap {
           trace.commandRoutingRuntime.announceSSHSecretInsertion(message)
         },
         recordUsage: { actionID in
-          if !inputs.registry.contains(id: actionID) {
+          // Owner-scoped item usage is kept per server; anything else is only this Mac's own.
+          if !inputs.registry.contains(id: actionID), !RootSearchRow.isOwnerScopedUsageID(actionID) {
             guard let runtime = inputs.runtimeReference.runtime,
               inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
             else { return }

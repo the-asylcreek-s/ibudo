@@ -18,6 +18,8 @@ struct LocalPaletteOwner: CommandPaletteOwner {
       inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
   }
 
+  var usageOwner: String? { nil }
+
   func sourceIdentity() -> CommandPaletteSourceIdentity {
     let context = inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot()
     let repository = runtime?.gitFocusedRepoRuntimeStore
@@ -25,7 +27,7 @@ struct LocalPaletteOwner: CommandPaletteOwner {
     let root = fileTabID(in: context).flatMap { inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity }
     let remote = builder.sshPaletteFolder(in: builder.refreshedRemoteToolSearchContext(context))
     return CommandPaletteSourceIdentity(
-      repository: repository, fileRootPath: remote?.root ?? root?.rootPath,
+      owner: usageOwner, repository: repository, fileRootPath: remote?.root ?? root?.rootPath,
       filePane: remote?.target.paneContentID ?? root?.sourcePaneContentID)
   }
 

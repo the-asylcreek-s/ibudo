@@ -49,6 +49,9 @@ struct PaletteSearchRun {
 protocol CommandPaletteOwner: Sendable {
   /// The context every search reads; a forwarded workspace uses the viewer's own focus.
   func capturedContext() -> ActionContextSnapshot
+  /// Nil for this Mac, the server's installation ID for a forwarded workspace.
+  /// Item usage and cached rows are kept apart per owner, since two Macs can share paths and branch names.
+  var usageOwner: String? { get }
   /// Retained rows stay valid while this stays the same.
   func sourceIdentity() -> CommandPaletteSourceIdentity
   /// What the controller compares to drop a queued Enter that no longer belongs to the results.

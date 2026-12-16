@@ -333,8 +333,14 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     palette.runSelected()
     guard palette.feedback == nil else { return XCTFail(palette.feedback ?? "") }
     XCTAssertFalse(palette.isOpen)
+    // The owner opens the file asynchronously, and usage is recorded once that succeeds.
+    let thisMacID = FileSearchRootSearchSource.usageID(
+      for: try FileSearchRecord(rootPath: "/repo", absolutePath: path, kind: .file))
+    XCTAssertEqual(row.usageID, RootSearchRow.scopedUsageID(thisMacID, toOwner: remote.serverID))
+    try await waitForFiles { (try? local.commandUsageStore.usageEntry(actionID: row.usageID)) != nil }
     await local.waitForPendingCommandUsageWrites()
-    XCTAssertNil(try local.commandUsageStore.usageEntry(actionID: row.usageID))
+    // Under the owner's ID, so it neither reads nor feeds this Mac's own file history.
+    XCTAssertNil(try local.commandUsageStore.usageEntry(actionID: thisMacID))
     try await waitForFiles {
       let tab = remote.workspaceStore.selectedTabStore.selectedTab
       let pane = tab?.paneContents.first { $0.filePreviewContext?.location.path == path }
