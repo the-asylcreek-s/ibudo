@@ -367,6 +367,9 @@ func (d *tmuxDiscoverer) resolve(ctx context.Context, gen uint64, id foreground.
 		d.mu.Unlock()
 		return
 	}
+	// Drop it before the lock does, so a newer resolve for the same client binds again
+	// instead of keeping the binding torn down below.
+	d.cur = nil
 	d.mu.Unlock()
 	if cur != nil {
 		cur.teardown()
