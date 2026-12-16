@@ -411,7 +411,12 @@ with the same name creates no session batch.
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,
 the wait checks `session`, `snippets`, `sshProfiles`, `sshConnections`, `servers`,
-`activity`, `github`, and `storage` as requested. Unknown names are ignored.
+`activity`, `github`, `storage`, and `tools` as requested. Unknown names are ignored.
+The `tools` domain needs `toolsAfter`, the `toolsRevision` from the caller's last
+`tools.read`; it wakes when the owner's tools revision passes it without moving the
+host revision. A wait that carries `toolsAfter` returns `{"toolsRevision": N}`, the
+current tools revision, so a caller can tell a tools change from a timeout: on a
+timeout it equals `toolsAfter`.
 `storage` always counts so a viewer can refresh when storage becomes ready.
 `activity` advances only for `activity.append` and `activity.reclassify`.
 Events the server records itself, such as SSH connection lifecycle events, do
@@ -1789,10 +1794,12 @@ An owner server advertises `tools.read` and `tools.action` together.
 
 `tools.read` accepts `{"terminalID":"pane-id"}` and returns the terminal ID,
 `state`, and an opaque `incarnation` when a bridge exists for that PTY.
-`available` includes the existing tool snapshot with its original revision
-and `expiresInMs`, the remaining time until the earliest registration expiry.
-Viewers use a monotonic clock to age this observation. `unavailable` omits the
-snapshot and TTL. Reattaching preserves the incarnation. A
+`available` includes the existing tool snapshot with its original revision.
+Every reply carries `toolsRevision`. A snapshot stays valid until a later read
+replaces it: registrations do not expire, and the helper removes them when the
+tool exits. Viewers re-read only after `changes.wait` on the `tools` domain
+reports a newer `toolsRevision`. `unavailable` omits the snapshot. Reattaching
+preserves the incarnation. A
 replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
 
 `tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.
