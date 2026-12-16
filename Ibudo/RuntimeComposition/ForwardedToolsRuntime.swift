@@ -175,6 +175,20 @@ final class ForwardedToolsRuntime {
     return (snapshot, nvim)
   }
 
+  /// The one current tmux registration of the bound SSH pane's session.
+  func sshTmuxRegistration(in context: ActionContextSnapshot)
+    -> (snapshot: RemoteToolProviderSnapshot, registration: RemoteToolRegistration)?
+  {
+    guard let (binding, snapshot) = boundSnapshot(in: context).value,
+      binding.target.kind == .sshTerminal
+    else { return nil }
+    let registrations = snapshot.registrations.filter {
+      $0.address.session == snapshot.address && $0.address.toolKind == .tmux && $0.isCurrent
+    }
+    guard registrations.count == 1, let tmux = registrations.first else { return nil }
+    return (snapshot, tmux)
+  }
+
   private func nvimFileRegistration(in context: ActionContextSnapshot, paneKind: PaneKind)
     -> (Binding, RemoteToolProviderSnapshot, RemoteToolRegistration)?
   {
