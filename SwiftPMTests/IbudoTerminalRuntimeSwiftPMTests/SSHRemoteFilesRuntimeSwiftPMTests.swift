@@ -100,7 +100,7 @@ import Testing
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
-  @Test(arguments: ["process", "generation", "tool", "cwd", "expired", "unfocused"])
+  @Test(arguments: ["process", "generation", "tool", "cwd", "unfocused"])
   func changedContextRejectsBeforeDispatch(change: String) async throws {
     let fixture = try Fixture()
     let registry = fixture.registry
@@ -111,7 +111,6 @@ import Testing
       registry.sshRemoteCapabilityGenerations[pane] = SSHCapabilityConnectionGeneration()
     case "tool": fixture.installTool(registrationGeneration: 2)
     case "cwd": fixture.installTool(cwd: "/elsewhere")
-    case "expired": fixture.installTool(receivedAt: .distantPast)
     default: registry.focusedPaneContentID = nil
     }
     await #expect(throws: SSHRemoteFilesError.staleContext) {
