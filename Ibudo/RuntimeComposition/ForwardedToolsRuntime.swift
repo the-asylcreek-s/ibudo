@@ -93,6 +93,10 @@ final class ForwardedToolsRuntime {
   private var toolsWake: ToolsWake?
   private var actions: [UUID: Task<Void, Error>] = [:]
   private var lastPayloadMiss: String?
+  /// The last on-demand read of each local pane, and when it was taken.
+  private var paneReads: [PaneContentID: (at: ContinuousClock.Instant, snapshot: RemoteToolProviderSnapshot?)] = [:]
+  /// How long a read of one pane answers the next ask for it.
+  var paneReadReuse: Duration = .milliseconds(300)
   private static let logger = Logger(subsystem: "com.ibudo.app", category: "ForwardedTools")
   /// Views that offer Neovim actions read this, so a registration that arrives later redraws them.
   private let revision = ObservedRevision()
@@ -413,9 +417,10 @@ final class ForwardedToolsRuntime {
     let read: RemoteToolProviderSnapshot?
     var wake: ToolsWake?
     do {
-      let result = try await self.read(binding.target)
+      let result = try await self.read(binding.target.paneID)
       read = result.snapshot
       wake = result.wake
+      ingest(result.snapshot, for: binding.target.paneID)
     } catch {
       read = observation
     }
@@ -445,7 +450,7 @@ final class ForwardedToolsRuntime {
     return observation
   }
 
-  private func read(_ target: Target) async throws -> (
+  private func read(_ paneID: PaneContentID) async throws -> (
     snapshot: RemoteToolProviderSnapshot?, wake: ToolsWake?
   ) {
     guard let serviceClient, let identity = ownerIdentity else {
@@ -453,7 +458,7 @@ final class ForwardedToolsRuntime {
     }
     let requestedAt = ContinuousClock.now
     let result = try await serviceClient.execute(
-      method: "tools.read", payload: ReadRequest(terminalID: target.paneID.rawValue),
+      method: "tools.read", payload: ReadRequest(terminalID: paneID.rawValue),
       identity: identity, returning: Read.self)
     let read = result.value
     let wake = read.toolsRevision.map {
@@ -461,12 +466,72 @@ final class ForwardedToolsRuntime {
         cursor: result.cursor, revision: $0,
         leaseEnd: read.expiresInMs.map { requestedAt + .milliseconds($0) })
     }
-    if read.terminalID == target.paneID.rawValue && read.state == "unavailable" {
+    if read.terminalID == paneID.rawValue && read.state == "unavailable" {
       return (nil, wake)
     }
-    guard let provider = read.provider(for: target.paneID, epoch: identity.epoch, requestedAt: requestedAt)
+    guard let provider = read.provider(for: paneID, epoch: identity.epoch, requestedAt: requestedAt)
     else { throw ServerServiceError.invalidResponse }
     return (provider, wake)
+  }
+
+  /// Keeps a local pane's last read where the context resolver looks.
+  private func ingest(_ snapshot: RemoteToolProviderSnapshot?, for paneID: PaneContentID) {
+    guard let local else { return }
+    let providers = local.terminalToolRuntimeCoordinator.terminalContextProviders
+    let before = providers.snapshot().generation(for: paneID)
+    providers.recordRemoteToolProvider(snapshot, for: paneID)
+    if providers.snapshot().generation(for: paneID) != before {
+      local.refreshActionContextProjectionWithoutCommandPaletteRefresh()
+    }
+  }
+
+  /// Reads any local pane's tools now, focused or not, so a context built next resolves from them.
+  /// Asking again within `paneReadReuse` of the last on-demand read of the pane reuses it.
+  @discardableResult
+  func refresh(pane paneID: PaneContentID, reusingRecent: Bool = true) async
+    -> RemoteToolProviderSnapshot?
+  {
+    guard local != nil else { return nil }
+    if reusingRecent, let last = paneReads[paneID],
+      ContinuousClock.now - last.at < paneReadReuse
+    {
+      return last.snapshot
+    }
+    guard let read = try? await read(paneID) else { return nil }
+    paneReads[paneID] = (ContinuousClock.now, read.snapshot)
+    ingest(read.snapshot, for: paneID)
+    return read.snapshot
+  }
+
+  /// Whether a local pane's tools offer a way to open files in Neovim.
+  func nvimOpenRegistration(in snapshot: RemoteToolProviderSnapshot?) -> RemoteToolRegistration? {
+    let nvims = (snapshot?.registrations ?? []).filter {
+      $0.address.toolKind == .nvim && $0.isCurrent && $0.capabilities.contains("nvim.open")
+    }
+    return nvims.count == 1 ? nvims.first : nil
+  }
+
+  /// Opens `path` in the Neovim of any local pane, reading that pane's tools first.
+  func openNvimFile(path: String, mode: NvimOpenFileMode, in paneID: PaneContentID) async
+    -> ActionDispatchResult
+  {
+    guard let serviceClient, let identity = ownerIdentity,
+      let nvim = nvimOpenRegistration(in: await refresh(pane: paneID, reusingRecent: false))
+    else { return .unavailable(RemoteToolActions.unavailable) }
+    let action = RemoteToolActionRequest(
+      registration: nvim, method: .openNvim, absoluteRemotePath: path,
+      openMode: RemoteNvimOpenMode(rawValue: mode.rawValue))
+    do {
+      _ = try await serviceClient.execute(
+        method: "tools.action",
+        payload: Dispatch(
+          terminalID: paneID.rawValue, incarnation: nvim.address.remoteCapabilitySessionID,
+          action: action),
+        identity: identity, returning: Receipt.self)
+      return .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file"))
+    } catch {
+      return RemoteToolActions.actionFailure(error, for: RemoteToolActions.openNvim)
+    }
   }
 
   private func scope(_ binding: Binding, address: RemoteToolSessionAddress) -> [String: ActionPayload] {
@@ -500,7 +565,7 @@ final class ForwardedToolsRuntime {
         return
       }
       guard let serviceClient, let identity = ownerIdentity,
-        let latest = try await read(binding.target).snapshot,
+        let latest = try await read(binding.target.paneID).snapshot,
         self.binding == binding, activeTarget() == binding.target, ownerIdentity == identity,
         let current = graph?.actionContext() ?? local?.currentActionContextSnapshot(),
         RemoteToolActions.action(

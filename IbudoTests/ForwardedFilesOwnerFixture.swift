@@ -73,6 +73,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var toolReplyEpoch: String?
   private var refusedToolPath: String?
   private(set) var toolActions: [RemoteToolActionRequest] = []
+  private(set) var toolReadPanes: [String] = []
   var toolRequests: [String] { requests.filter { $0.hasPrefix("tools.") } }
 
   func publishTools(_ snapshot: RemoteToolSnapshotEvent) {
@@ -400,6 +401,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
     let result: [String: Any]
     switch method {
     case "tools.read":
+      toolReadPanes.append(terminal)
       if toolReadsDisconnected {
         failedToolReads += 1
         throw ServerServiceError.disconnected

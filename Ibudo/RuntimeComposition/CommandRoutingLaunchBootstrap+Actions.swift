@@ -201,25 +201,20 @@ extension CommandRoutingLaunchBootstrap {
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(nvimUnavailable("nvim_instance_missing"))
           }
-          return runtime.nvimOpenFileAvailability(request, context: context)
+          let paneID: String?
+          if case .string(let value) = request.payload["pane_id"] { paneID = value } else { paneID = nil }
+          return runtime.nvimToolOpenFileAvailability(paneID: paneID, context: context)
         }
       },
-      openFile: { request, context in
-        guard Thread.isMainThread else {
-          return .failed(nvimFailure("tool.nvim.open_file", code: "nvim_off_main_thread"))
-        }
-        return MainActor.assumeIsolated {
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(nvimUnavailable("nvim_instance_missing"))
-          }
-          return runtime.openFileInRegisteredNvim(request, context: context)
-        }
+      // Opening reads the pane's tools from the server, so only the async handler does it.
+      openFile: { _, _ in
+        .unavailable(nvimUnavailable("nvim_instance_missing"))
       },
       openFileAsync: { request, context in
         guard let runtime = await MainActor.run(body: { runtimeReference.runtime }) else {
           return .unavailable(nvimUnavailable("nvim_instance_missing"))
         }
-        return await runtime.openFileInRegisteredNvimAsync(request, context: context)
+        return await runtime.openFileInNvimTool(request, context: context)
       },
       openFileInIbudoAvailability: { _, context in
         guard Thread.isMainThread else {
@@ -233,7 +228,7 @@ extension CommandRoutingLaunchBootstrap {
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(nvimUnavailable("nvim_instance_missing"))
           }
-          return runtime.nvimOpenFileInIbudoAvailability(context: context)
+          return runtime.nvimToolOpenInIbudoAvailability(context: context)
         }
       },
       openFileInIbudo: { request, context in
@@ -244,7 +239,7 @@ extension CommandRoutingLaunchBootstrap {
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(nvimUnavailable("nvim_instance_missing"))
           }
-          return runtime.openFilePreviewFromRegisteredNvim(request, context: context)
+          return runtime.openFilePreviewFromNvimTool(request, context: context)
         }
       }
     )

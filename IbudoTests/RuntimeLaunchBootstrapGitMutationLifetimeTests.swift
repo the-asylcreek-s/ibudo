@@ -720,7 +720,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
       switch transition {
       case .retarget:
-        runtime.recordNvimTerminalContextProvider(
+        runtime.recordToolCWD(
           localProvider(workingDirectory: secondRepo.path),
           for: terminalPaneID
         )

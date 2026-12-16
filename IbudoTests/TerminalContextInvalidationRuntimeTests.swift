@@ -53,7 +53,7 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID)
     var provider = localProvider(workingDirectory: repo.path)
-    runtime.recordNvimTerminalContextProvider(provider, for: paneID)
+    runtime.recordToolCWD(provider, for: paneID)
     await runtime.reconcileGitFocusedRepoRuntime()
     let before = try resolvedContext(in: runtime)
     let capturedAction = runtime.currentActionContext()
@@ -75,7 +75,7 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
     provider.bufferFilePaths = [provider.currentFilePath!]
     provider.supportedOpenModes = [.verticalSplit]
     provider.toolContext = .init(providerKind: .nvimPlugin, displayName: "Renamed editor")
-    runtime.recordNvimTerminalContextProvider(provider, for: paneID)
+    runtime.recordToolCWD(provider, for: paneID)
     runtime.workspaceTabStore.recordTerminalProgramTitle("Renamed terminal", for: paneID)
     XCTAssertGreaterThan(
       runtime.terminalContextProviderSnapshot().generation(for: paneID), snapshotGeneration)
@@ -93,7 +93,7 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
     XCTAssertNotNil(sidebar.files["README.md"])
 
     provider.instanceID = "replacement-editor"
-    runtime.recordNvimTerminalContextProvider(provider, for: paneID)
+    runtime.recordToolCWD(provider, for: paneID)
     XCTAssertNil(runtime.currentActionContext().repo)
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertGreaterThan(try resolvedContext(in: runtime).contextGeneration, before.contextGeneration)
@@ -118,7 +118,7 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID)
     var provider = localProvider(workingDirectory: directory.path)
-    runtime.recordNvimTerminalContextProvider(provider, for: paneID)
+    runtime.recordToolCWD(provider, for: paneID)
     _ = runtime.workspaceTabStore.showSidebarMode(.files, for: tabID)
     await runtime.reconcileFileTreeRuntimes()
     let model = try XCTUnwrap(runtime.fileTreeRuntimeStore.model(for: tabID))
@@ -132,7 +132,7 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
     provider.currentFilePath = directory.appendingPathComponent("root.txt").path
     provider.bufferFilePaths = [provider.currentFilePath!]
     provider.toolContext = .init(providerKind: .nvimPlugin, displayName: "Updated editor")
-    runtime.recordNvimTerminalContextProvider(provider, for: paneID)
+    runtime.recordToolCWD(provider, for: paneID)
     runtime.workspaceTabStore.recordTerminalProgramTitle("Updated terminal", for: paneID)
     await runtime.reconcileFileTreeRuntimes()
 
@@ -144,7 +144,7 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
     XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["root.txt"])
 
     provider.workingDirectory = other.path
-    runtime.recordNvimTerminalContextProvider(provider, for: paneID)
+    runtime.recordToolCWD(provider, for: paneID)
     await runtime.reconcileFileTreeRuntimes()
     XCTAssertEqual(model.state.rootContext?.rootPath, other.path)
     XCTAssertNotEqual(model.state.rootContext?.contextGeneration, before?.contextGeneration)

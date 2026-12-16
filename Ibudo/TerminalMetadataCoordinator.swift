@@ -21,6 +21,7 @@ final class TerminalMetadataCoordinator {
   private let onCommandFinished: (PaneContentID) -> Void
   private let onSessionMetadataChanged: () -> Void
   private let syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)?
+  private var commandsFinished = CommandsFinishedTracker()
   private var notifications: [PaneContentID: TerminalNotificationMetadata] = [:]
   private var notificationRows: [ActivityEventDraft] = []
   private var unreadNotifications: [PaneContentID: ActivityEventDraft] = [:]
@@ -138,6 +139,11 @@ final class TerminalMetadataCoordinator {
       let location = ownerStore.terminalPaneLocation(for: paneID)
       let sshContext = sshPaneRecord(for: paneID, in: ownerStore)?.pane.sshTerminalContext
       guard location != nil || sshContext != nil else { continue }
+      // Commands that finish inside tmux never reach this app's terminal signals.
+      if commandsFinished.didFinishCommand(count: report.commandsFinished, in: paneID) {
+        handleCommandFinished(
+          TerminalCommandFinishedReport(exitCode: nil, durationNanos: 0), for: paneID)
+      }
       if let location, let cwd = report.cwd, cwd != location.reportedCWD {
         recordAcceptedWorkingDirectory(cwd, for: paneID)
       }

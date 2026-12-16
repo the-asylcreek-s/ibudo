@@ -122,7 +122,7 @@ final class RuntimeLaunchBootstrapGitRefreshAndPanelTests: RuntimeLaunchBootstra
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
     )
     await runtime.reconcileGitFocusedRepoRuntime()
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: subdirectory.path),
       for: paneID
     )

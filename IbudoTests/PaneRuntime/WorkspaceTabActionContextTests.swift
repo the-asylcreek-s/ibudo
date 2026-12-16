@@ -106,16 +106,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
       defaultTerminalCWD: "/Users/example"
     )
     var providers = TerminalContextProviderStore()
-    providers.recordNvimProvider(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/nvim",
-        instanceID: "nvim-1",
-        lastSeenAt: Date(),
-        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970
-      ),
-      for: "pane-1"
-    )
+    providers.recordRemoteToolProvider(Self.toolSnapshot(.nvim, cwd: "/nvim"), for: "pane-1")
     let pane = PaneContentRecord(
       id: "pane-1",
       displayIndex: 1,
@@ -151,15 +142,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     )
     let now = Date()
     var providers = TerminalContextProviderStore()
-    providers.recordTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(
-        status: .available,
-        activePaneCWD: "/tmux",
-        lastSeenAt: now,
-        staleAfter: now.addingTimeInterval(30).timeIntervalSince1970
-      ),
-      for: "pane-1"
-    )
+    providers.recordRemoteToolProvider(Self.toolSnapshot(.tmux, cwd: "/tmux"), for: "pane-1")
 
     XCTAssertEqual(
       store.createOrFocusLocalFilePreviewPane(
@@ -324,5 +307,18 @@ final class WorkspaceTabActionContextTests: XCTestCase {
       createdAt: now,
       updatedAt: now
     )
+  }
+
+  private static func toolSnapshot(_ kind: RemoteToolKind, cwd: String) -> RemoteToolProviderSnapshot {
+    let session = RemoteToolSessionAddress(
+      remoteCapabilitySessionID: "session", paneContentID: "pane-1", connectionGeneration: "connection")
+    return RemoteToolProviderSnapshot(
+      address: session, revision: 1,
+      registrations: [
+        RemoteToolRegistration(
+          address: .init(session: session, toolKind: kind, toolInstanceID: kind.rawValue, toolGeneration: 1),
+          registrationID: kind.rawValue, registrationGeneration: 1, capabilityID: "capability", cwd: cwd)
+      ],
+      receivedAt: Date(), expiresAt: .now + .seconds(60))
   }
 }

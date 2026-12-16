@@ -216,7 +216,7 @@ final class RuntimeLaunchBootstrapGitBranchRuntimeTests: RuntimeLaunchBootstrapG
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
     )
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID
     )
@@ -228,7 +228,7 @@ final class RuntimeLaunchBootstrapGitBranchRuntimeTests: RuntimeLaunchBootstrapG
     XCTAssertNil(model.branchSubmission)
     XCTAssertNil(model.branchInlineNotification)
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: firstRepo.path),
       for: paneID
     )
@@ -488,7 +488,7 @@ final class RuntimeLaunchBootstrapGitBranchRuntimeTests: RuntimeLaunchBootstrapG
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
     )
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID
     )
@@ -502,7 +502,7 @@ final class RuntimeLaunchBootstrapGitBranchRuntimeTests: RuntimeLaunchBootstrapG
     XCTAssertNil(model.branchPresentation)
     XCTAssertTrue(coordinator.isPending(firstContext.repositoryID))
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: firstRepo.path),
       for: paneID
     )

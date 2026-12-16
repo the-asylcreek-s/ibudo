@@ -85,35 +85,6 @@ public struct FileSearchRootSearchSource: Sendable {
         let actions = RemoteToolRootSearchSource.nvimOpenActions(payload: nvimPayload)
         primaryAction = actions.primary
         secondaryActions = actions.splits + [previewAction] + commonSecondaryActions
-      } else if allowsViewerPaths, let nvimTarget = Self.availableNvimTarget(context),
-        nvimTarget.supportedOpenModes.contains(.currentWindow)
-      {
-        primaryAction = Self.nvimAction(
-          title: "Open in nvim - Current Window",
-          path: record.absolutePath,
-          mode: .currentWindow,
-          paneID: nvimTarget.paneID
-        )
-        var nvimSecondaryActions: [RootSearchAction] = []
-        if nvimTarget.supportedOpenModes.contains(.verticalSplit) {
-          nvimSecondaryActions.append(
-            Self.nvimAction(
-              title: "Open in nvim - Vertical Split",
-              path: record.absolutePath,
-              mode: .verticalSplit,
-              paneID: nvimTarget.paneID
-            ))
-        }
-        if nvimTarget.supportedOpenModes.contains(.horizontalSplit) {
-          nvimSecondaryActions.append(
-            Self.nvimAction(
-              title: "Open in nvim - Horizontal Split",
-              path: record.absolutePath,
-              mode: .horizontalSplit,
-              paneID: nvimTarget.paneID
-            ))
-        }
-        secondaryActions = nvimSecondaryActions + [previewAction] + commonSecondaryActions
       } else {
         primaryAction = previewAction
         secondaryActions = commonSecondaryActions
@@ -139,54 +110,5 @@ public struct FileSearchRootSearchSource: Sendable {
 
   public static func usageID(for record: FileSearchRecord) -> ActionID {
     RootSearchRow.itemUsageID("file", record.rootPath, record.relativePath)
-  }
-
-  private static func availableNvimTarget(
-    _ context: RootSearchContext
-  ) -> (paneID: PaneContentID, supportedOpenModes: [NvimOpenFileMode])? {
-    guard
-      let pane = context.capturedActionContext.lastTerminalLikePane,
-      let nvim = pane.resolvedTerminalContext?.nvim,
-      nvim.status == .available
-    else {
-      return nil
-    }
-    return (pane.id, supportedOpenModes(for: nvim))
-  }
-
-  private static func supportedOpenModes(
-    for nvim: NvimTerminalContextProviderSnapshot
-  ) -> [NvimOpenFileMode] {
-    if !nvim.supportedOpenModes.isEmpty {
-      return nvim.supportedOpenModes
-    }
-    return nvim.nvimCapabilities.compactMap { capability in
-      switch capability {
-      case .openFileInCurrentWindow:
-        .currentWindow
-      case .openFileInVerticalSplit:
-        .verticalSplit
-      case .openFileInHorizontalSplit:
-        .horizontalSplit
-      }
-    }
-  }
-
-  private static func nvimAction(
-    title: String,
-    path: String,
-    mode: NvimOpenFileMode,
-    paneID: PaneContentID
-  ) -> RootSearchAction {
-    RootSearchAction(
-      title: title,
-      actionID: "tool.nvim.open_file",
-      payload: [
-        "path": .string(path),
-        "mode": .string(mode.rawValue),
-        "pane_id": .string(paneID.rawValue),
-      ],
-      enabled: true
-    )
   }
 }

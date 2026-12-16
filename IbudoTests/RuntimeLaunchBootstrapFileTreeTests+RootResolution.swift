@@ -38,7 +38,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       from: "pane-1", surface: surface,
       prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) })
     let secondPaneID = PaneContentID("pane-2")
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondDirectory.path),
       for: secondPaneID
     )
@@ -314,7 +314,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let tabID = runtime.workspaceTabStore.selectedTabID
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: directory.path), for: paneID)
 
     await runtime.reconcileFileTreeRuntimes()
@@ -354,7 +354,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
         from: "pane-1", surface: surface,
         prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let sourcePaneID = PaneContentID("pane-2")
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondDirectory.path), for: sourcePaneID)
     await runtime.reconcileFileTreeRuntimes()
     XCTAssertEqual(

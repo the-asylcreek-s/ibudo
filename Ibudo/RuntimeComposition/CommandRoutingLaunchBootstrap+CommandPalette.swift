@@ -278,7 +278,6 @@ extension CommandRoutingLaunchBootstrap {
     let inputs: CommandPaletteControllerInputs
     let trace: CommandPaletteTraceDependencies
     let actionSource: ActionRootSearchSource
-    let tmuxSource: TmuxRootSearchSource
     let branchCache = CommandPaletteGitBranchCache()
     let searchSources = CommandPaletteSearchSources()
     let sshIndexes = SSHFileSearchIndexStore()
@@ -299,7 +298,6 @@ extension CommandRoutingLaunchBootstrap {
             request, context: context)
         }
       )
-      tmuxSource = TmuxRootSearchSource()
       // A followed SSH folder changed: the open palette ranks again, with no keystroke.
       let reference = inputs.controllerReference
       sshIndexes.onIndexChanged = { [weak reference] in reference?.controller?.refreshResultsIfOpen() }

@@ -40,7 +40,7 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
     let paneID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first?.id)
     let workspaceID = try XCTUnwrap(runtime.workspaceStore.selectedWorkspaceID)
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       NvimTerminalContextProviderSnapshot(
         status: .available,
         workingDirectory: "/provider-cwd",
