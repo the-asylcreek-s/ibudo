@@ -78,18 +78,6 @@ struct LocalControlTraceRecorder {
     case .action(let kind, let actionRequest):
       attributes["intent.kind"] = .string(kind.rawValue)
       attributes["action.id"] = .string(bound(actionRequest.id.rawValue))
-      if actionRequest.id == "tool.nvim.add_comment" {
-        attributes["transport"] = .string("local")
-        for (key, value) in [
-          ("workspace", request.address?.originWorkspace ?? request.address?.workspace),
-          ("workspace_tab", request.address?.originWorkspaceTab ?? request.address?.workspaceTab),
-          ("pane", request.address?.originPane ?? request.address?.pane),
-        ] {
-          if let value, (try? LocalControlHandle.parse(value)) != nil {
-            attributes["origin.\(key)"] = .string(bound(value))
-          }
-        }
-      }
     }
     for (key, value) in targetHandles {
       attributes["target.\(key)"] = .string(bound(value))

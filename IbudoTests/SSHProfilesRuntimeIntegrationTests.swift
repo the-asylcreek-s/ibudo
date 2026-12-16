@@ -647,7 +647,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       workspaceIDGenerator: .deterministic(prefix: "workspace"),
       localSnippetStore: SnippetStore(database: database),
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
   }
 

@@ -257,7 +257,6 @@ enum RuntimeLaunchComposition {
       commandPaletteController: controller,
       focusTransitionCoordinator: focus.coordinator,
       sessionPersistenceCoordinator: coordinator,
-      nvimRPCClient: inputs.tools.nvimRPCClient,
       postDispatchObserver: persistence.postDispatchObserver,
       workspaceTabMutationObserver: persistence.workspaceTabMutationObserver,
       workspaceProjectionInvalidationObserver:
@@ -266,10 +265,7 @@ enum RuntimeLaunchComposition {
       paneKeyboardFocusState: persistence.paneKeyboardFocusState,
       pendingBrowserWebViewFocusRequests: browser.pendingWebViewFocusRequests,
       browserAddressFocusRegistry: browser.addressFocusRegistry,
-      tmuxIdentityRegistry: terminal.tmuxIdentityRegistry,
-      tmuxContextProvider: terminal.tmuxContextProvider,
-      tmuxNow: inputs.tools.tmuxNow,
-      tmuxProviderRefreshWait: inputs.tools.tmuxProviderRefreshWait,
+      now: inputs.tools.now,
       refreshSSHProfileSnapshot: inputs.ssh.refreshProfiles,
       refreshSSHProfilePaneSnapshot: {
         SSHProfilePaneNames.refresh(in: persistence.activeWorkspaceStore) { tabID, pane in

@@ -519,7 +519,6 @@ targets:
           - RuntimeLaunchBootstrapDiffPaneCompositionTests.swift
           - SSHSecretInsertionPrivacyAcceptanceTests.swift
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
-          - TmuxNvimRealToolTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
           - GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
           - GitRepositoryExecutionRuntimeTests+Local.swift
@@ -585,14 +584,9 @@ targets:
           - LocalControlEndpointTests+ActionRouting.swift
           - LocalControlEndpointTests+EndpointContracts.swift
           - LocalControlEndpointTests+Inventory.swift
-          - LocalControlEndpointTests+HelperActionsAndRuntime.swift
-          - LocalControlEndpointTests+NvimIdentityValidation.swift
-          - LocalControlEndpointTests+NvimLifecycle.swift
-          - LocalControlEndpointTests+NvimUpdateGeneration.swift
-          - LocalControlEndpointTests+RecoveryTracing.swift
+          - LocalControlEndpointTests+ContextAndTraces.swift
           - LocalControlEndpointTests+Support.swift
           - LocalControlEndpointTests+TargetResolution.swift
-          - LocalControlEndpointTests+TmuxLifecycle.swift
           - LocalControlSearchScopeTests.swift
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
@@ -668,20 +662,7 @@ targets:
           - RuntimeLaunchBootstrapDiffRendererTests.swift
           - RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
           - DiffPaneHostedAppTests.swift
-          - NvimSourceCommentTests.swift
-          - RuntimeLaunchBootstrapNvimTests.swift
-          - RuntimeLaunchBootstrapNvimTests+OpenFile.swift
-          - RuntimeLaunchBootstrapNvimTests+OpenInIbudo.swift
-          - RuntimeLaunchBootstrapNvimTargetingTests.swift
-          - RuntimeLaunchBootstrapNvimTargetingTests+FileRouting.swift
           - RuntimeLaunchBootstrapPortsTests.swift
-          - RuntimeLaunchBootstrapTmuxTests.swift
-          - RuntimeLaunchBootstrapTmuxTests+ContextRefresh.swift
-          - RuntimeLaunchBootstrapTmuxTests+Panels.swift
-          - RuntimeLaunchBootstrapTmuxTests+ContextRefreshCopy.swift
-          - RuntimeLaunchBootstrapTmuxTests+Lifecycle.swift
-          - RuntimeLaunchBootstrapTmuxTests+SelectionRouting.swift
-          - RuntimeLaunchBootstrapTmuxTests+Support.swift
           - ComposerPaletteRuntimeTests.swift
           - RuntimeLaunchTraceIsolationTests.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
@@ -756,7 +737,6 @@ targets:
           - RuntimeLaunchBootstrapSessionRestoreTests+LaunchAndRecovery.swift
           - RuntimeLaunchBootstrapSessionRestoreTests+Persistence.swift
           - RuntimeLaunchBootstrapTraceTests.swift
-          - RuntimeLaunchBootstrapTraceTests+TmuxAndNvim.swift
           - RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
           - IbudoAppSessionRestoreTests.swift
           - SessionPersistenceCoordinatorTests.swift
@@ -794,7 +774,6 @@ targets:
           - ThemePickerModelTests.swift
           - SettingsAppearanceTests.swift
           - TerminalMetadataCoordinatorTests.swift
-          - TmuxEventForwarderTests.swift
           - TestSupport/EnvironmentSessionPersistenceScheduler.swift
           - TestSupport/FilesRuntimeServices+Fixtures.swift
           - TestSupport/SSHCredentialOwnerFixture.swift
@@ -867,7 +846,6 @@ targets:
       - IbudoTests/ConfigurationLaunchBootstrapTests.swift
       - IbudoTests/Diagnostics/ActivityDiagnosticsPanelLayoutTests.swift
       - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
-      - IbudoTests/NvimSourceCommentTests.swift
       - IbudoTests/PaletteFrecencyPersistenceTests.swift
       - IbudoTests/FilePreviewPaneViewTests.swift
       - IbudoTests/WindowAppearancePlanTests.swift
@@ -984,14 +962,9 @@ targets:
       - IbudoTests/LocalControlEndpointTests+ActionRouting.swift
       - IbudoTests/LocalControlEndpointTests+EndpointContracts.swift
       - IbudoTests/LocalControlEndpointTests+Inventory.swift
-      - IbudoTests/LocalControlEndpointTests+HelperActionsAndRuntime.swift
-      - IbudoTests/LocalControlEndpointTests+NvimIdentityValidation.swift
-      - IbudoTests/LocalControlEndpointTests+NvimLifecycle.swift
-      - IbudoTests/LocalControlEndpointTests+NvimUpdateGeneration.swift
-      - IbudoTests/LocalControlEndpointTests+RecoveryTracing.swift
+      - IbudoTests/LocalControlEndpointTests+ContextAndTraces.swift
       - IbudoTests/LocalControlEndpointTests+Support.swift
       - IbudoTests/LocalControlEndpointTests+TargetResolution.swift
-      - IbudoTests/LocalControlEndpointTests+TmuxLifecycle.swift
       - IbudoTests/LocalControlSearchScopeTests.swift
       - IbudoTests/LocalPortScannerEnvironmentTests.swift
       - IbudoTests/NativeShortcutBridgeTests.swift
@@ -1081,19 +1054,7 @@ targets:
       - IbudoTests/DiffRendererNativeHostTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
-      - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapNvimTests+OpenFile.swift
-      - IbudoTests/RuntimeLaunchBootstrapNvimTests+OpenInIbudo.swift
-      - IbudoTests/RuntimeLaunchBootstrapNvimTargetingTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapNvimTargetingTests+FileRouting.swift
       - IbudoTests/RuntimeLaunchBootstrapPortsTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapTmuxTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapTmuxTests+ContextRefresh.swift
-      - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Panels.swift
-      - IbudoTests/RuntimeLaunchBootstrapTmuxTests+ContextRefreshCopy.swift
-      - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Lifecycle.swift
-      - IbudoTests/RuntimeLaunchBootstrapTmuxTests+SelectionRouting.swift
-      - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Support.swift
       - IbudoTests/ComposerPaletteRuntimeTests.swift
       - IbudoTests/RuntimeLaunchTraceIsolationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
@@ -1119,7 +1080,6 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+LaunchAndRecovery.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+Persistence.swift
       - IbudoTests/RuntimeLaunchBootstrapTraceTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapTraceTests+TmuxAndNvim.swift
       - IbudoTests/RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
       - IbudoTests/BrowserPaneViewModelTests.swift
       - IbudoTests/IbudoAppSessionRestoreTests.swift
@@ -1214,7 +1174,6 @@ targets:
       - IbudoTests/ThemePickerModelTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
-      - IbudoTests/TmuxEventForwarderTests.swift
       - IbudoTests/TerminalRuntime/TerminalMetadataAppHostTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
@@ -1316,7 +1275,6 @@ targets:
           - fonts
           - shell-integration
           - tool-integrations/ibudo.nvim/README.md
-      - IbudoTests/TmuxNvimRealToolTests.swift
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift

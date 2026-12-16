@@ -20,7 +20,7 @@ extension IbudoRuntime {
   }
 
   func removeToolSnapshot(for paneID: PaneContentID) {
-    terminalToolRuntimeCoordinator.terminalContextProviders.recordRemoteToolProvider(nil, for: paneID)
+    terminalToolRuntimeCoordinator.recordRemoteToolProvider(nil, for: paneID)
     terminalToolRuntimeCoordinator.terminalContextProviderDidMutate()
   }
 
@@ -41,8 +41,7 @@ extension IbudoRuntime {
     let snapshot = RemoteToolProviderSnapshot(
       address: session, revision: 1, registrations: [registration], receivedAt: Date(),
       expiresAt: .now + .seconds(3600))
-    terminalToolRuntimeCoordinator.terminalContextProviders.recordRemoteToolProvider(
-      snapshot, for: paneID)
+    terminalToolRuntimeCoordinator.recordRemoteToolProvider(snapshot, for: paneID)
     terminalToolRuntimeCoordinator.terminalContextProviderDidMutate()
   }
 }

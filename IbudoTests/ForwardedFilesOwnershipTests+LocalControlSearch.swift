@@ -28,8 +28,8 @@ extension ForwardedFilesOwnershipTests {
       capture.runtime?.stop()
       try? FileManager.default.removeItem(at: directory.url)
     }
-    return (capture, { a, b, c, d, e, f, g, h in
-      let started = try make(a, b, c, d, e, f, g, h)
+    return (capture, { a, b, c, d, e, f, g in
+      let started = try make(a, b, c, d, e, f, g)
       capture.runtime = started as? LocalControlEndpointRuntime
       return started
     })

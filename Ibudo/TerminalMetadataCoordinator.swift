@@ -229,24 +229,6 @@ final class TerminalMetadataCoordinator {
     notifications[paneContentID]?.unreadCount ?? 0
   }
 
-  func handleTmuxEvent(
-    _ event: TmuxPaneEvent,
-    from tmuxPaneID: String,
-    for paneID: PaneContentID,
-    isActivePane: Bool
-  ) {
-    switch event {
-    case .commandFinished(let exitCode, let durationNanos):
-      handleCommandFinished(
-        TerminalCommandFinishedReport(exitCode: exitCode, durationNanos: durationNanos),
-        for: paneID, tmuxPaneID: tmuxPaneID)
-    case .desktopNotification:
-      recordTrace(
-        "terminal.metadata.notification_signal", paneContentID: paneID,
-        metadataAttributes: ["tmux.pane.id": tmuxPaneID, "tmux.pane.active": String(isActivePane)])
-    }
-  }
-
   private func recordAcceptedWorkingDirectory(
     _ cwd: String, for paneContentID: PaneContentID
   ) {

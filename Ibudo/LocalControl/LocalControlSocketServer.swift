@@ -502,8 +502,6 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
     actions: [String],
     terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot =
       { TerminalContextProviderStore().snapshot() },
-    nvimLifecycle: LocalControlNvimProviderLifecycle = LocalControlNvimProviderLifecycle(),
-    tmuxLifecycle: LocalControlTmuxIdentityLifecycle = LocalControlTmuxIdentityLifecycle(),
     contextPreflight: LocalControlContextReadPreflight? = nil,
     sshProfilesSnapshot: @escaping @MainActor () -> SSHProfilesRuntimeSnapshot = {
       .initialLoading
@@ -547,10 +545,6 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
         runtimeTraceRecorder: runtimeTraceRecorder,
         identity: identity
       ),
-      nvimTraceRecorder: NvimRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder),
-      tmuxTraceRecorder: TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder),
-      nvimLifecycle: nvimLifecycle,
-      tmuxLifecycle: tmuxLifecycle,
       contextPreflight: contextPreflight,
       sshProfilesSnapshot: sshProfilesSnapshot,
       reads: reads,

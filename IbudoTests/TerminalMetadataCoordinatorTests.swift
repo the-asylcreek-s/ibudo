@@ -128,32 +128,15 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.invalidationCount, 1)
   }
 
-  func testGhosttyAndTmuxSignalsOnlyTraceDesktopNotifications() throws {
+  func testGhosttyDesktopNotificationsAreOnlyTraced() throws {
     let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
     _ = harness.store.createTab()
     harness.coordinator.handle(
       .desktopNotification(TerminalDesktopNotificationReport(title: "Done", body: "Hidden")),
       for: "pane-1")
-    harness.coordinator.handleTmuxEvent(
-      .desktopNotification(title: "Done", body: "Hidden"),
-      from: "%7", for: "pane-1", isActivePane: false)
 
     XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
     XCTAssertTrue(try XCTUnwrap(harness.activityEventStore).recent(limit: 10).isEmpty)
-  }
-
-  func testTmuxCommandCompletionOnlyRecordsOriginScopedDiagnostics() throws {
-    _ = NSApplication.shared
-    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
-
-    harness.coordinator.handleTmuxEvent(
-      .commandFinished(exitCode: 7, durationNanos: 2_000_000),
-      from: "%7", for: "pane-1", isActivePane: false)
-
-    let trace = try XCTUnwrap(harness.traceEvents.last)
-    XCTAssertNil(trace.metadataAttributes["terminal_command"])
-    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
-    XCTAssertTrue(try harness.activityEventStore?.recent(limit: 1).isEmpty ?? false)
   }
 
   func testProgressMetadataSurvivesPersistentSnapshotSync() throws {
@@ -386,10 +369,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     let report = TerminalCommandFinishedReport(exitCode: 0, durationNanos: 1)
 
     harness.coordinator.handle(.commandFinished(report), for: "pane-1")
-    harness.coordinator.handleTmuxEvent(
-      .commandFinished(exitCode: 0, durationNanos: 1), from: "%1", for: "pane-1", isActivePane: true)
 
-    XCTAssertEqual(finished, ["pane-1", "pane-1"])
+    XCTAssertEqual(finished, ["pane-1"])
   }
 
   func testServerCommandsFinishedCounterReportsEachRiseButNotTheFirstObservation() throws {

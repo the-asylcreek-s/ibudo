@@ -17,7 +17,7 @@ extension RuntimeLaunchBootstrapTests {
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in endpoint }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in endpoint }
     )
 
     await runtime.applicationWillTerminate().value
@@ -31,7 +31,7 @@ extension RuntimeLaunchBootstrapTests {
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let initialGeneration = runtime.localControlRuntimeIdentity.contextGeneration
 
@@ -452,7 +452,7 @@ extension RuntimeLaunchBootstrapTests {
         projectionRefreshCount += 1
       },
       localSnippetStore: SnippetStore(database: database),
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
@@ -651,7 +651,7 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
