@@ -49,7 +49,8 @@ public struct RemoteToolRootSearchSource: Sendable {
         guard registration.capabilities.contains("nvim.open") else { return [] }
         let paths = Set(registration.buffers + [registration.currentFile].compactMap { $0 })
         let newPaths = paths.filter {
-          $0.hasPrefix("/") && $0 != "/" && bufferPaths.insert($0).inserted
+          $0.hasPrefix("/") && $0 != "/"
+            && bufferPaths.insert(RootSearchRow.comparableFilePath($0)).inserted
         }
         return newPaths.sorted().map { path in
           let separator = path.lastIndex(of: "/")!
