@@ -103,7 +103,10 @@ func Executable(pid int) (string, error) {
 	if pid <= 0 {
 		return "", fmt.Errorf("process %d: %w", pid, fs.ErrNotExist)
 	}
-	return os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+	path, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+	// A binary replaced since the process started, as a package upgrade does, reads
+	// "<path> (deleted)"; the path names the same program, now its upgraded copy.
+	return strings.TrimSuffix(path, " (deleted)"), err
 }
 
 func readProc(path string) (string, error) {
