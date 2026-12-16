@@ -59,25 +59,26 @@ func sshPaneResource(payload string) *sshConnectionResource {
 	return p.Context.ServerResource
 }
 
-// sshPaneHelper reports the helper session of an SSH pane's connection and the
-// directory the helper reports. The caller holds h.owner.mu, so this takes
-// neither transferSession's nor helper.mu.
-func (h *hostServices) sshPaneHelper(resource *sshConnectionResource) (sessionID, cwd string, err error) {
+// sshPaneHelper reports the helper session of an SSH pane's connection, the
+// directory the shell reports, and the kernel fallback for a shell in front
+// that reports nothing. The caller holds h.owner.mu, so this takes neither
+// transferSession's nor helper.mu.
+func (h *hostServices) sshPaneHelper(resource *sshConnectionResource) (sessionID, cwd, fallback string, err error) {
 	if h.owner == nil || resource == nil {
-		return "", "", sessionRefusal("helper_unavailable")
+		return "", "", "", sessionRefusal("helper_unavailable")
 	}
 	c := h.owner.sshConnections[resource.ConnectionID]
 	if c == nil || c.snapshot.Resource.Generation != resource.Generation {
-		return "", "", sessionRefusal("stale_context")
+		return "", "", "", sessionRefusal("stale_context")
 	}
 	s := c.snapshot
 	if s.Closed || s.State != sshConnected || s.Helper == nil || s.Helper.State != "ready" || c.helper == nil {
-		return "", "", sessionRefusal("helper_unavailable")
+		return "", "", "", sessionRefusal("helper_unavailable")
 	}
 	if event := s.Helper.CWD; event != nil && !event.InvalidCurrent {
 		cwd = event.Path
 	}
-	return s.Helper.SessionID, cwd, nil
+	return s.Helper.SessionID, cwd, s.Helper.FallbackCWD, nil
 }
 
 // readLinkSource reads the source pane under the locks a command takes, and
@@ -185,11 +186,14 @@ func prepareLocalLink(h *hostServices, args *linkOpenArguments, cwd, text string
 // prepareSSHLink returns the path and root to preview and the helper session
 // the check used. A pane with no known directory is checked against root "/".
 func prepareSSHLink(ctx context.Context, h *hostServices, args *linkOpenArguments, resource *sshConnectionResource, text string) (file, root string, session *sshTransferSession, err error) {
-	var helperCWD string
-	var sessionID string
+	var helperCWD, fallback, sessionID string
 	if h.owner != nil {
+		// Entering a shell that reports nothing marks no edge, so the click asks the helper now.
+		if resource != nil {
+			h.owner.sshForegroundRun(managedTerminalReference{ConnectionID: resource.ConnectionID, Generation: resource.Generation})()
+		}
 		h.owner.mu.Lock()
-		sessionID, helperCWD, err = h.sshPaneHelper(resource)
+		sessionID, helperCWD, fallback, err = h.sshPaneHelper(resource)
 		h.owner.mu.Unlock()
 	} else {
 		err = sessionRefusal("helper_unavailable")
@@ -202,6 +206,11 @@ func prepareSSHLink(ctx context.Context, h *hostServices, args *linkOpenArgument
 		if cwd = path.Clean(*args.CWD); !validRemotePath(cwd) {
 			return "", "", nil, sessionRefusal("invalid_request")
 		}
+	}
+	// The fallback is set only while a shell that reports nothing is in front, when the
+	// directory a client sends is that of the shell behind it.
+	if fallback != "" {
+		cwd = fallback
 	}
 	if !validRemotePath(cwd) {
 		cwd = "" // a directory the helper reported that we cannot address is no directory
@@ -267,7 +276,7 @@ func linkOpen(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.R
 		if resource == nil || resource.ConnectionID != checked.ConnectionID || resource.Generation != checked.Generation {
 			return nil, sessionRefusal("stale_context")
 		}
-		if sessionID, _, err := h.sshPaneHelper(resource); err != nil || sessionID != checked.SessionID {
+		if sessionID, _, _, err := h.sshPaneHelper(resource); err != nil || sessionID != checked.SessionID {
 			return nil, sessionRefusal("stale_context")
 		}
 	}
