@@ -104,6 +104,7 @@ extension TerminalRuntimeRegistry {
       SSHRemoteCapabilitySnapshot(paneContentID: paneContentID, generation: generation))
     sshRemoteCWDTransitionRevisions[paneContentID, default: 0] &+= 1
     sshRemoteCWDSnapshots.removeValue(forKey: paneContentID)
+    sshRemoteFallbackCWDs.removeValue(forKey: paneContentID)
     clearManagedSSHRemoteTools(for: paneContentID)
     sshRemoteCWDTransitionHandler?(paneContentID, nil)
   }
@@ -151,6 +152,12 @@ extension TerminalRuntimeRegistry {
           launchIdentity: binding.launchIdentity)
       }
     }
+    sshRemoteFallbackCWDs[paneContentID] =
+      capability.state == .ready
+      ? RemoteLocation(
+        helperFallbackPath: snapshot.helper?.fallbackCwd,
+        launchIdentity: binding.launchIdentity)
+      : nil
     if sshRemoteCWDSnapshots[paneContentID] != cwd {
       sshRemoteCWDTransitionRevisions[paneContentID, default: 0] &+= 1
       sshRemoteCWDSnapshots[paneContentID] = cwd

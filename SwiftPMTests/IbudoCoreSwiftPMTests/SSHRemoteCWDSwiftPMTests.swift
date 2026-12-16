@@ -59,6 +59,29 @@ struct SSHRemoteCWDSwiftPMTests {
     #expect(profileSnapshot?.location.trust == .reported)
   }
 
+  @Test
+  func helperSnapshotDecodesTheFallbackAndOlderHelpersWithoutOne() throws {
+    let current = try JSONDecoder().decode(
+      ServerSSHHelperSnapshot.self,
+      from: Data(
+        #"{"generation":"g","sessionID":"s","state":"ready","fallbackCwd":"/srv/sub"}"#.utf8))
+    #expect(current.fallbackCwd == "/srv/sub")
+    let older = try JSONDecoder().decode(
+      ServerSSHHelperSnapshot.self,
+      from: Data(#"{"generation":"g","sessionID":"s","state":"ready"}"#.utf8))
+    #expect(older.fallbackCwd == nil)
+  }
+
+  @Test
+  func helperFallbackPathMustBeAbsolutePrintableAndBounded() {
+    let identity = SSHPaneLaunchIdentity.testProfile(address: "prod.example.com")
+    let location = RemoteLocation(helperFallbackPath: "/srv/sub", launchIdentity: identity)
+    #expect(location == RemoteLocation(authority: "prod.example.com", path: "/srv/sub", trust: .reported))
+    for path in [nil, "", "relative", "/a\nb", "/a\0b", "/" + String(repeating: "a", count: 4_096)] {
+      #expect(RemoteLocation(helperFallbackPath: path, launchIdentity: identity) == nil)
+    }
+  }
+
   private struct Binding {
     let paneContentID: PaneContentID = "pane-1"
     let processGeneration = SSHProcessGeneration()
