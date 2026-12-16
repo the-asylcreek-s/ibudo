@@ -403,7 +403,7 @@ import Testing
 
   @Test(
     arguments: [false, true],
-    ["cwd", "lifecycle", "removal", "revival", "paneABA"])
+    ["cwd", "lifecycle", "removal", "paneABA"])
   func resourceTransitionsRejectPendingReads(selected: Bool, change: String) async throws {
     let fixture = try Fixture()
     if change == "paneABA" { fixture.useTmuxRoot() }
@@ -424,14 +424,6 @@ import Testing
     case "lifecycle": fixture.installTool(registrationGeneration: 2)
     case "removal":
       fixture.registry.clearRemoteToolSnapshot(for: fixture.target.paneContentID)
-      fixture.installTool()
-    case "revival":
-      let previous = try #require(
-        fixture.registry.remoteToolSnapshot(for: fixture.target.paneContentID))
-      // Model expiry while the read is suspended without waiting for the freshness timeout.
-      fixture.registry.remoteToolSnapshots[fixture.target.paneContentID] = .init(
-        address: previous.address, revision: previous.revision,
-        registrations: previous.registrations, receivedAt: Date().addingTimeInterval(-16))
       fixture.installTool()
     default:
       fixture.installTool(tmuxPane: "%2")

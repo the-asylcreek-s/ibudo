@@ -379,6 +379,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var pausedPage: CheckedContinuation<Void, Never>?
   private let advertisesLiveLayout: Bool
   private let advertisesSessionStream: Bool
+  /// `server.info` change domains; empty leaves the field out.
+  private var changeDomains: [String] = []
+
+  func advertiseChangeDomains(_ domains: [String]) { changeDomains = domains }
 
   func shareLayout(_ snapshot: ServerSessionSnapshot, revision: String) {
     replies.removeAll()
@@ -567,6 +571,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         "directOwnerGUI": true, "serverOwnedStorage": true,
         "sessionLayoutCleanup": advertisesLiveLayout,
       ]
+      if !changeDomains.isEmpty { info["changeDomains"] = changeDomains }
       if let terminalExitPolicy {
         info["whenLastPaneExits"] = terminalExitPolicy.rawValue
       }

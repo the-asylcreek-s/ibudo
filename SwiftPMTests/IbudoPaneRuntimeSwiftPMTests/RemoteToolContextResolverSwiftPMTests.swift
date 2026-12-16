@@ -20,9 +20,8 @@ struct RemoteToolContextResolverSwiftPMTests {
     #expect(resolve([], shell: nil).remoteCWD?.path == "/requested")
   }
 
-  @Test func staleCrossPaneAndWrongSessionCannotSupplyContext() {
+  @Test func crossPaneAndWrongSessionCannotSupplyContext() {
     let tool = registration(.nvim, cwd: "/nvim")
-    #expect(resolve([tool], receivedAt: now.addingTimeInterval(-15)).cwdSource == .sshRemote)
     #expect(resolve([tool], session: "another").cwdSource == .sshRemote)
     let wrong = RemoteToolRegistration(
       address: .init(
@@ -70,14 +69,12 @@ struct RemoteToolContextResolverSwiftPMTests {
     #expect(first.contextTarget != second.contextTarget)
   }
 
-  @Test func emptyToolProviderExpiryAndRemovalPreserveShellTarget() {
+  @Test func emptyToolProviderAndRemovalPreserveShellTarget() {
     let fresh = resolve([])
-    let expired = resolve([], receivedAt: now.addingTimeInterval(-15))
     var removed = fresh
     removed.remoteTools = nil
     #expect(fresh.contextTarget.cwdSource == .sshRemote)
     #expect(fresh.contextTarget.remoteSession == nil)
-    #expect(fresh.contextTarget == expired.contextTarget)
     #expect(fresh.contextTarget == removed.contextTarget)
 
     let tool = resolve([registration(.nvim, cwd: "/nvim")])

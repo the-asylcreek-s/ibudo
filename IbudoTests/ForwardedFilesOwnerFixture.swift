@@ -39,6 +39,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var toolReadsDisconnected = false
   private(set) var failedToolReads = 0
 
+  /// Makes the server.info this owner answers advertise these change domains.
+  func advertiseChangeDomains(_ domains: [String]) async { await session.advertiseChangeDomains(domains) }
+
   func setToolReadsDisconnected(_ disconnected: Bool) {
     toolReadsDisconnected = disconnected
   }
