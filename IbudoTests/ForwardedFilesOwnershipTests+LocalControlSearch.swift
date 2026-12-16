@@ -161,6 +161,25 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(ownerRequests.contains("files.index.open"))
   }
 
+  /// The open palette's Files scope belongs to the palette; an unscoped search does not inherit it.
+  func testViewerLocalControlUnscopedSearchIgnoresThePaletteFilesScope() async throws {
+    let (capture, factory) = try localControlCapture()
+    let (owner, _, _) = try nestedToolOwner(reportsCWD: true)
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, localControlEndpointFactory: factory)
+    defer { viewer.remoteServers.activateLocal() }
+    _ = graph.claimFocus("nested-pane", in: graph.workspaceStore.selectedTabStore.selectedTabID)
+    XCTAssertNil(graph.files.sshPaletteFolder(in: graph.actionContext()))
+    let palette = viewer.commandPaletteController
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
+    defer { palette.close() }
+
+    let response = try await filesSearch(
+      "notes", viewer: viewer, graph: graph, capture: capture, filesScope: false)
+
+    XCTAssertTrue(response.ok, String(describing: response.error))
+  }
+
   func testViewerLocalControlRefusesATabTheGraphIsNotDisplaying() async throws {
     let (capture, factory) = try localControlCapture()
     let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, initialOtherTab: true)

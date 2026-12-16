@@ -40,15 +40,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let materialized = CommandPaletteGitBranchCache.materialize(
       sections, snapshot: searchSources.branches, context: captured, availability: owner.availability)
     let noted = addingFileSearchNote(
-      to: materialized, query: query, status: files?.status, rootPath: files?.rootLabel)
-    return noted + [sshUnavailableSection(owner: owner, captured: captured, query: query)].compactMap { $0 }
+      to: materialized, query: query, searchesFiles: scopeSearchesFiles, status: files?.status,
+      rootPath: files?.rootLabel)
+    let unavailable = sshUnavailableSection(
+      owner: owner, captured: captured, query: query, searchesFiles: scopeSearchesFiles)
+    return noted + [unavailable].compactMap { $0 }
   }
 
   /// An SSH terminal without a folder cannot search files; every publication says so.
   private func sshUnavailableSection(
-    owner: any CommandPaletteOwner, captured: ActionContextSnapshot, query: RootSearchQuery
+    owner: any CommandPaletteOwner, captured: ActionContextSnapshot, query: RootSearchQuery,
+    searchesFiles: Bool
   ) -> RootSearchSection? {
-    guard !query.normalized.isEmpty, scopeSearchesFiles, owner.searchesSSHFiles(in: captured),
+    guard !query.normalized.isEmpty, searchesFiles, owner.searchesSSHFiles(in: captured),
       owner.sshFolder(in: captured) == nil
     else { return nil }
     return RootSearchSection(title: "Files", rows: [], note: SSHPaletteFileSource.unavailableNote)
@@ -60,10 +64,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func hasPendingFileIndex() -> Bool { paletteOwner()?.hasPendingFileIndex() ?? false }
 
   private func addingFileSearchNote(
-    to sections: [RootSearchSection], query: RootSearchQuery,
+    to sections: [RootSearchSection], query: RootSearchQuery, searchesFiles: Bool,
     status: FileSearchIndexStatus? = nil, rootPath: String? = nil
   ) -> [RootSearchSection] {
-    guard !query.normalized.isEmpty, scopeSearchesFiles else { return sections }
+    guard !query.normalized.isEmpty, searchesFiles else { return sections }
     let rows = sections.flatMap(\.rows)
     guard case .limited(let summary) = status,
       rows.isEmpty || rows.contains(where: { $0.kind == .file })
@@ -133,7 +137,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let branchCache = run.branchCache
     let preparationCount = branchCache.preparationCount
     var finalSections: [RootSearchSection] = []
-    var remoteFileSection = sshUnavailableSection(owner: owner, captured: captured, query: query)
+    var remoteFileSection = sshUnavailableSection(
+      owner: owner, captured: captured, query: query, searchesFiles: searchesFiles)
     // The git phase keeps the previous file rows, so it keeps their index note too.
     var fileSnapshot = fileTabID.flatMap(owner.currentFiles)
     // The palette searches again when the index moves; a search without a session gets no retry.
@@ -235,7 +240,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let materializedSections = CommandPaletteGitBranchCache.materialize(
         sections, snapshot: sources.branches, context: captured, availability: owner.availability)
       var materialized = addingFileSearchNote(
-        to: materializedSections, query: query, status: fileSnapshot?.status,
+        to: materializedSections, query: query, searchesFiles: searchesFiles,
+        status: fileSnapshot?.status,
         rootPath: fileSnapshot?.rootLabel)
       if let remoteFileSection {
         // An open buffer's folder row already shows in the buffer's place.
