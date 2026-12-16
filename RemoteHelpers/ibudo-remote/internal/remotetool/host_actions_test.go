@@ -33,7 +33,7 @@ func TestHostActionDoesNotHoldLockWhileRunning(t *testing.T) {
 	s, reg, request, entered, release := hostActionFixture(t)
 	result := make(chan error, 1)
 	go func() { result <- s.HostAction(request, HostPTY{TTY: "/dev/ttys001"}) }()
-	<-entered
+	awaitHostAction(t, entered)
 	other := make(chan error, 1)
 	go func() {
 		s.Observation()
@@ -58,10 +58,19 @@ func TestHostActionReportsStaleWhenEntryRemovedWhileRunning(t *testing.T) {
 	s, reg, request, entered, release := hostActionFixture(t)
 	result := make(chan error, 1)
 	go func() { result <- s.HostAction(request, HostPTY{TTY: "/dev/ttys001"}) }()
-	<-entered
+	awaitHostAction(t, entered)
 	s.Unregister(reg.RegistrationID)
 	close(release)
 	if err := <-result; err == nil || err.Error() != "stale_tool_identity" {
 		t.Fatalf("host action on a removed entry: %v", err)
+	}
+}
+
+func awaitHostAction(t *testing.T, entered <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("host action never started")
 	}
 }

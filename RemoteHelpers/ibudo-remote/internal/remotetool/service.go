@@ -8,6 +8,7 @@ import (
 	"ibudo-remote/foreground"
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/procinfo"
+	"math"
 	"os"
 	"reflect"
 	"sort"
@@ -489,7 +490,8 @@ func (s *Service) fits(candidate Registration, replacing string) bool {
 			registrations = append(registrations, e.registration)
 		}
 	}
-	data, err := json.Marshal(Snapshot{Method: "tool.snapshot", Address: s.address, Revision: s.revision + 1, Registrations: registrations})
+	// Sized at the widest revision: later publishes raise it without checking the size again.
+	data, err := json.Marshal(Snapshot{Method: "tool.snapshot", Address: s.address, Revision: math.MaxUint64, Registrations: registrations})
 	return err == nil && len(data) <= MaximumSnapshotBytes
 }
 
