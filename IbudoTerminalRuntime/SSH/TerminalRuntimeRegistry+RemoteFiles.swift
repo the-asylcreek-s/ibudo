@@ -81,7 +81,7 @@ extension TerminalRuntimeRegistry {
       SSHRemoteFilesContextValidation.accepts(
         target: target, root: root, processGeneration: binding.processGeneration,
         launchIdentity: binding.launchIdentity, cwd: sshRemoteCWDSnapshots[paneID],
-        tools: remoteToolSnapshots[paneID])
+        fallback: sshRemoteFallbackCWDs[paneID], tools: remoteToolSnapshots[paneID])
     else { throw SSHRemoteFilesError.staleContext }
     return .init(
       target: target, processGeneration: binding.processGeneration,
@@ -300,7 +300,7 @@ extension TerminalRuntimeRegistry {
       SSHRemoteFilesContextValidation.accepts(
         target: target, root: root, processGeneration: binding.processGeneration,
         launchIdentity: binding.launchIdentity, cwd: sshRemoteCWDSnapshots[paneID],
-        tools: remoteToolSnapshots[paneID])
+        fallback: sshRemoteFallbackCWDs[paneID], tools: remoteToolSnapshots[paneID])
     else { throw SSHRemoteFilesError.staleContext }
   }
 

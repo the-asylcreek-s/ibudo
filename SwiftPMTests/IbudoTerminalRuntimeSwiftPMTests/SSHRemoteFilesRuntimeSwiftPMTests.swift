@@ -163,6 +163,18 @@ import Testing
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
+  @Test(arguments: ["/project", "/elsewhere"])
+  func kernelFallbackRootReadsWithoutAShellReport(fallback: String) async throws {
+    let fixture = try Fixture()
+    fixture.useFallbackRoot(fallback)
+    let capture = { try fixture.registry.captureRemotePreviewSource(target: fixture.target) }
+    if fallback == "/project" {
+      _ = try capture()
+    } else {
+      #expect(throws: SSHRemoteFilesError.staleContext) { try capture() }
+    }
+  }
+
   @Test func acceptedResponseAndStableErrorsRemainTyped() async throws {
     let fixture = try Fixture()
     let task = Task {
@@ -603,6 +615,16 @@ import Testing
           remoteCapabilitySessionID: target.remoteCapabilitySessionID!,
           launchIdentity: binding.launchIdentity))
       registry.sshRemoteCWDTransitionRevisions[target.paneContentID] = 1
+      target = .init(
+        locality: .remote, paneContentID: target.paneContentID, cwdSource: .sshRemote,
+        path: "/project", remoteConnectionGeneration: target.remoteConnectionGeneration,
+        remoteCapabilitySessionID: target.remoteCapabilitySessionID, remoteSession: nil,
+        remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+    }
+
+    func useFallbackRoot(_ path: String) {
+      registry.sshRemoteFallbackCWDs[target.paneContentID] = .init(
+        authority: "example.com", path: path, trust: .reported)
       target = .init(
         locality: .remote, paneContentID: target.paneContentID, cwdSource: .sshRemote,
         path: "/project", remoteConnectionGeneration: target.remoteConnectionGeneration,

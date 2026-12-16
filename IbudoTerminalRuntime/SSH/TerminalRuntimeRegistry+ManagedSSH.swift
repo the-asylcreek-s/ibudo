@@ -73,7 +73,8 @@ extension TerminalRuntimeRegistry {
       processGeneration: generation, launchIdentity: request.launchIdentity,
       managedResource: request.resource)
     sshRemoteCWDBindings[request.paneContentID] = binding
-    let capability = UUID(uuidString: request.resource.generation)
+    let capability =
+      UUID(uuidString: request.resource.generation)
       .map { SSHCapabilityConnectionGeneration(id: $0) } ?? SSHCapabilityConnectionGeneration()
     sshRemoteCapabilityGenerations[request.paneContentID] = capability
     applySSHRemoteCapabilitySnapshot(
@@ -161,11 +162,9 @@ extension TerminalRuntimeRegistry {
     let fallbackChanged = sshRemoteFallbackCWDs[paneContentID] != fallback
     sshRemoteFallbackCWDs[paneContentID] = fallback
     let cwdChanged = sshRemoteCWDSnapshots[paneContentID] != cwd
-    if cwdChanged {
-      sshRemoteCWDTransitionRevisions[paneContentID, default: 0] &+= 1
-      sshRemoteCWDSnapshots[paneContentID] = cwd
-    }
+    sshRemoteCWDSnapshots[paneContentID] = cwd
     if cwdChanged || fallbackChanged {
+      sshRemoteCWDTransitionRevisions[paneContentID, default: 0] &+= 1
       sshRemoteCWDTransitionHandler?(paneContentID, cwd, fallback)
     }
   }
