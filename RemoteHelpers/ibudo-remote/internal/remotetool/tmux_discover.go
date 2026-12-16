@@ -125,6 +125,7 @@ type tmuxBinding struct {
 	route    tmuxRoute
 	tty      string
 	instance string
+	binary   string // the client's tmux, which runs the watch
 
 	gone atomic.Bool // the Service dropped the entry; set from the entry's closeFn, so it cannot lock
 
@@ -148,6 +149,7 @@ func (b *tmuxBinding) apply(state tmuxwatch.State) {
 		b.teardownLocked()
 		return
 	}
+	b.followSessionLocked(r.Tmux.SessionID)
 	defer b.observeLocked(state)
 	if b.gone.Swap(false) {
 		b.regID, b.last = "", nil
@@ -179,6 +181,22 @@ func (b *tmuxBinding) apply(state tmuxwatch.State) {
 	}
 	b.regID, b.last = reg.RegistrationID, fingerprint
 	b.d.s.notifyTmuxPane(anchor.pane(b.tty), true)
+}
+
+// followSessionLocked moves the binding's watch to the session its client now shows, after a
+// switch-client: notifications and pane commands come only from the watched session. It waits
+// until resolve has handed over the first watch, so no watch is ever dropped. Requires b.mu.
+func (b *tmuxBinding) followSessionLocked(session string) {
+	if session == b.route.session || b.release == nil {
+		return
+	}
+	b.withdrawLocked()
+	b.d.router.remove(b)
+	previous := b.release
+	b.route.session = session
+	b.d.router.add(b)
+	b.release = b.d.hub.Watch(b.route.key, session, b.binary)
+	previous()
 }
 
 func (b *tmuxBinding) teardown() {
@@ -326,7 +344,7 @@ func (d *tmuxDiscoverer) resolve(ctx context.Context, gen uint64, id foreground.
 	if err != nil {
 		return
 	}
-	b := &tmuxBinding{d: d, member: member, tty: client.tty, instance: d.instance,
+	b := &tmuxBinding{d: d, member: member, tty: client.tty, instance: d.instance, binary: client.binary,
 		route: tmuxRoute{tmuxwatch.ServerKey{Socket: client.socket, PID: client.serverPID}, client.session}}
 	d.mu.Lock()
 	if !d.current(gen) {

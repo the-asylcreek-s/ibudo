@@ -365,3 +365,20 @@ func TestForegroundTmuxAmbiguousIdentityRegistersNothing(t *testing.T) {
 		t.Fatal("registered a client that could not be identified")
 	}
 }
+
+func TestSwitchClientMovesTheWatchToTheNewSession(t *testing.T) {
+	t.Parallel()
+	s, lab := discoveryFixture(t)
+	lab.Tmux("new-session", "-d", "-s", "other", "sleep 300")
+	main, other := lab.SessionID("main"), lab.SessionID("other")
+	client := lab.Attach("main")
+	s.Foreground().Update(tmuxIdentity(t, client))
+	waitRegistration(t, s, func(r Registration) bool { return r.Tmux != nil && r.Tmux.SessionID == main })
+
+	lab.Tmux("switch-client", "-c", client.TTY, "-t", "other")
+	waitRegistration(t, s, func(r Registration) bool { return r.Tmux != nil && r.Tmux.SessionID == other })
+	eventually(t, "the control client follows to the new session", func() bool {
+		rows := strings.Split(lab.Tmux("list-clients", "-F", "#{client_control_mode} #{session_id}"), "\n")
+		return slices.Contains(rows, "1 "+other) && !slices.Contains(rows, "1 "+main)
+	})
+}
