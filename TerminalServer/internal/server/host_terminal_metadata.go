@@ -14,6 +14,17 @@ type terminalMetadata struct {
 	Title string `json:"title,omitempty"`
 }
 
+// publishTerminalMetadata records the terminal's latest metadata. Callers race to publish, but
+// each reads the latest value under publishMu, so the last record is never stale.
+func (s *server) publishTerminalMetadata(t *terminal) {
+	t.publishMu.Lock()
+	defer t.publishMu.Unlock()
+	t.mu.Lock()
+	report := t.metadata
+	t.mu.Unlock()
+	s.recordTerminalMetadata(t, report)
+}
+
 func (s *server) recordTerminalMetadata(t *terminal, report terminalMetadata) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -24,6 +24,11 @@ extension TerminalRuntimeRegistry {
     sshRemoteCWDSnapshots[paneContentID]
   }
 
+  /// The kernel directory of the shell in front of the pane, when it is not the reporting shell.
+  public func sshRemoteFallbackCWD(for paneContentID: PaneContentID) -> RemoteLocation? {
+    sshRemoteFallbackCWDs[paneContentID]
+  }
+
   internal func endSSHRemoteCapability(for paneContentID: PaneContentID) {
     if sshRemoteCapabilityGenerations[paneContentID] != nil {
       recordRemoteToolDiagnosticTrace(
@@ -70,6 +75,7 @@ extension TerminalRuntimeRegistry {
   internal func clearSSHRemoteCWD(for paneContentID: PaneContentID) {
     let hadSnapshot = sshRemoteCWDSnapshots[paneContentID] != nil
     sshRemoteCWDSnapshots[paneContentID] = nil
+    sshRemoteFallbackCWDs[paneContentID] = nil
     sshRemoteCWDTransitionRevisions[paneContentID] = nil
     sshRemoteCWDTransitionHandler?(paneContentID, nil)
     if hadSnapshot {

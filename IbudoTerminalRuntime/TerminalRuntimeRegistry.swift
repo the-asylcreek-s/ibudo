@@ -40,6 +40,7 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolTransitionHandler:
     (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
+  internal var sshRemoteFallbackCWDs: [PaneContentID: RemoteLocation] = [:]
   internal var sshRemoteCWDTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolDiagnosticHistory = RemoteToolDiagnosticHistory()
   internal var entries: [PaneContentID: Entry] = [:]

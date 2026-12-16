@@ -153,3 +153,15 @@ extension SSHPaneLaunchIdentity {
     }
   }
 }
+
+extension RemoteLocation {
+  /// The directory the helper read from the kernel for the shell in front, or nil when the helper
+  /// named none or the path is not an absolute, printable path of at most 4096 bytes.
+  public init?(helperFallbackPath path: String?, launchIdentity: SSHPaneLaunchIdentity) {
+    guard let path, path.hasPrefix("/"),
+      path.utf8.count <= SSHRemoteCWDReportInput.maximumPathBytes,
+      !path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+    else { return nil }
+    self.init(authority: launchIdentity.remoteCWDAuthority, path: path, trust: .reported)
+  }
+}

@@ -231,4 +231,27 @@ struct SSHTerminalPaneContractSwiftPMTests {
     #expect(context.effectiveRemoteCWD == nil)
     #expect(!encoded.contains("requestedRemoteCWD"))
   }
+
+  @Test
+  func helperFallbackCWDWinsOverReportedAndRequestedAndIsNeverEncoded() throws {
+    let identity = SSHPaneLaunchIdentity.testProfile(address: "prod")
+    var context = SSHTerminalPaneContext(
+      launchIdentity: identity,
+      requestedRemoteCWD: RemoteLocation(authority: "prod", path: "/requested", trust: .requested),
+      reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/reported", trust: .reported)
+    )
+    #expect(context.effectiveRemoteCWD?.path == "/reported")
+
+    context.fallbackRemoteCWD = RemoteLocation(helperFallbackPath: "/subshell", launchIdentity: identity)
+    #expect(context.effectiveRemoteCWD?.path == "/subshell")
+    #expect(context.trustedReportedRemoteCWD?.path == "/subshell")
+    #expect(context.effectiveRemoteCWD?.authority == "prod")
+    #expect(!String(decoding: try JSONEncoder().encode(context), as: UTF8.self).contains("subshell"))
+
+    context.fallbackRemoteCWD = nil
+    #expect(context.effectiveRemoteCWD?.path == "/reported")
+
+    context.fallbackRemoteCWD = RemoteLocation(authority: "prod", path: "/untrusted", trust: .untrusted)
+    #expect(context.effectiveRemoteCWD?.path == "/reported")
+  }
 }

@@ -13,6 +13,8 @@ import (
 	"ibudo-remote/hosttools"
 	"ibudo-remote/procinfo"
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // foregroundProbe observes one terminal's foreground job when something suggests it changed.
@@ -95,9 +97,12 @@ func ttyForegroundGroup(master *os.File) int {
 // localForegroundRun reads the foreground job from this machine's kernel. The pane's own
 // process is reported like any other job, so a pane that runs tmux or nvim directly (a launch
 // command, or `exec tmux`) is found too; discoverers ignore a job without their tool in it.
-func localForegroundRun(master *os.File, tools *hosttools.Session) func() {
+//
+// It also settles the pane's kernel-CWD fallback, for a pane whose shell in front reports no
+// directory of its own.
+func (s *server) localForegroundRun(t *terminal, tools *hosttools.Session) func() {
 	return func() {
-		pgid := ttyForegroundGroup(master)
+		pgid := ttyForegroundGroup(t.master)
 		if pgid <= 0 {
 			return
 		}
@@ -108,7 +113,34 @@ func localForegroundRun(master *os.File, tools *hosttools.Session) func() {
 		if identity, err := foreground.Identify(leader); err == nil {
 			tools.ObserveForeground(identity)
 		}
+		s.applyKernelCWD(t, leader)
 	}
+}
+
+// applyKernelCWD asks the kernel for the directory of the shell in front when that shell is not
+// the pane's reporting shell, and publishes it as the pane's directory until the next report. An
+// OSC 7 that lands while the kernel is read wins: the generation it bumps no longer matches.
+func (s *server) applyKernelCWD(t *terminal, leader procinfo.Info) {
+	t.mu.Lock()
+	if t.emu == nil || t.exited {
+		t.mu.Unlock()
+		return
+	}
+	generation, reports := t.cwdGeneration, t.emu.PWDReport() != ""
+	t.mu.Unlock()
+	fallback := foreground.SystemCWDKernel().KernelCWD(leader, t.pid, reports)
+	t.mu.Lock()
+	if t.emu == nil || t.exited || t.cwdGeneration != generation || t.fallbackCWD == fallback {
+		t.mu.Unlock()
+		return
+	}
+	t.fallbackCWD = fallback
+	t.metadata.CWD = fallback
+	if fallback == "" {
+		t.metadata.CWD = t.emu.PWDReport()
+	}
+	t.mu.Unlock()
+	s.publishTerminalMetadata(t)
 }
 
 const sshForegroundTimeout = 2 * time.Second
@@ -137,10 +169,33 @@ func (s *server) sshForegroundRun(ref managedTerminalReference) func() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), sshForegroundTimeout)
 		defer cancel()
-		// The helper acts on the answer itself; the reply is not needed here.
-		if _, err := primary.Foreground(ctx, locator); errors.Is(err, sshclient.ErrRequestBudget) {
+		// The helper tells its tool discoverers itself; the reply carries the kernel-CWD fallback.
+		process, err := primary.Foreground(ctx, locator)
+		if errors.Is(err, sshclient.ErrRequestBudget) {
 			primary.Close()
 		}
+		if err == nil {
+			s.setSSHFallbackCWD(ref, helper, process.CWD)
+		}
+	}
+}
+
+// setSSHFallbackCWD publishes the helper's fallback on the connection's helper snapshot. The
+// helper decides; a value that is not an absolute, printable path is treated as none.
+func (s *server) setSSHFallbackCWD(ref managedTerminalReference, helper *sshHelperSession, cwd string) {
+	if !foreground.ValidCWD(cwd) {
+		cwd = ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.sshConnections[ref.ConnectionID]
+	if c == nil || c.helper != helper || c.snapshot.Resource.Generation != ref.Generation ||
+		c.snapshot.Helper == nil || c.snapshot.Helper.State != "ready" || c.snapshot.Helper.FallbackCWD == cwd {
+		return
+	}
+	c.snapshot.Helper.FallbackCWD = cwd
+	if s.host != nil {
+		s.host.invalidate(hostapi.DomainSSHConnections)
 	}
 }
 
