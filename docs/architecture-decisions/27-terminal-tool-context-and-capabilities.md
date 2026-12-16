@@ -1,6 +1,11 @@
 # Terminal Tool Context And Capabilities
 
-Status: agreed.
+> **Partially superseded:** [ADR 37](37-server-discovered-terminal-tools.md) supersedes
+> plugin-first Neovim awareness, plugin trust and registration, and tmux helper or
+> plugin delivery. The cwd priority order, pane-scoped capabilities, and SSH
+> remote-cwd separation still stand.
+
+Status: agreed, with plugin-based discovery and registration superseded by ADR 37.
 
 This ADR extends `06-terminal-shell-integration.md`, `07-ssh-architecture.md`, `12-keymaps-and-shortcut-routing-architecture.md`, `25-leader-key-shortcut-sequences.md`, and `26-user-managed-workspaces.md`.
 

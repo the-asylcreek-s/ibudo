@@ -30,3 +30,4 @@ This index links to the individual architecture decision records agreed during t
 - [User-Managed Workspaces](architecture-decisions/26-user-managed-workspaces.md)
 - [Terminal Tool Context And Capabilities](architecture-decisions/27-terminal-tool-context-and-capabilities.md)
 - [Tool-Owned Navigation And Local Integration Endpoint](architecture-decisions/28-tool-pane-navigation-and-local-integration-endpoint.md)
+- [Server-Discovered Terminal Tools](architecture-decisions/37-server-discovered-terminal-tools.md)
