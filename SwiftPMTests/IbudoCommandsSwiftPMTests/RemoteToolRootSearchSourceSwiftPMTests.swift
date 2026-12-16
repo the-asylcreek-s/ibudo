@@ -138,7 +138,7 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
       endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
     let initial = source.rows(context: context(targets: [], files: ["/repo/main.swift"]))
     let reconnected = source.rows(
-      context: context(targets: [], files: ["/repo/main.swift"], registrationID: "new"))
+      context: context(targets: [], files: ["/repo/main.swift"], registrationIDs: ["new"]))
     let otherHost = RemoteToolRootSearchSource(
       endpoint: .ssh(try SSHPaneLaunchIdentity(profile: other))
     )
@@ -146,6 +146,16 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
     #expect(initial.first?.id == reconnected.first?.id)
     #expect(initial.first?.usageID == reconnected.first?.usageID)
     #expect(initial.first?.usageID != otherHost.first?.usageID)
+  }
+
+  @Test func aFileOpenInTwoNeovimsGetsOneRow() {
+    let rows = RemoteToolRootSearchSource().rows(
+      context: context(
+        targets: [], files: ["/repo/a.txt", "/repo/b.txt"], registrationIDs: ["first", "second"]))
+    #expect(rows.map(\.title) == ["a.txt", "b.txt"])
+    #expect(
+      rows.compactMap { $0.primaryAction.payload?["registration_id"] }
+        == [.string("first"), .string("first")])
   }
 
   private static func indexedRows(_ paths: [String], root: String) throws -> [RootSearchRow] {
@@ -160,27 +170,29 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
 
   private func context(
     targets: [RemoteTmuxTarget], files: [String]? = nil,
-    registrationID: String = "opaque-registration"
+    registrationIDs: [String] = ["opaque-registration"]
   ) -> RootSearchContext {
     let now = Date()
     let address = RemoteToolSessionAddress(
       remoteCapabilitySessionID: "PRIVATE_ENDPOINT_SESSION",
       paneContentID: "pane", connectionGeneration: "PRIVATE_ENDPOINT_CONNECTION")
-    let registration = RemoteToolRegistration(
-      address: RemoteToolContextAddress(
-        session: address,
-        toolKind: files == nil ? .tmux : .nvim, toolInstanceID: "PRIVATE_ENDPOINT_INSTANCE",
-        toolGeneration: 1),
-      registrationID: registrationID, registrationGeneration: 1,
-      capabilityID: "PRIVATE_ENDPOINT_CAPABILITY",
-      tmux: files == nil
-        ? RemoteTmuxIdentity(
-          serverID: "PRIVATE_ENDPOINT_SERVER", sessionID: "$1", windowID: "@1", paneID: "%1",
-          targets: targets) : nil,
-      capabilities: files == nil ? ["tmux.select"] : ["nvim.open"],
-      currentFile: files?.first, buffers: files ?? [])
+    let registrations = registrationIDs.map { registrationID in
+      RemoteToolRegistration(
+        address: RemoteToolContextAddress(
+          session: address,
+          toolKind: files == nil ? .tmux : .nvim, toolInstanceID: "PRIVATE_ENDPOINT_INSTANCE",
+          toolGeneration: 1),
+        registrationID: registrationID, registrationGeneration: 1,
+        capabilityID: "PRIVATE_ENDPOINT_CAPABILITY",
+        tmux: files == nil
+          ? RemoteTmuxIdentity(
+            serverID: "PRIVATE_ENDPOINT_SERVER", sessionID: "$1", windowID: "@1", paneID: "%1",
+            targets: targets) : nil,
+        capabilities: files == nil ? ["tmux.select"] : ["nvim.open"],
+        currentFile: files?.first, buffers: files ?? [])
+    }
     let snapshot = RemoteToolProviderSnapshot(
-      address: address, revision: 1, registrations: [registration], receivedAt: now)
+      address: address, revision: 1, registrations: registrations, receivedAt: now)
     let resolved = ResolvedTerminalContextSnapshot(
       workspaceID: "workspace", workspaceTabID: "tab",
       paneContentID: "pane", paneKind: .sshTerminal, resolvedAt: now, remoteTools: snapshot,
