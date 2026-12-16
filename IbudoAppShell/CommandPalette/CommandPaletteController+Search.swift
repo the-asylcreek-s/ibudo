@@ -158,7 +158,8 @@ extension CommandPaletteController {
     let start = clock.now
     // The provider includes retained enrichment; the controller never merges prior-query rows.
     let ready = searchRows(query)
-    searchState.isSearching = searchState.searchRowsAsync != nil && !query.normalized.isEmpty
+    searchState.isSearching =
+      searchState.searchRowsAsync != nil && !query.normalized.isEmpty && expectsSlowSearchSource()
     let deferEmptyReadyDuringSourceRefresh =
       retaining && query.normalized.isEmpty && searchState.searchRowsAsync != nil && ready.isEmpty
       && !flatRows.isEmpty

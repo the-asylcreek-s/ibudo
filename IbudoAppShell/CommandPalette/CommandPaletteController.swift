@@ -101,6 +101,8 @@ public final class CommandPaletteController {
   @ObservationIgnored let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
   @ObservationIgnored let searchState: CommandPaletteSearchState
   @ObservationIgnored public var hasPendingSearchSource: @MainActor () -> Bool = { false }
+  /// Whether a typed query can wait on a slow source; when false the first publication is final.
+  @ObservationIgnored public var expectsSlowSearchSource: @MainActor () -> Bool = { true }
   /// What the palette can search right now; decides which scope rows appear.
   @ObservationIgnored public var scopeFacts: @MainActor () -> PaletteScopeFacts = { .init() }
   /// Called when a scope opens (non-nil) or closes (nil), so the host can load its data.

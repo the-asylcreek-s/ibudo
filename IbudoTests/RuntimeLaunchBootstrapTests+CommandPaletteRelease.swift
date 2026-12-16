@@ -366,6 +366,30 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertGreaterThan(palette.searchRowsRevision, revision)
   }
 
+  func testLocalRootQueryPublishesOneAsyncPhaseAndIsNotSearching() async throws {
+    let slowPublications = LockedCounter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: { line in
+        if line.contains("\"name\":\"palette.search.publication\""),
+          line.contains("\"search.result\":\"published\""),
+          !line.contains("\"search.phase\":\"ready\"")
+        {
+          slowPublications.increment()
+        }
+      }),
+      copyToPasteboard: { _ in })
+    let palette = runtime.commandPaletteController
+    palette.open(context: runtime.currentActionContext())
+    palette.updateQuery("zzzz-nonexistent-action")
+    XCTAssertFalse(palette.renderModel.isSearching)
+    await palette.waitForPendingSearchForTesting()
+
+    XCTAssertEqual(slowPublications.value, 1)
+  }
+
   func testPaletteQueryOnAMissingRootSettlesInsteadOfLoopingScans() async throws {
     let searches = LockedCounter()
     let missing = "/ibudo-missing-root-\(UUID().uuidString)"

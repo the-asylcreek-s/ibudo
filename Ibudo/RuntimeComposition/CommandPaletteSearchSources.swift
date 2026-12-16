@@ -69,7 +69,7 @@ final class CommandPaletteSearchSources {
   }
   static func enrich(
     git: @escaping @Sendable () async throws -> GitBranchSearchSnapshot?,
-    files: @escaping @Sendable () async throws -> CommandPaletteFileSearchResult,
+    files: (@Sendable () async throws -> CommandPaletteFileSearchResult)?,
     receive: @MainActor (CommandPaletteSourceCompletion) async -> Bool
   ) async {
     await withTaskGroup(of: CommandPaletteSourceCompletion.self) { group in
@@ -83,15 +83,17 @@ final class CommandPaletteSearchSources {
           return .cancelled("git")
         } catch { return .failed("git") }
       }
-      group.addTask {
-        let start = ContinuousClock().now
-        do {
-          let result = try await files()
-          try Task.checkCancellation()
-          return .files(result, elapsed(since: start))
-        } catch is CancellationError {
-          return .cancelled("files")
-        } catch { return .failed("files") }
+      if let files {
+        group.addTask {
+          let start = ContinuousClock().now
+          do {
+            let result = try await files()
+            try Task.checkCancellation()
+            return .files(result, elapsed(since: start))
+          } catch is CancellationError {
+            return .cancelled("files")
+          } catch { return .failed("files") }
+        }
       }
       for await completion in group {
         if !(await receive(completion)) { group.cancelAll() }

@@ -76,6 +76,7 @@ extension CommandRoutingLaunchBootstrap {
       delayMilliseconds: (dependencies.inputs.core.configuration?.config ?? .defaults).keymap
         .paletteNumberHintDelayMilliseconds)
     controller.hasPendingSearchSource = builder.hasPendingFileIndex
+    controller.expectsSlowSearchSource = builder.expectsSlowSearchSource
     dependencies.foundation.controllerReference.controller = controller
     dependencies.foundation.usageScoreCache.onScoresChanged = { [weak controller] in
       controller?.refreshResultsIfOpen()

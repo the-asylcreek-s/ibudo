@@ -39,6 +39,24 @@ extension CommandPaletteControllerTests {
     XCTAssertFalse(controller.hasPendingSearch)
   }
 
+  func testQueryDoesNotShowSearchingWhenNoSlowSourceIsExpected() async {
+    let search = ProgressivePaletteTestSearch()
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] }, searchRowsAsync: search.run,
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      recordUsage: { _ in })
+    controller.expectsSlowSearchSource = { false }
+    controller.open(context: ActionContextSnapshot())
+    controller.updateQuery("unmatched")
+
+    XCTAssertFalse(controller.renderModel.isSearching)
+    XCTAssertNotEqual(controller.renderModel.emptyResultsMessage, "Searching…")
+    let started = await search.waitForRequests(1)
+    XCTAssertTrue(started)
+    search.finishAll()
+    await controller.waitForPendingSearchForTesting()
+  }
+
   func testClearingQueryRestoresReadyRowsBeforeEnrichmentAndClickDispatches() async {
     let search = ProgressivePaletteTestSearch()
     let recent = Self.row(actionID: "test.recent")

@@ -396,6 +396,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     isSSHFileSearchContext(context) ? nil : context.workspaceTab?.id
   }
 
+  /// Typing can only wait on a file or forwarded search; the git phase answers from its cache.
+  func expectsSlowSearchSource() -> Bool {
+    scopeSearchesFiles || inputs.runtimeReference.runtime?.workspaceServices.isLocal == false
+  }
+
   func hasPendingFileIndex() -> Bool {
     guard scopeSearchesFiles,
       inputs.runtimeReference.runtime?.workspaceServices.isLocal != false,
@@ -506,14 +511,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       return model?.rootIdentity == fileSnapshot?.root
         && model?.mirrorRevision == fileSnapshot?.revision
     }
+    let searchFiles: @Sendable () async throws -> CommandPaletteFileSearchResult = {
+      if searchesSSH { return await searchSSHFiles(query, context: captured) }
+      return try await CommandPaletteFileSearchResult(
+        rows: CommandPaletteRootSearchEvaluator().fileRows(snapshot))
+    }
     await CommandPaletteSearchSources.enrich(
       git: { try await branchCache.snapshot(for: branchInput) },
-      files: {
-        guard searchesFiles else { return CommandPaletteFileSearchResult() }
-        if searchesSSH { return await searchSSHFiles(query, context: captured) }
-        return try await CommandPaletteFileSearchResult(
-          rows: CommandPaletteRootSearchEvaluator().fileRows(snapshot))
-      }
+      files: searchesFiles ? searchFiles : nil
     ) { completion in
       @MainActor func discard() {
         outcome = "discarded"
