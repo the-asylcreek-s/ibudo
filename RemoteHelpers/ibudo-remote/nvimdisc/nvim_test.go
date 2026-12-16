@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -589,4 +590,86 @@ func TestTwoDiscoverersOnOneEditorEachStayCurrent(t *testing.T) {
 	eventually(t, "B's registration to go", func() bool { return len(nvimRegistrations(sB)) == 0 })
 	e.type_(t, ":edit c.txt\r")
 	waitRegistration(t, sA, "A still follows edits", hasBuffers(l.file("a.txt"), l.file("b.txt"), l.file("c.txt")))
+}
+
+func TestEditorRequestsReachTheForwarderWithTheEntrysIdentity(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	e := l.startNvim(t, "a.txt")
+	s, d := attached(t)
+	forwarded := make(chan remotetool.Request, 2)
+	forward := func(r remotetool.Request) (any, error) { forwarded <- r; return nil, nil }
+	s.SetCommentForwarder(forward)
+	s.SetOpenForwarder(forward)
+	d.Foreground(identityOf(t, e.leader))
+	reg := waitRegistration(t, s, "the registration", hasBuffers(l.file("a.txt")))
+
+	call := func(method, arg string) []any {
+		result, _ := lua(t, e, "return { pcall(vim.rpcrequest, vim.g.ibudo_channel, '"+method+"', "+arg+") }").([]any)
+		return result
+	}
+	comment := "{ comment_id = 'c1', path = '" + l.file("a.txt") + "', start_line = 1, end_line = 2, selected_text = 'a', comment_text = 'note' }"
+	if got := call("ibudo.comment", comment); len(got) != 2 || got[0] != true {
+		t.Fatalf("comment reply %v", got)
+	}
+	r := <-forwarded
+	if r.Method != remotetool.CommentMethod || r.RegistrationID != reg.RegistrationID || r.Address != reg.Address || r.CapabilityID != reg.CapabilityID || r.Sequence != 1 ||
+		r.Comment == nil || r.Comment.CommentID != "c1" || r.Comment.StartLine != 1 || r.Comment.EndLine != 2 || r.Comment.CommentText != "note" {
+		t.Fatalf("forwarded %+v %+v", r, r.Comment)
+	}
+	if got := call("ibudo.open_in_ibudo", "'"+l.file("a.txt")+"'"); len(got) != 2 || got[0] != true {
+		t.Fatalf("open reply %v", got)
+	}
+	if r := <-forwarded; r.Method != remotetool.OpenInIbudoMethod || r.Sequence != 2 || r.AbsoluteRemotePath != l.file("a.txt") {
+		t.Fatalf("forwarded %+v", r)
+	}
+	// A path that is not one of the editor's buffers is refused with its code.
+	got := call("ibudo.open_in_ibudo", "'"+l.file("b.txt")+"'")
+	if len(got) != 2 || got[0] != false || !strings.Contains(got[1].(string), "stale_tool_context") {
+		t.Fatalf("unbuffered path reply %v", got)
+	}
+	if len(forwarded) != 0 {
+		t.Fatal("refused request was forwarded")
+	}
+}
+
+func TestEditorRequestsBeforeRegistrationAreNotAttached(t *testing.T) {
+	t.Parallel()
+	e := &editor{}
+	for _, method := range []string{commentMethod, openMethod} {
+		if _, err := e.onRequest(method, []any{"/x"}); err == nil || err.Error() != "not_attached" {
+			t.Fatalf("%s: %v, want not_attached", method, err)
+		}
+	}
+}
+
+func TestCommentArgumentsAreCheckedStrictly(t *testing.T) {
+	t.Parallel()
+	good := map[string]any{"comment_id": "c", "path": "/p", "start_line": int64(1), "end_line": int64(3), "selected_text": "s", "comment_text": "t"}
+	if c, ok := commentFrom([]any{good}); !ok || c.StartLine != 1 || c.EndLine != 3 || c.Path != "/p" {
+		t.Fatalf("good comment: %+v %v", c, ok)
+	}
+	for name, mutate := range map[string]func(map[string]any){
+		"missing key":   func(m map[string]any) { delete(m, "comment_text") },
+		"string number": func(m map[string]any) { m["start_line"] = "1" },
+		"float number":  func(m map[string]any) { m["end_line"] = 3.0 },
+		"negative":      func(m map[string]any) { m["start_line"] = int64(-1) },
+		"huge":          func(m map[string]any) { m["end_line"] = int64(1) << 40 },
+		"number text":   func(m map[string]any) { m["comment_text"] = int64(5) },
+	} {
+		m := map[string]any{}
+		for k, v := range good {
+			m[k] = v
+		}
+		mutate(m)
+		if _, ok := commentFrom([]any{m}); ok {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if _, ok := commentFrom([]any{good, good}); ok {
+		t.Error("two arguments accepted")
+	}
+	if _, ok := commentFrom([]any{"text"}); ok {
+		t.Error("non-map accepted")
+	}
 }

@@ -67,7 +67,13 @@ type Configuration struct {
 	Method  string         `json:"method"`
 	Address SessionAddress `json:"address"`
 	Channel string         `json:"channel"`
+	// ToolDiscovery false asks the helper not to look for unconfigured tools; absent means on.
+	ToolDiscovery *bool `json:"toolDiscovery,omitempty"`
 }
+
+// DiscoveryEnabled reports whether the helper should discover unconfigured tools.
+func (c Configuration) DiscoveryEnabled() bool { return c.ToolDiscovery == nil || *c.ToolDiscovery }
+
 type Comment struct {
 	CommentID    string `json:"comment_id"`
 	Path         string `json:"path"`

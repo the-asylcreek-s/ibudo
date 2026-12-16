@@ -69,7 +69,7 @@ func (s *Session) notifyChange() {
 	}
 }
 
-func Start(home, helper string, debug, dual bool, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
+func Start(home, helper string, debug, dual, discovery bool, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -100,14 +100,14 @@ func Start(home, helper string, debug, dual bool, terminalID, epoch string, forw
 		RemoteCapabilitySessionID: rand.Text(),
 		PaneContentID:             terminalID,
 		ConnectionGeneration:      epoch,
-	}, forwardEditorRequest); err != nil {
+	}, forwardEditorRequest, discovery); err != nil {
 		session.Close()
 		return nil, err
 	}
 	return session, nil
 }
 
-func (s *Session) listen(config string, address remotetool.SessionAddress, forwardEditorRequest EditorRequestForwarder) error {
+func (s *Session) listen(config string, address remotetool.SessionAddress, forwardEditorRequest EditorRequestForwarder, discovery bool) error {
 	channel, err := remotecwd.ParseChannel(s.channel)
 	if err != nil {
 		return err
@@ -137,8 +137,10 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, forwa
 		s.service.SetCommentForwarder(forward)
 		s.service.SetOpenForwarder(forward)
 	}
-	s.service.Foreground().Add(remotetool.NewTmuxDiscoverer(s.service, remotetool.SharedTmuxHub()))
-	s.service.Foreground().Add(nvimdisc.New(s.service))
+	if discovery {
+		s.service.Foreground().Add(remotetool.NewTmuxDiscoverer(s.service, remotetool.SharedTmuxHub()))
+		s.service.Foreground().Add(nvimdisc.New(s.service))
+	}
 	go s.accept()
 	return nil
 }

@@ -47,6 +47,7 @@ struct TerminalConfigRuntimeBridge {
         whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default,
         newPanePosition: configuration?.config.terminal.newPanePosition ?? .default,
         newTabPosition: configuration?.config.terminal.newTabPosition ?? .default,
+        toolDiscovery: configuration?.config.terminal.toolDiscovery ?? true,
         controlSocketPath: controlSocketPath)
     else { throw ServerServiceError.invalidResponse }
     return policy

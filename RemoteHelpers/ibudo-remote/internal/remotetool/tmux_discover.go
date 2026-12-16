@@ -88,6 +88,14 @@ func (r *tmuxRouter) notification(key tmuxwatch.ServerKey, session, pane, title,
 	}
 }
 
+func (r *tmuxRouter) commandFinished(key tmuxwatch.ServerKey, session, pane string, state tmuxwatch.State) {
+	for _, o := range r.observing() {
+		if o.CommandFinished != nil {
+			o.CommandFinished(key, session, pane, state)
+		}
+	}
+}
+
 func (r *tmuxRouter) stopped(key tmuxwatch.ServerKey, session string) {
 	for _, o := range r.observing() {
 		if o.Stopped != nil {
@@ -116,7 +124,7 @@ var tmuxRouters sync.Map // *tmuxwatch.Hub -> *tmuxRouter
 // NewTmuxHub returns a hub whose events reach the discoverers made with NewTmuxDiscoverer.
 func NewTmuxHub() *tmuxwatch.Hub {
 	router := &tmuxRouter{routes: map[tmuxRoute]map[*tmuxBinding]struct{}{}}
-	hub := tmuxwatch.NewHub(tmuxwatch.Events{State: router.state, Ready: router.ready, Notification: router.notification, Stopped: router.stopped})
+	hub := tmuxwatch.NewHub(tmuxwatch.Events{State: router.state, Ready: router.ready, Notification: router.notification, CommandFinished: router.commandFinished, Stopped: router.stopped})
 	tmuxRouters.Store(hub, router)
 	return hub
 }

@@ -17,7 +17,7 @@ func TestStartInstallsCommentForwarder(t *testing.T) {
 	rejection := errors.New("owner_rejected")
 	var owner *Session
 	var received Request
-	session, err := Start(home, "/helper", false, true, "pane", "epoch", func(s *Session, request Request) (any, error) {
+	session, err := Start(home, "/helper", false, true, true, "pane", "epoch", func(s *Session, request Request) (any, error) {
 		owner, received = s, request
 		return nil, rejection
 	})

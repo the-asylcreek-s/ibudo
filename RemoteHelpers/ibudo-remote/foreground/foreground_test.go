@@ -123,3 +123,30 @@ func TestIdentifyGoneGroupIsError(t *testing.T) {
 		t.Fatal("want error for a group with no members")
 	}
 }
+
+func TestAddReplaysTheCurrentJobOnlyWhenThereIsOne(t *testing.T) {
+	t.Parallel()
+	var tracker Tracker
+	early := &recorder{}
+	tracker.Add(early)
+	if len(early.got) != 0 {
+		t.Fatalf("replayed with no job: %v", early.got)
+	}
+	tracker.Update(job(10, "a"))
+	late := &recorder{}
+	tracker.Add(late)
+	if len(late.got) != 1 || late.got[0].PGID != 10 {
+		t.Fatalf("late discoverer got %v, want the running job", late.got)
+	}
+	tracker.Update(job(10, "a")) // unchanged: nobody is called again
+	tracker.Update(job(11, "b"))
+	if len(early.got) != 2 || len(late.got) != 2 || late.got[1].PGID != 11 {
+		t.Fatalf("early %v late %v", early.got, late.got)
+	}
+	tracker.Update(Identity{})
+	again := &recorder{}
+	tracker.Add(again)
+	if len(again.got) != 0 {
+		t.Fatalf("replayed a cleared job: %v", again.got)
+	}
+}

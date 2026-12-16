@@ -485,6 +485,13 @@ The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
 and defaults as their attach counterparts.
 The supported exit values are `new_terminal` and `close_workspace_tab`.
 
+The optional `toolDiscovery` is a boolean. `false` stops the server finding
+unconfigured nvim and tmux from a pane's foreground job, for local terminals
+and managed SSH sessions that start afterwards; the old plugin and its
+registrations are unaffected. Omitted means `true`. For SSH the server sends
+`"toolDiscovery": false` in `control.configure_remote_tools` only when it is
+`false`, and the helper then never adds its discoverers.
+
 The optional `appearance` is the owner Mac's resolved theme: `colors`
 (foreground/background required, cursor-color optional, RGB hex), `palette`
 (string indices to RGB hex), `cursorStyle` (`bar`, `block` or `underline`) and
@@ -565,7 +572,12 @@ counter with the server identity to detect a reset even if `session.bootstrap`
 repopulates the layout before the next read. A read with `{}` omits lineage.
 
 Session reads may include a `terminalMetadata` object keyed by pane ID. For ordinary
-terminals it contains optional `cwd` and `title` fields. For managed SSH terminals
+terminals it contains optional `cwd`, `title` and `commandsFinished` fields.
+`commandsFinished` is an unsigned counter of the commands (OSC `133;D`, wherever
+a shell integration prints it) that tmux panes shown in the terminal finished,
+counted once each for the lifetime of the terminal; a viewer treats a higher
+value than it last saw as "a command finished". It is omitted until the first
+one. Local terminals only. For managed SSH terminals
 it contains only `title`. The last SSH title survives reconnects until a new one
 arrives and is cleared when the pane is removed. Accepted PTY reports live in the
 terminal ledger and are independent of the layout snapshot and revision.

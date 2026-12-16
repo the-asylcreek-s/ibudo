@@ -506,6 +506,19 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(payload?["newTabPosition"] as? String == "after_current")
   }
 
+  @Test func testOwnerPolicyPublishesToolDiscovery() throws {
+    let configuration = EffectiveTerminalConfiguration(
+      contents: "", fingerprint: "tool-discovery-policy", layerNames: ["ibudo_toml"])
+    func published(_ policy: TerminalOwnerLaunchPolicy?) throws -> Bool? {
+      let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(try #require(policy)))
+      return (payload as? [String: Any])?["toolDiscovery"] as? Bool
+    }
+    #expect(try published(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+      for: configuration, whenLastPaneExits: .default)) == true)
+    #expect(try published(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+      for: configuration, whenLastPaneExits: .default, toolDiscovery: false)) == false)
+  }
+
   @Test func testOwnerPolicyPublishesResolvedAppearance() throws {
     let configuration = EffectiveTerminalConfiguration(
       contents: "background = #102030\npalette = 1=#123456\ncursor-style = bar\n",

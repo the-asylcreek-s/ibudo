@@ -29,7 +29,7 @@ type tmuxStream struct {
 func (s *server) observeTmux() {
 	s.tmuxNotifications.once.Do(func() {
 		hosttools.ObserveTmux(hosttools.TmuxObserver{
-			State: s.tmuxState, Notification: s.tmuxNotification, Stopped: s.tmuxStopped,
+			State: s.tmuxState, Notification: s.tmuxNotification, CommandFinished: s.tmuxCommandFinished, Stopped: s.tmuxStopped,
 		})
 	})
 }
@@ -104,6 +104,19 @@ func (s *server) tmuxNotification(server tmuxwatch.ServerKey, session, pane, tit
 			"tmux_pane_id": pane,
 			"active":       route.active,
 		})
+	}
+}
+
+// tmuxCommandFinished counts a finished command for the terminal that owns the pane, by the same
+// route as a notification.
+func (s *server) tmuxCommandFinished(server tmuxwatch.ServerKey, session, pane string, state tmuxwatch.State) {
+	n := &s.tmuxNotifications
+	n.mu.Lock()
+	route := n.route(server, session, pane, state)
+	n.mu.Unlock()
+	if route.owner != nil {
+		// The counter lives under s.mu, which a hub callback must not take (see tmuxNotifications).
+		go s.recordCommandFinished(route.owner)
 	}
 }
 

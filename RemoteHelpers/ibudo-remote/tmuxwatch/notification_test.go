@@ -11,6 +11,9 @@ import (
 
 type note struct{ pane, title, body string }
 
+// finishedPane marks a command-finished event in a noteRecorder's ordered list.
+const finishedTitle = "\x00finished"
+
 // noteRecorder keeps the notifications a hub reports, each with how many clients its state listed.
 type noteRecorder struct {
 	recorder
@@ -26,6 +29,11 @@ func (n *noteRecorder) events() Events {
 		}
 		n.notesMu.Lock()
 		n.notes = append(n.notes, note{pane, title, body})
+		n.notesMu.Unlock()
+	}
+	ev.CommandFinished = func(_ ServerKey, _ string, pane string, _ State) {
+		n.notesMu.Lock()
+		n.notes = append(n.notes, note{pane, finishedTitle, ""})
 		n.notesMu.Unlock()
 	}
 	return ev
@@ -60,13 +68,18 @@ func TestReadReportsNotificationsPerPane(t *testing.T) {
 		`%output %0 \134`,
 		`%output %0 \033Ptmux;\033\033]9;Wrapped\007\033\134`,
 		`%extended-output %0 12 : \033]9;Extended\007`,
+		`%output %0 \033]133;D;0\007`,
+		"%begin 1 3 0",
+		`%output %0 \033]133;D\007`,
+		"%end 1 3 0",
+		`%output %1 \033]133;A\007\033]133;D\007`,
 		`%output nonsense \033]9;bad pane\007`,
 		"%exit",
 		`%output %0 \033]9;after exit\007`,
 		"",
 	}, "\n")
 	st.read(strings.NewReader(input))
-	want := []note{{"%0", "", "first"}, {"%1", "", "Other pane"}, {"%0", "Build", "done"}, {"%0", "", "Wrapped"}, {"%0", "", "Extended"}}
+	want := []note{{"%0", "", "first"}, {"%1", "", "Other pane"}, {"%0", "Build", "done"}, {"%0", "", "Wrapped"}, {"%0", "", "Extended"}, {"%0", finishedTitle, ""}, {"%1", finishedTitle, ""}}
 	if got := rec.all(); !slices.Equal(got, want) {
 		t.Fatalf("notifications %v, want %v", got, want)
 	}
@@ -148,5 +161,25 @@ func TestNotificationOfNewPaneWaitsForSnapshot(t *testing.T) {
 	want := []note{{"%1", "", "new pane"}, {"%0", "", "known pane"}, {"%0", "", "later"}}
 	if got := rec.all(); !slices.Equal(got, want) {
 		t.Fatalf("notifications %v, want %v", got, want)
+	}
+}
+
+// A real tmux pane printing OSC 133;D reports one finished command, and only the output outside a
+// command reply counts.
+func TestRealPaneCommandFinishedReportedOnce(t *testing.T) {
+	t.Parallel()
+	rec := &noteRecorder{}
+	lab := tmuxtest.New(t)
+	lab.Attach("main")
+	hub := NewHub(rec.events())
+	key, session := ServerKey{Socket: lab.Socket, PID: lab.ServerPID()}, lab.SessionID("main")
+	release := hub.Watch(key, session, lab.Bin)
+	defer release()
+	rec.waitState(t, "first state", func(State) bool { return true })
+	lab.Tmux("new-window", "-d", `printf '\033]133;A\007\033]133;D;0\007\033]9;marker\007'; sleep 300`)
+	eventually(t, "the marker", func() bool { return len(rec.all()) >= 2 })
+	got := rec.all()
+	if len(got) != 2 || got[0].title != finishedTitle || got[1].body != "marker" {
+		t.Fatalf("events %v, want one finished command then the marker", got)
 	}
 }

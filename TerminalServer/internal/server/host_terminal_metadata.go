@@ -12,6 +12,26 @@ import (
 type terminalMetadata struct {
 	CWD   string `json:"cwd,omitempty"`
 	Title string `json:"title,omitempty"`
+	// CommandsFinished counts the commands a tmux pane in this terminal finished (OSC 133;D), for
+	// as long as the terminal lives. Only the server writes it; a PTY report never does.
+	CommandsFinished uint64 `json:"commandsFinished,omitempty"`
+}
+
+// recordCommandFinished counts one finished command of a tmux pane shown in the local terminal t.
+func (s *server) recordCommandFinished(t *terminal) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.terminals[t.id] != t || t.managed != nil {
+		return
+	}
+	if s.terminalMetadata == nil {
+		s.terminalMetadata = make(map[string]terminalMetadata)
+	}
+	metadata := s.terminalMetadata[t.id]
+	metadata.CommandsFinished++
+	s.terminalMetadata[t.id] = metadata
+	s.markMetadataDirtyLocked()
+	s.invalidateMetadataLocked()
 }
 
 // publishTerminalMetadata records the terminal's latest metadata. Callers race to publish, but

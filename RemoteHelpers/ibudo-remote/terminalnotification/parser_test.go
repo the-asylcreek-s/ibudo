@@ -47,3 +47,16 @@ func BenchmarkConsumePlainOutput(b *testing.B) {
 		parser.Consume(chunk, func(string, string) {})
 	}
 }
+
+func TestTmuxParserReportsCommandFinishedAcrossChunksAndPassthrough(t *testing.T) {
+	stream := []byte("\x1b]133;A\x07$ ls\x1b]133;C\x07out\x1b]133;D;0\x07\x1b]133;D\x1b\\\x1bPtmux;\x1b\x1b]133;D;2\x07\x1b\\\x1b]133;Dx\x07")
+	for i := 0; i <= len(stream); i++ {
+		finished := 0
+		parser := NewTmuxParser(func() { finished++ })
+		parser.Consume(stream[:i], func(string, string) {})
+		parser.Consume(stream[i:], func(string, string) {})
+		if finished != 3 {
+			t.Fatalf("split at %d: %d command-finished marks, want 3", i, finished)
+		}
+	}
+}

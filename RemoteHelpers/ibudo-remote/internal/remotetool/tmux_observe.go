@@ -17,6 +17,8 @@ import (
 type TmuxObserver struct {
 	State        func(key tmuxwatch.ServerKey, session string, state tmuxwatch.State)
 	Notification func(key tmuxwatch.ServerKey, session, pane, title, body string, state tmuxwatch.State)
+	// CommandFinished comes for each OSC 133;D a pane of a watched session printed.
+	CommandFinished func(key tmuxwatch.ServerKey, session, pane string, state tmuxwatch.State)
 	// Stopped comes when a watched session's control client has ended; State comes again if it restarts.
 	Stopped func(key tmuxwatch.ServerKey, session string)
 }

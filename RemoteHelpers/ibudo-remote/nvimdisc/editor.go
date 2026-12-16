@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ibudo-remote/internal/remotetool"
@@ -54,8 +55,8 @@ type editor struct {
 	target  target
 	tui     int
 	client  *nvimrpc.Client
-	regID   string
-	changed chan struct{} // capacity 1: Neovim said something changed, pull again
+	regID   atomic.Pointer[string] // set once RegisterOwned returns; requests before that are refused
+	changed chan struct{}          // capacity 1: Neovim said something changed, pull again
 	stop    chan struct{}
 
 	stopOnce    sync.Once
@@ -84,8 +85,8 @@ func (e *editor) stopped() bool {
 func (e *editor) release() {
 	e.releaseOnce.Do(func() {
 		e.shutdown()
-		if e.regID != "" {
-			e.d.s.Unregister(e.regID)
+		if id := e.regID.Load(); id != nil {
+			e.d.s.Unregister(*id)
 		}
 		e.d.mu.Lock()
 		if e.d.cur == e {
@@ -111,6 +112,7 @@ func (d *Discoverer) attach(t target) *editor {
 			e.poke()
 		}
 	})
+	client.SetOnRequest(e.onRequest)
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
 	defer cancel()
 	request, err := e.setup(ctx)
@@ -132,7 +134,7 @@ func (d *Discoverer) attach(t target) *editor {
 		client.Close()
 		return nil
 	}
-	e.regID = reg.RegistrationID
+	e.regID.Store(&reg.RegistrationID)
 	go e.run()
 	return e
 }
@@ -171,7 +173,7 @@ func (e *editor) run() {
 			request, err := e.pull(ctx)
 			cancel()
 			if err == nil {
-				_ = e.d.s.UpdateOwned(e.regID, request)
+				_ = e.d.s.UpdateOwned(*e.regID.Load(), request)
 			}
 		}
 	}

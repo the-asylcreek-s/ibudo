@@ -27,10 +27,19 @@ type Parser struct {
 	// A tmux control stream can also contain OSC wrapped in tmux passthrough.
 	passthrough    *Parser
 	dcsPrefixBytes int
+
+	// commandFinished, when set, runs for each OSC 133;D (the shell's command-finished mark).
+	commandFinished func()
 }
 
-// NewTmuxParser unwraps tmux passthrough. A zero-value Parser reads plain OSC.
-func NewTmuxParser() *Parser { return &Parser{passthrough: &Parser{}} }
+// NewTmuxParser unwraps tmux passthrough. A zero-value Parser reads plain OSC. commandFinished,
+// if not nil, runs once per OSC 133;D found, in order with the notifications.
+func NewTmuxParser(commandFinished func()) *Parser {
+	return &Parser{commandFinished: commandFinished, passthrough: &Parser{commandFinished: commandFinished}}
+}
+
+// reset drops a half-read passthrough sequence and keeps what the parser was built with.
+func (p *Parser) reset() { *p = Parser{commandFinished: p.commandFinished} }
 
 func (p *Parser) Idle() bool { return p.mode == notificationGround }
 
@@ -91,10 +100,10 @@ func (p *Parser) Consume(data []byte, emit func(title, body string)) {
 				p.passthrough.Consume([]byte{b}, emit)
 			case '\\':
 				p.mode = notificationGround
-				*p.passthrough = Parser{}
+				p.passthrough.reset()
 			default:
 				p.mode = notificationString
-				*p.passthrough = Parser{}
+				p.passthrough.reset()
 			}
 		case notificationString:
 			if b == 0x1b {
@@ -139,6 +148,10 @@ func (p *Parser) finish(emit func(title, body string)) {
 	}
 	command, value, _ := strings.Cut(string(payload), ";")
 	switch command {
+	case "133":
+		if mark, _, _ := strings.Cut(value, ";"); mark == "D" && p.commandFinished != nil {
+			p.commandFinished()
+		}
 	case "9":
 		first, _, _ := strings.Cut(value, ";")
 		if value != "" && first != "4" {

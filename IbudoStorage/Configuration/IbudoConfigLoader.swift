@@ -219,6 +219,9 @@ public struct IbudoConfigLoader {
       config.terminal.newTabPosition = try enumValue(
         value, key: "terminal.new_tab_position", type: NewItemPosition.self)
     },
+    "terminal.tool_discovery": { value, config in
+      config.terminal.toolDiscovery = try bool(value, key: "terminal.tool_discovery")
+    },
     "keymap.leader": { value, config in
       config.keymap.leader = try shortcut(value, key: "keymap.leader")
     },
