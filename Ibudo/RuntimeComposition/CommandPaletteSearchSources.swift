@@ -49,12 +49,13 @@ final class CommandPaletteSearchSources {
     branchSearch = (snapshot, input)
   }
 
-  /// The last search's branch candidates, only while the repository's accepted branches are
-  /// still the ones they were prepared from; typing re-filters them before the git phase answers.
+  /// The last search's branch candidates while the repository is the same, so typing re-filters
+  /// them and a branch refresh keeps their row IDs (and the selection) until the git phase answers.
+  /// Rows are materialized against live branch state, so a deleted branch shows disabled until then.
   func branchCandidates(for input: CommandPaletteGitBranchInput?) -> [RootSearchRow] {
-    guard let branchSearch,
-      CommandPaletteGitBranchInput.searchIsCurrent(branchSearch.input, input)
-    else { return [] }
+    guard let branchSearch, branchSearch.input?.repositoryID == input?.repositoryID else {
+      return []
+    }
     return branchSearch.snapshot?.candidates ?? []
   }
 

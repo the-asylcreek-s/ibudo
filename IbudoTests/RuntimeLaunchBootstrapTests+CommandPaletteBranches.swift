@@ -309,6 +309,45 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(palette.flatRows.filter { $0.kind == .gitBranch }.map(\.title), ["topic"])
   }
 
+  func testBranchStatusTickKeepsTheOpenBranchActionList() async throws {
+    let repository = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repository) }
+    let repoRoot = canonicalPath(repository)
+    let initialModel = try paletteBranchModel(repoRoot: repoRoot, branchName: "topic")
+    let committedModel = try paletteBranchModel(
+      repoRoot: repoRoot, branchName: "topic", acceptedAt: 2, aheadCount: 1)
+    let refreshModel = PaletteBranchRefreshModelBox(initialModel)
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repoRoot,
+      gitRepositoryCacheLookup: { root in
+        root == GitRepositoryID(root: repoRoot) ? initialModel : nil
+      },
+      gitRepositoryRefresh: { request in
+        paletteBranchOutcome(request: request, model: refreshModel.current())
+      }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let palette = runtime.commandPaletteController
+    palette.open(context: runtime.currentActionContext())
+    palette.updateQuery("topic")
+    await palette.waitForPendingSearchForTesting()
+    palette.openActionList()
+    XCTAssertEqual(palette.actionListRow?.title, "topic")
+    let revision = try focusedGitModel(in: runtime).branchPaletteRevision
+
+    // A commit moves the branch status; the same branch rows stay until the git phase answers.
+    refreshModel.replace(with: committedModel)
+    try await focusedGitModel(in: runtime).refreshSnapshot(
+      kind: .automatic, operationID: nil, slices: [.branch])
+    XCTAssertGreaterThan(try focusedGitModel(in: runtime).branchPaletteRevision, revision)
+    await Task.yield()
+    await Task.yield()
+    await palette.waitForPendingSearchForTesting()
+
+    XCTAssertTrue(palette.isActionListOpen)
+    XCTAssertEqual(palette.actionListRow?.title, "topic")
+  }
+
   func testCommandPaletteRejectsCapturedBranchRowsAfterSameRepoGenerationReturns() async throws {
     let firstRepository = try makeGitRepository()
     let secondRepository = try makeGitRepository()
@@ -451,12 +490,13 @@ private func paletteBranchModel(
   repoRoot: String,
   branchName: String,
   workingTree: GitWorkingTreeSnapshot = GitWorkingTreeSnapshot(),
-  acceptedAt: TimeInterval = 1
+  acceptedAt: TimeInterval = 1,
+  aheadCount: Int = 0
 ) throws -> GitRepositoryStoreModel {
   let snapshot = GitRepositorySnapshot(
     repositoryID: GitRepositoryID(root: repoRoot),
     displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
-    branch: GitBranchSnapshot(currentName: "main"),
+    branch: GitBranchSnapshot(currentName: "main", aheadCount: aheadCount),
     branches: [
       GitBranchEntry(
         fullRefName: "refs/heads/main",

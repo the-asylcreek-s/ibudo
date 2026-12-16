@@ -339,9 +339,9 @@ extension RuntimeLaunchBootstrapTests {
     await runtime.reconcileFileTreeRuntimes()
     runtime.fileSearchRuntimeStore.requestIndex(tabID: tabID)
     let model = try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: tabID))
-    for _ in 0..<100 {
+    for _ in 0..<200 {
       if case .ready = model.status { break }
-      try await Task.sleep(for: .milliseconds(10))
+      try await Task.sleep(for: .milliseconds(5))
     }
     let identity = try XCTUnwrap(model.rootIdentity)
     let palette = runtime.commandPaletteController

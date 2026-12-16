@@ -807,10 +807,14 @@ private final class CwdRefreshGate {
   }
 
   func waitUntilWaiting(count: Int) async {
-    while waiters.count < count { try? await Task.sleep(for: .milliseconds(2)) }
+    for _ in 0..<1_000 where waiters.count < count {
+      try? await Task.sleep(for: .milliseconds(2))
+    }
+    XCTAssertGreaterThanOrEqual(waiters.count, count, "cwd refreshes never started")
   }
 
   func releaseOldest(_ context: ActionContextSnapshot) {
+    guard !waiters.isEmpty else { return XCTFail("no cwd refresh is waiting") }
     waiters.removeFirst().resume(returning: context)
   }
 }

@@ -398,7 +398,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     isSSHFileSearchContext(context) ? nil : context.workspaceTab?.id
   }
 
-  /// Typing can only wait on a file or forwarded search; the git phase answers from its cache.
+  /// Typing can only wait on a file or forwarded search; branch rows come from the last git phase.
   func expectsSlowSearchSource() -> Bool {
     scopeSearchesFiles || inputs.runtimeReference.runtime?.workspaceServices.isLocal == false
   }

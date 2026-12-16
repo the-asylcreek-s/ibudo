@@ -153,11 +153,12 @@ extension CommandRoutingLaunchBootstrap {
       name: "palette.open", category: .action, attributes: contextAttributes(for: context))
     runOnMainActor {
       guard let controller = inputs.controllerReference.controller else { return }
+      let previousSession = controller.searchSessionID
       controller.open(context: context, scope: scope)
-      guard preflight else { return }
+      let session = controller.searchSessionID
+      guard preflight, session != previousSession else { return }
       // The palette opens at once; the resolved cwd swaps in if it arrives while this session is open.
       let owner = inputs.workspaceServicesIdentity()
-      let session = controller.searchSessionID
       Task { @MainActor in
         let refreshed = await inputs.cwdSensitiveContext(context)
         guard inputs.workspaceServicesIdentity() == owner, controller.isOpen,
