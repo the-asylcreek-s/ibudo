@@ -61,6 +61,7 @@ final class ForwardedWorkspacePanels {
   private let sshService: ServerSSHService
   private let profileBackend: ServerSSHProfileActionBackend
   private var profileObservation: SSHProfileRuntimeViewObservation?
+  private var paletteProfileObservation: SSHProfileRuntimeObservation?
   private var active = false
   private(set) var generation = 0
   @TaskLocal private static var actionOrigin: PresentationOrigin?
@@ -112,6 +113,16 @@ final class ForwardedWorkspacePanels {
       profileObservation = nil
       profileState.invalidatePresentation()
     }
+  }
+
+  /// The open palette ranks again when the owner's snippets or profiles change. A hidden graph
+  /// has no palette to refresh.
+  func bindPalette(refresh: @escaping @MainActor () -> Void) {
+    let refreshWhenDisplayed: @MainActor () -> Void = { [weak self] in
+      if self?.graph?.isDisplayed == true { refresh() }
+    }
+    snippets.didChange = refreshWhenDisplayed
+    paletteProfileObservation = profiles.addObserver(for: [.databaseSnapshot], refreshWhenDisplayed)
   }
 
   func supports(_ methods: Set<String>) -> Bool {

@@ -64,6 +64,9 @@ actor OwnerPaneService: ServerServiceTransport {
   private var exitCode: Int?
   private var missingReconnectProfile = false
 
+  private var profileName = "Fixture owner"
+  func renameProfile(_ name: String) { profileName = name }
+
   func setMissingReconnectProfile(_ missing: Bool) { missingReconnectProfile = missing }
 
   /// After a server restart a pane's connection is lost but still names the epoch that created it.
@@ -496,7 +499,7 @@ actor OwnerPaneService: ServerServiceTransport {
 
   private func fixtureProfile() throws -> SSHProfile {
     try SSHProfile(
-      id: Self.profileID, profileRevision: 1, displayName: "Fixture owner",
+      id: Self.profileID, profileRevision: 1, displayName: profileName,
       address: "fixture.invalid", createdAt: Date(), updatedAt: Date(),
       lastLaunchAttemptAt: lastLaunchAttemptAt)
   }

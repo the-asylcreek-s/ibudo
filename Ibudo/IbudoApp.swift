@@ -874,12 +874,6 @@ struct IbudoApp: App {
           guard let palette = runtime?.commandPaletteController, palette.isOpen else { return }
           palette.close()
         }
-        .onChange(of: forwardedPanels?.snippets.snippets) {
-          runtime?.commandPaletteController.refreshResultsIfOpen()
-        }
-        .onChange(of: forwardedPanels?.profiles.snapshot) {
-          runtime?.commandPaletteController.refreshResultsIfOpen()
-        }
         .onChange(of: runtime?.commandPaletteController.isOpen) { _, isOpen in
           guard isOpen == false, let runtime, runtime.remoteServers.activeGraph != nil else {
             return
