@@ -237,7 +237,7 @@ func (s *server) saveLedger() error {
 		return nil
 	}
 	s.persist.version++
-	if err := s.writeLedger(s.persist.version, s.ledgerSnapshotLocked()); err != nil {
+	if err := s.writeLedger(s.ledgerPath(), s.persist.version, s.ledgerSnapshotLocked()); err != nil {
 		return err
 	}
 	s.persist.dirty = false
@@ -270,9 +270,9 @@ func (s *server) flushMetadataLedger() {
 	}
 	s.persist.dirty = false
 	s.persist.version++
-	version, data := s.persist.version, s.ledgerSnapshotLocked()
+	path, version, data := s.ledgerPath(), s.persist.version, s.ledgerSnapshotLocked()
 	s.mu.Unlock()
-	if err := s.writeLedger(version, data); err != nil {
+	if err := s.writeLedger(path, version, data); err != nil {
 		log.Printf("terminal metadata ledger write failed: %v", err)
 		s.mu.Lock()
 		// The next report or lifecycle write retries.
@@ -319,7 +319,7 @@ func (s *server) metadataInvalidateWindowEnded() {
 
 // writeLedger replaces the file with data unless a newer version is already on
 // disk.
-func (s *server) writeLedger(version uint64, data []byte) error {
+func (s *server) writeLedger(path string, version uint64, data []byte) error {
 	s.persist.writeMu.Lock()
 	defer s.persist.writeMu.Unlock()
 	if version < s.persist.written {
@@ -328,7 +328,7 @@ func (s *server) writeLedger(version uint64, data []byte) error {
 	if s.persist.writeHook != nil {
 		s.persist.writeHook()
 	}
-	if err := s.replaceLedgerFile(data); err != nil {
+	if err := replaceLedgerFile(path, data); err != nil {
 		return err
 	}
 	s.persist.written = version
@@ -336,8 +336,8 @@ func (s *server) writeLedger(version uint64, data []byte) error {
 	return nil
 }
 
-func (s *server) replaceLedgerFile(data []byte) error {
-	temp := s.ledgerPath() + ".tmp"
+func replaceLedgerFile(path string, data []byte) error {
+	temp := path + ".tmp"
 	file, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
@@ -353,7 +353,7 @@ func (s *server) replaceLedgerFile(data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(temp, s.ledgerPath())
+	return os.Rename(temp, path)
 }
 
 // Read every pane before pruning. An unavailable database cannot establish that

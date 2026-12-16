@@ -148,7 +148,7 @@ func TestStaleMetadataSnapshotNeverReplacesNewerLifecycleState(t *testing.T) {
 	s.mu.Unlock()
 	writes := s.persist.flushes.Load()
 
-	if err := s.writeLedger(staleVersion, stale); err != nil {
+	if err := s.writeLedger(s.ledgerPath(), staleVersion, stale); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := ledgerEntries(t, s)["t2"]; !ok {
