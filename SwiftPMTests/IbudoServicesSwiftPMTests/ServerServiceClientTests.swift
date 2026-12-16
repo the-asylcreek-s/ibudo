@@ -115,8 +115,37 @@ final class ServerServiceClientTests: XCTestCase {
         inspectWaitPayload: {
           XCTAssertNil($0["toolsAfter"])
           XCTAssertNil($0["toolsTerminalID"])
+          XCTAssertNil($0["toolsTerminals"])
         }, change: { $0["result"] = [:] })
     ).waitForChanges(after: cursor, domains: [.session])
+  }
+
+  func testToolsTerminalsWaitEncodesTargetsAndDecodesChangedTerminals() async throws {
+    let cursor = ServerChangeCursor(
+      identity: ServerIdentity(serverID: "installation", epoch: "process"), revision: 3)
+    let targets = [ServerToolsWaitTarget(terminalID: "ssh-a", after: 7)]
+    let changed = try await ServerServiceClient(
+      transport: Stub(
+        inspectWaitPayload: { payload in
+          XCTAssertEqual(payload["domains"] as? [String], ["tools"])
+          let sent = payload["toolsTerminals"] as? [[String: Any]]
+          XCTAssertEqual(sent?.count, 1)
+          XCTAssertEqual(sent?.first?["terminalID"] as? String, "ssh-a")
+          XCTAssertEqual(sent?.first?["after"] as? UInt64, 7)
+          XCTAssertNil(payload["toolsAfter"])
+          XCTAssertNil(payload["toolsTerminalID"])
+        },
+        change: { $0["result"] = ["toolsTerminalIDs": ["a"]] })
+    ).waitForToolsChange(after: cursor, terminals: targets)
+    XCTAssertEqual(changed.toolsTerminalIDs, ["a"])
+    let timeout = try await ServerServiceClient(
+      transport: Stub(change: { $0["result"] = ["toolsTerminalIDs": [String]()] })
+    ).waitForToolsChange(after: cursor, terminals: targets)
+    XCTAssertEqual(timeout.toolsTerminalIDs, [])
+    let oldServer = try await ServerServiceClient(
+      transport: Stub(change: { $0["result"] = [:] })
+    ).waitForToolsChange(after: cursor, terminals: targets)
+    XCTAssertNil(oldServer.toolsTerminalIDs)
   }
 
   func testFilteredWaitEncodesDomainNames() async throws {

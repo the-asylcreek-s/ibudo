@@ -37,6 +37,9 @@ final class ManagedSSHConnectionRuntime {
   private var connections: [Attempt: ServerSSHConnectionSnapshot] = [:]
   private var owner: ServerIdentity?
   private var observation: Task<Void, Never>?
+  private var listingCursor: ServerChangeCursor?
+  private var toolsWatch: Task<Void, Never>?
+  private var watchedTools: [String: UInt64] = [:]
   private var reconnecting: Set<PaneContentID> = []
 
   init(
@@ -79,7 +82,7 @@ final class ManagedSSHConnectionRuntime {
   func rowsChanged() {
     // Before the first listing there is nothing to attach to; the listing reconciles every viewer.
     guard owner != nil else { return }
-    for paneID in Array(viewers.keys) { reconcile(paneID, refreshToolsWhenUnchanged: false) }
+    for paneID in Array(viewers.keys) { reconcile(paneID, refreshUnwatched: false) }
   }
 
   /// Whether `reconnect` would run now for a pane this runtime views; only viewers are rebound afterwards.
@@ -126,6 +129,8 @@ final class ManagedSSHConnectionRuntime {
           // A transport failure is not a process transition. Re-establish the observation.
           guard self?.isActive() == true else {
             self?.observation = nil
+            self?.toolsWatch?.cancel()
+            self?.toolsWatch = nil
             return
           }
           try? await Task.sleep(for: Self.retryDelayForTesting ?? backoff.nextDelay())
@@ -136,14 +141,15 @@ final class ManagedSSHConnectionRuntime {
 
   private func apply(_ listing: ServerServiceResult<[ServerSSHConnectionSnapshot]>) {
     owner = listing.cursor.identity
+    listingCursor = listing.cursor
     connections = [:]
     for snapshot in listing.value where !snapshot.closed {
       connections[Attempt(snapshot.resource)] = snapshot
     }
-    for paneID in Array(viewers.keys) { reconcile(paneID, refreshToolsWhenUnchanged: true) }
+    for paneID in Array(viewers.keys) { reconcile(paneID, refreshUnwatched: true) }
   }
 
-  private func reconcile(_ paneID: PaneContentID, refreshToolsWhenUnchanged: Bool = true) {
+  private func reconcile(_ paneID: PaneContentID, refreshUnwatched: Bool = true) {
     guard let owner, let viewer = viewers[paneID],
       let pane = currentPane(paneID), let context = pane.sshTerminalContext,
       let workspace = workspaceStore().workspace(containingPaneContentID: paneID),
@@ -187,9 +193,92 @@ final class ManagedSSHConnectionRuntime {
     }
     registry.applyManagedSSHConnection(snapshot, for: paneID)
     if changed { publish(paneID, tabID: tabID) }
-    if snapshot.helper?.state == "ready", refreshToolsWhenUnchanged || changed {
-      Task { await registry.refreshManagedSSHTools(for: paneID) }
+    // A watched pane is refreshed by its tools wait; a listing only reads one that has no cursor yet.
+    if snapshot.helper?.state == "ready",
+      changed || (refreshUnwatched && registry.managedSSHToolsTarget(for: paneID) == nil)
+    {
+      Task {
+        _ = await registry.refreshManagedSSHTools(for: paneID)
+        syncToolsWatch()
+      }
     }
+  }
+
+  /// The owner terminals to wait on, each with the lowest stamp any viewer of it has read.
+  private func toolsTargets() -> [String: UInt64] {
+    var targets: [String: UInt64] = [:]
+    for paneID in viewers.keys {
+      guard let target = registry.managedSSHToolsTarget(for: paneID) else { continue }
+      targets[target.terminalID] = min(targets[target.terminalID] ?? .max, target.after)
+    }
+    return targets
+  }
+
+  /// Parks one wait over every viewer's terminal; a wake reads only the panes whose terminal changed.
+  /// Cursors live in the registry, so restarting the wait cannot lose a change.
+  private func syncToolsWatch() {
+    guard isActive(), listingCursor != nil else { return }
+    let targets = toolsTargets()
+    if toolsWatch != nil, targets == watchedTools { return }
+    toolsWatch?.cancel()
+    toolsWatch = nil
+    watchedTools = targets
+    if targets.isEmpty { return }
+    toolsWatch = Task { [weak self, service] in
+      var backoff = RetryBackoff()
+      var waitCursor = self?.listingCursor
+      while !Task.isCancelled {
+        // No strong self across the parked wait. Nothing suspends between the cancellation check
+        // above and a `toolsWatch = nil` below, so a replaced task never clears its successor.
+        guard let cursor = waitCursor ?? self?.listingCursor, let targets = self?.toolsTargets()
+        else { return }
+        self?.watchedTools = targets
+        guard !targets.isEmpty else {
+          self?.toolsWatch = nil
+          return
+        }
+        do {
+          let reply = try await service.client.waitForToolsChange(
+            after: cursor,
+            terminals: targets.map { ServerToolsWaitTarget(terminalID: $0.key, after: $0.value) })
+          try Task.checkCancellation()
+          // An old server cannot name the terminals; listings keep refreshing its panes.
+          guard let changed = reply.toolsTerminalIDs else {
+            self?.toolsWatch = nil
+            return
+          }
+          waitCursor = reply.cursor
+          if await self?.refreshChangedTools(Set(changed)) ?? false {
+            try? await Task.sleep(for: Self.retryDelayForTesting ?? backoff.nextDelay())
+          } else {
+            backoff.reset()
+          }
+        } catch {
+          if Task.isCancelled { return }
+          // Re-read the latest listing cursor; this also recovers a stale one.
+          waitCursor = nil
+          guard self?.isActive() == true else {
+            self?.toolsWatch = nil
+            return
+          }
+          try? await Task.sleep(for: Self.retryDelayForTesting ?? backoff.nextDelay())
+        }
+      }
+    }
+  }
+
+  /// Whether any read failed.
+  private func refreshChangedTools(_ terminalIDs: Set<String>) async -> Bool {
+    var failed = false
+    for paneID in Array(viewers.keys) {
+      guard let target = registry.managedSSHToolsTarget(for: paneID),
+        terminalIDs.contains(target.terminalID)
+      else { continue }
+      // Unstructured, so a restarted watch cannot cancel a read halfway.
+      let succeeded = await Task { await registry.refreshManagedSSHTools(for: paneID) }.value
+      if !succeeded { failed = true }
+    }
+    return failed
   }
 
   private func currentPane(_ paneID: PaneContentID) -> PaneContentRecord? {
@@ -204,6 +293,10 @@ final class ManagedSSHConnectionRuntime {
   func cancelPreparations() {
     observation?.cancel()
     observation = nil
+    toolsWatch?.cancel()
+    toolsWatch = nil
+    watchedTools = [:]
+    listingCursor = nil
     viewers.removeAll()
     connections.removeAll()
     owner = nil
