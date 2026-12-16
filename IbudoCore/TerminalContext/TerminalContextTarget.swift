@@ -15,7 +15,6 @@ public struct TerminalContextTarget: Codable, Sendable, Equatable {
   public let remoteSession: RemoteToolSessionAddress?
   public let remoteTool: RemoteToolContextAddress?
   public let registrationGeneration: UInt64?
-  public let localToolInstanceID: String?
 
   public func rebindingManagedSSHConnection(to live: Self) -> Self? {
     guard locality == .remote, live.locality == .remote, paneContentID == live.paneContentID,
@@ -26,8 +25,7 @@ public struct TerminalContextTarget: Codable, Sendable, Equatable {
     return Self(
       locality: locality, paneContentID: paneContentID, cwdSource: cwdSource, path: path,
       remoteConnectionGeneration: generation, remoteCapabilitySessionID: sessionID,
-      remoteSession: remoteSession, remoteTool: remoteTool, registrationGeneration: registrationGeneration,
-      localToolInstanceID: localToolInstanceID)
+      remoteSession: remoteSession, remoteTool: remoteTool, registrationGeneration: registrationGeneration)
   }
 }
 
@@ -51,8 +49,7 @@ extension ResolvedTerminalContextSnapshot {
       remoteCapabilitySessionID: remoteCapabilitySessionID,
       remoteSession: selected?.address.session,
       remoteTool: selected?.address,
-      registrationGeneration: selected?.registrationGeneration,
-      localToolInstanceID: paneKind == .terminal ? nvim.instanceID : nil
+      registrationGeneration: selected?.registrationGeneration
     )
   }
 

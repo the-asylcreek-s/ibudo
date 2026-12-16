@@ -147,7 +147,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
       locality: .remote, paneContentID: "other-ssh", cwdSource: remote.cwdSource, path: remote.path,
       remoteConnectionGeneration: remote.remoteConnectionGeneration,
       remoteCapabilitySessionID: remote.remoteCapabilitySessionID, remoteSession: nil,
-      remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+      remoteTool: nil, registrationGeneration: nil)
     differs(other, "another SSH pane")
   }
 
@@ -434,7 +434,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
         locality: .remote, paneContentID: "source", cwdSource: .sshRemote, path: "/remote-only",
         remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
         remoteCapabilitySessionID: helper, remoteSession: nil, remoteTool: nil,
-        registrationGeneration: nil, localToolInstanceID: nil),
+        registrationGeneration: nil),
       launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.invalid"))
   }
 

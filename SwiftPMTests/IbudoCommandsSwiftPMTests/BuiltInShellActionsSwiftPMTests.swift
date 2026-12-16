@@ -91,8 +91,7 @@ struct BuiltInShellActionsSwiftPMTests {
   }
 
   @Test
-  func actionContextFormattingIncludesBoundedTmuxDiagnostics() {
-    let longPath = "/repo/" + String(repeating: "x", count: 400)
+  func actionContextFormattingReportsToolProviderStatus() {
     let context = ActionContextSnapshot(
       deliveryTargetPane: PaneActionContext(
         id: "pane-1",
@@ -105,21 +104,7 @@ struct BuiltInShellActionsSwiftPMTests {
           paneContentID: "pane-1",
           paneKind: .terminal,
           resolvedAt: Date(timeIntervalSince1970: 1),
-          providerStatuses: [.init(kind: .tmux, status: .available)],
-          tmux: TmuxTerminalContextProviderSnapshot(
-            status: .available,
-            activeSessionID: "$1",
-            activeWindowID: "@2",
-            activePaneID: "%3",
-            activePaneCWD: longPath,
-            activePaneCurrentCommand: "zsh",
-            activePanePID: 4321,
-            toolContext: TerminalToolContextSnapshot(
-              providerKind: .tmux,
-              displayName: "tmux",
-              displayDetails: ["tmux_client_identity_unavailable"]
-            )
-          )
+          providerStatuses: [.init(kind: .tmux, status: .available)]
         )
       )
     )
@@ -127,14 +112,6 @@ struct BuiltInShellActionsSwiftPMTests {
     let text = ShellActionContextFormatter.format(context)
 
     expectTrue(text.contains("provider: tmux status=available"))
-    expectFalse(text.contains("active_session=$1"))
-    expectFalse(text.contains("active_window=@2"))
-    expectFalse(text.contains("active_pane=%3"))
-    expectFalse(text.contains("current_command=zsh"))
-    expectFalse(text.contains("pane_pid=4321"))
-    expectFalse(text.contains("diagnostics=tmux_client_identity_unavailable"))
-    expectFalse(text.contains(String(longPath.prefix(TerminalContextProviderDetailLimits.maxStringLength))))
-    expectFalse(text.contains(longPath))
   }
 
   @Test

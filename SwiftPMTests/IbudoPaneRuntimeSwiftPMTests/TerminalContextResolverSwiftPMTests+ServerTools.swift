@@ -12,14 +12,14 @@ extension TerminalContextResolverSwiftPMTests {
     let both = resolveLocal(tools: [tmux, nvim])
     expectEqual(both.localCWD, "/nvim")
     expectEqual(both.cwdSource, .nvimPlugin)
-    expectEqual(both.nvim.status, .available)
-    expectEqual(both.tmux.status, .available)
+    expectEqual(status(.nvimPlugin, in: both), .available)
+    expectEqual(status(.tmux, in: both), .available)
     expectEqual(both.toolContexts.map(\.providerKind), [.nvimPlugin, .tmux])
 
     let tmuxOnly = resolveLocal(tools: [tmux])
     expectEqual(tmuxOnly.localCWD, "/tmux")
     expectEqual(tmuxOnly.cwdSource, .tmuxActivePane)
-    expectEqual(tmuxOnly.nvim.status, .notRegistered)
+    expectEqual(status(.nvimPlugin, in: tmuxOnly), .notRegistered)
 
     let none = resolveLocal(tools: [])
     expectEqual(none.localCWD, "/reported")
@@ -34,7 +34,7 @@ extension TerminalContextResolverSwiftPMTests {
     let missing = resolveLocal(tools: [serverTool(.nvim, cwd: nil), serverTool(.tmux, cwd: nil)])
     expectEqual(missing.localCWD, "/reported")
     expectEqual(missing.cwdSource, .shellReported)
-    expectEqual(missing.nvim.status, .available)
+    expectEqual(status(.nvimPlugin, in: missing), .available)
   }
 
   @Test func expiredServerToolsFallBackToShellAndResolveAsStale() {
@@ -43,8 +43,8 @@ extension TerminalContextResolverSwiftPMTests {
       receivedAt: now.addingTimeInterval(-60))
     let snapshot = resolveLocal(snapshot: expired)
     expectEqual(snapshot.localCWD, "/reported")
-    expectEqual(snapshot.nvim.status, .stale)
-    expectEqual(snapshot.nvim.unavailableReasons, [.staleContext])
+    expectEqual(status(.nvimPlugin, in: snapshot), .stale)
+    expectEqual(snapshot.unavailableReasons, [.staleContext])
   }
 
   @Test func onlyCurrentRegistrationsOfThisPaneCount() {
@@ -53,7 +53,7 @@ extension TerminalContextResolverSwiftPMTests {
     let notCurrent = serverTool(.nvim, cwd: "/gone", isCurrent: false)
     let snapshot = resolveLocal(tools: [notCurrent])
     expectEqual(snapshot.localCWD, "/reported")
-    expectEqual(snapshot.nvim.status, .notRegistered)
+    expectEqual(status(.nvimPlugin, in: snapshot), .notRegistered)
 
     let foreign = RemoteToolProviderSnapshot(
       address: other, revision: 1, registrations: [serverTool(.nvim, cwd: "/foreign", session: other)],
@@ -79,6 +79,12 @@ extension TerminalContextResolverSwiftPMTests {
         session: session, toolKind: kind, toolInstanceID: kind.rawValue, toolGeneration: 1),
       registrationID: "\(kind.rawValue)-registration", registrationGeneration: 1,
       capabilityID: "capability", cwd: cwd, isCurrent: isCurrent)
+  }
+
+  private func status(
+    _ kind: TerminalContextProviderKind, in snapshot: ResolvedTerminalContextSnapshot
+  ) -> TerminalContextProviderStatus? {
+    snapshot.providerStatuses.first { $0.kind == kind }?.status
   }
 
   private func resolveLocal(tools: [RemoteToolRegistration]) -> ResolvedTerminalContextSnapshot {

@@ -79,7 +79,6 @@ type composerSourceTarget struct {
 	RemoteSession              composerJSONObject `json:"remoteSession,omitempty"`
 	RemoteTool                 composerJSONObject `json:"remoteTool,omitempty"`
 	RegistrationGeneration     *uint64            `json:"registrationGeneration,omitempty"`
-	LocalToolInstanceID        *string            `json:"localToolInstanceID,omitempty"`
 }
 
 type composerLineRange struct {

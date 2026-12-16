@@ -258,7 +258,7 @@ final class ServerSSHGitTransportTests: XCTestCase {
       locality: .remote, paneContentID: fixture.receipt.terminalTarget.paneContentID,
       cwdSource: .sshRemote, path: "/project", remoteConnectionGeneration: .init(),
       remoteCapabilitySessionID: "session", remoteSession: nil, remoteTool: nil,
-      registrationGeneration: nil, localToolInstanceID: nil)
+      registrationGeneration: nil)
     let replacement = try XCTUnwrap(
       GitRemoteExecutionReceipt(endpoint: fixture.receipt.endpoint, terminalTarget: target))
     await Task {
@@ -620,7 +620,7 @@ final class ServerSSHGitTransportTests: XCTestCase {
       let target = TerminalContextTarget(
         locality: .remote, paneContentID: "git-test", cwdSource: .sshRemote, path: "/project",
         remoteConnectionGeneration: .init(), remoteCapabilitySessionID: "session",
-        remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+        remoteSession: nil, remoteTool: nil, registrationGeneration: nil)
       receipt = try XCTUnwrap(
         GitRemoteExecutionReceipt(
           endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)), terminalTarget: target))

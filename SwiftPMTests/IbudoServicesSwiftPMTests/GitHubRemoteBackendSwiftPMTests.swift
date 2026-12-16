@@ -188,7 +188,7 @@ import Testing
     let target = TerminalContextTarget(
       locality: .remote, paneContentID: "git-test", cwdSource: .sshRemote,
       path: "/project", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: "session",
-      remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+      remoteSession: nil, remoteTool: nil, registrationGeneration: nil)
     let receipt = try #require(
       GitRemoteExecutionReceipt(endpoint: endpoint, terminalTarget: target))
     return GitHubRemoteBackend(

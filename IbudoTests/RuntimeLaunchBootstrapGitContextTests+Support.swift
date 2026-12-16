@@ -246,14 +246,8 @@ func waitForGitTest(
   }
 }
 
-func localProvider(workingDirectory: String) -> NvimTerminalContextProviderSnapshot {
-  NvimTerminalContextProviderSnapshot(
-    status: .available,
-    workingDirectory: workingDirectory,
-    instanceID: "nvim-test",
-    lastSeenAt: Date(),
-    staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
-  )
+func localProvider(workingDirectory: String) -> LocalToolFixture {
+  LocalToolFixture(workingDirectory: workingDirectory, instanceID: "nvim-test")
 }
 
 @MainActor

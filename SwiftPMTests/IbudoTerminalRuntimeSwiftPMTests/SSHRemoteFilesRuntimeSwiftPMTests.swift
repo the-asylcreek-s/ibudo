@@ -571,8 +571,7 @@ import Testing
       target = TerminalContextTarget(
         locality: .remote, paneContentID: pane, cwdSource: .nvimPlugin, path: "/project",
         remoteConnectionGeneration: generation, remoteCapabilitySessionID: "session",
-        remoteSession: session, remoteTool: tool, registrationGeneration: 1,
-        localToolInstanceID: nil)
+        remoteSession: session, remoteTool: tool, registrationGeneration: 1)
       registry.focusedPaneContentID = pane
       installTool()
     }
@@ -619,7 +618,7 @@ import Testing
         locality: .remote, paneContentID: target.paneContentID, cwdSource: .sshRemote,
         path: "/project", remoteConnectionGeneration: target.remoteConnectionGeneration,
         remoteCapabilitySessionID: target.remoteCapabilitySessionID, remoteSession: nil,
-        remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+        remoteTool: nil, registrationGeneration: nil)
     }
 
     func useFallbackRoot(_ path: String) {
@@ -629,7 +628,7 @@ import Testing
         locality: .remote, paneContentID: target.paneContentID, cwdSource: .sshRemote,
         path: "/project", remoteConnectionGeneration: target.remoteConnectionGeneration,
         remoteCapabilitySessionID: target.remoteCapabilitySessionID, remoteSession: nil,
-        remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+        remoteTool: nil, registrationGeneration: nil)
     }
 
     func useTmuxRoot() {
@@ -640,8 +639,7 @@ import Testing
         locality: .remote, paneContentID: target.paneContentID, cwdSource: .tmuxActivePane,
         path: target.path, remoteConnectionGeneration: target.remoteConnectionGeneration,
         remoteCapabilitySessionID: target.remoteCapabilitySessionID,
-        remoteSession: target.remoteSession, remoteTool: tool, registrationGeneration: 1,
-        localToolInstanceID: nil)
+        remoteSession: target.remoteSession, remoteTool: tool, registrationGeneration: 1)
       installTool()
     }
 

@@ -107,8 +107,7 @@ extension ForwardedFilesOwnershipTests {
         remoteConnectionGeneration: previewTarget.remoteConnectionGeneration,
         remoteCapabilitySessionID: session ?? previewTarget.remoteCapabilitySessionID,
         remoteSession: previewTarget.remoteSession, remoteTool: previewTarget.remoteTool,
-        registrationGeneration: previewTarget.registrationGeneration,
-        localToolInstanceID: previewTarget.localToolInstanceID)
+        registrationGeneration: previewTarget.registrationGeneration)
     }
     for other in [target(session: "other-session"), target(pane: "other-pane")] {
       do {

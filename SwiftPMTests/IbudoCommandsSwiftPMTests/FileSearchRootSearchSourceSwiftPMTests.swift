@@ -93,19 +93,6 @@ struct FileSearchRootSearchSourceSwiftPMTests {
   }
 
   @Test
-  func aLegacyNvimProviderNoLongerMakesNvimThePrimaryAction() throws {
-    let row = try #require(
-      FileSearchRootSearchSource(
-        root: try Self.root(path: "/workspace"),
-        records: [try Self.record(rootPath: "/workspace", path: "/workspace/README.md")]
-      ).rows(context: Self.legacyNvimContext(paneID: "pane-nvim")).first
-    )
-
-    expectEqual(row.primaryAction.actionID, "file_preview.open")
-    #expect(!row.secondaryActions.contains { $0.actionID == "tool.nvim.open_file" })
-  }
-
-  @Test
   func searchableTextIncludesBasenameAndRootRelativePathOnly() throws {
     let rows = FileSearchRootSearchSource(
       root: try Self.root(path: "/qqqzroot"),
@@ -184,36 +171,6 @@ struct FileSearchRootSearchSourceSwiftPMTests {
 
   private static func ids(_ result: RootSearchResult) -> [String] {
     result.sections.flatMap(\.rows).map(\.id)
-  }
-
-  private static func legacyNvimContext(paneID: PaneContentID) -> RootSearchContext {
-    let resolved = ResolvedTerminalContextSnapshot(
-      workspaceID: "workspace-1",
-      workspaceTabID: "tab-1",
-      paneContentID: paneID,
-      paneKind: .terminal,
-      resolvedAt: Date(timeIntervalSince1970: 1),
-      localCWD: "/workspace",
-      cwdSource: .nvimPlugin,
-      nvim: NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/workspace",
-        instanceID: "nvim-1",
-        supportedOpenModes: [.currentWindow, .verticalSplit, .horizontalSplit]
-      )
-    )
-    return RootSearchContext(
-      capturedActionContext: ActionContextSnapshot(
-        lastTerminalLikePane: TerminalLikeActionContext(
-          id: paneID,
-          localCWD: "/workspace",
-          resolvedTerminalContext: resolved
-        ),
-        activePanelMode: .files
-      ),
-      activeContexts: [.fileTreePanel, .terminalPane],
-      paletteOpen: true
-    )
   }
 
   private static func root(path: String) throws -> FileSearchRootIdentity {

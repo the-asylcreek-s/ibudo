@@ -10,10 +10,6 @@ struct ActionDiagnosticsSwiftPMTests {
   @Test func excludesNestedPrivateStringsAndPreservesFocusAndCWDRelations() {
     var resolved = local()
     resolved.toolContexts = [.init(providerKind: .tmux, displayName: sentinel, displayDetails: [sentinel])]
-    resolved.tmux = .init(status: .available, socketPath: sentinel, activePaneCWD: "/" + sentinel,
-                         activePaneCurrentCommand: sentinel)
-    resolved.nvim = .init(status: .available, focusedFilePath: sentinel, instanceID: sentinel,
-                         rpcAddress: sentinel)
     let pane = PaneActionContext(id: PaneContentID(sentinel), index: 0, kind: .terminal,
                                 title: sentinel, localCWD: sentinel, resolvedTerminalContext: resolved)
     let context = ActionContextSnapshot(
@@ -112,7 +108,6 @@ struct ActionDiagnosticsSwiftPMTests {
       remoteTools: .init(address: address, revision: 1,
                          registrations: Array(repeating: registration, count: count), receivedAt: now),
       remoteCWD: .init(authority: sentinel, path: "/" + sentinel, trust: .reported),
-      cwdSource: .nvimPlugin, providerStatuses: [.init(kind: .nvimPlugin, status: .available)],
-      tmux: .init(status: .notApplicable), nvim: .init(status: .notApplicable))
+      cwdSource: .nvimPlugin, providerStatuses: [.init(kind: .nvimPlugin, status: .available)])
   }
 }

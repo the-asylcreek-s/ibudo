@@ -284,13 +284,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
         .selectedTab?.paneContents.first?.terminalContext?.requestedCWD)
 
     runtime.recordToolCWD(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/nvim",
-        instanceID: "nvim-1",
-        lastSeenAt: Date(),
-        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970
-      ),
+      LocalToolFixture(workingDirectory: "/nvim", instanceID: "nvim-1"),
       for: "pane-1"
     )
 

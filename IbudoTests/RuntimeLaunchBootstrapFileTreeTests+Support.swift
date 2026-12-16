@@ -23,14 +23,8 @@ final class FileTreePublicationProbe: Sendable {
 }
 
 extension RuntimeLaunchBootstrapFileTreeTests {
-  nonisolated func localProvider(workingDirectory: String) -> NvimTerminalContextProviderSnapshot {
-    NvimTerminalContextProviderSnapshot(
-      status: .available,
-      workingDirectory: workingDirectory,
-      instanceID: UUID().uuidString,
-      lastSeenAt: Date(),
-      staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
-    )
+  nonisolated func localProvider(workingDirectory: String) -> LocalToolFixture {
+    LocalToolFixture(workingDirectory: workingDirectory, instanceID: UUID().uuidString)
   }
 }
 

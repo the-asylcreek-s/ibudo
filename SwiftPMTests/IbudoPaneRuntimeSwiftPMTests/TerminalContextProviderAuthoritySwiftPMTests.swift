@@ -14,11 +14,7 @@ struct TerminalContextProviderAuthoritySwiftPMTests {
     #expect(store.generation > 0)
     #expect(resolve(store, paneID: "local") == initial)
 
-    store.recordTmuxProvider(tmux(cwd: "/other"), for: "other")
-    store.recordNvimRegistration(
-      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: "/nvim", instanceID: "nvim-1"),
-      for: "other"
-    )
+    store.recordRemoteToolProvider(remote(revision: 1, pane: "other", cwd: "/other"), for: "other")
     store.removeRecordedProviders(for: "other")
     store.recordRemoteToolProvider(nil, for: "remote")
     #expect(resolve(store, paneID: "local") == initial)
@@ -74,13 +70,6 @@ struct TerminalContextProviderAuthoritySwiftPMTests {
     return TerminalContextResolver.resolve(
       pane: pane, workspaceID: "workspace", workspaceTabID: "tab",
       providers: store.snapshot(), now: now
-    )
-  }
-
-  private func tmux(cwd: String) -> TmuxTerminalContextProviderSnapshot {
-    TmuxTerminalContextProviderSnapshot(
-      status: .available, activePaneCWD: cwd, lastSeenAt: now,
-      staleAfter: now.addingTimeInterval(30).timeIntervalSince1970
     )
   }
 

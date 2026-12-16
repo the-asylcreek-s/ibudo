@@ -73,8 +73,6 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
 
     provider.currentFilePath = repo.appendingPathComponent("README.md").path
     provider.bufferFilePaths = [provider.currentFilePath!]
-    provider.supportedOpenModes = [.verticalSplit]
-    provider.toolContext = .init(providerKind: .nvimPlugin, displayName: "Renamed editor")
     runtime.recordToolCWD(provider, for: paneID)
     runtime.workspaceTabStore.recordTerminalProgramTitle("Renamed terminal", for: paneID)
     XCTAssertGreaterThan(
@@ -131,7 +129,6 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
 
     provider.currentFilePath = directory.appendingPathComponent("root.txt").path
     provider.bufferFilePaths = [provider.currentFilePath!]
-    provider.toolContext = .init(providerKind: .nvimPlugin, displayName: "Updated editor")
     runtime.recordToolCWD(provider, for: paneID)
     runtime.workspaceTabStore.recordTerminalProgramTitle("Updated terminal", for: paneID)
     await runtime.reconcileFileTreeRuntimes()
