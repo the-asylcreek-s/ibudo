@@ -315,6 +315,55 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     }
   }
 
+  /// Item usage IDs carry no server, so two servers with the same path or branch would share a score.
+  /// Local rows (nil owner) keep their IDs, so history recorded before servers were told apart still counts.
+  /// Scoping again is a no-op, so rows that were already scoped pass through unchanged.
+  public static func scopedUsageID(_ id: ActionID, toOwner owner: String?) -> ActionID {
+    let prefix = "palette-item:"
+    let ownerComponent = "5:owner"
+    guard let owner, id.rawValue.hasPrefix(prefix),
+      !id.rawValue.hasPrefix(prefix + ownerComponent)
+    else { return id }
+    return ActionID(
+      prefix + ownerComponent + "\(owner.utf8.count):\(owner)" + id.rawValue.dropFirst(prefix.count))
+  }
+
+  /// Whether the ID already names its server, which is what lets a forwarded workspace record it.
+  public static func isOwnerScopedUsageID(_ id: ActionID) -> Bool {
+    id.rawValue.hasPrefix("palette-item:5:owner")
+  }
+
+  public func scopingUsage(toOwner owner: String?) -> RootSearchRow {
+    let scoped = Self.scopedUsageID(usageID, toOwner: owner)
+    return scoped == usageID ? self : withUsageID(scoped)
+  }
+
+  private func withUsageID(_ usageID: ActionID) -> RootSearchRow {
+    RootSearchRow(
+      id: id,
+      kind: kind,
+      title: title,
+      subtitle: subtitle,
+      category: category,
+      typeLabel: typeLabel,
+      actionID: actionID,
+      context: context,
+      shortcut: shortcut,
+      primaryAction: primaryAction,
+      secondaryActions: secondaryActions,
+      score: score,
+      matchedRanges: matchedRanges,
+      subtitleRanges: subtitleRanges,
+      searchableTitle: searchableTitle,
+      searchableActionID: searchableActionID,
+      searchableHaystack: searchableHaystack,
+      searchableGroups: searchableGroups,
+      searchableSubtitle: searchableSubtitle,
+      usageID: usageID,
+      actionCategory: actionCategory
+    )
+  }
+
   /// Keeps the row's subtitle ranges unless new ones are given.
   public func scored(
     _ score: Int, matchedRanges: [RootSearchMatchRange], subtitleRanges: [RootSearchMatchRange]? = nil
