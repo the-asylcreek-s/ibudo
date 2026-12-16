@@ -114,7 +114,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
     return FileSearchRootSearchSource(
       root: root, records: records, limit: records.count,
       allowsViewerPaths: snapshot.allowsViewerPaths, forwardedNvimPayload: snapshot.forwardedNvimPayload)
-      .rows(context: snapshot.context)
+      .rows(context: snapshot.context).scopingUsage(toOwner: snapshot.usageOwner)
   }
 
   /// Relative paths of used files under `rootPath`, read from the length-prefixed usage IDs.
@@ -124,11 +124,12 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
   ) -> Set<String> {
     var paths: Set<String> = []
     for (id, score) in usage where score > 0 {
-      var components = itemUsageComponents(id.rawValue)
+      var unscoped = id
       if let owner {
-        guard components.prefix(2) == ["owner", owner] else { continue }
-        components.removeFirst(2)
+        guard let inner = RootSearchRow.unscopedUsageID(id, fromOwner: owner) else { continue }
+        unscoped = inner
       }
+      let components = itemUsageComponents(unscoped.rawValue)
       if components.count == 3, components[0] == "file", components[1] == rootPath { paths.insert(components[2]) }
     }
     return paths

@@ -27,7 +27,8 @@ struct LocalPaletteOwner: CommandPaletteOwner {
     let root = fileTabID(in: context).flatMap { inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity }
     let remote = builder.sshPaletteFolder(in: builder.refreshedRemoteToolSearchContext(context))
     return CommandPaletteSourceIdentity(
-      owner: usageOwner, repository: repository, fileRootPath: remote?.root ?? root?.rootPath,
+      owner: usageOwner, focusedPane: context.selectedPane?.id,
+      repository: repository, fileRootPath: remote?.root ?? root?.rootPath,
       filePane: remote?.target.paneContentID ?? root?.sourcePaneContentID)
   }
 

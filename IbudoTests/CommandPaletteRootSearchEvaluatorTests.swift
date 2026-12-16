@@ -246,7 +246,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
     let context = ActionContextSnapshot(
       repo: RepoActionContext(root: "/repo", contextGeneration: 1))
     let identity = CommandPaletteSourceIdentity(
-      owner: nil, repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
+      owner: nil, focusedPane: nil, repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
     let entries = try ["branch-topic", "brandy", "release-topic"].map {
       GitBranchEntry(
         fullRefName: "refs/heads/\($0)", displayName: $0, kind: .local,
@@ -313,24 +313,24 @@ extension CommandPaletteRootSearchEvaluatorTests {
   func testRetainedSlowRowsAreScopedToRepositoryAndEndpoint() throws {
     let sources = CommandPaletteSearchSources()
     let identity = CommandPaletteSourceIdentity(
-      owner: nil, repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
+      owner: nil, focusedPane: nil, repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
     let rows = [RootSearchRowFixture.action(actionID: "test.retained")]
     _ = sources.begin(identity: identity)
     sources.publishedSlowRows = rows
     XCTAssertEqual(sources.retainedCandidates(identity: identity), rows)
     let other = CommandPaletteSourceIdentity(
-      owner: nil, repository: GitRepositoryID(root: "/elsewhere"), fileRootPath: "/repo", filePane: "pane")
+      owner: nil, focusedPane: nil, repository: GitRepositoryID(root: "/elsewhere"), fileRootPath: "/repo", filePane: "pane")
     XCTAssertTrue(sources.retainedCandidates(identity: other).isEmpty)
     let profile = try SSHProfile(
       id: UUID(), profileRevision: 1, displayName: "Test", address: "example.com",
       username: "test", createdAt: Date(), updatedAt: Date())
     let remote = CommandPaletteSourceIdentity(
-      owner: nil, repository: GitRepositoryID(
+      owner: nil, focusedPane: nil, repository: GitRepositoryID(
         root: "/repo", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile))),
       fileRootPath: "/repo", filePane: "pane")
     XCTAssertTrue(sources.retainedCandidates(identity: remote).isEmpty)
     let otherFileRoot = CommandPaletteSourceIdentity(
-      owner: nil, repository: identity.repository, fileRootPath: "/other", filePane: "pane")
+      owner: nil, focusedPane: nil, repository: identity.repository, fileRootPath: "/other", filePane: "pane")
     XCTAssertTrue(
       sources.retainedCandidates(identity: otherFileRoot).isEmpty)
     _ = sources.begin(identity: other)

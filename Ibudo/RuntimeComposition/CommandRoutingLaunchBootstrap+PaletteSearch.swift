@@ -28,22 +28,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         list, targetIDs: projection.pullRequestTargetIDs, idPrefix: idPrefix, context: context)
   }
 
-  /// Rows reach the palette with their usage scoped to the owner, so scores and recorded use stay per server.
-  private func scopingUsage(_ rows: [RootSearchRow], toOwner usageOwner: String?) -> [RootSearchRow] {
-    rows.map { $0.scopingUsage(toOwner: usageOwner) }
-  }
-
-  private func scopingUsage(
-    _ sections: [RootSearchSection], toOwner usageOwner: String?
-  ) -> [RootSearchSection] {
-    guard usageOwner != nil else { return sections }
-    return sections.map {
-      RootSearchSection(
-        title: $0.title, rows: scopingUsage($0.rows, toOwner: usageOwner), note: $0.note,
-        emptyMessage: $0.emptyMessage)
-    }
-  }
-
   func readySections(owner: any CommandPaletteOwner, _ query: RootSearchQuery) -> [RootSearchSection] {
     let captured = owner.capturedContext()
     let context = rootSearchContext(captured)
@@ -51,22 +35,20 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let files = owner.fileTabID(in: captured).flatMap { owner.currentFiles($0) }
     let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles
       && owner.hasFileSource(in: captured)
-    let rows = readyRows(
-      cachedNonFileRows(owner: owner, captured: captured, searchContext: context, sources: searchSources),
-      waitingForFiles: waitsForFiles)
-      + searchSources.branchCandidates(
-        for: CommandPaletteGitBranchInput.capture(store: owner.gitStore, context: captured),
-        owner: owner.usageOwner)
-      + cachedGithubRows(owner: owner, captured: captured, searchContext: context, sources: searchSources)
-      + retained.filter { $0.kind == .file }
     let sections = RootSearchEngine().search(
-      query, rows: scopingUsage(rows, toOwner: owner.usageOwner),
+      query,
+      rows: readyRows(
+        cachedNonFileRows(owner: owner, captured: captured, searchContext: context, sources: searchSources),
+        waitingForFiles: waitsForFiles)
+        + searchSources.branchCandidates(
+          for: CommandPaletteGitBranchInput.capture(store: owner.gitStore, context: captured),
+          owner: owner.usageOwner)
+        + cachedGithubRows(owner: owner, captured: captured, searchContext: context, sources: searchSources)
+        + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
-    let materialized = scopingUsage(
-      CommandPaletteGitBranchCache.materialize(
-        sections, snapshot: searchSources.branches, context: captured, availability: owner.availability),
-      toOwner: owner.usageOwner)
+    let materialized = CommandPaletteGitBranchCache.materialize(
+      sections, snapshot: searchSources.branches, context: captured, availability: owner.availability)
     let noted = addingFileSearchNote(
       to: materialized, query: query, status: files?.status, rootPath: files?.rootLabel)
     guard !query.normalized.isEmpty, scopeSearchesFiles, owner.searchesSSHFiles(in: captured),
@@ -178,7 +160,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let searchFiles: @Sendable () async throws -> CommandPaletteFileSearchResult = {
       if searchesSSH {
         return await CommandPaletteFileSearchResult(
-          remoteSection: owner.searchSSHFiles(query, context: captured, paletteSessionID: sessionID))
+          remoteSection: owner.searchSSHFiles(query, context: captured, paletteSessionID: sessionID)?
+            .scopingUsage(toOwner: usageOwner))
       }
       guard let fileTabID,
         let files = await owner.readyFiles(
@@ -233,15 +216,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         fileOutcome = Self.fileOutcome(
           query: query, searchesSSH: searchesSSH, snapshot: files.snapshot)
         sources.files = files.rows
-        remoteFileSection = files.remoteSection.flatMap {
-          scopingUsage([$0], toOwner: usageOwner).first
-        }
+        remoteFileSection = files.remoteSection
         fileMilliseconds = duration
       }
-      let rows = scopingUsage(
-        readyRows(ready, waitingForFiles: waitsForFiles && !filesCompleted)
-          + (sources.branches?.candidates ?? []) + github + sources.files,
-        toOwner: usageOwner)
+      let rows = readyRows(ready, waitingForFiles: waitsForFiles && !filesCompleted)
+        + sources.branchCandidates(for: branchInput, owner: usageOwner) + github + sources.files
       let rankStart = clock.now
       let sections = try? await CommandPaletteRootSearchEvaluator.rank(
         query, rows: rows, usage: usage, context: context, limit: 50,
@@ -262,10 +241,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         return true
       }
       let materializeStart = clock.now
-      let materializedSections = scopingUsage(
-        CommandPaletteGitBranchCache.materialize(
-          sections, snapshot: sources.branches, context: captured, availability: owner.availability),
-        toOwner: usageOwner)
+      let materializedSections = CommandPaletteGitBranchCache.materialize(
+        sections, snapshot: sources.branches, context: captured, availability: owner.availability)
       var materialized = addingFileSearchNote(
         to: materializedSections, query: query, status: fileSnapshot?.status,
         rootPath: fileSnapshot?.rootLabel)

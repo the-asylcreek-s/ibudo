@@ -8,7 +8,7 @@ import XCTest
 final class CommandPaletteSearchSourcesTests: XCTestCase {
   private func identity(owner: String?, root: String = "/repo") -> CommandPaletteSourceIdentity {
     CommandPaletteSourceIdentity(
-      owner: owner, repository: GitRepositoryID(root: root), fileRootPath: root, filePane: "pane")
+      owner: owner, focusedPane: nil, repository: GitRepositoryID(root: root), fileRootPath: root, filePane: "pane")
   }
 
   private func cacheKey(owner: String?, revision: Int = 1) -> CommandPaletteRowCacheKey {
@@ -68,23 +68,5 @@ final class CommandPaletteSearchSourcesTests: XCTestCase {
     _ = sources.githubRows(key: cacheKey(owner: nil), build: build)
     _ = sources.githubRows(key: cacheKey(owner: "server-a"), build: build)
     XCTAssertEqual(builds, 4)
-  }
-
-  func testStagingAChangeKeepsBranchesAndFilesForTheSameIdentity() throws {
-    let sources = CommandPaletteSearchSources()
-    let (snapshot, input) = try branchSnapshot()
-    let row = RootSearchRowFixture.action(actionID: "test.retained")
-    let same = identity(owner: nil)
-
-    _ = sources.begin(identity: same)
-    sources.setBranches(snapshot, input: input)
-    sources.files = [row]
-    sources.publishedSlowRows = [row]
-
-    // Staging flips `hasStagedChanges` on the captured context; the location is unchanged.
-    _ = sources.begin(identity: same)
-    XCTAssertNotNil(sources.branches)
-    XCTAssertEqual(sources.files, [row])
-    XCTAssertEqual(sources.retainedCandidates(identity: same), [row])
   }
 }

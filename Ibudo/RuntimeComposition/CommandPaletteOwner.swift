@@ -115,9 +115,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   }
 
   func nonFileRows(owner: any CommandPaletteOwner, context: RootSearchContext) -> [RootSearchRow] {
-    workspaceSwitcherRows() + remoteServerRows() + owner.actionRows(context: context)
-      + owner.composerRows(context: context) + owner.toolRows(context: context)
-      + owner.snippetRows(context: context) + owner.profileRows(context: context)
+    // The switcher and server rows name their server in their IDs and are the same in every workspace.
+    workspaceSwitcherRows() + remoteServerRows()
+      + (owner.actionRows(context: context) + owner.composerRows(context: context)
+        + owner.toolRows(context: context) + owner.snippetRows(context: context)
+        + owner.profileRows(context: context)).scopingUsage(toOwner: owner.usageOwner)
   }
 
   func githubRows(owner: any CommandPaletteOwner, context: RootSearchContext) -> [RootSearchRow] {
@@ -125,11 +127,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     guard context.activeContexts.contains(.gitPanel), let store = owner.gitStore,
       let projection = store.currentActionGitHubProjection(context: captured)
     else { return [] }
-    return Self.githubRows(
+    return (Self.githubRows(
       projection: projection, idPrefix: owner.githubIDPrefix, context: context,
       availability: owner.availability)
       + Self.gitScopeRows(
         model: store.currentActionModel(context: captured), kinds: activeScopeKinds,
-        context: context, availability: owner.availability)
+        context: context, availability: owner.availability))
+      .scopingUsage(toOwner: owner.usageOwner)
   }
 }

@@ -73,6 +73,20 @@ struct GitBranchSearchSnapshotSwiftPMTests {
   }
 
   @Test
+  func materializedRowKeepsTheCandidatesScopedUsageID() throws {
+    let snapshot = try GitBranchSearchSnapshot(
+      repositoryID: repositoryID, branches: [branch("main"), branch("topic")],
+      status: GitBranchSnapshot(currentName: "main"))
+    let candidate = try #require(snapshot.candidates.first { $0.title == "topic" })
+      .scopingUsage(toOwner: "server-a")
+    #expect(RootSearchRow.isOwnerScopedUsageID(candidate.usageID))
+    let materialized = snapshot.materialize(candidate, context: context().capturedActionContext) {
+      _, _ in .available
+    }
+    #expect(materialized?.usageID == candidate.usageID)
+  }
+
+  @Test
   func currentBranchLeadsCandidatesAndOthersKeepTheirOrder() throws {
     let branches = try [
       branch("a"), branch("main", remote: true), branch("b"), branch("main"), branch("c"),

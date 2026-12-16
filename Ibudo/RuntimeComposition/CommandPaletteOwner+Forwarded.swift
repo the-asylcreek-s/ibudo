@@ -22,7 +22,9 @@ struct ForwardedPaletteOwner: CommandPaletteOwner {
     let captured = capturedContext()
     let ssh = sshFolder(in: captured)
     return CommandPaletteSourceIdentity(
-      owner: usageOwner, repository: captured.repo?.repositoryID, fileRootPath: ssh?.root ?? graph.files.tree.rootPath,
+      owner: usageOwner, focusedPane: captured.selectedPane?.id,
+      repository: captured.repo?.repositoryID,
+      fileRootPath: ssh?.root ?? graph.files.tree.rootPath,
       filePane: ssh?.target.paneContentID)
   }
 

@@ -6,6 +6,8 @@ import IbudoCore
 struct CommandPaletteSourceIdentity: Hashable {
   /// `CommandPaletteOwner.usageOwner`: two servers can share a repository or folder path.
   let owner: String?
+  /// File rows carry the focused pane's Neovim target, so a focus change invalidates them.
+  let focusedPane: PaneContentID?
   let repository: GitRepositoryID?
   let fileRootPath: String?
   let filePane: PaneContentID?
@@ -59,7 +61,7 @@ final class CommandPaletteSearchSources {
     guard let branchSearch, identity?.owner == owner,
       branchSearch.input?.repositoryID == input?.repositoryID
     else { return [] }
-    return branchSearch.snapshot?.candidates ?? []
+    return (branchSearch.snapshot?.candidates ?? []).scopingUsage(toOwner: owner)
   }
 
   // The caller re-filters this bounded cache for every new query.

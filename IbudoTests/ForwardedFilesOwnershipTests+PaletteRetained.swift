@@ -32,4 +32,31 @@ extension ForwardedFilesOwnershipTests {
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
   }
+
+  func testForwardedPaletteScopesOwnerRowsButNotTheViewerWideSwitcherRows() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      snippetTitle: "Owner snippet")
+    let methods: Set<String> = [
+      "changes.wait", "snippets.list", "snippets.read", "snippets.exchange.begin",
+      "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status",
+      "snippets.exchange.page", "snippets.exchange.release",
+    ]
+    let (viewer, graph) = try await makeRuntime(owner: owner, methods: methods)
+    defer { viewer.remoteServers.activateLocal() }
+    try await waitForFiles { viewer.snippets.map(\.title) == ["Owner snippet"] }
+    let palette = viewer.commandPaletteController
+    palette.open(context: graph.actionContext())
+
+    palette.updateQuery("Owner snippet")
+    await palette.waitForPendingSearchForTesting()
+    let snippet = try XCTUnwrap(palette.flatRows.first { $0.kind == .snippet })
+    XCTAssertTrue(RootSearchRow.isOwnerScopedUsageID(snippet.usageID))
+
+    palette.updateQuery("Switch to")
+    await palette.waitForPendingSearchForTesting()
+    let switcher = try XCTUnwrap(palette.flatRows.first { $0.category == "Workspace" })
+    XCTAssertFalse(RootSearchRow.isOwnerScopedUsageID(switcher.usageID))
+    XCTAssertEqual(switcher.usageID, RootSearchRow.itemUsageID(switcher.id))
+  }
 }
