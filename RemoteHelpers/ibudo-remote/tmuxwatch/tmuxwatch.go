@@ -65,6 +65,9 @@ type Events struct {
 	// stream's latest snapshot so the receiver can route it. Nothing is reported before the first
 	// snapshot, and none for output inside a command reply.
 	Notification func(key ServerKey, session, paneID, title, body string, state State)
+	// CommandFinished delivers one OSC 133;D a pane printed, under the same rules and in order
+	// with Notification.
+	CommandFinished func(key ServerKey, session, paneID string, state State)
 	// Stopped comes once per stream when it ends for any reason, its last release included. It
 	// precedes any later Watch of the same session, so a receiver may forget the stream on it.
 	Stopped func(ServerKey, string)
@@ -126,8 +129,11 @@ type stream struct {
 	pending []queued // notifications of panes the snapshot lacked; only read touches it
 }
 
-// queued is a notification waiting for a snapshot that lists its pane.
-type queued struct{ pane, title, body string }
+// queued is a notification, or a finished command, waiting for a snapshot that lists its pane.
+type queued struct {
+	pane, title, body string
+	finished          bool
+}
 
 const maxPending = 64
 
@@ -331,10 +337,10 @@ func (st *stream) read(output io.Reader) {
 	}
 }
 
-// consume feeds one pane's escaped output to its parser and reports each notification found.
-// Output before the first snapshot is skipped: nobody could route it.
+// consume feeds one pane's escaped output to its parser and reports each notification and
+// finished command found. Output before the first snapshot is skipped: nobody could route it.
 func (st *stream) consume(parsers map[string]*terminalnotification.Parser, pane, escaped string) {
-	if st.hub.ev.Notification == nil || !validPaneID(pane) {
+	if (st.hub.ev.Notification == nil && st.hub.ev.CommandFinished == nil) || !validPaneID(pane) {
 		return
 	}
 	st.mu.Lock()
@@ -345,28 +351,41 @@ func (st *stream) consume(parsers map[string]*terminalnotification.Parser, pane,
 	}
 	parser := parsers[pane]
 	if parser == nil {
-		parser = terminalnotification.NewTmuxParser()
+		parser = terminalnotification.NewTmuxParser(func() { st.deliver(queued{pane: pane, finished: true}) })
 	}
 	parser.Consume(terminalnotification.DecodeTmuxOutput(escaped), func(title, body string) {
-		st.mu.Lock()
-		state := st.state
-		st.mu.Unlock()
-		// A pane the snapshot lacks is new, and a snapshot with a change waiting for its list is
-		// stale: the notification waits for the next snapshot, and so does everything behind it,
-		// to keep the order. A new pane arrives with a structural notification, which schedules
-		// that list.
-		if len(st.pending) > 0 || !st.settled() || !hasPane(state, pane) {
-			if len(st.pending) < maxPending {
-				st.pending = append(st.pending, queued{pane, title, body})
-			}
-			return
-		}
-		st.hub.ev.Notification(st.key, st.session, pane, title, body, state)
+		st.deliver(queued{pane: pane, title: title, body: body})
 	})
 	if parser.Idle() {
 		delete(parsers, pane)
 	} else {
 		parsers[pane] = parser
+	}
+}
+
+// deliver reports q now, or queues it. A pane the snapshot lacks is new, and a snapshot with a
+// change waiting for its list is stale: q waits for the next snapshot, and so does everything
+// behind it, to keep the order. A new pane arrives with a structural notification, which
+// schedules that list.
+func (st *stream) deliver(q queued) {
+	st.mu.Lock()
+	state := st.state
+	st.mu.Unlock()
+	if len(st.pending) > 0 || !st.settled() || !hasPane(state, q.pane) {
+		if len(st.pending) < maxPending {
+			st.pending = append(st.pending, q)
+		}
+		return
+	}
+	st.emit(q, state)
+}
+
+func (st *stream) emit(q queued, state State) {
+	switch {
+	case q.finished && st.hub.ev.CommandFinished != nil:
+		st.hub.ev.CommandFinished(st.key, st.session, q.pane, state)
+	case !q.finished && st.hub.ev.Notification != nil:
+		st.hub.ev.Notification(st.key, st.session, q.pane, q.title, q.body, state)
 	}
 }
 
@@ -418,8 +437,8 @@ func (st *stream) publish(state State) bool {
 	pending := st.pending
 	st.pending = nil
 	for _, n := range pending {
-		if hasPane(state, n.pane) && st.hub.ev.Notification != nil {
-			st.hub.ev.Notification(st.key, st.session, n.pane, n.title, n.body, state)
+		if hasPane(state, n.pane) {
+			st.emit(n, state)
 		}
 	}
 	return true
