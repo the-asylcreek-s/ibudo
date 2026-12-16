@@ -12,7 +12,7 @@ end
 local function request(method, payload)
   local live = function(c) return c and vim.api.nvim_get_chan_info(c).id ~= nil end
   local chan = vim.g.ibudo_channel
-  if not live(chan) then chan = vim.iter(vim.tbl_keys(_G.__ibudo_channels or {})):find(live) end
+  if not live(chan) then chan = nil; for c in pairs(_G.__ibudo_channels or {}) do if live(c) then chan = c; break end end end
   vim.g.ibudo_channel = chan
   if not chan then return false, "Ibudo is not attached to this Neovim" end
   local ok, err = pcall(vim.rpcrequest, chan, method, payload)
