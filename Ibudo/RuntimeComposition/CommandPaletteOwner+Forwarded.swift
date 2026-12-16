@@ -145,17 +145,24 @@ struct ForwardedPaletteOwner: CommandPaletteOwner {
 extension ForwardedWorkspaceGraph {
   /// An open palette ranks again when a source it reads changes, with no keystroke. File and
   /// index ticks leave the other rows as they were.
+  /// Every loaded graph is bound, so only the displayed one may refresh the shared palette.
   func bindPalette(to controller: CommandPaletteController) {
-    let refreshKeepingRows: () -> Void = { [weak controller] in
+    let refreshKeepingRows: () -> Void = { [weak self, weak controller] in
+      guard self?.isDisplayed == true else { return }
       controller?.refreshResultsIfOpenKeepingRows()
+    }
+    let refresh: @MainActor () -> Void = { [weak self, weak controller] in
+      guard self?.isDisplayed == true else { return }
+      controller?.refreshResultsIfOpen()
     }
     files.tree.onRootChanged = refreshKeepingRows
     files.tree.onIndexChanged = refreshKeepingRows
     files.onSSHSearchContextChanged = refreshKeepingRows
-    toolsDidChange = { [weak controller] in controller?.refreshResultsIfOpen() }
-    composerDidChange = { [weak controller] in controller?.refreshResultsIfOpen() }
+    toolsDidChange = refresh
+    composerDidChange = refresh
     panels.bindPalette(to: controller)
-    githubDidChange = { [weak controller] in
+    githubDidChange = { [weak self, weak controller] in
+      guard self?.isDisplayed == true else { return }
       controller?.refreshResultsIfOpen(whenShowing: [.pullRequest, .action, .scope])
     }
   }

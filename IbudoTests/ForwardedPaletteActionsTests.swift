@@ -175,6 +175,27 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(palette.searchRowsRevision, revision)
   }
 
+  /// Every loaded graph is bound to the one palette; a hidden graph's ticks must not re-search it.
+  func testAHiddenForwardedGraphLeavesTheLocalPaletteAlone() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))])
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    viewer.remoteServers.activateLocal()
+    XCTAssertFalse(graph.isDisplayed)
+    let palette = viewer.commandPaletteController
+    palette.open(context: viewer.activeActionContext(focusedWindowID: "main-window"))
+    defer { palette.close() }
+    await palette.waitForPendingSearchForTesting()
+    let revision = palette.searchRowsRevision
+
+    graph.toolsDidChange()
+    graph.composerDidChange()
+    graph.githubDidChange()
+    await palette.waitForPendingSearchForTesting()
+
+    XCTAssertEqual(palette.searchRowsRevision, revision)
+  }
+
   func testForwardedSSHProfileRenameRefreshesTheOpenPalette() async throws {
     let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, listsProfiles: true)
     await ssh.reportFileSearchCWD("/repo")
