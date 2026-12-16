@@ -209,18 +209,17 @@ import Testing
     registry.bindManagedSSHTools(reads.operations)
     #expect(registry.managedSSHToolsTarget(for: pane) == nil)
 
-    #expect(await registry.refreshManagedSSHTools(for: pane))
+    await registry.refreshManagedSSHTools(for: pane)
     #expect(registry.managedSSHToolsTarget(for: pane)?.terminalID == "owner-terminal")
     #expect(registry.managedSSHToolsTarget(for: pane)?.after == 5)
-    #expect(await registry.refreshManagedSSHTools(for: pane))
+    await registry.refreshManagedSSHTools(for: pane)
     #expect(registry.managedSSHToolsTarget(for: pane)?.after == 8)
 
-    let failed = await registry.refreshManagedSSHTools(for: pane)
-    #expect(!failed)
+    await registry.refreshManagedSSHTools(for: pane)
     #expect(registry.managedSSHToolsTarget(for: pane)?.after == 8, "A failed read keeps the cursor")
     #expect(registry.remoteToolSnapshots[pane] == nil)
 
-    #expect(await registry.refreshManagedSSHTools(for: pane))
+    await registry.refreshManagedSSHTools(for: pane)
     #expect(
       registry.managedSSHToolsTarget(for: pane) == nil,
       "A server that reports no revision leaves nothing to watch")
@@ -231,9 +230,9 @@ import Testing
     let registry = try readyRegistry(for: pane)
     let reads = ScriptedReads([.failure, .success(nil)])
     registry.bindManagedSSHTools(reads.operations)
-    #expect(!(await registry.refreshManagedSSHTools(for: pane)))
+    await registry.refreshManagedSSHTools(for: pane)
     #expect(registry.managedSSHToolsTarget(for: pane) == nil)
-    #expect(await registry.refreshManagedSSHTools(for: pane))
+    await registry.refreshManagedSSHTools(for: pane)
     #expect(registry.managedSSHToolsTarget(for: pane) == nil)
   }
 

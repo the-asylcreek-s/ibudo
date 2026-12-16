@@ -25,10 +25,8 @@ extension TerminalRuntimeRegistry {
 
   /// Called when the observation sees the attempt's helper ready or the server stamps the tools.
   /// A request that arrives mid-read is remembered and served by one more read, so the last change
-  /// is never dropped. Returns false only when a read ran and failed for the current attempt; a
-  /// request merged into a running read returns true.
-  @discardableResult
-  public func refreshManagedSSHTools(for paneID: PaneContentID) async -> Bool {
+  /// is never dropped.
+  public func refreshManagedSSHTools(for paneID: PaneContentID) async {
     guard let resource = managedSSHResource(for: paneID),
       let capability = sshRemoteCapabilitySnapshots[paneID], capability.state == .ready,
       let sessionID = capability.sessionID,
@@ -36,7 +34,7 @@ extension TerminalRuntimeRegistry {
       sshRemoteCapabilityGenerations[paneID] != nil
     else {
       clearManagedSSHRemoteTools(for: paneID)
-      return true
+      return
     }
     if managedSSHRemoteTools.states[paneID]?.resource != resource
       || managedSSHRemoteTools.states[paneID]?.sessionID != sessionID
@@ -47,22 +45,22 @@ extension TerminalRuntimeRegistry {
         bridge: ManagedSSHRemoteToolBridge(resource: resource, sessionID: sessionID, paneID: paneID)
       )
     }
-    guard let stateID = managedSSHRemoteTools.states[paneID]?.id else { return true }
+    guard let stateID = managedSSHRemoteTools.states[paneID]?.id else { return }
     switch managedSSHRemoteTools.states[paneID]?.refresh {
     case .idle: break
     case .running:
       managedSSHRemoteTools.states[paneID]?.refresh = .runningWithPending
-      return true
-    case .runningWithPending, nil: return true
+      return
+    case .runningWithPending, nil: return
     }
     managedSSHRemoteTools.states[paneID]?.refresh = .running
     while true {
       // Read the generation each pass: a pending read may follow a capability that came back newer.
       guard let generation = sshRemoteCapabilityGenerations[paneID] else {
         managedSSHRemoteTools.states[paneID]?.refresh = .idle
-        return true
+        return
       }
-      let succeeded = await readManagedSSHTools(
+      await readManagedSSHTools(
         operations, resource: resource, sessionID: sessionID, paneID: paneID, stateID: stateID,
         generation: generation)
       guard
@@ -73,12 +71,12 @@ extension TerminalRuntimeRegistry {
         if managedSSHRemoteTools.states[paneID]?.id == stateID {
           managedSSHRemoteTools.states[paneID]?.refresh = .idle
         }
-        return succeeded
+        return
       }
       guard !Task.isCancelled, managedSSHRemoteTools.states[paneID]?.refresh == .runningWithPending
       else {
         managedSSHRemoteTools.states[paneID]?.refresh = .idle
-        return succeeded
+        return
       }
       managedSSHRemoteTools.states[paneID]?.refresh = .running
     }
@@ -88,20 +86,20 @@ extension TerminalRuntimeRegistry {
     _ operations: ManagedSSHRemoteToolOperations, resource: ServerSSHConnectionResource,
     sessionID: String, paneID: PaneContentID, stateID: UUID,
     generation: SSHCapabilityConnectionGeneration
-  ) async -> Bool {
+  ) async {
     let read: ServerSSHToolRead
     do {
       read = try await operations.read(resource, sessionID)
     } catch {
       guard
         currentManagedToolResource(resource, sessionID: sessionID, paneID: paneID, stateID: stateID)
-      else { return true }
+      else { return }
       clearRemoteToolSnapshot(for: paneID)
-      return false
+      return
     }
     guard !Task.isCancelled,
       currentManagedToolResource(resource, sessionID: sessionID, paneID: paneID, stateID: stateID)
-    else { return true }
+    else { return }
     managedSSHRemoteTools.states[paneID]?.toolsRevision = read.toolsRevision
     do {
       try managedSSHRemoteTools.states[paneID]?.bridge.accept(read)
@@ -117,7 +115,6 @@ extension TerminalRuntimeRegistry {
     } catch {
       clearRemoteToolSnapshot(for: paneID)
     }
-    return true
   }
 
   internal func performManagedSSHRemoteToolAction(_ action: RemoteToolActionRequest) async throws {

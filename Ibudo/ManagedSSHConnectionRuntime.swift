@@ -198,7 +198,7 @@ final class ManagedSSHConnectionRuntime {
       changed || (refreshUnwatched && registry.managedSSHToolsTarget(for: paneID) == nil)
     {
       Task {
-        _ = await registry.refreshManagedSSHTools(for: paneID)
+        await registry.refreshManagedSSHTools(for: paneID)
         syncToolsWatch()
       }
     }
@@ -248,7 +248,11 @@ final class ManagedSSHConnectionRuntime {
             return
           }
           waitCursor = reply.cursor
-          if await self?.refreshChangedTools(Set(changed)) ?? false {
+          await self?.refreshChangedTools(Set(changed))
+          // A successful read moves its cursor past the stamp. One that did not move failed, or was
+          // merged into a read still in flight; back off rather than wake on the same stamp at once.
+          let read = self?.toolsTargets() ?? [:]
+          if changed.contains(where: { read[$0] == targets[$0] }) {
             try? await Task.sleep(for: Self.retryDelayForTesting ?? backoff.nextDelay())
           } else {
             backoff.reset()
@@ -267,19 +271,15 @@ final class ManagedSSHConnectionRuntime {
     }
   }
 
-  /// Whether any read failed.
-  private func refreshChangedTools(_ terminalIDs: Set<String>) async -> Bool {
-    var failed = false
+  private func refreshChangedTools(_ terminalIDs: Set<String>) async {
     for paneID in Array(viewers.keys) {
       guard !Task.isCancelled else { break }
       guard let target = registry.managedSSHToolsTarget(for: paneID),
         terminalIDs.contains(target.terminalID)
       else { continue }
       // Unstructured, so a restarted watch cannot cancel a read halfway.
-      let succeeded = await Task { await registry.refreshManagedSSHTools(for: paneID) }.value
-      if !succeeded { failed = true }
+      await Task { await registry.refreshManagedSSHTools(for: paneID) }.value
     }
-    return failed
   }
 
   private func currentPane(_ paneID: PaneContentID) -> PaneContentRecord? {
