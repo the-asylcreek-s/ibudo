@@ -312,13 +312,13 @@ extension CommandRoutingLaunchBootstrap {
     func makeController() -> CommandPaletteController {
       let controller = CommandPaletteController(
         searchRows: { query in
-          let runtime = inputs.runtimeReference.runtime
-          if let owner = paletteOwner() { return readySections(owner: owner, query) }
-          if case .forwarded(let graph) = runtime?.workspaceServices {
-            return forwardedReadySections(query, graph: graph)
+          if let owner = paletteOwner() {
+            if let owner = owner as? ForwardedPaletteOwner { bindForwardedPalette(owner.graph) }
+            return readySections(owner: owner, query)
           }
           let snapshot =
-            runtime?.activeActionContext(focusedWindowID: "main-window") ?? ActionContextSnapshot()
+            inputs.runtimeReference.runtime?.activeActionContext(focusedWindowID: "main-window")
+            ?? ActionContextSnapshot()
           let context = rootSearchContext(snapshot)
           return RootSearchEngine().search(
             query,
@@ -336,27 +336,11 @@ extension CommandRoutingLaunchBootstrap {
                 sessionID: inputs.controllerReference.controller?.searchSessionID,
                 trigger: trigger, rootContext: { rootSearchContext($0) }),
               publish: publish)
-          } else if case .forwarded(let graph) = inputs.runtimeReference.runtime?.workspaceServices {
-            await forwardedSearch(query, graph: graph, publish: publish)
           }
         },
         searchSourceIdentity: {
-          if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
-            // A queued Enter must not carry over to results from another directory.
-            guard case .forwarded(let graph) = runtime.workspaceServices else {
-              return runtime.paletteWorkspaceIdentity
-            }
-            let ssh = graph.files.sshPaletteFolder(in: graph.actionContext())
-            return AnyHashable([
-              runtime.paletteWorkspaceIdentity, AnyHashable(graph.files.tree.rootPath),
-              AnyHashable(graph.actionContext().repo?.repositoryID),
-              AnyHashable(ssh?.root), AnyHashable(ssh?.target.paneContentID),
-              AnyHashable(ssh?.target.remoteCapabilitySessionID),
-              AnyHashable(ssh?.target.remoteConnectionGeneration),
-              AnyHashable(ssh?.origin?.paneID),
-            ])
-          }
-          return paletteOwner()?.controllerSourceIdentity()
+          paletteOwner()?.controllerSourceIdentity()
+            ?? inputs.runtimeReference.runtime?.paletteWorkspaceIdentity
         },
         searchTrace: recordSearchPublication,
         dispatchWithConfirmation: { request, context, confirmation in

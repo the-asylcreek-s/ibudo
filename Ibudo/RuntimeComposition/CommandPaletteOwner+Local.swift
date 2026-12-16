@@ -43,7 +43,7 @@ struct LocalPaletteOwner: CommandPaletteOwner {
   }
 
   func snippetRows(context: RootSearchContext) -> [RootSearchRow] {
-    SnippetRootSearchSource(snippets: builder.snippets(), availability: availability)
+    SnippetRootSearchSource(snippets: inputs.snippetsProvider(), availability: availability)
       .rows(context: context)
   }
 

@@ -699,14 +699,20 @@ private struct ForwardedFilePreviewPane: View {
   }
 }
 
+extension ForwardedWorkspaceGraph {
+  /// Changes when the palette's workspace does: the graph, its presentation, the workspace or the tab.
+  var paletteWorkspaceIdentity: AnyHashable {
+    AnyHashable([
+      AnyHashable(id), AnyHashable(files.presentationGeneration),
+      AnyHashable(workspaceStore.selectedWorkspaceID), AnyHashable(tabStripModel.selectedTabID),
+    ])
+  }
+}
+
 extension IbudoRuntime {
   var paletteWorkspaceIdentity: AnyHashable {
     guard case .forwarded(let graph) = workspaceServices else { return workspaceServicesIdentity }
-    return AnyHashable([
-      AnyHashable(graph.id), AnyHashable(graph.files.presentationGeneration),
-      AnyHashable(graph.workspaceStore.selectedWorkspaceID),
-      AnyHashable(graph.tabStripModel.selectedTabID),
-    ])
+    return graph.paletteWorkspaceIdentity
   }
 
   var forwardedFiles: ForwardedFilesRuntime? {

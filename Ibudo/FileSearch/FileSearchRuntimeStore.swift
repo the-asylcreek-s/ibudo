@@ -927,7 +927,7 @@ extension FileSearchRuntimeStore {
 }
 
 extension FileSearchIndexStatus {
-  fileprivate var completedSummary: FileSearchIndexSummary? {
+  var completedSummary: FileSearchIndexSummary? {
     switch self {
     case .ready(let summary), .limited(let summary), .stale(let summary): summary
     default: nil

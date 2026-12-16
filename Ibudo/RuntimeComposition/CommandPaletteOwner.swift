@@ -106,7 +106,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func paletteOwner() -> (any CommandPaletteOwner)? {
     switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
     case .local: LocalPaletteOwner(builder: self)
-    case .forwarded: nil
+    case .forwarded(let graph): ForwardedPaletteOwner(graph: graph, actionSource: actionSource)
     case .unavailable: nil
     }
   }
