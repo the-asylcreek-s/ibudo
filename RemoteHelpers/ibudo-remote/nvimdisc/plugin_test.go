@@ -1,12 +1,14 @@
 package nvimdisc
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"ibudo-remote/foreground"
 	"ibudo-remote/internal/remotetool"
 )
 
@@ -92,5 +94,41 @@ func TestBundledPluginCommands(t *testing.T) {
 	})
 	if len(forwarded) != 0 {
 		t.Fatal("the refused open was forwarded")
+	}
+}
+
+// When the pane that set vim.g.ibudo_channel lets go, a command still reaches the pane that
+// remains, even before any buffer event has handed the channel over.
+func TestBundledPluginFallsBackToTheRemainingChannel(t *testing.T) {
+	t.Parallel()
+	plugin, err := filepath.Abs("../../../Ibudo/tool-integrations/ibudo.nvim")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := newLab(t)
+	e := l.startNvim(t, "--cmd", "set rtp^="+plugin, "--cmd", "runtime plugin/ibudo.lua", "a.txt")
+	forwardedA := make(chan remotetool.Request, 1)
+	sA, dA := attached(t)
+	sA.SetOpenForwarder(func(r remotetool.Request) (any, error) { forwardedA <- r; return nil, nil })
+	sB, dB := attached(t)
+	sB.SetOpenForwarder(func(r remotetool.Request) (any, error) { t.Error("the departed pane got a request"); return nil, nil })
+	dA.Foreground(identityOf(t, e.leader))
+	waitRegistration(t, sA, "A's registration", hasBuffers(l.file("a.txt")))
+	dB.Foreground(identityOf(t, e.leader))
+	waitRegistration(t, sB, "B's registration", hasBuffers(l.file("a.txt")))
+	channelB := lua(t, e, "return vim.g.ibudo_channel")
+
+	dB.Foreground(foreground.Identity{})
+	eventually(t, "B's channel to close", func() bool {
+		return lua(t, e, fmt.Sprintf("return vim.api.nvim_get_chan_info(%v).id == nil", channelB)) == true
+	})
+	e.type_(t, ":IbudoOpenCurrent\r")
+	select {
+	case r := <-forwardedA:
+		if r.AbsoluteRemotePath != l.file("a.txt") {
+			t.Fatalf("open reached A as %+v", r)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the open did not reach the remaining pane")
 	}
 }

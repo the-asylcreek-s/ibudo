@@ -22,8 +22,12 @@ const (
 // installLua tells us about changes. The group is named after our channel, so two Ibudo panes
 // following one editor (two tmux clients on one session) each keep their own, and a reattach on
 // the same channel replaces its own. When the channel is gone the autocommand removes its group,
-// so the user never sees an error from it.
+// so the user never sees an error from it, and hands vim.g.ibudo_channel to another live Ibudo
+// channel, listed in _G.__ibudo_channels for the plugin to fall back on too.
 const installLua = `local chan = ...
+local live = _G.__ibudo_channels or {}
+_G.__ibudo_channels = live
+live[chan] = true
 vim.g.ibudo_channel = chan
 local group = vim.api.nvim_create_augroup('ibudo_discovery_' .. chan, { clear = true })
 vim.api.nvim_create_autocmd({ 'BufEnter', 'BufAdd', 'BufDelete', 'BufFilePost', 'DirChanged' }, {
@@ -32,6 +36,8 @@ vim.api.nvim_create_autocmd({ 'BufEnter', 'BufAdd', 'BufDelete', 'BufFilePost', 
     local ok, sent = pcall(vim.rpcnotify, chan, 'ibudo.changed')
     if not ok or sent == 0 then
       pcall(vim.api.nvim_del_augroup_by_id, group)
+      live[chan] = nil
+      if vim.g.ibudo_channel == chan then vim.g.ibudo_channel = next(live) end
     end
   end,
 })

@@ -8,10 +8,14 @@ local function fail(message)
   vim.notify("Ibudo: " .. message, vim.log.levels.ERROR)
 end
 
--- Returns true, or false and the error code Ibudo answered with.
+-- Returns true, or false and Ibudo's error code. A live Ibudo channel replaces one that closed.
 local function request(method, payload)
-  if not vim.g.ibudo_channel then return false, "Ibudo is not attached to this Neovim" end
-  local ok, err = pcall(vim.rpcrequest, vim.g.ibudo_channel, method, payload)
+  local live = function(c) return c and vim.api.nvim_get_chan_info(c).id ~= nil end
+  local chan = vim.g.ibudo_channel
+  if not live(chan) then chan = vim.iter(vim.tbl_keys(_G.__ibudo_channels or {})):find(live) end
+  vim.g.ibudo_channel = chan
+  if not chan then return false, "Ibudo is not attached to this Neovim" end
+  local ok, err = pcall(vim.rpcrequest, chan, method, payload)
   return ok, not ok and tostring(err) or nil
 end
 

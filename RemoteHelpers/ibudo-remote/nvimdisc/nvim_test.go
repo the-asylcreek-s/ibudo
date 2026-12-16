@@ -3,6 +3,7 @@ package nvimdisc
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -421,13 +422,17 @@ func TestAutocommandsRemoveThemselvesOnceWeAreGone(t *testing.T) {
 	s, d := attached(t)
 	d.Foreground(identityOf(t, e.leader))
 	waitRegistration(t, s, "the registration", hasBuffers(l.file("a.txt")))
+	channel := lua(t, e, "return vim.g.ibudo_channel")
 
 	d.Foreground(foreground.Identity{})
 	eventually(t, "the registration to go", func() bool { return len(nvimRegistrations(s)) == 0 })
 	e.type_(t, ":edit b.txt\r")
 	eventually(t, "the autocommands to remove themselves", func() bool {
-		return lua(t, e, "return vim.fn.exists('#ibudo_discovery_' .. vim.g.ibudo_channel)") == int64(0)
+		return lua(t, e, fmt.Sprintf("return vim.fn.exists('#ibudo_discovery_%v')", channel)) == int64(0)
 	})
+	if got := lua(t, e, "return vim.g.ibudo_channel"); got != nil {
+		t.Fatalf("vim.g.ibudo_channel still names the closed channel %v", got)
+	}
 	if got := lua(t, e, "return vim.v.errmsg"); got != "" {
 		t.Fatalf("the user saw an error: %v", got)
 	}
@@ -590,6 +595,10 @@ func TestTwoDiscoverersOnOneEditorEachStayCurrent(t *testing.T) {
 	eventually(t, "B's registration to go", func() bool { return len(nvimRegistrations(sB)) == 0 })
 	e.type_(t, ":edit c.txt\r")
 	waitRegistration(t, sA, "A still follows edits", hasBuffers(l.file("a.txt"), l.file("b.txt"), l.file("c.txt")))
+	// B attached last and set the channel; once B is gone it is A's again.
+	if got := lua(t, e, "local c = vim.g.ibudo_channel; return c ~= nil and vim.api.nvim_get_chan_info(c).id ~= nil and vim.tbl_count(_G.__ibudo_channels) == 1"); got != true {
+		t.Fatalf("vim.g.ibudo_channel after B let go: %v", lua(t, e, "return { vim.g.ibudo_channel, vim.tbl_keys(_G.__ibudo_channels) }"))
+	}
 }
 
 func TestEditorRequestsReachTheForwarderWithTheEntrysIdentity(t *testing.T) {
