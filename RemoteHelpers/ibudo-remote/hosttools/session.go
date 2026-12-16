@@ -68,7 +68,10 @@ func (s *Session) notifyChange() {
 	}
 }
 
-func Start(home, helper string, debug, discovery bool, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
+// Discovery says which unconfigured tools a pane looks for in its foreground job.
+type Discovery struct{ Nvim, Tmux bool }
+
+func Start(home, helper string, debug bool, discovery Discovery, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -105,7 +108,7 @@ func Start(home, helper string, debug, discovery bool, terminalID, epoch string,
 	return session, nil
 }
 
-func (s *Session) listen(config string, address remotetool.SessionAddress, forwardEditorRequest EditorRequestForwarder, discovery bool) error {
+func (s *Session) listen(config string, address remotetool.SessionAddress, forwardEditorRequest EditorRequestForwarder, discovery Discovery) error {
 	channel, err := remotecwd.ParseChannel(s.channel)
 	if err != nil {
 		return err
@@ -135,8 +138,10 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, forwa
 		s.service.SetCommentForwarder(forward)
 		s.service.SetOpenForwarder(forward)
 	}
-	if discovery {
+	if discovery.Tmux {
 		s.service.Foreground().Add(remotetool.NewTmuxDiscoverer(s.service, remotetool.SharedTmuxHub()))
+	}
+	if discovery.Nvim {
 		s.service.Foreground().Add(nvimdisc.New(s.service))
 	}
 	go s.accept()

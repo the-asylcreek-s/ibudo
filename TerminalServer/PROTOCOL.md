@@ -485,12 +485,12 @@ The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
 and defaults as their attach counterparts.
 The supported exit values are `new_terminal` and `close_workspace_tab`.
 
-The optional `toolDiscovery` is a boolean. `false` stops the server finding
-unconfigured nvim and tmux from a pane's foreground job, for local terminals
-and managed SSH sessions that start afterwards; the old plugin and its
-registrations are unaffected. Omitted means `true`. For SSH the server sends
-`"toolDiscovery": false` in `control.configure_remote_tools` only when it is
-`false`, and the helper then never adds its discoverers.
+The optional `nvimDiscovery` and `tmuxDiscovery` are booleans. `false` stops
+the server finding that unconfigured tool from a pane's foreground job, for
+local terminals and managed SSH sessions that start afterwards. Omitted means
+`true`. For SSH the server sends `"nvimDiscovery": false` or
+`"tmuxDiscovery": false` in `control.configure_remote_tools` only when that
+field is `false`, and the helper then never adds that tool's discoverer.
 
 The optional `appearance` is the owner Mac's resolved theme: `colors`
 (foreground/background required, cursor-color optional, RGB hex), `palette`

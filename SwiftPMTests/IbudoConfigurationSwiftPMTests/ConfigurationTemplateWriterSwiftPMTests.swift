@@ -96,7 +96,8 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(template.contains("keep_recent = 321"))
     #expect(template.contains("new_pane_position = \"after_current\""))
     #expect(template.contains("new_tab_position = \"end\""))
-    #expect(template.contains("tool_discovery = true"))
+    #expect(template.contains("nvim_discovery = true"))
+    #expect(template.contains("tmux_discovery = true"))
   }
 
   @Test

@@ -33,9 +33,9 @@ The plugin above only adds commands: `:IbudoComment`, `:IbudoCommentRetry` and t
 `:IbudoOpen*` commands (see the plugin's README). They send requests to Ibudo on
 that channel. Without the plugin, Ibudo still shows the editor and opens files in it.
 
-Set `tool_discovery = false` in the `[terminal]` section of the Ibudo configuration
-to stop Ibudo attaching to Neovim and tmux. The channel is then never set, so the
-plugin commands report that Ibudo is not attached.
+Set `nvim_discovery = false` or `tmux_discovery = false` in the `[terminal]` section
+of the Ibudo configuration to stop Ibudo attaching to that tool. With Neovim off the
+channel is never set, so the plugin commands report that Ibudo is not attached.
 
 Ibudo only accepts a path from the plugin when it is the editor's current file or
 loaded in one of its buffers. Opening any other file in Ibudo is refused with

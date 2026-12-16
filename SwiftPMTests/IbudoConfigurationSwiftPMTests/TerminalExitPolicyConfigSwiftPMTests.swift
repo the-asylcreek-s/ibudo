@@ -33,9 +33,13 @@ struct TerminalExitPolicyConfigSwiftPMTests {
   }
 
   @Test
-  func toolDiscoveryDefaultsOnAndCanBeTurnedOff() throws {
-    #expect(try loadConfig("[terminal]").terminal.toolDiscovery)
-    #expect(try loadConfig("[terminal]\ntool_discovery = false").terminal.toolDiscovery == false)
+  func toolDiscoveryDefaultsOnAndEachToolCanBeTurnedOff() throws {
+    let defaults = try loadConfig("[terminal]").terminal
+    #expect(defaults.nvimDiscovery && defaults.tmuxDiscovery)
+    let noNvim = try loadConfig("[terminal]\nnvim_discovery = false").terminal
+    #expect(!noNvim.nvimDiscovery && noNvim.tmuxDiscovery)
+    let noTmux = try loadConfig("[terminal]\ntmux_discovery = false").terminal
+    #expect(noTmux.nvimDiscovery && !noTmux.tmuxDiscovery)
   }
 
   @Test(arguments: ["new_pane_position", "new_tab_position"])

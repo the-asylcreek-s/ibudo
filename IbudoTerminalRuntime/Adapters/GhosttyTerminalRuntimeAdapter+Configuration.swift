@@ -300,8 +300,9 @@ public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
   public let whenLastPaneExits: TerminalLastPaneExitPolicy
   public let newPanePosition: NewItemPosition
   public let newTabPosition: NewItemPosition
-  /// False stops the server finding unconfigured nvim and tmux in a pane's foreground job.
-  public let toolDiscovery: Bool
+  /// False stops the server finding that unconfigured tool in a pane's foreground job.
+  public let nvimDiscovery: Bool
+  public let tmuxDiscovery: Bool
   public let scrollbackLimit: UInt
   public let scrollbackLimitLines: UInt?
   /// The owner's resolved theme; the server answers program colour queries with it.
@@ -314,7 +315,8 @@ extension GhosttyTerminalRuntimeAdapter {
     whenLastPaneExits: TerminalLastPaneExitPolicy,
     newPanePosition: NewItemPosition = .end,
     newTabPosition: NewItemPosition = .end,
-    toolDiscovery: Bool = true,
+    nvimDiscovery: Bool = true,
+    tmuxDiscovery: Bool = true,
     controlSocketPath: String? = nil
   ) -> TerminalOwnerLaunchPolicy? {
     let snapshot = resolvedSnapshot(for: configSource(for: configuration))
@@ -331,7 +333,8 @@ extension GhosttyTerminalRuntimeAdapter {
       whenLastPaneExits: whenLastPaneExits,
       newPanePosition: newPanePosition,
       newTabPosition: newTabPosition,
-      toolDiscovery: toolDiscovery,
+      nvimDiscovery: nvimDiscovery,
+      tmuxDiscovery: tmuxDiscovery,
       scrollbackLimit: resolved.scrollbackLimit,
       scrollbackLimitLines: resolved.scrollbackLimitLines,
       appearance: snapshot.appearance)

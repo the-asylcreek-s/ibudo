@@ -95,7 +95,7 @@ func (s *server) prepareHostTools(r request, cmd *exec.Cmd) *hosttools.Session {
 			return map[string]string{"status": "ok"}, nil
 		}
 	}
-	tools, err := hosttools.Start(home, helper, debug, s.toolDiscoveryEnabled(), r.TerminalID, s.id, forwardEditorRequest)
+	tools, err := hosttools.Start(home, helper, debug, s.toolDiscovery(), r.TerminalID, s.id, forwardEditorRequest)
 	if err != nil {
 		log.Printf("owner tool ingress unavailable: %v", err)
 		return nil

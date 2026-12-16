@@ -509,14 +509,17 @@ extension GhosttyTerminalRuntimeSPMTests {
   @Test func testOwnerPolicyPublishesToolDiscovery() throws {
     let configuration = EffectiveTerminalConfiguration(
       contents: "", fingerprint: "tool-discovery-policy", layerNames: ["ibudo_toml"])
-    func published(_ policy: TerminalOwnerLaunchPolicy?) throws -> Bool? {
+    func published(_ policy: TerminalOwnerLaunchPolicy?) throws -> [Bool?] {
       let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(try #require(policy)))
-      return (payload as? [String: Any])?["toolDiscovery"] as? Bool
+      let fields = payload as? [String: Any]
+      return [fields?["nvimDiscovery"] as? Bool, fields?["tmuxDiscovery"] as? Bool]
     }
     #expect(try published(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
-      for: configuration, whenLastPaneExits: .default)) == true)
+      for: configuration, whenLastPaneExits: .default)) == [true, true])
     #expect(try published(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
-      for: configuration, whenLastPaneExits: .default, toolDiscovery: false)) == false)
+      for: configuration, whenLastPaneExits: .default, nvimDiscovery: false)) == [false, true])
+    #expect(try published(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+      for: configuration, whenLastPaneExits: .default, tmuxDiscovery: false)) == [true, false])
   }
 
   @Test func testOwnerPolicyPublishesResolvedAppearance() throws {

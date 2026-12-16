@@ -47,7 +47,8 @@ struct TerminalConfigRuntimeBridge {
         whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default,
         newPanePosition: configuration?.config.terminal.newPanePosition ?? .default,
         newTabPosition: configuration?.config.terminal.newTabPosition ?? .default,
-        toolDiscovery: configuration?.config.terminal.toolDiscovery ?? true,
+        nvimDiscovery: configuration?.config.terminal.nvimDiscovery ?? true,
+        tmuxDiscovery: configuration?.config.terminal.tmuxDiscovery ?? true,
         controlSocketPath: controlSocketPath)
     else { throw ServerServiceError.invalidResponse }
     return policy

@@ -67,12 +67,17 @@ type Configuration struct {
 	Method  string         `json:"method"`
 	Address SessionAddress `json:"address"`
 	Channel string         `json:"channel"`
-	// ToolDiscovery false asks the helper not to look for unconfigured tools; absent means on.
-	ToolDiscovery *bool `json:"toolDiscovery,omitempty"`
+	// NvimDiscovery and TmuxDiscovery false ask the helper not to look for that unconfigured
+	// tool; absent means on.
+	NvimDiscovery *bool `json:"nvimDiscovery,omitempty"`
+	TmuxDiscovery *bool `json:"tmuxDiscovery,omitempty"`
 }
 
-// DiscoveryEnabled reports whether the helper should discover unconfigured tools.
-func (c Configuration) DiscoveryEnabled() bool { return c.ToolDiscovery == nil || *c.ToolDiscovery }
+// NvimDiscoveryEnabled reports whether the helper should discover unconfigured nvim.
+func (c Configuration) NvimDiscoveryEnabled() bool { return c.NvimDiscovery == nil || *c.NvimDiscovery }
+
+// TmuxDiscoveryEnabled reports whether the helper should discover unconfigured tmux.
+func (c Configuration) TmuxDiscoveryEnabled() bool { return c.TmuxDiscovery == nil || *c.TmuxDiscovery }
 
 type Comment struct {
 	CommentID    string `json:"comment_id"`

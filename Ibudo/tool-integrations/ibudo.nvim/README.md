@@ -27,7 +27,7 @@ send their requests on that channel. Without it, a comment reports
 "Ibudo is not attached to this Neovim" and is kept for `:IbudoCommentRetry`.
 
 To stop Ibudo attaching to Neovim (and so disable these commands), set
-`tool_discovery = false` in the `[terminal]` section of the Ibudo configuration.
+`nvim_discovery = false` in the `[terminal]` section of the Ibudo configuration.
 
 ## Open in Ibudo
 
