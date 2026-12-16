@@ -417,6 +417,10 @@ The `tools` domain needs `toolsAfter`, the `toolsRevision` from the caller's las
 host revision. A wait that carries `toolsAfter` returns `{"toolsRevision": N}`, the
 current tools revision, so a caller can tell a tools change from a timeout: on a
 timeout it equals `toolsAfter`.
+An optional `toolsTerminalID` (a valid terminal ID, else `invalid_request`) narrows the
+`tools` wake to changes in that terminal; other terminals' changes do not wake the wait.
+The reply's `toolsRevision` equals `toolsAfter` until that terminal changes, then it is the
+current server-wide tools revision. Without `toolsTerminalID`, any terminal's change wakes.
 `storage` always counts so a viewer can refresh when storage becomes ready.
 `activity` advances only for `activity.append` and `activity.reclassify`.
 Events the server records itself, such as SSH connection lifecycle events, do
@@ -1797,8 +1801,8 @@ An owner server advertises `tools.read` and `tools.action` together.
 `available` includes the existing tool snapshot with its original revision.
 Every reply carries `toolsRevision`. A snapshot stays valid until a later read
 replaces it: registrations do not expire, and the helper removes them when the
-tool exits. Viewers re-read only after `changes.wait` on the `tools` domain
-reports a newer `toolsRevision`. `unavailable` omits the snapshot. Reattaching
+tool exits. Viewers re-read only after `changes.wait` on the `tools` domain, sent
+with their terminal's ID as `toolsTerminalID`, reports a newer `toolsRevision`. `unavailable` omits the snapshot. Reattaching
 preserves the incarnation. A
 replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
 

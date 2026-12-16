@@ -752,6 +752,8 @@ extension ForwardedFilesOwnershipTests {
     }
     let initialWaits = await owner.toolsWaitCount
     XCTAssertGreaterThan(initialWaits, timeouts, "Expected ForwardedToolsRuntime to wait again after each timeout")
+    let waitedTerminals = Set(await owner.toolsWaitTerminalIDs)
+    XCTAssertEqual(waitedTerminals, ["files-terminal"], "The wait is scoped to the bound pane")
     func toolReads() async -> Int { await owner.toolRequests.filter { $0 == "tools.read" }.count }
     let readsWhileIdle = await toolReads()
     XCTAssertEqual(readsWhileIdle, 1)

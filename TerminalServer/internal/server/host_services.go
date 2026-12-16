@@ -53,6 +53,7 @@ type hostServices struct {
 	domainRevisions    map[hostapi.Domain]uint64
 	changed            chan struct{}
 	toolsRevision      uint64
+	toolsRevisions     map[string]uint64 // toolsRevision at each terminal's last change.
 	toolsChanged       chan struct{}
 
 	sshRowWake                chan struct{} // cap 1: a pending pass of the SSH row writer
@@ -138,10 +139,14 @@ func (h *hostServices) invalidateLocked(domain hostapi.Domain) uint64 {
 }
 
 // notifyToolsChanged wakes changes.wait calls that watch the tools domain.
-func (h *hostServices) notifyToolsChanged() {
+func (h *hostServices) notifyToolsChanged(terminalID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.toolsRevisions == nil {
+		h.toolsRevisions = make(map[string]uint64)
+	}
 	h.toolsRevision++
+	h.toolsRevisions[terminalID] = h.toolsRevision
 	if h.toolsChanged != nil {
 		close(h.toolsChanged)
 	}
@@ -155,14 +160,30 @@ func (h *hostServices) currentToolsRevision() uint64 {
 }
 
 // toolsWaitState is the tools counterpart of changeWaitState. The caller read toolsAfter from
-// tools.read, so a change between that read and this wait is never missed.
-func (h *hostServices) toolsWaitState(toolsAfter uint64) (changed <-chan struct{}, relevant bool) {
+// tools.read, so a change between that read and this wait is never missed. A non-empty
+// terminalID narrows relevance to that terminal's changes; the channel stays shared, so other
+// terminals' changes wake the loop, which finds them irrelevant and waits again.
+func (h *hostServices) toolsWaitState(toolsAfter uint64, terminalID string) (changed <-chan struct{}, relevant bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.toolsChanged == nil {
 		h.toolsChanged = make(chan struct{})
 	}
+	if terminalID != "" {
+		return h.toolsChanged, h.toolsRevisions[terminalID] > toolsAfter
+	}
 	return h.toolsChanged, h.toolsRevision > toolsAfter
+}
+
+// toolsReplyRevision is the toolsRevision a changes.wait reply carries. A terminal-scoped wait
+// echoes toolsAfter until that terminal changes, so another terminal's change never looks like a wake.
+func (h *hostServices) toolsReplyRevision(toolsAfter uint64, terminalID string) uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if terminalID != "" && h.toolsRevisions[terminalID] <= toolsAfter {
+		return toolsAfter
+	}
+	return h.toolsRevision
 }
 
 func (h *hostServices) changeWaitState(after uint64, domains []hostapi.Domain) (revision uint64, changed <-chan struct{}, relevant bool) {
@@ -486,18 +507,27 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			// ToolsAfter is the toolsRevision of the client's last tools.read. It only matters
 			// when Domains includes tools, which wakes the wait without moving the host revision.
 			ToolsAfter *uint64 `json:"toolsAfter"`
+			// ToolsTerminalID scopes the tools wake to one terminal. Empty or absent waits on any.
+			ToolsTerminalID *string `json:"toolsTerminalID"`
 		}
 		if json.Unmarshal(req.Payload, &payload) != nil || payload.After == nil {
 			return fail("invalid_request", "A revision cursor is required.")
 		}
 		after := *payload.After
 		watchTools := payload.ToolsAfter != nil && slices.Contains(payload.Domains, hostapi.DomainTools)
+		toolsTerminalID := ""
+		if watchTools && payload.ToolsTerminalID != nil {
+			toolsTerminalID = *payload.ToolsTerminalID
+			if !hostapi.ValidTerminalID(toolsTerminalID) {
+				return fail("invalid_request", "A valid tools terminal ID is required.")
+			}
+		}
 		state := func() (uint64, <-chan struct{}, <-chan struct{}, bool) {
 			revision, changed, relevant := h.changeWaitState(after, payload.Domains)
 			var toolsChanged <-chan struct{}
 			if watchTools {
 				var toolsRelevant bool
-				toolsChanged, toolsRelevant = h.toolsWaitState(*payload.ToolsAfter)
+				toolsChanged, toolsRelevant = h.toolsWaitState(*payload.ToolsAfter, toolsTerminalID)
 				relevant = relevant || toolsRelevant
 			}
 			return revision, changed, toolsChanged, relevant
@@ -543,7 +573,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			// tells the client which one it got.
 			result = struct {
 				ToolsRevision uint64 `json:"toolsRevision"`
-			}{h.currentToolsRevision()}
+			}{h.toolsReplyRevision(*payload.ToolsAfter, toolsTerminalID)}
 		}
 	default:
 		reader := github.ReaderFor(h.git)

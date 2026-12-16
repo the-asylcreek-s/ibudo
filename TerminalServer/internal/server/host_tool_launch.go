@@ -101,7 +101,7 @@ func (s *server) prepareHostTools(r request, cmd *exec.Cmd) *hosttools.Session {
 		return nil
 	}
 	if s.host != nil {
-		tools.SetOnChange(s.host.notifyToolsChanged)
+		tools.SetOnChange(func() { s.host.notifyToolsChanged(r.TerminalID) })
 	}
 	cmd.Env = append(cmd.Env, tools.Environment()...)
 	if debug {

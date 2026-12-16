@@ -382,9 +382,20 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 			t.Fatal("inactive tmux editor kept accepting actions")
 		}
 	}
+	toolsAfter := readToolState(t, s, observation.TerminalID).ToolsRevision
+	awaitWait, waitReply := startHostWait(t, s.host, fmt.Sprintf(`{"after":0,"domains":["tools"],"toolsAfter":%d,"toolsTerminalID":%q}`, toolsAfter, observation.TerminalID))
+	awaitWait()
 	closer := connectTest(t, s)
 	closer.send(t, request{Op: "terminate", TerminalID: observation.TerminalID})
 	closer.kind(t, "terminated")
+	select {
+	case r := <-waitReply:
+		if r.Error != nil {
+			t.Fatalf("terminate wait: %+v", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("terminating the terminal did not wake its tools waiter")
+	}
 	if got := readToolState(t, s, observation.TerminalID); got.State != "unavailable" || got.Snapshot != nil {
 		t.Fatalf("closed terminal retained tool context: %+v", got)
 	}
