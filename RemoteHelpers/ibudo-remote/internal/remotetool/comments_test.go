@@ -8,22 +8,22 @@ import (
 	"time"
 )
 
-func commentFixture(t *testing.T) (*Service, Request) {
+func commentFixture(t *testing.T) (*Service, Registration, Request) {
 	s, register := fixture(t)
 	path := "/remote/unsaved.lua"
 	register.CurrentFile = &path
-	value, err := s.Apply(register)
+	reg, err := s.RegisterOwned(register, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := value.(Registration)
-	return s, Request{Method: CommentMethod, Address: r.Address, RegistrationID: r.RegistrationID, RegistrationGeneration: r.RegistrationGeneration, CapabilityID: r.CapabilityID, Sequence: 1, Comment: &Comment{CommentID: "id", Path: path, StartLine: 1, EndLine: 2, SelectedText: "unsaved\nsource", CommentText: "note"}}
+	return s, reg, Request{Method: CommentMethod, Comment: &Comment{CommentID: "id", Path: path, StartLine: 1, EndLine: 2, SelectedText: "unsaved\nsource", CommentText: "note"}}
 }
-func TestCommentAdmissionAndAckOutsideLock(t *testing.T) {
-	s, request := commentFixture(t)
-	s.SetCommentForwarder(func(r Request) (any, error) { s.Current(); return nil, errors.New("app_rejected") })
+
+func TestCommentForwardingOutsideLock(t *testing.T) {
+	s, reg, request := commentFixture(t)
+	s.SetCommentForwarder(func(r Request) (any, error) { s.Observation(); return nil, errors.New("app_rejected") })
 	done := make(chan error, 1)
-	go func() { _, err := s.Apply(request); done <- err }()
+	go func() { _, err := s.EditorRequest(reg.RegistrationID, request); done <- err }()
 	select {
 	case err := <-done:
 		if err == nil || err.Error() != "app_rejected" {
@@ -32,43 +32,33 @@ func TestCommentAdmissionAndAckOutsideLock(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("service held lock across app callback")
 	}
-	if _, err := s.Apply(request); err == nil {
-		t.Fatal("replay accepted")
-	}
-	request.Sequence++
 	s.SetCommentForwarder(func(Request) (any, error) { return map[string]string{"status": "ok"}, nil })
-	if _, err := s.Apply(request); err != nil {
+	if _, err := s.EditorRequest(reg.RegistrationID, request); err != nil {
 		t.Fatal(err)
 	}
 }
-func TestCommentRejectsInvalidOwnershipPathAndBounds(t *testing.T) {
+
+func TestCommentRejectsInvalidPathAndBounds(t *testing.T) {
 	for name, mutate := range map[string]func(*Request){
-		"session":    func(r *Request) { r.Address.RemoteCapabilitySessionID = "other" },
-		"capability": func(r *Request) { r.CapabilityID = "other" },
-		"generation": func(r *Request) { r.RegistrationGeneration++ },
-		"sequence":   func(r *Request) { r.Sequence++ },
-		"path":       func(r *Request) { r.Comment.Path = "/remote/not-registered" },
-		"range":      func(r *Request) { r.Comment.StartLine = 0 },
-		"source":     func(r *Request) { r.Comment.SelectedText = strings.Repeat("x", 65541) },
-		"text":       func(r *Request) { r.Comment.CommentText = strings.Repeat("x", 8193) },
+		"path":   func(r *Request) { r.Comment.Path = "/remote/not-registered" },
+		"range":  func(r *Request) { r.Comment.StartLine = 0 },
+		"source": func(r *Request) { r.Comment.SelectedText = strings.Repeat("x", 65541) },
+		"text":   func(r *Request) { r.Comment.CommentText = strings.Repeat("x", 8193) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, r := commentFixture(t)
+			s, reg, r := commentFixture(t)
 			mutate(&r)
 			s.SetCommentForwarder(func(Request) (any, error) { t.Fatal("forwarded rejected request"); return nil, nil })
-			if _, err := s.Apply(r); err == nil {
+			if _, err := s.EditorRequest(reg.RegistrationID, r); err == nil {
 				t.Fatal("accepted")
 			}
 		})
 	}
-	s, r := commentFixture(t)
-	s.now = func() time.Time { return time.Now().Add(Lifetime) }
-	if _, err := s.Apply(r); err == nil {
-		t.Fatal("expired registration accepted")
-	}
 }
+
 func TestCommentCWDIsAcceptedOnlyOnHelperForward(t *testing.T) {
-	_, request := commentFixture(t)
+	_, reg, request := commentFixture(t)
+	request.Address, request.RegistrationID, request.CapabilityID, request.RegistrationGeneration = reg.Address, reg.RegistrationID, reg.CapabilityID, reg.RegistrationGeneration
 	cwd := "/remote"
 	request.CWD = &cwd
 	data, err := json.Marshal(request)
@@ -83,22 +73,18 @@ func TestCommentCWDIsAcceptedOnlyOnHelperForward(t *testing.T) {
 		t.Fatalf("failed to read helper-authored working directory: %v", err)
 	}
 }
-func TestLargeCommentWireAndLifecycleLimits(t *testing.T) {
-	_, r := commentFixture(t)
+
+func TestLargeCommentWireLimits(t *testing.T) {
+	_, _, r := commentFixture(t)
 	r.Comment.SelectedText = strings.Repeat("\x00", 65540)
 	data, _ := json.Marshal(r)
 	var decoded Request
 	if err := Decode(data, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	submission, _ := json.Marshal(Submission{make([]byte, 32), r})
-	var decodedSubmission Submission
-	if err := Decode(submission, &decodedSubmission); err != nil {
-		t.Fatal(err)
-	}
-	r.Method = "tool.context.update"
+	r.Method = "tool.nvim.open"
 	data, _ = json.Marshal(r)
 	if Decode(data, &decoded) == nil {
-		t.Fatal("large lifecycle accepted")
+		t.Fatal("large non-comment message accepted")
 	}
 }

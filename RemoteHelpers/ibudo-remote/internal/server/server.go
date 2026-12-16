@@ -583,9 +583,6 @@ func (bridge *ingressBridge) serveConnection(client *ingressClient) {
 	if err != nil {
 		return
 	}
-	if bridge.remoteTools.Handle(client.connection, line, reader) {
-		return
-	}
 	var hello struct {
 		ProtocolVersion uint16           `json:"protocolVersion"`
 		Channel         protocol.Channel `json:"channel"`

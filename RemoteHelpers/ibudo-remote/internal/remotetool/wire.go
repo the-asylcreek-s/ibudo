@@ -101,7 +101,6 @@ type Request struct {
 	RegistrationID         string   `json:"registrationID,omitempty"`
 	RegistrationGeneration uint64   `json:"registrationGeneration,omitempty"`
 	CapabilityID           string   `json:"capabilityID,omitempty"`
-	Sequence               uint64   `json:"sequence,omitempty"`
 	CWD                    *string  `json:"cwd,omitempty"`
 	CurrentFile            *string  `json:"currentFile,omitempty"`
 	Buffers                []string `json:"buffers,omitempty"`
@@ -173,7 +172,7 @@ func validateKeys(data []byte, method string, forwarded bool) error {
 	}
 	switch method {
 	case CommentMethod, OpenInIbudoMethod:
-		add("registrationID", "registrationGeneration", "capabilityID", "sequence")
+		add("registrationID", "registrationGeneration", "capabilityID")
 		if method == CommentMethod {
 			add("comment")
 		} else {
@@ -182,12 +181,6 @@ func validateKeys(data []byte, method string, forwarded bool) error {
 		if forwarded {
 			add("cwd")
 		}
-	case "tool.register":
-		add("cwd", "tmux", "socketPath", "clientID", "rpcPath", "processID", "foregroundProcessID", "tmuxPaneID", "currentFile", "buffers")
-	case "tool.context.update":
-		add("registrationID", "registrationGeneration", "capabilityID", "sequence", "foregroundProcessID", "cwd", "tmux", "currentFile", "buffers")
-	case "tool.heartbeat", "tool.unregister", "context.current":
-		add("registrationID", "registrationGeneration", "capabilityID", "sequence")
 	case "tool.tmux.select":
 		add("registrationID", "registrationGeneration", "capabilityID", "targetKind", "targetID")
 	case "tool.nvim.open":

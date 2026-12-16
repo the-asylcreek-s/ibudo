@@ -186,17 +186,6 @@ func run(arguments []string) error {
 		}
 		return remotetool.ProbeToolRoute(home)
 	}
-	if len(arguments) == 1 && arguments[0] == "internal-tool-report" {
-		home, err := remotecwd.UserHome()
-		if err != nil {
-			return err
-		}
-		channel, err := remotetool.ChannelFromEnvironment(home)
-		if err != nil {
-			return err
-		}
-		return remotetool.Report(os.Stdin, os.Stdout, home, channel)
-	}
 	if len(arguments) == 1 && arguments[0] == "internal-tool-channel" {
 		data, err := io.ReadAll(io.LimitReader(os.Stdin, remotecwd.MaximumChannelBytes+1))
 		if err != nil {

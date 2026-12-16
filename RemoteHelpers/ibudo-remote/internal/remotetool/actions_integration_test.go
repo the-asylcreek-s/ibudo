@@ -63,11 +63,10 @@ func TestNvimOpenUsesRealRPCAndTypedSplit(t *testing.T) {
 	s, r := fixture(t)
 	r.RPCPath = socket
 	r.ProcessID = command.Process.Pid
-	v, err := s.Apply(r)
+	reg, err := s.RegisterOwned(r, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := v.(Registration)
 	for _, mode := range []string{"current_window", "vertical_split", "horizontal_split"} {
 		action := Request{Method: "tool.nvim.open", Address: reg.Address, RegistrationID: reg.RegistrationID, RegistrationGeneration: reg.RegistrationGeneration, CapabilityID: reg.CapabilityID, AbsoluteRemotePath: file, OpenMode: mode}
 		if err := s.Action(action); err != nil {
@@ -118,11 +117,10 @@ func TestTmuxActionRejectsMissingClientAndUnregisteredTarget(t *testing.T) {
 	r.SocketPath = socket
 	r.ClientID = "/dev/tty"
 	r.Tmux = &Tmux{ServerID: f[3], SessionID: f[0], WindowID: f[1], PaneID: f[2], Targets: []Target{{Kind: "pane", ID: second, Name: second}}}
-	v, err := s.Apply(r)
+	reg, err := s.RegisterOwned(r, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := v.(Registration)
 	action := Request{Method: "tool.tmux.select", Address: reg.Address, RegistrationID: reg.RegistrationID, RegistrationGeneration: reg.RegistrationGeneration, CapabilityID: reg.CapabilityID, TargetKind: "pane", TargetID: second}
 	if err := s.Action(action); err == nil {
 		t.Fatal("missing owning client reported success")
@@ -206,18 +204,18 @@ func TestNvimDetachedCoreUsesAttachedForegroundTUI(t *testing.T) {
 	s, r := fixture(t)
 	r.ProcessID = process.Core
 	r.ForegroundProcessID = process.TUI
-	if _, err := s.Apply(r); err != nil {
+	if _, err := s.RegisterOwned(r, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !s.Current().Registrations[0].IsCurrent {
+	if !s.Observation().Registrations[0].IsCurrent {
 		t.Fatal("foreground terminal UI with detached core not current")
 	}
 	r.Address.ToolGeneration++
 	r.ForegroundProcessID = os.Getpid()
-	if _, err := s.Apply(r); err != nil {
+	if _, err := s.RegisterOwned(r, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s.Current().Registrations[0].IsCurrent {
+	if s.Observation().Registrations[0].IsCurrent {
 		t.Fatal("unrelated process accepted as UI")
 	}
 }

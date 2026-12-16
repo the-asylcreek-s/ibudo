@@ -3,7 +3,6 @@ package remotetool
 import (
 	"context"
 	"errors"
-	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/nvimrpc"
 	"ibudo-remote/toolpath"
 	"io"
@@ -15,55 +14,25 @@ import (
 
 func (s *Service) Action(r Request) error {
 	s.mu.Lock()
-	s.expire()
 	e := s.actionEntry(r)
 	if e == nil {
 		s.mu.Unlock()
 		return errors.New("stale_tool_identity")
 	}
 	copy := *e
-	channel := s.channel
-	tmuxSocket := ""
-	if e.owned {
-		// The helper found it in this service's own pane, so there is no plugin channel to check;
-		// an editor in a tmux pane must still be in a pane an owned tmux client shows.
-		if e.registration.TmuxPaneID != "" {
-			foregroundPID := foregroundProcessPID(e.processID, e.foregroundProcessID)
-			if foregroundPID == 0 || !s.ownedNvimOn(e, foregroundPID, "") {
-				s.mu.Unlock()
-				return errors.New("stale_tool_identity")
-			}
-		}
-	} else if e.registration.TmuxPaneID != "" {
-		for _, candidate := range s.entries {
-			if candidate.registration.Tmux != nil && candidate.registration.Tmux.PaneID == e.registration.TmuxPaneID {
-				if tmuxSocket != "" {
-					s.mu.Unlock()
-					return errors.New("ambiguous_tool_owner")
-				}
-				tmuxSocket = candidate.socketPath
-			}
+	// An editor in a tmux pane must still be in a pane a discovered tmux client shows.
+	if e.registration.TmuxPaneID != "" {
+		foregroundPID := foregroundProcessPID(e.processID, e.foregroundProcessID)
+		if foregroundPID == 0 || !s.nvimOn(e, foregroundPID, "") {
+			s.mu.Unlock()
+			return errors.New("stale_tool_identity")
 		}
 	}
 	s.mu.Unlock()
-	if copy.registration.TmuxPaneID != "" && !copy.owned {
-		home, err := remotecwd.UserHome()
-		if err != nil {
-			return err
-		}
-		value, err := tmuxPaneChannel(home, tmuxSocket, copy.registration.TmuxPaneID)
-		if err != nil {
-			return errors.New("stale_tool_identity")
-		}
-		live, err := remotecwd.ParseChannel(value)
-		if err != nil || live != channel {
-			return errors.New("stale_tool_identity")
-		}
-	}
 	err := executeAction(&copy, r)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.entries[r.RegistrationID] != e || !e.owned && !s.now().Before(e.expires) {
+	if s.entries[r.RegistrationID] != e {
 		return errors.New("stale_tool_identity")
 	}
 	return err
@@ -78,7 +47,7 @@ func (s *Service) actionEntry(r Request) *entry {
 }
 
 func executeAction(e *entry, r Request) error {
-	if r.ClientID != "" || r.Sequence != 0 || r.CWD != nil || r.CurrentFile != nil || len(r.Buffers) > 0 || r.Tmux != nil || r.SocketPath != "" || r.RPCPath != "" {
+	if r.ClientID != "" || r.CWD != nil || r.CurrentFile != nil || len(r.Buffers) > 0 || r.Tmux != nil || r.SocketPath != "" || r.RPCPath != "" {
 		return errors.New("invalid_tool_message")
 	}
 	switch r.Method {

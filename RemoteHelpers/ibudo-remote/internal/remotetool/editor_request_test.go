@@ -1,6 +1,9 @@
 package remotetool
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func ownedEditorFixture(t *testing.T) (*Service, Registration, *Request) {
 	t.Helper()
@@ -24,13 +27,13 @@ func commentOn(path string) Request {
 	return Request{Method: CommentMethod, Comment: &Comment{CommentID: "c", Path: path, StartLine: 1, EndLine: 1, CommentText: "note"}}
 }
 
-func TestEditorRequestFillsIdentityAndAdvancesSequence(t *testing.T) {
+func TestEditorRequestFillsIdentityFromTheEntry(t *testing.T) {
 	t.Parallel()
 	s, reg, forwarded := ownedEditorFixture(t)
 	if _, err := s.EditorRequest(reg.RegistrationID, commentOn("/remote/a.lua")); err != nil {
 		t.Fatal(err)
 	}
-	if forwarded.Address != reg.Address || forwarded.RegistrationID != reg.RegistrationID || forwarded.CapabilityID != reg.CapabilityID || forwarded.RegistrationGeneration != reg.RegistrationGeneration || forwarded.Sequence != 1 {
+	if forwarded.Address != reg.Address || forwarded.RegistrationID != reg.RegistrationID || forwarded.CapabilityID != reg.CapabilityID || forwarded.RegistrationGeneration != reg.RegistrationGeneration {
 		t.Fatalf("forwarded identity %+v", forwarded)
 	}
 	if forwarded.CWD == nil || *forwarded.CWD != "/remote" {
@@ -39,7 +42,7 @@ func TestEditorRequestFillsIdentityAndAdvancesSequence(t *testing.T) {
 	if _, err := s.EditorRequest(reg.RegistrationID, Request{Method: OpenInIbudoMethod, AbsoluteRemotePath: "/remote/b.lua"}); err != nil {
 		t.Fatal(err)
 	}
-	if forwarded.Sequence != 2 || forwarded.AbsoluteRemotePath != "/remote/b.lua" {
+	if forwarded.Method != OpenInIbudoMethod || forwarded.AbsoluteRemotePath != "/remote/b.lua" {
 		t.Fatalf("second request %+v", forwarded)
 	}
 }
@@ -61,29 +64,29 @@ func TestEditorRequestRejections(t *testing.T) {
 			if _, err := s.EditorRequest(reg.RegistrationID, tc.request); err == nil || err.Error() != tc.want {
 				t.Fatalf("got %v, want %s", err, tc.want)
 			}
-			if forwarded.Sequence != 0 {
+			if forwarded.Method != "" {
 				t.Fatal("forwarded a rejected request")
 			}
-			if _, err := s.EditorRequest(reg.RegistrationID, commentOn("/remote/a.lua")); err != nil || forwarded.Sequence != 1 {
-				t.Fatalf("rejection consumed the sequence: %v, %+v", err, forwarded)
+			if _, err := s.EditorRequest(reg.RegistrationID, commentOn("/remote/a.lua")); err != nil || forwarded.Method != CommentMethod {
+				t.Fatalf("a rejection broke the next request: %v, %+v", err, forwarded)
 			}
 		})
 	}
 }
 
-func TestEditorRequestRefusesPluginAndUnknownEntries(t *testing.T) {
+func TestEditorRequestRefusesUnknownEntry(t *testing.T) {
 	t.Parallel()
-	s, base := fixture(t)
-	file := "/remote/a.lua"
-	base.CurrentFile = &file
-	v, err := s.Apply(base) // a plugin registration, not owned
-	if err != nil {
-		t.Fatal(err)
+	s, _, _ := ownedEditorFixture(t)
+	if _, err := s.EditorRequest("missing", commentOn("/remote/a.lua")); err == nil || err.Error() != "stale_tool_identity" {
+		t.Fatalf("got %v, want stale_tool_identity", err)
 	}
-	s.SetCommentForwarder(func(Request) (any, error) { t.Fatal("forwarded"); return nil, nil })
-	for _, id := range []string{v.(Registration).RegistrationID, "missing"} {
-		if _, err := s.EditorRequest(id, commentOn(file)); err == nil || err.Error() != "stale_tool_identity" {
-			t.Fatalf("%s: %v, want stale_tool_identity", id, err)
-		}
+}
+
+func TestEditorRequestReturnsTheForwardersError(t *testing.T) {
+	t.Parallel()
+	s, reg, _ := ownedEditorFixture(t)
+	s.SetOpenForwarder(func(Request) (any, error) { return nil, errors.New("no Ibudo app is showing this tab") })
+	if _, err := s.EditorRequest(reg.RegistrationID, Request{Method: OpenInIbudoMethod, AbsoluteRemotePath: "/remote/a.lua"}); err == nil || err.Error() != "no Ibudo app is showing this tab" {
+		t.Fatalf("got %v", err)
 	}
 }

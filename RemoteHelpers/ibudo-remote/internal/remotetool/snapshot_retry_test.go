@@ -32,7 +32,7 @@ func retryFixture(t *testing.T) (s *Service, accept *atomic.Bool, calls, latest 
 func registerEditor(t *testing.T, s *Service) Registration {
 	t.Helper()
 	address, _ := s.Session()
-	reg, err := s.RegisterOwned(Request{Method: "tool.register", Address: Address{address, "nvim", "editor", 1}, ProcessID: os.Getpid(), RPCPath: "/remote/nvim.sock"}, nil)
+	reg, err := s.RegisterOwned(Request{Address: Address{address, "nvim", "editor", 1}, ProcessID: os.Getpid(), RPCPath: "/remote/nvim.sock"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestPublishKeepsEntriesWhenQueueFullAndRedeliversLatest(t *testing.T) {
 	if err := s.UpdateOwned(reg.RegistrationID, Request{CWD: &cwd}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, _ := s.Observation()
+	snapshot := s.Observation()
 	if len(snapshot.Registrations) != 1 || snapshot.Registrations[0].CWD == nil {
 		t.Fatalf("a refused snapshot dropped the entries: %+v", snapshot)
 	}

@@ -28,7 +28,7 @@ func TestSnapshotLimitIsMaximumSnapshotBytesAndDecodes(t *testing.T) {
 	t.Parallel()
 	s, _ := fixture(t)
 	address, _ := s.Session()
-	reg, err := s.RegisterOwned(Request{Method: "tool.register", Address: Address{address, "nvim", "editor", 1}, ProcessID: os.Getpid(), RPCPath: "/remote/nvim.sock"}, nil)
+	reg, err := s.RegisterOwned(Request{Address: Address{address, "nvim", "editor", 1}, ProcessID: os.Getpid(), RPCPath: "/remote/nvim.sock"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestSnapshotLimitIsMaximumSnapshotBytesAndDecodes(t *testing.T) {
 	if err := s.UpdateOwned(reg.RegistrationID, Request{Buffers: paddedBuffers(pad)}); err != nil {
 		t.Fatalf("snapshot at the limit rejected: %v", err)
 	}
-	snapshot, _ := s.Observation()
+	snapshot := s.Observation()
 	data, _ := json.Marshal(snapshot)
 	var decoded Snapshot
 	if len(data) != MaximumSnapshotBytes || Decode(data, &decoded) != nil || decoded.Revision != snapshot.Revision {
@@ -51,7 +51,7 @@ func TestSnapshotLimitIsMaximumSnapshotBytesAndDecodes(t *testing.T) {
 	if err := s.UpdateOwned(reg.RegistrationID, Request{Buffers: paddedBuffers(pad + 1)}); err == nil || err.Error() != "snapshot_limit" {
 		t.Fatalf("one byte over: %v", err)
 	}
-	after, _ := s.Observation()
+	after := s.Observation()
 	if after.Revision != snapshot.Revision || len(after.Registrations[0].Buffers[15]) != pad+1 {
 		t.Fatal("rejected update changed state")
 	}
@@ -69,7 +69,7 @@ func TestDecodeAcceptsLargeSnapshotOnly(t *testing.T) {
 	if Decode(over, &decoded) == nil {
 		t.Fatal("snapshot over the limit accepted")
 	}
-	other, _ := json.Marshal(Request{Method: "tool.register", Buffers: []string{"/" + big}})
+	other, _ := json.Marshal(Request{Method: "tool.nvim.open", Buffers: []string{"/" + big}})
 	var request Request
 	if Decode(other, &request) == nil {
 		t.Fatal("40 KiB non-snapshot message accepted")

@@ -222,7 +222,7 @@ func attached(t *testing.T) (*remotetool.Service, *Discoverer) {
 
 func nvimRegistrations(s *remotetool.Service) []remotetool.Registration {
 	var out []remotetool.Registration
-	for _, r := range s.Current().Registrations {
+	for _, r := range s.Observation().Registrations {
 		if r.Address.ToolKind == "nvim" {
 			out = append(out, r)
 		}
@@ -354,7 +354,7 @@ func TestOpenActionsInAllModesAndHostOwnership(t *testing.T) {
 	if n := windows(); n != 3 {
 		t.Fatalf("%d windows after a vertical and a horizontal split, want 3", n)
 	}
-	// An owned entry never expires, so the action works long after the heartbeat interval would have.
+	// An entry has no lifetime, so the action works however long the editor has sat idle.
 	if err := s.Action(open(l.file("e.txt"), "")); err != nil {
 		t.Fatalf("default mode: %v", err)
 	}
@@ -502,7 +502,7 @@ func TestNvimInATmuxPaneRegistersWithItsPane(t *testing.T) {
 	go d.run()
 	s.Foreground().Add(d)
 	s.Foreground().Update(identityOf(t, client.PID))
-	eventually(t, "the tmux entry", func() bool { return len(s.Current().Registrations) == 1 })
+	eventually(t, "the tmux entry", func() bool { return len(s.Observation().Registrations) == 1 })
 	if got := nvimRegistrations(s); len(got) != 0 {
 		t.Fatalf("an editor registered before one ran: %+v", got)
 	}
@@ -522,7 +522,7 @@ func TestNvimInATmuxPaneRegistersWithItsPane(t *testing.T) {
 	if reg.TmuxPaneID != paneID {
 		t.Fatalf("tmux pane %q, want %q", reg.TmuxPaneID, paneID)
 	}
-	if got := len(s.Current().Registrations); got != 2 {
+	if got := len(s.Observation().Registrations); got != 2 {
 		t.Fatalf("%d registrations, want the tmux client and the editor", got)
 	}
 
@@ -545,7 +545,7 @@ func TestNvimInATmuxPaneRegistersWithItsPane(t *testing.T) {
 	// Quit the editor: the pane stays, the registration goes.
 	lab.Tmux("send-keys", "-t", "main", ":qa!", "Enter")
 	eventually(t, "the registration to go", func() bool { return len(nvimRegistrations(s)) == 0 })
-	if got := len(s.Current().Registrations); got != 1 {
+	if got := len(s.Observation().Registrations); got != 1 {
 		t.Fatalf("%d registrations, want only the tmux client", got)
 	}
 }
@@ -622,14 +622,14 @@ func TestEditorRequestsReachTheForwarderWithTheEntrysIdentity(t *testing.T) {
 		t.Fatalf("comment reply %v", got)
 	}
 	r := <-forwarded
-	if r.Method != remotetool.CommentMethod || r.RegistrationID != reg.RegistrationID || r.Address != reg.Address || r.CapabilityID != reg.CapabilityID || r.Sequence != 1 ||
+	if r.Method != remotetool.CommentMethod || r.RegistrationID != reg.RegistrationID || r.Address != reg.Address || r.CapabilityID != reg.CapabilityID ||
 		r.Comment == nil || r.Comment.CommentID != "c1" || r.Comment.StartLine != 1 || r.Comment.EndLine != 2 || r.Comment.CommentText != "note" {
 		t.Fatalf("forwarded %+v %+v", r, r.Comment)
 	}
 	if got := call("ibudo.open_in_ibudo", "'"+l.file("a.txt")+"'"); len(got) != 2 || got[0] != true {
 		t.Fatalf("open reply %v", got)
 	}
-	if r := <-forwarded; r.Method != remotetool.OpenInIbudoMethod || r.Sequence != 2 || r.AbsoluteRemotePath != l.file("a.txt") {
+	if r := <-forwarded; r.Method != remotetool.OpenInIbudoMethod || r.AbsoluteRemotePath != l.file("a.txt") {
 		t.Fatalf("forwarded %+v", r)
 	}
 	// A path that is not one of the editor's buffers is refused with its code.
