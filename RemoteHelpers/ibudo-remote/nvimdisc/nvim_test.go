@@ -283,7 +283,7 @@ func TestAttachRegistersOnceWithContextAndFollowsBuffers(t *testing.T) {
 	if reg.Address.ToolKind != "nvim" || reg.TmuxPaneID != "" || len(reg.Capabilities) != 1 {
 		t.Fatalf("registration %+v", reg)
 	}
-	if got := lua(t, e, "return vim.g.ibudo_channel ~= nil and vim.fn.exists('#ibudo_discovery') == 1"); got != true {
+	if got := lua(t, e, "return vim.g.ibudo_channel ~= nil and vim.fn.exists('#ibudo_discovery_' .. vim.g.ibudo_channel) == 1"); got != true {
 		t.Fatalf("channel and autocommands not installed: %v", got)
 	}
 
@@ -380,9 +380,13 @@ func TestForegroundLeavingDetaches(t *testing.T) {
 	s, d := attached(t)
 	d.Foreground(identityOf(t, e.leader))
 	waitRegistration(t, s, "the registration", hasBuffers(l.file("a.txt")))
-	d.mu.Lock()
-	cur := d.cur
-	d.mu.Unlock()
+	var cur *editor
+	eventually(t, "the editor recorded", func() bool { // attach registers before reconcile records it
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		cur = d.cur
+		return cur != nil
+	})
 
 	d.Foreground(foreground.Identity{}) // the shell is back in front
 	eventually(t, "the registration to go", func() bool { return len(nvimRegistrations(s)) == 0 })
@@ -397,10 +401,14 @@ func TestForegroundLeavingDetaches(t *testing.T) {
 	first := cur.target
 	d.Foreground(identityOf(t, e.leader))
 	again := waitRegistration(t, s, "the second registration", hasBuffers(l.file("a.txt")))
-	d.mu.Lock()
-	second := d.cur
-	d.mu.Unlock()
-	if second == cur || second.target != first || again.Address.ToolInstanceID != d.instance {
+	var second *editor
+	eventually(t, "the second editor recorded", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		second = d.cur
+		return second != nil && second != cur
+	})
+	if second.target != first || again.Address.ToolInstanceID != d.instance {
 		t.Fatalf("second attach used instance %q, want %q", again.Address.ToolInstanceID, d.instance)
 	}
 }
@@ -417,7 +425,7 @@ func TestAutocommandsRemoveThemselvesOnceWeAreGone(t *testing.T) {
 	eventually(t, "the registration to go", func() bool { return len(nvimRegistrations(s)) == 0 })
 	e.type_(t, ":edit b.txt\r")
 	eventually(t, "the autocommands to remove themselves", func() bool {
-		return lua(t, e, "return vim.fn.exists('#ibudo_discovery')") == int64(0)
+		return lua(t, e, "return vim.fn.exists('#ibudo_discovery_' .. vim.g.ibudo_channel)") == int64(0)
 	})
 	if got := lua(t, e, "return vim.v.errmsg"); got != "" {
 		t.Fatalf("the user saw an error: %v", got)
@@ -558,4 +566,27 @@ func TestAttachRetriesWhileTheServerIsNotListeningYet(t *testing.T) {
 	go d.run()
 	d.Foreground(identityOf(t, e.leader))
 	waitRegistration(t, s, "the registration after retries", hasBuffers(l.file("a.txt")))
+}
+
+// Two Ibudo panes can follow one editor, for example two tmux clients on one session. Each keeps
+// its own change notifications, and one leaving does not silence the other.
+func TestTwoDiscoverersOnOneEditorEachStayCurrent(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	e := l.startNvim(t, "a.txt")
+	sA, dA := attached(t)
+	sB, dB := attached(t)
+	dA.Foreground(identityOf(t, e.leader))
+	waitRegistration(t, sA, "A's registration", hasBuffers(l.file("a.txt")))
+	dB.Foreground(identityOf(t, e.leader))
+	waitRegistration(t, sB, "B's registration", hasBuffers(l.file("a.txt")))
+
+	e.type_(t, ":edit b.txt\r")
+	waitRegistration(t, sA, "A follows the edit", hasBuffers(l.file("a.txt"), l.file("b.txt")))
+	waitRegistration(t, sB, "B follows the edit", hasBuffers(l.file("a.txt"), l.file("b.txt")))
+
+	dB.Foreground(foreground.Identity{})
+	eventually(t, "B's registration to go", func() bool { return len(nvimRegistrations(sB)) == 0 })
+	e.type_(t, ":edit c.txt\r")
+	waitRegistration(t, sA, "A still follows edits", hasBuffers(l.file("a.txt"), l.file("b.txt"), l.file("c.txt")))
 }

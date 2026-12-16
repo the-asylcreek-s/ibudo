@@ -18,12 +18,13 @@ const (
 	maxBuffers    = 16
 )
 
-// installLua tells us about changes. The group is cleared on every attach, so a second attach
-// replaces the first. When the channel is gone the autocommand removes its own group, so the
-// user never sees an error from it.
+// installLua tells us about changes. The group is named after our channel, so two Ibudo panes
+// following one editor (two tmux clients on one session) each keep their own, and a reattach on
+// the same channel replaces its own. When the channel is gone the autocommand removes its group,
+// so the user never sees an error from it.
 const installLua = `local chan = ...
 vim.g.ibudo_channel = chan
-local group = vim.api.nvim_create_augroup('ibudo_discovery', { clear = true })
+local group = vim.api.nvim_create_augroup('ibudo_discovery_' .. chan, { clear = true })
 vim.api.nvim_create_autocmd({ 'BufEnter', 'BufAdd', 'BufDelete', 'BufFilePost', 'DirChanged' }, {
   group = group,
   callback = function()
