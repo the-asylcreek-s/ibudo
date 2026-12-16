@@ -106,14 +106,11 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
       records += result.results.map(\.record).filter { !used.contains($0.id) }
     }
     try Task.checkCancellation()
-    let rows = FileSearchRootSearchSource(
+    // Unranked: every caller ranks these together with the other rows.
+    return FileSearchRootSearchSource(
       root: root, records: records, limit: records.count,
       allowsViewerPaths: snapshot.allowsViewerPaths, forwardedNvimPayload: snapshot.forwardedNvimPayload)
       .rows(context: snapshot.context)
-    return RootSearchEngine().search(
-      snapshot.query, rows: rows, usage: snapshot.usage, context: snapshot.context,
-      limit: FileSearchPolicy.defaultQueryLimit, scope: snapshot.scope
-    ).sections.flatMap(\.rows)
   }
 
   /// Relative paths of used files under `rootPath`, read from the length-prefixed usage IDs.
