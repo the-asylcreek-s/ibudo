@@ -72,6 +72,25 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(pane.resolvedTerminalContext?.cwdSource, .nvimPlugin)
   }
 
+  func testLocalToolsLoopRetriesAfterAFailedHandshakeInsteadOfStopping() async throws {
+    let server = try hostToolOwner()
+    await server.advertiseChangeDomains(["tools"])
+    await server.failNextServerInfo(with: ServerServiceError.transport(ECONNREFUSED))
+    let owner = try makeLocalOwner(server)
+    _ = owner.currentActionContextSnapshot()
+    func reads() async -> Int { await server.toolReadPanes.count }
+
+    // The handshake after the first read fails; the loop reads again instead of ending.
+    for _ in 0..<700 where await reads() < 2 { try await Task.sleep(for: .milliseconds(3)) }
+    let readsAfterRetry = await reads()
+    XCTAssertGreaterThanOrEqual(readsAfterRetry, 2)
+
+    await server.publishTools(hostToolSnapshot(cwd: "/nvim-root"))
+    for _ in 0..<700 where await reads() <= readsAfterRetry { try await Task.sleep(for: .milliseconds(3)) }
+    let readsAfterChange = await reads()
+    XCTAssertGreaterThan(readsAfterChange, readsAfterRetry, "A later tools change must still produce a read")
+  }
+
   func testNvimOpenFileActionDispatchesThroughToolsActionForAnAddressedPane() async throws {
     let server = try hostToolOwner(secondPane: true)
     await server.publishTools(hostToolSnapshot(paneID: "other-terminal"))

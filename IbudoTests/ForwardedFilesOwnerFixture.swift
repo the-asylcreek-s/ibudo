@@ -46,6 +46,8 @@ actor FilesOwnerFixture: ServerServiceTransport {
   /// The next `count` tools waits end as the server's own timeout does: no change, same revision.
   func timeOutToolsWaits(_ count: Int) { toolsWaitTimeouts = count }
 
+  func failNextServerInfo(with error: Error) async { await session.failNextServerInfo(with: error) }
+
   func setToolReadsDisconnected(_ disconnected: Bool) {
     toolReadsDisconnected = disconnected
   }

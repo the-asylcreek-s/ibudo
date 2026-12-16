@@ -395,12 +395,11 @@ final class ForwardedToolsRuntime {
     return false
   }
 
-  private var toolsDomainAdvertised: Bool {
-    get async {
-      if let graph { return graph.handshake.info.changeDomains?.contains("tools") == true }
-      let handshake = try? await localService?.client.verifiedHandshake()
-      return handshake?.info.changeDomains?.contains("tools") == true
-    }
+  /// Nil when a local handshake failed, which says nothing about the domain.
+  private func toolsDomainAdvertised() async -> Bool? {
+    if let graph { return graph.handshake.info.changeDomains?.contains("tools") == true }
+    guard let handshake = try? await localService?.client.verifiedHandshake() else { return nil }
+    return handshake.info.changeDomains?.contains("tools") == true
   }
 
   private func update(_ binding: Binding) async -> Step {
@@ -433,8 +432,12 @@ final class ForwardedToolsRuntime {
     }
     if failed { return .retry }
     // Without the tools change domain there is nothing to wait on: the first read is the last.
-    guard let wake, await toolsDomainAdvertised else { return .stop }
-    return .wait(wake)
+    guard let wake else { return .stop }
+    switch await toolsDomainAdvertised() {
+    case true: return .wait(wake)
+    case false: return .stop
+    case nil: return .retry
+    }
   }
 
   private var liveObservation: RemoteToolProviderSnapshot? {
