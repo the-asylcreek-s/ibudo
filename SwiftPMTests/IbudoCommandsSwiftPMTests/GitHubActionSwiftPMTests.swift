@@ -383,7 +383,7 @@ struct GitHubActionSwiftPMTests {
       paletteOpen: true)
     let rows = source.pullRequestRows(
       [summary], targetIDs: [id: "pr-7-target"], idPrefix: "github:local", context: inRepo)
-    expectEqual(rows.map(\.id), ["github:local:pr-7-target"])
+    expectEqual(rows.map(\.id), ["github:local:github.com:acme/widgets:7"])
     expectEqual(rows.map(\.title), ["#7 Fix palette"])
     expectEqual(rows.map(\.kind), [.pullRequest])
     expectEqual(
@@ -398,6 +398,35 @@ struct GitHubActionSwiftPMTests {
     expectEqual(source.pullRequestRows(
       [summary], targetIDs: [id: "pr-7-target"], idPrefix: "github:local", context: outsideRepo)
       .count, 0)
+  }
+
+  @Test
+  func pullRequestRowIDSurvivesANewProjectionTargetID() throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
+    let id = try GitHubPullRequestID(repositoryID: repository, number: 7)
+    let summary = try GitHubPullRequestSummary(
+      id: id, title: "Fix palette", state: .open, isDraft: false, baseRefName: "main",
+      headRefName: "fix", headObjectID: try GitObjectID(String(repeating: "a", count: 40)),
+      headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
+      mergeState: .clean, url: URL(string: "https://github.com/acme/widgets/pull/7")!,
+      updatedAt: Date())
+    let source = GitHubActionRootSearchSource(
+      repositoryTargetID: "repository-target", currentPullRequestTargetID: nil)
+    let context = RootSearchContext(
+      capturedActionContext: ActionContextSnapshot(), activeContexts: [.gitPanel],
+      paletteOpen: true)
+
+    let first = try #require(
+      source.pullRequestRows(
+        [summary], targetIDs: [id: "target-1"], idPrefix: "github:local", context: context
+      ).first)
+    let refreshed = try #require(
+      source.pullRequestRows(
+        [summary], targetIDs: [id: "target-2"], idPrefix: "github:local", context: context
+      ).first)
+
+    expectEqual(first.id, refreshed.id)
+    #expect(first.primaryAction.payload?["target_id"] != refreshed.primaryAction.payload?["target_id"])
   }
 
   @Test
