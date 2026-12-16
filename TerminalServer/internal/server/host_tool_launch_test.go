@@ -50,7 +50,7 @@ func TestHostDefaultsInstallsToolIntegrations(t *testing.T) {
 
 	attach(source)
 	before := make(map[string]fs.FileInfo)
-	for _, plugin := range []string{"ibudo.nvim/lua/ibudo/init.lua"} {
+	for _, plugin := range []string{"ibudo.nvim/plugin/ibudo.lua"} {
 		path := filepath.Join(home, ".ibudo", "integrations", plugin)
 		info, err := os.Stat(path)
 		if err != nil {
@@ -93,11 +93,15 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 				}
 				s.hostHome = home
 				s.hostEnv = map[string]string{"SHELL": "/bin/sh", "ENV": ""}
+				// Discovery runs only on a server with its host services.
+				h, err := newHostServices(s.dir, s.id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.host, h.owner = h, s
 				base := filepath.Join(home, ".ibudo")
-				install := filepath.Join(base, "integrations")
 				route := base
 				if debug {
-					install = filepath.Join(install, "dev")
 					route = filepath.Join(route, "dev")
 					seedProductionToolFiles(t, base)
 				}
@@ -108,9 +112,7 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 				first := c.kind(t, "snapshot")
 
 				file := filepath.Join(home, "owner.txt")
-				plugin := filepath.Join(install, "ibudo.nvim")
-				command := sshprofile.ShellQuote(nvim) + " -u NONE --cmd " + sshprofile.ShellQuote("set runtimepath^="+plugin) +
-					" -c 'lua require(\"ibudo\").setup()' -- " + sshprofile.ShellQuote(file)
+				command := sshprofile.ShellQuote(nvim) + " -u NONE -i NONE -- " + sshprofile.ShellQuote(file)
 				if insideTmux {
 					socketFile, err := os.CreateTemp("/tmp", "ibudo-host-tmux-test-")
 					if err != nil {
@@ -135,6 +137,10 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 				}
 				deadline := time.Now().Add(10 * time.Second)
 				var snapshot hosttools.Snapshot
+				tools := 1 // the editor; a tmux client in front is discovered as well
+				if insideTmux {
+					tools++
+				}
 				registered := false
 				for time.Now().Before(deadline) {
 					snapshot = terminal.tools.Snapshot()
@@ -147,7 +153,7 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 					}
 					time.Sleep(20 * time.Millisecond)
 				}
-				if !registered || snapshot.Address.PaneContentID != id || len(snapshot.Registrations) != 1 {
+				if !registered || snapshot.Address.PaneContentID != id || len(snapshot.Registrations) != tools {
 					t.Fatalf("wrong terminal context: %+v", snapshot)
 				}
 				pointer := filepath.Join(route, "tool-helper")
