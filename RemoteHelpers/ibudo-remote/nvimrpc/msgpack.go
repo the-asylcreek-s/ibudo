@@ -303,7 +303,7 @@ func (d *decoder) array(n, depth int) (any, error) {
 	if n > d.remaining { // every element takes at least one byte
 		return nil, errTooLarge
 	}
-	items := make([]any, 0, n)
+	items := make([]any, 0, min(n, 64)) // n is the peer's claim; grow as elements arrive
 	for range n {
 		item, err := d.value(depth + 1)
 		if err != nil {
@@ -318,7 +318,7 @@ func (d *decoder) mapping(n, depth int) (any, error) {
 	if n > d.remaining/2 { // every pair takes at least two bytes
 		return nil, errTooLarge
 	}
-	items := make(map[string]any, n)
+	items := make(map[string]any, min(n, 64))
 	for range n {
 		key, err := d.value(depth + 1)
 		if err != nil {

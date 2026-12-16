@@ -3,6 +3,7 @@
 package procinfo
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"syscall"
@@ -36,7 +37,7 @@ func Children(pid int) ([]int, error) {
 	if pid <= 0 || pid > 2147483647 {
 		return nil, fmt.Errorf("process %d: %w", pid, fs.ErrNotExist)
 	}
-	for {
+	for attempt := 0; attempt < 3; attempt++ {
 		size, err := procInfo(procInfoCallListPIDs, procPPIDOnly, pid, 0, nil)
 		if err != nil {
 			return nil, err
@@ -57,4 +58,5 @@ func Children(pid int) ([]int, error) {
 		}
 		return pids, nil
 	}
+	return nil, errors.New("children changed while reading")
 }

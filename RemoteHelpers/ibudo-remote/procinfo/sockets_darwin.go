@@ -4,6 +4,7 @@ package procinfo
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io/fs"
 )
@@ -33,7 +34,10 @@ func SocketPaths(pid int) ([]string, error) {
 		return nil, fmt.Errorf("process %d: %w", pid, fs.ErrNotExist)
 	}
 	var fds []byte
-	for {
+	for attempt := 0; ; attempt++ {
+		if attempt == 3 {
+			return nil, errors.New("descriptors changed while reading")
+		}
 		size, err := procInfo(procInfoCallPIDInfo, pid, procPIDListFDs, 0, nil)
 		if err != nil {
 			return nil, err

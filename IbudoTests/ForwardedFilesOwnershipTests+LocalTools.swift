@@ -58,8 +58,8 @@ extension ForwardedFilesOwnershipTests {
     let server = try hostToolOwner()
     let owner = try makeLocalOwner(server)
     _ = owner.currentActionContextSnapshot()
-    for _ in 0..<200 where await server.toolReadPanes.isEmpty {
-      try await Task.sleep(for: .milliseconds(10))
+    for _ in 0..<700 where await server.toolReadPanes.isEmpty {
+      try await Task.sleep(for: .milliseconds(3))
     }
     let firstReads = await server.toolReadPanes.count
     XCTAssertGreaterThan(firstReads, 0)

@@ -557,8 +557,7 @@ final class TerminalMetadataCoordinator {
 
   private func handleCommandFinished(
     _ report: TerminalCommandFinishedReport,
-    for paneContentID: PaneContentID,
-    tmuxPaneID: String? = nil
+    for paneContentID: PaneContentID
   ) {
     onCommandFinished(paneContentID)
     // Only traces come out of this; skip gathering AppKit focus state when none are recorded.
@@ -566,7 +565,6 @@ final class TerminalMetadataCoordinator {
     var attributes = [
       "terminal_command_duration_ms": String(report.durationNanos / 1_000_000)
     ]
-    attributes["tmux.pane.id"] = tmuxPaneID
     if let exitCode = report.exitCode {
       attributes["terminal_command_exit_code"] = String(exitCode)
     }
@@ -583,9 +581,7 @@ final class TerminalMetadataCoordinator {
       recordTrace(
         "terminal.metadata.command_finished.focus_after",
         paneContentID: paneContentID,
-        metadataAttributes: appKitFocusMetadata(prefix: "after").merging(
-          tmuxPaneID.map { ["tmux.pane.id": $0] } ?? [:]
-        ) { _, new in new }
+        metadataAttributes: appKitFocusMetadata(prefix: "after")
       )
     }
   }
