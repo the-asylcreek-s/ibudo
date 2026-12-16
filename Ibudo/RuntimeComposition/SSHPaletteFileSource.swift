@@ -232,7 +232,7 @@ enum SSHPaletteFileSource {
         return [actions.primary] + Array(actions.splits.prefix(1))
       } ?? []
     let row = RootSearchRow(
-      id: "ssh-file:\(target.paneContentID.rawValue):\(path)", kind: .file, title: name,
+      id: RootSearchRow.fileRowID(path: path), kind: .file, title: name,
       subtitle: path,
       category: "Files", typeLabel: "File", actionID: nil,
       primaryAction: preview, secondaryActions: actions)

@@ -60,23 +60,19 @@ public struct RootSearchEngine: Sendable {
   private static func removingDuplicateBuffers(
     _ rows: [RootSearchRow], matching query: String, separatelyRankedFiles: [RootSearchRow]
   ) -> [RootSearchRow] {
-    guard rows.contains(where: { $0.primaryAction.actionID == RemoteToolActions.openNvim })
-    else { return rows }
+    guard rows.contains(where: isBufferRow) else { return rows }
 
-    let filePaths = Set(
-      rows.compactMap { row -> String? in
-        guard let path = fileResultPath(row),
-          query.isEmpty || RootSearchFuzzy.match(query: query, row: row) != nil
-        else { return nil }
-        return path
-      }
-    ).union(separatelyRankedFiles.compactMap(fileResultPath))
-    return rows.filter { row in
-      guard row.primaryAction.actionID == RemoteToolActions.openNvim, !isIndexedFileRow(row),
-        case .string(let path) = row.primaryAction.payload?["remote_path"]
-      else { return true }
-      return !filePaths.contains(comparablePath(path))
-    }
+    // A buffer and the indexed row of its file share an ID; the indexed row has the file actions.
+    let fileIDs = Set(
+      rows.filter { row in
+        isIndexedFileRow(row) && (query.isEmpty || RootSearchFuzzy.match(query: query, row: row) != nil)
+      }.map(\.id)
+    ).union(separatelyRankedFiles.map(\.id))
+    return rows.filter { !isBufferRow($0) || !fileIDs.contains($0.id) }
+  }
+
+  private static func isBufferRow(_ row: RootSearchRow) -> Bool {
+    row.primaryAction.actionID == RemoteToolActions.openNvim && !isIndexedFileRow(row)
   }
 
   public static func isIndexedFileRow(_ row: RootSearchRow) -> Bool {
@@ -89,14 +85,7 @@ public struct RootSearchEngine: Sendable {
       case .string(let path) = row.primaryAction.payload?["path"] ?? preview?.payload?["path"],
       path.hasPrefix("/")
     else { return nil }
-    return comparablePath(path)
-  }
-
-  private static func comparablePath(_ path: String) -> String {
-    // These macOS aliases may exist only on the owner. Compare without consulting the viewer's disk.
-    let aliases = ["/private/tmp", "/private/var", "/private/etc"]
-    guard aliases.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { return path }
-    return String(path.dropFirst("/private".count))
+    return path
   }
 
   private func emptyQuerySections(

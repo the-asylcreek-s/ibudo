@@ -304,6 +304,18 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     ActionID("palette-item:" + components.map { "\($0.utf8.count):\($0)" }.joined())
   }
 
+  /// One ID per file, so an open buffer and the indexed row of the same file are one row. A palette
+  /// searches one file space at a time (local, one forwarded server or one SSH pane), so the path alone
+  /// is unambiguous.
+  public static func fileRowID(path: String) -> String { "file:" + comparableFilePath(path) }
+
+  public static func comparableFilePath(_ path: String) -> String {
+    // These macOS aliases may exist only on the owner. Compare without consulting the viewer's disk.
+    let aliases = ["/private/tmp", "/private/var", "/private/etc"]
+    guard aliases.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { return path }
+    return String(path.dropFirst("/private".count))
+  }
+
   public static func usageScope(for endpoint: GitRepositoryEndpoint) -> String {
     switch endpoint {
     case .local: "local"
