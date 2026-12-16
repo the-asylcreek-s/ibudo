@@ -269,6 +269,8 @@ type terminal struct {
 	fallbackCWD   string
 	cwdGeneration uint64
 	publishMu     sync.Mutex
+	// commandsFinishedPending counts tmux OSC 133;D marks not yet added to the metadata.
+	commandsFinishedPending atomic.Uint64
 }
 
 // defaultBusyPollInterval is how often an attached terminal's foreground job is checked. The

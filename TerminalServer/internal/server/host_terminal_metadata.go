@@ -17,18 +17,20 @@ type terminalMetadata struct {
 	CommandsFinished uint64 `json:"commandsFinished,omitempty"`
 }
 
-// recordCommandFinished counts one finished command of a tmux pane shown in the local terminal t.
-func (s *server) recordCommandFinished(t *terminal) {
+// recordCommandsFinished adds the finished commands of tmux panes shown in the local terminal t
+// that are pending since the last call.
+func (s *server) recordCommandsFinished(t *terminal) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.terminals[t.id] != t || t.managed != nil {
+	finished := t.commandsFinishedPending.Swap(0)
+	if finished == 0 || s.terminals[t.id] != t || t.managed != nil {
 		return
 	}
 	if s.terminalMetadata == nil {
 		s.terminalMetadata = make(map[string]terminalMetadata)
 	}
 	metadata := s.terminalMetadata[t.id]
-	metadata.CommandsFinished++
+	metadata.CommandsFinished += finished
 	s.terminalMetadata[t.id] = metadata
 	s.markMetadataDirtyLocked()
 	s.invalidateMetadataLocked()

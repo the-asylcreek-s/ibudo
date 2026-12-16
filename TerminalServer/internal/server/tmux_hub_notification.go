@@ -114,9 +114,10 @@ func (s *server) tmuxCommandFinished(server tmuxwatch.ServerKey, session, pane s
 	n.mu.Lock()
 	route := n.route(server, session, pane, state)
 	n.mu.Unlock()
-	if route.owner != nil {
-		// The counter lives under s.mu, which a hub callback must not take (see tmuxNotifications).
-		go s.recordCommandFinished(route.owner)
+	// The counter lives under s.mu, which a hub callback must not take (see tmuxNotifications), so
+	// marks are counted here and one goroutine adds a burst of them at once.
+	if route.owner != nil && route.owner.commandsFinishedPending.Add(1) == 1 {
+		go s.recordCommandsFinished(route.owner)
 	}
 }
 

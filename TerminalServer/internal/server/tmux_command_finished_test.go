@@ -34,4 +34,7 @@ func TestTmuxCommandFinishedCountsOncePerMark(t *testing.T) {
 	if string(data) != `{"commandsFinished":2}` {
 		t.Fatalf("published metadata %s", data)
 	}
+	// A burst is added in batches, without losing a mark.
+	run("send-keys", "-t", pane, `printf '\033]133;D\007%.0s' $(seq 50)`, "Enter")
+	awaitTmuxNotification(t, "the burst of finished commands", func() bool { return count() == 52 })
 }
