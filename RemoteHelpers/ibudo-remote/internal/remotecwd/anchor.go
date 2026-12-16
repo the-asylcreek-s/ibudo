@@ -195,23 +195,29 @@ func (service *Service) Foreground(locator string) (procinfo.Info, error) {
 }
 
 func (store *anchorStore) foreground(locator string) (procinfo.Info, error) {
-	_, anchor, err := store.load(locator)
+	selected, _, err := store.foregroundWithShell(locator)
+	return selected, err
+}
+
+// foregroundWithShell is foreground plus the pid of the anchored shell.
+func (store *anchorStore) foregroundWithShell(locator string) (procinfo.Info, int, error) {
+	record, anchor, err := store.load(locator)
 	if err != nil {
-		return procinfo.Info{}, err
+		return procinfo.Info{}, 0, err
 	}
 	if anchor.TTY == 0 || anchor.TPGID <= 0 {
-		return procinfo.Info{}, ErrNoForeground
+		return procinfo.Info{}, 0, ErrNoForeground
 	}
 	// A failed read says nothing about the foreground, so it must not report "shell is foreground".
 	members, err := store.groupMembers(anchor.TPGID)
 	if err != nil {
-		return procinfo.Info{}, err
+		return procinfo.Info{}, 0, err
 	}
 	selected, ok := selectForeground(members, anchor.TPGID, anchor.TTY)
 	if !ok {
-		return procinfo.Info{}, ErrNoForeground
+		return procinfo.Info{}, 0, ErrNoForeground
 	}
-	return selected, nil
+	return selected, record.PID, nil
 }
 
 // selectForeground picks the group leader, or the earliest-started member once the leader exited.

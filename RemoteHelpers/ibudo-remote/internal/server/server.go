@@ -356,9 +356,9 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 			Locator string `json:"locator"`
 		}
 		if decodeSingleJSON(request.Payload, &query) == nil {
-			info, err := bridge.remoteCWD.Foreground(query.Locator)
+			process, info, err := bridge.remoteCWD.ForegroundWithCWD(query.Locator, foreground.SystemCWDKernel())
 			if err == nil {
-				payload = map[string]any{"status": "ok", "foreground": remotecwd.NewForegroundProcess(info)}
+				payload = map[string]any{"status": "ok", "foreground": process}
 				kind = protocol.ResponseKind
 				if identity, identifyErr := foreground.Identify(info); identifyErr == nil {
 					bridge.remoteTools.Foreground().Update(identity)

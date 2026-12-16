@@ -109,6 +109,18 @@ func Executable(pid int) (string, error) {
 	return strings.TrimSuffix(path, " (deleted)"), err
 }
 
+// Cwd reads the /proc/<pid>/cwd link.
+func Cwd(pid int) (string, error) {
+	if pid <= 0 {
+		return "", fmt.Errorf("process %d: %w", pid, fs.ErrNotExist)
+	}
+	link, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
+	if err != nil {
+		return "", err
+	}
+	return parseCwdLink(link)
+}
+
 func readProc(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, syscall.ESRCH) { // exited mid-read

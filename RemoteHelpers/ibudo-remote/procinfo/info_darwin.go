@@ -4,6 +4,7 @@ package procinfo
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -112,6 +113,47 @@ func parseKinfo(buffer []byte) Info {
 		info.TPGID = int(field(kinfoTPGIDOff))
 	}
 	return info
+}
+
+// Layout of struct proc_vnodepathinfo, checked against <sys/proc_info.h>: two struct
+// vnode_info_path (pvi_cdir, pvi_rdir), each a 152-byte struct vnode_info (a 136-byte
+// vinfo_stat, then type, pad and fsid) followed by a MAXPATHLEN path.
+const (
+	procPIDVNODEPathInfo = 9 // PROC_PIDVNODEPATHINFO
+	vnodePathInfoSize    = 2352
+	cdirInoOffset        = 8 // pvi_cdir.vip_vi.vi_stat.vst_ino (8 bytes)
+	cdirPathOffset       = 152
+	cdirPathSize         = 1024
+)
+
+// Cwd asks the kernel for the process's working directory with PROC_PIDVNODEPATHINFO. The
+// kernel keeps answering with the directory's last name after it was removed, so the path only
+// counts while it still names the directory the process is in: a removed directory, or one
+// recreated under the same name, is ErrCWDDeleted.
+func Cwd(pid int) (string, error) {
+	if pid <= 0 {
+		return "", fmt.Errorf("process %d: %w", pid, fs.ErrNotExist)
+	}
+	var buffer [vnodePathInfoSize]byte
+	if _, _, errno := syscall.Syscall6(syscall.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDVNODEPathInfo, 0,
+		uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer))); errno != 0 {
+		return "", errno
+	}
+	path, _, _ := bytes.Cut(buffer[cdirPathOffset:cdirPathOffset+cdirPathSize], []byte{0})
+	if len(path) == 0 {
+		return "", errors.New("process working directory unavailable")
+	}
+	var stat syscall.Stat_t
+	if err := syscall.Stat(string(path), &stat); err != nil {
+		if errors.Is(err, fs.ErrNotExist) || err == syscall.ENOTDIR {
+			return "", ErrCWDDeleted
+		}
+		return "", err
+	}
+	if stat.Ino != binary.NativeEndian.Uint64(buffer[cdirInoOffset:]) {
+		return "", ErrCWDDeleted
+	}
+	return string(path), nil
 }
 
 const (

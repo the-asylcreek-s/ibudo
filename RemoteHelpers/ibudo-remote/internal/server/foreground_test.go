@@ -133,6 +133,44 @@ func TestControlForegroundReportsTheRegisteredPaneForeground(t *testing.T) {
 	if calls := recorder.calls(); len(calls) != 1 || calls[0].PGID != shellPID || !slices.ContainsFunc(calls[0].Members, func(p foreground.Process) bool { return p.PID == shellPID }) {
 		t.Fatalf("idle prompt discoverer calls = %+v", recorder.calls())
 	}
+	// No reporter exists, so the kernel directory of the shell in front is the fallback.
+	startDirectory, err := filepath.EvalSymlinks(mustGetwd(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, response := foregroundOf(); !sameDirectory(got.CWD, startDirectory) {
+		t.Fatalf("idle prompt cwd: %s", response.Payload)
+	}
+	subdirectory := t.TempDir()
+	input.Write([]byte("cd " + subdirectory + " && bash --noprofile --norc -i\n"))
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		got, response := foregroundOf()
+		if got.PID != 0 && got.PID != shellPID {
+			if !sameDirectory(got.CWD, subdirectory) {
+				t.Fatalf("subshell cwd: %s", response.Payload)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("subshell never became foreground: %s", response.Payload)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	input.Write([]byte("exit\n"))
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		got, response := foregroundOf()
+		if got.PID == shellPID {
+			// The anchored shell is in front again, now in the directory it moved to.
+			if !sameDirectory(got.CWD, subdirectory) {
+				t.Fatalf("back at the anchored shell: %s", response.Payload)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("anchored shell never returned: %s", response.Payload)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
 	input.Write([]byte("sleep 30\n"))
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -140,6 +178,10 @@ func TestControlForegroundReportsTheRegisteredPaneForeground(t *testing.T) {
 		if got.PID != 0 && got.PID != shellPID {
 			if filepath.Base(got.Executable) != "sleep" || got.PPID != shellPID {
 				t.Fatalf("foreground %s", response.Payload)
+			}
+			// A command that is not a shell leaves the directory to the anchored shell.
+			if !sameDirectory(got.CWD, subdirectory) {
+				t.Fatalf("command in front cwd: %s", response.Payload)
 			}
 			if info, err := procinfo.Read(got.PID); err != nil || info.TPGID != got.PGID {
 				t.Fatalf("not the terminal foreground group: %+v %v", info, err)
@@ -155,6 +197,22 @@ func TestControlForegroundReportsTheRegisteredPaneForeground(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func mustGetwd(t *testing.T) string {
+	t.Helper()
+	directory, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return directory
+}
+
+// sameDirectory compares after resolving symlinks, as /tmp is one on macOS.
+func sameDirectory(got, want string) bool {
+	gotResolved, gotErr := filepath.EvalSymlinks(got)
+	wantResolved, wantErr := filepath.EvalSymlinks(want)
+	return got != "" && gotErr == nil && wantErr == nil && gotResolved == wantResolved
 }
 
 type foregroundRecorder struct {

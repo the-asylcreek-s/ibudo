@@ -16,6 +16,13 @@ func TestDecodeForeground(t *testing.T) {
 	if err != nil || got.PID != 7 || got.Executable != "/usr/bin/nvim" || got.PGID != 7 {
 		t.Fatalf("%+v %v", got, err)
 	}
+	if got.CWD != "" {
+		t.Fatalf("a reply from a helper without the fallback decoded cwd %q", got.CWD)
+	}
+	withCWD, err := DecodeForeground(frame(protocol.ResponseKind, `{"status":"ok","foreground":{"pid":7,"ppid":3,"pgid":7,"tty":9,"cwd":"/srv/app"}}`))
+	if err != nil || withCWD.CWD != "/srv/app" {
+		t.Fatalf("%+v %v", withCWD, err)
+	}
 	var refusal *ForegroundError
 	if _, err := DecodeForeground(frame(protocol.ErrorKind, `{"code":"no_anchor"}`)); !errors.As(err, &refusal) || refusal.Code != "no_anchor" {
 		t.Fatalf("refusal: %v", err)

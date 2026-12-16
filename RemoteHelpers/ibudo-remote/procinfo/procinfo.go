@@ -1,11 +1,26 @@
 // Package procinfo reads process state from the kernel without spawning ps.
 package procinfo
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
+
+// parseCwdLink maps the " (deleted)" suffix Linux appends to the /proc/<pid>/cwd target of a
+// removed directory.
+func parseCwdLink(link string) (string, error) {
+	if strings.HasSuffix(link, " (deleted)") {
+		return "", ErrCWDDeleted
+	}
+	return link, nil
+}
 
 // ErrArgsTooLarge is returned by Args when the process's arguments and environment do not fit
 // the limit the caller set.
 var ErrArgsTooLarge = errors.New("process arguments exceed the limit")
+
+// ErrCWDDeleted is returned by Cwd when the process's working directory was removed.
+var ErrCWDDeleted = errors.New("process working directory was deleted")
 
 // Info is one process as the kernel reports it at the moment of the read.
 type Info struct {
