@@ -284,7 +284,7 @@ extension RuntimeLaunchBootstrapTests {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
     )
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRoot),
       for: paneID
     )
@@ -295,7 +295,7 @@ extension RuntimeLaunchBootstrapTests {
     )
     XCTAssertTrue(removedAfterSecondRepo)
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: firstRoot),
       for: paneID
     )

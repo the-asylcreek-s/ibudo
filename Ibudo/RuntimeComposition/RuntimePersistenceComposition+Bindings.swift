@@ -60,8 +60,7 @@ extension RuntimePersistenceComposition {
       guard let runtime = runtimeReference.runtime else { return }
       let previousProviders = runtime.terminalContextProviderSnapshot()
       let previous = previousProviders.remoteToolProvider(for: paneContentID)
-      runtime.terminalToolRuntimeCoordinator.terminalContextProviders
-        .recordRemoteToolProvider(snapshot, for: paneContentID)
+      runtime.recordRemoteToolProvider(snapshot, for: paneContentID)
       runtime.remoteToolRevision.bump()
       #if DEBUG
         traceRemoteContextChange(previous: previous, current: snapshot, paneID: paneContentID,
@@ -122,13 +121,14 @@ extension RuntimePersistenceComposition {
         dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
       }
     }
-    registry.bindSSHRemoteCWDTransitionHandler { paneContentID, snapshot in
+    registry.bindSSHRemoteCWDTransitionHandler { paneContentID, snapshot, fallback in
       guard
         let owner = inputs.activeWorkspaceStore.workspace(
           containingPaneContentID: paneContentID
         ),
         owner.tabStore.updateSSHTerminalReportedRemoteCWD(
           snapshot?.location,
+          fallback: fallback,
           for: paneContentID
         )
       else {
@@ -203,9 +203,6 @@ extension RuntimePersistenceComposition {
           metadataProjectionInvalidationObserver?()
         },
         onTerminalWorkingDirectoryReported: { paneID, _ in
-          runtimeReference.runtime?.terminalToolRuntimeCoordinator.scheduleTmuxContextRefreshIfNeeded(
-            for: paneID, refreshEvenIfAvailable: true
-          )
           workspaceProjectionInvalidationObserver?()
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()

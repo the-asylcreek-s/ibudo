@@ -25,7 +25,7 @@ final class ViewerStorageCompositionTests: XCTestCase {
       filesServices: .localFixture, configuration: nil, database: host.database,
       clientDatabase: clientDatabase, defaultTerminalCWD: directory.path,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil })
     try await runtime.gitHubRestoration.value
     let disposition = await runtime.gitHubOperationCoordinator.syncDisposition(for: repository)
     XCTAssertEqual(disposition, .reconcile(mutation))

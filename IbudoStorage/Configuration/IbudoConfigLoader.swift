@@ -219,6 +219,12 @@ public struct IbudoConfigLoader {
       config.terminal.newTabPosition = try enumValue(
         value, key: "terminal.new_tab_position", type: NewItemPosition.self)
     },
+    "terminal.nvim_discovery": { value, config in
+      config.terminal.nvimDiscovery = try bool(value, key: "terminal.nvim_discovery")
+    },
+    "terminal.tmux_discovery": { value, config in
+      config.terminal.tmuxDiscovery = try bool(value, key: "terminal.tmux_discovery")
+    },
     "keymap.leader": { value, config in
       config.keymap.leader = try shortcut(value, key: "keymap.leader")
     },

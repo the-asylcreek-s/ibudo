@@ -80,6 +80,9 @@ public struct ServerSSHHelperSnapshot: Decodable, Sendable {
   public let diagnostic: String?
   public let capabilities: [String]?
   public let cwd: CWD?
+  /// The kernel directory of the shell in front, when that shell is not the pane's reporting shell.
+  /// Absent from helpers that do not know it.
+  public let fallbackCwd: String?
 }
 
 /// Persisted before submitting a new connection. Restore only resolves this receipt.

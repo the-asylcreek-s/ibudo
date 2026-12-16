@@ -1,16 +1,16 @@
 package remotetool
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"ibudo-remote/foreground"
 	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/procinfo"
 	"os"
-	"os/exec"
+	"reflect"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -27,7 +27,34 @@ type entry struct {
 	foreground          bool
 	sequence            uint64
 	expires             time.Time
+	// owned entries are produced by the helper itself (RegisterOwned), not by a tool's own
+	// heartbeats, so they never expire; their producer removes them with Unregister.
+	owned   bool
+	closeFn func() // runs once when the entry is removed; must not block or call the Service
+	anchor  tmuxAnchor
 }
+
+// tmuxAnchor is the pane a discovered tmux client shows: where an owner can reach the tool.
+type tmuxAnchor struct {
+	panePID int
+	paneTTY string
+	paneID  string
+	command string // pane_current_command; a change tells observers a program started or ended
+}
+
+// TmuxPane is the active pane of a discovered tmux client.
+type TmuxPane struct {
+	ClientTTY string
+	PaneID    string
+	PID       int // the pane's own process, usually its shell
+	TTY       string
+	Command   string // pane_current_command
+}
+
+func (a tmuxAnchor) pane(clientTTY string) TmuxPane {
+	return TmuxPane{ClientTTY: clientTTY, PaneID: a.paneID, PID: a.panePID, TTY: a.paneTTY, Command: a.command}
+}
+
 type Service struct {
 	mu                sync.Mutex
 	address           SessionAddress
@@ -44,15 +71,20 @@ type Service struct {
 	closeOnce         sync.Once
 	forwardComment    func(Request) (any, error)
 	forwardOpen       func(Request) (any, error)
-	hostTmuxTTY       string
-	observeTmux       func([]HostTmuxClient)
 	tmuxNotifications *tmuxNotifications
 	expiryTimer       *time.Timer
+	foreground        foreground.Tracker
+	closeHooks        []func()
+	tmuxPaneHook      func(TmuxPane, bool)
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
 	return &Service{entries: map[string]*entry{}, generations: map[string]uint64{}, enqueue: enqueue, now: time.Now, done: make(chan struct{})}
 }
+
+// Foreground is where this service's pane foreground job is reported and where tool
+// discoverers register.
+func (s *Service) Foreground() *foreground.Tracker { return &s.foreground }
 
 // scheduleExpiry arms one timer for the earliest registration expiry, so an idle
 // service holds no ticker. Requires s.mu.
@@ -63,7 +95,7 @@ func (s *Service) scheduleExpiry() {
 	}
 	var earliest time.Time
 	for _, e := range s.entries {
-		if earliest.IsZero() || e.expires.Before(earliest) {
+		if !e.owned && (earliest.IsZero() || e.expires.Before(earliest)) {
 			earliest = e.expires
 		}
 	}
@@ -101,7 +133,7 @@ func (s *Service) Configure(c Configuration) error {
 	s.address = c.Address
 	s.channel = channel
 	s.configured = true
-	s.entries = map[string]*entry{}
+	s.clearEntries()
 	s.generations = map[string]uint64{}
 	s.publish()
 	return nil
@@ -110,12 +142,69 @@ func (s *Service) Close() {
 	s.closeOnce.Do(func() {
 		close(s.done)
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		s.configured = false
-		s.entries = map[string]*entry{}
-		s.publishHostTmuxClients()
-		s.publishTmuxNotifications()
+		s.clearEntries()
+		hooks := s.closeHooks
+		s.closeHooks = nil
+		s.mu.Unlock()
+		for _, hook := range hooks {
+			hook()
+		}
 	})
+}
+
+// OnClose runs hook once, after the service has closed and dropped its entries, without the
+// service lock held. A hook added to a closed service runs at once.
+func (s *Service) OnClose(hook func()) {
+	s.mu.Lock()
+	select {
+	case <-s.done: // Close closes done before it takes the lock, so it cannot collect this hook
+		s.mu.Unlock()
+		hook()
+	default:
+		s.closeHooks = append(s.closeHooks, hook)
+		s.mu.Unlock()
+	}
+}
+
+// OnTmuxPane sets the one observer of discovered tmux clients' active panes. It is called with
+// present true when a client's pane, or the command running in it, changes (and once for each
+// client already known), and with present false when the helper stops following the client. It
+// runs without the service lock, but on the discoverer's goroutine, so it must not block.
+func (s *Service) OnTmuxPane(hook func(pane TmuxPane, present bool)) {
+	s.mu.Lock()
+	s.tmuxPaneHook = hook
+	var known []TmuxPane
+	for _, e := range s.entries {
+		if e.owned && e.registration.Address.ToolKind == "tmux" && e.anchor.panePID > 0 {
+			known = append(known, e.anchor.pane(e.clientID))
+		}
+	}
+	s.mu.Unlock()
+	for _, pane := range known {
+		hook(pane, true)
+	}
+}
+
+func (s *Service) notifyTmuxPane(pane TmuxPane, present bool) {
+	s.mu.Lock()
+	hook := s.tmuxPaneHook
+	s.mu.Unlock()
+	if hook != nil {
+		hook(pane, present)
+	}
+}
+
+// TmuxAnchor reports the pane the discovered tmux client on clientTTY shows.
+func (s *Service) TmuxAnchor(clientTTY string) (panePID int, paneTTY string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.entries {
+		if e.owned && e.registration.Address.ToolKind == "tmux" && e.clientID == clientTTY && e.anchor.panePID > 0 {
+			return e.anchor.panePID, e.anchor.paneTTY, true
+		}
+	}
+	return 0, "", false
 }
 func token() string {
 	b := make([]byte, 32)
@@ -155,18 +244,16 @@ func (s *Service) publish() Snapshot {
 	})
 	s.lastSnapshot = v
 	if s.enqueue != nil && !s.enqueue(v) {
-		s.entries = map[string]*entry{}
+		s.clearEntries()
 	}
-	s.publishHostTmuxClients()
-	s.publishTmuxNotifications()
 	s.scheduleExpiry()
 	return v
 }
 func (s *Service) expire() {
 	changed := false
 	for id, e := range s.entries {
-		if !s.now().Before(e.expires) {
-			delete(s.entries, id)
+		if !e.owned && !s.now().Before(e.expires) {
+			s.removeEntry(id)
 			changed = true
 		}
 	}
@@ -185,8 +272,12 @@ func (s *Service) Observation() (Snapshot, time.Time) {
 	s.expire()
 	var until time.Time
 	for _, entry := range s.entries {
-		if until.IsZero() || entry.expires.Before(until) {
-			until = entry.expires
+		expires := entry.expires
+		if entry.owned { // no heartbeat renews these; the observer needs remaining time > 0
+			expires = s.now().Add(Lifetime)
+		}
+		if until.IsZero() || expires.Before(until) {
+			until = expires
 		}
 	}
 	return s.lastSnapshot, until
@@ -228,7 +319,7 @@ func (s *Service) Apply(r Request) (any, error) {
 		return nil, errors.New("stale_tool_identity")
 	}
 	if r.Method == "tool.register" {
-		return s.register(r, foreground)
+		return s.register(r, foreground, false, nil)
 	}
 	if r.ForegroundProcessID < 0 || r.ForegroundProcessID > 2147483647 || (r.Method != "tool.context.update" && r.ForegroundProcessID != 0) {
 		return nil, errors.New("invalid_tool_message")
@@ -273,7 +364,7 @@ func (s *Service) Apply(r Request) (any, error) {
 	e.sequence = r.Sequence
 	e.expires = s.now().Add(Lifetime)
 	if r.Method == "tool.unregister" {
-		delete(s.entries, r.RegistrationID)
+		s.removeEntry(r.RegistrationID)
 	}
 	snapshot := s.publish()
 	if r.Method == "context.current" {
@@ -281,7 +372,122 @@ func (s *Service) Apply(r Request) (any, error) {
 	}
 	return map[string]string{"status": "ok"}, nil
 }
-func (s *Service) register(r Request, foreground bool) (any, error) {
+
+// clearEntries drops every entry and runs their close functions. Requires s.mu.
+func (s *Service) clearEntries() {
+	for _, e := range s.entries {
+		s.closeEntry(e)
+	}
+	s.entries = map[string]*entry{}
+}
+
+// removeEntry drops one entry. Requires s.mu.
+func (s *Service) removeEntry(id string) {
+	if e := s.entries[id]; e != nil {
+		delete(s.entries, id)
+		s.closeEntry(e)
+	}
+}
+
+func (s *Service) closeEntry(e *entry) {
+	if e.closeFn != nil {
+		e.closeFn()
+		e.closeFn = nil
+	}
+}
+
+// RegisterOwned registers a tool the helper discovered itself. It takes the same tool.register
+// fields as Apply (Address, context, and the tool's own SocketPath/ClientID or RPCPath/ProcessID)
+// and returns the Registration whose RegistrationID later calls use. The entry lives until
+// Unregister, Configure or Close; ToolGeneration must keep rising per tool instance. closeFn,
+// if set, runs once when the entry is removed, whatever the reason, and must not block or call
+// the Service.
+func (s *Service) RegisterOwned(r Request, closeFn func()) (Registration, error) {
+	return s.registerOwned(r, closeFn, tmuxAnchor{})
+}
+
+func (s *Service) registerOwned(r Request, closeFn func(), anchor tmuxAnchor) (Registration, error) {
+	foreground := r.ProcessID > 0 && processForeground(r.ProcessID, r.ForegroundProcessID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire()
+	if !s.configured || r.Address.SessionAddress != s.address || !validAddress(r.Address) {
+		return Registration{}, errors.New("stale_tool_identity")
+	}
+	v, err := s.register(r, foreground, true, closeFn)
+	if err != nil {
+		return Registration{}, err
+	}
+	reg := v.(Registration)
+	s.entries[reg.RegistrationID].anchor = anchor
+	return reg, nil
+}
+
+// Session is the address a registration must carry, with ok false while unconfigured.
+func (s *Service) Session() (SessionAddress, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.address, s.configured
+}
+
+// UpdateOwned replaces the context (CWD, Tmux, CurrentFile, Buffers) and foreground state of an
+// owned entry. Only those fields and ForegroundProcessID of r are read; identity stays as registered.
+func (s *Service) UpdateOwned(id string, r Request) error {
+	return s.updateOwned(id, r, nil)
+}
+
+func (s *Service) updateOwned(id string, r Request, anchor *tmuxAnchor) error {
+	s.mu.Lock()
+	e := s.entries[id]
+	if e == nil || !e.owned {
+		s.mu.Unlock()
+		return errors.New("stale_tool_identity")
+	}
+	pid := e.processID
+	s.mu.Unlock()
+	foreground := pid > 0 && processForeground(pid, r.ForegroundProcessID)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.entries[id] != e {
+		return errors.New("stale_tool_identity")
+	}
+	r.Address = e.registration.Address
+	if err := validateContext(r); err != nil {
+		return err
+	}
+	candidate := e.registration
+	candidate.CWD, candidate.Tmux, candidate.CurrentFile, candidate.Buffers = r.CWD, r.Tmux, r.CurrentFile, r.Buffers
+	if candidate.Buffers == nil {
+		candidate.Buffers = []string{}
+	}
+	if !s.fits(candidate, id) {
+		return errors.New("snapshot_limit")
+	}
+	changed := !reflect.DeepEqual(e.registration, candidate) || e.foreground != foreground || e.foregroundProcessID != r.ForegroundProcessID
+	e.registration = candidate
+	e.foreground = foreground
+	e.foregroundProcessID = r.ForegroundProcessID
+	if anchor != nil {
+		e.anchor = *anchor
+	}
+	if changed { // an anchor-only update, such as a new pane command, is not news to the app
+		s.publish()
+	}
+	return nil
+}
+
+// Unregister removes an owned entry, if it is still there, and publishes the change.
+func (s *Service) Unregister(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.entries[id]; e != nil && e.owned {
+		s.removeEntry(id)
+		s.publish()
+	}
+}
+
+func (s *Service) register(r Request, foreground, owned bool, closeFn func()) (any, error) {
 	if r.RegistrationID != "" || r.CapabilityID != "" || r.RegistrationGeneration != 0 || r.Sequence != 0 || r.TargetID != "" || r.TargetKind != "" || r.AbsoluteRemotePath != "" || r.OpenMode != "" {
 		return nil, errors.New("invalid_tool_message")
 	}
@@ -300,10 +506,26 @@ func (s *Service) register(r Request, foreground bool) (any, error) {
 			return nil, errors.New("invalid_tool_message")
 		}
 	}
+	var takeover []string
 	if r.Address.ToolKind == "tmux" {
-		for _, existing := range s.entries {
+		for id, existing := range s.entries {
 			if existing.registration.Address.ToolKind == "tmux" && existing.socketPath == r.SocketPath && existing.clientID == r.ClientID && existing.registration.Address.ToolInstanceID != r.Address.ToolInstanceID {
-				return nil, errors.New("duplicate_tool_owner")
+				if !owned || existing.owned {
+					return nil, errors.New("duplicate_tool_owner")
+				}
+				takeover = append(takeover, id) // the helper saw this client itself; the plugin's entry yields
+			}
+		}
+	}
+	if r.Address.ToolKind == "nvim" {
+		for id, existing := range s.entries {
+			if existing.registration.Address.ToolKind == "nvim" && existing.rpcPath == r.RPCPath && existing.processID == r.ProcessID && existing.registration.Address.ToolInstanceID != r.Address.ToolInstanceID {
+				if existing.owned {
+					return nil, errors.New("duplicate_tool_owner")
+				}
+				if owned {
+					takeover = append(takeover, id) // the helper found this Neovim itself; the plugin's entry yields
+				}
 			}
 		}
 	}
@@ -334,9 +556,12 @@ func (s *Service) register(r Request, foreground bool) (any, error) {
 		return nil, errors.New("snapshot_limit")
 	}
 	if replacingID != "" {
-		delete(s.entries, replacingID)
+		s.removeEntry(replacingID)
 	}
-	s.entries[id] = &entry{registration: reg, socketPath: r.SocketPath, rpcPath: r.RPCPath, clientID: r.ClientID, processID: r.ProcessID, foregroundProcessID: r.ForegroundProcessID, foreground: foreground, expires: s.now().Add(Lifetime)}
+	for _, taken := range takeover {
+		s.removeEntry(taken)
+	}
+	s.entries[id] = &entry{registration: reg, socketPath: r.SocketPath, rpcPath: r.RPCPath, clientID: r.ClientID, processID: r.ProcessID, foregroundProcessID: r.ForegroundProcessID, foreground: foreground, expires: s.now().Add(Lifetime), owned: owned, closeFn: closeFn}
 	s.generations[key] = r.Address.ToolGeneration
 	s.publish()
 	return reg, nil
@@ -377,22 +602,6 @@ func validateContext(r Request) error {
 	return nil
 }
 
-// psTimeout only bounds a hung ps; spawning it can exceed 100 ms on a loaded host,
-// which made a foreground registration read as not current.
-const psTimeout = 2 * time.Second
-
-func processState(pid int) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), psTimeout)
-	defer cancel()
-	var output boundedOutput
-	cmd := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "stat=")
-	cmd.Stdout = &output
-	if err := cmd.Run(); err != nil {
-		return "", err
-	}
-	return output.String(), nil
-}
-
 func (s *Service) fits(candidate Registration, replacing string) bool {
 	registrations := []Registration{candidate}
 	for id, e := range s.entries {
@@ -404,10 +613,15 @@ func (s *Service) fits(candidate Registration, replacing string) bool {
 	return err == nil && len(data) <= 60*1024
 }
 
-type observedProcess struct {
-	parent     int
-	owner      int
-	foreground bool
+// observeProcesses reads each process from the kernel. A process that does not exist is absent from the result.
+func observeProcesses(pids []int) map[int]procinfo.Info {
+	processes := make(map[int]procinfo.Info, len(pids))
+	for _, pid := range pids {
+		if info, err := procinfo.Read(pid); err == nil {
+			processes[pid] = info
+		}
+	}
+	return processes
 }
 
 func processForeground(corePID, uiPID int) bool {
@@ -423,19 +637,16 @@ func foregroundProcessPID(corePID, uiPID int) int {
 	if uiPID > 0 && uiPID != corePID {
 		pids = append(pids, uiPID)
 	}
-	processes, ok := observeProcesses(pids)
-	if !ok {
-		return 0
-	}
+	processes := observeProcesses(pids)
 	core, ok := processes[corePID]
-	if !ok || core.owner != os.Geteuid() {
+	if !ok || core.EUID != os.Geteuid() {
 		return 0
 	}
-	if core.foreground {
+	if core.Foreground() {
 		return corePID
 	}
 	ui, ok := processes[uiPID]
-	if ok && uiPID != corePID && core.parent == uiPID && ui.owner == os.Geteuid() && ui.foreground {
+	if ok && uiPID != corePID && core.PPID == uiPID && ui.EUID == os.Geteuid() && ui.Foreground() {
 		return uiPID
 	}
 	return 0

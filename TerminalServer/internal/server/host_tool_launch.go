@@ -46,11 +46,10 @@ func bundleResources(executable string) string {
 }
 
 func (s *server) prepareHostTools(r request, cmd *exec.Cmd) *hosttools.Session {
-	dual := !r.HostDefaults && r.Environment["IBUDO_SOCKET_PATH"] != ""
 	cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool {
 		return strings.HasPrefix(entry, "IBUDO_REMOTE_TOOL_")
 	})
-	if !r.HostDefaults && !dual {
+	if !r.HostDefaults {
 		return nil
 	}
 	resources := s.ownerResources()
@@ -96,7 +95,7 @@ func (s *server) prepareHostTools(r request, cmd *exec.Cmd) *hosttools.Session {
 			return map[string]string{"status": "ok"}, nil
 		}
 	}
-	tools, err := hosttools.Start(home, helper, debug, dual, r.TerminalID, s.id, forwardEditorRequest)
+	tools, err := hosttools.Start(home, helper, debug, s.toolDiscovery(), r.TerminalID, s.id, forwardEditorRequest)
 	if err != nil {
 		log.Printf("owner tool ingress unavailable: %v", err)
 		return nil

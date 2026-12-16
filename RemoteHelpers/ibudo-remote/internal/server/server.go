@@ -13,13 +13,16 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"ibudo-remote/foreground"
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/internal/remotefs"
 	"ibudo-remote/internal/remotetool"
+	"ibudo-remote/nvimdisc"
 )
 
 type SelfCheckResult struct {
@@ -52,6 +55,8 @@ type Options struct {
 	RemoteCWDNamespace      string
 	HandshakeWiped          func(bool, bool, bool)
 	HandshakeBufferWiped    func(HandshakeBufferObservation)
+	// ForegroundDiscoverers observe the pane foreground alongside the tools this helper hosts.
+	ForegroundDiscoverers []foreground.Discoverer
 }
 
 type HandshakeBufferObservation struct {
@@ -330,6 +335,7 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 		if requestPayload.Method == "control.configure_remote_tools" {
 			var configuration remotetool.Configuration
 			if remotetool.Decode(request.Payload, &configuration) == nil && bridge.remoteTools.Configure(configuration) == nil {
+				bridge.addDiscoverers(configuration.NvimDiscoveryEnabled(), configuration.TmuxDiscoveryEnabled())
 				payload = map[string]any{"status": "configured"}
 				kind = protocol.ResponseKind
 			}
@@ -342,6 +348,27 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 					kind = protocol.ResponseKind
 				} else {
 					payload = map[string]any{"code": err.Error()}
+				}
+			}
+		}
+	}
+	if request.Channel == protocol.ControlChannel && requestPayload.Method == remotecwd.ForegroundMethod && bridge != nil && bridge.remoteCWD != nil {
+		var query struct {
+			Method  string `json:"method"`
+			Locator string `json:"locator"`
+		}
+		if decodeSingleJSON(request.Payload, &query) == nil {
+			process, info, err := bridge.remoteCWD.ForegroundWithCWD(query.Locator, foreground.SystemCWDKernel())
+			if err == nil {
+				payload = map[string]any{"status": "ok", "foreground": process}
+				kind = protocol.ResponseKind
+				if identity, identifyErr := foreground.Identify(info); identifyErr == nil {
+					bridge.remoteTools.Foreground().Update(identity)
+				}
+			} else {
+				payload = map[string]any{"code": remotecwd.ForegroundErrorCode(err)}
+				if errors.Is(err, remotecwd.ErrNoForeground) {
+					bridge.remoteTools.Foreground().Update(foreground.Identity{})
 				}
 			}
 		}
@@ -360,6 +387,7 @@ type ingressBridge struct {
 	writer           *outboundScheduler
 	state            *protocol.TransportState
 	mu               sync.Mutex
+	discoverers      atomic.Bool // set once the enabled discoverers were added
 	connections      map[*ingressClient]bool
 	pending          map[string]*ingressClient
 	commentWaiters   map[string]chan protocol.Frame
@@ -417,7 +445,33 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	bridge.remoteTools = remotetool.New(bridge.enqueueRemoteToolSnapshot)
 	bridge.remoteTools.SetCommentForwarder(bridge.forwardEditorRequest)
 	bridge.remoteTools.SetOpenForwarder(bridge.forwardEditorRequest)
+	for _, discoverer := range options.ForegroundDiscoverers {
+		bridge.remoteTools.Foreground().Add(discoverer)
+	}
 	return bridge
+}
+
+// addDiscoverers starts looking for the enabled unconfigured tools, once. It waits for the
+// configuration so [terminal] nvim_discovery or tmux_discovery = false can keep that tool's
+// discoverer from ever running; the tracker tells the discoverers about a job already in front.
+func (bridge *ingressBridge) addDiscoverers(nvim, tmux bool) {
+	if !bridge.discoverers.CompareAndSwap(false, true) {
+		return
+	}
+	for _, discoverer := range toolDiscoverers(bridge.remoteTools, nvim, tmux) {
+		bridge.remoteTools.Foreground().Add(discoverer)
+	}
+}
+
+func toolDiscoverers(service *remotetool.Service, nvim, tmux bool) []foreground.Discoverer {
+	var discoverers []foreground.Discoverer
+	if tmux {
+		discoverers = append(discoverers, remotetool.NewTmuxDiscoverer(service, remotetool.SharedTmuxHub()))
+	}
+	if nvim {
+		discoverers = append(discoverers, nvimdisc.New(service))
+	}
+	return discoverers
 }
 
 func (bridge *ingressBridge) start() { go bridge.acceptLoop() }

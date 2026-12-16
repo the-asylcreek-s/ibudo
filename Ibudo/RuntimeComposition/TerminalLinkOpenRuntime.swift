@@ -238,7 +238,7 @@ extension ForwardedWorkspaceGraph {
         // A viewer's directory for an owner shell is a copy of the server's own, so the server's
         // is used: it is never older, and it has no home directory standing in for a missing one.
         guard kind == .sshTerminal else { return nil }
-        return self?.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: paneID)?.location.path
+        return self?.terminalRuntimeRegistry.sshTrustedRemoteCWD(for: paneID)?.path
       },
       sender: { [weak self] in TerminalLinkOpener.sender(for: self?.sessionWriter.sessionCommands) },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },

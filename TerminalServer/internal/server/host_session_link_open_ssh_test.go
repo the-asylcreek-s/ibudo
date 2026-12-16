@@ -153,6 +153,22 @@ func TestSessionLinkOpenSSH(t *testing.T) {
 	}
 }
 
+// A shell that reports nothing is in front: its kernel directory beats both the
+// reported one and the one the app sends.
+func TestSessionLinkOpenSSHPrefersTheFallbackDirectory(t *testing.T) {
+	t.Parallel()
+	f := newLinkFixture(t)
+	h, connection := sshLinkHost(t, f.root)
+	connection.setHelper(h.owner, func(helper *sshHelperSnapshot) { helper.FallbackCWD = filepath.Join(f.root, "sub") })
+	pinSessionIDs(t, h, "N1")
+	if _, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "b.txt", f.root)); code != "" {
+		t.Fatal(code)
+	}
+	if path, _, _ := remotePreviewOf(t, h, "N1"); path != filepath.Join(f.root, "sub/b.txt") {
+		t.Fatalf("preview at %q", path)
+	}
+}
+
 func TestSessionLinkOpenSSHReusesAnExistingPreview(t *testing.T) {
 	t.Parallel()
 	f := newLinkFixture(t)

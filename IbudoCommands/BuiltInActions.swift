@@ -16,7 +16,6 @@ public enum BuiltInActions {
     fileTreeActions: .unavailable,
     fileSearchDiagnosticActions: .unavailable,
     nvimActions: .unavailable,
-    tmuxActions: .unavailable,
     gitActions: .unavailable,
     gitBranchActions: .unavailable,
     remoteSyncActions: .unavailable,
@@ -38,7 +37,6 @@ public enum BuiltInActions {
     fileTreeActions: FileTreeActionHandlers = .unavailable,
     fileSearchDiagnosticActions: FileSearchDiagnosticActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
-    tmuxActions: TmuxActionHandlers = .unavailable,
     gitActions: GitActionHandlers = .unavailable,
     gitBranchActions: GitBranchActionHandlers = .unavailable,
     remoteSyncActions: GitRemoteSyncActionHandlers = .unavailable,
@@ -61,7 +59,6 @@ public enum BuiltInActions {
       fileTreeActions: fileTreeActions,
       fileSearchDiagnosticActions: fileSearchDiagnosticActions,
       nvimActions: nvimActions,
-      tmuxActions: tmuxActions,
       gitActions: gitActions,
       gitBranchActions: gitBranchActions,
       remoteSyncActions: remoteSyncActions,
@@ -118,7 +115,6 @@ public enum BuiltInActions {
     fileTreeActions: FileTreeActionHandlers,
     fileSearchDiagnosticActions: FileSearchDiagnosticActionHandlers,
     nvimActions: NvimActionHandlers,
-    tmuxActions: TmuxActionHandlers,
     gitActions: GitActionHandlers,
     gitBranchActions: GitBranchActionHandlers,
     remoteSyncActions: GitRemoteSyncActionHandlers,
@@ -148,7 +144,6 @@ public enum BuiltInActions {
       + fileTreeDescriptors(actions: fileTreeActions)
       + fileSearchDiagnosticDescriptors(actions: fileSearchDiagnosticActions)
       + NvimActionHandlers.descriptors(actions: nvimActions)
-      + TmuxActionHandlers.descriptors(actions: tmuxActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
       + snippetDescriptors(actions: snippetActions)
       + gitDescriptors(actions: gitActions, branchActions: gitBranchActions)

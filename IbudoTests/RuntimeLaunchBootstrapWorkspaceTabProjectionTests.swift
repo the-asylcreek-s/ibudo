@@ -283,7 +283,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       runtime.workspaceTabStore
         .selectedTab?.paneContents.first?.terminalContext?.requestedCWD)
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       NvimTerminalContextProviderSnapshot(
         status: .available,
         workingDirectory: "/nvim",

@@ -12,7 +12,7 @@ extension RuntimeLaunchBootstrap {
   ) -> LocalControlEndpointFactory {
     {
       identity, workspaceStore, commandRoutingRuntime, runtimeTraceRecorder, postDispatchObserver,
-      terminalContextProviders, nvimLifecycle, tmuxLifecycle in
+      terminalContextProviders, contextPreflight in
       try LocalControlEndpointRuntime.start(
         store: discoveryStore,
         identity: identity,
@@ -21,12 +21,10 @@ extension RuntimeLaunchBootstrap {
         runtimeTraceRecorder: runtimeTraceRecorder,
         bundleID: Bundle.main.bundleIdentifier ?? "com.ibudo.app",
         pid: getpid(),
-        capabilities: nvimLifecycle.endpointCapabilities,
+        capabilities: LocalControlActionAllowlist.endpointCapabilityStrings,
         actions: LocalControlActionAllowlist.allowedActionIDs.map(\.rawValue),
         terminalContextProviders: terminalContextProviders,
-        nvimLifecycle: nvimLifecycle,
-        tmuxLifecycle: tmuxLifecycle,
-        contextPreflight: tmuxLifecycle.contextPreflight,
+        contextPreflight: contextPreflight,
         sshProfilesSnapshot: { profileSearchRuntime.snapshot },
         remoteServers: remoteServers,
         runAction: { request, context, confirmation in

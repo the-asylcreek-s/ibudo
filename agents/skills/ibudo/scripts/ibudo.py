@@ -1557,8 +1557,8 @@ def caller_pane_id(args: argparse.Namespace, sock: str) -> str | None:
         return None
     pane = os.environ.get("IBUDO_PANE_ID")
     if os.environ.get("TMUX"):
-        # A shell inside tmux keeps the ID from when it started. ibudo.tmux refreshes the
-        # session's copy on every attach, so prefer it when tmux has one.
+        # A shell inside tmux keeps the ID from when it started. tmux refreshes the session's
+        # copy on every attach when IBUDO_PANE_ID is in update-environment, so prefer it when tmux has one.
         try:
             out = subprocess.run(
                 ["tmux", "show-environment", "IBUDO_PANE_ID"], capture_output=True, text=True, timeout=2

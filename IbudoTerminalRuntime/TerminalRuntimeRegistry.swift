@@ -40,6 +40,7 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolTransitionHandler:
     (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
+  internal var sshRemoteFallbackCWDs: [PaneContentID: RemoteLocation] = [:]
   internal var sshRemoteCWDTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolDiagnosticHistory = RemoteToolDiagnosticHistory()
   internal var entries: [PaneContentID: Entry] = [:]
@@ -76,8 +77,9 @@ public final class TerminalRuntimeRegistry {
   internal var sshProcessTransitionHandler: SSHProcessTransitionHandler?
   internal var sshRemoteCapabilityTransitionHandler:
     (@MainActor (PaneContentID, SSHRemoteCapabilitySnapshot) -> Void)?
+  /// Called with the pane's authenticated directory and its kernel fallback when either changes.
   internal var sshRemoteCWDTransitionHandler:
-    (@MainActor (PaneContentID, SSHRemoteCWDSnapshot?) -> Void)?
+    (@MainActor (PaneContentID, SSHRemoteCWDSnapshot?, RemoteLocation?) -> Void)?
   internal var isApplyingProgrammaticFocus = false
 
   public init(

@@ -15,13 +15,27 @@ extension TerminalRuntimeRegistry {
   }
 
   public func bindSSHRemoteCWDTransitionHandler(
-    _ handler: (@MainActor (PaneContentID, SSHRemoteCWDSnapshot?) -> Void)?
+    _ handler: (@MainActor (PaneContentID, SSHRemoteCWDSnapshot?, RemoteLocation?) -> Void)?
   ) {
     sshRemoteCWDTransitionHandler = handler
   }
 
   public func sshRemoteCWDSnapshot(for paneContentID: PaneContentID) -> SSHRemoteCWDSnapshot? {
     sshRemoteCWDSnapshots[paneContentID]
+  }
+
+  /// The kernel directory of the shell in front of the pane, when it is not the reporting shell.
+  public func sshRemoteFallbackCWD(for paneContentID: PaneContentID) -> RemoteLocation? {
+    sshRemoteFallbackCWDs[paneContentID]
+  }
+
+  /// The directory the helper vouches for: the fallback while a non-reporting shell is in front,
+  /// else the last authenticated report. Matches `SSHTerminalPaneContext.trustedReportedRemoteCWD`.
+  public func sshTrustedRemoteCWD(for paneContentID: PaneContentID) -> RemoteLocation? {
+    if let fallback = sshRemoteFallbackCWDs[paneContentID], fallback.trust == .reported {
+      return fallback
+    }
+    return sshRemoteCWDSnapshots[paneContentID]?.location
   }
 
   internal func endSSHRemoteCapability(for paneContentID: PaneContentID) {
@@ -70,8 +84,9 @@ extension TerminalRuntimeRegistry {
   internal func clearSSHRemoteCWD(for paneContentID: PaneContentID) {
     let hadSnapshot = sshRemoteCWDSnapshots[paneContentID] != nil
     sshRemoteCWDSnapshots[paneContentID] = nil
+    sshRemoteFallbackCWDs[paneContentID] = nil
     sshRemoteCWDTransitionRevisions[paneContentID] = nil
-    sshRemoteCWDTransitionHandler?(paneContentID, nil)
+    sshRemoteCWDTransitionHandler?(paneContentID, nil, nil)
     if hadSnapshot {
       recordSSHRemoteCWDTransition(
         paneContentID: paneContentID,

@@ -3,21 +3,15 @@ package remotetool
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"ibudo-remote/tmuxwatch"
 	"ibudo-remote/toolpath"
 )
 
@@ -57,12 +51,9 @@ func tmuxOutputForServer(serverPID int, args ...string) (string, error) {
 	if err != nil {
 		return "", errors.New("tool_unavailable")
 	}
-	return commandOutput(executable, append([]string{"-u"}, args...)...)
-}
-func commandOutput(binary string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, binary, args...)
+	command := toolpath.TmuxCommand(ctx, executable, args...)
 	var output boundedOutput
 	command.Stdout = &output
 	command.Stderr = io.Discard
@@ -71,135 +62,7 @@ func commandOutput(binary string, args ...string) (string, error) {
 	}
 	return strings.TrimSuffix(output.String(), "\n"), nil
 }
-func MonitorTmux(home, socket, client string) error {
-	if !validPath(socket) || !validPath(client) || !ownedSocket(socket) {
-		return errors.New("tmux_unavailable")
-	}
-	pid, err := tmuxClientPID(socket, client)
-	if err != nil {
-		return err
-	}
-	start, err := processStart(pid)
-	if err != nil {
-		return err
-	}
-	route, err := provenTTYRoute(home, client, pid)
-	if err != nil {
-		return err
-	}
-	channel := route.Channel
-	key := sha256.Sum256([]byte(socket + "\x00" + client))
-	root := toolRoot(home)
-	lock, err := os.OpenFile(filepath.Join(ttyRouteDirectory(root, route.Dual), fmt.Sprintf("monitor-%x", key)), os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	identity := strconv.Itoa(pid) + "\x00" + start + "\x00" + channel
-	for attempt := 0; ; attempt++ {
-		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-			break
-		}
-		data, _ := os.ReadFile(lock.Name())
-		if string(data) == identity || attempt >= 20 {
-			return nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if err := lock.Truncate(0); err != nil {
-		return err
-	}
-	if _, err := lock.WriteString(identity); err != nil {
-		return err
-	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	instance := token()
-	generation, sequence := uint64(1), uint64(0)
-	var registration *Registration
-	defer func() {
-		if registration != nil {
-			_, _ = Send(home, channel, Request{Method: "tool.unregister", Address: registration.Address, RegistrationID: registration.RegistrationID, RegistrationGeneration: registration.RegistrationGeneration, CapabilityID: registration.CapabilityID, Sequence: sequence + 1})
-		}
-	}()
-	var previous []byte
-	var ingress string
-	lastReport := time.Time{}
-	failures := 0
-	for failures < 12 {
-		currentPID, err := tmuxClientPID(socket, client)
-		if err != nil || currentPID != pid {
-			return nil
-		}
-		currentStart, err := processStart(pid)
-		if err != nil || currentStart != start {
-			return nil
-		}
-		state, _ := tmuxOutput("-S", socket, "show-options", "-gqv", "@ibudo-tmux-runtime-state")
-		if state == "inactive" {
-			return nil
-		}
-		currentRoute, err := readTTYRouteIdentity(root, client, pid, route.Dual)
-		if err != nil || currentRoute.Channel != channel {
-			return nil
-		}
-		// The SSH TTY can outlive the primary helper. A replacement publishes
-		// a different socket and must receive a fresh registration.
-		nextIngress, err := resolveTTYIngress(root, channel)
-		if nextIngress != ingress && registration != nil {
-			registration = nil
-			generation++
-			sequence = 0
-		}
-		ingress = nextIngress
-		if err != nil {
-			failures++
-			time.Sleep(time.Second)
-			continue
-		}
-		r, err := tmuxContextAt(socket, client)
-		if err != nil {
-			return nil
-		}
-		contextBytes, _ := json.Marshal(r)
-		if registration != nil && bytes.Equal(previous, contextBytes) && time.Since(lastReport) < 5*time.Second {
-			time.Sleep(time.Second)
-			continue
-		}
-		r.Address = Address{ToolKind: "tmux", ToolInstanceID: instance, ToolGeneration: generation}
-		r.Method = "tool.register"
-		if registration != nil {
-			sequence++
-			r.Address = registration.Address
-			r.Method = "tool.context.update"
-			r.RegistrationID = registration.RegistrationID
-			r.RegistrationGeneration = registration.RegistrationGeneration
-			r.CapabilityID = registration.CapabilityID
-			r.Sequence = sequence
-			r.SocketPath = ""
-			r.ClientID = ""
-		}
-		data, err := Send(home, channel, r)
-		if err != nil {
-			registration = nil
-			generation++
-			sequence = 0
-			failures++
-		} else {
-			failures = 0
-			previous = contextBytes
-			lastReport = time.Now()
-			if registration == nil {
-				var value Registration
-				if json.Unmarshal(data, &value) != nil || value.RegistrationID == "" {
-					return errors.New("tmux_unavailable")
-				}
-				registration = &value
-			}
-		}
-		time.Sleep(time.Second)
-	}
-	return nil
-}
+
 func tmuxClientPID(socket, client string) (int, error) {
 	rows, err := tmuxOutput("-S", socket, "list-clients", "-F", "#{client_tty}\t#{client_pid}\t#{client_control_mode}")
 	if err != nil {
@@ -224,77 +87,41 @@ func tmuxClientPID(socket, client string) (int, error) {
 	}
 	return pid, nil
 }
-func tmuxContext(client string) (Request, error) {
-	socket, err := tmuxOutput("display-message", "-p", "#{socket_path}")
-	if err != nil {
-		return Request{}, err
-	}
-	return tmuxContextAt(socket, client)
-}
-func tmuxContextAt(socket, client string) (Request, error) {
-	if !validPath(socket) {
-		return Request{}, errors.New("tmux_unavailable")
-	}
-	active, err := tmuxOutput("-S", socket, "list-clients", "-F", tmuxClientFormat)
-	if err != nil {
-		return Request{}, err
-	}
-	fields, err := owningTmuxClientFields(active, client)
-	if err != nil {
-		return Request{}, err
-	}
-	tmux := &Tmux{ServerID: fields[0], SessionID: fields[1], WindowID: fields[2], PaneID: fields[3], Targets: []Target{}}
-	rows, err := tmuxOutput("-S", socket, "list-panes", "-a", "-F", "#{session_id}\t#{window_id}\t#{pane_id}\t#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_title}")
-	if err != nil {
-		return Request{}, err
-	}
-	tmux.Targets = tmuxTargets(rows, tmux)
-	cwd := fields[4]
-	r := Request{SocketPath: socket, ClientID: client, Tmux: tmux, Buffers: []string{}}
-	if validPath(cwd) {
-		r.CWD = &cwd
-	}
-	return r, nil
-}
-
-func tmuxTargets(rows string, current *Tmux) []Target {
+func tmuxPaneTargets(panes []tmuxwatch.PaneRow, current *Tmux) []Target {
 	groups := [3][]Target{}
 	seen := map[string]bool{}
-	for _, line := range strings.Split(rows, "\n") {
-		fields := strings.Split(line, "\t")
-		if len(fields) != 8 {
-			continue
-		}
+	for _, pane := range panes {
 		add := func(group int, target Target) {
 			if !seen[target.ID] && text(target.Name) && text(target.Subtitle) {
 				seen[target.ID] = true
 				groups[group] = append(groups[group], target)
 			}
 		}
+		windowIndex, paneIndex := strconv.Itoa(pane.WindowIndex), strconv.Itoa(pane.PaneIndex)
 		sessionSubtitle := "Session"
-		if fields[0] == current.SessionID {
+		if pane.SessionID == current.SessionID {
 			sessionSubtitle = "Current session"
 		}
-		add(0, Target{Kind: "session", ID: fields[0], Name: tmuxLabel(fields[3], "Session"), Subtitle: sessionSubtitle})
-		if fields[0] != current.SessionID {
+		add(0, Target{Kind: "session", ID: pane.SessionID, Name: tmuxLabel(pane.SessionName, "Session"), Subtitle: sessionSubtitle})
+		if pane.SessionID != current.SessionID {
 			continue
 		}
-		windowSubtitle := "Window " + fields[5]
-		if fields[1] == current.WindowID {
+		windowSubtitle := "Window " + windowIndex
+		if pane.WindowID == current.WindowID {
 			windowSubtitle = "Current window"
 		}
-		add(1, Target{Kind: "window", ID: fields[1], Name: tmuxLabel(fields[4], "Window "+fields[5]), Subtitle: windowSubtitle})
-		if fields[1] != current.WindowID {
+		add(1, Target{Kind: "window", ID: pane.WindowID, Name: tmuxLabel(pane.WindowName, "Window "+windowIndex), Subtitle: windowSubtitle})
+		if pane.WindowID != current.WindowID {
 			continue
 		}
-		paneSubtitle := "Pane " + fields[6]
-		if fields[2] == current.PaneID {
+		paneSubtitle := "Pane " + paneIndex
+		if pane.PaneID == current.PaneID {
 			paneSubtitle = "Current pane"
 		}
-		if window := strings.TrimSpace(fields[4]); window != "" {
+		if window := strings.TrimSpace(pane.WindowName); window != "" {
 			paneSubtitle += " in " + shortTmuxLabel(window)
 		}
-		add(2, Target{Kind: "pane", ID: fields[2], Name: tmuxLabel(fields[7], "Pane "+fields[6]), Subtitle: paneSubtitle})
+		add(2, Target{Kind: "pane", ID: pane.PaneID, Name: tmuxLabel(pane.Title, "Pane "+paneIndex), Subtitle: paneSubtitle})
 	}
 	targets := []Target{}
 	for _, group := range groups {

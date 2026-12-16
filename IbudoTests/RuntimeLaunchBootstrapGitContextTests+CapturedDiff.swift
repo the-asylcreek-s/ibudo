@@ -279,7 +279,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       )
     }
     try await commandRunner.waitUntilSuspended()
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: sourcePaneID
     )

@@ -545,7 +545,7 @@ final class LocalControlEndpointTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in
         throw LocalControlDiscoveryStore.StartupError.noUsableRuntimeDirectory
       }
     )
@@ -563,7 +563,7 @@ final class LocalControlEndpointTests: XCTestCase {
       database: database,
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
@@ -625,7 +625,7 @@ final class LocalControlEndpointTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let firstTab = try XCTUnwrap(workspace.tabStore.selectedTab)

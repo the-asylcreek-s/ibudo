@@ -19,6 +19,30 @@ func (s *Service) forwardEditorRequest(r Request) (any, error) {
 		s.mu.Unlock()
 		return nil, errors.New("stale_tool_identity")
 	}
+	return s.forwardEntryRequest(e, r)
+}
+
+// EditorRequest is forwardEditorRequest for an owned nvim entry, called by the helper that owns
+// it: the identity comes from the entry, so r carries only the method and its payload.
+func (s *Service) EditorRequest(regID string, r Request) (any, error) {
+	s.mu.Lock()
+	s.expire()
+	e := s.entries[regID]
+	if !s.configured || e == nil || !e.owned || e.registration.Address.ToolKind != "nvim" {
+		s.mu.Unlock()
+		return nil, errors.New("stale_tool_identity")
+	}
+	r.RegistrationID = regID
+	r.Address = e.registration.Address
+	r.CapabilityID = e.registration.CapabilityID
+	r.RegistrationGeneration = e.registration.RegistrationGeneration
+	r.Sequence = e.sequence + 1
+	return s.forwardEntryRequest(e, r)
+}
+
+// forwardEntryRequest validates r against e, bumps the sequence and forwards. s.mu is held on
+// entry and released here.
+func (s *Service) forwardEntryRequest(e *entry, r Request) (any, error) {
 	path, forward, err := s.editorRequestPayload(r)
 	if err != nil {
 		s.mu.Unlock()

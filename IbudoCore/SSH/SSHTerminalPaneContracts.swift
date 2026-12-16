@@ -28,6 +28,9 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     }
   }
   public var reportedRemoteCWD: RemoteLocation?
+  /// The kernel directory of the shell in front while it is not the reporting shell. Live only,
+  /// never encoded.
+  public var fallbackRemoteCWD: RemoteLocation?
   public var remoteConnectionGeneration: SSHCapabilityConnectionGeneration?
   public private(set) var remoteCapabilitySessionID: String?
   public var remoteCapabilityState: SSHRemoteCapabilityState
@@ -140,7 +143,10 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     trustedReportedRemoteCWD ?? Self.requestedLocation(requestedRemoteCWD)
   }
 
+  /// The directory the pane is in, as the helper vouches for it. The helper only sets the fallback
+  /// while a shell that reports nothing is in front, so it wins over the last report.
   public var trustedReportedRemoteCWD: RemoteLocation? {
+    if let fallback = fallbackRemoteCWD, fallback.trust == .reported { return fallback }
     guard reportedRemoteCWD?.trust == .reported else { return nil }
     return reportedRemoteCWD
   }

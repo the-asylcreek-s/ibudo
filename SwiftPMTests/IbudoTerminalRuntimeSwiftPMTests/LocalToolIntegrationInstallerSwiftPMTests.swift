@@ -25,10 +25,6 @@ import Testing
       installer.destinationURL(for: .nvim)
         == home.appending(path: ".ibudo/integrations/ibudo.nvim", directoryHint: .isDirectory)
     )
-    #expect(
-      installer.destinationURL(for: .tmux)
-        == home.appending(path: ".ibudo/integrations/ibudo-tmux", directoryHint: .isDirectory)
-    )
   }
 
   @Test func firstInstallationCopiesNestedFilesAndExecutablePermissions() throws {
@@ -67,18 +63,18 @@ import Testing
   @Test func matchingInstallationDoesNotReplaceExistingTree() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.writeBundledFile(
-      integration: .tmux,
-      relativePath: "ibudo.tmux",
+      integration: .nvim,
+      relativePath: "bin/helper",
       contents: "exit 0",
       executable: true
     )
     let installer = fixture.installer(channel: .release)
-    #expect(try installer.install(.tmux) == .installed)
-    let identifier = try fixture.installedIdentifier(channel: .release, integration: .tmux)
+    #expect(try installer.install(.nvim) == .installed)
+    let identifier = try fixture.installedIdentifier(channel: .release, integration: .nvim)
 
-    #expect(try installer.install(.tmux) == .unchanged)
+    #expect(try installer.install(.nvim) == .unchanged)
     #expect(
-      try fixture.installedIdentifier(channel: .release, integration: .tmux) == identifier
+      try fixture.installedIdentifier(channel: .release, integration: .nvim) == identifier
     )
   }
 
@@ -122,34 +118,62 @@ import Testing
     )
   }
 
+  @Test func installedFileTheBundleNoLongerShipsIsRemovedEvenWithoutOtherChanges() throws {
+    let fixture = try LocalToolIntegrationFixture()
+    try fixture.writeBundledFile(
+      integration: .nvim,
+      relativePath: "plugin/ibudo.lua",
+      contents: "same",
+      executable: false
+    )
+    let installer = fixture.installer(channel: .release)
+    #expect(try installer.install(.nvim) == .installed)
+    try fixture.writeInstalledFile(
+      channel: .release,
+      integration: .nvim,
+      relativePath: "lua/ibudo/recovery.lua",
+      contents: "old"
+    )
+
+    #expect(try installer.install(.nvim) == .installed)
+    #expect(
+      !fixture.installedFileExists(
+        channel: .release,
+        integration: .nvim,
+        relativePath: "lua/ibudo/recovery.lua"
+      )
+    )
+    #expect(try installer.install(.nvim) == .unchanged)
+  }
+
   @Test func executablePermissionChangeTriggersReplacement() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.writeBundledFile(
-      integration: .tmux,
-      relativePath: "ibudo.tmux",
+      integration: .nvim,
+      relativePath: "bin/helper",
       contents: "exit 0",
       executable: false
     )
     let installer = fixture.installer(channel: .release)
-    #expect(try installer.install(.tmux) == .installed)
+    #expect(try installer.install(.nvim) == .installed)
     #expect(
       !fixture.isInstalledExecutable(
         channel: .release,
-        integration: .tmux,
-        relativePath: "ibudo.tmux"
+        integration: .nvim,
+        relativePath: "bin/helper"
       )
     )
     try fixture.setBundledExecutable(
-      integration: .tmux,
-      relativePath: "ibudo.tmux"
+      integration: .nvim,
+      relativePath: "bin/helper"
     )
 
-    #expect(try installer.install(.tmux) == .installed)
+    #expect(try installer.install(.nvim) == .installed)
     #expect(
       fixture.isInstalledExecutable(
         channel: .release,
-        integration: .tmux,
-        relativePath: "ibudo.tmux"
+        integration: .nvim,
+        relativePath: "bin/helper"
       )
     )
   }
@@ -179,8 +203,8 @@ import Testing
   @Test func destinationParentSymlinkIsRejectedWithoutWritingThroughIt() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.writeBundledFile(
-      integration: .tmux,
-      relativePath: "ibudo.tmux",
+      integration: .nvim,
+      relativePath: "bin/helper",
       contents: "exit 0",
       executable: true
     )
@@ -188,7 +212,7 @@ import Testing
     try fixture.createIbudoSymlink(destination: outside)
 
     #expect(throws: LocalToolIntegrationInstallationError.unsafeDestination) {
-      try fixture.installer(channel: .release).install(.tmux)
+      try fixture.installer(channel: .release).install(.nvim)
     }
     #expect(!FileManager.default.fileExists(atPath: outside.appending(path: "integrations").path))
   }
@@ -214,12 +238,12 @@ import Testing
   @Test func unsupportedBundledFileIsRejectedWithBoundedDiagnostic() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.createBundledFIFO(
-      integration: .tmux,
+      integration: .nvim,
       relativePath: "runtime.pipe"
     )
 
     do {
-      _ = try fixture.installer(channel: .release).install(.tmux)
+      _ = try fixture.installer(channel: .release).install(.nvim)
       Issue.record("expected invalid bundled source")
     } catch let error as LocalToolIntegrationInstallationError {
       #expect(error == .invalidBundledSource)
@@ -227,7 +251,7 @@ import Testing
     }
   }
 
-  @Test func updatePreservesOtherIntegrationAndChannel() throws {
+  @Test func updatePreservesOtherChannel() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.writeBundledFile(
       integration: .nvim,
@@ -235,16 +259,8 @@ import Testing
       contents: "old-nvim",
       executable: false
     )
-    try fixture.writeBundledFile(
-      integration: .tmux,
-      relativePath: "ibudo.tmux",
-      contents: "stable-tmux",
-      executable: true
-    )
     #expect(try fixture.installer(channel: .release).install(.nvim) == .installed)
-    #expect(try fixture.installer(channel: .release).install(.tmux) == .installed)
     #expect(try fixture.installer(channel: .debug).install(.nvim) == .installed)
-    #expect(try fixture.installer(channel: .debug).install(.tmux) == .installed)
     try fixture.writeBundledFile(
       integration: .nvim,
       relativePath: "plugin/ibudo.lua",
@@ -256,9 +272,9 @@ import Testing
     #expect(
       try fixture.installedContents(
         channel: .release,
-        integration: .tmux,
-        relativePath: "ibudo.tmux"
-      ) == "stable-tmux"
+        integration: .nvim,
+        relativePath: "plugin/ibudo.lua"
+      ) == "new-nvim"
     )
     #expect(
       try fixture.installedContents(
@@ -267,27 +283,20 @@ import Testing
         relativePath: "plugin/ibudo.lua"
       ) == "old-nvim"
     )
-    #expect(
-      try fixture.installedContents(
-        channel: .debug,
-        integration: .tmux,
-        relativePath: "ibudo.tmux"
-      ) == "stable-tmux"
-    )
   }
 
   @Test func replacementFailurePreservesInstalledTreeAndRemovesStaging() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.writeBundledFile(
-      integration: .tmux,
-      relativePath: "ibudo.tmux",
+      integration: .nvim,
+      relativePath: "bin/helper",
       contents: "old",
       executable: true
     )
-    #expect(try fixture.installer(channel: .debug).install(.tmux) == .installed)
+    #expect(try fixture.installer(channel: .debug).install(.nvim) == .installed)
     try fixture.writeBundledFile(
-      integration: .tmux,
-      relativePath: "ibudo.tmux",
+      integration: .nvim,
+      relativePath: "bin/helper",
       contents: "new",
       executable: true
     )
@@ -298,16 +307,16 @@ import Testing
       })
 
     #expect(throws: LocalToolIntegrationInstallationError.replacementFailed) {
-      try failing.install(.tmux)
+      try failing.install(.nvim)
     }
     #expect(
       try fixture.installedContents(
         channel: .debug,
-        integration: .tmux,
-        relativePath: "ibudo.tmux"
+        integration: .nvim,
+        relativePath: "bin/helper"
       ) == "old"
     )
-    #expect(try fixture.stagingEntries(channel: .debug, integration: .tmux).isEmpty)
+    #expect(try fixture.stagingEntries(channel: .debug, integration: .nvim).isEmpty)
   }
 
   @Test func stagedCopyMustMatchBundledSourceBeforeInstallation() throws {
@@ -343,8 +352,8 @@ import Testing
   @Test func stagingFailureIsBoundedAndLeavesNoInstallation() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.writeBundledFile(
-      integration: .tmux,
-      relativePath: "ibudo.tmux",
+      integration: .nvim,
+      relativePath: "bin/helper",
       contents: "expected",
       executable: true
     )
@@ -355,10 +364,10 @@ import Testing
       })
 
     #expect(throws: LocalToolIntegrationInstallationError.stagingFailed) {
-      try failing.install(.tmux)
+      try failing.install(.nvim)
     }
-    #expect(!FileManager.default.fileExists(atPath: failing.destinationURL(for: .tmux).path))
-    #expect(try fixture.stagingEntries(channel: .release, integration: .tmux).isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: failing.destinationURL(for: .nvim).path))
+    #expect(try fixture.stagingEntries(channel: .release, integration: .nvim).isEmpty)
   }
 
   @Test func initialCommitFailureLeavesNoInstallation() throws {
@@ -382,19 +391,13 @@ import Testing
     #expect(try fixture.stagingEntries(channel: .debug, integration: .nvim).isEmpty)
   }
 
-  @Test func debugApplicationInstallsBothIntegrationsOnlyIntoDev() throws {
+  @Test func debugApplicationInstallsOnlyIntoDev() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.writeBundledFile(
       integration: .nvim,
       relativePath: "plugin/ibudo.lua",
       contents: "nvim",
       executable: false
-    )
-    try fixture.writeBundledFile(
-      integration: .tmux,
-      relativePath: "ibudo.tmux",
-      contents: "tmux",
-      executable: true
     )
 
     let failures = LocalToolIntegrationApplicationInstaller.install(
@@ -410,13 +413,6 @@ import Testing
         channel: .debug,
         integration: .nvim,
         relativePath: "plugin/ibudo.lua"
-      )
-    )
-    #expect(
-      fixture.installedFileExists(
-        channel: .debug,
-        integration: .tmux,
-        relativePath: "ibudo.tmux"
       )
     )
     #expect(
@@ -440,14 +436,8 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: fixture.home.appending(path: ".ibudo").path))
   }
 
-  @Test func oneInvalidIntegrationDoesNotBlockTheOther() throws {
+  @Test func missingBundledIntegrationIsReported() throws {
     let fixture = try LocalToolIntegrationFixture()
-    try fixture.writeBundledFile(
-      integration: .tmux,
-      relativePath: "ibudo.tmux",
-      contents: "tmux",
-      executable: true
-    )
 
     let failures = LocalToolIntegrationApplicationInstaller.install(
       bundleIdentifier: "com.ibudo.app",
@@ -465,13 +455,6 @@ import Testing
             diagnosticCode: "invalid_bundled_source"
           )
         ]
-    )
-    #expect(
-      fixture.installedFileExists(
-        channel: .release,
-        integration: .tmux,
-        relativePath: "ibudo.tmux"
-      )
     )
   }
 }

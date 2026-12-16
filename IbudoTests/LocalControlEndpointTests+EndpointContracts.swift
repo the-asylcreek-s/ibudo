@@ -576,103 +576,8 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(fixture.workspaceStore.selectedTabStore.selectedTabID, "tab-one-a")
   }
 
-  func testContextCurrentReportsResolverDerivedLocalTerminalContext() throws {
-    let fixture = LocalControlEndpointFixture()
-    fixture.recordNvimProvider(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/provider-cwd",
-        instanceID: "nvim-1",
-        lastSeenAt: fixture.now,
-        staleAfter: fixture.now.addingTimeInterval(30).timeIntervalSince1970
-      ),
-      for: "pane-two-b-1"
-    )
-    let endpoint = fixture.endpoint()
-    let address = fixture.validPaneAddress(
-      workspace: "workspace:workspace-two",
-      workspaceTab: "tab:tab-two-b",
-      pane: "pane:pane-two-b-1"
-    )
 
-    let response = try fixture.response(
-      from: endpoint,
-      request: Self.request(address: address, intent: ["kind": "context.current"])
-    )
 
-    XCTAssertTrue(response.ok)
-    let resolved = try XCTUnwrap(response.body?["resolved_terminal_context"]?.objectValue)
-    XCTAssertEqual(resolved["pane_id"], .string("pane-two-b-1"))
-    XCTAssertEqual(resolved["pane_kind"], .string("terminal"))
-    XCTAssertEqual(resolved["cwd_source"], .string("nvim_plugin"))
-    XCTAssertEqual(resolved["has_local_cwd"], .bool(true))
-    XCTAssertEqual(resolved["has_remote_cwd"], .bool(false))
-    XCTAssertNil(resolved["provider_generation"])
-    XCTAssertTrue(
-      resolved["provider_statuses"]?.arrayValue?.contains {
-        $0.objectValue?["kind"] == .string("nvim")
-          && $0.objectValue?["status"] == .string("available")
-      } == true
-    )
-    XCTAssertEqual(response.body?["keyboard_owner_pane"], .null)
-    XCTAssertEqual(response.body?["focused_pane"], .null)
-    XCTAssertEqual(
-      response.body?["delivery_target_pane"]?.objectValue?["kind"], .string("terminal"))
-  }
-
-  func testContextCurrentUsesAsyncPreflightForAddressedTmuxTerminalContext() async throws {
-    let fixture = LocalControlEndpointFixture()
-    let address = fixture.validPaneAddress()
-    let endpoint = fixture.endpoint(
-      contextPreflight: { context in
-        fixture.recordTmuxProvider(Self.freshTmuxProvider(cwd: "/fresh-tmux"), for: "pane-one-a-1")
-        return fixture.refreshedContext(for: context)
-      }
-    )
-
-    let response = try await fixture.responseAsync(
-      from: endpoint,
-      request: Self.request(address: address, intent: ["kind": "context.current"])
-    )
-
-    XCTAssertTrue(response.ok)
-    let resolved = try XCTUnwrap(response.body?["resolved_terminal_context"]?.objectValue)
-    XCTAssertEqual(resolved["pane_id"], .string("pane-one-a-1"))
-    XCTAssertEqual(resolved["cwd_source"], .string("tmux_active_pane"))
-    XCTAssertEqual(resolved["has_local_cwd"], .bool(true))
-    XCTAssertTrue(
-      resolved["provider_statuses"]?.arrayValue?.contains {
-        $0.objectValue?["kind"] == .string("tmux")
-          && $0.objectValue?["status"] == .string("available")
-      } == true
-    )
-  }
-
-  func testContextCurrentFallsBackCleanlyWhenTmuxPreflightDegradesProvider() async throws {
-    let fixture = LocalControlEndpointFixture()
-    let endpoint = fixture.endpoint(
-      contextPreflight: { context in
-        fixture.recordTmuxProvider(Self.degradedTmuxProvider(), for: "pane-one-a-1")
-        return fixture.refreshedContext(for: context)
-      }
-    )
-
-    let response = try await fixture.responseAsync(
-      from: endpoint,
-      request: Self.request(
-        address: fixture.validPaneAddress(), intent: ["kind": "context.current"])
-    )
-
-    XCTAssertTrue(response.ok)
-    let resolved = try XCTUnwrap(response.body?["resolved_terminal_context"]?.objectValue)
-    XCTAssertNotEqual(resolved["cwd_source"], .string("tmux_active_pane"))
-    XCTAssertTrue(
-      resolved["provider_statuses"]?.arrayValue?.contains {
-        $0.objectValue?["kind"] == .string("tmux")
-          && $0.objectValue?["status"] == .string("stale")
-      } == true
-    )
-  }
 
   func testHelperOriginatedTmuxActionsRemainDisallowed() throws {
     let fixture = LocalControlEndpointFixture()
@@ -774,7 +679,7 @@ private struct WorkspaceDeleteFixture {
       database: RuntimeLaunchBootstrapTests.migratedDatabase(),
       runtimeTraceRecorder: traceRecorder,
       copyToPasteboard: { _ in },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil })
     _ = runtime.workspaceStore.createWorkspace(name: "Busy")
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)

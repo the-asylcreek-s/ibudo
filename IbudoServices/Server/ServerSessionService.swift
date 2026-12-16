@@ -157,10 +157,22 @@ public struct ServerSessionService: Sendable {
   public struct TerminalMetadata: Decodable, Equatable, Sendable {
     public let cwd: String?
     public let title: String?
+    /// Commands finished in the terminal; absent on older servers and until the first one.
+    public let commandsFinished: UInt64?
 
-    public init(cwd: String? = nil, title: String? = nil) {
+    public init(cwd: String? = nil, title: String? = nil, commandsFinished: UInt64? = nil) {
       self.cwd = cwd
       self.title = title
+      self.commandsFinished = commandsFinished
+    }
+
+    private enum CodingKeys: String, CodingKey { case cwd, title, commandsFinished }
+
+    public init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      cwd = try container.decodeIfPresent(String.self, forKey: .cwd)
+      title = try container.decodeIfPresent(String.self, forKey: .title)
+      commandsFinished = try? container.decodeIfPresent(UInt64.self, forKey: .commandsFinished)
     }
   }
 

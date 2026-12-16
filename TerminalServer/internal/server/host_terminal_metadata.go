@@ -12,6 +12,39 @@ import (
 type terminalMetadata struct {
 	CWD   string `json:"cwd,omitempty"`
 	Title string `json:"title,omitempty"`
+	// CommandsFinished counts the commands a tmux pane in this terminal finished (OSC 133;D), for
+	// as long as the terminal lives. Only the server writes it; a PTY report never does.
+	CommandsFinished uint64 `json:"commandsFinished,omitempty"`
+}
+
+// recordCommandsFinished adds the finished commands of tmux panes shown in the local terminal t
+// that are pending since the last call.
+func (s *server) recordCommandsFinished(t *terminal) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	finished := t.commandsFinishedPending.Swap(0)
+	if finished == 0 || s.terminals[t.id] != t || t.managed != nil {
+		return
+	}
+	if s.terminalMetadata == nil {
+		s.terminalMetadata = make(map[string]terminalMetadata)
+	}
+	metadata := s.terminalMetadata[t.id]
+	metadata.CommandsFinished += finished
+	s.terminalMetadata[t.id] = metadata
+	s.markMetadataDirtyLocked()
+	s.invalidateMetadataLocked()
+}
+
+// publishTerminalMetadata records the terminal's latest metadata. Callers race to publish, but
+// each reads the latest value under publishMu, so the last record is never stale.
+func (s *server) publishTerminalMetadata(t *terminal) {
+	t.publishMu.Lock()
+	defer t.publishMu.Unlock()
+	t.mu.Lock()
+	report := t.metadata
+	t.mu.Unlock()
+	s.recordTerminalMetadata(t, report)
 }
 
 func (s *server) recordTerminalMetadata(t *terminal, report terminalMetadata) {

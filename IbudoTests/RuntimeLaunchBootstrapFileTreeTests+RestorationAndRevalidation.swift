@@ -543,7 +543,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let initialChildAccepted = await initialChildLoad.value
     XCTAssertTrue(initialChildAccepted)
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondDirectory.path), for: paneID)
     let receivedSecondRootRequest = await loader.waitForRequest(rootPath: secondDirectory.path)
     let secondRootRequest = try XCTUnwrap(receivedSecondRootRequest)
@@ -556,7 +556,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     }
     XCTAssertTrue(secondRootAccepted)
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: firstDirectory.path), for: paneID)
     let receivedRestoredRootRequest = await loader.waitForRequest(
       directoryPath: firstDirectory.path,

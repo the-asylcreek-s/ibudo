@@ -46,6 +46,33 @@ func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
 	}
 }
 
+func existingToolTmux(t *testing.T, home, tmux string) (string, func(...string) string) {
+	t.Helper()
+	socket, err := os.CreateTemp("/tmp", "ibudo-host-tmux-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := socket.Name()
+	socket.Close()
+	os.Remove(path)
+	run := func(args ...string) string {
+		t.Helper()
+		command := exec.Command(tmux, append([]string{"-S", path}, args...)...)
+		command.Env = append(os.Environ(), "HOME="+home, "SHELL=/bin/sh", "IBUDO_SOCKET_PATH=/tmp/stale-app.sock")
+		output, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, output)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	t.Cleanup(func() {
+		_ = exec.Command(tmux, "-S", path, "kill-server").Run()
+		_ = os.Remove(path) // tmux leaves the socket file behind
+	})
+	run("-f", "/dev/null", "new-session", "-d", "-s", "old", "/bin/sh")
+	return path, run
+}
+
 func hostToolFixture(t *testing.T) (*server, string) {
 	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -147,110 +174,95 @@ func TestHostToolsReadAndOpenNeovim(t *testing.T) {
 	if err != nil {
 		t.Skip("nvim is required")
 	}
-	for _, ownerApp := range []bool{false, true} {
-		t.Run(fmt.Sprint(ownerApp), func(t *testing.T) {
-			s, home := hostToolFixture(t)
-			root := filepath.Join(home, "workspace")
-			if err := os.Mkdir(root, 0700); err != nil {
-				t.Fatal(err)
-			}
-			for _, path := range []string{filepath.Join(home, "outside.txt"), filepath.Join(root, "initial.txt"),
-				filepath.Join(root, "vertical.txt"), filepath.Join(root, "horizontal.txt")} {
-				if err := os.WriteFile(path, []byte("fixture\n"), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			const id = "host-editor"
-			args := []string{nvim, "-u", "NONE", "-i", "NONE", "--cmd", "set runtimepath^=" +
-				filepath.Join(s.resourcesRoot, "tool-integrations", "ibudo.nvim"), "-c", "lua require('ibudo').setup()",
-				"--", filepath.Join(root, "initial.txt")}
-			attach := request{Op: "attach", Backend: "ghostty", TerminalID: id, CWD: root, HostDefaults: !ownerApp}
-			if ownerApp {
-				attach.Command = &launchCommand{Kind: "direct", Arguments: args}
-				attach.Environment = map[string]string{"HOME": home, "TERM": "xterm-256color", "PATH": os.Getenv("PATH"),
-					"IBUDO_SOCKET_PATH": "/tmp/ibudo-step3-missing-app.sock"}
-			}
-			client := connectTest(t, s)
-			client.send(t, attach)
-			client.kind(t, "snapshot")
-			drainToolTerminal(t, client)
-			if !ownerApp {
-				for i, arg := range args {
-					args[i] = sshprofile.ShellQuote(arg)
-				}
-				client.send(t, request{Op: "input", Data: []byte(strings.Join(args, " ") + "\r")})
-			}
-			observation, register := toolRegistration(t, s, id, "nvim")
-			repeated := readToolState(t, s, id)
-			if observation.State != "available" || observation.Incarnation == "" || observation.ExpiresInMS <= 0 ||
-				repeated.Incarnation != observation.Incarnation || repeated.Snapshot == nil || repeated.Snapshot.Revision < observation.Snapshot.Revision {
-				t.Fatalf("read did not preserve incarnation, freshness or revision: %+v, %+v", observation, repeated)
-			}
-			action := toolAction("tool.nvim.open", register)
-			action.OpenMode = "current_window"
-			action.AbsoluteRemotePath = filepath.Join(root, "initial.txt")
-			stale := observation
-			stale.Incarnation = "previous"
-			if got := toolActionRequest(t, s, stale, action); got.Error == nil || got.Error.Code != "stale_tool_identity" {
-				t.Fatalf("stale incarnation accepted: %+v", got)
-			}
-			for _, invalid := range []string{"outside.txt", root + "/../outside.txt", filepath.Join(home, "line\nbreak.txt")} {
-				action.AbsoluteRemotePath = invalid
-				if got := toolActionRequest(t, s, observation, action); got.Error == nil || got.Error.Code != "invalid_tool_target" {
-					t.Fatalf("invalid target %q: %+v", invalid, got.Error)
-				}
-			}
-			stateFile := filepath.Join(home, "editor-state")
-			assertEditor := func(windows int, path string) {
-				t.Helper()
-				stateCommand := fmt.Sprintf("lua vim.fn.writefile({tostring(#vim.api.nvim_list_wins()), vim.api.nvim_buf_get_name(0)}, %q)", stateFile)
-				client.send(t, request{Op: "input", Data: []byte("\x1b:" + stateCommand + "\r")})
-				want := fmt.Sprintf("%d\n%s\n", windows, path)
-				for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
-					data, _ := os.ReadFile(stateFile)
-					if string(data) == want {
-						return
-					}
-					time.Sleep(20 * time.Millisecond)
-				}
-				got, _ := os.ReadFile(stateFile)
-				t.Fatalf("editor state = %q, want %q", got, want)
-			}
-			assertEditor(1, filepath.Join(root, "initial.txt"))
-			for i, item := range []struct{ mode, file string }{
-				{"current_window", filepath.Join(home, "outside.txt")},
-				{"vertical_split", filepath.Join(root, "vertical.txt")},
-				{"horizontal_split", filepath.Join(root, "horizontal.txt")},
-			} {
-				action.OpenMode, action.AbsoluteRemotePath = item.mode, item.file
-				if result := toolActionRequest(t, s, observation, action); result.Error != nil {
-					t.Fatalf("%s: %+v", item.mode, result.Error)
-				}
-				assertEditor(i+1, action.AbsoluteRemotePath)
-			}
-			// The editor leaves the foreground while its previous registration is still fresh.
-			if !ownerApp {
-				client.send(t, request{Op: "input", Data: []byte("\x1b:suspend\r")})
-				for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-					s.mu.Lock()
-					terminal := s.terminals[id]
-					s.mu.Unlock()
-					terminal.mu.Lock()
-					foreground := terminal.foregroundGroup()
-					pid := terminal.pid
-					terminal.mu.Unlock()
-					if foreground == pid {
-						result := toolActionRequest(t, s, observation, action)
-						if result.Error == nil || result.Error.Code != "stale_tool_identity" {
-							t.Fatalf("suspended editor accepted action: %+v (%+v)", result, result.Error)
-						}
-						return
-					}
-				}
-				t.Fatal("Neovim did not leave the foreground")
-			}
-		})
+	s, home := hostToolFixture(t)
+	root := filepath.Join(home, "workspace")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
 	}
+	for _, path := range []string{filepath.Join(home, "outside.txt"), filepath.Join(root, "initial.txt"),
+		filepath.Join(root, "vertical.txt"), filepath.Join(root, "horizontal.txt")} {
+		if err := os.WriteFile(path, []byte("fixture\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const id = "host-editor"
+	// Discovery attaches to an unconfigured Neovim: no plugin is loaded.
+	args := []string{nvim, "-u", "NONE", "-i", "NONE", "--", filepath.Join(root, "initial.txt")}
+	client := connectTest(t, s)
+	client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id, CWD: root, HostDefaults: true})
+	client.kind(t, "snapshot")
+	drainToolTerminal(t, client)
+	for i, arg := range args {
+		args[i] = sshprofile.ShellQuote(arg)
+	}
+	client.send(t, request{Op: "input", Data: []byte(strings.Join(args, " ") + "\r")})
+	observation, register := toolRegistration(t, s, id, "nvim")
+	repeated := readToolState(t, s, id)
+	if observation.State != "available" || observation.Incarnation == "" || observation.ExpiresInMS <= 0 ||
+		repeated.Incarnation != observation.Incarnation || repeated.Snapshot == nil || repeated.Snapshot.Revision < observation.Snapshot.Revision {
+		t.Fatalf("read did not preserve incarnation, freshness or revision: %+v, %+v", observation, repeated)
+	}
+	action := toolAction("tool.nvim.open", register)
+	action.OpenMode = "current_window"
+	action.AbsoluteRemotePath = filepath.Join(root, "initial.txt")
+	stale := observation
+	stale.Incarnation = "previous"
+	if got := toolActionRequest(t, s, stale, action); got.Error == nil || got.Error.Code != "stale_tool_identity" {
+		t.Fatalf("stale incarnation accepted: %+v", got)
+	}
+	for _, invalid := range []string{"outside.txt", root + "/../outside.txt", filepath.Join(home, "line\nbreak.txt")} {
+		action.AbsoluteRemotePath = invalid
+		if got := toolActionRequest(t, s, observation, action); got.Error == nil || got.Error.Code != "invalid_tool_target" {
+			t.Fatalf("invalid target %q: %+v", invalid, got.Error)
+		}
+	}
+	stateFile := filepath.Join(home, "editor-state")
+	assertEditor := func(windows int, path string) {
+		t.Helper()
+		stateCommand := fmt.Sprintf("lua vim.fn.writefile({tostring(#vim.api.nvim_list_wins()), vim.api.nvim_buf_get_name(0)}, %q)", stateFile)
+		client.send(t, request{Op: "input", Data: []byte("\x1b:" + stateCommand + "\r")})
+		want := fmt.Sprintf("%d\n%s\n", windows, path)
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			data, _ := os.ReadFile(stateFile)
+			if string(data) == want {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		got, _ := os.ReadFile(stateFile)
+		t.Fatalf("editor state = %q, want %q", got, want)
+	}
+	assertEditor(1, filepath.Join(root, "initial.txt"))
+	for i, item := range []struct{ mode, file string }{
+		{"current_window", filepath.Join(home, "outside.txt")},
+		{"vertical_split", filepath.Join(root, "vertical.txt")},
+		{"horizontal_split", filepath.Join(root, "horizontal.txt")},
+	} {
+		action.OpenMode, action.AbsoluteRemotePath = item.mode, item.file
+		if result := toolActionRequest(t, s, observation, action); result.Error != nil {
+			t.Fatalf("%s: %+v", item.mode, result.Error)
+		}
+		assertEditor(i+1, action.AbsoluteRemotePath)
+	}
+	// The editor leaves the foreground while its previous registration is still fresh.
+	client.send(t, request{Op: "input", Data: []byte("\x1b:suspend\r")})
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		s.mu.Lock()
+		terminal := s.terminals[id]
+		s.mu.Unlock()
+		terminal.mu.Lock()
+		foreground := terminal.foregroundGroup()
+		pid := terminal.pid
+		terminal.mu.Unlock()
+		if foreground == pid {
+			result := toolActionRequest(t, s, observation, action)
+			if result.Error == nil || result.Error.Code != "stale_tool_identity" {
+				t.Fatalf("suspended editor accepted action: %+v (%+v)", result, result.Error)
+			}
+			return
+		}
+	}
+	t.Fatal("Neovim did not leave the foreground")
 }
 
 func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
@@ -270,7 +282,8 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 		c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id, HostDefaults: true})
 		c.kind(t, "snapshot")
 		drainToolTerminal(t, c)
-		c.send(t, request{Op: "input", Data: []byte("exec " + sshprofile.ShellQuote(tmux) + " -S " + sshprofile.ShellQuote(socket) + " attach-session -t old\r")})
+		// Typed into the shell, so tmux runs as the job in front and the foreground probe finds it.
+		c.send(t, request{Op: "input", Data: []byte(sshprofile.ShellQuote(tmux) + " -S " + sshprofile.ShellQuote(socket) + " attach-session -t old\r")})
 		var tty string
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			tty = run("list-clients", "-F", "#{client_tty}")
@@ -281,12 +294,6 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 		if tty == "" {
 			t.Fatal("tmux client did not attach")
 		}
-		helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tmux-monitor", socket, tty)
-		helper.Env = append(os.Environ(), "HOME="+home)
-		if err := helper.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { helper.Process.Kill(); helper.Wait() })
 		return run, tty
 	}
 	owner, ownerTTY := attach("owner-tmux")
@@ -354,9 +361,7 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 		if err := os.WriteFile(file, []byte("tmux fixture\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		plugin := filepath.Join(s.resourcesRoot, "tool-integrations", "ibudo.nvim")
-		command := sshprofile.ShellQuote(nvim) + " -u NONE -i NONE --cmd " + sshprofile.ShellQuote("set runtimepath^="+plugin) +
-			" -c 'lua require(\"ibudo\").setup()' -- " + sshprofile.ShellQuote(file)
+		command := sshprofile.ShellQuote(nvim) + " -u NONE -i NONE -- " + sshprofile.ShellQuote(file)
 		owner("send-keys", "-t", "old:", "-l", command)
 		owner("send-keys", "-t", "old:", "Enter")
 		editor, reg := toolRegistration(t, s, "owner-tmux", "nvim")
@@ -367,8 +372,14 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 			t.Fatalf("open in tmux Neovim: %+v", result.Error)
 		}
 		owner("switch-client", "-c", ownerTTY, "-t", "second")
-		if result := toolActionRequest(t, s, editor, open); result.Error == nil || result.Error.Code != "stale_tool_identity" {
-			t.Fatalf("inactive tmux editor accepted action: %+v", result.Error)
+		// The helper learns of the switch from tmux's control stream, a few milliseconds later.
+		refused := false
+		for deadline := time.Now().Add(4 * time.Second); !refused && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			result := toolActionRequest(t, s, editor, open)
+			refused = result.Error != nil && result.Error.Code == "stale_tool_identity"
+		}
+		if !refused {
+			t.Fatal("inactive tmux editor kept accepting actions")
 		}
 	}
 	closer := connectTest(t, s)

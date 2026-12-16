@@ -44,9 +44,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       hasRepository: opened.repo != nil, hasFileSource: sourceIdentity().fileRootPath != nil)
     facts.hasSnippets = !snippets().isEmpty
     facts.hasSSHProfiles = !inputs.sshProfilesProvider().isEmpty
-    facts.hasTmux =
-      !tmuxSource.rows(context: context).isEmpty
-      || remoteToolRows(context: context).contains(where: PaletteScopes.isTmuxRow)
+    facts.hasTmux = remoteToolRows(context: context).contains(where: PaletteScopes.isTmuxRow)
     facts.hasComments = !composerRows(context: context).isEmpty
     return facts
   }

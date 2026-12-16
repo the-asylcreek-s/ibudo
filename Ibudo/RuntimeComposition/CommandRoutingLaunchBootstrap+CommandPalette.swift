@@ -32,8 +32,6 @@ struct RuntimeLaunchShellActionInputs {
   let needsCwdSensitiveContextPreflight: @MainActor @Sendable (ActionContextSnapshot) -> Bool
   let cwdSensitiveContext:
     @MainActor @Sendable (ActionContextSnapshot) async -> ActionContextSnapshot
-  let cwdSensitiveWorkStarted: @MainActor @Sendable () -> Void
-  let cwdSensitiveWorkFinished: @MainActor @Sendable () -> Void
 }
 
 @MainActor
@@ -152,9 +150,7 @@ extension CommandRoutingLaunchBootstrap {
     ) {
       runOnMainActor {
         let owner = inputs.workspaceServicesIdentity()
-        inputs.cwdSensitiveWorkStarted()
         Task { @MainActor in
-          defer { inputs.cwdSensitiveWorkFinished() }
           let context = await inputs.cwdSensitiveContext(context)
           guard inputs.workspaceServicesIdentity() == owner else { return }
           let span = inputs.runtimeTraceRecorder.startSpan(
@@ -180,11 +176,9 @@ extension CommandRoutingLaunchBootstrap {
       context,
       needsCwdSensitiveContextPreflight: inputs.needsCwdSensitiveContextPreflight
     ) {
-      runOnMainActor(inputs.cwdSensitiveWorkStarted)
       Task { @MainActor in
         let context = await inputs.cwdSensitiveContext(context)
         inputs.copyToPasteboard(ShellActionContextFormatter.format(context))
-        inputs.cwdSensitiveWorkFinished()
       }
     } else {
       let text = ShellActionContextFormatter.format(context)
@@ -278,7 +272,6 @@ extension CommandRoutingLaunchBootstrap {
     let inputs: CommandPaletteControllerInputs
     let trace: CommandPaletteTraceDependencies
     let actionSource: ActionRootSearchSource
-    let tmuxSource: TmuxRootSearchSource
     let branchCache = CommandPaletteGitBranchCache()
     let searchSources = CommandPaletteSearchSources()
     let sshIndexes = SSHFileSearchIndexStore()
@@ -299,7 +292,6 @@ extension CommandRoutingLaunchBootstrap {
             request, context: context)
         }
       )
-      tmuxSource = TmuxRootSearchSource()
       // A followed SSH folder changed: the open palette ranks again, with no keystroke.
       let reference = inputs.controllerReference
       sshIndexes.onIndexChanged = { [weak reference] in reference?.controller?.refreshResultsIfOpen() }
@@ -355,11 +347,8 @@ extension CommandRoutingLaunchBootstrap {
           dispatchWithConfirmation(
             request, context: context, confirmation: confirmation)
         },
-        needsDispatchContextPreflight: { request, context in
-          let target = dispatchTarget()
-          return requiresAsyncDispatch(request, target: target)
-            || (target?.isLocal != false && inputs.runtimeReference.runtime?
-              .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) == true)
+        needsDispatchContextPreflight: { request, _ in
+          requiresAsyncDispatch(request, target: dispatchTarget())
         },
         dispatchContextPreflight: { request, context in
           if dispatchTarget()?.isLocal == false { return context }

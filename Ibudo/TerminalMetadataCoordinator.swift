@@ -21,6 +21,7 @@ final class TerminalMetadataCoordinator {
   private let onCommandFinished: (PaneContentID) -> Void
   private let onSessionMetadataChanged: () -> Void
   private let syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)?
+  private var commandsFinished = CommandsFinishedTracker()
   private var notifications: [PaneContentID: TerminalNotificationMetadata] = [:]
   private var notificationRows: [ActivityEventDraft] = []
   private var unreadNotifications: [PaneContentID: ActivityEventDraft] = [:]
@@ -138,6 +139,11 @@ final class TerminalMetadataCoordinator {
       let location = ownerStore.terminalPaneLocation(for: paneID)
       let sshContext = sshPaneRecord(for: paneID, in: ownerStore)?.pane.sshTerminalContext
       guard location != nil || sshContext != nil else { continue }
+      // Commands that finish inside tmux never reach this app's terminal signals.
+      if commandsFinished.didFinishCommand(count: report.commandsFinished, in: paneID) {
+        handleCommandFinished(
+          TerminalCommandFinishedReport(exitCode: nil, durationNanos: 0), for: paneID)
+      }
       if let location, let cwd = report.cwd, cwd != location.reportedCWD {
         recordAcceptedWorkingDirectory(cwd, for: paneID)
       }
@@ -221,24 +227,6 @@ final class TerminalMetadataCoordinator {
 
   func unreadNotificationCount(for paneContentID: PaneContentID) -> Int {
     notifications[paneContentID]?.unreadCount ?? 0
-  }
-
-  func handleTmuxEvent(
-    _ event: TmuxPaneEvent,
-    from tmuxPaneID: String,
-    for paneID: PaneContentID,
-    isActivePane: Bool
-  ) {
-    switch event {
-    case .commandFinished(let exitCode, let durationNanos):
-      handleCommandFinished(
-        TerminalCommandFinishedReport(exitCode: exitCode, durationNanos: durationNanos),
-        for: paneID, tmuxPaneID: tmuxPaneID)
-    case .desktopNotification:
-      recordTrace(
-        "terminal.metadata.notification_signal", paneContentID: paneID,
-        metadataAttributes: ["tmux.pane.id": tmuxPaneID, "tmux.pane.active": String(isActivePane)])
-    }
   }
 
   private func recordAcceptedWorkingDirectory(
@@ -569,8 +557,7 @@ final class TerminalMetadataCoordinator {
 
   private func handleCommandFinished(
     _ report: TerminalCommandFinishedReport,
-    for paneContentID: PaneContentID,
-    tmuxPaneID: String? = nil
+    for paneContentID: PaneContentID
   ) {
     onCommandFinished(paneContentID)
     // Only traces come out of this; skip gathering AppKit focus state when none are recorded.
@@ -578,7 +565,6 @@ final class TerminalMetadataCoordinator {
     var attributes = [
       "terminal_command_duration_ms": String(report.durationNanos / 1_000_000)
     ]
-    attributes["tmux.pane.id"] = tmuxPaneID
     if let exitCode = report.exitCode {
       attributes["terminal_command_exit_code"] = String(exitCode)
     }
@@ -595,9 +581,7 @@ final class TerminalMetadataCoordinator {
       recordTrace(
         "terminal.metadata.command_finished.focus_after",
         paneContentID: paneContentID,
-        metadataAttributes: appKitFocusMetadata(prefix: "after").merging(
-          tmuxPaneID.map { ["tmux.pane.id": $0] } ?? [:]
-        ) { _, new in new }
+        metadataAttributes: appKitFocusMetadata(prefix: "after")
       )
     }
   }

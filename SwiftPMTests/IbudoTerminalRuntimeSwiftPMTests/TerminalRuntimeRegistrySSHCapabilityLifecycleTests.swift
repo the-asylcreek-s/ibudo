@@ -51,7 +51,7 @@ struct TerminalRuntimeRegistrySSHCapabilityLifecycleTests {
     registry.bindSSHRemoteCapabilityTransitionHandler { _, snapshot in
       capabilityNotifications.append(snapshot)
     }
-    registry.bindSSHRemoteCWDTransitionHandler { _, snapshot in cwdNotifications.append(snapshot) }
+    registry.bindSSHRemoteCWDTransitionHandler { _, snapshot, _ in cwdNotifications.append(snapshot) }
 
     _ = registry.prepareManagedSSHTerminal(request)
     try registry.applyManagedSSH(
@@ -74,6 +74,33 @@ struct TerminalRuntimeRegistrySSHCapabilityLifecycleTests {
     #expect(cwdNotifications.count == 1 && cwdNotifications[0] == nil)
     #expect(registry.remoteToolDiagnostics.last?.reason == .owningEnded)
     #expect(registry.sshRemoteCapabilityGenerations[request.paneContentID] == nil)
+  }
+
+  // A shell in front that reports nothing changes only the kernel fallback; the tab store still
+  // has to hear about it.
+  @Test func fallbackOnlyChangesNotifyTheCWDHandler() throws {
+    let registry = TerminalRuntimeRegistry(adapter: RecordingManagedSSHTerminalRuntimeAdapter())
+    let request = managedSSHRequest(paneContentID: "ssh-fallback-notify")
+    var fallbacks: [String?] = []
+    registry.bindSSHRemoteCWDTransitionHandler { _, _, fallback in fallbacks.append(fallback?.path) }
+    func helper(_ fallback: String?) -> String {
+      let field = fallback.map { #","fallbackCwd":"\#($0)""# } ?? ""
+      return """
+        ,"helper":{"generation":"helper","sessionID":"session","state":"ready",
+        "capabilities":["control","filesystem.transport"]\(field)}
+        """
+    }
+
+    _ = registry.prepareManagedSSHTerminal(request)
+    try registry.applyManagedSSH("connected", for: request, helper: helper(nil))
+    fallbacks.removeAll()
+    try registry.applyManagedSSH("connected", for: request, helper: helper("/srv/sub"))
+    try registry.applyManagedSSH("connected", for: request, helper: helper("/srv/sub"))
+    #expect(registry.sshTrustedRemoteCWD(for: request.paneContentID)?.path == "/srv/sub")
+    try registry.applyManagedSSH("connected", for: request, helper: helper(nil))
+
+    #expect(fallbacks == ["/srv/sub", nil])
+    #expect(registry.sshTrustedRemoteCWD(for: request.paneContentID) == nil)
   }
 
   @Test func staleCapabilityProjectionCannotReplaceCurrentGeneration() throws {

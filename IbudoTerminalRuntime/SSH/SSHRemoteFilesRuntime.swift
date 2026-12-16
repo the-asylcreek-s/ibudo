@@ -5,7 +5,7 @@ enum SSHRemoteFilesContextValidation {
   static func accepts(
     target: TerminalContextTarget, root: String,
     processGeneration: SSHProcessGeneration, launchIdentity: SSHPaneLaunchIdentity,
-    cwd: SSHRemoteCWDSnapshot?, tools: RemoteToolProviderSnapshot?
+    cwd: SSHRemoteCWDSnapshot?, fallback: RemoteLocation? = nil, tools: RemoteToolProviderSnapshot?
   ) -> Bool {
     guard target.locality == .remote,
       target.path.map { SSHRemoteFilesRequest.pathsEqual($0, root) } == true
@@ -23,7 +23,14 @@ enum SSHRemoteFilesContextValidation {
           && $0.isCurrent && $0.cwd.map { SSHRemoteFilesRequest.pathsEqual($0, root) } == true
       }
     }
-    guard target.cwdSource == .sshRemote, let cwd,
+    guard target.cwdSource == .sshRemote else { return false }
+    // The helper's kernel directory for the shell in front, from this capability session.
+    if let fallback, fallback.trust == .reported,
+      fallback.path.map({ SSHRemoteFilesRequest.pathsEqual($0, root) }) == true
+    {
+      return true
+    }
+    guard let cwd,
       cwd.paneContentID == target.paneContentID,
       cwd.processGeneration == processGeneration,
       cwd.capabilityConnectionGeneration == target.remoteConnectionGeneration,

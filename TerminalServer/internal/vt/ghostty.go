@@ -139,6 +139,10 @@ type Emulator struct {
 	ctx      *C.terminal_ctx
 	handle   cgo.Handle
 	events   []StatusEvent
+	// altScreen is the active screen as of the last TakeScreenChange.
+	altScreen bool
+	// screenRead receives the ACTIVE_SCREEN read; a field, so the per-chunk read allocates nothing.
+	screenRead C.GhosttyTerminalScreen
 	// snapshotHint is the size of the last snapshot, so the next one rarely regrows its buffer.
 	snapshotHint int
 
@@ -202,6 +206,19 @@ func (e *Emulator) TakeMetadataChanges() (title, pwd bool) {
 	title, pwd = e.ctx.title_dirty != 0, e.ctx.pwd_dirty != 0
 	e.ctx.title_dirty, e.ctx.pwd_dirty = 0, 0
 	return title, pwd
+}
+
+// TakeScreenChange reports whether the active screen differs from the one at the previous call,
+// and which screen is active now. Starts on the primary screen. The caller holds the terminal
+// lock, as for Write.
+func (e *Emulator) TakeScreenChange() (alt, changed bool) {
+	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, unsafe.Pointer(&e.screenRead)) != C.GHOSTTY_SUCCESS {
+		return e.altScreen, false
+	}
+	alt = e.screenRead == C.GHOSTTY_TERMINAL_SCREEN_ALTERNATE
+	changed = alt != e.altScreen
+	e.altScreen = alt
+	return alt, changed
 }
 
 // defaultScrollbackLimit is Ghostty's default scrollback-limit, in bytes.

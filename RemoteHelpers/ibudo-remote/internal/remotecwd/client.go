@@ -19,52 +19,83 @@ const maximumReporterInputBytes = MaximumChannelBytes + 16 + 256 + 20 + 4096 + 6
 var ErrCurrentRejected = errors.New("current cwd rejected")
 var ErrReporterReplacementRequired = errors.New("reporter replacement required")
 
-func ReportFromStdin(input io.Reader, home string) error {
-	deadline := time.Now().Add(ReporterDeadline)
-	report, channelValue, err := readReporterInput(input)
-	if err != nil {
-		return errors.New("cwd report unavailable")
-	}
-	channel, err := ParseChannel(channelValue)
-	if err != nil {
-		return errors.New("cwd report unavailable")
-	}
+var errReportUnavailable = errors.New("cwd report unavailable")
+
+// authenticatedConnection is a connection that finished the hello/challenge handshake.
+type authenticatedConnection struct {
+	net.Conn
+	reader          *bufio.Reader
+	clientChallenge []byte
+	serverChallenge []byte
+}
+
+// dialAuthenticated resolves the channel's ingress, connects and verifies the server proof.
+func dialAuthenticated(home string, channel Channel, deadline time.Time) (*authenticatedConnection, error) {
 	socketPath, err := Resolve(DefaultNamespace(home), channel.LocatorHex())
 	if err != nil || time.Now().After(deadline) {
-		return errors.New("cwd report unavailable")
+		return nil, errReportUnavailable
 	}
 	connection, err := net.DialTimeout("unix", socketPath, time.Until(deadline))
 	if err != nil {
-		return errors.New("cwd report unavailable")
+		return nil, errReportUnavailable
 	}
-	defer connection.Close()
 	_ = connection.SetDeadline(deadline)
 	clientChallenge := make([]byte, 32)
 	if _, err := rand.Read(clientChallenge); err != nil {
-		return errors.New("cwd report unavailable")
+		connection.Close()
+		return nil, errReportUnavailable
 	}
 	if writeWire(connection, reporterHello{ProtocolVersion: wireVersion, Locator: channel.LocatorHex(), ClientChallenge: clientChallenge}) != nil {
-		return errors.New("cwd report unavailable")
+		connection.Close()
+		return nil, errReportUnavailable
 	}
 	reader := bufio.NewReaderSize(connection, maximumWireBytes)
 	line, err := readWireLine(reader)
 	if err != nil {
-		return errors.New("cwd report unavailable")
+		connection.Close()
+		return nil, errReportUnavailable
 	}
 	var challenge reporterChallenge
 	if decodeWire(line, &challenge) != nil || challenge.ProtocolVersion != wireVersion || len(challenge.ServerChallenge) != 32 || !channel.VerifyServerProof(clientChallenge, challenge.ServerChallenge, challenge.ServerProof) {
-		return errors.New("cwd report unavailable")
+		connection.Close()
+		return nil, errReportUnavailable
 	}
-	if writeWire(connection, reporterSubmission{ClientProof: channel.ClientProof(clientChallenge, challenge.ServerChallenge), Report: report}) != nil {
-		return errors.New("cwd report unavailable")
-	}
-	line, err = readWireLine(reader)
+	return &authenticatedConnection{Conn: connection, reader: reader, clientChallenge: clientChallenge, serverChallenge: challenge.ServerChallenge}, nil
+}
+
+func (connection *authenticatedConnection) readAcknowledgement() (reporterAcknowledgement, error) {
+	line, err := readWireLine(connection.reader)
 	if err != nil {
-		return errors.New("cwd report unavailable")
+		return reporterAcknowledgement{}, errReportUnavailable
 	}
 	var acknowledgement reporterAcknowledgement
 	if decodeWire(line, &acknowledgement) != nil || acknowledgement.ProtocolVersion != wireVersion || acknowledgement.ConfigurationGeneration == 0 {
-		return errors.New("cwd report unavailable")
+		return reporterAcknowledgement{}, errReportUnavailable
+	}
+	return acknowledgement, nil
+}
+
+func ReportFromStdin(input io.Reader, home string) error {
+	deadline := time.Now().Add(ReporterDeadline)
+	report, channelValue, err := readReporterInput(input)
+	if err != nil {
+		return errReportUnavailable
+	}
+	channel, err := ParseChannel(channelValue)
+	if err != nil {
+		return errReportUnavailable
+	}
+	connection, err := dialAuthenticated(home, channel, deadline)
+	if err != nil {
+		return err
+	}
+	defer connection.Close()
+	if writeWire(connection, reporterSubmission{ClientProof: channel.ClientProof(connection.clientChallenge, connection.serverChallenge), Report: &report}) != nil {
+		return errReportUnavailable
+	}
+	acknowledgement, err := connection.readAcknowledgement()
+	if err != nil {
+		return err
 	}
 	if acknowledgement.CurrentRejected && !acknowledgement.Receipt {
 		return ErrCurrentRejected
@@ -73,7 +104,7 @@ func ReportFromStdin(input io.Reader, home string) error {
 		return ErrReporterReplacementRequired
 	}
 	if !acknowledgement.Receipt {
-		return errors.New("cwd report unavailable")
+		return errReportUnavailable
 	}
 	return nil
 }

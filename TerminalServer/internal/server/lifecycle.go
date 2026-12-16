@@ -3,7 +3,6 @@ package server
 import (
 	"syscall"
 	"time"
-	"unsafe"
 )
 
 // How long a closed terminal's processes have to act on SIGHUP before SIGKILL.
@@ -25,19 +24,7 @@ func (t *terminal) foregroundGroup() int {
 	if t.master == nil || t.exited {
 		return 0
 	}
-	var group int32
-	raw, err := t.master.SyscallConn()
-	if err != nil {
-		return 0
-	}
-	var errno syscall.Errno
-	err = raw.Control(func(fd uintptr) {
-		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&group)))
-	})
-	if err != nil || errno != 0 {
-		return 0
-	}
-	return int(group)
+	return ttyForegroundGroup(t.master)
 }
 
 func (t *terminal) busy() bool {
@@ -62,6 +49,8 @@ func (t *terminal) busyThrottled() bool {
 // Hang up first, as closing a terminal window does: the shell saves its state
 // and hangs up its background jobs, which a SIGKILL would leave running.
 func (t *terminal) terminate() {
+	t.probe.close()
+	t.forgetTmux()
 	if t.tools != nil {
 		t.tools.Close()
 	}

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"ibudo-remote/hosttools"
 	"ibudo-remote/sshclient"
 
 	"ibudo-terminal-server/internal/git"
@@ -26,6 +27,9 @@ type sshHelperSnapshot struct {
 	Diagnostic   string                 `json:"diagnostic,omitempty"`
 	Capabilities []sshclient.Capability `json:"capabilities,omitempty"`
 	CWD          *sshclient.CWDEvent    `json:"cwd,omitempty"`
+	// FallbackCWD is the kernel directory of the shell in front when it is not the pane's
+	// reporting shell, as the helper last said. It outranks CWD while set.
+	FallbackCWD string `json:"fallbackCwd,omitempty"`
 }
 type sshHelperSession struct {
 	tools        *sshToolBridge
@@ -71,6 +75,10 @@ func (s *server) publishSSHHelper(c *sshConnection, h *sshHelperSession, snapsho
 }
 
 func (s *server) publishSSHHelperLocked(c *sshConnection, snapshot sshHelperSnapshot) {
+	// CWD events republish the session's snapshot; the fallback belongs to the foreground probe.
+	if old := c.snapshot.Helper; old != nil && old.SessionID == snapshot.SessionID && snapshot.State == "ready" {
+		snapshot.FallbackCWD = old.FallbackCWD
+	}
 	s.recordSSHHelperOwnerEvent(c, snapshot)
 	c.snapshot.Helper = &snapshot
 	switch snapshot.State {
@@ -258,6 +266,19 @@ func bootstrapSSHHelper(ctx context.Context, root string, run sshclient.RunComma
 	return installation, sshHelperFailure{}
 }
 
+// remoteToolsConfiguration is the control.configure_remote_tools payload; each discovery field
+// is only sent when it is off, which keeps it compatible with helpers that predate the fields.
+func remoteToolsConfiguration(address sshclient.ToolSessionAddress, channel string, discovery hosttools.Discovery) map[string]any {
+	configuration := map[string]any{"method": "control.configure_remote_tools", "address": address, "channel": channel}
+	if !discovery.Nvim {
+		configuration["nvimDiscovery"] = false
+	}
+	if !discovery.Tmux {
+		configuration["tmuxDiscovery"] = false
+	}
+	return configuration
+}
+
 func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snapshot sshHelperSnapshot, channelConfiguration string, installation *sshclient.Installation, launch func(context.Context, string) (*sshHelperProcess, error), onReady func()) sshHelperFailure {
 	ctx := h.context
 	sessionID := snapshot.SessionID
@@ -322,7 +343,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	clear(configuration)
 	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: sessionID, PaneContentID: resource.TerminalID, ConnectionGeneration: resource.Generation}
 	tools := &sshToolBridge{address: address}
-	toolConfiguration, _ := json.Marshal(map[string]any{"method": "control.configure_remote_tools", "address": address, "channel": channelConfiguration})
+	toolConfiguration, _ := json.Marshal(remoteToolsConfiguration(address, channelConfiguration, s.toolDiscovery()))
 	toolCtx, toolCancel := context.WithTimeout(ctx, 5*time.Second)
 	toolResponse, toolError := primary.Request(toolCtx, sshclient.ControlChannel, toolConfiguration)
 	toolCancel()
@@ -340,6 +361,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 		h.tools = tools
 	}
 	h.mu.Unlock()
+	s.foregroundEdgeSSH(resource.ConnectionID)
 	channelConfiguration = ""
 	var configured struct {
 		Status                  string `json:"status"`

@@ -227,8 +227,11 @@ type terminal struct {
 	tmuxNotificationCovered atomic.Bool
 	remoteTmuxNotifications atomic.Pointer[sshToolBridge]
 	tools                   *hosttools.Session
+	probe                   *foregroundProbe // nil unless the owner serves host requests
 	toolsReady              chan struct{}
 	toolSlave               *os.File
+	toolTTY                 string // the owner PTY's slave device, where a tmux client of this terminal runs
+	tmuxRoutes              *tmuxNotifications
 	activityContext         activity.Context
 	protectedInput          sshProtectedInputGate
 	managed                 *managedTerminalReference
@@ -257,6 +260,17 @@ type terminal struct {
 
 	busyCached    bool
 	busyCheckedAt time.Time
+
+	// metadata is the last title and directory read() or a fallback commit settled on, under mu.
+	// cwdGeneration counts OSC 7 reports and fallbackCWD is the kernel directory of the shell in
+	// front when that shell reports none; an OSC 7 clears it. Both under mu. publishMu orders
+	// publishes so the latest metadata is always the last one recorded.
+	metadata      terminalMetadata
+	fallbackCWD   string
+	cwdGeneration uint64
+	publishMu     sync.Mutex
+	// commandsFinishedPending counts tmux OSC 133;D marks not yet added to the metadata.
+	commandsFinishedPending atomic.Uint64
 }
 
 // defaultBusyPollInterval is how often an attached terminal's foreground job is checked. The
@@ -465,8 +479,6 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		tty := t.toolSlave.Name()
 		if err := tools.PublishTTY(tty, t.pid); err != nil && !errors.Is(err, net.ErrClosed) {
 			log.Printf("owner tool TTY discovery unavailable: %v", err)
-		} else if err == nil && s.host != nil {
-			tools.ObserveTmuxClients(tty, s.observeTerminalTmux(t))
 		}
 		t.toolSlave.Close()
 		close(t.toolsReady)
@@ -528,6 +540,9 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		t.tools = tools
 		t.toolsReady = make(chan struct{})
 		t.master, t.toolSlave, err = startOwnerToolPTY(t.cmd, winsize(r, cols, rows))
+		if err == nil {
+			t.toolTTY = t.toolSlave.Name()
+		}
 	} else {
 		t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
 	}
@@ -535,6 +550,15 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		return nil, err
 	}
 	t.pid = t.cmd.Process.Pid
+	if s.host != nil {
+		if tools != nil {
+			t.probe = newForegroundProbe(s.localForegroundRun(t, tools))
+			s.observeTmux()
+			s.addTmuxTerminal(t)
+		} else if managed != nil {
+			t.probe = newForegroundProbe(s.sshForegroundRun(*managed))
+		}
+	}
 	scrollbackLimit := uint64(vt.DefaultScrollbackLimit)
 	if r.ScrollbackLimit != nil {
 		scrollbackLimit = *r.ScrollbackLimit
@@ -598,7 +622,6 @@ func (t *terminal) sendOutput(b []byte) {
 
 func (s *server) read(t *terminal) {
 	var notifications terminalnotification.Parser
-	var lastMetadata terminalMetadata
 	readPTYOutput(t.master, func(b []byte) {
 		if s.host != nil {
 			notifications.Consume(b, func(title, body string) {
@@ -610,26 +633,41 @@ func (s *server) read(t *terminal) {
 		statusEvents := t.emu.TakeStatusEvents() // always taken, so the buffer stays empty
 		// The emulator flags a title or directory change, so a flood of output copies no strings.
 		titleChanged, pwdChanged := t.emu.TakeMetadataChanges()
-		metadata := lastMetadata
+		foregroundMayHaveChanged := false
+		if t.probe != nil {
+			_, altChanged := t.emu.TakeScreenChange()
+			foregroundMayHaveChanged = altChanged || slices.ContainsFunc(statusEvents, func(e vt.StatusEvent) bool { return e.Type == vt.StatusPromptStart })
+		}
+		metadata := t.metadata
 		if s.host != nil {
 			if titleChanged {
 				metadata.Title = t.emu.TitleReport()
 			}
 			if pwdChanged && t.managed == nil {
+				// A report is the shell's own word; it replaces the kernel fallback and wins over
+				// a fallback read still in flight.
+				t.cwdGeneration++
+				t.fallbackCWD = ""
 				metadata.CWD = t.emu.PWDReport()
 			}
 		}
+		metadataChanged := metadata != t.metadata
+		t.metadata = metadata
 		t.sendOutput(b)
 		t.mu.Unlock()
-		if metadata != lastMetadata {
-			lastMetadata = metadata
-			s.recordTerminalMetadata(t, metadata)
+		if foregroundMayHaveChanged {
+			t.probe.edge()
+		}
+		if metadataChanged {
+			s.publishTerminalMetadata(t)
 		}
 		if s.host != nil && len(statusEvents) > 0 {
 			s.recordProgramStatus(t, statusEvents)
 		}
 	})
 	t.cmd.Wait()
+	t.probe.close()
+	t.forgetTmux()
 	if t.tools != nil {
 		t.tools.Close()
 	}

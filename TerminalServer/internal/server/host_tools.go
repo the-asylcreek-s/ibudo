@@ -55,6 +55,9 @@ func (h *hostServices) executeTools(method string, payload json.RawMessage) (any
 		if !hostapi.ValidTerminalID(request.TerminalID) {
 			return nil, "invalid_request", hostapi.RequestErrorDetail(hostapi.TerminalIDProblem)
 		}
+		if h.owner != nil {
+			h.owner.foregroundEdge(request.TerminalID)
+		}
 		result := hostToolObservation{TerminalID: request.TerminalID, State: "unavailable", ToolsRevision: h.currentToolsRevision()}
 		if tools := h.toolSession(request.TerminalID); tools != nil {
 			snapshot, until := tools.Observation()

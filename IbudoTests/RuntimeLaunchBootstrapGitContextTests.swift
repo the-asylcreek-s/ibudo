@@ -360,7 +360,7 @@ final class RuntimeLaunchBootstrapGitContextTests: RuntimeLaunchBootstrapGitCont
     XCTAssertEqual(
       diffPane(in: runtime, paneID: diffPaneID)?.repoRoot, canonicalPath(firstRepo))
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: terminalPaneID
     )
@@ -437,7 +437,7 @@ final class RuntimeLaunchBootstrapGitContextTests: RuntimeLaunchBootstrapGitCont
     )
     let secondPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path), for: secondPaneID)
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(secondRepo))
@@ -593,7 +593,7 @@ final class RuntimeLaunchBootstrapGitContextTests: RuntimeLaunchBootstrapGitCont
 
     try await resolver.waitForRequestCount(1)
     XCTAssertNil(runtime.currentActionContext().repo)
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path), for: paneID)
     let secondTask = Task { @MainActor in await runtime.reconcileGitFocusedRepoRuntime() }
     try await resolver.waitForRequestCount(2)
@@ -644,7 +644,7 @@ final class RuntimeLaunchBootstrapGitContextTests: RuntimeLaunchBootstrapGitCont
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(runtime.currentActionContext().repo?.root, canonicalPath(firstRepo))
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID
     )
@@ -657,7 +657,7 @@ final class RuntimeLaunchBootstrapGitContextTests: RuntimeLaunchBootstrapGitCont
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(runtime.currentActionContext().repo?.root, canonicalPath(secondRepo))
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: outsideRepo.path),
       for: paneID
     )

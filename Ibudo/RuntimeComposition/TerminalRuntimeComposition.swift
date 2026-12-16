@@ -10,11 +10,9 @@ struct TerminalRuntimeCompositionAssembly {
   let registryAssembly: TerminalRuntimeRegistryAssembly
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
   let localControlEndpointReference: LocalControlEndpointReference
-  let tmuxIdentityRegistry: TmuxIdentityRegistry
   let bootstrap: TerminalRuntimeBootstrap
   let configActions: TerminalConfigActionHandlers
   let configurationOwner: AppConfigurationOwner?
-  let tmuxContextProvider: TmuxContextProvider
 }
 
 @MainActor
@@ -143,12 +141,10 @@ extension TerminalRuntimeBootstrap {
       registryAssembly: registryAssembly,
       localControlRuntimeIdentity: localControlRuntimeIdentity,
       localControlEndpointReference: localControlEndpointReference,
-      tmuxIdentityRegistry: TmuxIdentityRegistry(),
       bootstrap: launchAssembly.bootstrap,
       configActions: TerminalConfigActionHandlers.reloadBacked(
         reloadCoordinator, configurationProvider: configurationProvider),
-      configurationOwner: configurationOwner,
-      tmuxContextProvider: TmuxContextProvider(runner: inputs.tools.tmuxCommandRunner)
+      configurationOwner: configurationOwner
     )
   }
 

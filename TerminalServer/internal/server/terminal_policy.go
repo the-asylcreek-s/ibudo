@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"ibudo-remote/hosttools"
 	"ibudo-terminal-server/internal/vt"
 )
 
@@ -38,6 +39,10 @@ type terminalPolicy struct {
 	NewTabPosition       string            `json:"newTabPosition,omitempty"`
 	ScrollbackLimit      *uint64           `json:"scrollbackLimit,omitempty"`
 	ScrollbackLimitLines *uint64           `json:"scrollbackLimitLines,omitempty"`
+	// NvimDiscovery and TmuxDiscovery false turn off finding that unconfigured tool from a
+	// pane's foreground job; absent means on.
+	NvimDiscovery *bool `json:"nvimDiscovery,omitempty"`
+	TmuxDiscovery *bool `json:"tmuxDiscovery,omitempty"`
 	// Appearance is the owner Mac's theme, used to answer program colour queries.
 	Appearance *vt.Appearance `json:"appearance,omitempty"`
 }
@@ -80,6 +85,17 @@ func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
 		return terminalPolicy{}, errInvalidTerminalPolicy
 	}
 	return policy, nil
+}
+
+// toolDiscovery reads the policy as published now, so it applies to terminals and SSH sessions
+// that start after a change. A missing or invalid policy leaves discovery on.
+func (s *server) toolDiscovery() hosttools.Discovery {
+	if s.host == nil {
+		return hosttools.Discovery{Nvim: true, Tmux: true}
+	}
+	policy, _ := loadTerminalPolicy(s.host.terminalPolicyPath)
+	on := func(value *bool) bool { return value == nil || *value }
+	return hosttools.Discovery{Nvim: on(policy.NvimDiscovery), Tmux: on(policy.TmuxDiscovery)}
 }
 
 // policyCache keeps the last valid policy per path. The file is replaced by rename, so an

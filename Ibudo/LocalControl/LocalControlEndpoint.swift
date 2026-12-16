@@ -48,10 +48,6 @@ struct LocalControlEndpoint {
   let pid: Int32
   var bridge: LocalControlDispatchBridge
   let traceRecorder: LocalControlTraceRecorder
-  var nvimTraceRecorder: NvimRuntimeTraceRecorder?
-  var tmuxTraceRecorder: TmuxRuntimeTraceRecorder?
-  var nvimLifecycle = LocalControlNvimProviderLifecycle()
-  var tmuxLifecycle = LocalControlTmuxIdentityLifecycle()
   var contextPreflight: LocalControlContextReadPreflight?
   var sourcePolicy = LocalControlSourcePolicy()
   var sshProfilesSnapshot: @MainActor () -> SSHProfilesRuntimeSnapshot = { .initialLoading }
@@ -126,11 +122,6 @@ struct LocalControlEndpoint {
         targetHandles = result.targetHandles
       }
     }
-    if case .action(.run, let action) = request.intent,
-      action.id == "tool.nvim.add_comment", !response.ok
-    {
-      nvimLifecycle.commentFailure(request, response)
-    }
     traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
     return response.answered(by: respondingServerID).encoded()
   }
@@ -181,11 +172,6 @@ struct LocalControlEndpoint {
         response = result.response
         targetHandles = result.targetHandles
       }
-    }
-    if case .action(.run, let action) = request.intent,
-      action.id == "tool.nvim.add_comment", !response.ok
-    {
-      nvimLifecycle.commentFailure(request, response)
     }
     traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
     return response.answered(by: respondingServerID).encoded()
@@ -284,9 +270,7 @@ struct LocalControlEndpoint {
           data: [
             "schema_version": .number(Double(LocalControlProtocol.schemaVersion)),
             "capabilities": .array(capabilityValues()),
-            "endpoint_intents": .array(
-              nvimLifecycle.endpointCapabilities.map { .string($0) }
-            ),
+            "endpoint_intents": .array(capabilityValues()),
             "action_ids": .array(
               LocalControlActionAllowlist.allowedActionIDs.map { .string($0.rawValue) }
             ),
@@ -321,8 +305,7 @@ struct LocalControlEndpoint {
           target.canonicalTargetHandles
         )
       }
-    case .gitStatus, .searchQuery, .sshImportPreview, .transferStatus, .settingsGet,
-      .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
+    case .gitStatus, .searchQuery, .sshImportPreview, .transferStatus, .settingsGet:
       return (
         failure(
           requestID: request.requestID,
@@ -333,8 +316,6 @@ struct LocalControlEndpoint {
         ),
         [:]
       )
-    case .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
-      return tmuxLifecycleResponse(request: request, intent: intent)
     }
   }
 
@@ -366,11 +347,6 @@ struct LocalControlEndpoint {
     switch intent {
     case .gitStatus, .searchQuery:
       return await readResponse(request: request, intent: intent)
-    case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
-      guard nvimLifecycle.exposes(intent) else {
-        return (.failure(requestID: request.requestID, code: .controlUnavailable), [:])
-      }
-      return await nvimLifecycleResponse(request: request, intent: intent)
     case .sshImportPreview, .transferStatus, .settingsGet:
       return await dispatchEndpointRead(request: request, intent: intent)
     default:
@@ -469,12 +445,6 @@ struct LocalControlEndpoint {
     case .failure(let error):
       return (failure(requestID: request.requestID, error: error), [:])
     case .success(let action):
-      if let error = nvimActionSourceError(request: request, action: action) {
-        return (
-          failure(requestID: request.requestID, error: error),
-          action.target.canonicalTargetHandles
-        )
-      }
       return (
         bridge.dispatch(
           normalizedAction: action, kind: kind, runInBackground: request.runInBackground),
@@ -498,12 +468,6 @@ struct LocalControlEndpoint {
     case .failure(let error):
       return (failure(requestID: request.requestID, error: error), [:])
     case .success(let action):
-      if let error = nvimActionSourceError(request: request, action: action) {
-        return (
-          failure(requestID: request.requestID, error: error),
-          action.target.canonicalTargetHandles
-        )
-      }
       return (
         await bridge.dispatchAsync(
           normalizedAction: action, kind: kind, runInBackground: request.runInBackground,
@@ -511,41 +475,6 @@ struct LocalControlEndpoint {
         action.target.canonicalTargetHandles
       )
     }
-  }
-
-  private func nvimActionSourceError(
-    request: LocalControlRequest,
-    action: LocalControlNormalizedAction
-  ) -> LocalControlRequestError? {
-    guard
-      ["tool.nvim.open_file", "tool.nvim.open_file_in_ibudo", "tool.nvim.add_comment"].contains(
-        action.request.id)
-    else {
-      return nil
-    }
-    guard request.source.kind == "helper", request.source.tool == "nvim" else {
-      return LocalControlRequestError(
-        code: .unsupportedSource,
-        diagnosticCode: "unsupported_source_tool"
-      )
-    }
-    guard let sourceInstanceID = request.source.instanceID, !sourceInstanceID.isEmpty else {
-      return LocalControlRequestError(
-        code: .unauthorizedSource,
-        diagnosticCode: NvimTerminalContextDiagnosticCode.instanceMissing.rawValue
-      )
-    }
-    guard let paneID = action.target.paneID else {
-      return LocalControlRequestError(code: .targetNotFound, diagnosticCode: "pane_not_found")
-    }
-    let provider = nvimLifecycle.activeProvider(paneID)
-    guard provider.instanceID == sourceInstanceID else {
-      return LocalControlRequestError(
-        code: .staleRequest,
-        diagnosticCode: "nvim_instance_mismatch"
-      )
-    }
-    return nil
   }
 
   private func selectedContextBody() -> (
@@ -635,7 +564,7 @@ struct LocalControlEndpoint {
   }
 
   private func capabilityValues() -> [LocalControlJSONValue] {
-    nvimLifecycle.endpointCapabilities.map { .string($0) }
+    LocalControlActionAllowlist.endpointCapabilityStrings.map { .string($0) }
   }
 
   func failure(requestID: String?, error: LocalControlRequestError) -> LocalControlResponse {

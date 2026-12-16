@@ -146,6 +146,32 @@ func run(arguments []string) error {
 		_, err = fmt.Fprint(os.Stdout, channel)
 		return err
 	}
+	if len(arguments) == 4 && arguments[0] == "internal-shell-anchor" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return errors.New("shell anchor unavailable")
+		}
+		pid, err := strconv.Atoi(arguments[3])
+		if err != nil {
+			return errors.New("shell anchor unavailable")
+		}
+		deadline := time.Now().Add(remotecwd.SessionClaimWait)
+		if value, err := strconv.ParseInt(arguments[2], 10, 64); err == nil {
+			deadline = time.Unix(value, 0)
+		}
+		return remotecwd.RegisterAnchor(home, arguments[1], pid, deadline)
+	}
+	if len(arguments) == 2 && arguments[0] == "internal-foreground" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return errors.New("foreground unavailable")
+		}
+		info, err := remotecwd.Foreground(home, arguments[1])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(remotecwd.NewForegroundProcess(info))
+	}
 	if len(arguments) == 1 && arguments[0] == "internal-cwd-report" {
 		home, err := remotecwd.UserHome()
 		if err != nil {
@@ -153,23 +179,12 @@ func run(arguments []string) error {
 		}
 		return remotecwd.ReportFromStdin(os.Stdin, home)
 	}
-	if len(arguments) == 1 && (arguments[0] == "internal-tool-route" || arguments[0] == "internal-tool-route-mode") {
+	if len(arguments) == 1 && arguments[0] == "internal-tool-route" {
 		home, err := remotecwd.UserHome()
 		if err != nil {
 			return err
 		}
-		dualSupported := arguments[0] == "internal-tool-route-mode"
-		mode, err := remotetool.ProbeToolRoute(home, dualSupported)
-		if !dualSupported {
-			return err
-		}
-		if errors.Is(err, remotetool.ErrNoRemoteRoute) {
-			mode = "none"
-		} else if err != nil {
-			mode = "unavailable"
-		}
-		_, err = fmt.Fprint(os.Stdout, mode)
-		return err
+		return remotetool.ProbeToolRoute(home)
 	}
 	if len(arguments) == 1 && arguments[0] == "internal-tool-report" {
 		home, err := remotecwd.UserHome()
@@ -204,13 +219,6 @@ func run(arguments []string) error {
 			return err
 		}
 		return remotetool.PublishTTYRoute(home, os.Getenv("IBUDO_REMOTE_TOOL_CHANNEL"), arguments[1], pid)
-	}
-	if len(arguments) == 3 && arguments[0] == "internal-tmux-monitor" {
-		home, err := remotecwd.UserHome()
-		if err != nil {
-			return err
-		}
-		return remotetool.MonitorTmux(home, arguments[1], arguments[2])
 	}
 	if len(arguments) == 1 && arguments[0] == "internal-tool-channel-file" {
 		home, err := remotecwd.UserHome()

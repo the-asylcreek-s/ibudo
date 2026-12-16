@@ -56,16 +56,11 @@ extension RuntimeLaunchBootstrapTests {
       let focusAttributes = try XCTUnwrap(focusClaim["attributes"] as? [String: Any])
       XCTAssertEqual(focusAttributes["focus.reason"] as? String, "pane_focus_action")
       XCTAssertEqual(fixture.runtime.terminalContextProviderSnapshot(), tmuxProvidersBefore)
-      let tmuxCommands = await fixture.tmuxRunner.commandSnapshot()
-      XCTAssertTrue(tmuxCommands.isEmpty)
-      XCTAssertTrue(fixture.nvimRPC.requests.isEmpty)
     }
   }
 
   private static func paneNavigationAcceptanceFixture() throws -> PaneNavigationAcceptanceFixture {
     let terminalAdapter = RecordingRuntimeMetadataTerminalAdapter()
-    let tmuxRunner = RecordingTmuxCommandRunner()
-    let nvimRPC = RecordingNvimRPCClient()
     let traceLines = InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -73,9 +68,7 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: testTraceRecorder(lineSink: traceLines.enqueue),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in terminalAdapter },
-      nvimRPCClient: nvimRPC,
-      tmuxCommandRunner: tmuxRunner
+      terminalRuntimeAdapterFactory: { _, _, _ in terminalAdapter }
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
@@ -111,8 +104,6 @@ extension RuntimeLaunchBootstrapTests {
       runtime: runtime,
       surface: surface,
       terminalAdapter: terminalAdapter,
-      tmuxRunner: tmuxRunner,
-      nvimRPC: nvimRPC,
       traceLines: traceLines
     )
   }
@@ -124,7 +115,7 @@ extension RuntimeLaunchBootstrapTests {
   ) {
     let tmuxPaneID = "%\(index + 1)"
     let now = Date()
-    runtime.recordTmuxTerminalContextProvider(
+    runtime.recordToolCWD(
       TmuxTerminalContextProviderSnapshot(
         status: .available,
         socketPath: "/private/tmp/ibudo-navigation-test",
@@ -136,7 +127,7 @@ extension RuntimeLaunchBootstrapTests {
       ),
       for: paneID
     )
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       NvimTerminalContextProviderSnapshot(
         status: .available,
         workingDirectory: "/repo",
@@ -161,7 +152,5 @@ private struct PaneNavigationAcceptanceFixture {
   let runtime: IbudoRuntime
   let surface: BonsplitWorkspaceTabSurface
   let terminalAdapter: RecordingRuntimeMetadataTerminalAdapter
-  let tmuxRunner: RecordingTmuxCommandRunner
-  let nvimRPC: RecordingNvimRPCClient
   let traceLines: RuntimeLaunchBootstrapTests.InMemoryTraceLineSink
 }

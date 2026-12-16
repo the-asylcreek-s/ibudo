@@ -135,6 +135,8 @@ public struct ConfigurationTemplateWriter {
     when_last_pane_exits = \(tomlString(config.terminal.whenLastPaneExits.rawValue))
     new_pane_position = \(tomlString(config.terminal.newPanePosition.rawValue))
     new_tab_position = \(tomlString(config.terminal.newTabPosition.rawValue))
+    nvim_discovery = \(config.terminal.nvimDiscovery)
+    tmux_discovery = \(config.terminal.tmuxDiscovery)
 
     [keymap]
     leader = \(tomlString(config.keymap.leader.normalized))

@@ -19,7 +19,7 @@ extension TerminalRuntimeBootstrapTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingBootstrapTerminalRuntimeAdapter() },
       workspaceProjectionInvalidationObserver: { projection?.refresh() },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let profile = try Self.sshProfile(id: UUID(), revision: 1, address: "example.com")
     guard case .created(let paneID) = runtime.workspaceTabStore.createSSHTerminalPane(

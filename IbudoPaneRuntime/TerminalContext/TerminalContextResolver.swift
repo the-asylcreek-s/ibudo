@@ -91,20 +91,22 @@ public enum TerminalContextResolver {
     now: Date
   ) -> ResolvedTerminalContextSnapshot {
     let terminalContext = pane.terminalContext
-    let tmux = normalizedTmux(providers.tmuxProvider(for: pane.id), now: now)
-    let nvim = normalizedNvim(
-      providers.nvimProvider(
-        for: pane.id,
-        tmuxProvider: tmux,
-        now: tmux.status == .notRegistered ? nil : now
-      ),
-      now: now
-    )
+    let remoteTools = providers.remoteToolProvider(for: pane.id).flatMap {
+      $0.address.paneContentID == pane.id.rawValue ? $0 : nil
+    }
+    let nvimTool = serverTool(.nvim, in: remoteTools, now: now)
+    let tmuxTool = serverTool(.tmux, in: remoteTools, now: now)
+    let nvim = NvimTerminalContextProviderSnapshot(
+      status: nvimTool.status,
+      unavailableReasons: nvimTool.status == .stale ? [.staleContext] : [])
+    let tmux = TmuxTerminalContextProviderSnapshot(
+      status: tmuxTool.status,
+      unavailableReasons: tmuxTool.status == .stale ? [.staleContext] : [])
     let shell = shellProvider(from: terminalContext)
     let requested = requestedProvider(from: terminalContext)
     let candidates: [(String?, TerminalContextCWDSource, TerminalContextProviderStatus)] = [
-      (nvim.workingDirectory, .nvimPlugin, nvim.status),
-      (tmux.activePaneCWD, .tmuxActivePane, tmux.status),
+      (nvimTool.registration?.cwd, .nvimPlugin, nvimTool.status),
+      (tmuxTool.registration?.cwd, .tmuxActivePane, tmuxTool.status),
       (shell.reportedCWD, .shellReported, shell.status),
       (requested.requestedCWD, .requested, requested.status),
     ]
@@ -122,6 +124,7 @@ public enum TerminalContextResolver {
       paneContentID: pane.id,
       paneKind: pane.kind,
       resolvedAt: now,
+      remoteTools: remoteTools,
       localCWD: selected?.0,
       providerGeneration: providers.generation(for: pane.id),
       providerResourceGeneration: providers.resourceGeneration(for: pane.id),
@@ -133,15 +136,35 @@ public enum TerminalContextResolver {
         tmux: tmux,
         nvim: nvim
       ),
-      toolContexts: toolContexts(nvim, tmux, shell, requested),
+      toolContexts: registeredToolContexts(nvim: nvimTool.registration, tmux: tmuxTool.registration)
+        + toolContexts(shell, requested),
       shell: shell,
       requestedCWD: requested,
       ssh: SSHTerminalContextProviderSnapshot(status: .notApplicable),
       tmux: tmux,
       nvim: nvim,
-      capabilities: capabilities(nvim, tmux, shell, requested),
+      capabilities: capabilities(shell, requested),
       unavailableReasons: localUnavailableReasons
     )
+  }
+
+  private static func registeredToolContexts(
+    nvim: RemoteToolRegistration?, tmux: RemoteToolRegistration?
+  ) -> [TerminalToolContextSnapshot] {
+    (nvim == nil ? [] : [.init(providerKind: .nvimPlugin, displayName: "nvim")])
+      + (tmux == nil ? [] : [.init(providerKind: .tmux, displayName: "tmux")])
+  }
+
+  /// The server's registration of `kind` for the pane, and whether its lease still holds.
+  private static func serverTool(
+    _ kind: RemoteToolKind, in snapshot: RemoteToolProviderSnapshot?, now: Date
+  ) -> (registration: RemoteToolRegistration?, status: TerminalContextProviderStatus) {
+    guard
+      let registration = snapshot?.registrations.first(where: {
+        $0.address.toolKind == kind && $0.isCurrent && $0.address.session == snapshot?.address
+      })
+    else { return (nil, .notRegistered) }
+    return (registration, snapshot?.isFresh(at: now) == true ? .available : .stale)
   }
 
   private static func resolveSSHTerminal(
@@ -239,81 +262,6 @@ public enum TerminalContextResolver {
       cwdSource: .none,
       unavailableReasons: [reason]
     )
-  }
-
-  private static func normalizedNvim(
-    _ provider: NvimTerminalContextProviderSnapshot,
-    now: Date
-  ) -> NvimTerminalContextProviderSnapshot {
-    guard provider.status == .available else {
-      return provider
-    }
-
-    guard let workingDirectory = provider.workingDirectory else {
-      var unavailable = provider
-      unavailable.status = .unavailable
-      unavailable.unavailableReasons = [.providerUnavailable]
-      return unavailable
-    }
-
-    guard workingDirectory.isAbsoluteLocalPath else {
-      var invalid = provider
-      invalid.status = .invalid
-      invalid.unavailableReasons = [.invalidContext]
-      return invalid
-    }
-
-    guard provider.instanceID != nil, let staleAfter = provider.staleAfter else {
-      var unavailable = provider
-      unavailable.status = .unavailable
-      unavailable.unavailableReasons = [.providerUnavailable]
-      return unavailable
-    }
-
-    guard now.timeIntervalSince1970 <= staleAfter else {
-      var stale = provider
-      stale.status = .stale
-      stale.unavailableReasons = [.staleContext]
-      return stale
-    }
-
-    return provider
-  }
-
-  private static func normalizedTmux(
-    _ provider: TmuxTerminalContextProviderSnapshot,
-    now: Date
-  ) -> TmuxTerminalContextProviderSnapshot {
-    guard provider.status == .available else {
-      return provider
-    }
-
-    guard provider.lastSeenAt != nil, let staleAfter = provider.staleAfter else {
-      var unavailable = provider
-      unavailable.status = .unavailable
-      unavailable.unavailableReasons = [.providerUnavailable]
-      return unavailable
-    }
-
-    guard now.timeIntervalSince1970 <= staleAfter else {
-      var stale = provider
-      stale.status = .stale
-      stale.unavailableReasons = [.staleContext]
-      return stale
-    }
-
-    guard let activePaneCWD = provider.activePaneCWD else {
-      return provider
-    }
-
-    guard TerminalContextProviderDetailLimits.acceptedLocalCWD(activePaneCWD) != nil else {
-      var invalid = provider
-      invalid.status = .invalid
-      invalid.unavailableReasons = [.invalidContext]
-      return invalid
-    }
-
-    return provider
   }
 
   private static func shellProvider(

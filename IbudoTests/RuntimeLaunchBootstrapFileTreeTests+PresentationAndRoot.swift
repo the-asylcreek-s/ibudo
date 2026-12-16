@@ -215,7 +215,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let firstLoad = Task { @MainActor in await runtime.reconcileFileTreeRuntimes() }
     let receivedFirstRequest = await loader.waitForRequest(rootPath: firstDirectory.path)
     let firstRequest = try XCTUnwrap(receivedFirstRequest)
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondDirectory.path), for: paneID)
     let secondLoad = Task { @MainActor in await runtime.reconcileFileTreeRuntimes() }
 
@@ -285,7 +285,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     }
     let tab2PaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondDirectory.path), for: tab2PaneID)
     await runtime.reconcileFileTreeRuntimes()
 
@@ -324,7 +324,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     }
     let tab2PaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondDirectory.path), for: tab2PaneID)
     await runtime.reconcileFileTreeRuntimes()
 

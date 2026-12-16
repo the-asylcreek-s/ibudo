@@ -48,8 +48,11 @@ type streamClient struct {
 
 func streamServer(t *testing.T) *server {
 	t.Helper()
+	// Storage first: cleanups run in reverse, so its TempDir outlives the
+	// server teardown that waits for shells still writing exit activity.
+	host := sessionFixture(t)
 	s := testServer(t)
-	s.host = sessionFixture(t)
+	s.host = host
 	s.host.owner = s
 	return s
 }

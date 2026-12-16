@@ -56,6 +56,14 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
     #expect(rows.first?.primaryAction.title == "Switch")
   }
 
+  @Test func localPaneRowsDropTheRemotePrefix() {
+    let source = RemoteToolRootSearchSource(isRemote: false)
+    let tmux = source.rows(
+      context: context(targets: [RemoteTmuxTarget(kind: .pane, id: "%2", name: "Shell")]))
+    let nvim = source.rows(context: context(targets: [], files: ["/work/src/one.txt"]))
+    #expect((tmux + nvim).map(\.subtitle) == ["Pane", "/work/src"])
+  }
+
   @Test func nvimRowsUseBasenamesRemoteParentsAndLocalActionNames() throws {
     let rows = RemoteToolRootSearchSource().rows(
       context: context(

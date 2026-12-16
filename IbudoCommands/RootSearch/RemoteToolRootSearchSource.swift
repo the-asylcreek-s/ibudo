@@ -5,14 +5,20 @@ public struct RemoteToolRootSearchSource: Sendable {
   private let endpoint: GitRepositoryEndpoint?
   private let paneKind: PaneKind
   private let scopePayload: [String: ActionPayload]
+  private let isRemote: Bool
 
   public init(
     endpoint: GitRepositoryEndpoint? = nil, paneKind: PaneKind = .sshTerminal,
-    scopePayload: [String: ActionPayload] = [:]
+    scopePayload: [String: ActionPayload] = [:], isRemote: Bool = true
   ) {
     self.endpoint = endpoint
     self.paneKind = paneKind
     self.scopePayload = scopePayload
+    self.isRemote = isRemote
+  }
+
+  private func subtitle(_ detail: String) -> String {
+    isRemote ? "Remote · \(detail)" : detail
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -31,7 +37,7 @@ public struct RemoteToolRootSearchSource: Sendable {
             registration: registration, scope: scope,
             suffix: "\(target.kind.rawValue):\(target.id)",
             title: "Switch to tmux \(target.kind.rawValue): \(target.name)",
-            subtitle: "Remote · \(target.subtitle ?? target.kind.rawValue.capitalized)",
+            subtitle: subtitle(target.subtitle ?? target.kind.rawValue.capitalized),
             actionID: RemoteToolActions.selectTmux,
             payload: [
               "target_kind": .string(target.kind.rawValue), "target_id": .string(target.id),
@@ -46,7 +52,7 @@ public struct RemoteToolRootSearchSource: Sendable {
           return row(
             registration: registration, scope: scope, suffix: path,
             title: String(path[path.index(after: separator)...]),
-            subtitle: "Remote · \(parent)",
+            subtitle: subtitle(parent),
             actionID: RemoteToolActions.openNvim, payload: ["remote_path": .string(path)],
             searchableText: "remote neovim nvim \(path)")
         }

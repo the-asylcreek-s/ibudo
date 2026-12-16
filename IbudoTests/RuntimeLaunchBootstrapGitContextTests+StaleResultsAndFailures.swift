@@ -186,7 +186,7 @@ final class RuntimeLaunchBootstrapGitStaleResultsTests: RuntimeLaunchBootstrapGi
 
     await runtime.reconcileGitFocusedRepoRuntime()
     let staleActionContext = runtime.currentActionContext()
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: repo.path),
       for: paneID
     )
@@ -270,7 +270,7 @@ final class RuntimeLaunchBootstrapGitStaleResultsTests: RuntimeLaunchBootstrapGi
       ),
       .succeeded
     )
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID
     )
@@ -348,7 +348,7 @@ final class RuntimeLaunchBootstrapGitStaleResultsTests: RuntimeLaunchBootstrapGi
     )
     try await mutations.waitForStageCount(1)
 
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID
     )
@@ -417,7 +417,7 @@ final class RuntimeLaunchBootstrapGitStaleResultsTests: RuntimeLaunchBootstrapGi
       context: runtime.currentActionContext()
     )
     try await mutations.waitForStageCount(1)
-    runtime.recordNvimTerminalContextProvider(
+    runtime.recordToolCWD(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID
     )

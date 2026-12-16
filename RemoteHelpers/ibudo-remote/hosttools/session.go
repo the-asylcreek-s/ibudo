@@ -13,15 +13,16 @@ import (
 	"sync"
 	"time"
 
+	"ibudo-remote/foreground"
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/internal/remotetool"
+	"ibudo-remote/nvimdisc"
 )
 
 type Snapshot = remotetool.Snapshot
 type Registration = remotetool.Registration
 type Request = remotetool.Request
-type TmuxClient = remotetool.HostTmuxClient
 
 type Comment = remotetool.Comment
 
@@ -38,7 +39,6 @@ type Session struct {
 	root           string
 	helper         string
 	channel        string
-	dual           bool
 	editorRequests bool
 
 	mu        sync.Mutex
@@ -68,7 +68,10 @@ func (s *Session) notifyChange() {
 	}
 }
 
-func Start(home, helper string, debug, dual bool, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
+// Discovery says which unconfigured tools a pane looks for in its foreground job.
+type Discovery struct{ Nvim, Tmux bool }
+
+func Start(home, helper string, debug bool, discovery Discovery, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -92,21 +95,20 @@ func Start(home, helper string, debug, dual bool, terminalID, epoch string, forw
 		root:           remotetool.OwnerToolRoot(home, debug),
 		helper:         helper,
 		channel:        channel,
-		dual:           dual,
 		editorRequests: forwardEditorRequest != nil,
 	}
 	if err := session.listen(configChannel, remotetool.SessionAddress{
 		RemoteCapabilitySessionID: rand.Text(),
 		PaneContentID:             terminalID,
 		ConnectionGeneration:      epoch,
-	}, forwardEditorRequest); err != nil {
+	}, forwardEditorRequest, discovery); err != nil {
 		session.Close()
 		return nil, err
 	}
 	return session, nil
 }
 
-func (s *Session) listen(config string, address remotetool.SessionAddress, forwardEditorRequest EditorRequestForwarder) error {
+func (s *Session) listen(config string, address remotetool.SessionAddress, forwardEditorRequest EditorRequestForwarder, discovery Discovery) error {
 	channel, err := remotecwd.ParseChannel(s.channel)
 	if err != nil {
 		return err
@@ -135,6 +137,12 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, forwa
 		forward := func(request Request) (any, error) { return forwardEditorRequest(s, request) }
 		s.service.SetCommentForwarder(forward)
 		s.service.SetOpenForwarder(forward)
+	}
+	if discovery.Tmux {
+		s.service.Foreground().Add(remotetool.NewTmuxDiscoverer(s.service, remotetool.SharedTmuxHub()))
+	}
+	if discovery.Nvim {
+		s.service.Foreground().Add(nvimdisc.New(s.service))
 	}
 	go s.accept()
 	return nil
@@ -165,12 +173,7 @@ func (s *Session) accept() {
 }
 
 func (s *Session) Environment() []string {
-	key := "IBUDO_REMOTE_TOOL_HELPER"
-	if s.dual {
-		// Plugins that predate dual registration only recognize the original key.
-		key = "IBUDO_REMOTE_TOOL_DUAL_HELPER"
-	}
-	environment := []string{key + "=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
+	environment := []string{"IBUDO_REMOTE_TOOL_HELPER=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
 	if s.editorRequests {
 		environment = append(environment, "IBUDO_REMOTE_TOOL_COMMENTS=1", "IBUDO_REMOTE_TOOL_OPEN=1")
 	}
@@ -186,8 +189,20 @@ func (s *Session) Observation() (Snapshot, time.Time) {
 	return s.service.Observation()
 }
 
-func (s *Session) ObserveTmuxClients(tty string, observe func([]TmuxClient)) {
-	s.service.ObserveHostTmuxClients(tty, observe)
+// TmuxObserver receives what the process's tmux hub sees on every session it watches.
+type TmuxObserver = remotetool.TmuxObserver
+
+// ObserveTmux adds o to the hub every pane's tmux discoverer shares, until stop runs.
+func ObserveTmux(o TmuxObserver) (stop func()) { return remotetool.ObserveTmux(o) }
+
+// AddForegroundDiscoverer registers d for this pane's foreground changes.
+func (s *Session) AddForegroundDiscoverer(d foreground.Discoverer) {
+	s.service.Foreground().Add(d)
+}
+
+// ObserveForeground reports the pane's current foreground job to the tool discoverers.
+func (s *Session) ObserveForeground(identity foreground.Identity) {
+	s.service.Foreground().Update(identity)
 }
 
 func (s *Session) Action(incarnation string, payload json.RawMessage) error {
@@ -213,10 +228,10 @@ func (s *Session) PublishTTY(tty string, pid int) error {
 	if s.closed {
 		return net.ErrClosed
 	}
-	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.dual, s.editorRequests, s.editorRequests)
+	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.editorRequests, s.editorRequests)
 	if err == nil {
 		s.unroute = unroute
-		s.pty.TTY, s.pty.RouteRoot, s.pty.Dual = tty, s.root, s.dual
+		s.pty.TTY, s.pty.RouteRoot = tty, s.root
 	}
 	return err
 }

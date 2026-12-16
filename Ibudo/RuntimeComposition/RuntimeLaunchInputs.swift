@@ -178,10 +178,7 @@ struct RuntimeLaunchInputs {
   }
 
   struct Tools {
-    let nvimRPCClient: any NvimRPCClient
-    let tmuxCommandRunner: any TmuxCommandRunning
-    let tmuxNow: @MainActor @Sendable () -> Date
-    let tmuxProviderRefreshWait: @Sendable (DispatchSemaphore, TimeInterval) -> Bool
+    let now: @MainActor @Sendable () -> Date
     let localControlEndpointFactory: LocalControlEndpointFactory
   }
 

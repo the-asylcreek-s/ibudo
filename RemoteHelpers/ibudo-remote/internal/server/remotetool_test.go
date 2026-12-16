@@ -11,10 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -178,109 +175,6 @@ func TestSilentIngressFloodReleasesCapacity(t *testing.T) {
 	json.NewEncoder(fresh).Encode(map[string]any{"protocolVersion": 1, "channel": "remote_tool"})
 	if _, err := fresh.Read(make([]byte, 1)); err == nil {
 		t.Fatal("raw ingress survived")
-	}
-	shutdownPrimary(t, writer, stdio)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestCanonicalNvimPluginRegistersThroughRemoteAdapter(t *testing.T) {
-	if _, err := exec.LookPath("nvim"); err != nil {
-		t.Skip("nvim unavailable")
-	}
-	binary := filepath.Join(t.TempDir(), "helper")
-	build := exec.Command("go", "build", "-o", binary, "../../cmd/ibudo-remote")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %s %v", output, err)
-	}
-	t.Run("headless", func(t *testing.T) { testCanonicalNvimPlugin(t, binary, false) })
-	t.Run("terminal_ui", func(t *testing.T) { testCanonicalNvimPlugin(t, binary, true) })
-}
-func testCanonicalNvimPlugin(t *testing.T, binary string, terminalUI bool) {
-	base, err := os.MkdirTemp("/tmp", "ibudo-adapter-live-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(base)
-	home := t.TempDir()
-	input, writer := io.Pipe()
-	output, reader := io.Pipe()
-	defer writer.Close()
-	defer output.Close()
-	ready := make(chan string, 1)
-	done := make(chan error, 1)
-	go func() {
-		done <- Serve(reader, input, Options{Transport: protocol.Primary, Platform: "darwin-arm64", BuildDigest: strings.Repeat("a", 64), IngressBase: base, RemoteCWDNamespace: remotecwd.DefaultNamespace(home), IngressReady: func(path string) { ready <- path }})
-	}()
-	writeClientHello(t, writer)
-	stdio := bufio.NewReader(output)
-	stdio.ReadBytes('\n')
-	<-ready
-	channel := "v1." + base64.RawURLEncoding.EncodeToString(make([]byte, 32)) + "." + base64.RawURLEncoding.EncodeToString(make([]byte, 16))
-	send := func(id string, value any) {
-		data, _ := json.Marshal(value)
-		line, _ := protocol.EncodeFrameLine(protocol.Frame{ProtocolVersion: 1, Channel: protocol.ControlChannel, RequestID: id, MessageKind: protocol.RequestKind, Payload: data})
-		writer.Write(line)
-	}
-	send("cwd", map[string]any{"method": "control.configure_remote_cwd", "channel": channel})
-	stdio.ReadBytes('\n')
-	send("tools", remotetool.Configuration{Method: "control.configure_remote_tools", Address: remotetool.SessionAddress{RemoteCapabilitySessionID: "session", PaneContentID: "pane", ConnectionGeneration: "generation"}, Channel: channel})
-	stdio.ReadBytes('\n')
-	stdio.ReadBytes('\n')
-	derived, _ := remotetool.DeriveChannel(channel)
-	channelFile, err := remotetool.PublishChannelFile(home, derived)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plugin, _ := filepath.Abs("../../../../Ibudo/tool-integrations/ibudo.nvim")
-	nvim := exec.Command("nvim", "--headless", "--clean", "--cmd", "lua vim.opt.rtp:append(vim.env.IBUDO_TEST_PLUGIN)")
-	// The headless fixture must not inherit the runner's foreground terminal.
-	nvim.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if terminalUI {
-		if _, err := exec.LookPath("python3"); err != nil {
-			t.Skip("python3 unavailable")
-		}
-		nvim = exec.Command("python3", "-c", ptySpawn, "nvim", "--clean", "--cmd", "lua vim.opt.rtp:append(vim.env.IBUDO_TEST_PLUGIN)")
-	}
-
-	nvim.Env = append(os.Environ(), "HOME="+home, "IBUDO_REMOTE_TOOL_HELPER="+binary, "IBUDO_REMOTE_TOOL_CHANNEL=", "IBUDO_REMOTE_TOOL_CHANNEL_FILE="+channelFile, "IBUDO_TEST_PLUGIN="+plugin, "TERM=xterm-256color", "IBUDO_SOCKET_PATH=/invalid-local-socket", "TMUX_PANE=")
-	stdin, _ := nvim.StdinPipe()
-	if err := nvim.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if terminalUI {
-			stdin.Write([]byte("\x1b:qa!\r"))
-		}
-		stdin.Close()
-		done := make(chan error, 1)
-		go func() { done <- nvim.Wait() }()
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			nvim.Process.Kill()
-			<-done
-		}
-	}()
-	snapshotLine := make(chan []byte, 1)
-	go func() { line, _ := stdio.ReadBytes('\n'); snapshotLine <- line }()
-	select {
-	case line := <-snapshotLine:
-		frame, err := protocol.DecodeFrameLine(line, protocol.Primary)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var snapshot remotetool.Snapshot
-		if json.Unmarshal(frame.Payload, &snapshot) != nil || len(snapshot.Registrations) != 1 || snapshot.Registrations[0].Address.ToolKind != "nvim" {
-			t.Fatalf("missing registration: %s", frame.Payload)
-		}
-		if snapshot.Registrations[0].IsCurrent != terminalUI {
-			t.Fatalf("foreground mismatch: terminal=%v current=%v", terminalUI, snapshot.Registrations[0].IsCurrent)
-		}
-
-	case <-time.After(10 * time.Second):
-		t.Fatal("remote plugin did not register")
 	}
 	shutdownPrimary(t, writer, stdio)
 	if err := <-done; err != nil {

@@ -339,6 +339,8 @@ final class ForwardedWorkspaceGraph {
     pane.sshTerminalContext?.updateRemoteCapabilitySessionID(capability.sessionID)
     pane.sshTerminalContext?.reportedRemoteCWD =
       terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: paneID)?.location
+    pane.sshTerminalContext?.fallbackRemoteCWD =
+      terminalRuntimeRegistry.sshRemoteFallbackCWD(for: paneID)
     var providers = TerminalContextProviderStore()
     providers.recordRemoteToolProvider(terminalRuntimeRegistry.remoteToolSnapshot(for: paneID), for: paneID)
     return TerminalContextResolver.resolve(
