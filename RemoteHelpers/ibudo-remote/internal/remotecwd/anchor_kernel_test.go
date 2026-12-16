@@ -86,19 +86,20 @@ func TestForegroundFollowsTheRealTerminalForegroundGroup(t *testing.T) {
 	}
 	typeLine("sleep 30")
 	var sleeper procinfo.Info
+	// Between fork and exec the job is still a bash child of the shell, so wait for the exec.
 	eventuallyAnchor(t, "sleep to become the foreground process", func() bool {
 		got, err := store.foreground(anchorLocator)
 		sleeper = got
-		return err == nil && got.PID != shellPID
+		if err != nil || got.PID == shellPID {
+			return false
+		}
+		executable, err := procinfo.Executable(got.PID)
+		return err == nil && filepath.Base(executable) == "sleep"
 	})
-	executable, err := procinfo.Executable(sleeper.PID)
-	if err != nil || filepath.Base(executable) != "sleep" {
-		t.Fatalf("foreground %+v runs %q (%v)", sleeper, executable, err)
-	}
 	if sleeper.PPID != shellPID || sleeper.TTY != shell.TTY {
 		t.Fatalf("unexpected foreground %+v", sleeper)
 	}
-	if process := NewForegroundProcess(sleeper); process.Executable != executable || process.PID != sleeper.PID {
+	if process := NewForegroundProcess(sleeper); filepath.Base(process.Executable) != "sleep" || process.PID != sleeper.PID {
 		t.Fatalf("wire form %+v", process)
 	}
 }
