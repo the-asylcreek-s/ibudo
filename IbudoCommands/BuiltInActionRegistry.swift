@@ -17,7 +17,6 @@ extension ActionRegistry {
       fileTreeActions: .unavailable,
       fileSearchDiagnosticActions: .unavailable,
       nvimActions: .unavailable,
-      tmuxActions: .unavailable,
       gitActions: .unavailable,
       gitBranchActions: .unavailable,
       remoteSyncActions: .unavailable,
@@ -41,7 +40,6 @@ extension ActionRegistry {
     fileTreeActions: FileTreeActionHandlers = .unavailable,
     fileSearchDiagnosticActions: FileSearchDiagnosticActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
-    tmuxActions: TmuxActionHandlers = .unavailable,
     gitActions: GitActionHandlers = .unavailable,
     gitBranchActions: GitBranchActionHandlers = .unavailable,
     remoteSyncActions: GitRemoteSyncActionHandlers = .unavailable,
@@ -65,7 +63,6 @@ extension ActionRegistry {
         fileTreeActions: fileTreeActions,
         fileSearchDiagnosticActions: fileSearchDiagnosticActions,
         nvimActions: nvimActions,
-        tmuxActions: tmuxActions,
         gitActions: gitActions,
         gitBranchActions: gitBranchActions,
         remoteSyncActions: remoteSyncActions,
@@ -194,16 +191,6 @@ extension ActionRegistry {
     inputActions: InputSendKeyActionHandlers
   ) throws -> ActionRegistry {
     try builtIns(shellActions: .unavailable, inputActions: inputActions)
-  }
-
-  public static func builtIns(
-    tmuxActions: TmuxActionHandlers
-  ) throws -> ActionRegistry {
-    try builtIns(
-      shellActions: .unavailable,
-      workspaceActions: .unavailable,
-      tmuxActions: tmuxActions
-    )
   }
 
   public static func builtIns(

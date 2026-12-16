@@ -252,7 +252,7 @@ extension SSH09RuntimeIntegrationTests {
       defaultTerminalCWD: "/tmp/ibudo-ssh09",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       localPortScanner: localPortScanner,
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
   }
 

@@ -16,16 +16,11 @@ final class TerminalToolRuntimeCoordinator {
   let runtimeTraceRecorder: RuntimeTraceRecorder
   let localPortDiscoveryStore: LocalPortDiscoveryStore
   let commandPaletteController: CommandPaletteController
-  let nvimRPCClient: any NvimRPCClient
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
   let workspaceStore: WorkspaceStore
-  let terminalContextProviders: TerminalContextProviderState
-  let pendingTmuxWork: TmuxPendingWorkState
-  let tmuxContextProvider: TmuxContextProvider
+  var terminalContextProviders: TerminalContextProviderStore
   let terminalMetadataCoordinator: TerminalMetadataCoordinator
-  lazy var tmuxEventForwarder = makeTmuxEventForwarder()
-  let tmuxNow: @MainActor @Sendable () -> Date
-  let tmuxProviderRefreshWait: @Sendable (DispatchSemaphore, TimeInterval) -> Bool
+  let now: @MainActor @Sendable () -> Date
   private let focusPane:
     @MainActor (
       PaneContentID,
@@ -42,27 +37,17 @@ final class TerminalToolRuntimeCoordinator {
       ActionContextSnapshot
     ) -> ActionDispatchResult
 
-  static let tmuxPaletteDispatchActionIDs: Set<ActionID> = [
-    "tool.tmux.select_session",
-    "tool.tmux.select_window",
-    "tool.tmux.select_pane",
-  ]
-
   init(
     workspacePaneRuntimeCoordinator: WorkspacePaneRuntimeCoordinator,
     gitRuntimeCoordinator: GitRuntimeCoordinator,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     localPortDiscoveryStore: LocalPortDiscoveryStore,
     commandPaletteController: CommandPaletteController,
-    nvimRPCClient: any NvimRPCClient,
     localControlRuntimeIdentity: LocalControlRuntimeIdentity,
     workspaceStore: WorkspaceStore,
     terminalContextProviderStore: TerminalContextProviderStore,
-    tmuxIdentityRegistry: TmuxIdentityRegistry,
-    tmuxContextProvider: TmuxContextProvider,
     terminalMetadataCoordinator: TerminalMetadataCoordinator,
-    tmuxNow: @escaping @MainActor @Sendable () -> Date,
-    tmuxProviderRefreshWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool,
+    now: @escaping @MainActor @Sendable () -> Date,
     focusPane:
       @escaping @MainActor (
         PaneContentID,
@@ -84,18 +69,11 @@ final class TerminalToolRuntimeCoordinator {
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.localPortDiscoveryStore = localPortDiscoveryStore
     self.commandPaletteController = commandPaletteController
-    self.nvimRPCClient = nvimRPCClient
     self.localControlRuntimeIdentity = localControlRuntimeIdentity
     self.workspaceStore = workspaceStore
-    self.terminalContextProviders = TerminalContextProviderState(
-      store: terminalContextProviderStore,
-      tmuxIdentityRegistry: tmuxIdentityRegistry
-    )
-    self.pendingTmuxWork = TmuxPendingWorkState()
-    self.tmuxContextProvider = tmuxContextProvider
+    self.terminalContextProviders = terminalContextProviderStore
     self.terminalMetadataCoordinator = terminalMetadataCoordinator
-    self.tmuxNow = tmuxNow
-    self.tmuxProviderRefreshWait = tmuxProviderRefreshWait
+    self.now = now
     self.focusPane = focusPane
     self.scheduleFileTreeReconcile = scheduleFileTreeReconcile
     self.scheduleGitFocusedRepoReconcile = scheduleGitFocusedRepoReconcile

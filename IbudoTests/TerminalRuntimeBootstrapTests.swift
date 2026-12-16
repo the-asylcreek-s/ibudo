@@ -63,7 +63,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let endpoint = StubLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
     let runtime = try Self.runtime(
       adapter: adapter,
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in endpoint }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in endpoint }
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
@@ -91,7 +91,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let endpoint = StubLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
     let runtime = try Self.runtime(
       adapter: adapter,
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in endpoint }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in endpoint }
     )
 
     XCTAssertEqual(
@@ -153,7 +153,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(
       adapter: adapter,
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in
         throw LocalControlDiscoveryStore.StartupError.noUsableRuntimeDirectory
       }
     )
@@ -518,7 +518,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: InMemoryActivityEventSink? = nil,
     defaultTerminalCWD: String = "/tmp/ibudo-bootstrap",
-    localControlEndpointFactory: @escaping LocalControlEndpointFactory = { _, _, _, _, _, _, _, _ in
+    localControlEndpointFactory: @escaping LocalControlEndpointFactory = { _, _, _, _, _, _, _ in
       nil
     }
   ) throws -> IbudoRuntime {

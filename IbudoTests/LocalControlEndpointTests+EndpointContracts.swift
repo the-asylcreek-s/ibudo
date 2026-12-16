@@ -679,7 +679,7 @@ private struct WorkspaceDeleteFixture {
       database: RuntimeLaunchBootstrapTests.migratedDatabase(),
       runtimeTraceRecorder: traceRecorder,
       copyToPasteboard: { _ in },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil })
     _ = runtime.workspaceStore.createWorkspace(name: "Busy")
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)

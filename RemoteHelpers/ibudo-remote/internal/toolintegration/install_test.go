@@ -374,3 +374,20 @@ func TestInstallLeavesLegacyPathsItDoesNotOwn(t *testing.T) {
 		}
 	}
 }
+
+// An older plugin's files must not survive an update, even when nothing else changed.
+func TestInstallPrunesFilesTheBundleNoLongerShips(t *testing.T) {
+	home := t.TempDir()
+	request := fixture()
+	requireInstall(t, home, request, "installed")
+	tree := filepath.Join(home, ".ibudo", "integrations", "ibudo.nvim")
+	old := filepath.Join(tree, "lua", "ibudo", "recovery.lua")
+	if err := os.WriteFile(old, []byte("return {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	requireInstall(t, home, request, "installed")
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("old file survived the update: %v", err)
+	}
+	requireInstall(t, home, request, "unchanged")
+}

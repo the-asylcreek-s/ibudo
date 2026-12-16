@@ -14,7 +14,6 @@ import (
 type HostPTY struct {
 	TTY       string
 	RouteRoot string
-	Dual      bool
 }
 
 var staleToolIdentity = errors.New("stale_tool_identity")
@@ -62,7 +61,7 @@ func (s *Service) hostTmuxClient(e *entry, pty HostPTY) bool {
 }
 
 func (s *Service) hostRouteOwns(pty HostPTY, pid int) bool {
-	route, err := readTTYRouteInRoot(pty.RouteRoot, pty.TTY, pid, pty.Dual)
+	route, err := readTTYRouteInRoot(pty.RouteRoot, pty.TTY, pid)
 	if err != nil {
 		return false
 	}

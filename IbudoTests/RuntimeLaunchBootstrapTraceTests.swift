@@ -107,37 +107,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertFalse(lines.joined.contains(repoPath))
   }
 
-  func testLocalCommentDispatchTracesOmitRepositoryAndPayloadPaths() async throws {
-    let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
-    let repoPath = "/private/comment-observability-repository"
-    let request = ActionRequest(id: "tool.nvim.add_comment", payload: [
-      "path": .string(repoPath + "/source.swift"),
-      "selected_text": .string("private selected code"),
-      "comment_text": .string("private comment body"),
-    ])
-    let context = ActionContextSnapshot(
-      focusedWindowID: "origin-window",
-      workspaceTab: WorkspaceTabContext(id: "origin-tab", index: 0, title: ""),
-      deliveryTargetPane: PaneActionContext(id: "origin-pane", index: 0, kind: .terminal, title: ""),
-      repo: RepoActionContext(root: repoPath))
-    for asynchronous in [false, true] {
-      let lines = TraceTestLineSink()
-      let tracing = ActionDispatchTraceContext(
-        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-        recorder: InMemoryLifecycleRecorder())
-      if asynchronous {
-        _ = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-          request, context: context, runtime: commandRouting, source: "local_control", tracing: tracing)
-      } else {
-        _ = RuntimeLaunchBootstrap.dispatchWithTrace(
-          request, context: context, runtime: commandRouting, source: "local_control", tracing: tracing)
-      }
-      for privateValue in [repoPath, "source.swift", "private selected code", "private comment body"] {
-        XCTAssertFalse(lines.joined.contains(privateValue))
-      }
-    }
-  }
-
   func testPrivateGitActionDispatchSpansOmitAbsoluteRepositoryPath() throws {
     let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
     let lines = TraceTestLineSink()
@@ -222,134 +191,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     }
   }
 
-  func testTerminalContextTraceRecordsSelectedAndSkippedProvidersWithBoundedAttributes() throws {
-    let lines = TraceTestLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-      activityEventStore: InMemoryActivityEventSink(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-    let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    runtime.recordNvimTerminalContextProvider(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/private/secret-project",
-        instanceID: "nvim-1",
-        tmuxPaneID: "%99",
-        surfaceIdentity: .tmux(
-          NvimTmuxTerminalSurfaceIdentity(
-            socketPath: "/private/tmp/tmux-501/default",
-            serverPID: 12345,
-            tmuxPaneID: "%99"
-          )),
-        lastSeenAt: Date(),
-        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970,
-        capabilities: [.reportLocalCWD, .reportFocusedFile]
-      ),
-      for: paneID
-    )
-    runtime.recordTmuxTerminalContextProvider(
-      TmuxTerminalContextProviderSnapshot(
-        status: .available,
-        socketPath: "/private/tmp/tmux-501/default",
-        serverPID: 12345,
-        activeSessionID: "$1",
-        activeWindowID: "@2",
-        activePaneID: "%99",
-        activePaneCWD: "/private/other-secret",
-        lastSeenAt: Date(),
-        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970,
-        capabilities: [.reportLocalCWD, .reportActivePane]
-      ),
-      for: paneID
-    )
-
-    _ = runtime.currentActionContext()
-
-    XCTAssertFalse(lines.joined.contains("/private/secret-project"))
-    XCTAssertFalse(lines.joined.contains("/private/other-secret"))
-    XCTAssertFalse(lines.joined.contains("%99"))
-  }
-
-  func testTerminalContextTraceRecordsStaleAndInvalidProvidersWithoutRawDetails() throws {
-    let lines = TraceTestLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-      activityEventStore: InMemoryActivityEventSink(),
-      copyToPasteboard: { _ in }
-    )
-    let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    runtime.recordNvimTerminalContextProvider(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        focusedFilePath: "/Users/asyl/secret-token.txt",
-        workingDirectory: "relative/path-with-token",
-        toolContext: TerminalToolContextSnapshot(
-          providerKind: .nvimPlugin,
-          displayName: "Bearer raw-helper-token",
-          displayDetails: ["command output with secret"]
-        ),
-        capabilities: [.reportFocusedFile, .reportLocalCWD]
-      ),
-      for: paneID
-    )
-    runtime.recordTmuxTerminalContextProvider(
-      TmuxTerminalContextProviderSnapshot(
-        status: .stale,
-        activePaneID: "raw-pane-id",
-        activePaneCWD: "/Users/asyl/stale-secret",
-        capabilities: [.reportActivePane],
-        unavailableReasons: [.staleContext]
-      ),
-      for: paneID
-    )
-
-    _ = runtime.currentActionContext()
-
-    XCTAssertFalse(lines.joined.contains("relative/path-with-token"))
-    XCTAssertFalse(lines.joined.contains("/Users/asyl/secret-token.txt"))
-    XCTAssertFalse(lines.joined.contains("Bearer raw-helper-token"))
-    XCTAssertFalse(lines.joined.contains("command output with secret"))
-    XCTAssertFalse(lines.joined.contains("raw-pane-id"))
-    XCTAssertFalse(lines.joined.contains("/Users/asyl/stale-secret"))
-  }
-
-  func testTerminalContextTraceRecordsExactNvimStaleEventName() throws {
-    let lines = TraceTestLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-      activityEventStore: InMemoryActivityEventSink(),
-      copyToPasteboard: { _ in }
-    )
-    let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    runtime.recordNvimTerminalContextProvider(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/Users/asyl/raw-nvim-cwd",
-        instanceID: "nvim-raw-instance",
-        lastSeenAt: Date(timeIntervalSince1970: 1),
-        staleAfter: 1,
-        capabilities: [.reportLocalCWD]
-      ),
-      for: paneID
-    )
-
-    _ = runtime.currentActionContext()
-
-    XCTAssertFalse(lines.joined.contains("/Users/asyl/raw-nvim-cwd"))
-    XCTAssertFalse(lines.joined.contains("nvim-raw-instance"))
-  }
-
   private static func commandRoutingWithUnavailableCopyAction() throws -> CommandRoutingRuntime {
     try CommandRoutingLaunchBootstrap.runtime(
       configuration: nil,
@@ -406,14 +247,4 @@ final class TraceTestLineSink: @unchecked Sendable {
   var joined: String {
     lines.joined(separator: "\n")
   }
-}
-
-final class TraceRecordingNvimRPCClient: NvimRPCClient, @unchecked Sendable {
-  private(set) var requests: [NvimRPCOpenFileRequest] = []
-
-  func openFile(_ request: NvimRPCOpenFileRequest) -> Result<Void, NvimRPCOpenFileFailure> {
-    requests.append(request)
-    return .success(())
-  }
-
 }

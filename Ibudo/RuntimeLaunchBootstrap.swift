@@ -24,7 +24,7 @@ typealias LocalControlEndpointFactory =
   @MainActor (
     LocalControlRuntimeIdentity, WorkspaceStore, CommandRoutingRuntime, RuntimeTraceRecorder,
     ActionPostDispatchObserver?, @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
-    LocalControlNvimProviderLifecycle, LocalControlTmuxIdentityLifecycle
+    LocalControlContextReadPreflight?
   ) throws ->
   LocalControlEndpointLifecycle?
 
@@ -260,13 +260,7 @@ enum RuntimeLaunchBootstrap {
     diffDocumentProvider: (any DiffDocumentProviding)? = nil,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory? = nil,
     diffIntentConsumer: any DiffRendererIntentConsuming = DisabledDiffRendererIntentConsumer(),
-    nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
-    tmuxCommandRunner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
-    tmuxNow: @escaping @MainActor @Sendable () -> Date = { Date() },
-    tmuxProviderRefreshWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
-      semaphore, timeout in
-      semaphore.wait(timeout: .now() + timeout) == .success
-    },
+    now: @escaping @MainActor @Sendable () -> Date = { Date() },
     localPortScanner: (any LocalPortScanning)? = nil,
     localControlDiscoveryStore: LocalControlDiscoveryStore? = nil,
     localControlEndpointFactory: LocalControlEndpointFactory? = nil
@@ -392,16 +386,13 @@ enum RuntimeLaunchBootstrap {
         intentConsumer: diffIntentConsumer
       ),
       tools: RuntimeLaunchInputs.Tools(
-        nvimRPCClient: nvimRPCClient,
-        tmuxCommandRunner: tmuxCommandRunner,
-        tmuxNow: tmuxNow,
-        tmuxProviderRefreshWait: tmuxProviderRefreshWait,
+        now: now,
         localControlEndpointFactory: localControlEndpointFactory
           ?? localControlDiscoveryStore.map {
             defaultLocalControlEndpointFactory(
               discoveryStore: $0, profileSearchRuntime: profileSearchRuntime)
           }
-          ?? { @MainActor @Sendable _, _, _, _, _, _, _, _ in nil }
+          ?? { @MainActor @Sendable _, _, _, _, _, _, _ in nil }
       ),
       ssh: RuntimeLaunchInputs.SSH(
         profileActions: sshProfileActions,
@@ -738,7 +729,6 @@ extension RuntimeLaunchBootstrap {
 
     let includesRepoPath =
       !ComposerActionReporting.contains(request.id)
-      && request.id != "tool.nvim.add_comment"
       && GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)
     if let repoPath = context.repo?.root, includesRepoPath,
       context.repo?.repositoryID.endpoint == .local,

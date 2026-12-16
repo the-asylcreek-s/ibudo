@@ -43,8 +43,8 @@ final class LocalControlSearchScopeTests: XCTestCase {
       runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(),
       copyToPasteboard: { _ in },
       sshProfileSearchRuntime: profiles,
-      localControlEndpointFactory: { a, b, c, d, e, f, g, h in
-        let started = try defaultFactory(a, b, c, d, e, f, g, h)
+      localControlEndpointFactory: { a, b, c, d, e, f, g in
+        let started = try defaultFactory(a, b, c, d, e, f, g)
         endpoint = started as? LocalControlEndpointRuntime
         return started
       })

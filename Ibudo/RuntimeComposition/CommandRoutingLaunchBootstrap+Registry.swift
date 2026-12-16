@@ -100,7 +100,6 @@ extension CommandRoutingLaunchBootstrap {
         fileTreeActions: dependencies.fileActions.treeActions,
         fileSearchDiagnosticActions: dependencies.fileActions.searchDiagnosticActions,
         nvimActions: dependencies.lateHandlers.nvimActions,
-        tmuxActions: makeTmuxActions(),
         gitActions: makeGitActions(),
         gitBranchActions: makeGitBranchActions(),
         remoteSyncActions: makeGitRemoteSyncActions(),
@@ -343,60 +342,6 @@ extension CommandRoutingLaunchBootstrap {
       )
     }
 
-    private func makeTmuxActions() -> TmuxActionHandlers {
-      let runtimeReference = foundation.runtimeReference
-      return TmuxActionHandlers(
-        selectSession: { request, context in
-          guard Thread.isMainThread else {
-            return .failed(
-              tmuxActionFailure(
-                "tool.tmux.select_session",
-                diagnosticCode: "tmux_off_main_thread"
-              )
-            )
-          }
-          return MainActor.assumeIsolated {
-            guard let runtime = runtimeReference.runtime else {
-              return .unavailable(tmuxActionUnavailable("tmux_runtime_missing"))
-            }
-            return runtime.selectTmuxSession(request, context: context)
-          }
-        },
-        selectWindow: { request, context in
-          guard Thread.isMainThread else {
-            return .failed(
-              tmuxActionFailure(
-                "tool.tmux.select_window",
-                diagnosticCode: "tmux_off_main_thread"
-              )
-            )
-          }
-          return MainActor.assumeIsolated {
-            guard let runtime = runtimeReference.runtime else {
-              return .unavailable(tmuxActionUnavailable("tmux_runtime_missing"))
-            }
-            return runtime.selectTmuxWindow(request, context: context)
-          }
-        },
-        selectPane: { request, context in
-          guard Thread.isMainThread else {
-            return .failed(
-              tmuxActionFailure(
-                "tool.tmux.select_pane",
-                diagnosticCode: "tmux_off_main_thread"
-              )
-            )
-          }
-          return MainActor.assumeIsolated {
-            guard let runtime = runtimeReference.runtime else {
-              return .unavailable(tmuxActionUnavailable("tmux_runtime_missing"))
-            }
-            return runtime.selectTmuxPane(request, context: context)
-          }
-        }
-      )
-    }
-
     private func makeGitActions() -> GitActionHandlers {
       let reference = foundation.runtimeReference
       return .make(
@@ -495,29 +440,6 @@ extension CommandRoutingLaunchBootstrap {
     )
   }
 
-  fileprivate nonisolated static func tmuxActionUnavailable(_ code: String) -> ActionUnavailable {
-    ActionUnavailable(reason: tmuxMessage(code), diagnosticCode: code)
-  }
-
-  fileprivate nonisolated static func tmuxActionFailure(
-    _ actionID: ActionID,
-    diagnosticCode: String,
-    message: String? = nil
-  ) -> ActionDispatchFailure {
-    let message = message ?? tmuxMessage(diagnosticCode)
-    return ActionDispatchFailure(
-      message: message,
-      diagnostic: ActionDispatchDiagnostic(
-        actionID: actionID,
-        domain: .terminal,
-        severity: .error,
-        recovery: .needsUserAction,
-        message: message,
-        diagnosticCode: diagnosticCode
-      )
-    )
-  }
-
   fileprivate nonisolated static func sessionRestoreResetFailure(
     actionID: ActionID,
     message: String,
@@ -535,17 +457,6 @@ extension CommandRoutingLaunchBootstrap {
           diagnosticCode: diagnosticCode
         )
       ))
-  }
-
-  fileprivate nonisolated static func tmuxMessage(_ code: String) -> String {
-    switch code {
-    case "tmux_runtime_missing":
-      return "Tmux runtime is not available."
-    case "tmux_off_main_thread":
-      return "Tmux action was invoked off the main thread."
-    default:
-      return "Tmux action failed."
-    }
   }
 }
 

@@ -477,10 +477,9 @@ final class ForwardedToolsRuntime {
   /// Keeps a local pane's last read where the context resolver looks.
   private func ingest(_ snapshot: RemoteToolProviderSnapshot?, for paneID: PaneContentID) {
     guard let local else { return }
-    let providers = local.terminalToolRuntimeCoordinator.terminalContextProviders
-    let before = providers.snapshot().generation(for: paneID)
-    providers.recordRemoteToolProvider(snapshot, for: paneID)
-    if providers.snapshot().generation(for: paneID) != before {
+    let before = local.terminalContextProviderSnapshot().generation(for: paneID)
+    local.recordRemoteToolProvider(snapshot, for: paneID)
+    if local.terminalContextProviderSnapshot().generation(for: paneID) != before {
       local.refreshActionContextProjectionWithoutCommandPaletteRefresh()
     }
   }

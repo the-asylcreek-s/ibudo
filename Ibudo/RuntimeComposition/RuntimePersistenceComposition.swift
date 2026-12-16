@@ -145,8 +145,7 @@ private struct PersistenceEndpointInputs {
   let runtimeTraceRecorder: RuntimeTraceRecorder
   let postDispatchObserver: ActionPostDispatchObserver?
   let terminalContextProviders: @MainActor () -> TerminalContextProviderStoreSnapshot
-  let nvimLifecycle: LocalControlNvimProviderLifecycle
-  let tmuxLifecycle: LocalControlTmuxIdentityLifecycle
+  let contextPreflight: LocalControlContextReadPreflight
   let factory: LocalControlEndpointFactory
 }
 
@@ -160,18 +159,6 @@ extension RuntimePersistenceComposition {
     commandRoutingRuntime: CommandRoutingRuntime
   ) -> LocalControlEndpointLifecycle? {
     let runtimeReference = foundation.runtimeReference
-    let tmuxLifecycle = makeTmuxLifecycle(runtimeReference: runtimeReference)
-    var nvimLifecycle =
-      if inputs.persistence.serverSessionPersistence == nil {
-        makeNvimLifecycle(runtimeReference: runtimeReference)
-      } else {
-        LocalControlNvimProviderLifecycle(acceptsRegistration: false)
-      }
-    nvimLifecycle.commentFailure = { request, response in
-      NvimCommentActivityRecorder.recordLocalFailure(
-        request: request, response: response, workspaceStore: persistence.activeWorkspaceStore,
-        activityEventStore: foundation.activityEventStore)
-    }
     let endpoint = startEndpoint(
       PersistenceEndpointInputs(
         identity: terminal.localControlRuntimeIdentity,
@@ -183,8 +170,10 @@ extension RuntimePersistenceComposition {
           runtimeReference.runtime?.terminalContextProviderSnapshot()
             ?? TerminalContextProviderStore().snapshot()
         },
-        nvimLifecycle: nvimLifecycle,
-        tmuxLifecycle: tmuxLifecycle,
+        contextPreflight: { context in
+          guard let runtime = runtimeReference.runtime else { return context }
+          return await runtime.contextForCwdSensitiveAction(from: context)
+        },
         factory: inputs.tools.localControlEndpointFactory
       )
     )
@@ -194,108 +183,6 @@ extension RuntimePersistenceComposition {
       launchMode: persistence.workspaceLaunchState.initialTerminalLaunchMode
     )
     return endpoint
-  }
-
-  private static func makeNvimLifecycle(
-    runtimeReference: RuntimeReference
-  ) -> LocalControlNvimProviderLifecycle {
-    LocalControlNvimProviderLifecycle(
-      tmuxIdentityValidator: LocalControlNvimTmuxIdentityValidator(
-        currentRoute: { paneID in
-          runtimeReference.runtime?.tmuxIdentityHint(for: paneID)
-        },
-        paneValidationFailure: { identity, paneID in
-          guard let runtime = runtimeReference.runtime else {
-            return .paneMissing
-          }
-          return await runtime.nvimTmuxPaneValidationFailure(identity, for: paneID)
-        }
-      ),
-      register: { provider, paneID in
-        runtimeReference.runtime?.recordNvimRegistration(provider, for: paneID) ?? false
-      },
-      update: { provider, paneID in
-        runtimeReference.runtime?.recordNvimUpdate(provider, for: paneID) ?? false
-      },
-      heartbeat: {
-        surfaceIdentity, instanceID, lastSeenAt, staleAfter, receivedAt, paneID in
-        runtimeReference.runtime?.recordNvimHeartbeat(
-          surfaceIdentity: surfaceIdentity,
-          instanceID: instanceID,
-          lastSeenAt: lastSeenAt,
-          staleAfter: staleAfter,
-          receivedAt: receivedAt,
-          for: paneID
-        ) ?? false
-      },
-      unregister: { surfaceIdentity, instanceID, paneID in
-        runtimeReference.runtime?.unregisterNvimProvider(
-          surfaceIdentity: surfaceIdentity,
-          instanceID: instanceID,
-          for: paneID
-        )
-          ?? false
-      },
-      provider: { surfaceIdentity, paneID in
-        runtimeReference.runtime?.nvimProvider(surfaceIdentity: surfaceIdentity, for: paneID)
-          ?? NvimTerminalContextProviderSnapshot()
-      },
-      activeProvider: { paneID in
-        runtimeReference.runtime?.terminalContextProviderSnapshot().nvimProvider(for: paneID)
-          ?? NvimTerminalContextProviderSnapshot()
-      },
-      surfaceIdentities: { paneID in
-        runtimeReference.runtime?.nvimSurfaceIdentities(for: paneID) ?? []
-      }
-    )
-  }
-
-  private static func makeTmuxLifecycle(
-    runtimeReference: RuntimeReference
-  ) -> LocalControlTmuxIdentityLifecycle {
-    var lifecycle = LocalControlTmuxIdentityLifecycle(
-      register: { hint, instanceID in
-        guard let runtime = runtimeReference.runtime else {
-          return .instanceMismatch
-        }
-        let result = runtime.recordTmuxIdentityHintResult(hint, instanceID: instanceID)
-        if result.isAccepted {
-          runtime.scheduleTmuxContextRefreshIfNeeded(for: hint.paneContentID)
-        }
-        return result
-      },
-      update: { hint, instanceID in
-        guard let runtime = runtimeReference.runtime else {
-          return .instanceMismatch
-        }
-        let result = runtime.updateTmuxIdentityHintResult(hint, instanceID: instanceID)
-        if result.isAccepted {
-          runtime.scheduleTmuxContextRefreshIfNeeded(for: hint.paneContentID)
-        }
-        return result
-      },
-      heartbeat: { instanceID, observedAt, paneID in
-        runtimeReference.runtime?.refreshTmuxIdentityHint(
-          instanceID: instanceID,
-          observedAt: observedAt,
-          for: paneID
-        ) ?? false
-      },
-      unregister: { instanceID, paneID in
-        runtimeReference.runtime?.unregisterTmuxIdentityHint(instanceID: instanceID, for: paneID)
-          ?? false
-      },
-      identityHint: { paneID in
-        runtimeReference.runtime?.tmuxIdentityHint(for: paneID)
-      }
-    )
-    lifecycle.contextPreflight = { context in
-      guard let runtime = runtimeReference.runtime else {
-        return context
-      }
-      return await runtime.contextForCwdSensitiveAction(from: context)
-    }
-    return lifecycle
   }
 
   private static func startEndpoint(
@@ -313,8 +200,7 @@ extension RuntimePersistenceComposition {
         inputs.runtimeTraceRecorder,
         inputs.postDispatchObserver,
         inputs.terminalContextProviders,
-        inputs.nvimLifecycle,
-        inputs.tmuxLifecycle
+        inputs.contextPreflight
       )
       span.finish(
         status: .succeeded,

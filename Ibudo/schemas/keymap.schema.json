@@ -5388,55 +5388,6 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "tool.nvim.add_comment"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-                              "comment_id" : {
-                                "type" : "string"
-                              },
-                              "comment_text" : {
-                                "type" : "string"
-                              },
-                              "end_line" : {
-                                "type" : "number"
-                              },
-                              "path" : {
-                                "type" : "string"
-                              },
-                              "selected_text" : {
-                                "type" : "string"
-                              },
-                              "start_line" : {
-                                "type" : "number"
-                              }
-                            },
-                            "required" : [
-                              "comment_id",
-                              "comment_text",
-                              "end_line",
-                              "path",
-                              "selected_text",
-                              "start_line"
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
                             "const" : "tool.nvim.open_file"
                           }
                         ],
@@ -5576,102 +5527,6 @@
                             },
                             "required" : [
                               "registration_id"
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "tool.tmux.select_pane"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-                              "pane_id" : {
-                                "type" : "string"
-                              },
-                              "tmux_pane_id" : {
-                                "type" : "string"
-                              }
-                            },
-                            "required" : [
-                              "tmux_pane_id"
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "tool.tmux.select_session"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-                              "pane_id" : {
-                                "type" : "string"
-                              },
-                              "tmux_session_id" : {
-                                "type" : "string"
-                              }
-                            },
-                            "required" : [
-                              "tmux_session_id"
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "tool.tmux.select_window"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-                              "pane_id" : {
-                                "type" : "string"
-                              },
-                              "tmux_window_id" : {
-                                "type" : "string"
-                              }
-                            },
-                            "required" : [
-                              "tmux_window_id"
                             ],
                             "type" : "object"
                           }
@@ -7137,10 +6992,6 @@
                           "description" : "Reload Terminal Config"
                         },
                         {
-                          "const" : "tool.nvim.add_comment",
-                          "description" : "Add Source Comment from nvim"
-                        },
-                        {
                           "const" : "tool.nvim.open_file",
                           "description" : "Open File in nvim"
                         },
@@ -7155,18 +7006,6 @@
                         {
                           "const" : "tool.remote.tmux.select",
                           "description" : "Switch Remote Tmux Target"
-                        },
-                        {
-                          "const" : "tool.tmux.select_pane",
-                          "description" : "Switch Tmux Pane"
-                        },
-                        {
-                          "const" : "tool.tmux.select_session",
-                          "description" : "Switch Tmux Session"
-                        },
-                        {
-                          "const" : "tool.tmux.select_window",
-                          "description" : "Switch Tmux Window"
                         },
                         {
                           "const" : "transfer.cancel",

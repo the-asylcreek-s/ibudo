@@ -464,7 +464,7 @@ private final class SSHProfilesAcceptanceHarness {
       workspaceTabIDGenerator: .deterministic(prefix: "ssh-profiles-privacy-tab"),
       defaultTerminalCWD: "/tmp/ibudo-ssh-profiles-privacy",
       workspaceIDGenerator: .deterministic(prefix: "ssh-profiles-privacy-workspace"),
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     await profileRuntime.waitForPendingLoadForTesting()
     let context = runtime.currentActionContext(focusedWindowID: "ssh-profiles-privacy-window")

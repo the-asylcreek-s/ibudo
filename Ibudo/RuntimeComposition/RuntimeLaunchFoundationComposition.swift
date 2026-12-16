@@ -200,12 +200,6 @@ enum RuntimeLaunchFoundationComposition {
               return context
             }
             return await runtime.contextForCwdSensitiveAction(from: context)
-          },
-          cwdSensitiveWorkStarted: {
-            runtimeReference.runtime?.beginCwdSensitiveTmuxWork()
-          },
-          cwdSensitiveWorkFinished: {
-            runtimeReference.runtime?.finishCwdSensitiveTmuxWork()
           }
         )
       )

@@ -278,7 +278,6 @@ final class IbudoRuntime {
   let workspaceRenameIntent = WorkspaceRenameIntentState()
   let focusTransitionCoordinator: FocusTransitionCoordinator
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
-  let nvimRPCClient: any NvimRPCClient
   let postDispatchObserver: ActionPostDispatchObserver?
   let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
@@ -367,7 +366,6 @@ final class IbudoRuntime {
     commandPaletteController: CommandPaletteController,
     focusTransitionCoordinator: FocusTransitionCoordinator,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
-    nvimRPCClient: any NvimRPCClient,
     postDispatchObserver: ActionPostDispatchObserver?,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
@@ -375,13 +373,7 @@ final class IbudoRuntime {
     paneKeyboardFocusState: PaneKeyboardFocusState,
     pendingBrowserWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
     browserAddressFocusRegistry: BrowserAddressFieldFocusRegistry,
-    tmuxIdentityRegistry: TmuxIdentityRegistry = TmuxIdentityRegistry(),
-    tmuxContextProvider: TmuxContextProvider = TmuxContextProvider(),
-    tmuxNow: @escaping @MainActor @Sendable () -> Date = { Date() },
-    tmuxProviderRefreshWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
-      semaphore, timeout in
-      semaphore.wait(timeout: .now() + timeout) == .success
-    },
+    now: @escaping @MainActor @Sendable () -> Date = { Date() },
     refreshSSHProfileSnapshot: @escaping @MainActor () -> Void,
     refreshSSHProfilePaneSnapshot: @escaping @MainActor () -> Void
   ) {
@@ -436,7 +428,6 @@ final class IbudoRuntime {
     self.commandPaletteController = commandPaletteController
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
-    self.nvimRPCClient = nvimRPCClient
     self.postDispatchObserver = postDispatchObserver
     self.workspaceTabMutationObserver = workspaceTabMutationObserver
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
@@ -497,12 +488,11 @@ final class IbudoRuntime {
       workspacePaneRuntimeCoordinator: workspacePaneRuntimeCoordinator,
       gitRuntimeCoordinator: gitRuntimeCoordinator,
       runtimeTraceRecorder: runtimeTraceRecorder, localPortDiscoveryStore: localPortDiscoveryStore,
-      commandPaletteController: commandPaletteController, nvimRPCClient: nvimRPCClient,
+      commandPaletteController: commandPaletteController,
       localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore,
       terminalContextProviderStore: terminalContextProviderStore,
-      tmuxIdentityRegistry: tmuxIdentityRegistry, tmuxContextProvider: tmuxContextProvider,
       terminalMetadataCoordinator: terminalMetadataCoordinator,
-      tmuxNow: tmuxNow, tmuxProviderRefreshWait: tmuxProviderRefreshWait,
+      now: now,
       focusPane: terminalReference.focusPane,
       scheduleFileTreeReconcile: terminalReference.scheduleFileTreeReconcile,
       scheduleGitFocusedRepoReconcile: terminalReference.scheduleGitFocusedRepoReconcile,
@@ -630,7 +620,6 @@ extension IbudoRuntime {
   }
 
   func reconcileFileTreeRuntimes() async {
-    await terminalToolRuntimeCoordinator.preparePanelContext()
     await filesRuntimeCoordinator.reconcileFileTreeRuntimes(
       currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
       paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
@@ -699,7 +688,6 @@ extension IbudoRuntime {
     scheduleFilePreviewRuntimeReconcile()
     Task { @MainActor [weak self] in
       guard let self else { return }
-      await terminalToolRuntimeCoordinator.preparePanelContext()
       filesRuntimeCoordinator.scheduleFileTreeRuntimeReconcile(
         currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
         paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
@@ -709,7 +697,6 @@ extension IbudoRuntime {
 
   func reconcileGitFocusedRepoRuntime() async {
     diffRuntimeCoordinator.reconcileCommentSources()
-    await terminalToolRuntimeCoordinator.preparePanelContext()
     diffRuntimeCoordinator.reconcileCommentSources()
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()

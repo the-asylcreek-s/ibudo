@@ -118,6 +118,34 @@ import Testing
     )
   }
 
+  @Test func installedFileTheBundleNoLongerShipsIsRemovedEvenWithoutOtherChanges() throws {
+    let fixture = try LocalToolIntegrationFixture()
+    try fixture.writeBundledFile(
+      integration: .nvim,
+      relativePath: "plugin/ibudo.lua",
+      contents: "same",
+      executable: false
+    )
+    let installer = fixture.installer(channel: .release)
+    #expect(try installer.install(.nvim) == .installed)
+    try fixture.writeInstalledFile(
+      channel: .release,
+      integration: .nvim,
+      relativePath: "lua/ibudo/recovery.lua",
+      contents: "old"
+    )
+
+    #expect(try installer.install(.nvim) == .installed)
+    #expect(
+      !fixture.installedFileExists(
+        channel: .release,
+        integration: .nvim,
+        relativePath: "lua/ibudo/recovery.lua"
+      )
+    )
+    #expect(try installer.install(.nvim) == .unchanged)
+  }
+
   @Test func executablePermissionChangeTriggersReplacement() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.writeBundledFile(

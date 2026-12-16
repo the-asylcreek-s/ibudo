@@ -64,9 +64,6 @@ public enum LocalControlActionAllowlist {
     "servers.turn_on",
     "servers.turn_off",
     "diagnostics.copy_action_context",
-    "tool.nvim.open_file",
-    "tool.nvim.open_file_in_ibudo",
-    "tool.nvim.add_comment",
     "workspace.create",
     "workspace.next",
     "workspace.previous",
@@ -114,14 +111,6 @@ public enum LocalControlActionAllowlist {
     .sshImportPreview,
     .transferStatus,
     .settingsGet,
-    .nvimRegister,
-    .nvimUpdate,
-    .nvimHeartbeat,
-    .nvimUnregister,
-    .tmuxRegister,
-    .tmuxUpdate,
-    .tmuxHeartbeat,
-    .tmuxUnregister,
   ]
 
   public static let endpointCapabilityStrings: [String] =
