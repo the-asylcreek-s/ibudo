@@ -158,7 +158,8 @@ public enum PaletteScopes {
   }
 
   public static func isTmuxRow(_ row: RootSearchRow) -> Bool {
-    row.primaryAction.actionID == RemoteToolActions.selectTmux
+    guard let id = row.primaryAction.actionID else { return false }
+    return id.rawValue.hasPrefix("tool.tmux.") || id == RemoteToolActions.selectTmux
   }
 
   public static func scope(id: String) -> PaletteScope? {
