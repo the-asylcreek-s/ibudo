@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -533,4 +534,28 @@ func TestNvimInATmuxPaneRegistersWithItsPane(t *testing.T) {
 	if got := len(s.Current().Registrations); got != 1 {
 		t.Fatalf("%d registrations, want only the tmux client", got)
 	}
+}
+
+// A freshly started Neovim takes the screen before its server listens, so the first attempt can
+// find no socket; the discoverer tries again shortly instead of waiting for the next edge.
+func TestAttachRetriesWhileTheServerIsNotListeningYet(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	e := l.startNvim(t, "a.txt")
+	s := newService(t)
+	sys := realSystem()
+	var misses atomic.Int32
+	sockets := sys.sockets
+	sys.sockets = func(pid int) ([]string, error) {
+		if misses.Add(1) <= 2 {
+			return nil, nil // not listening yet
+		}
+		return sockets(pid)
+	}
+	sys.glob = func(string) ([]string, error) { return nil, nil }
+	d := newDiscoverer(s, sys)
+	d.retryDelays = []time.Duration{5 * time.Millisecond, 5 * time.Millisecond, 5 * time.Millisecond}
+	go d.run()
+	d.Foreground(identityOf(t, e.leader))
+	waitRegistration(t, s, "the registration after retries", hasBuffers(l.file("a.txt")))
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"ibudo-remote/foreground"
 	"ibudo-remote/internal/remotetool"
@@ -27,12 +28,20 @@ type Discoverer struct {
 	kick       chan struct{} // capacity 1: inputs changed, resolve again
 	done       chan struct{}
 
-	mu     sync.Mutex // guards the fields below
-	closed bool
-	direct foreground.Identity
-	tmux   *remotetool.TmuxPane
-	cur    *editor
+	// retryDelays space the attempts to attach an editor that is in front but not reachable
+	// yet: a freshly started Neovim's UI takes the screen before its server listens.
+	retryDelays []time.Duration
+
+	mu      sync.Mutex // guards the fields below
+	closed  bool
+	direct  foreground.Identity
+	tmux    *remotetool.TmuxPane
+	cur     *editor
+	retry   target // the editor the pending retries are for
+	retries int
 }
+
+var defaultRetryDelays = []time.Duration{100 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second}
 
 // New returns a discoverer that registers on s and stops when s closes. It also listens for
 // the tmux client's active pane, so s should have a tmux discoverer too.
@@ -44,7 +53,7 @@ func New(s *remotetool.Service) foreground.Discoverer {
 
 // newDiscoverer leaves run to the caller, so a test can reconcile by hand.
 func newDiscoverer(s *remotetool.Service, sys system) *Discoverer {
-	d := &Discoverer{s: s, sys: sys, instance: token(), kick: make(chan struct{}, 1), done: make(chan struct{})}
+	d := &Discoverer{s: s, sys: sys, instance: token(), retryDelays: defaultRetryDelays, kick: make(chan struct{}, 1), done: make(chan struct{})}
 	s.OnClose(d.close)
 	s.OnTmuxPane(d.tmuxPane)
 	return d
@@ -121,6 +130,7 @@ func (d *Discoverer) reconcile() {
 	}
 	e := d.attach(want)
 	if e == nil {
+		d.retryLater(want)
 		return
 	}
 	d.mu.Lock()
@@ -134,6 +144,22 @@ func (d *Discoverer) reconcile() {
 	if e.stopped() { // it went away before it was recorded
 		e.release()
 	}
+}
+
+// retryLater tries want again after the next delay, until the delays run out. Retries are
+// counted per editor, so a new editor in front starts afresh; a pane with no editor in front
+// never wakes up.
+func (d *Discoverer) retryLater(want target) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.retry != want {
+		d.retry, d.retries = want, 0
+	}
+	if d.closed || d.retries >= len(d.retryDelays) {
+		return
+	}
+	time.AfterFunc(d.retryDelays[d.retries], d.poke)
+	d.retries++
 }
 
 func token() string {
