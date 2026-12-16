@@ -41,12 +41,17 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       sections, snapshot: searchSources.branches, context: captured, availability: owner.availability)
     let noted = addingFileSearchNote(
       to: materialized, query: query, status: files?.status, rootPath: files?.rootLabel)
+    return noted + [sshUnavailableSection(owner: owner, captured: captured, query: query)].compactMap { $0 }
+  }
+
+  /// An SSH terminal without a folder cannot search files; every publication says so.
+  private func sshUnavailableSection(
+    owner: any CommandPaletteOwner, captured: ActionContextSnapshot, query: RootSearchQuery
+  ) -> RootSearchSection? {
     guard !query.normalized.isEmpty, scopeSearchesFiles, owner.searchesSSHFiles(in: captured),
       owner.sshFolder(in: captured) == nil
-    else { return noted }
-    return noted + [
-      RootSearchSection(title: "Files", rows: [], note: SSHPaletteFileSource.unavailableNote)
-    ]
+    else { return nil }
+    return RootSearchSection(title: "Files", rows: [], note: SSHPaletteFileSource.unavailableNote)
   }
 
   /// Typing can only wait on a file search; branch rows come from the last git phase.
@@ -128,7 +133,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let branchCache = run.branchCache
     let preparationCount = branchCache.preparationCount
     var finalSections: [RootSearchSection] = []
-    var remoteFileSection: RootSearchSection?
+    var remoteFileSection = sshUnavailableSection(owner: owner, captured: captured, query: query)
     // The git phase keeps the previous file rows, so it keeps their index note too.
     var fileSnapshot = fileTabID.flatMap(owner.currentFiles)
     // The palette searches again when the index moves; a search without a session gets no retry.
