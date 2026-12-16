@@ -440,6 +440,18 @@ struct IbudoApp: App {
       let onWindowResolved: (NSWindow) -> Void = { window in
         launch.workspaceWindow = window
         runtime?.focusTransitionCoordinator.bindMainWindow(window)
+        if let runtime {
+          runtime.sheetFocusRestorer = SheetFocusRestorer(
+            window: window, coordinator: runtime.focusTransitionCoordinator,
+            actionContext: { [weak runtime] in
+              runtime?.activeActionContext(focusedWindowID: "main-window") ?? ActionContextSnapshot()
+            },
+            focusForwardedWorkspace: { [weak runtime, weak window] in
+              guard let runtime, runtime.remoteServers.activeGraph != nil else { return false }
+              runtime.focusActiveWorkspace(in: window)
+              return true
+            })
+        }
         runtime?.terminalRuntimeRegistry.bindMainWindow(window)
         runtime?.bindBrowserMainWindow(window)
         window.title = WindowAppearancePlan.default.title

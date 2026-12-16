@@ -520,7 +520,12 @@ struct AppShellView: View {
           .onChange(of: workspaceTabStripModel().selectedTabID) { _, _ in
             syncRightSidebarPresentationForSelectedTab()
           }
-          .onChange(of: rightSidebarState()) { _, _ in
+          .onChange(of: rightSidebarState()) { old, new in
+            rightSidebarFocusRestorer.restorePaneFocusAfterModeSwap(
+              from: old, to: new,
+              sidebarOwnsKeyboard: rightSidebarSplitController.sidebarContentOwnsKeyboardFocus,
+              context: sidebarActionContext(),
+              commandPaletteIsOpen: commandPaletteController?.isOpen == true)
             recordRightSidebarPresentation(isRightSidebarPresented)
           }
       }

@@ -97,7 +97,11 @@ final class BrowserAddressFieldFocusRegistry {
       pendingFocus = (paneID, intendedWindowID)
       return generations[paneID] == nil ? .missing : .stale
     }
-    guard matches(window, intendedWindowID: intendedWindowID) else { return .stale }
+    // Like terminal focus, no intended window means the window the field is in. Openers that
+    // focus a new pane by tab, such as New Browser Pane, carry no window ID.
+    guard intendedWindowID == nil || matches(window, intendedWindowID: intendedWindowID) else {
+      return .stale
+    }
     let accepted = window.firstResponder === field || window.makeFirstResponder(field)
     guard accepted, represents(field, responder: window.firstResponder) else {
       return .rejected

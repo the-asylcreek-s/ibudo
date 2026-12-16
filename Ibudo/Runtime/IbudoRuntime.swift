@@ -42,6 +42,7 @@ final class IbudoRuntime {
   var settingsConfiguration: AppConfigurationOwner?
   var paneAlertNotifier: PaneAlertNotifier?
   var settingsWindowController: SettingsWindowController?
+  var sheetFocusRestorer: SheetFocusRestorer?
   var usageReportSource: UsageReportSource?
   var remoteServers: RemoteServersRuntime {
     didSet {

@@ -212,6 +212,40 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
     XCTAssertEqual(fallbackRequests.first?.payload["pane_id"], .string("current-pane"))
   }
 
+  func testModeSwapRestoresPaneOnlyWhenTheRemovedPanelHeldTheKeyboard() {
+    var focused: [PaneContentID] = []
+    let restorer = AppShellRightSidebarFocusRestorer(
+      focusTransitionCoordinator: FocusTransitionCoordinator(dispatchPaneFocus: { paneID, _ in
+        focused.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }),
+      dispatchWorkspaceTabAction: { _ in
+        XCTFail("Unexpected fallback dispatch")
+        return .unavailable(ActionUnavailable(reason: "unexpected", diagnosticCode: "unexpected"))
+      })
+    let files = RightSidebarPresentationState(activeMode: .files, isVisible: true)
+    let git = RightSidebarPresentationState(activeMode: .git, isVisible: true)
+    let hidden = RightSidebarPresentationState(activeMode: .files, isVisible: false)
+    let context = Self.context(tabID: "tab-1", paneID: "pane-1")
+    func swap(
+      _ old: RightSidebarPresentationState, _ new: RightSidebarPresentationState,
+      ownsKeyboard: Bool = true, paletteOpen: Bool = false
+    ) {
+      restorer.restorePaneFocusAfterModeSwap(
+        from: old, to: new, sidebarOwnsKeyboard: ownsKeyboard, context: context,
+        commandPaletteIsOpen: paletteOpen)
+    }
+
+    swap(files, git, ownsKeyboard: false)
+    swap(files, git, paletteOpen: true)
+    swap(hidden, git)
+    swap(files, hidden)
+    XCTAssertEqual(focused, [])
+
+    swap(files, git)
+    XCTAssertEqual(focused, ["pane-1"])
+  }
+
   private static func context(tabID: WorkspaceTabID, paneID: PaneContentID)
     -> ActionContextSnapshot
   {

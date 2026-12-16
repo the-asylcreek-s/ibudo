@@ -1,3 +1,4 @@
+import AppKit
 import IbudoCommands
 import IbudoCore
 import XCTest
@@ -254,5 +255,68 @@ extension CommandPaletteControllerTests {
         contextGeneration: generation
       )
     )
+  }
+
+  func testDispatchReleasesPaletteKeyboardBeforeTheActionFocusesItsTarget() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let field = CommandPaletteNSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+    window.contentView?.addSubview(field)
+    XCTAssertTrue(window.makeFirstResponder(field))
+    var responderDuringDispatch: NSResponder?
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "SSH", rows: [Self.row()])] },
+      dispatch: { request, _ in
+        responderDuringDispatch = window.firstResponder
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      currentFocusWindow: { window },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.runSelected()
+
+    XCTAssertTrue(responderDuringDispatch === window)
+  }
+
+  func testRefusedDispatchReopensPaletteAskingForTheKeyboardBack() {
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "SSH", rows: [Self.row()])] },
+      dispatch: { _, _ in
+        .unavailable(ActionUnavailable(reason: "Busy", diagnosticCode: "busy"))
+      },
+      recordUsage: { _ in }
+    )
+    controller.open(context: ActionContextSnapshot())
+    let token = controller.parentSearchFocusRequestToken
+
+    controller.runSelected()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertGreaterThan(controller.parentSearchFocusRequestToken, token)
+  }
+
+  func testCloseLeavesAnotherFieldsKeyboardAlone() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+    window.contentView?.addSubview(field)
+    XCTAssertTrue(window.makeFirstResponder(field))
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      currentFocusWindow: { window },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.close()
+
+    XCTAssertTrue((window.firstResponder as? NSTextView)?.delegate === field)
   }
 }

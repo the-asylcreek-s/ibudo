@@ -9,6 +9,10 @@ final class AppShellRightSidebarSplitController {
     container?.leadingContentOwnsKeyboardFocus == true
   }
 
+  var sidebarContentOwnsKeyboardFocus: Bool {
+    container?.sidebarContentOwnsKeyboardFocus == true
+  }
+
   @discardableResult
   func collapseSidebar() -> Bool {
     guard let container else { return false }
@@ -25,6 +29,7 @@ final class AppShellRightSidebarSplitController {
 @MainActor
 private protocol AppShellRightSidebarCollapsing: AnyObject {
   var leadingContentOwnsKeyboardFocus: Bool { get }
+  var sidebarContentOwnsKeyboardFocus: Bool { get }
   func collapseSidebar() -> Bool
   func restoreSidebar() -> Bool
 }
@@ -170,14 +175,17 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
 
     var isAnimatingDivider: Bool { dividerAnimator.isRunning }
 
-    var leadingContentOwnsKeyboardFocus: Bool {
+    var leadingContentOwnsKeyboardFocus: Bool { ownsKeyboardFocus(leadingHost) }
+    var sidebarContentOwnsKeyboardFocus: Bool { ownsKeyboardFocus(sidebarHost) }
+
+    private func ownsKeyboardFocus(_ host: NSView) -> Bool {
       guard let responder = window?.firstResponder else { return false }
       if let editor = responder as? NSTextView, editor.isFieldEditor,
         let control = editor.delegate as? NSView
       {
-        return control.isDescendant(of: leadingHost)
+        return control.isDescendant(of: host)
       }
-      return (responder as? NSView)?.isDescendant(of: leadingHost) == true
+      return (responder as? NSView)?.isDescendant(of: host) == true
     }
 
     init(leading: Leading, sidebar: Sidebar) {

@@ -443,4 +443,32 @@ extension FocusTransitionCoordinatorTests {
     _ = route(context)
     XCTAssertGreaterThan(presented.count, afterClaim)
   }
+
+  func testRestoreFallsBackToTheTabsCurrentPaneWhenTheCapturedPaneClosed() throws {
+    let survivor = PaneActionContext(id: "pane-2", index: 0, kind: .terminal, title: "Survivor")
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        guard paneID == survivor.id else {
+          return .unavailable(
+            ActionUnavailable(reason: "Closed", diagnosticCode: "pane_focus_target_missing"))
+        }
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      currentActionContext: { _ in
+        Self.context(
+          tabID: "tab-1", keyboardOwnerPane: nil, selectedPane: survivor,
+          deliveryTargetPane: survivor, lastTerminalLikePane: TerminalLikeActionContext(id: "pane-2"))
+      }
+    )
+    let handle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette, window: nil,
+      actionContext: Self.context(focusedPaneKind: .terminal), reason: .commandPaletteOpened)
+
+    let result = coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteActionCompleted)
+
+    XCTAssertTrue(result)
+    XCTAssertEqual(focusedPaneIDs, ["pane-1", "pane-2"])
+  }
 }
