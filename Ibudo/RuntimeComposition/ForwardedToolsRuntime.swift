@@ -379,10 +379,20 @@ final class ForwardedToolsRuntime {
     }
   }
 
+  /// True once the tools changed; false when the wait failed. A timeout reports the unchanged
+  /// revision, so it waits again without a read.
   private func waitForToolsChange(_ wake: ToolsWake) async -> Bool {
     guard let client = serviceClient else { return false }
-    return (try? await client.waitForChanges(
-      after: wake.cursor, domains: [.tools], toolsAfter: wake.revision)) != nil
+    var wake = wake
+    while !Task.isCancelled {
+      guard
+        let reply = try? await client.waitForToolsChange(
+          after: wake.cursor, toolsAfter: wake.revision)
+      else { return false }
+      if reply.toolsRevision != wake.revision { return true }
+      wake = ToolsWake(cursor: reply.cursor, revision: wake.revision)
+    }
+    return false
   }
 
   private var toolsDomainAdvertised: Bool {

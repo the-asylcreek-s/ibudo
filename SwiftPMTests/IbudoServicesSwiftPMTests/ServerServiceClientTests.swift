@@ -96,14 +96,19 @@ final class ServerServiceClientTests: XCTestCase {
   func testToolsWaitCarriesTheToolsRevisionAndOtherWaitsOmitIt() async throws {
     let cursor = ServerChangeCursor(
       identity: ServerIdentity(serverID: "installation", epoch: "process"), revision: 3)
-    _ = try await ServerServiceClient(
+    let reply = try await ServerServiceClient(
       transport: Stub(
         inspectWaitPayload: { payload in
           XCTAssertEqual(payload["domains"] as? [String], ["tools"])
           XCTAssertEqual(payload["toolsAfter"] as? UInt64, 7)
         },
-        change: { $0["result"] = [:] })
-    ).waitForChanges(after: cursor, domains: [.tools], toolsAfter: 7)
+        change: { $0["result"] = ["toolsRevision": 7] })
+    ).waitForToolsChange(after: cursor, toolsAfter: 7)
+    XCTAssertEqual(reply.toolsRevision, 7)
+    let oldServer = try await ServerServiceClient(
+      transport: Stub(change: { $0["result"] = [:] })
+    ).waitForToolsChange(after: cursor, toolsAfter: 7)
+    XCTAssertNil(oldServer.toolsRevision, "A server that does not report it leaves the caller to read")
     _ = try await ServerServiceClient(
       transport: Stub(
         inspectWaitPayload: { XCTAssertNil($0["toolsAfter"]) }, change: { $0["result"] = [:] })

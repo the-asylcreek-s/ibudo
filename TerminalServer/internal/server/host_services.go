@@ -24,7 +24,7 @@ import (
 	"ibudo-terminal-server/internal/trace"
 )
 
-var changesWaitTimeout = 25 * time.Second
+const changesWaitTimeout = 25 * time.Second
 
 type hostServices struct {
 	terminalPolicyPath string
@@ -60,6 +60,7 @@ type hostServices struct {
 	sshLedgerReconcilePending bool          // guarded by sessionMu after startup
 	remoteServers             *remoteservers.Registry
 	newSessionID              func() (string, error)
+	waitTimeout               time.Duration // changes.wait limit; zero means changesWaitTimeout. Tests set it.
 }
 
 func (h *hostServices) userHomeDir() (string, error) {
@@ -506,7 +507,11 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			return fail("stale_cursor", "Refresh after an invalid revision cursor.")
 		}
 		if !relevant {
-			timer := time.NewTimer(changesWaitTimeout)
+			timeout := h.waitTimeout
+			if timeout == 0 {
+				timeout = changesWaitTimeout
+			}
+			timer := time.NewTimer(timeout)
 			defer timer.Stop()
 		wait:
 			for !relevant {
@@ -533,6 +538,13 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			response.Revision = after
 		}
 		result = struct{}{}
+		if payload.ToolsAfter != nil {
+			// A timeout and a tools wake both leave the host revision alone; the tools revision
+			// tells the client which one it got.
+			result = struct {
+				ToolsRevision uint64 `json:"toolsRevision"`
+			}{h.currentToolsRevision()}
+		}
 	default:
 		reader := github.ReaderFor(h.git)
 		if reader == nil || !slices.Contains(github.ReadMethods, req.Method) {

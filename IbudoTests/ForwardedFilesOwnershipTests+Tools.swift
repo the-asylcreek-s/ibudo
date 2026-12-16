@@ -737,18 +737,21 @@ extension ForwardedFilesOwnershipTests {
   func testForwardedToolsReadOnceThenOnlyOnAToolsChange() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))])
+    // The server's wait timeout reports an unchanged revision; it is not a reason to read again.
+    let timeouts = 3
+    await owner.timeOutToolsWaits(timeouts)
     let (local, graph) = try await makeRuntime(
       owner: owner,
       methods: ["tools.read", "tools.action", "changes.wait"],
       changeDomains: ["tools"])
 
-    // The first read is done once its `changes.wait` is pending.
+    // The first read is done once its `changes.wait` is pending, after the timed-out waits.
     for _ in 0..<400 {
-      if await owner.toolsWaitCount >= 1 { break }
+      if await owner.toolsWaitCount > timeouts { break }
       try await Task.sleep(for: .milliseconds(5))
     }
     let initialWaits = await owner.toolsWaitCount
-    XCTAssertGreaterThanOrEqual(initialWaits, 1, "Expected ForwardedToolsRuntime to subscribe via changes.wait")
+    XCTAssertGreaterThan(initialWaits, timeouts, "Expected ForwardedToolsRuntime to wait again after each timeout")
     func toolReads() async -> Int { await owner.toolRequests.filter { $0 == "tools.read" }.count }
     let readsWhileIdle = await toolReads()
     XCTAssertEqual(readsWhileIdle, 1)

@@ -146,18 +146,33 @@ public struct ServerServiceClient: Sendable {
     return server.info.largeFileChunks == true
   }
 
-  /// `toolsAfter` is the `toolsRevision` of the caller's last `tools.read`. The `tools` domain wakes
-  /// on it without moving the host revision.
   public func waitForChanges(
-    after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil,
-    toolsAfter: UInt64? = nil
+    after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil
   ) async throws -> ServerChangeCursor {
+    try await wait(after: cursor, domains: domains, toolsAfter: nil, returning: Empty.self).cursor
+  }
+
+  /// Waits for a `tools` change. `toolsAfter` is the `toolsRevision` of the caller's last
+  /// `tools.read`. A timeout and a tools change both leave the host revision alone, so the reply's
+  /// `toolsRevision` tells them apart: it equals `toolsAfter` on a timeout. It is nil on a server
+  /// that does not report it.
+  public func waitForToolsChange(
+    after cursor: ServerChangeCursor, toolsAfter: UInt64
+  ) async throws -> (cursor: ServerChangeCursor, toolsRevision: UInt64?) {
+    let response = try await wait(
+      after: cursor, domains: [.tools], toolsAfter: toolsAfter, returning: ToolsWaitResult.self)
+    return (response.cursor, response.result?.toolsRevision)
+  }
+
+  private func wait<Result: Decodable>(
+    after cursor: ServerChangeCursor, domains: [ServerChangeDomain]?, toolsAfter: UInt64?,
+    returning: Result.Type
+  ) async throws -> Response<Result> {
     do {
-      let response: Response<Empty> = try await call(
+      return try await call(
         method: "changes.wait", identity: cursor.identity,
-        payload: Wait(after: cursor.revision, domains: domains, toolsAfter: toolsAfter), timeout: 30,
-        minimumRevision: cursor.revision)
-      return response.cursor
+        payload: Wait(after: cursor.revision, domains: domains, toolsAfter: toolsAfter),
+        timeout: 30, minimumRevision: cursor.revision)
     } catch is RejectedOwnerEpoch {
       throw ServerServiceError.staleIdentity
     }
@@ -319,6 +334,7 @@ public struct ServerServiceClient: Sendable {
   }
 
   private struct Empty: Codable {}
+  private struct ToolsWaitResult: Decodable { let toolsRevision: UInt64? }
   private struct Wait: Encodable {
     let after: UInt64
     let domains: [ServerChangeDomain]?
