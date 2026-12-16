@@ -38,15 +38,21 @@ import Testing
       processGeneration: SSHProcessGeneration(managed: resource),
       launchIdentity: try SSHPaneLaunchIdentity(profile: profile), managedResource: resource)
     registry.sshRemoteCapabilityGenerations[pane] = generation
+    registry.sshRemoteCapabilitySnapshots[pane] = try readyCapability(for: pane, generation)
+    return registry
+  }
+
+  private func readyCapability(
+    for pane: PaneContentID, _ generation: SSHCapabilityConnectionGeneration
+  ) throws -> SSHRemoteCapabilitySnapshot {
     let helper = try JSONDecoder().decode(
       ServerSSHHelperSnapshot.self,
       from:
         Data(
           #"{"generation":"helper","sessionID":"session","state":"ready","capabilities":["control","filesystem.transport","remote_tool.ingress"]}"#
             .utf8))
-    registry.sshRemoteCapabilitySnapshots[pane] = SSHRemoteCapabilitySnapshot(
+    return SSHRemoteCapabilitySnapshot(
       ownerHelper: helper, paneContentID: pane, generation: generation)
-    return registry
   }
 
   private let resource = ServerSSHConnectionResource(
@@ -158,6 +164,36 @@ import Testing
     #expect(await gate.reads == 2)
   }
 
+  @MainActor @Test func aPendingReadAfterANewCapabilityGenerationPublishesItsSnapshot() async throws
+  {
+    let pane: PaneContentID = "viewer-pane"
+    let registry = try readyRegistry(for: pane)
+    let bridge = ManagedSSHRemoteToolBridge(resource: resource, sessionID: "session", paneID: pane)
+    let gate = ReadGate(
+      response: ServerSSHToolRead(
+        snapshot: RemoteToolSnapshotEvent(
+          address: bridge.ownerAddress, revision: 1, registrations: [nvim(bridge.ownerAddress)])))
+    registry.bindManagedSSHTools(
+      ManagedSSHRemoteToolOperations(
+        read: { _, _ in await gate.read() },
+        action: { _, _, _ in throw ServerServiceError.unsupported }))
+
+    let first = Task { @MainActor in await registry.refreshManagedSSHTools(for: pane) }
+    let deadline = ContinuousClock.now + .seconds(10)
+    while await gate.reads < 1, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    let newer = SSHCapabilityConnectionGeneration()
+    registry.sshRemoteCapabilityGenerations[pane] = newer
+    registry.sshRemoteCapabilitySnapshots[pane] = try readyCapability(for: pane, newer)
+    await registry.refreshManagedSSHTools(for: pane)
+    await gate.release()
+    await first.value
+
+    #expect(await gate.reads == 2)
+    #expect(registry.remoteToolSnapshots[pane] != nil)
+  }
+
   private func nvim(_ address: RemoteToolSessionAddress) -> RemoteToolRegistration {
     RemoteToolRegistration(
       address: RemoteToolContextAddress(
@@ -169,14 +205,19 @@ import Testing
 
 /// Holds the first read until released; later reads return at once.
 private actor ReadGate {
+  private let response: ServerSSHToolRead
   private(set) var reads = 0
   private var held: CheckedContinuation<Void, Never>?
   private var released = false
 
+  init(response: ServerSSHToolRead = ServerSSHToolRead(snapshot: nil)) {
+    self.response = response
+  }
+
   func read() async -> ServerSSHToolRead {
     reads += 1
     if reads == 1, !released { await withCheckedContinuation { held = $0 } }
-    return ServerSSHToolRead(snapshot: nil)
+    return response
   }
 
   func release() {

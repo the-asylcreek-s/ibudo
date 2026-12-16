@@ -19,7 +19,7 @@ extension TerminalRuntimeRegistry {
       let capability = sshRemoteCapabilitySnapshots[paneID], capability.state == .ready,
       let sessionID = capability.sessionID,
       let operations = managedSSHRemoteTools.operations,
-      let generation = sshRemoteCapabilityGenerations[paneID]
+      sshRemoteCapabilityGenerations[paneID] != nil
     else {
       clearManagedSSHRemoteTools(for: paneID)
       return
@@ -36,12 +36,18 @@ extension TerminalRuntimeRegistry {
     guard let stateID = managedSSHRemoteTools.states[paneID]?.id else { return }
     switch managedSSHRemoteTools.states[paneID]?.refresh {
     case .idle: break
-    case .running: managedSSHRemoteTools.states[paneID]?.refresh = .runningWithPending
+    case .running:
+      managedSSHRemoteTools.states[paneID]?.refresh = .runningWithPending
       return
     case .runningWithPending, nil: return
     }
     managedSSHRemoteTools.states[paneID]?.refresh = .running
     while true {
+      // Read the generation each pass: a pending read may follow a capability that came back newer.
+      guard let generation = sshRemoteCapabilityGenerations[paneID] else {
+        managedSSHRemoteTools.states[paneID]?.refresh = .idle
+        return
+      }
       await readManagedSSHTools(
         operations, resource: resource, sessionID: sessionID, paneID: paneID, stateID: stateID,
         generation: generation)
