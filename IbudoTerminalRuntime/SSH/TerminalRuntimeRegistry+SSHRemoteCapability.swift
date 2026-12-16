@@ -29,6 +29,15 @@ extension TerminalRuntimeRegistry {
     sshRemoteFallbackCWDs[paneContentID]
   }
 
+  /// The directory the helper vouches for: the fallback while a non-reporting shell is in front,
+  /// else the last authenticated report. Matches `SSHTerminalPaneContext.trustedReportedRemoteCWD`.
+  public func sshTrustedRemoteCWD(for paneContentID: PaneContentID) -> RemoteLocation? {
+    if let fallback = sshRemoteFallbackCWDs[paneContentID], fallback.trust == .reported {
+      return fallback
+    }
+    return sshRemoteCWDSnapshots[paneContentID]?.location
+  }
+
   internal func endSSHRemoteCapability(for paneContentID: PaneContentID) {
     if sshRemoteCapabilityGenerations[paneContentID] != nil {
       recordRemoteToolDiagnosticTrace(

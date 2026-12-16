@@ -96,9 +96,11 @@ struct TerminalRuntimeRegistrySSHCapabilityLifecycleTests {
     fallbacks.removeAll()
     try registry.applyManagedSSH("connected", for: request, helper: helper("/srv/sub"))
     try registry.applyManagedSSH("connected", for: request, helper: helper("/srv/sub"))
+    #expect(registry.sshTrustedRemoteCWD(for: request.paneContentID)?.path == "/srv/sub")
     try registry.applyManagedSSH("connected", for: request, helper: helper(nil))
 
     #expect(fallbacks == ["/srv/sub", nil])
+    #expect(registry.sshTrustedRemoteCWD(for: request.paneContentID) == nil)
   }
 
   @Test func staleCapabilityProjectionCannotReplaceCurrentGeneration() throws {

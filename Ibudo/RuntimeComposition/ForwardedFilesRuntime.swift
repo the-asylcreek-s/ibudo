@@ -300,12 +300,12 @@ final class ForwardedFilesRuntime {
       let capability = graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id),
       capability.state == .ready, let sessionID = capability.sessionID
     else { return nil }
-    let cwd = graph.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: pane.id)
+    let cwd = graph.terminalRuntimeRegistry.sshTrustedRemoteCWD(for: pane.id)
     let resolved = ResolvedTerminalContextSnapshot(
       workspaceID: workspaceID, workspaceTabID: tabID, paneContentID: pane.id,
       paneKind: .sshTerminal, resolvedAt: Date(),
       remoteConnectionGeneration: capability.generation,
-      remoteCapabilitySessionID: sessionID, ssh: .init(remoteCWD: cwd?.location))
+      remoteCapabilitySessionID: sessionID, ssh: .init(remoteCWD: cwd))
     guard let target = SSHPaletteFileSource.target(
       from: resolved, nvim: graph.tools.sshNvimFileRegistration(in: context)),
       (try? graph.terminalRuntimeRegistry.captureRemotePreviewSource(target: target)) != nil
