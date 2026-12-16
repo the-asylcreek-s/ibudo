@@ -198,9 +198,9 @@ func TestHostToolsReadAndOpenNeovim(t *testing.T) {
 	client.send(t, request{Op: "input", Data: []byte(strings.Join(args, " ") + "\r")})
 	observation, register := toolRegistration(t, s, id, "nvim")
 	repeated := readToolState(t, s, id)
-	if observation.State != "available" || observation.Incarnation == "" || observation.ExpiresInMS <= 0 ||
+	if observation.State != "available" || observation.Incarnation == "" ||
 		repeated.Incarnation != observation.Incarnation || repeated.Snapshot == nil || repeated.Snapshot.Revision < observation.Snapshot.Revision {
-		t.Fatalf("read did not preserve incarnation, freshness or revision: %+v, %+v", observation, repeated)
+		t.Fatalf("read did not preserve incarnation or revision: %+v, %+v", observation, repeated)
 	}
 	action := toolAction("tool.nvim.open", register)
 	action.OpenMode = "current_window"
@@ -405,41 +405,26 @@ func TestHostToolContextUpdateDoesNotAdvanceHostRevision(t *testing.T) {
 		t.Fatal("missing owner tool bridge")
 	}
 
-	report := func(request hosttools.Request) []byte {
-		t.Helper()
-		input, err := json.Marshal(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tool-report")
-		helper.Env = append(append(os.Environ(), "HOME="+home), tools.Environment()...)
-		helper.Stdin = bytes.NewReader(input)
-		output, err := helper.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s: %v: %s", request.Method, err, output)
-		}
-		return output
-	}
 	registration := hosttools.Request{
-		Method: "tool.register", ProcessID: attached.PID, RPCPath: "/tmp/ibudo-revision-fixture.sock",
+		ProcessID: attached.PID, RPCPath: "/tmp/ibudo-revision-fixture.sock",
+		Address: hosttools.Address{SessionAddress: tools.Snapshot().Address, ToolKind: "nvim", ToolInstanceID: "revision-fixture", ToolGeneration: 1},
 	}
-	registration.Address.ToolKind = "nvim"
-	registration.Address.ToolInstanceID = "revision-fixture"
-	registration.Address.ToolGeneration = 1
-	var registered hosttools.Registration
-	if err := json.Unmarshal(report(registration), &registered); err != nil {
+	registered, err := tools.Service().RegisterOwned(registration, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 	before := readToolState(t, s, id)
-	if before.Snapshot == nil {
+	if before.Snapshot == nil || before.State != "available" {
 		t.Fatal("tool registration was not visible")
 	}
+	if raw := toolRequest(t, s, "tools.read", map[string]string{"terminalID": id}); bytes.Contains(raw.Result, []byte("expiresInMs")) {
+		t.Fatalf("tools.read still carries a lease: %s", raw.Result)
+	}
 	hostRevision := s.host.currentRevision()
-	update := toolAction("tool.context.update", registered)
 	file := filepath.Join(home, "after.txt")
-	update.Sequence = 1
-	update.CurrentFile = &file
-	report(update)
+	if err := tools.Service().UpdateOwned(registered.RegistrationID, hosttools.Request{CurrentFile: &file}); err != nil {
+		t.Fatal(err)
+	}
 
 	after := readToolState(t, s, id)
 	if after.Snapshot == nil || after.Snapshot.Revision <= before.Snapshot.Revision ||

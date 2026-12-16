@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"time"
 
 	"ibudo-remote/hosttools"
 
@@ -13,7 +12,6 @@ type hostToolObservation struct {
 	TerminalID  string              `json:"terminalID"`
 	State       string              `json:"state"`
 	Incarnation string              `json:"incarnation,omitempty"`
-	ExpiresInMS int64               `json:"expiresInMs,omitempty"`
 	Snapshot    *hosttools.Snapshot `json:"snapshot,omitempty"`
 	// ToolsRevision pairs with changes.wait's toolsAfter. It is read before the observation, so
 	// a change after this read always compares greater.
@@ -60,12 +58,11 @@ func (h *hostServices) executeTools(method string, payload json.RawMessage) (any
 		}
 		result := hostToolObservation{TerminalID: request.TerminalID, State: "unavailable", ToolsRevision: h.currentToolsRevision()}
 		if tools := h.toolSession(request.TerminalID); tools != nil {
-			snapshot, until := tools.Observation()
+			snapshot := tools.Snapshot()
 			result.Incarnation = snapshot.Address.RemoteCapabilitySessionID
-			if remaining := time.Until(until).Milliseconds(); len(snapshot.Registrations) > 0 && remaining > 0 {
+			if len(snapshot.Registrations) > 0 {
 				result.State = "available"
 				result.Snapshot = &snapshot
-				result.ExpiresInMS = remaining
 			}
 		}
 		return result, "", ""

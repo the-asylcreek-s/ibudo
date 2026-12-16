@@ -146,9 +146,6 @@ func testWorkspaceNeovimViews(t *testing.T, ownerPublished bool) {
 					t.Fatalf("open from view failed: %+v", reply.Error)
 				}
 			}
-			if ownerRead.ExpiresInMS <= 0 || viewerRead.ExpiresInMS <= 0 {
-				t.Fatal("expected positive remaining registration lifetime")
-			}
 		})
 	}
 }
