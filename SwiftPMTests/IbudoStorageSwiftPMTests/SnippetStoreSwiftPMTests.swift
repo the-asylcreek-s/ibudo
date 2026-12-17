@@ -149,13 +149,17 @@ struct SnippetStoreSwiftPMTests {
     #expect(try store.snippet(id: "missing") == nil)
   }
 
+  private static func openMigrated(at url: URL) throws -> AppDatabase {
+    let database = try AppDatabase.open(at: url)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+    return database
+  }
+
   @Test
   func createdSnippetIsReadableAfterReopeningSameDatabaseFile() throws {
     let databaseURL = StorageTestFixture.temporaryDatabaseURL()
     let created: Snippet = try {
-      let firstDatabase = try DatabaseBootstrapper(
-        pathResolver: .testing(databaseURL: databaseURL)
-      ).bootstrap().database
+      let firstDatabase = try Self.openMigrated(at: databaseURL)
       return try SnippetStore(database: firstDatabase).create(
         id: "snippet-a",
         draft: SnippetDraft(title: "Reopen", body: "body"),
@@ -163,9 +167,7 @@ struct SnippetStoreSwiftPMTests {
       )
     }()
 
-    let secondDatabase = try DatabaseBootstrapper(
-      pathResolver: .testing(databaseURL: databaseURL)
-    ).bootstrap().database
+    let secondDatabase = try Self.openMigrated(at: databaseURL)
     let reopened = try #require(try SnippetStore(database: secondDatabase).snippet(id: "snippet-a"))
 
     #expect(reopened.id == created.id)

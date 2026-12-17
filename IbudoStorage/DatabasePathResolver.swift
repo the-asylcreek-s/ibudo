@@ -46,12 +46,4 @@ public struct DatabasePathResolver {
       .appendingPathComponent(storageNamespace, isDirectory: true)
       .appendingPathComponent(Self.hostDatabaseFileName, isDirectory: false)
   }
-
-  public func createDatabaseDirectoryIfNeeded() throws {
-    let directoryURL = try databaseURL().deletingLastPathComponent()
-    try fileManager.createDirectory(
-      at: directoryURL,
-      withIntermediateDirectories: true
-    )
-  }
 }

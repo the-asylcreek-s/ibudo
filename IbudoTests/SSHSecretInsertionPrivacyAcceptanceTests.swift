@@ -100,20 +100,19 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
       XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
     let traceURL = root.appendingPathComponent("runtime.trace.ndjson")
-    let bootstrap = try DatabaseBootstrapper(
-      pathResolver: .testing(databaseURL: root.appendingPathComponent("server.sqlite"))
-    ).bootstrap()
-    let journalMode = try await bootstrap.database.queue.writeWithoutTransaction { db in
+    let owner = try await SSHCredentialOwnerFixture(directory: root)
+    // Opened once the owner is up so the WAL scan sees bytes the owner has not checkpointed.
+    let database = try owner.openDatabase()
+    addTeardownBlock { @MainActor in
+      owner.stop()
+      try? database.close()
+    }
+    let journalMode = try await database.queue.writeWithoutTransaction { db in
       let mode = try String.fetchOne(db, sql: "PRAGMA journal_mode=WAL")
       try db.execute(sql: "PRAGMA wal_autocheckpoint=0")
       return mode
     }
     XCTAssertEqual(journalMode, "wal")
-    let owner = try await SSHCredentialOwnerFixture(bootstrap)
-    addTeardownBlock { @MainActor in
-      owner.stop()
-      try? bootstrap.database.close()
-    }
     let loginID = SSHCredentialID(UUID(uuidString: "c275bbec-df74-474c-859a-598be591edf0")!)
     let keyID = SSHCredentialID(UUID(uuidString: "ee964163-aae8-4892-9561-8b7a2a71637b")!)
     try await owner.service.recordPendingDeletion(loginID)
@@ -150,7 +149,7 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
     let pasteboardChangeCount = pasteboard.changeCount
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: server, localBinding: binding, configuration: nil,
-      database: bootstrap.database,
+      database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(writer: traceWriter),
       activityEventStore: owner.activity, pasteboard: pasteboard,
       copyToPasteboard: { _ in }, pasteboardCopyResult: { _ in false },

@@ -14,13 +14,18 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   func testLiveRestartRepairDrainsEveryInitialPageOnceAndRetainsOnlyFailedClaim()
     async throws
   {
-    let bootstrap = try migratedTemporaryDatabase()
-    let database = bootstrap.database
+    let directory = try temporaryDirectory()
     let referencedID = credentialID(1)
     let failedID = credentialID(2)
     let succeedingIDs = (3...6).map(credentialID)
     let allIDs = [referencedID, failedID] + succeedingIDs
     let profile = try makeProfile(id: UUID(), name: "Referenced pending credential")
+    let security = RecordingSSHCredentialSecurityClient(
+      deletionStatuses: [failedID: errSecInteractionNotAllowed])
+    let owner = try await SSHCredentialOwnerFixture(directory: directory)
+    defer { owner.stop() }
+    let database = try owner.openDatabase()
+    defer { try? database.close() }
     try insertProfileRow(profile, into: database)
     try await database.queue.write { db in
       try db.execute(
@@ -42,10 +47,6 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
           arguments: [id.rawValue.uuidString, Double(index + 1)])
       }
     }
-    let security = RecordingSSHCredentialSecurityClient(
-      deletionStatuses: [failedID: errSecInteractionNotAllowed])
-    let owner = try await SSHCredentialOwnerFixture(bootstrap)
-    defer { owner.stop() }
     let composition = SSHCredentialRuntimeComposition.live(
       service: owner.service,
       keychainStore: keychainStore(security),
@@ -77,13 +78,16 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   func testLiveInvalidProfileDeletionCleansSafeExactIDsAndRefreshesOnceOnFailure()
     async throws
   {
-    let bootstrap = try migratedTemporaryDatabase()
-    let database = bootstrap.database
+    let directory = try temporaryDirectory()
     let deletedID = credentialID(11)
     let failedID = credentialID(12)
     let sharedID = credentialID(13)
     let invalidProfile = try makeProfile(id: UUID(), name: "Invalid after seeding")
     let sharingProfile = try makeProfile(id: UUID(), name: "Shared credential owner")
+    let owner = try await SSHCredentialOwnerFixture(directory: directory)
+    defer { owner.stop() }
+    let database = try owner.openDatabase()
+    defer { try? database.close() }
     try insertProfileRow(invalidProfile, into: database)
     try insertProfileRow(sharingProfile, into: database)
     try seedInvalidTypedCredentialProfile(
@@ -95,8 +99,6 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
       deletionStatuses: [failedID: errSecInteractionNotAllowed])
     let refreshes = Counter()
     let repairScheduler = RepairScheduler()
-    let owner = try await SSHCredentialOwnerFixture(bootstrap)
-    defer { owner.stop() }
     let token = try invalidDeletionToken(
       try await owner.profiles.invalidDeletionToken(id: invalidProfile.id))
     let composition = SSHCredentialRuntimeComposition.live(
@@ -139,10 +141,9 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   }
 
   func testLinkedCreateReplaceDeleteAndRepairWithSwiftDatabaseClosed() async throws {
-    let bootstrap = try migratedTemporaryDatabase()
-    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    let directory = try temporaryDirectory()
+    let owner = try await SSHCredentialOwnerFixture(directory: directory)
     defer { owner.stop() }
-    try bootstrap.database.close()
     let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:], acceptsWrites: true)
     let composition = SSHCredentialRuntimeComposition.live(
       service: owner.service, keychainStore: keychainStore(security),
@@ -211,10 +212,9 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   private func checkSaveWithLostReceiptPages(
     faults: LosingCredentialReceiptPages.Faults, expectedOutcome: SSHCredentialOutcome
   ) async throws {
-    let bootstrap = try migratedTemporaryDatabase()
-    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    let directory = try temporaryDirectory()
+    let owner = try await SSHCredentialOwnerFixture(directory: directory)
     defer { owner.stop() }
-    try bootstrap.database.close()
     let socket = try XCTUnwrap(owner.process.environment?["IBUDO_CREDENTIAL_FIXTURE_SOCKET"])
     let transport = LosingCredentialReceiptPages(socketPath: socket, faults: faults)
     let service = ServerSSHCredentialService(
@@ -270,10 +270,9 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   }
 
   func testRepairRetriesMissingKeychainItemAfterOwnerRestart() async throws {
-    let bootstrap = try migratedTemporaryDatabase()
-    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    let directory = try temporaryDirectory()
+    let owner = try await SSHCredentialOwnerFixture(directory: directory)
     defer { owner.stop() }
-    try bootstrap.database.close()
     let id = credentialID(55)
     try await owner.service.recordPendingDeletion(id)
     let disposition = try await owner.service.prepareCleanup(id)
@@ -284,7 +283,7 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     try keychain.delete(id: id)
     // The first Keychain deletion succeeded before the old owner received completion.
     owner.stop()
-    let restarted = try await SSHCredentialOwnerFixture(bootstrap, stateRoot: owner.root)
+    let restarted = try await SSHCredentialOwnerFixture(directory: directory, stateRoot: owner.root)
     defer { restarted.stop() }
     let repaired = await SSHCredentialRuntimeComposition.live(
       service: restarted.service, keychainStore: keychain,
@@ -297,9 +296,9 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   }
 
   func testLiveCredentialSaveRecordsCreateAndUpdateWithoutSecretPayloads() async throws {
-    let bootstrap = try migratedTemporaryDatabase()
+    let directory = try temporaryDirectory()
     let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:])
-    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    let owner = try await SSHCredentialOwnerFixture(directory: directory)
     defer { owner.stop() }
     let composition = SSHCredentialRuntimeComposition.live(
       service: owner.service, keychainStore: keychainStore(security), activityEventStore: owner.activity, refreshProfiles: {})
@@ -325,9 +324,9 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   }
 
   func testLiveSaveRetainsCommittedProfileAndReportsFailedCredentialChange() async throws {
-    let bootstrap = try migratedTemporaryDatabase()
+    let directory = try temporaryDirectory()
     let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:])
-    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    let owner = try await SSHCredentialOwnerFixture(directory: directory)
     defer { owner.stop() }
     let composition = SSHCredentialRuntimeComposition.live(
       service: owner.service, keychainStore: keychainStore(security), activityEventStore: owner.activity, refreshProfiles: {})
@@ -549,15 +548,12 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
       purposeOutcomes: [])
   }
 
-  private func migratedTemporaryDatabase() throws -> DatabaseBootstrapResult {
+  private func temporaryDirectory() throws -> URL {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("ssh-credential-runtime-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let result = try DatabaseBootstrapper(
-      pathResolver: .testing(databaseURL: directory.appendingPathComponent("server.sqlite"))
-    ).bootstrap()
-    addTeardownBlock { try? result.database.close() }
-    return result
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    return directory
   }
 
   private func makeProfile(id: UUID, name: String) throws -> SSHProfile {

@@ -130,46 +130,6 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.context.scopeType, .app)
   }
 
-  func testRecoveryDraftRecordsMovedDatabaseMetadata() {
-    let occurredAt = Date(timeIntervalSince1970: 1_760_000_004)
-    let record = DatabaseRecoveryRecord(
-      originalDatabaseURL: URL(fileURLWithPath: "/tmp/server.sqlite"),
-      movedDatabaseURL: URL(fileURLWithPath: "/tmp/recovered/server.sqlite"),
-      metadataURL: URL(fileURLWithPath: "/tmp/recovered/ibudo.meta.json"),
-      reason: "schema mismatch",
-      createdAt: Date(timeIntervalSince1970: 1_759_999_900)
-    )
-    let draft = ActivityLaunchRecorder.draft(
-      for: record,
-      traceContext: RuntimeTraceContext(traceID: "startup-trace", spanID: "storage-span"),
-      id: "recovery-1",
-      occurredAt: occurredAt
-    )
-
-    XCTAssertEqual(draft.id, "recovery-1")
-    XCTAssertEqual(draft.occurredAt, occurredAt)
-    XCTAssertEqual(draft.category, .storage)
-    XCTAssertEqual(draft.eventType, "storage.database.recovered")
-    XCTAssertEqual(draft.severity, .warning)
-    XCTAssertEqual(draft.status, .recovered)
-    XCTAssertEqual(draft.summary, "Database recovered")
-    XCTAssertEqual(draft.recovery, .autoRecovered)
-    XCTAssertEqual(draft.traceID, "startup-trace")
-    XCTAssertEqual(draft.spanID, "storage-span")
-    let expectedMetadata: [String: ActivityMetadataValue] = [
-      "original_path": .string("/tmp/server.sqlite"),
-      "source_name": .string("/tmp/server.sqlite"),
-      "destination_name": .string(record.movedDatabaseURL.path),
-      "moved_path": .string("/tmp/recovered/server.sqlite"),
-      "metadata_path": .string("/tmp/recovered/ibudo.meta.json"),
-      "reason": .string("schema mismatch"),
-    ]
-    XCTAssertEqual(
-      draft.metadata,
-      expectedMetadata
-    )
-  }
-
   func testActionContextSnapshotMapsDeliveryTargetPaneAndRepo() {
     let occurredAt = Date(timeIntervalSince1970: 1_760_000_005)
     let focusedPane = PaneActionContext(
@@ -438,7 +398,6 @@ final class ActivityLaunchRecorderTests: XCTestCase {
   }
 
   func testRecordStartupAppendsConfigurationDiagnostics() throws {
-    let database = try StorageTestFixture.migratedDatabase()
     let store = InMemoryActivityEventSink()
     let configuration = ConfigurationBootstrapResult(
       config: .defaults,
@@ -462,18 +421,8 @@ final class ActivityLaunchRecorderTests: XCTestCase {
       ]
     )
 
-    let storage = DatabaseBootstrapResult(
-      database: database,
-      databaseURL: URL(fileURLWithPath: "/tmp/server.sqlite"),
-      schemaVersion: 3,
-      appliedMigrations: [],
-      pendingMigrations: [],
-      recoveryState: .opened
-    )
-
     ActivityLaunchRecorder.recordStartup(
       configuration: configuration,
-      storage: storage,
       store: store,
       configurationTraceContext: RuntimeTraceContext(
         traceID: "startup-trace", spanID: "config-span")
@@ -485,41 +434,6 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(records[0].draft.diagnosticCode, "config")
     XCTAssertEqual(records[0].draft.traceID, "startup-trace")
     XCTAssertEqual(records[0].draft.spanID, "config-span")
-  }
-
-  func testRecordStartupAppendsRecoveredDatabaseDraft() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = InMemoryActivityEventSink()
-    let storage = DatabaseBootstrapResult(
-      database: database,
-      databaseURL: URL(fileURLWithPath: "/tmp/server.sqlite"),
-      schemaVersion: 3,
-      appliedMigrations: [],
-      pendingMigrations: [],
-      recoveryState: .recovered(
-        DatabaseRecoveryRecord(
-          originalDatabaseURL: URL(fileURLWithPath: "/tmp/original.sqlite"),
-          movedDatabaseURL: URL(fileURLWithPath: "/tmp/recovered.sqlite"),
-          metadataURL: URL(fileURLWithPath: "/tmp/recovered.json"),
-          reason: "schema mismatch",
-          createdAt: Date(timeIntervalSince1970: 1_760_000_006)
-        )
-      )
-    )
-
-    ActivityLaunchRecorder.recordStartup(
-      configuration: nil,
-      storage: storage,
-      store: store,
-      storageTraceContext: RuntimeTraceContext(traceID: "startup-trace", spanID: "storage-span")
-    )
-
-    let records = try store.recent(limit: 10)
-    XCTAssertEqual(records.count, 1)
-    XCTAssertEqual(records[0].draft.eventType, "storage.database.recovered")
-    XCTAssertEqual(records[0].draft.metadata["reason"], .string("schema mismatch"))
-    XCTAssertEqual(records[0].draft.traceID, "startup-trace")
-    XCTAssertEqual(records[0].draft.spanID, "storage-span")
   }
 
   func testRecordReturnsNilForUnavailableDispatch() throws {

@@ -5,11 +5,12 @@ import XCTest
 
 @testable import IbudoStorage
 
-/// Runs the Go owner against a disposable native schema. Closing the Swift database
-/// after bootstrap leaves the RPC client as the only access path.
+/// Runs the Go owner against a disposable state directory. The owner creates `server.sqlite`
+/// beside it; tests that need rows seed them through `openDatabase()` once the owner is up.
 @MainActor
 final class SSHCredentialOwnerFixture {
   private static var executable: URL?
+  let directory: URL
   let root: URL
   let process: Process
   var socketPath: String { process.environment?["IBUDO_CREDENTIAL_FIXTURE_SOCKET"] ?? "" }
@@ -18,10 +19,11 @@ final class SSHCredentialOwnerFixture {
   let activity: ServerActivityWriter
   let activityHistory: ServerActivityService
 
-  init(_ bootstrap: DatabaseBootstrapResult, stateRoot: URL? = nil) async throws {
+  /// The owner stores `server.sqlite` beside the state root, which defaults to `directory/server`.
+  init(directory: URL, stateRoot: URL? = nil) async throws {
     let executable = try Self.fixtureExecutable()
-    root = stateRoot ?? bootstrap.databaseURL.deletingLastPathComponent()
-      .appendingPathComponent("server", isDirectory: true)
+    self.directory = directory
+    root = stateRoot ?? directory.appendingPathComponent("server", isDirectory: true)
     try FileManager.default.createDirectory(
       at: root, withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
@@ -54,6 +56,11 @@ final class SSHCredentialOwnerFixture {
       try? FileManager.default.removeItem(atPath: socket)
       throw error
     }
+  }
+
+  /// The owner's database, for seeding rows the RPC surface cannot create. The caller closes it.
+  func openDatabase() throws -> AppDatabase {
+    try AppDatabase.open(at: root.deletingLastPathComponent().appendingPathComponent("server.sqlite"))
   }
 
   /// Newest first, as the owner stored them. Call `activity.drain()` first.

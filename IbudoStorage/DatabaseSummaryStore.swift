@@ -4,7 +4,6 @@ import IbudoCore
 public struct DatabaseSummary: Equatable, Sendable {
   public let schemaVersion: Int
   public let appliedMigrationVersions: [Int]
-  public let pendingMigrationVersions: [Int]
   public let tableCount: Int
 }
 
@@ -15,11 +14,6 @@ public struct DatabaseSummaryStore: Sendable {
   private let knownTables: [String]
 
   public static let viewerTables = ["command_usage", "github_cache"]
-
-  public init(database: AppDatabase) {
-    self.database = database
-    knownTables = Self.defaultKnownTables
-  }
 
   public init(clientDatabase: AppDatabase) {
     database = clientDatabase
@@ -37,29 +31,8 @@ public struct DatabaseSummaryStore: Sendable {
       return DatabaseSummary(
         schemaVersion: appliedMigrationVersions.max() ?? 0,
         appliedMigrationVersions: appliedMigrationVersions,
-        pendingMigrationVersions: [],
         tableCount: tableCount
       )
-    }
-  }
-
-  public func diagnostics(
-    recoveryState: DatabaseRecoveryState,
-    pendingMigrationVersions: [Int]? = nil
-  ) async throws -> DatabaseDiagnosticsReport {
-    try await database.queue.read { db in
-      let versions = try Int.fetchAll(db, sql: "SELECT version FROM schema_migrations ORDER BY version")
-      let recovery: DiagnosticDatabaseRecoveryState
-      switch recoveryState {
-      case .opened: recovery = .opened
-      case .recovered: recovery = .recovered
-      }
-      return DatabaseDiagnosticsReport(
-        schemaVersion: versions.max() ?? 0,
-        appliedMigrationVersions: versions,
-        pendingMigrationVersions: pendingMigrationVersions,
-        rowCounts: try rowCounts(in: db),
-        recoveryState: recovery)
     }
   }
 

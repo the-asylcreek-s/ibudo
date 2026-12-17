@@ -104,7 +104,7 @@ final class ActivityDiagnosticsOwnerTests: XCTestCase {
     XCTAssertFalse(String(describing: snapshot).contains("PRIVATE_SENTINEL"))
   }
 
-  func testBootstrapRetainsSanitizedRestoreEvidenceAndMigrationMetadata() async throws {
+  func testBootstrapRetainsSanitizedRestoreEvidence() async throws {
     let runtime = try RuntimeLaunchBootstrapTests.runtime()
     let rows = try SessionRestoreFixture.rows(
       selectedTabID: "tab-a",
@@ -118,10 +118,7 @@ final class ActivityDiagnosticsOwnerTests: XCTestCase {
     plan.warnings.append(.init(code: "missing_ssh_terminal_context", message: "PRIVATE_MESSAGE", recordID: "PRIVATE_ID"))
     plan.warnings.append(.init(code: "missing_layout", message: "PRIVATE_MESSAGE", recordID: "PRIVATE_ID"))
     plan.warnings.append(.init(code: "PRIVATE_CODE", message: "PRIVATE_MESSAGE", recordID: "PRIVATE_ID"))
-    let storage = DatabaseBootstrapResult(database: runtime.database,
-      databaseURL: URL(fileURLWithPath: "/PRIVATE_DATABASE"), schemaVersion: 0,
-      appliedMigrations: [], pendingMigrations: [], recoveryState: .opened)
-    runtime.installActivityDiagnostics(storage: storage, writer: nil, restorePlan: plan)
+    runtime.installActivityDiagnostics(writer: nil, restorePlan: plan)
     let snapshot = await runtime.activityDiagnostics.read()
     let restore = try XCTUnwrap(snapshot.restore)
     XCTAssertEqual(restore.mode, .restored)
@@ -129,9 +126,6 @@ final class ActivityDiagnosticsOwnerTests: XCTestCase {
     XCTAssertEqual(restore.sshPanesWithLiveIdentity, 0)
     XCTAssertEqual(restore.sshPanesWithRegistrations, 0)
     XCTAssertEqual(Array(restore.warnings.suffix(3)), [.missingSSHTerminalContext, .missingLayout, .unknown])
-    guard case .available(let database) = snapshot.database else { return XCTFail("Expected database report") }
-    XCTAssertEqual(database.pendingMigrationVersions, [])
-    XCTAssertEqual(database.recoveryState, .opened)
     XCTAssertFalse(String(describing: snapshot).contains("PRIVATE"))
   }
 
