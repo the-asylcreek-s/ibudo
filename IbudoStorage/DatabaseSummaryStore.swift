@@ -8,8 +8,6 @@ public struct DatabaseSummary: Equatable, Sendable {
 }
 
 public struct DatabaseSummaryStore: Sendable {
-  public static let defaultKnownTables = DatabaseDiagnosticsReport.knownTables
-
   private let database: AppDatabase
   private let knownTables: [String]
 

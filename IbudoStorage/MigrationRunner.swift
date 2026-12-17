@@ -31,14 +31,6 @@ public struct MigrationRunner {
         for statement in migration.statements {
           try db.execute(sql: statement)
         }
-        for conditional in migration.conditionalStatements {
-          guard
-            try db.columns(in: conditional.table).contains(where: {
-              $0.name == conditional.column
-            })
-          else { continue }
-          try db.execute(sql: conditional.statement)
-        }
 
         try db.execute(
           sql: """
