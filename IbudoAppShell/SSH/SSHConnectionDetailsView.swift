@@ -166,8 +166,6 @@ extension SSHStartupFailure {
     case .connectionFailed: "Connection failed"
     case .connectionLost: "Connection lost"
     case .connectionEnded: "Connection ended"
-    case .remoteServicesDegraded(.deadline):
-      "Remote services timed out"
     case .remoteServicesDegraded: "Remote services interrupted"
     }
   }

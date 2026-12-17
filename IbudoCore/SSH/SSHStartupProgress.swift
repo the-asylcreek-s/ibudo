@@ -13,7 +13,7 @@ public enum SSHStartupFailure: Sendable, Equatable {
   /// The owning server restarted, which ended a session that had been running.
   case connectionLost
   case connectionEnded
-  case remoteServicesDegraded(SSHRemoteCapabilityDiagnostic?)
+  case remoteServicesDegraded
 }
 
 public enum SSHStartupPhase: Sendable, Equatable {
@@ -59,7 +59,7 @@ public struct SSHStartupProgress: Sendable, Equatable {
       switch snapshot.helper?.state {
       case "ready": phase = .ready
       case nil, "bootstrapping": phase = .running(.startingServices)
-      default: phase = .stopped(.remoteServicesDegraded(nil))
+      default: phase = .stopped(.remoteServicesDegraded)
       }
     case .failed: phase = .stopped(.connectionFailed)
     case .lost: phase = .stopped(.connectionLost)

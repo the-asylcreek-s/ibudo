@@ -272,11 +272,15 @@ final class CommandPaletteControllerTests: XCTestCase {
 
   func testCloseKeepsRowsAndQueryOnScreenWhileThePaletteAnimatesOut() {
     let row = Self.snippetLikeRow()
+    var dispatched: [ActionID] = []
     let controller = CommandPaletteController(
       searchRows: { query in
         [RootSearchSection(title: "Results", rows: query.rawValue == "snippet" ? [row] : [])]
       },
-      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "snippet.paste")) },
+      dispatch: { request, _ in
+        dispatched.append(request.id)
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
       recordUsage: { _ in }
     )
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
@@ -290,6 +294,8 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(controller.query, "snippet")
     XCTAssertEqual(controller.renderModel.flatRows.map(\.id), [row.id])
     XCTAssertNil(controller.renderModel.emptyResultsMessage)
+    controller.runSelected()
+    XCTAssertEqual(dispatched, [], "the kept rows are for the fade only")
 
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
     XCTAssertEqual(controller.query, "")
