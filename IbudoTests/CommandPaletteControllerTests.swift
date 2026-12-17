@@ -270,6 +270,32 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertNil(controller.feedback)
   }
 
+  func testCloseKeepsRowsAndQueryOnScreenWhileThePaletteAnimatesOut() {
+    let row = Self.snippetLikeRow()
+    let controller = CommandPaletteController(
+      searchRows: { query in
+        [RootSearchSection(title: "Results", rows: query.rawValue == "snippet" ? [row] : [])]
+      },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "snippet.paste")) },
+      recordUsage: { _ in }
+    )
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.updateQuery("snippet")
+    XCTAssertEqual(controller.renderModel.flatRows.map(\.id), [row.id])
+
+    controller.close()
+
+    XCTAssertFalse(controller.isOpen)
+    XCTAssertNil(controller.openedContext)
+    XCTAssertEqual(controller.query, "snippet")
+    XCTAssertEqual(controller.renderModel.flatRows.map(\.id), [row.id])
+    XCTAssertNil(controller.renderModel.emptyResultsMessage)
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    XCTAssertEqual(controller.query, "")
+    XCTAssertTrue(controller.renderModel.flatRows.isEmpty)
+  }
+
   func testSourceRefreshPreservesActionListForUnchangedSelectionAndContext() {
     let row = Self.snippetLikeRow()
     let context = ActionContextSnapshot(focusedWindowID: "window-1")

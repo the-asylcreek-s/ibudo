@@ -524,6 +524,11 @@ final class IbudoRuntime {
     }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
       guard let self else { return }
+      // A local palette reads the repo captured at open, so a repo that resolves later is swapped in.
+      if case .local = workspaceServices, let opened = commandPaletteController.openedContext {
+        commandPaletteController.refreshResultsIfOpen(
+          updatingRepo: gitRuntimeCoordinator.actionContextWithRepoContext(opened).repo)
+      }
       let workflow = gitHubWorkflowCoordinator
       let targetID = workflow.captureLocalContext(context)
       guard currentPullRequestRefresh?.targetID != targetID else { return }

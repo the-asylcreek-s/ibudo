@@ -656,6 +656,75 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(closes.map { $0.arguments["paneID"] }, ["files-terminal"])
   }
 
+  func testRemotePaletteSplitsThePaneFocusedWhenItOpened() async throws {
+    let channel = try await runRemotePaneActionAfterFocusMoves("pane.split_right")
+    let creates = channel.sent.filter { $0.operation == "pane.create" }
+    XCTAssertEqual(creates.map { $0.arguments["sourcePaneID"] }, ["files-terminal"])
+  }
+
+  func testRemotePaletteClearsTheTitleOfThePaneFocusedWhenItOpened() async throws {
+    let channel = try await runRemotePaneActionAfterFocusMoves("pane.clear_title")
+    XCTAssertEqual(
+      channel.sent.filter { $0.operation == "pane.clear_title" }.map { $0.arguments["paneID"] },
+      ["files-terminal"])
+  }
+
+  func testRemotePaletteMovesThePaneFocusedWhenItOpened() async throws {
+    let channel = try await runRemotePaneActionAfterFocusMoves("pane.move_right")
+    let moves = channel.sent.filter { $0.operation.hasPrefix("pane.") }
+    XCTAssertEqual(moves.map { $0.arguments["paneID"] }, ["files-terminal"], "\(moves)")
+  }
+
+  func testRemotePaletteMaximizesThePaneFocusedWhenItOpened() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),
+      .mutation("maximize"),
+    ])
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let tab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
+    XCTAssertEqual(
+      graph.claimFocus("files-terminal", in: tab),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    let palette = await openForwardedPalette(viewer, query: "")
+    XCTAssertEqual(
+      graph.claimFocus("other-terminal", in: tab),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+
+    let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == "pane.toggle_maximize" })
+    palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
+    await palette.waitForPendingDispatchForTesting()
+
+    XCTAssertEqual(
+      graph.workspaceStore.selectedTabStore.selectedTab?.maximizedPaneContentID, "files-terminal")
+  }
+
+  /// Opens the palette with `files-terminal` focused, moves the owner's focus to `other-terminal`,
+  /// then runs `id` and returns what the viewer sent to the owner.
+  private func runRemotePaneActionAfterFocusMoves(_ id: ActionID) async throws -> RecordingCommandChannel {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),
+      .mutation("split-right"),
+    ])
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let tab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
+    let channel = RecordingCommandChannel.install(on: graph.sessionWriter)
+    channel.refusal = "pane_not_found"
+    XCTAssertEqual(
+      graph.claimFocus("files-terminal", in: tab),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    let palette = await openForwardedPalette(viewer, query: "")
+    XCTAssertEqual(
+      graph.claimFocus("other-terminal", in: tab),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+
+    let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
+    palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
+    await palette.waitForPendingDispatchForTesting()
+    return channel
+  }
+
   func testRemotePaletteCopiesSelectedBrowserURL() async throws {
     let owner = FilesOwnerFixture(replies: [
       .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),

@@ -543,6 +543,45 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(restoredContexts.map(\.focusedWindowID), ["window-1"])
   }
 
+  func testRunSelectedRecordsTheRowsOwnUsageWhenItDiffersFromItsAction() {
+    var recorded: [ActionID] = []
+    let base = Self.row(actionID: "github.open_pull_request")
+    let row = RootSearchRow(
+      id: "pull-request:7", kind: .pullRequest, title: "#7 Fix", subtitle: nil, category: "GitHub",
+      typeLabel: "Pull Request", actionID: "github.open_pull_request",
+      primaryAction: base.primaryAction, secondaryActions: base.secondaryActions,
+      usageID: RootSearchRow.itemUsageID("pull-request", "github.com", "acme/widgets", "7"))
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: [row])] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "github.open_pull_request")) },
+      recordUsage: { recorded.append($0) }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.runSelected()
+
+    XCTAssertEqual(recorded, [row.usageID])
+  }
+
+  func testSecondaryActionOnAnActionRowRecordsTheSecondaryActionID() {
+    var recorded: [ActionID] = []
+    let row = RootSearchRowFixture.action(
+      secondaryActions: [RootSearchAction(title: "Copy", actionID: "diagnostics.copy", enabled: true)])
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: [row])] },
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      recordUsage: { recorded.append($0) }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.openActionList()
+    controller.moveActionListSelection(.next, pageStep: 1)
+    XCTAssertEqual(controller.actionListActions[controller.actionListSelectedIndex].title, "Copy")
+    controller.runActionListSelected()
+
+    XCTAssertEqual(recorded, ["diagnostics.copy"])
+  }
+
   func testRunSelectedClosesBeforeDispatchingSuccess() {
     var controller: CommandPaletteController!
     controller = CommandPaletteController(
