@@ -12,16 +12,14 @@ extension TerminalRuntimeRegistry {
     sshStartupProgressSnapshots[paneContentID]
   }
 
-  internal func publishSSHStartupProgress(
-    _ progress: SSHStartupProgress, reason: SSHStartupDiagnosticReason
-  ) {
+  internal func publishSSHStartupProgress(_ progress: SSHStartupProgress) {
     let previous = sshStartupProgressSnapshots[progress.paneContentID]
     let newAttempt =
       previous?.processGeneration != progress.processGeneration
       || (previous?.capabilityGeneration != nil
         && previous?.capabilityGeneration != progress.capabilityGeneration)
     if newAttempt || previous?.phase != progress.phase {
-      let diagnostic = SSHStartupDiagnostic(progress: progress, reason: reason)
+      let diagnostic = SSHStartupDiagnostic(progress: progress)
       let entry = entries[progress.paneContentID]
       traceRecorder?(
         TerminalRuntimeTraceEvent(
