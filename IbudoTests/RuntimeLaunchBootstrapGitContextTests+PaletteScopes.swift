@@ -97,13 +97,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
     // A load that retried on its own result would keep refreshing; this one stops.
     var previous = -1
     var quietSamples = 0
-    for _ in 0..<30 where quietSamples < 3 {
-      try await Task.sleep(nanoseconds: 100_000_000)
+    for _ in 0..<400 where quietSamples < 20 {
+      try await Task.sleep(nanoseconds: 5_000_000)
       let current = await probe.count + probe.coordinatedCount
       quietSamples = current == previous ? quietSamples + 1 : 0
       previous = current
     }
-    XCTAssertEqual(quietSamples, 3, "refreshes kept coming: \(previous)")
+    XCTAssertEqual(quietSamples, 20, "refreshes kept coming: \(previous)")
   }
 
   private func makeResolvedGitRuntime() async throws -> (IbudoRuntime, GitFocusedRepoRuntimeModel) {

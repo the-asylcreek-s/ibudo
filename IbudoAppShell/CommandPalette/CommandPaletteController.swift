@@ -755,7 +755,7 @@ public final class CommandPaletteController {
   private func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {
     guard !SSHSecretInsertionActionID.contains(actionID) else { return }
     // Dynamic results share dispatch commands, but their usage belongs to the selected item.
-    if let sourceRow, sourceRow.actionID == nil || sourceRow.usageID != sourceRow.actionID {
+    if let sourceRow, sourceRow.usageID != sourceRow.actionID {
       recordUsage(sourceRow.usageID)
     } else {
       recordUsage(actionID)
