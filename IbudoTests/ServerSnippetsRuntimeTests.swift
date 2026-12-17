@@ -281,55 +281,6 @@ private actor SnippetReceiptRecorder {
   func record(_ operation: ServerSnippetOperation) { operations.append(operation) }
 }
 
-private actor SnippetRuntimeServiceFixture: ServerSnippetsServing {
-  private var snippets: [Snippet]
-  private var revision: UInt64 = 1
-  private var readContinuation: CheckedContinuation<ServerServiceResult<Snippet?>, Error>?
-  private var shouldSuspendRead = false
-  var readStarted: Bool { readContinuation != nil }
-  private let identity = ServerIdentity(serverID: "owner", epoch: "epoch")
-  private(set) var createCount = 0
-  init(snippets: [Snippet]) { self.snippets = snippets }
-  private var cursor: ServerChangeCursor {
-    ServerChangeCursor(identity: identity, revision: revision)
-  }
-  func listSnippets() async throws -> ServerServiceResult<[Snippet]> {
-    .init(value: snippets, cursor: cursor)
-  }
-  func snippet(id: SnippetID) async throws -> ServerServiceResult<Snippet?> {
-    if shouldSuspendRead {
-      return try await withCheckedThrowingContinuation { readContinuation = $0 }
-    }
-    return .init(value: snippets.first { $0.id == id }, cursor: cursor)
-  }
-  func suspendRead() { shouldSuspendRead = true }
-  func finishRead(_ snippet: Snippet) {
-    readContinuation?.resume(returning: .init(value: snippet, cursor: cursor))
-    readContinuation = nil
-    shouldSuspendRead = false
-  }
-  func create(id: SnippetID, draft: SnippetDraft) async throws -> ServerServiceResult<Snippet?> {
-    createCount += 1
-    throw ServerSnippetMutationError.unconfirmed(
-      ServerSnippetOperation(id: "original-operation", identity: identity))
-  }
-  func update(id: SnippetID, draft: SnippetDraft) async throws -> ServerServiceResult<Snippet?> {
-    throw ServerServiceError.disconnected
-  }
-  func delete(id: SnippetID) async throws -> ServerServiceResult<Bool> {
-    throw ServerServiceError.disconnected
-  }
-  func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
-    if cursor != self.cursor { return self.cursor }
-    try await Task.sleep(for: .milliseconds(10))
-    return self.cursor
-  }
-  func replace(_ snippets: [Snippet]) {
-    self.snippets = snippets
-    revision += 1
-  }
-}
-
 @MainActor
 private final class SnippetPasteRecorder {
   var target: PaneContentID?

@@ -19,7 +19,6 @@ typealias LocalFilePreviewChooser = @MainActor @Sendable (URL?) -> LocalFilePrev
 typealias LocalFilePreviewRuntimeLoader = FilePreviewRuntimeLoader
 typealias LocalFileTreeRuntimeLoader = FileTreeRuntimeLoader
 typealias LocalFileWatchStarter = FileWatchRefreshCoordinator.StartWatching
-typealias SnippetRuntimeLoader = @Sendable () async throws -> [Snippet]
 typealias LocalControlEndpointFactory =
   @MainActor (
     LocalControlRuntimeIdentity, WorkspaceStore, CommandRoutingRuntime, RuntimeTraceRecorder,
@@ -236,8 +235,6 @@ enum RuntimeLaunchBootstrap {
     githubWorkflowLifecycleTestSeam:
       GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init(),
     localFileWatchStarter: LocalFileWatchStarter? = nil,
-    snippetLoader: SnippetRuntimeLoader? = nil,
-    localSnippetStore: SnippetStore? = nil,
     snippetsService: (any ServerSnippetsServing)? = nil,
     fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
       NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -339,8 +336,6 @@ enum RuntimeLaunchBootstrap {
         localTreeLoader: localFileTreeLoader,
         searchRuntimeSearcher: fileSearchRuntimeSearcher,
         localWatchStarter: localFileWatchStarter,
-        snippetLoader: snippetLoader,
-        localSnippetStore: localSnippetStore,
         snippetsService: snippetsService,
         treeRevealInFinder: fileTreeRevealInFinder,
         treeOpenExternally: fileTreeOpenExternally

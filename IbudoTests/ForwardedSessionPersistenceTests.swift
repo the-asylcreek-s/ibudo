@@ -97,8 +97,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       localServer: localServer, filesServices: .localFixture, configuration: nil,
       database: clientDatabase, sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       serverSessionPersistence: viewerWriter,
-      terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() },
-      localSnippetStore: SnippetStore(database: clientDatabase))
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
     // Use the viewer's actual local connection as in app composition, with scripted remote peers.
     viewer.remoteServers = RemoteServersRuntime(client: viewer.localServer.client) { _, epoch in
       try await self.loadLayout(

@@ -436,7 +436,7 @@ extension RuntimeLaunchBootstrapTests {
     return "unknown"
   }
 
-  func testShellCWDMetadataInvalidatesProjectionAndLocalControlFreshness() throws {
+  func testShellCWDMetadataInvalidatesProjectionAndLocalControlFreshness() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
@@ -451,9 +451,12 @@ extension RuntimeLaunchBootstrapTests {
       workspaceProjectionInvalidationObserver: {
         projectionRefreshCount += 1
       },
-      localSnippetStore: SnippetStore(database: database),
+      snippetsService: SnippetRuntimeServiceFixture(snippets: []),
       localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
+    // The snippet load reports a change too; count only the metadata update.
+    await SnippetRuntimeServiceFixture.waitForLoad(runtime)
+    projectionRefreshCount = 0
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
     let paneID = try XCTUnwrap(tab.focusState.selectedPaneContentID)
