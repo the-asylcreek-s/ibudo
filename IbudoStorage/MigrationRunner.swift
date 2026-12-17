@@ -49,12 +49,11 @@ public struct MigrationRunner {
 
       result = MigrationResult(
         schemaVersion: schemaVersion,
-        appliedMigrations: pendingMigrations,
-        pendingMigrations: []
+        appliedMigrations: pendingMigrations
       )
       return .commit
     }
-    return result ?? MigrationResult(schemaVersion: 0, appliedMigrations: [], pendingMigrations: [])
+    return result ?? MigrationResult(schemaVersion: 0, appliedMigrations: [])
   }
 
   private func checkCompatibility(appliedVersion: Int) throws {

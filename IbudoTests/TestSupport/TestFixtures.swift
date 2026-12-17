@@ -79,10 +79,7 @@ enum StorageTestFixture {
       }
       let url = try temporaryDatabaseURL()
       let database = try AppDatabase.open(at: url)
-      _ = try MigrationRunner(migrations: [
-        .initialSchema, .commandUsageSchema, .activityEventsSchema, .workspaceSessionSchema,
-        .sessionResetCleanup,
-      ]).migrate(database)
+      _ = try MigrationRunner(migrations: ClientDatabase.migrations).migrate(database)
       try database.queue.writeWithoutTransaction { db in
         try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
       }

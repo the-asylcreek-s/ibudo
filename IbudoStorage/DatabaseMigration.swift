@@ -19,13 +19,4 @@ public struct DatabaseMigration: Equatable, Sendable {
 public struct MigrationResult: Equatable, Sendable {
   public let schemaVersion: Int
   public let appliedMigrations: [DatabaseMigration]
-  public let pendingMigrations: [DatabaseMigration]
-}
-
-extension DatabaseMigration {
-  public static let sessionResetCleanup = DatabaseMigration(
-    version: 12,
-    identifier: "session_reset_cleanup",
-    statements: ["CREATE TABLE session_reset_terminals (id TEXT PRIMARY KEY NOT NULL)"]
-  )
 }
