@@ -2,10 +2,10 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoStorage
 
 @MainActor
 final class RuntimeLaunchBootstrapGitSSHPrivacyTests: XCTestCase {
@@ -17,7 +17,7 @@ final class RuntimeLaunchBootstrapGitSSHPrivacyTests: XCTestCase {
       try? database.close()
       try? FileManager.default.removeItem(at: directory)
     }
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+    _ = try MigrationRunner(migrations: ClientDatabase.migrations).migrate(database)
     let profileID = try XCTUnwrap(UUID(uuidString: "a11ce000-0000-4000-8000-000000000004"))
     let sentinels = [
       "SSH_GIT_ACTIVITY_PATH_SENTINEL",

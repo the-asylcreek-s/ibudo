@@ -33,10 +33,8 @@ enum SSHCredentialPrivacyAcceptanceHarness {
   @MainActor
   static func capture() async throws -> SSHCredentialPrivacyAcceptanceEvidence {
     let fixture = try await SSHCredentialPrivacyFixture()
-    var database: AppDatabase? = fixture.database
     defer {
       fixture.owner.stop()
-      try? database?.close()
       fixture.defaults.removePersistentDomain(forName: fixture.defaultsName)
       try? FileManager.default.removeItem(at: fixture.root)
     }
@@ -56,8 +54,6 @@ enum SSHCredentialPrivacyAcceptanceHarness {
     }
     fixture.security.clearTransientValues()
     fixture.owner.stop()
-    try fixture.database.close()
-    database = nil
     try FileManager.default.removeItem(at: fixture.root)
     return SSHCredentialPrivacyAcceptanceEvidence(
       leakedSentinels: leaks,
@@ -87,7 +83,7 @@ enum SSHCredentialPrivacyAcceptanceHarness {
       at: fixture.root,
       includingPropertiesForKeys: nil
     ).compactMap { try? Data(contentsOf: $0) }
-      .filter { !$0.isEmpty } // The bootstrap lock is an empty file.
+      .filter { !$0.isEmpty }
     let defaults = String(
       describing: fixture.defaults.persistentDomain(forName: fixture.defaultsName) ?? [:])
     let diagnostics = fixture.diagnostics.diagnosticArtifacts
@@ -162,22 +158,20 @@ enum SSHCredentialPrivacyAcceptanceHarness {
     let repository = SSHCredentialPrivacyProductionSources.repositoryURL
     let contractsURL = repository.appendingPathComponent(
       "IbudoCore/SSH/SSHCredentialContracts.swift")
-    let recoveryURL = repository.appendingPathComponent("IbudoStorage/DatabaseRecovery.swift")
+    let backupsURL = repository.appendingPathComponent("IbudoStorage/ClientDatabase.swift")
     let bridgeURL = repository.appendingPathComponent(
       "IbudoCommands/SSH/SSHCredentialSaveAuthorizationBridge.swift")
     let cacheURL = repository.appendingPathComponent(
       "IbudoServices/Git/GitRepositoryRefreshService.swift")
     let contracts = try String(contentsOf: contractsURL, encoding: .utf8)
-    let recovery = try String(contentsOf: recoveryURL, encoding: .utf8)
+    let backups = try String(contentsOf: backupsURL, encoding: .utf8)
     let bridge = try String(contentsOf: bridgeURL, encoding: .utf8)
     let cache = try String(contentsOf: cacheURL, encoding: .utf8)
     guard contracts.contains("public struct SSHCredentialCoordinationRequest: Sendable, Equatable"),
       !contracts.contains("SSHCredentialCoordinationRequest: Codable"),
       !contracts.contains("SSHCredentialCoordinationRequest: Sendable, Codable"),
       !contracts.contains("ActionRequest"),
-      recovery.contains("DatabaseRecoveryMetadata(record: record)"),
-      recovery.contains("encoder.encode(metadata).write(to: metadataURL)"),
-      !recovery.contains("SSHCredential"),
+      !backups.contains("SSHCredential"),
       bridge.contains("private struct Pending"),
       bridge.contains("let request: Request"),
       !bridge.contains("Pending: Codable"),
@@ -223,8 +217,8 @@ enum SSHCredentialPrivacyAcceptanceHarness {
       SSHCredentialPrivacySurfaceEvidence(
         name: "backups",
         kind: .structuralBoundary,
-        provenance: "DatabaseRecovery.moveAside backup file boundary",
-        artifacts: [Data("entrypoint=DatabaseRecovery.moveAside;input=DatabaseRecoveryRecord".utf8)]
+        provenance: "ClientDatabase recovery backup file boundary",
+        artifacts: [Data("entrypoint=ClientDatabase.openWithRecovery;credential_input=false".utf8)]
       ),
       SSHCredentialPrivacySurfaceEvidence(
         name: "caches",
@@ -233,11 +227,6 @@ enum SSHCredentialPrivacyAcceptanceHarness {
         artifacts: [
           Data("entrypoint=GitRepositoryRefreshService.cachedModel;credential_input=false".utf8)
         ]),
-      SSHCredentialPrivacySurfaceEvidence(
-        name: "crash metadata",
-        kind: .structuralBoundary,
-        provenance: "DatabaseRecoveryMetadata crash projection",
-        artifacts: [Data("type=DatabaseRecoveryMetadata;source=DatabaseRecoveryRecord".utf8)]),
       SSHCredentialPrivacySurfaceEvidence(
         name: "exports",
         kind: .structuralBoundary,
@@ -325,8 +314,6 @@ enum SSHCredentialPrivacyAcceptanceHarness {
 
 private final class SSHCredentialPrivacyFixture {
   let root: URL
-  let databaseURL: URL
-  let database: AppDatabase
   let defaultsName: String
   let defaults: UserDefaults
   let security = SSHCredentialPrivacySecurityBoundary()
@@ -338,15 +325,10 @@ private final class SSHCredentialPrivacyFixture {
     root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "ibudo-ssh-credential-privacy-\(UUID().uuidString)",
       isDirectory: true)
-    databaseURL = root.appendingPathComponent("acceptance.sqlite")
     defaultsName = "com.ibudo.ssh-credential.privacy.\(UUID().uuidString)"
     defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let bootstrap = try DatabaseBootstrapper(
-      pathResolver: .testing(databaseURL: databaseURL)
-    ).bootstrap()
-    database = bootstrap.database
-    owner = try await SSHCredentialOwnerFixture(bootstrap)
+    owner = try await SSHCredentialOwnerFixture(directory: root)
     let keychain = SSHCredentialKeychainStore(
       service: "com.ibudo.ssh-credential.privacy-acceptance.v2",
       security: security.client,

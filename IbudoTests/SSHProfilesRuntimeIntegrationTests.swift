@@ -646,7 +646,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       defaultTerminalCWD: "/var/tmp/ibudo-ssh-profiles",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       workspaceIDGenerator: .deterministic(prefix: "workspace"),
-      localSnippetStore: SnippetStore(database: database),
+      snippetsService: SnippetRuntimeServiceFixture(snippets: []),
       localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
   }

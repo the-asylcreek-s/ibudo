@@ -27,7 +27,7 @@ final class SSHCredentialPrivacyAcceptanceTests: XCTestCase {
   ]
 
   private static let requiredSurfaceNames: Set<String> = [
-    "action requests", "argv", "backups", "caches", "Codable", "crash metadata",
+    "action requests", "argv", "backups", "caches", "Codable",
     "diagnostics", "environment", "exports", "logs", "pasteboard", "restoration",
     "secret-bearing request types", "SQLite/WAL/SHM", "temporary files", "traces",
     "UI accessibility", "UI snapshots", "UserDefaults",
@@ -37,6 +37,6 @@ final class SSHCredentialPrivacyAcceptanceTests: XCTestCase {
     requiredStructuralSurfaceNames)
 
   private static let requiredStructuralSurfaceNames: Set<String> = [
-    "backups", "caches", "crash metadata", "exports", "secret-bearing request types",
+    "backups", "caches", "exports", "secret-bearing request types",
   ]
 }

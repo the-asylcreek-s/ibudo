@@ -15,7 +15,6 @@ extension CommandRoutingLaunchBootstrap {
     terminalRegistry: TerminalRuntimeRegistry,
     workspaceTabStore: @escaping RuntimeLaunchWorkspaceTabStoreLookup
   ) -> SnippetActionHandlers {
-    let snippetStore = foundation.snippetStore
     let runtimeReference = foundation.runtimeReference
     let openSnippetEditor = inputs.presentation.openSnippetEditor
     let openSnippetCreateEditor = inputs.presentation.openSnippetCreateEditor
@@ -24,29 +23,17 @@ extension CommandRoutingLaunchBootstrap {
       SnippetActionHandlers(
         snippet: { id in
           if let canonical { return canonical.id == id ? canonical : nil }
-          if let snippetStore { return try snippetStore.snippet(id: id) }
           return MainActor.assumeIsolated {
-            guard foundation.serverSnippets?.loadState == .idle else { return nil }
-            return foundation.serverSnippets?.snippets.first { $0.id == id }
+            guard foundation.serverSnippets.loadState == .idle else { return nil }
+            return foundation.serverSnippets.snippets.first { $0.id == id }
           }
         },
-        create: { draft in
-          guard let snippetStore else { throw ServerServiceError.invalidResponse }
-          let snippet = try snippetStore.create(
-            id: SnippetID(UUID().uuidString),
-            draft: draft,
-            at: Date()
-          )
-          runSnippetOnMainActor { runtimeReference.runtime?.refreshSnippets() }
-          return snippet
-        },
+        create: { _ in throw ServerServiceError.invalidResponse },
         openCreateModal: {
           runSnippetOnMainActor(openSnippetCreateEditor)
         },
         edit: { id in
-          guard let snippet = try canonical ?? snippetStore?.snippet(id: id) else {
-            return
-          }
+          guard let snippet = canonical else { return }
           runSnippetOnMainActor {
             guard let runtime = runtimeReference.runtime else {
               openSnippetEditor(snippet)
@@ -55,20 +42,8 @@ extension CommandRoutingLaunchBootstrap {
             runtime.openSnippetEditor(snippet, sendIntent: openSnippetEditor)
           }
         },
-        update: { id, draft in
-          guard let snippetStore else { throw ServerServiceError.invalidResponse }
-          let snippet = try snippetStore.update(id: id, draft: draft, at: Date())
-          runSnippetOnMainActor { runtimeReference.runtime?.refreshSnippets() }
-          return snippet
-        },
-        delete: { id in
-          guard let snippetStore else { throw ServerServiceError.invalidResponse }
-          let didDelete = try snippetStore.delete(id: id)
-          if didDelete {
-            runSnippetOnMainActor { runtimeReference.runtime?.refreshSnippets() }
-          }
-          return didDelete
-        },
+        update: { _, _ in throw ServerServiceError.invalidResponse },
+        delete: { _ in throw ServerServiceError.invalidResponse },
         copyBody: { text in
           runSnippetOnMainActor { copyToPasteboard(text) }
         },
@@ -106,47 +81,46 @@ extension CommandRoutingLaunchBootstrap {
       )
     }
     var handlers = makeEffects(nil)
-    if let server = foundation.serverSnippets {
-      let updateAvailability = handlers.updateAvailability
-      let deleteAvailability = handlers.deleteAvailability
-      handlers.updateAvailability = { request, context in
-        MainActor.assumeIsolated {
-          server.hasPendingMutation ? .available : updateAvailability(request, context)
-        }
+    let server = foundation.serverSnippets
+    let updateAvailability = handlers.updateAvailability
+    let deleteAvailability = handlers.deleteAvailability
+    handlers.updateAvailability = { request, context in
+      MainActor.assumeIsolated {
+        server.hasPendingMutation ? .available : updateAvailability(request, context)
       }
-      handlers.deleteAvailability = { request, context in
-        MainActor.assumeIsolated {
-          server.hasPendingMutation ? .available : deleteAvailability(request, context)
-        }
+    }
+    handlers.deleteAvailability = { request, context in
+      MainActor.assumeIsolated {
+        server.hasPendingMutation ? .available : deleteAvailability(request, context)
       }
-      handlers.asyncHandler = { request, context, confirmation, _ in
-        if request.id == "snippet.edit" {
-          let owner = runtimeReference.runtime?.workspaceServicesIdentity
-          let originalTab = context.workspaceTab?.id
-          let originalWorkspace = context.workspace?.id
-          let result = await server.dispatch(request, context: context, confirmation: confirmation)
-          { snippet in
-            guard let runtime = runtimeReference.runtime,
-              runtime.workspaceServicesIdentity == owner
-            else { return .unavailable }
-            let current = runtime.currentActionContext()
-            guard current.workspaceTab?.id == originalTab,
-              current.workspace?.id == originalWorkspace
-            else { return .unavailable }
-            return makeEffects(snippet)
-          }
-          return result
+    }
+    handlers.asyncHandler = { request, context, confirmation, _ in
+      if request.id == "snippet.edit" {
+        let owner = runtimeReference.runtime?.workspaceServicesIdentity
+        let originalTab = context.workspaceTab?.id
+        let originalWorkspace = context.workspace?.id
+        let result = await server.dispatch(request, context: context, confirmation: confirmation)
+        { snippet in
+          guard let runtime = runtimeReference.runtime,
+            runtime.workspaceServicesIdentity == owner
+          else { return .unavailable }
+          let current = runtime.currentActionContext()
+          guard current.workspaceTab?.id == originalTab,
+            current.workspace?.id == originalWorkspace
+          else { return .unavailable }
+          return makeEffects(snippet)
         }
-        return await server.dispatch(
-          request, context: context, confirmation: confirmation,
-          currentTerminalTarget: { paneID in
-            guard let runtime = runtimeReference.runtime,
-              let owner = runtime.paneOwner(for: paneID), let tabID = owner.workspaceTabID
-            else { return nil }
-            return runtime.refreshedTerminalLikeContext(
-              paneID: paneID, tabID: tabID)?.resolvedTerminalContext?.contextTarget
-          }, effects: makeEffects)
+        return result
       }
+      return await server.dispatch(
+        request, context: context, confirmation: confirmation,
+        currentTerminalTarget: { paneID in
+          guard let runtime = runtimeReference.runtime,
+            let owner = runtime.paneOwner(for: paneID), let tabID = owner.workspaceTabID
+          else { return nil }
+          return runtime.refreshedTerminalLikeContext(
+            paneID: paneID, tabID: tabID)?.resolvedTerminalContext?.contextTarget
+        }, effects: makeEffects)
     }
     return handlers
   }
