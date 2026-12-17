@@ -427,6 +427,35 @@ struct GitHubActionSwiftPMTests {
 
     expectEqual(first.id, refreshed.id)
     #expect(first.primaryAction.payload?["target_id"] != refreshed.primaryAction.payload?["target_id"])
+    expectEqual(first.usageID, refreshed.usageID)
+  }
+
+  @Test
+  func eachPullRequestRowHasItsOwnUsageID() throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
+    func summary(_ number: Int) throws -> GitHubPullRequestSummary {
+      try GitHubPullRequestSummary(
+        id: try GitHubPullRequestID(repositoryID: repository, number: number),
+        title: "PR \(number)", state: .open, isDraft: false, baseRefName: "main",
+        headRefName: "fix", headObjectID: try GitObjectID(String(repeating: "a", count: 40)),
+        headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
+        mergeState: .clean, url: URL(string: "https://github.com/acme/widgets/pull/\(number)")!,
+        updatedAt: Date())
+    }
+    let (one, two) = (try summary(1), try summary(2))
+    let source = GitHubActionRootSearchSource(
+      repositoryTargetID: "repository-target", currentPullRequestTargetID: nil)
+    let context = RootSearchContext(
+      capturedActionContext: ActionContextSnapshot(), activeContexts: [.gitPanel],
+      paletteOpen: true)
+
+    let rows = source.pullRequestRows(
+      [one, two], targetIDs: [one.id: "t1", two.id: "t2"], idPrefix: "github:local",
+      context: context)
+
+    #expect(rows.count == 2)
+    #expect(rows[0].usageID != rows[1].usageID)
+    #expect(rows.allSatisfy { $0.usageID != $0.actionID })
   }
 
   @Test
