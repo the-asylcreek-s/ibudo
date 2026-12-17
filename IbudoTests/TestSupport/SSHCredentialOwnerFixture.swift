@@ -10,7 +10,6 @@ import XCTest
 @MainActor
 final class SSHCredentialOwnerFixture {
   private static var executable: URL?
-  let directory: URL
   let root: URL
   let process: Process
   var socketPath: String { process.environment?["IBUDO_CREDENTIAL_FIXTURE_SOCKET"] ?? "" }
@@ -22,7 +21,6 @@ final class SSHCredentialOwnerFixture {
   /// The owner stores `server.sqlite` beside the state root, which defaults to `directory/server`.
   init(directory: URL, stateRoot: URL? = nil) async throws {
     let executable = try Self.fixtureExecutable()
-    self.directory = directory
     root = stateRoot ?? directory.appendingPathComponent("server", isDirectory: true)
     try FileManager.default.createDirectory(
       at: root, withIntermediateDirectories: true,

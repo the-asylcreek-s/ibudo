@@ -101,7 +101,7 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
     }
     let traceURL = root.appendingPathComponent("runtime.trace.ndjson")
     let owner = try await SSHCredentialOwnerFixture(directory: root)
-    // Opened once the owner is up so the WAL scan sees bytes the owner has not checkpointed.
+    // Opened after the owner creates server.sqlite; opening first would create an empty file.
     let database = try owner.openDatabase()
     addTeardownBlock { @MainActor in
       owner.stop()

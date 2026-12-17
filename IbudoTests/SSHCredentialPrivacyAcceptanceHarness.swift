@@ -171,6 +171,7 @@ enum SSHCredentialPrivacyAcceptanceHarness {
       !contracts.contains("SSHCredentialCoordinationRequest: Codable"),
       !contracts.contains("SSHCredentialCoordinationRequest: Sendable, Codable"),
       !contracts.contains("ActionRequest"),
+      backups.contains("static func openWithRecovery("),
       !backups.contains("SSHCredential"),
       bridge.contains("private struct Pending"),
       bridge.contains("let request: Request"),

@@ -1,6 +1,7 @@
 import Foundation
 import IbudoCore
 import IbudoDiagnostics
+import XCTest
 
 actor SnippetRuntimeServiceFixture: ServerSnippetsServing {
   private var snippets: [Snippet]
@@ -60,8 +61,11 @@ extension SnippetRuntimeServiceFixture {
   /// Polls until the runtime has left its initial load, whether it succeeded or failed.
   @MainActor
   static func waitForLoad(_ runtime: IbudoRuntime) async {
-    for _ in 0..<500 where runtime.snippetsLoadState == .loading {
+    for _ in 0..<2500 where runtime.snippetsLoadState == .loading {
       try? await Task.sleep(for: .milliseconds(2))
+    }
+    if runtime.snippetsLoadState == .loading {
+      XCTFail("snippets were still loading after 5 s")
     }
   }
 }
