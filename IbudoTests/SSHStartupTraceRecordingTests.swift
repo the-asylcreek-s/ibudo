@@ -21,7 +21,7 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
       requestedCWD: secret, reportedCWD: secret, effectiveCWD: secret, state: .running,
       configFingerprint: secret, configLayerNames: [secret],
       metadataAttributes: [
-        "ssh_startup_phase": "connecting", "ssh_startup_reason": "started",
+        "ssh_startup_phase": "connecting",
         "host": secret, "profile": secret, "credential": secret, "argv": secret,
         "environment": secret, "path": secret, "raw_output": secret, "generation": secret,
       ])
@@ -34,7 +34,7 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
       record["attributes"] as? [String: String],
       [
         "pane_content_id": "pane", "workspace_tab_id": "workspace",
-        "ssh_startup_phase": "connecting", "ssh_startup_reason": "started",
+        "ssh_startup_phase": "connecting",
       ])
     XCTAssertTrue(try store.recent(limit: 10).isEmpty)
   }
@@ -43,9 +43,7 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
     let sink = RuntimeTraceLineSink()
     let event = TerminalRuntimeTraceEvent(
       name: "terminal.ssh.startup_transition", paneContentID: "pane", state: .running,
-      metadataAttributes: [
-        "ssh_startup_phase": "PRIVATE_PHASE", "ssh_startup_reason": "PRIVATE_REASON",
-      ])
+      metadataAttributes: ["ssh_startup_phase": "PRIVATE_PHASE"])
     TerminalRuntimeBootstrap.recordTraceEvent(
       event, runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue),
       activityEventStore: nil)
