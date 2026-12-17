@@ -334,12 +334,8 @@ public final class CommandPaletteController {
     closeActionList()
     isOpen = false
     stepState.reset()
-    query = ""
-    selectedIndex = 0
     openedContext = nil
     openedFocusRestorationHandle = nil
-    results = RootSearchResult(sections: [])
-    feedback = nil
     releaseSearchFieldKeyboard()
     traceSearchFieldOutlivingClose()
     if restoringFocus, let context {
