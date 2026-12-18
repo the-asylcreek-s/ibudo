@@ -13,6 +13,8 @@ final class SettingsFieldDraft {
   var dirty = false
   var removesOverride = false
   private(set) var saving = false
+  /// A commit asked for while a save ran; it runs once that save finishes.
+  var commitPending = false
   init(text: String) { self.text = text }
 
   func commit(_ setting: ConfigurationSetting, configuration: AppConfigurationOwner) async -> Bool {
@@ -319,8 +321,11 @@ struct SettingsFieldView: View {
   }
 
   private func commit() {
-    // Enter then focus loss commits twice; the running save covers the second.
-    guard field.dirty, !field.saving else { return }
+    guard field.dirty else { return }
+    guard !field.saving else {
+      field.commitPending = true
+      return
+    }
     guard field.expected != nil else {
       configuration.cancelPreview()
       return
@@ -334,6 +339,10 @@ struct SettingsFieldView: View {
         } else {
           // Edited while saving: keep the edit, against the file as saved.
           field.expected = try? configuration.source()
+          if field.commitPending {
+            field.commitPending = false
+            commit()
+          }
         }
       } else {
         field.error =
@@ -371,6 +380,7 @@ struct SettingsFieldView: View {
   }
 
   private func reset() {
+    field.commitPending = false
     field.text = setting.value(in: configuration.current.config)
     field.expected = nil
     field.error = nil
