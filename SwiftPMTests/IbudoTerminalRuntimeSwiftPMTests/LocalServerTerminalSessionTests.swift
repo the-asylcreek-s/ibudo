@@ -146,6 +146,40 @@ struct LocalServerTerminalSessionTests {
     #expect(frames.first?.outputSequence == 4)
   }
 
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func attachCarriesTheViewersAppearanceAndReloadsSendItAgain() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController(
+      configSource: .generated("background = #102030\ncursor-style = bar\n"), theme: TerminalTheme())
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
+        cellWidthPixels: 10, cellHeightPixels: 20))
+    session.acknowledge(columns: 80, rows: 24)
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    let attach = try #require(try await readFrame(fd))
+    #expect(attach.op == "attach")
+    #expect(attach.appearance?.colors["background"] == "#102030")
+    #expect(attach.appearance?.cursorStyle == "bar")
+
+    session.sendAppearance()
+    var update = try #require(try await readFrame(fd))
+    while update.op == "status" { update = try #require(try await readFrame(fd)) }
+    #expect(update.op == "appearance")
+    #expect(update.appearance == attach.appearance)
+  }
+
   @Test func resizeSnapshotReplaysOnlyOnTheCurrentFollowerGrid() throws {
     let session = LocalServerTerminalSession(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),

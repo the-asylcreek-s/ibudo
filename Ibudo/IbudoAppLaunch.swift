@@ -163,8 +163,7 @@ final class IbudoAppLaunch {
         ).finish(status: .failed)
       })
     do {
-      // The theme must be in place before the policy publish (its colour-query appearance)
-      // and before the first terminal is composed.
+      // The theme must be in place before the first terminal is composed.
       var themeDiagnostic: String?
       if let configuration = configurationBootstrap.result {
         themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)
@@ -245,12 +244,6 @@ final class IbudoAppLaunch {
         owner.didReload = { configuration in
           alsoOnReload?(configuration)
           publish(configuration)
-        }
-        // A theme change reloads terminals without a configuration reload, so republish here too.
-        let alsoOnThemeReload = AppThemeCoordinator.shared.reloadTerminals
-        AppThemeCoordinator.shared.reloadTerminals = { [weak owner] in
-          alsoOnThemeReload()
-          if let owner { publish(owner.current) }
         }
       }
     } catch {
