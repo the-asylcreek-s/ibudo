@@ -44,7 +44,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
   func testDispatchFailureDraftPreservesActionDiagnostic() {
     let occurredAt = Date(timeIntervalSince1970: 1_760_000_001)
     let diagnostic = ActionDispatchDiagnostic(
-      actionID: "terminal.clear",
+      actionID: "terminal.reload_config",
       domain: .terminal,
       severity: .warning,
       recovery: .needsUserAction,
@@ -71,7 +71,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.status, .failed)
     XCTAssertEqual(draft.summary, failure.message)
     XCTAssertEqual(draft.message, diagnostic.message)
-    XCTAssertEqual(draft.actionID, "terminal.clear")
+    XCTAssertEqual(draft.actionID, "terminal.reload_config")
     XCTAssertEqual(draft.diagnosticCode, "missing_focused_terminal")
     XCTAssertEqual(draft.recovery, .needsUserAction)
     XCTAssertEqual(draft.context.scopeType, .app)
@@ -163,7 +163,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     )
 
     let draft = ActivityLaunchRecorder.draft(
-      forUnavailableActionID: "terminal.clear",
+      forUnavailableActionID: "terminal.reload_config",
       reason: "Pane action blocked",
       diagnosticCode: "focus_required",
       context: context,
@@ -208,7 +208,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     )
 
     let draft = ActivityLaunchRecorder.draft(
-      forUnavailableActionID: "terminal.clear",
+      forUnavailableActionID: "terminal.reload_config",
       reason: "Pane action blocked",
       diagnosticCode: "focus_required",
       context: context
@@ -287,7 +287,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
       resolvedTerminalContext: sshResolved
     )
     let sshDraft = ActivityLaunchRecorder.draft(
-      forUnavailableActionID: "terminal.clear",
+      forUnavailableActionID: "terminal.reload_config",
       reason: "blocked",
       diagnosticCode: "blocked",
       context: ActionContextSnapshot(
@@ -318,7 +318,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     )
 
     let draft = ActivityLaunchRecorder.draft(
-      forUnavailableActionID: "terminal.clear",
+      forUnavailableActionID: "terminal.reload_config",
       reason: "Pane action blocked",
       diagnosticCode: "focus_required",
       context: context
@@ -359,7 +359,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     )
 
     let draft = ActivityLaunchRecorder.draft(
-      forUnavailableActionID: "terminal.clear",
+      forUnavailableActionID: "terminal.reload_config",
       reason: "Workspace tab action blocked",
       diagnosticCode: "focus_required",
       context: context
@@ -443,7 +443,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
       .unavailable(
         ActionUnavailable(reason: "Missing pane", diagnosticCode: "missing_pane")
       ),
-      request: ActionRequest(id: "terminal.clear"),
+      request: ActionRequest(id: "terminal.reload_config"),
       context: ActionContextSnapshot(),
       store: store
     )
@@ -471,7 +471,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
   func testAppendReturnsNilForSuccessfulAppend() throws {
     let store = InMemoryActivityEventSink()
     let draft = ActivityLaunchRecorder.draft(
-      forUnavailableActionID: "terminal.clear",
+      forUnavailableActionID: "terminal.reload_config",
       reason: "No pane",
       diagnosticCode: "missing_pane",
       context: ActionContextSnapshot()

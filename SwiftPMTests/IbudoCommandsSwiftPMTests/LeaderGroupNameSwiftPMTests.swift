@@ -13,6 +13,6 @@ struct LeaderGroupNameSwiftPMTests {
     // "Move Pane to Left Split" + "Move Pane to Right Split", trailing "to" dropped.
     #expect(name(["pane.move_left", "pane.move_right"]) == "Move Pane")
     #expect(name(["snippets.open_create_modal"]) == "Snippets")
-    #expect(name(["terminal.clear", "workspace_tab.create"]) == "2 actions")
+    #expect(name(["pane.close", "workspace_tab.create"]) == "2 actions")
   }
 }

@@ -154,70 +154,6 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     XCTAssertEqual(recordedDrafts[0].diagnosticCode, "missing_command_palette_ui")
   }
 
-  func testInstalledRouteConsumesUnavailableTerminalAction() throws {
-    let runtime = try CommandRoutingLaunchBootstrap.runtime(
-      configuration: bootstrapResult(keymap: .defaults))
-    let recorder = InMemoryLifecycleRecorder()
-    let collector = ActivityDraftCollector()
-    let store = CommandRoutingMonitorStore()
-    var createdMonitor: FakeCommandRoutingMonitor?
-
-    let pane = PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
-    CommandRoutingLaunchBootstrap.install(
-      runtime: runtime,
-      monitorStore: store,
-      routeContext: { _ in
-        ShortcutRouteContext(
-          activeContexts: [.terminalPane, .workspaceTab, .workspace],
-          terminalFocused: true,
-          actionContext: ActionContextSnapshot(
-            keyboardOwnerPane: pane,
-            selectedPane: pane,
-            deliveryTargetPane: pane
-          )
-        )
-      },
-      makeMonitor: { route, eventFilter in
-        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
-        createdMonitor = monitor
-        return monitor
-      },
-      recorder: recorder,
-      recordActivity: { draft in
-        collector.append(draft)
-      }
-    )
-
-    XCTAssertEqual(
-      createdMonitor?.route(
-        event: keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40),
-        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false)
-      ),
-      .dispatch(
-        ActionRequest(id: "terminal.clear"),
-        ActionContextSnapshot(
-          keyboardOwnerPane: pane,
-          selectedPane: pane,
-          deliveryTargetPane: pane
-        )
-      )
-    )
-    XCTAssertEqual(
-      recorder.events,
-      [
-        .warning(
-          "command_routing.dispatch.unavailable action_id=terminal.clear "
-            + "diagnostic_code=missing_terminal_runtime"
-        )
-      ]
-    )
-    let recordedDrafts = collector.values()
-    XCTAssertEqual(recordedDrafts.count, 1)
-    XCTAssertEqual(recordedDrafts[0].eventType, "command.dispatch.unavailable")
-    XCTAssertEqual(recordedDrafts[0].actionID, "terminal.clear")
-    XCTAssertEqual(recordedDrafts[0].diagnosticCode, "missing_terminal_runtime")
-  }
-
   func testInstalledRouteDoesNotConsumePaneOrGitShortcutsWithoutFocusedRuntimeState() throws {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults))
@@ -336,7 +272,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
 
   func testInstalledRouteCanUseInjectedFocusedPaneAndGitContexts() throws {
     let runtime = try runtimeWithAvailableActions([
-      actionDescriptor(id: "terminal.clear", context: .terminalPane),
+      actionDescriptor(id: "pane.close", context: .pane),
       actionDescriptor(id: "git.commit", context: .gitPanel),
     ])
     let store = CommandRoutingMonitorStore()
@@ -347,7 +283,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       monitorStore: store,
       routeContext: { _ in
         ShortcutRouteContext(
-          activeContexts: [.terminalPane, .gitPanel, .workspaceTab, .workspace],
+          activeContexts: [.terminalPane, .pane, .gitPanel, .workspaceTab, .workspace],
           terminalFocused: true,
           actionContext: ActionContextSnapshot()
         )
@@ -361,10 +297,10 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
 
     XCTAssertEqual(
       createdMonitor?.route(
-        event: keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40),
-        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false)
+        event: keyEvent(characters: "w", modifierFlags: [.command], keyCode: 13),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-w"), isTextInput: false)
       ),
-      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot())
+      .dispatch(ActionRequest(id: "pane.close"), ActionContextSnapshot())
     )
     XCTAssertEqual(
       createdMonitor?.route(
@@ -418,14 +354,14 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
           LeaderKeymapBinding(
             context: .terminalPane,
             sequence: LeaderSequence(keys: ["x"]),
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           ))
       ]
     )
     let registry = try ActionRegistry(descriptors: [
       ActionDescriptor(
-        id: "terminal.clear",
-        title: "terminal.clear",
+        id: "terminal.reload_config",
+        title: "terminal.reload_config",
         category: .terminal,
         context: .terminalPane,
         payloadSchema: .empty,
@@ -477,7 +413,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
         runtime: runtime,
         routeContext: context
       ),
-      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot())
+      .dispatch(ActionRequest(id: "terminal.reload_config"), ActionContextSnapshot())
     )
     XCTAssertEqual(dispatchCounter.count, 1)
   }
@@ -490,14 +426,14 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
           LeaderKeymapBinding(
             context: .terminalPane,
             sequence: LeaderSequence(keys: ["x"]),
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           ))
       ]
     )
     let registry = try ActionRegistry(descriptors: [
       ActionDescriptor(
-        id: "terminal.clear",
-        title: "terminal.clear",
+        id: "terminal.reload_config",
+        title: "terminal.reload_config",
         category: .terminal,
         context: .terminalPane,
         payloadSchema: .empty,
@@ -540,7 +476,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
         runtime: runtime,
         routeContext: context
       ),
-      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot())
+      .dispatch(ActionRequest(id: "terminal.reload_config"), ActionContextSnapshot())
     )
     XCTAssertEqual(dispatchCounter.count, 1)
   }
@@ -601,7 +537,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
           LeaderKeymapBinding(
             context: .terminalPane,
             sequence: LeaderSequence(keys: ["x"]),
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           ))
       ]
     )

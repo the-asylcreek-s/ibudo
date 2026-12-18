@@ -377,8 +377,8 @@ struct RootSearchEngineSwiftPMTests {
       RootSearchQuery(""),
       rows: [
         Self.row(
-          id: "action:terminal.clear", title: "Clear Terminal", category: "Navigation",
-          actionID: "terminal.clear", context: .terminalPane),
+          id: "action:terminal.reload_config", title: "Reload Terminal Config", category: "Navigation",
+          actionID: "terminal.reload_config", context: .terminalPane),
         Self.row(
           id: "action:settings.open", title: "Open Settings", category: "Navigation",
           actionID: "settings.open"),
@@ -395,7 +395,7 @@ struct RootSearchEngineSwiftPMTests {
     )
 
     expectEqual(result.sections.map(\.title), ["Pane", "Navigation"])
-    expectEqual(result.sections.first?.rows.map(\.id), ["action:terminal.clear"])
+    expectEqual(result.sections.first?.rows.map(\.id), ["action:terminal.reload_config"])
   }
 
   @Test
@@ -428,8 +428,8 @@ struct RootSearchEngineSwiftPMTests {
     let commands = PaletteScopes.scope(id: "commands")!
     let rows = [
       Self.row(
-        id: "action:terminal.clear", title: "Clear Terminal", category: "Terminal",
-        actionID: "terminal.clear", context: .terminalPane),
+        id: "action:terminal.reload_config", title: "Reload Terminal Config", category: "Terminal",
+        actionID: "terminal.reload_config", context: .terminalPane),
       Self.row(
         id: "action:settings.open", title: "Open Settings", category: "Navigation",
         actionID: "settings.open"),
@@ -450,7 +450,7 @@ struct RootSearchEngineSwiftPMTests {
     let withRecent = sections(usage: ["settings.open": 3])
     expectEqual(withRecent.map(\.title), ["Recent", "Results"])
     expectEqual(withRecent[0].rows.map(\.id), ["action:settings.open"])
-    expectEqual(withRecent[1].rows.map(\.id), ["action:terminal.clear", "action:pane.close"])
+    expectEqual(withRecent[1].rows.map(\.id), ["action:terminal.reload_config", "action:pane.close"])
 
     let noRecent = sections(usage: [:])
     expectEqual(noRecent.map(\.title), ["Results"])

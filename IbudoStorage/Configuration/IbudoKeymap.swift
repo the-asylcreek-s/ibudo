@@ -141,9 +141,6 @@ extension IbudoKeymap {
       context: .pane, shortcut: Shortcut("cmd-w"),
       value: .action("pane.close", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-k"),
-      value: .action("terminal.clear", payload: [:])),
-    KeymapBinding(
       context: .browserPane, shortcut: Shortcut("cmd-["),
       value: .action("browser.back", payload: [:])),
     KeymapBinding(

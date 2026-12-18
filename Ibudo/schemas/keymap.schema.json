@@ -374,10 +374,6 @@
                       "description" : "Insert SSH Login Password"
                     },
                     {
-                      "const" : "terminal.clear",
-                      "description" : "Clear Terminal"
-                    },
-                    {
                       "const" : "terminal.new_pane",
                       "description" : "New Terminal Pane"
                     },
@@ -5307,33 +5303,6 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "terminal.clear"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
                             "const" : "terminal.new_pane"
                           }
                         ],
@@ -6978,10 +6947,6 @@
                         {
                           "const" : "ssh_profile.insert_login_password",
                           "description" : "Insert SSH Login Password"
-                        },
-                        {
-                          "const" : "terminal.clear",
-                          "description" : "Clear Terminal"
                         },
                         {
                           "const" : "terminal.new_pane",

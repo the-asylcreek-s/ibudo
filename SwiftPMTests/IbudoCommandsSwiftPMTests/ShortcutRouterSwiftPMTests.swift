@@ -90,26 +90,6 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
-  func terminalShortcutClaimsOnlyWhenTerminalContextIsFocused() throws {
-    let router = try defaultRouter()
-
-    expectEqual(
-      router.route(
-        ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false),
-        context: .terminalFocused
-      ),
-      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot())
-    )
-    expectEqual(
-      router.route(
-        ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false),
-        context: .workspaceOnly
-      ),
-      .appKitPassthrough
-    )
-  }
-
-  @Test
   func browserDefaultsDispatchOnlyWithBrowserPaneKeyboardFocus() throws {
     let router = try defaultRouter()
     let expected: [(String, ActionID)] = [
@@ -164,7 +144,7 @@ struct ShortcutRouterSwiftPMTests {
           KeymapBinding(
             context: .terminalPane,
             shortcut: Shortcut("cmd-k"),
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           )
         ]),
         registry: try ActionRegistry.builtIns()
@@ -179,7 +159,7 @@ struct ShortcutRouterSwiftPMTests {
           actionContext: ActionContextSnapshot()
         )
       ),
-      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot())
+      .dispatch(ActionRequest(id: "terminal.reload_config"), ActionContextSnapshot())
     )
   }
 
@@ -440,7 +420,7 @@ struct ShortcutRouterSwiftPMTests {
           KeymapBinding(
             context: .terminalPane,
             shortcut: Shortcut("shift-a"),
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           )
         ]),
         registry: try ActionRegistry.builtIns()
@@ -780,7 +760,7 @@ struct ShortcutRouterSwiftPMTests {
           LeaderKeymapBinding(
             context: .sshPane,
             sequence: LeaderSequence(keys: ["s"]),
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           )),
       ]),
       configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-.")),

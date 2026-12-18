@@ -44,7 +44,7 @@ extension ForwardedFilesOwnershipTests {
     let (_, graph) = try await makeRuntime(owner: owner)
 
     for id: ActionID in [
-      "terminal.clear", "usage.show_report", "diagnostics.rebuild_indexes",
+      "usage.show_report", "diagnostics.rebuild_indexes",
       "diagnostics.reset_file_search_index", "diagnostics.reset_session_restore",
     ] {
       XCTAssertFalse(graph.actionRegistry.contains(id: id), "\(id)")

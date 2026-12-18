@@ -517,7 +517,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
 
     harness.traceLines.removeAll()
     _ = RuntimeLaunchBootstrap.dispatchWithTrace(
-      ActionRequest(id: "terminal.clear"),
+      ActionRequest(id: "terminal.reload_config"),
       context: privateContext,
       runtime: runtime.commandRoutingRuntime,
       source: "test",
@@ -541,7 +541,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
       }
     )
     let activity = try XCTUnwrap(runtime.activityEventStore.recent(limit: 10).first?.draft)
-    XCTAssertEqual(activity.actionID, "terminal.clear")
+    XCTAssertEqual(activity.actionID, "terminal.reload_config")
     XCTAssertTrue(harness.traceText.contains(#""name":"action.dispatch""#))
   }
 

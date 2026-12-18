@@ -186,7 +186,6 @@ Terminal actions:
 | `terminal.copy_selection` | Copy terminal selection. |
 | `terminal.paste` | Paste clipboard into focused terminal. |
 | `terminal.search` | Open terminal search UI. |
-| `terminal.clear` | Clear visible terminal buffer if Ghostty supports it. |
 | `terminal.copy_context` | Copy terminal diagnostic context. |
 
 Local restore emits `terminal.restore.prepare` or `terminal.restore.prepare_failed` during viewer preparation. These events do not assert that a shell was launched or reattached. Startup cwd validation remains separate from the surviving shell's current directory.
