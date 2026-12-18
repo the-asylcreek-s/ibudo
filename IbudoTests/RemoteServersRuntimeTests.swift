@@ -888,7 +888,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTFail("Expected the graph transition to complete")
   }
 
-  private func assertSuccess(_ result: ActionDispatchResult) {
+  func assertSuccess(_ result: ActionDispatchResult) {
     guard case .succeeded = result else { return XCTFail("Action failed: \(result)") }
   }
 

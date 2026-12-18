@@ -256,16 +256,14 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     let traceLines = RuntimeTraceLineSink()
     let cancelImport = SSHImportCoordinator(
       state: SSHImportPreviewState(),
-      chooseConfig: { nil },
-      loadPreview: { _ in try! SSHImportPreview() },
-      confirmProfiles: { _ in .cancelled },
+      loadPreview: { SSHImportPreview() },
+      confirmAliases: { _ in .cancelled },
       refreshProfiles: profileRuntime.refresh
     )
     let failedImport = SSHImportCoordinator(
       state: SSHImportPreviewState(),
-      chooseConfig: { nil },
-      loadPreview: { _ in try! SSHImportPreview() },
-      confirmProfiles: { _ in .failure(.confirmationFailed) },
+      loadPreview: { SSHImportPreview() },
+      confirmAliases: { _ in .failure(.confirmationFailed) },
       refreshProfiles: profileRuntime.refresh
     )
     let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(

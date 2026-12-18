@@ -366,7 +366,7 @@ struct RightSidebarView: View {
           dispatch: dispatchSSHAction,
           dispatchAsync: dispatchAsyncSSHAction,
           refresh: refreshSSHProfiles,
-          allowsViewerActions: allowsViewerActions, unavailableActions: unavailableActions
+          allowsCredentialActions: allowsViewerActions, unavailableActions: unavailableActions
         )
       } else {
         Spacer(minLength: 0)

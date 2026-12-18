@@ -7,9 +7,9 @@ import XCTest
 @MainActor
 final class AppShellSSHImportReceiptTests: XCTestCase {
   func testFailedReplacementPreservesTokenForUnconfirmedApply() async throws {
-    let preview = try acceptedPreview(count: 1, address: "test.invalid")
+    let preview = acceptedPreview(count: 1, name: "test")
     let session = HeadlessImportTestSession(previews: [preview])
-    let coordinator = try headlessCoordinator(session)
+    let coordinator = headlessCoordinator(session)
     let context = ActionContextSnapshot()
     let request = ActionRequest(id: "ssh.import_openssh_config.preview")
     let result = try await coordinator.previewAction(request, context, .none) { $0() }
@@ -29,11 +29,10 @@ final class AppShellSSHImportReceiptTests: XCTestCase {
   }
 
   func testOversizedPreviewReturnsDiagnosticWithoutIssuingToken() async throws {
-    // 256 outcomes of 1,024 four-byte characters encode to about 1 MiB, above the socket limit.
-    let oversized = try acceptedPreview(
-      count: SSHImportLimits.maxPreviewOutcomes,
-      address: String(repeating: "\u{1F600}", count: SSHProfileLimits.maxAddressLength))
-    let coordinator = try headlessCoordinator(HeadlessImportTestSession(previews: [oversized]))
+    // 1,024 aliases carrying 1,024 four-byte characters each encode to well above the socket limit.
+    let oversized = acceptedPreview(
+      count: SSHImportLimits.maxAliases, name: String(repeating: "\u{1F600}", count: 1_024))
+    let coordinator = headlessCoordinator(HeadlessImportTestSession(previews: [oversized]))
     let request = ActionRequest(id: "ssh.import_openssh_config.preview")
     let result = try await coordinator.previewAction(request, ActionContextSnapshot(), .none) { $0() }
     let response = LocalControlResponse.localControlDispatchResponse(requestID: "test", result: result)
@@ -42,91 +41,116 @@ final class AppShellSSHImportReceiptTests: XCTestCase {
     XCTAssertNil(response.data)
   }
 
-  private func acceptedPreview(count: Int, address: String) throws -> SSHImportPreview {
-    try SSHImportPreview(outcomes: (0..<count).map { index in
-      let profile = try SSHProfile(
-        displayName: "fixture-\(index)", address: address, createdAt: Date(), updatedAt: Date())
-      return .accepted(try SSHImportAcceptedCandidate(profile: profile))
+  func testPreviewListsAliasesWithoutAPathAndApplyImportsOnlyNewOnes() async throws {
+    let preview = SSHImportPreview(aliases: [
+      alias("web1"), alias("old", imported: true),
+    ])
+    let session = HeadlessImportTestSession(previews: [preview])
+    let coordinator = headlessCoordinator(session)
+    let context = ActionContextSnapshot()
+    let request = ActionRequest(id: "ssh.import_openssh_config.preview")
+    let result = try await coordinator.previewAction(request, context, .none) { $0() }
+    guard case .succeeded(let receipt) = result,
+      case .string(let token)? = receipt.details["preview_token"],
+      case .array(let candidates)? = receipt.details["candidates"]
+    else { return XCTFail("Expected a preview token and candidates") }
+    XCTAssertEqual(
+      candidates,
+      [
+        .object([
+          "alias": .string("web1"), "source_file": .string("/owner/.ssh/config"),
+          "line": .number(1), "already_imported": .bool(false), "selected": .bool(true),
+        ]),
+        .object([
+          "alias": .string("old"), "source_file": .string("/owner/.ssh/config"),
+          "line": .number(1), "already_imported": .bool(true), "selected": .bool(false),
+        ]),
+      ])
+    let apply = ActionRequest(
+      id: "ssh.import_openssh_config.apply", payload: ["preview_token": .string(token)])
+    _ = try await coordinator.applyAction(apply, context, .none) { $0() }
+    let confirmed = await session.confirmedAliases
+    XCTAssertEqual(confirmed, [["web1"]])
+  }
+
+  private func alias(_ name: String, imported: Bool = false)
+    -> SSHImportAlias
+  {
+    SSHImportAlias(
+      alias: name, sourceFile: "/owner/.ssh/config", line: 1, alreadyImported: imported)
+  }
+
+  private func acceptedPreview(count: Int, name: String) -> SSHImportPreview {
+    SSHImportPreview(aliases: (0..<count).map { index in
+      SSHImportAlias(
+        alias: "\(index)-\(name)", sourceFile: name, line: index + 1, alreadyImported: false)
     })
   }
 
-  private func headlessCoordinator(_ session: HeadlessImportTestSession) throws -> SSHImportCoordinator {
-    let unavailable = try SSHImportPreview(rootFailure: .unreadableRoot)
-    return SSHImportCoordinator(
-      state: SSHImportPreviewState(), chooseConfig: { nil },
-      loadPreview: { _ in unavailable },
-      confirmProfiles: { _ in .failure(.confirmationFailed) }, headlessSession: session)
+  private func headlessCoordinator(_ session: HeadlessImportTestSession) -> SSHImportCoordinator {
+    SSHImportCoordinator(
+      state: SSHImportPreviewState(),
+      loadPreview: { SSHImportPreview(rootFailure: .unreadableRoot) },
+      confirmAliases: { _ in .failure(.confirmationFailed) }, headlessSession: session)
   }
 
-  func testCancelAndReopenRestoresUnconfirmedPreviewAndRiskAcknowledgement() async throws {
-    let profile = try SSHProfile(
-      displayName: "warned", address: "host",
-      supportedOptions: SSHProfileOptions(proxyCommand: "nc %h %p"),
-      createdAt: Date(), updatedAt: Date())
-    let preview = try SSHImportPreview(outcomes: [
-      .warned(SSHImportWarnedCandidate(profile: profile, reasonCodes: [.proxyCommandExecution]))
+  func testCancelAndReopenRestoresUnconfirmedPreviewAndSelection() async throws {
+    let preview = SSHImportPreview(aliases: [
+      SSHImportAlias(alias: "web1", sourceFile: "/c", line: 1, alreadyImported: false),
+      SSHImportAlias(alias: "db", sourceFile: "/c", line: 2, alreadyImported: false),
     ])
     let replies = ImportReceiptReplies()
     let state = SSHImportPreviewState()
-    var chooserCount = 0
+    let loads = LoadCounter()
     let coordinator = SSHImportCoordinator(
       state: state,
-      chooseConfig: {
-        chooserCount += 1
-        return URL(fileURLWithPath: "/owner/config")
+      loadPreview: {
+        await loads.increment()
+        return preview
       },
-      loadPreview: { _ in preview },
-      confirmProfiles: { profiles in await replies.confirm(profiles) })
+      confirmAliases: { aliases in await replies.confirm(aliases) })
     _ = coordinator.beginImport()
     await coordinator.waitForImportForTesting()
-    state.setExecutableRiskAcknowledged(profile.id, acknowledged: true)
-    XCTAssertTrue(state.setWarnedSelected(profile.id, selected: true))
+    state.setSelected("db", false)
     await state.confirm(using: coordinator.confirm)
     XCTAssertEqual(state.confirmationResult, .failure(.unconfirmed))
-    XCTAssertTrue(state.setWarnedSelected(profile.id, selected: false))
+    state.setSelected("db", true)
     await state.confirm(using: coordinator.confirm)
     XCTAssertEqual(state.confirmationResult, .failure(.unconfirmed))
     coordinator.cancel()
     XCTAssertNil(state.preview)
 
     _ = coordinator.beginImport()
-    XCTAssertEqual(chooserCount, 1)
+    let firstLoadCount = await loads.count
+    XCTAssertEqual(firstLoadCount, 1)
     XCTAssertEqual(state.preview, preview)
-    XCTAssertEqual(state.warnedProfileIDs, [profile.id])
-    XCTAssertEqual(state.acknowledgedExecutableRiskProfileIDs, [profile.id])
+    XCTAssertEqual(state.selectedAliasList, ["web1"])
     XCTAssertEqual(state.confirmationResult, .failure(.unconfirmed))
     await state.confirm(using: coordinator.confirm)
     XCTAssertEqual(state.confirmationResult, .succeeded(importedCount: 1))
     XCTAssertNil(state.preview)
     let selections = await replies.selections
-    XCTAssertEqual(selections, [[profile.id], [], [profile.id]])
+    XCTAssertEqual(selections, [["web1"], ["web1", "db"], ["web1"]])
   }
 
   func testImportWhoseResultTheServerLostIsNotOfferedAgain() async throws {
-    let profile = try SSHProfile(
-      displayName: "warned", address: "host",
-      supportedOptions: SSHProfileOptions(proxyCommand: "nc %h %p"),
-      createdAt: Date(), updatedAt: Date())
-    let preview = try SSHImportPreview(outcomes: [
-      .warned(SSHImportWarnedCandidate(profile: profile, reasonCodes: [.proxyCommandExecution]))
+    let preview = SSHImportPreview(aliases: [
+      SSHImportAlias(alias: "web1", sourceFile: "/c", line: 1, alreadyImported: false)
     ])
     let replies = ImportReceiptReplies(failures: [.unconfirmed, .outcomeLost])
     let state = SSHImportPreviewState()
-    var chooserCount = 0
+    let loads = LoadCounter()
     var refreshCount = 0
     let coordinator = SSHImportCoordinator(
       state: state,
-      chooseConfig: {
-        chooserCount += 1
-        return URL(fileURLWithPath: "/owner/config")
+      loadPreview: {
+        await loads.increment()
+        return preview
       },
-      loadPreview: { _ in preview },
-      confirmProfiles: { profiles in await replies.confirm(profiles) },
+      confirmAliases: { aliases in await replies.confirm(aliases) },
       refreshProfiles: { refreshCount += 1 })
     _ = coordinator.beginImport()
     await coordinator.waitForImportForTesting()
-    state.setExecutableRiskAcknowledged(profile.id, acknowledged: true)
-    XCTAssertTrue(state.setWarnedSelected(profile.id, selected: true))
     await state.confirm(using: coordinator.confirm)
     XCTAssertEqual(state.confirmationResult, .failure(.unconfirmed))
     await state.confirm(using: coordinator.confirm)
@@ -142,43 +166,50 @@ final class AppShellSSHImportReceiptTests: XCTestCase {
 
     _ = coordinator.beginImport()
     await coordinator.waitForImportForTesting()
-    XCTAssertEqual(chooserCount, 2)
+    let secondLoadCount = await loads.count
+    XCTAssertEqual(secondLoadCount, 2)
   }
+}
+
+private actor LoadCounter {
+  private(set) var count = 0
+  func increment() { count += 1 }
 }
 
 private actor ImportReceiptReplies {
   private let failures: [SSHImportConfirmationFailureCode]
-  private(set) var selections: [[UUID]] = []
+  private(set) var selections: [[String]] = []
 
   init(failures: [SSHImportConfirmationFailureCode] = [.unconfirmed, .unconfirmed]) {
     self.failures = failures
   }
 
-  func confirm(_ profiles: [SSHProfile]) -> SSHImportConfirmationResult {
-    selections.append(profiles.map(\.id))
+  func confirm(_ aliases: [String]) -> SSHImportConfirmationResult {
+    selections.append(aliases)
     return selections.count <= failures.count
-      ? .failure(failures[selections.count - 1]) : .succeeded(importedCount: profiles.count)
+      ? .failure(failures[selections.count - 1]) : .succeeded(importedCount: aliases.count)
   }
 }
-
 
 private actor HeadlessImportTestSession: HeadlessSSHImportSession {
   private var previews: [SSHImportPreview]
   private var unconfirmed = false
+  private(set) var confirmedAliases: [[String]] = []
 
   init(previews: [SSHImportPreview]) { self.previews = previews }
 
-  func load(
-    ownerPath: String?, validate: @Sendable (SSHImportPreview) throws -> Void
-  ) async throws -> SSHImportPreview {
+  func load(validate: @Sendable (SSHImportPreview) throws -> Void) async throws
+    -> SSHImportPreview
+  {
     guard !previews.isEmpty else { throw ServerServiceError.disconnected }
     let preview = previews.removeFirst()
     try validate(preview)
     return preview
   }
 
-  func confirm(profiles: [SSHProfile], selection: SSHImportSelection) async throws -> Int {
-    if unconfirmed { return profiles.count }
+  func confirm(aliases: [String]) async throws -> Int {
+    confirmedAliases.append(aliases)
+    if unconfirmed { return aliases.count }
     unconfirmed = true
     throw ServerServiceError.remote(code: "ssh_operation_unconfirmed", message: "Unconfirmed")
   }

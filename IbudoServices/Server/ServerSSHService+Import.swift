@@ -8,11 +8,11 @@ public struct ServerSSHImportPreview: Sendable {
 }
 
 extension ServerSSHService {
-  /// Paths are on the owning server. Omitting one reads its ~/.ssh/config.
-  public func previewImport(ownerPath: String? = nil) async throws -> ServerSSHImportPreview {
+  /// Lists the Host aliases in the owning server's ~/.ssh/config.
+  public func previewImport() async throws -> ServerSSHImportPreview {
     let exchange = try await SSHProfileExchange(client: client, identity: identity())
     let receipt = try await exchange.submit(
-      method: "ssh.import.preview", payload: ImportPreviewRequest(path: ownerPath))
+      method: "ssh.import.preview", payload: ImportPreviewRequest())
     let result = try await exchange.result(
       receipt, returning: SSHImportPreview.self, releaseResult: false, readOnly: true)
     return ServerSSHImportPreview(
@@ -28,7 +28,7 @@ extension ServerSSHService {
       operationID: receipt.id, preview: result.value, cursor: result.cursor)
   }
 
-  public func confirmImport(_ preview: ServerSSHImportPreview, selection: SSHImportSelection)
+  public func confirmImport(_ preview: ServerSSHImportPreview, aliases: [String])
     async throws -> [SSHProfile]
   {
     let owner = try await identity()
@@ -36,7 +36,7 @@ extension ServerSSHService {
     let exchange = SSHProfileExchange(client: client, identity: owner)
     let result = try await exchange.execute(
       method: "ssh.import.commit",
-      payload: ImportCommitRequest(previewID: preview.operationID, selection: selection),
+      payload: ImportCommitRequest(previewID: preview.operationID, aliases: aliases),
       returning: ImportCommitReply.self)
     let profiles = try await resolveImportReply(result.value, exchange: exchange)
     await exchange.release(preview.operationID)
@@ -80,10 +80,10 @@ extension ServerSSHService {
 
 }
 
-private struct ImportPreviewRequest: Encodable, Sendable { let path: String? }
+private struct ImportPreviewRequest: Encodable, Sendable {}
 private struct ImportCommitRequest: Encodable, Sendable {
   let previewID: String
-  let selection: SSHImportSelection
+  let aliases: [String]
 }
 private struct ImportCommitReply: Decodable, Sendable {
   let profiles: [SSHProfile]

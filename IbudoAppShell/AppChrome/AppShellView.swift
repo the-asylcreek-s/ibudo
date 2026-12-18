@@ -472,19 +472,11 @@ struct AppShellView: View {
     )
     .alert("Invalid SSH profile", isPresented: sshInvalidProfileReviewPresented) {
       Button("Delete", role: .destructive, action: deleteInvalidSSHProfile)
-      Button("Re-import") {
-        sshProfilesPanelState.invalidProfileReview = nil
-        sshProfilesPanelState.dispatch(
-          ActionRequest(id: "ssh.import_openssh_config"),
-          context: currentActionContext(),
-          using: dispatchSSHAction
-        )
-      }
       Button("Cancel", role: .cancel) {
         sshProfilesPanelState.invalidProfileReview = nil
       }
     } message: {
-      Text("This row cannot be edited safely. Delete it or re-import your OpenSSH config.")
+      Text("This row cannot be edited safely. Delete it.")
     }
   }
 

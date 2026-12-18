@@ -210,7 +210,6 @@ extension BuiltInActions {
       descriptor(
         id: "ssh.import_openssh_config.preview", title: "Preview OpenSSH Import",
         category: .ssh, context: .workspace,
-        payloadSchema: ActionPayloadSchema(fields: ["path": .init(.string, required: false)]),
         availability: { _, _ in sshRuntimeAvailability(actions.previewOpenSSHImport) },
         asyncHandler: actions.previewOpenSSHImport
       ),

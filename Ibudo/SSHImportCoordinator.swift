@@ -4,16 +4,13 @@ import IbudoCommands
 import IbudoCore
 import IbudoServices
 
-typealias SSHImportConfigChooser = @MainActor @Sendable () -> URL?
-typealias SSHImportPreviewLoader = @Sendable (URL) async -> SSHImportPreview
-typealias SSHImportProfileConfirmation =
-  @Sendable ([SSHProfile]) async -> SSHImportConfirmationResult
+typealias SSHImportPreviewLoader = @Sendable () async -> SSHImportPreview
+typealias SSHImportAliasConfirmation =
+  @Sendable ([String]) async -> SSHImportConfirmationResult
 
 protocol HeadlessSSHImportSession: Sendable {
-  func load(
-    ownerPath: String?, validate: @Sendable (SSHImportPreview) throws -> Void
-  ) async throws -> SSHImportPreview
-  func confirm(profiles: [SSHProfile], selection: SSHImportSelection) async throws -> Int
+  func load(validate: @Sendable (SSHImportPreview) throws -> Void) async throws -> SSHImportPreview
+  func confirm(aliases: [String]) async throws -> Int
 }
 
 extension ServerSSHImportSession: HeadlessSSHImportSession {}
@@ -21,11 +18,9 @@ extension ServerSSHImportSession: HeadlessSSHImportSession {}
 struct SSHImportDiagnostic: Equatable, Sendable {
   let operation: String
   let result: String
-  let acceptedCount: Int
-  let warnedCount: Int
-  let rejectedCount: Int
+  let aliasCount: Int
+  let newCount: Int
   let selectedCount: Int
-  let sourceFileCount: Int
   let durationBucket: String
   let boundedErrorCode: SSHImportBoundedErrorCode?
 }
@@ -41,33 +36,30 @@ enum SSHImportBoundedErrorCode: String, CaseIterable, Equatable, Sendable {
 final class SSHImportCoordinator {
   let state: SSHImportPreviewState
 
-  private let chooseConfig: SSHImportConfigChooser
   private let loadPreview: SSHImportPreviewLoader
-  private let confirmProfiles: SSHImportProfileConfirmation
+  private let confirmAliases: SSHImportAliasConfirmation
   private let recordDiagnostic: @MainActor @Sendable (SSHImportDiagnostic) -> Void
   private let refreshProfiles: @MainActor @Sendable () -> Void
   private var importTask: Task<Void, Never>?
   private var importStartedAt: ContinuousClock.Instant?
   private var headlessSession: (any HeadlessSSHImportSession)?
-  private var headlessPreview: (token: String, profiles: [SSHProfile])?
+  private var headlessPreview: (token: String, aliases: [String])?
   private var headlessBusy = false
   private var serverSession: ServerSSHImportSession?
   private var pendingDiscard: Task<Void, Never>?
-  private var unconfirmedImport: (preview: SSHImportPreview, selection: SSHImportSelection)?
+  private var unconfirmedImport: (preview: SSHImportPreview, aliases: [String])?
 
   init(
     state: SSHImportPreviewState,
-    chooseConfig: @escaping SSHImportConfigChooser,
     loadPreview: @escaping SSHImportPreviewLoader,
-    confirmProfiles: @escaping SSHImportProfileConfirmation,
+    confirmAliases: @escaping SSHImportAliasConfirmation,
     headlessSession: (any HeadlessSSHImportSession)? = nil,
     recordDiagnostic: @escaping @MainActor @Sendable (SSHImportDiagnostic) -> Void = { _ in },
     refreshProfiles: @escaping @MainActor @Sendable () -> Void = {}
   ) {
     self.state = state
-    self.chooseConfig = chooseConfig
     self.loadPreview = loadPreview
-    self.confirmProfiles = confirmProfiles
+    self.confirmAliases = confirmAliases
     self.headlessSession = headlessSession
     self.recordDiagnostic = recordDiagnostic
     self.refreshProfiles = refreshProfiles
@@ -75,30 +67,19 @@ final class SSHImportCoordinator {
 
   convenience init(
     state: SSHImportPreviewState,
-    chooseConfig: @escaping SSHImportConfigChooser,
     service: ServerSSHService,
     recordDiagnostic: @escaping @MainActor @Sendable (SSHImportDiagnostic) -> Void = { _ in },
     refreshProfiles: @escaping @MainActor @Sendable () -> Void = {}
   ) {
     let serverSession = ServerSSHImportSession(service: service)
     self.init(
-      state: state, chooseConfig: chooseConfig,
-      loadPreview: { url in
-        do { return try await serverSession.load(ownerPath: url.path) } catch {
-          return try! SSHImportPreview(rootFailure: .unreadableRoot)
+      state: state,
+      loadPreview: {
+        do { return try await serverSession.load() } catch {
+          return SSHImportPreview(rootFailure: .unreadableRoot)
         }
       },
-      confirmProfiles: { profiles in
-        let selection = await MainActor.run {
-          try? SSHImportSelection(
-            acceptedProfileIDs: state.acceptedProfileIDs,
-            warnedProfileIDs: state.warnedProfileIDs,
-            acknowledgedExecutableRiskProfileIDs:
-              state.acknowledgedExecutableRiskProfileIDs.intersection(state.warnedProfileIDs))
-        }
-        guard let selection else { return .failure(.confirmationFailed) }
-        return await Self.apply(session: serverSession, profiles: profiles, selection: selection)
-      },
+      confirmAliases: { aliases in await Self.apply(session: serverSession, aliases: aliases) },
       recordDiagnostic: recordDiagnostic, refreshProfiles: refreshProfiles)
     self.serverSession = serverSession
     headlessSession = ServerSSHImportSession(service: service)
@@ -107,19 +88,12 @@ final class SSHImportCoordinator {
   var previewAction: AsyncActionHandler {
     { [self] request, _, _, _ in
       guard let headlessSession, !headlessBusy else { return Self.importUnavailable() }
-      let path: String?
-      if case .string(let supplied)? = request.payload["path"] {
-        guard supplied.hasPrefix("/") else { return Self.importUnavailable() }
-        path = supplied
-      } else {
-        path = nil
-      }
       headlessBusy = true
       defer { headlessBusy = false }
       let token = UUID().uuidString
       let preview: SSHImportPreview
       do {
-        preview = try await headlessSession.load(ownerPath: path) { preview in
+        preview = try await headlessSession.load { preview in
           guard preview.rootFailure == nil else { throw HeadlessPreviewError.invalidSource }
           guard Self.previewResponseFits(preview, actionID: request.id, token: token) else {
             throw HeadlessPreviewError.tooLarge
@@ -134,7 +108,7 @@ final class SSHImportCoordinator {
       } catch {
         return Self.importUnavailable()
       }
-      headlessPreview = (token, preview.confirmationProfiles(selection: .defaults))
+      headlessPreview = (token, preview.newAliases)
       return Self.previewResult(preview, actionID: request.id, token: token)
     }
   }
@@ -156,16 +130,7 @@ final class SSHImportCoordinator {
   private nonisolated static func previewResult(
     _ preview: SSHImportPreview, actionID: ActionID, token: String
   ) -> ActionDispatchResult {
-    let candidates: [LocalControlJSONValue] = preview.outcomes.compactMap { outcome in
-      switch outcome {
-      case .accepted(let candidate):
-        candidateBody(candidate.profile, selected: candidate.selectedByDefault)
-      case .warned(let candidate):
-        candidateBody(candidate.profile, selected: false)
-      case .rejected:
-        nil
-      }
-    }
+    let candidates = preview.aliases.map(candidateBody)
     return .succeeded(ActionDispatchReceipt(
       actionID: actionID, details: ["preview_token": .string(token), "candidates": .array(candidates)]))
   }
@@ -173,11 +138,11 @@ final class SSHImportCoordinator {
   var applyAction: AsyncActionHandler {
     { [self] request, _, _, _ in
       guard let headlessSession, !headlessBusy, let preview = headlessPreview,
-        case .string(preview.token)? = request.payload["preview_token"], !preview.profiles.isEmpty
+        case .string(preview.token)? = request.payload["preview_token"], !preview.aliases.isEmpty
       else { return Self.importUnavailable() }
       headlessBusy = true
       defer { headlessBusy = false }
-      switch await Self.apply(session: headlessSession, profiles: preview.profiles, selection: .defaults) {
+      switch await Self.apply(session: headlessSession, aliases: preview.aliases) {
       case .succeeded(let count):
         headlessPreview = nil
         refreshProfiles()
@@ -195,10 +160,11 @@ final class SSHImportCoordinator {
     }
   }
 
-  private nonisolated static func candidateBody(_ profile: SSHProfile, selected: Bool) -> LocalControlJSONValue {
+  private nonisolated static func candidateBody(_ alias: SSHImportAlias) -> LocalControlJSONValue {
     .object([
-      "display_name": .string(profile.displayName), "address": .string(profile.address),
-      "selected": .bool(selected),
+      "alias": .string(alias.alias), "source_file": .string(alias.sourceFile),
+      "line": .number(Double(alias.line)), "already_imported": .bool(alias.alreadyImported),
+      "selected": .bool(!alias.alreadyImported),
     ])
   }
 
@@ -208,10 +174,10 @@ final class SSHImportCoordinator {
   }
 
   private static func apply(
-    session: any HeadlessSSHImportSession, profiles: [SSHProfile], selection: SSHImportSelection
+    session: any HeadlessSSHImportSession, aliases: [String]
   ) async -> SSHImportConfirmationResult {
     do {
-      return .succeeded(importedCount: try await session.confirm(profiles: profiles, selection: selection))
+      return .succeeded(importedCount: try await session.confirm(aliases: aliases))
     } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_unconfirmed" {
       return .failure(.unconfirmed)
     } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_outcome_lost" {
@@ -228,18 +194,14 @@ final class SSHImportCoordinator {
       return .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config"))
     }
     if let unconfirmedImport {
-      state.presentUnconfirmed(unconfirmedImport.preview, selection: unconfirmedImport.selection)
-      return .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config"))
-    }
-    guard let selectedURL = chooseConfig() else {
-      recordDiagnostic(Self.diagnostic(operation: "preview", result: "cancelled"))
+      state.presentUnconfirmed(unconfirmedImport.preview, aliases: unconfirmedImport.aliases)
       return .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config"))
     }
     importStartedAt = .now
     importTask = Task { [weak self, loadPreview, pendingDiscard] in
       await pendingDiscard?.value
       guard !Task.isCancelled else { return }
-      let preview = await loadPreview(selectedURL)
+      let preview = await loadPreview()
       guard !Task.isCancelled, let self else { return }
       self.state.present(preview)
       self.recordDiagnostic(
@@ -261,15 +223,10 @@ final class SSHImportCoordinator {
     }
   }
 
-  func confirm(_ profiles: [SSHProfile]) async -> SSHImportConfirmationResult {
+  func confirm(_ aliases: [String]) async -> SSHImportConfirmationResult {
     let startedAt = ContinuousClock.now
     let preview = state.preview
-    let selection = try? SSHImportSelection(
-      acceptedProfileIDs: state.acceptedProfileIDs,
-      warnedProfileIDs: state.warnedProfileIDs,
-      acknowledgedExecutableRiskProfileIDs:
-        state.acknowledgedExecutableRiskProfileIDs.intersection(state.warnedProfileIDs))
-    let result = await confirmProfiles(profiles)
+    let result = await confirmAliases(aliases)
     let resultCode: String
     let errorCode: SSHImportBoundedErrorCode?
     switch result {
@@ -279,8 +236,8 @@ final class SSHImportCoordinator {
       refreshProfiles()
     case .cancelled: (resultCode, errorCode) = ("cancelled", nil)
     case .failure(let code):
-      if code == .unconfirmed, unconfirmedImport == nil, let preview, let selection {
-        unconfirmedImport = (preview, selection)
+      if code == .unconfirmed, unconfirmedImport == nil, let preview {
+        unconfirmedImport = (preview, aliases)
       } else if code == .outcomeLost {
         // The server no longer has the import's result, so offering it again can
         // never settle. The profile list shows what it did.
@@ -293,7 +250,7 @@ final class SSHImportCoordinator {
       Self.diagnostic(
         operation: "confirm",
         result: resultCode,
-        selectedCount: profiles.count,
+        selectedCount: aliases.count,
         duration: startedAt.duration(to: .now),
         boundedErrorCode: errorCode))
     return result
@@ -307,35 +264,12 @@ final class SSHImportCoordinator {
     _ preview: SSHImportPreview,
     duration: Duration?
   ) -> SSHImportDiagnostic {
-    let accepted = preview.outcomes.compactMap { outcome -> SSHProfile? in
-      guard case .accepted(let candidate) = outcome else { return nil }
-      return candidate.profile
-    }
-    let warned = preview.outcomes.compactMap { outcome -> SSHProfile? in
-      guard case .warned(let candidate) = outcome else { return nil }
-      return candidate.profile
-    }
-    let rejectedCount = preview.outcomes.reduce(into: 0) { count, outcome in
-      if case .rejected = outcome { count += 1 }
-    }
-    let sourceIDs = Set(
-      preview.outcomes.flatMap { outcome -> [String] in
-        switch outcome {
-        case .accepted(let candidate):
-          return candidate.profile.sourceProvenance.map { [$0.sourceID] } ?? []
-        case .warned(let candidate):
-          return candidate.profile.sourceProvenance.map { [$0.sourceID] } ?? []
-        case .rejected(let rejection): return [rejection.location.sourceID]
-        }
-      })
-    return diagnostic(
+    diagnostic(
       operation: "preview",
       result: preview.rootFailure == nil ? "succeeded" : "failed",
-      acceptedCount: accepted.count,
-      warnedCount: warned.count,
-      rejectedCount: rejectedCount,
-      selectedCount: accepted.count,
-      sourceFileCount: sourceIDs.count,
+      aliasCount: preview.aliases.count,
+      newCount: preview.newAliases.count,
+      selectedCount: preview.newAliases.count,
       duration: duration,
       boundedErrorCode: preview.rootFailure.map {
         switch $0 {
@@ -349,22 +283,18 @@ final class SSHImportCoordinator {
   private static func diagnostic(
     operation: String,
     result: String,
-    acceptedCount: Int = 0,
-    warnedCount: Int = 0,
-    rejectedCount: Int = 0,
+    aliasCount: Int = 0,
+    newCount: Int = 0,
     selectedCount: Int = 0,
-    sourceFileCount: Int = 0,
     duration: Duration? = nil,
     boundedErrorCode: SSHImportBoundedErrorCode? = nil
   ) -> SSHImportDiagnostic {
     SSHImportDiagnostic(
       operation: operation,
       result: result,
-      acceptedCount: min(acceptedCount, SSHImportLimits.maxPreviewOutcomes),
-      warnedCount: min(warnedCount, SSHImportLimits.maxPreviewOutcomes),
-      rejectedCount: min(rejectedCount, SSHImportLimits.maxPreviewOutcomes),
-      selectedCount: min(selectedCount, SSHImportLimits.maxPreviewOutcomes),
-      sourceFileCount: min(sourceFileCount, SSHImportLimits.maxDistinctFiles),
+      aliasCount: min(aliasCount, SSHImportLimits.maxAliases),
+      newCount: min(newCount, SSHImportLimits.maxAliases),
+      selectedCount: min(selectedCount, SSHImportLimits.maxAliases),
       durationBucket: durationBucket(duration),
       boundedErrorCode: boundedErrorCode
     )

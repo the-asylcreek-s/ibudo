@@ -362,6 +362,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var panelProfile: SSHProfile?
   private(set) var snippetWrites: [String] = []
   private(set) var profileCreates: [String] = []
+  private var panelInvalidProfileID: UUID?
+  /// Methods of the `ssh.exchange` operations the owner has run, in order.
+  private(set) var sshOperationMethods: [String] = []
+  private(set) var importCommits: [[String]] = []
   private var snippetObservationStarted = false
   private var waitingForSnippetObservation: CheckedContinuation<Void, Never>?
   private var snippetListReleased = false
@@ -468,6 +472,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   }
 
   func setPanelProfile(_ profile: SSHProfile) { panelProfile = profile }
+  func setPanelInvalidProfile(_ id: UUID) { panelInvalidProfileID = id }
 
   private func cancelWait(_ requestID: String) {
     guard let waiter = waiters.removeValue(forKey: requestID) else { return }
@@ -615,7 +620,12 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       return try envelopeReply(requestID, result: ["profiles": profiles], revision: revision)
     case "ssh.profiles.read":
       var profile: Any = NSNull()
-      if let panelProfile, panelProfile.id.uuidString == payload["id"] as? String { profile = try profileObject(panelProfile) }
+      if let panelInvalidProfileID, panelInvalidProfileID.uuidString == payload["id"] as? String {
+        profile = try JSONSerialization.jsonObject(
+          with: JSONEncoder().encode(
+            SSHProfileReadResult.invalid(
+              SSHProfileInvalidResult(profileID: panelInvalidProfileID, reasonCodes: [.emptyAddress]))))
+      } else if let panelProfile, panelProfile.id.uuidString == payload["id"] as? String { profile = try profileObject(panelProfile) }
       return try envelopeReply(requestID, result: ["profile": profile], revision: revision)
     default: break
     }
@@ -640,7 +650,32 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       let data = try XCTUnwrap(payload["data"] as? String)
       exchange.input.append(try XCTUnwrap(Data(base64Encoded: data)))
     case "ssh.exchange.submit":
+      sshOperationMethods.append(exchange.method)
       switch exchange.method {
+      case "ssh.import.preview":
+        exchange.output = Data(
+          #"{"aliases":[{"alias":"web1","sourceFile":"/owner/.ssh/config","line":3,"alreadyImported":false},{"alias":"old","sourceFile":"/owner/.ssh/config","line":9,"alreadyImported":true}]}"#
+            .utf8)
+      case "ssh.import.commit":
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: exchange.input) as? [String: Any])
+        let aliases = try XCTUnwrap(body["aliases"] as? [String])
+        importCommits.append(aliases)
+        struct Reply: Encodable { let profiles: [SSHProfile] }
+        exchange.output = try JSONEncoder().encode(
+          Reply(
+            profiles: try aliases.map {
+              try SSHProfile(
+                id: UUID(), displayName: $0, address: $0, createdAt: .distantPast,
+                updatedAt: .distantPast)
+            }))
+      case "ssh.profiles.recovery":
+        exchange.output = Data(#"{"outcome":"unavailable"}"#.utf8)
+      case "ssh.profiles.invalidDeletionToken":
+        let id = try XCTUnwrap(panelInvalidProfileID)
+        exchange.output = Data(
+          #"{"outcome":"available","profileID":"\#(id.uuidString)","token":"dG9rZW4="}"#.utf8)
+      case "ssh.profiles.deleteInvalid":
+        exchange.output = Data(#"{"outcome":"succeeded"}"#.utf8)
       case "ssh.profiles.create":
         struct Reply: Encodable {
           let outcome = "succeeded"
