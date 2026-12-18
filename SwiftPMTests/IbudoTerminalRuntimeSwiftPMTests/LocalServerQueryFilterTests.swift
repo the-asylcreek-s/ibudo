@@ -38,6 +38,25 @@ struct LocalServerQueryFilterTests {
     }
   }
 
+  /// The server owns mode 2031 reports. A viewer Ghostty that saw the mode enabled would send its
+  /// own, possibly stale, report to the program on every scheme or configuration change.
+  @Test func dropsMode2031FromModeSettingsAndKeepsOtherModesAcrossChunkSplits() {
+    let output =
+      "a\u{1b}[?2031h\u{1b}[?25l\u{1b}[?1049;2031;2004h\u{1b}[?2031;2026l\u{1b}[?2031l"
+      + "\u{1b}[?20310h\u{1b}[2031h\u{1b}[?02031h\u{1b}[?2031$p\u{1b}[?2004hb"
+    let expected =
+      "a\u{1b}[?25l\u{1b}[?1049;2004h\u{1b}[?2026l\u{1b}[?20310h\u{1b}[2031h\u{1b}[?2004hb"
+    let bytes = Array(output.utf8)
+    for size in 1...bytes.count {
+      let filter = LocalServerQueryFilter()
+      var result = Data()
+      for start in stride(from: 0, to: bytes.count, by: size) {
+        result += filter.receive(Data(bytes[start..<min(start + size, bytes.count)]))
+      }
+      #expect(String(decoding: result, as: UTF8.self) == expected, "chunk size \(size)")
+    }
+  }
+
   @Test func reportsOwnerWorkingDirectoriesAcrossChunkSplits() {
     let first = "file://owner.local/repo/new%20name"
     let second = "file://owner.local/repo/next"
