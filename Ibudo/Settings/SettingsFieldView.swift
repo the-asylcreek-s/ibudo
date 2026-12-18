@@ -28,6 +28,7 @@ struct SettingsFieldView: View {
   let setting: ConfigurationSetting
   let configuration: AppConfigurationOwner
   @Bindable var field: SettingsFieldDraft
+  let fontFamilies: InstalledFontFamilies
   @FocusState private var focused: Bool
 
   var body: some View {
@@ -261,8 +262,8 @@ struct SettingsFieldView: View {
 
   private var typographyItems: [(value: String, label: String)] {
     switch setting {
-    case .uiFont: Self.installedFamilies.map { ($0, $0) }
-    case .monoFont: systemMonoItems + Self.fixedPitchFamilies.map { ($0, $0) }
+    case .uiFont: fontFamilies.all.map { ($0, $0) }
+    case .monoFont: systemMonoItems + fontFamilies.fixedPitch.map { ($0, $0) }
     case .uiFontSize: FontMenu.uiSizes.map { (String($0), String($0)) }
     case .monoFontSize: FontMenu.monoSizes.map { (String($0), String($0)) }
     case .uiFontStyle: Self.faceNames(ofFamily: styleFamily, hidingCondensed: true).map { ($0, $0) }
@@ -295,16 +296,6 @@ struct SettingsFieldView: View {
     guard field.text == FontResolver.systemMonospacedFamily else { return [] }
     return [(FontResolver.systemMonospacedFamily, "System monospace")]
   }
-
-  private static let installedFamilies = NSFontManager.shared.availableFontFamilies.sorted {
-    $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
-  }
-
-  private static let fixedPitchFamilies: [String] = {
-    let names = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
-    return Set(names.compactMap { NSFont(name: $0, size: 12)?.familyName })
-      .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-  }()
 
   private func choose(_ value: String) {
     beginEditing()
