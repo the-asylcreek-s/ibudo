@@ -374,4 +374,82 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(counter.count, 0)
   }
 
+  func testKeymapReloadOnACopiedRuntimeCancelsPendingLeaderAndRoutesTheNewMap() throws {
+    let counter = DispatchCounter()
+    let actionID = ActionID("pane.focus_right")
+    func keymap(leaderKey: String) -> IbudoKeymap {
+      IbudoKeymap(bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace, sequence: LeaderSequence(keys: [leaderKey]),
+            value: .action(actionID, payload: [:])))
+      ])
+    }
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap(leaderKey: "x")),
+      registry: try ActionRegistry(descriptors: [
+        actionDescriptor(id: actionID, counter: counter, context: .workspace)
+      ]))
+    let copy = runtime
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace], actionContext: ActionContextSnapshot())
+    func press(_ shortcut: String, characters: String, code: UInt16, at time: TimeInterval)
+      -> ShortcutRouteDecision
+    {
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(
+          characters: characters, modifierFlags: shortcut.hasPrefix("ctrl") ? [.control] : [],
+          keyCode: code, timestamp: time),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: !shortcut.hasPrefix("ctrl")),
+        runtime: runtime, routeContext: context)
+    }
+
+    XCTAssertEqual(press("ctrl-,", characters: ",", code: 43, at: 100), .handled(.leader))
+    CommandRoutingLaunchBootstrap.reloadKeymap(
+      copy, configuration: bootstrapResult(keymap: keymap(leaderKey: "y")))
+
+    // The pending sequence was dropped, so "x" no longer completes anything and the old binding is gone.
+    XCTAssertNotEqual(
+      press("x", characters: "x", code: 7, at: 101),
+      .dispatch(ActionRequest(id: actionID), ActionContextSnapshot()))
+    XCTAssertEqual(counter.count, 0)
+
+    XCTAssertEqual(press("ctrl-,", characters: ",", code: 43, at: 102), .handled(.leader))
+    XCTAssertEqual(
+      press("y", characters: "y", code: 16, at: 103),
+      .dispatch(ActionRequest(id: actionID), ActionContextSnapshot()))
+    XCTAssertEqual(counter.count, 1)
+  }
+
+  func testKeymapReloadWithUnchangedInputsKeepsAPendingLeader() throws {
+    let actionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(bindingEntries: [
+      .leader(
+        LeaderKeymapBinding(
+          context: .workspace, sequence: LeaderSequence(keys: ["x"]),
+          value: .action(actionID, payload: [:])))
+    ])
+    let configuration = bootstrapResult(keymap: keymap)
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: configuration,
+      registry: try ActionRegistry(descriptors: [
+        actionDescriptor(id: actionID, counter: DispatchCounter(), context: .workspace)
+      ]))
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace], actionContext: ActionContextSnapshot())
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 110),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime, routeContext: context)
+
+    CommandRoutingLaunchBootstrap.reloadKeymap(runtime, configuration: configuration)
+
+    XCTAssertEqual(
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 111),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+        runtime: runtime, routeContext: context),
+      .dispatch(ActionRequest(id: actionID), ActionContextSnapshot()))
+  }
+
 }

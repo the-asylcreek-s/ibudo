@@ -83,9 +83,18 @@ final class ForwardedGitHubRuntime {
       ownerMutation: owner, forwardedMethods: methods, executorReference: reference,
       browserHandoff: { [weak graph] in
         GitHubBrowserHandoff(
-          destination: .systemBrowser,
+          destination: graph?.browserSettings.pullRequestOpenDestination ?? .systemBrowser,
           externalOpen: { graph?.openGitHubURL($0.url) == true ? .accepted : .declined },
-          embeddedOpen: { _, _ in false })
+          embeddedOpen: { url, workspaceTabID in
+            graph?.dispatch(
+              ActionRequest(
+                id: "browser.open_url",
+                payload: [
+                  "url": .string(url.absoluteString),
+                  "workspace_tab_id": .string(workspaceTabID.rawValue),
+                ]))
+              == .succeeded(ActionDispatchReceipt(actionID: "browser.open_url"))
+          })
       },
       copyToPasteboard: graph.pasteboard.textWriter())
     self.workflow = workflow

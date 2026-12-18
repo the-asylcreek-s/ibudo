@@ -86,6 +86,13 @@ func TestTerminalPolicySetWakesPolicyWaiters(t *testing.T) {
 			Payload: json.RawMessage(`{"version":1,"whenLastPaneExits":"close_workspace_tab"}`)})
 	}
 
+	info := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+	var advertised hostapi.Info
+	if err := json.Unmarshal(info.Result, &advertised); err != nil ||
+		!slices.Contains(advertised.ChangeDomains, string(hostapi.DomainTerminalPolicy)) {
+		t.Fatalf("server.info did not advertise the terminalPolicy domain: %s (%v)", info.Result, err)
+	}
+
 	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["terminalPolicy"]}`)
 	awaitWait()
 	if response := set(owner); response.Error != nil {

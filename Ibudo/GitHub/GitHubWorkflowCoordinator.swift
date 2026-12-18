@@ -214,7 +214,7 @@ final class GitHubWorkflowCoordinator {
     }
     return browserHandoff().open(
       url: summary.url, repositoryID: summary.id.repositoryID,
-      workspaceTabID: target.workspaceTabID, destination: forwardedMethods == nil ? destination : .systemBrowser)
+      workspaceTabID: target.workspaceTabID, destination: destination)
   }
 
   func copyPullRequestURL(targetID: String) -> GitActionResult {

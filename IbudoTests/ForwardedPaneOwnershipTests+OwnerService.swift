@@ -32,6 +32,9 @@ actor OwnerPaneService: ServerServiceTransport {
   private let advertisesActivity: Bool
   private let advertisesSessionStream: Bool
   private var activityRevision: UInt64 = 1
+  private var terminalPolicy: String?
+  private var terminalPolicyRevision: UInt64 = 1
+  private(set) var terminalPolicyWaits = 0
   private var notifications: [[String: Any]] = []
   private(set) var connected = 0
   private(set) var closed = 0
@@ -287,6 +290,12 @@ actor OwnerPaneService: ServerServiceTransport {
 
   func invalidateActivity() { activityRevision += 1 }
 
+  /// The owner publishes `when_last_pane_exits`. Once set, `server.info` reports it and announces the domain.
+  func publishTerminalPolicy(_ policy: String) {
+    if terminalPolicy != nil { terminalPolicyRevision += 1 }
+    terminalPolicy = policy
+  }
+
   struct ProgramStatusAcknowledgement: Equatable, Sendable {
     let paneID: String
     let throughUpdatedAt: Int64
@@ -350,6 +359,12 @@ actor OwnerPaneService: ServerServiceTransport {
       }
       return try serviceResponse(call, owner: identity, result: [:], revision: activityRevision)
     }
+    if method == "changes.wait", payload["domains"] as? [String] == ["terminalPolicy"] {
+      let after = try XCTUnwrap(payload["after"] as? UInt64)
+      terminalPolicyWaits += 1
+      while terminalPolicyRevision == after { try await Task.sleep(for: .milliseconds(5)) }
+      return try serviceResponse(call, owner: identity, result: [:], revision: terminalPolicyRevision)
+    }
     if method == "activity.history" {
       let offset = try XCTUnwrap(payload["offset"] as? Int)
       let limit = try XCTUnwrap(payload["limit"] as? Int)
@@ -409,6 +424,10 @@ actor OwnerPaneService: ServerServiceTransport {
         advertised.formUnion(["ssh.profiles.list", "ssh.profiles.update"])
       }
       info["methods"] = Array(advertised.subtracting(omittedMethods))
+      if let terminalPolicy {
+        info["whenLastPaneExits"] = terminalPolicy
+        info["changeDomains"] = ["terminalPolicy"]
+      }
       result = info
     } else {
       XCTAssertEqual(

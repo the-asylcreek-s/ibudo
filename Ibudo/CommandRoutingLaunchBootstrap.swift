@@ -90,10 +90,10 @@ struct CommandRoutingRuntime {
   let leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling
   private let sshSecretInsertionAnnouncer: SSHSecretInsertionAccessibilityAnnouncer
 
-  var shortcutMap: EffectiveShortcutMap { shortcutState.shortcutMap }
-  var router: ShortcutRouter { shortcutState.router }
-  var diagnostics: [ShortcutResolutionDiagnostic] { shortcutState.diagnostics }
-  var conflictDiagnostics: [ShortcutConflictDiagnostic] { shortcutState.conflictDiagnostics }
+  @MainActor var shortcutMap: EffectiveShortcutMap { shortcutState.shortcutMap }
+  @MainActor var router: ShortcutRouter { shortcutState.router }
+  @MainActor var diagnostics: [ShortcutResolutionDiagnostic] { shortcutState.diagnostics }
+  @MainActor var conflictDiagnostics: [ShortcutConflictDiagnostic] { shortcutState.conflictDiagnostics }
 
   @MainActor
   init(
@@ -146,7 +146,7 @@ struct CommandRoutingRuntime {
     self.sshSecretInsertionAnnouncer = sshSecretInsertionAnnouncer
   }
 
-  func rebuildShortcuts(keymap: IbudoKeymap, leader: ConfiguredLeaderShortcut?) -> Bool {
+  @MainActor func rebuildShortcuts(keymap: IbudoKeymap, leader: ConfiguredLeaderShortcut?) -> Bool {
     shortcutState.rebuild(keymap: keymap, leader: leader, registry: registry)
   }
 

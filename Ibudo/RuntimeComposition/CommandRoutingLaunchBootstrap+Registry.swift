@@ -201,9 +201,13 @@ extension CommandRoutingLaunchBootstrap {
       let runtimeTraceRecorder = foundation.traceRecorder
       let runtimeReference = foundation.runtimeReference
       let bonsplitWorkspaceTabSurfaceRegistry = foundation.surfaceRegistry
-      let lastPaneExitPolicy =
+      let launchLastPaneExitPolicy =
         dependencies.inputs.core.configuration?.config.terminal
         .whenLastPaneExits ?? .default
+      let lastPaneExitPolicy: @MainActor () -> TerminalLastPaneExitPolicy = {
+        runtimeReference.runtime?.settingsConfiguration?.current.config.terminal.whenLastPaneExits
+          ?? launchLastPaneExitPolicy
+      }
       return .storeBacked(
         storeProvider: { resolvedWorkspaceStore().selectedTabStore },
         storeProviderForContext: workspaceTabStoreForContext,
@@ -645,7 +649,8 @@ extension CommandRoutingLaunchBootstrap {
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
       scheduleReconcile: { [weak graph] in graph?.browserCoordinator.scheduleRuntimeReconcile() },
-      paneOpener: { [weak graph] in graph?.browserPaneOpener() })
+      paneOpener: { [weak graph] in graph?.browserPaneOpener() },
+      searchEngine: { [weak graph] in graph?.browserSettings.defaultSearchEngine ?? .default })
     let closer = PaneCloser(
       sender: { [weak graph] in PaneCloser.sender(for: graph?.sessionWriter.sessionCommands) },
       isPresent: { [weak graph] target in
@@ -670,6 +675,7 @@ extension CommandRoutingLaunchBootstrap {
     let paneActions = PaneActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
       terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
+      lastPaneExitPolicy: { [weak graph] in graph?.ownerLastPaneExit ?? .default },
       claimPaneKeyboardFocus: { [weak graph] tabID, paneID, _, _ in
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },

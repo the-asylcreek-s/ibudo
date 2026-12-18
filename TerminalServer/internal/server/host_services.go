@@ -299,6 +299,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if h.remoteServers != nil {
 			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick")
 		}
+		info.ChangeDomains = append(info.ChangeDomains, string(hostapi.DomainTerminalPolicy))
 		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
 		info.WhenLastPaneExits = policy.WhenLastPaneExits
 		if info.WhenLastPaneExits == "" {

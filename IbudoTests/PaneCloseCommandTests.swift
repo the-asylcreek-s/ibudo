@@ -368,6 +368,32 @@ final class PaneCloseCommandTests: XCTestCase {
     XCTAssertEqual(store.tabs, before)
     XCTAssertEqual(controller.allPaneIds.count, 2)
   }
+
+  func testClosingTheSolePaneFollowsTheCurrentLastPaneExitPolicy() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    var policy = TerminalLastPaneExitPolicy.newTerminal
+    let handlers = PaneActionHandlers.storeBacked(
+      store: store, lastPaneExitPolicy: { policy }, surfaceForTab: { _ in nil })
+    let request = ActionRequest(id: "pane.close")
+    let context = ActionContextSnapshot()
+
+    XCTAssertEqual(
+      handlers.closeAvailability(request, context),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last pane.", diagnosticCode: "last_pane_rejected")))
+
+    policy = .closeWorkspaceTab
+    XCTAssertEqual(handlers.closeAvailability(request, context), .available)
+
+    policy = .newTerminal
+    XCTAssertEqual(
+      handlers.closeAvailability(request, context),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last pane.", diagnosticCode: "last_pane_rejected")))
+  }
 }
 
 // MARK: Owner wiring

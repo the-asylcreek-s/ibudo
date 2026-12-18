@@ -267,7 +267,11 @@ extension CommandRoutingLaunchBootstrap {
             livePaneContentIDs: liveBrowserPaneContentIDs(in: workspaceStore())
           )
       },
-      paneOpener: { runtimeReference.runtime?.browserPaneOpener() })
+      paneOpener: { runtimeReference.runtime?.browserPaneOpener() },
+      searchEngine: {
+        runtimeReference.runtime?.settingsConfiguration?.current.config.browser.defaultSearchEngine
+          ?? browser.searchEngine()
+      })
   }
 
   static func makeBrowserActions(
@@ -278,7 +282,8 @@ extension CommandRoutingLaunchBootstrap {
       PaneContentID, WorkspaceTabID, ActionContextSnapshot
     ) -> ActionDispatchResult,
     scheduleReconcile: @escaping @MainActor @Sendable () -> Void,
-    paneOpener: @escaping @MainActor @Sendable () -> BrowserPaneOpener?
+    paneOpener: @escaping @MainActor @Sendable () -> BrowserPaneOpener?,
+    searchEngine: @escaping @MainActor @Sendable () -> BrowserSearchEngine
   ) -> BrowserActionHandlers {
     let paneActions: @MainActor @Sendable () -> BrowserPaneRuntimeActions = {
       BrowserPaneRuntimeActions(
@@ -300,7 +305,7 @@ extension CommandRoutingLaunchBootstrap {
         surfaceForTab: surfaceRegistry.surface(for:),
         runtimeStore: browser.runtimeStore,
         externalOpener: browser.externalURLOpener.open,
-        searchEngine: browser.searchEngine,
+        searchEngine: searchEngine,
         focusPane: { paneID, tabID, context in _ = focusPane(paneID, tabID, context) },
         scheduleReconcile: scheduleReconcile,
         paneOpener: paneOpener)

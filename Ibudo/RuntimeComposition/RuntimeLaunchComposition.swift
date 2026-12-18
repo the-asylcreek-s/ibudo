@@ -239,7 +239,6 @@ enum RuntimeLaunchComposition {
       browserRuntimeStore: browser.runtimeStore,
       browserExternalURLOpener: browser.externalURLOpener,
       browserPasteboardCopyResult: browser.pasteboardCopyResult,
-      browserSearchEngine: browser.searchEngine,
       diffRendererRuntimeStore: diff.runtimeStore,
       diffDocumentProviderFactory: diff.documentProviderFactory,
       diffPaneRuntimeDependencies: git.workspace.diffPaneRuntimeDependencies,
