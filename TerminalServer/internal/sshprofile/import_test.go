@@ -2,74 +2,110 @@ package sshprofile
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 )
 
-func TestSSHImportMatchesNativePreviews(t *testing.T) {
-	path := os.Getenv("IBUDO_SSH_IMPORT_FIXTURE")
-	if path == "" {
-		t.Skip("IBUDO_SSH_IMPORT_FIXTURE not exported")
-	}
-	data, err := os.ReadFile(filepath.Join(path, "previews.json"))
-	if err != nil {
+func writeImportFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	var fixtures map[string]struct {
-		Root    string
-		Preview json.RawMessage
-	}
-	if err = json.Unmarshal(data, &fixtures); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
 		t.Fatal(err)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, fixture := range fixtures {
-		t.Run(name, func(t *testing.T) {
-			result := PreviewImport(context.Background(), fixture.Root, home)
-			actual, err := json.Marshal(result)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var a, b any
-			if json.Unmarshal(actual, &a) != nil || json.Unmarshal(fixture.Preview, &b) != nil {
-				t.Fatal("invalid preview JSON")
-			}
-			if !reflect.DeepEqual(a, b) {
-				t.Errorf("preview differs\nactual %s\nnative %s", actual, fixture.Preview)
-			}
-		})
 	}
 }
 
-func TestSSHImportRejectsOversizedRootAndCancelsWithoutPartialPreview(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config")
-	file, err := os.Create(path)
-	if err != nil {
+func TestSSHImportPreviewListsConcreteAliases(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	ssh := filepath.Join(home, ".ssh")
+	writeImportFile(t, filepath.Join(ssh, "config"), `Include conf.d/*
+Include extra.conf
+Include $HOME/skipped
+
+Host web1 WEB1
+  HostName 10.0.0.1
+Host coder.* *.coder
+  ProxyCommand coder ssh --stdio %h
+Match host db*
+  Hostname hidden
+  # Host hidden
+  Include inside-match
+Host db ci
+  ProxyJump web1
+Host *
+  ServerAliveInterval 30
+Host !bad good
+Host Web1
+`)
+	writeImportFile(t, filepath.Join(ssh, "conf.d", "10-a.conf"), "Host nested\n  Include deeper.conf\n")
+	writeImportFile(t, filepath.Join(ssh, "deeper.conf"), "Host deep\n")
+	writeImportFile(t, filepath.Join(ssh, "extra.conf"), "Host extra\n")
+	writeImportFile(t, filepath.Join(ssh, "inside-match"), "Host leaked\n")
+
+	preview := PreviewImport(context.Background(), home, map[string]bool{"db": true})
+	if preview.RootFailure != "" {
+		t.Fatal(preview.RootFailure)
+	}
+	root := filepath.Join(ssh, "config")
+	want := []ImportAlias{
+		{"nested", filepath.Join(ssh, "conf.d", "10-a.conf"), 1, false},
+		{"deep", filepath.Join(ssh, "deeper.conf"), 1, false},
+		{"extra", filepath.Join(ssh, "extra.conf"), 1, false},
+		{"web1", root, 5, false},
+		{"db", root, 13, true},
+		{"ci", root, 13, false},
+		{"good", root, 17, false},
+	}
+	if !reflect.DeepEqual(preview.Aliases, want) {
+		t.Fatalf("aliases\n got %+v\nwant %+v", preview.Aliases, want)
+	}
+}
+
+func TestSSHImportPreviewMissingConfigIsEmpty(t *testing.T) {
+	t.Parallel()
+	preview := PreviewImport(context.Background(), t.TempDir(), nil)
+	if preview.RootFailure != "" || preview.Aliases == nil || len(preview.Aliases) != 0 {
+		t.Fatalf("%+v", preview)
+	}
+}
+
+func TestSSHImportPreviewCapsAliases(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	var text strings.Builder
+	for i := range importMaxAliases + 1 {
+		text.WriteString("Host alias-" + strconv.Itoa(i) + "\n")
+	}
+	writeImportFile(t, filepath.Join(home, ".ssh", "config"), text.String())
+	preview := PreviewImport(context.Background(), home, nil)
+	if preview.RootFailure != "resource_limit_exceeded" || len(preview.Aliases) != 0 {
+		t.Fatalf("%d aliases, failure %q", len(preview.Aliases), preview.RootFailure)
+	}
+}
+
+func TestSSHImportPreviewRejectsOversizedRootAndCancelsWithoutPartialPreview(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	path := filepath.Join(home, ".ssh", "config")
+	writeImportFile(t, path, "")
+	if err := os.Truncate(path, 8*1024*1024+1); err != nil {
 		t.Fatal(err)
 	}
-	if err = file.Truncate(8*1024*1024 + 1); err != nil {
-		t.Fatal(err)
-	}
-	if err = file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	preview := PreviewImport(context.Background(), path, t.TempDir())
-	if preview.RootFailure != "resource_limit_exceeded" || len(preview.Outcomes) != 0 {
+	preview := PreviewImport(context.Background(), home, nil)
+	if preview.RootFailure != "resource_limit_exceeded" || len(preview.Aliases) != 0 {
 		t.Fatal("oversized root was partially imported")
 	}
-	if err = os.WriteFile(path, []byte("Host accepted\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeImportFile(t, path, "Host accepted\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	preview = PreviewImport(ctx, path, t.TempDir())
-	if preview.RootFailure != "" || len(preview.Outcomes) != 0 {
+	preview = PreviewImport(ctx, home, nil)
+	if preview.RootFailure != "" || len(preview.Aliases) != 0 {
 		t.Fatal("cancelled preview retained results")
 	}
 }
