@@ -315,6 +315,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if err := saveTerminalPolicy(h.terminalPolicyPath, req.Payload); err != nil {
 			return fail("terminal_policy_unavailable", "Could not save the terminal policy.")
 		}
+		h.invalidate(hostapi.DomainTerminalPolicy)
 		result = struct{}{}
 	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick":
 		var failure remoteservers.Failure
