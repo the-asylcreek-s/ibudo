@@ -837,13 +837,17 @@ struct IbudoApp: App {
             ? runtime?.focusTransitionCoordinator : nil,
           snippetEditIntentState: usesLocalPanels ? snippetEditIntentState : forwardedPanels?.snippetEditor,
           sshProfileActionPresentationState: usesLocalPanels ? sshProfileActionPresentationState : nil,
-          sshImportPreviewState: usesLocalPanels ? sshImportPreviewState : SSHImportPreviewState(),
-          cancelSSHImport: { sshImportCoordinator?.cancel() },
-          confirmSSHImport: { profiles in
-            guard usesLocalPanels, isCurrentPanelOwner(), let sshImportCoordinator else {
-              return .failure(.confirmationFailed)
-            }
-            return await sshImportCoordinator.confirm(profiles)
+          sshImportPreviewState: (usesLocalPanels ? sshImportPreviewState : forwardedPanels?.importState)
+            ?? SSHImportPreviewState(),
+          cancelSSHImport: {
+            if usesLocalPanels { sshImportCoordinator?.cancel() }
+            else { forwardedPanels?.importCoordinator.cancel() }
+          },
+          confirmSSHImport: { aliases in
+            guard isCurrentPanelOwner(),
+              let coordinator = usesLocalPanels ? sshImportCoordinator : forwardedPanels?.importCoordinator
+            else { return .failure(.confirmationFailed) }
+            return await coordinator.confirm(aliases)
           },
           refreshSnippets: {
             guard isCurrentPanelOwner() else { return }

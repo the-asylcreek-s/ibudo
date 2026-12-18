@@ -6,7 +6,7 @@ public actor ServerSSHImportSession {
   private let service: ServerSSHService
   private var preview: ServerSSHImportPreview?
   private var pendingReceiptID: String?
-  private var pendingSelection: SSHImportSelection?
+  private var pendingAliases: Set<String>?
   private var isConfirming = false
   private var generation = 0
   private var loadingGeneration: Int?
@@ -14,7 +14,7 @@ public actor ServerSSHImportSession {
   public init(service: ServerSSHService) { self.service = service }
 
   public func load(
-    ownerPath: String?, validate: @Sendable (SSHImportPreview) throws -> Void = { _ in }
+    validate: @Sendable (SSHImportPreview) throws -> Void = { _ in }
   ) async throws -> SSHImportPreview {
     guard !isConfirming else { throw Self.unconfirmed }
     generation += 1
@@ -23,7 +23,7 @@ public actor ServerSSHImportSession {
     defer {
       if loadingGeneration == current { loadingGeneration = nil }
     }
-    let loaded = try await service.previewImport(ownerPath: ownerPath)
+    let loaded = try await service.previewImport()
     do {
       try validate(loaded.preview)
       try Task.checkCancellation()
@@ -42,7 +42,7 @@ public actor ServerSSHImportSession {
     let previousReceipt = pendingReceiptID
     preview = loaded
     pendingReceiptID = nil
-    pendingSelection = nil
+    pendingAliases = nil
     if let previous {
       Task.detached { [service] in
         if let previousReceipt, (try? await service.identity()) == previous.cursor.identity {
@@ -54,20 +54,22 @@ public actor ServerSSHImportSession {
     return loaded.preview
   }
 
-  public func confirm(profiles: [SSHProfile], selection: SSHImportSelection) async throws -> Int {
+  public func confirm(aliases: [String]) async throws -> Int {
+    let chosen = Set(aliases)
     guard !isConfirming, loadingGeneration == nil, let preview,
-      preview.preview.confirmationProfiles(selection: selection) == profiles
+      !aliases.isEmpty, chosen.count == aliases.count,
+      chosen.isSubset(of: preview.preview.newAliases)
     else { throw ServerServiceError.invalidResponse }
     isConfirming = true
     defer { isConfirming = false }
     try Task.checkCancellation()
     let result: [SSHProfile]
     if pendingReceiptID != nil {
-      guard pendingSelection == selection else { throw Self.unconfirmed }
+      guard pendingAliases == chosen else { throw Self.unconfirmed }
       guard let settled = try await pendingResult() else {
         self.preview = nil
         pendingReceiptID = nil
-        pendingSelection = nil
+        pendingAliases = nil
         throw ServerServiceError.remote(
           code: "ssh_operation_outcome_lost",
           message: "The server no longer has the result of this import.")
@@ -76,16 +78,16 @@ public actor ServerSSHImportSession {
       try? await service.discardImport(preview)
     } else {
       do {
-        result = try await service.confirmImport(preview, selection: selection)
+        result = try await service.confirmImport(preview, aliases: aliases)
       } catch ServerSSHExchangeError.unconfirmed(let operationID) {
         pendingReceiptID = operationID
-        pendingSelection = selection
+        pendingAliases = chosen
         throw Self.unconfirmed
       }
     }
     self.preview = nil
     pendingReceiptID = nil
-    pendingSelection = nil
+    pendingAliases = nil
     return result.count
   }
 

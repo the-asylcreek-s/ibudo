@@ -28,24 +28,26 @@ struct ServerSSHImportServiceTests {
     let transport = try SSHImportTransport()
     let session = ServerSSHImportSession(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)))
-    _ = try await session.load(ownerPath: "/first")
+    _ = try await session.load()
     await transport.delayPreviewRelease()
-    _ = try await session.load(ownerPath: "/second")
+    _ = try await session.load()
     #expect(await transport.activeCount == 2)
     #expect(await transport.waitForActiveCount(1))
   }
 
   @Test
-  func defaultImportUsesOnlyAcceptedEntriesFromTheRequestedSource() async throws {
-    let transport = try SSHImportTransport(includeAccepted: true)
+  func previewSendsAnEmptyPayloadAndConfirmSendsOnlyTheChosenNewAliases() async throws {
+    let transport = try SSHImportTransport()
     let session = ServerSSHImportSession(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)))
-    let preview = try await session.load(ownerPath: "/isolated/ssh-config")
-    #expect(preview.outcomes.count == 2)
-    let profiles = preview.confirmationProfiles(selection: .defaults)
-    #expect(profiles.map(\.displayName) == ["accepted"])
-    #expect(try await session.confirm(profiles: profiles, selection: .defaults) == 1)
-    #expect(await transport.previewPath == "/isolated/ssh-config")
+    let preview = try await session.load()
+    #expect(preview.newAliases == ["web1", "db"])
+    #expect(await transport.previewPayload == Data("{}".utf8))
+    #expect(try await session.confirm(aliases: ["db"]) == 1)
+    let payload = try #require(await transport.commitPayload)
+    let object = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+    #expect(Set(object.keys) == ["previewID", "aliases"])
+    #expect(object["aliases"] as? [String] == ["db"])
     #expect(await transport.commitCount == 1)
   }
 
@@ -54,15 +56,10 @@ struct ServerSSHImportServiceTests {
     let transport = try SSHImportTransport(failCommitPage: true)
     let session = ServerSSHImportSession(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)))
-    let preview = try await session.load(ownerPath: "/owner/.ssh/config")
-    guard case .warned(let candidate) = try #require(preview.outcomes.first) else { return }
-    let selection = try SSHImportSelection(
-      warnedProfileIDs: [candidate.profile.id],
-      acknowledgedExecutableRiskProfileIDs: [candidate.profile.id])
-    let selected = preview.confirmationProfiles(selection: selection)
+    _ = try await session.load()
     for _ in 0..<2 {
       do {
-        _ = try await session.confirm(profiles: selected, selection: selection)
+        _ = try await session.confirm(aliases: ["web1"])
         Issue.record("Expected uncertain import")
       } catch {
         guard case ServerServiceError.remote(let code, _) = error else { throw error }
@@ -70,20 +67,19 @@ struct ServerSSHImportServiceTests {
       }
     }
     await transport.allowCommitPage()
-    #expect(try await session.confirm(profiles: selected, selection: selection) == 1)
+    #expect(try await session.confirm(aliases: ["web1"]) == 1)
     #expect(await transport.commitCount == 1)
     #expect(await transport.activeCount == 0)
   }
 
   @Test
   func failedReplacementKeepsThePendingConfirmationReceipt() async throws {
-    let transport = try SSHImportTransport(failCommitPage: true, includeAccepted: true)
+    let transport = try SSHImportTransport(failCommitPage: true)
     let session = ServerSSHImportSession(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)))
-    let initial = try await session.load(ownerPath: nil)
-    let profiles = initial.confirmationProfiles(selection: .defaults)
+    _ = try await session.load()
     do {
-      _ = try await session.confirm(profiles: profiles, selection: .defaults)
+      _ = try await session.confirm(aliases: ["web1"])
       Issue.record("Expected the first apply to be unconfirmed")
     } catch ServerServiceError.remote(let code, _) {
       #expect(code == "ssh_operation_unconfirmed")
@@ -91,15 +87,13 @@ struct ServerSSHImportServiceTests {
 
     await transport.allowCommitPage()
     do {
-      _ = try await session.load(ownerPath: "/bad-config") { _ in
-        throw ServerServiceError.invalidResponse
-      }
+      _ = try await session.load { _ in throw ServerServiceError.invalidResponse }
       Issue.record("Expected replacement preview validation to fail")
     } catch {
       #expect(error as? ServerServiceError == .invalidResponse)
     }
 
-    #expect(try await session.confirm(profiles: profiles, selection: .defaults) == 1)
+    #expect(try await session.confirm(aliases: ["web1"]) == 1)
     #expect(await transport.commitCount == 1)
     #expect(await transport.waitForActiveCount(0))
   }
@@ -109,15 +103,10 @@ struct ServerSSHImportServiceTests {
     let transport = try SSHImportTransport(failCommitPage: true)
     let session = ServerSSHImportSession(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)))
-    let preview = try await session.load(ownerPath: nil)
-    guard case .warned(let candidate) = try #require(preview.outcomes.first) else { return }
-    let selection = try SSHImportSelection(
-      warnedProfileIDs: [candidate.profile.id],
-      acknowledgedExecutableRiskProfileIDs: [candidate.profile.id])
-    let selected = preview.confirmationProfiles(selection: selection)
+    _ = try await session.load()
     for code in ["ssh_operation_unconfirmed"] + (retries ? ["ssh_operation_outcome_lost"] : []) {
       do {
-        _ = try await session.confirm(profiles: selected, selection: selection)
+        _ = try await session.confirm(aliases: ["web1"])
         Issue.record("Expected an unresolved import")
       } catch {
         guard case ServerServiceError.remote(let actual, _) = error else { throw error }
@@ -125,66 +114,50 @@ struct ServerSSHImportServiceTests {
       }
       await transport.expireReceipts()
     }
-    _ = try await session.load(ownerPath: nil)
+    _ = try await session.load()
     #expect(await transport.commitCount == 1)
   }
 
-  @Test
-  func nativeImportRejectsAlteredSelectionAndReleasesCancelledPreview() async throws {
+  @Test(arguments: [[], ["old"], ["unknown"], ["web1", "web1"]])
+  func nativeImportRejectsAlteredAliasesAndReleasesCancelledPreview(aliases: [String]) async throws {
     let transport = try SSHImportTransport()
     let session = ServerSSHImportSession(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)))
-    let preview = try await session.load(ownerPath: nil)
-    guard case .warned(let candidate) = try #require(preview.outcomes.first) else { return }
+    _ = try await session.load()
     do {
-      _ = try await session.confirm(profiles: [candidate.profile], selection: .defaults)
-      Issue.record("Expected missing risk acknowledgement refusal")
+      _ = try await session.confirm(aliases: aliases)
+      Issue.record("Expected the altered selection to be refused")
     } catch { #expect(error as? ServerServiceError == .invalidResponse) }
     #expect(await transport.commitCount == 0)
     await session.cancel()
     #expect(await transport.activeCount == 0)
   }
+
   @Test(arguments: [false, true])
-  func confirmationSendsSelectionAndAcknowledgementAgainstRetainedOwnerPreview(redirect: Bool)
-    async throws
-  {
+  func confirmationSendsAliasesAgainstRetainedOwnerPreview(redirect: Bool) async throws {
     let transport = try SSHImportTransport(redirect: redirect)
     let service = ServerSSHService(client: ServerServiceClient(transport: transport))
     let preview = try await service.previewImport()
     #expect(await transport.activeCount == 1)
-    guard case .warned(let candidate) = try #require(preview.preview.outcomes.first) else {
-      Issue.record("Missing warned preview")
-      return
-    }
     let restored = try await service.importPreviewResult(operationID: preview.operationID)
     #expect(restored.preview == preview.preview)
-    let selection = try SSHImportSelection(
-      warnedProfileIDs: [candidate.profile.id],
-      acknowledgedExecutableRiskProfileIDs: [candidate.profile.id])
-    let profiles = try await service.confirmImport(preview, selection: selection)
-    #expect(profiles.count == 1)
-    #expect(profiles[0].id != candidate.profile.id)
+    let profiles = try await service.confirmImport(preview, aliases: ["web1", "db"])
+    #expect(profiles.map(\.displayName) == ["web1", "db"])
     #expect(await transport.activeCount == 0)
     let payload = try #require(await transport.commitPayload)
     let object = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
-    #expect(Set(object.keys) == ["previewID", "selection"])
     #expect(object["previewID"] as? String == preview.operationID)
-    let selected = try #require(object["selection"] as? [String: Any])
-    #expect(selected["warnedProfileIDs"] as? [String] == [candidate.profile.id.uuidString])
-    #expect(
-      selected["acknowledgedExecutableRiskProfileIDs"] as? [String] == [
-        candidate.profile.id.uuidString
-      ])
+    #expect(object["aliases"] as? [String] == ["web1", "db"])
   }
 
   @Test
   func changedOwnerCannotConfirmAnotherServersPreview() async throws {
     let transport = try SSHImportTransport()
     let service = ServerSSHService(client: ServerServiceClient(transport: transport))
-    let preview = try await service.previewImport(ownerPath: "/owner/.ssh/config")
+    let preview = try await service.previewImport()
     await transport.replaceOwner()
     do {
-      _ = try await service.confirmImport(preview, selection: .defaults)
+      _ = try await service.confirmImport(preview, aliases: ["web1"])
       Issue.record("Expected owner identity refusal")
     } catch { #expect(error as? ServerServiceError == .staleIdentity) }
     #expect(await transport.commitPayload == nil)
@@ -207,26 +180,16 @@ private actor SSHImportTransport: ServerServiceTransport {
   private var previewReleaseDelay = false
   private(set) var commitCount = 0
   private(set) var commitPayload: Data?
-  private(set) var previewPath: String?
+  private(set) var previewPayload: Data?
   var activeCount: Int { entries.count }
 
-  init(redirect: Bool = false, failCommitPage: Bool = false, includeAccepted: Bool = false) throws {
+  init(redirect: Bool = false, failCommitPage: Bool = false) throws {
     self.redirect = redirect
     self.failCommitPage = failCommitPage
-    let profile = try SSHProfile(
-      displayName: "warned", address: "host",
-      supportedOptions: SSHProfileOptions(proxyCommand: "nc %h %p"),
-      createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0))
-    var outcomes: [SSHImportOutcome] = [
-      .warned(try SSHImportWarnedCandidate(profile: profile, reasonCodes: [.proxyCommandExecution]))
-    ]
-    if includeAccepted {
-      let accepted = try SSHProfile(
-        displayName: "accepted", address: "host",
-        createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0))
-      outcomes.append(.accepted(try SSHImportAcceptedCandidate(profile: accepted)))
+    func alias(_ name: String, imported: Bool = false) -> SSHImportAlias {
+      SSHImportAlias(alias: name, sourceFile: "/owner/.ssh/config", line: 1, alreadyImported: imported)
     }
-    preview = try SSHImportPreview(outcomes: outcomes)
+    preview = SSHImportPreview(aliases: [alias("web1"), alias("db"), alias("old", imported: true)])
   }
 
   func interruptPreview(at phase: String) { previewInterruption = phase }
@@ -274,20 +237,22 @@ private actor SSHImportTransport: ServerServiceTransport {
         entry.input.append(try #require(Data(base64Encoded: encoded)))
       case "ssh.exchange.submit":
         if entry.method == "ssh.import.preview" {
-          let fields = try #require(JSONSerialization.jsonObject(with: entry.input) as? [String: Any])
-          previewPath = fields["path"] as? String
+          previewPayload = entry.input
           entry.output = try JSONEncoder().encode(preview)
         } else {
           commitCount += 1
           commitPayload = entry.input
-          let profile = try SSHProfile(
-            displayName: "committed", address: "host", createdAt: Date(timeIntervalSince1970: 1),
-            updatedAt: Date(timeIntervalSince1970: 1))
+          let fields = try #require(JSONSerialization.jsonObject(with: entry.input) as? [String: Any])
+          let profiles = try (fields["aliases"] as? [String] ?? []).map {
+            try SSHProfile(
+              displayName: $0, address: $0, createdAt: Date(timeIntervalSince1970: 1),
+              updatedAt: Date(timeIntervalSince1970: 1))
+          }
           struct Reply: Encodable {
             let profiles: [SSHProfile]
             var confirmationOperationID: String?
           }
-          entry.output = try JSONEncoder().encode(Reply(profiles: [profile]))
+          entry.output = try JSONEncoder().encode(Reply(profiles: profiles))
           if redirect {
             let originalID = UUID().uuidString
             entries[originalID] = Entry(

@@ -315,7 +315,6 @@ final class IbudoAppLaunch {
     }
     let sshImportCoordinator = SSHImportCoordinator(
       state: sshImportPreviewState,
-      chooseConfig: RuntimeLaunchBootstrap.defaultSSHImportConfigChooser,
       service: sshService,
       recordDiagnostic: { diagnostic in
         RuntimeLaunchBootstrap.recordSSHImportDiagnostic(

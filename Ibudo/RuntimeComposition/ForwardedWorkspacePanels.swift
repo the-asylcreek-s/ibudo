@@ -33,11 +33,18 @@ final class ForwardedWorkspacePanels {
   private static let profileSelectors: [ActionID: Set<String>] = [
     "ssh.open_create_profile_modal": ["ssh.profiles.create"],
     "ssh.create_profile": ["ssh.profiles.create"],
-    "ssh.edit_profile": ["ssh.profiles.read", "ssh.profiles.update"],
+    "ssh.edit_profile": [
+      "ssh.profiles.read", "ssh.profiles.update", "ssh.profiles.recovery", "ssh.profiles.recover",
+    ],
+    "ssh.recover_profile": ["ssh.profiles.recovery", "ssh.profiles.recover"],
     "ssh.update_profile": ["ssh.profiles.read", "ssh.profiles.update"],
     "ssh.set_profile_favorite": ["ssh.profiles.read", "ssh.profiles.favorite"],
     "ssh.duplicate_profile": ["ssh.profiles.read", "ssh.profiles.duplicate"],
-    "ssh.delete_profile": ["ssh.profiles.read", "ssh.profiles.delete"],
+    "ssh.delete_profile": [
+      "ssh.profiles.read", "ssh.profiles.delete", "ssh.profiles.invalidDeletionToken",
+      "ssh.profiles.deleteInvalid",
+    ],
+    "ssh.import_openssh_config": ["ssh.import.preview", "ssh.import.commit"],
   ]
 
   static let snippetsActions = Set(snippetSelectors.keys)
@@ -58,6 +65,10 @@ final class ForwardedWorkspacePanels {
   let profiles: SSHProfileRuntimeStore
   let profileState = SSHProfilesPanelState()
   let profileInvalidation = SSHProfilesRuntimeInvalidationState()
+  let importState = SSHImportPreviewState()
+  private(set) lazy var importCoordinator = SSHImportCoordinator(
+    state: importState, service: sshService,
+    refreshProfiles: { [weak self] in self?.refreshProfiles() })
   private let sshService: ServerSSHService
   private let profileBackend: ServerSSHProfileActionBackend
   private var profileObservation: SSHProfileRuntimeViewObservation?
@@ -109,6 +120,7 @@ final class ForwardedWorkspacePanels {
     } else {
       snippets.stopObserving(preservingSnapshot: preservingSnapshot)
       snippetEditor.clear()
+      importCoordinator.cancel()
       profiles.cancelLoads(preservingSnapshot: preservingSnapshot)
       profileObservation = nil
       profileState.invalidatePresentation()
@@ -259,14 +271,14 @@ final class ForwardedWorkspacePanels {
         guard await self.canPublishProfileAction else { throw CancellationError() }
         return result
       },
-      readRecoveryIntent: { _ in .unavailable },
-      readInvalidDeletionToken: { _ in .unavailable },
+      readRecoveryIntent: { try await service.recoveryIntent(id: $0) },
+      readInvalidDeletionToken: { try await service.invalidDeletionIntent(id: $0) },
       createProfile: { try await backend.profileMutation(.create($0)) },
       updateProfile: { try await backend.profileMutation(.update($0, $1, $2)) },
-      recoverProfile: { _, _, _ in .unavailable },
+      recoverProfile: { try await backend.profileMutation(.recover($0, $1, $2)) },
       duplicateProfile: { try await backend.profileMutation(.duplicate($0, $1)) },
       deleteProfile: { try await backend.deletion(.delete($0, $1)) },
-      deleteInvalidProfile: { _, _ in .unavailable },
+      deleteInvalidProfile: { try await backend.deletion(.deleteInvalid($0, $1)) },
       setFavorite: { try await backend.profileMutation(.favorite($0, $1, $2)) },
       refresh: { [weak self] in
         Task { @MainActor in
@@ -308,5 +320,19 @@ extension IbudoRuntime {
       return nil
     }
     return graph.panels
+  }
+}
+
+extension ServerSSHService {
+  func invalidDeletionIntent(id: UUID) async throws -> SSHProfileMutationOutcome<
+    SSHInvalidProfileDeletionIntent
+  > {
+    switch try await invalidDeletionToken(id: id) {
+    case .succeeded(let token): .succeeded(SSHInvalidProfileDeletionIntent(profileID: id, token: token))
+    case .missing: .missing
+    case .stale: .stale
+    case .unavailable: .unavailable
+    case .failed(let code): .failed(code)
+    }
   }
 }
