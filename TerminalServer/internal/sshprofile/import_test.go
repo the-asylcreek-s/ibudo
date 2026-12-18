@@ -40,11 +40,13 @@ Host db ci
   ProxyJump web1
 Host *
   ServerAliveInterval 30
+  Include star.conf
 Host !bad good
 Host Web1
 `)
 	writeImportFile(t, filepath.Join(ssh, "conf.d", "10-a.conf"), "Host nested\n  Include deeper.conf\n")
 	writeImportFile(t, filepath.Join(ssh, "deeper.conf"), "Host deep\n")
+	writeImportFile(t, filepath.Join(ssh, "star.conf"), "Host star\n")
 	writeImportFile(t, filepath.Join(ssh, "extra.conf"), "Host extra\n")
 	writeImportFile(t, filepath.Join(ssh, "inside-match"), "Host leaked\n")
 
@@ -55,12 +57,12 @@ Host Web1
 	root := filepath.Join(ssh, "config")
 	want := []ImportAlias{
 		{"nested", filepath.Join(ssh, "conf.d", "10-a.conf"), 1, false},
-		{"deep", filepath.Join(ssh, "deeper.conf"), 1, false},
 		{"extra", filepath.Join(ssh, "extra.conf"), 1, false},
 		{"web1", root, 5, false},
 		{"db", root, 13, true},
 		{"ci", root, 13, false},
-		{"good", root, 17, false},
+		{"star", filepath.Join(ssh, "star.conf"), 1, false},
+		{"good", root, 18, false},
 	}
 	if !reflect.DeepEqual(preview.Aliases, want) {
 		t.Fatalf("aliases\n got %+v\nwant %+v", preview.Aliases, want)

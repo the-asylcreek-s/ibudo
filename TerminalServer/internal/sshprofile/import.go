@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -110,7 +111,9 @@ func (e *sshImporter) evaluateFile(path string, depth int, root bool) error {
 }
 
 func (e *sshImporter) parse(text, path string, depth int) error {
-	insideMatch := false
+	// ssh reads an Include only when its enclosing block matches the alias being
+	// resolved, which is certain only at top level or under Host *.
+	followIncludes := true
 	for offset, raw := range sshImportLines(text) {
 		if err := e.ctx.Err(); err != nil {
 			return err
@@ -121,17 +124,16 @@ func (e *sshImporter) parse(text, path string, depth int) error {
 		}
 		switch line.keyword {
 		case "match":
-			insideMatch = true
+			followIncludes = false
 		case "host":
-			insideMatch = false
+			followIncludes = slices.Contains(line.values, "*")
 			for _, alias := range line.values {
 				if err := e.add(alias, path, int64(offset+1)); err != nil {
 					return err
 				}
 			}
 		case "include":
-			// Match conditions cannot be evaluated here.
-			if insideMatch {
+			if !followIncludes {
 				continue
 			}
 			for _, pattern := range line.values {

@@ -416,8 +416,8 @@ is stored, so OpenSSH applies `~/.ssh/config` itself when the profile connects.
 `{"aliases":[{"alias","sourceFile","line","alreadyImported"}],"rootFailure"}`.
 `aliases` follow the order OpenSSH reads the files. Relative `Include` paths
 resolve against `~/.ssh`. Patterns containing `*`, `?` or `!`, repeated aliases
-(case-insensitive), `Include` lines inside a `Match` block (its conditions are
-not evaluated), includes containing `%` or `$`, and aliases that cannot be a valid profile address are
+(case-insensitive), `Include` lines inside a `Match` block or a `Host` block
+other than `Host *` (ssh reads those only for matching hosts), includes containing `%` or `$`, and aliases that cannot be a valid profile address are
 left out. A missing `~/.ssh/config` is an empty list. `rootFailure` is omitted on
 success; otherwise it is `unreadable_root`, `invalid_root` or
 `resource_limit_exceeded` (also returned for more than 1024 aliases) and
