@@ -5,6 +5,17 @@ public struct SSHImportPreviewView: View {
   public static let configNote =
     "Imported hosts use your `~/.ssh/config`. To import hosts from another file, add `Include <file>` to `~/.ssh/config`."
 
+  /// The chrome font is already monospaced, so code spans get a chip instead.
+  @MainActor private static var configNoteText: AttributedString {
+    var text = (try? AttributedString(markdown: configNote)) ?? AttributedString(configNote)
+    let codeRanges = text.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
+    for range in codeRanges {
+      text[range].foregroundColor = IbudoTheme.primaryText
+      text[range].backgroundColor = AppChromeStyle.chipFill
+    }
+    return text
+  }
+
   @Bindable private var state: SSHImportPreviewState
   private let cancel: () -> Void
   private let confirm: SSHImportConfirmation
@@ -24,13 +35,15 @@ public struct SSHImportPreviewView: View {
       Text("Import SSH Hosts")
         .font(AppChromeStyle.titleFont(size: 14))
 
-      HStack {
-        Text(LocalizedStringKey(Self.configNote))  // renders the backticked paths as code
+      HStack(alignment: .firstTextBaseline, spacing: 24) {
+        Text(Self.configNoteText)
           .font(AppChromeStyle.bodyFont(size: 11))
           .foregroundStyle(IbudoTheme.secondaryText)
-        Spacer()
+          .frame(maxWidth: 380, alignment: .leading)
+        Spacer(minLength: 0)
         Text("\(state.selectedCount) selected")
-          .foregroundStyle(IbudoTheme.secondaryText)
+          .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
+          .foregroundStyle(IbudoTheme.primaryText)
       }
 
       if let rootFailureMessage = state.rootFailureMessage {
