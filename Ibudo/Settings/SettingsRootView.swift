@@ -127,9 +127,6 @@ struct SettingsRootView: View {
       settingsSection("Leader shortcut", settings: [.leader, .leaderTimeout])
       settingsSection("Command palette", settings: [.paletteNumberHintDelay])
       SettingsSourceFileView(configuration: configuration, file: .keymap)
-      if configuration.keymapPendingRestart {
-        Section { Text("Keymap changes pending restart").foregroundStyle(IbudoTheme.warning) }
-      }
     case ConfigurationSettingCategory.startupAndStorage.rawValue:
       settingsSection("Startup", settings: [.restoreOnStartup])
       settingsSection("Storage", settings: [.githubCacheTTL, .runtimeLogRetention])
@@ -159,9 +156,6 @@ private struct SettingsFilesView: View {
       Section {
         LabeledContent("Config", value: configuration.current.configState.rawValue)
         LabeledContent("Keymap", value: configuration.current.keymapState.rawValue)
-        if configuration.keymapPendingRestart {
-          Text("Keymap changes pending restart").foregroundStyle(IbudoTheme.warning)
-        }
       } header: {
         Text("Current load status")
       } footer: {

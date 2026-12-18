@@ -69,8 +69,6 @@ final class AppConfigurationOwner {
       ?? current.diagnostics.first(where: { $0.domain == .config || $0.domain == .keymap })?.summary
   }
 
-  var keymapPendingRestart: Bool { current.keymap != startup.keymap }
-
   func previewOpacity(_ opacity: Double) {
     AppAppearanceState.shared.apply(
       opacity: opacity,

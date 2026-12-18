@@ -7,6 +7,7 @@ import IbudoDiagnostics
 import IbudoServices
 import IbudoStorage
 import Observation
+import os
 
 @MainActor
 struct RuntimeLaunchCommandPaletteDependencies {
@@ -297,7 +298,7 @@ extension CommandRoutingLaunchBootstrap {
       actionSource = ActionRootSearchSource(
         registry: inputs.registry,
         shortcut: Self.shortcutLookup(
-          from: trace.commandRoutingRuntime.shortcutMap
+          from: trace.commandRoutingRuntime.shortcutState.latestMap
         ),
         availability: { request, context in
           trace.commandRoutingRuntime.dispatcher.availability(
@@ -640,10 +641,11 @@ extension CommandRoutingLaunchBootstrap {
     }
 
     private static func shortcutLookup(
-      from map: EffectiveShortcutMap
+      from latestMap: OSAllocatedUnfairLock<EffectiveShortcutMap>
     ) -> @Sendable (ActionRequest) -> ShortcutDisplay? {
       { request in
-        map.primaryBinding(for: request).map {
+        let map = latestMap.withLock { $0 }
+        return map.primaryBinding(for: request).map {
           ShortcutDisplay(binding: $0, leader: map.configuredLeader)
         }
       }
