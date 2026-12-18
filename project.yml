@@ -893,6 +893,7 @@ targets:
           - Info.plist
           - IbudoApp.swift
           - IbudoAppLaunch.swift
+          - IbudoAppLaunch+ConfigurationWatch.swift
           - fonts
           - shell-integration
           - tool-integrations/ibudo.nvim/README.md
@@ -1290,6 +1291,7 @@ targets:
           - Info.plist
           - IbudoApp.swift
           - IbudoAppLaunch.swift
+          - IbudoAppLaunch+ConfigurationWatch.swift
           - fonts
           - shell-integration
           - tool-integrations/ibudo.nvim/README.md
