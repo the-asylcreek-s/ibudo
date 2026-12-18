@@ -6,10 +6,8 @@ import (
 	"golang.org/x/net/route"
 )
 
-// syscall has no RTF_IFSCOPE. Interface-scoped defaults (bridge, utun) are always
-// present, so only the unscoped default says whether the Mac has a network.
-const rtfIfScope = 0x1000000
-
+// Interface-scoped defaults (bridge, utun) are always present, so only the
+// unscoped default says whether the Mac has a network.
 func localNetworkUp() bool {
 	rib, err := route.FetchRIB(syscall.AF_UNSPEC, route.RIBTypeRoute, 0)
 	if err != nil {
@@ -22,7 +20,7 @@ func localNetworkUp() bool {
 	for _, message := range messages {
 		m, ok := message.(*route.RouteMessage)
 		if !ok || len(m.Addrs) <= syscall.RTAX_DST ||
-			m.Flags&(syscall.RTF_UP|syscall.RTF_GATEWAY) != syscall.RTF_UP|syscall.RTF_GATEWAY || m.Flags&rtfIfScope != 0 {
+			m.Flags&(syscall.RTF_UP|syscall.RTF_GATEWAY) != syscall.RTF_UP|syscall.RTF_GATEWAY || m.Flags&syscall.RTF_IFSCOPE != 0 {
 			continue
 		}
 		switch dst := m.Addrs[syscall.RTAX_DST].(type) {

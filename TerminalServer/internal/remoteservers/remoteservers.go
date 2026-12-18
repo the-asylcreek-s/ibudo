@@ -511,8 +511,6 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 				if link != nil && link.Info.InstallationID != row.InstallationID {
 					link.Close()
 					link, code, remoteSocket = nil, "identity_mismatch", ""
-				} else if link != nil {
-					remoteSocket = link.RemoteSocket
 				}
 			}
 			cancel()
@@ -528,6 +526,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 		}
 		if link != nil {
 			failing = 0
+			remoteSocket = link.RemoteSocket
 			connectedAt := time.Now()
 			code = monitorRemoteServer(ctx, retry, kick, link)
 			if time.Since(connectedAt) >= 30*time.Second || code == "" {

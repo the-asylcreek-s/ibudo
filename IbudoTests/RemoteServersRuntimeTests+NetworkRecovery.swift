@@ -30,8 +30,8 @@ extension RemoteServersRuntimeTests {
     runtime.networkMayHaveChanged()
 
     try await waitUntil { runtime.workspaceSections.first?.status == .connected }
-    for _ in 0..<200 where await viewer.methods.isEmpty {
-      try await Task.sleep(for: .milliseconds(10))
+    for _ in 0..<400 where await viewer.methods.isEmpty {
+      try await Task.sleep(for: .milliseconds(5))
     }
     let methods = await viewer.methods
     XCTAssertEqual(methods, ["servers.kick"])

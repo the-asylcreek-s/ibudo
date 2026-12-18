@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -212,5 +213,35 @@ func TestRemoteServersKickProbesHealthyLinkWithoutReconnecting(t *testing.T) {
 	}
 	if connectCalls.Load() != 1 || closes.Load() != 0 {
 		t.Fatalf("connects = %d, closes = %d, want 1 and 0", connectCalls.Load(), closes.Load())
+	}
+}
+
+func TestRemoteServersReconnectAfterAddReusesRemoteSocket(t *testing.T) {
+	probe := Probe{InstallationID: testRemoteInstallation, Epoch: testRemoteEpoch}
+	sockets := make(chan string, 2)
+	var dropped sync.Once
+	exited := make(chan struct{})
+	registry := newRegistry(t.TempDir(), "local", func() uint64 { return 0 }, nil, testRemoteProfile,
+		func(_ context.Context, _ sshprofile.Profile, remoteSocket string) (*Link, Failure) {
+			sockets <- remoteSocket
+			link := &Link{
+				Info: probe, SocketPath: "/tmp/fake", RemoteSocket: "/Users/mini/.ibudo/server.sock", Exited: make(chan struct{}),
+				probe: func(context.Context) (Probe, string) { return probe, "" }, Close: func() {},
+			}
+			dropped.Do(func() { link.Exited = exited })
+			return link, Failure{}
+		}, func() bool { return true })
+	t.Cleanup(registry.Close)
+
+	if _, failure := registry.Add(t.Context(), testRemoteProfileID, ""); failure.Code != "" {
+		t.Fatal(failure)
+	}
+	if got := <-sockets; got != "" {
+		t.Fatalf("add connected with socket %q, want discovery", got)
+	}
+	close(exited)
+	kickUntil(t, registry, func() bool { return len(sockets) == 1 })
+	if got := <-sockets; got != "/Users/mini/.ibudo/server.sock" {
+		t.Fatalf("reconnect used socket %q, want the added link's", got)
 	}
 }
