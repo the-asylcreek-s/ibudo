@@ -25,7 +25,7 @@ func TestRemoteServerColorsAllocateAndBackfill(t *testing.T) {
 	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
 		return sshprofile.Profile{ID: id}, ""
 	}
-	connect := func(_ context.Context, profile sshprofile.Profile) (*Link, Failure) {
+	connect := func(_ context.Context, profile sshprofile.Profile, _ string) (*Link, Failure) {
 		installation := fmt.Sprintf("%032s", profile.ID[len(profile.ID)-12:])
 		if profile.ID == legacy.ProfileID {
 			installation = legacy.InstallationID

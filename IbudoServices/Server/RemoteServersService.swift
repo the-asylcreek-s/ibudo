@@ -62,6 +62,11 @@ public actor RemoteServersService {
       method: "servers.retry", payload: Row(id: id), identity: identity, returning: Empty.self)
   }
 
+  public func kick(identity: ServerIdentity) async throws {
+    _ = try await client.execute(
+      method: "servers.kick", payload: Empty(), identity: identity, returning: Empty.self)
+  }
+
   public func remove(id: UUID, identity: ServerIdentity) async throws {
     _ = try await client.execute(
       method: "servers.remove", payload: Row(id: id), identity: identity, returning: Empty.self)

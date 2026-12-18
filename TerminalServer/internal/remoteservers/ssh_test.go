@@ -41,7 +41,7 @@ func TestRemoteSSHArguments(t *testing.T) {
 		tail                []string
 	}{
 		{mode: "-nT", tail: []string{"-o", "SessionType=default", "-o", "ClearAllForwardings=yes"}},
-		{"-nNT", "/tmp/private path/s", "/Users/é%h/s", []string{"-o", "ClearAllForwardings=no", "-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindMask=0177", "-L", "/tmp/private path/s:/Users/é%%h/s"}},
+		{"-nNT", "/tmp/private path/s", "/Users/é%h/s", []string{"-o", "ClearAllForwardings=no", "-o", "ExitOnForwardFailure=no", "-o", "StreamLocalBindMask=0177", "-L", "/tmp/private path/s:/Users/é%%h/s"}},
 	} {
 		args, err := remoteSSHArguments(profile, fixture.local, fixture.remote, relative)
 		if err != nil {
@@ -109,11 +109,16 @@ func fakeRemoteSSH(t *testing.T, forwardStderr string) (executablePath, inactive
 	script := `#!/bin/sh
 set -eu
 if [ "$1" = -nT ]; then
+  : > ` + sshprofile.ShellQuote(filepath.Join(dir, "discovered")) + `
   printf '%s\n' 'ibudo-remote-server-v1' 'found' '/Users/fixture'
   exit
 fi
 printf '%s' ` + sshprofile.ShellQuote(forwardStderr) + ` >&2
 while [ "$1" != "-L" ]; do shift; done
+case "${2#*:}" in *stale*)
+  printf '%s\r\n' 'channel 2: open failed: connect failed: No such file or directory' >&2
+  exec sleep 30 ;;
+esac
 socket="${2%%:*}"
 export IBUDO_FAKE_SSH_SOCKET="$socket"
 export IBUDO_FAKE_SSH_INACTIVE=` + sshprofile.ShellQuote(inactive) + `
@@ -131,7 +136,7 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 	fake, inactive, versions := fakeRemoteSSH(t, "")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	link, failure := Connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"})
+	link, failure := Connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"}, "")
 	if failure.Code != "" {
 		t.Fatal(failure)
 	}
@@ -174,7 +179,7 @@ func TestRemoteSSHConnectsWithForwardDiagnosticFromRunningProcess(t *testing.T) 
 	fake, _, _ := fakeRemoteSSH(t, "channel_setup_fwd_listener_tcpip: cannot listen to port: 18080\r\n")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	link, failure := Connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"})
+	link, failure := Connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"}, "")
 	if failure.Code != "" {
 		t.Fatal(failure)
 	}
@@ -219,7 +224,7 @@ func TestRemoteSSHReportsSafeDiscoveryFailures(t *testing.T) {
 			if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			link, failure := Connect(t.Context(), executable, DefaultSocket, sshprofile.Profile{Address: "fake"})
+			link, failure := Connect(t.Context(), executable, DefaultSocket, sshprofile.Profile{Address: "fake"}, "")
 			if link != nil || failure != (Failure{fixture.code, fixture.phase}) {
 				t.Fatalf("unexpected failure: %+v", failure)
 			}
@@ -227,36 +232,41 @@ func TestRemoteSSHReportsSafeDiscoveryFailures(t *testing.T) {
 	}
 }
 
-func TestRemoteSSHReportsConfigForwardFailure(t *testing.T) {
+func TestRemoteSSHCachedSocketSkipsDiscovery(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []struct{ name, stderr, code string }{
-		{"busy local port", "bind [127.0.0.1]:18080: Address already in use\r\n" +
-			"channel_setup_fwd_listener_tcpip: cannot listen to port: 18080\r\n" +
-			"Could not request local forwarding.\r\n", "ssh_config_forward_failed"},
-		{"refused remote port", "Error: remote port forwarding failed for listen port 18080\r\n", "ssh_config_forward_failed"},
-		{"Ibudo socket", "unix_listener: cannot bind to path $SOCKET: Address already in use\r\n" +
-			"Could not request local forwarding.\r\n", "ssh_failed"},
-	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			directory := t.TempDir()
-			socket := filepath.Join(directory, "s")
-			executable := filepath.Join(directory, "ssh")
-			stderr := strings.ReplaceAll(fixture.stderr, "$SOCKET", socket)
-			script := "#!/bin/sh\nprintf '%s' " + sshprofile.ShellQuote(stderr) + " >&2\nexit 255\n"
-			if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			process, err := startRemoteSSH(ctx, executable, nil, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(process.stop)
-			_, failure := waitForRemoteSSH(ctx, socket, process)
-			if want := (Failure{fixture.code, "connect"}); failure != want {
-				t.Fatalf("got %+v, want %+v", failure, want)
-			}
-		})
+	fake, _, _ := fakeRemoteSSH(t, "")
+	discovered := filepath.Join(filepath.Dir(fake), "discovered")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cached := "/Users/fixture/" + DefaultSocket
+	link, failure := Connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"}, cached)
+	if failure.Code != "" {
+		t.Fatal(failure)
+	}
+	t.Cleanup(link.Close)
+	if _, err := os.Stat(discovered); !os.IsNotExist(err) {
+		t.Fatalf("discovery ran with a cached socket: %v", err)
+	}
+	if link.RemoteSocket != cached {
+		t.Fatalf("remote socket = %q, want %q", link.RemoteSocket, cached)
+	}
+}
+
+func TestRemoteSSHStaleCachedSocketFallsBackToDiscovery(t *testing.T) {
+	t.Parallel()
+	fake, _, _ := fakeRemoteSSH(t, "")
+	discovered := filepath.Join(filepath.Dir(fake), "discovered")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	link, failure := Connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"}, "/Users/stale/"+DefaultSocket)
+	if failure.Code != "" {
+		t.Fatal(failure)
+	}
+	t.Cleanup(link.Close)
+	if _, err := os.Stat(discovered); err != nil {
+		t.Fatalf("stale cached socket did not fall back to discovery: %v", err)
+	}
+	if want := "/Users/fixture/" + DefaultSocket; link.RemoteSocket != want {
+		t.Fatalf("remote socket = %q, want %q", link.RemoteSocket, want)
 	}
 }

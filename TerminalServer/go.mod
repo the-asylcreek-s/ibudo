@@ -11,7 +11,7 @@ require ibudo-remote v0.0.0
 require (
 	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/rivo/uniseg v0.4.7
-	golang.org/x/net v0.61.0 // indirect
+	golang.org/x/net v0.61.0
 	golang.org/x/text v0.43.0 // indirect
 )
 

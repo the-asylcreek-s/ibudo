@@ -30,7 +30,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	}
 	attempts := make(chan attempt, 5)
 	var differentInstallation atomic.Bool
-	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteservers.Link, remoteservers.Failure) {
+	connect := func(_ context.Context, _ sshprofile.Profile, _ string) (*remoteservers.Link, remoteservers.Failure) {
 		a := attempt{make(chan struct{}), make(chan struct{})}
 		attempts <- a
 		installation := testRemoteInstallation
@@ -118,7 +118,7 @@ func TestRemoteServersHostService(t *testing.T) {
 		t.Fatal(empty)
 	}
 	addPayload := `{"profileID":"` + testRemoteProfileID + `"}`
-	for _, method := range []string{"servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename"} {
+	for _, method := range []string{"servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.kick"} {
 		denied := call(peer, method, addPayload)
 		if denied.Error == nil || denied.Error.Code != "local_owner_required" {
 			t.Fatalf("unauthorized %s: %+v", method, denied)
@@ -130,8 +130,15 @@ func TestRemoteServersHostService(t *testing.T) {
 	}
 	info := call(owner, "server.info", "{}")
 	var capabilities hostapi.Info
-	if json.Unmarshal(info.Result, &capabilities) != nil || !slices.Contains(capabilities.Methods, "servers.rename") {
-		t.Errorf("rename is not advertised: %s", info.Result)
+	if json.Unmarshal(info.Result, &capabilities) != nil || !slices.Contains(capabilities.Methods, "servers.rename") ||
+		!slices.Contains(capabilities.Methods, "servers.kick") {
+		t.Errorf("rename or kick is not advertised: %s", info.Result)
+	}
+	if kicked := call(owner, "servers.kick", "{}"); kicked.Error != nil {
+		t.Fatalf("kick: %+v", kicked.Error)
+	}
+	if bad := call(owner, "servers.kick", `{"x":1}`); bad.Error == nil || bad.Error.Code != "invalid_request" {
+		t.Fatalf("kick accepted an unknown field: %+v", bad)
 	}
 
 	added := call(owner, "servers.add", addPayload)
@@ -285,7 +292,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 					func(_ context.Context, id string) (sshprofile.Profile, string) {
 						return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 					},
-					func(ctx context.Context, profile sshprofile.Profile) (*remoteservers.Link, remoteservers.Failure) {
+					func(ctx context.Context, profile sshprofile.Profile, remoteSocket string) (*remoteservers.Link, remoteservers.Failure) {
 						if holdRetry.Load() {
 							close(attemptStarted)
 							select {
@@ -294,7 +301,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 								return nil, remoteservers.Failure{Code: "connection_lost", Phase: "connect"}
 							}
 						}
-						return remoteservers.Connect(ctx, fake, remoteservers.DefaultSocket, profile)
+						return remoteservers.Connect(ctx, fake, remoteservers.DefaultSocket, profile, remoteSocket)
 					})
 				t.Cleanup(registry.Close)
 				h.remoteServers = registry
@@ -392,7 +399,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 	}
 	attempts := make(chan attempt, 5)
 	var connectCalls atomic.Int32
-	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteservers.Link, remoteservers.Failure) {
+	connect := func(_ context.Context, _ sshprofile.Profile, _ string) (*remoteservers.Link, remoteservers.Failure) {
 		connectCalls.Add(1)
 		a := attempt{make(chan struct{}), make(chan struct{})}
 		attempts <- a
@@ -574,7 +581,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	firstClosing := make(chan struct{})
 	secondStarted := make(chan struct{})
 	var connectCalls atomic.Int32
-	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteservers.Link, remoteservers.Failure) {
+	connect := func(_ context.Context, _ sshprofile.Profile, _ string) (*remoteservers.Link, remoteservers.Failure) {
 		n := connectCalls.Add(1)
 		if n == 2 {
 			close(secondStarted)
