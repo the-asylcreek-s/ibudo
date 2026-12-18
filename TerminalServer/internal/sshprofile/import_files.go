@@ -1,7 +1,6 @@
 package sshprofile
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,17 +27,17 @@ func (e *sshImporter) readFile(path, identity string) (string, error) {
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", errors.New("unreadable_root")
+		return "", errImportUnreadable
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.New("invalid_root")
+		return "", errImportInvalid
 	}
 	if info.Size() > 8*1024*1024 {
-		return "", errors.New("resource_limit_exceeded")
+		return "", errImportLimit
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return "", errors.New("unreadable_root")
+		return "", errImportUnreadable
 	}
 	defer file.Close()
 	data := []byte{}
@@ -50,18 +49,18 @@ func (e *sshImporter) readFile(path, identity string) (string, error) {
 		n, err := file.Read(buffer)
 		data = append(data, buffer[:n]...)
 		if len(data) > 8*1024*1024 {
-			return "", errors.New("resource_limit_exceeded")
+			return "", errImportLimit
 		}
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return "", errors.New("unreadable_root")
+			return "", errImportUnreadable
 		}
 	}
 	text := string(data)
 	if strings.ContainsRune(text, 0) || !utf8.ValidString(text) {
-		return "", errors.New("invalid_root")
+		return "", errImportInvalid
 	}
 	e.cache[identity] = text
 	return text, nil

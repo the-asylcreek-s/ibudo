@@ -407,6 +407,31 @@ The server publishes the pane updates in one session batch after the profile
 commit. Pane titles and stored launch identities are preserved. An update
 with the same name creates no session batch.
 
+`ssh.import.preview` and `ssh.import.commit` run only as exchange operations and
+import the owner's own `~/.ssh/config` (plus the files it `Include`s) as
+alias-backed profiles. A profile's address is the `Host` alias and nothing else
+is stored, so OpenSSH applies `~/.ssh/config` itself when the profile connects.
+`ssh.import.preview` takes `{}`; any field, including a path, is
+`invalid_request`. It returns
+`{"aliases":[{"alias","sourceFile","line","alreadyImported"}],"rootFailure"}`.
+`aliases` follow the order OpenSSH reads the files. Relative `Include` paths
+resolve against `~/.ssh`. Patterns containing `*`, `?` or `!`, repeated aliases
+(case-insensitive), `Include` lines inside a `Match` block (its conditions are
+not evaluated), includes containing `%` or `$`, and aliases that cannot be a valid profile address are
+left out. A missing `~/.ssh/config` is an empty list. `rootFailure` is omitted on
+success; otherwise it is `unreadable_root`, `invalid_root` or
+`resource_limit_exceeded` (also returned for more than 1024 aliases) and
+`aliases` is empty. `alreadyImported` is true when a saved profile has the alias
+as its address or host selector, compared case-insensitively. The completed
+preview exchange's `id` is the `previewID`.
+`ssh.import.commit` takes `{"previewID","aliases":["web1","db"]}`. Every alias
+must come from that retained preview, not be `alreadyImported`, and appear once
+(case-insensitive); an empty list is `invalid_request`. It returns
+`{"profiles":[profile],"confirmationOperationID"}`. `profiles` holds only the
+rows inserted; an alias that gained a profile after the preview is omitted. A
+preview can be confirmed once: later confirmations return the original
+operation ID in `confirmationOperationID` and import nothing.
+
 `changes.wait` accepts `{"after": revision}` and an optional `domains` array,
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,
