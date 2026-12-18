@@ -65,11 +65,11 @@ final class TerminalConfigReloadCoordinator {
     // Imported files may have changed, so nothing resolved from them before is trustworthy.
     GhosttyTerminalRuntimeAdapter.invalidateResolvedConfigurationCache()
     reload(
-      stores: allStoreProvider(), registry: registry, forwarded: false,
+      stores: allStoreProvider(), registry: registry,
       configuration: configuration, summary: &summary)
     for target in forwardedTargets() {
       reload(
-        stores: target.stores, registry: target.registry, forwarded: true,
+        stores: target.stores, registry: target.registry,
         configuration: configuration, summary: &summary)
     }
     recordActivity(summary)
@@ -80,19 +80,11 @@ final class TerminalConfigReloadCoordinator {
   private func reload(
     stores: [WorkspaceTabStore],
     registry: TerminalRuntimeRegistry,
-    forwarded: Bool,
     configuration: ConfigurationBootstrapResult?,
     summary: inout TerminalConfigReloadSummary
   ) {
-    for (tab, pane) in terminalPanes(in: stores) {
-      // Forwarded panes are prepared with an empty environment.
-      let environment =
-        forwarded ? [:] : TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id)
-      let effective = bridge.resolve(
-        paneContent: pane,
-        environment: environment,
-        configuration: configuration
-      )
+    for (_, pane) in terminalPanes(in: stores) {
+      let effective = bridge.resolve(paneContent: pane, configuration: configuration)
       if let diagnostic = blockingReloadDiagnostic(in: effective) {
         record(
           .failed(

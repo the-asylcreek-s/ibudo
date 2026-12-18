@@ -14,11 +14,7 @@ struct TerminalConfigSandwichRendererTests {
           .fontSize(15),
           .shellIntegration(false),
         ],
-        paneOverrides: [.custom("cursor-style", "bar")],
-        runtimeEnvironment: [
-          "IBUDO_PANE_ID": "pane-1",
-          "IBUDO_WORKSPACE_TAB_ID": "tab-1",
-        ]
+        paneOverrides: [.custom("cursor-style", "bar")]
       ))
 
     XCTAssertLessThan(
@@ -35,7 +31,8 @@ struct TerminalConfigSandwichRendererTests {
       rendered.contents.range(of: "font-family = \"Commit Mono\"")!.lowerBound,
       rendered.contents.range(of: "cursor-style = bar")!.lowerBound
     )
-    #expect(rendered.contents.hasSuffix("env = IBUDO_WORKSPACE_TAB_ID=tab-1\n"))
+    #expect(rendered.contents.hasSuffix("background-blur = 0\n"))
+    #expect(!rendered.contents.contains("env = "))
   }
 
    @Test func testRuntimeOverridesAlwaysWin() {
@@ -44,8 +41,7 @@ struct TerminalConfigSandwichRendererTests {
         importedGhosttyConfigPath: nil,
         shouldReadImportedGhosttyConfig: false,
         explicitIbudoOverrides: [.custom("background-opacity", "0.8")],
-        paneOverrides: [.custom("background-blur", "40")],
-        runtimeEnvironment: [:]
+        paneOverrides: [.custom("background-blur", "40")]
       ))
 
     #expect(rendered.contents.contains("background-opacity = 0\n"))
@@ -60,8 +56,7 @@ struct TerminalConfigSandwichRendererTests {
         importedGhosttyConfigPath: "/Users/example/.config/ghostty/config",
         shouldReadImportedGhosttyConfig: true,
         explicitIbudoOverrides: [.fontSize(15)],
-        paneOverrides: [.custom("cursor-style", "bar")],
-        runtimeEnvironment: ["IBUDO_PANE_ID": "pane-1"]
+        paneOverrides: [.custom("cursor-style", "bar")]
       ))
 
     #expect(rendered.preRecursiveContents.contains("# ibudo_defaults"))
@@ -74,7 +69,6 @@ struct TerminalConfigSandwichRendererTests {
     #expect(rendered.postRecursiveContents.contains("font-size = 15"))
     #expect(rendered.postRecursiveContents.contains("cursor-style = bar"))
     #expect(rendered.postRecursiveContents.contains("background-opacity = 0"))
-    #expect(rendered.postRecursiveContents.contains("env = IBUDO_PANE_ID=pane-1"))
   }
 
    @Test func testShellIntegrationBooleanRendersAsGhosttyEnumValue() {
@@ -98,21 +92,19 @@ struct TerminalConfigSandwichRendererTests {
   }
 
    @Test func testRuntimeEnvironmentFiltersKeysAndValuesIndependently() {
-    let rendered = TerminalConfigSandwichRenderer().render(
-      TerminalConfigSandwichRequest(
-        importedGhosttyConfigPath: nil,
-        shouldReadImportedGhosttyConfig: false,
-        explicitIbudoOverrides: [],
-        paneOverrides: [],
-        runtimeEnvironment: [
-          "BAD=KEY": "value",
-          "EMPTY_VALUE": "",
-          "NEWLINE_VALUE": "first\nsecond",
-          "CARRIAGE_RETURN_VALUE": "first\rsecond",
-          "NUL_VALUE": "first\0second",
-          "VALUE_WITH_EQUALS": "left=right",
-        ]
-      ))
+    let renderer = TerminalConfigSandwichRenderer()
+    let rendered = renderer.appendingRuntimeEnvironment(
+      [
+        "BAD=KEY": "value",
+        "EMPTY_VALUE": "",
+        "NEWLINE_VALUE": "first\nsecond",
+        "CARRIAGE_RETURN_VALUE": "first\rsecond",
+        "NUL_VALUE": "first\0second",
+        "VALUE_WITH_EQUALS": "left=right",
+      ],
+      to: renderer.render(
+        TerminalConfigSandwichRequest(importedGhosttyConfigPath: nil, shouldReadImportedGhosttyConfig: false)),
+      layerName: "runtime_environment")
 
     #expect(rendered.contents.contains("env = EMPTY_VALUE=\n"))
     #expect(rendered.contents.contains("env = VALUE_WITH_EQUALS=left=right\n"))
@@ -129,9 +121,7 @@ struct TerminalConfigSandwichRendererTests {
         shouldReadImportedGhosttyConfig: true,
         explicitIbudoOverrides: [
           .fontFamily("Family\nfont-size = 88\rwindow-title = worse\0tail")
-        ],
-        paneOverrides: [],
-        runtimeEnvironment: [:]
+        ]
       ))
 
     #expect(!rendered.contents.contains("\nfont-size = 99"))
@@ -141,28 +131,13 @@ struct TerminalConfigSandwichRendererTests {
   }
 
    @Test func testFingerprintIsStableForEquivalentRenderedContents() {
-    let first = TerminalConfigSandwichRenderer().render(
-      TerminalConfigSandwichRequest(
-        importedGhosttyConfigPath: nil,
-        shouldReadImportedGhosttyConfig: false,
-        explicitIbudoOverrides: [],
-        paneOverrides: [],
-        runtimeEnvironment: [
-          "B": "2",
-          "A": "1",
-        ]
-      ))
-    let second = TerminalConfigSandwichRenderer().render(
-      TerminalConfigSandwichRequest(
-        importedGhosttyConfigPath: nil,
-        shouldReadImportedGhosttyConfig: false,
-        explicitIbudoOverrides: [],
-        paneOverrides: [],
-        runtimeEnvironment: [
-          "A": "1",
-          "B": "2",
-        ]
-      ))
+    let renderer = TerminalConfigSandwichRenderer()
+    let base = renderer.render(
+      TerminalConfigSandwichRequest(importedGhosttyConfigPath: nil, shouldReadImportedGhosttyConfig: false))
+    let first = renderer.appendingRuntimeEnvironment(
+      ["B": "2", "A": "1"], to: base, layerName: "runtime_environment")
+    let second = renderer.appendingRuntimeEnvironment(
+      ["A": "1", "B": "2"], to: base, layerName: "runtime_environment")
 
     #expect(first.contents == second.contents)
     #expect(first.fingerprint == second.fingerprint)

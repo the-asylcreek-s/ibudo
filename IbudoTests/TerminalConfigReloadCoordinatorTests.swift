@@ -64,7 +64,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
       server.waitUntilExit()
     }
     let local = LocalServerService(socketPath: socket, start: { ("fixture", false) })
-    let effective = bridge.resolve(paneContent: terminalPane(), environment: [:], configuration: config)
+    let effective = bridge.resolve(paneContent: terminalPane(), configuration: config)
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .local(local), makeServerStatusView: { _, _, _ in NSView() },
       shellIntegrationResourcesURL: root, shellIntegrationProcessEnvironment: [
@@ -106,7 +106,6 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
 
     let effective = TerminalConfigRuntimeBridge().resolve(
       paneContent: terminalPane(),
-      environment: [:],
       configuration: configuration
     )
 
@@ -127,7 +126,6 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
 
     let effective = TerminalConfigRuntimeBridge().resolve(
       paneContent: pane,
-      environment: [:],
       configuration: configurationResult(config: config)
     )
 
@@ -248,7 +246,6 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     config.ghostty.readUserConfig = true
     let initial = TerminalConfigRuntimeBridge().resolve(
       paneContent: terminalPane(),
-      environment: [:],
       configuration: configurationResult(config: config)
     )
     let harness = try TerminalConfigReloadHarness.make(initialConfiguration: initial)

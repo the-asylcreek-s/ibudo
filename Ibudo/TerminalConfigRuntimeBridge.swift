@@ -8,7 +8,6 @@ import IbudoTerminalRuntime
 typealias TerminalRuntimeConfigResolver =
   @MainActor (
     PaneContentRecord,
-    [String: String],
     ConfigurationBootstrapResult?
   ) -> EffectiveTerminalConfiguration
 
@@ -27,12 +26,10 @@ struct TerminalConfigRuntimeBridge {
 
   func resolve(
     paneContent: PaneContentRecord,
-    environment: [String: String],
     configuration: ConfigurationBootstrapResult?
   ) -> EffectiveTerminalConfiguration {
     return resolve(
-      profileID: paneContent.terminalContext?.terminalProfileID,
-      environment: environment, configuration: configuration)
+      profileID: paneContent.terminalContext?.terminalProfileID, configuration: configuration)
   }
 
   func ownerPolicy(
@@ -40,7 +37,7 @@ struct TerminalConfigRuntimeBridge {
     whenLastPaneExits: TerminalLastPaneExitPolicy? = nil,
     controlSocketPath: String? = nil
   ) throws -> TerminalOwnerLaunchPolicy {
-    let effective = resolve(profileID: nil, environment: [:], configuration: configuration)
+    let effective = resolve(profileID: nil, configuration: configuration)
     guard
       let policy = GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
         for: effective,
@@ -58,7 +55,7 @@ struct TerminalConfigRuntimeBridge {
   func importWarningActivity(
     configuration: ConfigurationBootstrapResult?
   ) -> ActivityEventDraft? {
-    let effective = resolve(profileID: nil, environment: [:], configuration: configuration)
+    let effective = resolve(profileID: nil, configuration: configuration)
     guard effective.layerNames.contains("imported_ghostty"), let configuration else { return nil }
     let warnings = GhosttyTerminalRuntimeAdapter.importWarnings(for: effective)
     guard !warnings.isEmpty else { return nil }
@@ -96,14 +93,13 @@ struct TerminalConfigRuntimeBridge {
   private struct PolicyReceipt: Decodable, Sendable {}
 
   private func resolve(
-    profileID: String?, environment: [String: String], configuration: ConfigurationBootstrapResult?
+    profileID: String?, configuration: ConfigurationBootstrapResult?
   ) -> EffectiveTerminalConfiguration {
     guard let configuration else {
       return renderer.render(
         TerminalConfigSandwichRequest(
           importedGhosttyConfigPath: nil,
-          shouldReadImportedGhosttyConfig: false,
-          runtimeEnvironment: environment
+          shouldReadImportedGhosttyConfig: false
         ))
     }
 
@@ -136,7 +132,6 @@ struct TerminalConfigRuntimeBridge {
         explicitIbudoOverrides: overrides,
         appearanceOverrides: appearanceOverrides(),
         paneOverrides: [],
-        runtimeEnvironment: environment,
         diagnostics: diagnostics
       ))
   }
