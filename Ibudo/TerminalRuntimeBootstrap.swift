@@ -413,7 +413,8 @@ public final class TerminalRuntimeBootstrap {
         requestedCWD: requestedCWD,
         environment: environment,
         profileID: paneContent.terminalContext?.terminalProfileID,
-        effectiveConfiguration: configResolver?(paneContent, configurationProvider?() ?? configuration),
+        effectiveConfiguration: configResolver?(
+          paneContent, configurationProvider?() ?? configuration),
         remoteCWD: remoteCWD,
         workspaceID: workspaceID,
         environmentOverrides: isRestoredLaunch ? [:] : paneContent.terminalContext?.environmentOverrides ?? [:]
