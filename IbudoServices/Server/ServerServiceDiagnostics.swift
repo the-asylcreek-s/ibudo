@@ -44,7 +44,7 @@ public struct ServerServiceFailure: Sendable {
     "storage_invalid_ledger", "storage_filename_conflict", "storage_unavailable",
     "local_owner_required", "missing_connection", "lease_lost",
     "invalid_repository", "operation_exists", "source_changed",
-    "profile_missing", "host_key", "key_login_required", "ssh_failed", "ssh_config_forward_failed",
+    "profile_missing", "host_key", "key_login_required", "ssh_failed",
     "server_not_running",
     "version_mismatch", "identity_mismatch", "duplicate_server", "connection_lost",
     "registry_unavailable", "tab_not_found", "id_conflict",
@@ -57,7 +57,7 @@ public struct ServerServiceFailure: Sendable {
       "server.info", "storage.status", "changes.wait", "ports.scan", "git.watch",
     ]
     for (prefix, suffixes) in [
-      ("servers", ["list", "add", "retry", "remove"]),
+      ("servers", ["list", "add", "retry", "remove", "kick"]),
       ("files", ["list", "stat", "read", "search", "page", "watch"]),
       ("git.command", ["start", "status", "input", "page", "cancel", "ack"]),
       ("git.lease", ["acquire", "renew", "release"]),

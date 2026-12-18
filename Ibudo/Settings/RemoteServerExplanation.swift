@@ -60,11 +60,6 @@ struct RemoteServerExplanation: Error {
           "The connection could not be made.",
           "Check the SSH profile and make sure the other Mac is reachable. Then retry."
         )
-      case "ssh_config_forward_failed":
-        (
-          "A forward in your SSH config for this host could not open.",
-          "Close the other SSH session or remove the forward from your SSH config, then retry."
-        )
       case "server_not_running":
         (
           "Ibudo is not running on the other Mac.",

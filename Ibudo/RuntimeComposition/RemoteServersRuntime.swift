@@ -172,6 +172,7 @@ final class RemoteServersRuntime {
   private var observer: Task<Void, Never>?
   private var retries: Set<UUID> = []
   private var isQuitting = false
+  @ObservationIgnored private var networkWatch: NetworkRecoveryWatch?
   @ObservationIgnored private var removeLocalActivityMonitor: (@MainActor () -> Void)?
   private var pendingDisplayedServerID: String? {
     didSet {
@@ -592,6 +593,19 @@ final class RemoteServersRuntime {
   func startObserving() {
     guard observer == nil else { return }
     observer = Task { [weak self] in await self?.observe() }
+    networkWatch = NetworkRecoveryWatch { [weak self] in self?.networkMayHaveChanged() }
+  }
+
+  /// Wake or network return: the server checks its links, and workspaces that failed to load try again.
+  func networkMayHaveChanged() {
+    guard !isQuitting, let identity else { return }
+    Task { [service] in try? await service.kick(identity: identity) }
+    for row in snapshot?.servers ?? [] {
+      guard case .unavailable = entries[row.id]?.status, entries[row.id]?.endpoint != nil else {
+        continue
+      }
+      Task { try? await retry(serverID: row.installationID) }
+    }
   }
 
   func beginWorkspaceShutdown() {
@@ -600,6 +614,8 @@ final class RemoteServersRuntime {
     // Keep the saved server available for the next launch.
     pendingDisplayedServerID = nil
     observer?.cancel()
+    networkWatch?.cancel()
+    networkWatch = nil
     for entry in entries.values { entry.loading?.cancel() }
   }
 

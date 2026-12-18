@@ -1629,8 +1629,8 @@ down connections from earlier epochs are pruned.
 ### Saved remote servers
 
 `server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
-`servers.remove`, `servers.setColor`, `servers.rename`, and `servers.setEnabled`. All seven require the
-expected local host identity. Any peer can list. The six mutations require the direct signed
+`servers.remove`, `servers.setColor`, `servers.rename`, `servers.setEnabled`, and `servers.kick`. All eight require the
+expected local host identity. Any peer can list. The seven mutations require the direct signed
 owner GUI.
 Send these requests to the viewing Mac's local server.
 
@@ -1639,6 +1639,7 @@ Send these requests to the viewing Mac's local server.
 | `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"minimumProtocolVersion":3,"build":"...","deviceKind":"mini"},"servers":[row]}`. Minimum protocol version, build and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
 | `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
 | `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
+| `servers.kick` | `{}` | `{}`. Called when this Mac wakes or its network returns. Every running row probes its link now, keeping it when the probe passes, and a row waiting to reconnect retries at once. Off rows stay off, and a kick does not count towards the reconnect budget. |
 | `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
 | `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
 | `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
@@ -1676,7 +1677,6 @@ reason codes can appear in a saved row where applicable.
 | `host_key` | OpenSSH reported failure to verify the host key. |
 | `key_login_required` | OpenSSH reported failed noninteractive authentication. |
 | `ssh_failed` | Connection, discovery, forwarding, or the initial handshake failed without a more specific diagnosis. |
-| `ssh_config_forward_failed` | OpenSSH exited unsuccessfully and reported a failed local TCP listener or a refused remote forward from the host's SSH config. |
 | `server_not_running` | Discovery found no socket, or OpenSSH reported a refused or missing remote Unix socket. |
 | `viewer_version_lower` | The viewer has the lower version in the first failed comparison. |
 | `remote_version_lower` | The remote has the lower version in the first failed comparison. |

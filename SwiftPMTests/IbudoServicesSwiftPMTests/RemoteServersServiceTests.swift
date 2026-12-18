@@ -58,6 +58,10 @@ final class RemoteServersServiceTests: XCTestCase {
     XCTAssertNil(row.endpoint)
   }
 
+  func testKickSendsAnEmptyPayload() async throws {
+    try await RemoteServersService(client: .init(transport: Stub())).kick(identity: Stub.identity)
+  }
+
   private struct Stub: ServerServiceTransport {
     static let profileID = UUID()
     static let rowID = UUID()
@@ -118,6 +122,10 @@ final class RemoteServersServiceTests: XCTestCase {
       case "servers.rename":
         XCTAssertEqual(
           payload as? [String: String], ["id": Self.rowID.uuidString, "displayName": "Desk Mac"])
+        XCTAssertNotNil(service["identity"])
+        response["result"] = [String: String]()
+      case "servers.kick":
+        XCTAssertTrue(payload.isEmpty)
         XCTAssertNotNil(service["identity"])
         response["result"] = [String: String]()
       case "servers.setEnabled":

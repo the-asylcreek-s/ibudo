@@ -64,16 +64,14 @@ func TestRemoteServersTurnOffAfterReconnectBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var connectCalls atomic.Int32
-	connect := func(context.Context, sshprofile.Profile) (*Link, Failure) {
+	connect := func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
 		connectCalls.Add(1)
 		return nil, Failure{"connection_lost", "connect"}
 	}
 	events := make(chan activity.Event, 1)
-	registry := New(dir, "local", func() uint64 { return 0 },
+	registry := newRegistry(dir, "local", func() uint64 { return 0 },
 		func(event activity.Event) { events <- event },
-		func(_ context.Context, id string) (sshprofile.Profile, string) {
-			return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
-		}, connect)
+		testRemoteProfile, connect, func() bool { return true })
 	t.Cleanup(registry.Close)
 
 	var event activity.Event
@@ -108,5 +106,111 @@ func TestRemoteServersTurnOffAfterReconnectBudget(t *testing.T) {
 			t.Fatal("turning the server on did not reconnect")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func testRemoteProfile(_ context.Context, id string) (sshprofile.Profile, string) {
+	return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
+}
+
+func savedTestRemote(t *testing.T) (dir string, pin SavedServer) {
+	t.Helper()
+	dir = t.TempDir()
+	pin = SavedServer{
+		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID,
+		DisplayName: "Mini", InstallationID: testRemoteInstallation,
+	}
+	if err := Save(filepath.Join(dir, "remote-servers.json"), []SavedServer{pin}); err != nil {
+		t.Fatal(err)
+	}
+	return dir, pin
+}
+
+// kickUntil kicks every few milliseconds until done reports true.
+func kickUntil(t *testing.T, registry *Registry, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached by kicking")
+		}
+		registry.Kick()
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestRemoteServersKeepTryingWhileOffline(t *testing.T) {
+	oldBudget := remoteReconnectBudget
+	remoteReconnectBudget = time.Nanosecond
+	t.Cleanup(func() { remoteReconnectBudget = oldBudget })
+
+	dir, pin := savedTestRemote(t)
+	var connectCalls atomic.Int32
+	events := make(chan activity.Event, 1)
+	registry := newRegistry(dir, "local", func() uint64 { return 0 },
+		func(event activity.Event) { events <- event }, testRemoteProfile,
+		func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
+			connectCalls.Add(1)
+			return nil, Failure{"ssh_failed", "connect"}
+		}, func() bool { return false })
+	t.Cleanup(registry.Close)
+
+	kickUntil(t, registry, func() bool { return connectCalls.Load() >= 4 })
+	select {
+	case event := <-events:
+		t.Fatalf("gave up while offline: %+v", event)
+	default:
+	}
+	rows, code := registry.List()
+	if code != "" || len(rows) != 1 || rows[0].ID != pin.ID || rows[0].Disabled || rows[0].Status == "off" {
+		t.Fatalf("row after offline attempts: %+v, %q", rows, code)
+	}
+}
+
+func TestRemoteServersKickDoesNotResetReconnectBudget(t *testing.T) {
+	oldBudget := remoteReconnectBudget
+	remoteReconnectBudget = 350 * time.Millisecond
+	t.Cleanup(func() { remoteReconnectBudget = oldBudget })
+
+	dir, _ := savedTestRemote(t)
+	var connectCalls atomic.Int32
+	events := make(chan activity.Event, 1)
+	registry := newRegistry(dir, "local", func() uint64 { return 0 },
+		func(event activity.Event) { events <- event }, testRemoteProfile,
+		func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
+			connectCalls.Add(1)
+			time.Sleep(100 * time.Millisecond)
+			return nil, Failure{"ssh_failed", "connect"}
+		}, func() bool { return true })
+	t.Cleanup(registry.Close)
+
+	// Each kick skips the backoff, so only the 100 ms attempts count: about four of them use the budget.
+	kickUntil(t, registry, func() bool { return len(events) == 1 })
+	if calls := connectCalls.Load(); calls < 3 || calls > 5 {
+		t.Fatalf("connect calls before giving up = %d, want 3 to 5", calls)
+	}
+}
+
+func TestRemoteServersKickProbesHealthyLinkWithoutReconnecting(t *testing.T) {
+	dir, pin := savedTestRemote(t)
+	var connectCalls, probes, closes atomic.Int32
+	probe := Probe{InstallationID: pin.InstallationID, Epoch: testRemoteEpoch}
+	registry := newRegistry(dir, "local", func() uint64 { return 0 }, nil, testRemoteProfile,
+		func(context.Context, sshprofile.Profile, string) (*Link, Failure) {
+			connectCalls.Add(1)
+			return &Link{
+				Info: probe, SocketPath: "/tmp/fake", Exited: make(chan struct{}),
+				probe: func(context.Context) (Probe, string) { probes.Add(1); return probe, "" },
+				Close: func() { closes.Add(1) },
+			}, Failure{}
+		}, func() bool { return true })
+	t.Cleanup(registry.Close)
+
+	// The second probe shows the monitor handled the first result and kept the link.
+	for want := int32(1); want <= 2; want++ {
+		kickUntil(t, registry, func() bool { return probes.Load() >= want })
+	}
+	if connectCalls.Load() != 1 || closes.Load() != 0 {
+		t.Fatalf("connects = %d, closes = %d, want 1 and 0", connectCalls.Load(), closes.Load())
 	}
 }

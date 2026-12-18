@@ -293,7 +293,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			info.ChangeDomains = []string{string(hostapi.DomainTools)}
 		}
 		if h.remoteServers != nil {
-			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled")
+			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick")
 		}
 		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
 		info.WhenLastPaneExits = policy.WhenLastPaneExits
@@ -316,7 +316,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			h.owner.setAppearance(policy.Appearance)
 		}
 		result = struct{}{}
-	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled":
+	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick":
 		var failure remoteservers.Failure
 		result, failure = h.executeRemoteServers(ctx, req.Method, req.Payload)
 		if failure.Code != "" {
