@@ -118,7 +118,7 @@ final class AppShellSSHImportReceiptTests: XCTestCase {
     await state.confirm(using: coordinator.confirm)
     XCTAssertEqual(state.confirmationResult, .failure(.unconfirmed))
     coordinator.cancel()
-    XCTAssertNil(state.preview)
+    XCTAssertFalse(state.isPresented)
 
     _ = coordinator.beginImport()
     let firstLoadCount = await loads.count
@@ -128,7 +128,7 @@ final class AppShellSSHImportReceiptTests: XCTestCase {
     XCTAssertEqual(state.confirmationResult, .failure(.unconfirmed))
     await state.confirm(using: coordinator.confirm)
     XCTAssertEqual(state.confirmationResult, .succeeded(importedCount: 1))
-    XCTAssertNil(state.preview)
+    XCTAssertFalse(state.isPresented)
     let selections = await replies.selections
     XCTAssertEqual(selections, [["web1"], ["web1", "db"], ["web1"]])
   }

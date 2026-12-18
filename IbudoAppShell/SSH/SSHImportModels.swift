@@ -25,7 +25,9 @@ public typealias SSHImportConfirmation =
 @MainActor
 @Observable
 public final class SSHImportPreviewState {
+  /// The last preview stays after dismissal so the closing sheet keeps its content.
   public private(set) var preview: SSHImportPreview?
+  public private(set) var isPresented = false
   public private(set) var selectedAliases: Set<String> = []
   public private(set) var confirmationResult: SSHImportConfirmationResult?
   private var nextConfirmationGeneration: UInt64 = 0
@@ -33,7 +35,6 @@ public final class SSHImportPreviewState {
 
   public init() {}
 
-  public var isPresented: Bool { preview != nil }
   public var isConfirming: Bool { activeConfirmationGeneration != nil }
 
   /// A preview whose import the server lost track of can only be closed.
@@ -74,6 +75,7 @@ public final class SSHImportPreviewState {
     self.preview = preview
     selectedAliases = Set(preview.newAliases)
     confirmationResult = nil
+    isPresented = true
   }
 
   public func presentUnconfirmed(_ preview: SSHImportPreview, aliases: [String]) {
@@ -93,16 +95,14 @@ public final class SSHImportPreviewState {
   }
 
   public func dismiss() {
-    preview = nil
-    selectedAliases = []
+    isPresented = false
     activeConfirmationGeneration = nil
-    confirmationResult = nil
   }
 
   public func confirm(
     using confirmation: SSHImportConfirmation
   ) async {
-    guard preview != nil, canConfirm else { return }
+    guard isPresented, canConfirm else { return }
     let aliases = selectedAliasList
     nextConfirmationGeneration += 1
     let generation = nextConfirmationGeneration
@@ -115,7 +115,6 @@ public final class SSHImportPreviewState {
     switch result {
     case .succeeded:
       dismiss()
-      confirmationResult = result
     case .cancelled:
       break
     case .failure:

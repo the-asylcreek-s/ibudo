@@ -357,15 +357,16 @@ final class AppShellSSHImportTests: XCTestCase {
     }
   }
 
-  func testCancelClearsOnlyTransientPreview() throws {
+  func testDismissKeepsContentForTheClosingSheet() throws {
     let state = SSHImportPreviewState()
-    state.present(SSHImportPreview())
+    let preview = SSHImportPreview(aliases: [alias("web1")])
+    state.present(preview)
 
     state.dismiss()
 
     XCTAssertFalse(state.isPresented)
-    XCTAssertNil(state.preview)
-    XCTAssertTrue(state.selectedAliasList.isEmpty)
+    XCTAssertEqual(state.preview, preview)
+    XCTAssertEqual(state.selectedAliasList, ["web1"])
   }
 
   func testRootFailureMessagesAreBoundedAndLeaveNothingSelectable() throws {
