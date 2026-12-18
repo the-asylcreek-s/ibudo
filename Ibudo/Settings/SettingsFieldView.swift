@@ -345,6 +345,7 @@ struct SettingsFieldView: View {
           }
         }
       } else {
+        field.commitPending = false  // "Reload and retry" commits the latest text.
         field.error =
           configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
       }
