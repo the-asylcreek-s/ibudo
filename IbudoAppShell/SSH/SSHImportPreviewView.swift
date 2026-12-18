@@ -59,9 +59,11 @@ public struct SSHImportPreviewView: View {
           description: "Your ~/.ssh/config declares no importable hosts."
         )
       } else {
-        List {
-          ForEach(Array((state.preview?.aliases ?? []).enumerated()), id: \.offset) { _, alias in
-            aliasRow(alias)
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            ForEach(Self.groups(state.preview?.aliases ?? []), id: \.sourceFile) { group in
+              fileGroup(group)
+            }
           }
         }
       }
@@ -91,27 +93,81 @@ public struct SSHImportPreviewView: View {
     .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
   }
 
-  private func aliasRow(_ alias: SSHImportAlias) -> some View {
-    Toggle(
-      isOn: Binding(
-        get: { state.selectedAliases.contains(alias.alias) },
-        set: { state.setSelected(alias.alias, $0) }
-      )
-    ) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(alias.alias)
-        Text("\(alias.sourceFile):\(alias.line)")
-          .font(AppChromeStyle.bodyFont(size: 11))
-          .foregroundStyle(IbudoTheme.secondaryText)
+  private struct FileGroup {
+    let sourceFile: String
+    let aliases: [SSHImportAlias]
+  }
+
+  /// Groups keep the order OpenSSH reads the files in.
+  private static func groups(_ aliases: [SSHImportAlias]) -> [FileGroup] {
+    var order: [String] = []
+    var byFile: [String: [SSHImportAlias]] = [:]
+    for alias in aliases {
+      if byFile[alias.sourceFile] == nil { order.append(alias.sourceFile) }
+      byFile[alias.sourceFile, default: []].append(alias)
+    }
+    return order.map { FileGroup(sourceFile: $0, aliases: byFile[$0] ?? []) }
+  }
+
+  private func fileGroup(_ group: FileGroup) -> some View {
+    let imported = group.aliases.filter(\.alreadyImported).count
+    let hosts = group.aliases.count == 1 ? "1 host" : "\(group.aliases.count) hosts"
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(alignment: .firstTextBaseline) {
+        Text((group.sourceFile as NSString).abbreviatingWithTildeInPath)
+          .foregroundStyle(IbudoTheme.primaryText)
           .lineLimit(1)
           .truncationMode(.head)
-        if alias.alreadyImported {
-          Text("Already imported")
-            .font(AppChromeStyle.bodyFont(size: 11))
-            .foregroundStyle(IbudoTheme.secondaryText)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 1)
+          .background(AppChromeStyle.chipFill, in: RoundedRectangle(cornerRadius: 5))
+        Spacer(minLength: 12)
+        Text(imported == 0 ? hosts : "\(hosts) · \(imported) imported")
+          .foregroundStyle(IbudoTheme.secondaryText)
+      }
+      .font(AppChromeStyle.bodyFont(size: 11))
+      .padding(.horizontal, 4)
+
+      VStack(spacing: 0) {
+        ForEach(Array(group.aliases.enumerated()), id: \.offset) { index, alias in
+          aliasRow(alias)
+            .overlay(alignment: .top) {
+              if index > 0 { SeparatorLine(axis: .horizontal) }
+            }
         }
       }
+      .background(AppChromeStyle.regionSunkenFill, in: RoundedRectangle(cornerRadius: 10))
+      .clipShape(RoundedRectangle(cornerRadius: 10))
     }
-    .disabled(alias.alreadyImported)
+  }
+
+  private func aliasRow(_ alias: SSHImportAlias) -> some View {
+    HStack(spacing: 10) {
+      Toggle(
+        isOn: Binding(
+          get: { state.selectedAliases.contains(alias.alias) },
+          set: { state.setSelected(alias.alias, $0) }
+        )
+      ) {
+        Text(alias.alias)
+          .foregroundStyle(alias.alreadyImported ? IbudoTheme.secondaryText : IbudoTheme.foreground)
+          .lineLimit(1)
+      }
+      .disabled(alias.alreadyImported)
+      Spacer(minLength: 8)
+      if alias.alreadyImported {
+        Text("Imported")
+          .font(AppChromeStyle.bodyFont(size: 10))
+          .foregroundStyle(IbudoTheme.secondaryText)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 2)
+          .background(AppChromeStyle.chipFill, in: Capsule())
+      }
+      Text(":\(alias.line)")
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .foregroundStyle(IbudoTheme.tertiaryText)
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
   }
 }
