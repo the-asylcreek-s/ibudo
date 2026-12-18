@@ -163,7 +163,7 @@ struct EffectiveShortcutMapSwiftPMTests {
           KeymapBinding(
             context: .terminalPane,
             shortcut: Shortcut("ctrl-1"),
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           )
         ]),
       registry: try ActionRegistry.builtIns()
@@ -178,7 +178,7 @@ struct EffectiveShortcutMapSwiftPMTests {
           leftContext: .workspaceTab,
           rightContext: .terminalPane,
           leftActionID: "pane.focus_in_slot",
-          rightActionID: "terminal.clear"
+          rightActionID: "terminal.reload_config"
         )
       ]
     )
@@ -588,7 +588,7 @@ struct EffectiveShortcutMapSwiftPMTests {
     let sequence = LeaderSequence(keys: ["k"])
     let registry = try ActionRegistry(
       descriptors: [
-        Self.descriptor(id: "terminal.clear"),
+        Self.descriptor(id: "terminal.reload_config"),
         Self.descriptor(id: "git.refresh"),
         Self.descriptor(id: "command_palette.open"),
       ])
@@ -598,7 +598,7 @@ struct EffectiveShortcutMapSwiftPMTests {
           LeaderKeymapBinding(
             context: .terminalPane,
             sequence: sequence,
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           )),
         .leader(
           LeaderKeymapBinding(
@@ -616,7 +616,7 @@ struct EffectiveShortcutMapSwiftPMTests {
           LeaderKeymapBinding(
             context: .terminalPane,
             sequence: LeaderSequence(keys: ["x"]),
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           )),
       ]),
       configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("space")),
@@ -625,7 +625,7 @@ struct EffectiveShortcutMapSwiftPMTests {
 
     expectEqual(
       result.map.leaderBinding(for: sequence, in: .terminalPane)?.actionID,
-      "terminal.clear",
+      "terminal.reload_config",
       "terminal leader route"
     )
     expectEqual(
@@ -641,7 +641,7 @@ struct EffectiveShortcutMapSwiftPMTests {
           leftContext: .workspace,
           rightContext: .terminalPane,
           leftActionID: "command_palette.open",
-          rightActionID: "terminal.clear"
+          rightActionID: "terminal.reload_config"
         )
       ],
       String(describing: result.conflictDiagnostics)
@@ -697,7 +697,7 @@ struct EffectiveShortcutMapSwiftPMTests {
           LeaderKeymapBinding(
             context: .terminalPane,
             sequence: sequence,
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           )),
       ]),
       configuredLeader: ConfiguredLeaderShortcut(shortcut: leaderShortcut),
@@ -712,7 +712,7 @@ struct EffectiveShortcutMapSwiftPMTests {
           regularContext: .workspace,
           leaderContext: .terminalPane,
           regularActionID: "command_palette.open",
-          leaderActionID: "terminal.clear",
+          leaderActionID: "terminal.reload_config",
           leaderSequence: sequence
         )
       ]
@@ -720,7 +720,7 @@ struct EffectiveShortcutMapSwiftPMTests {
     expectNil(result.map.binding(for: leaderShortcut, in: .workspace))
     expectNil(result.map.leaderBinding(for: sequence, in: .terminalPane))
     expectNil(result.map.primaryBinding(for: "command_palette.open"))
-    expectNil(result.map.primaryBinding(for: "terminal.clear"))
+    expectNil(result.map.primaryBinding(for: "terminal.reload_config"))
   }
 
   @Test
@@ -733,7 +733,7 @@ struct EffectiveShortcutMapSwiftPMTests {
           KeymapBinding(
             context: .terminalPane,
             shortcut: leaderShortcut,
-            value: .action("terminal.clear", payload: [:])
+            value: .action("terminal.reload_config", payload: [:])
           )),
         .leader(
           LeaderKeymapBinding(
@@ -761,7 +761,7 @@ struct EffectiveShortcutMapSwiftPMTests {
     expectEqual(result.conflictDiagnostics, [])
     expectEqual(
       result.map.binding(for: leaderShortcut, in: .terminalPane)?.request,
-      ActionRequest(id: "terminal.clear")
+      ActionRequest(id: "terminal.reload_config")
     )
     expectNil(result.map.leaderBinding(for: sequence, in: [.terminalPane, .workspace]))
     expectNil(result.map.leaderBinding(for: sequence, in: [.sshPane, .terminalPane, .workspace]))

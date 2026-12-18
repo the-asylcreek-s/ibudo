@@ -31,7 +31,7 @@ struct HostShortcutPolicySwiftPMTests {
 
   @Test
   func ibudoDispatchStaysHostOwned() {
-    let action = ActionRequest(id: "terminal.clear")
+    let action = ActionRequest(id: "pane.close")
     let context = ActionContextSnapshot()
 
     expectEqual(

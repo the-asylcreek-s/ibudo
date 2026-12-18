@@ -277,8 +277,8 @@ struct ActionRootSearchSourceSwiftPMTests {
   func actionsOutsideActiveContextsAreExcluded() throws {
     let registry = try ActionRegistry(descriptors: [
       Self.descriptor(
-        id: "terminal.clear",
-        title: "Clear Terminal",
+        id: "terminal.reload_config",
+        title: "Reload Terminal Config",
         context: .terminalPane,
         availability: { _, _ in .available }),
       Self.descriptor(

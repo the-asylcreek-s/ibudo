@@ -451,7 +451,7 @@ extension ShortcutRouterSwiftPMTests {
           .leader(
             LeaderKeymapBinding(
               context: .workspace, sequence: LeaderSequence(keys: ["backspace"]),
-              value: .action("terminal.clear", payload: [:]))),
+              value: .action("terminal.reload_config", payload: [:]))),
         ]),
         configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-.")),
         registry: try ActionRegistry.builtIns()
@@ -460,7 +460,7 @@ extension ShortcutRouterSwiftPMTests {
 
     expectEqual(
       routeLeaderKeys(["ctrl-.", "backspace"], router: router, session: &session)?.decision,
-      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot()))
+      .dispatch(ActionRequest(id: "terminal.reload_config"), ActionContextSnapshot()))
     expectEqual(
       routeLeaderKeys(["ctrl-.", "w", "return"], router: router, session: &session)?.decision,
       .dispatch(ActionRequest(id: "pane.focus_right"), ActionContextSnapshot()))
@@ -580,7 +580,7 @@ extension ShortcutRouterSwiftPMTests {
         session: &session
       ),
       ShortcutRouteResult(
-        decision: .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot()),
+        decision: .dispatch(ActionRequest(id: "terminal.reload_config"), ActionContextSnapshot()),
         effects: [.cancelLeaderTimeout],
         pendingState: nil
       )

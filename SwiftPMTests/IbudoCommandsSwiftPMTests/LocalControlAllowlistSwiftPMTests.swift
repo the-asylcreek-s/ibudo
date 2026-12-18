@@ -171,7 +171,6 @@ struct LocalControlAllowlistSwiftPMTests {
       "git.pull_rebase",
       "git.push",
       "git.publish",
-      "terminal.clear",
       "terminal_config.set_default_profile",
       "session_restore.reset",
       "github.refresh_pull_requests",

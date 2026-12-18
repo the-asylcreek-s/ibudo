@@ -138,7 +138,6 @@ Shortcut configuration:
     "bindings": {
       "cmd-d": "pane.split_right",
       "cmd-shift-d": "pane.split_down",
-      "cmd-k": "terminal.clear",
       "cmd-w": "pane.close"
     }
   },
