@@ -70,6 +70,7 @@ struct ThemePickerView: View {
     // Saving resolves the theme a moment later, so the check mark follows the resolution itself;
     // a pick can resolve to the theme already applied.
     .onChange(of: AppThemeCoordinator.shared.activeThemeID) { model.refreshActive() }
+    .onChange(of: configuration.themeFilesRevision) { Task { await model.load() } }
   }
 
   @ViewBuilder private var list: some View {

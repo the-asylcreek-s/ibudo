@@ -17,6 +17,10 @@ final class AppConfigurationOwner {
   private(set) var terminalSummary: TerminalConfigReloadSummary?
   private(set) var revision = 0
   var didReload: ((ConfigurationBootstrapResult) -> Void)?
+  /// Runs as each pass starts, before it reads any file.
+  var beforeRead: (() -> Void)?
+  /// Bumped when a theme file changed on disk, so open theme lists rescan.
+  private(set) var themeFilesRevision = 0
   var applyTerminals: ((ConfigurationBootstrapResult) -> TerminalConfigReloadSummary)?
   /// Resolves and applies the configured theme. Nil when a newer resolution superseded it.
   var resolveTheme: (@MainActor (ConfigurationBootstrapResult) async -> ThemeOutcome?)?
@@ -212,7 +216,14 @@ final class AppConfigurationOwner {
     return await pass.value
   }
 
+  /// A watched file changed on disk.
+  func filesChangedOnDisk(themes: Bool, ghostty: Bool) async {
+    if themes { themeFilesRevision += 1 }
+    await reloadFiles(forceTerminalReload: ghostty, retryPendingTerminals: false)
+  }
+
   private func runPass(force: Bool, retryPending: Bool) async -> Bool {
+    beforeRead?()
     let previous = current
     do {
       current = try bootstrapper.reload(previousValid: current)

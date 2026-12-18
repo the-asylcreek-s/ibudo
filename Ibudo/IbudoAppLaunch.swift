@@ -247,6 +247,7 @@ final class IbudoAppLaunch {
           publish(configuration)
         }
       }
+      if let owner = runtime?.settingsConfiguration { startConfigurationWatch(owner) }
     } catch {
       recordLaunchFailure(error)
       throw error
