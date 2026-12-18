@@ -177,7 +177,9 @@ public final class ConfigurationFileWatcher {
   }
 
   public func start() {
-    recordProcessed()
+    for kind in ConfigurationSourceKind.allCases {
+      lastProcessed[kind] = sources.fingerprint(kind)
+    }
     restartStream()
   }
 
@@ -189,14 +191,20 @@ public final class ConfigurationFileWatcher {
   }
 
   /// Called when a reload pass starts reading: later events compare against what it read.
+  /// Every pass reads the TOML and keymap. Only the pass their own change starts re-reads the
+  /// Ghostty config and theme files, so those keep the fingerprint that pass saw.
   public func recordProcessed() {
-    for kind in ConfigurationSourceKind.allCases {
+    for kind in [ConfigurationSourceKind.config, .keymap] {
       lastProcessed[kind] = sources.fingerprint(kind)
     }
   }
 
   /// Re-resolves the sources after a pass; restarts the stream when the roots changed.
   public func update(sources newSources: ConfigurationWatchSources) {
+    // The pass that moved the Ghostty config already re-read it at the new path.
+    if newSources.ghostty != sources.ghostty {
+      lastProcessed[.ghostty] = newSources.fingerprint(.ghostty)
+    }
     sources = newSources
     guard stream != nil, newSources.watchRoots != roots else { return }
     restartStream()

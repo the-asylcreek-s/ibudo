@@ -168,7 +168,41 @@ struct ConfigurationFileWatcherSwiftPMTests {
     #expect(reloads == 1)
   }
 
+  @Test
+  func aGhosttyEditStillReloadsWhenAnotherPassStartsBeforeItsEvent() throws {
+    let layout = try Layout()
+    let ghostty = layout.sources.ghostty
+    try write("a", to: ghostty)
+    var reloads: [Set<ConfigurationSourceKind>] = []
+    let watcher = ConfigurationFileWatcher(sources: layout.sources) { reloads.append($0) }
+    watcher.start()
+    watcher.stop()
+
+    try write("b", to: ghostty)
+    watcher.recordProcessed()  // a TOML pass, which does not re-read Ghostty
+    watcher.handle(paths: [ghostty.path])
+    #expect(reloads == [[.ghostty]])
+  }
+
   // MARK: Real FSEvents
+
+  @Test
+  func movingTheGhosttyConfigDoesNotReloadItAgain() async throws {
+    let layout = try Layout()
+    try write("a", to: layout.sources.ghostty)
+    let moved = layout.dots.appendingPathComponent("ghostty-config")
+    try write("b", to: moved)
+    var reloads = 0
+    let watcher = ConfigurationFileWatcher(sources: layout.sources) { _ in reloads += 1 }
+    watcher.start()
+    defer { watcher.stop() }
+
+    var sources = layout.sources
+    sources.ghostty = moved
+    watcher.update(sources: sources)  // after the pass that read the new path
+    await quiet()
+    #expect(reloads == 0)
+  }
 
   @Test
   func inPlaceEditReloadsOnce() async throws {
