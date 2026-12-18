@@ -691,6 +691,7 @@ targets:
           - LocalToolSnapshotFixture.swift
           - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
+          - ForwardedFilesOwnershipTests+ConfigActions.swift
           - ForwardedFilesOwnershipTests+ManagedSSH.swift
           - ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
           - ForwardedFilesOwnershipTests+SSHDiffRoot.swift
@@ -1151,6 +1152,7 @@ targets:
       - IbudoTests/LocalToolSnapshotFixture.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+ConfigActions.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHDiffRoot.swift
