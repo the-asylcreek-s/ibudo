@@ -24,8 +24,7 @@ extension GhosttyTerminalRuntimeSPMTests {
           "CUSTOM_FLAG": "1",
           "IBUDO_PANE_ID": paneID.rawValue,
           "SHELL": "/bin/bash",
-        ],
-        profileID: "default"
+        ]
       )
     )
 

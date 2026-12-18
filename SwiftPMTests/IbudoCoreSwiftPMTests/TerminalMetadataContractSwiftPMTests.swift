@@ -14,8 +14,15 @@ struct TerminalMetadataContractSwiftPMTests {
     #expect(context.titleMetadata == TerminalTitleMetadata())
     #expect(context.shellIntegrationStatus == .requested)
     #expect(context.environmentOverrides.isEmpty)
-    #expect(context.terminalProfileID == nil)
     #expect(context.startupIntent == .localShell)
+  }
+
+  @Test func terminalPaneContextIgnoresTheRetiredProfileID() throws {
+    let data = #"{"requestedCWD":"/repo","terminalProfileID":"x"}"#.data(using: .utf8)!
+
+    let context = try JSONDecoder().decode(TerminalPaneContext.self, from: data)
+
+    #expect(context.requestedCWD == "/repo")
   }
 
   @Test func terminalTitleMetadataCapsProgramTitle() {

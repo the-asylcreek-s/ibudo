@@ -15,7 +15,8 @@ struct SettingsSection: View {
       ForEach(settings) { setting in
         SettingsFieldView(
           setting: setting, configuration: configuration,
-          field: navigation.draft(for: setting, configuration: configuration)
+          field: navigation.draft(for: setting, configuration: configuration),
+          fontFamilies: navigation.fontFamilies
         )
         .id(setting)
       }
@@ -31,17 +32,11 @@ struct SettingsSection: View {
 struct AppearanceSettingsView: View {
   let configuration: AppConfigurationOwner
   let navigation: SettingsNavigationModel
-  @State private var themes: ThemePickerModel
-
-  init(configuration: AppConfigurationOwner, navigation: SettingsNavigationModel) {
-    self.configuration = configuration
-    self.navigation = navigation
-    _themes = State(initialValue: ThemePickerModel(services: .production(configuration)))
-  }
 
   var body: some View {
     Section {
-      ThemePickerView(model: themes, configuration: configuration)
+      ThemePickerView(
+        model: navigation.themePicker(configuration: configuration), configuration: configuration)
     } header: {
       // On the header, so revealing the themes shows the section title too.
       Text("Theme").padding(.top, IbudoTheme.scaledExtra(6))
@@ -57,7 +52,9 @@ struct AppearanceSettingsView: View {
       ],
       footer:
         "Interface font changes apply immediately. Monospace changes reload supported local terminals.",
-      configuration: configuration, navigation: navigation)
+      configuration: configuration, navigation: navigation
+    )
+    .task { await navigation.fontFamilies.refresh() }
     SettingsSection(
       title: "Window",
       settings: [

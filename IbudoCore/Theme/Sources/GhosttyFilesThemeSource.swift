@@ -1,12 +1,16 @@
 import Foundation
 
-/// Ghostty theme files, named by file name. Earlier directories shadow later ones.
+/// Ghostty theme files, named by file name. Earlier directories shadow later ones, and all of them
+/// shadow `fallback` (Ghostty's built-ins, listed once per process). A file that does not parse
+/// still shadows.
 public struct GhosttyFilesThemeSource: ThemeSource {
   public let id = ThemeSourceID.ghostty
   private let directories: [URL]
+  private let fallback: (any ThemeSource)?
 
-  public init(directories: [URL]) {
+  public init(directories: [URL], fallback: (any ThemeSource)? = nil) {
     self.directories = directories
+    self.fallback = fallback
   }
 
   public func list() async throws -> [ThemeSummary] {
@@ -19,15 +23,22 @@ public struct GhosttyFilesThemeSource: ThemeSource {
         }
       }
     }
+    if let fallback {
+      summaries += try await fallback.list().filter { !seen.contains($0.name) }
+    }
     return summaries
   }
 
   public func load(id name: String) async throws -> ThemeDefinition {
-    guard ThemeFiles.isSafeID(name),
+    guard ThemeFiles.isSafeID(name) else { throw ThemeError.notFound }
+    guard
       let directory = directories.first(where: {
         ThemeFiles.exists($0.appendingPathComponent(name))
       })
-    else { throw ThemeError.notFound }
+    else {
+      guard let fallback else { throw ThemeError.notFound }
+      return try await fallback.load(id: name)
+    }
     return try definition(name: name, in: directory)
   }
 

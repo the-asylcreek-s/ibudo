@@ -245,6 +245,24 @@ final class ForwardedWorkspacePanels {
           copyBody: { body in
             MainActor.assumeIsolated { _ = self.pasteboard.replaceContents(withText: body) }
           },
+          pasteIntoComposer: { [weak self] context, body in
+            MainActor.assumeIsolated {
+              guard isCurrent(), let graph = self?.graph, let tabID = context.workspaceTab?.id,
+                graph.composerFocus?.tabID == tabID, graph.observesComposerTab(tabID),
+                let store = graph.workspaceStore.workspace(containingTabID: tabID)?.tabStore,
+                let tab = store.tabs.first(where: { $0.id == tabID })
+              else {
+                return .unavailable(
+                  ActionUnavailable(
+                    reason: "The focused composer is no longer available.",
+                    diagnosticCode: "missing_composer_target"))
+              }
+              _ = store.updateComposerDraftBody(
+                tab.composerState.composerDraft.bodyText + body, for: tabID)
+              graph.refreshProjection()
+              return .succeeded
+            }
+          },
           pasteSnippet: { [weak self] id, body in
             MainActor.assumeIsolated {
               guard isCurrent(), let graph = self?.graph else {

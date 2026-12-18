@@ -5,6 +5,7 @@ import IbudoStorage
 import IbudoTerminalRuntime
 import IbudoWebAssets
 import Observation
+import os
 
 /// Resolves the configured theme and applies it: `ThemeState` (chrome and syntax) first, then the
 /// terminals, which pick the colours up through the config bridge's `appearanceOverrides`.
@@ -125,13 +126,31 @@ final class AppThemeCoordinator {
       .expandingTildeInPath
     let ghosttyThemes = URL(fileURLWithPath: ghosttyConfig).deletingLastPathComponent()
       .appendingPathComponent("themes", isDirectory: true)
+    let ghosttyBuiltIn = ghosttyBuiltInThemes.map { directory in
+      cachedBuiltIn(at: directory) { GhosttyFilesThemeSource(directories: [$0]) }
+    }
     var sources: [any ThemeSource] = [
       InstalledThemeSource(directory: installedThemesDirectory(configuration)),
-      GhosttyFilesThemeSource(directories: [ghosttyThemes] + [ghosttyBuiltInThemes].compactMap { $0 }),
+      GhosttyFilesThemeSource(directories: [ghosttyThemes], fallback: ghosttyBuiltIn),
     ]
     if let bundled = IbudoWebAssets.bundledThemesDirectory {
-      sources.append(BundledThemeSource(directory: bundled))
+      sources.append(cachedBuiltIn(at: bundled) { BundledThemeSource(directory: $0) })
     }
     return ThemeCatalog(sources: sources)
+  }
+
+  /// The built-in themes never change while the app runs, so each directory is parsed once per process.
+  private static let builtInThemes = OSAllocatedUnfairLock(
+    initialState: [String: CachedThemeSource]())
+
+  private static func cachedBuiltIn(
+    at directory: URL, make: @Sendable (URL) -> any ThemeSource
+  ) -> CachedThemeSource {
+    builtInThemes.withLock { cache in
+      if let cached = cache[directory.path] { return cached }
+      let cached = CachedThemeSource(make(directory))
+      cache[directory.path] = cached
+      return cached
+    }
   }
 }

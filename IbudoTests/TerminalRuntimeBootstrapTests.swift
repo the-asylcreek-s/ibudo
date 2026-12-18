@@ -624,8 +624,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     id: PaneContentID,
     displayIndex: Int,
     requestedCWD: String,
-    environmentOverrides: [String: String] = [:],
-    profileID: String? = nil
+    environmentOverrides: [String: String] = [:]
   ) -> PaneContentRecord {
     PaneContentRecord(
       id: id,
@@ -635,7 +634,6 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
         requestedCWD: requestedCWD,
         reportedCWD: nil,
         environmentOverrides: environmentOverrides,
-        terminalProfileID: profileID,
         startupIntent: .localShell
       ),
       fallbackTitle: "Terminal \(displayIndex)"

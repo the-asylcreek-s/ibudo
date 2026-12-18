@@ -507,6 +507,51 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(otherRemovals.isEmpty)
   }
 
+  func testForwardedSnippetPasteAppendsToTheFocusedComposerOnly() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", .init(rows: try SessionRestoreFixture.validTwoTabRows()))],
+      snippetTitle: "Owner snippet")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedWorkspacePanels.snippetsMethods.union(
+        ForwardedWorkspacePanels.snippetReadMethods))
+    try await waitForFiles { viewer.snippets.map(\.title) == ["Owner snippet"] }
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    store.updateComposerDraftBody("draft ", for: tabID)
+    let request = ActionRequest(
+      id: "snippet.paste", payload: ["snippet_id": .string("same-snippet")])
+    func paste(_ context: ActionContextSnapshot) async throws -> ActionDispatchResult {
+      try await viewer.actionDispatcher.dispatchAsync(request, context: context)
+    }
+
+    graph.claimComposerFocus(in: tabID)
+    let focused = graph.actionContext()
+    XCTAssertTrue(focused.composerFocused)
+    let pasted = try await paste(focused)
+    XCTAssertEqual(pasted, .succeeded(.init(actionID: "snippet.paste")))
+    XCTAssertEqual(composerDraft(graph.workspaceStore).bodyText, "draft body")
+
+    let paneID = try XCTUnwrap(focused.selectedPane?.id)
+    _ = graph.claimFocus(paneID, in: tabID)
+    let released = try await paste(focused)
+    guard case .unavailable(let releasedReason) = released else {
+      return XCTFail("Paste reached a composer that no longer had focus")
+    }
+    XCTAssertEqual(releasedReason.diagnosticCode, "missing_composer_target")
+
+    graph.claimComposerFocus(in: tabID)
+    let stale = graph.actionContext()
+    _ = store.selectTab("tab-b")
+    graph.refreshProjection()
+    let switched = try await paste(stale)
+    guard case .unavailable(let switchedReason) = switched else {
+      return XCTFail("Paste reached a composer on a tab that is no longer selected")
+    }
+    XCTAssertEqual(switchedReason.diagnosticCode, "missing_composer_target")
+    XCTAssertEqual(store.tabs.first { $0.id == tabID }?.composerState.composerDraft.bodyText, "draft body")
+  }
+
   private func composerStore(_ rows: SessionRowSnapshot) throws -> WorkspaceStore {
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/remote-home")
       .plan(from: rows)

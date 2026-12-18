@@ -62,10 +62,9 @@ Startup restore settings:
 ```toml
 [session]
 restore_on_startup = "last_session" # last_session | empty
-restore_composer_draft = "crash_only" # never | crash_only
 ```
 
-Local scrollback preservation is automatic while the server survives. The retired `restore_terminal_scrollback` key is ignored in existing configs and is no longer generated.
+Local scrollback preservation is automatic while the server survives. The retired `restore_terminal_scrollback`, `restore_composer_draft`, `composer_sent_limit`, `recent_locations_limit`, `keep_recent` and `[terminal.profile.per_pane]` keys are ignored in existing configs and are no longer generated.
 
 Snapshot policy:
 

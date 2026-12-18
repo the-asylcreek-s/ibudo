@@ -296,8 +296,7 @@ public struct SnippetsPanelState: Equatable, Sendable {
 
   public mutating func save(
     model: SnippetsPanelModel,
-    dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult,
-    refresh: () -> Void = {}
+    dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   ) {
     guard let editor else {
       return
@@ -315,22 +314,20 @@ public struct SnippetsPanelState: Equatable, Sendable {
       request = model.updateRequest(id, title: title, body: body)
     }
 
-    finishDraftDispatch(dispatch(request, .none), refresh: refresh)
+    finishDraftDispatch(dispatch(request, .none))
   }
 
   public mutating func deleteSnippet(
     _ id: SnippetID,
     model: SnippetsPanelModel,
-    dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult,
-    refresh: () -> Void = {}
+    dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   ) {
     selectSnippet(id)
-    finishDeleteDispatch(id: id, result: dispatch(model.deleteRequest(id), .none), refresh: refresh)
+    finishDeleteDispatch(id: id, result: dispatch(model.deleteRequest(id), .none))
   }
 
   public mutating func confirmDelete(
-    dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult,
-    refresh: () -> Void = {}
+    dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   ) {
     guard let pendingDeleteConfirmation else {
       return
@@ -343,21 +340,20 @@ public struct SnippetsPanelState: Equatable, Sendable {
     let confirmation = ActionDispatchConfirmation.confirmed(pendingDeleteConfirmation.prompt.id)
     finishDeleteDispatch(
       id: pendingDeleteConfirmation.snippetID,
-      result: dispatch(request, confirmation),
-      refresh: refresh
+      result: dispatch(request, confirmation)
     )
   }
 
   public mutating func finishAsyncDispatch(
-    _ request: ActionRequest, result: ActionDispatchResult, refresh: () -> Void
+    _ request: ActionRequest, result: ActionDispatchResult
   ) {
     isDispatching = false
     switch request.id.rawValue {
-    case "snippet.create", "snippet.update": finishDraftDispatch(result, refresh: refresh)
+    case "snippet.create", "snippet.update": finishDraftDispatch(result)
     case "snippet.delete":
       guard case .string(let rawID) = request.payload["snippet_id"] else { return }
       let confirmation = pendingDeleteConfirmation
-      finishDeleteDispatch(id: SnippetID(rawID), result: result, refresh: refresh)
+      finishDeleteDispatch(id: SnippetID(rawID), result: result)
       if case .failed = result { pendingDeleteConfirmation = confirmation }
       if case .unavailable = result { pendingDeleteConfirmation = confirmation }
     default: finishNonMutatingDispatch(result)
@@ -400,10 +396,7 @@ public struct SnippetsPanelState: Equatable, Sendable {
     return true
   }
 
-  private mutating func finishDraftDispatch(
-    _ result: ActionDispatchResult,
-    refresh: () -> Void
-  ) {
+  private mutating func finishDraftDispatch(_ result: ActionDispatchResult) {
     if case .unavailable(let value) = result, value.diagnosticCode == "snippet_action_pending" {
       return
     }
@@ -411,7 +404,6 @@ public struct SnippetsPanelState: Equatable, Sendable {
     case .succeeded:
       editor = nil
       failureMessage = nil
-      refresh()
     case .failed(let failure):
       failureMessage = failure.message
     case .unavailable(let unavailable):
@@ -423,8 +415,7 @@ public struct SnippetsPanelState: Equatable, Sendable {
 
   private mutating func finishDeleteDispatch(
     id: SnippetID,
-    result: ActionDispatchResult,
-    refresh: () -> Void
+    result: ActionDispatchResult
   ) {
     if case .unavailable(let value) = result, value.diagnosticCode == "snippet_action_pending" {
       return
@@ -443,7 +434,6 @@ public struct SnippetsPanelState: Equatable, Sendable {
       }
       pendingDeleteConfirmation = nil
       failureMessage = nil
-      refresh()
     case .failed(let failure):
       pendingDeleteConfirmation = nil
       failureMessage = failure.message

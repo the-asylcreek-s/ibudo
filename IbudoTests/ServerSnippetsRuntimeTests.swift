@@ -63,6 +63,50 @@ final class ServerSnippetsRuntimeTests: XCTestCase {
     XCTAssertEqual(runtime.snippets, [second])
   }
 
+  func testCreateRestartsThePollOnce() async throws {
+    let service = SnippetRuntimeServiceFixture(snippets: [])
+    await service.acceptCreates()
+    let runtime = ServerSnippetsRuntime(service: service)
+    runtime.refresh()
+    await settle { runtime.loadState == .idle }
+
+    let result = await runtime.dispatch(
+      createRequest, context: ActionContextSnapshot(), confirmation: .none
+    ) { _ in .unavailable }
+
+    guard case .succeeded = result else { return XCTFail("Expected the create to succeed") }
+    await settle { runtime.snippets.count == 1 }
+    XCTAssertEqual(runtime.snippets.map(\.title), ["title"])
+    let lists = await service.listCount
+    XCTAssertEqual(lists, 2)
+  }
+
+  func testCreateAfterStopObservingDoesNotRestartThePoll() async throws {
+    let service = SnippetRuntimeServiceFixture(snippets: [])
+    await service.acceptCreates()
+    let runtime = ServerSnippetsRuntime(service: service)
+    runtime.refresh()
+    await settle { runtime.loadState == .idle }
+    runtime.stopObserving(preservingSnapshot: true)
+
+    _ = await runtime.dispatch(
+      createRequest, context: ActionContextSnapshot(), confirmation: .none
+    ) { _ in .unavailable }
+
+    // A restarted poll lists on its first turn; give it a few turns to show itself.
+    for _ in 0..<10 where await service.listCount == 1 {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    let lists = await service.listCount
+    XCTAssertEqual(lists, 1)
+    XCTAssertTrue(runtime.snippets.isEmpty)
+  }
+
+  private var createRequest: ActionRequest {
+    ActionRequest(
+      id: "snippet.create", payload: ["title": .string("title"), "body": .string("body")])
+  }
+
   func testDelayedReadUsesCanonicalBodyAndCapturedPasteTarget() async throws {
     let original = try snippet("original")
     let service = SnippetRuntimeServiceFixture(snippets: [original])
@@ -169,7 +213,7 @@ final class ServerSnippetsRuntimeTests: XCTestCase {
       changed, context: ActionContextSnapshot(), confirmation: .none
     ) { _ in .unavailable }
     var state = SnippetsPanelState(editor: .creating(title: "B", body: "B"))
-    state.finishAsyncDispatch(changed, result: result, refresh: {})
+    state.finishAsyncDispatch(changed, result: result)
     guard case .failed = result else { return XCTFail("Original A receipt must not acknowledge B") }
     XCTAssertEqual(state.editor, .creating(title: "B", body: "B"))
     let writes = await service.createCount
@@ -187,7 +231,7 @@ final class ServerSnippetsRuntimeTests: XCTestCase {
     let result = await runtime.dispatch(
       request, context: ActionContextSnapshot(), confirmation: .none
     ) { _ in .unavailable }
-    state.finishAsyncDispatch(request, result: result, refresh: {})
+    state.finishAsyncDispatch(request, result: result)
     XCTAssertEqual(state.editor, .creating(title: "title", body: "body"))
     XCTAssertNotNil(state.failureMessage)
     _ = await runtime.dispatch(request, context: ActionContextSnapshot(), confirmation: .none) {

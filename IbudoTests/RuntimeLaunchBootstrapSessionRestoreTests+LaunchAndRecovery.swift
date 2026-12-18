@@ -64,7 +64,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       harness.adapter.prepareRequests.first { $0.paneContentID == "pane-c" }
     )
 
-    XCTAssertEqual(request.profileID, "profile-restored")
     XCTAssertEqual(request.environment["IBUDO_WORKSPACE_TAB_ID"], "tab-b")
     XCTAssertNil(request.environment["CUSTOM_VALUE"])
     XCTAssertNil(request.environment["SAFE_FLAG"])

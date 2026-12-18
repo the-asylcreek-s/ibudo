@@ -75,7 +75,6 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     config.keymap.paletteNumberHintDelayMilliseconds = 120
     config.browser.defaultSearchEngine = .google
     config.browser.pullRequestOpenDestination = .embeddedBrowser
-    config.notifications.keepRecent = 321
     config.terminal.newPanePosition = .afterCurrent
 
     let template = ConfigurationTemplateWriter.configTemplate(for: config)
@@ -93,7 +92,12 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(!template.contains("background_blur"))
     #expect(!template.contains("restore_terminal_scrollback"))
     #expect(!template.contains("[terminal.profile.global]"))
-    #expect(template.contains("keep_recent = 321"))
+    for removed in [
+      "per_pane", "restore_composer_draft", "composer_sent_limit", "recent_locations_limit",
+      "keep_recent",
+    ] {
+      #expect(!template.contains(removed))
+    }
     #expect(template.contains("new_pane_position = \"after_current\""))
     #expect(template.contains("new_tab_position = \"end\""))
     #expect(template.contains("nvim_discovery = true"))
