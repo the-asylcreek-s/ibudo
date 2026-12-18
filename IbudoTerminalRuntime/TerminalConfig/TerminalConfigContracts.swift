@@ -36,7 +36,6 @@ public struct TerminalConfigSandwichRequest: Equatable, Sendable {
   /// Theme-derived overrides (fonts, colours), rendered after the user's TOML overrides.
   public var appearanceOverrides: [TerminalConfigOverride]
   public var paneOverrides: [TerminalConfigOverride]
-  public var runtimeEnvironment: [String: String]
   public var diagnostics: [TerminalConfigDiagnostic]
 
   public init(
@@ -45,7 +44,6 @@ public struct TerminalConfigSandwichRequest: Equatable, Sendable {
     explicitIbudoOverrides: [TerminalConfigOverride] = [],
     appearanceOverrides: [TerminalConfigOverride] = [],
     paneOverrides: [TerminalConfigOverride] = [],
-    runtimeEnvironment: [String: String] = [:],
     diagnostics: [TerminalConfigDiagnostic] = []
   ) {
     self.importedGhosttyConfigPath = importedGhosttyConfigPath
@@ -53,7 +51,6 @@ public struct TerminalConfigSandwichRequest: Equatable, Sendable {
     self.explicitIbudoOverrides = explicitIbudoOverrides
     self.appearanceOverrides = appearanceOverrides
     self.paneOverrides = paneOverrides
-    self.runtimeEnvironment = runtimeEnvironment
     self.diagnostics = diagnostics
   }
 }
