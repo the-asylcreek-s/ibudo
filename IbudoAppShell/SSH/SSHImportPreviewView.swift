@@ -25,7 +25,7 @@ public struct SSHImportPreviewView: View {
         .font(AppChromeStyle.titleFont(size: 14))
 
       HStack {
-        Text(Self.configNote)
+        Text(LocalizedStringKey(Self.configNote))  // renders the backticked paths as code
           .font(AppChromeStyle.bodyFont(size: 11))
           .foregroundStyle(IbudoTheme.secondaryText)
         Spacer()
