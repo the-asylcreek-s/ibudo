@@ -64,7 +64,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
       server.waitUntilExit()
     }
     let local = LocalServerService(socketPath: socket, start: { ("fixture", false) })
-    let effective = bridge.resolve(paneContent: terminalPane(), configuration: config)
+    let effective = bridge.resolve(configuration: config)
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .local(local), makeServerStatusView: { _, _, _ in NSView() },
       shellIntegrationResourcesURL: root, shellIntegrationProcessEnvironment: [
@@ -104,10 +104,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     config.ghostty.readUserConfig = true
     let configuration = configurationResult(config: config)
 
-    let effective = TerminalConfigRuntimeBridge().resolve(
-      paneContent: terminalPane(),
-      configuration: configuration
-    )
+    let effective = TerminalConfigRuntimeBridge().resolve(configuration: configuration)
 
     XCTAssertFalse(effective.contents.contains("config-file ="))
     XCTAssertEqual(effective.diagnostics.map(\.diagnosticCode), ["terminal_config_import_missing"])
@@ -232,9 +229,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     config.ghostty.configPath = importedConfig.path
     config.ghostty.readUserConfig = true
     let initial = TerminalConfigRuntimeBridge().resolve(
-      paneContent: terminalPane(),
-      configuration: configurationResult(config: config)
-    )
+      configuration: configurationResult(config: config))
     let harness = try TerminalConfigReloadHarness.make(initialConfiguration: initial)
 
     try FileManager.default.setAttributes(

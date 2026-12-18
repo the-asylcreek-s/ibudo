@@ -257,10 +257,10 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let bootstrap = TerminalRuntimeBootstrap(
       registry: registry,
       defaultTerminalCWD: "/Users/example",
-      configResolver: { paneContent, _ in
+      configResolver: { _ in
         EffectiveTerminalConfiguration(
           contents: "font-size = 18\n",
-          fingerprint: paneContent.id.rawValue,
+          fingerprint: "pane-1",
           layerNames: ["ibudo_toml"]
         )
       }

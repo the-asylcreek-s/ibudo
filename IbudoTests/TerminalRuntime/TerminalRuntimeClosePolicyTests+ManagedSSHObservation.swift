@@ -200,7 +200,7 @@ extension TerminalRuntimeClosePolicyTests {
     var contents = "font-size = 11"
     let (runtime, managed, owner, _) = try await makeManagedSSHObservation(
       registry: registry,
-      configuration: { _ in
+      configuration: {
         EffectiveTerminalConfiguration(contents: contents, fingerprint: contents, layerNames: [])
       })
     defer { managed.cancelPreparations() }
@@ -235,7 +235,7 @@ extension TerminalRuntimeClosePolicyTests {
     helperReady: Bool = false,
     toolReads: ToolReadCounter? = nil,
     registry: TerminalRuntimeRegistry? = nil,
-    configuration: @escaping (PaneContentRecord) -> EffectiveTerminalConfiguration? = { _ in nil }
+    configuration: @escaping () -> EffectiveTerminalConfiguration? = { nil }
   ) async throws
     -> (IbudoRuntime, ManagedSSHConnectionRuntime, ManagedSSHObservationTransport, ServerSSHConnectionResource)
   {

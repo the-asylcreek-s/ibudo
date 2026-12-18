@@ -82,7 +82,7 @@ final class TerminalConfigReloadCoordinator {
     summary: inout TerminalConfigReloadSummary
   ) {
     for (_, pane) in terminalPanes(in: stores) {
-      let effective = bridge.resolve(paneContent: pane, configuration: configuration)
+      let effective = bridge.resolve(configuration: configuration)
       if let diagnostic = blockingReloadDiagnostic(in: effective) {
         record(
           .failed(

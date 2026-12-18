@@ -69,7 +69,7 @@ extension ForwardedWorkspaceGraph {
       }, didConnect: { [weak self] in self?.panels.refreshProfiles() },
       sessionCommands: { [weak self] in self?.sessionWriter.sessionCommands },
       configuration: { [weak bootstrap = terminalBootstrap] in
-        bootstrap?.managedSSHConfiguration(for: $0)
+        bootstrap?.managedSSHConfiguration()
       },
       supportsClose: handshake.info.methods.contains("ssh.close"),
       isActive: { [weak self] in self?.isDisplayed == true && self?.servicesAvailable == true })

@@ -32,7 +32,7 @@ final class ManagedSSHConnectionRuntime {
   private let sessionCommands: () -> ServerSessionCommands?
   /// The configuration a renderer is prepared with, read when the renderer is made so a reconnect
   /// uses the current one.
-  private let configuration: (PaneContentRecord) -> EffectiveTerminalConfiguration?
+  private let configuration: () -> EffectiveTerminalConfiguration?
   private let supportsClose: Bool
   private let isActive: () -> Bool
   private var viewers: [PaneContentID: Viewer] = [:]
@@ -51,7 +51,7 @@ final class ManagedSSHConnectionRuntime {
     didPrepare: @escaping (PaneContentID) -> Void = { _ in },
     didConnect: @escaping () -> Void = {},
     sessionCommands: @escaping () -> ServerSessionCommands? = { nil },
-    configuration: @escaping (PaneContentRecord) -> EffectiveTerminalConfiguration? = { _ in nil },
+    configuration: @escaping () -> EffectiveTerminalConfiguration? = { nil },
     supportsClose: Bool = true,
     isActive: @escaping () -> Bool = { true }
   ) {
@@ -184,7 +184,7 @@ final class ManagedSSHConnectionRuntime {
       _ = registry.prepareManagedSSHTerminal(ManagedSSHTerminalPreparationRequest(
         workspaceTabID: tabID, paneContentID: paneID, paneIndex: pane.displayIndex,
         launchIdentity: context.launchIdentity, resource: snapshot.resource,
-        effectiveConfiguration: configuration(pane)))
+        effectiveConfiguration: configuration()))
       didPrepare(paneID)
       changed = true
     }

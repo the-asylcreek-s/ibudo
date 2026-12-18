@@ -110,7 +110,7 @@ extension TerminalRuntimeBootstrap {
         },
         sessionCommands: { foundation.runtimeReference.runtime?.sessionCommands },
         configuration: { [weak bootstrap = launchAssembly.bootstrap] in
-          bootstrap?.managedSSHConfiguration(for: $0)
+          bootstrap?.managedSSHConfiguration()
         })
     }
     let registryAssembly = launchAssembly.registryAssembly

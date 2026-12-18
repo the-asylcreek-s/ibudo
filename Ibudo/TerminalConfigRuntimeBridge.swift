@@ -6,10 +6,7 @@ import IbudoStorage
 import IbudoTerminalRuntime
 
 typealias TerminalRuntimeConfigResolver =
-  @MainActor (
-    PaneContentRecord,
-    ConfigurationBootstrapResult?
-  ) -> EffectiveTerminalConfiguration
+  @MainActor (ConfigurationBootstrapResult?) -> EffectiveTerminalConfiguration
 
 @MainActor
 struct TerminalConfigRuntimeBridge {
@@ -22,13 +19,6 @@ struct TerminalConfigRuntimeBridge {
   ) {
     self.renderer = renderer
     self.fileManager = fileManager
-  }
-
-  func resolve(
-    paneContent: PaneContentRecord,
-    configuration: ConfigurationBootstrapResult?
-  ) -> EffectiveTerminalConfiguration {
-    resolve(configuration: configuration)
   }
 
   func ownerPolicy(
@@ -102,7 +92,7 @@ struct TerminalConfigRuntimeBridge {
 
   private struct PolicyReceipt: Decodable, Sendable {}
 
-  private func resolve(
+  func resolve(
     configuration: ConfigurationBootstrapResult?
   ) -> EffectiveTerminalConfiguration {
     guard let configuration else {

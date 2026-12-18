@@ -388,8 +388,7 @@ public final class TerminalRuntimeBootstrap {
         paneIndex: paneContent.displayIndex,
         requestedCWD: requestedCWD,
         environment: environment,
-        effectiveConfiguration: configResolver?(
-          paneContent, configurationProvider?() ?? configuration),
+        effectiveConfiguration: configResolver?(configurationProvider?() ?? configuration),
         remoteCWD: remoteCWD,
         workspaceID: workspaceID,
         environmentOverrides: isRestoredLaunch ? [:] : paneContent.terminalContext?.environmentOverrides ?? [:]
@@ -410,8 +409,8 @@ public final class TerminalRuntimeBootstrap {
     managedSSHRuntime?.prepare(paneContent)
   }
 
-  func managedSSHConfiguration(for paneContent: PaneContentRecord) -> EffectiveTerminalConfiguration? {
-    configResolver?(paneContent, configurationProvider?() ?? configuration)
+  func managedSSHConfiguration() -> EffectiveTerminalConfiguration? {
+    configResolver?(configurationProvider?() ?? configuration)
   }
 
   func paneContentRenderer(
