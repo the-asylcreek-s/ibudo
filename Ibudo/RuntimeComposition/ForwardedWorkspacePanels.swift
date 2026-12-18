@@ -83,7 +83,7 @@ final class ForwardedWorkspacePanels {
     let sshService = ServerSSHService(client: client)
     self.sshService = sshService
     profileBackend = ServerSSHProfileActionBackend(service: sshService)
-    profiles = SSHProfileRuntimeStore(loadProfiles: { try await sshService.profiles().value })
+    profiles = SSHProfileRuntimeStore(service: sshService)
   }
 
   func setActive(_ active: Bool) {

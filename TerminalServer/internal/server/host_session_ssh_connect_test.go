@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
@@ -44,11 +45,20 @@ func sshConnectionCount(h *hostServices) int {
 	return len(h.owner.sshConnections)
 }
 
+// assertSSHProfilesChanged fails unless a launch moved the sshProfiles domain past cursor.
+func assertSSHProfilesChanged(t *testing.T, h *hostServices, cursor uint64) {
+	t.Helper()
+	if _, _, relevant := h.changeWaitState(cursor, []hostapi.Domain{hostapi.DomainSSHProfiles}); !relevant {
+		t.Fatal("the launch did not publish an sshProfiles change")
+	}
+}
+
 func TestSSHConnectProfileCreatesRowAndConnection(t *testing.T) {
 	t.Parallel()
 	h, profile := sshConnectHost(t)
 	pinSessionIDs(t, h, "N1")
 	counter := h.sessionCounter
+	cursor, _, _ := h.changeWaitState(0, nil)
 
 	reply, code := runCommand(h, "c1", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision))
 	if code != "" {
@@ -57,6 +67,7 @@ func TestSSHConnectProfileCreatesRowAndConnection(t *testing.T) {
 	if reply.Created["paneID"] != "N1" || reply.Created["outcome"] != "created" {
 		t.Fatalf("created = %v", reply.Created)
 	}
+	assertSSHProfilesChanged(t, h, cursor)
 	row := paneRowByID(t, h, "N1")
 	var payload struct {
 		GeneratedTitle string `json:"generatedTitle"`

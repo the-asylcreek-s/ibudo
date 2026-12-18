@@ -1,6 +1,7 @@
 import Foundation
 import IbudoAppShell
 import IbudoCore
+import IbudoServices
 
 typealias SSHProfileRuntimeLoader = @Sendable () async throws -> [SSHProfileReadResult]
 
@@ -54,10 +55,20 @@ final class SSHProfileRuntimeViewObservation {
   }
 }
 
+/// A listing plus a wait for the server's next profile change, both from one cursor.
+struct SSHProfileChangeFeed: Sendable {
+  let load: @Sendable () async throws -> ServerServiceResult<[SSHProfileReadResult]>
+  let wait: @Sendable (ServerChangeCursor) async throws -> ServerChangeCursor
+}
+
 @MainActor
 final class SSHProfileRuntimeStore {
+  static var retryDelayForTesting: Duration?
   private let loadProfiles: SSHProfileRuntimeLoader
+  private let changeFeed: SSHProfileChangeFeed?
+  private var observation: Task<Void, Never>?
   private var generation = 0
+  private var loadedGeneration = -1
   private var latestLoadTask: Task<Void, Never>?
   private var pendingLoadTasks: [UUID: Task<Void, Never>] = [:]
   private struct Observer {
@@ -81,11 +92,31 @@ final class SSHProfileRuntimeStore {
 
   init(loadProfiles: @escaping SSHProfileRuntimeLoader) {
     self.loadProfiles = loadProfiles
+    changeFeed = nil
   }
 
+  init(changeFeed: SSHProfileChangeFeed) {
+    loadProfiles = { try await changeFeed.load().value }
+    self.changeFeed = changeFeed
+  }
+
+  convenience init(service: ServerSSHService) {
+    self.init(
+      changeFeed: SSHProfileChangeFeed(
+        load: { try await service.profiles() },
+        wait: { try await service.waitForProfileChanges(after: $0) }))
+  }
+
+  isolated deinit { observation?.cancel() }
+
+  /// One load, or with a change feed a load that then follows the server's profile changes.
   func refresh() {
     generation += 1
     let loadGeneration = generation
+    if let changeFeed {
+      observe(changeFeed, generation: loadGeneration)
+      return
+    }
     let loadID = UUID()
     let loadProfiles = loadProfiles
     let task = Task.detached(priority: .utility) {
@@ -97,26 +128,70 @@ final class SSHProfileRuntimeStore {
       }
       await MainActor.run {
         defer { self.pendingLoadTasks[loadID] = nil }
-        guard self.generation == loadGeneration else { return }
-        switch result {
-        case .loaded(let loaded):
-          self.snapshot = .loaded(loaded)
-        case .failed:
-          self.snapshot = .refreshFailed(
-            failure: .loadFailed,
-            lastSafeSnapshot: self.effectiveLoadedSnapshot
-          )
-        }
-        self.publish(.databaseSnapshot)
+        self.apply(result, generation: loadGeneration)
       }
     }
     latestLoadTask = task
     pendingLoadTasks[loadID] = task
   }
 
+  /// Returns whether the result was current and published.
+  @discardableResult
+  private func apply(_ result: LoadResult, generation loadGeneration: Int) -> Bool {
+    guard generation == loadGeneration else { return false }
+    switch result {
+    case .loaded(let loaded):
+      snapshot = .loaded(loaded)
+    case .failed:
+      snapshot = .refreshFailed(failure: .loadFailed, lastSafeSnapshot: effectiveLoadedSnapshot)
+    }
+    loadedGeneration = loadGeneration
+    publish(.databaseSnapshot)
+    return true
+  }
+
+  private func observe(_ feed: SSHProfileChangeFeed, generation observedGeneration: Int) {
+    observation?.cancel()
+    observation = Task { [weak self] in
+      var backoff = RetryBackoff()
+      while !Task.isCancelled {
+        do {
+          let result = try await feed.load()
+          backoff.reset()
+          guard !Task.isCancelled,
+            self?.apply(
+              .loaded(Self.loadedSnapshot(from: result.value)), generation: observedGeneration)
+              == true
+          else { return }
+          var cursor = result.cursor
+          while !Task.isCancelled {
+            let next = try await feed.wait(cursor)
+            guard self?.generation == observedGeneration else { return }
+            guard next.identity == cursor.identity else { throw ServerServiceError.staleIdentity }
+            if next != cursor { break }
+            cursor = next
+          }
+        } catch {
+          guard let self, self.generation == observedGeneration, !Task.isCancelled else { return }
+          if case ServerServiceError.staleIdentity = error {
+            self.snapshot = .initialLoading
+            self.publish(.databaseSnapshot)
+          } else {
+            self.apply(.failed, generation: observedGeneration)
+          }
+          do { try await Task.sleep(for: Self.retryDelayForTesting ?? backoff.nextDelay()) } catch {
+            return
+          }
+        }
+      }
+    }
+  }
+
   func cancelLoads(preservingSnapshot: Bool = false) {
     generation += 1
     for task in pendingLoadTasks.values { task.cancel() }
+    observation?.cancel()
+    observation = nil
     guard !preservingSnapshot else { return }
     snapshot = .initialLoading
     publish(.databaseSnapshot)
@@ -149,10 +224,15 @@ final class SSHProfileRuntimeStore {
   }
 
   func waitForPendingLoadForTesting() async {
-    await latestLoadTask?.value
+    guard changeFeed != nil else { return await latestLoadTask?.value ?? () }
+    // A change feed has no per-load task: wait for the current generation's first result.
+    while observation != nil, loadedGeneration != generation {
+      try? await Task.sleep(for: .milliseconds(2))
+    }
   }
 
   func waitForAllPendingLoadsForTesting() async {
+    if changeFeed != nil { return await waitForPendingLoadForTesting() }
     while let task = pendingLoadTasks.values.first {
       await task.value
     }

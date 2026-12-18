@@ -55,7 +55,8 @@ type Info struct {
 	ServerOwnedStorage bool     `json:"serverOwnedStorage"`
 	DirectOwnerGUI     bool     `json:"directOwnerGUI"`
 	HostDefaults       bool     `json:"hostDefaults"`
-	// ChangeDomains lists the optional domains changes.wait publishes; clients poll for any not listed.
+	// ChangeDomains lists the domains announced for optional use (today only tools); clients poll for any
+	// not listed. The host-revision domains, such as snippets and sshProfiles, are always accepted.
 	ChangeDomains     []string `json:"changeDomains,omitempty"`
 	SessionCleanup    bool     `json:"sessionLayoutCleanup,omitempty"`
 	LargeFileChunks   bool     `json:"largeFileChunks"`

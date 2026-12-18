@@ -269,7 +269,7 @@ enum RuntimeLaunchBootstrap {
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     let profileSearchRuntime =
       sshProfileSearchRuntime
-      ?? SSHProfileRuntimeStore(loadProfiles: { try await sshService.profiles().value })
+      ?? SSHProfileRuntimeStore(service: sshService)
     let currentProfileRead: @Sendable (UUID) async throws -> SSHProfileReadResult? =
       sshCurrentProfileRead ?? { try await sshService.profile(id: $0) }
     let refreshProfileAction: @Sendable () -> SSHProfileActionEffectResult = {

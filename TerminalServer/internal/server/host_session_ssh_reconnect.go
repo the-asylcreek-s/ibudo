@@ -95,6 +95,7 @@ func sshReconnect(ctx context.Context, h *hostServices, tx *sql.Tx, arguments js
 		return nil, err
 	}
 	return &sessionEffect{upserts: sessionSnapshot{PaneTabs: []sessionPaneTab{pane}}, afterCommit: func() {
+		h.invalidate(hostapi.DomainSSHProfiles) // the reconnect updated the profile's last-used
 		h.owner.mu.Lock()
 		defer h.owner.mu.Unlock()
 		// registerSSHConnectionLocked closes the pane's old attempt.
