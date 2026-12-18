@@ -45,9 +45,10 @@ final class LocalServerQueryFilter: @unchecked Sendable {
     var kept = 0  // Start of the run of bytes not yet copied to `result`.
     var cursor = 0
     let count = bytes.count
-    func drop(from start: Int, to end: Int) {
+    func replace(from start: Int, to end: Int, with replacement: [UInt8] = []) {
       if result == nil { result = Data(capacity: count) }
       result?.append(UnsafeBufferPointer(rebasing: bytes[kept..<start]))
+      result?.append(contentsOf: replacement)
       kept = end
     }
     while cursor < count {
@@ -116,7 +117,9 @@ final class LocalServerQueryFilter: @unchecked Sendable {
       }
       if Self.isHandledQuery(sequence) {
         filteredQueries += 1
-        drop(from: cursor, to: end)
+        replace(from: cursor, to: end)
+      } else if let stripped = Self.withoutColorSchemeReporting(sequence) {
+        replace(from: cursor, to: end, with: stripped)
       }
       cursor = end
     }
@@ -126,7 +129,30 @@ final class LocalServerQueryFilter: @unchecked Sendable {
     return (output, cursor)
   }
 
-  private static let queryFinals: Set<UInt8> = [0x6e, 0x63, 0x74, 0x70, 0x71, 0x75]  // n c t p q u
+  private static let queryFinals: Set<UInt8> = [0x6e, 0x63, 0x74, 0x70, 0x71, 0x75, 0x68, 0x6c]  // n c t p q u h l
+
+  /// The server owns mode 2031 and reports the size owner's scheme to the program. The viewer's
+  /// Ghostty must not learn that the program enabled it, or it adds its own report, from its own
+  /// scheme, on every scheme or configuration change.
+  /// Returns the sequence without mode 2031 (empty when nothing else is left), or `nil` when it
+  /// does not set or reset it.
+  private static func withoutColorSchemeReporting(_ bytes: UnsafeBufferPointer<UInt8>) -> [UInt8]? {
+    let final = bytes[bytes.count - 1]
+    guard bytes.count >= 4, bytes[1] == 0x5b, bytes[2] == 0x3f, final == 0x68 || final == 0x6c
+    else { return nil }
+    let parameters = bytes[3..<(bytes.count - 1)].split(
+      separator: 0x3b, omittingEmptySubsequences: false)
+    func isColorScheme(_ parameter: Slice<UnsafeBufferPointer<UInt8>>) -> Bool {
+      guard !parameter.isEmpty, parameter.allSatisfy({ (0x30...0x39).contains($0) }) else {
+        return false
+      }
+      return parameter.drop(while: { $0 == 0x30 }).elementsEqual([0x32, 0x30, 0x33, 0x31])
+    }
+    guard parameters.contains(where: isColorScheme) else { return nil }
+    let kept = parameters.filter { !isColorScheme($0) }
+    guard !kept.isEmpty else { return [] }
+    return [0x1b, 0x5b, 0x3f] + Array(kept.joined(separator: [0x3b])) + [final]
+  }
 
   private static func isHandledQuery(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
     guard bytes.count >= 3 else { return false }
