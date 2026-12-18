@@ -521,22 +521,6 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(try published(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
       for: configuration, whenLastPaneExits: .default, tmuxDiscovery: false)) == [true, false])
   }
-
-  @Test func testOwnerPolicyPublishesResolvedAppearance() throws {
-    let configuration = EffectiveTerminalConfiguration(
-      contents: "background = #102030\npalette = 1=#123456\ncursor-style = bar\n",
-      fingerprint: "appearance-policy",
-      layerNames: ["ibudo_toml"])
-    let policy = try #require(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
-      for: configuration, whenLastPaneExits: .default))
-    let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(policy)) as? [String: Any]
-    let appearance = try #require(payload?["appearance"] as? [String: Any])
-    let colors = appearance["colors"] as? [String: String]
-    let palette = appearance["palette"] as? [String: String]
-    #expect(colors?["background"] == "#102030")
-    #expect(palette?["1"] == "#123456")
-    #expect(appearance["cursorStyle"] as? String == "bar")
-  }
   #endif
 
   @Test func testGhosttySPMAdapterDoesNotStoreRejectedGeneratedConfiguration() {

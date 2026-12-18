@@ -309,15 +309,11 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if !directOwnerGUI(ctx) {
 			return fail("local_owner_required", "Terminal policy requires the direct owning GUI.")
 		}
-		policy, err := decodeTerminalPolicy(req.Payload)
-		if err != nil {
+		if _, err := decodeTerminalPolicy(req.Payload); err != nil {
 			return fail("invalid_request", "Invalid terminal policy.")
 		}
 		if err := saveTerminalPolicy(h.terminalPolicyPath, req.Payload); err != nil {
 			return fail("terminal_policy_unavailable", "Could not save the terminal policy.")
-		}
-		if h.owner != nil {
-			h.owner.setAppearance(policy.Appearance)
 		}
 		result = struct{}{}
 	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick":

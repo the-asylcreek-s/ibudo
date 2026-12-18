@@ -302,16 +302,13 @@ func TestTerminateBeforeFirstAttachCancelsDelayedCreation(t *testing.T) {
 
 func TestReconnectPreservesProgramCursorAndModes(t *testing.T) {
 	t.Parallel()
-	s := appearanceServer(t)
+	s := testServer(t)
 	initial, err := loadAppearance(appearanceFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response := publishPolicy(s, true, policyPayload(t, initial)); response.Error != nil {
-		t.Fatal(response.Error)
-	}
 	viewer := connectTest(t, s)
-	viewer.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24})
+	viewer.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24, Appearance: initial})
 	before := viewer.kind(t, "snapshot")
 	viewer.conn.Close()
 	// Model output from an app while its viewer is disconnected.
@@ -327,11 +324,8 @@ func TestReconnectPreservesProgramCursorAndModes(t *testing.T) {
 	current.Palette["2"] = "#654321" // Not program-set, so it must stay out of the snapshot.
 	current.CursorStyle = "underline"
 	current.CursorBlink = true
-	if response := publishPolicy(s, true, policyPayload(t, current)); response.Error != nil {
-		t.Fatal(response.Error)
-	}
 	replacement := connectTest(t, s)
-	replacement.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24})
+	replacement.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24, Appearance: current})
 	after := replacement.kind(t, "snapshot")
 	if after.PID != before.PID {
 		t.Fatal("reattach restarted shell")

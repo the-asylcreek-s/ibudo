@@ -124,7 +124,6 @@ extension GhosttyTerminalRuntimeAdapter {
   struct ResolvedConfigurationSnapshot {
     let hostConfiguration: TerminalResolvedHostConfiguration?
     let colors: ResolvedTerminalColors?
-    let appearance: TerminalResolvedAppearance?
     /// Nil when Ghostty could not load the source.
     let shellIntegrationDisabled: Bool?
   }
@@ -139,7 +138,6 @@ extension GhosttyTerminalRuntimeAdapter {
     let snapshot = ResolvedConfigurationSnapshot(
       hostConfiguration: controller.resolvedHostConfiguration,
       colors: colors(of: controller),
-      appearance: controller.resolvedAppearance,
       shellIntegrationDisabled: controller.lastConfigurationIssue == nil
         ? controller.isShellIntegrationDisabled : nil)
     resolvedSnapshotMissCount += 1
@@ -305,8 +303,6 @@ public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
   public let tmuxDiscovery: Bool
   public let scrollbackLimit: UInt
   public let scrollbackLimitLines: UInt?
-  /// The owner's resolved theme; the server answers program colour queries with it.
-  public let appearance: TerminalResolvedAppearance?
 }
 
 extension GhosttyTerminalRuntimeAdapter {
@@ -336,7 +332,6 @@ extension GhosttyTerminalRuntimeAdapter {
       nvimDiscovery: nvimDiscovery,
       tmuxDiscovery: tmuxDiscovery,
       scrollbackLimit: resolved.scrollbackLimit,
-      scrollbackLimitLines: resolved.scrollbackLimitLines,
-      appearance: snapshot.appearance)
+      scrollbackLimitLines: resolved.scrollbackLimitLines)
   }
 }
