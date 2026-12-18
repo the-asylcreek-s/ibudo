@@ -207,7 +207,7 @@ extension SSHProfileActionHandlers {
           id: id,
           title: "Delete SSH profile",
           message:
-            "Delete this exact profile version and its associated saved credentials from this Mac?",
+            "Delete this exact profile version and its associated saved credentials?",
           destructive: true
         )
       )

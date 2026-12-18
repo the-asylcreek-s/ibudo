@@ -99,13 +99,13 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
           id: "delete-profile",
           title: "Delete SSH profile",
           message:
-            "Delete this exact profile version and its associated saved credentials from this Mac?",
+            "Delete this exact profile version and its associated saved credentials?",
           destructive: true))
     }
 
     XCTAssertEqual(
       state.pendingConfirmation?.prompt.message,
-      "Delete this exact profile version and its associated saved credentials from this Mac?")
+      "Delete this exact profile version and its associated saved credentials?")
   }
 
   func testBoundedDeletionFailureUsesApprovedCopyWithoutRawDetail() throws {
