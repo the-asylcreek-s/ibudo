@@ -849,10 +849,6 @@ struct IbudoApp: App {
             else { return .failure(.confirmationFailed) }
             return await coordinator.confirm(aliases)
           },
-          refreshSnippets: {
-            guard isCurrentPanelOwner() else { return }
-            if usesLocalPanels { runtime?.refreshSnippets() }
-          },
           refreshSSHProfiles: {
             guard isCurrentPanelOwner() else { return }
             if usesLocalPanels { sshProfileSearchRuntime?.refresh() }

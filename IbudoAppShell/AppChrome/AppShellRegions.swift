@@ -280,7 +280,6 @@ struct RightSidebarView: View {
   let updateGitCommitDraft: (String) -> Void
   let updateGitPanelInteraction: (GitPanelInteraction) -> Void
   let dispatchSnippetAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
-  let refreshSnippets: () -> Void
   let dispatchSSHAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
@@ -340,7 +339,6 @@ struct RightSidebarView: View {
           model: snippetsModel,
           state: $snippetsState,
           dispatch: dispatchSnippetAction,
-          refresh: refreshSnippets,
           allowsPaste: allowsViewerActions, unavailableActions: unavailableActions
         )
       } else if sidebarPresentation.isVisible && sidebarPresentation.activeMode == .ports

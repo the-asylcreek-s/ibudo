@@ -71,7 +71,6 @@ struct AppShellView: View {
   private let sshImportPreviewState: SSHImportPreviewState
   private let cancelSSHImport: () -> Void
   private let confirmSSHImport: SSHImportConfirmation
-  private let refreshSnippets: () -> Void
   private let refreshSSHProfiles: () -> Void
   private let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
   private let portsPanelController: PortsPanelController
@@ -190,7 +189,6 @@ struct AppShellView: View {
     self.sshImportPreviewState = SSHImportPreviewState()
     self.cancelSSHImport = {}
     self.confirmSSHImport = { _ in .failure(.confirmationFailed) }
-    self.refreshSnippets = {}
     self.refreshSSHProfiles = {}
     self.makeDiagnosticsController = { ActivityDiagnosticsPanelController() }
     self.portsPanelController = PortsPanelController()
@@ -334,7 +332,6 @@ struct AppShellView: View {
     sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
     cancelSSHImport: @escaping () -> Void = {},
     confirmSSHImport: @escaping SSHImportConfirmation = { _ in .failure(.confirmationFailed) },
-    refreshSnippets: @escaping () -> Void = {},
     refreshSSHProfiles: @escaping () -> Void = {},
     portsPanelController: PortsPanelController = PortsPanelController(),
     makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = {
@@ -403,7 +400,6 @@ struct AppShellView: View {
     self.sshImportPreviewState = sshImportPreviewState
     self.cancelSSHImport = cancelSSHImport
     self.confirmSSHImport = confirmSSHImport
-    self.refreshSnippets = refreshSnippets
     self.refreshSSHProfiles = refreshSSHProfiles
     self.makeDiagnosticsController = makeDiagnosticsController
     self.portsPanelController = portsPanelController
@@ -452,10 +448,7 @@ struct AppShellView: View {
       presenting: snippetsDeleteConfirmationPrompt
     ) { _ in
       Button("Delete", role: .destructive) {
-        snippetsPanelState.confirmDelete(
-          dispatch: dispatchSnippetActionFromPanel,
-          refresh: refreshSnippets
-        )
+        snippetsPanelState.confirmDelete(dispatch: dispatchSnippetActionFromPanel)
       }
       Button("Cancel", role: .cancel) {
         snippetsPanelState.pendingDeleteConfirmation = nil
@@ -685,7 +678,6 @@ struct AppShellView: View {
       updateGitCommitDraft: updateGitCommitDraft,
       updateGitPanelInteraction: updateGitPanelInteraction,
       dispatchSnippetAction: dispatchSnippetActionFromPanel,
-      refreshSnippets: refreshSnippets,
       dispatchSSHAction: dispatchSSHAction,
       dispatchAsyncSSHAction: dispatchAsyncSSHAction,
       refreshSSHProfiles: refreshSSHProfiles,
@@ -767,8 +759,7 @@ struct AppShellView: View {
         save: {
           snippetsPanelState.save(
             model: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
-            dispatch: dispatchSnippetActionFromPanel,
-            refresh: refreshSnippets
+            dispatch: dispatchSnippetActionFromPanel
           )
         },
         cancel: { snippetsPanelState.cancelEditor() }
@@ -876,7 +867,7 @@ struct AppShellView: View {
       snippetsPanelState.isDispatching = true
       let context = snippetsPanelState.applyingSelection(to: currentActionContext())
       dispatchAsyncSnippetAction(request, context, confirmation) { result in
-        snippetsPanelState.finishAsyncDispatch(request, result: result, refresh: refreshSnippets)
+        snippetsPanelState.finishAsyncDispatch(request, result: result)
       }
       return pending
     }

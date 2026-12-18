@@ -6,7 +6,6 @@ struct SnippetsPanelView: View {
   let model: SnippetsPanelModel
   @Binding var state: SnippetsPanelState
   let dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
-  let refresh: () -> Void
   var allowsPaste = true
   var unavailableActions: Set<ActionID> = []
 
@@ -33,9 +32,7 @@ struct SnippetsPanelView: View {
           paste: allowsPaste ? { state.pasteSnippet($0, model: model, dispatch: dispatch) } : nil,
           copy: { state.copySnippet($0, model: model, dispatch: dispatch) },
           edit: { state.editSnippet($0, model: model, dispatch: dispatch) },
-          delete: {
-            state.deleteSnippet($0, model: model, dispatch: dispatch, refresh: refresh)
-          },
+          delete: { state.deleteSnippet($0, model: model, dispatch: dispatch) },
           unavailableActions: unavailableActions
         )
         .transition(ChromeMotion.fade)

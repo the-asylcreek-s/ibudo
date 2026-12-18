@@ -83,7 +83,6 @@ public struct MainWindowView: View {
   private let sshImportPreviewState: SSHImportPreviewState
   private let cancelSSHImport: () -> Void
   private let confirmSSHImport: SSHImportConfirmation
-  private let refreshSnippets: () -> Void
   private let refreshSSHProfiles: () -> Void
   private let makeDiagnosticsControllerForWindow: ((String) -> ActivityDiagnosticsPanelController)?
   private let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
@@ -234,7 +233,6 @@ public struct MainWindowView: View {
     sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
     cancelSSHImport: @escaping () -> Void = {},
     confirmSSHImport: @escaping SSHImportConfirmation = { _ in .failure(.confirmationFailed) },
-    refreshSnippets: @escaping () -> Void = {},
     refreshSSHProfiles: @escaping () -> Void = {},
     portsPanelController: PortsPanelController = PortsPanelController(),
     makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = {
@@ -298,7 +296,6 @@ public struct MainWindowView: View {
     self.sshImportPreviewState = sshImportPreviewState
     self.cancelSSHImport = cancelSSHImport
     self.confirmSSHImport = confirmSSHImport
-    self.refreshSnippets = refreshSnippets
     self.refreshSSHProfiles = refreshSSHProfiles
     self.makeDiagnosticsControllerForWindow = makeDiagnosticsControllerForWindow
     self.makeDiagnosticsController = makeDiagnosticsController
@@ -388,7 +385,6 @@ public struct MainWindowView: View {
         sshImportPreviewState: sshImportPreviewState,
         cancelSSHImport: cancelSSHImport,
         confirmSSHImport: confirmSSHImport,
-        refreshSnippets: refreshSnippets,
         refreshSSHProfiles: refreshSSHProfiles,
         portsPanelController: portsPanelController,
         makeDiagnosticsController: {
