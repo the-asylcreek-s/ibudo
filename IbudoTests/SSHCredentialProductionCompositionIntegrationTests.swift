@@ -14,16 +14,13 @@ final class SSHCredentialProductionCompositionIntegrationTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "icp-\(UUID().uuidString.prefix(8))")
     defer { try? FileManager.default.removeItem(at: root) }
-    let bootstrap = try DatabaseBootstrapper(
-      pathResolver: .testing(databaseURL: root.appendingPathComponent("server.sqlite"))
-    ).bootstrap()
-    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    let owner = try await SSHCredentialOwnerFixture(directory: root)
     defer { owner.stop() }
-    try bootstrap.database.close()
     let viewerRoot = root.appendingPathComponent("viewer", isDirectory: true)
     try FileManager.default.createDirectory(at: viewerRoot, withIntermediateDirectories: true)
     let source = viewerRoot.appendingPathComponent("server.sqlite")
-    try FileManager.default.copyItem(at: bootstrap.databaseURL, to: source)
+    try FileManager.default.copyItem(
+      at: root.appendingPathComponent("server.sqlite"), to: source)
     try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: source.path)
     let sourceBytes = try Data(contentsOf: source)
     let ownerClient = LocalServerService(socketPath: owner.socketPath).client

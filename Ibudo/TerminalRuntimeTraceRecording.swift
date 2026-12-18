@@ -121,9 +121,6 @@ extension TerminalRuntimeBootstrap {
     copyAllowedValue(
       from: event, key: "ssh_startup_phase",
       allowed: Set(SSHStartupDiagnosticPhase.allCases.map(\.rawValue)), into: &attributes)
-    copyAllowedValue(
-      from: event, key: "ssh_startup_reason",
-      allowed: Set(SSHStartupDiagnosticReason.allCases.map(\.rawValue)), into: &attributes)
     return attributes
   }
 

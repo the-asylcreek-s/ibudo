@@ -84,8 +84,6 @@ struct RuntimeLaunchInputs {
     let localTreeLoader: LocalFileTreeRuntimeLoader?
     let searchRuntimeSearcher: FileSearchRuntimeCachedSearcher?
     let localWatchStarter: LocalFileWatchStarter?
-    let snippetLoader: SnippetRuntimeLoader?
-    let localSnippetStore: SnippetStore?
     let snippetsService: (any ServerSnippetsServing)?
     let treeRevealInFinder: @MainActor @Sendable (URL) -> Bool
     let treeOpenExternally: @MainActor @Sendable (URL) -> Bool

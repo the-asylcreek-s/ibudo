@@ -37,7 +37,7 @@ extension IbudoRuntime {
   }
 
   func installActivityDiagnostics(
-    storage: DatabaseBootstrapResult? = nil, writer: RuntimeTraceFileWriter?, restorePlan: SessionRestorePlan,
+    writer: RuntimeTraceFileWriter?, restorePlan: SessionRestorePlan,
     ownerService: ServerSessionService? = nil, clientDatabase: AppDatabase? = nil
   ) {
     if let ownerService, let clientDatabase {
@@ -52,13 +52,6 @@ extension IbudoRuntime {
           pendingMigrationVersions: [],
           rowCounts: (status.rowCounts ?? [:]).merging(clientCounts) { _, clientCount in clientCount },
           recoveryState: status.recovered == true ? .recovered : .opened)
-      }
-    } else if let storage {
-      let fixture = DatabaseSummaryStore(database: storage.database)
-      let recovery = storage.recoveryState
-      let pending = storage.pendingMigrations.map(\.version)
-      readStorageDiagnostics = {
-        try await fixture.diagnostics(recoveryState: recovery, pendingMigrationVersions: pending)
       }
     }
     diagnosticsWriter = writer

@@ -11,19 +11,20 @@ import XCTest
 final class PaletteFrecencyPersistenceTests: XCTestCase {
   func testPaletteSelectionPersistsItemRankingAcrossRuntimeReload() async throws {
     let database = try StorageTestFixture.migratedDatabase()
-    let snippets = SnippetStore(database: database)
-    for id in ["alpha", "zulu"] {
-      _ = try snippets.create(
-        id: SnippetID(id),
-        draft: SnippetDraft(title: "Frecency \(id)", body: "echo \(id)"), at: Date())
-    }
+    let snippets = SnippetRuntimeServiceFixture(
+      snippets: try ["alpha", "zulu"].map {
+        try Snippet(
+          id: SnippetID($0), title: "Frecency \($0)", body: "echo \($0)",
+          createdAt: Date(), updatedAt: Date())
+      })
     let copied = Mutex<[String]>([])
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { text in copied.withLock { $0.append(text) } },
-      localSnippetStore: snippets)
+      snippetsService: snippets)
     runtime.refreshSnippets()
+    await SnippetRuntimeServiceFixture.waitForLoad(runtime)
     let controller = runtime.commandPaletteController
     controller.open(context: runtime.currentActionContext(focusedWindowID: "window-1"))
     controller.updateQuery("Frecency")
@@ -54,8 +55,9 @@ final class PaletteFrecencyPersistenceTests: XCTestCase {
       configuration: nil, database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
-      localSnippetStore: snippets)
+      snippetsService: snippets)
     reopened.refreshSnippets()
+    await SnippetRuntimeServiceFixture.waitForLoad(reopened)
     await reopened.waitForPendingCommandUsageLoad()
     reopened.commandPaletteController.open(
       context: reopened.currentActionContext(focusedWindowID: "window-1"))

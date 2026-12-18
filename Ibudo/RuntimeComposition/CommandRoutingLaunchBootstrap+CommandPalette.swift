@@ -440,7 +440,7 @@ extension CommandRoutingLaunchBootstrap {
       controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
       controller.scopeFacts = { scopeFacts() }
       controller.scopeChanged = { scopeChanged($0) }
-      controller.prepareDispatchRequest = captureForwardedPaneCloseTarget
+      controller.prepareDispatchRequest = captureForwardedPaneTarget
       let openedForwardedPane = openedForwardedPane
       controller.didOpen = {
         guard case .forwarded(let graph) = dispatchTarget() else {
@@ -458,13 +458,17 @@ extension CommandRoutingLaunchBootstrap {
       return controller
     }
 
-    private func captureForwardedPaneCloseTarget(_ request: ActionRequest) -> ActionRequest {
-      guard inputs.registry.canonicalID(for: request.id) == "pane.close",
+    private func captureForwardedPaneTarget(_ request: ActionRequest) -> ActionRequest {
+      // Browser actions also declare these fields, but there `pane_id` must name a browser pane.
+      guard let descriptor = inputs.registry.descriptor(for: request.id), descriptor.category == .pane,
+        descriptor.payloadSchema.fields["workspace_tab_id"] != nil,
+        descriptor.payloadSchema.fields["pane_id"] != nil,
         case .forwarded = dispatchTarget(),
         let target = openedForwardedPane.target
       else { return request }
 
-      // The palette's focus context is window-only. Keep the owner target from open in the request.
+      // The palette's focus context is window-only. Keep the owner pane focused at open in the request
+      // for every action that takes a pane target.
       var payload = request.payload
       payload["workspace_tab_id"] = payload["workspace_tab_id"] ?? .string(target.tab.rawValue)
       payload["pane_id"] = payload["pane_id"] ?? .string(target.pane.rawValue)

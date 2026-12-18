@@ -32,17 +32,6 @@ struct ClientDatabaseWALSwiftPMTests {
   }
 
   @Test
-  func serverDatabaseStaysInRollbackJournalMode() throws {
-    let databaseURL = StorageTestFixture.temporaryDatabaseURL()
-    let result = try DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL)).bootstrap()
-    defer { try? result.database.close() }
-
-    let mode = try result.database.queue.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") }
-
-    #expect(mode == "delete")
-  }
-
-  @Test
   func existingRollbackJournalClientDatabaseConvertsWithItsData() throws {
     let hostURL = StorageTestFixture.temporaryDirectoryURL().appendingPathComponent("server.sqlite")
     let clientURL = ClientDatabase.url(beside: hostURL)

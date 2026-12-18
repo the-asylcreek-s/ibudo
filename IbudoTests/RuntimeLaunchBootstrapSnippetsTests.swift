@@ -1,5 +1,4 @@
 import AppKit
-import GRDB
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -12,71 +11,8 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
-  func testRuntimeLoadsSnippetSnapshotFromStore() throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    let first = try store.create(
-      id: "deploy",
-      draft: SnippetDraft(title: "Deploy", body: "kubectl apply"),
-      at: Date(timeIntervalSince1970: 1)
-    )
-    let second = try store.create(
-      id: "status",
-      draft: SnippetDraft(title: "Status", body: "git status"),
-      at: Date(timeIntervalSince1970: 2)
-    )
-
-    let runtime = try Self.runtime(database: database)
-
-    XCTAssertEqual(runtime.snippetsLoadState, .idle)
-    XCTAssertEqual(runtime.snippets, [second, first])
-  }
-
-  func testOpeningSnippetsSidebarDoesNotWaitForInitialSnippetLoad() async throws {
-    let loader = SuspendedSnippetLoader()
-    let loadedSnippet = try Snippet(
-      id: "async",
-      title: "Async",
-      body: "loaded later",
-      createdAt: Date(timeIntervalSince1970: 1),
-      updatedAt: Date(timeIntervalSince1970: 1)
-    )
-    let runtime = try Self.runtime(
-      database: Self.migratedSnippetsDatabase(),
-      snippetLoader: { try await loader.load() },
-      waitForInitialSnippetLoad: false
-    )
-
-    XCTAssertEqual(runtime.snippetsLoadState, .loading)
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "workspace_tab.toggle_snippets_sidebar"),
-        context: runtime.currentActionContext()
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_snippets_sidebar"))
-    )
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode, .snippets)
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible, true)
-
-    let loaderReceivedRequest = await loader.waitForRequest()
-    XCTAssertTrue(loaderReceivedRequest)
-    await loader.finish([loadedSnippet])
-    let loadedSnippets = await waitUntil {
-      runtime.snippetsLoadState == .idle && runtime.snippets == [loadedSnippet]
-    }
-    XCTAssertTrue(loadedSnippets)
-  }
-
   func testPaletteFindsSnippetsByTitleAndBodyAfterRuntimeLoad() async throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    _ = try store.create(
-      id: "deploy",
-      draft: SnippetDraft(title: "Deploy", body: "kubectl apply"),
-      at: Date(timeIntervalSince1970: 1)
-    )
-
-    let runtime = try Self.runtime(database: database)
+    let runtime = try await Self.runtime(snippets: [Self.deploy])
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
 
     runtime.commandPaletteController.updateQuery("Deploy")
@@ -89,10 +25,9 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
   }
 
   func testSnippetLoadFailureReachesPanelAndLeavesActionRowsSearchable() async throws {
-    let database = try Self.migratedSnippetsDatabase()
-    try Self.insertSnippetWithInvalidTimestamp(database)
-
-    let runtime = try Self.runtime(database: database)
+    ServerSnippetsRuntime.retryDelayForTesting = .seconds(60)
+    defer { ServerSnippetsRuntime.retryDelayForTesting = nil }
+    let runtime = try await Self.runtime(listFailure: ServerServiceError.disconnected)
 
     XCTAssertEqual(runtime.snippets, [])
     guard case .failed(let message) = runtime.snippetsLoadState else {
@@ -111,187 +46,43 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     )
   }
 
-  func testCreateUpdateDeletePersistAndRefreshSnapshotAndPalette() async throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let runtime = try Self.runtime(database: database)
-
-    XCTAssertSucceeded(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "snippet.create",
-          payload: ["title": .string("Deploy"), "body": .string("kubectl apply")]
-        ),
-        context: ActionContextSnapshot(activePanelMode: .snippets)
-      )
-    )
-    let createdID = try XCTUnwrap(runtime.snippets.first?.id)
-
-    runtime.commandPaletteController.open(context: runtime.currentActionContext())
-    runtime.commandPaletteController.updateQuery("kubectl")
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
-    XCTAssertEqual(
-      runtime.commandPaletteController.flatRows.map(\.id),
-      [
-        "snippet:\(createdID.rawValue)"
-      ])
-
-    XCTAssertSucceeded(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "snippet.update",
-          payload: [
-            "snippet_id": .string(createdID.rawValue),
-            "title": .string("Deploy prod"),
-            "body": .string("kubectl rollout status"),
-          ]
-        ),
-        context: ActionContextSnapshot(activePanelMode: .snippets)
-      )
-    )
-    XCTAssertEqual(runtime.snippets.first?.title, "Deploy prod")
-
-    let deleteRequest = ActionRequest(
-      id: "snippet.delete",
-      payload: ["snippet_id": .string(createdID.rawValue)]
-    )
-    XCTAssertRequiresConfirmation(
-      runtime.actionDispatcher.dispatch(
-        deleteRequest,
-        context: ActionContextSnapshot(activePanelMode: .snippets)
-      )
-    )
-    XCTAssertSucceeded(
-      runtime.actionDispatcher.dispatch(
-        deleteRequest,
-        context: ActionContextSnapshot(activePanelMode: .snippets),
-        confirmation: .confirmed(SnippetActionHandlers.deleteConfirmationID)
-      )
-    )
-    XCTAssertEqual(runtime.snippets, [])
-    XCTAssertEqual(try SnippetStore(database: database).listSnippets(), [])
-  }
-
-  func testFailingMutationsSurfaceFailureAndPreservePreviousRows() throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let runtime = try Self.runtime(database: database)
-
-    let createResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "snippet.create", payload: ["title": .string(""), "body": .string("x")]),
-      context: ActionContextSnapshot(activePanelMode: .snippets)
-    )
-    XCTAssertFailure(createResult, diagnosticCode: "snippet_validation_failed")
-    XCTAssertEqual(runtime.snippets, [])
-
-    let store = SnippetStore(database: database)
-    let snippet = try store.create(
-      id: "existing",
-      draft: SnippetDraft(title: "Existing", body: "body"),
-      at: Date(timeIntervalSince1970: 1)
-    )
-    runtime.refreshSnippets()
-
-    let updateResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "snippet.update",
-        payload: [
-          "snippet_id": .string(snippet.id.rawValue),
-          "title": .string(""),
-          "body": .string("body"),
-        ]
-      ),
-      context: ActionContextSnapshot(activePanelMode: .snippets)
-    )
-    XCTAssertFailure(updateResult, diagnosticCode: "snippet_validation_failed")
-    XCTAssertEqual(runtime.snippets, [snippet])
-  }
-
-  func testWrongOrEmptyDeleteConfirmationDoesNotDelete() throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    let snippet = try store.create(
-      id: "safe",
-      draft: SnippetDraft(title: "Safe", body: "do not delete"),
-      at: Date(timeIntervalSince1970: 1)
-    )
-    let runtime = try Self.runtime(database: database)
-    let request = ActionRequest(id: "snippet.delete", payload: ["snippet_id": .string("safe")])
-
-    XCTAssertFailure(
-      runtime.actionDispatcher.dispatch(
-        request,
-        context: ActionContextSnapshot(activePanelMode: .snippets),
-        confirmation: .confirmed("")
-      ),
-      diagnosticCode: "invalid_snippet_delete_confirmation"
-    )
-    XCTAssertFailure(
-      runtime.actionDispatcher.dispatch(
-        request,
-        context: ActionContextSnapshot(activePanelMode: .snippets),
-        confirmation: .confirmed("wrong")
-      ),
-      diagnosticCode: "invalid_snippet_delete_confirmation"
-    )
-
-    XCTAssertEqual(runtime.snippets, [snippet])
-    XCTAssertEqual(try store.snippet(id: "safe"), snippet)
-  }
-
-  func testCopyWritesExactBodyThroughInjectedPasteboardClosure() throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    _ = try store.create(
-      id: "multi",
-      draft: SnippetDraft(title: "Multiline", body: "line 1\nline 2"),
-      at: Date(timeIntervalSince1970: 1)
-    )
+  func testCopyWritesExactBodyThroughInjectedPasteboardClosure() async throws {
+    let multi = try Self.snippet("multi", title: "Multiline", body: "line 1\nline 2")
     let pasteboard = CopiedTextRecorder()
-    let runtime = try Self.runtime(database: database, copyToPasteboard: pasteboard.copy)
+    let runtime = try await Self.runtime(snippets: [multi], copyToPasteboard: pasteboard.copy)
 
-    XCTAssertSucceeded(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "snippet.copy", payload: ["snippet_id": .string("multi")]),
-        context: runtime.currentActionContext()
-      )
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(id: "snippet.copy", payload: ["snippet_id": .string("multi")]),
+      context: runtime.currentActionContext()
     )
+    XCTAssertSucceeded(result)
 
     XCTAssertEqual(pasteboard.text, "line 1\nline 2")
   }
 
-  func testPasteDeliversExactBodyToFocusedLocalTerminalPane() throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    _ = try store.create(
-      id: "paste",
-      draft: SnippetDraft(title: "Paste", body: "echo hello\n"),
-      at: Date(timeIntervalSince1970: 1)
-    )
+  func testPasteDeliversExactBodyToFocusedLocalTerminalPane() async throws {
+    let paste = try Self.snippet("paste", title: "Paste", body: "echo hello\n")
     let board = makeTestPasteboard()
     let adapter = RecordingPasteTerminalAdapter(pasteboard: board)
-    let runtime = try Self.runtime(database: database, terminalAdapter: adapter, pasteboard: board)
+    let runtime = try await Self.runtime(
+      snippets: [paste], terminalAdapter: adapter, pasteboard: board)
 
-    XCTAssertSucceeded(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("paste")]),
-        context: runtime.currentActionContext()
-      )
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("paste")]),
+      context: runtime.currentActionContext()
     )
+    XCTAssertSucceeded(result)
 
     XCTAssertEqual(adapter.deliveredPasteTexts, ["echo hello\n"])
     XCTAssertEqual(adapter.pasteTargets, ["pane-1"])
   }
 
-  func testPasteAppendsBodyToFocusedComposer() throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    _ = try store.create(
-      id: "paste",
-      draft: SnippetDraft(title: "Paste", body: "kubectl apply"),
-      at: Date(timeIntervalSince1970: 1)
-    )
+  func testPasteAppendsBodyToFocusedComposer() async throws {
+    let paste = try Self.snippet("paste", title: "Paste", body: "kubectl apply")
     let board = makeTestPasteboard()
     let adapter = RecordingPasteTerminalAdapter(pasteboard: board)
-    let runtime = try Self.runtime(database: database, terminalAdapter: adapter, pasteboard: board)
+    let runtime = try await Self.runtime(
+      snippets: [paste], terminalAdapter: adapter, pasteboard: board)
     let tabID = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTabID)
     let sourceComment = try ComposerSourceComment(
       id: ComposerSourceCommentID("source-comment"),
@@ -305,12 +96,11 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     var context = runtime.currentActionContext()
     context.composerFocused = true
 
-    XCTAssertSucceeded(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("paste")]),
-        context: context
-      )
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("paste")]),
+      context: context
     )
+    XCTAssertSucceeded(result)
 
     XCTAssertEqual(
       runtime.selectedWorkspaceTabStore.selectedTab?.composerState.composerDraft.bodyText,
@@ -323,47 +113,30 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     XCTAssertEqual(adapter.deliveredPasteTexts, [])
   }
 
-  func testPasteUnavailableForNonTerminalAndMissingFocus() throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    _ = try store.create(
-      id: "paste",
-      draft: SnippetDraft(title: "Paste", body: "echo hello"),
-      at: Date(timeIntervalSince1970: 1)
-    )
-    let runtime = try Self.runtime(database: database)
+  func testPasteUnavailableForNonTerminalAndMissingFocus() async throws {
+    let paste = try Self.snippet("paste", title: "Paste", body: "echo hello")
+    let runtime = try await Self.runtime(snippets: [paste])
     let request = ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("paste")])
 
-    XCTAssertUnavailable(
-      runtime.actionDispatcher.dispatch(request, context: ActionContextSnapshot()),
-      diagnosticCode: "missing_terminal_like_target"
-    )
-    XCTAssertUnavailable(
-      runtime.actionDispatcher.dispatch(
-        request,
-        context: ActionContextSnapshot(
-          keyboardOwnerPane: PaneActionContext(
-            id: "pane-2",
-            index: 1,
-            kind: .browser,
-            title: "Browser"
-          ))
-      ),
-      diagnosticCode: "missing_terminal_like_target"
-    )
+    let missingFocus = try await runtime.actionDispatcher.dispatchAsync(
+      request, context: ActionContextSnapshot())
+    XCTAssertUnavailable(missingFocus, diagnosticCode: "missing_terminal_like_target")
+    let browserFocus = try await runtime.actionDispatcher.dispatchAsync(
+      request,
+      context: ActionContextSnapshot(
+        keyboardOwnerPane: PaneActionContext(
+          id: "pane-2",
+          index: 1,
+          kind: .browser,
+          title: "Browser"
+        )))
+    XCTAssertUnavailable(browserFocus, diagnosticCode: "missing_terminal_like_target")
   }
 
   func testPaletteSelectedSnippetDispatchesPasteWithOnlySnippetID() async throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    _ = try store.create(
-      id: "deploy",
-      draft: SnippetDraft(title: "Deploy", body: "kubectl apply"),
-      at: Date(timeIntervalSince1970: 1)
-    )
     var dispatchedRequests: [ActionRequest] = []
-    let runtime = try Self.runtime(
-      database: database,
+    let runtime = try await Self.runtime(
+      snippets: [Self.deploy],
       postDispatchObserver: { request, _ in dispatchedRequests.append(request) }
     )
 
@@ -371,6 +144,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     runtime.commandPaletteController.updateQuery("Deploy")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
+    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
     XCTAssertEqual(
       dispatchedRequests.last,
@@ -381,20 +155,14 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
   }
 
   func testSnippetActionListRunsPasteCopyAndEditWithSnippetIDPayloads() async throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    _ = try store.create(
-      id: "deploy",
-      draft: SnippetDraft(title: "Deploy", body: "kubectl apply\n"),
-      at: Date(timeIntervalSince1970: 1)
-    )
+    let deploy = try Self.snippet("deploy", title: "Deploy", body: "kubectl apply\n")
     let board = makeTestPasteboard()
     let terminalAdapter = RecordingPasteTerminalAdapter(pasteboard: board)
     let pasteboard = CopiedTextRecorder()
     let editorIntent = SnippetEditorIntentRecorder()
     var dispatchedRequests: [ActionRequest] = []
-    let runtime = try Self.runtime(
-      database: database,
+    let runtime = try await Self.runtime(
+      snippets: [deploy],
       copyToPasteboard: pasteboard.copy,
       terminalAdapter: terminalAdapter,
       pasteboard: board,
@@ -411,14 +179,17 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
 
     runtime.commandPaletteController.selectActionListRow(0)
     runtime.commandPaletteController.runActionListSelected()
+    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
     await openDeployActionList(in: runtime)
     runtime.commandPaletteController.selectActionListRow(1)
     runtime.commandPaletteController.runActionListSelected()
+    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
     await openDeployActionList(in: runtime)
     runtime.commandPaletteController.selectActionListRow(2)
     runtime.commandPaletteController.runActionListSelected()
+    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
     XCTAssertEqual(
       dispatchedRequests,
@@ -436,18 +207,12 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     )
   }
 
-  func testSnippetEditSendsPrefilledEditorIntent() throws {
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    _ = try store.create(
-      id: "edit",
-      draft: SnippetDraft(title: "Edit me", body: "body text"),
-      at: Date(timeIntervalSince1970: 1)
-    )
+  func testSnippetEditSendsPrefilledEditorIntent() async throws {
+    let edit = try Self.snippet("edit", title: "Edit me", body: "body text")
     let editorIntent = SnippetEditorIntentRecorder()
     var workspaceTabMutations: [WorkspaceTabStoreMutationNotification] = []
-    let runtime = try Self.runtime(
-      database: database,
+    let runtime = try await Self.runtime(
+      snippets: [edit],
       workspaceTabMutationObserver: { workspaceTabMutations.append($0) },
       openSnippetEditor: editorIntent.open
     )
@@ -459,12 +224,13 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     XCTAssertEqual(runtime.selectedWorkspaceTabStore.selectedTab?.sidebarState.activeMode, .git)
     XCTAssertEqual(runtime.selectedWorkspaceTabStore.selectedTab?.sidebarState.isVisible, false)
 
-    XCTAssertSucceeded(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("edit")]),
-        context: ActionContextSnapshot(activePanelMode: .snippets)
-      )
+    var context = runtime.currentActionContext()
+    context.activePanelMode = .snippets
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("edit")]),
+      context: context
     )
+    XCTAssertSucceeded(result)
 
     XCTAssertEqual(
       editorIntent.editor,
@@ -482,16 +248,10 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
   func testSnippetEditStopsActiveFilesWatcherAfterDirectSidebarMutation() async throws {
     let directory = try snippetsRuntimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let database = try Self.migratedSnippetsDatabase()
-    let store = SnippetStore(database: database)
-    _ = try store.create(
-      id: "edit",
-      draft: SnippetDraft(title: "Edit me", body: "body text"),
-      at: Date(timeIntervalSince1970: 1)
-    )
+    let edit = try Self.snippet("edit", title: "Edit me", body: "body text")
     let watcher = SnippetRuntimeFileWatchStarter()
-    let runtime = try Self.runtime(
-      database: database,
+    let runtime = try await Self.runtime(
+      snippets: [edit],
       defaultTerminalCWD: directory.path,
       localFileWatchStarter: { scope in await watcher.start(scope) }
     )
@@ -506,12 +266,11 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     let started = await watcher.waitForStartedCount(1)
     XCTAssertEqual(started.count, 1)
 
-    XCTAssertSucceeded(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("edit")]),
-        context: runtime.currentActionContext()
-      )
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("edit")]),
+      context: runtime.currentActionContext()
     )
+    XCTAssertSucceeded(result)
 
     let stopped = await watcher.waitForStoppedCount(1)
     XCTAssertEqual(stopped.count, 1)
@@ -520,23 +279,32 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     XCTAssertEqual(runtime.selectedWorkspaceTabStore.selectedTab?.sidebarState.isVisible, true)
   }
 
+  private static var deploy: Snippet {
+    get throws { try snippet("deploy", title: "Deploy", body: "kubectl apply") }
+  }
+
+  private static func snippet(_ id: String, title: String, body: String) throws -> Snippet {
+    try Snippet(
+      id: SnippetID(id), title: title, body: body,
+      createdAt: Date(timeIntervalSince1970: 1), updatedAt: Date(timeIntervalSince1970: 1))
+  }
+
   private static func runtime(
-    database: AppDatabase,
+    snippets: [Snippet] = [],
+    listFailure: Error? = nil,
     copyToPasteboard: @escaping @Sendable (String) -> Void = { _ in },
     terminalAdapter: TerminalRuntimeAdapter? = nil,
     pasteboard: NSPasteboard = .general,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
     openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
-    snippetLoader: SnippetRuntimeLoader? = nil,
-    waitForInitialSnippetLoad: Bool = true,
     defaultTerminalCWD: String = "/repo",
     localFileWatchStarter:
       (@Sendable (LocalFileWatchScope) async -> any LocalFileWatchSubscription)? = nil
-  ) throws -> IbudoRuntime {
+  ) async throws -> IbudoRuntime {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
-      database: database,
+      database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       pasteboard: pasteboard,
       copyToPasteboard: copyToPasteboard,
@@ -549,28 +317,11 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
         terminalAdapter ?? RecordingPasteTerminalAdapter()
       },
       localFileWatchStarter: localFileWatchStarter,
-      snippetLoader: snippetLoader,
-      localSnippetStore: SnippetStore(database: database)
+      snippetsService: SnippetRuntimeServiceFixture(snippets: snippets, listFailure: listFailure)
     )
-    if waitForInitialSnippetLoad {
-      runtime.refreshSnippets()
-    }
+    runtime.refreshSnippets()
+    await SnippetRuntimeServiceFixture.waitForLoad(runtime)
     return runtime
-  }
-
-  private static func migratedSnippetsDatabase() throws -> AppDatabase {
-    try StorageTestFixture.migratedDatabase()
-  }
-
-  private static func insertSnippetWithInvalidTimestamp(_ database: AppDatabase) throws {
-    try database.queue.write { db in
-      try db.execute(
-        sql: """
-          INSERT INTO snippets (id, title, body, created_at, updated_at)
-          VALUES ('broken', 'Broken', 'body', 'not-a-date', 'not-a-date')
-          """
-      )
-    }
   }
 
   private func openDeployActionList(in runtime: IbudoRuntime) async {
@@ -648,47 +399,6 @@ private func snippetsRuntimeTemporaryDirectory() throws -> URL {
     )
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   return directory
-}
-
-private actor SuspendedSnippetLoader {
-  private var continuation: CheckedContinuation<[Snippet], Error>?
-
-  func load() async throws -> [Snippet] {
-    try await withCheckedThrowingContinuation { continuation in
-      self.continuation = continuation
-    }
-  }
-
-  func waitForRequest() async -> Bool {
-    let deadline = Date().addingTimeInterval(1)
-    while Date() < deadline {
-      if continuation != nil {
-        return true
-      }
-      try? await Task.sleep(nanoseconds: 10_000_000)
-    }
-    return continuation != nil
-  }
-
-  func finish(_ snippets: [Snippet]) {
-    continuation?.resume(returning: snippets)
-    continuation = nil
-  }
-}
-
-private func waitUntil(
-  timeout: TimeInterval = 1,
-  pollInterval: UInt64 = 10_000_000,
-  condition: @escaping @MainActor () async -> Bool
-) async -> Bool {
-  let deadline = Date().addingTimeInterval(timeout)
-  while Date() < deadline {
-    if await condition() {
-      return true
-    }
-    try? await Task.sleep(nanoseconds: pollInterval)
-  }
-  return await condition()
 }
 
 @MainActor

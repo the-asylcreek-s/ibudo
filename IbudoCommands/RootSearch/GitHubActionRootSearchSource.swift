@@ -85,7 +85,10 @@ public struct GitHubActionRootSearchSource: Sendable {
         category: "GitHub", typeLabel: RootSearchResultKind.pullRequest.typeLabel,
         actionID: action, context: .gitPanel,
         primaryAction: RootSearchAction(title: "Open", actionID: action, payload: payload, enabled: true),
-        secondaryActions: secondaryActions(target: target, context: context))
+        secondaryActions: secondaryActions(target: target, context: context),
+        usageID: RootSearchRow.itemUsageID(
+          "pull-request", summary.id.repositoryID.host, summary.id.repositoryID.nameWithOwner,
+          String(summary.id.number)))
     }
   }
 

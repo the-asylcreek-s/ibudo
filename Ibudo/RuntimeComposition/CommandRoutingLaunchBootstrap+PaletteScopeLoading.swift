@@ -32,14 +32,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       return
     }
     source.store.paletteScopeChanged(scope?.loads, context: source.context)
-    if let scope, scope.loads == .pullRequests { refreshPullRequests(scope, source) }
+    guard let scope else { return }
+    switch scope.loads {
+    case .pullRequests: refreshPullRequests(scope, source)
+    case .gitHistory: scopeLoads.begin(PaletteScopeLoadState.Attempt(scope: scope, source: source))
+    case nil: break
+    }
   }
 
   /// Runs the open scope's load again once what it depends on has changed, such as the repository
   /// target resolving after the scope opened. The attempt key keeps an unchanged scope from looping.
   func retryScopeLoadIfNeeded() {
     guard let controller = inputs.controllerReference.controller, controller.isOpen,
-      let scope = controller.activeScope, scope.loads == .pullRequests,
+      let scope = controller.activeScope, scope.loads != nil,
       let source = gitScopeSource(),
       scopeLoads.lastAttempt != PaletteScopeLoadState.Attempt(scope: scope, source: source)
     else { return }

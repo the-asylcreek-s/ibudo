@@ -6,7 +6,7 @@ native database identically. The Swift exporter has been removed, so **never reg
 they are the record of what Swift wrote.
 
 - Exported at commit `db327a47` by `DatabaseServerInteropSwiftPMTests/exportNativeFixture` (`swift test`, base of IBD-662).
-- `server.v12.sqlite`: the database after `DatabaseBootstrapper.bootstrap()` plus seeded SSH profiles, a
+- `server.v12.sqlite`: the database after the (since removed) Swift `DatabaseBootstrapper.bootstrap()`, plus seeded SSH profiles, a
   666-case malformed-row matrix, recovery cases, credentials, one activity event (`interop-adoption`) and one
   session (windows/workspaces/tabs/panes/layout). Rollback-journal mode, page size 4096, `PRAGMA integrity_check` = ok.
 - `profiles.json`: expected `List` result. `individual-profiles.json`: expected `Read` per id.

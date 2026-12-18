@@ -29,9 +29,7 @@ struct RuntimeLaunchPreludeAssembly {
 struct RuntimeLaunchFoundationAssembly {
   let prelude: RuntimeLaunchPreludeAssembly
   let usageStore: CommandUsageStore
-  let snippetStore: SnippetStore?
-  let serverSnippets: ServerSnippetsRuntime?
-  let snippetLoader: SnippetRuntimeLoader
+  let serverSnippets: ServerSnippetsRuntime
   let initialSnippets: [Snippet]
   let initialSnippetLoadState: SnippetsPanelLoadState
   let activityEventStore: any ActivityEventSink
@@ -76,26 +74,18 @@ enum RuntimeLaunchFoundationComposition {
   ) -> RuntimeLaunchFoundationAssembly {
     let traceRecorder = prelude.traceRecorder
     let usageStore = CommandUsageStore(database: inputs.core.clientDatabase)
-    let snippetStore = inputs.files.localSnippetStore
     let serverService = ServerSnippetsService(client: inputs.core.localServer.client)
     let snippetsService = inputs.files.snippetsService ?? serverService
     let receiptService =
       inputs.files.snippetsService == nil
       ? serverService : inputs.files.snippetsService as? ServerSnippetsService
-    let serverSnippets =
-      snippetStore == nil
-      ? ServerSnippetsRuntime(
-        service: snippetsService,
-        recover: {
-          guard let receiptService else { throw ServerServiceError.unsupported }
-          let result = try await receiptService.mutationResult(operation: $0)
-          return try result.value.deleted || result.value.updatedSnippet() != nil
-        }) : nil
-    let snippetLoader: SnippetRuntimeLoader =
-      inputs.files.snippetLoader ?? {
-        if let snippetStore { return try snippetStore.listSnippets() }
-        return try await snippetsService.listSnippets().value
-      }
+    let serverSnippets = ServerSnippetsRuntime(
+      service: snippetsService,
+      recover: {
+        guard let receiptService else { throw ServerServiceError.unsupported }
+        let result = try await receiptService.mutationResult(operation: $0)
+        return try result.value.deleted || result.value.updatedSnippet() != nil
+      })
     let activityEventStore =
       inputs.core.activityEventStore
       ?? DiscardingActivityEventSink()
@@ -123,9 +113,7 @@ enum RuntimeLaunchFoundationComposition {
     return RuntimeLaunchFoundationAssembly(
       prelude: prelude,
       usageStore: usageStore,
-      snippetStore: snippetStore,
       serverSnippets: serverSnippets,
-      snippetLoader: snippetLoader,
       initialSnippets: [],
       initialSnippetLoadState: .loading,
       activityEventStore: activityEventStore,

@@ -132,35 +132,6 @@ enum ActivityLaunchRecorder {
     )
   }
 
-  static func draft(
-    for recoveryRecord: DatabaseRecoveryRecord,
-    traceContext: RuntimeTraceContext? = nil,
-    id: String = UUID().uuidString,
-    occurredAt: Date = Date()
-  ) -> ActivityEventDraft {
-    ActivityEventDraft(
-      id: id,
-      occurredAt: occurredAt,
-      category: .storage,
-      eventType: "storage.database.recovered",
-      severity: .warning,
-      status: .recovered,
-      summary: "Database recovered",
-      diagnosticCode: nil,
-      recovery: .autoRecovered,
-      metadata: [
-        "original_path": .string(recoveryRecord.originalDatabaseURL.path),
-        "source_name": .string(recoveryRecord.originalDatabaseURL.path),
-        "destination_name": .string(recoveryRecord.movedDatabaseURL.path),
-        "moved_path": .string(recoveryRecord.movedDatabaseURL.path),
-        "metadata_path": .string(recoveryRecord.metadataURL.path),
-        "reason": .string(recoveryRecord.reason),
-      ],
-      traceID: traceContext?.traceID,
-      spanID: traceContext?.spanID
-    )
-  }
-
   @discardableResult
   static func record(
     _ result: ActionDispatchResult,
@@ -214,25 +185,14 @@ enum ActivityLaunchRecorder {
 
   static func recordStartup(
     configuration: ConfigurationBootstrapResult?,
-    storage: DatabaseBootstrapResult? = nil,
     store: any ActivityEventSink,
     configurationTraceContext: RuntimeTraceContext? = nil,
-    storageTraceContext: RuntimeTraceContext? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) {
     for diagnostic in configuration?.diagnostics ?? [] {
       _ = append(
         draft(for: diagnostic, traceContext: configurationTraceContext),
-        store: store,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        recorder: recorder
-      )
-    }
-
-    if case .recovered(let recoveryRecord) = storage?.recoveryState {
-      _ = append(
-        draft(for: recoveryRecord, traceContext: storageTraceContext),
         store: store,
         runtimeTraceRecorder: runtimeTraceRecorder,
         recorder: recorder

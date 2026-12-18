@@ -334,12 +334,8 @@ public final class CommandPaletteController {
     closeActionList()
     isOpen = false
     stepState.reset()
-    query = ""
-    selectedIndex = 0
     openedContext = nil
     openedFocusRestorationHandle = nil
-    results = RootSearchResult(sections: [])
-    feedback = nil
     releaseSearchFieldKeyboard()
     traceSearchFieldOutlivingClose()
     if restoringFocus, let context {
@@ -759,7 +755,11 @@ public final class CommandPaletteController {
   private func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {
     guard !SSHSecretInsertionActionID.contains(actionID) else { return }
     // Dynamic results share dispatch commands, but their usage belongs to the selected item.
-    recordUsage(sourceRow?.actionID == nil ? sourceRow?.usageID ?? actionID : actionID)
+    if let sourceRow, sourceRow.usageID != sourceRow.actionID {
+      recordUsage(sourceRow.usageID)
+    } else {
+      recordUsage(actionID)
+    }
   }
 
   public func openActionList() {

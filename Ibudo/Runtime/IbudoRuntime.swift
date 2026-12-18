@@ -267,9 +267,7 @@ final class IbudoRuntime {
   let browserExternalURLOpener: BrowserExternalURLOpener
   let browserPasteboardCopyResult: @Sendable (String) -> Bool
   let diffRendererRuntimeStore: DiffRendererRuntimeStore
-  let snippetStore: SnippetStore?
-  let serverSnippets: ServerSnippetsRuntime?
-  let snippetLoader: SnippetRuntimeLoader
+  let serverSnippets: ServerSnippetsRuntime
   let actionDispatcher: ActionDispatcher
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
   let localPortDiscoveryStore: LocalPortDiscoveryStore
@@ -307,7 +305,6 @@ final class IbudoRuntime {
     }
     set { snippetsPresentationState.loadState = newValue }
   }
-  private var snippetLoadGeneration = 0
   private let refreshSSHProfileSnapshot: @MainActor () -> Void
   private let refreshSSHProfilePaneSnapshot: @MainActor () -> Void
   init(
@@ -354,9 +351,7 @@ final class IbudoRuntime {
     diffRendererRuntimeStore: DiffRendererRuntimeStore,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory?,
     diffPaneRuntimeDependencies: DiffPaneRuntimeDependencies,
-    snippetStore: SnippetStore?,
-    serverSnippets: ServerSnippetsRuntime?,
-    snippetLoader: @escaping SnippetRuntimeLoader,
+    serverSnippets: ServerSnippetsRuntime,
     snippets: [Snippet],
     snippetsLoadState: SnippetsPanelLoadState,
     actionDispatcher: ActionDispatcher,
@@ -415,9 +410,7 @@ final class IbudoRuntime {
     self.browserExternalURLOpener = browserExternalURLOpener
     self.browserPasteboardCopyResult = browserPasteboardCopyResult
     self.diffRendererRuntimeStore = diffRendererRuntimeStore
-    self.snippetStore = snippetStore
     self.serverSnippets = serverSnippets
-    self.snippetLoader = snippetLoader
     self.snippetsPresentationState = SnippetsPresentationState(
       snippets: snippets, loadState: snippetsLoadState)
     self.refreshSSHProfileSnapshot = refreshSSHProfileSnapshot
@@ -524,6 +517,12 @@ final class IbudoRuntime {
     }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
       guard let self else { return }
+      // A local palette reads the repo captured at open, so a repo that resolves later is swapped in.
+      // `self.`: the init's `commandPaletteController` parameter would be captured strongly.
+      if case .local = workspaceServices, let opened = self.commandPaletteController.openedContext {
+        self.commandPaletteController.refreshResultsIfOpen(
+          updatingRepo: gitRuntimeCoordinator.actionContextWithRepoContext(opened).repo)
+      }
       let workflow = gitHubWorkflowCoordinator
       let targetID = workflow.captureLocalContext(context)
       guard currentPullRequestRefresh?.targetID != targetID else { return }
@@ -879,67 +878,20 @@ extension IbudoRuntime {
   }
 
   func refreshSnippets() {
-    if let serverSnippets {
-      serverSnippets.didChange = { [weak self, weak serverSnippets] in
-        guard let self, let serverSnippets else { return }
-        self.snippets = serverSnippets.snippets
-        self.snippetsLoadState = serverSnippets.loadState
-        self.commandPaletteController.refreshResultsIfOpen(whenShowing: [.snippet])
-        self.workspaceProjectionInvalidationObserver?()
-      }
-      serverSnippets.refresh()
-      return
+    serverSnippets.didChange = { [weak self, weak serverSnippets] in
+      guard let self, let serverSnippets else { return }
+      self.snippets = serverSnippets.snippets
+      self.snippetsLoadState = serverSnippets.loadState
+      self.commandPaletteController.refreshResultsIfOpen(whenShowing: [.snippet])
+      self.workspaceProjectionInvalidationObserver?()
     }
-    snippetLoadGeneration += 1
-    do {
-      snippets = try snippetStore?.listSnippets() ?? []
-      snippetsLoadState = .idle
-    } catch {
-      snippets = []
-      snippetsLoadState = .failed("Could not load snippets.")
-    }
-    commandPaletteController.refreshResultsIfOpen(whenShowing: [.snippet])
+    serverSnippets.refresh()
   }
 
   func scheduleInitialSnippetsLoad() {
     guard snippetsLoadState == .loading else {
       return
     }
-    if serverSnippets != nil { refreshSnippets() } else { scheduleSnippetsLoad() }
-  }
-
-  private func scheduleSnippetsLoad() {
-    snippetLoadGeneration += 1
-    let generation = snippetLoadGeneration
-    let loader = snippetLoader
-    Task.detached(priority: .utility) {
-      let result: Result<[Snippet], Error>
-      do {
-        result = .success(try await loader())
-      } catch {
-        result = .failure(error)
-      }
-      await MainActor.run {
-        self.applySnippetLoadResult(result, generation: generation)
-      }
-    }
-  }
-
-  private func applySnippetLoadResult(
-    _ result: Result<[Snippet], Error>,
-    generation: Int
-  ) {
-    guard snippetLoadGeneration == generation else {
-      return
-    }
-    switch result {
-    case .success(let loadedSnippets):
-      snippets = loadedSnippets
-      snippetsLoadState = .idle
-    case .failure:
-      snippets = []
-      snippetsLoadState = .failed("Could not load snippets.")
-    }
-    commandPaletteController.refreshResultsIfOpen()
+    refreshSnippets()
   }
 }

@@ -345,11 +345,9 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
-    _ = try SnippetStore(database: database).create(
-      id: "edit",
-      draft: SnippetDraft(title: "Edit", body: "body"),
-      at: Date(timeIntervalSince1970: 1)
-    )
+    let snippet = try Snippet(
+      id: "edit", title: "Edit", body: "body",
+      createdAt: Date(timeIntervalSince1970: 1), updatedAt: Date(timeIntervalSince1970: 1))
     let loader = RecordingFileTreeLoader()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,
@@ -359,19 +357,19 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       copyToPasteboard: { _ in },
       defaultTerminalCWD: directory.path,
       localFileTreeLoader: { request in await loader.load(request) },
-      localSnippetStore: SnippetStore(database: database)
+      snippetsService: SnippetRuntimeServiceFixture(snippets: [snippet])
     )
+    runtime.refreshSnippets()
+    await SnippetRuntimeServiceFixture.waitForLoad(runtime)
     await runtime.reconcileFileTreeRuntimes()
 
     let rootPathsBeforeSnippetEdit = await loader.rootPaths()
     XCTAssertEqual(rootPathsBeforeSnippetEdit, [directory.path])
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("edit")]),
-        context: runtime.currentActionContext()
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "snippet.edit"))
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("edit")]),
+      context: runtime.currentActionContext()
     )
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "snippet.edit")))
     await runtime.reconcileFileTreeRuntimes()
 
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode, .snippets)

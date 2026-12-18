@@ -113,9 +113,6 @@ struct SSHConnectionDetailsView: View {
     case .running(.connecting): return "Connecting to \(profileLabel)…"
     case .running(let stage): return stage.title
     case .ready: return "Connected"
-    case .directoryTrackingInactive:
-      return progress.hasReportedDirectory
-        ? "Directory tracking is unavailable" : "Directory tracking hasn’t started"
     case .stopped(let reason): return reason.title
     }
   }
@@ -123,13 +120,11 @@ struct SSHConnectionDetailsView: View {
   private var guidance: String {
     switch progress?.phase {
     case .ready: "Directory tracking is active."
-    case .directoryTrackingInactive:
-      "No current directory report is available. Check the terminal for prompts that may need attention."
     case .stopped(.connectionFailed):
       "SSH could not start. Review the connection settings and terminal output."
     case .stopped(.connectionLost):
       "The Ibudo server restarted and this SSH session ended."
-    case .stopped(.connectionEnded), .stopped(.connectionCancelled):
+    case .stopped(.connectionEnded):
       "This SSH connection has ended."
     case .stopped:
       "Remote services are unavailable. Check the terminal for prompts or connection errors."
@@ -147,28 +142,20 @@ extension SSHStartupStage {
   fileprivate var title: String {
     switch self {
     case .connecting: "Connecting…"
-    case .startingSSH: "Starting SSH…"
     case .authenticating: "Authenticating SSH…"
     case .connected: "SSH connected"
-    case .checkingEnvironment: "Checking remote environment…"
-    case .installingIntegration: "Installing/updating Ibudo integration…"
     case .startingServices: "Starting remote services…"
     case .helperReady: "Remote helper ready"
-    case .enablingDirectoryTracking: "Enabling directory tracking…"
     }
   }
 
   fileprivate var completedTitle: String {
     switch self {
     case .connecting: "Remote connection established"
-    case .startingSSH: "SSH started"
     case .authenticating: "SSH authenticated"
     case .connected: "SSH connected"
-    case .checkingEnvironment: "Remote environment checked"
-    case .installingIntegration: "Shell integration ready"
     case .startingServices: "Remote services started"
     case .helperReady: "Remote helper ready"
-    case .enablingDirectoryTracking: "Directory tracking enabled"
     }
   }
 }
@@ -179,12 +166,7 @@ extension SSHStartupFailure {
     case .connectionFailed: "Connection failed"
     case .connectionLost: "Connection lost"
     case .connectionEnded: "Connection ended"
-    case .connectionCancelled: "Connection cancelled"
-    case .remoteServicesUnavailable(.deadline), .remoteServicesDegraded(.deadline):
-      "Remote services timed out"
-    case .remoteServicesUnavailable: "Remote services unavailable"
     case .remoteServicesDegraded: "Remote services interrupted"
-    case .remoteServicesEnded: "Remote services ended"
     }
   }
 }
