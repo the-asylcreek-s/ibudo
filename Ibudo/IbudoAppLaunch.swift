@@ -167,10 +167,11 @@ final class IbudoAppLaunch {
       // and before the first terminal is composed.
       var themeDiagnostic: String?
       if let configuration = configurationBootstrap.result {
-        themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)
+        themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)?.diagnostic
       }
+      var lastPublished: Data?
       do {
-        try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+        lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
           configuration: configurationBootstrap.result, to: service)
       } catch {
         lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
@@ -216,7 +217,7 @@ final class IbudoAppLaunch {
       let controlSocketPath = runtime?.localControlSocketPath
       if let controlSocketPath {
         do {
-          try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+          lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
             configuration: configurationBootstrap.result, controlSocketPath: controlSocketPath,
             to: service)
         } catch {
@@ -233,9 +234,9 @@ final class IbudoAppLaunch {
           pendingPublication = Task {
             await previous?.value
             do {
-              try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+              lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
                 configuration: configuration, whenLastPaneExits: exitPolicy,
-                controlSocketPath: controlSocketPath, to: service)
+                controlSocketPath: controlSocketPath, unlessEqualTo: lastPublished, to: service)
             } catch {
               lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
             }

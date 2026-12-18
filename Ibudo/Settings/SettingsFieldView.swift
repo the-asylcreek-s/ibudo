@@ -12,11 +12,15 @@ final class SettingsFieldDraft {
   var error: String?
   var dirty = false
   var removesOverride = false
+  private var saving = false
   init(text: String) { self.text = text }
 
-  func commit(_ setting: ConfigurationSetting, configuration: AppConfigurationOwner) -> Bool {
-    guard dirty, let expected else { return false }
-    let saved = configuration.save(setting, value: removesOverride ? nil : text, expected: expected)
+  func commit(_ setting: ConfigurationSetting, configuration: AppConfigurationOwner) async -> Bool {
+    guard dirty, !saving, let expected else { return false }
+    saving = true
+    defer { saving = false }
+    let saved = await configuration.save(
+      setting, value: removesOverride ? nil : text, expected: expected)
     if !saved {
       error = configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
     }
@@ -42,11 +46,13 @@ struct SettingsFieldView: View {
         }
         if field.error != nil {
           Button {
-            configuration.reloadFiles()
-            do {
-              field.expected = try configuration.source()
-              commit()
-            } catch { field.error = error.localizedDescription }
+            Task {
+              await configuration.reloadFiles(forceTerminalReload: true)
+              do {
+                field.expected = try configuration.source()
+                commit()
+              } catch { field.error = error.localizedDescription }
+            }
           } label: {
             Text("Reload and retry").font(IbudoTheme.swiftUIFont(size: 11))
           }
@@ -327,11 +333,20 @@ struct SettingsFieldView: View {
       configuration.cancelPreview()
       return
     }
-    if field.commit(setting, configuration: configuration) {
-      reset()
-    } else {
-      field.error =
-        configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
+    let text = field.text
+    let removesOverride = field.removesOverride
+    Task {
+      if await field.commit(setting, configuration: configuration) {
+        if field.text == text && field.removesOverride == removesOverride {
+          reset()
+        } else {
+          // Edited while saving: keep the edit, against the file as saved.
+          field.expected = try? configuration.source()
+        }
+      } else {
+        field.error =
+          configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
+      }
     }
   }
 

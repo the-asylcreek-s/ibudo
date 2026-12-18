@@ -219,7 +219,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     if sender.selectedIndex == 0 { model.goBack() }
     if sender.selectedIndex == 1 { model.goForward() }
   }
-  @objc private func reloadFiles() { configuration.reloadFiles() }
+  @objc private func reloadFiles() {
+    Task { await configuration.reloadFiles(forceTerminalReload: true) }
+  }
 
   static func owns(_ window: NSWindow?) -> Bool { window is SettingsNativeWindow }
 }

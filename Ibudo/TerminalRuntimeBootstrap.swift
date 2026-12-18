@@ -432,9 +432,12 @@ public final class TerminalRuntimeBootstrap {
 
   private func prepareManagedSSHPane(_ paneContent: PaneContentRecord) {
     guard paneContent.sshTerminalContext != nil else { return }
-    managedSSHRuntime?.prepare(
-      paneContent,
-      configuration: configResolver?(paneContent, [:], configurationProvider?() ?? configuration))
+    managedSSHRuntime?.prepare(paneContent)
+  }
+
+  /// Managed SSH panes are prepared with an empty environment.
+  func managedSSHConfiguration(for paneContent: PaneContentRecord) -> EffectiveTerminalConfiguration? {
+    configResolver?(paneContent, [:], configurationProvider?() ?? configuration)
   }
 
   func paneContentRenderer(

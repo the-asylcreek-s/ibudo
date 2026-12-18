@@ -56,7 +56,7 @@ final class ThemePickerModelTests: XCTestCase {
           return live
         }, activeID: { activeID },
         pickedID: { owner.current.config.appearance.pickedThemeID },
-        save: { owner.saveTheme($0, expected: try owner.source()) },
+        save: { await owner.saveTheme($0, expected: try owner.source()) },
         search: { _ in [] }, install: { _ in "" }, update: { _ in "" }, reapply: { _ in },
         delete: { try source.remove(localID: $0) }))
     return model
@@ -91,16 +91,16 @@ final class ThemePickerModelTests: XCTestCase {
     let model = try model()
     await model.load()
     model.tab = .ghostty
-    model.choose(try XCTUnwrap(model.rows.first { $0.title == "Dracula" }))
+    await model.choose(try XCTUnwrap(model.rows.first { $0.title == "Dracula" }))
 
     XCTAssertEqual(owner.current.config.appearance.themeSource, .ghostty)
     XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "ghostty:Dracula")
 
     model.tab = .installed
-    model.choose(try XCTUnwrap(model.rows.first { $0.title == "Gruvbox Light Hard" }))
+    await model.choose(try XCTUnwrap(model.rows.first { $0.title == "Gruvbox Light Hard" }))
     XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "bundled:Gruvbox Light Hard")
 
-    model.choose(try XCTUnwrap(model.rows.first))
+    await model.choose(try XCTUnwrap(model.rows.first))
     XCTAssertNil(owner.current.config.appearance.pickedThemeID)
     XCTAssertNil(owner.current.config.appearance.theme)
     XCTAssertNil(model.error)
@@ -124,7 +124,7 @@ final class ThemePickerModelTests: XCTestCase {
   func testDeletingAnInactiveThemeRemovesItAndKeepsTheConfig() async throws {
     let model = try model()
     await model.load()
-    model.choose(try XCTUnwrap(model.rows.first { $0.title == "Gruvbox Light Hard" }))
+    await model.choose(try XCTUnwrap(model.rows.first { $0.title == "Gruvbox Light Hard" }))
     let row = try XCTUnwrap(model.rows.first(where: model.canDelete))
 
     await model.delete(row)
@@ -144,7 +144,7 @@ final class ThemePickerModelTests: XCTestCase {
     let row = try XCTUnwrap(model.rows.first(where: model.canDelete))
     XCTAssertEqual(row.id, installedID)
     XCTAssertFalse(model.isActive(row))
-    model.choose(row)
+    await model.choose(row)
     XCTAssertEqual(owner.current.config.appearance.pickedThemeID, installedID)
 
     await model.delete(row)
@@ -169,7 +169,7 @@ final class ThemePickerModelTests: XCTestCase {
 
   private func openVSXModel(
     fake: FakeOpenVSX, installedIn directory: URL? = nil,
-    save: ((ThemePick) throws -> Bool)? = nil,
+    save: ((ThemePick) async throws -> Bool)? = nil,
     update: @escaping (InstalledTheme) async throws -> String = { _ in "" },
     reapply: @escaping (String) async -> Void = { _ in }
   ) -> ThemePickerModel {
@@ -180,7 +180,7 @@ final class ThemePickerModelTests: XCTestCase {
         list: { ThemeListing(installed: (try? source.installed()) ?? []) },
         activeID: { nil },
         pickedID: { owner.current.config.appearance.pickedThemeID },
-        save: save ?? { owner.saveTheme($0, expected: try owner.source()) },
+        save: save ?? { await owner.saveTheme($0, expected: try owner.source()) },
         search: { try await fake.search($0) },
         install: { variant in
           try await fake.install(variant)
@@ -314,7 +314,7 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertNil(owner.current.config.appearance.pickedThemeID)
     XCTAssertEqual(reapplied, [])
 
-    model.choose(row)
+    await model.choose(row)
     await model.update(row)
 
     XCTAssertEqual(updates, 2)

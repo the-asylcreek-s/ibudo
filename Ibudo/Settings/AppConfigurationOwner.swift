@@ -3,6 +3,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoStorage
+import IbudoTerminalRuntime
 import Observation
 
 /// Serializes app-owned writes and retains the independent last-valid loader results.
@@ -17,8 +18,9 @@ final class AppConfigurationOwner {
   private(set) var revision = 0
   var didReload: ((ConfigurationBootstrapResult) -> Void)?
   var applyTerminals: ((ConfigurationBootstrapResult) -> TerminalConfigReloadSummary)?
-  /// Resolves and applies the configured theme. Returns why the pick was not used, if it was not.
-  var resolveTheme: (@MainActor (ConfigurationBootstrapResult) async -> String?)?
+  /// Resolves and applies the configured theme. Nil when a newer resolution superseded it.
+  var resolveTheme: (@MainActor (ConfigurationBootstrapResult) async -> ThemeOutcome?)?
+  private var lastPass: Task<Bool, Never>?
   private var controlRevision: (token: String, source: ConfigurationSourceSnapshot)?
   private let bootstrapper: ConfigurationBootstrapper
   private let editor: ConfigurationSourceEditor
@@ -64,7 +66,7 @@ final class AppConfigurationOwner {
 
   var reloadFailureMessage: String? {
     operationError ?? terminalApplicationError
-      ?? current.diagnostics.first(where: { $0.domain == .config })?.summary
+      ?? current.diagnostics.first(where: { $0.domain == .config || $0.domain == .keymap })?.summary
   }
 
   var keymapPendingRestart: Bool { current.keymap != startup.keymap }
@@ -81,8 +83,8 @@ final class AppConfigurationOwner {
   func save(
     _ setting: ConfigurationSetting, value: String?,
     expected: ConfigurationSourceSnapshot
-  ) -> Bool {
-    saveAndReload {
+  ) async -> Bool {
+    await saveAndReload {
       if let value {
         _ = try editor.set(setting, value: value, expected: expected)
       } else {
@@ -93,14 +95,19 @@ final class AppConfigurationOwner {
 
   /// Saves a theme pick; the reload applies it.
   @discardableResult
-  func saveTheme(_ pick: ThemePick, expected: ConfigurationSourceSnapshot) -> Bool {
-    saveAndReload { _ = try editor.setTheme(pick, expected: expected) }
+  func saveTheme(_ pick: ThemePick, expected: ConfigurationSourceSnapshot) async -> Bool {
+    await saveAndReload { _ = try editor.setTheme(pick, expected: expected) }
   }
 
-  private func saveAndReload(_ write: () throws -> Void) -> Bool {
+  private func saveAndReload(_ write: () throws -> Void) async -> Bool {
     do {
       try write()
-      let accepted = reloadFiles(retryPendingTerminals: false)
+      let reloaded = await reloadFiles(retryPendingTerminals: false)
+      // A keymap problem shows in the diagnostics but is independent of the saved setting.
+      let accepted =
+        reloaded
+        || (operationError == nil && !terminalApplicationPending
+          && !current.diagnostics.contains { $0.domain == .config })
       if !accepted {
         operationError = "Saved, not applied. \(operationError ?? "Review source diagnostics.")"
       }
@@ -137,7 +144,7 @@ final class AppConfigurationOwner {
         } else {
           value = nil
         }
-        guard save(setting, value: value, expected: snapshot) else {
+        guard await save(setting, value: value, expected: snapshot) else {
           return Self.controlError(
             "settings_save_failed", operationError ?? "Setting could not be applied.")
         }
@@ -189,58 +196,81 @@ final class AppConfigurationOwner {
     .unavailable(ActionUnavailable(reason: message, diagnosticCode: code))
   }
 
-  /// Explicit terminal reload also refreshes Ghostty-only changes, even when TOML is unchanged.
+  /// The one reload pass every trigger runs. Passes run one after another, so a pass never reads
+  /// files or caches a later one is about to change. A forced pass also reloads the terminals, which
+  /// is how Ghostty-only file edits are picked up.
   @discardableResult
-  func reloadFiles(forceTerminalReload: Bool = false, retryPendingTerminals: Bool = true) -> Bool {
+  func reloadFiles(forceTerminalReload: Bool = false, retryPendingTerminals: Bool = true) async
+    -> Bool
+  {
+    let previousPass = lastPass
+    let pass = Task { [self] in
+      _ = await previousPass?.value
+      return await runPass(force: forceTerminalReload, retryPending: retryPendingTerminals)
+    }
+    lastPass = pass
+    return await pass.value
+  }
+
+  private func runPass(force: Bool, retryPending: Bool) async -> Bool {
+    let previous = current
     do {
-      let previous = current
       current = try bootstrapper.reload(previousValid: current)
-      revision += 1
-      operationError = nil
-      applyAppearance()
-      applyFonts(
-        rereadGhostty: forceTerminalReload || previous.config.ghostty != current.config.ghostty)
-      reapplyTheme()
-      let terminalChanged = ConfigurationSetting.allCases.filter {
-        $0.applyTiming == .terminalReload
-      }
-      .contains { setting in
-        setting.value(in: previous.config) != setting.value(in: current.config)
-          || previous.configSourcePresence.contains(setting.rawValue)
-            != current.configSourcePresence.contains(setting.rawValue)
-      }
-      let reloadTerminals =
-        terminalChanged || forceTerminalReload
-        || (retryPendingTerminals && terminalApplicationPending)
-      if reloadTerminals {
-        terminalSummary = applyTerminals?(current)
-        terminalApplicationPending = (terminalSummary?.failedCount ?? 0) > 0
-        if terminalApplicationPending {
-          terminalApplicationError =
-            "Saved, not applied to \(terminalSummary?.failedCount ?? 0) terminal(s). Working terminals were preserved. Reload Files to retry."
-          recordFailure(code: "settings_terminal_apply_failed")
-        } else {
-          terminalApplicationError = nil
-        }
-      }
-      didReload?(current)
-      if !current.diagnostics.isEmpty {
-        recordFailure(code: "settings_reload_source_diagnostics")
-      }
-      return current.diagnostics.filter { $0.domain == .config }.isEmpty
-        && !(reloadTerminals && terminalApplicationPending)
     } catch {
       fail("Reload failed: \(error.localizedDescription)", code: "settings_reload_failed")
       applyAppearance()
       return false
     }
+    revision += 1
+    operationError = nil
+    let loaderOK = !current.diagnostics.contains { $0.domain == .config || $0.domain == .keymap }
+    let retrying = retryPending && terminalApplicationPending
+    let rereadGhostty = force || retrying || previous.config.ghostty != current.config.ghostty
+    if rereadGhostty { GhosttyTerminalRuntimeAdapter.invalidateResolvedConfigurationCache() }
+    applyAppearance()
+    applyFonts(rereadGhostty: rereadGhostty)
+    // The theme depends on the Ghostty config and theme files as well as on TOML, and its
+    // diagnostic is rebuilt with each reload.
+    let theme = await resolveTheme?(current)
+    if let theme { setThemeDiagnostic(theme.diagnostic) }
+    let terminalSettingChanged = ConfigurationSetting.allCases.filter {
+      $0.applyTiming == .terminalReload
+    }
+    .contains { setting in
+      setting.value(in: previous.config) != setting.value(in: current.config)
+        || previous.configSourcePresence.contains(setting.rawValue)
+          != current.configSourcePresence.contains(setting.rawValue)
+    }
+    let reloadTerminals =
+      terminalSettingChanged || force || retrying || theme?.changed == true
+    if reloadTerminals { applyToTerminals() }
+    didReload?(current)
+    if !current.diagnostics.isEmpty {
+      recordFailure(code: "settings_reload_source_diagnostics")
+    }
+    return loaderOK && !(reloadTerminals && terminalApplicationPending)
   }
 
-  func createDefault(_ file: ConfigurationTemplateFile) {
+  /// Reloads the terminals after a theme change made outside a reload pass.
+  func reloadTerminalsForTheme() { applyToTerminals() }
+
+  private func applyToTerminals() {
+    terminalSummary = applyTerminals?(current)
+    terminalApplicationPending = (terminalSummary?.failedCount ?? 0) > 0
+    if terminalApplicationPending {
+      terminalApplicationError =
+        "Saved, not applied to \(terminalSummary?.failedCount ?? 0) terminal(s). Working terminals were preserved. Reload Files to retry."
+      recordFailure(code: "settings_terminal_apply_failed")
+    } else {
+      terminalApplicationError = nil
+    }
+  }
+
+  func createDefault(_ file: ConfigurationTemplateFile) async {
     do {
       try editor.createDefaultFile(
         file, at: file == .config ? current.paths.configURL : current.paths.keymapURL)
-      reloadFiles()
+      await reloadFiles()
     } catch { fail(error.localizedDescription, code: "settings_create_failed") }
   }
 
@@ -269,19 +299,6 @@ final class AppConfigurationOwner {
     }
     FontState.shared.apply(
       FontResolver.resolve(current.config.appearance.fontPreferences, ghostty: ghosttyFontDefaults))
-  }
-
-  /// Runs after every reload: the theme depends on the Ghostty config and theme files as well as on
-  /// TOML, and the diagnostic is rebuilt with each reload.
-  private func reapplyTheme() {
-    guard let resolveTheme else { return }
-    let reloaded = revision
-    let snapshot = current
-    Task { [weak self] in
-      let summary = await resolveTheme(snapshot)
-      guard let self, self.revision == reloaded else { return }
-      self.setThemeDiagnostic(summary)
-    }
   }
 
   /// Shows why the configured theme is not in use next to the other config diagnostics.
