@@ -22,10 +22,8 @@ struct ServerActivityRecord: Codable, Sendable {
   let spanID: String?
 
   init(draft: ActivityEventDraft, metadata: Metadata) {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     id = draft.id
-    occurredAt = formatter.string(from: draft.occurredAt)
+    occurredAt = ISO8601Timestamp.string(from: draft.occurredAt)
     category = draft.category.rawValue
     eventType = draft.eventType
     severity = draft.severity.rawValue
@@ -49,14 +47,9 @@ struct ServerActivityRecord: Codable, Sendable {
       guard let value = T(rawValue: raw) else { throw ServerServiceError.invalidResponse }
       return value
     }
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    var date = formatter.date(from: occurredAt)
-    if date == nil {
-      formatter.formatOptions = [.withInternetDateTime]
-      date = formatter.date(from: occurredAt)
+    guard let date = ISO8601Timestamp.date(from: occurredAt) else {
+      throw ServerServiceError.invalidResponse
     }
-    guard let date else { throw ServerServiceError.invalidResponse }
     return try ActivityEventRecord(
       draft: ActivityEventDraft(
         id: id, occurredAt: date, category: required(category, as: ActivityEventCategory.self),

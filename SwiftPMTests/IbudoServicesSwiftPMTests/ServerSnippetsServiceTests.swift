@@ -28,6 +28,26 @@ struct ServerSnippetsServiceTests {
   }
 
   @Test
+  func recordTimestampsAcceptWholeSecondAndFractionalAndRejectGarbage() throws {
+    func record(created: String, updated: String) throws -> ServerSnippetRecord {
+      let json = """
+        {"id":"id","title":"t","body":"b","createdAt":"\(created)","updatedAt":"\(updated)"}
+        """
+      return try JSONDecoder().decode(ServerSnippetRecord.self, from: Data(json.utf8))
+    }
+
+    let snippet = try record(created: "2026-11-12T00:00:00Z", updated: "2026-11-12T00:00:00.500Z")
+      .snippet()
+    #expect(snippet.createdAt == Date(timeIntervalSince1970: 1_794_441_600))
+    #expect(snippet.updatedAt == Date(timeIntervalSince1970: 1_794_441_600.5))
+    for garbage in ["", "yesterday", "2026-11-12"] {
+      #expect(throws: ServerServiceError.invalidResponse) {
+        try record(created: "2026-11-12T00:00:00Z", updated: garbage).snippet()
+      }
+    }
+  }
+
+  @Test
   func lostMutationReplyResolvesSameReceiptWithoutReplay() async throws {
     let transport = ExchangeTransport(loseSubmitReply: true)
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))

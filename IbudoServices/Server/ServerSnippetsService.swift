@@ -161,11 +161,7 @@ struct ServerSnippetRecord: Decodable, Sendable {
 
   func snippet() throws -> Snippet {
     func date(_ value: String) throws -> Date {
-      let formatter = ISO8601DateFormatter()
-      formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-      if let date = formatter.date(from: value) { return date }
-      formatter.formatOptions = [.withInternetDateTime]
-      guard let date = formatter.date(from: value) else {
+      guard let date = ISO8601Timestamp.date(from: value) else {
         throw ServerServiceError.invalidResponse
       }
       return date
