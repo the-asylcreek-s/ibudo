@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -75,20 +76,20 @@ func TestSSHHelperRecovery(t *testing.T) {
 				return nil, nil
 			}
 			home := t.TempDir()
-			primaries, filesystems := make(chan *sshHelperProcess, 4), make(chan *sshHelperProcess, 4)
+			// Both transports launch together, so a failed primary still leaves a filesystem helper behind.
+			primaries, filesystems := make(chan *sshHelperProcess, 16), make(chan *sshHelperProcess, 16)
 			installation := sshclient.Installation{Catalog: catalog, Artifact: artifact}
-			starts := 0
+			var starts atomic.Int32
 			launch := func(ctx context.Context, command string) (*sshHelperProcess, error) {
 				transport := sshclient.Filesystem
 				if command == installation.TransportCommand(sshclient.Primary) {
 					transport = sshclient.Primary
-					starts++
-					if starts > 1 && (mode == "exhausted" || mode == "hung") {
+					if starts.Add(1) > 1 && (mode == "exhausted" || mode == "hung") {
 						return nil, errors.New("private output from failed SSH launch")
 					}
 				}
 				cmd := exec.Command(filepath.Join(root, artifact.Path), "serve", "--stdio", "--transport", string(transport))
-				if mode == "incompatible" && starts > 1 {
+				if mode == "incompatible" && starts.Load() > 1 && transport == sshclient.Primary {
 					cmd = exec.Command("/bin/sh", "-c", `IFS= read -r _ || true; printf 'private stderr\n' >&2; printf '{}\n'`)
 				}
 				cmd.Env = append(os.Environ(), "HOME="+home)
@@ -161,8 +162,8 @@ func TestSSHHelperRecovery(t *testing.T) {
 			if mode == "exhausted" || mode == "hung" {
 				wantStarts = 4
 			}
-			if unavailable.Diagnostic != "helper_unavailable" || len(unavailable.Capabilities) != 0 || starts != wantStarts {
-				t.Fatalf("terminal helper state %+v, starts=%d, want %d", unavailable, starts, wantStarts)
+			if unavailable.Diagnostic != "helper_unavailable" || len(unavailable.Capabilities) != 0 || int(starts.Load()) != wantStarts {
+				t.Fatalf("terminal helper state %+v, starts=%d, want %d", unavailable, starts.Load(), wantStarts)
 			}
 			data, err := os.ReadFile(s.host.trace.Path())
 			if err != nil {
@@ -184,7 +185,7 @@ func TestSSHHelperRecovery(t *testing.T) {
 				c.snapshot.PaneID = "pane"
 				c.startHelpers = func() {
 					defer close(retryStopped)
-					starts = 0
+					starts.Store(0)
 					s.superviseSSHHelpers(ctx, c, root, run, launch, func(context.Context) bool { return true })
 				}
 				s.mu.Unlock()

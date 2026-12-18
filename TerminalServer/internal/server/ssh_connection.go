@@ -78,6 +78,7 @@ type sshConnection struct {
 	git                                           *git.Service
 	gitSessionID                                  string
 	retiredGit                                    map[string]*git.Service
+	retiredGitOrder                               []string
 	uploads                                       map[string]*sshUploadJob
 	pastes                                        map[string]*sshPasteDirectory
 	pasteCleanupDone                              chan struct{}

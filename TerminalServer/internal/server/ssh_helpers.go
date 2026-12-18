@@ -102,6 +102,9 @@ func (s *server) failSSHHelper(c *sshConnection, h *sshHelperSession, snapshot s
 	s.publishSSHHelper(c, h, snapshot)
 }
 
+// maxRetiredSSHGit bounds the previous helper sessions whose Git receipts stay readable.
+const maxRetiredSSHGit = 2
+
 var sshHelperRetryDelays = [...]time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
 
 func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, directory string) {
@@ -126,6 +129,11 @@ func (s *server) superviseSSHHelpers(ctx context.Context, c *sshConnection, root
 	onReady := sync.OnceFunc(func() {
 		i := installation
 		go func() {
+			// Optional editor integrations never prevent the terminal or files helper from starting,
+			// so they install after ready, before the stale-helper cleanup.
+			installCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			_ = i.InstallTools(installCtx, filepath.Join(filepath.Dir(root), "tool-integrations"), run)
+			cancel()
 			cleanupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			i.Cleanup(cleanupCtx, run)
@@ -261,8 +269,6 @@ func bootstrapSSHHelper(ctx context.Context, root string, run sshclient.RunComma
 		}
 		return nil, newSSHHelperFailure("probe", "command_failed", started)
 	}
-	// Optional editor integrations never prevent the terminal or files helper from starting.
-	_ = installation.InstallTools(ctx, filepath.Join(filepath.Dir(root), "tool-integrations"), run)
 	return installation, sshHelperFailure{}
 }
 
@@ -308,14 +314,28 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 		}
 		return client, sshHelperFailure{}
 	}
-	primary, failure := start(sshclient.Primary)
-	if failure.code != "" {
-		return failure
+	// Both transports start under the helper's own context: they outlive this setup.
+	type transportStart struct {
+		client  *sshclient.Client
+		failure sshHelperFailure
 	}
-	filesystem, failure := start(sshclient.Filesystem)
-	if failure.code != "" {
-		primary.Close()
+	filesystemStarted := make(chan transportStart, 1)
+	go func() {
+		client, failure := start(sshclient.Filesystem)
+		filesystemStarted <- transportStart{client, failure}
+	}()
+	primary, failure := start(sshclient.Primary)
+	filesystemResult := <-filesystemStarted
+	filesystem := filesystemResult.client
+	switch {
+	case failure.code != "":
+		if filesystem != nil {
+			filesystem.Close()
+		}
 		return failure
+	case filesystemResult.failure.code != "":
+		primary.Close()
+		return filesystemResult.failure
 	}
 	h.mu.Lock()
 	if h.closed {
@@ -337,16 +357,27 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	h.primary, h.filesystem, h.installation = primary, files, installation
 	h.mu.Unlock()
 	configuration, _ := json.Marshal(map[string]string{"method": "control.configure_remote_cwd", "channel": channelConfiguration})
-	configureCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	response, configurationError := primary.Request(configureCtx, sshclient.ControlChannel, configuration)
-	cancel()
-	clear(configuration)
 	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: sessionID, PaneContentID: resource.TerminalID, ConnectionGeneration: resource.Generation}
 	tools := &sshToolBridge{address: address}
 	toolConfiguration, _ := json.Marshal(remoteToolsConfiguration(address, channelConfiguration, s.toolDiscovery()))
-	toolCtx, toolCancel := context.WithTimeout(ctx, 5*time.Second)
-	toolResponse, toolError := primary.Request(toolCtx, sshclient.ControlChannel, toolConfiguration)
-	toolCancel()
+	var response, toolResponse sshclient.Frame
+	var configurationError, toolError error
+	var configuring sync.WaitGroup
+	configuring.Add(2)
+	go func() {
+		defer configuring.Done()
+		configureCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		response, configurationError = primary.Request(configureCtx, sshclient.ControlChannel, configuration)
+	}()
+	go func() {
+		defer configuring.Done()
+		toolCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		toolResponse, toolError = primary.Request(toolCtx, sshclient.ControlChannel, toolConfiguration)
+	}()
+	configuring.Wait()
+	clear(configuration)
 	clear(toolConfiguration)
 	var toolConfigured struct {
 		Status string `json:"status"`
@@ -398,6 +429,13 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 			c.retiredGit = make(map[string]*git.Service)
 		}
 		c.retiredGit[c.gitSessionID] = c.git
+		c.retiredGitOrder = append(c.retiredGitOrder, c.gitSessionID)
+		// Evicted receipts answer stale_generation. Their transport was closed with their helper
+		// session and the service only holds timers that expire on their own.
+		for len(c.retiredGitOrder) > maxRetiredSSHGit {
+			delete(c.retiredGit, c.retiredGitOrder[0])
+			c.retiredGitOrder = c.retiredGitOrder[1:]
+		}
 	}
 	c.git = git.NewRemote(remoteGit)
 	if s.host != nil {
