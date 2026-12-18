@@ -140,8 +140,15 @@ final class LocalServerQueryFilter: @unchecked Sendable {
     let final = bytes[bytes.count - 1]
     guard bytes.count >= 4, bytes[1] == 0x5b, bytes[2] == 0x3f, final == 0x68 || final == 0x6c
     else { return nil }
-    let parameters = bytes[3..<(bytes.count - 1)].split(
-      separator: 0x3b, omittingEmptySubsequences: false)
+    let content = bytes[3..<(bytes.count - 1)]
+    // Cursor and synchronized-output toggles arrive every frame; leave them without allocating.
+    guard content.count >= 4,
+      (content.startIndex...(content.endIndex - 4)).contains(where: {
+        content[$0] == 0x32 && content[$0 + 1] == 0x30 && content[$0 + 2] == 0x33
+          && content[$0 + 3] == 0x31
+      })
+    else { return nil }
+    let parameters = content.split(separator: 0x3b, omittingEmptySubsequences: false)
     func isColorScheme(_ parameter: Slice<UnsafeBufferPointer<UInt8>>) -> Bool {
       guard !parameter.isEmpty, parameter.allSatisfy({ (0x30...0x39).contains($0) }) else {
         return false

@@ -23,14 +23,13 @@ struct TerminalConfigRuntimeBridge {
 
   func ownerPolicy(
     configuration: ConfigurationBootstrapResult?,
-    whenLastPaneExits: TerminalLastPaneExitPolicy? = nil,
     controlSocketPath: String? = nil
   ) throws -> TerminalOwnerLaunchPolicy {
     let effective = resolve(configuration: configuration)
     guard
       let policy = GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
         for: effective,
-        whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default,
+        whenLastPaneExits: configuration?.config.terminal.whenLastPaneExits ?? .default,
         newPanePosition: configuration?.config.terminal.newPanePosition ?? .default,
         newTabPosition: configuration?.config.terminal.newTabPosition ?? .default,
         nvimDiscovery: configuration?.config.terminal.nvimDiscovery ?? true,
@@ -68,14 +67,11 @@ struct TerminalConfigRuntimeBridge {
 
   func publishOwnerPolicy(
     configuration: ConfigurationBootstrapResult?,
-    whenLastPaneExits: TerminalLastPaneExitPolicy? = nil,
     controlSocketPath: String? = nil,
     unlessEqualTo last: Data? = nil,
     to service: ServerSessionService
   ) async throws -> Data {
-    let policy = try ownerPolicy(
-      configuration: configuration, whenLastPaneExits: whenLastPaneExits,
-      controlSocketPath: controlSocketPath)
+    let policy = try ownerPolicy(configuration: configuration, controlSocketPath: controlSocketPath)
     let encoded = try Self.encode(policy)
     guard encoded != last else { return encoded }
     let _: ServerServiceResult<PolicyReceipt> = try await service.client.execute(

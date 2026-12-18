@@ -138,7 +138,9 @@ Shortcut configuration:
     "bindings": {
       "cmd-d": "pane.split_right",
       "cmd-shift-d": "pane.split_down",
-      "cmd-w": "pane.close"
+      "cmd-w": "pane.close",
+      // Clearing is the shell's job: send the key it already binds to clear-screen.
+      "cmd-k": ["input.send_key", { "key": "ctrl-l" }]
     }
   },
   {

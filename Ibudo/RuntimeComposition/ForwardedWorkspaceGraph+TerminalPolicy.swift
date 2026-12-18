@@ -18,11 +18,10 @@ extension ForwardedWorkspaceGraph {
           try Task.checkCancellation()
           backoff.reset()
           self?.ownerLastPaneExit = current.info.whenLastPaneExits ?? .default
-          var cursor = current.cursor
+          let cursor = current.cursor
           while !Task.isCancelled {
             let next = try await client.waitForChanges(after: cursor, domains: [.terminalPolicy])
             if next != cursor { break }
-            cursor = next
           }
         } catch {
           if Task.isCancelled { return }

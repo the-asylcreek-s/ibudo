@@ -440,7 +440,7 @@ func (e *Emulator) ApplyAppearance(a *Appearance) error {
 		return nil
 	}
 	color := func(value string) C.GhosttyColorRgb {
-		rgb, _ := appearanceRGB(value) // Validated before the server starts.
+		rgb, _ := appearanceRGB(value) // The attach and appearance ops validate it first.
 		return C.GhosttyColorRgb{r: C.uint8_t(rgb[0]), g: C.uint8_t(rgb[1]), b: C.uint8_t(rgb[2])}
 	}
 	set := func(option C.GhosttyTerminalOption, value unsafe.Pointer) error {
