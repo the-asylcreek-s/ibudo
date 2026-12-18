@@ -12,7 +12,7 @@ final class SettingsFieldDraft {
   var error: String?
   var dirty = false
   var removesOverride = false
-  private var saving = false
+  private(set) var saving = false
   init(text: String) { self.text = text }
 
   func commit(_ setting: ConfigurationSetting, configuration: AppConfigurationOwner) async -> Bool {
@@ -48,7 +48,7 @@ struct SettingsFieldView: View {
         if field.error != nil {
           Button {
             Task {
-              await configuration.reloadFiles(forceTerminalReload: true)
+              await configuration.reloadFiles()
               do {
                 field.expected = try configuration.source()
                 commit()
@@ -319,7 +319,8 @@ struct SettingsFieldView: View {
   }
 
   private func commit() {
-    guard field.dirty else { return }
+    // Enter then focus loss commits twice; the running save covers the second.
+    guard field.dirty, !field.saving else { return }
     guard field.expected != nil else {
       configuration.cancelPreview()
       return
