@@ -152,14 +152,14 @@ final class SettingsConfigurationTests: XCTestCase {
   }
 
   func testRestartMarkerClearsWhenStartupValueRestored() async throws {
-    try await assertAsync(true, await owner.save(.leaderTimeout, value: "1400", expected: try owner.source()))
-    XCTAssertTrue(owner.isPendingRestart(.leaderTimeout))
+    try await assertAsync(true, await owner.save(.githubCacheTTL, value: "45", expected: try owner.source()))
+    XCTAssertTrue(owner.isPendingRestart(.githubCacheTTL))
     let restored = await owner.save(
-      .leaderTimeout,
-      value: ConfigurationSetting.leaderTimeout.value(in: owner.startup.config),
+      .githubCacheTTL,
+      value: ConfigurationSetting.githubCacheTTL.value(in: owner.startup.config),
       expected: try owner.source())
     XCTAssertTrue(restored)
-    XCTAssertFalse(owner.isPendingRestart(.leaderTimeout))
+    XCTAssertFalse(owner.isPendingRestart(.githubCacheTTL))
   }
 
   func testDownloadsDirectoryAppliesLiveClearsToAskAndRejectsRelativePaths() async throws {
@@ -209,7 +209,7 @@ final class SettingsConfigurationTests: XCTestCase {
   func testPaletteNumberHintDelaySavesAndRejectsNegativeValues() async throws {
     try await assertAsync(true, await owner.save(.paletteNumberHintDelay, value: "0", expected: try owner.source()))
     XCTAssertEqual(owner.current.config.keymap.paletteNumberHintDelayMilliseconds, 0)
-    XCTAssertTrue(owner.isPendingRestart(.paletteNumberHintDelay))
+    XCTAssertFalse(owner.isPendingRestart(.paletteNumberHintDelay))
     try await assertAsync(false, await owner.save(.paletteNumberHintDelay, value: "-1", expected: try owner.source()))
     XCTAssertEqual(owner.current.config.keymap.paletteNumberHintDelayMilliseconds, 0)
   }

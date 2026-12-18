@@ -297,7 +297,7 @@ extension CommandRoutingLaunchBootstrap {
       actionSource = ActionRootSearchSource(
         registry: inputs.registry,
         shortcut: Self.shortcutLookup(
-          from: trace.commandRoutingRuntime.shortcutMap
+          from: trace.commandRoutingRuntime.shortcutState
         ),
         availability: { request, context in
           trace.commandRoutingRuntime.dispatcher.availability(
@@ -640,10 +640,11 @@ extension CommandRoutingLaunchBootstrap {
     }
 
     private static func shortcutLookup(
-      from map: EffectiveShortcutMap
+      from state: ShortcutRuntimeState
     ) -> @Sendable (ActionRequest) -> ShortcutDisplay? {
       { request in
-        map.primaryBinding(for: request).map {
+        let map = state.shortcutMap
+        return map.primaryBinding(for: request).map {
           ShortcutDisplay(binding: $0, leader: map.configuredLeader)
         }
       }

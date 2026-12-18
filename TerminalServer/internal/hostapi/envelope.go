@@ -18,6 +18,8 @@ const (
 	DomainActivity       Domain = "activity"
 	DomainGitHub         Domain = "github"
 	DomainStorage        Domain = "storage"
+	// DomainTerminalPolicy wakes viewers when the owner publishes a new terminal policy.
+	DomainTerminalPolicy Domain = "terminalPolicy"
 	// DomainTools is announced through Info.ChangeDomains. It has its own counter, not the host
 	// revision: a tool context update must not advance the cursor every other waiter holds.
 	DomainTools Domain = "tools"

@@ -613,6 +613,7 @@ targets:
           - RuntimeLaunchBootstrapBrowserTests+Actions.swift
           - RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
           - RuntimeLaunchBootstrapBrowserTests+GitHub.swift
+          - RuntimeLaunchBootstrapBrowserTests+LiveSettings.swift
           - RuntimeLaunchBootstrapBrowserTests+Renderer.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests+LoadLifecycle.swift
@@ -714,6 +715,7 @@ targets:
           - ForwardedPaneOwnershipTests+OwnerService.swift
           - ForwardedPaneOwnershipTests+SessionStream.swift
           - ForwardedPaneOwnershipTests+TitleOrder.swift
+          - ForwardedPaneOwnershipTests+TerminalPolicy.swift
           - ForwardedPaneAttentionTests.swift
           - PaneAttentionRevealTests.swift
           - PaneAlertCoordinatorTests.swift
@@ -982,6 +984,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Actions.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+GitHub.swift
+      - IbudoTests/RuntimeLaunchBootstrapBrowserTests+LiveSettings.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Renderer.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/ApplicationQuitConfirmationTests.swift
@@ -1176,6 +1179,7 @@ targets:
       - IbudoTests/ForwardedPaneOwnershipTests+OwnerService.swift
       - IbudoTests/ForwardedPaneOwnershipTests+SessionStream.swift
       - IbudoTests/ForwardedPaneOwnershipTests+TitleOrder.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+TerminalPolicy.swift
       - IbudoTests/ForwardedPaneAttentionTests.swift
       - IbudoTests/PaneAttentionRevealTests.swift
       - IbudoTests/PaneAlertCoordinatorTests.swift

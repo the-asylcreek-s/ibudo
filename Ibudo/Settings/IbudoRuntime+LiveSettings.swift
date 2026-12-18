@@ -1,0 +1,23 @@
+import Foundation
+import IbudoAppShell
+import IbudoStorage
+
+extension IbudoRuntime {
+  /// Applies keymap, leader and palette hint settings after each config reload. Chains the
+  /// owner's existing `didReload` hooks; never replaces them.
+  func installLiveSettingsHook(on owner: AppConfigurationOwner) {
+    var appliedHintDelay = owner.current.config.keymap.paletteNumberHintDelayMilliseconds
+    let previous = owner.didReload
+    owner.didReload = { [weak self] configuration in
+      previous?(configuration)
+      guard let self else { return }
+      CommandRoutingLaunchBootstrap.reloadKeymap(
+        commandRoutingRuntime, configuration: configuration)
+      let delay = configuration.config.keymap.paletteNumberHintDelayMilliseconds
+      if delay != appliedHintDelay {
+        appliedHintDelay = delay
+        CommandPaletteNumberHints.configureShared(delayMilliseconds: delay)
+      }
+    }
+  }
+}

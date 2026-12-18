@@ -224,8 +224,6 @@ final class IbudoAppLaunch {
         }
       }
       if let owner = runtime?.settingsConfiguration {
-        // Exit behavior is a restart setting. Publish the same effective value the local router uses.
-        let exitPolicy = owner.startup.config.terminal.whenLastPaneExits
         var pendingPublication: Task<Void, Never>?
         // One serialized chain, so a later publication never lands before an earlier one.
         let publish: (ConfigurationBootstrapResult) -> Void = { [lifecycleRecorder] configuration in
@@ -234,7 +232,7 @@ final class IbudoAppLaunch {
             await previous?.value
             do {
               lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
-                configuration: configuration, whenLastPaneExits: exitPolicy,
+                configuration: configuration,
                 controlSocketPath: controlSocketPath, unlessEqualTo: lastPublished, to: service)
             } catch {
               lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))

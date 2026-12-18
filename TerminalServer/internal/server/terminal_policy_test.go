@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
 )
@@ -70,6 +71,45 @@ func TestTerminalPolicyOwnerPublication(t *testing.T) {
 	response := h.execute(peer, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
 	if strings.Contains(string(response.Result), "POLICY_MARKER") {
 		t.Fatal("server.info exposed the configured environment")
+	}
+}
+
+func TestTerminalPolicySetWakesPolicyWaiters(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	set := func(ctx context.Context) hostapi.Response {
+		return h.execute(ctx, hostapi.Request{Version: 1, ID: "publish", Identity: &h.identity, Method: "terminal.policy.set",
+			Payload: json.RawMessage(`{"version":1,"whenLastPaneExits":"close_workspace_tab"}`)})
+	}
+
+	info := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+	var advertised hostapi.Info
+	if err := json.Unmarshal(info.Result, &advertised); err != nil ||
+		!slices.Contains(advertised.ChangeDomains, string(hostapi.DomainTerminalPolicy)) {
+		t.Fatalf("server.info did not advertise the terminalPolicy domain: %s (%v)", info.Result, err)
+	}
+
+	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["terminalPolicy"]}`)
+	awaitWait()
+	if response := set(owner); response.Error != nil {
+		t.Fatal(response.Error)
+	}
+	requireHostWaitRevision(t, <-reply, 1)
+
+	// A refused forwarded-peer publication changes nothing, so a wait past the owner's revision stays parked.
+	awaitWait, reply = startHostWait(t, h, `{"after":1,"domains":["terminalPolicy"]}`)
+	awaitWait()
+	if response := set(context.Background()); response.Error == nil || response.Error.Code != "local_owner_required" {
+		t.Fatalf("forwarded publication response: %+v", response.Error)
+	}
+	select {
+	case r := <-reply:
+		t.Fatalf("a refused publication woke the wait: %+v", r)
+	case <-time.After(50 * time.Millisecond):
 	}
 }
 

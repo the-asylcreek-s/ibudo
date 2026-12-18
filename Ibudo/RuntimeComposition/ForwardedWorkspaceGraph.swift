@@ -76,7 +76,15 @@ final class ForwardedWorkspaceGraph {
   let terminalBootstrap: TerminalRuntimeBootstrap
   let sessionWriter: ServerSessionPersistence
   private let browserWebViewFactory: any BrowserWebViewFactory
-  private let browserSearchEngine: BrowserSearchEngine
+  /// The owner's `terminal.when_last_pane_exits`, kept current by `observeOwnerTerminalPolicy`.
+  var ownerLastPaneExit: TerminalLastPaneExitPolicy
+  var terminalPolicyObservation: Task<Void, Never>?
+  private let launchBrowserSettings: IbudoConfig.Browser
+  private let configurationProvider: (() -> ConfigurationBootstrapResult?)?
+  /// The viewer's own browser settings, read per use so a config reload applies at once.
+  var browserSettings: IbudoConfig.Browser {
+    configurationProvider?()?.config.browser ?? launchBrowserSettings
+  }
   private let focus = PaneKeyboardFocusState()
   private(set) var focusRevision: UInt64 = 0
   let trace: RuntimeTraceRecorder
@@ -104,7 +112,8 @@ final class ForwardedWorkspaceGraph {
   private(set) lazy var browser = BrowserRuntimeComposition.makeAssembly(
     inputs: .init(
       webViewFactory: browserWebViewFactory, profileDataStoreProvider: .init(),
-      searchEngine: browserSearchEngine, addressFocusRegistry: .init(),
+      searchEngine: { [weak self] in self?.browserSettings.defaultSearchEngine ?? .default },
+      addressFocusRegistry: .init(),
       pasteboardCopyResult: pasteboard.textWriter(),
       externalOpenURL: { NSWorkspace.shared.open($0) }, runtimeFocusSuppressionOverride: nil,
       focusRetryScheduler: BrowserFocusDispatchRetryScheduler()),
@@ -228,7 +237,9 @@ final class ForwardedWorkspaceGraph {
     self.trace = trace
     self.onReconnect = onReconnect
     self.browserWebViewFactory = browserWebViewFactory
-    browserSearchEngine = configuration?.config.browser.defaultSearchEngine ?? .default
+    launchBrowserSettings = (configuration?.config ?? .defaults).browser
+    ownerLastPaneExit = handshake.info.whenLastPaneExits ?? .default
+    self.configurationProvider = configurationProvider
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
     terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
     terminalBootstrap = TerminalRuntimeBootstrap(
@@ -257,6 +268,7 @@ final class ForwardedWorkspaceGraph {
     actionRegistry = try ActionRegistry(descriptors: [])
     actionRegistry = try CommandRoutingLaunchBootstrap.makeForwardedRegistry(for: self, trace: trace)
     bindManagedSSH()
+    observeOwnerTerminalPolicy()
     bindForwardedPasteLoading()
     terminalRuntimeRegistry.bindForwardedPaste(
       client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
@@ -615,6 +627,8 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
+    terminalPolicyObservation?.cancel()
+    terminalPolicyObservation = nil
     sessionWriter.viewState?.retire()
     observeComposerSelection()
     terminalMetadata.stopObservingNotifications()

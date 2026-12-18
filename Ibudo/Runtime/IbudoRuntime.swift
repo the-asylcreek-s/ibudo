@@ -214,8 +214,8 @@ final class IbudoRuntime {
     executorReference: gitHubWorkflowExecutorReference,
     browserHandoff: { [unowned self] in
       GitHubBrowserHandoff(
-        destination: self.configuration?.config.browser.pullRequestOpenDestination
-          ?? .systemBrowser,
+        destination: (self.settingsConfiguration?.current ?? self.configuration)?.config.browser
+          .pullRequestOpenDestination ?? .systemBrowser,
         externalOpen: self.browserExternalURLOpener.open,
         embeddedOpen: { [unowned self] url, workspaceTabID in
           self.actionDispatcher.dispatch(
@@ -347,7 +347,6 @@ final class IbudoRuntime {
     browserRuntimeStore: BrowserRuntimeStore,
     browserExternalURLOpener: BrowserExternalURLOpener,
     browserPasteboardCopyResult: @escaping @Sendable (String) -> Bool,
-    browserSearchEngine: BrowserSearchEngine,
     diffRendererRuntimeStore: DiffRendererRuntimeStore,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory?,
     diffPaneRuntimeDependencies: DiffPaneRuntimeDependencies,
