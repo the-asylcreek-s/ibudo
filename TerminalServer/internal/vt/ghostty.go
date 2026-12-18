@@ -7,7 +7,8 @@ package vt
 // terminal_ctx is the terminal's userdata: the reply PTY and the Go handle of its Emulator.
 // The dirty flags are set by the title, working directory and reset callbacks, so a flood of
 // output costs no string copies until the program actually changes one of them.
-typedef struct { int fd; uintptr_t handle; int async_replies; int title_dirty; int pwd_dirty; } terminal_ctx;
+// dark is the scheme CSI ? 996 n reports, derived from the background colour.
+typedef struct { int fd; uintptr_t handle; int async_replies; int title_dirty; int pwd_dirty; int dark; } terminal_ctx;
 extern void goProgramStatus(uintptr_t handle, GhosttyTerminalProgramStatus *report);
 extern void goPromptStart(uintptr_t handle);
 extern void goReply(uintptr_t handle, uint8_t *data, size_t len);
@@ -18,6 +19,23 @@ static void reply(GhosttyTerminal t, void *ctx, const uint8_t *data, size_t len)
     int fd = c->fd;
     // The PTY is the sole reply destination, even while no viewer is attached.
     while (len) { ssize_t n = write(fd, data, len); if (n <= 0) break; data += n; len -= n; }
+}
+static GhosttyColorScheme current_scheme(terminal_ctx *c) {
+    return c->dark ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT;
+}
+static bool color_scheme(GhosttyTerminal t, void *ctx, GhosttyColorScheme *out) {
+    *out = current_scheme((terminal_ctx *)ctx);
+    return true;
+}
+// Mode 2031 gates unsolicited reports; returns 1 when one was queued.
+static int report_color_scheme(GhosttyTerminal t, terminal_ctx *c) {
+    GhosttyTerminalModeConfig mode = {.mode = GHOSTTY_MODE_REPORT_COLOR_SCHEME};
+    if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_MODE, &mode) != GHOSTTY_SUCCESS || !mode.value) return 0;
+    uint8_t buf[16];
+    size_t len = 0;
+    if (ghostty_color_scheme_report_encode(current_scheme(c), buf, sizeof buf, &len) != GHOSTTY_SUCCESS) return -1;
+    reply(t, c, buf, len);
+    return 1;
 }
 static void title_changed(GhosttyTerminal t, void *ctx) { ((terminal_ctx *)ctx)->title_dirty = 1; }
 static void pwd_changed(GhosttyTerminal t, void *ctx) { ((terminal_ctx *)ctx)->pwd_dirty = 1; }
@@ -80,6 +98,7 @@ static GhosttyTerminal new_terminal(int cols, int rows, terminal_ctx *ctx, size_
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, semantic_prompt);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SIZE, query_size);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ, deny_clipboard_read);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, color_scheme);
     // Match the native lab renderer's configured defaults in canonical state.
     GhosttyColorRgb foreground = {0xe6, 0xe9, 0xef};
     GhosttyColorRgb background = {0x14, 0x18, 0x20};
@@ -240,6 +259,7 @@ func NewWithScrollback(cols, rows, fd int, scrollbackLimit uint64, scrollbackLim
 		return nil, fmt.Errorf("Ghostty context allocation failed")
 	}
 	ctx.fd = C.int(fd)
+	ctx.dark = 1 // The default background is dark.
 	t := C.new_terminal(C.int(cols), C.int(rows), ctx, C.size_t(scrollbackLimit), lines)
 	if t == nil {
 		C.free(unsafe.Pointer(ctx))
@@ -437,6 +457,12 @@ func (e *Emulator) ApplyAppearance(a *Appearance) error {
 		if err := set(option, unsafe.Pointer(&value)); err != nil {
 			return err
 		}
+		if key == "background" {
+			e.ctx.dark = 0
+			if C.ghostty_color_perceived_luminance(&value) <= 0.5 {
+				e.ctx.dark = 1
+			}
+		}
 	}
 	var cursorPointer unsafe.Pointer
 	if rgb, err := appearanceRGB(a.Colors["cursor-color"]); err == nil {
@@ -464,6 +490,15 @@ func (e *Emulator) ApplyAppearance(a *Appearance) error {
 	}
 	blink := C.bool(a.CursorBlink)
 	return set(C.GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, unsafe.Pointer(&blink))
+}
+
+// ReportColorScheme tells the program the scheme from the last ApplyAppearance when it set
+// mode 2031. Call it after the colours are applied, because programs re-query them on the report.
+func (e *Emulator) ReportColorScheme() error {
+	if C.report_color_scheme(e.terminal, e.ctx) < 0 {
+		return errors.New("Ghostty color scheme report failed")
+	}
+	return nil
 }
 
 // activeText is used by parser roundtrip checks, independently of VT extras.
