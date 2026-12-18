@@ -50,7 +50,7 @@ public struct SSHCredentialProfileEditorView: View {
       SecureField(purpose.fieldLabel, text: text)
         .textFieldStyle(.roundedBorder)
         .privacySensitive()
-        .pointerStyle(disabledPointer ? Self.operationNotAllowedPointerStyle : nil)
+        .pointerStyle(disabledPointer ? .operationNotAllowed : nil)
         .accessibilityLabel(purpose.fieldLabel)
         .accessibilityValue(text.wrappedValue.isEmpty ? "Empty" : "Entered")
       if let validationMessage = presentation.validationMessage {
@@ -65,8 +65,11 @@ public struct SSHCredentialProfileEditorView: View {
       }
     }
   }
+}
 
-  private static var operationNotAllowedPointerStyle: PointerStyle {
+extension PointerStyle {
+  /// AppKit's "not allowed" cursor, which SwiftUI has no built-in style for.
+  static var operationNotAllowed: PointerStyle {
     let cursor = NSCursor.operationNotAllowed
     let imageSize = cursor.image.size
     let hotSpot = UnitPoint(

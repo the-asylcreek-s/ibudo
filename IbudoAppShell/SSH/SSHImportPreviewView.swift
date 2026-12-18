@@ -64,6 +64,10 @@ public struct SSHImportPreviewView: View {
             ForEach(Self.groups(state.preview?.aliases ?? []), id: \.sourceFile) { group in
               fileGroup(group)
             }
+            Text("Shows each Host block's own settings. Host * and Match blocks still apply when ssh connects.")
+              .font(AppChromeStyle.bodyFont(size: 11))
+              .foregroundStyle(IbudoTheme.tertiaryText)
+              .padding(.horizontal, 4)
           }
         }
       }
@@ -129,11 +133,10 @@ public struct SSHImportPreviewView: View {
       .padding(.horizontal, 4)
 
       VStack(spacing: 0) {
-        ForEach(Array(group.aliases.enumerated()), id: \.offset) { index, alias in
+        columnHeader
+        ForEach(Array(group.aliases.enumerated()), id: \.offset) { _, alias in
           aliasRow(alias)
-            .overlay(alignment: .top) {
-              if index > 0 { SeparatorLine(axis: .horizontal) }
-            }
+            .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
         }
       }
       .background(AppChromeStyle.regionSunkenFill, in: RoundedRectangle(cornerRadius: 10))
@@ -141,33 +144,89 @@ public struct SSHImportPreviewView: View {
     }
   }
 
-  private func aliasRow(_ alias: SSHImportAlias) -> some View {
+  private enum Column {
+    static let checkbox: CGFloat = 16
+    static let alias: CGFloat = 120
+    static let key: CGFloat = 120
+    static let line: CGFloat = 36
+  }
+
+  private var columnHeader: some View {
     HStack(spacing: 10) {
-      Toggle(
-        isOn: Binding(
-          get: { state.selectedAliases.contains(alias.alias) },
-          set: { state.setSelected(alias.alias, $0) }
-        )
-      ) {
-        Text(alias.alias)
-          .foregroundStyle(alias.alreadyImported ? IbudoTheme.secondaryText : IbudoTheme.foreground)
-          .lineLimit(1)
-      }
-      .disabled(alias.alreadyImported)
-      Spacer(minLength: 8)
-      if alias.alreadyImported {
-        Text("Imported")
-          .font(AppChromeStyle.bodyFont(size: 10))
-          .foregroundStyle(IbudoTheme.secondaryText)
-          .padding(.horizontal, 7)
-          .padding(.vertical, 2)
-          .background(AppChromeStyle.chipFill, in: Capsule())
-      }
-      Text(":\(alias.line)")
-        .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(IbudoTheme.tertiaryText)
+      Color.clear.frame(width: Column.checkbox, height: 1)
+      Text("ALIAS").frame(width: Column.alias, alignment: .leading)
+      Text("DESTINATION").frame(maxWidth: .infinity, alignment: .leading)
+      Text("KEY / VIA").frame(width: Column.key, alignment: .leading)
+      Text("LINE").frame(width: Column.line, alignment: .trailing)
     }
+    .font(AppChromeStyle.bodyFont(size: 10))
+    .foregroundStyle(IbudoTheme.tertiaryText)
+    .padding(.horizontal, 12)
+    .padding(.vertical, 6)
+  }
+
+  private func aliasRow(_ alias: SSHImportAlias) -> some View {
+    let isSelected = Binding(
+      get: { state.selectedAliases.contains(alias.alias) },
+      set: { state.setSelected(alias.alias, $0) }
+    )
+    let destination = Self.destination(alias)
+    let keyOrJump = Self.keyOrJump(alias)
+    return HStack(spacing: 10) {
+      Group {
+        if alias.alreadyImported {
+          // Mixed sources draw the dash checkbox, which marks the host as already imported.
+          Toggle(sources: [Binding.constant(true), .constant(false)], isOn: \.self) { Text(alias.alias) }
+            .disabled(true)
+            .help("Already imported")
+            .accessibilityValue("Imported")
+        } else {
+          Toggle(isOn: isSelected) { Text(alias.alias) }
+        }
+      }
+      .labelsHidden()
+      .frame(width: Column.checkbox)
+      .pointerStyle(alias.alreadyImported ? .operationNotAllowed : nil)
+      Text(alias.alias)
+        .foregroundStyle(alias.alreadyImported ? IbudoTheme.secondaryText : IbudoTheme.foreground)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .frame(width: Column.alias, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { if !alias.alreadyImported { isSelected.wrappedValue.toggle() } }
+      Text(destination ?? "—")
+        .foregroundStyle(destination == nil ? IbudoTheme.tertiaryText : IbudoTheme.secondaryText)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Text(keyOrJump ?? "—")
+        .foregroundStyle(keyOrJump == nil ? IbudoTheme.tertiaryText : IbudoTheme.secondaryText)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .frame(width: Column.key, alignment: .leading)
+      Text(":\(alias.line)")
+        .foregroundStyle(IbudoTheme.tertiaryText)
+        .frame(width: Column.line, alignment: .trailing)
+    }
+    .font(AppChromeStyle.bodyFont(size: 11))
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
+  }
+
+  /// `user@host:port` from the alias's own Host block, or nil when it sets none of them.
+  private static func destination(_ alias: SSHImportAlias) -> String? {
+    guard alias.hostName != nil || alias.user != nil || alias.port != nil else { return nil }
+    let user = alias.user.map { "\($0)@" } ?? ""
+    let port = alias.port.map { ":\($0)" } ?? ""
+    return user + (alias.hostName ?? alias.alias) + port
+  }
+
+  private static func keyOrJump(_ alias: SSHImportAlias) -> String? {
+    // `none` turns either setting off.
+    func value(_ setting: String?) -> String? {
+      setting?.caseInsensitiveCompare("none") == .orderedSame ? nil : setting
+    }
+    if let jump = value(alias.proxyJump) { return "via \(jump)" }
+    return value(alias.identityFile).map { ($0 as NSString).lastPathComponent }
   }
 }

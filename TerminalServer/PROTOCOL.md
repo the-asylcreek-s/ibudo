@@ -422,7 +422,10 @@ left out. A missing `~/.ssh/config` is an empty list. `rootFailure` is omitted o
 success; otherwise it is `unreadable_root`, `invalid_root` or
 `resource_limit_exceeded` (also returned for more than 1024 aliases) and
 `aliases` is empty. `alreadyImported` is true when a saved profile has the alias
-as its address or host selector, compared case-insensitively. The completed
+as its address or host selector, compared case-insensitively. Optional
+`hostName`, `user`, `port`, `identityFile` and `proxyJump` hold the first value
+from the alias's own `Host` blocks, for display only; `Host *` and `Match`
+blocks are not applied. The completed
 preview exchange's `id` is the `previewID`.
 `ssh.import.commit` takes `{"previewID","aliases":["web1","db"]}`. Every alias
 must come from that retained preview, not be `alreadyImported`, and appear once

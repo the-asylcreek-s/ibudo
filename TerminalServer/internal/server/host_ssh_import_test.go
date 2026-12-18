@@ -100,7 +100,7 @@ func TestSSHImportCommitUsesRetainedOwnerPreview(t *testing.T) {
 	t.Parallel()
 	h, path := importHost(t, "Host accepted\n  User owner\nHost other\n")
 	previewID, preview := importPreview(t, h)
-	want := []sshprofile.ImportAlias{{Alias: "accepted", SourceFile: path, Line: 1}, {Alias: "other", SourceFile: path, Line: 3}}
+	want := []sshprofile.ImportAlias{{Alias: "accepted", SourceFile: path, Line: 1, User: "owner"}, {Alias: "other", SourceFile: path, Line: 3}}
 	if !slices.Equal(preview.Aliases, want) || preview.RootFailure != "" {
 		t.Fatalf("bad preview %+v", preview)
 	}

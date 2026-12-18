@@ -155,7 +155,8 @@ struct SSHProfileContractSwiftPMTests {
   func importPreviewDecodesAliasContract() throws {
     let json = """
       {"aliases":[
-        {"alias":"web1","sourceFile":"/Users/x/.ssh/config","line":12,"alreadyImported":false},
+        {"alias":"web1","sourceFile":"/Users/x/.ssh/config","line":12,"alreadyImported":false,
+         "hostName":"10.0.0.1","user":"asyl","port":"2222","identityFile":"~/.ssh/one","proxyJump":"bastion"},
         {"alias":"db","sourceFile":"/Users/x/.ssh/extra","line":3,"alreadyImported":true}],
        "rootFailure":"resource_limit_exceeded"}
       """.data(using: .utf8)!
@@ -163,6 +164,10 @@ struct SSHProfileContractSwiftPMTests {
 
     #expect(preview.aliases.map(\.alias) == ["web1", "db"])
     #expect(preview.aliases[0].line == 12)
+    #expect(preview.aliases[0] == SSHImportAlias(
+      alias: "web1", sourceFile: "/Users/x/.ssh/config", line: 12, alreadyImported: false, hostName: "10.0.0.1",
+      user: "asyl", port: "2222", identityFile: "~/.ssh/one", proxyJump: "bastion"))
+    #expect(preview.aliases[1].hostName == nil)
     #expect(preview.newAliases == ["web1"])
     #expect(preview.rootFailure == .resourceLimitExceeded)
 

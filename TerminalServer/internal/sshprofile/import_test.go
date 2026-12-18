@@ -30,6 +30,10 @@ Include $HOME/skipped
 
 Host web1 WEB1
   HostName 10.0.0.1
+  User=asyl
+  Port 2222
+  IdentityFile ~/.ssh/one
+  IdentityFile ~/.ssh/two
 Host coder.* *.coder
   ProxyCommand coder ssh --stdio %h
 Match host db*
@@ -43,6 +47,7 @@ Host *
   Include star.conf
 Host !bad good
 Host Web1
+  User later
 `)
 	writeImportFile(t, filepath.Join(ssh, "conf.d", "10-a.conf"), "Host nested\n  Include deeper.conf\n")
 	writeImportFile(t, filepath.Join(ssh, "deeper.conf"), "Host deep\n")
@@ -56,13 +61,13 @@ Host Web1
 	}
 	root := filepath.Join(ssh, "config")
 	want := []ImportAlias{
-		{"nested", filepath.Join(ssh, "conf.d", "10-a.conf"), 1, false},
-		{"extra", filepath.Join(ssh, "extra.conf"), 1, false},
-		{"web1", root, 5, false},
-		{"db", root, 13, true},
-		{"ci", root, 13, false},
-		{"star", filepath.Join(ssh, "star.conf"), 1, false},
-		{"good", root, 18, false},
+		{Alias: "nested", SourceFile: filepath.Join(ssh, "conf.d", "10-a.conf"), Line: 1},
+		{Alias: "extra", SourceFile: filepath.Join(ssh, "extra.conf"), Line: 1},
+		{Alias: "web1", SourceFile: root, Line: 5, HostName: "10.0.0.1", User: "asyl", Port: "2222", IdentityFile: "~/.ssh/one"},
+		{Alias: "db", SourceFile: root, Line: 17, AlreadyImported: true, ProxyJump: "web1"},
+		{Alias: "ci", SourceFile: root, Line: 17, ProxyJump: "web1"},
+		{Alias: "star", SourceFile: filepath.Join(ssh, "star.conf"), Line: 1},
+		{Alias: "good", SourceFile: root, Line: 22},
 	}
 	if !reflect.DeepEqual(preview.Aliases, want) {
 		t.Fatalf("aliases\n got %+v\nwant %+v", preview.Aliases, want)

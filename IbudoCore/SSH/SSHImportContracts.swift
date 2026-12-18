@@ -12,12 +12,26 @@ public struct SSHImportAlias: Sendable, Codable, Equatable {
   public let sourceFile: String
   public let line: Int
   public let alreadyImported: Bool
+  /// Settings from the alias's own `Host` blocks, for display only. `Host *` and `Match` blocks are not applied.
+  public let hostName: String?
+  public let user: String?
+  public let port: String?
+  public let identityFile: String?
+  public let proxyJump: String?
 
-  public init(alias: String, sourceFile: String, line: Int, alreadyImported: Bool) {
+  public init(
+    alias: String, sourceFile: String, line: Int, alreadyImported: Bool, hostName: String? = nil,
+    user: String? = nil, port: String? = nil, identityFile: String? = nil, proxyJump: String? = nil
+  ) {
     self.alias = alias
     self.sourceFile = sourceFile
     self.line = line
     self.alreadyImported = alreadyImported
+    self.hostName = hostName
+    self.user = user
+    self.port = port
+    self.identityFile = identityFile
+    self.proxyJump = proxyJump
   }
 }
 
