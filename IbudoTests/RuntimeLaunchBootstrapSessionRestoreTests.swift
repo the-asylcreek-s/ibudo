@@ -151,8 +151,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
               "PATH": "/custom",
               "SECRET_TOKEN": "raw-secret",
               "SHELL": "/bin/zsh",
-            ],
-            terminalProfileID: "profile-restored"
+            ]
           ),
           sanitizedEnvironmentOverrides: [
             "CUSTOM_VALUE": "restored",

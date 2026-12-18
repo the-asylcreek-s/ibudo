@@ -78,15 +78,6 @@ struct TerminalRuntimeLaunchInputs {
 }
 
 @MainActor
-struct TerminalRuntimeConfigurationInputs {
-  let configuration: ConfigurationBootstrapResult?
-  let storeProvider: @MainActor () -> WorkspaceTabStore
-  let allStoreProvider: @MainActor () -> [WorkspaceTabStore]
-  let registry: TerminalRuntimeRegistry
-  let activityEventStore: any ActivityEventSink
-}
-
-@MainActor
 struct TerminalRuntimeMetadataAssembly {
   let coordinator: TerminalMetadataCoordinator
 }
@@ -240,21 +231,6 @@ public final class TerminalRuntimeBootstrap {
     return TerminalRuntimeLaunchAssembly(
       registryAssembly: inputs.registryAssembly,
       bootstrap: bootstrap
-    )
-  }
-
-  static func makeConfigurationActions(
-    inputs: TerminalRuntimeConfigurationInputs
-  ) -> TerminalConfigActionHandlers {
-    let coordinator = TerminalConfigReloadCoordinator(
-      storeProvider: inputs.storeProvider,
-      allStoreProvider: inputs.allStoreProvider,
-      registry: inputs.registry,
-      activityEventStore: inputs.activityEventStore
-    )
-    return TerminalConfigActionHandlers.reloadBacked(
-      coordinator,
-      configuration: inputs.configuration
     )
   }
 
@@ -412,7 +388,6 @@ public final class TerminalRuntimeBootstrap {
         paneIndex: paneContent.displayIndex,
         requestedCWD: requestedCWD,
         environment: environment,
-        profileID: paneContent.terminalContext?.terminalProfileID,
         effectiveConfiguration: configResolver?(
           paneContent, environment, configurationProvider?() ?? configuration),
         remoteCWD: remoteCWD,

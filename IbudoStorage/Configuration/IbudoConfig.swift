@@ -43,20 +43,14 @@ public struct IbudoConfig: Equatable, Sendable {
     ghostty: Ghostty(configPath: "~/.config/ghostty/config", readUserConfig: true),
     terminal: Terminal(
       global: Terminal.Global(shellIntegration: true),
-      perPane: Terminal.PerPane(enabled: true),
       whenLastPaneExits: .default
     ),
     keymap: Keymap(
       leader: Shortcut("ctrl-,"), leaderTimeoutMilliseconds: 500,
       paletteNumberHintDelayMilliseconds: 200),
-    session: Session(
-      restoreOnStartup: .lastSession,
-      restoreComposerDraft: .crashOnly),
-    storage: Storage(
-      composerSentLimit: 50, recentLocationsLimit: 100, githubCacheTTLMinutes: 10,
-      runtimeLogRetentionDays: 7),
-    notifications: Notifications(
-      macosEnabled: true, soundEnabled: false, keepRecent: 200, dockBadgeEnabled: true)
+    session: Session(restoreOnStartup: .lastSession),
+    storage: Storage(githubCacheTTLMinutes: 10, runtimeLogRetentionDays: 7),
+    notifications: Notifications(macosEnabled: true, soundEnabled: false, dockBadgeEnabled: true)
   )
 
   public struct Appearance: Equatable, Sendable {
@@ -142,7 +136,6 @@ public struct IbudoConfig: Equatable, Sendable {
 
   public struct Terminal: Equatable, Sendable {
     public var global: Global
-    public var perPane: PerPane
     public var whenLastPaneExits: TerminalLastPaneExitPolicy
     public var newPanePosition: NewItemPosition = .default
     public var newTabPosition: NewItemPosition = .default
@@ -156,10 +149,6 @@ public struct IbudoConfig: Equatable, Sendable {
     public struct Global: Equatable, Sendable {
       public var shellIntegration: Bool
     }
-
-    public struct PerPane: Equatable, Sendable {
-      public var enabled: Bool
-    }
   }
 
   public struct Keymap: Equatable, Sendable {
@@ -170,7 +159,6 @@ public struct IbudoConfig: Equatable, Sendable {
 
   public struct Session: Equatable, Sendable {
     public var restoreOnStartup: RestoreOnStartup
-    public var restoreComposerDraft: RestoreComposerDraft
   }
 
   public enum RestoreOnStartup: String, Sendable {
@@ -178,14 +166,7 @@ public struct IbudoConfig: Equatable, Sendable {
     case empty
   }
 
-  public enum RestoreComposerDraft: String, Sendable {
-    case never
-    case crashOnly = "crash_only"
-  }
-
   public struct Storage: Equatable, Sendable {
-    public var composerSentLimit: Int
-    public var recentLocationsLimit: Int
     public var githubCacheTTLMinutes: Int
     public var runtimeLogRetentionDays: Int
   }
@@ -207,7 +188,6 @@ public struct IbudoConfig: Equatable, Sendable {
   public struct Notifications: Equatable, Sendable {
     public var macosEnabled: Bool
     public var soundEnabled: Bool
-    public var keepRecent: Int
     public var dockBadgeEnabled: Bool
   }
 }

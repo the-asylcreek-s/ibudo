@@ -397,16 +397,14 @@ enum SessionRestoreFixture {
     requestedCWD: String = "/repo",
     reportedCWD: String? = nil,
     environmentOverrides: [String: String] = [:],
-    programTitle: String? = nil,
-    terminalProfileID: String? = nil
+    programTitle: String? = nil
   ) -> TerminalPaneContext {
     TerminalPaneContext(
       requestedCWD: requestedCWD,
       reportedCWD: reportedCWD,
       titleMetadata: TerminalTitleMetadata(programTitle: programTitle),
       shellIntegrationStatus: .injected,
-      environmentOverrides: environmentOverrides,
-      terminalProfileID: terminalProfileID
+      environmentOverrides: environmentOverrides
     )
   }
 

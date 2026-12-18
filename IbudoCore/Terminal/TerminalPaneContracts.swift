@@ -19,7 +19,6 @@ public struct TerminalPaneContext: Sendable, Codable, Equatable {
   public var titleMetadata: TerminalTitleMetadata
   public var shellIntegrationStatus: TerminalShellIntegrationStatus
   public var environmentOverrides: [String: String]
-  public var terminalProfileID: String?
   public var startupIntent: TerminalStartupIntent
 
   public init(
@@ -28,7 +27,6 @@ public struct TerminalPaneContext: Sendable, Codable, Equatable {
     titleMetadata: TerminalTitleMetadata = TerminalTitleMetadata(),
     shellIntegrationStatus: TerminalShellIntegrationStatus = .requested,
     environmentOverrides: [String: String] = [:],
-    terminalProfileID: String? = nil,
     startupIntent: TerminalStartupIntent = .localShell
   ) {
     self.requestedCWD = requestedCWD
@@ -36,7 +34,6 @@ public struct TerminalPaneContext: Sendable, Codable, Equatable {
     self.titleMetadata = titleMetadata
     self.shellIntegrationStatus = shellIntegrationStatus
     self.environmentOverrides = environmentOverrides
-    self.terminalProfileID = terminalProfileID
     self.startupIntent = startupIntent
   }
 
@@ -46,7 +43,6 @@ public struct TerminalPaneContext: Sendable, Codable, Equatable {
     case titleMetadata
     case shellIntegrationStatus
     case environmentOverrides
-    case terminalProfileID
     case startupIntent
   }
 
@@ -64,7 +60,6 @@ public struct TerminalPaneContext: Sendable, Codable, Equatable {
       ) ?? .requested
     self.environmentOverrides =
       try container.decodeIfPresent([String: String].self, forKey: .environmentOverrides) ?? [:]
-    self.terminalProfileID = try container.decodeIfPresent(String.self, forKey: .terminalProfileID)
     self.startupIntent =
       try container.decodeIfPresent(TerminalStartupIntent.self, forKey: .startupIntent)
       ?? .localShell

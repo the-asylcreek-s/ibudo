@@ -30,9 +30,7 @@ struct TerminalConfigRuntimeBridge {
     environment: [String: String],
     configuration: ConfigurationBootstrapResult?
   ) -> EffectiveTerminalConfiguration {
-    return resolve(
-      profileID: paneContent.terminalContext?.terminalProfileID,
-      environment: environment, configuration: configuration)
+    return resolve(environment: environment, configuration: configuration)
   }
 
   func ownerPolicy(
@@ -40,7 +38,7 @@ struct TerminalConfigRuntimeBridge {
     whenLastPaneExits: TerminalLastPaneExitPolicy? = nil,
     controlSocketPath: String? = nil
   ) throws -> TerminalOwnerLaunchPolicy {
-    let effective = resolve(profileID: nil, environment: [:], configuration: configuration)
+    let effective = resolve(environment: [:], configuration: configuration)
     guard
       let policy = GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
         for: effective,
@@ -58,7 +56,7 @@ struct TerminalConfigRuntimeBridge {
   func importWarningActivity(
     configuration: ConfigurationBootstrapResult?
   ) -> ActivityEventDraft? {
-    let effective = resolve(profileID: nil, environment: [:], configuration: configuration)
+    let effective = resolve(environment: [:], configuration: configuration)
     guard effective.layerNames.contains("imported_ghostty"), let configuration else { return nil }
     let warnings = GhosttyTerminalRuntimeAdapter.importWarnings(for: effective)
     guard !warnings.isEmpty else { return nil }
@@ -96,7 +94,7 @@ struct TerminalConfigRuntimeBridge {
   private struct PolicyReceipt: Decodable, Sendable {}
 
   private func resolve(
-    profileID: String?, environment: [String: String], configuration: ConfigurationBootstrapResult?
+    environment: [String: String], configuration: ConfigurationBootstrapResult?
   ) -> EffectiveTerminalConfiguration {
     guard let configuration else {
       return renderer.render(
@@ -113,18 +111,6 @@ struct TerminalConfigRuntimeBridge {
     var diagnostics: [TerminalConfigDiagnostic] = []
     if presence.contains("terminal.profile.global.shell_integration") {
       overrides.append(.shellIntegration(config.terminal.global.shellIntegration))
-    }
-    if config.terminal.perPane.enabled,
-      let profileID,
-      !profileID.isEmpty,
-      profileID != "global",
-      profileID != "default"
-    {
-      diagnostics.append(
-        TerminalConfigDiagnostic(
-          diagnosticCode: "terminal_config_unknown_profile",
-          message: "Unknown terminal profile '\(profileID)'; using global terminal profile."
-        ))
     }
 
     let importedPath = importedGhosttyConfigPath(for: config, diagnostics: &diagnostics)

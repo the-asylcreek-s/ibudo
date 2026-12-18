@@ -13,7 +13,6 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
   /// Set only when the directory comes from the installation owning the forwarded pane.
   public var remoteCWD: String?
   public var environment: [String: String]
-  public var profileID: String?
   public var effectiveConfiguration: EffectiveTerminalConfiguration?
 
   public init(
@@ -22,7 +21,6 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
     paneIndex: Int,
     requestedCWD: String,
     environment: [String: String] = [:],
-    profileID: String? = nil,
     effectiveConfiguration: EffectiveTerminalConfiguration? = nil,
     remoteCWD: String? = nil,
     workspaceID: WorkspaceID? = nil,
@@ -36,7 +34,6 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
     self.requestedCWD = requestedCWD
     self.remoteCWD = remoteCWD
     self.environment = environment
-    self.profileID = profileID
     self.effectiveConfiguration = effectiveConfiguration
   }
 }

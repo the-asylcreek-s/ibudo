@@ -114,26 +114,6 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     XCTAssertEqual(effective.diagnostics.map(\.diagnosticCode), ["terminal_config_import_missing"])
   }
 
-  func testBridgeReportsUnknownPaneProfileWhenPerPaneProfilesAreEnabled() throws {
-    var config = IbudoConfig.defaults
-    config.terminal.perPane.enabled = true
-    config.ghostty.readUserConfig = false
-    let pane = terminalPane(
-      terminalContext: TerminalPaneContext(
-        requestedCWD: "/tmp",
-        terminalProfileID: "does-not-exist"
-      )
-    )
-
-    let effective = TerminalConfigRuntimeBridge().resolve(
-      paneContent: pane,
-      environment: [:],
-      configuration: configurationResult(config: config)
-    )
-
-    XCTAssertEqual(effective.diagnostics.map(\.diagnosticCode), ["terminal_config_unknown_profile"])
-  }
-
   func testReloadAppliesConfigToLiveTerminalPanes() throws {
     let harness = try TerminalConfigReloadHarness.make()
 
@@ -587,7 +567,6 @@ private struct TerminalConfigReloadHarness {
         paneIndex: pane.displayIndex,
         requestedCWD: pane.terminalContext?.requestedCWD ?? "/tmp",
         environment: TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id),
-        profileID: pane.terminalContext?.terminalProfileID,
         effectiveConfiguration: initialConfiguration
       )
     )

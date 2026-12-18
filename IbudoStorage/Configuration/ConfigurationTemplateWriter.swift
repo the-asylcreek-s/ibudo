@@ -128,9 +128,6 @@ public struct ConfigurationTemplateWriter {
     config_path = \(tomlString(config.ghostty.configPath))
     read_user_config = \(config.ghostty.readUserConfig)
 
-    [terminal.profile.per_pane]
-    enabled = \(config.terminal.perPane.enabled)
-
     [terminal]
     when_last_pane_exits = \(tomlString(config.terminal.whenLastPaneExits.rawValue))
     new_pane_position = \(tomlString(config.terminal.newPanePosition.rawValue))
@@ -145,18 +142,14 @@ public struct ConfigurationTemplateWriter {
 
     [session]
     restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
-    restore_composer_draft = \(tomlString(config.session.restoreComposerDraft.rawValue))
 
     [storage]
-    composer_sent_limit = \(config.storage.composerSentLimit)
-    recent_locations_limit = \(config.storage.recentLocationsLimit)
     github_cache_ttl_minutes = \(config.storage.githubCacheTTLMinutes)
     runtime_log_retention_days = \(config.storage.runtimeLogRetentionDays)
 
     [notifications]
     macos_enabled = \(config.notifications.macosEnabled)
     sound_enabled = \(config.notifications.soundEnabled)
-    keep_recent = \(config.notifications.keepRecent)
     dock_badge_enabled = \(config.notifications.dockBadgeEnabled)
     """
   }

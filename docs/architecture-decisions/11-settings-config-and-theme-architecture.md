@@ -57,9 +57,6 @@ read_user_config = true
 [terminal.profile.global]
 shell_integration = true
 
-[terminal.profile.per_pane]
-enabled = true
-
 [terminal]
 new_pane_position = "end"   # or "after_current": a new pane opens right after the focused pane
 new_tab_position = "end"    # or "after_current": a new workspace tab opens right after the current one

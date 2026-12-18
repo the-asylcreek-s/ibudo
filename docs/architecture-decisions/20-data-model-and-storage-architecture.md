@@ -117,8 +117,6 @@ Configurable limits:
 
 ```toml
 [storage]
-composer_sent_limit = 50
-recent_locations_limit = 100
 github_cache_ttl_minutes = 10
 runtime_log_retention_days = 7
 ```

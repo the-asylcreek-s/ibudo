@@ -624,8 +624,7 @@ struct TerminalRuntimeRegistryTests {
       paneContentID: paneContentID,
       paneIndex: 0,
       requestedCWD: "/tmp/project",
-      environment: ["TERM": "xterm-256color"],
-      profileID: "default"
+      environment: ["TERM": "xterm-256color"]
     )
   }
 
