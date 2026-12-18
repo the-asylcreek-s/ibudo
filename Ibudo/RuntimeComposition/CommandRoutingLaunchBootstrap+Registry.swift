@@ -684,8 +684,15 @@ extension CommandRoutingLaunchBootstrap {
       titleOrderSender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) },
       surfaceForTab: graph.surfaceRegistry.surface(for:),
       copyToPasteboard: graph.pasteboard.textWriter())
+    let writeText = graph.pasteboard.textWriter()
     let descriptors = BuiltInActions.descriptors(
-      shellActions: .unavailable,
+      shellActions: ShellActionHandlers(
+        openCommandPaletteAvailability: ShellActionHandlers.unavailable.openCommandPaletteAvailability,
+        openCommandPalette: ShellActionHandlers.unavailable.openCommandPalette,
+        copyActionContext: { context in
+          _ = writeText(ShellActionContextFormatter.format(context))
+          return .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
+        }),
       workspaceActions: WorkspaceActionHandlers(
         create: { [weak graph] request, _, _ in
           MainActor.assumeIsolated {
@@ -776,6 +783,7 @@ extension CommandRoutingLaunchBootstrap {
           || ForwardedWorkspacePanels.profilesActions.contains($0.id)
       case .browser, .composer: true
       case .system: $0.id == "input.send_key"
+      case .diagnostics: $0.id == "diagnostics.copy_action_context"
       default: false
       }
     }

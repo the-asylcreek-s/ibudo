@@ -80,13 +80,24 @@ struct TerminalConfigRuntimeBridge {
     configuration: ConfigurationBootstrapResult?,
     whenLastPaneExits: TerminalLastPaneExitPolicy? = nil,
     controlSocketPath: String? = nil,
+    unlessEqualTo last: Data? = nil,
     to service: ServerSessionService
-  ) async throws {
+  ) async throws -> Data {
     let policy = try ownerPolicy(
       configuration: configuration, whenLastPaneExits: whenLastPaneExits,
       controlSocketPath: controlSocketPath)
+    let encoded = try Self.encode(policy)
+    guard encoded != last else { return encoded }
     let _: ServerServiceResult<PolicyReceipt> = try await service.client.execute(
       method: "terminal.policy.set", payload: policy, identity: service.identity)
+    return encoded
+  }
+
+  /// Stable bytes, so equal policies compare equal.
+  static func encode(_ policy: TerminalOwnerLaunchPolicy) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    return try encoder.encode(policy)
   }
 
   private struct PolicyReceipt: Decodable, Sendable {}

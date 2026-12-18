@@ -232,7 +232,7 @@ extension RuntimeLaunchBootstrapTests {
       "terminal.reload_config"
     )
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.actionDispatcher.dispatchAsync(
       ActionRequest(id: "terminal.reload_config"),
       context: runtime.currentActionContext()
     )

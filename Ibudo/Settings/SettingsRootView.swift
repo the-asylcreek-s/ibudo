@@ -118,7 +118,7 @@ struct SettingsRootView: View {
       settingsSection(
         "Terminal overrides", settings: [.shellIntegration],
         footer:
-          "Changes reload supported local terminals. Existing SSH sessions require a restart. Shell integration cannot rerun shell startup scripts."
+          "Changes reload open terminals, including SSH and forwarded ones. Shell integration cannot rerun shell startup scripts."
       )
       settingsSection("Behavior", settings: [.lastPaneExit, .newPanePosition, .newTabPosition])
     case ConfigurationSettingCategory.browser.rawValue:
@@ -246,7 +246,7 @@ struct SettingsSourceFileView: View {
       }
       LabeledContent("Default template") {
         Button {
-          configuration.createDefault(file)
+          Task { await configuration.createDefault(file) }
         } label: {
           Text("Create Default File").font(IbudoTheme.swiftUIFont(size: 13))
         }

@@ -30,7 +30,7 @@ extension TerminalRuntimeClosePolicyTests {
       registry: registry, workspaceStore: { runtime.workspaceStore },
       didUpdate: { _, _ in XCTFail("A row with no resource has nothing to publish") })
     defer { managed.cancelPreparations() }
-    managed.prepare(pane, configuration: nil)
+    managed.prepare(pane)
     try await observeSSHCondition { await transport.listings == 1 }
     let methods = await transport.methods
     XCTAssertEqual(methods.filter { $0 != "changes.wait" }, ["server.info", "ssh.connections.list"])

@@ -72,12 +72,12 @@ public struct ShellActionHandlers: Sendable {
 public struct TerminalConfigActionHandlers: Sendable {
   public let settings: AsyncActionHandler?
   public let reloadConfigAvailability: ActionAvailabilityEvaluator
-  public let reloadConfig: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
+  public let reloadConfig: AsyncActionHandler
 
   public init(
     settings: AsyncActionHandler? = nil,
     reloadConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
-    reloadConfig: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult
+    reloadConfig: @escaping AsyncActionHandler
   ) {
     self.settings = settings
     self.reloadConfigAvailability = reloadConfigAvailability
@@ -92,7 +92,7 @@ public struct TerminalConfigActionHandlers: Sendable {
           diagnosticCode: "missing_terminal_config_reload_runtime"
         ))
     },
-    reloadConfig: { _ in
+    reloadConfig: { _, _, _, _ in
       .unavailable(
         ActionUnavailable(
           reason: "Terminal config reload is not available.",

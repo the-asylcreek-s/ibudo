@@ -691,6 +691,7 @@ targets:
           - LocalToolSnapshotFixture.swift
           - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
+          - ForwardedFilesOwnershipTests+ConfigActions.swift
           - ForwardedFilesOwnershipTests+ManagedSSH.swift
           - ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
           - ForwardedFilesOwnershipTests+SSHDiffRoot.swift
@@ -776,6 +777,7 @@ targets:
           - TerminalConfigReloadCoordinatorTests.swift
           - AppThemeCoordinatorTests.swift
           - SettingsConfigurationTests.swift
+          - ConfigurationReloadPassTests.swift
           - SettingsSidebarSelectionTests.swift
           - ThemePickerModelTests.swift
           - SettingsAppearanceTests.swift
@@ -1150,6 +1152,7 @@ targets:
       - IbudoTests/LocalToolSnapshotFixture.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+ConfigActions.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHDiffRoot.swift
@@ -1184,6 +1187,7 @@ targets:
       - IbudoTests/SSHLoopbackRelayTests.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
+      - IbudoTests/ConfigurationReloadPassTests.swift
       - IbudoTests/SettingsSidebarSelectionTests.swift
       - IbudoTests/ThemePickerModelTests.swift
       - IbudoTests/SettingsAppearanceTests.swift

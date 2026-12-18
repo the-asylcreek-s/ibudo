@@ -7,7 +7,7 @@ import XCTest
 @testable import IbudoTerminalRuntime
 
 /// Stands in for the bundled themes, which the unhosted test bundle does not carry.
-private struct StubBundledThemes: ThemeSource {
+struct StubBundledThemes: ThemeSource {
   let id = ThemeSourceID.bundled
   static let catalog = ThemeCatalog(sources: [StubBundledThemes()])
 
@@ -17,6 +17,7 @@ private struct StubBundledThemes: ThemeSource {
     var theme = ThemeDefinition.gruvboxDark
     theme.id = ThemeSourceID.bundled.qualify(local)
     if local.contains("light") { theme.appearance = .light }
+    if local.contains("blue") { theme.terminal.background = ThemeColor(hex: "#123456")! }
     return theme
   }
 }
@@ -65,7 +66,7 @@ final class AppThemeCoordinatorTests: XCTestCase {
     XCTAssertFalse(bridge.appearanceOverrides().contains(.background("#123456")))
   }
 
-  func testResolveAppliesTheThemeAndReloadsTerminalsOnlyWhenItChanges() async throws {
+  func testResolveAppliesTheThemeAndReportsWhetherItChangedWithoutReloadingTerminals() async throws {
     var custom: ResolvedTerminalColors?
     var reloads = 0
     let coordinator = AppThemeCoordinator(
@@ -75,20 +76,21 @@ final class AppThemeCoordinatorTests: XCTestCase {
     coordinator.reloadTerminals = { reloads += 1 }
     let configuration = try configuration()
 
-    await coordinator.resolveAndApply(configuration)
+    let first = await coordinator.resolveAndApply(configuration)
     XCTAssertEqual(ThemeState.shared.theme.id, "bundled:gruvbox-dark-hard")
     XCTAssertTrue(ThemeState.shared.writesTerminalOverrides)
-    XCTAssertEqual(reloads, 1)
+    XCTAssertEqual(first?.changed, true)
 
-    await coordinator.resolveAndApply(configuration)
-    XCTAssertEqual(reloads, 1)
+    let second = await coordinator.resolveAndApply(configuration)
+    XCTAssertEqual(second?.changed, false)
 
     custom = ResolvedTerminalColors(
       background: ThemeColor(hex: "#123456")!, foreground: ThemeColor(hex: "#ffffff")!)
-    await coordinator.resolveAndApply(configuration)
+    let third = await coordinator.resolveAndApply(configuration)
     XCTAssertFalse(ThemeState.shared.writesTerminalOverrides)
     XCTAssertEqual(ThemeState.shared.theme.terminal.background, ThemeColor(hex: "#123456"))
-    XCTAssertEqual(reloads, 2)
+    XCTAssertEqual(third?.changed, true)
+    XCTAssertEqual(reloads, 0)
   }
 
   func testSystemAppearanceChangeReresolvesOnlyWhileTheBundledDefaultIsActive() async throws {
@@ -151,17 +153,15 @@ final class AppThemeCoordinatorTests: XCTestCase {
     let configuration = try configuration()
     let owner = AppConfigurationOwner(configuration: configuration)
     var summary: String? = "Theme 'ghostty:nope' could not be loaded (not found); using the default."
-    owner.resolveTheme = { _ in summary }
+    owner.resolveTheme = { _ in ThemeOutcome(diagnostic: summary, changed: false) }
 
-    owner.reloadFiles()
-    await waitUntil { owner.current.diagnostics.contains { $0.location == "appearance.theme" } }
+    await owner.reloadFiles()
     let diagnostic = try XCTUnwrap(owner.current.diagnostics.first)
     XCTAssertEqual(diagnostic.domain, .config)
     XCTAssertEqual(diagnostic.summary, summary)
 
     summary = nil
-    owner.reloadFiles()
-    await waitUntil { owner.current.diagnostics.isEmpty }
+    await owner.reloadFiles()
     XCTAssertTrue(owner.current.diagnostics.isEmpty)
   }
 
@@ -170,19 +170,13 @@ final class AppThemeCoordinatorTests: XCTestCase {
   func testResolvedThemeKeepsTheLoadersInvalidThemeError() async throws {
     let configuration = try configuration()
     let owner = AppConfigurationOwner(configuration: configuration)
-    var resolved = false
-    owner.resolveTheme = { _ in
-      resolved = true
-      return nil
-    }
+    owner.resolveTheme = { _ in ThemeOutcome(diagnostic: nil, changed: false) }
     let file = configuration.paths.configURL
     let text = try String(contentsOf: file, encoding: .utf8)
     try text.replacingOccurrences(of: "[appearance]", with: "[appearance]\ntheme = \"\"")
       .write(to: file, atomically: true, encoding: .utf8)
 
-    owner.reloadFiles()
-    await waitUntil { resolved }
-    await Task.yield()
+    await owner.reloadFiles()
 
     XCTAssertTrue(
       owner.current.diagnostics.contains {
