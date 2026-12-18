@@ -44,9 +44,11 @@ func TestSSHReconnectCommandRewritesRowAndRegisters(t *testing.T) {
 	assertRowState(t, h, paneID, sshFailed, "process_exited")
 
 	counter := h.sessionCounter
+	cursor, _, _ := h.changeWaitState(0, nil)
 	if _, code := runCommand(h, "reconnect", "ssh.reconnect", sshReconnectArgumentsJSON(paneID, &generation)); code != "" {
 		t.Fatal(code)
 	}
+	assertSSHProfilesChanged(t, h, cursor)
 	if batch := lastBatch(t, h, counter); len(batch.Upserts.PaneTabs) != 1 || batch.Upserts.PaneTabs[0].ID != paneID {
 		t.Fatalf("batch = %+v", batch)
 	}

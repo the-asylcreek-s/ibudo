@@ -766,6 +766,7 @@ targets:
           - SSHProfilesRuntimeIntegrationTestSupport.swift
           - SSHProfilesConfirmationFailureRecoveryTests.swift
           - SSHProfilesRuntimePublicationTests.swift
+          - SSHProfileRuntimeStoreChangeFeedTests.swift
           - SSHPaletteFileSourceTargetTests.swift
           - SSHProfilesPrivacyAcceptanceTests.swift
           - SSHProfilesPrivacyAcceptanceSentinels.swift
@@ -1117,6 +1118,7 @@ targets:
       - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
       - IbudoTests/SSHProfilesConfirmationFailureRecoveryTests.swift
       - IbudoTests/SSHProfilesRuntimePublicationTests.swift
+      - IbudoTests/SSHProfileRuntimeStoreChangeFeedTests.swift
       - IbudoTests/SSHPaletteFileSourceTargetTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
