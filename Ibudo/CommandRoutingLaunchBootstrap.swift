@@ -9,6 +9,7 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
+import Observation
 
 typealias CommandRoutingActivityRecorder = (ActivityEventDraft) -> Void
 typealias CommandRoutingActivityAppender = (
@@ -73,6 +74,14 @@ private final class TaskLeaderTimeoutScheduler: CommandRoutingLeaderTimeoutSched
   }
 }
 
+/// Observation hook for the shortcut map: views read `value` through `CommandRoutingRuntime.shortcutMap`.
+@Observable
+final class ShortcutMapRevision: @unchecked Sendable {
+  private(set) var value = 0
+
+  @MainActor func bump() { value += 1 }
+}
+
 @MainActor
 final class DiffCommentKeyboardOwnership {
   var owns: (NSEvent) -> Bool = { _ in false }
@@ -83,6 +92,8 @@ struct CommandRoutingRuntime {
   private let registry: ActionRegistry
   /// Shared by every copy of the runtime, so a keymap reload reaches all of them.
   let shortcutState: ShortcutRuntimeState
+  /// Bumped on each keymap reload so SwiftUI menus that read `shortcutMap` refresh.
+  let shortcutRevision = ShortcutMapRevision()
   let dispatcher: ActionDispatcher
   let captureWorkspaceActionTarget: @MainActor () -> RemoteServersRuntime.ActionTarget?
   let keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator
@@ -90,10 +101,13 @@ struct CommandRoutingRuntime {
   let leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling
   private let sshSecretInsertionAnnouncer: SSHSecretInsertionAccessibilityAnnouncer
 
-  @MainActor var shortcutMap: EffectiveShortcutMap { shortcutState.shortcutMap }
-  @MainActor var router: ShortcutRouter { shortcutState.router }
-  @MainActor var diagnostics: [ShortcutResolutionDiagnostic] { shortcutState.diagnostics }
-  @MainActor var conflictDiagnostics: [ShortcutConflictDiagnostic] { shortcutState.conflictDiagnostics }
+  var shortcutMap: EffectiveShortcutMap {
+    _ = shortcutRevision.value
+    return shortcutState.shortcutMap
+  }
+  var router: ShortcutRouter { shortcutState.router }
+  var diagnostics: [ShortcutResolutionDiagnostic] { shortcutState.diagnostics }
+  var conflictDiagnostics: [ShortcutConflictDiagnostic] { shortcutState.conflictDiagnostics }
 
   @MainActor
   init(
@@ -146,7 +160,7 @@ struct CommandRoutingRuntime {
     self.sshSecretInsertionAnnouncer = sshSecretInsertionAnnouncer
   }
 
-  @MainActor func rebuildShortcuts(keymap: IbudoKeymap, leader: ConfiguredLeaderShortcut?) -> Bool {
+  func rebuildShortcuts(keymap: IbudoKeymap, leader: ConfiguredLeaderShortcut?) -> Bool {
     shortcutState.rebuild(keymap: keymap, leader: leader, registry: registry)
   }
 
@@ -225,6 +239,7 @@ enum CommandRoutingLaunchBootstrap {
         keymap: configuration.keymap,
         leader: configuredLeader(in: configuration))
     else { return }
+    runtime.shortcutRevision.bump()
     _ = cancelPendingLeader(runtime: runtime, because: .activeContextsChanged)
     recordShortcutDiagnostics(runtime, recorder: recorder)
   }

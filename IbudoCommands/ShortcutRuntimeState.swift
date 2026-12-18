@@ -1,23 +1,30 @@
+import Foundation
 import IbudoCore
-import Observation
-import os
 
 /// The shortcut map and router behind one reference, so every copy of the command-routing
-/// runtime sees a keymap reload without being rebuilt.
-@MainActor @Observable
-public final class ShortcutRuntimeState {
-  public private(set) var shortcutMap: EffectiveShortcutMap
-  public private(set) var router: ShortcutRouter
-  public private(set) var diagnostics: [ShortcutResolutionDiagnostic]
-  public private(set) var conflictDiagnostics: [ShortcutConflictDiagnostic]
-  @ObservationIgnored private var appliedInputs: Inputs?
-  /// The latest map for `@Sendable` readers such as palette row builders, which can't touch the actor.
-  public nonisolated let latestMap: OSAllocatedUnfairLock<EffectiveShortcutMap>
-
+/// runtime sees a keymap reload without being rebuilt. Reads and rebuilds are lock-protected,
+/// so `@Sendable` readers such as palette row builders can use it from any thread.
+public final class ShortcutRuntimeState: @unchecked Sendable {
   private struct Inputs: Equatable {
     let keymap: IbudoKeymap
     let leader: ConfiguredLeaderShortcut?
   }
+
+  private struct Snapshot {
+    var shortcutMap: EffectiveShortcutMap
+    var router: ShortcutRouter
+    var diagnostics: [ShortcutResolutionDiagnostic]
+    var conflictDiagnostics: [ShortcutConflictDiagnostic]
+    var inputs: Inputs?
+  }
+
+  private let lock = NSLock()
+  private var snapshot: Snapshot
+
+  public var shortcutMap: EffectiveShortcutMap { read(\.shortcutMap) }
+  public var router: ShortcutRouter { read(\.router) }
+  public var diagnostics: [ShortcutResolutionDiagnostic] { read(\.diagnostics) }
+  public var conflictDiagnostics: [ShortcutConflictDiagnostic] { read(\.conflictDiagnostics) }
 
   public init(
     shortcutMap: EffectiveShortcutMap,
@@ -25,11 +32,9 @@ public final class ShortcutRuntimeState {
     diagnostics: [ShortcutResolutionDiagnostic],
     conflictDiagnostics: [ShortcutConflictDiagnostic]
   ) {
-    self.shortcutMap = shortcutMap
-    latestMap = OSAllocatedUnfairLock(initialState: shortcutMap)
-    self.router = router
-    self.diagnostics = diagnostics
-    self.conflictDiagnostics = conflictDiagnostics
+    snapshot = Snapshot(
+      shortcutMap: shortcutMap, router: router, diagnostics: diagnostics,
+      conflictDiagnostics: conflictDiagnostics, inputs: nil)
   }
 
   public convenience init(
@@ -40,7 +45,7 @@ public final class ShortcutRuntimeState {
     self.init(
       shortcutMap: result.map, router: ShortcutRouter(map: result.map),
       diagnostics: result.diagnostics, conflictDiagnostics: result.conflictDiagnostics)
-    appliedInputs = Inputs(keymap: keymap, leader: leader)
+    snapshot.inputs = Inputs(keymap: keymap, leader: leader)
   }
 
   /// Returns whether the inputs differed from the last applied ones and the map was rebuilt.
@@ -49,15 +54,24 @@ public final class ShortcutRuntimeState {
     keymap: IbudoKeymap, leader: ConfiguredLeaderShortcut?, registry: ActionRegistry
   ) -> Bool {
     let inputs = Inputs(keymap: keymap, leader: leader)
-    guard inputs != appliedInputs else { return false }
+    lock.lock()
+    let unchanged = snapshot.inputs == inputs
+    lock.unlock()
+    guard !unchanged else { return false }
     let result = EffectiveShortcutMap.build(
       keymap: keymap, configuredLeader: leader, registry: registry)
-    shortcutMap = result.map
-    latestMap.withLock { $0 = result.map }
-    router = ShortcutRouter(map: result.map)
-    diagnostics = result.diagnostics
-    conflictDiagnostics = result.conflictDiagnostics
-    appliedInputs = inputs
+    lock.lock()
+    snapshot = Snapshot(
+      shortcutMap: result.map, router: ShortcutRouter(map: result.map),
+      diagnostics: result.diagnostics, conflictDiagnostics: result.conflictDiagnostics,
+      inputs: inputs)
+    lock.unlock()
     return true
+  }
+
+  private func read<Value>(_ keyPath: KeyPath<Snapshot, Value>) -> Value {
+    lock.lock()
+    defer { lock.unlock() }
+    return snapshot[keyPath: keyPath]
   }
 }

@@ -3,7 +3,6 @@ import IbudoCore
 import IbudoStorage
 import Testing
 
-@MainActor
 struct ShortcutRuntimeStateSwiftPMTests {
   private let registry: ActionRegistry
   private let leader = ConfiguredLeaderShortcut(shortcut: Shortcut("space"), timeoutMilliseconds: 400)
@@ -60,14 +59,5 @@ struct ShortcutRuntimeStateSwiftPMTests {
   func rebuildSkipsUnchangedInputs() {
     let state = ShortcutRuntimeState(keymap: .defaults, leader: leader, registry: registry)
     #expect(!state.rebuild(keymap: .defaults, leader: leader, registry: registry))
-  }
-
-  @Test
-  func latestMapFollowsRebuild() {
-    let state = ShortcutRuntimeState(
-      keymap: keymap(binding: "cmd-shift-return"), leader: leader, registry: registry)
-    _ = state.rebuild(keymap: keymap(binding: "cmd-shift-j"), leader: leader, registry: registry)
-    let map = state.latestMap.withLock { $0 }
-    #expect(map.binding(for: Shortcut("cmd-shift-j"), in: .workspaceTab) != nil)
   }
 }
