@@ -93,8 +93,8 @@ import Testing
       (ServerServiceError.remote(code: "too_large", message: "PRIVATE_DETAIL"), "too_large"),
       (
         ServerServiceError.remoteWithPhase(
-          code: "ssh_config_forward_failed", message: "PRIVATE_DETAIL", phase: "connect"),
-        "ssh_config_forward_failed"
+          code: "ssh_failed", message: "PRIVATE_DETAIL", phase: "connect"),
+        "ssh_failed"
       ),
       (NSError(domain: "PRIVATE_DOMAIN", code: 1), "transport_failed"),
     ]

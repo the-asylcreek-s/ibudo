@@ -74,7 +74,8 @@ func remoteSSHArguments(profile sshprofile.Profile, localSocket, remoteSocket, r
 		// OpenSSH expands percent and environment tokens even in command-line -L paths.
 		forward := strings.ReplaceAll(localSocket+":"+remoteSocket, "%", "%%")
 		// Config forwards also open on this connection (IBD-148); "yes" would clear the -L.
-		args = append(args, "-o", "ClearAllForwardings=no", "-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindMask=0177", "-L", forward)
+		// A config forward that cannot bind (busy port) must not take the tunnel down.
+		args = append(args, "-o", "ClearAllForwardings=no", "-o", "ExitOnForwardFailure=no", "-o", "StreamLocalBindMask=0177", "-L", forward)
 	}
 	args = sshprofile.AppendDestination(args, profile)
 	args = sshprofile.AppendOption(args, "IdentitiesOnly", profile.Options.IdentitiesOnly)
@@ -126,30 +127,21 @@ func remoteSSHFailure(stderr, fallback string) string {
 	return fallback
 }
 
-// Called after process.done closes. A running ProxyCommand can also write to stderr.
-func remoteSSHExitFailure(process *remoteSSHProcess) string {
-	stderr := process.stderr.text()
-	code := remoteSSHFailure(stderr, "ssh_failed")
-	if state := process.cmd.ProcessState; code != "ssh_failed" || state == nil || state.Success() {
-		return code
-	}
-	// Ibudo requests a local Unix socket, so TCP listeners and remote forwards come from SSH config.
-	for line := range strings.SplitSeq(stderr, "\n") {
-		if strings.HasPrefix(line, "channel_setup_fwd_listener_tcpip: cannot listen to port: ") ||
-			strings.HasPrefix(line, "Error: remote port forwarding failed for listen ") {
-			return "ssh_config_forward_failed"
-		}
-	}
-	return code
-}
-
-func Connect(ctx context.Context, executable, relativeSocket string, profile sshprofile.Profile) (*Link, Failure) {
+// Connect reaches the other Mac's server. A non-empty remoteSocket from an earlier
+// link skips discovery, which costs a second ssh handshake.
+func Connect(ctx context.Context, executable, relativeSocket string, profile sshprofile.Profile, remoteSocket string) (*Link, Failure) {
 	args, err := remoteSSHArguments(profile, "", "", relativeSocket)
 	if err != nil {
 		return nil, Failure{"profile_missing", "connect"}
 	}
 	if !forwardableSocketPath(relativeSocket) {
 		return nil, Failure{"ssh_failed", "findServer"}
+	}
+	if remoteSocket != "" {
+		link, failure := forwardRemoteSSH(ctx, executable, profile, remoteSocket)
+		if failure.Code != "server_not_running" {
+			return link, failure
+		}
 	}
 	discovery, err := startRemoteSSH(ctx, executable, args, true)
 	if err != nil {
@@ -201,7 +193,7 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 		return nil, failure
 	}
 	return &Link{
-		Info: info, SocketPath: socket, Exited: process.done, Close: closeLink,
+		Info: info, SocketPath: socket, RemoteSocket: remoteSocket, Exited: process.done, Close: closeLink,
 		probe: func(ctx context.Context) (Probe, string) {
 			process.stderr.reset()
 			info, code := probeRemoteServer(ctx, socket)
@@ -241,7 +233,7 @@ func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProc
 			case "":
 				select {
 				case <-process.done:
-					return fail(remoteSSHExitFailure(process))
+					return fail(remoteSSHFailure(process.stderr.text(), "ssh_failed"))
 				default:
 					return info, Failure{}
 				}
@@ -254,7 +246,7 @@ func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProc
 		case <-ctx.Done():
 			return fail(remoteSSHFailure(process.stderr.text(), "ssh_failed"))
 		case <-process.done:
-			return fail(remoteSSHExitFailure(process))
+			return fail(remoteSSHFailure(process.stderr.text(), "ssh_failed"))
 		case <-ticker.C:
 		}
 	}

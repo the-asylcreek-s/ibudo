@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"testing"
 
 	"ibudo-terminal-server/internal/activity"
@@ -14,44 +14,106 @@ import (
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
-func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
-	t.Parallel()
+// importHost returns a host whose home directory holds the given ~/.ssh/config.
+func importHost(t *testing.T, config string) (*hostServices, string) {
+	t.Helper()
 	h := nativeSSHHost(t)
-	path := filepath.Join(t.TempDir(), "config")
-	if err := os.WriteFile(path, []byte("Host accepted\n User owner\nHost warned\n ProxyCommand nc %h %p\n"), 0600); err != nil {
+	h.homeForTesting = t.TempDir()
+	path := filepath.Join(h.homeForTesting, ".ssh", "config")
+	writeImportConfig(t, path, config)
+	return h, path
+}
+
+func writeImportConfig(t *testing.T, path, config string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	payload, _ := json.Marshal(map[string]string{"path": path})
-	id := sshExchangeStage(t, h, "ssh.import.preview", payload)
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func importExchange[T any](t *testing.T, h *hostServices, method string, payload []byte) (string, T) {
+	t.Helper()
+	id := sshExchangeStage(t, h, method, payload)
 	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id}); reply.Error != nil {
 		t.Fatal(reply.Error)
 	}
 	data, _ := sshExchangeResult(t, h, id)
-	var preview sshprofile.ImportPreview
-	if err := json.Unmarshal(data, &preview); err != nil {
-		t.Fatal(err)
-	}
-	if len(preview.Outcomes) != 2 || preview.Outcomes[0].Accepted == nil || preview.Outcomes[1].Warned == nil {
-		t.Fatal("bad preview")
-	}
-	accepted, warned := preview.Outcomes[0].Accepted.Value.Profile, preview.Outcomes[1].Warned.Value.Profile
-	// Replacing the source after preview must not replace what the user reviewed.
-	if err := os.WriteFile(path, []byte("Host replacement\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	request := sshImportCommitRequest{PreviewID: id, Selection: sshImportSelection{Accepted: []string{accepted.ID}, Warned: []string{warned.ID}}}
-	payload, _ = json.Marshal(request)
-	commitID := sshExchangeStage(t, h, "ssh.import.commit", payload)
-	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: commitID}); reply.Error != nil {
-		t.Fatal(reply.Error)
-	}
-	data, _ = sshExchangeResult(t, h, commitID)
-	var result sshImportCommitResult
+	var result T
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Profiles) != 1 || result.Profiles[0].DisplayName != "accepted" || result.Profiles[0].ID == accepted.ID || !reflect.DeepEqual(result.Profiles[0].Provenance, accepted.Provenance) {
-		t.Fatal("owner preview or selection changed")
+	return id, result
+}
+
+func importPreview(t *testing.T, h *hostServices) (string, sshprofile.ImportPreview) {
+	t.Helper()
+	return importExchange[sshprofile.ImportPreview](t, h, "ssh.import.preview", []byte(`{}`))
+}
+
+func importCommitPayload(t *testing.T, previewID string, aliases ...string) []byte {
+	t.Helper()
+	payload, err := json.Marshal(sshImportCommitRequest{PreviewID: previewID, Aliases: aliases})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload
+}
+
+func importCode(t *testing.T, h *hostServices, previewID string, aliases ...string) string {
+	t.Helper()
+	operationID, _ := hostapi.NewUUID()
+	_, code := h.executeSSHImport(context.Background(), "ssh.import.commit", importCommitPayload(t, previewID, aliases...), operationID)
+	return code
+}
+
+func insertProfile(t *testing.T, h *hostServices, profile sshprofile.Profile) {
+	t.Helper()
+	err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = sshprofile.Write(context.Background(), tx, profile, true); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func manualProfile(t *testing.T, address string) sshprofile.Profile {
+	t.Helper()
+	profile, err := (sshprofile.Draft{DisplayName: "manual " + address, Address: address}).Profile(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return profile
+}
+
+func TestSSHImportCommitUsesRetainedOwnerPreview(t *testing.T) {
+	t.Parallel()
+	h, path := importHost(t, "Host accepted\n  User owner\nHost other\n")
+	previewID, preview := importPreview(t, h)
+	want := []sshprofile.ImportAlias{{Alias: "accepted", SourceFile: path, Line: 1, User: "owner"}, {Alias: "other", SourceFile: path, Line: 3}}
+	if !slices.Equal(preview.Aliases, want) || preview.RootFailure != "" {
+		t.Fatalf("bad preview %+v", preview)
+	}
+	// Replacing the source after preview must not replace what the user reviewed.
+	writeImportConfig(t, path, "Host replacement\n")
+	commitID, result := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", importCommitPayload(t, previewID, "accepted"))
+	if len(result.Profiles) != 1 {
+		t.Fatalf("%+v", result)
+	}
+	got := result.Profiles[0]
+	if got.DisplayName != "accepted" || got.Address != "accepted" || got.Username != nil || got.AuthenticationMode != "agent_or_default" ||
+		got.Provenance == nil || got.Provenance.SourceID != path || got.Provenance.HostSelector != "accepted" || got.Provenance.Declaration.StartLine != 1 {
+		t.Fatalf("unexpected profile %+v", got)
 	}
 	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(activity.Page)
 	foundReceipt := false
@@ -67,114 +129,129 @@ func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
 		t.Fatal("missing import Activity receipt")
 	}
 	// A repeated operation submit returns the original import IDs.
+	before, _ := sshExchangeResult(t, h, commitID)
 	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: commitID}); reply.Error != nil {
 		t.Fatal(reply.Error)
 	}
 	again, _ := sshExchangeResult(t, h, commitID)
-	if string(data) != string(again) || h.currentRevision() != 1 {
+	if string(before) != string(again) || h.currentRevision() != 1 {
 		t.Fatal("commit replayed")
 	}
-	request.Selection.Acknowledged = []string{warned.ID}
-	payload, _ = json.Marshal(request)
-	retryID := sshExchangeStage(t, h, "ssh.import.commit", payload)
-	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: retryID}); reply.Error != nil {
-		t.Fatal(reply.Error)
-	}
-	retryData, _ := sshExchangeResult(t, h, retryID)
-	var retry sshImportCommitResult
-	if err := json.Unmarshal(retryData, &retry); err != nil {
-		t.Fatal(err)
-	}
+	// A new confirmation of the same preview points at the original receipt.
+	_, retry := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", importCommitPayload(t, previewID, "other"))
 	if retry.ConfirmationOperationID != commitID || len(retry.Profiles) != 0 || h.currentRevision() != 1 {
 		t.Fatal("new receipt duplicated preview import")
 	}
-	// A fresh preview is required for an intentional second import.
-	if err := os.WriteFile(path, []byte("Host accepted\n User owner\nHost warned\n ProxyCommand nc %h %p\n"), 0600); err != nil {
-		t.Fatal(err)
+	// A fresh preview is required for another import, and it marks the imported alias.
+	writeImportConfig(t, path, "Host accepted\nHost other\n")
+	freshID, fresh := importPreview(t, h)
+	if len(fresh.Aliases) != 2 || !fresh.Aliases[0].AlreadyImported || fresh.Aliases[1].AlreadyImported {
+		t.Fatalf("re-import did not mark existing rows %+v", fresh)
 	}
-	previewPayload, _ := json.Marshal(map[string]string{"path": path})
-	freshID := sshExchangeStage(t, h, "ssh.import.preview", previewPayload)
-	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: freshID}); reply.Error != nil {
-		t.Fatal(reply.Error)
+	if code := importCode(t, h, freshID, "accepted"); code != "invalid_request" {
+		t.Fatal("already imported alias accepted", code)
 	}
-	sshExchangeResult(t, h, freshID)
-	request.PreviewID = freshID
-	payload, _ = json.Marshal(request)
-	secondID := sshExchangeStage(t, h, "ssh.import.commit", payload)
-	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: secondID}); reply.Error != nil {
-		t.Fatal(reply.Error)
+	if code := importCode(t, h, freshID, "other", "OTHER"); code != "invalid_request" {
+		t.Fatal("duplicate alias accepted", code)
 	}
-	bothData, _ := sshExchangeResult(t, h, secondID)
-	var second sshImportCommitResult
-	if err := json.Unmarshal(bothData, &second); err != nil {
-		t.Fatal(err)
+	if code := importCode(t, h, freshID, "unknown"); code != "invalid_request" {
+		t.Fatal("alias outside preview accepted", code)
 	}
-	both := second.Profiles
-	if len(both) != 2 || both[0].CreatedAt != both[1].CreatedAt || both[0].CreatedAt != both[0].UpdatedAt || both[1].Options.ProxyCommand == nil {
-		t.Fatal("risk acknowledgement or shared timestamp lost")
+	if code := importCode(t, h, freshID); code != "invalid_request" {
+		t.Fatal("empty selection accepted", code)
 	}
-	request.Selection.Accepted = append(request.Selection.Accepted, accepted.ID)
-	payload, _ = json.Marshal(request)
-	operationID, _ := hostapi.NewUUID()
-	if _, code := h.executeSSHImport(context.Background(), "ssh.import.commit", payload, operationID); code != "invalid_request" {
-		t.Fatal("duplicate selection accepted", code)
+	_, second := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", importCommitPayload(t, freshID, "other"))
+	if len(second.Profiles) != 1 || second.Profiles[0].Address != "other" {
+		t.Fatalf("%+v", second)
 	}
 	h.sshExchanges.expire(freshID)
-	request.Selection.Accepted = []string{accepted.ID}
-	payload, _ = json.Marshal(request)
-	if _, code := h.executeSSHImport(context.Background(), "ssh.import.commit", payload, operationID); code != "missing_preview" {
+	if code := importCode(t, h, freshID, "other"); code != "missing_preview" {
 		t.Fatal("expired preview committed", code)
 	}
-
 }
-func TestSSHImportCommitRollsBackAllCandidatesAndRejectsCredentialInjection(t *testing.T) {
+
+func TestSSHImportPreviewRejectsPathAndUnknownFields(t *testing.T) {
+	t.Parallel()
+	h, _ := importHost(t, "Host a\n")
+	for _, payload := range []string{`{"path":"/etc/hosts"}`, `{"path":null}`, `{"x":1}`} {
+		if _, code := h.executeSSHImport(context.Background(), "ssh.import.preview", json.RawMessage(payload), ""); code != "invalid_request" {
+			t.Fatal(payload, code)
+		}
+	}
+}
+
+func TestSSHImportPreviewMarksExistingRowsByAddressAndSelector(t *testing.T) {
+	t.Parallel()
+	h, _ := importHost(t, "Host beta GAMMA delta\n")
+	insertProfile(t, h, manualProfile(t, "Beta"))
+	id, _ := hostapi.NewUUID()
+	bySelector := sshprofile.ImportedProfile(sshprofile.ImportAlias{Alias: "gamma", SourceFile: "/other/config", Line: 1}, id, 0)
+	bySelector.Address = "10.0.0.5"
+	insertProfile(t, h, bySelector)
+	previewID, preview := importPreview(t, h)
+	flags := map[string]bool{}
+	for _, alias := range preview.Aliases {
+		flags[alias.Alias] = alias.AlreadyImported
+	}
+	if len(flags) != 3 || !flags["beta"] || !flags["GAMMA"] || flags["delta"] {
+		t.Fatalf("%+v", preview.Aliases)
+	}
+	if code := importCode(t, h, previewID, "beta"); code != "invalid_request" {
+		t.Fatal(code)
+	}
+	_, result := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", importCommitPayload(t, previewID, "delta"))
+	if len(result.Profiles) != 1 || result.Profiles[0].Address != "delta" {
+		t.Fatalf("%+v", result)
+	}
+}
+
+func TestSSHImportCommitSkipsAliasCreatedAfterPreview(t *testing.T) {
+	t.Parallel()
+	h, _ := importHost(t, "Host racy\nHost other\n")
+	previewID, _ := importPreview(t, h)
+	insertProfile(t, h, manualProfile(t, "RACY"))
+	_, result := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", importCommitPayload(t, previewID, "racy", "other"))
+	if len(result.Profiles) != 1 || result.Profiles[0].Address != "other" {
+		t.Fatalf("%+v", result)
+	}
+	var count int
+	if err := h.storage.WithReadDatabase(context.Background(), func(db *sql.DB) error {
+		return db.QueryRow("SELECT count(*) FROM ssh_profiles WHERE lower(address) = 'racy'").Scan(&count)
+	}); err != nil || count != 1 {
+		t.Fatal("duplicate alias row", count, err)
+	}
+}
+
+func TestSSHImportCommitRollsBackAllAliasesAndHonoursCancel(t *testing.T) {
 	t.Parallel()
 	db := nativeSSHDatabase(t)
-	var before, after int
-	if err := db.QueryRow("SELECT count(*) FROM ssh_profiles").Scan(&before); err != nil {
-		t.Fatal(err)
+	count := func() (n int) {
+		if err := db.QueryRow("SELECT count(*) FROM ssh_profiles").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
 	}
-	profile, err := (sshprofile.Draft{DisplayName: "candidate", Address: "host"}).Profile(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	invalid := profile
-	invalid.DisplayName = ""
-	if _, err = commitSSHImport(context.Background(), db, []sshprofile.Profile{profile, invalid}); err == nil {
-		t.Fatal("invalid candidate committed")
-	}
-	if err = db.QueryRow("SELECT count(*) FROM ssh_profiles").Scan(&after); err != nil || after != before {
-		t.Fatal("partial import committed", before, after, err)
-	}
-	invalid = profile
-	invalid.CredentialLinks = []sshprofile.CredentialLink{{Purpose: "login_password", CredentialID: sshprofile.CredentialID{RawValue: "11111111-2222-3333-4444-555555555555"}}}
-	if _, err = commitSSHImport(context.Background(), db, []sshprofile.Profile{profile, invalid}); err == nil {
-		t.Fatal("credential injected")
+	before := count()
+	valid := sshprofile.ImportAlias{Alias: "candidate", SourceFile: "/home/x/.ssh/config", Line: 1}
+	invalid := sshprofile.ImportAlias{Alias: "", SourceFile: valid.SourceFile, Line: 2}
+	if _, err := writeImportedProfiles(context.Background(), db, []sshprofile.ImportAlias{valid, invalid}); err == nil {
+		t.Fatal("invalid alias committed")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = commitSSHImport(ctx, db, []sshprofile.Profile{profile}); err == nil {
+	if _, err := writeImportedProfiles(ctx, db, []sshprofile.ImportAlias{valid}); err == nil {
 		t.Fatal("cancelled import committed")
 	}
-	if err = db.QueryRow("SELECT count(*) FROM ssh_profiles").Scan(&after); err != nil || after != before {
+	if count() != before {
 		t.Fatal("failed import changed storage")
 	}
 }
 
 func TestSSHImportConcurrentConfirmationsKeepOneReceiptEvenAfterItExpires(t *testing.T) {
 	t.Parallel()
-	h := nativeSSHHost(t)
-	path := filepath.Join(t.TempDir(), "config")
-	if err := os.WriteFile(path, []byte("Host once\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	payload, _ := json.Marshal(map[string]string{"path": path})
-	previewID := sshExchangeStage(t, h, "ssh.import.preview", payload)
-	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: previewID}); reply.Error != nil {
-		t.Fatal(reply.Error)
-	}
-	sshExchangeResult(t, h, previewID)
-	payload, _ = json.Marshal(sshImportCommitRequest{PreviewID: previewID, Selection: sshImportSelection{Defaults: true}})
+	h, _ := importHost(t, "Host once\n")
+	previewID, _ := importPreview(t, h)
+	payload := importCommitPayload(t, previewID, "once")
 	ids := []string{sshExchangeStage(t, h, "ssh.import.commit", payload), sshExchangeStage(t, h, "ssh.import.commit", payload)}
 	for _, id := range ids {
 		if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id}); reply.Error != nil {
@@ -209,17 +286,27 @@ func TestSSHImportConcurrentConfirmationsKeepOneReceiptEvenAfterItExpires(t *tes
 		t.Fatal("preview lost original receipt", err)
 	}
 	h.sshExchanges.expire(winner)
-	retryID := sshExchangeStage(t, h, "ssh.import.commit", payload)
-	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: retryID}); reply.Error != nil {
-		t.Fatal(reply.Error)
-	}
-	data, _ := sshExchangeResult(t, h, retryID)
-	var retry sshImportCommitResult
-	if err := json.Unmarshal(data, &retry); err != nil {
-		t.Fatal(err)
-	}
+	_, retry := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", payload)
 	if retry.ConfirmationOperationID != winner || h.currentRevision() != 1 {
 		t.Fatal("expired receipt allowed replay")
+	}
+}
+
+func TestServerInfoListsSSHImportMethods(t *testing.T) {
+	t.Parallel()
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := hostExchange(t, &server{host: h}, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+	var capabilities hostapi.Info
+	if err := json.Unmarshal(info.Result, &capabilities); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"ssh.import.preview", "ssh.import.commit"} {
+		if !slices.Contains(capabilities.Methods, method) {
+			t.Fatal("server.info does not list", method)
+		}
 	}
 }
 

@@ -68,9 +68,8 @@ final class AppShellSSHImportTests: XCTestCase {
     ] {
       let coordinator = SSHImportCoordinator(
         state: SSHImportPreviewState(),
-        chooseConfig: { nil },
-        loadPreview: { _ in try! SSHImportPreview() },
-        confirmProfiles: { _ in result },
+        loadPreview: { SSHImportPreview() },
+        confirmAliases: { _ in result },
         refreshProfiles: { refreshCount += 1 }
       )
 
@@ -84,35 +83,10 @@ final class AppShellSSHImportTests: XCTestCase {
     let activityStore = InMemoryActivityEventSink()
     let lines = TraceLines()
     let traceRecorder = RuntimeTraceRecorder(lineSink: lines.append)
-    let sentinels = [
-      "PRIVATE_DISPLAY", "PRIVATE_ADDRESS", "PRIVATE_USER", "PRIVATE_TAG",
-      "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222",
-      "/private/identity", "/private/source", "PRIVATE_CONTENT", "PRIVATE_ENV",
-      "PRIVATE_COMMAND",
-    ]
-    let profileID = try XCTUnwrap(UUID(uuidString: sentinels[4]))
-    let credentialID = try XCTUnwrap(UUID(uuidString: sentinels[5]))
-    let profile = try SSHProfile(
-      id: profileID, displayName: sentinels[0], address: sentinels[1], username: sentinels[2],
-      authenticationMode: .identityFile,
-      identityFileReferences: [try SSHIdentityFileReference(path: sentinels[6])],
-      supportedOptions: try SSHProfileOptions(
-        setEnv: [try SSHEnvironmentAssignment(name: "TOKEN", value: sentinels[9])],
-        permitLocalCommand: .yes, localCommand: sentinels[10]),
-      credentialLinks: [
-        SSHProfileCredentialLink(
-          purpose: .loginPassword, credentialID: SSHCredentialID(credentialID))
-      ],
-      tags: [sentinels[3]],
-      sourceProvenance: SSHProfileSourceProvenance(
-        sourceID: sentinels[7], hostSelector: sentinels[8],
-        declaration: try SSHSourceSpan(sourceID: sentinels[7], startLine: 1, endLine: 2),
-        importerVersion: 1),
-      createdAt: Date(timeIntervalSince1970: 1), updatedAt: Date(timeIntervalSince1970: 1))
-    let preview = try SSHImportPreview(outcomes: [
-      .warned(
-        try SSHImportWarnedCandidate(
-          profile: profile, reasonCodes: [.localCommandExecution]))
+    let sentinels = ["PRIVATE_ALIAS", "/private/source"]
+    let preview = SSHImportPreview(aliases: [
+      SSHImportAlias(
+        alias: sentinels[0], sourceFile: sentinels[1], line: 7, alreadyImported: false)
     ])
     let state = SSHImportPreviewState()
     let emit: @MainActor @Sendable (SSHImportDiagnostic) -> Void = { diagnostic in
@@ -120,25 +94,22 @@ final class AppShellSSHImportTests: XCTestCase {
         diagnostic, runtimeTraceRecorder: traceRecorder, activityEventStore: activityStore)
     }
     let coordinator = SSHImportCoordinator(
-      state: state, chooseConfig: { URL(fileURLWithPath: sentinels[7]) },
-      loadPreview: { _ in preview }, confirmProfiles: { _ in .failure(.confirmationFailed) },
-      recordDiagnostic: emit)
+      state: state, loadPreview: { preview },
+      confirmAliases: { _ in .failure(.confirmationFailed) }, recordDiagnostic: emit)
     _ = coordinator.beginImport()
     await coordinator.waitForImportForTesting()
     coordinator.cancel()
     emit(
       SSHImportDiagnostic(
         operation: "preview", result: "failed",
-        acceptedCount: SSHImportLimits.maxPreviewOutcomes,
-        warnedCount: 1, rejectedCount: 2, selectedCount: 0,
-        sourceFileCount: SSHImportLimits.maxDistinctFiles,
+        aliasCount: SSHImportLimits.maxAliases, newCount: 1, selectedCount: 0,
         durationBucket: "under_1s", boundedErrorCode: .unreadableRoot))
 
     let traces = lines.values
     let events = try activityStore.recent(limit: 3)
     let allowed = Set([
-      "operation", "result", "accepted_count", "warned_count", "rejected_count",
-      "selected_count", "source_file_count", "duration_bucket", "bounded_error_code",
+      "operation", "result", "alias_count", "new_count", "selected_count", "duration_bucket",
+      "bounded_error_code",
     ])
     XCTAssertEqual(traces.count, 3)
     XCTAssertEqual(events.count, 3)
@@ -201,34 +172,27 @@ final class AppShellSSHImportTests: XCTestCase {
   }
 
   func testCancelledConfirmationRetainsPreviewWithoutFailurePresentation() async throws {
-    let accepted = try profile(name: "retained")
     let state = SSHImportPreviewState()
-    state.present(
-      try SSHImportPreview(outcomes: [
-        .accepted(try SSHImportAcceptedCandidate(profile: accepted))
-      ]))
+    state.present(SSHImportPreview(aliases: [alias("retained")]))
 
     await state.confirm { _ in .cancelled }
 
     XCTAssertTrue(state.isPresented)
-    XCTAssertEqual(state.selectedProfiles, [accepted])
+    XCTAssertEqual(state.selectedAliasList, ["retained"])
     XCTAssertEqual(state.confirmationResult, .cancelled)
     XCTAssertNil(state.confirmationFailureMessage)
     XCTAssertFalse(state.isConfirming)
   }
 
   func testCancellingInFlightImportPublishesNothingAndAllowsFreshImport() async throws {
-    let preview = try SSHImportPreview(outcomes: [
-      .accepted(try SSHImportAcceptedCandidate(profile: profile(name: "fresh")))
-    ])
+    let preview = SSHImportPreview(aliases: [alias("fresh")])
     let gate = MultiImportGate(preview: preview)
     let state = SSHImportPreviewState()
     var diagnostics: [SSHImportDiagnostic] = []
     let coordinator = SSHImportCoordinator(
       state: state,
-      chooseConfig: { URL(fileURLWithPath: "/tmp/config") },
-      loadPreview: { url in await gate.load(url) },
-      confirmProfiles: { _ in .cancelled },
+      loadPreview: { await gate.load() },
+      confirmAliases: { _ in .cancelled },
       recordDiagnostic: { diagnostics.append($0) })
 
     _ = coordinator.beginImport()
@@ -247,41 +211,14 @@ final class AppShellSSHImportTests: XCTestCase {
     XCTAssertEqual(diagnostics.map(\.result), ["cancelled", "succeeded"])
   }
 
-  func testImportCoordinatorCancellationDoesNotInvokeImporterOrPublishPreview() async throws {
-    let state = SSHImportPreviewState()
-    let importCount = ValueRecorder<URL>()
-    let coordinator = SSHImportCoordinator(
-      state: state,
-      chooseConfig: { nil },
-      loadPreview: { url in
-        await importCount.append(url)
-        return try! SSHImportPreview()
-      },
-      confirmProfiles: { _ in .failure(.confirmationFailed) }
-    )
-
-    let result = coordinator.beginImport()
-    await Task.yield()
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config")))
-    let capturedImportCount = await importCount.count()
-    XCTAssertEqual(capturedImportCount, 0)
-    XCTAssertNil(state.preview)
-  }
-
-  func testImportCoordinatorForwardsExactURLAndKeepsMainActorResponsive() async throws {
-    let selectedURL = URL(fileURLWithPath: "/tmp/custom-ssh-root")
-    let expected = try profile(name: "captured")
-    let preview = try SSHImportPreview(outcomes: [
-      .accepted(try SSHImportAcceptedCandidate(profile: expected))
-    ])
+  func testBeginImportLoadsWithoutChoosingAFileAndKeepsMainActorResponsive() async throws {
+    let preview = SSHImportPreview(aliases: [alias("captured"), alias("old", imported: true)])
     let gate = ImportGate(preview: preview)
     let state = SSHImportPreviewState()
     let coordinator = SSHImportCoordinator(
       state: state,
-      chooseConfig: { selectedURL },
-      loadPreview: { url in await gate.load(url) },
-      confirmProfiles: { _ in .failure(.confirmationFailed) }
+      loadPreview: { await gate.load() },
+      confirmAliases: { _ in .failure(.confirmationFailed) }
     )
 
     _ = coordinator.beginImport()
@@ -290,104 +227,66 @@ final class AppShellSSHImportTests: XCTestCase {
     await MainActor.run { mainActorProgressed = true }
 
     XCTAssertTrue(mainActorProgressed)
-    let receivedURL = await gate.receivedURL()
-    XCTAssertEqual(receivedURL, selectedURL)
     XCTAssertNil(state.preview)
 
     await gate.finish()
     await coordinator.waitForImportForTesting()
 
     XCTAssertEqual(state.preview, preview)
-    XCTAssertEqual(state.selectedProfiles, [expected])
+    XCTAssertEqual(state.selectedAliasList, ["captured"])
   }
 
-  func testImportCoordinatorConfirmsImmutableProjectionWithoutRereadingSource() async throws {
-    let accepted = try profile(name: "immutable")
-    let preview = try SSHImportPreview(outcomes: [
-      .accepted(try SSHImportAcceptedCandidate(profile: accepted))
+  func testImportCoordinatorConfirmsOnlySelectedNewAliases() async throws {
+    let preview = SSHImportPreview(aliases: [
+      alias("web1"), alias("db"), alias("old", imported: true),
     ])
     let state = SSHImportPreviewState()
-    let imported = ValueRecorder<[SSHProfile]>()
+    let imported = ValueRecorder<[String]>()
     let coordinator = SSHImportCoordinator(
       state: state,
-      chooseConfig: { URL(fileURLWithPath: "/tmp/config") },
-      loadPreview: { _ in preview },
-      confirmProfiles: { profiles in
-        await imported.append(profiles)
-        return .succeeded(importedCount: profiles.count)
+      loadPreview: { preview },
+      confirmAliases: { aliases in
+        await imported.append(aliases)
+        return .succeeded(importedCount: aliases.count)
       }
     )
 
     _ = coordinator.beginImport()
     await coordinator.waitForImportForTesting()
+    state.setSelected("web1", false)
     await state.confirm(using: coordinator.confirm)
 
-    let importedProfiles = await imported.values()
-    XCTAssertEqual(importedProfiles, [[accepted]])
+    let importedAliases = await imported.values()
+    XCTAssertEqual(importedAliases, [["db"]])
     XCTAssertEqual(state.confirmationResult, .succeeded(importedCount: 1))
   }
 
-  func testProxyCommandImportRequiresExplicitSelectionAndAcknowledgement() throws {
-    let profile = try SSHProfile(
-      displayName: "Proxy host", address: "host",
-      supportedOptions: SSHProfileOptions(proxyCommand: "coder ssh --stdio %h"),
-      createdAt: .now, updatedAt: .now)
-    let preview = try SSHImportPreview(outcomes: [
-      .warned(try SSHImportWarnedCandidate(
-        profile: profile, reasonCodes: [.proxyCommandExecution]))
-    ])
-    let state = SSHImportPreviewState()
-    state.present(preview)
-    XCTAssertTrue(state.selectedProfiles.isEmpty)
-    XCTAssertFalse(state.setWarnedSelected(profile.id, selected: true))
-    state.setExecutableRiskAcknowledged(profile.id, acknowledged: true)
-    XCTAssertTrue(state.setWarnedSelected(profile.id, selected: true))
-    XCTAssertEqual(state.selectedProfiles.map(\.id), [profile.id])
-  }
-
-  func testPreviewDefaultsAcceptedOnWarnedOffAndRejectedNeverSelectable() throws {
-    let accepted = try profile(name: "accepted")
-    let warned = try profile(name: "warned", localCommand: "notify-send ready")
-    let preview = try SSHImportPreview(outcomes: [
-      .accepted(try SSHImportAcceptedCandidate(profile: accepted)),
-      .warned(
-        try SSHImportWarnedCandidate(
-          profile: warned, reasonCodes: [.localCommandExecution])),
-      .rejected(
-        try SSHImportRejection(
-          location: SSHSourceSpan(sourceID: "included.conf", startLine: 4, endLine: 5),
-          reasonCodes: [.includeUnavailable])),
+  func testPreviewSelectsNewAliasesAndAlreadyImportedOnesAreNeverSelectable() throws {
+    let preview = SSHImportPreview(aliases: [
+      alias("web1"), alias("old", imported: true), alias("db"),
     ])
     let state = SSHImportPreviewState()
 
     state.present(preview)
 
-    XCTAssertEqual(state.acceptedCount, 1)
-    XCTAssertEqual(state.warnedCount, 1)
-    XCTAssertEqual(state.rejectedCount, 1)
-    XCTAssertEqual(state.selectedProfiles, [accepted])
-    XCTAssertFalse(state.setWarnedSelected(warned.id, selected: true))
-    state.setExecutableRiskAcknowledged(warned.id, acknowledged: true)
-    XCTAssertEqual(state.selectedProfiles, [accepted])
-    XCTAssertTrue(state.setWarnedSelected(warned.id, selected: true))
-    XCTAssertEqual(state.selectedProfiles, [accepted, warned])
-    state.setAcceptedSelected(accepted.id, selected: false)
-    XCTAssertEqual(state.selectedProfiles, [warned])
+    XCTAssertEqual(state.selectedAliasList, ["web1", "db"])
+    XCTAssertEqual(state.selectedCount, 2)
+    state.setSelected("old", true)
+    state.setSelected("unknown", true)
+    XCTAssertEqual(state.selectedAliasList, ["web1", "db"])
+    state.setSelected("web1", false)
+    XCTAssertEqual(state.selectedAliasList, ["db"])
   }
 
-  func testConfirmUsesExactImmutableProjectionAndZeroSelectionIsNoOpResult() async throws {
-    let accepted = try profile(name: "accepted")
+  func testConfirmWithNothingSelectedSendsEmptyListAndCloses() async throws {
     let state = SSHImportPreviewState()
-    state.present(
-      try SSHImportPreview(outcomes: [
-        .accepted(try SSHImportAcceptedCandidate(profile: accepted))
-      ]))
-    state.setAcceptedSelected(accepted.id, selected: false)
-    var received: [[SSHProfile]] = []
+    state.present(SSHImportPreview(aliases: [alias("web1")]))
+    state.setSelected("web1", false)
+    var received: [[String]] = []
 
-    await state.confirm { profiles in
-      received.append(profiles)
-      return .succeeded(importedCount: profiles.count)
+    await state.confirm { aliases in
+      received.append(aliases)
+      return .succeeded(importedCount: aliases.count)
     }
 
     XCTAssertEqual(received, [[]])
@@ -395,38 +294,9 @@ final class AppShellSSHImportTests: XCTestCase {
     XCTAssertFalse(state.isPresented)
   }
 
-  func testCandidateSummaryBoundsSupportedOptionsWithoutExposingRawLocalCommand() throws {
-    let sentinel = "SECRET_COMMAND_" + String(repeating: "x", count: 1_000)
-    let profile = try profile(
-      name: "options",
-      localCommand: sentinel,
-      identitiesOnly: .yes,
-      addKeysToAgent: .confirm,
-      setEnv: [
-        try SSHEnvironmentAssignment(name: "FIRST", value: String(repeating: "a", count: 1_000)),
-        try SSHEnvironmentAssignment(name: "SECOND", value: "secret"),
-      ],
-      identityFileCount: 2
-    )
-
-    let summary = SSHImportCandidateSummary(profile: profile)
-
-    XCTAssertLessThanOrEqual(summary.destination.count, 512)
-    XCTAssertLessThanOrEqual(summary.supportedOptions.count, 512)
-    XCTAssertTrue(summary.supportedOptions.contains("Authentication: identity file"))
-    XCTAssertTrue(summary.supportedOptions.contains("Identity files: 2"))
-    XCTAssertTrue(summary.supportedOptions.contains("IdentitiesOnly: yes"))
-    XCTAssertTrue(summary.supportedOptions.contains("AddKeysToAgent: confirm"))
-    XCTAssertTrue(summary.supportedOptions.contains("SetEnv: 2 (FIRST, SECOND)"))
-    XCTAssertTrue(summary.supportedOptions.contains("PermitLocalCommand: yes"))
-    XCTAssertTrue(summary.supportedOptions.contains("LocalCommand: present (executes locally)"))
-    XCTAssertFalse(summary.supportedOptions.contains(sentinel))
-    XCTAssertFalse(summary.supportedOptions.contains("secret"))
-  }
-
   func testConfirmationGatesReentryAndUsesFiniteFailurePresentation() async throws {
     let state = SSHImportPreviewState()
-    state.present(try SSHImportPreview())
+    state.present(SSHImportPreview())
     let gate = ConfirmationGate()
 
     let first = Task { await state.confirm(using: gate.confirm) }
@@ -446,27 +316,19 @@ final class AppShellSSHImportTests: XCTestCase {
   func testPresentIsIgnoredDuringConfirmationAndStaleCompletionCannotDismissReplacement()
     async throws
   {
-    let original = try profile(name: "original")
-    let replacement = try profile(name: "replacement")
     let state = SSHImportPreviewState()
-    state.present(
-      try SSHImportPreview(outcomes: [
-        .accepted(try SSHImportAcceptedCandidate(profile: original))
-      ]))
+    state.present(SSHImportPreview(aliases: [alias("original")]))
     let gate = ConfirmationGate()
 
     let confirmation = Task { await state.confirm(using: gate.confirm) }
     await gate.waitUntilStarted()
-    state.present(
-      try SSHImportPreview(outcomes: [
-        .accepted(try SSHImportAcceptedCandidate(profile: replacement))
-      ]))
+    state.present(SSHImportPreview(aliases: [alias("replacement")]))
 
-    XCTAssertEqual(state.selectedProfiles, [original])
+    XCTAssertEqual(state.selectedAliasList, ["original"])
     XCTAssertTrue(state.isConfirming)
     gate.finish(.failure(.confirmationFailed))
     await confirmation.value
-    XCTAssertEqual(state.selectedProfiles, [original])
+    XCTAssertEqual(state.selectedAliasList, ["original"])
     XCTAssertTrue(state.isPresented)
     XCTAssertFalse(state.isConfirming)
   }
@@ -476,128 +338,64 @@ final class AppShellSSHImportTests: XCTestCase {
       SSHImportConfirmationResult.succeeded(importedCount: 1),
       SSHImportConfirmationResult.failure(.confirmationFailed),
     ] {
-      let original = try profile(name: "old-\(result)")
-      let replacement = try profile(name: "new-\(result)")
       let state = SSHImportPreviewState()
-      state.present(
-        try SSHImportPreview(outcomes: [
-          .accepted(try SSHImportAcceptedCandidate(profile: original))
-        ]))
+      state.present(SSHImportPreview(aliases: [alias("old")]))
       let gate = ConfirmationGate()
       let confirmation = Task { await state.confirm(using: gate.confirm) }
       await gate.waitUntilStarted()
 
       state.dismiss()
-      state.present(
-        try SSHImportPreview(outcomes: [
-          .accepted(try SSHImportAcceptedCandidate(profile: replacement))
-        ]))
+      state.present(SSHImportPreview(aliases: [alias("new")]))
       gate.finish(result)
       await confirmation.value
 
       XCTAssertTrue(state.isPresented)
-      XCTAssertEqual(state.selectedProfiles, [replacement])
+      XCTAssertEqual(state.selectedAliasList, ["new"])
       XCTAssertFalse(state.isConfirming)
       XCTAssertNil(state.confirmationResult)
       XCTAssertNil(state.confirmationFailureMessage)
     }
   }
 
-  func testCancelClearsOnlyTransientPreview() throws {
+  func testDismissKeepsContentForTheClosingSheet() throws {
     let state = SSHImportPreviewState()
-    state.present(try SSHImportPreview())
+    let preview = SSHImportPreview(aliases: [alias("web1")])
+    state.present(preview)
 
     state.dismiss()
 
     XCTAssertFalse(state.isPresented)
-    XCTAssertNil(state.preview)
-    XCTAssertTrue(state.selectedProfiles.isEmpty)
+    XCTAssertEqual(state.preview, preview)
+    XCTAssertEqual(state.selectedAliasList, ["web1"])
   }
 
-  func testMissingRootRootFailureAndRecoverableRejectionsRemainBounded() throws {
-    let missingRoot = SSHImportPreviewState()
-    missingRoot.present(try SSHImportPreview())
-    XCTAssertEqual(missingRoot.acceptedCount, 0)
-    XCTAssertNil(missingRoot.rootFailureMessage)
+  func testRootFailureMessagesAreBoundedAndLeaveNothingSelectable() throws {
+    let empty = SSHImportPreviewState()
+    empty.present(SSHImportPreview())
+    XCTAssertEqual(empty.selectedCount, 0)
+    XCTAssertNil(empty.rootFailureMessage)
 
-    let failedRoot = SSHImportPreviewState()
-    failedRoot.present(try SSHImportPreview(rootFailure: .unreadableRoot))
-    XCTAssertNotNil(failedRoot.rootFailureMessage)
-    XCTAssertLessThanOrEqual(failedRoot.rootFailureMessage?.count ?? .max, 512)
-    XCTAssertTrue(failedRoot.selectedProfiles.isEmpty)
-
-    let accepted = try profile(name: "independent")
-    let warned = try profile(name: "warned-independent", localCommand: "echo ready")
-    let recoverable = SSHImportPreviewState()
-    recoverable.present(
-      try SSHImportPreview(outcomes: [
-        .rejected(
-          try SSHImportRejection(
-            location: SSHSourceSpan(sourceID: "blocked.conf", startLine: 1, endLine: 1),
-            reasonCodes: [.includeUnavailable, .resourceLimitExceeded])),
-        .rejected(
-          try SSHImportRejection(
-            location: SSHSourceSpan(sourceID: "values.conf", startLine: 4, endLine: 6),
-            reasonCodes: [.invalidSetEnv, .invalidPort, .unsupportedOption])),
-        .accepted(try SSHImportAcceptedCandidate(profile: accepted)),
-        .warned(
-          try SSHImportWarnedCandidate(
-            profile: warned, reasonCodes: [.localCommandExecution])),
-      ]))
-    XCTAssertEqual(recoverable.selectedProfiles, [accepted])
-    XCTAssertEqual(recoverable.warnedCount, 1)
-    XCTAssertEqual(recoverable.rejectedCount, 2)
-    XCTAssertFalse(recoverable.setWarnedSelected(warned.id, selected: true))
-    recoverable.setExecutableRiskAcknowledged(warned.id, acknowledged: true)
-    XCTAssertTrue(recoverable.setWarnedSelected(warned.id, selected: true))
-    XCTAssertEqual(recoverable.selectedProfiles, [accepted, warned])
-    guard case .rejected(let includeFailure) = recoverable.preview?.outcomes[0],
-      case .rejected(let valueFailure) = recoverable.preview?.outcomes[1]
-    else {
-      return XCTFail("Expected preserved rejections")
+    for failure in [SSHImportRootFailure.unreadableRoot, .invalidRoot, .resourceLimitExceeded] {
+      let failed = SSHImportPreviewState()
+      failed.present(SSHImportPreview(rootFailure: failure))
+      XCTAssertNotNil(failed.rootFailureMessage)
+      XCTAssertLessThanOrEqual(failed.rootFailureMessage?.count ?? .max, 512)
+      XCTAssertTrue(failed.selectedAliasList.isEmpty)
     }
-    XCTAssertEqual(includeFailure.location.sourceID, "blocked.conf")
-    XCTAssertEqual(includeFailure.reasonCodes, [.includeUnavailable, .resourceLimitExceeded])
-    XCTAssertEqual(valueFailure.location.startLine, 4)
-    XCTAssertEqual(valueFailure.reasonCodes, [.invalidSetEnv, .invalidPort, .unsupportedOption])
   }
 
-  private func profile(
-    name: String,
-    localCommand: String? = nil,
-    identitiesOnly: SSHYesNo? = nil,
-    addKeysToAgent: SSHAddKeysToAgentValue? = nil,
-    setEnv: [SSHEnvironmentAssignment] = [],
-    identityFileCount: Int = 0
-  ) throws -> SSHProfile {
-    let options = try SSHProfileOptions(
-      identitiesOnly: identitiesOnly,
-      addKeysToAgent: addKeysToAgent,
-      setEnv: setEnv,
-      permitLocalCommand: localCommand == nil ? nil : .yes,
-      localCommand: localCommand
-    )
-    let declaration = try SSHSourceSpan(sourceID: "config", startLine: 1, endLine: 2)
-    let contribution = try SSHSourceSpan(sourceID: "included", startLine: 7, endLine: 8)
-    return try SSHProfile(
+  private func profile(name: String) throws -> SSHProfile {
+    try SSHProfile(
       id: UUID(),
       displayName: name,
       address: "\(name).example.com",
-      authenticationMode: identityFileCount == 0 ? .agentOrDefault : .identityFile,
-      identityFileReferences: try (0..<identityFileCount).map {
-        try SSHIdentityFileReference(path: "/private/key-\($0)")
-      },
-      supportedOptions: options,
-      sourceProvenance: SSHProfileSourceProvenance(
-        sourceID: "config",
-        hostSelector: name,
-        declaration: declaration,
-        contributingSpans: [contribution],
-        importerVersion: 1
-      ),
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 1)
     )
+  }
+
+  private func alias(_ name: String, imported: Bool = false) -> SSHImportAlias {
+    SSHImportAlias(alias: name, sourceFile: "/owner/.ssh/config", line: 1, alreadyImported: imported)
   }
 }
 
@@ -668,24 +466,22 @@ private final class ControlledSSHProfileLoader: @unchecked Sendable {
 
 private actor ImportGate {
   private let preview: SSHImportPreview
-  private var url: URL?
+  private var started = false
   private var continuation: CheckedContinuation<Void, Never>?
 
   init(preview: SSHImportPreview) {
     self.preview = preview
   }
 
-  func load(_ url: URL) async -> SSHImportPreview {
-    self.url = url
+  func load() async -> SSHImportPreview {
+    started = true
     await withCheckedContinuation { continuation = $0 }
     return preview
   }
 
   func waitUntilStarted() async {
-    while url == nil { await Task.yield() }
+    while !started { await Task.yield() }
   }
-
-  func receivedURL() -> URL? { url }
 
   func finish() {
     continuation?.resume()
@@ -700,7 +496,7 @@ private actor MultiImportGate {
 
   init(preview: SSHImportPreview) { self.preview = preview }
 
-  func load(_ url: URL) async -> SSHImportPreview {
+  func load() async -> SSHImportPreview {
     callCount += 1
     let index = callCount - 1
     continuations.append(nil)
@@ -731,7 +527,7 @@ private final class ConfirmationGate {
   private(set) var callCount = 0
   private var continuation: CheckedContinuation<SSHImportConfirmationResult, Never>?
 
-  func confirm(_ profiles: [SSHProfile]) async -> SSHImportConfirmationResult {
+  func confirm(_ aliases: [String]) async -> SSHImportConfirmationResult {
     callCount += 1
     return await withCheckedContinuation { continuation = $0 }
   }

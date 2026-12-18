@@ -111,6 +111,7 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 	}
 	paneID := effect.created["paneID"]
 	effect.afterCommit = func() {
+		h.invalidate(hostapi.DomainSSHProfiles) // the launch updated the profile's last-used
 		h.owner.mu.Lock()
 		defer h.owner.mu.Unlock()
 		// The reply stays a success even if no connection starts: a retry from the

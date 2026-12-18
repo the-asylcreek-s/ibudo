@@ -45,6 +45,10 @@ public actor ServerSSHService {
     }
   }
 
+  public func waitForProfileChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
+    try await client.waitForChanges(after: cursor, domains: [.sshProfiles])
+  }
+
   public func profiles() async throws -> ServerServiceResult<[SSHProfileReadResult]> {
     struct Empty: Encodable, Sendable {}
     struct ListReply: Decodable, Sendable { let profiles: [SSHProfileReadResult] }

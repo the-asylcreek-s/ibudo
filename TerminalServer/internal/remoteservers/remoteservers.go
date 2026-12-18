@@ -69,14 +69,17 @@ type Probe struct {
 type Link struct {
 	Info       Probe
 	SocketPath string
-	Exited     <-chan struct{}
-	probe      func(context.Context) (Probe, string)
-	Close      func()
+	// RemoteSocket is the other Mac's socket path, reused to skip discovery on reconnect.
+	RemoteSocket string
+	Exited       <-chan struct{}
+	probe        func(context.Context) (Probe, string)
+	Close        func()
 }
 
 type remoteServerEntry struct {
 	row   Row
 	retry chan struct{}
+	kick  chan struct{}
 	stop  context.CancelFunc
 	done  chan struct{}
 }
@@ -86,7 +89,7 @@ type Failure struct {
 	Phase string
 }
 
-type remoteServerConnect func(context.Context, sshprofile.Profile) (*Link, Failure)
+type remoteServerConnect func(ctx context.Context, profile sshprofile.Profile, remoteSocket string) (*Link, Failure)
 
 type remoteServerAdd struct {
 	done    chan struct{}
@@ -99,6 +102,7 @@ type Registry struct {
 	installation string
 	loadProfile  func(context.Context, string) (sshprofile.Profile, string)
 	connect      remoteServerConnect
+	networkUp    func() bool
 	invalidate   func() uint64
 	record       func(activity.Event)
 	ctx          context.Context
@@ -111,10 +115,14 @@ type Registry struct {
 }
 
 func New(dir, installation string, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect) *Registry {
+	return newRegistry(dir, installation, invalidate, record, loadProfile, connect, localNetworkUp)
+}
+
+func newRegistry(dir, installation string, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect, networkUp func() bool) *Registry {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Registry{
 		path: filepath.Join(dir, "remote-servers.json"), installation: installation, invalidate: invalidate, record: record,
-		loadProfile: loadProfile, connect: connect, ctx: ctx, cancel: cancel, adding: make(map[string]*remoteServerAdd),
+		loadProfile: loadProfile, connect: connect, networkUp: networkUp, ctx: ctx, cancel: cancel, adding: make(map[string]*remoteServerAdd),
 	}
 	saved, err := Load(r.path, installation)
 	r.unavailable = err != nil
@@ -212,7 +220,7 @@ func (r *Registry) connectAndSave(ctx context.Context, profileID, displayName st
 	if code != "" {
 		return Row{}, Failure{code, "connect"}
 	}
-	link, failure := r.connect(ctx, profile)
+	link, failure := r.connect(ctx, profile, "")
 	if failure.Code != "" {
 		return Row{}, failure
 	}
@@ -281,6 +289,26 @@ func (r *Registry) Retry(id string) string {
 			default:
 			}
 			break
+		}
+	}
+	return ""
+}
+
+// Kick asks every running server to check its link now, or to retry at once
+// when it is waiting to reconnect. Off and given-up servers stay off.
+func (r *Registry) Kick() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.unavailable || r.ctx.Err() != nil {
+		return "registry_unavailable"
+	}
+	for _, entry := range r.entries {
+		if entry.stop == nil {
+			continue
+		}
+		select {
+		case entry.kick <- struct{}{}:
+		default:
 		}
 	}
 	return ""
@@ -390,8 +418,10 @@ func (r *Registry) launchSupervisor(entry *remoteServerEntry, row Row, link *Lin
 	prevDone := entry.done
 	ctx, cancel := context.WithCancel(r.ctx)
 	retry := make(chan struct{}, 1)
+	kick := make(chan struct{}, 1)
 	done := make(chan struct{})
 	entry.retry = retry
+	entry.kick = kick
 	entry.stop = cancel
 	entry.done = done
 	r.workers.Add(1)
@@ -401,7 +431,7 @@ func (r *Registry) launchSupervisor(entry *remoteServerEntry, row Row, link *Lin
 		if prevDone != nil {
 			<-prevDone
 		}
-		r.supervise(ctx, entry, retry, row, link)
+		r.supervise(ctx, entry, retry, kick, row, link)
 	}()
 }
 
@@ -456,9 +486,10 @@ func (r *Registry) giveUp(ctx context.Context, entry *remoteServerEntry, code st
 	r.record(event)
 }
 
-func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retry <-chan struct{}, row Row, link *Link) {
+func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retry, kick <-chan struct{}, row Row, link *Link) {
 	backoff := time.Second
 	var failing time.Duration
+	var remoteSocket string
 	for {
 		if ctx.Err() != nil {
 			if link != nil {
@@ -475,16 +506,19 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			code = profileCode
 			if code == "" {
 				var failure Failure
-				link, failure = r.connect(attempt, profile)
+				link, failure = r.connect(attempt, profile, remoteSocket)
 				code = failure.Code
 				if link != nil && link.Info.InstallationID != row.InstallationID {
 					link.Close()
-					link, code = nil, "identity_mismatch"
+					link, code, remoteSocket = nil, "identity_mismatch", ""
 				}
 			}
 			cancel()
 			if link == nil {
-				failing += min(time.Since(started), remoteAddTimeout)
+				// Time spent offline says nothing about the other Mac, so it does not count.
+				if r.networkUp() {
+					failing += min(time.Since(started), remoteAddTimeout)
+				}
 			} else {
 				row.setConnected(link)
 				r.publish(ctx, entry, row)
@@ -492,8 +526,9 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 		}
 		if link != nil {
 			failing = 0
+			remoteSocket = link.RemoteSocket
 			connectedAt := time.Now()
-			code = monitorRemoteServer(ctx, retry, link)
+			code = monitorRemoteServer(ctx, retry, kick, link)
 			if time.Since(connectedAt) >= 30*time.Second || code == "" {
 				backoff = time.Second
 			}
@@ -521,9 +556,13 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 			case <-ctx.Done():
 			case <-retry:
 				backoff, failing = time.Second, 0
+			case <-kick:
+				backoff = time.Second
 			case <-timer.C:
 				backoff = min(2*backoff, 30*time.Second)
-				failing += delay
+				if r.networkUp() {
+					failing += delay
+				}
 			}
 			timer.Stop()
 			if ctx.Err() != nil {
@@ -541,7 +580,7 @@ func (r *Registry) supervise(ctx context.Context, entry *remoteServerEntry, retr
 	}
 }
 
-func monitorRemoteServer(ctx context.Context, retry <-chan struct{}, link *Link) string {
+func monitorRemoteServer(ctx context.Context, retry, kick <-chan struct{}, link *Link) string {
 	ticker := time.NewTicker(remoteProbePeriod)
 	defer ticker.Stop()
 	tick := ticker.C
@@ -553,6 +592,12 @@ func monitorRemoteServer(ctx context.Context, retry <-chan struct{}, link *Link)
 			<-result
 		}
 	}()
+	startProbe := func() {
+		probeCtx, cancel := context.WithCancel(ctx)
+		stopProbe = cancel
+		tick = nil
+		go func() { result <- checkRemoteServer(probeCtx, link) }()
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -562,10 +607,12 @@ func monitorRemoteServer(ctx context.Context, retry <-chan struct{}, link *Link)
 		case <-link.Exited:
 			return "connection_lost"
 		case <-tick:
-			probeCtx, cancel := context.WithCancel(ctx)
-			stopProbe = cancel
-			tick = nil
-			go func() { result <- checkRemoteServer(probeCtx, link) }()
+			startProbe()
+		case <-kick:
+			// A probe already in flight answers for the link.
+			if tick != nil {
+				startProbe()
+			}
 		case code := <-result:
 			stopProbe()
 			stopProbe = nil

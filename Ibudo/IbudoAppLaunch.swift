@@ -292,8 +292,7 @@ final class IbudoAppLaunch {
         .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
     }
     let sshCredentialRetrieve = liveSSHCredentialRetrieve
-    let sshProfileSearchRuntime = SSHProfileRuntimeStore(
-      loadProfiles: { try await sshService.profiles().value })
+    let sshProfileSearchRuntime = SSHProfileRuntimeStore(service: sshService)
     let sshProfileRuntimeViewObservation = SSHProfileRuntimeViewObservation(
       store: sshProfileSearchRuntime,
       invalidationState: sshProfilesInvalidationState
@@ -315,7 +314,6 @@ final class IbudoAppLaunch {
     }
     let sshImportCoordinator = SSHImportCoordinator(
       state: sshImportPreviewState,
-      chooseConfig: RuntimeLaunchBootstrap.defaultSSHImportConfigChooser,
       service: sshService,
       recordDiagnostic: { diagnostic in
         RuntimeLaunchBootstrap.recordSSHImportDiagnostic(

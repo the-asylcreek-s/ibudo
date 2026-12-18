@@ -47,27 +47,14 @@ terminal-server-test: terminal-server-build
 terminal-server-test-signed-owner:
     IBUDO_SIGNED_OWNER_ACCEPTANCE=1 ./scripts/build-terminal-server.sh go test -race -count=1 -v ./internal/server -run 'TestHostPeerSignedOwner$'
 
-# Go reads the frozen Swift-native fixtures in TerminalServer/testdata/swift-native; Swift still exports the SSH import previews (IBD-646).
+# Go reads the frozen Swift-native fixtures in TerminalServer/testdata/swift-native.
 terminal-server-interop-test: terminal-server-build
     #!/usr/bin/env sh
     set -eu
     dir="$(pwd)/.build/storage-interop"
     rm -rf "$dir"
     mkdir -p "$dir"
-    swift build --build-tests
-    dev="${DEVELOPER_DIR:-$(xcode-select -p)}"
-    helper="$dev/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper"
-    fw="$dev/Platforms/MacOSX.platform/Developer/Library/Frameworks"
-    lib="$dev/Platforms/MacOSX.platform/Developer/usr/lib"
-    bin="$(swift build --show-bin-path)"
-    if [ -x "$helper" ] && [ -d "$bin/IbudoServicesSwiftPMTests.xctest" ]; then
-      IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
-        "$helper" --test-bundle-path "$bin/IbudoServicesSwiftPMTests.xctest/Contents/MacOS/IbudoServicesSwiftPMTests" --testing-library swift-testing --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
-    else
-      IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" swift test --skip-build --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
-    fi
-    IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -run '^(TestSSH(Exchange|Import|Profile|Credential|Arguments|Favorite|Recovery|InvalidProfile|UUID|Individual|Slave)|TestSessionNativeInterop$|TestHostStorage(AdoptsNative|Refuses|FreshSchema)|TestStorageNativeSchemaInterop$)' ./internal/server ./internal/sshprofile > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
-    if grep -E 'not exported' "$dir/go-test.log"; then exit 1; fi
+    ./scripts/build-terminal-server.sh go test -count=1 -v -run '^(TestSSH(Exchange|Import|Profile|Credential|Arguments|Favorite|Recovery|InvalidProfile|UUID|Individual|Slave)|TestSessionNativeInterop$|TestHostStorage(AdoptsNative|Refuses|FreshSchema)|TestStorageNativeSchemaInterop$)' ./internal/server ./internal/sshprofile > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
     # TestSSHCredentialFixtureProcess skips by design outside its helper-process run.
     if grep -E '^--- SKIP' "$dir/go-test.log" | grep -v 'TestSSHCredentialFixtureProcess'; then exit 1; fi
     grep -cE '^--- PASS' "$dir/go-test.log"

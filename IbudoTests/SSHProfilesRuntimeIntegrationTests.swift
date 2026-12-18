@@ -420,16 +420,15 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     XCTAssertFalse(Self.paletteRows(runtime).contains { $0.title == "Imported Runtime" })
     let coordinator = SSHImportCoordinator(
       state: SSHImportPreviewState(),
-      chooseConfig: { nil },
-      loadPreview: { _ in try! SSHImportPreview() },
-      confirmProfiles: { profiles in
-        profiles.forEach { storage.insert(profile: $0) }
-        return .succeeded(importedCount: profiles.count)
+      loadPreview: { SSHImportPreview() },
+      confirmAliases: { _ in
+        storage.insert(profile: imported)
+        return .succeeded(importedCount: 1)
       },
       refreshProfiles: runtime.refreshSSHProfiles
     )
 
-    let importResult = await coordinator.confirm([imported])
+    let importResult = await coordinator.confirm(["Imported Runtime"])
     XCTAssertEqual(importResult, .succeeded(importedCount: 1))
     await profileRuntime.waitForPendingLoadForTesting()
     await Task.yield()

@@ -43,15 +43,14 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
 
     let succeeded = SSHImportCoordinator(
       state: SSHImportPreviewState(),
-      chooseConfig: { nil },
-      loadPreview: { _ in try! SSHImportPreview() },
-      confirmProfiles: { _ in
+      loadPreview: { SSHImportPreview() },
+      confirmAliases: { _ in
         loader.results = [.valid(initial), .valid(imported), .invalid(invalid)]
         return .succeeded(importedCount: 1)
       },
       refreshProfiles: runtime.refreshSSHProfiles
     )
-    let succeededResult = await succeeded.confirm([imported])
+    let succeededResult = await succeeded.confirm(["Imported"])
     XCTAssertEqual(succeededResult, .succeeded(importedCount: 1))
     await profileRuntime.waitForPendingLoadForTesting()
     runtime.commandPaletteController.updateQuery("Imported")
@@ -65,9 +64,8 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     for result in [SSHImportConfirmationResult.cancelled, .failure(.confirmationFailed)] {
       let coordinator = SSHImportCoordinator(
         state: SSHImportPreviewState(),
-        chooseConfig: { nil },
-        loadPreview: { _ in try! SSHImportPreview() },
-        confirmProfiles: { _ in result },
+        loadPreview: { SSHImportPreview() },
+        confirmAliases: { _ in result },
         refreshProfiles: runtime.refreshSSHProfiles
       )
       let confirmation = await coordinator.confirm([])

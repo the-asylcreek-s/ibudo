@@ -22,8 +22,8 @@ func (h *hostServices) startRemoteServers(dir, socket string) {
 	home, _ := h.userHomeDir()
 	relative := remoteservers.SocketRelative(socket, home)
 	h.remoteServers = remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, h.recordOwnerEvent, h.remoteServerProfile,
-		func(ctx context.Context, profile sshprofile.Profile) (*remoteservers.Link, remoteservers.Failure) {
-			return remoteservers.Connect(ctx, "/usr/bin/ssh", relative, profile)
+		func(ctx context.Context, profile sshprofile.Profile, remoteSocket string) (*remoteservers.Link, remoteservers.Failure) {
+			return remoteservers.Connect(ctx, "/usr/bin/ssh", relative, profile, remoteSocket)
 		})
 }
 
@@ -85,6 +85,12 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			Local        remoteservers.Version `json:"local"`
 			Servers      []remoteservers.Row   `json:"servers"`
 		}{palette, remoteservers.Version{Hostname: hostname, ProtocolVersion: hostapi.TerminalProtocolVersion, MinimumProtocolVersion: hostapi.MinimumTerminalProtocolVersion, Build: buildID, DeviceKind: h.deviceKind}, rows}, remoteservers.Failure{Code: code}
+	case "servers.kick":
+		var request struct{}
+		if hostapi.Decode(payload, &request) != nil {
+			return nil, remoteservers.Failure{Code: "invalid_request"}
+		}
+		return struct{}{}, remoteservers.Failure{Code: h.remoteServers.Kick()}
 	case "servers.add":
 		var request struct {
 			ProfileID   string `json:"profileID"`

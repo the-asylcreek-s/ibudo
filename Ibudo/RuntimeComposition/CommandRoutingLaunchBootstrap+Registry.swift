@@ -593,6 +593,18 @@ extension CommandRoutingLaunchBootstrap {
         MainActor.assumeIsolated { keys.sendKey(request, context: context) }
       })
     let sshActions = SSHActionHandlers(
+      importOpenSSHConfigAvailability: { _, context in
+        RuntimeLaunchBootstrap.isMainWindowSSHImportContext(context)
+          ? .available
+          : .unavailable(
+            ActionUnavailable(
+              reason: "SSH import is available from the main window.",
+              diagnosticCode: "ssh_import_requires_main_window"))
+      },
+      importOpenSSHConfig: { [weak graph] _ in
+        graph?.panels.importCoordinator.beginImport()
+          ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      },
       retryRemoteHelperAvailability: { [weak graph] _, context in
         MainActor.assumeIsolated {
           graph?.remoteHelperRetryTarget(context) == nil

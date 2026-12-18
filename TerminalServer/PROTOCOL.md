@@ -407,6 +407,34 @@ The server publishes the pane updates in one session batch after the profile
 commit. Pane titles and stored launch identities are preserved. An update
 with the same name creates no session batch.
 
+`ssh.import.preview` and `ssh.import.commit` run only as exchange operations and
+import the owner's own `~/.ssh/config` (plus the files it `Include`s) as
+alias-backed profiles. A profile's address is the `Host` alias and nothing else
+is stored, so OpenSSH applies `~/.ssh/config` itself when the profile connects.
+`ssh.import.preview` takes `{}`; any field, including a path, is
+`invalid_request`. It returns
+`{"aliases":[{"alias","sourceFile","line","alreadyImported"}],"rootFailure"}`.
+`aliases` follow the order OpenSSH reads the files. Relative `Include` paths
+resolve against `~/.ssh`. Patterns containing `*`, `?` or `!`, repeated aliases
+(case-insensitive), `Include` lines inside a `Match` block or a `Host` block
+other than `Host *` (ssh reads those only for matching hosts), includes containing `%` or `$`, and aliases that cannot be a valid profile address are
+left out. A missing `~/.ssh/config` is an empty list. `rootFailure` is omitted on
+success; otherwise it is `unreadable_root`, `invalid_root` or
+`resource_limit_exceeded` (also returned for more than 1024 aliases) and
+`aliases` is empty. `alreadyImported` is true when a saved profile has the alias
+as its address or host selector, compared case-insensitively. Optional
+`hostName`, `user`, `port`, `identityFile` and `proxyJump` hold the first value
+from the alias's own `Host` blocks, for display only; `Host *` and `Match`
+blocks are not applied. The completed
+preview exchange's `id` is the `previewID`.
+`ssh.import.commit` takes `{"previewID","aliases":["web1","db"]}`. Every alias
+must come from that retained preview, not be `alreadyImported`, and appear once
+(case-insensitive); an empty list is `invalid_request`. It returns
+`{"profiles":[profile],"confirmationOperationID"}`. `profiles` holds only the
+rows inserted; an alias that gained a profile after the preview is omitted. A
+preview can be confirmed once: later confirmations return the original
+operation ID in `confirmationOperationID` and import nothing.
+
 `changes.wait` accepts `{"after": revision}` and an optional `domains` array,
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,
@@ -1629,8 +1657,8 @@ down connections from earlier epochs are pruned.
 ### Saved remote servers
 
 `server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
-`servers.remove`, `servers.setColor`, `servers.rename`, and `servers.setEnabled`. All seven require the
-expected local host identity. Any peer can list. The six mutations require the direct signed
+`servers.remove`, `servers.setColor`, `servers.rename`, `servers.setEnabled`, and `servers.kick`. All eight require the
+expected local host identity. Any peer can list. The seven mutations require the direct signed
 owner GUI.
 Send these requests to the viewing Mac's local server.
 
@@ -1639,6 +1667,7 @@ Send these requests to the viewing Mac's local server.
 | `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"minimumProtocolVersion":3,"build":"...","deviceKind":"mini"},"servers":[row]}`. Minimum protocol version, build and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
 | `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
 | `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
+| `servers.kick` | `{}` | `{}`. Called when this Mac wakes or its network returns. Every running row probes its link now, keeping it when the probe passes, and a row waiting to reconnect retries at once. Off rows stay off, and a kick does not reset the reconnect budget. |
 | `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
 | `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
 | `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
@@ -1676,7 +1705,6 @@ reason codes can appear in a saved row where applicable.
 | `host_key` | OpenSSH reported failure to verify the host key. |
 | `key_login_required` | OpenSSH reported failed noninteractive authentication. |
 | `ssh_failed` | Connection, discovery, forwarding, or the initial handshake failed without a more specific diagnosis. |
-| `ssh_config_forward_failed` | OpenSSH exited unsuccessfully and reported a failed local TCP listener or a refused remote forward from the host's SSH config. |
 | `server_not_running` | Discovery found no socket, or OpenSSH reported a refused or missing remote Unix socket. |
 | `viewer_version_lower` | The viewer has the lower version in the first failed comparison. |
 | `remote_version_lower` | The remote has the lower version in the first failed comparison. |

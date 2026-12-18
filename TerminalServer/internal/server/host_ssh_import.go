@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,15 +16,11 @@ import (
 	"ibudo-terminal-server/internal/storage"
 )
 
-type sshImportSelection struct {
-	Accepted     []string `json:"acceptedProfileIDs"`
-	Warned       []string `json:"warnedProfileIDs"`
-	Acknowledged []string `json:"acknowledgedExecutableRiskProfileIDs"`
-	Defaults     bool     `json:"usesAcceptedDefaults"`
-}
+const sshImportMaxAliases = 1024
+
 type sshImportCommitRequest struct {
-	PreviewID string             `json:"previewID"`
-	Selection sshImportSelection `json:"selection"`
+	PreviewID string   `json:"previewID"`
+	Aliases   []string `json:"aliases"`
 }
 type sshImportCommitResult struct {
 	Profiles                []sshprofile.Profile `json:"profiles"`
@@ -33,33 +28,46 @@ type sshImportCommitResult struct {
 }
 
 func (h *hostServices) executeSSHImport(ctx context.Context, method string, payload json.RawMessage, operationID string) (any, string) {
-	if method == "ssh.import.preview" {
-		var request struct {
-			Path *string `json:"path,omitempty"`
-		}
-		if hostapi.Decode(payload, &request) != nil {
-			return nil, "invalid_request"
-		}
-		home, err := h.userHomeDir()
-		if err != nil {
-			return nil, "unavailable"
-		}
-		path := filepath.Join(home, ".ssh", "config")
-		if request.Path != nil {
-			path = *request.Path
-		}
-		if !filepath.IsAbs(path) || len(path) > 4096 || strings.ContainsRune(path, 0) {
-			return nil, "invalid_request"
-		}
-		preview := sshprofile.PreviewImport(ctx, path, home)
-		if ctx.Err() != nil {
-			return nil, "cancelled"
-		}
-		return preview, ""
+	switch method {
+	case "ssh.import.preview":
+		return h.previewSSHImport(ctx, payload)
+	case "ssh.import.commit":
+		return h.commitSSHImport(ctx, payload, operationID)
 	}
-	if method != "ssh.import.commit" {
-		return nil, "unsupported_method"
+	return nil, "unsupported_method"
+}
+
+// The preview takes no input: the owner always reads its own ~/.ssh/config, so a
+// peer cannot point it at another file.
+func (h *hostServices) previewSSHImport(ctx context.Context, payload json.RawMessage) (any, string) {
+	var request struct{}
+	if hostapi.Decode(payload, &request) != nil {
+		return nil, "invalid_request"
 	}
+	home, err := h.userHomeDir()
+	if err != nil {
+		return nil, "unavailable"
+	}
+	if h.storage == nil {
+		return nil, "storage_unavailable"
+	}
+	var existing map[string]bool
+	err = h.storage.WithReadDatabase(ctx, func(db *sql.DB) error {
+		var err error
+		existing, err = sshprofile.ExistingAliasKeys(ctx, db)
+		return err
+	})
+	if err != nil {
+		return nil, sshImportFailureCode(err)
+	}
+	preview := sshprofile.PreviewImport(ctx, home, existing)
+	if ctx.Err() != nil {
+		return nil, "cancelled"
+	}
+	return preview, ""
+}
+
+func (h *hostServices) commitSSHImport(ctx context.Context, payload json.RawMessage, operationID string) (any, string) {
 	var request sshImportCommitRequest
 	if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.PreviewID) || !hostapi.ValidUUID(operationID) {
 		return nil, "invalid_request"
@@ -68,8 +76,8 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 	if code != "" {
 		return nil, code
 	}
-	selected, err := selectSSHImport(preview, request.Selection)
-	if err != nil {
+	selected, ok := selectImportAliases(preview, request.Aliases)
+	if !ok {
 		return nil, "invalid_request"
 	}
 	prior, code := h.claimSSHImportPreview(request.PreviewID, operationID)
@@ -79,72 +87,72 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 	if prior != "" {
 		return sshImportCommitResult{Profiles: []sshprofile.Profile{}, ConfirmationOperationID: prior}, ""
 	}
-	if len(selected) == 0 {
-		return sshImportCommitResult{Profiles: []sshprofile.Profile{}}, ""
-	}
 	if h.storage == nil {
 		return nil, "storage_unavailable"
 	}
 	var result sshImportCommitResult
-	defer func() {
-		status := "succeeded"
-		if err != nil {
-			status = "failed"
-		}
-		names := make([]string, 0, 3)
-		for _, profile := range selected[:min(3, len(selected))] {
-			names = append(names, activity.BoundedDisplayText(profile.DisplayName, 20))
-		}
-		label := strings.Join(names, ", ")
-		if len(selected) > 3 {
-			label += fmt.Sprintf(", +%d more", len(selected)-3)
-		}
-		if len(selected) == 1 {
-			label += " (1 SSH profile)"
-		} else {
-			label += fmt.Sprintf(" (%d SSH profiles)", len(selected))
-		}
-		event := activity.OwnerEvent(activity.OwnerEventID("ssh_import", operationID), operationID, "ssh", "ssh.profile.import", status, map[string]any{"operation": "import", "count": len(result.Profiles), "display_name": label})
-		source := ""
-		if selected[0].Provenance != nil {
-			source = selected[0].Provenance.SourceID
-		}
-		for _, profile := range selected {
-			if profile.Provenance == nil || profile.Provenance.SourceID != source {
-				source = ""
-				break
-			}
-		}
-		if source != "" {
-			event.Metadata["source_name"] = source
-		}
-		if err != nil {
-			event.DiagnosticCode = "import_failed"
-		}
-		h.recordOwnerEvent(event)
-	}()
-	err = h.storage.WithDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		var err error
-		result.Profiles, err = commitSSHImport(ctx, db, selected)
+		result.Profiles, err = writeImportedProfiles(ctx, db, selected)
 		if err == nil && len(result.Profiles) > 0 {
 			h.invalidate(hostapi.DomainSSHProfiles)
 		}
 		return err
 	})
-	switch {
-	case err == nil:
-		return result, ""
-	case storage.FailureCode(err) != "":
-		return nil, storage.FailureCode(err)
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return nil, "cancelled"
-	default:
-		return nil, "storage_unavailable"
+	h.recordOwnerEvent(sshImportActivity(operationID, selected, len(result.Profiles), err))
+	if err != nil {
+		return nil, sshImportFailureCode(err)
 	}
+	return result, ""
 }
 
-// Confirmation consumes only profiles from the owner's retained preview. JSON
-// supplied by a viewer cannot inject provenance, credentials or executable text.
+func sshImportFailureCode(err error) string {
+	switch {
+	case storage.FailureCode(err) != "":
+		return storage.FailureCode(err)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "cancelled"
+	}
+	return "storage_unavailable"
+}
+
+func sshImportActivity(operationID string, selected []sshprofile.ImportAlias, imported int, err error) activity.Event {
+	names := make([]string, 0, 3)
+	for _, alias := range selected[:min(3, len(selected))] {
+		names = append(names, activity.BoundedDisplayText(alias.Alias, 20))
+	}
+	label := strings.Join(names, ", ")
+	if len(selected) > 3 {
+		label += fmt.Sprintf(", +%d more", len(selected)-3)
+	}
+	if len(selected) == 1 {
+		label += " (1 SSH profile)"
+	} else {
+		label += fmt.Sprintf(" (%d SSH profiles)", len(selected))
+	}
+	status := "succeeded"
+	if err != nil {
+		status = "failed"
+	}
+	event := activity.OwnerEvent(activity.OwnerEventID("ssh_import", operationID), operationID, "ssh", "ssh.profile.import", status, map[string]any{"operation": "import", "count": imported, "display_name": label})
+	source := selected[0].SourceFile
+	for _, alias := range selected {
+		if alias.SourceFile != source {
+			source = ""
+			break
+		}
+	}
+	if source != "" {
+		event.Metadata["source_name"] = source
+	}
+	if err != nil {
+		event.DiagnosticCode = "import_failed"
+	}
+	return event
+}
+
+// Confirmation consumes only the owner's retained preview, so a viewer can name
+// aliases but cannot supply anything else about the profile.
 func (h *hostServices) sshImportPreview(id string) (sshprofile.ImportPreview, string) {
 	x := h.sshExchanges
 	x.mu.Lock()
@@ -160,92 +168,65 @@ func (h *hostServices) sshImportPreview(id string) (sshprofile.ImportPreview, st
 	entry.timer.Reset(sshExchangeLifetime)
 	return preview, ""
 }
-func selectSSHImport(preview sshprofile.ImportPreview, selection sshImportSelection) ([]sshprofile.Profile, error) {
-	invalid := errors.New("invalid_selection")
-	sets := []map[string]bool{{}, {}, {}}
-	union := map[string]bool{}
-	for i, values := range [][]string{selection.Accepted, selection.Warned, selection.Acknowledged} {
-		if len(values) > 256 {
-			return nil, invalid
-		}
-		for _, raw := range values {
-			if !hostapi.ValidUUID(raw) {
-				return nil, invalid
-			}
-			id := strings.ToUpper(raw)
-			if sets[i][id] {
-				return nil, invalid
-			}
-			sets[i][id] = true
-			union[id] = true
-		}
+
+// selectImportAliases resolves the requested names against the preview. It fails
+// on an empty list, duplicates, unknown aliases and aliases already imported.
+func selectImportAliases(preview sshprofile.ImportPreview, aliases []string) ([]sshprofile.ImportAlias, bool) {
+	if len(aliases) == 0 || len(aliases) > sshImportMaxAliases {
+		return nil, false
 	}
-	if len(union) > 256 || (selection.Defaults && len(union) != 0) {
-		return nil, invalid
+	previewed := map[string]sshprofile.ImportAlias{}
+	for _, alias := range preview.Aliases {
+		previewed[alias.Alias] = alias
 	}
-	for id := range sets[0] {
-		if sets[1][id] {
-			return nil, invalid
+	selected := make([]sshprofile.ImportAlias, 0, len(aliases))
+	seen := map[string]bool{}
+	for _, name := range aliases {
+		alias, ok := previewed[name]
+		key := strings.ToLower(name)
+		if !ok || alias.AlreadyImported || seen[key] {
+			return nil, false
 		}
+		seen[key] = true
+		selected = append(selected, alias)
 	}
-	for id := range sets[2] {
-		if !sets[1][id] {
-			return nil, invalid
-		}
-	}
-	profiles := []sshprofile.Profile{}
-	for _, outcome := range preview.Outcomes {
-		if outcome.Accepted != nil {
-			candidate := outcome.Accepted.Value
-			if (selection.Defaults && candidate.Selected) || (!selection.Defaults && sets[0][candidate.Profile.ID]) {
-				profiles = append(profiles, candidate.Profile)
-			}
-		}
-		if outcome.Warned != nil {
-			candidate := outcome.Warned.Value
-			if sets[1][candidate.Profile.ID] && sets[2][candidate.Profile.ID] {
-				profiles = append(profiles, candidate.Profile)
-			}
-		}
-	}
-	return profiles, nil
+	return selected, true
 }
-func commitSSHImport(ctx context.Context, db *sql.DB, selected []sshprofile.Profile) ([]sshprofile.Profile, error) {
-	result := []sshprofile.Profile{}
-	if len(selected) == 0 {
-		return result, nil
-	}
-	if len(selected) > 256 {
-		return nil, errors.New("invalid_selection")
-	}
+
+// writeImportedProfiles inserts the aliases that still have no profile when the
+// transaction starts; aliases created since the preview are left out.
+func writeImportedProfiles(ctx context.Context, db *sql.DB, selected []sshprofile.ImportAlias) ([]sshprofile.Profile, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	keys, err := sshprofile.ExistingAliasKeys(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	timestamp := float64(time.Now().UnixNano())/1e9 - sshprofile.FoundationEpochOffset
-	for _, profile := range selected {
+	result := []sshprofile.Profile{}
+	for _, alias := range selected {
 		if err = ctx.Err(); err != nil {
 			return nil, err
 		}
-		if len(profile.CredentialLinks) != 0 {
-			return nil, errors.New("invalid_credential_link")
+		key := strings.ToLower(alias.Alias)
+		if keys[key] {
+			continue
 		}
-		profile.ID, err = hostapi.NewUUID()
+		id, err := hostapi.NewUUID()
 		if err != nil {
 			return nil, err
 		}
-		profile.Revision = 1
-		profile.CreatedAt = timestamp
-		profile.UpdatedAt = timestamp
-		profile.LastSuccessfulConnectionAt = nil
-		profile.LastLaunchAttemptAt = nil
+		profile := sshprofile.ImportedProfile(alias, id, timestamp)
 		if reason := sshprofile.Validate(profile); reason != "" {
 			return nil, errors.New(reason)
 		}
 		if err = sshprofile.Write(ctx, tx, profile, true); err != nil {
 			return nil, err
 		}
+		keys[key] = true
 		result = append(result, profile)
 	}
 	if err = ctx.Err(); err != nil {

@@ -80,7 +80,7 @@ public struct MainWindowView: View {
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshProfileActionPresentationState: SSHProfileActionPresentationState?
-  @State private var sshImportPreviewState: SSHImportPreviewState
+  private let sshImportPreviewState: SSHImportPreviewState
   private let cancelSSHImport: () -> Void
   private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
@@ -295,7 +295,7 @@ public struct MainWindowView: View {
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshProfileActionPresentationState = sshProfileActionPresentationState
-    _sshImportPreviewState = State(initialValue: sshImportPreviewState)
+    self.sshImportPreviewState = sshImportPreviewState
     self.cancelSSHImport = cancelSSHImport
     self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets

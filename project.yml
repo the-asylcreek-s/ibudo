@@ -678,7 +678,9 @@ targets:
           - RemoteServersRuntimeTests+LocalControlConfirmation.swift
           - RemoteServersRuntimeTests+DisplayRestore.swift
           - RemoteServersRuntimeTests+WorkspaceSwitching.swift
+          - RemoteServersRuntimeTests+SSHImport.swift
           - RemoteServersRuntimeTests+ToggleEnabled.swift
+          - RemoteServersRuntimeTests+NetworkRecovery.swift
           - ForwardedFilesOwnershipTests.swift
           - ForwardedFilesOwnerFixture.swift
           - TerminalLinkOpenTests.swift
@@ -765,6 +767,7 @@ targets:
           - SSHProfilesRuntimeIntegrationTestSupport.swift
           - SSHProfilesConfirmationFailureRecoveryTests.swift
           - SSHProfilesRuntimePublicationTests.swift
+          - SSHProfileRuntimeStoreChangeFeedTests.swift
           - SSHPaletteFileSourceTargetTests.swift
           - SSHProfilesPrivacyAcceptanceTests.swift
           - SSHProfilesPrivacyAcceptanceSentinels.swift
@@ -1116,6 +1119,7 @@ targets:
       - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
       - IbudoTests/SSHProfilesConfirmationFailureRecoveryTests.swift
       - IbudoTests/SSHProfilesRuntimePublicationTests.swift
+      - IbudoTests/SSHProfileRuntimeStoreChangeFeedTests.swift
       - IbudoTests/SSHPaletteFileSourceTargetTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
@@ -1133,7 +1137,9 @@ targets:
       - IbudoTests/RemoteServersRuntimeTests+LocalControlConfirmation.swift
       - IbudoTests/RemoteServersRuntimeTests+DisplayRestore.swift
       - IbudoTests/RemoteServersRuntimeTests+WorkspaceSwitching.swift
+      - IbudoTests/RemoteServersRuntimeTests+SSHImport.swift
       - IbudoTests/RemoteServersRuntimeTests+ToggleEnabled.swift
+      - IbudoTests/RemoteServersRuntimeTests+NetworkRecovery.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
       - IbudoTests/ForwardedFilesOwnerFixture.swift
       - IbudoTests/TerminalLinkOpenTests.swift

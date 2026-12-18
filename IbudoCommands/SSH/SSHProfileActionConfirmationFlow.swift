@@ -197,7 +197,7 @@ extension SSHProfileActionHandlers {
           id: id,
           title: "Confirm SSH command",
           message:
-            "LocalCommand or ProxyCommand can run a command on this Mac. Confirm this exact change.",
+            "LocalCommand or ProxyCommand can run a command on the Mac that opens the connection. Confirm this exact change.",
           destructive: false
         )
       )
@@ -207,7 +207,7 @@ extension SSHProfileActionHandlers {
           id: id,
           title: "Delete SSH profile",
           message:
-            "Delete this exact profile version and its associated saved credentials from this Mac?",
+            "Delete this exact profile version and its associated saved credentials?",
           destructive: true
         )
       )

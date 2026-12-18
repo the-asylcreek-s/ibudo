@@ -269,7 +269,7 @@ enum RuntimeLaunchBootstrap {
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     let profileSearchRuntime =
       sshProfileSearchRuntime
-      ?? SSHProfileRuntimeStore(loadProfiles: { try await sshService.profiles().value })
+      ?? SSHProfileRuntimeStore(service: sshService)
     let currentProfileRead: @Sendable (UUID) async throws -> SSHProfileReadResult? =
       sshCurrentProfileRead ?? { try await sshService.profile(id: $0) }
     let refreshProfileAction: @Sendable () -> SSHProfileActionEffectResult = {
@@ -397,17 +397,7 @@ enum RuntimeLaunchBootstrap {
         readProfile: currentProfileRead,
         readLocalCredentialProfile: readLocalSSHCredentialProfile ?? { _ in nil },
         readRecoveryIntent: { try await sshService.recoveryIntent(id: $0) },
-        readInvalidDeletionToken: { profileID in
-          switch try await sshService.invalidDeletionToken(id: profileID) {
-          case .succeeded(let token):
-            return .succeeded(
-              SSHInvalidProfileDeletionIntent(profileID: profileID, token: token))
-          case .missing: return .missing
-          case .stale: return .stale
-          case .unavailable: return .unavailable
-          case .failed(let code): return .failed(code)
-          }
-        },
+        readInvalidDeletionToken: { try await sshService.invalidDeletionIntent(id: $0) },
         createProfile: { try await sshProfileBackend.profileMutation(.create($0)) },
         updateProfile: { try await sshProfileBackend.profileMutation(.update($0, $1, $2)) },
         recoverProfile: { try await sshProfileBackend.profileMutation(.recover($0, $1, $2)) },
@@ -470,18 +460,6 @@ extension RuntimeLaunchBootstrap {
     }
   }
 
-  static func defaultSSHImportConfigChooser() -> URL? {
-    let panel = NSOpenPanel()
-    panel.canChooseFiles = true
-    panel.canChooseDirectories = false
-    panel.allowsMultipleSelection = false
-    panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent(".ssh", isDirectory: true)
-    panel.nameFieldStringValue = "config"
-    guard panel.runModal() == .OK else { return nil }
-    return panel.url
-  }
-
   nonisolated static func isMainWindowSSHImportContext(_ context: ActionContextSnapshot) -> Bool {
     guard let focusedWindowID = context.focusedWindowID else { return false }
     return focusedWindowID == "main-window" || Int(focusedWindowID) != nil
@@ -524,9 +502,8 @@ extension RuntimeLaunchBootstrap {
       "bounded_error_code": diagnostic.boundedErrorCode?.rawValue,
     ]
     let counts = [
-      "accepted_count": diagnostic.acceptedCount, "warned_count": diagnostic.warnedCount,
-      "rejected_count": diagnostic.rejectedCount, "selected_count": diagnostic.selectedCount,
-      "source_file_count": diagnostic.sourceFileCount,
+      "alias_count": diagnostic.aliasCount, "new_count": diagnostic.newCount,
+      "selected_count": diagnostic.selectedCount,
     ]
     var trace: [String: RuntimeTraceAttributeValue] = [:]
     var activity: [String: ActivityMetadataValue] = [:]
