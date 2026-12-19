@@ -169,7 +169,7 @@ final class ServerFilePreviewServiceTests: XCTestCase {
   func testReloadsThroughOneScratchKeepTheURLAndReplaceTheBytes() async throws {
     let scratch = FilePreviewScratch()
     var firstRequest = try request(path: "/server-only/doc.pdf")
-    firstRequest.scratch = scratch
+    firstRequest.scratchTicket = scratch.issueTicket()
     var secondRequest = firstRequest
     secondRequest.requestID = "second"
     let first = pdfBytes(count: 1_000, salt: 1)
@@ -178,6 +178,7 @@ final class ServerFilePreviewServiceTests: XCTestCase {
     let firstResult = await ServerFilePreviewService(
       service: ServerFilesService(client: ServerServiceClient(transport: Transport(bytes: first)))
     ).load(firstRequest)
+    secondRequest.scratchTicket = scratch.issueTicket()
     let secondResult = await ServerFilePreviewService(
       service: ServerFilesService(client: ServerServiceClient(transport: Transport(bytes: second)))
     ).load(secondRequest)

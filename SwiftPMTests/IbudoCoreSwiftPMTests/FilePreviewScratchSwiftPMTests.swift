@@ -18,7 +18,13 @@ struct FilePreviewScratchSwiftPMTests {
   private func stage(
     _ scratch: FilePreviewScratch, root: URL, bytes: String
   ) throws -> FilePreviewScratch.Staged {
-    let staged = try scratch.stage(root: root, pathExtension: "pdf")
+    try stage(scratch.issueTicket(), root: root, bytes: bytes)
+  }
+
+  private func stage(
+    _ ticket: FilePreviewScratch.Ticket, root: URL, bytes: String
+  ) throws -> FilePreviewScratch.Staged {
+    let staged = try ticket.stage(root: root, pathExtension: "pdf")
     try Data(bytes.utf8).write(to: staged.url)
     return staged
   }
@@ -67,6 +73,23 @@ struct FilePreviewScratchSwiftPMTests {
     #expect(try entries(directory) == ["preview.pdf"])
   }
 
+  @Test func newerRequestStagedFirstStillCommitsAndOlderIsSuperseded() throws {
+    let root = try makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let scratch = FilePreviewScratch()
+    let older = scratch.issueTicket()
+    let newer = scratch.issueTicket()
+    let newerStaged = try stage(newer, root: root, bytes: "newer")
+    let olderStaged = try stage(older, root: root, bytes: "older")
+
+    #expect(throws: CancellationError.self) { try olderStaged.commit() }
+    let lease = try newerStaged.commit()
+
+    #expect(try String(contentsOf: lease.url, encoding: .utf8) == "newer")
+    let directory = root.appendingPathComponent(try entries(root)[0])
+    #expect(try entries(directory) == ["preview.pdf"])
+  }
+
   @Test func uncommittedStageRemovesItsDirectoryWhenNothingWasCommitted() throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -101,7 +124,7 @@ struct FilePreviewScratchSwiftPMTests {
     let scratch = FilePreviewScratch()
 
     #expect(throws: (any Error).self) {
-      try scratch.stage(root: blocker, pathExtension: "pdf")
+      try scratch.issueTicket().stage(root: blocker, pathExtension: "pdf")
     }
     #expect(try entries(root) == ["blocked"])
   }

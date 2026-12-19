@@ -12,7 +12,25 @@ public final class FilePreviewScratch: @unchecked Sendable {
 
   public init() {}
 
-  public func stage(root: URL, pathExtension: String) throws -> Staged {
+  /// A load's place in request order. Taken when the load begins, so a slower older load that stages
+  /// last cannot supersede a newer one.
+  public struct Ticket: Sendable {
+    fileprivate let scratch: FilePreviewScratch
+    fileprivate let number: Int
+
+    public func stage(root: URL, pathExtension: String) throws -> Staged {
+      try scratch.stage(root: root, pathExtension: pathExtension, ticket: number)
+    }
+  }
+
+  public func issueTicket() -> Ticket {
+    lock.lock()
+    defer { lock.unlock() }
+    latestTicket += 1
+    return Ticket(scratch: self, number: latestTicket)
+  }
+
+  private func stage(root: URL, pathExtension: String, ticket: Int) throws -> Staged {
     lock.lock()
     defer { lock.unlock() }
     let directory = try ensureDirectory(root: root)
@@ -25,9 +43,8 @@ public final class FilePreviewScratch: @unchecked Sendable {
       removeDirectoryIfUnused()
       throw CocoaError(.fileWriteUnknown)
     }
-    latestTicket += 1
     openStages += 1
-    return Staged(scratch: self, url: url, ticket: latestTicket, pathExtension: pathExtension)
+    return Staged(scratch: self, url: url, ticket: ticket, pathExtension: pathExtension)
   }
 
   /// A file being written. Dropping it without `commit()` deletes it.
@@ -47,7 +64,7 @@ public final class FilePreviewScratch: @unchecked Sendable {
 
     deinit { scratch.finish(self, committing: false) }
 
-    /// Throws `CancellationError` when a newer stage has superseded this one.
+    /// Throws `CancellationError` when a newer ticket has superseded this one.
     public func commit() throws -> FilePreviewResourceLease {
       try scratch.commit(self)
     }
