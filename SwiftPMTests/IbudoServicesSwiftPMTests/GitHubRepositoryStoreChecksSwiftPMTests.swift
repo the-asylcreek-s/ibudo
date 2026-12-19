@@ -234,6 +234,34 @@ import Testing
     #expect(model.awaitingCheckIDs(now: clock.now) == [created.id])
   }
 
+  /// The in-app create empties the projections before it reloads them.
+  @Test
+  func aPullRequestCreatedInAppAwaitsChecksAfterTheMutationInvalidation() async throws {
+    let binding = try binding(generation: 1)
+    let created = try summary(2, repository: binding.repositoryID, head: "d")
+    let list = ListBox([])
+    let createdChecks = PullRequestCheckRecorder(head: "d", counts: try GitHubCheckCounts())
+    let clock = TestClock()
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in await list.rows }, checks: { id in try await createdChecks.read(id) }),
+      now: { clock.now })
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    await store.invalidateMutationProjections(binding: binding, pullRequestID: nil)
+    await list.set([created])
+    let selection = GitHubPullRequestListSelection(filter: .open)
+    let listQuery = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, selection: selection, generation: 1)
+    _ = await store.refreshList(binding: binding, query: listQuery)
+    _ = await store.refreshUnsettledChecks(binding: binding, selection: selection)
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.awaitingCheckIDs(now: clock.now) == [created.id])
+  }
+
   private func binding(generation: Int) throws -> GitHubRepositoryBinding {
     try GitHubRepositoryBinding(
       localRepositoryID: GitRepositoryID(root: "/tmp/local-repo"),

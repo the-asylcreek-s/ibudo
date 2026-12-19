@@ -689,7 +689,9 @@ public actor GitHubRepositoryStore {
         checks[pullRequestID] = GitHubProjection(generation: check.generation + 1)
       }
       state.model = model(
-        state.model, current: GitHubProjection(generation: state.model.current.generation + 1),
+        state.model,
+        current: GitHubProjection(
+          generation: state.model.current.generation + 1, source: state.model.current.source),
         lists: lists, checks: checks)
       states[checkout] = state
     }

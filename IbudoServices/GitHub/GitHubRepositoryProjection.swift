@@ -109,16 +109,17 @@ public struct GitHubRepositoryModel: Sendable {
     return heads
   }
 
-  /// Pull requests that appeared in the current branch or a list whose earlier read had loaded
-  /// without them. A projection's first load holds every pull request, so none of them is new then.
+  /// Pull requests that appeared in the current branch or a list that had loaded before without
+  /// them. A projection's first load holds every pull request, so none of them is new then. A
+  /// projection's source outlives a mutation's invalidation, which empties its value.
   private func appearedPullRequests(
     after previous: GitHubRepositoryModel
   ) -> Set<GitHubPullRequestID> {
     var appeared: Set<GitHubPullRequestID> = []
-    if previous.current.value != nil, let summary = current.value.flatMap({ $0 }) {
+    if previous.current.source != nil, let summary = current.value.flatMap({ $0 }) {
       appeared.insert(summary.id)
     }
-    for (selection, list) in lists where previous.lists[selection]?.value != nil {
+    for (selection, list) in lists where previous.lists[selection]?.source != nil {
       appeared.formUnion((list.value ?? []).map(\.id))
     }
     return appeared
