@@ -468,7 +468,9 @@ operation ID in `confirmationOperationID` and import nothing.
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,
 the wait checks `session`, `snippets`, `sshProfiles`, `sshConnections`, `servers`,
-`activity`, `github`, `storage`, and `tools` as requested. Unknown names are ignored.
+`activity`, `github`, `storage`, `terminalPolicy`, and `tools` as requested. Unknown
+names are ignored. `server.info.changeDomains` lists the optional domains a server
+supports (`tools` for an owner, `terminalPolicy` always); clients poll for any it omits.
 The `tools` domain needs `toolsAfter`, the `toolsRevision` from the caller's last
 `tools.read`; it wakes when the owner's tools revision passes it without moving the
 host revision. A wait that carries `toolsAfter` returns `{"toolsRevision": N}`, the
@@ -515,7 +517,9 @@ The payload is the policy object and the result is `{}`. The request requires
 the pinned identity. Forwarded peers receive `local_owner_required`.
 `server.info.methods` includes `terminal.policy.set` and
 `server.info.whenLastPaneExits` reports the exit policy, defaulting to
-`new_terminal`. Launch settings are private to the owner.
+`new_terminal`. Launch settings are private to the owner. A published policy
+advances the host revision and wakes `changes.wait` on `terminalPolicy`, so
+viewers re-read `server.info` to follow the owner's exit policy.
 
 The server atomically replaces the private `terminal-policy.json` in
 `--state-dir`. Standalone owners can install the same file by atomically

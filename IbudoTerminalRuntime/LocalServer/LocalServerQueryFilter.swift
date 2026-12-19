@@ -156,7 +156,7 @@ final class LocalServerQueryFilter: @unchecked Sendable {
       return parameter.drop(while: { $0 == 0x30 }).elementsEqual([0x32, 0x30, 0x33, 0x31])
     }
     guard parameters.contains(where: isColorScheme) else { return nil }
-    let kept = parameters.filter { !isColorScheme($0) }
+    let kept = parameters.filter { !$0.isEmpty && !isColorScheme($0) }
     guard !kept.isEmpty else { return [] }
     return [0x1b, 0x5b, 0x3f] + Array(kept.joined(separator: [0x3b])) + [final]
   }

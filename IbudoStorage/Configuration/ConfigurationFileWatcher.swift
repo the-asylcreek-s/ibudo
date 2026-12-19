@@ -258,8 +258,9 @@ public final class ConfigurationFileWatcher {
         }
       }
     }
+    let box = Unmanaged.passRetained(CallbackBox(handler))
     var context = FSEventStreamContext(
-      version: 0, info: Unmanaged.passRetained(CallbackBox(handler)).toOpaque(),
+      version: 0, info: box.toOpaque(),
       retain: nil, release: releaseCallbackBox, copyDescription: nil)
     guard
       let stream = FSEventStreamCreate(
@@ -269,7 +270,10 @@ public final class ConfigurationFileWatcher {
         FSEventStreamCreateFlags(
           kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes
             | kFSEventStreamCreateFlagNoDefer))
-    else { return }
+    else {
+      box.release()
+      return
+    }
     FSEventStreamSetDispatchQueue(stream, queue)
     FSEventStreamStart(stream)
     self.stream = stream

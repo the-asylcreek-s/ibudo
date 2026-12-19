@@ -17,7 +17,8 @@ extension AppThemeCoordinator {
     return resolution.qualifiedID
   }
 
-  /// Parses every theme file (about 900 are Ghostty built-ins), off the main actor.
+  /// Lists every theme off the main actor. The built-ins (about 900 from Ghostty) are parsed once
+  /// per process; the user's theme files are read on each call.
   func listThemes() async -> ThemeListing {
     guard let configuration else { return ThemeListing() }
     let catalog = catalog(configuration)

@@ -22,7 +22,8 @@ public final class CachedThemeSource: ThemeSource, @unchecked Sendable {
     do {
       return try await task.value
     } catch {
-      lock.withLock { listing = nil }
+      // A newer retry may already have replaced the failed listing.
+      lock.withLock { if listing == task { listing = nil } }
       throw error
     }
   }

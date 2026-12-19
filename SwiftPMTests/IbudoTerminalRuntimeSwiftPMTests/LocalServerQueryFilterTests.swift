@@ -43,7 +43,7 @@ struct LocalServerQueryFilterTests {
   @Test func dropsMode2031FromModeSettingsAndKeepsOtherModesAcrossChunkSplits() {
     let output =
       "a\u{1b}[?2031h\u{1b}[?25l\u{1b}[?1049;2031;2004h\u{1b}[?2031;2026l\u{1b}[?2031l"
-      + "\u{1b}[?20310h\u{1b}[2031h\u{1b}[?02031h\u{1b}[?2031$p\u{1b}[?2004hb"
+      + "\u{1b}[?20310h\u{1b}[2031h\u{1b}[?02031h\u{1b}[?;2031h\u{1b}[?2031$p\u{1b}[?2004hb"
     let expected =
       "a\u{1b}[?25l\u{1b}[?1049;2004h\u{1b}[?2026l\u{1b}[?20310h\u{1b}[2031h\u{1b}[?2004hb"
     let bytes = Array(output.utf8)
