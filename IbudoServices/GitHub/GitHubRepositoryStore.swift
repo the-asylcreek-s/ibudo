@@ -46,6 +46,12 @@ public actor GitHubRepositoryStore {
     let listToken: GitHubRepositoryReadToken
   }
 
+  /// Saves a sync holds back until its three reads are in. `persistAccepted` needs the metadata
+  /// accepted first, which the concurrent reads do not guarantee. Only touched on the store's actor.
+  private final class DeferredSaves: @unchecked Sendable {
+    var saves: [(token: GitHubRepositoryReadToken, operation: @Sendable () async throws -> Void)] = []
+  }
+
   var states: [GitRepositoryID: State] = [:]
   private var activeAcquisitions: [Int: Int] = [:]
   private var nextBindingEpoch = 0
@@ -302,16 +308,20 @@ public actor GitHubRepositoryStore {
       return false
     }
     // The three reads are independent; their network waits overlap.
+    let deferred = DeferredSaves()
     async let metadata = acquireMetadata(
       binding: binding, token: acquisition.metadataToken, forceRuntime: true,
-      projectCache: false)
+      projectCache: false, deferredSaves: deferred)
     async let current = acquireCurrent(
       binding: binding, query: currentQuery, token: acquisition.currentToken,
-      forceRuntime: true, projectCache: false)
+      forceRuntime: true, projectCache: false, deferredSaves: deferred)
     async let list = acquireList(
       binding: binding, query: acquisition.listQuery, token: acquisition.listToken,
-      forceRuntime: true, projectCache: false)
+      forceRuntime: true, projectCache: false, deferredSaves: deferred)
     let (metadataAccepted, currentAccepted, listAccepted) = await (metadata, current, list)
+    for save in deferred.saves {
+      await persistAccepted(save.token, operation: save.operation)
+    }
     guard metadataAccepted && currentAccepted && listAccepted else { return false }
     _ = await acquireChecks(binding: binding, ids: openPullRequestIDs(binding: binding))
     return true
@@ -373,11 +383,13 @@ public actor GitHubRepositoryStore {
 
   private func acquireMetadata(
     binding: GitHubRepositoryBinding, token: GitHubRepositoryReadToken,
-    forceRuntime: Bool = false, projectCache: Bool = true
+    forceRuntime: Bool = false, projectCache: Bool = true, deferredSaves: DeferredSaves? = nil
   ) async -> Bool {
     if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
-        await self.acquireMetadata(binding: binding, token: token, forceRuntime: forceRuntime, projectCache: projectCache)
+        await self.acquireMetadata(
+          binding: binding, token: token, forceRuntime: forceRuntime, projectCache: projectCache,
+          deferredSaves: deferredSaves)
       }
     }
     let epoch = token.bindingEpoch
@@ -400,7 +412,7 @@ public actor GitHubRepositoryStore {
       let value = try await readers.metadata(binding)
       guard acceptMetadata(value, for: token, source: .runtime) else { return false }
       if let persistence {
-        await persistAccepted(token) {
+        await persistAccepted(token, deferringTo: deferredSaves) {
           try await persistence.saveRepository(binding.localRepositoryID, value)
         }
       }
@@ -438,11 +450,13 @@ public actor GitHubRepositoryStore {
   private func acquireCurrent(
     binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity,
     token: GitHubRepositoryReadToken, forceRuntime: Bool = false,
-    projectCache: Bool = true
+    projectCache: Bool = true, deferredSaves: DeferredSaves? = nil
   ) async -> Bool {
     if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
-        await self.acquireCurrent(binding: binding, query: query, token: token, forceRuntime: forceRuntime, projectCache: projectCache)
+        await self.acquireCurrent(
+          binding: binding, query: query, token: token, forceRuntime: forceRuntime,
+          projectCache: projectCache, deferredSaves: deferredSaves)
       }
     }
     let epoch = token.bindingEpoch
@@ -465,7 +479,7 @@ public actor GitHubRepositoryStore {
       let value = try await readers.current(query)
       guard acceptCurrent(value, for: token, source: .runtime) else { return false }
       if let persistence {
-        await persistAccepted(token) {
+        await persistAccepted(token, deferringTo: deferredSaves) {
           try await persistence.saveCurrent(binding.localRepositoryID, query, value)
         }
       }
@@ -593,11 +607,13 @@ public actor GitHubRepositoryStore {
   private func acquireList(
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery,
     token: GitHubRepositoryReadToken, forceRuntime: Bool = false,
-    projectCache: Bool = true
+    projectCache: Bool = true, deferredSaves: DeferredSaves? = nil
   ) async -> Bool {
     if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
-        await self.acquireList(binding: binding, query: query, token: token, forceRuntime: forceRuntime, projectCache: projectCache)
+        await self.acquireList(
+          binding: binding, query: query, token: token, forceRuntime: forceRuntime,
+          projectCache: projectCache, deferredSaves: deferredSaves)
       }
     }
     let epoch = token.bindingEpoch
@@ -620,7 +636,7 @@ public actor GitHubRepositoryStore {
       let value = try await readers.list(query)
       guard acceptList(value, for: token, source: .runtime) else { return false }
       if let persistence {
-        await persistAccepted(token) {
+        await persistAccepted(token, deferringTo: deferredSaves) {
           try await persistence.saveList(binding.localRepositoryID, query, value)
         }
       }
@@ -819,6 +835,17 @@ public actor GitHubRepositoryStore {
     case .timeout: return .timeout
     case .cancelled: return .cancelled
     default: return .malformedOutput
+    }
+  }
+
+  private func persistAccepted(
+    _ token: GitHubRepositoryReadToken, deferringTo deferredSaves: DeferredSaves?,
+    operation: @escaping @Sendable () async throws -> Void
+  ) async {
+    if let deferredSaves {
+      deferredSaves.saves.append((token, operation))
+    } else {
+      await persistAccepted(token, operation: operation)
     }
   }
 

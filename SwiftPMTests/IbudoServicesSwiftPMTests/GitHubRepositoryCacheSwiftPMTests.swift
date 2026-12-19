@@ -145,6 +145,53 @@ struct GitHubRepositoryCacheSwiftPMTests {
     #expect(accepted.current.refreshState == .accepted)
   }
 
+  private actor SaveLog {
+    var saves: Set<String> = []
+    func record(_ save: String) { saves.insert(save) }
+  }
+
+  @Test
+  func syncPersistsCurrentAndListThatFinishBeforeMetadata() async throws {
+    let binding = try binding(generation: 1)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    let metadata = try GitHubRepositoryMetadata(
+      repositoryID: binding.repositoryID,
+      url: URL(string: "https://github.com/base/repo")!, defaultBranch: "main")
+    let runtime = try summary(2, repository: binding.repositoryID)
+    let log = SaveLog()
+    let release = AsyncStream<Void>.makeStream()
+    defer { release.continuation.finish() }
+    let persistence = GitHubPersistenceAdapter(
+      cacheTTL: 60,
+      loadRepository: { _, _ in nil },
+      saveRepository: { _, _ in await log.record("metadata") },
+      loadCurrent: { _, _ in nil },
+      saveCurrent: { _, _, _ in await log.record("current") },
+      loadList: { _, _ in nil },
+      saveList: { _, _, _ in await log.record("list") },
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in
+          for await _ in release.stream { break }
+          return metadata
+        },
+        current: { _ in runtime }, list: { _ in [runtime] }),
+      persistence: persistence)
+    await store.bind(binding)
+    let sync = Task { await store.sync(binding: binding, currentQuery: query) }
+    while true {
+      let model = await store.model(for: binding.localRepositoryID)
+      if model?.current.refreshState == .accepted, model?.lists[.initial]?.refreshState == .accepted {
+        break
+      }
+      await Task.yield()
+    }
+    release.continuation.yield(())
+    #expect(await sync.value)
+    #expect(await log.saves == ["metadata", "current", "list"])
+  }
+
   private func binding(repository: String = "base/repo", generation: Int) throws
     -> GitHubRepositoryBinding
   {
