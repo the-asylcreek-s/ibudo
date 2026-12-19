@@ -178,15 +178,19 @@ import Testing
   @Test
   func onlyAPullRequestCreatedAfterTheFirstLoadAwaitsChecks() async throws {
     let binding = try binding(generation: 1)
-    let first = try summary(1, repository: binding.repositoryID)
-    let created = try summary(2, repository: binding.repositoryID)
+    let first = try summary(1, repository: binding.repositoryID, head: "b")
+    let created = try summary(2, repository: binding.repositoryID, head: "d")
     let list = ListBox([first])
-    let checked = PullRequestCheckRecorder(counts: try GitHubCheckCounts())
+    let firstChecks = PullRequestCheckRecorder(head: "b", counts: try GitHubCheckCounts())
+    let createdChecks = PullRequestCheckRecorder(head: "d", counts: try GitHubCheckCounts())
     let clock = TestClock()
     let store = GitHubRepositoryStore(
       readers: GitHubRepositoryReaders(
         metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
-        list: { _ in await list.rows }, checks: { try await checked.read($0) }),
+        list: { _ in await list.rows },
+        checks: { id in
+          id == created.id ? try await createdChecks.read(id) : try await firstChecks.read(id)
+        }),
       now: { clock.now })
     await store.bind(binding)
     let query = try currentQuery(repository: binding.repositoryID, generation: 1)
