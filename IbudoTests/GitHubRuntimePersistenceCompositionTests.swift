@@ -252,8 +252,9 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     XCTAssertEqual(model?.current.value, runtimeCurrent)
     XCTAssertEqual(
       model?.lists[GitHubPullRequestListSelection(filter: .closed)]?.value, [])
-    XCTAssertEqual(reads, ["metadata", "current", "list"])
-    XCTAssertEqual(saves, ["metadata", "current:2", "list"])
+    // Sync reads metadata, current and list concurrently, so only the set is fixed.
+    XCTAssertEqual(Set(reads), ["metadata", "current", "list"])
+    XCTAssertEqual(Set(saves), ["metadata", "current:2", "list"])
   }
 
   func testTerminationPersistsBeforeCancellationAndRelaunchRestoresWithoutNetwork()
