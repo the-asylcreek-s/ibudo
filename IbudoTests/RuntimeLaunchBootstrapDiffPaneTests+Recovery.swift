@@ -78,8 +78,8 @@ final class DiffPaneRuntimeSession: DiffRendererRuntimeSession {
   private var shouldFailRender = false
   private var shouldFailFileReplacement = false
   private var renderContinuation: CheckedContinuation<Void, Error>?
-  private var shouldSuspendDiffPaneUpdate = false
-  private var diffPaneUpdateContinuation: CheckedContinuation<Void, Never>?
+  private var shouldSuspendFileReplacement = false
+  private var fileReplacementContinuation: CheckedContinuation<Void, Never>?
 
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws {
     renderedDocuments.append(document)
@@ -100,13 +100,13 @@ final class DiffPaneRuntimeSession: DiffRendererRuntimeSession {
 
   func updateDiffPane(_ document: DiffDocument) async throws {
     diffPaneUpdates.append(document)
-    if shouldSuspendDiffPaneUpdate {
-      shouldSuspendDiffPaneUpdate = false
-      await withCheckedContinuation { diffPaneUpdateContinuation = $0 }
-    }
   }
 
   func replaceFile(_ file: DiffFile, in _: DiffDocument) async throws {
+    if shouldSuspendFileReplacement {
+      shouldSuspendFileReplacement = false
+      await withCheckedContinuation { fileReplacementContinuation = $0 }
+    }
     try Task.checkCancellation()
     if shouldFailFileReplacement {
       shouldFailFileReplacement = false
@@ -129,13 +129,13 @@ final class DiffPaneRuntimeSession: DiffRendererRuntimeSession {
     renderContinuation?.resume()
     renderContinuation = nil
   }
-  func suspendNextDiffPaneUpdate() { shouldSuspendDiffPaneUpdate = true }
-  func waitUntilDiffPaneUpdateSuspends() async {
-    while diffPaneUpdateContinuation == nil { await Task.yield() }
+  func suspendNextFileReplacement() { shouldSuspendFileReplacement = true }
+  func waitUntilFileReplacementSuspends() async {
+    while fileReplacementContinuation == nil { await Task.yield() }
   }
-  func resumeDiffPaneUpdate() {
-    diffPaneUpdateContinuation?.resume()
-    diffPaneUpdateContinuation = nil
+  func resumeFileReplacement() {
+    fileReplacementContinuation?.resume()
+    fileReplacementContinuation = nil
   }
   func setVisible(_: Bool) {}
   func focus() -> DiffRendererFocusOutcome { .focused }
