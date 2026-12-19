@@ -704,7 +704,7 @@ final class GitFocusedRepoRuntimeModel {
       outcome.request.repositoryID == resolvedContext.repositoryID
     else {
       // The discarded refresh may have seen files change that no later scoped refresh names.
-      recordContentChange(.all, slices: slices)
+      state = stateRecordingContentChange(.all, slices: slices)
       traceAction(
         "git.sidebar.stale_result_discarded",
         actionID: "git.refresh",
@@ -714,7 +714,8 @@ final class GitFocusedRepoRuntimeModel {
       )
       return
     }
-    let context = recordContentChange(changedPaths, slices: slices) ?? resolvedContext
+    state = stateRecordingContentChange(changedPaths, slices: slices)
+    let context = state.resolvedContext ?? resolvedContext
 
     if let error = outcome.error, error.code == .staleResult {
       traceAction(

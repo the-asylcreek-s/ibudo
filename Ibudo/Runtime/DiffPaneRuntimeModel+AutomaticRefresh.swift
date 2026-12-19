@@ -65,7 +65,6 @@ extension DiffPaneRuntimeModel {
     automaticRefreshTask = nil
     automaticRefreshID = nil
     pendingAutomaticRefresh = nil
-    unscopedNextRefresh = true
     isApplyingAutomaticRefresh = false
     deferredFileDiffPaths.removeAll()
   }

@@ -51,23 +51,20 @@ extension GitFocusedRepoRuntimeModel {
     )
   }
 
-  /// Notes a working tree change in the context's log, even for a failed or stale refresh, so the
-  /// next good reload re-reads what this one named. Returns the updated context.
-  @discardableResult
-  func recordContentChange(
+  /// The state with a working tree change noted in the context's log, even for a failed or stale
+  /// refresh, so the next good reload re-reads what this one named.
+  func stateRecordingContentChange(
     _ changedPaths: GitChangedPaths, slices: Set<GitRepositoryRefreshSlice>
-  ) -> GitFocusedRepoContext? {
+  ) -> GitFocusedRepoState {
     guard slices.contains(.workingTree), var context = state.resolvedContext,
       var changes = context.contentChanges
-    else { return state.resolvedContext }
+    else { return state }
     changes.record(changedPaths)
     context.contentChanges = changes
     if case .refreshFailed(_, let error) = state {
-      state = .refreshFailed(context: context, error: error)
-    } else {
-      state = .resolved(context)
+      return .refreshFailed(context: context, error: error)
     }
-    return context
+    return .resolved(context)
   }
 
   func requestCoordinatedRefresh(

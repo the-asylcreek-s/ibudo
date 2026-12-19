@@ -563,6 +563,7 @@ targets:
           - GitPanelNativeDiffListExpansionTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
+          - GitSidebarScopedReadTests.swift
           - RemoteFileTreeRuntimeTests.swift
           - FileTreeFocusedPaneFolderTests.swift
           - GitFocusedSourceTests.swift
@@ -888,6 +889,7 @@ targets:
       - IbudoTests/GitPanelNativeDiffListExpansionTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift
+      - IbudoTests/GitSidebarScopedReadTests.swift
       - path: Ibudo
         excludes:
           - Assets.xcassets
