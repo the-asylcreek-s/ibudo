@@ -61,6 +61,8 @@ extension DiffPaneRuntimeModel {
   }
 
   func cancelAutomaticRefresh() {
+    // A dropped refresh never named its files to a later one.
+    if pendingAutomaticRefresh != nil || automaticRefreshTask != nil { unscopedNextRefresh = true }
     automaticRefreshTask?.cancel()
     automaticRefreshTask = nil
     automaticRefreshID = nil
