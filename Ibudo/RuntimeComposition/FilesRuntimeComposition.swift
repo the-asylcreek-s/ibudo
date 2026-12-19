@@ -121,19 +121,13 @@ enum FilesRuntimeComposition {
     let filePreviewRuntimeStore = previewTree.previewStore
     // A remote tree follows its folder through its SSH helper; none is wired where there is no SSH host.
     var remoteWatchStarter: LocalFileWatchStarter?
-    let remotePreviewRuntime = filePreviewRuntimeStore.remoteRuntime
-    if fileTreeRuntimeStore.remoteWatchPoll != nil || remotePreviewRuntime != nil {
-      let treePoll = fileTreeRuntimeStore.remoteWatchPoll
+    if let treePoll = fileTreeRuntimeStore.remoteWatchPoll,
+      let remotePreviewRuntime = filePreviewRuntimeStore.remoteRuntime
+    {
       remoteWatchStarter = { scope in
         let source = SSHFilesWatchSource(
-          poll: { scope, after in
-            guard let treePoll else { throw SSHRemoteFilesError.unavailable }
-            return try await treePoll(scope, after)
-          },
-          previewPoll: { scope, after in
-            guard let remotePreviewRuntime else { throw SSHRemoteFilesError.unavailable }
-            return try await remotePreviewRuntime.pollWatch(scope, after: after)
-          })
+          poll: treePoll,
+          previewPoll: { scope, after in try await remotePreviewRuntime.pollWatch(scope, after: after) })
         return await LocalFileWatchService(source: source).startWatching(scope)
       }
     }
