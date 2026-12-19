@@ -5,6 +5,21 @@ public enum GitAuthorAvatarSource: Hashable, Sendable {
   case image(host: String, url: URL)
 }
 
+/// The avatars found for a request, and the sources that failed for a reason that may pass.
+public struct GitAuthorAvatarResult: Sendable {
+  public let images: [GitAuthorAvatarSource: Data]
+  public let retryable: Set<GitAuthorAvatarSource>
+
+  public init(
+    images: [GitAuthorAvatarSource: Data] = [:], retryable: Set<GitAuthorAvatarSource> = []
+  ) {
+    self.images = images
+    self.retryable = retryable
+  }
+
+  public static let empty = Self()
+}
+
 public struct GitHubAuthor: Codable, Equatable, Sendable {
   public let login: String
   public let avatarURL: URL?

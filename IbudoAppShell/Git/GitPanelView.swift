@@ -10,6 +10,7 @@ struct GitPanelView: View {
   @AppStorage("git.showAuthorPhotos") private var showsAuthorPhotos = true
   @State private var avatarImages: [GitAuthorAvatarSource: NSImage] = [:]
   @State private var avatarContext: GitPanelAvatarIdentity?
+  @State private var resolvedAvatarSources: Set<GitAuthorAvatarSource> = []
   @State private var diffPreview = GitSidebarDiffState()
   @State private var showsFileTree = false
   @State private var hasShownHistory = false
@@ -218,17 +219,7 @@ struct GitPanelView: View {
     .environment(\.gitAuthorAvatarImages,
       showsAuthorPhotos && avatarContext == diffContext.map(GitPanelAvatarIdentity.init) ? avatarImages : [:])
     .task(id: avatarRequest) {
-      let request = avatarRequest
-      avatarImages = [:]
-      avatarContext = request.identity
-      guard let context = request.context, !request.sources.isEmpty else { return }
-      repeat {
-        let data = await avatarProvider.load(context, request.sources)
-        guard !Task.isCancelled else { return }
-        avatarImages = data.compactMapValues(GitAuthorAvatar.decode)
-        if avatarImages.count == Set(request.sources).count { return }
-        do { try await Task.sleep(for: .seconds(60)) } catch { return }
-      } while !Task.isCancelled
+      await loadAvatars(for: avatarRequest)
     }
     .onDisappear {
       diffPreview.stop()
@@ -238,6 +229,39 @@ struct GitPanelView: View {
       }
     }
   }
+
+  /// Keeps the images already shown while the sources change, and only asks for the ones not yet
+  /// answered. Failures that may pass are retried a few times.
+  private func loadAvatars(for request: GitPanelAvatarRequest) async {
+    if avatarContext != request.identity {
+      avatarImages = [:]
+      resolvedAvatarSources = []
+      avatarContext = request.identity
+    }
+    let wanted = Set(request.sources)
+    avatarImages = avatarImages.filter { wanted.contains($0.key) }
+    resolvedAvatarSources.formIntersection(wanted)
+    guard let context = request.context else { return }
+    var seen = Set<GitAuthorAvatarSource>()
+    var pending = request.sources.filter {
+      avatarImages[$0] == nil && !resolvedAvatarSources.contains($0) && seen.insert($0).inserted
+    }
+    var retries = 0
+    while !pending.isEmpty {
+      let result = await avatarProvider.load(context, pending)
+      guard !Task.isCancelled else { return }
+      let decoded = await GitAuthorAvatar.decodeAll(result.images)
+      guard !Task.isCancelled else { return }
+      avatarImages.merge(decoded) { _, new in new }
+      resolvedAvatarSources.formUnion(pending.filter { !result.retryable.contains($0) })
+      pending = pending.filter { result.retryable.contains($0) }
+      guard !pending.isEmpty, retries < Self.avatarRetryLimit else { return }
+      retries += 1
+      do { try await Task.sleep(for: .seconds(60)) } catch { return }
+    }
+  }
+
+  private static let avatarRetryLimit = 3
 
   private var avatarRequest: GitPanelAvatarRequest {
     guard showsAuthorPhotos, !model.isRetargeting else {

@@ -27,10 +27,10 @@ import Testing
       host: "github.com", url: URL(string: "https://avatars.githubusercontent.com/u/2")!)
     _ = await service.images(repository: GitRepositoryID(root: "/local"), sources: [cached])
     let shared = await service.images(repository: backend.repositoryID, sources: [cached], backend: backend)
-    #expect(shared[cached] == Data([1, 2, 3]))
+    #expect(shared.images[cached] == Data([1, 2, 3]))
     #expect(await transport.methods.isEmpty)
     let remote = await service.images(repository: backend.repositoryID, sources: [cached, missing], backend: backend)
-    #expect(remote[missing] == Data([1, 2, 3]))
+    #expect(remote.images[missing] == Data([1, 2, 3]))
     #expect(await local.calls == 1)
     #expect(await transport.methods == [.begin, .avatar, .end])
   }
@@ -43,9 +43,9 @@ import Testing
     let source = GitAuthorAvatarSource.image(
       host: "github.com", url: URL(string: "https://avatars.githubusercontent.com/u/1")!)
     let remote = await service.images(repository: backend.repositoryID, sources: [source], backend: backend)
-    #expect(remote[source] == nil)
+    #expect(remote.images[source] == nil)
     let retried = await service.images(repository: GitRepositoryID(root: "/local"), sources: [source])
-    #expect(retried[source] == Data([1, 2, 3]))
+    #expect(retried.images[source] == Data([1, 2, 3]))
     #expect(await local.calls == 1)
   }
 
