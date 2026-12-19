@@ -108,22 +108,24 @@ public struct GitHubRepositoryModel: Sendable {
     return heads
   }
 
-  /// Notes heads that replaced the head `previous` held for the same pull request, and resets the
-  /// checks of a pull request whose head changed so they are never shown against the new commit.
+  /// Notes heads that are new to a pull request, or new with a pull request that appeared after the
+  /// first load (its checks register moments later), and resets the checks of a pull request that
+  /// gained a head so they are never shown against the new commit.
   func reconcilingChecks(after previous: GitHubRepositoryModel, now: Date) -> Self {
     let held = heldHeads
     let before = previous.heldHeads
     let allHeads = Set(held.values.joined())
     var seen = headsSeenAt.filter { allHeads.contains($0.key) }
     for (id, heads) in held {
-      guard let old = before[id] else { continue }
+      // A first load holds every pull request, so none of them counts as new then.
+      let old = before[id] ?? (before.isEmpty ? heads : [])
       for head in heads.subtracting(old) where seen[head] == nil { seen[head] = now }
     }
     var reconciled = self
     reconciled.headsSeenAt = seen
     for (id, check) in checks {
       guard let heads = held[id] else { continue }
-      let headChanged = before[id].map { $0 != heads } ?? false
+      let headChanged = before[id].map { !heads.subtracting($0).isEmpty } ?? false
       let mismatched = check.value?.headObjectID.map { !heads.contains($0) } ?? false
       guard headChanged || mismatched else { continue }
       reconciled.checks[id] = GitHubProjection(generation: check.generation + 1)
