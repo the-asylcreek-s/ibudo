@@ -105,8 +105,18 @@ enum LocalFilePreviewContent: Equatable, Sendable {
 struct FilePreviewRuntimeLoadRequest: Sendable {
   var requestID: String
   var identity: FilePreviewRequestIdentity
-  /// Where a binary load stages its file. A model passes its own so refreshes keep one URL.
-  var scratch = FilePreviewScratch()
+  /// Where a binary load stages its file, in request order. A model issues it from its own scratch so
+  /// refreshes keep one URL.
+  var scratchTicket: FilePreviewScratch.Ticket
+
+  init(
+    requestID: String, identity: FilePreviewRequestIdentity,
+    scratchTicket: FilePreviewScratch.Ticket = FilePreviewScratch().issueTicket()
+  ) {
+    self.requestID = requestID
+    self.identity = identity
+    self.scratchTicket = scratchTicket
+  }
 }
 
 extension FilePreviewRuntimeLoadRequest: Equatable {

@@ -208,7 +208,7 @@ final class RemoteFilePreviewRuntime {
       isCurrent: captured.binding.isCurrent)
     // Its own scratch, so the image neither supersedes the pane's file nor outlives this call.
     var linkedRequest = request
-    linkedRequest.scratch = FilePreviewScratch()
+    linkedRequest.scratchTicket = FilePreviewScratch().issueTicket()
     guard
       let loaded = try? await contentLoader.load(linkedRequest, location: sibling, binding: binding)
     else { return nil }

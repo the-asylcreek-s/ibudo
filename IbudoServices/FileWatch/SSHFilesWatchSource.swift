@@ -33,15 +33,15 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
 
   public func stream(for scope: LocalFileWatchScope) async -> AsyncStream<LocalFileWatchSourceItem> {
     let pollRoot: @Sendable (UInt64) async throws -> SSHFileWatchChanges
-    let isPreview: Bool
+    let previewedFile: String?
     switch scope {
     case .treeRoot(let tree):
       pollRoot = { [poll] after in try await poll(tree, after) }
-      isPreview = false
+      previewedFile = nil
     case .previewPane(let preview):
       guard let previewPoll else { return AsyncStream { $0.finish() } }
       pollRoot = { after in try await previewPoll(preview, after) }
-      isPreview = true
+      previewedFile = preview.watchedFilePath
     }
     return AsyncStream { continuation in
       let task = Task {
@@ -79,9 +79,9 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
             gap = true
             continue
           }
-          if isPreview {
-            // A write to the file is reported as its folder; anything deeper is not this file.
-            if after != 0 && change.changed && change.directories.contains(".") {
+          if let previewedFile {
+            // The poll reports the paths changed in the file's folder; only the file's own is a change of it.
+            if after != 0 && change.changed && change.paths.contains(where: { absolutePath($0) == previewedFile }) {
               continuation.yield(.rawEvent(scope: scope, kind: .directoryChanges, changedPaths: [root]))
             } else if after == 0 && gap {
               continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [root]))

@@ -75,7 +75,7 @@ struct RemoteFilePreviewContentLoader {
         return (.oversized(byteCount: data.count, limit: byteLimit), data.count, .empty, revision)
       }
       let writer = try await RemotePreviewFileWriter.open(
-        scratch: request.scratch, cacheRoot: cacheRoot, pathExtension: pathExtension,
+        scratchTicket: request.scratchTicket, cacheRoot: cacheRoot, pathExtension: pathExtension,
         initialChunk: data)
       var offset = Int64(data.count)
       var oversizedCount: Int?
@@ -243,9 +243,10 @@ private actor RemotePreviewFileWriter {
   }
 
   static func open(
-    scratch: FilePreviewScratch, cacheRoot: URL, pathExtension: String, initialChunk: Data
+    scratchTicket: FilePreviewScratch.Ticket, cacheRoot: URL, pathExtension: String,
+    initialChunk: Data
   ) throws -> RemotePreviewFileWriter {
-    let staged = try scratch.stage(root: cacheRoot, pathExtension: pathExtension)
+    let staged = try scratchTicket.stage(root: cacheRoot, pathExtension: pathExtension)
     let handle = try FileHandle(forWritingTo: staged.url)
     do {
       try handle.write(contentsOf: initialChunk)

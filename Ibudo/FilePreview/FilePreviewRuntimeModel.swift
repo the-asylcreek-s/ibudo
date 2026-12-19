@@ -88,7 +88,7 @@ final class FilePreviewRuntimeModel {
     )
     currentRequestID = requestID
     state = .loading(identity)
-    return FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity, scratch: scratch)
+    return FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity, scratchTicket: scratch.issueTicket())
   }
 
   func presentedTextContent(

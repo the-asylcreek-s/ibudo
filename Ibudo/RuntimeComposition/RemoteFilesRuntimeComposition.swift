@@ -278,7 +278,7 @@ enum RemoteFilesRuntimeComposition {
             }
             guard current(scope.paneID) != nil else { throw SSHRemoteFilesError.staleContext }
             let response = try await registry.readRemoteIndex(
-              target: target, request: .watch(root: scope.recoveryRootPath, after: after),
+              target: target, request: .watchPaths(root: scope.recoveryRootPath, after: after),
               captured: SSHCapturedPreviewReadAuthorization(
                 previewPaneContentID: scope.paneID, sourceLaunchIdentity: location.launchIdentity,
                 sourceIdentity: try registry.captureRemoteResourceSource(

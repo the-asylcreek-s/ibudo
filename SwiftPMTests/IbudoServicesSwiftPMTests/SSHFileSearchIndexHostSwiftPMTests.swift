@@ -364,7 +364,7 @@ private final class FakeIndexRemote {
         try await Task.sleep(for: .milliseconds(2))
       }
       return .refreshed(.init(generation: generation, cursor: cursor))
-    case .watch:
+    case .watch, .watchPaths:
       throw SSHRemoteFilesError.unavailable
     }
   }

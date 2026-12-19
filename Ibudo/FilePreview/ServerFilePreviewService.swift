@@ -99,7 +99,7 @@ struct ServerFilePreviewService: Sendable {
         first.revision
       )
     case .image, .quickLookCandidate:
-      let staged = try request.scratch.stage(
+      let staged = try request.scratchTicket.stage(
         root: FileManager.default.temporaryDirectory.appendingPathComponent("ibudo-file-preview"),
         pathExtension: ext)
       let handle = try FileHandle(forWritingTo: staged.url)
