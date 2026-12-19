@@ -32,6 +32,8 @@ final class ForwardedWorkspaceGraph {
 
   let id = UUID()
   let serverID: String
+  /// The server's name as the Servers list showed it when this graph connected.
+  nonisolated let serverName: String
   let handshake: ServerHandshake
   let serverConnection: ServerConnection?
   let serviceClient: ServerServiceClient
@@ -212,9 +214,10 @@ final class ForwardedWorkspaceGraph {
     relay: LoopbackRelay? = nil, replacing previous: ForwardedWorkspaceGraph? = nil,
     sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
     configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil,
-    pasteboard: NSPasteboard = .general
+    pasteboard: NSPasteboard = .general, serverName: String? = nil
   ) throws {
     self.pasteboard = pasteboard
+    self.serverName = serverName ?? handshake.info.hostname
     self.composerRemovalQueue = composerRemovalQueue
     self.sessionPersistenceScheduler = sessionPersistenceScheduler
     serverID = service.serverID
