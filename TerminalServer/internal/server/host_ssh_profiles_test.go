@@ -51,7 +51,7 @@ func TestSSHProfileAPIInvalidatesAfterCommittedMutation(t *testing.T) {
 	if reply.Error != nil {
 		t.Fatal(reply.Error)
 	}
-	if reply.Revision != 1 {
+	if reply.Revision == 0 {
 		t.Fatal("missing invalidation", reply.Revision)
 	}
 	var mutation sshprofile.MutationResult

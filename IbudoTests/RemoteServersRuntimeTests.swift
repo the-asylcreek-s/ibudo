@@ -513,6 +513,32 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(try local.activityEventStore.recent(limit: 100).map(\.draft.id), before)
   }
 
+  func testForwardedFailuresAreRecordedUnderTheServerName() async throws {
+    let (local, remote, _) = try await localControlFixture()
+    let store = local.activityEventStore
+    let before = try store.recent(limit: 100).count
+    let context = remote.actionContext()
+    func record(_ id: ActionID, _ result: ActionDispatchResult) {
+      ActivityLaunchRecorder.record(
+        result, request: ActionRequest(id: id), context: context, store: store,
+        target: .forwarded(remote))
+    }
+
+    record("workspace_tab.create", .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    record("composer.copy", .succeeded(ActionDispatchReceipt(actionID: "composer.copy")))
+    XCTAssertEqual(try store.recent(limit: 100).count, before)
+
+    let diagnostic = ActionDispatchDiagnostic(
+      actionID: "workspace_tab.create", domain: .terminal, severity: .warning,
+      recovery: .needsUserAction, message: "Could not create", diagnosticCode: "create_failed")
+    record(
+      "workspace_tab.create",
+      .failed(ActionDispatchFailure(message: "Could not create", diagnostic: diagnostic)))
+    let recorded = try store.recent(limit: 100).map(\.draft)
+    XCTAssertEqual(recorded.count, before + 1)
+    XCTAssertEqual(recorded.map(\.context.hostAlias).filter { $0 == remote.serverName }.count, 1)
+  }
+
   func testRemoteDeletionConfirmsAndLeavesThisMacAlone() async throws {
     let rows = try twoWorkspaceRows()
     let transport = SessionPersistenceTransport(replies: [

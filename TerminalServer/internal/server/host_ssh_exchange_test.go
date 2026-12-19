@@ -120,7 +120,7 @@ func TestSSHExchangeLargeMutationSurvivesLostSubmitAndCannotReplay(t *testing.T)
 		t.Fatal("expected lost acknowledgement", reply.Error)
 	}
 	data, receipt := sshExchangeResult(t, h, id)
-	if len(data) <= hostapi.PayloadLimit || receipt.Revision != 1 {
+	if len(data) <= hostapi.PayloadLimit || receipt.Revision == 0 {
 		t.Fatal("large result or commit missing", len(data), receipt)
 	}
 	var mutation sshprofile.MutationResult
@@ -131,12 +131,13 @@ func TestSSHExchangeLargeMutationSurvivesLostSubmitAndCannotReplay(t *testing.T)
 		t.Fatal("mutation did not succeed", mutation.Outcome)
 	}
 	// Repeated submit resolves the original receipt, without creating another row.
+	revision := h.currentRevision()
 	reply = sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id})
 	if reply.Error != nil {
 		t.Fatal(reply.Error)
 	}
 	again, _ := sshExchangeResult(t, h, id)
-	if !bytes.Equal(data, again) || h.currentRevision() != 1 {
+	if !bytes.Equal(data, again) || h.currentRevision() != revision {
 		t.Fatal("submit replayed mutation")
 	}
 	reply = sshExchangeCall(t, h, "release", sshExchangeRequest{ID: id})

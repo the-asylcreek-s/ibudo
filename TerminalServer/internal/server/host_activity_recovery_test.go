@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestOwnerActivityRecoversAfterSQLiteWriterTimeout(t *testing.T) {
@@ -14,6 +15,7 @@ func TestOwnerActivityRecoversAfterSQLiteWriterTimeout(t *testing.T) {
 	h := ownerActivityHost(t)
 	h.storage.BusyTimeout = 300 * time.Millisecond
 	h.activity.RetryBaseDelay = 10 * time.Millisecond
+	h.activity.Committed = func() { h.invalidate(hostapi.DomainActivity) }
 	c := &sshConnection{snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
 	s := &server{host: h}
 	s.recordSSHConnectionOwnerEvent(c)
@@ -59,9 +61,13 @@ func TestOwnerActivityRecoversAfterSQLiteWriterTimeout(t *testing.T) {
 	if _, err := app.Exec("ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
+	committed, _, _ := h.changeWaitState(0, nil)
 	deadline := time.Now().Add(5 * time.Second)
 	for h.activity.Health().Pending != 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
+	}
+	if _, _, relevant := h.changeWaitState(committed, []hostapi.Domain{hostapi.DomainActivity}); !relevant {
+		t.Fatal("replayed pending events did not invalidate Activity")
 	}
 	page := activityRead(t, h.activity, "activity.history", `{"limit":10}`).(activity.Page)
 	counts := map[string]int{}

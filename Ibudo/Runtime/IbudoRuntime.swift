@@ -88,6 +88,15 @@ final class IbudoRuntime {
   var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }
   var workspaceServices: RemoteServersRuntime.WorkspaceServices { remoteServers.workspaceServices }
 
+  /// The workspaces of whichever server the window shows, as `workspaceServices` resolves it.
+  var displayedWorkspaceStore: WorkspaceStore? {
+    switch workspaceServices {
+    case .local: workspaceStore
+    case .forwarded(let graph): graph.workspaceStore
+    case .unavailable: nil
+    }
+  }
+
   var workspaceGitStore: GitFocusedRepoRuntimeStore? {
     switch workspaceServices {
     case .local: gitFocusedRepoRuntimeStore

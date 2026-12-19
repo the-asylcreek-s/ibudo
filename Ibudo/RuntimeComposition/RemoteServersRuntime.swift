@@ -769,7 +769,8 @@ final class RemoteServersRuntime {
             Task { try? await self?.retry(serverID: row.installationID) }
           }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
           composerRemovalQueue: composerRemovals, replacing: previous,
-          configurationProvider: configurationProvider, pasteboard: pasteboard)
+          configurationProvider: configurationProvider, pasteboard: pasteboard,
+          serverName: row.displayName)
         if let previous {
           graph.inheritComposerDrafts(from: previous)
           previous.retire()

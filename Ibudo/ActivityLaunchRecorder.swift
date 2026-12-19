@@ -143,10 +143,24 @@ enum ActivityLaunchRecorder {
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     target: RemoteServersRuntime.ActionTarget? = RemoteServersRuntime.actionTarget
   ) -> Error? {
-    guard target?.isLocal != false || RemoteServersRuntime.appWideActionIDs.contains(request.id)
-    else { return nil }
-    if let draft = ComposerActionReporting.activity(result, request: request, context: context, trace: traceContext) {
-      return append(draft, store: store, runtimeTraceRecorder: runtimeTraceRecorder, recorder: recorder)
+    var forwardedGraph: ForwardedWorkspaceGraph?
+    if let target, !target.isLocal, !RemoteServersRuntime.appWideActionIDs.contains(request.id) {
+      // Successes stay out of this Mac's Activity; failures name that server. The owner records
+      // its own git mutations.
+      guard case .forwarded(let graph) = target, case .failed = result,
+        !request.id.rawValue.hasPrefix("git.")
+      else { return nil }
+      forwardedGraph = graph
+    }
+    func attributed(_ draft: ActivityEventDraft) -> ActivityEventDraft {
+      forwardedGraph.map { draft.withHostAlias($0.serverName) } ?? draft
+    }
+    if let draft = ComposerActionReporting.activity(
+      result, request: request, context: context, trace: traceContext)
+    {
+      return append(
+        attributed(draft), store: store, runtimeTraceRecorder: runtimeTraceRecorder,
+        recorder: recorder)
     }
     let draft: ActivityEventDraft
     switch result {
@@ -176,7 +190,7 @@ enum ActivityLaunchRecorder {
     }
 
     return append(
-      draft,
+      attributed(draft),
       store: store,
       runtimeTraceRecorder: runtimeTraceRecorder,
       recorder: recorder
@@ -364,5 +378,22 @@ enum SSHActivityContextPrivacy {
       scopeType: context.scopeType,
       scopeID: context.scopeID
     )
+  }
+}
+
+extension ActivityEventDraft {
+  fileprivate func withHostAlias(_ hostAlias: String) -> ActivityEventDraft {
+    ActivityEventDraft(
+      id: id, occurredAt: occurredAt, category: category, eventType: eventType, severity: severity,
+      status: status, summary: summary, message: message, actionID: actionID,
+      diagnosticCode: diagnosticCode, recovery: recovery, durationMS: durationMS,
+      attentionState: attentionState,
+      context: ActivityEventContext(
+        workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
+        paneID: context.paneID, paneIndexAtCreation: context.paneIndexAtCreation,
+        paneKind: context.paneKind, paneTitle: context.paneTitle, cwd: context.cwd,
+        repoPath: context.repoPath, hostAlias: hostAlias, remoteContext: context.remoteContext,
+        scopeType: context.scopeType, scopeID: context.scopeID),
+      metadata: metadata, traceID: traceID, spanID: spanID)
   }
 }

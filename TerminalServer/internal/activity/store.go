@@ -43,17 +43,17 @@ type Health struct {
 }
 
 type Log struct {
-	storage               *storage.Store
-	identity              hostapi.Identity
-	mu                    sync.Mutex
-	pending               []Event
-	failureCount          uint64
-	lastCode              string
-	dropped               uint64
-	retryTimer            *time.Timer
-	retryAttempt          int
-	RetryBaseDelay        time.Duration
-	NotificationCommitted func()
+	storage        *storage.Store
+	identity       hostapi.Identity
+	mu             sync.Mutex
+	pending        []Event
+	failureCount   uint64
+	lastCode       string
+	dropped        uint64
+	retryTimer     *time.Timer
+	retryAttempt   int
+	RetryBaseDelay time.Duration
+	Committed      func()
 	// PruneEvery overrides the inserts between retention passes. Zero keeps the default.
 	PruneEvery int
 	prune      pruner
@@ -398,8 +398,8 @@ func (a *Log) persist(ctx context.Context, db *sql.DB, event Event) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if event.EventType == TerminalNotificationEvent && a.NotificationCommitted != nil {
-		a.NotificationCommitted()
+	if a.Committed != nil {
+		a.Committed()
 	}
 	return nil
 }

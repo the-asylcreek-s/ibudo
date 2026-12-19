@@ -12,12 +12,12 @@ extension IbudoRuntime {
     ActivityDiagnosticsOwner(
       context: { [weak self] now in
         guard let self else { return ActionContextDiagnosticsReport(context: .init(), now: now) }
-        let context = currentActionContextSnapshot(
+        let context = activeActionContext(
           focusedWindowID: NSApp?.keyWindow == nil ? nil : "focused-window")
         let terminal = context.deliveryTargetPane?.resolvedTerminalContext
           ?? context.lastTerminalLikePane?.resolvedTerminalContext
         let ssh = terminal.flatMap { terminal in
-          workspaceStore.workspaces.flatMap { $0.tabStore.tabs }.flatMap(\.paneContents)
+          displayedWorkspaceStore?.workspaces.flatMap { $0.tabStore.tabs }.flatMap(\.paneContents)
             .first { $0.id == terminal.paneContentID }?.sshTerminalContext
         }
         return ActionContextDiagnosticsReport(context: context, sshContext: ssh, now: now)

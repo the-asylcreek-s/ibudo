@@ -103,7 +103,7 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	h.deviceKind = hostDeviceKind()
 	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
 	h.activity = activity.New(h.storage, h.identity)
-	h.activity.NotificationCommitted = func() { h.invalidate(hostapi.DomainActivity) }
+	h.activity.Committed = func() { h.invalidate(hostapi.DomainActivity) }
 	h.trace = trace.New(dir, h.identity)
 	h.git.RecordOwnerEvent = h.recordOwnerEvent
 	h.github = github.NewService(h.storage, h.git, h.trace, func() { h.invalidate(hostapi.DomainGitHub) })
