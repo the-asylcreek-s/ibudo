@@ -133,6 +133,8 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "pane.toggle_maximize"))
     )
+    // A direct dispatch does not run the app's post-dispatch reconcile hook (see below).
+    runtime.scheduleFilePreviewRuntimeReconcile()
     let stoppedByMaximize = await watcher.waitForStoppedCount(1)
     XCTAssertEqual(stoppedByMaximize, started)
 
