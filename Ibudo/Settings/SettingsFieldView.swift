@@ -12,15 +12,15 @@ final class SettingsFieldDraft {
   var error: String?
   var dirty = false
   var removesOverride = false
-  private(set) var saving = false
+  /// Set by the view before it starts the save task, so a second commit in the same turn waits.
+  var saving = false
   /// A commit asked for while a save ran; it runs once that save finishes.
   var commitPending = false
   init(text: String) { self.text = text }
 
   func commit(_ setting: ConfigurationSetting, configuration: AppConfigurationOwner) async -> Bool {
-    guard dirty, !saving, let expected else { return false }
-    saving = true
     defer { saving = false }
+    guard dirty, let expected else { return false }
     let saved = await configuration.save(
       setting, value: removesOverride ? nil : text, expected: expected)
     if !saved {
@@ -332,13 +332,18 @@ struct SettingsFieldView: View {
     }
     let text = field.text
     let removesOverride = field.removesOverride
+    field.saving = true
     Task {
       if await field.commit(setting, configuration: configuration) {
-        if field.text == text && field.removesOverride == removesOverride {
+        if !field.dirty || (field.text == text && field.removesOverride == removesOverride) {
           reset()
         } else {
           // Edited while saving: keep the edit, against the file as saved.
-          field.expected = try? configuration.source()
+          do { field.expected = try configuration.source() } catch {
+            field.commitPending = false
+            field.error = error.localizedDescription
+            return
+          }
           if field.commitPending {
             field.commitPending = false
             commit()
