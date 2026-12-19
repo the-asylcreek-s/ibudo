@@ -180,12 +180,14 @@ struct GitHubRepositoryCacheSwiftPMTests {
       persistence: persistence)
     await store.bind(binding)
     let sync = Task { await store.sync(binding: binding, currentQuery: query) }
+    let deadline = ContinuousClock.now + .seconds(5)
     while true {
       let model = await store.model(for: binding.localRepositoryID)
       if model?.current.refreshState == .accepted, model?.lists[.initial]?.refreshState == .accepted {
         break
       }
-      await Task.yield()
+      try #require(ContinuousClock.now < deadline, "current and list were never accepted")
+      try await Task.sleep(for: .milliseconds(2))
     }
     release.continuation.yield(())
     #expect(await sync.value)

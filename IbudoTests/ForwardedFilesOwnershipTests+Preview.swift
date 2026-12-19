@@ -156,7 +156,10 @@ extension ForwardedFilesOwnershipTests {
     func open(_ file: String) async throws -> PaneContentRecord {
       guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
         "path": .string(file), "root_path": .string("/repo"),
-      ])) else { throw XCTSkip("Owner preview did not open") }
+      ])) else {
+        XCTFail("Owner preview did not open")
+        throw CancellationError()
+      }
       var opened: PaneContentRecord?
       try await waitForFiles {
         opened = store.selectedTab?.paneContents.first {
