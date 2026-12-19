@@ -214,10 +214,11 @@ final class AppConfigurationOwner {
     return await pass.value
   }
 
-  /// A watched file changed on disk.
+  /// A watched file changed on disk. Ghostty's `theme =` reads its theme file when the config
+  /// loads, so a theme file edit re-reads the Ghostty config too.
   func filesChangedOnDisk(themes: Bool, ghostty: Bool) async {
     if themes { themeFilesRevision += 1 }
-    await reloadFiles(forceTerminalReload: ghostty, retryPendingTerminals: false)
+    await reloadFiles(forceTerminalReload: ghostty || themes, retryPendingTerminals: false)
   }
 
   private func runPass(force: Bool, retryPending: Bool) async -> Bool {

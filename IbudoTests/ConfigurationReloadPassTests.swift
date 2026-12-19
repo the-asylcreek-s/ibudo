@@ -182,7 +182,7 @@ final class ConfigurationReloadPassTests: XCTestCase {
     XCTAssertTrue(owner.current.diagnostics.contains { $0.location == "appearance.theme" })
   }
 
-  func testEveryPassCallsBeforeReadFirstAndThemeChangesBumpTheRevision() async throws {
+  func testEveryPassCallsBeforeReadFirstAndThemeFileEditsReloadTheTerminals() async throws {
     let harness = try TerminalConfigReloadHarness.make(configuration: configuration)
     let owner = makeOwner(harness)
     var calls: [String] = []
@@ -190,8 +190,11 @@ final class ConfigurationReloadPassTests: XCTestCase {
     owner.didReload = { _ in calls.append("didReload") }
 
     await owner.reloadFiles()
+    XCTAssertEqual(harness.adapter.reloadCallCount, 0)
     await owner.filesChangedOnDisk(themes: true, ghostty: false)
+    XCTAssertEqual(harness.adapter.reloadCallCount, 1)
     await owner.filesChangedOnDisk(themes: false, ghostty: true)
+    XCTAssertEqual(harness.adapter.reloadCallCount, 2)
 
     XCTAssertEqual(
       calls, ["beforeRead", "didReload", "beforeRead", "didReload", "beforeRead", "didReload"])
