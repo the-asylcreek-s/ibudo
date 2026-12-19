@@ -54,6 +54,9 @@ final class ForwardedFilesRuntime {
   private var previewPanes: [PaneContentRecord] = []
   private var visibleSSHPreviews: Set<PaneContentID> = []
   private var sshPreviewTargets: [PaneContentID: TerminalContextTarget] = [:]
+  /// Loaded previews of the tab just returned to that still wait for their refresh. A reconcile
+  /// that cancels the running task leaves them for the next one.
+  private var pendingReturnRefreshes: [PaneContentID] = []
 
   init(graph: ForwardedWorkspaceGraph) {
     self.graph = graph
@@ -165,19 +168,23 @@ final class ForwardedFilesRuntime {
     previewPanes = panes
     let tabPaneIDs = Set(tabPanes.map(\.id))
     // Loaded models of the tab being returned to are stale; models first created now load in reconcile.
-    let returning = tabChanged ? tabPanes.map(\.id).filter { id in
-      guard let model = previews.model(for: id), model.hasLoadedContent else { return false }
-      return model.context.location.remote == nil || visibleIDs.contains(id)
-    } : []
+    if tabChanged {
+      pendingReturnRefreshes = tabPanes.map(\.id).filter { id in
+        guard let model = previews.model(for: id), model.hasLoadedContent else { return false }
+        return model.context.location.remote == nil || visibleIDs.contains(id)
+      }
+    }
     previewTask?.cancel()
     previewTask = Task { [weak self, previews] in
       guard !Task.isCancelled else { return }
       await previews.reconcile(
         workspaces: workspaces, reloadInterrupted: true, loadsOnlyPanes: tabPaneIDs,
         canLoadRemotePreview: { visibleIDs.contains($0) })
-      for id in returning {
+      for id in self?.pendingReturnRefreshes ?? [] {
         guard !Task.isCancelled else { return }
         _ = await previews.refresh(paneID: id)
+        guard !Task.isCancelled else { return }
+        self?.pendingReturnRefreshes.removeAll { $0 == id }
       }
       for id in recovered {
         guard !Task.isCancelled else { return }
@@ -261,6 +268,7 @@ final class ForwardedFilesRuntime {
     previewPanes = []
     visibleSSHPreviews = []
     sshPreviewTargets = [:]
+    pendingReturnRefreshes = []
     previewTask?.cancel()
     previewTask = nil
     previewTabID = nil
@@ -496,7 +504,7 @@ final class ForwardedFilesRuntime {
     }
     guard currentRevision(scope.paneID) != nil else { throw SSHRemoteFilesError.staleContext }
     let response = try await registry.readRemoteIndex(
-      target: target, request: .watch(root: scope.recoveryRootPath, after: after),
+      target: target, request: .watchPaths(root: scope.recoveryRootPath, after: after),
       captured: SSHCapturedPreviewReadAuthorization(
         previewPaneContentID: scope.paneID, sourceLaunchIdentity: location.launchIdentity,
         sourceIdentity: try registry.captureRemoteResourceSource(
