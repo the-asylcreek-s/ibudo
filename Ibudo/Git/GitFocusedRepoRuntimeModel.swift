@@ -656,6 +656,8 @@ final class GitFocusedRepoRuntimeModel {
       ? state.resolvedContext?.snapshot
       : nil
     repositoryModel = cachedModel ?? (previousRepositoryID == repositoryID ? repositoryModel : nil)
+    let retainedContentChanges =
+      previousRepositoryID == repositoryID ? state.resolvedContext?.contentChanges : nil
     let context = GitFocusedRepoContext(
       workspaceID: target.workspaceID,
       workspaceTabID: target.workspaceTabID,
@@ -671,7 +673,8 @@ final class GitFocusedRepoRuntimeModel {
       snapshot: cachedSnapshot ?? retainedSnapshot,
       resolvedAt: Date(),
       requestID: requestID,
-      contextGeneration: contextGeneration
+      contextGeneration: contextGeneration,
+      contentChanges: retainedContentChanges ?? GitContentChangeLog()
     )
     state = .resolved(context)
     lastInlineFailure = uncertainFailuresByRepository[repositoryID]
@@ -692,13 +695,16 @@ final class GitFocusedRepoRuntimeModel {
     _ outcome: GitRepositoryRefreshOutcome,
     contextGeneration: Int,
     userAction: RefreshKind,
-    slices: Set<GitRepositoryRefreshSlice>
+    slices: Set<GitRepositoryRefreshSlice>,
+    changedPaths: GitChangedPaths = .all
   ) {
     guard executionBundle.map({ executionRuntime?.isCurrent($0) ?? true }) ?? true,
-      let context = state.resolvedContext,
-      context.contextGeneration == contextGeneration,
-      outcome.request.repositoryID == context.repositoryID
+      let resolvedContext = state.resolvedContext,
+      resolvedContext.contextGeneration == contextGeneration,
+      outcome.request.repositoryID == resolvedContext.repositoryID
     else {
+      // The discarded refresh may have seen files change that no later scoped refresh names.
+      recordContentChange(.all, slices: slices)
       traceAction(
         "git.sidebar.stale_result_discarded",
         actionID: "git.refresh",
@@ -708,6 +714,7 @@ final class GitFocusedRepoRuntimeModel {
       )
       return
     }
+    let context = recordContentChange(changedPaths, slices: slices) ?? resolvedContext
 
     if let error = outcome.error, error.code == .staleResult {
       traceAction(

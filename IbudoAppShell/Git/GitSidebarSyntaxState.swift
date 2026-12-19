@@ -7,7 +7,13 @@ struct GitSidebarSyntaxRequest: Equatable {
   /// Highest old/new line number currently shown (including any locally expanded context).
   let neededOldLines: Int
   let neededNewLines: Int
-  let revision: GitSidebarDiffRevision
+  let presentation: GitSidebarDiffPresentationIdentity
+  /// Nil for a local target, which is the folder whichever pane shows it.
+  let source: PaneContentID?
+  let generation: Int
+  /// Moves when a watcher names this file as changed, so same-size edits colour again; a refresh
+  /// that left the file alone does not.
+  let contentVersion: Int
   /// Native providers reject reads for any other request, so a load they rejected must rerun under the next one.
   let requestID: GitRequestID
   /// Colours from another syntax theme are stale even for the same source.
@@ -19,7 +25,11 @@ struct GitSidebarSyntaxRequest: Equatable {
     let needed = GitSidebarSyntaxState.neededLines(in: displayedFile ?? file)
     neededOldLines = needed.old
     neededNewLines = needed.new
-    revision = GitSidebarDiffRevision(context)
+    let revision = GitSidebarDiffRevision(context)
+    presentation = revision.presentation
+    source = revision.source
+    generation = revision.generation
+    contentVersion = context.contentChanges?.lastChange(of: file.displayPath) ?? 0
     requestID = context.requestID
     syntaxRevision = ThemeState.shared.syntaxRevision
   }
@@ -55,7 +65,7 @@ final class GitSidebarSyntaxState {
     provider: GitSidebarDiffProvider
   ) async {
     let next = GitSidebarSyntaxRequest(file: file, displayedFile: displayedFile, context: context)
-    if request?.file != file || request?.revision.presentation != next.revision.presentation
+    if request?.file != file || request?.presentation != next.presentation
       || request?.syntaxRevision != next.syntaxRevision
     {
       highlights = nil

@@ -58,6 +58,41 @@ struct GitRefreshCoalescerSwiftPMTests {
   }
 
   @Test
+  func scopedWatcherSubmissionsUnionTheirPathsAndAManualRefreshReadsEverything() async throws {
+    let scheduler = ManualGitRefreshCoalescerScheduler()
+    let acquisitions = ControlledGitRefreshAcquisitions()
+    let coalescer = GitRefreshCoalescer(
+      repositoryStore: GitRepositoryStore(),
+      scheduler: scheduler,
+      acquire: acquisitions.acquire
+    )
+    let repositoryID = GitRepositoryID(root: "/repo")
+    for path in ["a.swift", "b.swift"] {
+      await coalescer.submit(
+        repositoryID: repositoryID,
+        effect: GitRefreshRoutingPolicy.effect(
+          for: .worktreeContent(.changed, paths: .paths([path]))))
+    }
+    await scheduler.advance()
+    await acquisitions.waitForCount(1)
+    let scoped = try #require(await acquisitions.request(at: 0))
+    #expect(scoped.effect.diffContentPaths == .paths(["a.swift", "b.swift"]))
+    await acquisitions.complete(at: 0)
+    await coalescer.drain(repositoryID: repositoryID)
+
+    await coalescer.submit(
+      repositoryID: repositoryID,
+      effect: GitRefreshRoutingPolicy.effect(
+        for: .worktreeContent(.changed, paths: .paths(["a.swift"]))))
+    await coalescer.submit(repositoryID: repositoryID, effect: Self.immediateEffect(.manual))
+    await acquisitions.waitForCount(2)
+    let promoted = try #require(await acquisitions.request(at: 1))
+    #expect(promoted.effect.diffContentPaths == .all)
+    await acquisitions.complete(at: 1)
+    await coalescer.drain(repositoryID: repositoryID)
+  }
+
+  @Test
   func manualRequestPromotesScheduledWatcherWithoutFreshDebounce() async throws {
     let scheduler = ManualGitRefreshCoalescerScheduler()
     let acquisitions = ControlledGitRefreshAcquisitions()

@@ -723,7 +723,8 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
         result.outcome,
         receipt: diffReceipt,
         slices: result.request.requestedSlices,
-        trigger: trigger
+        trigger: trigger,
+        changedPaths: result.request.effect.diffContentPaths
       )
     }
   }

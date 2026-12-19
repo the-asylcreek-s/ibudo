@@ -85,6 +85,9 @@ public struct GitFocusedRepoContext: Sendable, Codable, Equatable {
   public let resolvedAt: Date
   public let requestID: GitRequestID
   public let contextGeneration: Int
+  /// Which working tree files changed, for consumers that re-read only those. Nil carries no path
+  /// information, so a consumer re-reads everything.
+  public var contentChanges: GitContentChangeLog?
 
   public init(
     workspaceID: WorkspaceID,
@@ -101,7 +104,8 @@ public struct GitFocusedRepoContext: Sendable, Codable, Equatable {
     snapshot: GitRepositorySnapshot? = nil,
     resolvedAt: Date,
     requestID: GitRequestID,
-    contextGeneration: Int
+    contextGeneration: Int,
+    contentChanges: GitContentChangeLog? = nil
   ) {
     let canonicalRoot = repositoryID.root
     self.workspaceID = workspaceID
@@ -119,6 +123,7 @@ public struct GitFocusedRepoContext: Sendable, Codable, Equatable {
     self.resolvedAt = resolvedAt
     self.requestID = requestID
     self.contextGeneration = contextGeneration
+    self.contentChanges = contentChanges
   }
 }
 

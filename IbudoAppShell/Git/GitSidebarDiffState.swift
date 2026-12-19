@@ -97,13 +97,11 @@ struct GitSidebarDiffRevision: Hashable {
   /// Nil for a local target, which is the folder whichever pane shows it.
   let source: PaneContentID?
   let generation: Int
-  let updatedAt: Date
 
   init(_ context: GitFocusedRepoContext) {
     presentation = GitSidebarDiffPresentationIdentity(context)
     source = context.belongsToSourcePane ? context.sourcePaneContentID : nil
     generation = context.contextGeneration
-    updatedAt = context.snapshot?.cacheFreshness?.updatedAt ?? context.resolvedAt
   }
 }
 
@@ -141,6 +139,9 @@ final class GitSidebarDiffState {
     let lane: DiffLaneIdentity?
   }
   @ObservationIgnored private var syntaxStates: [SyntaxKey: GitSidebarSyntaxState] = [:]
+  /// The content change log version each path was last read at. A cancelled or failed read leaves
+  /// the old version, so the next reload reads the path again.
+  @ObservationIgnored private var readVersions: [String: Int] = [:]
 
   func reload(context next: GitFocusedRepoContext?, provider: GitSidebarDiffProvider,
     selectedPath: String? = nil, restoredExpansion: Set<String>? = nil, loadStatistics: Bool = true,
@@ -171,6 +172,7 @@ final class GitSidebarDiffState {
       activeConflictActionID = nil
       conflictActionFailures.removeAll()
       syntaxStates.values.forEach { $0.cancel() }
+      readVersions.removeAll()
     }
     // A refresh supersedes pending reads but keeps completed previews visible.
     epoch = UUID()
@@ -202,7 +204,7 @@ final class GitSidebarDiffState {
     reviewed = reviewed.filter { paths.contains($0.key) }
     validateReviewedFiles(provider: provider)
     statistics = statistics.filter { paths.contains($0.key) }
-    for path in expanded { load(path, provider: provider) }
+    for path in expanded where !sameOwner || needsRead(path, in: next) { load(path, provider: provider) }
     guard loadStatistics else { return }
     let revision = statisticsRevision
     var diagnostic = GitSidebarDiagnostic(.statistics)
@@ -325,6 +327,7 @@ final class GitSidebarDiffState {
     reviewTask?.cancel()
     let paths = cachePaths.sorted()
     let currentEpoch = epoch
+    let readVersion = context.contentChanges?.version
     isMarkingAllReviewed = true
     reviewTask = Task { [weak self] in
       defer { if self?.epoch == currentEpoch { self?.isMarkingAllReviewed = false } }
@@ -335,7 +338,10 @@ final class GitSidebarDiffState {
         guard let self, !Task.isCancelled, self.epoch == currentEpoch else { return }
         // Bulk review reads each file but does not populate the preview cache.
         self.reviewed[path] = laneFiles.flatMap(Self.reviewFingerprint)
-        if let laneFiles, self.files[path] != nil { self.files[path] = laneFiles }
+        if let laneFiles {
+          self.readVersions[path] = readVersion
+          if self.files[path] != nil { self.files[path] = laneFiles }
+        }
       }
     }
   }
@@ -414,8 +420,9 @@ final class GitSidebarDiffState {
 
   private func validateReviewedFiles(provider: GitSidebarDiffProvider) {
     guard let context else { return }
-    let candidates = reviewed.filter { !expanded.contains($0.key) }
+    let candidates = reviewed.filter { !expanded.contains($0.key) && isStale($0.key, in: context) }
     let currentEpoch = epoch
+    let readVersion = context.contentChanges?.version
     reviewTask = Task { [weak self] in
       for (path, fingerprint) in candidates.sorted(by: { $0.key < $1.key }) {
         guard !Task.isCancelled, self?.epoch == currentEpoch,
@@ -423,6 +430,7 @@ final class GitSidebarDiffState {
         let laneFiles = try? await Self.laneFiles(context, path: relativePath, provider: provider)
         guard let self, !Task.isCancelled, self.epoch == currentEpoch else { return }
         guard let laneFiles else { continue }
+        self.readVersions[path] = readVersion
         if self.reviewed[path] == fingerprint, Self.reviewFingerprint(laneFiles) != fingerprint {
           self.reviewed[path] = nil
         }
@@ -586,11 +594,22 @@ final class GitSidebarDiffState {
     failures.removeValue(forKey: path)
   }
 
+  /// Whether a watcher named this path (or could have) since it was last read.
+  private func isStale(_ path: String, in next: GitFocusedRepoContext) -> Bool {
+    guard let log = next.contentChanges, let read = readVersions[path] else { return true }
+    return read < log.lastChange(of: path)
+  }
+
+  private func needsRead(_ path: String, in next: GitFocusedRepoContext) -> Bool {
+    files[path] == nil || failures[path] != nil || conflicts[path] != nil || isStale(path, in: next)
+  }
+
   private func load(_ path: String, provider: GitSidebarDiffProvider) {
     guard tasks[path] == nil, !conflictBusy.contains(path), cachePaths.contains(path),
       let context, let relativePath = RepositoryRelativePath(rawValue: path) else { return }
     touchCachedFile(path, provider: provider)
     let currentEpoch = epoch
+    let readVersion = context.contentChanges?.version
     let hadFailure = failures[path] != nil
     var diagnostic = GitSidebarDiagnostic(.load, path: path)
     diagnostic.cacheHit = files[path] != nil
@@ -621,6 +640,7 @@ final class GitSidebarDiffState {
         diagnostic.outcome = laneFiles.allSatisfy { $0.fallback == nil } ? .succeeded : .fallback
         diagnostic.count = laneFiles.reduce(0) { $0 + ($1.hunks?.reduce(0) { $0 + $1.lines.count } ?? 0) }
         self.files[path] = laneFiles
+        self.readVersions[path] = readVersion
         self.conflicts[path] = conflict
         self.conflictEpochs[path] = conflict == nil ? nil : currentEpoch
         self.touchCachedFile(path, provider: provider)

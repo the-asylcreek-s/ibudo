@@ -1363,6 +1363,11 @@ was lost (overflow or an old cursor), an event is at a path the server cannot
 classify, or the watched directories changed (then `after` is null). The client
 refreshes everything. An older server always sets it and sends no roles.
 
+`paths` accompanies `workingTree`: the repository-relative, slash-separated, sorted
+paths that changed. It is absent when anything may have changed (a path outside
+the working tree such as `info/exclude`, the root itself, more than 256 paths,
+dropped detail), and never an empty list. A client re-reads only the named files.
+
 ### File index and watch
 
 The Files tree and the file palette read a folder through these host methods. The file palette's

@@ -50,6 +50,32 @@ struct GitRefreshRoutingPolicySwiftPMTests {
   }
 
   @Test
+  func watcherPathsScopeOnlyAWatcherOnlyEffect() {
+    let scoped = GitRefreshRoutingPolicy.effect(for: .worktreeContent(.changed, paths: .paths(["a"])))
+    #expect(scoped.diffContentPaths == .paths(["a"]))
+    let other = GitRefreshRoutingPolicy.effect(for: .worktreeContent(.changed, paths: .paths(["b"])))
+    #expect(scoped.union(other).diffContentPaths == .paths(["a", "b"]))
+    // An unscoped event and an index replacement cannot name their files.
+    #expect(GitRefreshRoutingPolicy.effect(for: .worktreeContent(.changed)).diffContentPaths == .all)
+    #expect(scoped.union(GitRefreshRoutingPolicy.effect(for: .indexReplacement)).diffContentPaths == .all)
+    #expect(scoped.union(GitRefreshRoutingPolicy.effect(for: .headReplacement)).diffContentPaths == .all)
+    // A stash change refreshes no working tree files, so it leaves the scope alone.
+    #expect(scoped.union(GitRefreshRoutingPolicy.effect(for: .stashRefChanged)).diffContentPaths == .paths(["a"]))
+  }
+
+  @Test
+  func everyRefreshThatIsNotAWatcherOnlyEventReadsEveryFile() {
+    let poll = GitRepositoryRefreshEffect(
+      repositorySlices: [.workingTree], triggers: [.watcher], requestCount: 1)
+    #expect(poll.diffContentPaths == .all)
+    let scoped = GitRefreshRoutingPolicy.effect(for: .worktreeContent(.changed, paths: .paths(["a"])))
+    let withContext = scoped.union(
+      GitRepositoryRefreshEffect(repositorySlices: [.workingTree], triggers: [.context]))
+    #expect(withContext.diffContentPaths == .all)
+    #expect(scoped.union(GitRefreshRoutingPolicy.manualFullRefreshEffect()).diffContentPaths == .all)
+  }
+
+  @Test
   func lifecycleSignalsDoNotScheduleRepositoryReads() {
     for signal in [GitRepositoryWatchSignal.streamFinished, .failure("watch_failed")] {
       #expect(GitRefreshRoutingPolicy.effect(for: signal) == .none)

@@ -141,9 +141,13 @@ extension DiffPaneRuntimeModel {
     _ outcome: GitRepositoryRefreshOutcome?,
     receipt: GitDiffPaneRefreshReceipt,
     slices: Set<GitRepositoryRefreshSlice>,
-    trigger: GitRepositoryRefreshTrigger
+    trigger: GitRepositoryRefreshTrigger,
+    changedPaths: GitChangedPaths = .all
   ) {
     guard slices.contains(.workingTree) else { return }
+    // A refresh dropped here never named its files to a later one, so the next re-reads them all.
+    var accepted = false
+    defer { if !accepted { unscopedNextRefresh = true } }
     guard matchesSharedReceipt(receipt) else { return }
     guard pendingFileOperations.isEmpty || trigger == .mutation
       || (trigger == .manual && isExecutingQueuedManualRefresh) else { return }
@@ -185,10 +189,12 @@ extension DiffPaneRuntimeModel {
       requestID: outcome.request.requestID,
       diagnosticCode: "git_diff_shared_refresh_accepted"
     )
+    accepted = true
     if (trigger == .watcher && (refreshTask != nil || currentDiffRequest != nil))
       || canRevalidateAcceptedSnapshot {
       enqueueAutomaticRefresh(status: status, executionReceipt: outcome.executionReceipt, userInitiated: trigger == .manual,
-        recordsFailureActivity: DiffPaneRefreshTrigger(trigger).recordsFailureActivity(for: capturedRepositoryID))
+        recordsFailureActivity: DiffPaneRefreshTrigger(trigger).recordsFailureActivity(for: capturedRepositoryID),
+        changedPaths: changedPaths)
       return
     }
     startRefresh(
