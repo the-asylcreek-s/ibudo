@@ -686,6 +686,47 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertNil(firstHost.superview)
   }
 
+  func testNativeHostContainerRefreshesInPlaceWhenVersionChangesUnderTheSameLease() throws {
+    var hostCreations = 0
+    var refreshed: [NSView] = []
+    let session = FilePreviewNativeSession(
+      accepts: { _ in true },
+      hostProvider: { _ in
+        hostCreations += 1
+        return NSView()
+      },
+      refreshHost: { refreshed.append($0) }
+    )
+    let container = FilePreviewNativeHostContainer()
+    let lease = FilePreviewResourceLease(url: URL(fileURLWithPath: "/workspace/a.pdf")) {}
+    let url = URL(fileURLWithPath: "/workspace/a.pdf")
+    func content(
+      _ version: String, url: URL = url, lease: FilePreviewResourceLease? = lease
+    ) -> FilePreviewNativeContent {
+      FilePreviewNativeContent(
+        url: url, fallbackTitle: "a.pdf", resourceLease: lease, version: version)
+    }
+
+    container.update(state: content("1"), session: session)
+    let host = try XCTUnwrap(container.subviews.first)
+    container.update(state: content("2"), session: session)
+
+    XCTAssertEqual(hostCreations, 1)
+    XCTAssertEqual(refreshed, [host])
+    XCTAssertTrue(container.subviews.first === host)
+
+    let otherLease = FilePreviewResourceLease(url: url) {}
+    container.update(state: content("3", lease: otherLease), session: session)
+    XCTAssertEqual(hostCreations, 2)
+    XCTAssertFalse(container.subviews.first === host)
+
+    container.update(
+      state: content("3", url: URL(fileURLWithPath: "/workspace/b.pdf"), lease: otherLease),
+      session: session)
+    XCTAssertEqual(hostCreations, 3)
+    XCTAssertEqual(refreshed.count, 1)
+  }
+
   func testNativePreviewRendersMetadataFallbackWhenSessionRefusesHost() throws {
     var hostCreations = 0
     let session = FilePreviewNativeSession(

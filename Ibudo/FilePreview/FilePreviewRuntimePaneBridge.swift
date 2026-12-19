@@ -61,7 +61,8 @@ struct FilePreviewRuntimePaneStateAdapter {
           FilePreviewNativeContent(
             url: content.url,
             fallbackTitle: displayName,
-            resourceLease: content.resourceLease
+            resourceLease: content.resourceLease,
+            version: model.contentID
           )))
     case .empty:
       return .ready(
@@ -161,7 +162,7 @@ struct FilePreviewRuntimePaneBridge: View {
       remoteCommentTarget: request.paneContent.filePreviewContext?.location.remote.flatMap {
         runtimeStore.remoteRuntime?.commentTarget(for: $0)
       },
-      previewRequestID: model?.currentRequestID,
+      previewContentID: model?.contentID,
       revealRequest: runtimeStore.reveals[request.paneContentID],
       textPresentationMode: model?.textPresentationMode ?? .source,
       wrapsTextLines: model?.wrapsTextLines ?? false,

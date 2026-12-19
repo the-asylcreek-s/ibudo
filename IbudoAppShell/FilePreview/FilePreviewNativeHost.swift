@@ -7,11 +7,17 @@ public struct FilePreviewNativeContent: Equatable {
   public let url: URL?
   public let fallbackTitle: String
   public let resourceLease: FilePreviewResourceLease?
+  /// Identifies the bytes behind a stable URL; a change asks the host to reload them in place.
+  public let version: String?
 
-  public init(url: URL?, fallbackTitle: String, resourceLease: FilePreviewResourceLease? = nil) {
+  public init(
+    url: URL?, fallbackTitle: String, resourceLease: FilePreviewResourceLease? = nil,
+    version: String? = nil
+  ) {
     self.url = url
     self.fallbackTitle = fallbackTitle
     self.resourceLease = resourceLease
+    self.version = version
   }
 }
 
@@ -28,7 +34,14 @@ public final class FilePreviewNativeHostContainer: NSView {
       return
     }
 
+    let previous = displayedState
     displayedState = state
+    if let host = subviews.first, let previous, previous.url == state.url,
+      previous.resourceLease === state.resourceLease
+    {
+      session.refreshHost(host)
+      return
+    }
     subviews.forEach { $0.removeFromSuperview() }
 
     let host = session.makeHost(for: state)
@@ -66,20 +79,24 @@ public final class FilePreviewNativeSession {
           resourceLease: content.resourceLease
         )
         return preview ?? NSView()
-      }
+      },
+      refreshHost: { ($0 as? QLPreviewView)?.refreshPreviewItem() }
     )
   }
 
   public private(set) var isReleased = false
   private let accepts: (FilePreviewNativeContent) -> Bool
   private let hostProvider: (FilePreviewNativeContent) -> NSView
+  private let refreshHostProvider: (NSView) -> Void
 
   public init(
     accepts: @escaping (FilePreviewNativeContent) -> Bool,
-    hostProvider: @escaping (FilePreviewNativeContent) -> NSView
+    hostProvider: @escaping (FilePreviewNativeContent) -> NSView,
+    refreshHost: @escaping (NSView) -> Void = { _ in }
   ) {
     self.accepts = accepts
     self.hostProvider = hostProvider
+    self.refreshHostProvider = refreshHost
   }
 
   public func canLoad(_ state: FilePreviewNativeContent) -> Bool {
@@ -88,6 +105,11 @@ public final class FilePreviewNativeSession {
 
   public func makeHost(for state: FilePreviewNativeContent) -> NSView {
     hostProvider(state)
+  }
+
+  /// Reloads the shown file in place after its bytes changed under the same URL.
+  public func refreshHost(_ host: NSView) {
+    refreshHostProvider(host)
   }
 
   public func release() {

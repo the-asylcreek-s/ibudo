@@ -137,31 +137,45 @@ final class ForwardedFilesRuntime {
       clearPreviews()
       return
     }
-    if previewTabID != tab.id { clearPreviews() }
+    let tabChanged = previewTabID != tab.id
+    previewTabID = tab.id
     reconcilePreviewWatch(tab: tab, graph: graph)
-    let panes = tab.paneContents.filter { $0.kind == .filePreview }
-    let visible = panes.filter {
+    let tabPanes = tab.paneContents.filter { $0.kind == .filePreview }
+    let workspaces = graph.workspaceStore.workspaces.map {
+      FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
+    }
+    let panes = workspaces.flatMap(\.tabs).flatMap(\.paneContents).filter { $0.kind == .filePreview }
+    let visible = tabPanes.filter {
       $0.filePreviewContext?.location.remote != nil && tab.isPaneVisible($0.id)
     }
     let visibleIDs = Set(visible.map(\.id))
     let targets = Dictionary(uniqueKeysWithValues: visible.compactMap { pane in
       pane.filePreviewContext?.location.remote.flatMap(sshPreviewTarget).map { (pane.id, $0) }
     })
-    guard panes != previewPanes || visibleIDs != visibleSSHPreviews || targets != sshPreviewTargets
+    guard
+      tabChanged || panes != previewPanes || visibleIDs != visibleSSHPreviews
+        || targets != sshPreviewTargets
     else { return }
     let recovered = targets.keys.filter { targets[$0] != sshPreviewTargets[$0] }
     visibleSSHPreviews = visibleIDs
     sshPreviewTargets = targets
-    previewTabID = tab.id
     previewPanes = panes
-    let snapshot = FilePreviewRuntimeWorkspaceSnapshot(
-      workspaceID: graph.workspaceStore.selectedWorkspaceID, tabs: [tab])
+    let tabPaneIDs = Set(tabPanes.map(\.id))
+    // Loaded models of the tab being returned to are stale; models first created now load in reconcile.
+    let returning = tabChanged ? tabPanes.map(\.id).filter { id in
+      guard let model = previews.model(for: id), model.hasLoadedContent else { return false }
+      return model.context.location.remote == nil || visibleIDs.contains(id)
+    } : []
     previewTask?.cancel()
     previewTask = Task { [weak self, previews] in
       guard !Task.isCancelled else { return }
       await previews.reconcile(
-        workspaces: [snapshot], reloadInterrupted: true,
+        workspaces: workspaces, reloadInterrupted: true, loadsOnlyPanes: tabPaneIDs,
         canLoadRemotePreview: { visibleIDs.contains($0) })
+      for id in returning {
+        guard !Task.isCancelled else { return }
+        _ = await previews.refresh(paneID: id)
+      }
       for id in recovered {
         guard !Task.isCancelled else { return }
         if case .failed(.remoteUnavailable, _) = previews.model(for: id)?.state {

@@ -101,7 +101,10 @@ final class RemoteFilePreviewRuntime {
       else { return nil }
       if let existing = readers[candidate.location] {
         if existing.binding.isCurrent() {
-          return (RecoveryCandidate(location: candidate.location, target: existing.target), existing.binding)
+          return (
+            RecoveryCandidate(location: candidate.location, target: existing.target),
+            existing.binding
+          )
         }
       }
       guard let binding = try? capture(candidate.location, candidate.target), binding.isCurrent()
@@ -148,11 +151,13 @@ final class RemoteFilePreviewRuntime {
         try capture(location, target: target)
       }
       guard let binding = readers[location]?.binding else { throw SSHRemoteFilesError.unavailable }
-      let (resolution, byteCount, content) = try await contentLoader.load(
+      let (resolution, byteCount, content, revision) = try await contentLoader.load(
         request, location: location,
         binding: Binding(
           reader: binding.readerForLoad?(request) ?? binding.reader, isCurrent: binding.isCurrent))
-      return result(request, resolution: resolution, byteCount: byteCount, content: content)
+      return result(
+        request, resolution: resolution, byteCount: byteCount, content: content,
+        contentRevision: revision)
     } catch {
       if error as? SSHRemoteFilesError == .staleContext,
         isCurrent(location), !isPreviewVisible(request.identity)
@@ -187,20 +192,24 @@ final class RemoteFilePreviewRuntime {
     let binding = Binding(
       reader: captured.binding.readerForLoad?(request) ?? captured.binding.reader,
       isCurrent: captured.binding.isCurrent)
-    guard let loaded = try? await contentLoader.load(request, location: sibling, binding: binding)
+    // Its own scratch, so the image neither supersedes the pane's file nor outlives this call.
+    var linkedRequest = request
+    linkedRequest.scratch = FilePreviewScratch()
+    guard
+      let loaded = try? await contentLoader.load(linkedRequest, location: sibling, binding: binding)
     else { return nil }
     return loaded.2.decodedLinkedImage
   }
 
   private func result(
     _ request: FilePreviewRuntimeLoadRequest, resolution: FilePreviewResolution,
-    byteCount: Int? = nil, content: LocalFilePreviewContent = .empty
+    byteCount: Int? = nil, content: LocalFilePreviewContent = .empty, contentRevision: String? = nil
   ) -> FilePreviewRuntimeLoadResult {
     FilePreviewRuntimeLoadResult(
       request: request, resolution: resolution,
       metadata: FilePreviewPersistedMetadata(
         displayName: String(request.identity.location.path.split(separator: "/").last ?? ""),
         detectedType: resolution.detectedType, byteCount: byteCount),
-      content: content)
+      content: content, contentRevision: contentRevision)
   }
 }
