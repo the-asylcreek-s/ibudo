@@ -13,6 +13,7 @@ struct GitHubAPICheckSwiftPMTests {
     ])
     let result = try await GitHubService(executor: executor).checks(id())
     #expect(result.overallStatus == .passing)
+    #expect(result.headObjectID == (try GitObjectID(String(repeating: "a", count: 40))))
     #expect(await executor.requests.count == 2)
     let last = try #require(await executor.requests.last?.body)
     let root = try #require(JSONSerialization.jsonObject(with: last) as? [String: Any])
@@ -26,7 +27,9 @@ struct GitHubAPICheckSwiftPMTests {
         "{\"data\":{\"repository\":{\"pullRequest\":{\"commits\":{\"nodes\":[{\"commit\":{\"oid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"statusCheckRollup\":null}}]}}}}}"
       )
     ])
-    #expect(try await GitHubService(executor: executor).checks(id()).overallStatus == .noChecks)
+    let result = try await GitHubService(executor: executor).checks(id())
+    #expect(result.overallStatus == .noChecks)
+    #expect(result.headObjectID == (try GitObjectID(String(repeating: "a", count: 40))))
   }
 
   @Test

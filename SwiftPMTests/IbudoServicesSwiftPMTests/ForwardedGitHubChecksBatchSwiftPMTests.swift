@@ -34,6 +34,7 @@ struct ForwardedGitHubChecksBatchSwiftPMTests {
     #expect(results.count == 20)
     let id = { try! GitHubPullRequestID(repositoryID: repository, number: $0) }
     #expect(try results[id(1)]?.get().counts.pass == 1)
+    #expect(try results[id(1)]?.get().headObjectID == GitObjectID(String(repeating: "a", count: 40)))
     #expect(try results[id(4)]?.get().counts.pass == 2)
     // The owner reports an unreadable pull request as null; it fails alone.
     #expect(throws: GitHubServiceError.malformedOutput) { try results[id(3)]?.get() }

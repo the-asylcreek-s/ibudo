@@ -28,7 +28,7 @@ public enum GitHubListRefreshStart: Equatable, Sendable {
 }
 
 public actor GitHubRepositoryStore {
-  private struct State {
+  struct State {
     var model: GitHubRepositoryModel
     var bindingEpoch: Int
   }
@@ -46,20 +46,23 @@ public actor GitHubRepositoryStore {
     let listToken: GitHubRepositoryReadToken
   }
 
-  private var states: [GitRepositoryID: State] = [:]
+  var states: [GitRepositoryID: State] = [:]
   private var activeAcquisitions: [Int: Int] = [:]
   private var nextBindingEpoch = 0
   private var persistenceTail: Task<Void, Never>?
   private var cacheExpirations: [GitHubRepositoryID: UUID] = [:]
-  private let readers: GitHubRepositoryReaders?
+  let readers: GitHubRepositoryReaders?
+  let now: @Sendable () -> Date
   private let persistence: GitHubPersistenceAdapter?
 
   public init(
     readers: GitHubRepositoryReaders? = nil,
-    persistence: GitHubPersistenceAdapter? = nil
+    persistence: GitHubPersistenceAdapter? = nil,
+    now: @escaping @Sendable () -> Date = { Date() }
   ) {
     self.readers = readers
     self.persistence = persistence
+    self.now = now
   }
 
   public var configuredCacheTTL: TimeInterval? { persistence?.cacheTTL }
@@ -709,7 +712,7 @@ public actor GitHubRepositoryStore {
     states[binding.localRepositoryID] = state
   }
 
-  private func acceptedState(_ binding: GitHubRepositoryBinding) -> State? {
+  func acceptedState(_ binding: GitHubRepositoryBinding) -> State? {
     guard let state = states[binding.localRepositoryID], state.model.binding == binding else {
       return nil
     }
@@ -804,7 +807,7 @@ public actor GitHubRepositoryStore {
     return cached.freshness == .fresh ? .fresh : .refresh
   }
 
-  private func failureClass(_ error: Error) -> GitHubFailureClass {
+  func failureClass(_ error: Error) -> GitHubFailureClass {
     guard let error = error as? GitHubServiceError else { return .malformedOutput }
     switch error {
     case .unsupportedNetworkConfiguration: return .unsupportedNetworkConfiguration
@@ -860,7 +863,7 @@ public actor GitHubRepositoryStore {
     }
   }
 
-  private func model(
+  func model(
     _ existing: GitHubRepositoryModel,
     selectedList: GitHubPullRequestListSelection? = nil,
     metadata: GitHubProjection<GitHubRepositoryMetadata>? = nil,
@@ -873,105 +876,20 @@ public actor GitHubRepositoryStore {
       binding: existing.binding, selectedList: selectedList ?? existing.selectedList,
       metadata: metadata ?? existing.metadata,
       current: current ?? existing.current, lists: lists ?? existing.lists,
-      checks: checks ?? existing.checks)
+      checks: checks ?? existing.checks, headsSeenAt: existing.headsSeenAt
+    ).reconcilingChecks(after: existing, now: now())
   }
 
-  private func acceptedSummaries(binding: GitHubRepositoryBinding) -> [GitHubPullRequestSummary] {
+  func acceptedSummaries(binding: GitHubRepositoryBinding) -> [GitHubPullRequestSummary] {
     guard let model = acceptedState(binding)?.model else { return [] }
     var values = model.current.value.flatMap { $0 }.map { [$0] } ?? []
     values.append(contentsOf: model.lists[model.selectedList]?.value ?? [])
     return Array(values.reduce(into: [:]) { $0[$1.id] = $1 }.values)
   }
 
-  private func openPullRequestIDs(binding: GitHubRepositoryBinding) -> [GitHubPullRequestID] {
+  func openPullRequestIDs(binding: GitHubRepositoryBinding) -> [GitHubPullRequestID] {
     acceptedSummaries(binding: binding)
       .filter { $0.state == .open }
       .map(\.id)
-  }
-
-  private func acquireChecks(
-    binding: GitHubRepositoryBinding, ids: [GitHubPullRequestID]
-  ) async -> Bool {
-    if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
-        await self.acquireChecks(binding: binding, ids: ids)
-      }
-    }
-    guard let readers, readers.checks != nil || readers.checksBatch != nil else { return true }
-    let unique = Set(ids)
-    guard !unique.isEmpty else { return true }
-    var generations: [GitHubPullRequestID: Int] = [:]
-    if var state = acceptedState(binding) {
-      var checks = state.model.checks
-      for id in unique {
-        let projection = (checks[id] ?? GitHubProjection()).beginning()
-        checks[id] = projection
-        generations[id] = projection.generation
-      }
-      state.model = model(state.model, checks: checks)
-      states[binding.localRepositoryID] = state
-    }
-    guard generations.count == unique.count else { return false }
-    if let batch = readers.checksBatch {
-      let results = await batch(Array(unique))
-      var accepted = true
-      for (id, generation) in generations {
-        switch results[id] {
-        case .success(let value):
-          accepted = acceptChecks(value, id: id, generation: generation, binding: binding) && accepted
-        case .failure(let error):
-          accepted = failChecks(failureClass(error), id: id, generation: generation, binding: binding) && accepted
-        case nil:
-          accepted = failChecks(.malformedOutput, id: id, generation: generation, binding: binding) && accepted
-        }
-      }
-      return accepted
-    }
-    guard let read = readers.checks else { return true }
-    return await withTaskGroup(of: Bool.self) { group in
-      for (id, generation) in generations {
-        group.addTask { [read] in
-          do {
-            let value = try await read(id)
-            return await self.acceptChecks(
-              value, id: id, generation: generation, binding: binding)
-          } catch {
-            return await self.failChecks(
-              self.failureClass(error), id: id, generation: generation, binding: binding)
-          }
-        }
-      }
-      var accepted = true
-      for await result in group { accepted = result && accepted }
-      return accepted
-    }
-  }
-
-  private func acceptChecks(
-    _ value: GitHubCheckSummary, id: GitHubPullRequestID, generation: Int,
-    binding: GitHubRepositoryBinding
-  ) -> Bool {
-    guard var state = acceptedState(binding),
-      state.model.checks[id]?.generation == generation,
-      acceptedSummaries(binding: binding).contains(where: { $0.id == id })
-    else { return false }
-    var checks = state.model.checks
-    checks[id] = checks[id]?.accepting(value, source: .runtime)
-    state.model = model(state.model, checks: checks)
-    states[binding.localRepositoryID] = state
-    return true
-  }
-
-  private func failChecks(
-    _ failure: GitHubFailureClass, id: GitHubPullRequestID, generation: Int,
-    binding: GitHubRepositoryBinding
-  ) -> Bool {
-    guard var state = acceptedState(binding), state.model.checks[id]?.generation == generation
-    else { return false }
-    var checks = state.model.checks
-    checks[id] = checks[id]?.failing(failure)
-    state.model = model(state.model, checks: checks)
-    states[binding.localRepositoryID] = state
-    return false
   }
 }

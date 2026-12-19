@@ -314,13 +314,18 @@ public struct GitHubCheckCounts: Codable, Equatable, Hashable, Sendable {
 
 public struct GitHubCheckSummary: Codable, Equatable, Hashable, Sendable {
   public let counts: GitHubCheckCounts
+  /// The commit these checks belong to; `nil` only when the source does not report it.
+  public let headObjectID: GitObjectID?
   public var overallStatus: GitHubCheckOverallStatus { Self.overallStatus(for: counts) }
+  public var hasPending: Bool { counts.pending > 0 }
 
-  public init(counts: GitHubCheckCounts) {
+  public init(counts: GitHubCheckCounts, headObjectID: GitObjectID? = nil) {
     self.counts = counts
+    self.headObjectID = headObjectID
   }
 
-  public init(wireBuckets: [String]) throws {
+  public init(wireBuckets: [String], headObjectID: GitObjectID? = nil) throws {
+    self.headObjectID = headObjectID
     guard wireBuckets.count <= GitHubCheckCounts.maximumCount else {
       throw GitHubContractValidationError.exceedsLimit(
         "checkBuckets", GitHubCheckCounts.maximumCount)

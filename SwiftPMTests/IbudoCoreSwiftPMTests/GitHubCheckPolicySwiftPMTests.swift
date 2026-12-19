@@ -42,6 +42,14 @@ struct GitHubCheckPolicySwiftPMTests {
   }
 
   @Test
+  func hasPendingIsTrueWhenAnyCheckIsPendingEvenIfAnotherFails() throws {
+    #expect(try GitHubCheckSummary(wireBuckets: ["fail", "pending"]).hasPending)
+    #expect(try GitHubCheckSummary(wireBuckets: ["fail", "pending"]).overallStatus == .failing)
+    #expect(try !GitHubCheckSummary(wireBuckets: ["pass", "fail"]).hasPending)
+    #expect(try !GitHubCheckSummary(wireBuckets: []).hasPending)
+  }
+
+  @Test
   func decodedCountsRejectNegativeAndUnboundedValuesWithoutOverflowing() {
     let negative = Data(
       #"{"pass":-1,"fail":0,"pending":0,"skipping":0,"cancelled":0,"unknown":0}"#.utf8)

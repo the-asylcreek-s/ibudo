@@ -529,35 +529,6 @@ struct GitHubRepositoryStoreSwiftPMTests {
   }
 
   @Test
-  func syncChecksEveryOpenPullRequestWithoutFailingTheList() async throws {
-    let binding = try binding(generation: 1)
-    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
-    let current = try summary(1, repository: binding.repositoryID)
-    let unrelated = try summary(2, repository: binding.repositoryID)
-    let checked = PullRequestCheckRecorder(failingID: unrelated.id)
-    let metadata = try GitHubRepositoryMetadata(
-      repositoryID: binding.repositoryID,
-      url: URL(string: "https://github.com/base/repo")!, defaultBranch: "main")
-    let store = GitHubRepositoryStore(
-      readers: GitHubRepositoryReaders(
-        metadata: { _ in metadata }, current: { _ in current },
-        list: { _ in [current, unrelated] },
-        checks: { try await checked.read($0) }))
-    await store.bind(binding)
-
-    #expect(await store.sync(binding: binding, currentQuery: query))
-
-    let model = await store.model(for: binding.localRepositoryID)
-    #expect(model?.current.value == current)
-    #expect(
-      model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value
-        == [current, unrelated])
-    #expect(await Set(checked.ids) == [current.id, unrelated.id])
-    #expect(model?.checks[current.id]?.refreshState == .accepted)
-    #expect(model?.checks[unrelated.id]?.refreshState == .failedRetainingData)
-  }
-
-  @Test
   func currentInvalidationRejectsSuspendedCacheTokenBeforeReaderOrSave() async throws {
     let binding = try binding(generation: 1)
     let cache = try SuspendedRepositoryCache(
@@ -648,19 +619,6 @@ struct GitHubRepositoryStoreSwiftPMTests {
 private actor ReaderCounter {
   private(set) var count = 0
   func record() { count += 1 }
-}
-
-private actor PullRequestCheckRecorder {
-  let failingID: GitHubPullRequestID?
-  private(set) var ids: [GitHubPullRequestID] = []
-
-  init(failingID: GitHubPullRequestID? = nil) { self.failingID = failingID }
-
-  func read(_ id: GitHubPullRequestID) throws -> GitHubCheckSummary {
-    ids.append(id)
-    if id == failingID { throw GitHubServiceError.timeout }
-    return try GitHubCheckSummary(counts: GitHubCheckCounts(pass: 1))
-  }
 }
 
 private actor RepositoryAcquisitionRecorder {

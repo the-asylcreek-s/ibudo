@@ -203,13 +203,13 @@ struct GitHubCheckReader: Sendable {
         throw GitHubServiceError.malformedOutput
       }
       let commit = nodes[0].commit
-      guard (try? GitObjectID(commit.oid)) != nil, headOID == nil || headOID == commit.oid else {
+      guard let head = try? GitObjectID(commit.oid), headOID == nil || headOID == commit.oid else {
         throw GitHubServiceError.malformedOutput
       }
       headOID = commit.oid
       guard let contexts = commit.statusCheckRollup?.contexts else {
         guard cursor == nil else { throw GitHubServiceError.malformedOutput }
-        return try GitHubCheckSummary(wireBuckets: [])
+        return try GitHubCheckSummary(wireBuckets: [], headObjectID: head)
       }
       guard contexts.nodes.count <= 100 else { throw GitHubServiceError.malformedOutput }
       checks.append(contentsOf: try contexts.nodes.map(Check.init))
@@ -227,7 +227,7 @@ struct GitHubCheckReader: Sendable {
       let buckets = checks.sorted { $0.startedAt > $1.startedAt }.compactMap { check in
         seen.insert(check.key).inserted ? check.bucket : nil
       }
-      return try GitHubCheckSummary(wireBuckets: buckets)
+      return try GitHubCheckSummary(wireBuckets: buckets, headObjectID: head)
     }
   }
 
