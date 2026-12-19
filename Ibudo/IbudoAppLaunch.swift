@@ -163,14 +163,14 @@ final class IbudoAppLaunch {
         ).finish(status: .failed)
       })
     do {
-      // The theme must be in place before the policy publish (its colour-query appearance)
-      // and before the first terminal is composed.
+      // The theme must be in place before the first terminal is composed.
       var themeDiagnostic: String?
       if let configuration = configurationBootstrap.result {
-        themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)
+        themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)?.diagnostic
       }
+      var lastPublished: Data?
       do {
-        try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+        lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
           configuration: configurationBootstrap.result, to: service)
       } catch {
         lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
@@ -216,7 +216,7 @@ final class IbudoAppLaunch {
       let controlSocketPath = runtime?.localControlSocketPath
       if let controlSocketPath {
         do {
-          try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+          lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
             configuration: configurationBootstrap.result, controlSocketPath: controlSocketPath,
             to: service)
         } catch {
@@ -224,8 +224,6 @@ final class IbudoAppLaunch {
         }
       }
       if let owner = runtime?.settingsConfiguration {
-        // Exit behavior is a restart setting. Publish the same effective value the local router uses.
-        let exitPolicy = owner.startup.config.terminal.whenLastPaneExits
         var pendingPublication: Task<Void, Never>?
         // One serialized chain, so a later publication never lands before an earlier one.
         let publish: (ConfigurationBootstrapResult) -> Void = { [lifecycleRecorder] configuration in
@@ -233,9 +231,9 @@ final class IbudoAppLaunch {
           pendingPublication = Task {
             await previous?.value
             do {
-              try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
-                configuration: configuration, whenLastPaneExits: exitPolicy,
-                controlSocketPath: controlSocketPath, to: service)
+              lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+                configuration: configuration,
+                controlSocketPath: controlSocketPath, unlessEqualTo: lastPublished, to: service)
             } catch {
               lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
             }
@@ -246,13 +244,8 @@ final class IbudoAppLaunch {
           alsoOnReload?(configuration)
           publish(configuration)
         }
-        // A theme change reloads terminals without a configuration reload, so republish here too.
-        let alsoOnThemeReload = AppThemeCoordinator.shared.reloadTerminals
-        AppThemeCoordinator.shared.reloadTerminals = { [weak owner] in
-          alsoOnThemeReload()
-          if let owner { publish(owner.current) }
-        }
       }
+      if let owner = runtime?.settingsConfiguration { startConfigurationWatch(owner) }
     } catch {
       recordLaunchFailure(error)
       throw error

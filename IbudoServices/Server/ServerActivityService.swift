@@ -261,10 +261,8 @@ public actor ServerActivityService {
       paneID = filter.paneID?.rawValue
       repoPath = filter.repoPath
       hostAlias = filter.hostAlias
-      let formatter = ISO8601DateFormatter()
-      formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-      since = filter.since.map(formatter.string(from:))
-      until = filter.until.map(formatter.string(from:))
+      since = filter.since.map(ISO8601Timestamp.string(from:))
+      until = filter.until.map(ISO8601Timestamp.string(from:))
     }
   }
 }

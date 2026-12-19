@@ -434,7 +434,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
         requests.append(request)
         return .accepted
       },
-      searchEngine: .default,
+      searchEngine: { .default },
       focusPane: { _, _, _ in },
       scheduleReconcile: {},
       paneOpener: { nil })

@@ -55,7 +55,6 @@ TOML settings:
 [notifications]
 macos_enabled = true
 sound_enabled = false
-keep_recent = 200
 dock_badge_enabled = true
 ```
 

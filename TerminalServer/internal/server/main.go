@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -59,6 +60,8 @@ type request struct {
 	EnvironmentOverrides map[string]string         `json:"environmentOverrides,omitempty"`
 	PaneIdentity         *workspacePaneIdentity    `json:"paneIdentity,omitempty"`
 	Command              *launchCommand            `json:"command"`
+	// Appearance is the viewer's resolved theme. Only the size owner's reaches the emulator.
+	Appearance *vt.Appearance `json:"appearance"`
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
 	// ScrollbackLimitLines is Ghostty's scrollback-limit-lines, applied on
@@ -141,6 +144,10 @@ type viewer struct {
 	stale    bool
 	overflow bool
 	deferred []event
+
+	// appearance is the viewer's last theme, guarded by term.mu; the terminal applies it
+	// while this viewer is the size owner.
+	appearance *vt.Appearance
 }
 
 func (v *viewer) send(e event) {
@@ -246,6 +253,8 @@ type terminal struct {
 	viewers                 map[*viewer]bool
 	sizeOwner               *viewer
 	pendingResize           *pendingResize
+	// appearance is what the emulator's colours were last set from; it stays when no viewer is attached.
+	appearance *vt.Appearance
 	// ownerResizeRaced means output reached the size owner after it resized its
 	// parser and before the server resized its own, so only a snapshot reconciles them.
 	ownerResizeRaced bool
@@ -380,29 +389,21 @@ type server struct {
 	hangupGrace    time.Duration
 	// busyPollInterval overrides defaultBusyPollInterval in tests.
 	busyPollInterval time.Duration
-	// appearance is the owner Mac's theme from the terminal policy. It only answers
-	// program colour queries; each viewer renders with its own configuration.
-	appearance *vt.Appearance
 }
 
-// setAppearance stores the owner's appearance and applies it to live emulators.
-// Viewers are not notified: they keep their own colours.
-func (s *server) setAppearance(a *vt.Appearance) {
-	// A policy without one keeps the current appearance, so new and live terminals agree.
-	if a == nil {
+// applyAppearance sets the colours programs see from the size owner's theme and tells
+// programs that asked for scheme changes. Requires t.mu.
+func (t *terminal) applyAppearance(a *vt.Appearance) {
+	if a == nil || t.emu == nil || t.exited || reflect.DeepEqual(a, t.appearance) {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.appearance = a
-	for _, t := range s.terminals {
-		t.mu.Lock()
-		if t.emu != nil && !t.exited {
-			if err := t.emu.ApplyAppearance(a); err != nil {
-				log.Printf("apply appearance to %s: %v", t.id, err)
-			}
-		}
-		t.mu.Unlock()
+	if err := t.emu.ApplyAppearance(a); err != nil {
+		log.Printf("apply appearance to %s: %v", t.id, err)
+		return
+	}
+	t.appearance = a
+	if err := t.emu.ReportColorScheme(); err != nil {
+		log.Printf("report colour scheme to %s: %v", t.id, err)
 	}
 }
 
@@ -581,9 +582,6 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	if err == nil {
 		t.emu.SetReplyWriter(t.master)
 		err = t.emu.ConfigureTerminfo(t.cmd.Env)
-	}
-	if err == nil {
-		err = t.emu.ApplyAppearance(s.appearance)
 	}
 	if err != nil {
 		if t.emu != nil {
@@ -888,6 +886,7 @@ func (t *terminal) scheduleResize(pending *pendingResize) {
 		changed := t.resize(r, cols, rows)
 		if previousOwner != v {
 			t.ownerResizeRaced = false
+			t.applyAppearance(v.appearance)
 		}
 		raced := (changed && pending.racedBy(t.sequence)) || (!changed && pending.leftGrid)
 		t.ownerResizeRaced = t.ownerResizeRaced || raced
@@ -1082,6 +1081,7 @@ func (s *server) handle(conn net.Conn) {
 			if t.sizeOwner == nil && len(t.viewers) == 1 {
 				for remaining := range t.viewers {
 					t.sizeOwner = remaining
+					t.applyAppearance(remaining.appearance)
 					remaining.send(t.status(remaining))
 				}
 			}
@@ -1166,6 +1166,12 @@ func (s *server) handle(conn net.Conn) {
 				v.send(event{Type: "error", Message: "environmentOverrides require a new workspace terminal launch"})
 				continue
 			}
+			if r.Appearance != nil {
+				if err := r.Appearance.Validate(); err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+					continue
+				}
+			}
 			cols, rows := dimensions(r.Cols, r.Rows)
 			target, err := s.get(r, cols, rows)
 			if errors.Is(err, errLost) {
@@ -1188,10 +1194,12 @@ func (s *server) handle(conn net.Conn) {
 				continue
 			}
 			firstViewer := len(target.viewers) == 0
+			v.appearance = r.Appearance
 			if firstViewer {
 				target.resize(r, cols, rows)
 				// The attach snapshot is fresh, so nothing is left to reconcile.
 				target.ownerResizeRaced = false
+				target.applyAppearance(v.appearance)
 			}
 			snapshot, err := target.snapshotEvent("attach", firstViewer, "")
 			if err != nil {
@@ -1262,6 +1270,17 @@ func (s *server) handle(conn net.Conn) {
 			t.terminateClosedLocked()
 		case "resize":
 			t.requestResize(v, r)
+		case "appearance":
+			if r.Appearance == nil {
+				v.send(event{Type: "error", Message: "appearance required"})
+			} else if err := r.Appearance.Validate(); err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			} else {
+				v.appearance = r.Appearance
+				if t.sizeOwner == v {
+					t.applyAppearance(v.appearance)
+				}
+			}
 		case "status":
 			v.send(t.status(v))
 			t.sendResizeSnapshot(v, r)
@@ -1392,7 +1411,6 @@ func Main() {
 		log.Fatal(err)
 	}
 	s.host.owner = s
-	s.loadAppearanceAtStartup()
 	s.host.uploads.sweepPasteAtStartup()
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)

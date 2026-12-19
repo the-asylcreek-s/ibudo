@@ -29,6 +29,14 @@ final class SettingsConfigurationTests: XCTestCase {
     FontState.shared.apply(originalFonts)
   }
 
+  private func assertAsync(
+    _ expected: Bool, _ expression: @autoclosure () async throws -> Bool,
+    file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    let actual = try await expression()
+    XCTAssertEqual(actual, expected, file: file, line: line)
+  }
+
   func testSettingActionsShareEditorAndRejectStaleSource() async throws {
     let action = owner.settingsAction
     func perform(_ id: ActionID, _ fields: [String: ActionPayload] = [:]) async throws -> ActionDispatchResult {
@@ -58,29 +66,29 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(owner.current.config.appearance.backgroundOpacity, IbudoConfig.defaults.appearance.backgroundOpacity)
   }
 
-  func testSaveSharesAcceptedStateAndOnlyReloadsTerminalChanges() throws {
+  func testSaveSharesAcceptedStateAndOnlyReloadsTerminalChanges() async throws {
     var reloads = 0
     owner.applyTerminals = { _ in
       reloads += 1
       return TerminalConfigReloadSummary(appliedCount: 1)
     }
-    XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.7", expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.backgroundOpacity, value: "0.7", expected: try owner.source()))
     XCTAssertEqual(owner.current.config.appearance.backgroundOpacity, 0.7)
     XCTAssertEqual(reloads, 0)
-    XCTAssertTrue(owner.save(.monoFontSize, value: "18", expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.monoFontSize, value: "18", expected: try owner.source()))
     XCTAssertEqual(reloads, 1)
     let provider = TerminalConfigReloadConfigurationProvider(
       configuration: owner.startup, owner: owner)
     XCTAssertEqual(try provider.configurationForReload()?.config.appearance.monoFontSize, 18)
     XCTAssertEqual(
       owner.current.configSourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue), true)
-    XCTAssertTrue(owner.save(.monoFontSize, value: nil, expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.monoFontSize, value: nil, expected: try owner.source()))
     XCTAssertFalse(
       owner.current.configSourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue))
     XCTAssertEqual(reloads, 2)
   }
 
-  func testFadedBarOpacitySaveReachesTheBarAndRejectsValuesAboveItsRange() throws {
+  func testFadedBarOpacitySaveReachesTheBarAndRejectsValuesAboveItsRange() async throws {
     let preferences = BottomBarPreferences.shared
     let original = (preferences.isFloating, preferences.pinnedSidebar, preferences.fadedOpacity)
     defer {
@@ -88,13 +96,13 @@ final class SettingsConfigurationTests: XCTestCase {
         floating: original.0, pinnedSidebar: original.1, fadedOpacity: original.2)
     }
 
-    XCTAssertTrue(owner.save(.bottomBarFadedOpacity, value: "0.4", expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.bottomBarFadedOpacity, value: "0.4", expected: try owner.source()))
     XCTAssertEqual(preferences.fadedOpacity, 0.4)
-    XCTAssertFalse(owner.save(.bottomBarFadedOpacity, value: "0.5", expected: try owner.source()))
+    try await assertAsync(false, await owner.save(.bottomBarFadedOpacity, value: "0.5", expected: try owner.source()))
     XCTAssertEqual(owner.current.config.appearance.bottomBarFadedOpacity, 0.4)
   }
 
-  func testNewItemPositionsApplyLiveWithoutReloadingTerminals() throws {
+  func testNewItemPositionsApplyLiveWithoutReloadingTerminals() async throws {
     var terminalReloads = 0
     var reloadedPane: NewItemPosition?
     var reloadedTab: NewItemPosition?
@@ -111,9 +119,9 @@ final class SettingsConfigurationTests: XCTestCase {
       XCTAssertEqual(setting.value(in: owner.current.config), "end")
     }
 
-    XCTAssertTrue(owner.save(.newPanePosition, value: "after_current", expected: try owner.source()))
-    XCTAssertTrue(owner.save(.newTabPosition, value: "after_current", expected: try owner.source()))
-    XCTAssertFalse(owner.save(.newTabPosition, value: "start", expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.newPanePosition, value: "after_current", expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.newTabPosition, value: "after_current", expected: try owner.source()))
+    try await assertAsync(false, await owner.save(.newTabPosition, value: "start", expected: try owner.source()))
 
     XCTAssertEqual(owner.current.config.terminal.newPanePosition, .afterCurrent)
     XCTAssertEqual(owner.current.config.terminal.newTabPosition, .afterCurrent)
@@ -122,36 +130,36 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(reloadedTab, .afterCurrent)
   }
 
-  func testIndependentKeymapFailureDoesNotBlockConfigSave() throws {
+  func testIndependentKeymapFailureDoesNotBlockConfigSave() async throws {
     try Data("not JSON".utf8).write(to: owner.current.paths.keymapURL)
-    XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.8", expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.backgroundOpacity, value: "0.8", expected: try owner.source()))
     XCTAssertEqual(owner.current.config.appearance.backgroundOpacity, 0.8)
     XCTAssertEqual(owner.current.keymap, owner.startup.keymap)
     XCTAssertEqual(owner.current.keymapState, .defaulted)
     XCTAssertFalse(owner.current.diagnostics.isEmpty)
   }
 
-  func testInvalidSourceRetainsLastValidValueAndPreviewRollsBack() throws {
+  func testInvalidSourceRetainsLastValidValueAndPreviewRollsBack() async throws {
     let snapshot = try owner.source()
     owner.previewOpacity(0.2)
     XCTAssertEqual(AppAppearanceState.shared.opacity, 0.2)
     try Data("[invalid".utf8).write(to: owner.current.paths.configURL)
-    XCTAssertFalse(owner.save(.backgroundOpacity, value: "0.2", expected: snapshot))
+    try await assertAsync(false, await owner.save(.backgroundOpacity, value: "0.2", expected: snapshot))
     XCTAssertEqual(
       AppAppearanceState.shared.opacity, owner.startup.config.appearance.backgroundOpacity)
-    XCTAssertFalse(owner.reloadFiles())
+    try await assertAsync(false, await owner.reloadFiles())
     XCTAssertEqual(owner.current.config, owner.startup.config)
   }
 
-  func testRestartMarkerClearsWhenStartupValueRestored() throws {
-    XCTAssertTrue(owner.save(.leaderTimeout, value: "1400", expected: try owner.source()))
-    XCTAssertTrue(owner.isPendingRestart(.leaderTimeout))
-    XCTAssertTrue(
-      owner.save(
-        .leaderTimeout,
-        value: ConfigurationSetting.leaderTimeout.value(in: owner.startup.config),
-        expected: try owner.source()))
-    XCTAssertFalse(owner.isPendingRestart(.leaderTimeout))
+  func testRestartMarkerClearsWhenStartupValueRestored() async throws {
+    try await assertAsync(true, await owner.save(.githubCacheTTL, value: "45", expected: try owner.source()))
+    XCTAssertTrue(owner.isPendingRestart(.githubCacheTTL))
+    let restored = await owner.save(
+      .githubCacheTTL,
+      value: ConfigurationSetting.githubCacheTTL.value(in: owner.startup.config),
+      expected: try owner.source())
+    XCTAssertTrue(restored)
+    XCTAssertFalse(owner.isPendingRestart(.githubCacheTTL))
   }
 
   func testDownloadsDirectoryAppliesLiveClearsToAskAndRejectsRelativePaths() async throws {
@@ -179,13 +187,13 @@ final class SettingsConfigurationTests: XCTestCase {
     }
 
     XCTAssertFalse(owner.current.configSourcePresence.contains("downloads.directory"))
-    XCTAssertTrue(owner.save(.downloadsDirectory, value: folder.path, expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.downloadsDirectory, value: folder.path, expected: try owner.source()))
     XCTAssertFalse(owner.isPendingRestart(.downloadsDirectory))
     await download()
     XCTAssertTrue(panelRequests.isEmpty)
     XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("r.txt").path))
 
-    XCTAssertTrue(owner.save(.downloadsDirectory, value: nil, expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.downloadsDirectory, value: nil, expected: try owner.source()))
     XCTAssertNil(owner.current.config.downloads.directory)
     XCTAssertFalse(owner.current.configSourcePresence.contains("downloads.directory"))
     await download()
@@ -193,40 +201,40 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: chosen.path))
     XCTAssertEqual(outcomes.count, 2)
 
-    XCTAssertFalse(owner.save(.downloadsDirectory, value: "Downloads", expected: try owner.source()))
+    try await assertAsync(false, await owner.save(.downloadsDirectory, value: "Downloads", expected: try owner.source()))
     XCTAssertEqual(owner.operationError, "Use a full path, like ~/Downloads.")
     XCTAssertNil(owner.current.config.downloads.directory)
   }
 
-  func testPaletteNumberHintDelaySavesAndRejectsNegativeValues() throws {
-    XCTAssertTrue(owner.save(.paletteNumberHintDelay, value: "0", expected: try owner.source()))
+  func testPaletteNumberHintDelaySavesAndRejectsNegativeValues() async throws {
+    try await assertAsync(true, await owner.save(.paletteNumberHintDelay, value: "0", expected: try owner.source()))
     XCTAssertEqual(owner.current.config.keymap.paletteNumberHintDelayMilliseconds, 0)
-    XCTAssertTrue(owner.isPendingRestart(.paletteNumberHintDelay))
-    XCTAssertFalse(owner.save(.paletteNumberHintDelay, value: "-1", expected: try owner.source()))
+    XCTAssertFalse(owner.isPendingRestart(.paletteNumberHintDelay))
+    try await assertAsync(false, await owner.save(.paletteNumberHintDelay, value: "-1", expected: try owner.source()))
     XCTAssertEqual(owner.current.config.keymap.paletteNumberHintDelayMilliseconds, 0)
   }
 
-  func testPreviewCancelAndRejectedValueDoNotWrite() throws {
+  func testPreviewCancelAndRejectedValueDoNotWrite() async throws {
     let source = try owner.source()
     owner.previewOpacity(0.1)
     owner.cancelPreview()
     XCTAssertEqual(
       AppAppearanceState.shared.opacity, owner.current.config.appearance.backgroundOpacity)
-    XCTAssertFalse(owner.save(.backgroundOpacity, value: "5", expected: source))
+    try await assertAsync(false, await owner.save(.backgroundOpacity, value: "5", expected: source))
     XCTAssertEqual(try owner.source().source, source.source)
     XCTAssertNotNil(owner.operationError)
   }
 
-  func testNewTerminalUsesAcceptedConfigurationAndSurvivesInvalidReload() throws {
+  func testNewTerminalUsesAcceptedConfigurationAndSurvivesInvalidReload() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try TerminalRuntimeBootstrapTests.runtime(
       adapter: adapter, configuration: owner.current)
     let shared = try XCTUnwrap(runtime.settingsConfiguration)
-    XCTAssertFalse(shared.save(.monoFontSize, value: "17", expected: try shared.source()))
+    try await assertAsync(false, await shared.save(.monoFontSize, value: "17", expected: try shared.source()))
     XCTAssertTrue(shared.terminalApplicationPending)
     XCTAssertEqual(shared.current.config.appearance.monoFontSize, 17)
     try Data("[invalid".utf8).write(to: shared.current.paths.configURL)
-    XCTAssertFalse(shared.reloadFiles())
+    try await assertAsync(false, await shared.reloadFiles())
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
@@ -266,34 +274,34 @@ final class SettingsConfigurationTests: XCTestCase {
     controller.close()
   }
 
-  func testFailedTerminalApplicationPersistsUntilExplicitRetrySucceeds() throws {
+  func testFailedTerminalApplicationPersistsUntilExplicitRetrySucceeds() async throws {
     var calls = 0
     owner.applyTerminals = { _ in
       calls += 1
       return TerminalConfigReloadSummary(failedCount: calls == 1 ? 1 : 0)
     }
-    XCTAssertFalse(owner.save(.monoFontSize, value: "17", expected: try owner.source()))
+    try await assertAsync(false, await owner.save(.monoFontSize, value: "17", expected: try owner.source()))
     XCTAssertTrue(owner.terminalApplicationPending)
-    XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.6", expected: try owner.source()))
+    try await assertAsync(true, await owner.save(.backgroundOpacity, value: "0.6", expected: try owner.source()))
     XCTAssertEqual(calls, 1)
     XCTAssertNotNil(owner.terminalApplicationError)
-    XCTAssertTrue(owner.reloadFiles())
+    try await assertAsync(true, await owner.reloadFiles())
     XCTAssertEqual(calls, 2)
     XCTAssertFalse(owner.terminalApplicationPending)
     XCTAssertNil(owner.terminalApplicationError)
   }
 
-  func testRemovalRetryKeepsRemovalIntentAfterRevisionConflict() throws {
-    XCTAssertTrue(owner.save(.monoFontSize, value: "17", expected: try owner.source()))
+  func testRemovalRetryKeepsRemovalIntentAfterRevisionConflict() async throws {
+    try await assertAsync(true, await owner.save(.monoFontSize, value: "17", expected: try owner.source()))
     let draft = SettingsFieldDraft(text: "17")
     draft.expected = try owner.source()
     draft.dirty = true
     draft.removesOverride = true
-    XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.6", expected: try owner.source()))
-    XCTAssertFalse(draft.commit(.monoFontSize, configuration: owner))
+    try await assertAsync(true, await owner.save(.backgroundOpacity, value: "0.6", expected: try owner.source()))
+    try await assertAsync(false, await draft.commit(.monoFontSize, configuration: owner))
     XCTAssertTrue(draft.removesOverride)
     draft.expected = try owner.source()
-    XCTAssertTrue(draft.commit(.monoFontSize, configuration: owner))
+    try await assertAsync(true, await draft.commit(.monoFontSize, configuration: owner))
     XCTAssertFalse(
       owner.current.configSourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue))
   }

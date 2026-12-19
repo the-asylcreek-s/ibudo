@@ -17,6 +17,43 @@ struct IbudoConfigLoaderSwiftPMTests {
   }
 
   @Test
+  func removedKeysInExistingFilesAreIgnored() throws {
+    let url = try writeConfig(
+      """
+      [browser]
+      default_search_engine = "google"
+
+      [terminal.profile.per_pane]
+      enabled = false
+
+      [session]
+      restore_composer_draft = "never"
+
+      [storage]
+      composer_sent_limit = 10
+      recent_locations_limit = 20
+      github_cache_ttl_minutes = 30
+
+      [notifications]
+      keep_recent = 40
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.config.browser.defaultSearchEngine == .google)
+    #expect(result.config.storage.githubCacheTTLMinutes == 30)
+    for removed in [
+      "terminal.profile.per_pane.enabled", "session.restore_composer_draft",
+      "storage.composer_sent_limit", "storage.recent_locations_limit", "notifications.keep_recent",
+    ] {
+      #expect(!result.sourcePresence.contains(removed))
+    }
+    #expect(result.sourcePresence.contains("storage.github_cache_ttl_minutes"))
+  }
+
+  @Test
   func loadsGoogleAsDefaultSearchEngine() throws {
     let url = try writeConfig(
       """

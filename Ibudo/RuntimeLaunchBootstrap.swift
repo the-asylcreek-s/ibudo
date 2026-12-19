@@ -364,7 +364,9 @@ enum RuntimeLaunchBootstrap {
       browser: RuntimeLaunchInputs.Browser(
         webViewFactory: browserWebViewFactory,
         profileDataStoreProvider: browserProfileDataStoreProvider,
-        searchEngine: configuration?.config.browser.defaultSearchEngine ?? .default,
+        searchEngine: { [launchSearchEngine = configuration?.config.browser.defaultSearchEngine ?? .default] in
+          launchSearchEngine
+        },
         addressFocusRegistry: browserAddressFocusRegistry,
         pasteboardCopyResult: pasteboardCopyResult,
         externalOpenURL: browserExternalOpenURL,

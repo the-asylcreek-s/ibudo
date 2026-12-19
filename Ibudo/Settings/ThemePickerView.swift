@@ -11,7 +11,7 @@ extension ThemePickerServices {
       list: { await coordinator.listThemes() },
       activeID: { coordinator.activeThemeID },
       pickedID: { configuration.current.config.appearance.pickedThemeID },
-      save: { configuration.saveTheme($0, expected: try configuration.source()) },
+      save: { try await configuration.saveTheme($0, expected: try configuration.source()) },
       search: { try await client.search($0) },
       install: { try await coordinator.installOpenVSX($0, client: client) },
       update: { try await coordinator.updateOpenVSX($0, client: client) },
@@ -70,6 +70,7 @@ struct ThemePickerView: View {
     // Saving resolves the theme a moment later, so the check mark follows the resolution itself;
     // a pick can resolve to the theme already applied.
     .onChange(of: AppThemeCoordinator.shared.activeThemeID) { model.refreshActive() }
+    .onChange(of: configuration.themeFilesRevision) { Task { await model.load() } }
   }
 
   @ViewBuilder private var list: some View {
@@ -78,7 +79,7 @@ struct ThemePickerView: View {
       ForEach(rows) { row in
         ThemeRowView(
           row: row, isActive: model.isActive(row), isUpdating: model.isUpdating(row),
-          choose: { model.choose(row) },
+          choose: { Task { await model.choose(row) } },
           actions: model.canDelete(row)
             ? .init(
               update: { Task { await model.update(row) } },

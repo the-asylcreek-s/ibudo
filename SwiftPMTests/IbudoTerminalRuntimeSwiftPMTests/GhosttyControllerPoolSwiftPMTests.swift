@@ -1,3 +1,4 @@
+import AppKit
 import GhosttyTerminal
 import IbudoCore
 import Testing
@@ -34,6 +35,36 @@ struct GhosttyControllerPoolSwiftPMTests {
 
     #expect(adapter.controllerPool.createdControllerCount == 2)
     #expect(adapter.handles["a"]?.viewState.controller !== adapter.handles["b"]?.viewState.controller)
+  }
+
+  @Test func localPanesWithDifferingEnvironmentsShareOneControllerAndSnapshot() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() },
+      shellIntegrationResourcesURL: URL(fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
+      shellIntegrationProcessEnvironment: [:],
+      shellIntegrationFileExists: { $0.hasSuffix("/shell-integration/zsh/.zshenv") })
+    GhosttyTerminalRuntimeAdapter.invalidateResolvedConfigurationCache()
+    let before = GhosttyTerminalRuntimeAdapter.resolvedSnapshotMissCount
+    let rendered = TerminalConfigSandwichRenderer().render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: nil, shouldReadImportedGhosttyConfig: false,
+        explicitIbudoOverrides: [.fontSize(13)], appearanceOverrides: [.fontSize(14)]))
+
+    for (index, id) in ["a", "b", "c"].enumerated() {
+      _ = adapter.prepare(
+        LocalTerminalLaunchRequest(
+          workspaceTabID: "tab", paneContentID: PaneContentID(id), paneIndex: index,
+          requestedCWD: "/tmp",
+          environment: ["SHELL": "/bin/zsh", "IBUDO_PANE_ID": id, "IBUDO_PANE_INDEX": "\(index)"],
+          effectiveConfiguration: rendered, workspaceID: "ws"))
+    }
+
+    #expect(adapter.controllerPool.createdControllerCount == 1)
+    #expect(GhosttyTerminalRuntimeAdapter.resolvedSnapshotMissCount == before + 1)
+    _ = GhosttyTerminalRuntimeAdapter.resolveColors(for: rendered)
+    #expect(GhosttyTerminalRuntimeAdapter.resolvedSnapshotMissCount == before + 1)
+    #expect(adapter.debugRenderedConfiguration(for: "a")?.contains("env = IBUDO_") == false)
   }
 
   @Test func lastDestroyedPaneRetiresTheController() {

@@ -155,12 +155,14 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
       .bottomBarFadedOpacity, .paneTabs, .downloadsDirectory,
-      .uiFont, .uiFontStyle, .uiFontSize, .newPanePosition, .newTabPosition:
+      .uiFont, .uiFontStyle, .uiFontSize, .newPanePosition, .newTabPosition,
+      .leader, .leaderTimeout, .paletteNumberHintDelay, .searchEngine, .pullRequestDestination,
+      .lastPaneExit:
       .live
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .monoFont, .monoFontStyle, .monoFontSize,
       .monoFontWeight, .shellIntegration:
       .terminalReload
-    case .restoreOnStartup: .nextLaunch
+    case .restoreOnStartup, .runtimeLogRetention: .nextLaunch
     default: .restart
     }
   }

@@ -863,6 +863,11 @@ struct ForwardedPeer {
 }
 
 struct Frame: Decodable, Sendable {
+  struct Appearance: Decodable, Equatable, Sendable {
+    let colors: [String: String]
+    let cursorStyle: String
+  }
+
   struct Service: Decodable, Sendable {
     let id: String
     let method: String
@@ -883,6 +888,7 @@ struct Frame: Decodable, Sendable {
   let claim: Bool?
   let resizeSnapshotID: String?
   let outputSequence: UInt64?
+  let appearance: Appearance?
 }
 
 func readUntilTerminalInput(_ fd: Int32) async throws -> [Frame] {

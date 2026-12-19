@@ -67,21 +67,6 @@ extension BuiltInActions {
       + workspaceTabNavigationDescriptors(actions: actions)
   }
 
-  private static let terminalClearAvailability: ActionAvailabilityEvaluator = { _, context in
-    guard context.commandDeliveryTargetPane?.kind.isTerminalLike == true else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "No focused terminal pane is available.",
-          diagnosticCode: "missing_terminal_pane"
-        ))
-    }
-    return .unavailable(
-      ActionUnavailable(
-        reason: "Terminal runtime is not available yet.",
-        diagnosticCode: "missing_terminal_runtime"
-      ))
-  }
-
   private static func paneLifecycleDescriptors(
     actions: PaneActionHandlers
   ) -> [ActionDescriptor] {
@@ -117,13 +102,6 @@ extension BuiltInActions {
         availability: actions.splitDownAvailability,
         asyncHandler: actions.splitDownAsync,
         handler: actions.splitDown
-      ),
-      descriptor(
-        id: "terminal.clear",
-        title: "Clear Terminal",
-        category: .terminal,
-        context: .terminalPane,
-        availability: terminalClearAvailability
       ),
       descriptor(
         id: "pane.close",

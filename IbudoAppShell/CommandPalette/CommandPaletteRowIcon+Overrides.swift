@@ -44,7 +44,6 @@ extension CommandPaletteRowIcon {
     "workspace_tab.next": "chevron.right.square",
     "workspace_tab.previous": "chevron.left.square",
     "workspace.create": "plus.square.on.square",
-    "terminal.clear": "eraser",
     "terminal.reload_config": "arrow.clockwise",
     "browser.back": "chevron.backward",
     "browser.forward": "chevron.forward",

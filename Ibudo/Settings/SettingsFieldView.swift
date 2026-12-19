@@ -12,11 +12,17 @@ final class SettingsFieldDraft {
   var error: String?
   var dirty = false
   var removesOverride = false
+  /// Set by the view before it starts the save task, so a second commit in the same turn waits.
+  var saving = false
+  /// A commit asked for while a save ran; it runs once that save finishes.
+  var commitPending = false
   init(text: String) { self.text = text }
 
-  func commit(_ setting: ConfigurationSetting, configuration: AppConfigurationOwner) -> Bool {
+  func commit(_ setting: ConfigurationSetting, configuration: AppConfigurationOwner) async -> Bool {
+    defer { saving = false }
     guard dirty, let expected else { return false }
-    let saved = configuration.save(setting, value: removesOverride ? nil : text, expected: expected)
+    let saved = await configuration.save(
+      setting, value: removesOverride ? nil : text, expected: expected)
     if !saved {
       error = configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
     }
@@ -28,6 +34,7 @@ struct SettingsFieldView: View {
   let setting: ConfigurationSetting
   let configuration: AppConfigurationOwner
   @Bindable var field: SettingsFieldDraft
+  let fontFamilies: InstalledFontFamilies
   @FocusState private var focused: Bool
 
   var body: some View {
@@ -42,11 +49,13 @@ struct SettingsFieldView: View {
         }
         if field.error != nil {
           Button {
-            configuration.reloadFiles()
-            do {
-              field.expected = try configuration.source()
-              commit()
-            } catch { field.error = error.localizedDescription }
+            Task {
+              await configuration.reloadFiles()
+              do {
+                field.expected = try configuration.source()
+                commit()
+              } catch { field.error = error.localizedDescription }
+            }
           } label: {
             Text("Reload and retry").font(IbudoTheme.swiftUIFont(size: 11))
           }
@@ -261,8 +270,8 @@ struct SettingsFieldView: View {
 
   private var typographyItems: [(value: String, label: String)] {
     switch setting {
-    case .uiFont: Self.installedFamilies.map { ($0, $0) }
-    case .monoFont: systemMonoItems + Self.fixedPitchFamilies.map { ($0, $0) }
+    case .uiFont: fontFamilies.all.map { ($0, $0) }
+    case .monoFont: systemMonoItems + fontFamilies.fixedPitch.map { ($0, $0) }
     case .uiFontSize: FontMenu.uiSizes.map { (String($0), String($0)) }
     case .monoFontSize: FontMenu.monoSizes.map { (String($0), String($0)) }
     case .uiFontStyle: Self.faceNames(ofFamily: styleFamily, hidingCondensed: true).map { ($0, $0) }
@@ -296,16 +305,6 @@ struct SettingsFieldView: View {
     return [(FontResolver.systemMonospacedFamily, "System monospace")]
   }
 
-  private static let installedFamilies = NSFontManager.shared.availableFontFamilies.sorted {
-    $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
-  }
-
-  private static let fixedPitchFamilies: [String] = {
-    let names = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
-    return Set(names.compactMap { NSFont(name: $0, size: 12)?.familyName })
-      .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-  }()
-
   private func choose(_ value: String) {
     beginEditing()
     field.text = value
@@ -323,15 +322,38 @@ struct SettingsFieldView: View {
 
   private func commit() {
     guard field.dirty else { return }
+    guard !field.saving else {
+      field.commitPending = true
+      return
+    }
     guard field.expected != nil else {
       configuration.cancelPreview()
       return
     }
-    if field.commit(setting, configuration: configuration) {
-      reset()
-    } else {
-      field.error =
-        configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
+    let text = field.text
+    let removesOverride = field.removesOverride
+    field.saving = true
+    Task {
+      if await field.commit(setting, configuration: configuration) {
+        if !field.dirty || (field.text == text && field.removesOverride == removesOverride) {
+          reset()
+        } else {
+          // Edited while saving: keep the edit, against the file as saved.
+          do { field.expected = try configuration.source() } catch {
+            field.commitPending = false
+            field.error = error.localizedDescription
+            return
+          }
+          if field.commitPending {
+            field.commitPending = false
+            commit()
+          }
+        }
+      } else {
+        field.commitPending = false  // "Reload and retry" commits the latest text.
+        field.error =
+          configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
+      }
     }
   }
 
@@ -364,6 +386,7 @@ struct SettingsFieldView: View {
   }
 
   private func reset() {
+    field.commitPending = false
     field.text = setting.value(in: configuration.current.config)
     field.expected = nil
     field.error = nil

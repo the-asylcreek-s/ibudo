@@ -8,7 +8,9 @@ detaches the viewer; it does not terminate the shell.
   default to 100×30; larger ones are clamped to 4096×2048), optional `cellWidth` and
   `cellHeight` (the viewer's cell size in pixels, for the PTY's pixel size and pixel
   size reports; both are zero without them), optional
-  `cwd` and `environment` string dictionary. A new ID creates a
+  `cwd` and `environment` string dictionary, and optional `appearance` (the
+  viewer's resolved theme, see Colour queries; an invalid one fails the attach
+  before anything is created). A new ID creates a
   PTY. An existing ID reattaches the same PTY. When a terminal has no attached
   viewers, the next attach takes ownership and applies its requested grid.
   Further attachments use the current grid. A successful attach sends a
@@ -87,6 +89,9 @@ detaches the viewer; it does not terminate the shell.
   burst count as raced. A burst from one viewer that asks for another grid and
   then returns to the final one is raced even when the server's grid never
   changed, because the viewer's parser went through the other grid.
+- `appearance`: attached terminal. `appearance` carries the viewer's new theme
+  after it reloaded its configuration. It has no reply; a missing or invalid one
+  returns an `error`. See Colour queries.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
 - `status`: current identity, dimensions, process state, `busy` (foreground
   process group differs from shell group), and `sizeOwner` for the attached viewer.
@@ -332,6 +337,30 @@ PATH`, supplying the remaining keys as a JSON array. Local terminals use
 `hello` and `terminate`; SSH resources use their existing close operations.
 The app acknowledges cleanup after the helper reports success.
 
+### Colour queries
+
+Programs ask the terminal for its colours: OSC 10/11/12 (foreground, background,
+cursor), OSC 4 (palette) and `CSI ? 996 n` (colour scheme). The viewing Mac
+decides the answers. Each viewer sends its `appearance` on attach and again
+with the `appearance` op after a reload: `colors` (`foreground` and
+`background` required, `cursor-color` optional, RGB hex), `palette` (string
+indices to RGB hex), `cursorStyle` (`bar`, `block` or `underline`) and
+`cursorBlink`.
+
+The size owner's appearance wins. The server applies it to the emulator when
+the viewer attaches as the first viewer, becomes the size owner (a `resize`
+claim, or the owner leaving with one viewer remaining) and when the size owner
+sends an update. A non-owner's appearance is stored and applied only when that
+viewer becomes the owner. With several viewers and no owner, or with no viewer,
+the last applied appearance stays. A fresh terminal answers with the defaults
+(foreground `e6e9ef`, background `141820`) until an attach applies one.
+
+`CSI ? 996 n` is answered with the scheme derived from the background's
+luminance. After every applied change, a program that set mode 2031 receives
+`CSI ? 997 ; 1 n` (dark) or `CSI ? 997 ; 2 n` (light), also when only the
+palette changed within a scheme. The new colours are in place first, so the
+program's re-query answers with them. An identical update changes nothing.
+
 ## Host services v1
 
 Host services use the same socket but an independent protocol. The first frame
@@ -439,7 +468,9 @@ operation ID in `confirmationOperationID` and import nothing.
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,
 the wait checks `session`, `snippets`, `sshProfiles`, `sshConnections`, `servers`,
-`activity`, `github`, `storage`, and `tools` as requested. Unknown names are ignored.
+`activity`, `github`, `storage`, `terminalPolicy`, and `tools` as requested. Unknown
+names are ignored. `server.info.changeDomains` lists the optional domains a server
+supports (`tools` for an owner, `terminalPolicy` always); clients poll for any it omits.
 The `tools` domain needs `toolsAfter`, the `toolsRevision` from the caller's last
 `tools.read`; it wakes when the owner's tools revision passes it without moving the
 host revision. A wait that carries `toolsAfter` returns `{"toolsRevision": N}`, the
@@ -486,7 +517,9 @@ The payload is the policy object and the result is `{}`. The request requires
 the pinned identity. Forwarded peers receive `local_owner_required`.
 `server.info.methods` includes `terminal.policy.set` and
 `server.info.whenLastPaneExits` reports the exit policy, defaulting to
-`new_terminal`. Launch settings are private to the owner.
+`new_terminal`. Launch settings are private to the owner. A published policy
+advances the host revision and wakes `changes.wait` on `terminalPolicy`, so
+viewers re-read `server.info` to follow the owner's exit policy.
 
 The server atomically replaces the private `terminal-policy.json` in
 `--state-dir`. Standalone owners can install the same file by atomically
@@ -508,13 +541,7 @@ renaming it into place. Only `version: 1` is required.
   "scrollbackLimitLines": 2000,
   "whenLastPaneExits": "close_workspace_tab",
   "newPanePosition": "after_current",
-  "newTabPosition": "after_current",
-  "appearance": {
-    "colors": {"foreground": "#ebdbb2", "background": "#1d2021", "cursor-color": "#ebdbb2"},
-    "palette": {"1": "#cc241d"},
-    "cursorStyle": "block",
-    "cursorBlink": false
-  }
+  "newTabPosition": "after_current"
 }
 ```
 
@@ -535,17 +562,8 @@ local terminals and managed SSH sessions that start afterwards. Omitted means
 `"tmuxDiscovery": false` in `control.configure_remote_tools` only when that
 field is `false`, and the helper then never adds that tool's discoverer.
 
-The optional `appearance` is the owner Mac's resolved theme: `colors`
-(foreground/background required, cursor-color optional, RGB hex), `palette`
-(string indices to RGB hex), `cursorStyle` (`bar`, `block` or `underline`) and
-`cursorBlink`. It is owner-only, like the rest of the policy, and an invalid
-appearance rejects the whole policy. The server uses it only to answer program
-colour queries (OSC 4/10/11/12) and as the emulator defaults. It applies to new
-and live terminals and sends nothing to attached viewers: every viewer renders
-with its own configuration, and `appearance` on attach and the `configure` op
-are not accepted. The server reads it at startup and on each
-`terminal.policy.set`. A policy without it keeps the current appearance until
-the server restarts.
+The policy carries no colours. A stale `appearance` key in an existing
+`terminal-policy.json` is ignored.
 
 The owning app may also publish `controlSocketPath`, its local automation
 socket. The server omits the route when the socket is absent.

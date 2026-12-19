@@ -299,6 +299,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if h.remoteServers != nil {
 			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick")
 		}
+		info.ChangeDomains = append(info.ChangeDomains, string(hostapi.DomainTerminalPolicy))
 		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
 		info.WhenLastPaneExits = policy.WhenLastPaneExits
 		if info.WhenLastPaneExits == "" {
@@ -309,16 +310,13 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if !directOwnerGUI(ctx) {
 			return fail("local_owner_required", "Terminal policy requires the direct owning GUI.")
 		}
-		policy, err := decodeTerminalPolicy(req.Payload)
-		if err != nil {
+		if _, err := decodeTerminalPolicy(req.Payload); err != nil {
 			return fail("invalid_request", "Invalid terminal policy.")
 		}
 		if err := saveTerminalPolicy(h.terminalPolicyPath, req.Payload); err != nil {
 			return fail("terminal_policy_unavailable", "Could not save the terminal policy.")
 		}
-		if h.owner != nil {
-			h.owner.setAppearance(policy.Appearance)
-		}
+		h.invalidate(hostapi.DomainTerminalPolicy)
 		result = struct{}{}
 	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled", "servers.kick":
 		var failure remoteservers.Failure

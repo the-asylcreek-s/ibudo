@@ -29,7 +29,7 @@ public struct TerminalConfigSandwichRenderer: Sendable {
       postRecursiveSections.append(("pane_overrides", paneLines))
     }
 
-    postRecursiveSections.append(("runtime_overrides", runtimeOverrideLines(environment: request.runtimeEnvironment)))
+    postRecursiveSections.append(("runtime_overrides", runtimeOverrideLines(environment: [:])))
 
     let sections = preRecursiveSections + postRecursiveSections
     let preRecursiveContents = renderSections(preRecursiveSections)

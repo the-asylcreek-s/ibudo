@@ -11,6 +11,8 @@ actor SnippetRuntimeServiceFixture: ServerSnippetsServing {
   var readStarted: Bool { readContinuation != nil }
   private let identity = ServerIdentity(serverID: "owner", epoch: "epoch")
   private(set) var createCount = 0
+  private(set) var listCount = 0
+  private var acceptsCreates = false
   private let listFailure: Error?
   init(snippets: [Snippet], listFailure: Error? = nil) {
     self.snippets = snippets
@@ -20,6 +22,7 @@ actor SnippetRuntimeServiceFixture: ServerSnippetsServing {
     ServerChangeCursor(identity: identity, revision: revision)
   }
   func listSnippets() async throws -> ServerServiceResult<[Snippet]> {
+    listCount += 1
     if let listFailure { throw listFailure }
     return .init(value: snippets, cursor: cursor)
   }
@@ -29,6 +32,7 @@ actor SnippetRuntimeServiceFixture: ServerSnippetsServing {
     }
     return .init(value: snippets.first { $0.id == id }, cursor: cursor)
   }
+  func acceptCreates() { acceptsCreates = true }
   func suspendRead() { shouldSuspendRead = true }
   func finishRead(_ snippet: Snippet) {
     readContinuation?.resume(returning: .init(value: snippet, cursor: cursor))
@@ -37,6 +41,14 @@ actor SnippetRuntimeServiceFixture: ServerSnippetsServing {
   }
   func create(id: SnippetID, draft: SnippetDraft) async throws -> ServerServiceResult<Snippet?> {
     createCount += 1
+    if acceptsCreates {
+      let created = try Snippet(
+        id: id, title: draft.title, body: draft.body, createdAt: .distantPast,
+        updatedAt: .distantPast)
+      snippets.append(created)
+      revision += 1
+      return .init(value: created, cursor: cursor)
+    }
     throw ServerSnippetMutationError.unconfirmed(
       ServerSnippetOperation(id: "original-operation", identity: identity))
   }

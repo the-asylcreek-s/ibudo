@@ -23,15 +23,15 @@ struct ShortcutContextGraphSwiftPMTests {
     let shortcut = Shortcut("cmd-k")
     let result = EffectiveShortcutMap.build(
       keymap: IbudoKeymap(bindings: [
-        binding(context: .terminalPane, shortcut: shortcut, actionID: "terminal.clear"),
+        binding(context: .terminalPane, shortcut: shortcut, actionID: "terminal.reload_config"),
         binding(context: .gitPanel, shortcut: shortcut, actionID: "git.refresh"),
       ]),
-      registry: try registry("terminal.clear", "git.refresh")
+      registry: try registry("terminal.reload_config", "git.refresh")
     )
 
     expectEqual(result.diagnostics, [])
     expectEqual(result.conflictDiagnostics, [])
-    expectEqual(result.map.binding(for: shortcut, in: .terminalPane)?.actionID, "terminal.clear")
+    expectEqual(result.map.binding(for: shortcut, in: .terminalPane)?.actionID, "terminal.reload_config")
     expectEqual(result.map.binding(for: shortcut, in: .gitPanel)?.actionID, "git.refresh")
   }
 
@@ -41,9 +41,9 @@ struct ShortcutContextGraphSwiftPMTests {
     let result = EffectiveShortcutMap.build(
       keymap: IbudoKeymap(bindings: [
         binding(context: .workspace, shortcut: shortcut, actionID: "workspace.search"),
-        binding(context: .terminalPane, shortcut: shortcut, actionID: "terminal.clear"),
+        binding(context: .terminalPane, shortcut: shortcut, actionID: "terminal.reload_config"),
       ]),
-      registry: try registry("workspace.search", "terminal.clear")
+      registry: try registry("workspace.search", "terminal.reload_config")
     )
 
     expectEqual(result.diagnostics, [])
@@ -55,7 +55,7 @@ struct ShortcutContextGraphSwiftPMTests {
           leftContext: .workspace,
           rightContext: .terminalPane,
           leftActionID: "workspace.search",
-          rightActionID: "terminal.clear"
+          rightActionID: "terminal.reload_config"
         )
       ]
     )

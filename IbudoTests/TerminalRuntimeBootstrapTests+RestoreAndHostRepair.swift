@@ -156,8 +156,7 @@ extension TerminalRuntimeBootstrapTests {
                 id: "pane-restored-valid",
                 displayIndex: 1,
                 requestedCWD: restoredCWD.path,
-                environmentOverrides: ["CUSTOM_VALUE": "restored"],
-                profileID: "profile-saved"
+                environmentOverrides: ["CUSTOM_VALUE": "restored"]
               ),
               Self.restoredPane(
                 id: "pane-restored-omitted",
@@ -177,8 +176,7 @@ extension TerminalRuntimeBootstrapTests {
                 id: "pane-restored-invalid",
                 displayIndex: 1,
                 requestedCWD: "relative/path",
-                environmentOverrides: ["SAFE_FLAG": "1"],
-                profileID: "profile-invalid"
+                environmentOverrides: ["SAFE_FLAG": "1"]
               )
             ])
         ]),
@@ -198,13 +196,11 @@ extension TerminalRuntimeBootstrapTests {
       ["pane-restored-valid", "pane-restored-invalid"])
     XCTAssertEqual(adapter.prepareRequests[0].workspaceTabID, "tab-restored-a")
     XCTAssertEqual(adapter.prepareRequests[0].requestedCWD, restoredCWD.path)
-    XCTAssertEqual(adapter.prepareRequests[0].profileID, "profile-saved")
     XCTAssertEqual(adapter.prepareRequests[0].environment["CUSTOM_VALUE"], "restored")
     XCTAssertEqual(
       adapter.prepareRequests[0].environment["IBUDO_WORKSPACE_TAB_ID"], "tab-restored-a")
     XCTAssertEqual(adapter.prepareRequests[1].workspaceTabID, "tab-restored-b")
     XCTAssertEqual(adapter.prepareRequests[1].requestedCWD, defaultCWD.path)
-    XCTAssertEqual(adapter.prepareRequests[1].profileID, "profile-invalid")
     XCTAssertEqual(adapter.prepareRequests[1].environment["SAFE_FLAG"], "1")
     XCTAssertNil(registry.debugSnapshot(for: "pane-restored-omitted"))
     XCTAssertEqual(
@@ -270,8 +266,7 @@ extension TerminalRuntimeBootstrapTests {
                   environmentOverrides: [
                     "SAFE_FLAG": "1",
                     "SECRET_TOKEN": "raw-secret",
-                  ],
-                  profileID: "profile-restored"
+                  ]
                 )
               ])
           ])

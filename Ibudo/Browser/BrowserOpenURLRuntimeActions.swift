@@ -22,7 +22,8 @@ struct BrowserOpenURLRuntimeActions {
   var surfaceForTab: (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   var runtimeStore: BrowserRuntimeStore
   var externalOpener: (BrowserExternalOpenRequest) -> BrowserExternalOpenResult
-  var searchEngine: BrowserSearchEngine
+  /// Read per action, so a reloaded search-engine setting applies to the next open.
+  var searchEngine: @MainActor () -> BrowserSearchEngine
   var focusPane: (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void
   var scheduleReconcile: () -> Void
   /// The server creates the pane; nil when the session stream is not available.
@@ -101,7 +102,7 @@ struct BrowserOpenURLRuntimeActions {
     let trimmedURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
     switch BrowserNavigationInputResolver.resolve(
       trimmedURL,
-      searchEngine: searchEngine,
+      searchEngine: searchEngine(),
       isEmptyNewPane: trimmedURL == "about:blank"
     ) {
     case .embeddedLoad(let url, _):

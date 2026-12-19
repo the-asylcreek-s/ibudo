@@ -613,6 +613,7 @@ targets:
           - RuntimeLaunchBootstrapBrowserTests+Actions.swift
           - RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
           - RuntimeLaunchBootstrapBrowserTests+GitHub.swift
+          - RuntimeLaunchBootstrapBrowserTests+LiveSettings.swift
           - RuntimeLaunchBootstrapBrowserTests+Renderer.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests+LoadLifecycle.swift
@@ -691,6 +692,7 @@ targets:
           - LocalToolSnapshotFixture.swift
           - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
+          - ForwardedFilesOwnershipTests+ConfigActions.swift
           - ForwardedFilesOwnershipTests+ManagedSSH.swift
           - ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
           - ForwardedFilesOwnershipTests+SSHDiffRoot.swift
@@ -713,6 +715,7 @@ targets:
           - ForwardedPaneOwnershipTests+OwnerService.swift
           - ForwardedPaneOwnershipTests+SessionStream.swift
           - ForwardedPaneOwnershipTests+TitleOrder.swift
+          - ForwardedPaneOwnershipTests+TerminalPolicy.swift
           - ForwardedPaneAttentionTests.swift
           - PaneAttentionRevealTests.swift
           - PaneAlertCoordinatorTests.swift
@@ -776,6 +779,7 @@ targets:
           - TerminalConfigReloadCoordinatorTests.swift
           - AppThemeCoordinatorTests.swift
           - SettingsConfigurationTests.swift
+          - ConfigurationReloadPassTests.swift
           - SettingsSidebarSelectionTests.swift
           - ThemePickerModelTests.swift
           - SettingsAppearanceTests.swift
@@ -891,6 +895,7 @@ targets:
           - Info.plist
           - IbudoApp.swift
           - IbudoAppLaunch.swift
+          - IbudoAppLaunch+ConfigurationWatch.swift
           - fonts
           - shell-integration
           - tool-integrations/ibudo.nvim/README.md
@@ -979,6 +984,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Actions.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+GitHub.swift
+      - IbudoTests/RuntimeLaunchBootstrapBrowserTests+LiveSettings.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Renderer.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/ApplicationQuitConfirmationTests.swift
@@ -1150,6 +1156,7 @@ targets:
       - IbudoTests/LocalToolSnapshotFixture.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+ConfigActions.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHDiffRoot.swift
@@ -1172,6 +1179,7 @@ targets:
       - IbudoTests/ForwardedPaneOwnershipTests+OwnerService.swift
       - IbudoTests/ForwardedPaneOwnershipTests+SessionStream.swift
       - IbudoTests/ForwardedPaneOwnershipTests+TitleOrder.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+TerminalPolicy.swift
       - IbudoTests/ForwardedPaneAttentionTests.swift
       - IbudoTests/PaneAttentionRevealTests.swift
       - IbudoTests/PaneAlertCoordinatorTests.swift
@@ -1184,6 +1192,7 @@ targets:
       - IbudoTests/SSHLoopbackRelayTests.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
+      - IbudoTests/ConfigurationReloadPassTests.swift
       - IbudoTests/SettingsSidebarSelectionTests.swift
       - IbudoTests/ThemePickerModelTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
@@ -1286,6 +1295,7 @@ targets:
           - Info.plist
           - IbudoApp.swift
           - IbudoAppLaunch.swift
+          - IbudoAppLaunch+ConfigurationWatch.swift
           - fonts
           - shell-integration
           - tool-integrations/ibudo.nvim/README.md

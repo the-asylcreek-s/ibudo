@@ -245,8 +245,7 @@ Example:
     "context": "TerminalPane",
     "bindings": {
       "cmd-d": "pane.split_right",
-      "cmd-shift-d": "pane.split_down",
-      "cmd-k": "terminal.clear"
+      "cmd-shift-d": "pane.split_down"
     }
   },
   {

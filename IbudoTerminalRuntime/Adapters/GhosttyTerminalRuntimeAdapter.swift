@@ -499,6 +499,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
     handle.effectiveConfiguration = withImportWarnings(
       reloadConfiguration, controller: handle.viewState.controller)
+    handle.localServerSession?.sendAppearance()
     return .applied(paneContentID, fingerprint: reloadConfiguration.fingerprint)
   }
 

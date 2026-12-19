@@ -160,7 +160,7 @@ private struct BrowserRuntimeFocusContext {
 struct BrowserRuntimeAssembly {
   let externalURLOpener: BrowserExternalURLOpener
   let runtimeStore: BrowserRuntimeStore
-  let searchEngine: BrowserSearchEngine
+  let searchEngine: @MainActor () -> BrowserSearchEngine
   let pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests
   let addressFocusRegistry: BrowserAddressFieldFocusRegistry
   let pasteboardCopyResult: @Sendable (String) -> Bool
@@ -178,7 +178,7 @@ struct BrowserRuntimeAssembly {
   init(
     externalURLOpener: BrowserExternalURLOpener,
     runtimeStore: BrowserRuntimeStore,
-    searchEngine: BrowserSearchEngine,
+    searchEngine: @escaping @MainActor () -> BrowserSearchEngine,
     pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
     addressFocusRegistry: BrowserAddressFieldFocusRegistry,
     pasteboardCopyResult: @escaping @Sendable (String) -> Bool,

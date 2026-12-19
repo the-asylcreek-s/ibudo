@@ -21,7 +21,8 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   let terminalRuntimeRegistry: TerminalRuntimeRegistry?
   let runtimeTraceRecorder: RuntimeTraceRecorder?
-  let lastPaneExitPolicy: TerminalLastPaneExitPolicy
+  /// Read per availability check, so a reloaded exit policy applies to the next one.
+  let lastPaneExitPolicy: @MainActor () -> TerminalLastPaneExitPolicy
   let surfaceForTab: PaneActionSurfaceLookup
   let claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
   let closer: PaneCloser?
@@ -61,7 +62,7 @@ extension PaneActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
+    lastPaneExitPolicy: @escaping @MainActor () -> TerminalLastPaneExitPolicy = { .default },
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     closer: PaneCloser? = nil,
     creation: PaneCreation? = nil,
@@ -92,7 +93,7 @@ extension PaneActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
+    lastPaneExitPolicy: @escaping @MainActor () -> TerminalLastPaneExitPolicy = { .default },
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     closer: PaneCloser? = nil,
     creation: PaneCreation? = nil,
@@ -227,7 +228,7 @@ extension PaneActionHandlers {
           request: request,
           context: context,
           store: runtime.store(),
-          lastPaneExitPolicy: runtime.lastPaneExitPolicy
+          lastPaneExitPolicy: runtime.lastPaneExitPolicy()
         )
       }
     }

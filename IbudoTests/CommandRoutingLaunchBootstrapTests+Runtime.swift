@@ -183,7 +183,7 @@ extension CommandRoutingLaunchBootstrapTests {
         LeaderKeymapBinding(
           context: .terminalPane,
           sequence: sequence,
-          value: .action("terminal.clear", payload: [:])
+          value: .action("terminal.reload_config", payload: [:])
         )),
     ])
 
@@ -202,7 +202,7 @@ extension CommandRoutingLaunchBootstrapTests {
         .warning(
           "command_routing.leader.conflict leader_sequence=x "
             + "left_context=Workspace right_context=TerminalPane "
-            + "left_action_id=workspace_tab.next right_action_id=terminal.clear "
+            + "left_action_id=workspace_tab.next right_action_id=terminal.reload_config "
             + "diagnostic_code=exact_leader_conflict"
         )
       ]
@@ -226,7 +226,7 @@ extension CommandRoutingLaunchBootstrapTests {
         LeaderKeymapBinding(
           context: .terminalPane,
           sequence: sequence,
-          value: .action("terminal.clear", payload: [:])
+          value: .action("terminal.reload_config", payload: [:])
         )),
     ])
 
@@ -245,7 +245,7 @@ extension CommandRoutingLaunchBootstrapTests {
         .warning(
           "command_routing.shortcut.conflict shortcut=space "
             + "regular_context=Workspace leader_context=TerminalPane "
-            + "regular_action_id=command_palette.open leader_action_id=terminal.clear "
+            + "regular_action_id=command_palette.open leader_action_id=terminal.reload_config "
             + "leader_sequence=w diagnostic_code=configured_leader_shortcut_conflict"
         )
       ]
@@ -263,7 +263,7 @@ extension CommandRoutingLaunchBootstrapTests {
       KeymapBinding(
         context: .terminalPane,
         shortcut: Shortcut("cmd-k"),
-        value: .action("terminal.clear", payload: [:])
+        value: .action("terminal.reload_config", payload: [:])
       ),
     ])
 
@@ -282,7 +282,7 @@ extension CommandRoutingLaunchBootstrapTests {
         .warning(
           "command_routing.shortcut.conflict shortcut=cmd-k "
             + "left_context=Workspace right_context=TerminalPane "
-            + "left_action_id=command_palette.open right_action_id=terminal.clear"
+            + "left_action_id=command_palette.open right_action_id=terminal.reload_config"
         )
       ]
     )

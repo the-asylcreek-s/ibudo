@@ -11,7 +11,7 @@ struct ThemePickerServices {
   /// pick failed to resolve.
   var pickedID: () -> String?
   /// Saves the pick; the reload applies it. False when the save did not go through.
-  var save: (ThemePick) throws -> Bool
+  var save: (ThemePick) async throws -> Bool
   var search: (String) async throws -> [OpenVSXExtension]
   /// Fetches and stores the theme; returns its installed local id.
   var install: (OpenVSXVariant) async throws -> String
@@ -102,11 +102,11 @@ final class ThemePickerModel {
     row.pick == .default ? activeID == nil : row.id == activeID
   }
 
-  func choose(_ row: Row) {
+  func choose(_ row: Row) async {
     do {
       error = nil
       // A failed save leaves the old check mark; the owner shows why.
-      _ = try services.save(row.pick)
+      _ = try await services.save(row.pick)
     } catch {
       self.error = error.localizedDescription
     }
@@ -126,9 +126,12 @@ final class ThemePickerModel {
     guard canDelete(row) else { return }
     error = nil
     do {
-      if services.pickedID() == row.id, try !services.save(.default) {
-        error = Self.applyFailure
-        return
+      if services.pickedID() == row.id {
+        let saved = try await services.save(.default)
+        if !saved {
+          error = Self.applyFailure
+          return
+        }
       }
       try services.delete(String(row.id.dropFirst(ThemeSourceID.installed.qualify("").count)))
     } catch {
@@ -189,7 +192,7 @@ final class ThemePickerModel {
     guard fetching.isEmpty else { return }
     variantErrors[variant.id] = nil
     if let installed = installedCopy(of: variant) {
-      save(.qualified(installed.summary.id), errorKey: variant.id)
+      await save(.qualified(installed.summary.id), errorKey: variant.id)
       return
     }
     fetching.insert(variant.id)
@@ -201,14 +204,15 @@ final class ThemePickerModel {
       variantErrors[variant.id] = (error as? OpenVSXError)?.errorDescription ?? Self.applyFailure
       return
     }
-    save(.qualified(ThemeSourceID.installed.qualify(id)), errorKey: variant.id)
+    await save(.qualified(ThemeSourceID.installed.qualify(id)), errorKey: variant.id)
     // The file is installed even when the save failed, so it is listed either way.
     await load()
   }
 
-  private func save(_ pick: ThemePick, errorKey: String) {
+  private func save(_ pick: ThemePick, errorKey: String) async {
     do {
-      if try !services.save(pick) { variantErrors[errorKey] = Self.applyFailure }
+      let saved = try await services.save(pick)
+      if !saved { variantErrors[errorKey] = Self.applyFailure }
     } catch {
       variantErrors[errorKey] = error.localizedDescription
     }

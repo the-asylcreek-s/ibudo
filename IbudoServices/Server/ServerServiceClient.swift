@@ -17,6 +17,7 @@ public enum ServerChangeDomain: String, Encodable, Sendable {
   case github
   case storage
   case tools
+  case terminalPolicy
 }
 
 public struct ServerToolsWaitTarget: Encodable, Sendable, Equatable {

@@ -309,67 +309,6 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
-  func terminalClearRequiresFocusedTerminalPane() throws {
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-
-    let result = dispatcher.dispatch(
-      ActionRequest(id: "terminal.clear"), context: ActionContextSnapshot())
-
-    expectEqual(
-      result,
-      .unavailable(
-        ActionUnavailable(
-          reason: "No focused terminal pane is available.",
-          diagnosticCode: "missing_terminal_pane"
-        ))
-    )
-  }
-
-  @Test(arguments: terminalClearContexts)
-  func terminalClearIsRuntimeUnavailableWithTerminalDeliveryTarget(
-    context: ActionContextSnapshot
-  ) throws {
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-
-    let result = dispatcher.dispatch(ActionRequest(id: "terminal.clear"), context: context)
-
-    expectEqual(
-      result,
-      .unavailable(
-        ActionUnavailable(
-          reason: "Terminal runtime is not available yet.",
-          diagnosticCode: "missing_terminal_runtime"
-        ))
-    )
-  }
-
-  private static let terminalClearContexts: [ActionContextSnapshot] = {
-    let terminal = PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
-    let ssh = PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh")
-    return [
-      ActionContextSnapshot(
-        keyboardOwnerPane: terminal,
-        selectedPane: terminal,
-        deliveryTargetPane: terminal
-      ),
-      ActionContextSnapshot(
-        selectedPane: PaneActionContext(id: "pane-1", index: 0, kind: .filePreview, title: "Preview"),
-        deliveryTargetPane: PaneActionContext(
-          id: "pane-2",
-          index: 1,
-          kind: .terminal,
-          title: "Terminal"
-        )
-      ),
-      ActionContextSnapshot(
-        keyboardOwnerPane: ssh,
-        selectedPane: ssh,
-        deliveryTargetPane: ssh
-      ),
-    ]
-  }()
-
-  @Test
   func terminalReloadConfigIsRegisteredForPaletteWithoutDefaultKeymapBinding() throws {
     let registry = try ActionRegistry.builtIns()
     let descriptor = try #require(registry.descriptor(for: "terminal.reload_config"))

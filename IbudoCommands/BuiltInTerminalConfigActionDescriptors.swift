@@ -43,7 +43,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesConfig],
         recordsActivity: true,
         availability: actions.reloadConfigAvailability,
-        handler: { _, context, _ in actions.reloadConfig(context) }
+        asyncHandler: actions.reloadConfig
       ),
     ]
   }

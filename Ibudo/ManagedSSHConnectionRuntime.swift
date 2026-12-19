@@ -20,7 +20,6 @@ final class ManagedSSHConnectionRuntime {
   }
 
   private struct Viewer {
-    var configuration: EffectiveTerminalConfiguration?
     var attempt: Attempt?
   }
 
@@ -31,6 +30,9 @@ final class ManagedSSHConnectionRuntime {
   private let didPrepare: (PaneContentID) -> Void
   private let didConnect: () -> Void
   private let sessionCommands: () -> ServerSessionCommands?
+  /// The configuration a renderer is prepared with, read when the renderer is made so a reconnect
+  /// uses the current one.
+  private let configuration: () -> EffectiveTerminalConfiguration?
   private let supportsClose: Bool
   private let isActive: () -> Bool
   private var viewers: [PaneContentID: Viewer] = [:]
@@ -49,6 +51,7 @@ final class ManagedSSHConnectionRuntime {
     didPrepare: @escaping (PaneContentID) -> Void = { _ in },
     didConnect: @escaping () -> Void = {},
     sessionCommands: @escaping () -> ServerSessionCommands? = { nil },
+    configuration: @escaping () -> EffectiveTerminalConfiguration? = { nil },
     supportsClose: Bool = true,
     isActive: @escaping () -> Bool = { true }
   ) {
@@ -60,20 +63,14 @@ final class ManagedSSHConnectionRuntime {
     self.didPrepare = didPrepare
     self.didConnect = didConnect
     self.sessionCommands = sessionCommands
+    self.configuration = configuration
     self.supportsClose = supportsClose
   }
 
-  func prepare(
-    _ pane: PaneContentRecord,
-    configuration: EffectiveTerminalConfiguration?
-  ) {
+  func prepare(_ pane: PaneContentRecord) {
     // A hidden, suspended or retired graph has no viewers; observing for it would poll the server forever.
     guard pane.sshTerminalContext != nil, isActive() else { return }
-    if viewers[pane.id] == nil {
-      viewers[pane.id] = Viewer(configuration: configuration)
-    } else {
-      viewers[pane.id]?.configuration = configuration
-    }
+    if viewers[pane.id] == nil { viewers[pane.id] = Viewer() }
     if owner != nil { reconcile(pane.id) }
     observe()
   }
@@ -187,7 +184,7 @@ final class ManagedSSHConnectionRuntime {
       _ = registry.prepareManagedSSHTerminal(ManagedSSHTerminalPreparationRequest(
         workspaceTabID: tabID, paneContentID: paneID, paneIndex: pane.displayIndex,
         launchIdentity: context.launchIdentity, resource: snapshot.resource,
-        effectiveConfiguration: viewer.configuration))
+        effectiveConfiguration: configuration()))
       didPrepare(paneID)
       changed = true
     }

@@ -18,6 +18,8 @@ const (
 	DomainActivity       Domain = "activity"
 	DomainGitHub         Domain = "github"
 	DomainStorage        Domain = "storage"
+	// DomainTerminalPolicy wakes viewers when the owner publishes a new terminal policy.
+	DomainTerminalPolicy Domain = "terminalPolicy"
 	// DomainTools is announced through Info.ChangeDomains. It has its own counter, not the host
 	// revision: a tool context update must not advance the cursor every other waiter holds.
 	DomainTools Domain = "tools"
@@ -55,7 +57,7 @@ type Info struct {
 	ServerOwnedStorage bool     `json:"serverOwnedStorage"`
 	DirectOwnerGUI     bool     `json:"directOwnerGUI"`
 	HostDefaults       bool     `json:"hostDefaults"`
-	// ChangeDomains lists the domains announced for optional use (today only tools); clients poll for any
+	// ChangeDomains lists the domains announced for optional use (tools, terminalPolicy); clients poll for any
 	// not listed. The host-revision domains, such as snippets and sshProfiles, are always accepted.
 	ChangeDomains     []string `json:"changeDomains,omitempty"`
 	SessionCleanup    bool     `json:"sessionLayoutCleanup,omitempty"`

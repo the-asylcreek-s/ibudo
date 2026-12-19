@@ -77,7 +77,7 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(savedTab.sidebar.isVisible, false)
   }
 
-  func testTerminalActionAvailabilityUsesSelectedWorkspaceContextOnly() throws {
+  func testActionContextUsesSelectedWorkspaceOnly() throws {
     let harness = try SessionPersistenceCoordinatorTests.harness()
     let hiddenStore = harness.runtime.selectedWorkspaceTabStore
     _ = harness.runtime.workspaceStore.createWorkspace(name: "Feature")
@@ -96,19 +96,9 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
 
     let hiddenContext = hiddenStore.actionContext(tabID: "tab-1", focusedWindowID: "window-1")
     let selectedContext = harness.runtime.currentActionContext(focusedWindowID: "window-1")
-    let request = ActionRequest(id: "terminal.clear")
-
     XCTAssertNil(hiddenContext.keyboardOwnerPane)
     XCTAssertNil(selectedContext.keyboardOwnerPane)
     XCTAssertEqual(hiddenContext.commandDeliveryTargetPane?.kind, .terminal)
     XCTAssertEqual(selectedContext.commandDeliveryTargetPane?.kind, .browser)
-    XCTAssertEqual(
-      harness.runtime.actionDispatcher.availability(request, context: selectedContext),
-      .unavailable(
-        ActionUnavailable(
-          reason: "No focused terminal pane is available.",
-          diagnosticCode: "missing_terminal_pane"
-        ))
-    )
   }
 }

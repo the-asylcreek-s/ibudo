@@ -19,7 +19,7 @@ struct RuntimeTraceRecorderSwiftPMTests {
     )
     span.finish(
       status: RuntimeTraceStatus.succeeded,
-      attributes: ["action.id": RuntimeTraceAttributeValue.string("terminal.clear")]
+      attributes: ["action.id": RuntimeTraceAttributeValue.string("terminal.reload_config")]
     )
 
     let line = try #require(sink.lines.first)

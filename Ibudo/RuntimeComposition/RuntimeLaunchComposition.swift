@@ -239,7 +239,6 @@ enum RuntimeLaunchComposition {
       browserRuntimeStore: browser.runtimeStore,
       browserExternalURLOpener: browser.externalURLOpener,
       browserPasteboardCopyResult: browser.pasteboardCopyResult,
-      browserSearchEngine: browser.searchEngine,
       diffRendererRuntimeStore: diff.runtimeStore,
       diffDocumentProviderFactory: diff.documentProviderFactory,
       diffPaneRuntimeDependencies: git.workspace.diffPaneRuntimeDependencies,
@@ -278,6 +277,7 @@ enum RuntimeLaunchComposition {
     try gitHubWorkflowExecutorReference.bind(executor)
     try gitHubWorkflowExecutorReference.requireBound()
     runtime.settingsConfiguration = terminal.configurationOwner
+    if let owner = terminal.configurationOwner { runtime.installLiveSettingsHook(on: owner) }
     foundation.runtimeReference.runtime = runtime
     scheduleInitialRuntimeWork(runtime, persistence: persistence)
     return runtime

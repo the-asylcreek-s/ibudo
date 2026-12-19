@@ -257,10 +257,10 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let bootstrap = TerminalRuntimeBootstrap(
       registry: registry,
       defaultTerminalCWD: "/Users/example",
-      configResolver: { _, environment, _ in
+      configResolver: { _ in
         EffectiveTerminalConfiguration(
           contents: "font-size = 18\n",
-          fingerprint: environment["IBUDO_PANE_ID"] ?? "missing",
+          fingerprint: "pane-1",
           layerNames: ["ibudo_toml"]
         )
       }
@@ -624,8 +624,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     id: PaneContentID,
     displayIndex: Int,
     requestedCWD: String,
-    environmentOverrides: [String: String] = [:],
-    profileID: String? = nil
+    environmentOverrides: [String: String] = [:]
   ) -> PaneContentRecord {
     PaneContentRecord(
       id: id,
@@ -635,7 +634,6 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
         requestedCWD: requestedCWD,
         reportedCWD: nil,
         environmentOverrides: environmentOverrides,
-        terminalProfileID: profileID,
         startupIntent: .localShell
       ),
       fallbackTitle: "Terminal \(displayIndex)"

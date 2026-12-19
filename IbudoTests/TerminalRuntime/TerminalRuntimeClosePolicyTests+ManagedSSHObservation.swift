@@ -181,7 +181,7 @@ extension TerminalRuntimeClosePolicyTests {
     try Self.seedSSHRow(second, state: .connected, paneID: "pane-2", in: runtime)
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == "pane-2" })
-    managed.prepare(pane, configuration: nil)
+    managed.prepare(pane)
     try await observeSSHCondition {
       await owner.toolsWaits.last.map { Set($0.keys) == [first.terminalID, second.terminalID] }
         == true
@@ -192,6 +192,30 @@ extension TerminalRuntimeClosePolicyTests {
     try await Task.sleep(for: .milliseconds(50))
     let firstReads = await toolReads.counts[first.connectionID]
     XCTAssertEqual(firstReads, 1)
+  }
+
+  func testManagedSSHNewAttemptPreparesWithTheConfigurationResolvedAtThatTime() async throws {
+    let adapter = RecordingReloadingTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    var contents = "font-size = 11"
+    let (runtime, managed, owner, _) = try await makeManagedSSHObservation(
+      registry: registry,
+      configuration: {
+        EffectiveTerminalConfiguration(contents: contents, fingerprint: contents, layerNames: [])
+      })
+    defer { managed.cancelPreparations() }
+    XCTAssertEqual(
+      adapter.managedSSHRequests.last?.effectiveConfiguration?.contents, "font-size = 11")
+
+    contents = "font-size = 22"
+    let next = await owner.addConnection()
+    try await observeSSHCondition { await owner.listings == 2 }
+    try Self.seedSSHRow(next, state: .connected, paneID: "pane-1", in: runtime)
+    managed.rowsChanged()
+    try await observeSSHCondition { registry.managedSSHResource(for: "pane-1") == next }
+
+    XCTAssertEqual(
+      adapter.managedSSHRequests.last?.effectiveConfiguration?.contents, "font-size = 22")
   }
 
   /// Writes the server-owned keys on a pane row, as the server does.
@@ -209,11 +233,14 @@ extension TerminalRuntimeClosePolicyTests {
   func makeManagedSSHObservation(
     state: String? = "connected",
     helperReady: Bool = false,
-    toolReads: ToolReadCounter? = nil
+    toolReads: ToolReadCounter? = nil,
+    registry: TerminalRuntimeRegistry? = nil,
+    configuration: @escaping () -> EffectiveTerminalConfiguration? = { nil }
   ) async throws
     -> (IbudoRuntime, ManagedSSHConnectionRuntime, ManagedSSHObservationTransport, ServerSSHConnectionResource)
   {
     let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+    let registry = registry ?? runtime.terminalRuntimeRegistry
     try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
     runtime.terminalRuntimeRegistry.detachFromLayout("pane-1")
     let unbound = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
@@ -239,11 +266,11 @@ extension TerminalRuntimeClosePolicyTests {
     }
     let managed = ManagedSSHConnectionRuntime(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)),
-      registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      didUpdate: { _, _ in })
-    managed.prepare(pane, configuration: nil)
+      registry: registry, workspaceStore: { runtime.workspaceStore },
+      didUpdate: { _, _ in }, configuration: configuration)
+    managed.prepare(pane)
     try await observeSSHCondition {
-      runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1") == resource
+      registry.managedSSHResource(for: "pane-1") == resource
     }
     return (runtime, managed, transport, resource)
   }

@@ -62,14 +62,12 @@ final class TerminalConfigReloadCoordinator {
 
   func reload(configuration: ConfigurationBootstrapResult?) -> TerminalConfigReloadSummary {
     var summary = TerminalConfigReloadSummary()
-    // Imported files may have changed, so nothing resolved from them before is trustworthy.
-    GhosttyTerminalRuntimeAdapter.invalidateResolvedConfigurationCache()
     reload(
-      stores: allStoreProvider(), registry: registry, forwarded: false,
+      stores: allStoreProvider(), registry: registry,
       configuration: configuration, summary: &summary)
     for target in forwardedTargets() {
       reload(
-        stores: target.stores, registry: target.registry, forwarded: true,
+        stores: target.stores, registry: target.registry,
         configuration: configuration, summary: &summary)
     }
     recordActivity(summary)
@@ -80,19 +78,11 @@ final class TerminalConfigReloadCoordinator {
   private func reload(
     stores: [WorkspaceTabStore],
     registry: TerminalRuntimeRegistry,
-    forwarded: Bool,
     configuration: ConfigurationBootstrapResult?,
     summary: inout TerminalConfigReloadSummary
   ) {
-    for (tab, pane) in terminalPanes(in: stores) {
-      // Forwarded panes are prepared with an empty environment.
-      let environment =
-        forwarded ? [:] : TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id)
-      let effective = bridge.resolve(
-        paneContent: pane,
-        environment: environment,
-        configuration: configuration
-      )
+    let effective = bridge.resolve(configuration: configuration)
+    for (_, pane) in terminalPanes(in: stores) {
       if let diagnostic = blockingReloadDiagnostic(in: effective) {
         record(
           .failed(
@@ -117,7 +107,7 @@ final class TerminalConfigReloadCoordinator {
     var seenPaneIDs: Set<PaneContentID> = []
     for store in stores {
       for tab in store.tabs {
-        for pane in tab.paneContents where pane.kind == .terminal {
+        for pane in tab.paneContents where pane.kind.isTerminalLike {
           guard seenPaneIDs.insert(pane.id).inserted else {
             continue
           }
@@ -204,10 +194,6 @@ final class TerminalConfigReloadConfigurationProvider {
   }
 
   func configurationForReload() throws -> ConfigurationBootstrapResult? {
-    if let owner {
-      owner.reloadFiles()
-      return owner.current
-    }
     guard let current else { return nil }
 
     let reloaded = try bootstrapper.reload(previousValid: current)
@@ -251,54 +237,38 @@ extension TerminalConfigActionHandlers {
   ) -> TerminalConfigActionHandlers {
     TerminalConfigActionHandlers(
       settings: configurationProvider.owner?.settingsAction,
-      reloadConfig: { _ in
-        guard Thread.isMainThread else {
-          return .failed(
-            ActionDispatchFailure(
-              message: "Terminal config reload must run on the main actor.",
-              diagnostic: ActionDispatchDiagnostic(
-                actionID: "terminal.reload_config",
-                domain: .terminal,
-                severity: .error,
-                recovery: .retryable,
-                message: "Terminal config reload must run on the main actor.",
-                diagnosticCode: "terminal_config_reload_off_main_thread"
-              )
-            ))
-        }
-        return MainActor.assumeIsolated {
-          if let owner = configurationProvider.owner {
-            guard owner.reloadFiles(forceTerminalReload: true) else {
-              return reloadFailure(
-                owner.reloadFailureMessage ?? "Unable to reload terminal configuration.",
-                code: owner.operationError == nil && owner.terminalApplicationError != nil
-                  ? owner.terminalSummary?.failureDiagnosticCode : nil
-              )
-            }
-          } else {
-            do {
-              let configuration = try configurationProvider.configurationForReload()
-              let summary = coordinator.reload(configuration: configuration)
-              if let diagnostic = configuration?.diagnostics.first(where: { $0.domain == .config })
-              {
-                return reloadFailure(diagnostic.summary)
-              }
-              if summary.failedCount > 0 {
-                return reloadFailure(
-                  "Could not apply configuration to \(summary.failedCount) terminal(s).",
-                  code: summary.failureDiagnosticCode
-                )
-              }
-            } catch {
-              return reloadFailure(
-                "Unable to reload terminal configuration: \(error.localizedDescription)")
-            }
+      reloadConfig: { _, _, _, _ in
+        if let owner = configurationProvider.owner {
+          guard await owner.reloadFiles(forceTerminalReload: true) else {
+            return reloadFailure(
+              owner.reloadFailureMessage ?? "Unable to reload terminal configuration.",
+              code: owner.operationError == nil && owner.terminalApplicationError != nil
+                ? owner.terminalSummary?.failureDiagnosticCode : nil
+            )
           }
-          return .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config"))
+        } else {
+          do {
+            let configuration = try configurationProvider.configurationForReload()
+            let summary = coordinator.reload(configuration: configuration)
+            if let diagnostic = configuration?.diagnostics.first(where: { $0.domain == .config }) {
+              return reloadFailure(diagnostic.summary)
+            }
+            if summary.failedCount > 0 {
+              return reloadFailure(
+                "Could not apply configuration to \(summary.failedCount) terminal(s).",
+                code: summary.failureDiagnosticCode
+              )
+            }
+          } catch {
+            return reloadFailure(
+              "Unable to reload terminal configuration: \(error.localizedDescription)")
+          }
         }
+        return .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config"))
       }
     )
   }
+
   private static func reloadFailure(_ message: String, code: String? = nil) -> ActionDispatchResult
   {
     .failed(

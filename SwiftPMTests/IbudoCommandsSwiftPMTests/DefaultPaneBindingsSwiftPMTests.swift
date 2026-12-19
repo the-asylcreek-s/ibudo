@@ -57,16 +57,6 @@ struct DefaultPaneBindingsSwiftPMTests {
   }
 
   @Test
-  func terminalOnlyBindingsStayInTerminalPanes() throws {
-    let router = try Self.router()
-    expectEqual(
-      Self.actionID("cmd-k", router: router, context: Self.routeContext(focused: .terminal)),
-      ActionID("terminal.clear"))
-    expectEqual(
-      Self.actionID("cmd-k", router: router, context: Self.routeContext(focused: .diff)), nil)
-  }
-
-  @Test
   func nativeTextInputsAndTheComposerKeepTheirKeys() throws {
     let router = try Self.router()
     for kind in [PaneKind.diff, .terminal, .browser] {

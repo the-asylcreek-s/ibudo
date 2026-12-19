@@ -4,14 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"ibudo-remote/hosttools"
-	"ibudo-terminal-server/internal/vt"
 )
 
 const terminalPolicyLimit = 64 * 1024
@@ -43,8 +41,6 @@ type terminalPolicy struct {
 	// pane's foreground job; absent means on.
 	NvimDiscovery *bool `json:"nvimDiscovery,omitempty"`
 	TmuxDiscovery *bool `json:"tmuxDiscovery,omitempty"`
-	// Appearance is the owner Mac's theme, used to answer program colour queries.
-	Appearance *vt.Appearance `json:"appearance,omitempty"`
 }
 
 func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
@@ -80,9 +76,6 @@ func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
 		if strings.ContainsRune(arg, 0) {
 			return terminalPolicy{}, errInvalidTerminalPolicy
 		}
-	}
-	if policy.Appearance != nil && policy.Appearance.Validate() != nil {
-		return terminalPolicy{}, errInvalidTerminalPolicy
 	}
 	return policy, nil
 }
@@ -151,17 +144,6 @@ func readTerminalPolicy(path string) (terminalPolicy, error) {
 		return terminalPolicy{}, errInvalidTerminalPolicy
 	}
 	return decodeTerminalPolicy(data)
-}
-
-// loadAppearanceAtStartup restores the owner's published appearance. A missing
-// or invalid policy leaves the emulator defaults.
-func (s *server) loadAppearanceAtStartup() {
-	policy, err := loadTerminalPolicy(s.host.terminalPolicyPath)
-	if err != nil {
-		log.Printf("terminal policy appearance not loaded: %v", err)
-		return
-	}
-	s.setAppearance(policy.Appearance)
 }
 
 func saveTerminalPolicy(path string, data []byte) error {

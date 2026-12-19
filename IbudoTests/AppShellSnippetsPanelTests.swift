@@ -38,8 +38,7 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     state.updateDraft(title: "Deploy", body: "kubectl apply")
     state.save(
       model: SnippetsPanelModel(snippets: []),
-      dispatch: recorder.dispatch,
-      refresh: recorder.refresh
+      dispatch: recorder.dispatch
     )
 
     XCTAssertEqual(
@@ -52,7 +51,6 @@ final class AppShellSnippetsPanelTests: XCTestCase {
       ]
     )
     XCTAssertEqual(recorder.confirmations, [.none])
-    XCTAssertEqual(recorder.refreshCount, 1)
     XCTAssertNil(state.editor)
     XCTAssertNil(state.failureMessage)
   }
@@ -80,7 +78,7 @@ final class AppShellSnippetsPanelTests: XCTestCase {
 
     state.editSnippet("deploy", model: model, dispatch: recorder.dispatch)
     state.updateDraft(title: "Deploy prod", body: "kubectl apply -n prod")
-    state.save(model: model, dispatch: recorder.dispatch, refresh: recorder.refresh)
+    state.save(model: model, dispatch: recorder.dispatch)
 
     XCTAssertEqual(
       recorder.requests.suffix(1),
@@ -95,7 +93,6 @@ final class AppShellSnippetsPanelTests: XCTestCase {
         )
       ]
     )
-    XCTAssertEqual(recorder.refreshCount, 1)
     XCTAssertNil(state.editor)
   }
 
@@ -120,7 +117,7 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     XCTAssertEqual(state.pendingDeleteConfirmation?.snippetID, "deploy")
     XCTAssertEqual(recorder.confirmations, [.none])
 
-    state.confirmDelete(dispatch: recorder.dispatch, refresh: recorder.refresh)
+    state.confirmDelete(dispatch: recorder.dispatch)
 
     XCTAssertEqual(
       recorder.requests,
@@ -133,7 +130,6 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     XCTAssertNil(state.selectedSnippetID)
     XCTAssertNil(state.editor)
     XCTAssertNil(state.pendingDeleteConfirmation)
-    XCTAssertEqual(recorder.refreshCount, 1)
   }
 
   func testConfirmedDeleteFailureClearsPendingConfirmationAndShowsFailure() throws {
@@ -152,12 +148,11 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     var state = SnippetsPanelState(selectedSnippetID: "deploy")
 
     state.deleteSnippet("deploy", model: model, dispatch: recorder.dispatch)
-    state.confirmDelete(dispatch: recorder.dispatch, refresh: recorder.refresh)
+    state.confirmDelete(dispatch: recorder.dispatch)
 
     XCTAssertEqual(state.selectedSnippetID, "deploy")
     XCTAssertNil(state.pendingDeleteConfirmation)
     XCTAssertEqual(state.failureMessage, "Delete failed.")
-    XCTAssertEqual(recorder.refreshCount, 0)
     XCTAssertEqual(model.snippets, try snippets())
   }
 
@@ -169,8 +164,7 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     state.updateDraft(title: "  ", body: "body")
     state.save(
       model: SnippetsPanelModel(snippets: []),
-      dispatch: recorder.dispatch,
-      refresh: recorder.refresh
+      dispatch: recorder.dispatch
     )
 
     XCTAssertEqual(state.editor?.title, "  ")
@@ -190,7 +184,7 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     createState.beginCreate()
     createState.updateDraft(title: "New", body: "body")
 
-    createState.save(model: model, dispatch: recorder.dispatch, refresh: recorder.refresh)
+    createState.save(model: model, dispatch: recorder.dispatch)
 
     XCTAssertEqual(createState.editor?.title, "New")
     XCTAssertEqual(createState.editor?.body, "body")
@@ -200,7 +194,7 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     var updateState = SnippetsPanelState(editor: .editing("deploy", title: "Old", body: "old"))
     updateState.updateDraft(title: "Changed", body: "changed")
 
-    updateState.save(model: model, dispatch: recorder.dispatch, refresh: recorder.refresh)
+    updateState.save(model: model, dispatch: recorder.dispatch)
 
     XCTAssertEqual(updateState.editor?.title, "Changed")
     XCTAssertEqual(updateState.editor?.body, "changed")
@@ -217,7 +211,7 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     var state = SnippetsPanelState(selectedSnippetID: "deploy")
 
     state.deleteSnippet(
-      "deploy", model: model, dispatch: recorder.dispatch, refresh: recorder.refresh)
+      "deploy", model: model, dispatch: recorder.dispatch)
 
     XCTAssertEqual(model.snippets, originalRows)
     XCTAssertEqual(state.selectedSnippetID, "deploy")
@@ -369,7 +363,6 @@ private final class SnippetsPanelDispatchRecorder {
   private var results: [ActionDispatchResult]
   private(set) var requests: [ActionRequest] = []
   private(set) var confirmations: [ActionDispatchConfirmation] = []
-  private(set) var refreshCount = 0
 
   init(results: [ActionDispatchResult] = []) {
     self.results = results
@@ -386,9 +379,5 @@ private final class SnippetsPanelDispatchRecorder {
       ? .succeeded(ActionDispatchReceipt(actionID: request.id))
       : results.removeFirst()
     return result
-  }
-
-  func refresh() {
-    refreshCount += 1
   }
 }

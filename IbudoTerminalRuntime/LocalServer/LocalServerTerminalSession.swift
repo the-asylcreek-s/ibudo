@@ -396,6 +396,20 @@ final class LocalServerTerminalSession {
     connectWhenReady()
   }
 
+  /// Tells the server this viewer's theme after a reload. The server applies it only while this
+  /// viewer is the pane's size owner.
+  func sendAppearance() {
+    guard let appearance = appearanceObject() else { return }
+    connection?.send(["op": "appearance", "appearance": appearance])
+  }
+
+  private func appearanceObject() -> [String: Any]? {
+    guard let appearance = controller?.resolvedAppearance,
+      let data = try? JSONEncoder().encode(appearance)
+    else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+  }
+
   private func connectWhenReady() {
     switch forwardedStatus {
     case .updateRequired, .launchFailed: return
@@ -564,6 +578,7 @@ final class LocalServerTerminalSession {
         if let cwd { request["cwd"] = cwd }
         if recreate { request["recreate"] = true }
       }
+      if let appearance = appearanceObject() { request["appearance"] = appearance }
       if !serverConnection.isLocal { watchForwardedReplies(generation: expectedGeneration) }
       client.send(request)
       statusTask?.cancel()

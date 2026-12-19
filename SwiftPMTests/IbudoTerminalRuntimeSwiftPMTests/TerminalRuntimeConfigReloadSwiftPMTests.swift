@@ -100,7 +100,6 @@ extension LocalTerminalLaunchRequest {
       paneIndex: 0,
       requestedCWD: "/tmp/project",
       environment: ["TERM": "xterm-256color"],
-      profileID: "default",
       effectiveConfiguration: effectiveConfiguration
     )
   }

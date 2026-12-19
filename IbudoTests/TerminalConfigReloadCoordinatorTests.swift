@@ -64,7 +64,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
       server.waitUntilExit()
     }
     let local = LocalServerService(socketPath: socket, start: { ("fixture", false) })
-    let effective = bridge.resolve(paneContent: terminalPane(), environment: [:], configuration: config)
+    let effective = bridge.resolve(configuration: config)
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .local(local), makeServerStatusView: { _, _, _ in NSView() },
       shellIntegrationResourcesURL: root, shellIntegrationProcessEnvironment: [
@@ -104,34 +104,10 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     config.ghostty.readUserConfig = true
     let configuration = configurationResult(config: config)
 
-    let effective = TerminalConfigRuntimeBridge().resolve(
-      paneContent: terminalPane(),
-      environment: [:],
-      configuration: configuration
-    )
+    let effective = TerminalConfigRuntimeBridge().resolve(configuration: configuration)
 
     XCTAssertFalse(effective.contents.contains("config-file ="))
     XCTAssertEqual(effective.diagnostics.map(\.diagnosticCode), ["terminal_config_import_missing"])
-  }
-
-  func testBridgeReportsUnknownPaneProfileWhenPerPaneProfilesAreEnabled() throws {
-    var config = IbudoConfig.defaults
-    config.terminal.perPane.enabled = true
-    config.ghostty.readUserConfig = false
-    let pane = terminalPane(
-      terminalContext: TerminalPaneContext(
-        requestedCWD: "/tmp",
-        terminalProfileID: "does-not-exist"
-      )
-    )
-
-    let effective = TerminalConfigRuntimeBridge().resolve(
-      paneContent: pane,
-      environment: [:],
-      configuration: configurationResult(config: config)
-    )
-
-    XCTAssertEqual(effective.diagnostics.map(\.diagnosticCode), ["terminal_config_unknown_profile"])
   }
 
   func testReloadAppliesConfigToLiveTerminalPanes() throws {
@@ -144,7 +120,13 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.adapter.reloadCallCount, 1)
   }
 
-  func testReloadActionReturnsFailedTerminalApplicationDiagnostic() throws {
+  private func reload(_ actions: TerminalConfigActionHandlers) async -> ActionDispatchResult {
+    let request = ActionRequest(id: "terminal.reload_config")
+    return (try? await actions.reloadConfig(request, ActionContextSnapshot(), .none) { $0() })
+      ?? .unavailable(ActionUnavailable(reason: "threw", diagnosticCode: "test_threw"))
+  }
+
+  func testReloadActionReturnsFailedTerminalApplicationDiagnostic() async throws {
     let root = temporaryDirectory()
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let configuration = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
@@ -165,7 +147,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
         configurationProvider: TerminalConfigReloadConfigurationProvider(
           configuration: configuration, owner: configurationOwner)
       )
-      guard case .failed(let failure) = actions.reloadConfig(ActionContextSnapshot()) else {
+      guard case .failed(let failure) = await reload(actions) else {
         XCTFail("Expected terminal apply failure")
         continue
       }
@@ -174,7 +156,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     }
   }
 
-  func testReloadActionReadsEditedConfigurationFile() throws {
+  func testReloadActionReadsEditedConfigurationFile() async throws {
     let root = temporaryDirectory()
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let paths = try ConfigurationPathResolver.testing(configRootURL: root).paths()
@@ -194,14 +176,14 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     [terminal.profile.global]
     shell_integration = false
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
-    let result = actions.reloadConfig(ActionContextSnapshot())
+    let result = await reload(actions)
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config")))
     XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("shell-integration = none") == true)
     XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("shell-integration = detect") == true)
   }
 
-  func testReloadActionKeepsPreviousValidConfigurationAfterInvalidEdit() throws {
+  func testReloadActionKeepsPreviousValidConfigurationAfterInvalidEdit() async throws {
     let root = temporaryDirectory()
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let paths = try ConfigurationPathResolver.testing(configRootURL: root).paths()
@@ -221,7 +203,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     [terminal.profile.global]
     shell_integration =
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
-    guard case .failed(let failure) = actions.reloadConfig(ActionContextSnapshot()) else {
+    guard case .failed(let failure) = await reload(actions) else {
       return XCTFail("Expected invalid configuration to fail reload")
     }
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "terminal_config_reload_failed")
@@ -232,7 +214,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     [terminal.profile.global]
     shell_integration = false
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
-    _ = actions.reloadConfig(ActionContextSnapshot())
+    _ = await reload(actions)
 
     XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("shell-integration = none") == true)
     XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("shell-integration = detect") == true)
@@ -247,10 +229,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     config.ghostty.configPath = importedConfig.path
     config.ghostty.readUserConfig = true
     let initial = TerminalConfigRuntimeBridge().resolve(
-      paneContent: terminalPane(),
-      environment: [:],
-      configuration: configurationResult(config: config)
-    )
+      configuration: configurationResult(config: config))
     let harness = try TerminalConfigReloadHarness.make(initialConfiguration: initial)
 
     try FileManager.default.setAttributes(
@@ -500,6 +479,49 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     XCTAssertEqual(forwarded.adapter.reloadCallCount, 1)
   }
 
+  func testOwnerPolicyBytesOnlyChangeWithTheLaunchPolicy() throws {
+    func bytes(_ edit: (inout IbudoConfig) -> Void) throws -> Data {
+      var config = IbudoConfig.defaults
+      edit(&config)
+      return try TerminalConfigRuntimeBridge.encode(
+        TerminalConfigRuntimeBridge().ownerPolicy(configuration: configurationResult(config: config)))
+    }
+    let original = try bytes { _ in }
+
+    XCTAssertEqual(try bytes { _ in }, original)
+    XCTAssertEqual(try bytes { $0.appearance.backgroundOpacity = 0.9 }, original)
+    XCTAssertEqual(try bytes { $0.appearance.monoFontSize = 20 }, original)
+    XCTAssertNotEqual(try bytes { $0.terminal.newPanePosition = .afterCurrent }, original)
+  }
+
+  func testReloadReachesManagedSSHPanesLocalAndForwarded() throws {
+    for forwarded in [false, true] {
+      let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "ssh-tab"))
+      let adapter = RecordingReloadingTerminalRuntimeAdapter()
+      let registry = TerminalRuntimeRegistry(adapter: adapter)
+      guard
+        case .created = store.createSSHTerminalPane(
+          launchIdentity: .testProfile(address: "prod"), paneID: "ssh-1")
+      else { return XCTFail("Could not add the SSH pane") }
+      let tab = try XCTUnwrap(store.tabs.first)
+      let pane = try XCTUnwrap(tab.paneContents.first { $0.id == "ssh-1" })
+      try registry.prepareManagedSSHPaneForTesting(pane, in: tab.id)
+      let coordinator: TerminalConfigReloadCoordinator
+      if forwarded {
+        let local = try preparedTarget(prefix: "local")
+        coordinator = TerminalConfigReloadCoordinator(
+          storeProvider: { local.store }, registry: local.registry,
+          forwardedTargets: { [ForwardedTerminalReloadTarget(stores: [store], registry: registry)] })
+      } else {
+        coordinator = TerminalConfigReloadCoordinator(store: store, registry: registry)
+      }
+
+      _ = coordinator.reload(configuration: configurationResult(config: .defaults))
+
+      XCTAssertTrue(adapter.reloadedPaneContentIDs.contains("ssh-1"), "forwarded: \(forwarded)")
+    }
+  }
+
   private func preparedTarget(
     prefix: String, reloadResult: TerminalConfigReloadResult? = nil
   ) throws -> (
@@ -559,7 +581,7 @@ private func terminalPane(
 }
 
 @MainActor
-private struct TerminalConfigReloadHarness {
+struct TerminalConfigReloadHarness {
   let configuration: ConfigurationBootstrapResult?
   let adapter: RecordingReloadingTerminalRuntimeAdapter
   let registry: TerminalRuntimeRegistry
@@ -587,7 +609,6 @@ private struct TerminalConfigReloadHarness {
         paneIndex: pane.displayIndex,
         requestedCWD: pane.terminalContext?.requestedCWD ?? "/tmp",
         environment: TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id),
-        profileID: pane.terminalContext?.terminalProfileID,
         effectiveConfiguration: initialConfiguration
       )
     )
@@ -606,8 +627,8 @@ private struct TerminalConfigReloadHarness {
 }
 
 @MainActor
-private final class RecordingReloadingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  TerminalRuntimeConfigurationReloadingAdapter
+final class RecordingReloadingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalRuntimeConfigurationReloadingAdapter, ManagedSSHTerminalRuntimeAdapter
 {
   private let reloadResult: TerminalConfigReloadResult?
   private var handles: Set<PaneContentID> = []
@@ -616,6 +637,7 @@ private final class RecordingReloadingTerminalRuntimeAdapter: TerminalRuntimeAda
   private(set) var reloadCallCount = 0
   private(set) var reloadedPaneContentIDs: [PaneContentID] = []
   private(set) var lastAcceptedContents: String?
+  private(set) var managedSSHRequests: [ManagedSSHTerminalPreparationRequest] = []
 
   init(reloadResult: TerminalConfigReloadResult? = nil) {
     self.reloadResult = reloadResult
@@ -625,6 +647,14 @@ private final class RecordingReloadingTerminalRuntimeAdapter: TerminalRuntimeAda
     prepareCallCount += 1
     handles.insert(request.paneContentID)
     lastAcceptedContents = request.effectiveConfiguration?.contents
+    return .running(request.paneContentID)
+  }
+
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
+    managedSSHRequests.append(request)
+    handles.insert(request.paneContentID)
     return .running(request.paneContentID)
   }
 

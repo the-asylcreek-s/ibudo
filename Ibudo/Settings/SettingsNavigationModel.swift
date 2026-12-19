@@ -17,6 +17,16 @@ final class SettingsNavigationModel {
   private var historyIndex = 0
   var drafts: [ConfigurationSetting: SettingsFieldDraft] = [:]
   @ObservationIgnored var changed: (() -> Void)?
+  let fontFamilies = InstalledFontFamilies()
+  @ObservationIgnored private var themePicker: ThemePickerModel?
+
+  /// One per Settings window, so leaving and re-entering Appearance keeps the loaded list.
+  func themePicker(configuration: AppConfigurationOwner) -> ThemePickerModel {
+    if let themePicker { return themePicker }
+    let picker = ThemePickerModel(services: .production(configuration))
+    themePicker = picker
+    return picker
+  }
 
   var canGoBack: Bool { historyIndex > 0 }
   var canGoForward: Bool { historyIndex + 1 < history.count }

@@ -108,7 +108,10 @@ extension TerminalRuntimeBootstrap {
         didPrepare: { [weak bootstrap = launchAssembly.bootstrap] paneID in
           bootstrap?.repairPreparedTerminalHost(paneID)
         },
-        sessionCommands: { foundation.runtimeReference.runtime?.sessionCommands })
+        sessionCommands: { foundation.runtimeReference.runtime?.sessionCommands },
+        configuration: { [weak bootstrap = launchAssembly.bootstrap] in
+          bootstrap?.managedSSHConfiguration()
+        })
     }
     let registryAssembly = launchAssembly.registryAssembly
     let configurationOwner = inputs.core.configuration.map {
@@ -131,7 +134,7 @@ extension TerminalRuntimeBootstrap {
     configurationOwner?.applyTerminals = reloadCoordinator.reload
     configurationOwner?.resolveTheme = { await AppThemeCoordinator.shared.resolveAndApply($0) }
     AppThemeCoordinator.shared.reloadTerminals = { [weak configurationOwner] in
-      _ = reloadCoordinator.reload(configuration: configurationOwner?.current)
+      configurationOwner?.reloadTerminalsForTheme()
     }
     launchAssembly.bootstrap.configurationProvider = { configurationOwner?.current }
     let configurationProvider = TerminalConfigReloadConfigurationProvider(

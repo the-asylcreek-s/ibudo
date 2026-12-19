@@ -12,9 +12,11 @@
       CommandMenu("Debug Theme") {
         ForEach(Array(Self.themes.enumerated()), id: \.element.id) { index, theme in
           Button(theme.name) {
-            AppThemeCoordinator.shared.apply(
+            let coordinator = AppThemeCoordinator.shared
+            let changed = coordinator.apply(
               ThemeResolution(
                 theme: theme, qualifiedID: theme.id, origin: .picked, writesTerminalOverrides: true))
+            if changed { coordinator.reloadTerminals() }
           }
           .keyboardShortcut(Self.shortcut(index))
         }

@@ -5,6 +5,15 @@ import IbudoStorage
 import IbudoTerminalRuntime
 import IbudoWebAssets
 import Observation
+import os
+
+/// What resolving the configured theme did.
+struct ThemeOutcome: Equatable {
+  /// Why the pick was not used, if it was not.
+  var diagnostic: String?
+  /// Whether what the terminals render changed.
+  var changed: Bool
+}
 
 /// Resolves the configured theme and applies it: `ThemeState` (chrome and syntax) first, then the
 /// terminals, which pick the colours up through the config bridge's `appearanceOverrides`.
@@ -13,7 +22,8 @@ import Observation
 final class AppThemeCoordinator {
   static let shared = AppThemeCoordinator()
 
-  /// Reloads every running terminal. Set once the terminal runtime exists; nothing to reload before that.
+  /// Reloads every running terminal after a theme change made outside a configuration reload, which
+  /// reloads them itself. Set once the terminal runtime exists; nothing to reload before that.
   var reloadTerminals: () -> Void = {}
 
   private(set) var resolution: ThemeResolution?
@@ -44,10 +54,10 @@ final class AppThemeCoordinator {
     self.systemAppearance = systemAppearance
   }
 
-  /// Resolves the theme `configuration` asks for and applies it. Returns why the pick was not used,
-  /// if it was not. A newer call supersedes this one while it is resolving.
+  /// Resolves the theme `configuration` asks for and applies it; the caller reloads the terminals.
+  /// A newer call supersedes this one while it is resolving, and this one returns nil.
   @discardableResult
-  func resolveAndApply(_ configuration: ConfigurationBootstrapResult) async -> String? {
+  func resolveAndApply(_ configuration: ConfigurationBootstrapResult) async -> ThemeOutcome? {
     self.configuration = configuration
     generation += 1
     let mine = generation
@@ -59,19 +69,20 @@ final class AppThemeCoordinator {
       ghostty: { await ghosttyColors(configuration) },
       ghosttyDefaults: { await ghosttyDefaults() },
       system: systemAppearance())
-    if mine == generation { apply(resolved) }
-    return resolved.diagnostic
+    guard mine == generation else { return nil }
+    return ThemeOutcome(diagnostic: resolved.diagnostic, changed: apply(resolved))
   }
 
-  /// Applies a theme and reloads the terminals when what they would render changed.
-  func apply(_ resolution: ThemeResolution) {
+  /// Applies a theme. Returns whether what the terminals would render changed.
+  @discardableResult
+  func apply(_ resolution: ThemeResolution) -> Bool {
     let state = ThemeState.shared
     let changed =
       state.theme != resolution.theme
       || state.writesTerminalOverrides != resolution.writesTerminalOverrides
     self.resolution = resolution
     state.apply(resolution.theme, writesTerminalOverrides: resolution.writesTerminalOverrides)
-    if changed { reloadTerminals() }
+    return changed
   }
 
   /// Applies a theme by its source-qualified id, as the config's `theme` would name it. Returns
@@ -82,9 +93,10 @@ final class AppThemeCoordinator {
       let theme = try? await catalog(configuration).load(qualified: qualifiedID)
     else { return false }
     generation += 1
-    apply(
+    let changed = apply(
       ThemeResolution(
         theme: theme, qualifiedID: qualifiedID, origin: .picked, writesTerminalOverrides: true))
+    if changed { reloadTerminals() }
     return true
   }
 
@@ -100,7 +112,9 @@ final class AppThemeCoordinator {
       systemCenter: systemCenter, appCenter: appCenter, read: read ?? systemAppearance
     ) { [weak self] _ in
       guard let self, resolution?.origin == .bundledDefault, let configuration else { return }
-      Task { await self.resolveAndApply(configuration) }
+      Task {
+        if await self.resolveAndApply(configuration)?.changed == true { self.reloadTerminals() }
+      }
     }
   }
 
@@ -125,13 +139,31 @@ final class AppThemeCoordinator {
       .expandingTildeInPath
     let ghosttyThemes = URL(fileURLWithPath: ghosttyConfig).deletingLastPathComponent()
       .appendingPathComponent("themes", isDirectory: true)
+    let ghosttyBuiltIn = ghosttyBuiltInThemes.map { directory in
+      cachedBuiltIn(at: directory) { GhosttyFilesThemeSource(directories: [$0]) }
+    }
     var sources: [any ThemeSource] = [
       InstalledThemeSource(directory: installedThemesDirectory(configuration)),
-      GhosttyFilesThemeSource(directories: [ghosttyThemes] + [ghosttyBuiltInThemes].compactMap { $0 }),
+      GhosttyFilesThemeSource(directories: [ghosttyThemes], fallback: ghosttyBuiltIn),
     ]
     if let bundled = IbudoWebAssets.bundledThemesDirectory {
-      sources.append(BundledThemeSource(directory: bundled))
+      sources.append(cachedBuiltIn(at: bundled) { BundledThemeSource(directory: $0) })
     }
     return ThemeCatalog(sources: sources)
+  }
+
+  /// The built-in themes never change while the app runs, so each directory is parsed once per process.
+  private static let builtInThemes = OSAllocatedUnfairLock(
+    initialState: [String: CachedThemeSource]())
+
+  private static func cachedBuiltIn(
+    at directory: URL, make: @Sendable (URL) -> any ThemeSource
+  ) -> CachedThemeSource {
+    builtInThemes.withLock { cache in
+      if let cached = cache[directory.path] { return cached }
+      let cached = CachedThemeSource(make(directory))
+      cache[directory.path] = cached
+      return cached
+    }
   }
 }

@@ -201,9 +201,13 @@ extension CommandRoutingLaunchBootstrap {
       let runtimeTraceRecorder = foundation.traceRecorder
       let runtimeReference = foundation.runtimeReference
       let bonsplitWorkspaceTabSurfaceRegistry = foundation.surfaceRegistry
-      let lastPaneExitPolicy =
+      let launchLastPaneExitPolicy =
         dependencies.inputs.core.configuration?.config.terminal
         .whenLastPaneExits ?? .default
+      let lastPaneExitPolicy: @MainActor () -> TerminalLastPaneExitPolicy = {
+        runtimeReference.runtime?.settingsConfiguration?.current.config.terminal.whenLastPaneExits
+          ?? launchLastPaneExitPolicy
+      }
       return .storeBacked(
         storeProvider: { resolvedWorkspaceStore().selectedTabStore },
         storeProviderForContext: workspaceTabStoreForContext,
@@ -645,7 +649,8 @@ extension CommandRoutingLaunchBootstrap {
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
       scheduleReconcile: { [weak graph] in graph?.browserCoordinator.scheduleRuntimeReconcile() },
-      paneOpener: { [weak graph] in graph?.browserPaneOpener() })
+      paneOpener: { [weak graph] in graph?.browserPaneOpener() },
+      searchEngine: { [weak graph] in graph?.browserSettings.defaultSearchEngine ?? .default })
     let closer = PaneCloser(
       sender: { [weak graph] in PaneCloser.sender(for: graph?.sessionWriter.sessionCommands) },
       isPresent: { [weak graph] target in
@@ -670,6 +675,7 @@ extension CommandRoutingLaunchBootstrap {
     let paneActions = PaneActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
       terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
+      lastPaneExitPolicy: { [weak graph] in graph?.ownerLastPaneExit ?? .default },
       claimPaneKeyboardFocus: { [weak graph] tabID, paneID, _, _ in
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
@@ -684,8 +690,15 @@ extension CommandRoutingLaunchBootstrap {
       titleOrderSender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) },
       surfaceForTab: graph.surfaceRegistry.surface(for:),
       copyToPasteboard: graph.pasteboard.textWriter())
+    let writeText = graph.pasteboard.textWriter()
     let descriptors = BuiltInActions.descriptors(
-      shellActions: .unavailable,
+      shellActions: ShellActionHandlers(
+        openCommandPaletteAvailability: ShellActionHandlers.unavailable.openCommandPaletteAvailability,
+        openCommandPalette: ShellActionHandlers.unavailable.openCommandPalette,
+        copyActionContext: { context in
+          _ = writeText(ShellActionContextFormatter.format(context))
+          return .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
+        }),
       workspaceActions: WorkspaceActionHandlers(
         create: { [weak graph] request, _, _ in
           MainActor.assumeIsolated {
@@ -776,6 +789,7 @@ extension CommandRoutingLaunchBootstrap {
           || ForwardedWorkspacePanels.profilesActions.contains($0.id)
       case .browser, .composer: true
       case .system: $0.id == "input.send_key"
+      case .diagnostics: $0.id == "diagnostics.copy_action_context"
       default: false
       }
     }

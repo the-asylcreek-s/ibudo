@@ -201,9 +201,6 @@ public struct IbudoConfigLoader {
       config.terminal.global.shellIntegration = try bool(
         value, key: "terminal.profile.global.shell_integration")
     },
-    "terminal.profile.per_pane.enabled": { value, config in
-      config.terminal.perPane.enabled = try bool(value, key: "terminal.profile.per_pane.enabled")
-    },
     "terminal.when_last_pane_exits": { value, config in
       config.terminal.whenLastPaneExits = try enumValue(
         value,
@@ -243,21 +240,6 @@ public struct IbudoConfigLoader {
         type: IbudoConfig.RestoreOnStartup.self
       )
     },
-    "session.restore_composer_draft": { value, config in
-      config.session.restoreComposerDraft = try enumValue(
-        value,
-        key: "session.restore_composer_draft",
-        type: IbudoConfig.RestoreComposerDraft.self
-      )
-    },
-    "storage.composer_sent_limit": { value, config in
-      config.storage.composerSentLimit = try int(
-        value, key: "storage.composer_sent_limit", range: 0...1000)
-    },
-    "storage.recent_locations_limit": { value, config in
-      config.storage.recentLocationsLimit = try int(
-        value, key: "storage.recent_locations_limit", range: 0...1000)
-    },
     "storage.github_cache_ttl_minutes": { value, config in
       config.storage.githubCacheTTLMinutes = try int(
         value, key: "storage.github_cache_ttl_minutes", range: 0...1440)
@@ -274,10 +256,6 @@ public struct IbudoConfigLoader {
     },
     "notifications.sound_enabled": { value, config in
       config.notifications.soundEnabled = try bool(value, key: "notifications.sound_enabled")
-    },
-    "notifications.keep_recent": { value, config in
-      config.notifications.keepRecent = try int(
-        value, key: "notifications.keep_recent", range: 0...5000)
     },
     "notifications.dock_badge_enabled": { value, config in
       config.notifications.dockBadgeEnabled = try bool(
