@@ -57,7 +57,7 @@ struct FileWatchDiagnosticsSwiftPMTests {
         workspaceID: "workspace-1",
         workspaceTabID: "tab-1",
         paneID: "pane-preview",
-        location: location
+        location: .local(location)
       ))
     )
 

@@ -171,7 +171,7 @@ extension FileWatchRefreshCoordinatorTests {
       await harness.coordinator.reconcile(
         context: actionContext(keyboardOwnerPane: pane("pane-preview", kind: .filePreview)),
         fileTreePanelState: nil,
-        previewCandidate: { $0 == "pane-preview" ? candidate : nil }
+        previewCandidates: { [candidate] }
       )
       await harness.watcher.emitFailure(
         scope: try await lastStartedScope(harness), reason: .startFailed,
@@ -190,7 +190,7 @@ extension FileWatchRefreshCoordinatorTests {
     await harness.coordinator.reconcile(
       context: actionContext(activePanelMode: .files),
       fileTreePanelState: panel,
-      previewCandidate: { _ in nil }
+      previewCandidates: { [] }
     )
   }
 
@@ -214,7 +214,7 @@ extension FileWatchRefreshCoordinatorTests {
     await harness.coordinator.reconcile(
       context: actionContext(keyboardOwnerPane: pane("pane-preview", kind: .filePreview)),
       fileTreePanelState: nil,
-      previewCandidate: { $0 == "pane-preview" ? preview : nil }
+      previewCandidates: { [preview] }
     )
     let scopes = await harness.watcher.startedScopes()
     let scope = try XCTUnwrap(scopes.last)
@@ -253,7 +253,7 @@ extension FileWatchRefreshCoordinatorTests {
     await harness.coordinator.reconcile(
       context: actionContext(keyboardOwnerPane: pane("pane-preview", kind: .filePreview)),
       fileTreePanelState: nil,
-      previewCandidate: { $0 == "pane-preview" ? preview : nil }
+      previewCandidates: { [preview] }
     )
     let restartedScopes = await harness.watcher.startedScopes()
     let restartedScope = try XCTUnwrap(restartedScopes.last)
@@ -294,7 +294,7 @@ extension FileWatchRefreshCoordinatorTests {
     await harness.coordinator.reconcile(
       context: actionContext(keyboardOwnerPane: pane("pane-preview", kind: .filePreview)),
       fileTreePanelState: nil,
-      previewCandidate: { $0 == "pane-preview" ? preview : nil }
+      previewCandidates: { [preview] }
     )
     await harness.events.removeAll()
     let previewScopes = await harness.watcher.startedScopes()

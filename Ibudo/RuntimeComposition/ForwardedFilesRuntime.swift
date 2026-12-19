@@ -44,9 +44,12 @@ final class ForwardedFilesRuntime {
   private(set) var presentationGeneration = UUID()
   @ObservationIgnored var onSSHSearchContextChanged: (() -> Void)?
   @ObservationIgnored private var previewTask: Task<Void, Never>?
-  @ObservationIgnored private var previewWatchTask: Task<Void, Never>?
-  @ObservationIgnored private var previewWatchSubscription: (any LocalFileWatchSubscription)?
-  private var previewWatchScope: LocalFileWatchScope?
+  private struct PreviewWatch {
+    let scope: LocalFileWatchScope
+    let task: Task<Void, Never>
+    var subscription: (any LocalFileWatchSubscription)?
+  }
+  @ObservationIgnored private var previewWatches: [PaneContentID: PreviewWatch] = [:]
   private var previewTabID: WorkspaceTabID?
   private var previewPanes: [PaneContentRecord] = []
   private var visibleSSHPreviews: Set<PaneContentID> = []
@@ -173,42 +176,63 @@ final class ForwardedFilesRuntime {
     }
   }
 
+  /// Every visible preview is followed, whichever pane has the focus.
   private func reconcilePreviewWatch(tab: WorkspaceTabRecord, graph: ForwardedWorkspaceGraph) {
-    let next: LocalFileWatchScope? = {
-      guard supports(Self.watchMethods),
-        let pane = tab.paneContents.first(where: { $0.id == tab.focusState.selectedPaneContentID }),
-        let context = pane.filePreviewContext, let file = context.location.local
-      else { return nil }
-      return try? .previewPane(
-        workspaceID: graph.workspaceStore.selectedWorkspaceID, workspaceTabID: tab.id,
-        paneID: pane.id, context: context,
-        recoveryRootPath: file.rootPath ?? (file.path as NSString).deletingLastPathComponent)
-    }()
-    guard next != previewWatchScope else { return }
-    stopPreviewWatch()
-    guard let next, case .previewPane(let preview) = next else { return }
-    previewWatchScope = next
-    let service = LocalFileWatchService(
-      source: ServerFilesWatchSource(service: ServerFilesService(client: graph.serviceClient)))
-    previewWatchTask = Task { [weak self, previews] in
-      let subscription = await service.startWatching(next)
+    var wanted: [PaneContentID: LocalFileWatchScope] = [:]
+    for pane in tab.paneContents where pane.kind == .filePreview && tab.isPaneVisible(pane.id) {
+      guard let context = pane.filePreviewContext,
+        supports(context.location.remote == nil ? Self.watchMethods : Self.sshTreeWatchMethods),
+        let scope = try? LocalFileWatchScope.previewPane(
+          workspaceID: graph.workspaceStore.selectedWorkspaceID, workspaceTabID: tab.id,
+          paneID: pane.id, context: context,
+          recoveryRootPath: context.location.previewWatchRootPath)
+      else { continue }
+      wanted[pane.id] = scope
+    }
+    for (paneID, watch) in previewWatches where wanted[paneID] != watch.scope {
+      stopPreviewWatch(paneID)
+    }
+    for (paneID, scope) in wanted where previewWatches[paneID] == nil {
+      startPreviewWatch(scope, paneID: paneID, graph: graph)
+    }
+  }
+
+  private func startPreviewWatch(
+    _ scope: LocalFileWatchScope, paneID: PaneContentID, graph: ForwardedWorkspaceGraph
+  ) {
+    guard case .previewPane(let preview) = scope else { return }
+    let source: any LocalFileWatchSource =
+      preview.context.location.remote == nil
+      ? ServerFilesWatchSource(service: ServerFilesService(client: graph.serviceClient))
+      : SSHFilesWatchSource(
+        poll: { _, _ in throw SSHRemoteFilesError.unavailable },
+        previewPoll: { [weak self] scope, after in
+          guard let self else { throw SSHRemoteFilesError.unavailable }
+          return try await self.pollSSHPreview(scope, after: after)
+        })
+    let service = LocalFileWatchService(source: source)
+    let task = Task { [weak self, previews] in
+      let subscription = await service.startWatching(scope)
       defer { subscription.stop() }
-      guard !Task.isCancelled, self?.previewWatchScope == next else { return }
-      self?.previewWatchSubscription = subscription
+      guard !Task.isCancelled, self?.previewWatches[paneID]?.scope == scope else { return }
+      self?.previewWatches[paneID]?.subscription = subscription
       for await item in subscription.items {
-        guard !Task.isCancelled, self?.previewWatchScope == next else { return }
+        guard !Task.isCancelled, self?.previewWatches[paneID]?.scope == scope else { return }
         guard case .event = item else { continue }
         _ = await previews.refresh(paneID: preview.paneID)
       }
     }
+    previewWatches[paneID] = PreviewWatch(scope: scope, task: task)
+  }
+
+  private func stopPreviewWatch(_ paneID: PaneContentID) {
+    guard let watch = previewWatches.removeValue(forKey: paneID) else { return }
+    watch.task.cancel()
+    watch.subscription?.stop()
   }
 
   private func stopPreviewWatch() {
-    previewWatchTask?.cancel()
-    previewWatchTask = nil
-    previewWatchSubscription?.stop()
-    previewWatchSubscription = nil
-    previewWatchScope = nil
+    for paneID in Array(previewWatches.keys) { stopPreviewWatch(paneID) }
   }
 
   func invalidate() {
@@ -431,6 +455,40 @@ final class ForwardedFilesRuntime {
       selected: SSHSelectedRemoteFilesAuthorization(
         sourceIdentity: try registry.captureRemotePreviewSource(target: target),
         selectionRevision: graph.focusRevision, currentSelectionRevision: currentRevision))
+    guard case .watched(let changes) = response else { throw SSHRemoteFilesError.protocolFailure }
+    return changes
+  }
+
+  /// One poll of an SSH preview's folder through the owner, authorised for as long as the preview
+  /// is visible with the same file, whichever pane has the focus.
+  func pollSSHPreview(_ scope: LocalFilePreviewWatchScope, after: UInt64) async throws
+    -> SSHFileWatchChanges
+  {
+    guard let graph, let location = scope.context.location.remote,
+      let target = sshPreviewTarget(location)
+    else { throw SSHRemoteFilesError.staleContext }
+    let registry = graph.terminalRuntimeRegistry
+    let generation = presentationGeneration
+    let currentRevision: @MainActor @Sendable (PaneContentID) -> UInt64? = { [weak self] paneID in
+      guard let self, let graph = self.graph, self.presentationGeneration == generation,
+        graph.isDisplayed, graph.servicesAvailable,
+        graph.workspaceStore.selectedWorkspaceID == scope.workspaceID,
+        let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == scope.workspaceTabID,
+        tab.isPaneVisible(paneID),
+        tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location
+          == .remote(location)
+      else { return nil }
+      return 0
+    }
+    guard currentRevision(scope.paneID) != nil else { throw SSHRemoteFilesError.staleContext }
+    let response = try await registry.readRemoteIndex(
+      target: target, request: .watch(root: scope.recoveryRootPath, after: after),
+      captured: SSHCapturedPreviewReadAuthorization(
+        previewPaneContentID: scope.paneID, sourceLaunchIdentity: location.launchIdentity,
+        sourceIdentity: try registry.captureRemoteResourceSource(
+          target: target, root: scope.recoveryRootPath),
+        focusRevision: 0, requiresStableTerminalFocus: false,
+        currentFocusRevision: currentRevision))
     guard case .watched(let changes) = response else { throw SSHRemoteFilesError.protocolFailure }
     return changes
   }

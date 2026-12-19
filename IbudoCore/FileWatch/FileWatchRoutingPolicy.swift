@@ -95,13 +95,13 @@ public struct FileWatchPreviewRefreshKey: Sendable, Codable, Equatable, Hashable
   public let workspaceID: WorkspaceID
   public let workspaceTabID: WorkspaceTabID
   public let paneID: PaneContentID
-  public let location: LocalFileLocation
+  public let location: FilePreviewLocation
 
   public init(
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID,
     paneID: PaneContentID,
-    location: LocalFileLocation
+    location: FilePreviewLocation
   ) {
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
@@ -188,8 +188,7 @@ public enum FileWatchRoutingPolicy {
   public static func routePreviewEvent(
     _ event: LocalFileWatchEvent
   ) -> FileWatchPreviewRoutingDecision {
-    guard case .previewPane(let scope) = event.scope,
-      let location = scope.context.location.local else {
+    guard case .previewPane(let scope) = event.scope else {
       return FileWatchPreviewRoutingDecision(refreshKeys: [])
     }
 
@@ -203,7 +202,7 @@ public enum FileWatchRoutingPolicy {
         workspaceID: scope.workspaceID,
         workspaceTabID: scope.workspaceTabID,
         paneID: scope.paneID,
-        location: location
+        location: scope.context.location
       )
     ])
   }

@@ -82,7 +82,7 @@ final class RemoteTreeFollowTests: XCTestCase {
     defer { coordinator.stop() }
     let context = actionContext(activePanelMode: .files, workspaceID: "workspace", workspaceTabID: "tab")
     await coordinator.reconcile(
-      context: context, fileTreePanelStateProvider: { model.state }, previewCandidate: { _ in nil })
+      context: context, fileTreePanelStateProvider: { model.state }, previewCandidates: { [] })
 
     listing.value = ["one", "two"]
     await helper.change()

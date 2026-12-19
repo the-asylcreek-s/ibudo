@@ -9,7 +9,11 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
   /// One poll of `root` after a position, authorised by whoever builds it; throws what a remote read throws.
   public typealias Poll = @Sendable (LocalFileTreeWatchScope, UInt64) async throws -> SSHFileWatchChanges
 
+  /// The same for the one file a preview shows; nil for a source that follows trees only.
+  public typealias PreviewPoll = @Sendable (LocalFilePreviewWatchScope, UInt64) async throws -> SSHFileWatchChanges
+
   let poll: Poll
+  let previewPoll: PreviewPoll?
   let changePacing: Duration
   /// The pause after a failed poll grows from `retryDelay` to `maximumRetryDelay`; a folder the helper cannot
   /// watch waits `maximumRetryDelay` between asks.
@@ -18,19 +22,30 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
 
   public init(
     changePacing: Duration = .milliseconds(250), retryDelay: Duration = .seconds(1),
-    maximumRetryDelay: Duration = .seconds(10), poll: @escaping Poll
+    maximumRetryDelay: Duration = .seconds(10), poll: @escaping Poll, previewPoll: PreviewPoll? = nil
   ) {
     self.poll = poll
+    self.previewPoll = previewPoll
     self.changePacing = changePacing
     self.retryDelay = retryDelay
     self.maximumRetryDelay = maximumRetryDelay
   }
 
   public func stream(for scope: LocalFileWatchScope) async -> AsyncStream<LocalFileWatchSourceItem> {
-    guard case .treeRoot(let tree) = scope else { return AsyncStream { $0.finish() } }
+    let pollRoot: @Sendable (UInt64) async throws -> SSHFileWatchChanges
+    let isPreview: Bool
+    switch scope {
+    case .treeRoot(let tree):
+      pollRoot = { [poll] after in try await poll(tree, after) }
+      isPreview = false
+    case .previewPane(let preview):
+      guard let previewPoll else { return AsyncStream { $0.finish() } }
+      pollRoot = { after in try await previewPoll(preview, after) }
+      isPreview = true
+    }
     return AsyncStream { continuation in
       let task = Task {
-        let root = tree.rootPath
+        let root = scope.watchRootPath
         let prefix = root == "/" ? root : root + "/"
         let absolutePath: (String) -> String = { $0 == "." ? root : prefix + $0 }
         var after: UInt64 = 0
@@ -40,7 +55,7 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
         while !Task.isCancelled {
           let change: SSHFileWatchChanges
           do {
-            change = try await poll(tree, after)
+            change = try await pollRoot(after)
           } catch {
             guard !Task.isCancelled else { break }
             // The position may belong to a helper that is gone, and the gap may hide a change.
@@ -64,7 +79,14 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
             gap = true
             continue
           }
-          if after != 0, change.changed, !change.directories.isEmpty {
+          if isPreview {
+            // A write to the file is reported as its folder; anything deeper is not this file.
+            if after != 0 && change.changed && change.directories.contains(".") {
+              continuation.yield(.rawEvent(scope: scope, kind: .directoryChanges, changedPaths: [root]))
+            } else if after == 0 && gap {
+              continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [root]))
+            }
+          } else if after != 0, change.changed, !change.directories.isEmpty {
             continuation.yield(
               .rawEvent(
                 scope: scope, kind: .directoryChanges, changedPaths: change.directories.map(absolutePath),

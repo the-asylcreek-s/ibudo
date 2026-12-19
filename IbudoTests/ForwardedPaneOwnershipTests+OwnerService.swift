@@ -134,6 +134,10 @@ actor OwnerPaneService: ServerServiceTransport {
   private var indexWatching = false
   private var indexChanges: [[String: Any]] = []
   private var indexCursor: UInt64 = 1
+  /// The roots the helper was asked to watch, in order.
+  private(set) var watchedRoots: [String] = []
+  private var watchPosition: UInt64 = 1
+  private var watchChangedDirectories: [String] = []
   private var fileSearchCWD = "/srv/app"
   private var capturedFileRoot: String?
   private var missingFilePath: String?
@@ -169,6 +173,12 @@ actor OwnerPaneService: ServerServiceTransport {
   func failResolve(_ path: String, code: String) { resolveErrors[path] = code }
 
   func setIndexWatching(_ watching: Bool) { indexWatching = watching }
+
+  /// The next `ssh.files.watch` poll answers that these folders (relative to the root) changed.
+  func publishWatchChange(directories: [String]) {
+    watchPosition += 1
+    watchChangedDirectories = directories
+  }
 
   /// The next `ssh.files.index.changes` answers a delta that adds and removes these files.
   func publishIndexChange(adding added: [String] = [], removing removed: [String] = []) {
@@ -404,6 +414,9 @@ actor OwnerPaneService: ServerServiceTransport {
     if method.hasPrefix("ssh.files.index.") {
       return try serviceResponse(
         call, owner: identity, rawResult: try await filesIndex(method, payload))
+    }
+    if method == "ssh.files.watch" {
+      return try serviceResponse(call, owner: identity, rawResult: try await filesWatch(payload))
     }
     let result: [String: Any]
     if method == "server.info" {
@@ -687,6 +700,23 @@ actor OwnerPaneService: ServerServiceTransport {
     ]
     if let result { reply["result"] = result }
     return reply
+  }
+
+  /// The owner's `ssh.files.watch` long poll: the baseline, then a change once one is published.
+  private func filesWatch(_ payload: [String: Any]) async throws -> Any {
+    XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
+    XCTAssertEqual(payload["generation"] as? String, connection?.generation)
+    XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
+    watchedRoots.append(try XCTUnwrap(payload["root"] as? String))
+    let after = (payload["after"] as? NSNumber)?.uint64Value ?? 0
+    for _ in 0..<10 where after != 0 && watchPosition <= after {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let changed = after != 0 && watchPosition > after
+    return [
+      "after": watchPosition, "changed": changed, "watching": true,
+      "directories": changed ? watchChangedDirectories : [String](),
+    ] as [String: Any]
   }
 
   /// The owner's `ssh.files.index.*` methods in front of a helper that indexes `indexedFiles`.

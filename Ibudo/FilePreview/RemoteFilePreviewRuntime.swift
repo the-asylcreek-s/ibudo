@@ -8,10 +8,14 @@ final class RemoteFilePreviewRuntime {
     @MainActor @Sendable (
       FilePreviewRuntimeLoadRequest, SSHRemoteFilesRequest
     ) async throws -> SSHRemoteFilesResponse
+  typealias WatchPoll =
+    @MainActor @Sendable (LocalFilePreviewWatchScope, UInt64) async throws -> SSHFileWatchChanges
   struct Binding {
     let reader: Reader
     let isCurrent: @MainActor () -> Bool
     var readerForLoad: (@MainActor (FilePreviewRuntimeLoadRequest) -> Reader)? = nil
+    /// One long poll of the file's folder through the helper's watch.
+    var pollWatch: WatchPoll? = nil
   }
   typealias Capture = @MainActor (RemoteFileLocation, TerminalContextTarget) throws -> Binding
   struct RecoveryCandidate {
@@ -70,6 +74,16 @@ final class RemoteFilePreviewRuntime {
   func commentTarget(for location: RemoteFileLocation) -> TerminalContextTarget? {
     guard let captured = readers[location], captured.binding.isCurrent() else { return nil }
     return captured.target
+  }
+
+  func pollWatch(_ scope: LocalFilePreviewWatchScope, after: UInt64) async throws
+    -> SSHFileWatchChanges
+  {
+    guard let location = scope.context.location.remote,
+      let captured = readers[location], captured.binding.isCurrent(),
+      let pollWatch = captured.binding.pollWatch
+    else { throw SSHRemoteFilesError.staleContext }
+    return try await pollWatch(scope, after)
   }
 
   func hasInvalidBinding(_ location: RemoteFileLocation) -> Bool {
