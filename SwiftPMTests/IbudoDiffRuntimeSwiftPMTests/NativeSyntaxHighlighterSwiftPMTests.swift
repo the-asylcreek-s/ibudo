@@ -80,10 +80,17 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
   func testUnsupportedAndOversizedSourcesRemainPlain() async throws {
     let unknown = try await NativeSyntaxHighlighter.shared.highlight("hello", language: "not-a-language")
     XCTAssertTrue(unknown.isEmpty)
-    let long = try await NativeSyntaxHighlighter.shared.highlight(String(repeating: "a", count: 10001), language: "swift")
-    XCTAssertTrue(long.isEmpty)
     let large = try await NativeSyntaxHighlighter.shared.highlight(String(repeating: "let x = 1\n", count: 220_000), language: "swift")
     XCTAssertTrue(large.isEmpty)
+  }
+
+  func testOverlongLineSkipsOnlyThatLine() async throws {
+    let longRange = 10..<(10 + 10_001)
+    let source = "let a = 1\n" + String(repeating: "a", count: 10_001) + "\nlet b = 2"
+    let tokens = try await highlightAfterWarmup(source, language: "swift", using: .shared)
+    XCTAssertFalse(tokens.isEmpty)
+    XCTAssertTrue(tokens.contains { $0.offset >= longRange.upperBound + 1 })
+    XCTAssertTrue(tokens.allSatisfy { $0.offset + $0.length <= longRange.lowerBound || $0.offset >= longRange.upperBound })
   }
 
   func testTenThousandLineSwiftFileAndMaxLineSliceAreHighlighted() async throws {
