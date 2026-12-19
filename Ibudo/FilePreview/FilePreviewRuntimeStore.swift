@@ -79,6 +79,7 @@ final class FilePreviewRuntimeStore {
 
   func reconcile(
     workspaces: [FilePreviewRuntimeWorkspaceSnapshot], reloadInterrupted: Bool = false,
+    loadsOnlyPanes: Set<PaneContentID>? = nil,
     canLoadRemotePreview: (PaneContentID) -> Bool = { _ in true }
   ) async {
     LinkTiming.log("preview_task_start")
@@ -152,6 +153,7 @@ final class FilePreviewRuntimeStore {
     for model in modelsToLoad {
       guard !model.isClosed, !Task.isCancelled, reloadInterrupted || model.state == .idle
       else { continue }
+      if let loadsOnlyPanes, !loadsOnlyPanes.contains(model.paneID) { continue }
       if model.context.location.remote != nil, !canLoadRemotePreview(model.paneID) { continue }
       model.skipNextWatchAttachRefresh = true
       if await model.load() {

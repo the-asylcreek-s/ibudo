@@ -71,6 +71,86 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     XCTAssertNil(model.selectedText)
   }
 
+  private nonisolated static func textResult(
+    _ request: FilePreviewRuntimeLoadRequest, text: String, revision: String?
+  ) -> FilePreviewRuntimeLoadResult {
+    FilePreviewRuntimeLoadResult(
+      request: request, resolution: .text(.complete),
+      metadata: FilePreviewPersistedMetadata(displayName: "file.txt", detectedType: .text),
+      content: .text(LocalFilePreviewTextContent(text: text, totalByteCount: text.utf8.count)),
+      contentRevision: revision)
+  }
+
+  private func sshRefreshModel(
+    loader: @escaping FilePreviewRuntimeLoader
+  ) throws -> FilePreviewRuntimeModel {
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "ssh-1", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
+      rootPath: "/project", path: "/project/file.txt")
+    return FilePreviewRuntimeModel(
+      workspaceID: "workspace-1", tabID: "tab-1", paneID: "pane-1",
+      context: FilePreviewPaneContext(location: .remote(location)), loader: loader,
+      traceRecorder: nil)
+  }
+
+  func testSSHRefreshKeepsContentWhileLoading() async throws {
+    let model = try sshRefreshModel { request in
+      Self.textResult(request, text: "kept", revision: "r1")
+    }
+    await model.load()
+    model.beginLoad()
+
+    XCTAssertTrue(model.isLoading)
+    guard case .text(let content) = model.content else { return XCTFail("Expected kept text") }
+    XCTAssertEqual(content.text, "kept")
+    XCTAssertEqual(model.readyResolutionForPendingRefresh, .text(.complete))
+    XCTAssertEqual(model.presentedResolution, .text(.complete))
+  }
+
+  func testUnchangedContentRevisionKeepsContentID() async throws {
+    let revisions = RevisionSequence(["r1", "r1", "r2", nil, nil])
+    let model = try sshRefreshModel { request in
+      Self.textResult(request, text: "x", revision: await revisions.next())
+    }
+
+    await model.load()
+    let first = try XCTUnwrap(model.contentID)
+    await model.refresh()
+    XCTAssertEqual(model.contentID, first)
+    XCTAssertNotEqual(model.currentRequestID, first)
+
+    await model.refresh()
+    let changed = try XCTUnwrap(model.contentID)
+    XCTAssertNotEqual(changed, first)
+
+    await model.refresh()
+    let unknown = try XCTUnwrap(model.contentID)
+    XCTAssertNotEqual(unknown, changed)
+    await model.refresh()
+    XCTAssertNotEqual(model.contentID, unknown)
+  }
+
+  func testReplaceContextClearsContentIdentity() async throws {
+    let model = try sshRefreshModel { request in
+      Self.textResult(request, text: "x", revision: "r1")
+    }
+    await model.load()
+    XCTAssertNotNil(model.contentID)
+
+    model.replaceContext(
+      FilePreviewPaneContext(location: .local(try LocalFileLocation(path: "/workspace/other.txt"))))
+    XCTAssertNil(model.contentID)
+    await model.load()
+    let reloaded = try XCTUnwrap(model.contentID)
+    XCTAssertEqual(reloaded, model.currentRequestID)
+  }
+
+  private actor RevisionSequence {
+    private var values: [String?]
+    init(_ values: [String?]) { self.values = values }
+    func next() -> String? { values.removeFirst() }
+  }
+
   func testStoreStartsLoadsForPreviewPanesAndCleansClosedModels() async throws {
     let loads = LoadRecorder()
     let store = FilePreviewRuntimeStore(

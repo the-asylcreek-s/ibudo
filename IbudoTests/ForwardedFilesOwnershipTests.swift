@@ -133,6 +133,53 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertTrue(viewerReads.isEmpty)
   }
 
+  func testSwitchingTabsKeepsAPreviewsContentAndPresentation() async throws {
+    let path = "/repo/README.md"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())),
+        .mutation("open"),
+      ],
+      files: [path: "owner contents"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Owner preview did not open") }
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    let pane = try await openedPreview(in: store)
+    let model = try XCTUnwrap(graph.files.previews.model(for: pane.id))
+    try await waitForFiles { model.hasLoadedContent }
+    model.textPresentationMode = .renderedMarkdown
+    model.wrapsTextLines = true
+    let contentID = try XCTUnwrap(model.contentID)
+
+    func select(_ id: WorkspaceTabID) {
+      guard case .succeeded = graph.dispatch(
+        .init(id: "workspace_tab.select", payload: ["workspace_tab_id": .string(id.rawValue)]))
+      else { return XCTFail("Could not select \(id)") }
+    }
+    select("tab-b")
+    XCTAssertTrue(graph.files.previews.model(for: pane.id) === model)
+    XCTAssertEqual(model.presentedResolution, .text(.complete))
+
+    select(tabID)
+    try await waitForFiles { !model.isLoading && model.hasLoadedContent }
+    XCTAssertTrue(graph.files.previews.model(for: pane.id) === model)
+    XCTAssertEqual(model.contentID, contentID)
+    XCTAssertEqual(model.textPresentationMode, .renderedMarkdown)
+    XCTAssertTrue(model.wrapsTextLines)
+    guard case .text(let content) = model.content else { return XCTFail("Expected kept text") }
+    XCTAssertEqual(content.text, "owner contents")
+
+    _ = store.closePaneContent(pane.id, in: tabID)
+    graph.files.reconcile()
+    try await waitForFiles { graph.files.previews.model(for: pane.id) == nil }
+    XCTAssertTrue(model.isClosed)
+  }
+
   func testOwnerFileCommentCaptureRevealAndRemoveUseForwardedFiles() async throws {
     let path = "/repo/README.md"
     let snapshot = ServerSessionSnapshot(rows: try Self.workspaceRows())
@@ -157,7 +204,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let bridge = graph.files.commentBridge
     let add = FilePreviewSourceCommentAddRequest(
       workspaceTabID: tabID, paneContentID: pane.id, location: location,
-      previewRequestID: graph.files.previews.model(for: pane.id)?.currentRequestID,
+      previewContentID: graph.files.previews.model(for: pane.id)?.contentID,
       lineRange: try .init(startLine: 1, endLine: 1), selectedText: "owner contents", commentText: "Review")
     let added = await bridge.addSourceComment(add)
     XCTAssertEqual(added, .updated)
@@ -180,7 +227,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     }
     let editRequest = FilePreviewSourceCommentEditRequest(
       workspaceTabID: tabID, paneContentID: revealed.id, location: location,
-      previewRequestID: graph.files.previews.model(for: revealed.id)?.currentRequestID,
+      previewContentID: graph.files.previews.model(for: revealed.id)?.contentID,
       commentID: comment.id, commentText: "Reviewed")
     XCTAssertTrue(bridge.actions.canEdit)
     await owner.failNextComposerUpdate()
@@ -194,7 +241,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       store.selectedTabComposerState?.composerDraft.sourceComments.first?.commentText, "Review")
     let removed = await bridge.deleteSourceComment(.init(
       workspaceTabID: tabID, paneContentID: revealed.id, location: location,
-      previewRequestID: graph.files.previews.model(for: revealed.id)?.currentRequestID, commentID: comment.id))
+      previewContentID: graph.files.previews.model(for: revealed.id)?.contentID, commentID: comment.id))
     XCTAssertEqual(removed, .updated)
     let removals = await owner.composerRemovals
     XCTAssertEqual(removals, [[comment.id.rawValue]])

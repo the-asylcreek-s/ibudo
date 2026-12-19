@@ -466,7 +466,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
         paneContentID: request.paneContentID,
         location: request.location,
         remoteTarget: request.remoteTarget,
-        previewRequestID: request.previewRequestID
+        previewContentID: request.previewContentID
       )
     else {
       return .stalePreview
@@ -516,7 +516,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
         paneContentID: request.paneContentID,
         location: request.location,
         remoteTarget: request.remoteTarget,
-        previewRequestID: request.previewRequestID
+        previewContentID: request.previewContentID
       )
     else {
       return .stalePreview
@@ -554,7 +554,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
         paneContentID: request.paneContentID,
         location: request.location,
         remoteTarget: request.remoteTarget,
-        previewRequestID: request.previewRequestID
+        previewContentID: request.previewContentID
       )
     else {
       return .stalePreview
@@ -593,7 +593,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
     location: FilePreviewLocation,
-    remoteTarget: TerminalContextTarget?, previewRequestID: String?
+    remoteTarget: TerminalContextTarget?, previewContentID: String?
   ) -> WorkspaceTabStore? {
     guard acceptsSource(workspaceTabID),
       let owner = workspaceStore.workspace(containingTabID: workspaceTabID),
@@ -607,8 +607,8 @@ final class FilePreviewSourceCommentRuntimeBridge {
     if sharedComments != nil || location.remote != nil {
       guard paneLocation == location, let model = runtimeStore?.model(for: paneContentID), !model.isClosed,
         model.context.location == location,
-        previewRequestID != nil, model.currentRequestID == previewRequestID,
-        case .ready(.text, _) = model.state
+        previewContentID != nil, model.contentID == previewContentID,
+        case .text? = model.presentedResolution
       else { return nil }
     }
     if let remote = location.remote {

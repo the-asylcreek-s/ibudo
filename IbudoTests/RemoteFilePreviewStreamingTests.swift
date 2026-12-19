@@ -68,7 +68,10 @@ final class RemoteFilePreviewStreamingTests: XCTestCase {
       bytes: Data(("%PDF-1.7\n" + String(repeating: "x", count: 140_000)).utf8), name: "report.pdf",
       limits: .init(imageByteLimit: 8))
     defer { fixture.cleanup() }
-    var result: FilePreviewRuntimeLoadResult? = await fixture.runtime.load(fixture.request)
+    // A load request's scratch holds its lease; a fresh one lets the host be the last holder.
+    var result: FilePreviewRuntimeLoadResult? = await fixture.runtime.load(
+      FilePreviewRuntimeLoadRequest(
+        requestID: fixture.request.requestID, identity: fixture.request.identity))
     XCTAssertEqual(result?.resolution, .quickLookCandidate)
     let url = try XCTUnwrap(nativeURL(result))
     let container = FilePreviewNativeHostContainer()

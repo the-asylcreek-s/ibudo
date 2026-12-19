@@ -128,7 +128,7 @@ public struct FilePreviewPaneView: View {
   private let nativeSessionProvider: (PaneContentID) -> FilePreviewNativeSession
   private let dispatchRequest: (ActionRequest) -> ActionDispatchResult
   private let composerProjection: WorkspaceTabComposerProjection?
-  private let previewRequestID: String?
+  private let previewContentID: String?
   private let revealRequest: FilePreviewRevealRequest?
   private let remoteCommentTarget: TerminalContextTarget?
   private let sourceCommentActions: FilePreviewSourceCommentActions
@@ -139,7 +139,7 @@ public struct FilePreviewPaneView: View {
   @State private var wrapsTextLines = false
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
-  @State private var sourceCommentsRequestID: String?
+  @State private var sourceCommentsContentID: String?
   @State private var sourceCommentsTarget: TerminalContextTarget?
   @State private var sourceCommentsAnchorY: CGFloat?
   @State private var sourceFocusRequestNonce: UInt64 = 0
@@ -152,7 +152,7 @@ public struct FilePreviewPaneView: View {
     composerProjection: WorkspaceTabComposerProjection? = nil,
     sourceCommentActions: FilePreviewSourceCommentActions = .unavailable,
     remoteCommentTarget: TerminalContextTarget? = nil,
-    previewRequestID: String? = nil,
+    previewContentID: String? = nil,
     revealRequest: FilePreviewRevealRequest? = nil,
     textPresentationMode: FilePreviewTextPresentationMode = .source,
     wrapsTextLines: Bool = false,
@@ -176,7 +176,7 @@ public struct FilePreviewPaneView: View {
     self.textContainerCache = textContainerCache
     self.onTextPresentationChange = onTextPresentationChange
     self.remoteCommentTarget = remoteCommentTarget
-    self.previewRequestID = previewRequestID
+    self.previewContentID = previewContentID
     self.revealRequest = revealRequest
     self._textPresentationMode = State(initialValue: textPresentationMode)
     self._wrapsTextLines = State(initialValue: wrapsTextLines)
@@ -192,7 +192,7 @@ public struct FilePreviewPaneView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color.clear)
-    .onChange(of: previewRequestID) { _, _ in
+    .onChange(of: previewContentID) { _, _ in
       closeSourceComments(restoreSourceFocus: false)
     }
     .onChange(of: revealRequest) { _, request in
@@ -386,7 +386,7 @@ public struct FilePreviewPaneView: View {
           let selectedText = content.selectedText(in: selection.lineRange)
         else { return }
         sourceCommentsTarget = remoteCommentTarget
-        sourceCommentsRequestID = previewRequestID
+        sourceCommentsContentID = previewContentID
         sourceCommentsPresentation = .entry(
           location: location,
           entry: FilePreviewSourceCommentEntry(
@@ -407,7 +407,7 @@ public struct FilePreviewPaneView: View {
         }
         guard let location = eligibleSourceLocation else { return }
         sourceCommentsTarget = remoteCommentTarget
-        sourceCommentsRequestID = previewRequestID
+        sourceCommentsContentID = previewContentID
         sourceCommentsPresentation = .management(
           location: location,
           logicalLine: logicalLine
@@ -433,7 +433,7 @@ public struct FilePreviewPaneView: View {
     GeometryReader { geometry in
       if let currentLocation = eligibleSourceLocation,
         let sourceCommentsPresentation, sourceCommentsTarget == remoteCommentTarget,
-        sourceCommentsRequestID == previewRequestID,
+        sourceCommentsContentID == previewContentID,
         sourceCommentsPresentation.location.matchesSameFile(currentLocation)
       {
         Color.clear
@@ -450,7 +450,7 @@ public struct FilePreviewPaneView: View {
               paneContentID: request.paneContentID,
               presentation: sourceCommentsPresentation,
               remoteTarget: sourceCommentsTarget,
-              previewRequestID: sourceCommentsRequestID,
+              previewContentID: sourceCommentsContentID,
               comments: comments(for: sourceCommentsPresentation),
               actions: sourceCommentActions,
               close: closeSourceComments

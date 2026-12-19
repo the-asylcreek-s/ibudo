@@ -443,7 +443,7 @@ extension ForwardedFilesOwnershipTests {
     let lineRange = try ComposerSourceLineRange(startLine: 1, endLine: 1)
     let added = await graph.files.commentBridge.actions.add(.init(
       workspaceTabID: tabID, paneContentID: preview.id, location: .remote(location),
-      remoteTarget: target, previewRequestID: model.currentRequestID,
+      remoteTarget: target, previewContentID: model.contentID,
       lineRange: lineRange, selectedText: "owner preview", commentText: "Hello"))
     XCTAssertEqual(added, .updated)
     let stored = try await graph.composerService.list(tabID: tabID).value.comments
@@ -455,7 +455,7 @@ extension ForwardedFilesOwnershipTests {
     }
     let edited = await graph.files.commentBridge.actions.update(.init(
       workspaceTabID: tabID, paneContentID: preview.id, location: .remote(location),
-      remoteTarget: target, previewRequestID: model.currentRequestID,
+      remoteTarget: target, previewContentID: model.contentID,
       commentID: comment.id, commentText: "Edited"))
     XCTAssertEqual(edited, .updated)
     let editedComment = try comment.updatingCommentText("Edited")
