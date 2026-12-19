@@ -15,6 +15,8 @@ extension ServerGitService {
     let droppedDetail: Bool
     /// Absent from servers that cannot name what changed; those set `droppedDetail`.
     let roles: [String]?
+    /// The files behind a `workingTree` role. Absent when anything may have changed.
+    let paths: [String]?
     /// False when an SSH host's helper cannot watch the repository; absent from everything else.
     let watching: Bool?
   }
@@ -114,7 +116,8 @@ extension ServerGitService {
   /// One signal per changed role, or a full refresh when the server dropped detail, the
   /// cursors were lost, or a change names no role.
   static func signals(for reply: WatchReply, after cursor: [UInt64]) -> [GitRepositoryWatchSignal] {
-    let roleSignals = (reply.roles ?? []).map(Self.signal(forRole:))
+    let changedPaths = reply.paths.map { GitChangedPaths.paths(Set($0)) } ?? .all
+    let roleSignals = (reply.roles ?? []).map { Self.signal(forRole: $0, changedPaths: changedPaths) }
     let cursorLost =
       reply.after == nil || zip(cursor, reply.after ?? []).contains(where: { $1 < $0 })
     if reply.droppedDetail || cursorLost || (reply.changed && roleSignals.isEmpty) {
@@ -123,7 +126,9 @@ extension ServerGitService {
     return roleSignals
   }
 
-  private static func signal(forRole role: String) -> GitRepositoryWatchSignal {
+  private static func signal(
+    forRole role: String, changedPaths: GitChangedPaths
+  ) -> GitRepositoryWatchSignal {
     switch role {
     case "head": .headReplacement
     case "refs": .refsChanged
@@ -131,7 +136,7 @@ extension ServerGitService {
     case "config": .configChanged
     case "index": .indexReplacement
     case "stash": .stashRefChanged
-    case "workingTree": .worktreeContent(.changed)
+    case "workingTree": .worktreeContent(.changed, paths: changedPaths)
     default: .unknown
     }
   }

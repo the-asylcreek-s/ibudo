@@ -12,6 +12,8 @@ public struct GitRepositoryRefreshEffect: Sendable, Equatable, Hashable {
   public let triggers: Set<GitRepositoryRefreshTrigger>
   public let eventCount: Int
   public let requestCount: Int
+  /// The working tree files a watcher named. Read it through `diffContentPaths`.
+  public let changedPaths: GitChangedPaths
 
   public init(
     repositorySlices: Set<GitRepositoryRefreshSlice> = [],
@@ -22,7 +24,8 @@ public struct GitRepositoryRefreshEffect: Sendable, Equatable, Hashable {
     operationFamilies: Set<GitOperationFamily> = [],
     triggers: Set<GitRepositoryRefreshTrigger> = [],
     eventCount: Int = 0,
-    requestCount: Int = 0
+    requestCount: Int = 0,
+    changedPaths: GitChangedPaths = .all
   ) {
     self.repositorySlices = repositorySlices
     self.materializedSliceCandidates = materializedSliceCandidates
@@ -33,6 +36,19 @@ public struct GitRepositoryRefreshEffect: Sendable, Equatable, Hashable {
     self.triggers = triggers
     self.eventCount = eventCount
     self.requestCount = requestCount
+    self.changedPaths = changedPaths
+  }
+
+  /// The files whose diffs a refresh must re-read: only a watcher's named files are scoped. Polls,
+  /// manual and mutation refreshes, and context changes re-read everything.
+  public var diffContentPaths: GitChangedPaths {
+    triggers == [.watcher] ? changedPaths : .all
+  }
+
+  /// What this effect says about working tree files: an effect that does not refresh the working
+  /// tree changed none.
+  private var workingTreePaths: GitChangedPaths {
+    repositorySlices.contains(.workingTree) ? changedPaths : .paths([])
   }
 
   public func requestedSlices(
@@ -52,7 +68,8 @@ public struct GitRepositoryRefreshEffect: Sendable, Equatable, Hashable {
       operationFamilies: operationFamilies.union(other.operationFamilies),
       triggers: triggers.union(other.triggers),
       eventCount: eventCount + other.eventCount,
-      requestCount: requestCount + other.requestCount
+      requestCount: requestCount + other.requestCount,
+      changedPaths: workingTreePaths.union(other.workingTreePaths)
     )
   }
 }
@@ -60,7 +77,10 @@ public struct GitRepositoryRefreshEffect: Sendable, Equatable, Hashable {
 public enum GitRefreshRoutingPolicy {
   public static func effect(for signal: GitRepositoryWatchSignal) -> GitRepositoryRefreshEffect {
     switch signal {
-    case .worktreeContent, .indexReplacement:
+    case .worktreeContent(_, let paths):
+      watcherEffect(
+        repositorySlices: [.workingTree], invalidatesActiveDiffs: true, changedPaths: paths)
+    case .indexReplacement:
       watcherEffect(repositorySlices: [.workingTree], invalidatesActiveDiffs: true)
     case .headReplacement, .refsChanged:
       watcherEffect(
@@ -150,7 +170,8 @@ public enum GitRefreshRoutingPolicy {
     repositorySlices: Set<GitRepositoryRefreshSlice> = [],
     materializedSliceCandidates: Set<GitRepositoryRefreshSlice> = [],
     invalidatedSlices: Set<GitRepositoryRefreshSlice> = [],
-    invalidatesActiveDiffs: Bool = false
+    invalidatesActiveDiffs: Bool = false,
+    changedPaths: GitChangedPaths = .all
   ) -> GitRepositoryRefreshEffect {
     GitRepositoryRefreshEffect(
       repositorySlices: repositorySlices,
@@ -158,7 +179,8 @@ public enum GitRefreshRoutingPolicy {
       invalidatedSlices: invalidatedSlices,
       invalidatesActiveDiffs: invalidatesActiveDiffs,
       triggers: [.watcher],
-      eventCount: 1
+      eventCount: 1,
+      changedPaths: changedPaths
     )
   }
 }

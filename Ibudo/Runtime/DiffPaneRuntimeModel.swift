@@ -59,6 +59,8 @@ final class DiffPaneRuntimeModel: ObservableObject {
   var isApplyingAutomaticRefresh = false
   var deferredFileDiffPaths: Set<RepositoryRelativePath> = []
   var pendingAutomaticRefresh: DiffPaneAutomaticRefresh?
+  /// Set when a refresh that named its files was dropped or failed: the next one re-reads every file.
+  var unscopedNextRefresh = false
   var fileActivationTask: Task<Void, Never>?
   var fileActivationTaskID: UUID?
   private var pendingFileActivations: [String] = []

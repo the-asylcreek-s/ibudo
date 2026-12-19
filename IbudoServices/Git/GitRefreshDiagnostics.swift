@@ -428,7 +428,7 @@ public actor GitRefreshDiagnostics {
 
   private static func signalKind(_ signal: GitRepositoryWatchSignal) -> String {
     switch signal {
-    case .worktreeContent(let event): "worktree_\(event.rawValue)"
+    case .worktreeContent(let event, _): "worktree_\(event.rawValue)"
     case .indexReplacement: "index_replacement"
     case .headReplacement: "head_replacement"
     case .refsChanged: "refs_changed"

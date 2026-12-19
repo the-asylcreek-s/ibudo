@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -162,6 +163,9 @@ func TestRemoteGitWatchClassifiesTheHelpersPathsIntoRoles(t *testing.T) {
 	if !result.Changed || result.DroppedDetail || !slices.Equal(result.Roles, want) || !slices.Equal(result.After, []uint64{cursor + 5}) {
 		t.Fatalf("result %+v, want roles %v", result, want)
 	}
+	if wantPaths := []string{".github/ci.yml", "src/a.go"}; !slices.Equal(result.Paths, wantPaths) {
+		t.Fatalf("paths %v, want %v", result.Paths, wantPaths)
+	}
 	if calls := fake.callsFor(repo.Root); len(calls) != 2 || calls[1].after != cursor {
 		t.Fatalf("the poll continues from the baseline cursor: %+v", calls)
 	}
@@ -314,5 +318,42 @@ func TestRemoteGitWatchChangeInOneRootSurvivesTheOthersCancelledPoll(t *testing.
 	result := watchOnce(t, g, linked, baseline.After)
 	if !result.Changed || !slices.Equal(result.Roles, []string{"refs"}) || !slices.Equal(result.After, []uint64{1<<40 + 1, 2<<40 + 2}) {
 		t.Fatalf("result %+v: the quiet root keeps its cursor, the other's change is reported", result)
+	}
+}
+
+func TestRemoteGitWatchNamesOnlyWhatItCanName(t *testing.T) {
+	t.Parallel()
+	overCap := make([]string, 0, maxWatchPaths+1)
+	for i := range maxWatchPaths + 1 {
+		overCap = append(overCap, "dir/file"+strconv.Itoa(i))
+	}
+	tests := []struct {
+		name      string
+		answer    RemoteChanges
+		wantPaths []string
+		dropped   bool
+	}{
+		{"rename names both paths", RemoteChanges{Paths: []string{"old.go", "new.go"}}, []string{"new.go", "old.go"}, false},
+		{"duplicates are named once", RemoteChanges{Paths: []string{"a.go", "a.go"}}, []string{"a.go"}, false},
+		{"the root itself is anything", RemoteChanges{Paths: []string{"a.go", ""}}, nil, false},
+		{"over the cap is anything", RemoteChanges{Paths: overCap}, nil, false},
+		{"a rescan drops detail", RemoteChanges{Rescan: true}, nil, true},
+		{"git metadata alone names nothing", RemoteChanges{Paths: []string{".git/HEAD"}}, nil, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			g, repo, fake, _ := remoteFixture(t)
+			test.answer.After, test.answer.Changed, test.answer.Watching = 1<<40+2, true, true
+			fake.answers[repo.Root] = []RemoteChanges{{After: 1<<40 + 1, Watching: true}, test.answer}
+			baseline := watchOnce(t, g, repo, nil)
+			result := watchOnce(t, g, repo, baseline.After)
+			if !slices.Equal(result.Paths, test.wantPaths) || result.DroppedDetail != test.dropped {
+				t.Fatalf("paths %v dropped %v, want %v %v", result.Paths, result.DroppedDetail, test.wantPaths, test.dropped)
+			}
+			if test.name != "a rescan drops detail" && test.name != "git metadata alone names nothing" && !slices.Contains(result.Roles, "workingTree") {
+				t.Fatalf("workingTree must stay in the roles: %v", result.Roles)
+			}
+		})
 	}
 }
