@@ -68,18 +68,18 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(Set(watched), [root], "The helper follows the preview's folder.")
 
     let readsBefore = await ssh.fileRequests.filter { $0.hasPrefix("fs.read") }.count
-    await ssh.publishWatchChange(directories: ["sub"])
+    await ssh.publishWatchChange(paths: ["sub/notes.txt", "notes.txt.swp"])
     try await Task.sleep(for: .milliseconds(100))
     let readsAfterSubfolder = await ssh.fileRequests.filter { $0.hasPrefix("fs.read") }.count
-    XCTAssertEqual(readsAfterSubfolder, readsBefore, "A change below the folder is not the file.")
+    XCTAssertEqual(readsAfterSubfolder, readsBefore, "A change of another file is not the file.")
 
-    await ssh.publishWatchChange(directories: ["."])
+    await ssh.publishWatchChange(paths: ["notes.txt"])
     for _ in 0..<200 {
       if await ssh.fileRequests.filter({ $0.hasPrefix("fs.read") }).count > readsBefore { break }
       try await Task.sleep(for: .milliseconds(10))
     }
     let readsAfterFolder = await ssh.fileRequests.filter { $0.hasPrefix("fs.read") }.count
-    XCTAssertGreaterThan(readsAfterFolder, readsBefore, "A change of the file's folder reloads the preview.")
+    XCTAssertGreaterThan(readsAfterFolder, readsBefore, "A change of the file reloads the preview.")
   }
 
   func testForwardedFilesKeepTheTreeWhenFocusMovesBetweenAnSSHPaneAndItsPreview() async throws {

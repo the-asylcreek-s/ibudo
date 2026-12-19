@@ -138,6 +138,7 @@ actor OwnerPaneService: ServerServiceTransport {
   private(set) var watchedRoots: [String] = []
   private var watchPosition: UInt64 = 1
   private var watchChangedDirectories: [String] = []
+  private var watchChangedPaths: [String] = []
   private var fileSearchCWD = "/srv/app"
   private var capturedFileRoot: String?
   private var missingFilePath: String?
@@ -174,10 +175,12 @@ actor OwnerPaneService: ServerServiceTransport {
 
   func setIndexWatching(_ watching: Bool) { indexWatching = watching }
 
-  /// The next `ssh.files.watch` poll answers that these folders (relative to the root) changed.
-  func publishWatchChange(directories: [String]) {
+  /// The next `ssh.files.watch` poll answers that these folders (tree view) or these paths (paths view),
+  /// relative to the root, changed.
+  func publishWatchChange(directories: [String] = [], paths: [String] = []) {
     watchPosition += 1
     watchChangedDirectories = directories
+    watchChangedPaths = paths
   }
 
   /// The next `ssh.files.index.changes` answers a delta that adds and removes these files.
@@ -713,6 +716,12 @@ actor OwnerPaneService: ServerServiceTransport {
       try await Task.sleep(for: .milliseconds(5))
     }
     let changed = after != 0 && watchPosition > after
+    if payload["view"] as? String == "paths" {
+      return [
+        "after": watchPosition, "changed": changed, "watching": true,
+        "paths": changed ? watchChangedPaths : [String](),
+      ] as [String: Any]
+    }
     return [
       "after": watchPosition, "changed": changed, "watching": true,
       "directories": changed ? watchChangedDirectories : [String](),

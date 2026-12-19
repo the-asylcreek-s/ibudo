@@ -152,7 +152,7 @@ extension ServerSSHService {
             method: "ssh.files.index.changes", payload: route, identity: resource.owner,
             timeout: UnixServerServiceTransport.maxTimeout, returning: SSHFileIndexChanges.self
           ).value)
-      case .watch:
+      case .watch, .watchPaths:
         // Same long poll, same deadline: the helper's 20 s wait must end before the transport's.
         return .watched(
           try await client.execute(
@@ -208,6 +208,7 @@ private struct SSHFileIndexRoute: Encodable, Sendable {
   var indexGeneration: String?
   var cursor: UInt64?
   var after: UInt64?
+  var view: String?
 
   init(connectionID: String, generation: String, sessionID: String, request: SSHFileIndexRequest) {
     self.connectionID = connectionID
@@ -224,6 +225,9 @@ private struct SSHFileIndexRoute: Encodable, Sendable {
       self.cursor = cursor
     case .watch(_, let after):
       self.after = after
+    case .watchPaths(_, let after):
+      self.after = after
+      view = "paths"
     }
   }
 }

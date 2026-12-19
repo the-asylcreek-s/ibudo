@@ -110,7 +110,7 @@ struct SSHFilesWatchSourceTests {
     let found = await events(
       [
         .success(.init(after: 5)),
-        .success(.init(after: 6, changed: true, directories: [".", "sub"], invalidatedDirectories: ["sub"])),
+        .success(.init(after: 6, changed: true, paths: ["main.go", "sub/other.go"])),
       ], count: 1, watching: previewScope)
     #expect(found.map(\.kind) == [.directoryChanges])
     #expect(found.first?.changedPaths == ["/srv/app/src"])
@@ -118,11 +118,13 @@ struct SSHFilesWatchSourceTests {
   }
 
   @Test
-  func aChangeBelowThePreviewedFolderIsNotThePreviewedFile() async {
+  func onlyAChangeOfThePreviewedFileRereadsIt() async {
     let found = await events(
       [
-        .success(.init(after: 5)), .success(.init(after: 6, changed: true, directories: ["sub"])),
-        .success(.init(after: 7, changed: true, directories: ["."])),
+        .success(.init(after: 5)),
+        .success(.init(after: 6, changed: true, paths: ["sub/main.go"])),
+        .success(.init(after: 7, changed: true, paths: [".main.go.swp", "other.go"])),
+        .success(.init(after: 8, changed: true, paths: ["other.go", "main.go"])),
       ], count: 1, watching: previewScope)
     #expect(found.map(\.kind) == [.directoryChanges])
     #expect(found.first?.changedPaths == ["/srv/app/src"])

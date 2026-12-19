@@ -58,6 +58,40 @@ func TestSSHFilesWatchFollowsAFolderThroughTheHelper(t *testing.T) {
 	}
 }
 
+func TestSSHFilesWatchPathsViewReportsTheChangedFile(t *testing.T) {
+	t.Parallel()
+	h, _ := sshLinkHost(t, "")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(after uint64) (uint64, []string) {
+		t.Helper()
+		response := sshIndexCall(t, h, "ssh.files.watch", map[string]any{"root": root, "after": after, "view": "paths"})
+		var reply struct {
+			After uint64   `json:"after"`
+			Paths []string `json:"paths"`
+		}
+		if response.Error != nil || json.Unmarshal(response.Result, &reply) != nil {
+			t.Fatalf("watch %+v %s", response.Error, response.Result)
+		}
+		return reply.After, reply.Paths
+	}
+	cursor, _ := call(0)
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for deadline := time.Now().Add(30 * time.Second); !found && time.Now().Before(deadline); {
+		var paths []string
+		cursor, paths = call(cursor)
+		found = slices.Contains(paths, "main.go")
+	}
+	if !found {
+		t.Fatal("the written file never arrived as a path")
+	}
+}
+
 func TestSSHFilesWatchChecksTheConnectionBeforeTheHelper(t *testing.T) {
 	t.Parallel()
 	h, connection := sshLinkHost(t, "")
@@ -71,7 +105,8 @@ func TestSSHFilesWatchChecksTheConnectionBeforeTheHelper(t *testing.T) {
 		"no session":         {map[string]any{"root": root, "after": 0, "sessionID": ""}, "invalid_request"},
 		"no root":            {map[string]any{"root": "", "after": 0}, "invalid_request"},
 		"no cursor":          {map[string]any{"root": root}, "invalid_request"},
-		"an extra field":     {map[string]any{"root": root, "after": 0, "view": "paths"}, "invalid_request"},
+		"an unknown view":    {map[string]any{"root": root, "after": 0, "view": "everything"}, "invalid_request"},
+		"an extra field":     {map[string]any{"root": root, "after": 0, "extra": true}, "invalid_request"},
 		"unknown connection": {map[string]any{"root": root, "after": 0, "connectionID": "missing"}, "stale_generation"},
 	} {
 		if got := sshIndexCode(sshIndexCall(t, h, "ssh.files.watch", tc.fields)); got != tc.code {
