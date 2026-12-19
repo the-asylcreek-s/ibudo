@@ -2,7 +2,6 @@ import CryptoKit
 import Foundation
 import IbudoCore
 
-/// A refresh can cancel a request mid-tokenization; keeping finished results lets the retry reuse that work.
 /// Hash-keyed so lookups compare 32-byte digests instead of whole sources, and bounded by bytes
 /// because token arrays of large files dwarf any entry-count limit.
 struct NativeSyntaxRecentResults {
