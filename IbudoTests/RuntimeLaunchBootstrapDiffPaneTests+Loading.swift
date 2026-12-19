@@ -47,12 +47,16 @@ extension RuntimeLaunchBootstrapDiffPaneTests {
     )
     XCTAssertFalse(rendersAfterRequest.contains { $0.files[1].loadState == .loading })
 
+    let diffPaneUpdatesBeforeFile = try XCTUnwrap(
+      harness.sessionFactory.sessions.first?.diffPaneUpdates.count)
     harness.completeNextFile(with: harness.loadedFile(path: "Two.swift"))
     await harness.waitUntil {
       model.lastSafeDocument?.files[1].loadState == nil
         && harness.sessionFactory.sessions.first?.replacedFiles.last?.hunks?.first?
           .lines.first?.content == "loaded"
     }
+    XCTAssertEqual(
+      harness.sessionFactory.sessions.first?.diffPaneUpdates.count, diffPaneUpdatesBeforeFile)
     XCTAssertEqual(model.lastSafeDocument?.files[1].hunks?.first?.lines.first?.content, "loaded")
     XCTAssertEqual(model.lastSafeDocument?.files[1].fileID, "file-1-1")
     XCTAssertEqual(model.lastSafeDocument?.summary.additions, 2)
@@ -157,16 +161,16 @@ extension RuntimeLaunchBootstrapDiffPaneTests {
     }
     await harness.waitForFileAcquisitionCount(2)
     let session = try XCTUnwrap(harness.sessionFactory.sessions.first)
-    session.suspendNextDiffPaneUpdate()
+    session.suspendNextFileReplacement()
 
     harness.completeNextFile(with: harness.loadedFile(path: "One.swift"))
-    await session.waitUntilDiffPaneUpdateSuspends()
+    await session.waitUntilFileReplacementSuspends()
     harness.completeNextFile(with: harness.loadedFile(path: "Two.swift"))
     await harness.waitUntil {
       model.lastSafeDocument?.files.allSatisfy { $0.loadState == nil } == true
     }
     for _ in 0..<100 { await Task.yield() }
-    session.resumeDiffPaneUpdate()
+    session.resumeFileReplacement()
     for _ in 0..<100 { await Task.yield() }
 
     XCTAssertEqual(

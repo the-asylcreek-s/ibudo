@@ -17,7 +17,7 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
   /// Distinguishes results by the theme that coloured them.
   private var themeID = 0
   /// A refresh can cancel a request mid-tokenization; keeping finished results lets the retry reuse that work.
-  private var recent = RecentResults(capacity: 64)
+  private var recent = NativeSyntaxRecentResults()
   private var idleRelease: DispatchWorkItem?
   /// The engine holds tens of MB (JavaScriptCore heap, compiled Oniguruma regexes, loaded grammars),
   /// so it is dropped once highlighting goes quiet. With native Oniguruma a rebuild costs
@@ -62,9 +62,7 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
     if let maxLine, maxLine < 1 { return [] }
     let prefix = maxLine.flatMap { Self.leadingLines(of: source, count: $0) }
     let target = prefix ?? source
-    guard target.utf8.count <= 2 * 1_024 * 1_024,
-      !Self.hasOverlongLine(target, maxUTF16: 10_000)
-    else { return [] }
+    guard target.utf8.count <= 2 * 1_024 * 1_024 else { return [] }
     let cancelled = CancellationFlag()
     let timingRecorder = NativeSyntaxTimingRecorder.current
     let enqueued = ContinuousClock.now
@@ -77,7 +75,7 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
           var cached = false
           let result = Result { () throws -> [NativeSyntaxToken] in
             guard !cancelled.value else { throw CancellationError() }
-            let key = RecentResults.Key(language: language.lowercased(), themeID: themeID, source: source)
+            let key = NativeSyntaxRecentResults.Key(language: language.lowercased(), themeID: themeID, source: source)
             if let tokens = recent.tokens(for: key, maxLine: maxLine) {
               cached = true
               return tokens
@@ -127,29 +125,6 @@ private extension NativeSyntaxHighlighter {
     return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
   }
 
-  /// Scans line lengths without allocating a split array. A line's UTF-16 count never exceeds its
-  /// UTF-8 byte count, so only lines longer than `maxUTF16` bytes inspect UTF-16 length.
-  static func hasOverlongLine(_ source: String, maxUTF16: Int) -> Bool {
-    let utf8 = source.utf8
-    var lineStart = utf8.startIndex
-    var lineBytes = 0
-    var index = lineStart
-    while index < utf8.endIndex {
-      if utf8[index] == UInt8(ascii: "\n") {
-        if lineBytes > maxUTF16, source[lineStart..<index].utf16.count > maxUTF16 {
-          return true
-        }
-        index = utf8.index(after: index)
-        lineStart = index
-        lineBytes = 0
-        continue
-      }
-      lineBytes += 1
-      index = utf8.index(after: index)
-    }
-    return lineBytes > maxUTF16 && source[lineStart..<utf8.endIndex].utf16.count > maxUTF16
-  }
-
   /// The first `count` lines without their terminator, or nil when the source has no more lines than that.
   /// Tokenizing is forward-only, so a prefix yields the same tokens for the lines it keeps.
   static func leadingLines(of source: String, count: Int) -> String? {
@@ -164,63 +139,6 @@ private extension NativeSyntaxHighlighter {
       index = utf8.index(after: index)
     }
     return nil
-  }
-
-  /// Hash-keyed so lookups compare 32-byte digests instead of whole sources.
-  struct RecentResults {
-    struct Key: Hashable {
-      let language: String
-      let themeID: Int
-      let utf8Count: Int
-      let digest: SHA256Digest
-
-      init(language: String, themeID: Int, source: String) {
-        self.language = language
-        self.themeID = themeID
-        var source = source
-        utf8Count = source.utf8.count
-        digest = source.withUTF8 { SHA256.hash(data: UnsafeRawBufferPointer($0)) }
-      }
-    }
-
-    private struct Entry {
-      let tokens: [NativeSyntaxToken]
-      /// Lines tokenized, or nil when the whole source was.
-      let coveredLines: Int?
-    }
-
-    let capacity: Int
-    private var entries: [Key: Entry] = [:]
-    /// Least recently used first.
-    private var order: [Key] = []
-
-    init(capacity: Int) { self.capacity = capacity }
-
-    /// A full result satisfies any `maxLine`; a truncated one only requests up to the lines it covered.
-    mutating func tokens(for key: Key, maxLine: Int?) -> [NativeSyntaxToken]? {
-      guard let entry = entries[key] else { return nil }
-      if let covered = entry.coveredLines {
-        guard let maxLine, maxLine <= covered else { return nil }
-      }
-      touch(key)
-      return entry.tokens
-    }
-
-    mutating func insert(_ tokens: [NativeSyntaxToken], for key: Key, coveredLines: Int?) {
-      entries[key] = Entry(tokens: tokens, coveredLines: coveredLines)
-      touch(key)
-      if order.count > capacity { entries[order.removeFirst()] = nil }
-    }
-
-    mutating func removeAll() {
-      entries.removeAll()
-      order.removeAll()
-    }
-
-    private mutating func touch(_ key: Key) {
-      if let index = order.firstIndex(of: key) { order.remove(at: index) }
-      order.append(key)
-    }
   }
 
   /// Runs on `queue`.

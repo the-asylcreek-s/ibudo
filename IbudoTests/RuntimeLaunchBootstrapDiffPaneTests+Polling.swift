@@ -31,12 +31,12 @@ extension RuntimeLaunchBootstrapDiffPaneTests {
     for _ in 0..<100 { await Task.yield() }
     XCTAssertEqual(harness.acquisitionRequests.count, 1, "Polling must wait for active file work")
     guard harness.acquisitionRequests.count == 1 else { return }
-    session.suspendNextDiffPaneUpdate()
+    session.suspendNextFileReplacement()
     harness.completeNextFile(with: harness.loadedFile(path: "One.swift"))
-    await session.waitUntilDiffPaneUpdateSuspends()
+    await session.waitUntilFileReplacementSuspends()
     // A deferred delivery must survive a second poll too.
     try poll()
-    session.resumeDiffPaneUpdate()
+    session.resumeFileReplacement()
     await harness.waitUntil { session.replacedFiles.count == 1 }
     await harness.waitForAcquisitionCount(2)
     harness.completeNext(with: harness.snapshot(generation: 1, paths: ["One.swift"], loadState: .unloaded))
