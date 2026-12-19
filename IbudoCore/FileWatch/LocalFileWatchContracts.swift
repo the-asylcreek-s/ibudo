@@ -79,9 +79,6 @@ public struct LocalFilePreviewWatchScope: Sendable, Codable, Equatable, Hashable
     context: FilePreviewPaneContext,
     recoveryRootPath: String
   ) throws {
-    guard context.location.local != nil else {
-      throw LocalFileWatchValidationError.outsideRoot
-    }
     let normalizedRecoveryRoot = try LocalFileWatchPathPolicy.validateLocalAbsolutePath(
       recoveryRootPath)
     guard
@@ -363,6 +360,18 @@ enum LocalFileWatchPathPolicy {
     }
 
     return "/" + components.dropLast().joined(separator: "/")
+  }
+}
+
+extension FilePreviewLocation {
+  /// Local previews watch their workspace root; remote previews watch only the file's directory.
+  public var previewWatchRootPath: String {
+    switch self {
+    case .local(let location):
+      location.rootPath ?? LocalFileWatchPathPolicy.parentPath(of: location.path)
+    case .remote(let location):
+      LocalFileWatchPathPolicy.parentPath(of: location.path)
+    }
   }
 }
 

@@ -85,7 +85,45 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(viewerRequests, 0)
   }
 
-  func testOwnerPreviewWatchReloadsFileAndStopsWhenFocusMoves() async throws {
+  func testOwnerPreviewWatchKeepsReloadingWhileFocusMovesAndStopsWhenAnotherTabIsSelected() async throws {
+    let path = "/repo/watch.txt"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),
+        .mutation("preview"),
+      ],
+      files: [path: "before"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer bytes"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    await owner.notifyFileChange()
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Could not open the owner preview") }
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    let preview = try await openedPreview(in: store)
+    func text() -> String? {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    let watching = try await owner.waitForRequests(["files.watch"])
+    XCTAssertTrue(watching)
+
+    _ = graph.claimFocus("other-terminal", in: tabID)
+    let tab = try XCTUnwrap(store.selectedTab)
+    XCTAssertTrue(tab.isPaneVisible(preview.id) && tab.isPaneVisible("other-terminal"))
+    await owner.changeFile(path, to: "changed beside the focused terminal")
+    try await waitForFiles { text() == "changed beside the focused terminal" }
+
+    guard case .created = store.createTab() else { return XCTFail("Could not create another tab") }
+    graph.files.reconcile()
+    let cancelled = try await owner.waitForWatchCancellation()
+    XCTAssertTrue(cancelled)
+  }
+
+  func testOwnerPreviewWatchReloadsFileAndStopsWhenAnotherContentIsSelectedInItsSlot() async throws {
     let path = "/repo/watch.txt"
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("preview")],

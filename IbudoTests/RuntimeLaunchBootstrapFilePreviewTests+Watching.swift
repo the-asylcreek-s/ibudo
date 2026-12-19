@@ -12,7 +12,7 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapFilePreviewTests {
-  func testPreviewWatcherStartsAfterFocusedPreviewRefreshAndStopsWhenFocusLeaves()
+  func testPreviewWatcherStartsAfterVisiblePreviewRefreshAndStopsWhenAnotherContentIsSelectedInItsSlot()
     async throws
   {
     let directory = try runtimeTemporaryDirectory()
@@ -97,6 +97,76 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
 
     let stopped = await watcher.waitForStoppedCount(1)
     XCTAssertEqual(stopped.count, 1)
+  }
+
+  func testVisiblePreviewKeepsItsWatcherWhenFocusMovesAndLosesItWhenMaximizeHidesIt() async throws {
+    let fixture = try await PreviewBesideTerminalFixture.make()
+    defer { fixture.cleanUp() }
+    let runtime = fixture.runtime
+    let watcher = fixture.watcher
+    let started = await watcher.startedScopes()
+    XCTAssertEqual(started.count, 1)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.focus",
+          payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string(fixture.terminalPaneID.rawValue)]
+        ),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    )
+    await runtime.reconcileFileWatchSubscriptions()
+    let stoppedAfterFocus = await watcher.stoppedScopes()
+    let startedAfterFocus = await watcher.startedScopes()
+    XCTAssertEqual(stoppedAfterFocus, [], "A preview beside the focused terminal stays watched.")
+    XCTAssertEqual(startedAfterFocus, started)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.toggle_maximize",
+          payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string(fixture.terminalPaneID.rawValue)]
+        ),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.toggle_maximize"))
+    )
+    let stoppedByMaximize = await watcher.waitForStoppedCount(1)
+    XCTAssertEqual(stoppedByMaximize, started)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.toggle_maximize",
+          payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string(fixture.terminalPaneID.rawValue)]
+        ),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.toggle_maximize"))
+    )
+    // The app's post-dispatch hook schedules this for every action in RuntimePersistenceReconciliationPolicy;
+    // a direct dispatch does not run the hook.
+    XCTAssertTrue(RuntimePersistenceReconciliationPolicy.contains("pane.toggle_maximize"))
+    runtime.scheduleFilePreviewRuntimeReconcile()
+    let restarted = await watcher.waitForStartedCount(2)
+    XCTAssertEqual(restarted.count, 2, "Un-maximizing shows the preview again, so it is watched again.")
+  }
+
+  func testClosingTheVisiblePreviewWhileAnotherPaneHasFocusStopsItsWatcher() async throws {
+    let fixture = try await PreviewBesideTerminalFixture.make()
+    defer { fixture.cleanUp() }
+    let runtime = fixture.runtime
+    let started = await fixture.watcher.startedScopes()
+    XCTAssertEqual(started.count, 1)
+
+    // The session stream applies a close like this and then schedules the reconcile (`didChangePanes`).
+    runtime.workspaceTabStore.closePaneContent(fixture.previewPane.id, in: "tab-1")
+    runtime.scheduleFilePreviewRuntimeReconcile()
+
+    let stopped = await fixture.watcher.waitForStoppedCount(1)
+    XCTAssertEqual(stopped, started)
   }
 
   func testPreviewOnlyReconcileDrainsQueuedFocusChangeBeforeStartingWatcher() async throws {
@@ -212,7 +282,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     XCTAssertEqual(startedScopes.count, startedBeforeHeldRefresh)
   }
 
-  func testDirectPaneFocusAwayFromPreviewStopsWatcherWithoutManualReconcile() async throws {
+  func testSelectingAnotherContentInThePreviewSlotStopsWatcherWithoutManualReconcile() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("watch-preview.txt")
@@ -261,7 +331,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     XCTAssertEqual(stopped.count, 1)
   }
 
-  func testDirectPaneFocusToExistingPreviewStartsWatcherWithoutManualReconcile() async throws {
+  func testSelectingThePreviewInItsSlotStartsWatcherWithoutManualReconcile() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("watch-preview.txt")
@@ -470,6 +540,66 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
 
 }
 
+/// A runtime whose file preview sits in its own slot beside the terminal, so both are visible.
+@MainActor
+private struct PreviewBesideTerminalFixture {
+  let runtime: IbudoRuntime
+  let watcher: PreviewRuntimeFileWatchStarter
+  let previewPane: PaneContentRecord
+  /// The terminal beside the preview, in a slot of its own.
+  let terminalPaneID: PaneContentID
+  let directory: URL
+  let projection: WorkspaceTabActionContextProjection
+
+  static func make() async throws -> PreviewBesideTerminalFixture {
+    let directory = try runtimeTemporaryDirectory()
+    let fileURL = directory.appendingPathComponent("watch-preview.txt")
+    try "Preview".write(to: fileURL, atomically: true, encoding: .utf8)
+    let order = PreviewRuntimeFileWatchOrderRecorder()
+    let loader = OrderedFilePreviewLoader(order: order)
+    let watcher = PreviewRuntimeFileWatchStarter(order: order)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      localFilePreviewLoader: { request in await loader.load(request) },
+      localFileWatchStarter: { scope in await watcher.start(scope) }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(
+        renderFilePreview: runtime.filePreviewPaneContentRenderer()
+      )
+    )
+    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let opened = try await runtime.dispatchPreviewOpen(
+      ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    XCTAssertEqual(opened, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
+    let previewPane = try await waitForPreviewPane(in: runtime)
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let terminalPaneID = try XCTUnwrap(
+      runtime.workspaceTabStore.splitTestPane(from: previewPane.id, surface: surface))
+    await runtime.reconcileFilePreviewRuntimes()
+    await runtime.reconcileFileWatchSubscriptions()
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    XCTAssertTrue(tab.isPaneVisible(terminalPaneID) && tab.isPaneVisible(previewPane.id))
+    _ = await watcher.waitForStartedCount(1)
+    return PreviewBesideTerminalFixture(
+      runtime: runtime, watcher: watcher, previewPane: previewPane, terminalPaneID: terminalPaneID,
+      directory: directory, projection: projection)
+  }
+
+  func cleanUp() {
+    try? FileManager.default.removeItem(at: directory)
+  }
+}
+
 @MainActor
 private func waitForPreviewPane(in runtime: IbudoRuntime) async throws -> PaneContentRecord {
   for _ in 0..<50 {
@@ -612,6 +742,10 @@ private actor PreviewRuntimeFileWatchStarter {
       try? await Task.sleep(nanoseconds: 10_000_000)
     }
     return stopped
+  }
+
+  func stoppedScopes() -> [LocalFileWatchScope] {
+    stopped
   }
 
   private func stop(_ scope: LocalFileWatchScope) {

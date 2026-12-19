@@ -139,12 +139,11 @@ struct RemoteFilePreviewContractSwiftPMTests {
     }
   }
 
-  @Test func remotePreviewCannotBecomeLocalWatchScope() throws {
-    #expect(throws: LocalFileWatchValidationError.self) {
-      try LocalFilePreviewWatchScope(
-        workspaceID: "w", workspaceTabID: "t", paneID: "p",
-        context: FilePreviewPaneContext(location: .remote(try remote())),
-        recoveryRootPath: "/project")
-    }
+  @Test func remotePreviewCanBecomeWatchScope() throws {
+    let scope = try LocalFilePreviewWatchScope(
+      workspaceID: "w", workspaceTabID: "t", paneID: "p",
+      context: FilePreviewPaneContext(location: .remote(try remote())),
+      recoveryRootPath: "/project")
+    #expect(scope.context.location.remote != nil)
   }
 }

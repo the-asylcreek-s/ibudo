@@ -45,6 +45,43 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertNil(graph.files.previews.model(for: paneID))
   }
 
+  func testVisibleSSHPreviewIsWatchedThroughTheOwnerWhateverHasFocus() async throws {
+    let root = "/repo"
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, otherSplit: true, previewRoot: root)
+    await ssh.allowCapturedFileReads(root: root)
+    let (_, graph) = try await makeRuntime(
+      owner: owner,
+      methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods)
+        .union(ForwardedFilesRuntime.sshTreeWatchMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let paneID: PaneContentID = "ssh-preview"
+    try await waitForFiles {
+      guard case .text = graph.files.previews.model(for: paneID)?.content else { return false }
+      return true
+    }
+    _ = graph.claimFocus("other-terminal", in: tabID)
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    XCTAssertTrue(tab.isPaneVisible(paneID) && tab.focusState.selectedPaneContentID != paneID)
+    graph.files.reconcile()
+    for _ in 0..<200 where await ssh.watchedRoots.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    let watched = await ssh.watchedRoots
+    XCTAssertEqual(Set(watched), [root], "The helper follows the preview's folder.")
+
+    let readsBefore = await ssh.fileRequests.filter { $0.hasPrefix("fs.read") }.count
+    await ssh.publishWatchChange(directories: ["sub"])
+    try await Task.sleep(for: .milliseconds(100))
+    let readsAfterSubfolder = await ssh.fileRequests.filter { $0.hasPrefix("fs.read") }.count
+    XCTAssertEqual(readsAfterSubfolder, readsBefore, "A change below the folder is not the file.")
+
+    await ssh.publishWatchChange(directories: ["."])
+    for _ in 0..<200 {
+      if await ssh.fileRequests.filter({ $0.hasPrefix("fs.read") }).count > readsBefore { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let readsAfterFolder = await ssh.fileRequests.filter { $0.hasPrefix("fs.read") }.count
+    XCTAssertGreaterThan(readsAfterFolder, readsBefore, "A change of the file's folder reloads the preview.")
+  }
+
   func testForwardedFilesKeepTheTreeWhenFocusMovesBetweenAnSSHPaneAndItsPreview() async throws {
     let root = "/repo"
     let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, previewRoot: root)
