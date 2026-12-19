@@ -24,6 +24,8 @@ struct GitPanelNativeDiffList: View {
 
   private struct LoadIdentity: Equatable {
     let revision: GitSidebarDiffRevision?
+    /// A refresh keeps the revision's generation; the log is what tells an open diff to re-read.
+    let contentVersion: Int?
     let isActive: Bool
   }
 
@@ -82,7 +84,7 @@ struct GitPanelNativeDiffList: View {
       .onGeometryChange(for: Bool.self) { $0.size.width >= Self.fileTreeMinimumWidth } action: { fitsFileTree = $0 }
     }
     .task(id: LoadIdentity(revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil,
-      isActive: isActive)) {
+      contentVersion: isActive ? context?.contentChanges?.version : nil, isActive: isActive)) {
       guard isActive else { return }
       await preview.reload(context: context, provider: provider,
         selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : nil,

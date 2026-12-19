@@ -153,7 +153,10 @@ enum ActivityLaunchRecorder {
       forwardedGraph = graph
     }
     func attributed(_ draft: ActivityEventDraft) -> ActivityEventDraft {
-      forwardedGraph.map { draft.withHostAlias($0.serverName) } ?? draft
+      guard let forwardedGraph else { return draft }
+      var attributed = draft
+      attributed.context.hostAlias = forwardedGraph.serverName
+      return attributed
     }
     if let draft = ComposerActionReporting.activity(
       result, request: request, context: context, trace: traceContext)
@@ -378,22 +381,5 @@ enum SSHActivityContextPrivacy {
       scopeType: context.scopeType,
       scopeID: context.scopeID
     )
-  }
-}
-
-extension ActivityEventDraft {
-  fileprivate func withHostAlias(_ hostAlias: String) -> ActivityEventDraft {
-    ActivityEventDraft(
-      id: id, occurredAt: occurredAt, category: category, eventType: eventType, severity: severity,
-      status: status, summary: summary, message: message, actionID: actionID,
-      diagnosticCode: diagnosticCode, recovery: recovery, durationMS: durationMS,
-      attentionState: attentionState,
-      context: ActivityEventContext(
-        workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
-        paneID: context.paneID, paneIndexAtCreation: context.paneIndexAtCreation,
-        paneKind: context.paneKind, paneTitle: context.paneTitle, cwd: context.cwd,
-        repoPath: context.repoPath, hostAlias: hostAlias, remoteContext: context.remoteContext,
-        scopeType: context.scopeType, scopeID: context.scopeID),
-      metadata: metadata, traceID: traceID, spanID: spanID)
   }
 }

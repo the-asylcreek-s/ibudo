@@ -66,7 +66,7 @@ public struct ActivityEventContext: Equatable, Sendable {
   public let paneTitle: String?
   public let cwd: String?
   public let repoPath: String?
-  public let hostAlias: String?
+  public var hostAlias: String?
   public let remoteContext: String?
   public let scopeType: ActivityEventScopeType?
   public let scopeID: String?
@@ -114,7 +114,7 @@ public struct ActivityEventDraft: Equatable, Sendable {
   public let recovery: RecoveryKind?
   public let durationMS: Int?
   public let attentionState: ActivityAttentionState
-  public let context: ActivityEventContext
+  public var context: ActivityEventContext
   public let metadata: [String: ActivityMetadataValue]
   public let traceID: String?
   public let spanID: String?

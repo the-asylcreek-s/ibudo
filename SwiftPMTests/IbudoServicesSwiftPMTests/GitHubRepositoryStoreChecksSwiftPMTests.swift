@@ -151,6 +151,63 @@ import Testing
     #expect(await checked.ids.count == reads + 1)
   }
 
+  @Test
+  func checksSurviveAStaleHeadLeavingTheHeldSet() async throws {
+    let binding = try binding(generation: 1)
+    let stale = try summary(1, repository: binding.repositoryID, head: "a")
+    let pushed = try summary(1, repository: binding.repositoryID, head: "c")
+    let current = ListBox([stale])
+    let checked = PullRequestCheckRecorder(head: "c")
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout },
+        current: { _ in await current.rows.first }, list: { _ in [pushed] },
+        checks: { try await checked.read($0) }))
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+    let held = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(held.checks[pushed.id]?.value?.headObjectID == pushed.headObjectID)
+
+    await current.set([pushed])
+    #expect(await store.refreshCurrent(binding: binding, query: query))
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.checks[pushed.id]?.value?.headObjectID == pushed.headObjectID)
+  }
+
+  @Test
+  func onlyAPullRequestCreatedAfterTheFirstLoadAwaitsChecks() async throws {
+    let binding = try binding(generation: 1)
+    let first = try summary(1, repository: binding.repositoryID, head: "b")
+    let created = try summary(2, repository: binding.repositoryID, head: "d")
+    let list = ListBox([first])
+    let firstChecks = PullRequestCheckRecorder(head: "b", counts: try GitHubCheckCounts())
+    let createdChecks = PullRequestCheckRecorder(head: "d", counts: try GitHubCheckCounts())
+    let clock = TestClock()
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in await list.rows },
+        checks: { id in
+          id == created.id ? try await createdChecks.read(id) : try await firstChecks.read(id)
+        }),
+      now: { clock.now })
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+    let loaded = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(loaded.awaitingCheckIDs(now: clock.now).isEmpty)
+
+    await list.set([first, created])
+    let selection = GitHubPullRequestListSelection(filter: .open)
+    let listQuery = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, selection: selection, generation: 1)
+    _ = await store.refreshList(binding: binding, query: listQuery)
+    _ = await store.refreshUnsettledChecks(binding: binding, selection: selection)
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.awaitingCheckIDs(now: clock.now) == [created.id])
+  }
+
   private func binding(generation: Int) throws -> GitHubRepositoryBinding {
     try GitHubRepositoryBinding(
       localRepositoryID: GitRepositoryID(root: "/tmp/local-repo"),
@@ -197,8 +254,6 @@ private actor PullRequestCheckRecorder {
     self.head = try! GitObjectID(String(repeating: head, count: 40))
     self.counts = counts
   }
-
-  func returning(_ counts: GitHubCheckCounts) { self.counts = counts }
 
   func read(_ id: GitHubPullRequestID) throws -> GitHubCheckSummary {
     ids.append(id)
