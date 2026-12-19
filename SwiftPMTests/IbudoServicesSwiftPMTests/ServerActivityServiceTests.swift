@@ -124,10 +124,10 @@ struct ServerActivityServiceTests {
     #expect(await transport.offsets == [0])
     #expect(await transport.waitDomains == [["activity"]])
 
-    // A wait that times out reads again, so events the owner does not announce still arrive.
+    // A wait that times out parks again instead of rereading history.
     await transport.expireWaits()
     await transport.waitForChangesWaiter()
-    #expect(await transport.offsets == [0, 0])
+    #expect(await transport.offsets == [0])
     #expect(await snapshots.values.count == 1)
 
     await transport.replace([.init(id: "new", second: 2), .init(id: "old", second: 1)])
@@ -142,7 +142,7 @@ struct ServerActivityServiceTests {
     #expect(values.map { $0.map(\.draft.id) } == [["old"], ["new", "old"], ["new"]])
     #expect(values.last?.first?.draft.summary == "Completed")
     #expect(values.last?.first?.draft.status == .failed)
-    #expect(await transport.offsets == [0, 0, 0, 0])
+    #expect(await transport.offsets == [0, 0, 0])
     task.cancel()
     await expectCancellation(task)
   }
@@ -534,7 +534,7 @@ struct ProgramStatusAcknowledgementTests {
 
   @Test
   func sendsEachPaneWithItsThroughTimestamp() async throws {
-    let transport = AcknowledgementTransport(advertises: true)
+    let transport = AcknowledgementTransport()
     let service = ServerActivityService(client: ServerServiceClient(transport: transport))
 
     try await service.acknowledgeProgramStatus([("p1", 100), ("p2", 7)])
@@ -546,22 +546,10 @@ struct ProgramStatusAcknowledgementTests {
     #expect(body.panes.map(\.throughUpdatedAt) == [100, 7])
   }
 
-  @Test
-  func staysSilentWhenTheOwnerDoesNotAdvertiseTheMethod() async throws {
-    let transport = AcknowledgementTransport(advertises: false)
-    let service = ServerActivityService(client: ServerServiceClient(transport: transport))
-
-    try await service.acknowledgeProgramStatus([("p1", 100)])
-
-    #expect(await transport.acknowledgements.isEmpty)
-  }
 }
 
 private actor AcknowledgementTransport: ServerServiceTransport {
-  private let advertises: Bool
   private(set) var acknowledgements: [Data] = []
-
-  init(advertises: Bool) { self.advertises = advertises }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let envelope = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
@@ -572,7 +560,7 @@ private actor AcknowledgementTransport: ServerServiceTransport {
     case "server.info":
       result = [
         "hostname": "host", "home": "/home", "os": "darwin",
-        "methods": advertises ? ["terminal.acknowledge_program_status"] : [],
+        "methods": ["terminal.acknowledge_program_status"],
       ]
     case "terminal.acknowledge_program_status":
       acknowledgements.append(
