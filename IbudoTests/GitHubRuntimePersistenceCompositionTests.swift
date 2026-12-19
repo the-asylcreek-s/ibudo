@@ -56,7 +56,9 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let binding = try GitHubRepositoryBinding(
       localRepositoryID: checkout, repositoryID: repository, contextGeneration: 7)
     let pending = try GitHubCheckSummary(counts: GitHubCheckCounts(pending: 1))
-    let passing = try GitHubCheckSummary(counts: GitHubCheckCounts(pass: 1))
+    let passing = try GitHubCheckSummary(
+      counts: GitHubCheckCounts(pass: 1),
+      headObjectID: GitObjectID(String(repeating: "a", count: 40)))
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     let runner = GitHubProductionMergeRunner(

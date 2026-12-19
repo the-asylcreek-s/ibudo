@@ -82,10 +82,43 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(listReads, 1)
   }
 
+  func testReopeningAListWithPendingChecksRereadsThemOnce() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let checkProbe = GitHubCheckReadProbe(counts: try GitHubCheckCounts(pending: 1))
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      checkProbe: checkProbe)
+
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(1)
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(2)
+
+    let listReads = await fixture.listProbe.readCount()
+    XCTAssertEqual(listReads, 1)
+  }
+
+  func testReopeningAListWithSettledChecksReadsNoChecks() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let checkProbe = GitHubCheckReadProbe()
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      checkProbe: checkProbe)
+
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(1)
+    _ = await fixture.open()
+    for _ in 0..<50 { await Task.yield() }
+
+    let reads = await checkProbe.snapshot().count
+    XCTAssertEqual(reads, 1)
+  }
+
   private func makeLoadOnOpenFixture(
     savedBinding: Bool, cached: GitHubCachedProjection<[GitHubPullRequestSummary]>?,
     freshList: [GitHubPullRequestSummary], suspendsList: Bool = false,
-    resolveError: GitHubServiceError? = nil, listError: GitHubServiceError? = nil
+    resolveError: GitHubServiceError? = nil, listError: GitHubServiceError? = nil,
+    checkProbe: GitHubCheckReadProbe? = nil
   ) async throws -> LoadOnOpenFixture {
     let directory = try runtimeTemporaryDirectory()
     addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -118,7 +151,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
           let rows = await listProbe.read(query)
           if let listError { throw listError }
           return rows
-        }),
+        },
+        checks: GitHubCheckReadProbe.reader(checkProbe)),
       persistence: persistence)
     let operations = GitHubOperationCoordinator(
       loadUnresolved: persistence.loadUnresolved, saveUnresolved: persistence.saveUnresolved,
@@ -155,7 +189,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     return LoadOnOpenFixture(
       coordinator: coordinator, store: store, listProbe: listProbe, targetID: targetID,
       localRepositoryID: context.repositoryID, repositoryID: repositoryID,
-      resolveProbe: resolveProbe)
+      resolveProbe: resolveProbe, checkProbe: checkProbe)
   }
 }
 
@@ -168,12 +202,26 @@ struct LoadOnOpenFixture {
   let localRepositoryID: GitRepositoryID
   let repositoryID: GitHubRepositoryID
   let resolveProbe: GitHubNetworkReadProbe
+  let checkProbe: GitHubCheckReadProbe?
 
   /// The panel's load-on-open request: re-select the list that is already shown.
   func open() async -> GitActionResult {
     await coordinator.selectPullRequestList(
       targetID: targetID, filter: GitHubPullRequestListSelection.initial.filter,
       showsCurrentBranch: false)
+  }
+
+  func waitForCheckReads(
+    _ count: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while await checkProbe?.snapshot().count ?? 0 < count {
+      guard ContinuousClock.now < deadline else {
+        XCTFail("Timed out waiting for \(count) check reads", file: file, line: line)
+        throw GitTestWaitTimeout(description: "Timed out waiting for check reads")
+      }
+      try await Task.sleep(for: .milliseconds(5))
+    }
   }
 
   func waitForAcceptedList(file: StaticString = #filePath, line: UInt = #line) async throws {

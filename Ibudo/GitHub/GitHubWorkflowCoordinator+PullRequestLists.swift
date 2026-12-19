@@ -160,6 +160,8 @@ extension GitHubWorkflowCoordinator {
       if list?.value != nil || list?.lastError != nil,
         await listWasStartedWithinCacheTTL(selection, in: target.localRepositoryID)
       {
+        refreshUnsettledChecksInBackground(
+          targetID: targetID, binding: binding, selection: selection)
         return .succeeded
       }
     }
@@ -170,6 +172,9 @@ extension GitHubWorkflowCoordinator {
     case .fresh:
       if selectionChanged {
         refreshPullRequestChecksInBackground(
+          targetID: targetID, binding: binding, selection: selection)
+      } else {
+        refreshUnsettledChecksInBackground(
           targetID: targetID, binding: binding, selection: selection)
       }
       return .succeeded
@@ -241,6 +246,22 @@ extension GitHubWorkflowCoordinator {
       await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
         _ = try? await self.trackedRead {
           await self.repositoryStore.refreshOpenChecks(
+            binding: binding, selection: selection)
+        }
+        await self.reproject(targetID: targetID)
+      }
+    }
+  }
+
+  private func refreshUnsettledChecksInBackground(
+    targetID: String, binding: GitHubRepositoryBinding,
+    selection: GitHubPullRequestListSelection
+  ) {
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
+        _ = try? await self.trackedRead {
+          await self.repositoryStore.refreshUnsettledChecks(
             binding: binding, selection: selection)
         }
         await self.reproject(targetID: targetID)

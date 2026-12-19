@@ -37,8 +37,8 @@ public actor GitAuthorAvatarService {
   public func images(
     repository: GitRepositoryID, sources: [GitAuthorAvatarSource],
     backend: GitHubRemoteBackend? = nil
-  ) async -> [GitAuthorAvatarSource: Data] {
-    guard !Task.isCancelled else { return [:] }
+  ) async -> GitAuthorAvatarResult {
+    guard !Task.isCancelled else { return .empty }
     pruneCaches()
     // Each caller owns its cancellation and the transport used for cache misses.
     let result = await GitHubEnvironmentScope.withRepository(
@@ -52,16 +52,25 @@ public actor GitAuthorAvatarService {
 
   private func loadImages(
     repository: GitRepositoryID, sources: [GitAuthorAvatarSource]
-  ) async -> [GitAuthorAvatarSource: Data] {
+  ) async -> GitAuthorAvatarResult {
     var urls: [GitAuthorAvatarSource: URL] = [:]
     var hosts: [URL: String] = [:]
+    var retryable = Set<GitAuthorAvatarSource>()
     let commitSources = sources.filter {
       if case .commit(let oid, _) = $0 { return (try? GitObjectID(oid)) != nil }
       return false
     }
-    if !commitSources.isEmpty, let hosted = await hostedRepository(repository) {
-      urls = await commitURLs(repository: hosted, sources: commitSources)
-      for url in urls.values { hosts[url] = hosted.host }
+    if !commitSources.isEmpty {
+      do {
+        if let hosted = try await hostedRepository(repository) {
+          let resolved = await commitURLs(repository: hosted, sources: commitSources)
+          urls = resolved.urls
+          retryable.formUnion(resolved.retryable)
+          for url in urls.values { hosts[url] = hosted.host }
+        }
+      } catch {
+        retryable.formUnion(commitSources)
+      }
     }
     for source in sources {
       if case .image(let host, let url) = source, GitHubAvatarURL.isAllowed(url, host: host) {
@@ -73,7 +82,7 @@ public actor GitAuthorAvatarService {
     let forwarded = GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub
     let missing = hosts.filter { imageData[$0.key] == nil }.map { ($0.key, $0.value) }
     for start in stride(from: 0, to: missing.count, by: 4) {
-      guard !Task.isCancelled else { return [:] }
+      guard !Task.isCancelled else { return .empty }
       let loaded = await withTaskGroup(of: (URL, Data?).self) { group in
         for (url, host) in missing[start..<min(start + 4, missing.count)] {
           group.addTask { [executor] in
@@ -94,28 +103,48 @@ public actor GitAuthorAvatarService {
         for await (url, data) in group { result[url] = data }
         return result
       }
-      guard !Task.isCancelled else { return [:] }
+      guard !Task.isCancelled else { return .empty }
       for (url, data) in loaded { imageData[url] = Entry(data) }
     }
-    guard !Task.isCancelled else { return [:] }
-    return urls.reduce(into: [:]) { result, entry in
-      result[entry.key] = imageData[entry.value]?.value
+    guard !Task.isCancelled else { return .empty }
+    var images: [GitAuthorAvatarSource: Data] = [:]
+    for (source, url) in urls {
+      if let data = imageData[url]?.value {
+        images[source] = data
+      } else {
+        retryable.insert(source)
+      }
     }
+    return GitAuthorAvatarResult(images: images, retryable: retryable)
   }
 
-  private func hostedRepository(_ repository: GitRepositoryID) async -> GitHubRepositoryID? {
+  /// `nil` when the repository is definitely not on a supported host; throws when it could not be
+  /// resolved for a reason that may pass.
+  private func hostedRepository(_ repository: GitRepositoryID) async throws -> GitHubRepositoryID? {
     if let cached = repositories[repository] { return cached.value }
-    guard let resolved = try? await service.resolveRepository(at: repository.root),
-      !Task.isCancelled
-    else { return nil }
+    let resolved: GitHubResolvedRepository
+    do { resolved = try await service.resolveRepository(at: repository.root) } catch {
+      if Self.isTransient(error) { throw error }
+      return nil
+    }
+    guard !Task.isCancelled else { return nil }
     // This binding is endpoint-specific and short-lived so remote changes are rediscovered.
     repositories[repository] = Entry(resolved.id, lifetime: 30)
     return resolved.id
   }
 
+  private static func isTransient(_ error: Error) -> Bool {
+    guard let error = error as? GitHubServiceError else { return !(error is CancellationError) }
+    switch error {
+    case .timeout, .commandFailed, .authenticationRequired, .environmentUnavailable: return true
+    default: return false
+    }
+  }
+
   private func commitURLs(
     repository: GitHubRepositoryID, sources: [GitAuthorAvatarSource]
-  ) async -> [GitAuthorAvatarSource: URL] {
+  ) async -> (urls: [GitAuthorAvatarSource: URL], retryable: Set<GitAuthorAvatarSource>) {
+    var failedOIDs = Set<String>()
     var missing: [String] = []
     for source in sources {
       guard case .commit(let oid, let email) = source else { continue }
@@ -127,16 +156,18 @@ public actor GitAuthorAvatarService {
       }
     }
     for start in stride(from: 0, to: missing.count, by: 64) {
-      guard !Task.isCancelled else { return [:] }
+      guard !Task.isCancelled else { return ([:], []) }
       let batch = Array(missing[start..<min(start + 64, missing.count)])
-      guard
-        let resolved = try? await service.commitAvatarURLs(repository: repository, commits: batch),
-        !Task.isCancelled
-      else { continue }
+      let resolved: [String: URL]
+      do {
+        resolved = try await service.commitAvatarURLs(repository: repository, commits: batch)
+      } catch {
+        if Self.isTransient(error) { failedOIDs.formUnion(batch) }
+        continue
+      }
+      guard !Task.isCancelled else { return ([:], []) }
       for oid in batch {
-        let url = resolved[oid]
-        commits[CommitKey(repository: repository, oid: oid)] = Entry(
-          url, lifetime: url == nil ? 30 : 300)
+        commits[CommitKey(repository: repository, oid: oid)] = Entry(resolved[oid])
       }
     }
     var result: [GitAuthorAvatarSource: URL] = [:]
@@ -154,7 +185,12 @@ public actor GitAuthorAvatarService {
         result[source] = authors[AuthorKey(host: repository.host, email: email)]?.value
       }
     }
-    return result
+    let retryable = Set(
+      sources.filter { source in
+        guard case .commit(let oid, _) = source else { return false }
+        return result[source] == nil && failedOIDs.contains(oid)
+      })
+    return (result, retryable)
   }
 
   private func pruneCaches() {
@@ -181,12 +217,8 @@ extension GitHubService {
     let body: Data
     if let forwarded = forwardedOwner {
       for commit in commits { _ = try GitObjectID(commit) }
-      let result: ServerGitHubReadResult<ServerGitHubJSON>
-      do {
-        result = try await forwarded.read(.commitAvatars(commits: commits))
-      } catch {
-        return [:]
-      }
+      let result: ServerGitHubReadResult<ServerGitHubJSON> =
+        try await forwarded.read(.commitAvatars(commits: commits))
       guard try result.repository.validatedID() == repository else {
         throw GitHubServiceError.repositoryUnresolved
       }

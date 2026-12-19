@@ -109,7 +109,7 @@ actor GitHubCurrentQueryProbe {
 
 actor GitHubListQueryProbe {
   private var captured: GitHubPullRequestListQuery?
-  private let result: [GitHubPullRequestSummary]
+  private var result: [GitHubPullRequestSummary]
   private let suspends: Bool
   private var reads = 0
   private var cancelled = false
@@ -119,6 +119,8 @@ actor GitHubListQueryProbe {
     self.result = result
     self.suspends = suspends
   }
+
+  func returning(_ result: [GitHubPullRequestSummary]) { self.result = result }
 
   func read(_ query: GitHubPullRequestListQuery) async -> [GitHubPullRequestSummary] {
     captured = query
@@ -161,10 +163,29 @@ actor GitHubListQueryProbe {
 
 actor GitHubCheckReadProbe {
   private var ids: [GitHubPullRequestID] = []
+  private var head: GitObjectID
+  private var counts: GitHubCheckCounts
+
+  init(
+    head: GitObjectID = try! GitObjectID(String(repeating: "a", count: 40)),
+    counts: GitHubCheckCounts = try! GitHubCheckCounts(pass: 1)
+  ) {
+    self.head = head
+    self.counts = counts
+  }
+
+  func returning(head: GitObjectID) { self.head = head }
+
+  nonisolated static func reader(
+    _ probe: GitHubCheckReadProbe?
+  ) -> (@Sendable (GitHubPullRequestID) async throws -> GitHubCheckSummary)? {
+    guard let probe else { return nil }
+    return { id in try await probe.read(id) }
+  }
 
   func read(_ id: GitHubPullRequestID) throws -> GitHubCheckSummary {
     ids.append(id)
-    return try GitHubCheckSummary(counts: GitHubCheckCounts(pass: 1))
+    return GitHubCheckSummary(counts: counts, headObjectID: head)
   }
 
   func snapshot() -> [GitHubPullRequestID] { ids }

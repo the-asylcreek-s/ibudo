@@ -53,6 +53,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let checks: [GitHubPullRequestID: GitHubCheckSummary]
   public let staleCheckIDs: Set<GitHubPullRequestID>
   public let failedCheckIDs: Set<GitHubPullRequestID>
+  public let awaitingCheckIDs: Set<GitHubPullRequestID>
   public let createEligible: Bool
   public let requiresRemoteSelection: Bool
   public let operationOwnership: GitHubOperationOwnership?
@@ -74,6 +75,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     checks: [GitHubPullRequestID: GitHubCheckSummary] = [:],
     staleCheckIDs: Set<GitHubPullRequestID> = [],
     failedCheckIDs: Set<GitHubPullRequestID> = [],
+    awaitingCheckIDs: Set<GitHubPullRequestID> = [],
     createEligible: Bool? = nil,
     requiresRemoteSelection: Bool = false,
     operationOwnership: GitHubOperationOwnership? = nil,
@@ -93,6 +95,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     self.checks = checks
     self.staleCheckIDs = staleCheckIDs
     self.failedCheckIDs = failedCheckIDs
+    self.awaitingCheckIDs = awaitingCheckIDs
     self.createEligible = createEligible ?? current.isAcceptedNoCurrent
     self.requiresRemoteSelection = requiresRemoteSelection
     self.operationOwnership = operationOwnership
@@ -162,6 +165,8 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
   let checksAreStale: Bool
   let checksFailed: Bool
   var forwardedActions: Set<ActionID>? = nil
+  /// A freshly pushed head that GitHub has not registered any checks for yet.
+  var awaitsChecks = false
 
   var id: GitHubPullRequestID { summary.id }
   var numberTitle: String { "#\(summary.id.number)" }
@@ -178,6 +183,11 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
   var mergeabilityTitle: String? {
     guard summary.state == .open, summary.mergeability != .unknown else { return nil }
     return summary.mergeability.rawValue.capitalized
+  }
+  var hasUnsettledChecks: Bool {
+    guard summary.state == .open else { return false }
+    guard let checks else { return !checksFailed }
+    return checks.hasPending || awaitsChecks
   }
   var checkStatus: GitHubCheckOverallStatus {
     checksAreStale || checksFailed ? .unknown : checks?.overallStatus ?? .unknown
@@ -306,7 +316,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
         checks: projection.checks[$0.id], isCurrent: true,
         checksAreStale: projection.staleCheckIDs.contains($0.id),
         checksFailed: projection.failedCheckIDs.contains($0.id),
-        forwardedActions: projection.forwardedActions)
+        forwardedActions: projection.forwardedActions,
+        awaitsChecks: projection.awaitingCheckIDs.contains($0.id))
     }
     let currentID = projection.current.value.flatMap { $0 }?.id
     rows = Array((projection.list.value ?? []).prefix(30)).map {
@@ -315,7 +326,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
         checks: projection.checks[$0.id], isCurrent: $0.id == currentID,
         checksAreStale: projection.staleCheckIDs.contains($0.id),
         checksFailed: projection.failedCheckIDs.contains($0.id),
-        forwardedActions: projection.forwardedActions)
+        forwardedActions: projection.forwardedActions,
+        awaitsChecks: projection.awaitingCheckIDs.contains($0.id))
     }
     statusMessage =
       hasNoRemotes && projection.access == .notLoaded
@@ -364,6 +376,15 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     guard canLoadAutomatically else { return nil }
     return filterRequest(
       selectedFilter, showsCurrentBranch: showsCurrentBranch && showsCurrentBranchFilter)
+  }
+
+  /// Re-selecting the shown list re-reads the checks that can still change.
+  var pollChecksRequest: ActionRequest? {
+    hasUnsettledChecks ? loadOnOpenRequest : nil
+  }
+
+  var hasUnsettledChecks: Bool {
+    ([current].compactMap { $0 } + rows).contains { $0.hasUnsettledChecks }
   }
 
   var createRequest: ActionRequest? {

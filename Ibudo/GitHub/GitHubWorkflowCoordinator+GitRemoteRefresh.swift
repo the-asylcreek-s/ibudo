@@ -48,6 +48,11 @@ extension GitHubWorkflowCoordinator {
         _ = try? await trackedRead {
           await self.repositoryStore.refreshList(binding: binding, query: query)
         }
+        guard !isTerminating else { return }
+        _ = try? await trackedRead {
+          await self.repositoryStore.refreshUnsettledChecks(
+            binding: binding, selection: model.selectedList)
+        }
       }
       guard !isTerminating else { return }
       await reproject(targetID: targetID)

@@ -55,7 +55,7 @@ import Testing
     let first = await service.images(
       repository: GitRepositoryID(root: "/a"), sources: [source, source])
     let cached = await service.images(repository: GitRepositoryID(root: "/a"), sources: [source])
-    #expect(first == cached && first[source] == Data([1, 2, 3]))
+    #expect(first.images == cached.images && first.images[source] == Data([1, 2, 3]))
     #expect(await executor.requests.count == 1)
     _ = await service.images(repository: GitRepositoryID(root: "/b"), sources: [source])
     #expect(await executor.requests.count == 1)
@@ -88,25 +88,25 @@ import Testing
       let unknown = GitAuthorAvatarSource.commit(String(repeating: "d", count: 40))
       let first = await service.images(
         repository: repository, sources: [missing, known, unrelated, unknown])
-      #expect(first[known] == Data([1, 2, 3]))
-      #expect(first[missing] == first[known])
-      #expect(first[unrelated] == nil)
-      #expect(first[unknown] == nil)
+      #expect(first.images[known] == Data([1, 2, 3]))
+      #expect(first.images[missing] == first.images[known])
+      #expect(first.images[unrelated] == nil)
+      #expect(first.images[unknown] == nil)
       let cached = await service.images(repository: repository, sources: [missing])
-      #expect(cached[missing] == first[known])
+      #expect(cached.images[missing] == first.images[known])
       let anotherRepository = await service.images(
         repository: GitRepositoryID(root: other.path), sources: [missing])
-      #expect(anotherRepository[missing] == first[known])
+      #expect(anotherRepository.images[missing] == first.images[known])
       #expect(await executor.commitQueries == 1)
       #expect(await executor.imageDownloads == 1)
       let anotherHost = await service.images(
         repository: GitRepositoryID(root: enterprise.path), sources: [missing])
-      #expect(anotherHost[missing] == nil)
+      #expect(anotherHost.images[missing] == nil)
       #expect(await executor.commitQueries == 2)
       let pr = GitAuthorAvatarSource.image(
         host: "github.com", url: URL(string: "https://avatars.githubusercontent.com/u/1")!)
       let prImages = await service.images(repository: repository, sources: [pr])
-      #expect(prImages[pr] == first[known])
+      #expect(prImages.images[pr] == first.images[known])
       #expect(await executor.imageDownloads == 1)
     }
   }
@@ -128,11 +128,47 @@ import Testing
       _ = await service.images(repository: repository, sources: [source])
       let named = GitAuthorAvatarSource.commit(oid, email: "new@example.test")
       let repeated = await service.images(repository: repository, sources: [named])
-      #expect(repeated[named] == Data([1, 2, 3]))
+      #expect(repeated.images[named] == Data([1, 2, 3]))
       #expect(await executor.commitQueries == 1)
       _ = await service.images(repository: GitRepositoryID(root: other.path), sources: [source])
       #expect(await executor.commitQueries == 2)
       #expect(await executor.imageDownloads == 1)
+    }
+  }
+
+  @Test func unmatchedCommitIsDefiniteAndNotRequeriedWithinTTL() async throws {
+    try await withHostedRepository { root, executor, service in
+      let unmatched = GitAuthorAvatarSource.commit(String(repeating: "b", count: 40))
+      let first = await service.images(repository: root, sources: [unmatched])
+      let second = await service.images(repository: root, sources: [unmatched])
+      #expect(first.images.isEmpty && first.retryable.isEmpty)
+      #expect(second.images.isEmpty && second.retryable.isEmpty)
+      #expect(await executor.commitQueries == 1)
+    }
+  }
+
+  @Test func transportFailureIsRetryableAndRecovers() async throws {
+    try await withHostedRepository(failingCommitQueries: 1) { root, executor, service in
+      let source = GitAuthorAvatarSource.commit(String(repeating: "a", count: 40))
+      let failed = await service.images(repository: root, sources: [source])
+      #expect(failed.images.isEmpty && failed.retryable == [source])
+      let recovered = await service.images(repository: root, sources: [source])
+      #expect(recovered.images[source] == Data([1, 2, 3]) && recovered.retryable.isEmpty)
+      #expect(await executor.commitQueries == 2)
+    }
+  }
+
+  private func withHostedRepository(
+    failingCommitQueries: Int = 0,
+    _ body: (GitRepositoryID, AuthorFallbackExecutor, GitAuthorAvatarService) async throws -> Void
+  ) async throws {
+    try await GitHubEnvironmentScope.$environmentResolver.withValue(NoOpAvatarEnvironment()) {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let executor = AuthorFallbackExecutor(failingCommitQueries: failingCommitQueries)
+      let service = GitAuthorAvatarService(executor: executor, gitRunner: AvatarRepository())
+      try await body(GitRepositoryID(root: root.path), executor, service)
     }
   }
 
@@ -148,7 +184,7 @@ import Testing
       }
       let result = await service.images(
         repository: GitRepositoryID(root: "/fixture"), sources: commits + authors)
-      #expect(authors.allSatisfy { result[$0] != nil })
+      #expect(authors.allSatisfy { result.images[$0] != nil })
       #expect(await executor.requests.count == 30)
     }
   }
@@ -165,9 +201,9 @@ import Testing
     first.cancel()
     _ = await first.value
     let result = await second.value
-    #expect(result[source] == Data([1]))
+    #expect(result.images[source] == Data([1]))
     let retry = await service.images(repository: repository, sources: [source])
-    #expect(retry[source] == Data([1]))
+    #expect(retry.images[source] == Data([1]))
   }
 
   @Test func prAuthorSurvivesCacheAndOldRecordsRemainReadable() throws {
@@ -241,6 +277,8 @@ private struct AvatarRepository: GitCommandRunning {
 private actor AuthorFallbackExecutor: GitHubHTTPExecuting {
   var commitQueries = 0
   var imageDownloads = 0
+  private var failingCommitQueries: Int
+  init(failingCommitQueries: Int = 0) { self.failingCommitQueries = failingCommitQueries }
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     if request.avatarURL != nil {
       imageDownloads += 1
@@ -259,6 +297,10 @@ private actor AuthorFallbackExecutor: GitHubHTTPExecuting {
       ]
     } else {
       commitQueries += 1
+      if failingCommitQueries > 0 {
+        failingCommitQueries -= 1
+        return .init(outcome: .notDispatched, failure: .transport)
+      }
       for (key, value) in variables where key.hasPrefix("oid") {
         repository["c" + key.dropFirst(3)] =
           (value as? String) == String(repeating: "a", count: 40)

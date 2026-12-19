@@ -26,6 +26,7 @@ struct GitHubRepositoryStoreBatchSwiftPMTests {
     #expect(await Set(calls.batches[0]) == Set(rows.map(\.id)))
     let model = await store.model(for: binding.localRepositoryID)
     #expect(model?.checks[rows[0].id]?.refreshState == .accepted)
+    #expect(model?.checks[rows[0].id]?.value?.headObjectID == rows[0].headObjectID)
     #expect(model?.checks[rows[1].id]?.refreshState == .failedRetainingData)
     #expect(model?.checks[rows[1].id]?.lastError == .timeout)
     #expect(model?.checks[rows[2].id]?.refreshState == .accepted)
@@ -105,7 +106,9 @@ private actor BatchCalls {
       results[id] =
         id == failing
         ? .failure(GitHubServiceError.timeout)
-        : .success(try! GitHubCheckSummary(wireBuckets: ["pass"]))
+        : .success(
+          try! GitHubCheckSummary(
+            wireBuckets: ["pass"], headObjectID: GitObjectID(String(repeating: "a", count: 40))))
     }
     return results
   }

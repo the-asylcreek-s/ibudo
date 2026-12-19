@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCore
 
 public enum GitHubProjectionSource: Equatable, Sendable {
@@ -89,7 +90,56 @@ public struct GitHubRepositoryModel: Sendable {
   public let metadata: GitHubProjection<GitHubRepositoryMetadata>
   public let current: GitHubProjection<GitHubPullRequestSummary?>
   public let lists: [GitHubPullRequestListSelection: GitHubProjection<[GitHubPullRequestSummary]>]
-  public let checks: [GitHubPullRequestID: GitHubProjection<GitHubCheckSummary>]
+  public private(set) var checks: [GitHubPullRequestID: GitHubProjection<GitHubCheckSummary>]
+  /// When each held head replaced an earlier head of the same pull request.
+  public private(set) var headsSeenAt: [GitObjectID: Date] = [:]
 
   public var selectedFilter: GitHubPullRequestFilter { selectedList.filter }
+
+  /// How long a freshly pushed head without checks keeps being re-read: GitHub may not have
+  /// registered its check runs yet.
+  public static let freshHeadWindow: TimeInterval = 120
+
+  private var heldHeads: [GitHubPullRequestID: Set<GitObjectID>] {
+    var heads: [GitHubPullRequestID: Set<GitObjectID>] = [:]
+    let summaries = (current.value.flatMap { $0 }.map { [$0] } ?? [])
+      + lists.values.flatMap { $0.value ?? [] }
+    for summary in summaries { heads[summary.id, default: []].insert(summary.headObjectID) }
+    return heads
+  }
+
+  /// Notes heads that replaced the head `previous` held for the same pull request, and resets the
+  /// checks of a pull request whose head changed so they are never shown against the new commit.
+  func reconcilingChecks(after previous: GitHubRepositoryModel, now: Date) -> Self {
+    let held = heldHeads
+    let before = previous.heldHeads
+    let allHeads = Set(held.values.joined())
+    var seen = headsSeenAt.filter { allHeads.contains($0.key) }
+    for (id, heads) in held {
+      guard let old = before[id] else { continue }
+      for head in heads.subtracting(old) where seen[head] == nil { seen[head] = now }
+    }
+    var reconciled = self
+    reconciled.headsSeenAt = seen
+    for (id, check) in checks {
+      guard let heads = held[id] else { continue }
+      let headChanged = before[id].map { $0 != heads } ?? false
+      let mismatched = check.value?.headObjectID.map { !heads.contains($0) } ?? false
+      guard headChanged || mismatched else { continue }
+      reconciled.checks[id] = GitHubProjection(generation: check.generation + 1)
+    }
+    return reconciled
+  }
+
+  /// Open pull requests whose newest head has no checks yet but was pushed moments ago.
+  public func awaitingCheckIDs(now: Date) -> Set<GitHubPullRequestID> {
+    Set(
+      checks.compactMap { id, check in
+        guard let value = check.value, value.overallStatus == .noChecks,
+          let head = value.headObjectID, let seen = headsSeenAt[head],
+          now.timeIntervalSince(seen) < Self.freshHeadWindow
+        else { return nil }
+        return id
+      })
+  }
 }

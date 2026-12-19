@@ -371,6 +371,37 @@ extension GitPanelViewTests {
     XCTAssertEqual(model.loadOnOpenRequest, model.filterRequest(.open, showsCurrentBranch: false))
   }
 
+  func testPullRequestChecksPollOnlyWhileSomeCheckCanStillChange() throws {
+    func model(
+      checks: [GitHubCheckSummary?], failed: Bool = false, awaiting: Bool = false,
+      state: GitHubPullRequestState = .open
+    ) throws -> GitPanelPullRequestModel {
+      let rows = try checks.indices.map { try gitHubSummary(number: $0 + 1, title: "PR", state: state) }
+      var summaries: [GitHubPullRequestID: GitHubCheckSummary] = [:]
+      for (row, check) in zip(rows, checks) { summaries[row.id] = check }
+      return GitPanelPullRequestModel(
+        projection: GitPanelPullRequestsProjection(
+          access: .ready, repositoryTargetID: "repo", selectedFilter: .open,
+          list: .accepted(rows), checks: summaries,
+          failedCheckIDs: failed ? Set(rows.map(\.id)) : [],
+          awaitingCheckIDs: awaiting ? Set(rows.map(\.id)) : []),
+        isAttached: true)
+    }
+    let pending = try gitHubChecks(.pending)
+    let failing = try gitHubChecks(.failing)
+    let passing = try gitHubChecks(.passing)
+    let noChecks = try gitHubChecks(.noChecks)
+    let polling = try model(checks: [passing, pending])
+    XCTAssertEqual(polling.pollChecksRequest, polling.loadOnOpenRequest)
+    XCTAssertNotNil(polling.pollChecksRequest)
+    XCTAssertNotNil(try model(checks: [failing, nil]).pollChecksRequest)
+    XCTAssertNotNil(try model(checks: [failing, pending]).pollChecksRequest)
+    XCTAssertNotNil(try model(checks: [noChecks], awaiting: true).pollChecksRequest)
+    XCTAssertNil(try model(checks: [passing, failing, noChecks]).pollChecksRequest)
+    XCTAssertNil(try model(checks: [nil], failed: true).pollChecksRequest)
+    XCTAssertNil(try model(checks: [nil, pending], state: .merged).pollChecksRequest)
+  }
+
   func testPullRequestRefreshRetainsEmptyState() {
     let model = GitPanelPullRequestModel(
       projection: GitPanelPullRequestsProjection(
