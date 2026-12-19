@@ -18,6 +18,7 @@ import (
 	"ibudo-remote/sshclient"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
@@ -329,5 +330,18 @@ func TestOwnerTerminalExitClassifiesAppCloseAsSucceeded(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 		})
+	}
+}
+
+func TestOwnerEventInvalidatesActivity(t *testing.T) {
+	t.Parallel()
+	h := ownerActivityHost(t)
+	h.activity.Committed = func() { h.invalidate(hostapi.DomainActivity) }
+	s := &server{host: h, id: "owner-event-epoch"}
+	after, _, _ := h.changeWaitState(0, []hostapi.Domain{hostapi.DomainActivity})
+	code := 0
+	s.recordTerminalOwnerEvent("terminal", "exited", &code, false)
+	if _, _, relevant := h.changeWaitState(after, []hostapi.Domain{hostapi.DomainActivity}); !relevant {
+		t.Fatal("owner event did not invalidate Activity")
 	}
 }

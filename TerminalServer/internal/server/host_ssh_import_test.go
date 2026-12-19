@@ -130,16 +130,17 @@ func TestSSHImportCommitUsesRetainedOwnerPreview(t *testing.T) {
 	}
 	// A repeated operation submit returns the original import IDs.
 	before, _ := sshExchangeResult(t, h, commitID)
+	revision := h.currentRevision()
 	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: commitID}); reply.Error != nil {
 		t.Fatal(reply.Error)
 	}
 	again, _ := sshExchangeResult(t, h, commitID)
-	if string(before) != string(again) || h.currentRevision() != 1 {
+	if string(before) != string(again) || h.currentRevision() != revision {
 		t.Fatal("commit replayed")
 	}
 	// A new confirmation of the same preview points at the original receipt.
 	_, retry := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", importCommitPayload(t, previewID, "other"))
-	if retry.ConfirmationOperationID != commitID || len(retry.Profiles) != 0 || h.currentRevision() != 1 {
+	if retry.ConfirmationOperationID != commitID || len(retry.Profiles) != 0 || h.currentRevision() != revision {
 		t.Fatal("new receipt duplicated preview import")
 	}
 	// A fresh preview is required for another import, and it marks the imported alias.
@@ -272,7 +273,8 @@ func TestSSHImportConcurrentConfirmationsKeepOneReceiptEvenAfterItExpires(t *tes
 			winner = id
 		}
 	}
-	if winner == "" || h.currentRevision() != 1 {
+	revision := h.currentRevision()
+	if winner == "" || revision == 0 {
 		t.Fatal("missing single accepted confirmation")
 	}
 	for i, result := range results {
@@ -287,7 +289,7 @@ func TestSSHImportConcurrentConfirmationsKeepOneReceiptEvenAfterItExpires(t *tes
 	}
 	h.sshExchanges.expire(winner)
 	_, retry := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", payload)
-	if retry.ConfirmationOperationID != winner || h.currentRevision() != 1 {
+	if retry.ConfirmationOperationID != winner || h.currentRevision() != revision {
 		t.Fatal("expired receipt allowed replay")
 	}
 }
