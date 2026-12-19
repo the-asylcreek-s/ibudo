@@ -91,7 +91,8 @@ public struct GitHubRepositoryModel: Sendable {
   public let current: GitHubProjection<GitHubPullRequestSummary?>
   public let lists: [GitHubPullRequestListSelection: GitHubProjection<[GitHubPullRequestSummary]>]
   public private(set) var checks: [GitHubPullRequestID: GitHubProjection<GitHubCheckSummary>]
-  /// When each held head replaced an earlier head of the same pull request.
+  /// When each held head was first seen on a pull request that was already known, or on one that
+  /// appeared in a projection that had loaded before.
   public private(set) var headsSeenAt: [GitObjectID: Date] = [:]
 
   public var selectedFilter: GitHubPullRequestFilter { selectedList.filter }
@@ -108,17 +109,32 @@ public struct GitHubRepositoryModel: Sendable {
     return heads
   }
 
-  /// Notes heads that are new to a pull request, or new with a pull request that appeared after the
-  /// first load (its checks register moments later), and resets the checks of a pull request that
-  /// gained a head so they are never shown against the new commit.
+  /// Pull requests that appeared in the current branch or a list whose earlier read had loaded
+  /// without them. A projection's first load holds every pull request, so none of them is new then.
+  private func appearedPullRequests(
+    after previous: GitHubRepositoryModel
+  ) -> Set<GitHubPullRequestID> {
+    var appeared: Set<GitHubPullRequestID> = []
+    if previous.current.value != nil, let summary = current.value.flatMap({ $0 }) {
+      appeared.insert(summary.id)
+    }
+    for (selection, list) in lists where previous.lists[selection]?.value != nil {
+      appeared.formUnion((list.value ?? []).map(\.id))
+    }
+    return appeared
+  }
+
+  /// Notes heads that are new to a pull request, or new with a pull request that appeared after a
+  /// projection's first load (its checks register moments later), and resets the checks of a pull
+  /// request that gained a head so they are never shown against the new commit.
   func reconcilingChecks(after previous: GitHubRepositoryModel, now: Date) -> Self {
     let held = heldHeads
     let before = previous.heldHeads
+    let appeared = appearedPullRequests(after: previous)
     let allHeads = Set(held.values.joined())
     var seen = headsSeenAt.filter { allHeads.contains($0.key) }
     for (id, heads) in held {
-      // A first load holds every pull request, so none of them counts as new then.
-      let old = before[id] ?? (before.isEmpty ? heads : [])
+      let old = before[id] ?? (appeared.contains(id) ? [] : heads)
       for head in heads.subtracting(old) where seen[head] == nil { seen[head] = now }
     }
     var reconciled = self
