@@ -11,6 +11,7 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
   private final class InteractionRecorder {
     var interactions: [GitPanelInteraction] = []
     var reloads: [String] = []
+    var fileReadVersions: [Int?] = []
     var expansions: [Set<String>] {
       interactions.compactMap { if case .setExpandedNodeIDs(let ids) = $0 { ids } else { nil } }
     }
@@ -21,8 +22,9 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
     let recorder = recorder
     var provider = GitSidebarDiffProvider(
       statistics: { _ in [:] },
-      file: { _, path, _ in
-        DiffFile(fileID: path.value, displayPath: path.value, oldDisplayPath: nil, status: .modified,
+      file: { context, path, _ in
+        recorder.fileReadVersions.append(context.contentChanges?.version)
+        return DiffFile(fileID: path.value, displayPath: path.value, oldDisplayPath: nil, status: .modified,
           stats: DiffStats(additions: 0, deletions: 0), language: nil, isBinary: false, isGenerated: false,
           sizeClass: .renderable, sizeReasons: [], hunks: [], fallback: nil)
       })
@@ -86,6 +88,20 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
       "A failed refresh must not overwrite the stored expansion with an empty set")
   }
 
+  /// A refresh keeps the context generation; only the content change log tells the list to re-read.
+  func testSameGenerationRefreshWithBumpedLogReadsTheExpandedFileAgain() async throws {
+    let state = GitSidebarDiffState()
+    let host = mount(view(state, root: "/repo", stored: nil, log: GitContentChangeLog()))
+    try await waitUntil { self.recorder.reloads.last == "/repo|/repo" }
+    state.toggle("a", fileCount: 2, provider: provider)
+    try await waitUntil { self.recorder.fileReadVersions.contains(0) }
+
+    var log = GitContentChangeLog()
+    log.record(.paths(["a"]))
+    host.rootView = view(state, root: "/repo", stored: ["a"], log: log)
+    try await waitUntil { self.recorder.fileReadVersions.contains(1) }
+  }
+
   // MARK: - Hosting
 
   @discardableResult
@@ -99,8 +115,9 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
   }
 
   private func view(_ state: GitSidebarDiffState, root: String, cwd: String? = nil, stored: Set<String>?,
-    refreshFailed: Bool = false) -> GitPanelNativeDiffList {
-    let context = context(root: root, cwd: cwd ?? root)
+    refreshFailed: Bool = false, log: GitContentChangeLog? = nil) -> GitPanelNativeDiffList {
+    var context = context(root: root, cwd: cwd ?? root)
+    context.contentChanges = log
     let model = GitPanelModel(
       state: refreshFailed ? .refreshFailed(context: context, reason: .refreshFailed) : .resolved(context),
       transient: GitPanelTransientState(selectedTab: .diff, expandedNodeIDs: stored))
