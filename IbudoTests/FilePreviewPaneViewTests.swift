@@ -2,6 +2,7 @@ import AppKit
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import PDFKit
 import SwiftUI
 import XCTest
 
@@ -725,6 +726,38 @@ final class FilePreviewPaneViewTests: XCTestCase {
       session: session)
     XCTAssertEqual(hostCreations, 3)
     XCTAssertEqual(refreshed.count, 1)
+  }
+
+  func testPDFPreviewReloadsInPlaceOnTheSamePage() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("preview.pdf")
+    func writePDF(pages: Int) {
+      var box = CGRect(x: 0, y: 0, width: 200, height: 300)
+      let context = CGContext(url as CFURL, mediaBox: &box, nil)!
+      for _ in 0..<pages {
+        context.beginPDFPage(nil)
+        context.endPDFPage()
+      }
+      context.closePDF()
+    }
+    writePDF(pages: 6)
+    let session = FilePreviewNativeSession.quickLook()
+    let pdf = try XCTUnwrap(
+      session.makeHost(for: FilePreviewNativeContent(url: url, fallbackTitle: "a.pdf"))
+        as? FilePreviewPDFView)
+    pdf.frame = CGRect(x: 0, y: 0, width: 200, height: 300)
+    let fourth = try XCTUnwrap(pdf.document?.page(at: 3))
+    pdf.go(to: PDFDestination(page: fourth, at: CGPoint(x: 0, y: 150)))
+
+    writePDF(pages: 7)
+    session.refreshHost(pdf)
+
+    let document = try XCTUnwrap(pdf.document)
+    XCTAssertEqual(document.pageCount, 7)
+    XCTAssertEqual(pdf.currentPage.map(document.index(for:)), 3)
   }
 
   func testNativePreviewRendersMetadataFallbackWhenSessionRefusesHost() throws {

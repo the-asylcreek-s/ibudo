@@ -1,5 +1,6 @@
 import AppKit
 import IbudoCore
+import PDFKit
 import QuickLookUI
 import SwiftUI
 
@@ -72,6 +73,9 @@ public final class FilePreviewNativeSession {
         guard let url = content.url, url.isFileURL else {
           return NSView()
         }
+        if url.pathExtension.lowercased() == "pdf" {
+          return FilePreviewPDFView(url: url, resourceLease: content.resourceLease)
+        }
         let preview = QLPreviewView(frame: .zero, style: .normal)
         preview?.previewItem = FilePreviewQuickLookItem(
           url: url,
@@ -80,7 +84,13 @@ public final class FilePreviewNativeSession {
         )
         return preview ?? NSView()
       },
-      refreshHost: { ($0 as? QLPreviewView)?.refreshPreviewItem() }
+      refreshHost: { host in
+        if let pdf = host as? FilePreviewPDFView {
+          pdf.reload()
+        } else {
+          (host as? QLPreviewView)?.refreshPreviewItem()
+        }
+      }
     )
   }
 
@@ -114,6 +124,42 @@ public final class FilePreviewNativeSession {
 
   public func release() {
     isReleased = true
+  }
+}
+
+/// QuickLook shows PDFs out of process and its refresh returns to page 1, so PDFs render here,
+/// where a reload can return to the page and point the reader was on.
+final class FilePreviewPDFView: PDFView {
+  private let url: URL
+  private let resourceLease: FilePreviewResourceLease?
+
+  init(url: URL, resourceLease: FilePreviewResourceLease?) {
+    self.url = url
+    self.resourceLease = resourceLease
+    super.init(frame: .zero)
+    autoScales = true
+    displayMode = .singlePageContinuous
+    document = PDFDocument(url: url)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func reload() {
+    let position = currentDestination.flatMap { destination in
+      destination.page.flatMap { page in
+        document.map { (pageIndex: $0.index(for: page), point: destination.point) }
+      }
+    }
+    guard let reloaded = PDFDocument(url: url) else { return }
+    document = reloaded
+    guard let position, reloaded.pageCount > 0 else { return }
+    let page = reloaded.page(at: min(position.pageIndex, reloaded.pageCount - 1))
+    if let page {
+      go(to: PDFDestination(page: page, at: position.point))
+    }
   }
 }
 
