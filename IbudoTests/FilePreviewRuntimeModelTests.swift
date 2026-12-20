@@ -110,7 +110,8 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
   func testUnchangedContentRevisionKeepsContentID() async throws {
     let revisions = RevisionSequence(["r1", "r1", "r2", nil, nil])
     let model = try sshRefreshModel { request in
-      Self.textResult(request, text: "x", revision: await revisions.next())
+      let revision = await revisions.next()
+      return Self.textResult(request, text: revision == "r2" ? "y" : "x", revision: revision)
     }
 
     await model.load()
@@ -128,6 +129,24 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     XCTAssertNotEqual(unknown, changed)
     await model.refresh()
     XCTAssertNotEqual(model.contentID, unknown)
+  }
+
+  /// Saving identical bytes changes the file's mtime, and with it the revision.
+  func testSameTextUnderANewRevisionKeepsContentID() async throws {
+    let loads = RevisionSequence(["r1", "r2", "r3"])
+    let model = try sshRefreshModel { request in
+      let revision = await loads.next()
+      return Self.textResult(
+        request, text: revision == "r3" ? "changed" : "same", revision: revision)
+    }
+
+    await model.load()
+    let first = try XCTUnwrap(model.contentID)
+    await model.refresh()
+    XCTAssertEqual(model.contentID, first)
+
+    await model.refresh()
+    XCTAssertNotEqual(model.contentID, first)
   }
 
   func testReplaceContextClearsContentIdentity() async throws {

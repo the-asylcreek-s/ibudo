@@ -21,8 +21,8 @@ final class FilePreviewRuntimeModel {
   private(set) var selectedText: String?
   /// The load attempt in flight or last applied; changes on every load, even of identical bytes.
   private(set) var currentRequestID: String?
-  /// Identifies what the pane shows. A refresh that finds the same file revision keeps it, so views
-  /// keyed on it (open comment popovers, Quick Look) are not rebuilt.
+  /// Identifies what the pane shows. A refresh that finds the same file revision or the same text
+  /// keeps it, so views keyed on it (open comment popovers, Quick Look) are not rebuilt.
   private(set) var contentID: String?
   private(set) var isClosed = false
   /// Survives tab switches, which rebuild the pane view and its @State.
@@ -193,10 +193,8 @@ final class FilePreviewRuntimeModel {
       return false
     }
 
+    if !isSameContent(as: result) { contentID = result.request.requestID }
     content = result.content
-    if result.contentRevision == nil || result.contentRevision != contentRevision {
-      contentID = result.request.requestID
-    }
     contentRevision = result.contentRevision
     context.metadata = result.metadata
     selectedText = selectedText(from: result.content, selection: context.selection)
@@ -214,6 +212,17 @@ final class FilePreviewRuntimeModel {
 
     completedLoad = (state, result.request.requestID)
     return true
+  }
+
+  /// The revision follows the file's mtime and ctime, so saving identical bytes changes it. Text is
+  /// compared directly; other content stays tied to the revision.
+  private func isSameContent(as result: FilePreviewRuntimeLoadResult) -> Bool {
+    guard let revision = result.contentRevision, let previous = contentRevision else {
+      return false
+    }
+    if revision == previous { return true }
+    guard case .text = result.content else { return false }
+    return result.content == content
   }
 
   func accepts(_ request: FilePreviewRuntimeLoadRequest) -> Bool {
