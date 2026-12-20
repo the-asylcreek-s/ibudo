@@ -30,10 +30,23 @@ extension GitHubRepositoryStore {
     }
     let accepted = await readChecks(binding: binding, ids: ids)
     // A checks read that reports another head than the held one means the pull request moved,
-    // e.g. a push from outside the app. Adopt the new head from the list, then read again.
+    // e.g. a push from outside the app. Adopt the new head from the list and the current branch,
+    // either of which may hold the pull request, then read again.
     let moved = ids.filter { acceptedState(binding)?.model.checks[$0]?.lastError == .staleContext }
-    guard !moved.isEmpty, await rereadSelectedList(binding: binding) else { return accepted }
+    guard !moved.isEmpty else { return accepted }
+    let listRead = await rereadSelectedList(binding: binding)
+    let currentRead = await rereadCurrent(binding: binding, moved: moved)
+    guard listRead || currentRead else { return accepted }
     return await readChecks(binding: binding, ids: moved)
+  }
+
+  private func rereadCurrent(
+    binding: GitHubRepositoryBinding, moved: [GitHubPullRequestID]
+  ) async -> Bool {
+    guard let state = acceptedState(binding), let query = state.currentQuery,
+      let current = state.model.current.value.flatMap({ $0 }), moved.contains(current.id)
+    else { return false }
+    return await refreshCurrent(binding: binding, query: query)
   }
 
   private func rereadSelectedList(binding: GitHubRepositoryBinding) async -> Bool {

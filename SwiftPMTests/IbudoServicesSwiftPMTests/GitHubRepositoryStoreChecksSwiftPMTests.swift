@@ -83,6 +83,36 @@ import Testing
     #expect(check.value?.hasPending == true)
   }
 
+  /// The selected list (Merged here) does not hold the current branch's open pull request.
+  @Test
+  func checksOfANewerHeadAdoptTheMovedPullRequestHeldOnlyByCurrent() async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let pushed = try summary(1, repository: binding.repositoryID, head: "c")
+    let current = ListBox([pull])
+    let checked = PullRequestCheckRecorder(counts: try GitHubCheckCounts(pending: 1))
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout },
+        current: { _ in await current.rows.first }, list: { _ in [] },
+        checks: { try await checked.read($0) }))
+    await store.bind(binding)
+    let selection = GitHubPullRequestListSelection(filter: .merged)
+    _ = await store.selectList(selection, for: binding.localRepositoryID)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    await current.set([pushed])
+    await checked.push(head: "c", counts: try GitHubCheckCounts(pending: 1))
+    _ = await store.refreshUnsettledChecks(binding: binding, selection: selection)
+
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.current.value == pushed)
+    let check = try #require(model.checks[pull.id])
+    #expect(check.refreshState == .accepted)
+    #expect(check.value?.headObjectID == pushed.headObjectID)
+  }
+
   @Test
   func headChangeDropsHeldChecksAndBumpsGeneration() async throws {
     let binding = try binding(generation: 1)

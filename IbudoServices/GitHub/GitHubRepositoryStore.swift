@@ -31,6 +31,8 @@ public actor GitHubRepositoryStore {
   struct State {
     var model: GitHubRepositoryModel
     var bindingEpoch: Int
+    /// The last current-branch query read, so a moved head can re-read `current` without a caller.
+    var currentQuery: GitHubCurrentBranchQueryIdentity?
   }
 
   private enum CacheDecision: Equatable {
@@ -177,6 +179,7 @@ public actor GitHubRepositoryStore {
     else { return nil }
     let projection = state.model.current.beginning(refreshing: refreshing)
     state.model = model(state.model, current: projection)
+    state.currentQuery = query
     states[binding.localRepositoryID] = state
     return token(state, projection.generation, .current(query))
   }
