@@ -760,6 +760,41 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertEqual(pdf.currentPage.map(document.index(for:)), 3)
   }
 
+  func testRecreatedPDFHostReturnsToTheRememberedPage() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("preview.pdf")
+    var box = CGRect(x: 0, y: 0, width: 200, height: 300)
+    let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+    for _ in 0..<6 {
+      context.beginPDFPage(nil)
+      context.endPDFPage()
+    }
+    context.closePDF()
+    let content = FilePreviewNativeContent(url: url, fallbackTitle: "a.pdf")
+    let memory = FilePreviewPDFPositionMemory()
+
+    let first = FilePreviewNativeHostContainer()
+    first.frame = CGRect(x: 0, y: 0, width: 200, height: 300)
+    first.update(state: content, session: .quickLook(pdfPosition: memory))
+    let pdf = try XCTUnwrap(first.subviews.first as? FilePreviewPDFView)
+    pdf.frame = first.bounds
+    let fourth = try XCTUnwrap(pdf.document?.page(at: 3))
+    pdf.go(to: PDFDestination(page: fourth, at: CGPoint(x: 0, y: 150)))
+    first.release()
+
+    let second = FilePreviewNativeHostContainer()
+    second.frame = first.frame
+    second.update(state: content, session: .quickLook(pdfPosition: memory))
+    let recreated = try XCTUnwrap(second.subviews.first as? FilePreviewPDFView)
+    recreated.frame = second.bounds
+
+    let document = try XCTUnwrap(recreated.document)
+    XCTAssertEqual(recreated.currentPage.map(document.index(for:)), 3)
+  }
+
   func testNativePreviewRendersMetadataFallbackWhenSessionRefusesHost() throws {
     var hostCreations = 0
     let session = FilePreviewNativeSession(

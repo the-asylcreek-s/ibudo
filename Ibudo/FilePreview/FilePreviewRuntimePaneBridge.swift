@@ -179,6 +179,7 @@ struct FilePreviewRuntimePaneBridge: View {
         model.textPresentationMode = mode
         model.wrapsTextLines = wraps
       },
+      nativeSessionProvider: { _ in .quickLook(pdfPosition: model?.pdfPosition) },
       dispatch: dispatch
     )
     .onAppear {

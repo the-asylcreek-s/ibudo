@@ -149,6 +149,19 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     XCTAssertNotEqual(model.contentID, first)
   }
 
+  func testReplaceContextForgetsThePDFPosition() throws {
+    let model = FilePreviewRuntimeModel(
+      workspaceID: "workspace-1", tabID: "tab-1", paneID: "pane-1",
+      context: FilePreviewPaneContext(location: try LocalFileLocation(path: "/workspace/a.pdf")),
+      loader: { _ in preconditionFailure("not loaded") }, traceRecorder: nil)
+    model.pdfPosition.position = FilePreviewPDFPosition(pageIndex: 3, point: .zero)
+
+    model.replaceContext(
+      FilePreviewPaneContext(location: try LocalFileLocation(path: "/workspace/b.pdf")))
+
+    XCTAssertNil(model.pdfPosition.position)
+  }
+
   func testReplaceContextClearsContentIdentity() async throws {
     let model = try sshRefreshModel { request in
       Self.textResult(request, text: "x", revision: "r1")

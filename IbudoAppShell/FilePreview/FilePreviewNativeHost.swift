@@ -26,6 +26,7 @@ public final class FilePreviewNativeHostContainer: NSView {
   private var displayedState: FilePreviewNativeContent?
 
   public func release() {
+    (subviews.first as? FilePreviewPDFView)?.rememberPosition()
     subviews.forEach { $0.removeFromSuperview() }
     displayedState = nil
   }
@@ -64,7 +65,9 @@ public final class FilePreviewNativeSession {
     hostProvider: { _ in NSView() }
   )
 
-  public static func quickLook() -> FilePreviewNativeSession {
+  public static func quickLook(pdfPosition: FilePreviewPDFPositionMemory? = nil)
+    -> FilePreviewNativeSession
+  {
     FilePreviewNativeSession(
       accepts: { content in
         content.url?.isFileURL == true
@@ -74,7 +77,8 @@ public final class FilePreviewNativeSession {
           return NSView()
         }
         if url.pathExtension.lowercased() == "pdf" {
-          return FilePreviewPDFView(url: url, resourceLease: content.resourceLease)
+          return FilePreviewPDFView(
+            url: url, resourceLease: content.resourceLease, memory: pdfPosition)
         }
         let preview = QLPreviewView(frame: .zero, style: .normal)
         preview?.previewItem = FilePreviewQuickLookItem(
@@ -127,19 +131,37 @@ public final class FilePreviewNativeSession {
   }
 }
 
+public struct FilePreviewPDFPosition: Equatable {
+  public let pageIndex: Int
+  public let point: CGPoint
+}
+
+/// Where the reader was in a PDF. Its owner outlives the pane view, which tab switches rebuild.
+@MainActor
+public final class FilePreviewPDFPositionMemory {
+  public var position: FilePreviewPDFPosition?
+
+  public init() {}
+}
+
 /// QuickLook shows PDFs out of process and its refresh returns to page 1, so PDFs render here,
 /// where a reload can return to the page and point the reader was on.
 final class FilePreviewPDFView: PDFView {
   private let url: URL
   private let resourceLease: FilePreviewResourceLease?
+  private let memory: FilePreviewPDFPositionMemory?
 
-  init(url: URL, resourceLease: FilePreviewResourceLease?) {
+  init(
+    url: URL, resourceLease: FilePreviewResourceLease?, memory: FilePreviewPDFPositionMemory? = nil
+  ) {
     self.url = url
     self.resourceLease = resourceLease
+    self.memory = memory
     super.init(frame: .zero)
     autoScales = true
     displayMode = .singlePageContinuous
     document = PDFDocument(url: url)
+    if let position = memory?.position { restore(position) }
   }
 
   @available(*, unavailable)
@@ -147,19 +169,29 @@ final class FilePreviewPDFView: PDFView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  func reload() {
-    let position = currentDestination.flatMap { destination in
-      destination.page.flatMap { page in
-        document.map { (pageIndex: $0.index(for: page), point: destination.point) }
-      }
+  var position: FilePreviewPDFPosition? {
+    guard let destination = currentDestination, let page = destination.page, let document else {
+      return nil
     }
+    return FilePreviewPDFPosition(pageIndex: document.index(for: page), point: destination.point)
+  }
+
+  func rememberPosition() {
+    memory?.position = position
+  }
+
+  func reload() {
+    let position = position
     guard let reloaded = PDFDocument(url: url) else { return }
     document = reloaded
-    guard let position, reloaded.pageCount > 0 else { return }
-    let page = reloaded.page(at: min(position.pageIndex, reloaded.pageCount - 1))
-    if let page {
-      go(to: PDFDestination(page: page, at: position.point))
-    }
+    if let position { restore(position) }
+  }
+
+  private func restore(_ position: FilePreviewPDFPosition) {
+    guard let document, document.pageCount > 0,
+      let page = document.page(at: min(position.pageIndex, document.pageCount - 1))
+    else { return }
+    go(to: PDFDestination(page: page, at: position.point))
   }
 }
 

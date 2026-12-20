@@ -28,6 +28,7 @@ final class FilePreviewRuntimeModel {
   /// Survives tab switches, which rebuild the pane view and its @State.
   @ObservationIgnored var textPresentationMode = FilePreviewTextPresentationMode.source
   @ObservationIgnored var wrapsTextLines = false
+  @ObservationIgnored let pdfPosition = FilePreviewPDFPositionMemory()
   /// Consumed when the first file watch attaches after a reconcile load so initial open loads once.
   @ObservationIgnored var skipNextWatchAttachRefresh = false
 
@@ -184,6 +185,7 @@ final class FilePreviewRuntimeModel {
     contentID = nil
     contentRevision = nil
     scratch = FilePreviewScratch()
+    pdfPosition.position = nil
   }
 
   @discardableResult
