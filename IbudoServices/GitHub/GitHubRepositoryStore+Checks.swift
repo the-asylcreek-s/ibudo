@@ -28,6 +28,26 @@ extension GitHubRepositoryStore {
         await self.acquireChecks(binding: binding, ids: ids)
       }
     }
+    let accepted = await readChecks(binding: binding, ids: ids)
+    // A checks read that reports another head than the held one means the pull request moved,
+    // e.g. a push from outside the app. Adopt the new head from the list, then read again.
+    let moved = ids.filter { acceptedState(binding)?.model.checks[$0]?.lastError == .staleContext }
+    guard !moved.isEmpty, await rereadSelectedList(binding: binding) else { return accepted }
+    return await readChecks(binding: binding, ids: moved)
+  }
+
+  private func rereadSelectedList(binding: GitHubRepositoryBinding) async -> Bool {
+    guard let selection = acceptedState(binding)?.model.selectedList,
+      let query = try? GitHubPullRequestListQuery(
+        repositoryID: binding.repositoryID, selection: selection,
+        generation: binding.contextGeneration)
+    else { return false }
+    return await refreshList(binding: binding, query: query)
+  }
+
+  private func readChecks(
+    binding: GitHubRepositoryBinding, ids: [GitHubPullRequestID]
+  ) async -> Bool {
     guard let readers, readers.checks != nil || readers.checksBatch != nil else { return true }
     let unique = Set(ids)
     guard !unique.isEmpty else { return true }
@@ -49,11 +69,16 @@ extension GitHubRepositoryStore {
       for (id, generation) in generations {
         switch results[id] {
         case .success(let value):
-          accepted = acceptChecks(value, id: id, generation: generation, binding: binding) && accepted
+          accepted =
+            acceptChecks(value, id: id, generation: generation, binding: binding) && accepted
         case .failure(let error):
-          accepted = failChecks(failureClass(error), id: id, generation: generation, binding: binding) && accepted
+          accepted =
+            failChecks(failureClass(error), id: id, generation: generation, binding: binding)
+            && accepted
         case nil:
-          accepted = failChecks(.malformedOutput, id: id, generation: generation, binding: binding) && accepted
+          accepted =
+            failChecks(.malformedOutput, id: id, generation: generation, binding: binding)
+            && accepted
         }
       }
       return accepted

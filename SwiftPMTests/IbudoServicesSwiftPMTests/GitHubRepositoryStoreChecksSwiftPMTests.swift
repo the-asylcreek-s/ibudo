@@ -53,6 +53,36 @@ import Testing
     #expect(check?.refreshState == .failedRetainingData)
   }
 
+  /// A push from outside the app: the checks read already sees the new head while the held list
+  /// still has the old one.
+  @Test
+  func checksOfANewerHeadAdoptTheMovedPullRequest() async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let pushed = try summary(1, repository: binding.repositoryID, head: "c")
+    let list = ListBox([pull])
+    let checked = PullRequestCheckRecorder(counts: try GitHubCheckCounts(pending: 1))
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in await list.rows }, checks: { try await checked.read($0) }))
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    await list.set([pushed])
+    await checked.push(head: "c", counts: try GitHubCheckCounts(pending: 1))
+    let selection = GitHubPullRequestListSelection(filter: .open)
+    _ = await store.refreshUnsettledChecks(binding: binding, selection: selection)
+
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.lists[selection]?.value == [pushed])
+    let check = try #require(model.checks[pull.id])
+    #expect(check.refreshState == .accepted)
+    #expect(check.value?.headObjectID == pushed.headObjectID)
+    #expect(check.value?.hasPending == true)
+  }
+
   @Test
   func headChangeDropsHeldChecksAndBumpsGeneration() async throws {
     let binding = try binding(generation: 1)
@@ -305,6 +335,11 @@ private actor PullRequestCheckRecorder {
     counts: GitHubCheckCounts = try! GitHubCheckCounts(pass: 1)
   ) {
     self.failingID = failingID
+    self.head = try! GitObjectID(String(repeating: head, count: 40))
+    self.counts = counts
+  }
+
+  func push(head: Character, counts: GitHubCheckCounts) {
     self.head = try! GitObjectID(String(repeating: head, count: 40))
     self.counts = counts
   }
