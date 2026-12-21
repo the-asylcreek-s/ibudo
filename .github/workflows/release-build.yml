@@ -22,6 +22,8 @@ jobs:
       # The committed macOS remote helper's bytes depend on the Xcode version, so match the one that built it.
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: 1
+      # On Actions, libghostty-spm insists on being its own git checkout; ours is vendored. Use its local-build mode.
+      SOURCE_NOTICES_STRICT: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
