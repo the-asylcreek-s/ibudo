@@ -1,0 +1,64 @@
+name: Release build
+
+# Proves that a clean Mac can build the Release app. It is unsigned: no signing key or secret is used here.
+on:
+  workflow_dispatch:
+  # Temporary: lets the workflow be tested before it is on main. Remove before merging.
+  push:
+    branches: [ci/release-build]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      # The committed macOS remote helper's bytes depend on the Xcode version, so match the one that built it.
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: TerminalServer/go.mod
+          cache: false
+
+      - name: Install build tools
+        run: |
+          xcodebuild -version
+          brew install just xcodegen
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build GhosttyKit
+        run: just ghosttykit-build
+
+      - name: Build terminal server
+        run: just terminal-server-build
+
+      - name: Generate Xcode project
+        run: just generate
+
+      - name: Build Release app
+        run: |
+          xcodebuild build -project Ibudo.xcodeproj -scheme Ibudo -configuration Release \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
+
+      - name: Check the app bundle
+        run: |
+          app=.build/DerivedData/Build/Products/Release/Ibudo.app
+          test -x "$app/Contents/MacOS/Ibudo"
+          test -x "$app/Contents/Helpers/IbudoServer.app/Contents/MacOS/IbudoServer"
+          ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$app/Contents/Resources/remote-helpers"
+
+      - name: Check the committed remote helpers match their source
+        run: just remote-helper-verify-fresh
