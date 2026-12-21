@@ -46,7 +46,8 @@ extension GitHubRepositoryStore {
     guard let state = acceptedState(binding), let query = state.currentQuery,
       let current = state.model.current.value.flatMap({ $0 }), moved.contains(current.id)
     else { return false }
-    return await refreshCurrent(binding: binding, query: query)
+    // A read already in flight adopts the new head; a second one would supersede it and fail its caller.
+    return await refreshCurrent(binding: binding, query: query, skipIfPending: true)
   }
 
   private func rereadSelectedList(binding: GitHubRepositoryBinding) async -> Bool {
