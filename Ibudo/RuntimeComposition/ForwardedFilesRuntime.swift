@@ -160,8 +160,8 @@ final class ForwardedFilesRuntime {
     let targets = Dictionary(uniqueKeysWithValues: visible.compactMap { pane in
       pane.filePreviewContext?.location.remote.flatMap(sshPreviewTarget).map { (pane.id, $0) }
     })
-    // Hiding a preview needs no reconcile; showing it again does.
-    let shown = tabChanged ? Set(tabPanes.map(\.id)) : visibleTabPaneIDs.subtracting(visibleTabPreviews)
+    // Hiding a preview needs no reconcile; showing it again does, a hidden one when it is revealed.
+    let shown = tabChanged ? visibleTabPaneIDs : visibleTabPaneIDs.subtracting(visibleTabPreviews)
     visibleTabPreviews = visibleTabPaneIDs
     guard
       tabChanged || !shown.isEmpty || panes != previewPanes || visibleIDs != visibleSSHPreviews

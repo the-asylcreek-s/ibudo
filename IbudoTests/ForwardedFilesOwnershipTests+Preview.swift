@@ -166,6 +166,51 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { text() == "changed while hidden" }
   }
 
+  func testReturningToATabDoesNotRereadAPreviewHiddenInItsSlot() async throws {
+    let path = "/repo/README.md"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())),
+        .mutation("open"),
+      ],
+      files: [path: "before"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    let hiddenBehind = try XCTUnwrap(store.selectedTab?.focusState.selectedPaneContentID)
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Owner preview did not open") }
+    let preview = try await openedPreview(in: store)
+    func text() -> String? {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    _ = graph.claimFocus(hiddenBehind, in: tabID)
+    XCTAssertEqual(store.selectedTab?.isPaneVisible(preview.id), false)
+    func select(_ id: WorkspaceTabID) {
+      guard case .succeeded = graph.dispatch(
+        .init(id: "workspace_tab.select", payload: ["workspace_tab_id": .string(id.rawValue)]))
+      else { return XCTFail("Could not select \(id)") }
+    }
+    select("tab-b")
+    await owner.changeFile(path, to: "changed while hidden")
+    await owner.pausePreviewRead()
+    select(tabID)
+    // A read of the hidden preview would be held at the owner.
+    try await Task.sleep(for: .milliseconds(100))
+    let reread = await owner.isPreviewReadPaused
+    XCTAssertFalse(reread)
+    await owner.resumeRequests()
+    XCTAssertEqual(text(), "before")
+
+    _ = graph.claimFocus(preview.id, in: tabID)
+    try await waitForFiles { text() == "changed while hidden" }
+  }
+
   func testSwitchingTabsKeepsAPreviewsContentAndPresentationAndRefreshesWhatChangedMeanwhile() async throws {
     let path = "/repo/README.md"
     let otherPath = "/repo/NOTES.md"
@@ -234,10 +279,12 @@ extension ForwardedFilesOwnershipTests {
     store.replacePaneContent(pane.id, with: resized, in: tabID)
     graph.files.reconcile()
     await owner.resumeRequests()
-    try await waitForFiles {
-      text(model) == "owner contents, longer than before"
-        && text(otherModel) == "other contents, longer than before"
-    }
+    // The first preview sits behind the second in their slot: only the shown one is read on return.
+    XCTAssertEqual(store.selectedTab?.isPaneVisible(pane.id), false)
+    try await waitForFiles { text(otherModel) == "other contents, longer than before" }
+    XCTAssertEqual(text(model), "owner contents")
+    _ = graph.claimFocus(pane.id, in: tabID)
+    try await waitForFiles { text(model) == "owner contents, longer than before" }
     XCTAssertTrue(graph.files.previews.model(for: pane.id) === model)
     XCTAssertEqual(model.contentID, contentID)
     XCTAssertEqual(model.textPresentationMode, .renderedMarkdown)
