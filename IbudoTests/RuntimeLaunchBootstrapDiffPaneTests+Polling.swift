@@ -215,6 +215,35 @@ extension RuntimeLaunchBootstrapDiffPaneTests {
     XCTAssertEqual(Set(reads), ["One.swift", "Two.swift"])
   }
 
+  func testAFailedRevalidationWidensARefreshAlreadyQueuedBehindIt() async throws {
+    let harness = DiffPaneRuntimeHarness()
+    let model = harness.makeModel(repoRoot: "/captured/repo", sharedRefresh: true)
+    defer { model.cancel(); harness.cancelAll() }
+    try await loadTwoFiles(model, harness: harness)
+
+    let readsBefore = harness.fileAcquisitionRequests.count
+    try sendWatcherRefresh(model, harness: harness, changedPaths: .paths(["One.swift"]))
+    await harness.waitForAcquisitionCount(2)
+    try sendWatcherRefresh(model, harness: harness, changedPaths: .paths(["Two.swift"]))
+    harness.failNext(with: GitWorkingTreeDiffError.timeout)
+
+    await harness.waitForAcquisitionCount(3)
+    harness.completeNext(
+      with: harness.snapshot(generation: 1, paths: ["One.swift", "Two.swift"], loadState: .unloaded))
+    // Answer reads as they come, so a refresh that skips One.swift ends instead of waiting on it.
+    var answered = 0
+    await harness.waitUntil("the refresh to finish") {
+      if harness.fileAcquisitionContinuations.count > readsBefore + answered {
+        harness.completeNextFile(
+          with: harness.loadedFile(path: harness.fileAcquisitionRequests[readsBefore + answered].1.rawValue))
+        answered += 1
+      }
+      return model.automaticRefreshTask == nil
+    }
+    let reads = harness.fileAcquisitionRequests.dropFirst(readsBefore).map(\.1.rawValue)
+    XCTAssertEqual(Set(reads), ["One.swift", "Two.swift"])
+  }
+
   /// Loads One.swift and Two.swift as the pane's accepted, fully read document.
   private func loadTwoFiles(_ model: DiffPaneRuntimeModel, harness: DiffPaneRuntimeHarness) async throws {
     model.setSharedVisibility(true)

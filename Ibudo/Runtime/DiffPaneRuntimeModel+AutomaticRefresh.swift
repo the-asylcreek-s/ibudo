@@ -9,7 +9,7 @@ struct DiffPaneAutomaticRefresh {
   let userInitiated: Bool
   let recordsFailureActivity: Bool
   /// The files a watcher named; `.all` re-reads every loaded file.
-  let changedPaths: GitChangedPaths
+  var changedPaths: GitChangedPaths
 }
 
 extension DiffPaneRuntimeModel {
@@ -107,8 +107,13 @@ extension DiffPaneRuntimeModel {
         var activeRecordsFailureActivity = false
         do {
           try await finishActiveFileDelivery()
-          guard let next = pendingAutomaticRefresh else { return }
+          guard var next = pendingAutomaticRefresh else { return }
           pendingAutomaticRefresh = nil
+          // A refresh that failed or was dropped never named its files to this one.
+          if unscopedNextRefresh {
+            next.changedPaths = .all
+            unscopedNextRefresh = false
+          }
           activeUserInitiated = next.userInitiated
           activeRecordsFailureActivity = next.recordsFailureActivity
           try await revalidateAutomatically(next)
