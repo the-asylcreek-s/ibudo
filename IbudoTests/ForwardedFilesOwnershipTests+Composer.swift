@@ -68,9 +68,7 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { handle.localServerSession?.acceptsInput == true }
     handle.localServerSession?.retryDelayUnit = .milliseconds(20)
 
-    let clipboard = AppKitTerminalPasteboard()
-    let original = try XCTUnwrap(clipboard.snapshot())
-    defer { XCTAssertTrue(clipboard.restore(original)) }
+    backUpGeneralPasteboard()
     let expected = try XCTUnwrap(graph.composerProjection(for: tabID)).composerDraft.renderableText
     adapter.confirmProgrammaticPaste = { _ in false }
     guard case .failed = dispatch("composer.send") else {
@@ -285,9 +283,7 @@ extension ForwardedFilesOwnershipTests {
     defer { handle.view.removeFromSuperview() }
     try await waitForFiles { handle.localServerSession?.canTrackPaste == true }
     handle.localServerSession?.pasteAcknowledgementTimeout = pasteAcknowledgementTimeout
-    let clipboard = AppKitTerminalPasteboard()
-    let original = try XCTUnwrap(clipboard.snapshot())
-    defer { XCTAssertTrue(clipboard.restore(original)) }
+    backUpGeneralPasteboard()
     try await run(graph, socket, terminalID, tabID, owner)
   }
 

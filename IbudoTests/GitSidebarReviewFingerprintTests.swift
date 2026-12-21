@@ -84,13 +84,16 @@ final class GitSidebarReviewFingerprintTests: XCTestCase {
     let context = NSGraphicsContext(bitmapImageRep: rep)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = context
-    context.cgContext.clip(to: CGRect(x: 0, y: 10_000, width: 760, height: 600))
-    let started = ContinuousClock.now
+    // Shift the context so the tile at y 10,000 lands inside the bitmap; a clip outside it has no box.
+    context.cgContext.translateBy(x: 0, y: -10_000)
+    let clip = CGRect(x: 0, y: 10_000, width: 760, height: 600)
+    context.cgContext.clip(to: clip)
+    var painted: [NSRect] = []
+    view.drawBackgroundRectForTesting = { painted.append($0) }
     // Simulate NSTextView passing its full bounds while Core Graphics clips to the viewport tile.
     view.drawBackground(in: view.bounds)
-    let elapsed = ContinuousClock.now - started
     NSGraphicsContext.restoreGraphicsState()
-    XCTAssertLessThan(elapsed, .milliseconds(100))
+    XCTAssertEqual(painted, [clip], "the background paints the clip tile, not the 20,000 pt bounds")
   }
 
   func testLargeDiffUsesNonContiguousLayoutForFastInitialOpen() {

@@ -749,8 +749,12 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     return rect.intersection(clip)
   }
 
+  /// Reports the rect `drawBackground` actually paints after clipping.
+  var drawBackgroundRectForTesting: ((NSRect) -> Void)?
+
   override func drawBackground(in rect: NSRect) {
     let effectiveRect = clippedDrawRect(rect)
+    drawBackgroundRectForTesting?(effectiveRect)
     guard !effectiveRect.isEmpty else { return }
     super.drawBackground(in: effectiveRect)
     let colors = changeColors

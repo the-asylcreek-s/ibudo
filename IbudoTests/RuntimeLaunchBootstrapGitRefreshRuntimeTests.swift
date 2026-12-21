@@ -266,7 +266,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(revisitInvalidations, [])
   }
 
-  func testHidingSidebarRejectsInFlightReceiptWhileVisibleChangesKeepsWatch() async throws {
+  func testHidingSidebarMidRefreshStillPublishesItAndKeepsTheWatch() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let repoRoot = canonicalPath(repo)
@@ -296,7 +296,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     try await renderVisibleDiffPane(in: runtime)
     await runtime.reconcileGitFocusedRepoRuntime()
-    let branchBeforeRefresh = try resolvedContext(in: runtime).snapshot?.branch.currentName
+    // The diff pane's own catch-up must finish first, or it could take the hold meant for the refresh.
+    let diffCaughtUp = await harness.waitForDiffReceiptCount(1)
+    XCTAssertTrue(diffCaughtUp)
+    let setupSettled = await harness.waitForIdle()
+    XCTAssertTrue(setupSettled)
     let acquisitionCount = await harness.acquisitionCount()
     let workingTreeBefore = await harness.storeModel(repoRoot: repoRoot)?.workingTreeRefresh
     await harness.holdNextAcquisition()
@@ -315,13 +319,18 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
       context: runtime.currentActionContext()
     )
-    await runtime.reconcileGitFocusedRepoRuntime()
+    // A reconcile that queued a refresh would wait on the held one, so it runs beside the release.
+    let hiddenReconcile = Task { @MainActor in await runtime.reconcileGitFocusedRepoRuntime() }
     await harness.releaseHeldAcquisition()
+    await hiddenReconcile.value
     let refreshCompleted = await harness.waitForNoHeldAcquisition()
     XCTAssertTrue(refreshCompleted)
-
-    XCTAssertEqual(
-      try resolvedContext(in: runtime).snapshot?.branch.currentName, branchBeforeRefresh)
+    // The sidebar demand outlives the panel (metadata stays live), so the result still reaches it.
+    let heldBranch = "refresh-\(acquisitionCount + 1)"
+    let published = await waitUntilGitContext {
+      (try? resolvedContext(in: runtime).snapshot?.branch.currentName) == heldBranch
+    }
+    XCTAssertTrue(published)
     let workingTreeAfter = await harness.storeModel(repoRoot: repoRoot)?.workingTreeRefresh
     let watchStartCount = await harness.watchStartCount()
     let watchStopCount = await harness.watchStopCount()
@@ -330,15 +339,22 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(watchStartCount, 2, "the metadata watch, then the working-tree one")
     XCTAssertEqual(watchStopCount, 1, "the Changes demand keeps the working-tree watch")
 
-    // The watch kept the working tree fresh, so showing the panel again has nothing to catch up.
+    // The result is already current, so showing the panel again has nothing to catch up. A watch
+    // signal afterwards is the barrier: its refresh must be the next one, not a context catch-up.
     _ = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
       context: runtime.currentActionContext()
     )
     await runtime.reconcileGitFocusedRepoRuntime()
-    let finalAcquisitionCount = await harness.acquisitionCount()
+    await harness.emit(.headReplacement)
+    let signalRefreshStarted = await harness.waitForAcquisitionCount(acquisitionCount + 2)
+    XCTAssertTrue(signalRefreshStarted)
+    let settled = await harness.waitForIdle()
+    XCTAssertTrue(settled)
+    let requests = await harness.recordedRequests()
     let finalWatchStartCount = await harness.watchStartCount()
-    XCTAssertEqual(finalAcquisitionCount, acquisitionCount + 1)
+    XCTAssertEqual(requests.count, acquisitionCount + 2)
+    XCTAssertFalse(requests.dropFirst(acquisitionCount + 1).first?.effect.triggers.contains(.context) ?? true)
     XCTAssertEqual(finalWatchStartCount, 2)
   }
 
