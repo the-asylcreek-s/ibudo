@@ -74,8 +74,9 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
             after = 0
             gap = true
             if previewedFile != nil {
-              // Nothing tells a preview when its file changes in a folder the helper does not watch, so the
-              // file is read again at each retry; an unchanged file keeps its content id and shows no change.
+              // Nothing tells a preview when its file changes in a folder the helper does not
+              // watch, so the file is read again at each retry; an unchanged file keeps its
+              // content id and shows no change.
               continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [root]))
             }
             try? await Task.sleep(for: maximumRetryDelay)

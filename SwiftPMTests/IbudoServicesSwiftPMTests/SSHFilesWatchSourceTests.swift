@@ -4,6 +4,8 @@ import Testing
 
 @testable import IbudoServices
 
+// A watch that never yields the awaited events fails the test instead of hanging the run.
+@Suite(.timeLimit(.minutes(1)))
 struct SSHFilesWatchSourceTests {
   private let scope = try! LocalFileWatchScope.treeRoot(
     workspaceID: "workspace", workspaceTabID: "tab", rootPath: "/srv/app", sourcePaneContentID: "pane")
