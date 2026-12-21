@@ -243,12 +243,17 @@ func (st *stream) send(command string) {
 	}
 }
 
+// sendList asks for a snapshot. Only a list that was written is outstanding: a dirty timer that fires
+// before run has the client's stdin would otherwise leave a count no reply ever clears.
 func (st *stream) sendList() {
 	st.lists.Add(1)
 	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.stopped || st.stdin == nil {
+		return
+	}
 	st.outstanding++
-	st.mu.Unlock()
-	st.send(list)
+	_, _ = io.WriteString(st.stdin, list)
 }
 
 // settled says the latest snapshot is current: no structural change waits for a list.
