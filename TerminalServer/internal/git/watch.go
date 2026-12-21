@@ -287,10 +287,11 @@ type rootOutcome struct {
 func (o rootOutcome) woke() bool { return o.dropped || len(o.roles) > 0 }
 
 // addPath records a working tree event. A path outside the root (info/exclude) or the root itself
-// cannot be named, and past maxWatchPaths naming them is not worth it.
+// cannot be named, and past maxWatchPaths naming them is not worth it. A .gitattributes change
+// alters how other files diff, so it cannot be named either.
 func (o *rootOutcome) addPath(root, eventPath string) {
 	rel, ok := relativePath(root, eventPath)
-	if !ok || rel == "" {
+	if !ok || rel == "" || filepath.Base(rel) == ".gitattributes" {
 		o.allPaths = true
 	} else if _, seen := o.paths[rel]; !seen {
 		o.paths[rel] = struct{}{}
