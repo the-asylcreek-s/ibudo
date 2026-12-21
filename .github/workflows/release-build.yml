@@ -1,12 +1,7 @@
-name: Release build
+name: Unsigned release build
 
-# Proves that a clean Mac can build the Release app. It is unsigned: no signing key or secret is used here.
-# GhosttyKit and libghostty-vt come from the cache while their inputs are unchanged.
 on:
   workflow_dispatch:
-  # Temporary: lets the workflow be tested before it is on main. Remove before merging.
-  push:
-    branches: [ci/release-build]
 
 permissions:
   contents: read
@@ -20,10 +15,10 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env:
-      # The committed macOS remote helper's bytes depend on the Xcode version, so match the one that built it.
+      # Must match the Xcode that built the committed macOS remote helper.
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: 1
-      # On Actions, libghostty-spm insists on being its own git checkout; ours is vendored. Use its local-build mode.
+      # Strict mode, the default on Actions, rejects our vendored libghostty-spm.
       SOURCE_NOTICES_STRICT: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,7 +36,6 @@ jobs:
           brew install just xcodegen
           xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
-      # The build scripts check these against their own fingerprints and rebuild anything that does not match.
       - name: Cache GhosttyKit
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
