@@ -53,7 +53,9 @@ type Log struct {
 	retryTimer     *time.Timer
 	retryAttempt   int
 	RetryBaseDelay time.Duration
-	Committed      func()
+	// Committed runs after each committed write, with the log's lock and the database still
+	// held, so it must not call back into the log or storage.
+	Committed func()
 	// PruneEvery overrides the inserts between retention passes. Zero keeps the default.
 	PruneEvery int
 	prune      pruner
