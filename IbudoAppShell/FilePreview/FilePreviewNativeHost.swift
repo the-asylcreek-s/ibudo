@@ -1,6 +1,5 @@
 import AppKit
 import IbudoCore
-import PDFKit
 import QuickLookUI
 import SwiftUI
 
@@ -26,7 +25,7 @@ public final class FilePreviewNativeHostContainer: NSView {
   private var displayedState: FilePreviewNativeContent?
 
   public func release() {
-    (subviews.first as? FilePreviewPDFView)?.rememberPosition()
+    (subviews.first as? FilePreviewPDFPreviewView)?.rememberPosition()
     subviews.forEach { $0.removeFromSuperview() }
     displayedState = nil
   }
@@ -76,21 +75,25 @@ public final class FilePreviewNativeSession {
         guard let url = content.url, url.isFileURL else {
           return NSView()
         }
-        if url.pathExtension.lowercased() == "pdf" {
-          return FilePreviewPDFView(
-            url: url, resourceLease: content.resourceLease, memory: pdfPosition)
-        }
-        let preview = QLPreviewView(frame: .zero, style: .normal)
+        let isPDF = url.pathExtension.lowercased() == "pdf"
+        let preview =
+          isPDF
+          ? FilePreviewPDFPreviewView(frame: .zero, style: .normal)
+          : QLPreviewView(frame: .zero, style: .normal)
         preview?.previewItem = FilePreviewQuickLookItem(
           url: url,
           title: content.fallbackTitle,
           resourceLease: content.resourceLease
         )
+        if let pdf = preview as? FilePreviewPDFPreviewView {
+          pdf.memory = pdfPosition
+          if let pdfPosition, pdfPosition.url == url { pdf.restore(pdfPosition.displayState) }
+        }
         return preview ?? NSView()
       },
       refreshHost: { host in
-        if let pdf = host as? FilePreviewPDFView {
-          pdf.reload()
+        if let pdf = host as? FilePreviewPDFPreviewView {
+          pdf.refreshKeepingPage()
         } else {
           (host as? QLPreviewView)?.refreshPreviewItem()
         }
@@ -131,81 +134,76 @@ public final class FilePreviewNativeSession {
   }
 }
 
-public struct FilePreviewPDFPosition: Equatable {
-  public let pageIndex: Int
-  public let point: CGPoint
-}
-
 /// Where the reader was in a PDF. Its owner outlives the pane view, which tab switches rebuild.
 @MainActor
 public final class FilePreviewPDFPositionMemory {
-  public var position: FilePreviewPDFPosition?
-  /// The file the position belongs to. A view released after its pane moved on to another file
-  /// still records its own position, which must not carry over to that file.
+  /// Quick Look's opaque display state, which holds the PDF's page.
+  public var displayState: Any?
+  /// The file the state belongs to. A view released after its pane moved on to another file
+  /// still records its own state, which must not carry over to that file.
   fileprivate var url: URL?
 
   public init() {}
 }
 
-/// QuickLook shows PDFs out of process and its refresh returns to page 1, so PDFs render here,
-/// where a reload can return to the page and point the reader was on.
-final class FilePreviewPDFView: PDFView {
-  private let url: URL
-  private let resourceLease: FilePreviewResourceLease?
-  private let memory: FilePreviewPDFPositionMemory?
+/// Quick Look opens a PDF on page 1 at every load, a refresh included. Its display state holds the
+/// page, but a load resets that state a few tens of milliseconds later and ignores a state set
+/// before the reset, so the saved state is put back once the reset lands.
+class FilePreviewPDFPreviewView: QLPreviewView {
+  /// How long a restore waits for the load's reset; a slower load stays on page 1.
+  static let restoreWindow: TimeInterval = 2
+  var memory: FilePreviewPDFPositionMemory?
+  private(set) var stateToRestore: NSObject?
+  private var restoreDeadline = Date.distantPast
+  private var restoreTimer: Timer?
 
-  init(
-    url: URL, resourceLease: FilePreviewResourceLease?, memory: FilePreviewPDFPositionMemory? = nil
-  ) {
-    self.url = url
-    self.resourceLease = resourceLease
-    self.memory = memory
-    super.init(frame: .zero)
-    autoScales = true
-    displayMode = .singlePageContinuous
-    document = PDFDocument(url: url)
-    if let memory, memory.url == url, let position = memory.position { restore(position) }
+  func refreshKeepingPage() {
+    let state = stateToRestore ?? displayState
+    refreshPreviewItem()
+    restore(state)
   }
 
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  var position: FilePreviewPDFPosition? {
-    guard let destination = currentDestination, let page = destination.page, let document else {
-      return nil
+  func restore(_ state: Any?) {
+    finishRestore()
+    guard let state = state as? NSObject else { return }
+    stateToRestore = state
+    restoreDeadline = Date().addingTimeInterval(Self.restoreWindow)
+    let timer = Timer(timeInterval: 0.01, repeats: true) { [weak self] timer in
+      guard let self else { return timer.invalidate() }
+      MainActor.assumeIsolated { self.putStateBack() }
     }
-    return FilePreviewPDFPosition(pageIndex: document.index(for: page), point: destination.point)
+    RunLoop.main.add(timer, forMode: .common)
+    restoreTimer = timer
+  }
+
+  /// Leaving the window ends this view's reading, whether or not its pane releases it.
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow == nil {
+      rememberPosition()
+      finishRestore()
+    }
+    super.viewWillMove(toWindow: newWindow)
   }
 
   func rememberPosition() {
-    memory?.url = url
-    memory?.position = position
+    guard let state = stateToRestore ?? (displayState as? NSObject) else { return }
+    memory?.url = previewItem?.previewItemURL
+    memory?.displayState = state
   }
 
-  /// Moves the new pages into the shown document: assigning `document` blanks the view for a few
-  /// hundred milliseconds while PDFKit renders the replacement.
-  func reload() {
-    let position = position
-    guard let reloaded = PDFDocument(url: url) else { return }
-    guard let document else {
-      document = reloaded
-      return
-    }
-    let stalePageCount = document.pageCount
-    for index in 0..<reloaded.pageCount {
-      if let page = reloaded.page(at: index) { document.insert(page, at: document.pageCount) }
-    }
-    for _ in 0..<stalePageCount { document.removePage(at: 0) }
-    if let position { restore(position) }
+  private func putStateBack() {
+    guard let state = stateToRestore, Date() < restoreDeadline else { return finishRestore() }
+    let shown = displayState as? NSObject
+    guard shown?.isEqual(state) != true else { return }
+    displayState = state
+    // The state reads empty until the file loads, so the first one shown is the load's reset.
+    if shown != nil { finishRestore() }
   }
 
-  private func restore(_ position: FilePreviewPDFPosition) {
-    guard let document, document.pageCount > 0,
-      let page = document.page(at: min(position.pageIndex, document.pageCount - 1))
-    else { return }
-    go(to: PDFDestination(page: page, at: position.point))
+  private func finishRestore() {
+    restoreTimer?.invalidate()
+    restoreTimer = nil
+    stateToRestore = nil
   }
 }
 

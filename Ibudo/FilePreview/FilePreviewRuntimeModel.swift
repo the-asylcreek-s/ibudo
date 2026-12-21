@@ -185,7 +185,7 @@ final class FilePreviewRuntimeModel {
     contentID = nil
     contentRevision = nil
     scratch = FilePreviewScratch()
-    pdfPosition.position = nil
+    pdfPosition.displayState = nil
   }
 
   @discardableResult

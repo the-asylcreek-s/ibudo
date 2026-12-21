@@ -154,12 +154,12 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
       workspaceID: "workspace-1", tabID: "tab-1", paneID: "pane-1",
       context: FilePreviewPaneContext(location: try LocalFileLocation(path: "/workspace/a.pdf")),
       loader: { _ in preconditionFailure("not loaded") }, traceRecorder: nil)
-    model.pdfPosition.position = FilePreviewPDFPosition(pageIndex: 3, point: .zero)
+    model.pdfPosition.displayState = ["CurrentPage": 3] as NSDictionary
 
     model.replaceContext(
       FilePreviewPaneContext(location: try LocalFileLocation(path: "/workspace/b.pdf")))
 
-    XCTAssertNil(model.pdfPosition.position)
+    XCTAssertNil(model.pdfPosition.displayState)
   }
 
   func testReplaceContextClearsContentIdentity() async throws {
