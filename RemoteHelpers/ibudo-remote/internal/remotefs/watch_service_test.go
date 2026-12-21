@@ -328,8 +328,12 @@ func TestWatchPollInFlightKeepsTheWatcherPastTheTTL(t *testing.T) {
 		return f.service.watches[root].polling == 1
 	})
 	f.advance(2 * watchIdleTTL)
-	// The idle watcher is stopped by the same sweep, so by then the sweep has seen the advanced clock.
+	// Each watcher sweeps on its own ticker: the idle one's stop shows the clock moved, and the
+	// explicit pass checks every watcher against it, whenever the polled one's ticker runs.
 	eventually(t, "the idle watcher to be swept", func() bool { return f.fake.stopped() > 0 })
+	f.service.mu.Lock()
+	f.service.expireWatchesLocked()
+	f.service.mu.Unlock()
 	if f.fake.stopped() != 1 {
 		t.Fatal("a watcher with a poll waiting is in use")
 	}
