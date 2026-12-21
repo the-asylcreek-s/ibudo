@@ -252,15 +252,11 @@ actor GitHubOwnerStub: ServerServiceTransport {
       ]
     }
     return [
-      "commits": ["nodes": [[
-        "commit": [
-          "oid": String(repeating: "a", count: 40),
-          "statusCheckRollup": ["contexts": [
-            "pageInfo": ["hasNextPage": next != nil, "endCursor": (next ?? NSNull()) as Any],
-            "nodes": runs,
-          ]],
-        ]
-      ]]]
+      "headRefOid": String(repeating: "a", count: 40),
+      "statusCheckRollup": ["contexts": [
+        "pageInfo": ["hasNextPage": next != nil, "endCursor": (next ?? NSNull()) as Any],
+        "nodes": runs,
+      ]],
     ]
   }
 

@@ -785,7 +785,7 @@ actor GitHubProductionReconciliationRunner: GitHubHTTPExecuting {
 
   private static func kind(_ request: GitHubHTTPRequest) -> Kind {
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
-    if query.contains("commits(last:1)") { return .checks }
+    if query.contains("statusCheckRollup") { return .checks }
     if query.contains("pullRequests(first:30") { return .list }
     if query.contains("defaultBranchRef") { return .repository }
     if query.contains("pullRequest(number:") { return .pullRequestDetail }
@@ -881,7 +881,7 @@ enum GitHubHTTPTestPayload {
     return template
   }
   static let emptyChecks =
-    "{\"data\":{\"repository\":{\"pullRequest\":{\"commits\":{\"nodes\":[{\"commit\":{\"oid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"statusCheckRollup\":null}}]}}}}}"
+    "{\"data\":{\"repository\":{\"pullRequest\":{\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"statusCheckRollup\":null}}}}"
   static func wrap(_ json: String, kind: GitHubProductionReconciliationRunner.Kind) -> String {
     switch kind {
     case .repository: return "{\"data\":{\"viewer\":{\"login\":\"viewer\"},\"repository\":\(json)}}"

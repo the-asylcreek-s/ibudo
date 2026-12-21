@@ -150,17 +150,13 @@ private actor CheckExecutor: GitHubHTTPExecuting {
       hasNext = number == pagedNumber
     }
     return [
-      "commits": ["nodes": [[
-        "commit": [
-          "oid": String(repeating: "a", count: 40),
-          "statusCheckRollup": [
-            "contexts": [
-              "pageInfo": ["hasNextPage": hasNext, "endCursor": (hasNext ? "page-2" : NSNull()) as Any],
-              "nodes": nodes,
-            ]
-          ],
+      "headRefOid": String(repeating: "a", count: 40),
+      "statusCheckRollup": [
+        "contexts": [
+          "pageInfo": ["hasNextPage": hasNext, "endCursor": (hasNext ? "page-2" : NSNull()) as Any],
+          "nodes": nodes,
         ]
-      ]]]
+      ],
     ]
   }
 

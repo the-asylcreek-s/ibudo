@@ -763,7 +763,7 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
         outcome: .uncertain, failure: Task.isCancelled ? .cancelled : .transport)
     }
     guard !Task.isCancelled else { return .init(outcome: .uncertain, failure: .cancelled) }
-    if query.contains("commits(last:1)") { return success(GitHubHTTPTestPayload.emptyChecks) }
+    if query.contains("statusCheckRollup") { return success(GitHubHTTPTestPayload.emptyChecks) }
     if query.contains("isCrossRepository") {
       let output = """
         {"number":12,"title":"Pull request","state":"OPEN","isDraft":false,

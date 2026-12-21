@@ -1455,7 +1455,7 @@ GitHub authentication in the checkout's shell environment.
 | `github.pr.list` | `filter` (`open`, `closed`, `merged`, or `all`) and `selection` (`repository` or `currentBranch`) | Up to 30 rows in `repository.pullRequests.nodes`. The current branch selection uses the owner's upstream head ref |
 | `github.pr.current` | None | The open PR summary matching the checked-out branch's published upstream, base repository and live head OID, or `null` |
 | `github.pr.detail` | Positive PR `number` | `repository.pullRequest` summary, including state, refs and mergeability |
-| `github.pr.checks` | Positive PR `number` and optional `cursor` | Up to 100 status contexts with pagination and the commit OID in `repository.pullRequest.commits`. Verify the OID across pages |
+| `github.pr.checks` | Positive PR `number` and optional `cursor` | Up to 100 status contexts with pagination and the head OID (`repository.pullRequest.headRefOid`) beside the rollup in `repository.pullRequest.statusCheckRollup`. Verify the OID across pages |
 | `github.pr.head` | `fullRef` under `refs/heads/` and optional Git `remote` name | GitHub owner and ref target in `repository`. A missing ref is `null`. With no remote, the lookup uses the base repository |
 | `github.pr.createMetadata` | `field` (`reviewer`, `assignee`, or `label`) and optional search `query` | The matching repository connection. Reviewer searches also include `viewer.login` |
 | `github.pr.mergeAuthority` | Positive PR `number` | Queue and auto-merge facts in `repository.pullRequest`. The result also includes a top-level `rules` array with merge-related rule parameters for the PR's exact base branch |

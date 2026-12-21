@@ -293,9 +293,7 @@ actor GitOwnerFixture: ServerServiceTransport {
     case "github.pr.detail":
       data = ["repository": ["pullRequest": summary]]
     case "github.pr.checks":
-      data = ["repository": ["pullRequest": ["commits": ["nodes": [
-        ["commit": ["oid": oid, "statusCheckRollup": NSNull()]],
-      ]]]]]
+      data = ["repository": ["pullRequest": ["headRefOid": oid, "statusCheckRollup": NSNull()]]]
     case "github.pr.current":
       if hasPublishedBranch {
         return [
@@ -387,9 +385,7 @@ actor GitOwnerFixture: ServerServiceTransport {
       result["statusCode"] = 200
       if request["path"] as? String == "graphql" {
         output = """
-          {"data":{"repository":{"pullRequest":{"commits":{"nodes":[
-          {"commit":{"oid":"\(oid)","statusCheckRollup":null}}
-          ]}}}}}
+          {"data":{"repository":{"pullRequest":{"headRefOid":"\(oid)","statusCheckRollup":null}}}}
           """
       }
     case "git.discover":

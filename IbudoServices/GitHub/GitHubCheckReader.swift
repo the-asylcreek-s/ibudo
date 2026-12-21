@@ -15,13 +15,13 @@ struct GitHubCheckReader: Sendable {
 
   private static func contexts(after: Bool) -> String {
     """
-    commits(last:1) { nodes { commit { oid statusCheckRollup {
+    headRefOid statusCheckRollup {
       contexts(first:100\(after ? ",after:$cursor" : "")) { pageInfo { hasNextPage endCursor } nodes {
         __typename
         ... on CheckRun { name status conclusion startedAt checkSuite { workflowRun { event workflow { name } } } }
         ... on StatusContext { context state }
       } }
-    } } } }
+    }
     """
   }
 
@@ -199,15 +199,11 @@ struct GitHubCheckReader: Sendable {
 
     /// The summary once the last page is in; `nil` after a page that has a successor.
     mutating func accept(_ wire: PullRequestWire?) throws -> GitHubCheckSummary? {
-      guard let nodes = wire?.commits.nodes, nodes.count == 1 else {
-        throw GitHubServiceError.malformedOutput
-      }
-      let commit = nodes[0].commit
-      guard let head = try? GitObjectID(commit.oid), headOID == nil || headOID == commit.oid else {
-        throw GitHubServiceError.malformedOutput
-      }
-      headOID = commit.oid
-      guard let contexts = commit.statusCheckRollup?.contexts else {
+      guard let wire else { throw GitHubServiceError.malformedOutput }
+      guard let head = try? GitObjectID(wire.headRefOid), headOID == nil || headOID == wire.headRefOid
+      else { throw GitHubServiceError.malformedOutput }
+      headOID = wire.headRefOid
+      guard let contexts = wire.statusCheckRollup?.contexts else {
         guard cursor == nil else { throw GitHubServiceError.malformedOutput }
         return try GitHubCheckSummary(wireBuckets: [], headObjectID: head)
       }
@@ -280,28 +276,19 @@ struct GitHubCheckReader: Sendable {
   }
 
   struct PullRequestWire: Decodable {
-    struct Commits: Decodable {
-      struct Node: Decodable {
-        struct Commit: Decodable {
-          struct Rollup: Decodable {
-            struct Contexts: Decodable {
-              struct PageInfo: Decodable {
-                let hasNextPage: Bool
-                let endCursor: String?
-              }
-              let pageInfo: PageInfo
-              let nodes: [Row]
-            }
-            let contexts: Contexts
-          }
-          let oid: String
-          let statusCheckRollup: Rollup?
+    struct Rollup: Decodable {
+      struct Contexts: Decodable {
+        struct PageInfo: Decodable {
+          let hasNextPage: Bool
+          let endCursor: String?
         }
-        let commit: Commit
+        let pageInfo: PageInfo
+        let nodes: [Row]
       }
-      let nodes: [Node]
+      let contexts: Contexts
     }
-    let commits: Commits
+    let headRefOid: String
+    let statusCheckRollup: Rollup?
   }
 
   struct Row: Decodable {
