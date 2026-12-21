@@ -4,7 +4,6 @@ import (
 	"context"
 	"strconv"
 	"strings"
-	"time"
 
 	"ibudo-remote/internal/remotegit"
 )
@@ -55,7 +54,7 @@ func (s *Service) inspect(ctx context.Context, w *workflow, request remotegit.Re
 	// keyring probe to establish GitHub identity. Token-only sessions stay usable
 	// even when a credential store is locked or unavailable.
 	if !cloudHost(host) && host != configured {
-		probe, cancel := context.WithTimeout(ctx, time.Second)
+		probe, cancel := context.WithTimeout(ctx, s.storedLoginProbeWait)
 		_, code := storedToken(probe, w.environment, w.root, host)
 		cancel()
 		present = code == ""

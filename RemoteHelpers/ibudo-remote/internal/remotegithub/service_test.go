@@ -374,6 +374,7 @@ func TestTokenInspectionSkipsSlowStoredLoginForKnownHosts(t *testing.T) {
 func TestUnknownEnterpriseInspectionUsesStoredLogin(t *testing.T) {
 	t.Parallel()
 	service, request := fixture(t)
+	service.storedLoginProbeWait = 30 * time.Second // a loaded machine must not expire the probe
 	tools := t.TempDir()
 	if err := os.WriteFile(filepath.Join(tools, "gh"), []byte("#!/bin/sh\n[ \"$4\" = git.enterprise.example ] || exit 1\nprintf 'stored-secret\\n'\n"), 0700); err != nil {
 		t.Fatal(err)

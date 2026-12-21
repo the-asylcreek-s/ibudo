@@ -70,7 +70,7 @@ func TestAuthenticatedCWDReporterGetsAdmissionReceiptBeforeOneWayForward(t *test
 		t.Fatalf("configured=%+v err=%v", configured, err)
 	}
 	reportInput := []byte(channel + "\x00bash\x00reporter-1\x000\x00/srv/app\x00")
-	if err := remotecwd.ReportFromStdin(bytes.NewReader(reportInput), home); err != nil {
+	if err := remotecwd.ReportFromStdinWithin(bytes.NewReader(reportInput), home, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	forwardedLine, err := stdio.ReadBytes('\n')
@@ -435,7 +435,7 @@ func TestUnsupportedStdoutDeadlineFailsServeAndCleansIngress(t *testing.T) {
 		if !errors.Is(err, errOutboundWriteTimeout) {
 			t.Fatalf("serve error=%v", err)
 		}
-	case <-time.After(250 * time.Millisecond):
+	case <-time.After(5 * time.Second): // bounds a Serve that never ends; a normal end is ~25 ms
 		t.Fatal("Serve did not terminate after stdout timeout")
 	}
 	if output.closeCalls() != 1 {

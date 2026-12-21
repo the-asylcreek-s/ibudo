@@ -136,7 +136,9 @@ func TestWatchedOpenWatchesEveryCoveredDirectoryAndFollowsChanges(t *testing.T) 
 
 	writeSearchFile(t, filepath.Join(root, "src", "new.go"))
 	n.out.addReconcile("src/new.go")
+	f.service.changesWait = 5 * time.Second // returns when the watch reports, however loaded the machine
 	reply, code := f.changes(root, opened.Generation, opened.Cursor)
+	f.service.changesWait = 30 * time.Millisecond
 	if code != "" || reply.Reset || len(reply.Upserts) != 1 || reply.Upserts[0].Path != "src/new.go" || reply.Cursor == opened.Cursor {
 		t.Fatalf("changes %+v %q", reply, code)
 	}
@@ -335,20 +337,28 @@ func TestEvictionExpiryAndCloseStopTheWatch(t *testing.T) {
 func TestAnIdleRootIsKeptWhileAFollowerWaits(t *testing.T) {
 	t.Parallel()
 	f := newWatchedFixture(t)
-	f.service.changesWait = 200 * time.Millisecond
+	f.service.changesWait = time.Minute // the wait ends on the change below, not on its own timer
 	root := f.root("a.txt")
 	opened := f.open(root)
+	f.open(f.root("b.txt"))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		f.changes(root, opened.Generation, opened.Cursor)
 	}()
-	time.Sleep(10 * time.Millisecond)
+	eventually(t, "the follower to be waiting", func() bool {
+		f.service.mu.Lock()
+		defer f.service.mu.Unlock()
+		return f.service.entries[root].polling == 1
+	})
 	f.advance(serviceIdleTTL + time.Second)
-	time.Sleep(20 * time.Millisecond) // several sweeps
+	// The idle root expires in the same sweep, so by then the sweep has seen the advanced clock.
+	eventually(t, "the idle root to expire", func() bool { return f.notifier(1).closedCount() > 0 })
 	if f.notifier(0).closedCount() != 0 {
 		t.Fatal("a root a client is waiting on must not expire")
 	}
+	writeSearchFile(t, filepath.Join(root, "late.txt"))
+	f.notifier(0).out.addReconcile("late.txt")
 	<-done
 }
 

@@ -76,7 +76,12 @@ func (connection *authenticatedConnection) readAcknowledgement() (reporterAcknow
 }
 
 func ReportFromStdin(input io.Reader, home string) error {
-	deadline := time.Now().Add(ReporterDeadline)
+	return ReportFromStdinWithin(input, home, ReporterDeadline)
+}
+
+// ReportFromStdinWithin lets tests widen the shell hook's budget so a loaded machine cannot expire it.
+func ReportFromStdinWithin(input io.Reader, home string, budget time.Duration) error {
+	deadline := time.Now().Add(budget)
 	report, channelValue, err := readReporterInput(input)
 	if err != nil {
 		return errReportUnavailable

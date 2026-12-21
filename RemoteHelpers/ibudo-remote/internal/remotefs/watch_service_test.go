@@ -316,17 +316,24 @@ func TestWatchIdleWatcherIsStoppedAfterTheTTL(t *testing.T) {
 func TestWatchPollInFlightKeepsTheWatcherPastTheTTL(t *testing.T) {
 	t.Parallel()
 	f := newFSWatchFixture(t)
-	f.service.changesWait = 300 * time.Millisecond
-	root := f.root()
+	f.service.changesWait = time.Minute // the poll ends on the change below, not on its own timer
+	root, idleRoot := f.root(), f.root()
 	baseline := f.tree(root, 0)
-	done := make(chan treeWatchReply)
+	f.tree(idleRoot, 0)
+	done := make(chan treeWatchReply, 1)
 	go func() { done <- f.tree(root, baseline.After) }()
-	time.Sleep(20 * time.Millisecond)
+	eventually(t, "the poll to be waiting", func() bool {
+		f.service.mu.Lock()
+		defer f.service.mu.Unlock()
+		return f.service.watches[root].polling == 1
+	})
 	f.advance(2 * watchIdleTTL)
-	time.Sleep(30 * time.Millisecond)
-	if f.fake.stopped() != 0 {
+	// The idle watcher is stopped by the same sweep, so by then the sweep has seen the advanced clock.
+	eventually(t, "the idle watcher to be swept", func() bool { return f.fake.stopped() > 0 })
+	if f.fake.stopped() != 1 {
 		t.Fatal("a watcher with a poll waiting is in use")
 	}
+	f.fake.log(0).add(watchChange{"a.go", changeFile})
 	if reply := <-done; reply.Rescan {
 		t.Fatalf("the poll ends normally: %+v", reply)
 	}
