@@ -691,6 +691,11 @@ final class GitFocusedRepoRuntimeModel {
     return true
   }
 
+  /// A discarded refresh may have seen files change that no later scoped refresh names.
+  func recordDiscardedRefresh(slices: Set<GitRepositoryRefreshSlice>) {
+    state = stateRecordingContentChange(.all, slices: slices)
+  }
+
   func applyRefreshOutcome(
     _ outcome: GitRepositoryRefreshOutcome,
     contextGeneration: Int,
@@ -703,8 +708,7 @@ final class GitFocusedRepoRuntimeModel {
       resolvedContext.contextGeneration == contextGeneration,
       outcome.request.repositoryID == resolvedContext.repositoryID
     else {
-      // The discarded refresh may have seen files change that no later scoped refresh names.
-      state = stateRecordingContentChange(.all, slices: slices)
+      recordDiscardedRefresh(slices: slices)
       traceAction(
         "git.sidebar.stale_result_discarded",
         actionID: "git.refresh",

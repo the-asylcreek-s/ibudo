@@ -33,7 +33,10 @@ extension GitFocusedRepoRuntimeModel {
     effect: GitRepositoryRefreshEffect,
     slices: Set<GitRepositoryRefreshSlice>
   ) {
-    guard matches(receipt) else { return }
+    guard matches(receipt) else {
+      recordDiscardedRefresh(slices: slices)
+      return
+    }
     let userAction: RefreshKind
     if effect.triggers.contains(.manual) {
       userAction = .manual
