@@ -26,6 +26,8 @@ public enum SSHRemoteFilesReadError: String, Error, Codable, Sendable, CaseItera
   case notDirectory = "not_directory"
   case isDirectory = "is_directory"
   case tooLarge = "too_large"
+  /// A watch the helper refuses for the whole disk.
+  case tooBroad = "too_broad"
   case invalidPath = "invalid_path"
   case unsupportedEncoding = "unsupported_encoding"
   case internalError = "internal_error"

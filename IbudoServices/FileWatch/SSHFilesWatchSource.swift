@@ -61,6 +61,11 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
             // The position may belong to a helper that is gone, and the gap may hide a change.
             after = 0
             gap = true
+            if previewedFile != nil, error as? SSHRemoteFilesError == .readFailure(.tooBroad) {
+              continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [root]))
+              try? await Task.sleep(for: maximumRetryDelay)
+              continue
+            }
             failures += 1
             try? await Task.sleep(for: backoff(failures))
             continue
@@ -68,6 +73,11 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
           guard change.watching else {
             after = 0
             gap = true
+            if previewedFile != nil {
+              // Nothing tells a preview when its file changes in a folder the helper does not watch, so the
+              // file is read again at each retry; an unchanged file keeps its content id and shows no change.
+              continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [root]))
+            }
             try? await Task.sleep(for: maximumRetryDelay)
             continue
           }
