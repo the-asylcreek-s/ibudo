@@ -15,7 +15,7 @@ extension FileWatchRefreshCoordinatorTests {
     _ = harness.reconcileOnRequest(context: { actionContext(activePanelMode: nil) }, panel: { panel })
 
     await harness.coordinator.reconcile(
-      context: actionContext(activePanelMode: nil), fileTreePanelState: panel, previewCandidate: { _ in nil })
+      context: actionContext(activePanelMode: nil), fileTreePanelState: panel, previewCandidates: { [] })
     await harness.yieldCoordinatorWork()
 
     let started = await harness.watcher.startedScopes()
@@ -57,7 +57,7 @@ extension FileWatchCoordinatorHarness {
       count.value += 1
       Task { @MainActor in
         await coordinator.reconcile(
-          context: context(), fileTreePanelState: panel(), previewCandidate: { _ in nil })
+          context: context(), fileTreePanelState: panel(), previewCandidates: { [] })
       }
     }
     return count

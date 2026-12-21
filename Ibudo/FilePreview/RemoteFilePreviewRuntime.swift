@@ -8,10 +8,14 @@ final class RemoteFilePreviewRuntime {
     @MainActor @Sendable (
       FilePreviewRuntimeLoadRequest, SSHRemoteFilesRequest
     ) async throws -> SSHRemoteFilesResponse
+  typealias WatchPoll =
+    @MainActor @Sendable (LocalFilePreviewWatchScope, UInt64) async throws -> SSHFileWatchChanges
   struct Binding {
     let reader: Reader
     let isCurrent: @MainActor () -> Bool
     var readerForLoad: (@MainActor (FilePreviewRuntimeLoadRequest) -> Reader)? = nil
+    /// One long poll of the file's folder through the helper's watch.
+    var pollWatch: WatchPoll? = nil
   }
   typealias Capture = @MainActor (RemoteFileLocation, TerminalContextTarget) throws -> Binding
   struct RecoveryCandidate {
@@ -72,6 +76,16 @@ final class RemoteFilePreviewRuntime {
     return captured.target
   }
 
+  func pollWatch(_ scope: LocalFilePreviewWatchScope, after: UInt64) async throws
+    -> SSHFileWatchChanges
+  {
+    guard let location = scope.context.location.remote,
+      let captured = readers[location], captured.binding.isCurrent(),
+      let pollWatch = captured.binding.pollWatch
+    else { throw SSHRemoteFilesError.staleContext }
+    return try await pollWatch(scope, after)
+  }
+
   func hasInvalidBinding(_ location: RemoteFileLocation) -> Bool {
     guard let binding = readers[location]?.binding else { return false }
     return !binding.isCurrent()
@@ -101,7 +115,10 @@ final class RemoteFilePreviewRuntime {
       else { return nil }
       if let existing = readers[candidate.location] {
         if existing.binding.isCurrent() {
-          return (RecoveryCandidate(location: candidate.location, target: existing.target), existing.binding)
+          return (
+            RecoveryCandidate(location: candidate.location, target: existing.target),
+            existing.binding
+          )
         }
       }
       guard let binding = try? capture(candidate.location, candidate.target), binding.isCurrent()
@@ -148,11 +165,13 @@ final class RemoteFilePreviewRuntime {
         try capture(location, target: target)
       }
       guard let binding = readers[location]?.binding else { throw SSHRemoteFilesError.unavailable }
-      let (resolution, byteCount, content) = try await contentLoader.load(
+      let (resolution, byteCount, content, revision) = try await contentLoader.load(
         request, location: location,
         binding: Binding(
           reader: binding.readerForLoad?(request) ?? binding.reader, isCurrent: binding.isCurrent))
-      return result(request, resolution: resolution, byteCount: byteCount, content: content)
+      return result(
+        request, resolution: resolution, byteCount: byteCount, content: content,
+        contentRevision: revision)
     } catch {
       if error as? SSHRemoteFilesError == .staleContext,
         isCurrent(location), !isPreviewVisible(request.identity)
@@ -187,20 +206,24 @@ final class RemoteFilePreviewRuntime {
     let binding = Binding(
       reader: captured.binding.readerForLoad?(request) ?? captured.binding.reader,
       isCurrent: captured.binding.isCurrent)
-    guard let loaded = try? await contentLoader.load(request, location: sibling, binding: binding)
+    // Its own scratch, so the image neither supersedes the pane's file nor outlives this call.
+    var linkedRequest = request
+    linkedRequest.scratchTicket = FilePreviewScratch().issueTicket()
+    guard
+      let loaded = try? await contentLoader.load(linkedRequest, location: sibling, binding: binding)
     else { return nil }
     return loaded.2.decodedLinkedImage
   }
 
   private func result(
     _ request: FilePreviewRuntimeLoadRequest, resolution: FilePreviewResolution,
-    byteCount: Int? = nil, content: LocalFilePreviewContent = .empty
+    byteCount: Int? = nil, content: LocalFilePreviewContent = .empty, contentRevision: String? = nil
   ) -> FilePreviewRuntimeLoadResult {
     FilePreviewRuntimeLoadResult(
       request: request, resolution: resolution,
       metadata: FilePreviewPersistedMetadata(
         displayName: String(request.identity.location.path.split(separator: "/").last ?? ""),
         detectedType: resolution.detectedType, byteCount: byteCount),
-      content: content)
+      content: content, contentRevision: contentRevision)
   }
 }

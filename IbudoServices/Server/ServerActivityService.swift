@@ -94,7 +94,7 @@ public actor ServerActivityService {
     return ServerServiceResult(value: snapshot, cursor: cursor)
   }
 
-  /// The caller owns observation lifetime. Cancellation stops paging, delivery, and polling.
+  /// The caller owns observation lifetime. Cancellation stops paging, delivery, and waiting.
   public func observeHistory(
     limit: Int, filter: ActivityEventFilter = ActivityEventFilter(),
     includingEventID: String? = nil, eventType: String? = nil, includeUnchanged: Bool = false,
@@ -120,16 +120,10 @@ public actor ServerActivityService {
       }
       try Task.checkCancellation()
       do {
-        if eventType != nil {
-          while try await client.waitForChanges(after: result.cursor, domains: [.activity])
-            == result.cursor
-          {
-            try Task.checkCancellation()
-          }
-        } else {
-          // The owner raises `activity` for GUI writes and terminal notifications but not for
-          // every event it records itself, so a wait that times out reads again, not parks.
-          _ = try await client.waitForChanges(after: result.cursor, domains: [.activity])
+        while try await client.waitForChanges(after: result.cursor, domains: [.activity])
+          == result.cursor
+        {
+          try Task.checkCancellation()
         }
       } catch ServerServiceError.staleIdentity {
         // A replaced process ends the wait. Read the history again from the new owner.
@@ -186,14 +180,11 @@ public actor ServerActivityService {
   }
 
   /// Tells the owner the user has seen the done and error records up to each `throughUpdatedAt`.
-  /// An owner that does not advertise the method has nothing to acknowledge.
   public func acknowledgeProgramStatus(
     _ panes: [(paneID: PaneContentID, throughUpdatedAt: Int64)]
   ) async throws {
     guard !panes.isEmpty else { return }
     let owner = try await identity()
-    let handshake = try await client.handshake(expectedServerID: owner.serverID)
-    guard handshake.info.methods.contains(Self.acknowledgeProgramStatusMethod) else { return }
     let _: ServerServiceResult<WriteReply> = try await client.execute(
       method: Self.acknowledgeProgramStatusMethod,
       payload: ProgramStatusAcknowledgement(

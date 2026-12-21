@@ -227,11 +227,25 @@ struct GitPanelHistory: View {
     .onChange(of: loadOnOpenRequest, initial: true) { _, request in
       if let request { _ = dispatch(request) }
     }
+    .task(id: pollChecksRequest) {
+      guard let request = pollChecksRequest else { return }
+      while (try? await Task.sleep(for: Self.checksPollInterval)) != nil {
+        _ = dispatch(request)
+      }
+    }
   }
+
+  static let checksPollInterval = Duration.seconds(30)
 
   private var loadOnOpenRequest: ActionRequest? {
     guard model.selectedTab == .history, showsPullRequests else { return nil }
     return model.pullRequests?.loadOnOpenRequest
+  }
+
+  /// Polls only while the pull request list is on screen and some of its checks can still change.
+  private var pollChecksRequest: ActionRequest? {
+    guard model.selectedTab == .history, showsPullRequests else { return nil }
+    return model.pullRequests?.pollChecksRequest
   }
 
   private func sectionHeading(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {

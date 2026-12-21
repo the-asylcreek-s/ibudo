@@ -1,0 +1,298 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+import XCTest
+
+@testable import IbudoAppShell
+
+/// Forwarded File Preview: owner reads, live watching of visible previews, and state kept across tabs.
+extension ForwardedFilesOwnershipTests {
+  func testRemoteOnlyFilePreviewUsesTheOwner() async throws {
+    let rows = try Self.workspaceRows()
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("files"), .mutation("preview"),
+      ], files: ["/repo/owner-only.txt": "owner bytes"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
+    let (local, remote) = try await makeRuntime(
+      viewer: viewer, owner: owner, methods: Self.fileMethods)
+    _ = try XCTUnwrap(remote.selectedSurface())
+    let shown = local.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
+    guard case .succeeded = shown else { return XCTFail("Files refused: \(shown)") }
+    try await waitForFiles {
+      FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows
+        .contains { $0.entry.absolutePath == "/repo/owner-only.txt" }
+    }
+    let identity = try XCTUnwrap(local.fileTreePanelPresentation().searchSnapshot?.identity)
+    let state = FileTreePanelViewState(searchQuery: "owner-only")
+    func panel() -> FileTreePanelModel {
+      FileTreePanelModel(presentation: local.fileTreePanelPresentation())
+    }
+    local.updateFileTreePanelSearchQuery(state.searchQueryRequest(model: panel()), expectedIdentity: identity)
+    try await waitForFiles { !panel().visibleSearchRows(for: state).isEmpty }
+    let row = try XCTUnwrap(panel().visibleSearchRows(for: state).first)
+    let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      panel().primaryOpenRequest(for: row), context: local.activeActionContext(focusedWindowID: "main-window"),
+      runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")
+    guard case .succeeded = result else { return XCTFail("Owner preview refused: \(result)") }
+    _ = try await openedPreview(in: remote.workspaceStore.selectedTabStore)
+    let tab = try XCTUnwrap(remote.workspaceStore.selectedTabStore.selectedTab)
+    XCTAssertEqual(
+      tab.paneContents.compactMap { $0.filePreviewContext?.location.path },
+      ["/repo/owner-only.txt"])
+    let readAndWatch = try await owner.waitForRequests(["files.read", "files.watch"])
+    XCTAssertTrue(readAndWatch)
+    local.remoteServers.activateLocal()
+    let cancelled = try await owner.waitForWatchCancellation()
+    XCTAssertTrue(cancelled)
+    let viewerRequests = await viewer.fileRequests.count
+    XCTAssertEqual(viewerRequests, 0)
+  }
+
+  func testOwnerPreviewWatchKeepsReloadingWhileFocusMovesAndStopsWhenAnotherTabIsSelected() async throws {
+    let path = "/repo/watch.txt"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),
+        .mutation("preview"),
+      ],
+      files: [path: "before"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer bytes"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    await owner.notifyFileChange()
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Could not open the owner preview") }
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    let preview = try await openedPreview(in: store)
+    func text() -> String? {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    let watching = try await owner.waitForRequests(["files.watch"])
+    XCTAssertTrue(watching)
+
+    _ = graph.claimFocus("other-terminal", in: tabID)
+    let tab = try XCTUnwrap(store.selectedTab)
+    XCTAssertTrue(tab.isPaneVisible(preview.id) && tab.isPaneVisible("other-terminal"))
+    await owner.changeFile(path, to: "changed beside the focused terminal")
+    try await waitForFiles { text() == "changed beside the focused terminal" }
+
+    guard case .created = store.createTab() else { return XCTFail("Could not create another tab") }
+    graph.files.reconcile()
+    let cancelled = try await owner.waitForWatchCancellation()
+    XCTAssertTrue(cancelled)
+  }
+
+  func testOwnerPreviewWatchReloadsFileAndStopsWhenAnotherContentIsSelectedInItsSlot() async throws {
+    let path = "/repo/watch.txt"
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("preview")],
+      files: [path: "before"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer bytes"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    await owner.notifyFileChange()
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Could not open the owner preview") }
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+    func text() -> String? {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    let watching = try await owner.waitForRequests(["files.watch"])
+    XCTAssertTrue(watching)
+    for _ in 0..<200 {
+      if await owner.watchedFiles.count >= 2 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let watched = await owner.watchedFiles
+    XCTAssertEqual(watched, [path, path])
+    await owner.changeFile(path, to: "owner changed")
+    try await waitForFiles { text() == "owner changed" }
+    await owner.pausePreviewRead()
+    await owner.changeFile(path, to: "never displayed")
+    for _ in 0..<200 {
+      if await owner.isPreviewReadPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await owner.isPreviewReadPaused
+    XCTAssertTrue(reading)
+    _ = graph.claimFocus("files-terminal", in: tabID)
+    let cancelled = try await owner.waitForWatchCancellation()
+    XCTAssertTrue(cancelled)
+    await owner.resumeRequests()
+    let model = try XCTUnwrap(graph.files.previews.model(for: preview.id))
+    try await waitForFiles { model.hasLoadedContent }
+    XCTAssertEqual(text(), "owner changed")
+    let viewerReads = await viewer.fileRequests
+    XCTAssertTrue(viewerReads.isEmpty)
+  }
+
+  func testPreviewShownAgainInItsSlotRefreshesWhatChangedWhileItWasHidden() async throws {
+    let path = "/repo/watch.txt"
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("preview")],
+      files: [path: "before"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer bytes"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Could not open the owner preview") }
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+    func text() -> String? {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    _ = graph.claimFocus("files-terminal", in: tabID)
+    let cancelled = try await owner.waitForWatchCancellation()
+    XCTAssertTrue(cancelled)
+    await owner.changeFile(path, to: "changed while hidden")
+
+    _ = graph.claimFocus(preview.id, in: tabID)
+    try await waitForFiles { text() == "changed while hidden" }
+  }
+
+  func testReturningToATabDoesNotRereadAPreviewHiddenInItsSlot() async throws {
+    let path = "/repo/README.md"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())),
+        .mutation("open"),
+      ],
+      files: [path: "before"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    let hiddenBehind = try XCTUnwrap(store.selectedTab?.focusState.selectedPaneContentID)
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Owner preview did not open") }
+    let preview = try await openedPreview(in: store)
+    func text() -> String? {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    _ = graph.claimFocus(hiddenBehind, in: tabID)
+    XCTAssertEqual(store.selectedTab?.isPaneVisible(preview.id), false)
+    func select(_ id: WorkspaceTabID) {
+      guard case .succeeded = graph.dispatch(
+        .init(id: "workspace_tab.select", payload: ["workspace_tab_id": .string(id.rawValue)]))
+      else { return XCTFail("Could not select \(id)") }
+    }
+    select("tab-b")
+    await owner.changeFile(path, to: "changed while hidden")
+    await owner.pausePreviewRead()
+    select(tabID)
+    // A read of the hidden preview would be held at the owner.
+    try await Task.sleep(for: .milliseconds(100))
+    let reread = await owner.isPreviewReadPaused
+    XCTAssertFalse(reread)
+    await owner.resumeRequests()
+    XCTAssertEqual(text(), "before")
+
+    _ = graph.claimFocus(preview.id, in: tabID)
+    try await waitForFiles { text() == "changed while hidden" }
+  }
+
+  func testSwitchingTabsKeepsAPreviewsContentAndPresentationAndRefreshesWhatChangedMeanwhile() async throws {
+    let path = "/repo/README.md"
+    let otherPath = "/repo/NOTES.md"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())),
+        .mutation("open"),
+      ],
+      files: [path: "owner contents", otherPath: "other contents"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    func open(_ file: String) async throws -> PaneContentRecord {
+      guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+        "path": .string(file), "root_path": .string("/repo"),
+      ])) else {
+        XCTFail("Owner preview did not open")
+        throw CancellationError()
+      }
+      var opened: PaneContentRecord?
+      try await waitForFiles {
+        opened = store.selectedTab?.paneContents.first {
+          $0.filePreviewContext?.location.local?.path == file
+        }
+        return opened != nil
+      }
+      return try XCTUnwrap(opened)
+    }
+    let pane = try await open(path)
+    let model = try XCTUnwrap(graph.files.previews.model(for: pane.id))
+    try await waitForFiles { model.hasLoadedContent }
+    let otherPane = try await open(otherPath)
+    XCTAssertNotEqual(otherPane.id, pane.id)
+    let otherModel = try XCTUnwrap(graph.files.previews.model(for: otherPane.id))
+    try await waitForFiles { otherModel.hasLoadedContent }
+    model.textPresentationMode = .renderedMarkdown
+    model.wrapsTextLines = true
+    let contentID = try XCTUnwrap(model.contentID)
+    func text(_ model: FilePreviewRuntimeModel) -> String? {
+      guard case .text(let content) = model.content else { return nil }
+      return content.text
+    }
+
+    func select(_ id: WorkspaceTabID) {
+      guard case .succeeded = graph.dispatch(
+        .init(id: "workspace_tab.select", payload: ["workspace_tab_id": .string(id.rawValue)]))
+      else { return XCTFail("Could not select \(id)") }
+    }
+    select("tab-b")
+    XCTAssertTrue(graph.files.previews.model(for: pane.id) === model)
+    XCTAssertEqual(model.presentedResolution, .text(.complete))
+    XCTAssertEqual(text(model), "owner contents")
+
+    await owner.changeFile(path, to: "owner contents, longer than before")
+    await owner.changeFile(otherPath, to: "other contents, longer than before")
+    await owner.pausePreviewRead()
+    select(tabID)
+    let refreshing = await owner.waitForPausedPreviewRead()
+    XCTAssertTrue(refreshing)
+    // The first refresh's new size reaches the pane record before the rest have run.
+    var resized = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.id == pane.id })
+    resized.filePreviewContext?.metadata = FilePreviewPersistedMetadata(
+      displayName: "README.md", detectedType: .text, byteCount: 34)
+    store.replacePaneContent(pane.id, with: resized, in: tabID)
+    graph.files.reconcile()
+    await owner.resumeRequests()
+    // The first preview sits behind the second in their slot: only the shown one is read on return.
+    XCTAssertEqual(store.selectedTab?.isPaneVisible(pane.id), false)
+    try await waitForFiles { text(otherModel) == "other contents, longer than before" }
+    XCTAssertEqual(text(model), "owner contents")
+    _ = graph.claimFocus(pane.id, in: tabID)
+    try await waitForFiles { text(model) == "owner contents, longer than before" }
+    XCTAssertTrue(graph.files.previews.model(for: pane.id) === model)
+    XCTAssertEqual(model.contentID, contentID)
+    XCTAssertEqual(model.textPresentationMode, .renderedMarkdown)
+    XCTAssertTrue(model.wrapsTextLines)
+
+    _ = store.closePaneContent(pane.id, in: tabID)
+    graph.files.reconcile()
+    try await waitForFiles { graph.files.previews.model(for: pane.id) == nil }
+    XCTAssertTrue(model.isClosed)
+  }
+}

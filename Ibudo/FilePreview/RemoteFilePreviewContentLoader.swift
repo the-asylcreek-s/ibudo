@@ -13,7 +13,7 @@ struct RemoteFilePreviewContentLoader {
   func load(
     _ request: FilePreviewRuntimeLoadRequest,
     location: RemoteFileLocation, binding: RemoteFilePreviewRuntime.Binding
-  ) async throws -> (FilePreviewResolution, Int, LocalFilePreviewContent) {
+  ) async throws -> (FilePreviewResolution, Int, LocalFilePreviewContent, String) {
     let first = try await read(request, location: location, binding: binding, offset: 0)
     guard first.kind == .file, let data = first.data, let revision = first.revision else {
       throw SSHRemoteFilesError.protocolFailure
@@ -52,23 +52,31 @@ struct RemoteFilePreviewContentLoader {
       let limits = self.limits
       let decodedContent = await Self.decodeText(
         bytes, byteCount: byteCount, limits: limits)
-      guard let (decoded, content) = decodedContent else { return (.binary, byteCount, .empty) }
+      guard let (decoded, content) = decodedContent else {
+        return (.binary, byteCount, .empty, revision)
+      }
       let availability: FilePreviewTextAvailability =
         content.isByteTruncated || content.isLineTruncated
         ? .truncated(availableBytes: decoded.byteCount, totalBytes: byteCount) : .complete
-      return (.text(availability), byteCount, .text(content))
+      return (.text(availability), byteCount, .text(content), revision)
     case .image where byteCount > limits.imageByteLimit:
-      return (.oversized(byteCount: byteCount, limit: limits.imageByteLimit), byteCount, .empty)
+      return (
+        .oversized(byteCount: byteCount, limit: limits.imageByteLimit), byteCount, .empty, revision
+      )
     case .quickLookCandidate where byteCount > limits.quickLookByteLimit:
-      return (.oversized(byteCount: byteCount, limit: limits.quickLookByteLimit), byteCount, .empty)
+      return (
+        .oversized(byteCount: byteCount, limit: limits.quickLookByteLimit), byteCount, .empty,
+        revision
+      )
     case .image, .quickLookCandidate:
       let byteLimit = resolution == .quickLookCandidate
         ? limits.quickLookByteLimit : limits.imageByteLimit
       guard data.count <= byteLimit else {
-        return (.oversized(byteCount: data.count, limit: byteLimit), data.count, .empty)
+        return (.oversized(byteCount: data.count, limit: byteLimit), data.count, .empty, revision)
       }
       let writer = try await RemotePreviewFileWriter.open(
-        cacheRoot: cacheRoot, pathExtension: pathExtension, initialChunk: data)
+        scratchTicket: request.scratchTicket, cacheRoot: cacheRoot, pathExtension: pathExtension,
+        initialChunk: data)
       var offset = Int64(data.count)
       var oversizedCount: Int?
       do {
@@ -87,7 +95,7 @@ struct RemoteFilePreviewContentLoader {
         }
         if let received = oversizedCount {
           await writer.close()
-          return (.oversized(byteCount: received, limit: byteLimit), received, .empty)
+          return (.oversized(byteCount: received, limit: byteLimit), received, .empty, revision)
         }
         try Task.checkCancellation()
         guard binding.isCurrent() else { throw SSHRemoteFilesError.staleContext }
@@ -100,19 +108,23 @@ struct RemoteFilePreviewContentLoader {
             .image(
               .init(
                 url: lease.url, kind: kind, image: image,
-                pixelWidth: width, pixelHeight: height, resourceLease: lease))
+                pixelWidth: width, pixelHeight: height, resourceLease: lease)),
+            revision
           )
         }
         let lease = try await writer.finishDocument(source: location)
         try Task.checkCancellation()
         guard binding.isCurrent() else { throw SSHRemoteFilesError.staleContext }
-        return (resolution, byteCount, .nativeDocument(.init(url: lease.url, resourceLease: lease)))
+        return (
+          resolution, byteCount, .nativeDocument(.init(url: lease.url, resourceLease: lease)),
+          revision
+        )
       } catch {
         await writer.close()
         throw error
       }
     default:
-      return (resolution, byteCount, .empty)
+      return (resolution, byteCount, .empty, revision)
     }
   }
 
@@ -222,26 +234,27 @@ struct RemoteFilePreviewContentLoader {
 /// Runs temp-file creation, chunk disk writes, quarantine xattr, and `NSImage` decode off `@MainActor`
 /// while `RemoteFilePreviewContentLoader` keeps RPC/staleness coordination serialized on `@MainActor`.
 private actor RemotePreviewFileWriter {
-  private let lease: FilePreviewResourceLease
+  private var staged: FilePreviewScratch.Staged?
   private var handle: FileHandle?
 
-  private init(lease: FilePreviewResourceLease, handle: FileHandle) {
-    self.lease = lease
+  private init(staged: FilePreviewScratch.Staged, handle: FileHandle) {
+    self.staged = staged
     self.handle = handle
   }
 
   static func open(
-    cacheRoot: URL, pathExtension: String, initialChunk: Data
+    scratchTicket: FilePreviewScratch.Ticket, cacheRoot: URL, pathExtension: String,
+    initialChunk: Data
   ) throws -> RemotePreviewFileWriter {
-    let lease = try makeResource(cacheRoot: cacheRoot, pathExtension: pathExtension)
-    let handle = try FileHandle(forWritingTo: lease.url)
+    let staged = try scratchTicket.stage(root: cacheRoot, pathExtension: pathExtension)
+    let handle = try FileHandle(forWritingTo: staged.url)
     do {
       try handle.write(contentsOf: initialChunk)
     } catch {
       try? handle.close()
       throw error
     }
-    return RemotePreviewFileWriter(lease: lease, handle: handle)
+    return RemotePreviewFileWriter(staged: staged, handle: handle)
   }
 
   func write(_ data: Data) throws {
@@ -250,14 +263,13 @@ private actor RemotePreviewFileWriter {
   }
 
   func finishDocument(source: RemoteFileLocation) throws -> FilePreviewResourceLease {
-    try closeAndQuarantine(source: source)
-    return lease
+    try closeQuarantineAndCommit(source: source)
   }
 
   func finishImage(
     source: RemoteFileLocation
   ) throws -> (FilePreviewResourceLease, NSImage?, Int?, Int?) {
-    try closeAndQuarantine(source: source)
+    let lease = try closeQuarantineAndCommit(source: source)
     let image = NSImage(contentsOf: lease.url)
     return (
       lease, image,
@@ -269,14 +281,19 @@ private actor RemotePreviewFileWriter {
   func close() {
     try? handle?.close()
     handle = nil
+    staged = nil
   }
 
-  private func closeAndQuarantine(source: RemoteFileLocation) throws {
+  private func closeQuarantineAndCommit(source: RemoteFileLocation) throws
+    -> FilePreviewResourceLease
+  {
+    guard let staged else { throw SSHRemoteFilesError.unavailable }
     if let handle {
       try handle.close()
       self.handle = nil
     }
-    try Self.applyQuarantine(to: lease.url, source: source)
+    try Self.applyQuarantine(to: staged.url, source: source)
+    return try staged.commit()
   }
 
   // Never hand remote bytes to an opener without quarantine; the lease removes the file.
@@ -300,27 +317,6 @@ private actor RemotePreviewFileWriter {
       Logger(subsystem: "com.ibudo.app", category: "ssh-files")
         .warning("Could not quarantine SSH preview (error \((error as NSError).code)).")
       throw error
-    }
-  }
-
-  private static func makeResource(
-    cacheRoot: URL, pathExtension: String
-  ) throws -> FilePreviewResourceLease {
-    let directory = cacheRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    try FileManager.default.createDirectory(
-      at: directory, withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700])
-    let url = directory.appendingPathComponent("preview")
-      .appendingPathExtension(pathExtension)
-    guard
-      FileManager.default.createFile(
-        atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
-    else {
-      try? FileManager.default.removeItem(at: directory)
-      throw SSHRemoteFilesError.unavailable
-    }
-    return FilePreviewResourceLease(url: url) {
-      try? FileManager.default.removeItem(at: directory)
     }
   }
 }

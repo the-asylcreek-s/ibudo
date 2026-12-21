@@ -864,7 +864,8 @@ final class GitRefreshCoordinator {
       operationIDs: effect.operationIDs,
       triggers: effect.triggers,
       eventCount: effect.eventCount,
-      requestCount: effect.requestCount
+      requestCount: effect.requestCount,
+      changedPaths: effect.changedPaths
     )
   }
 

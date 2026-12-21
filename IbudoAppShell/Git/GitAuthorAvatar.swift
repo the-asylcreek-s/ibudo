@@ -6,16 +6,16 @@ public struct GitAuthorAvatarProvider: Sendable {
   public var load:
     @MainActor @Sendable (
       GitFocusedRepoContext, [GitAuthorAvatarSource]
-    ) async -> [GitAuthorAvatarSource: Data]
+    ) async -> GitAuthorAvatarResult
 
   public init(
     load:
       @escaping @MainActor @Sendable (
         GitFocusedRepoContext, [GitAuthorAvatarSource]
-      ) async -> [GitAuthorAvatarSource: Data]
+      ) async -> GitAuthorAvatarResult
   ) { self.load = load }
 
-  public static let unavailable = Self { _, _ in [:] }
+  public static let unavailable = Self { _, _ in .empty }
 }
 
 private struct GitAuthorAvatarProviderKey: EnvironmentKey {
@@ -62,9 +62,13 @@ struct GitAuthorAvatar: View {
     String(name.split(whereSeparator: \.isWhitespace).prefix(2).compactMap(\.first)).uppercased()
   }
 
-  static func decode(_ data: Data) -> NSImage? {
-    guard let image = GitImageThumbnail.decode(data, maxPixelSize: 64) else { return nil }
-    return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+  static func decodeAll(_ data: [GitAuthorAvatarSource: Data]) async -> [GitAuthorAvatarSource: NSImage] {
+    let decoded = await Task.detached(priority: .utility) {
+      data.compactMapValues { GitImageThumbnail.decode($0, maxPixelSize: 64) }
+    }.value
+    return decoded.mapValues {
+      NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height))
+    }
   }
 }
 

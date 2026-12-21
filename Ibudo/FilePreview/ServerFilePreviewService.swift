@@ -13,6 +13,7 @@ struct ServerFilePreviewService: Sendable {
     var resolution: FilePreviewResolution = .unreadable
     var content: LocalFilePreviewContent = .empty
     var byteCount: Int?
+    var contentRevision: String?
     do {
       guard let local = location.local else { throw ServerServiceError.invalidResponse }
       let owner = try await service.identity()
@@ -22,10 +23,12 @@ struct ServerFilePreviewService: Sendable {
       if stat.kind == "directory" {
         resolution = .directory
       } else {
-        let loaded = try await loadContent(root: root, path: local.path, owner: owner)
+        let loaded = try await loadContent(
+          root: root, path: local.path, owner: owner, request: request)
         resolution = loaded.0
         content = loaded.1
         byteCount = loaded.2
+        contentRevision = loaded.3
       }
     } catch ServerServiceError.remote(let code, _) {
       resolution = code == "not_found" ? .missing : .unreadable
@@ -39,12 +42,12 @@ struct ServerFilePreviewService: Sendable {
         detectedType: resolution.detectedType, byteCount: byteCount,
         contentTypeIdentifier: UTType(filenameExtension: (location.path as NSString).pathExtension)?
           .identifier),
-      content: content)
+      content: content, contentRevision: contentRevision)
   }
 
-  private func loadContent(root: String, path: String, owner: ServerIdentity) async throws
-    -> (FilePreviewResolution, LocalFilePreviewContent, Int)
-  {
+  private func loadContent(
+    root: String, path: String, owner: ServerIdentity, request: FilePreviewRuntimeLoadRequest
+  ) async throws -> (FilePreviewResolution, LocalFilePreviewContent, Int, String) {
     // The server's own chunk size: one round trip covers most files, and big ones take 16x fewer.
     let chunkSize = try await service.transferChunkSize(identity: owner)
     let first = try await service.read(
@@ -68,42 +71,52 @@ struct ServerFilePreviewService: Sendable {
     switch resolution {
     case .text:
       var bytes = Data(first.data.prefix(limits.textReadByteLimit))
-      while bytes.count < min(first.size, limits.textReadByteLimit) {
-        let next = try await chunk(
-          root: root, path: path, offset: bytes.count, first: first, owner: owner,
-          limit: min(chunkSize, limits.textReadByteLimit - bytes.count))
-        bytes.append(next.data)
-      }
+      try await readPipelined(
+        start: bytes.count, end: min(first.size, limits.textReadByteLimit), chunkSize: chunkSize,
+        read: { offset, count in
+          try await chunk(
+            root: root, path: path, offset: offset, first: first, owner: owner, limit: count
+          ).data
+        },
+        consume: { bytes.append($0) })
       guard let valid = parser.validUTF8Prefix(from: bytes, wasCapped: first.size > bytes.count),
         let text = String(data: valid, encoding: .utf8)
-      else { return (.binary, .empty, first.size) }
+      else { return (.binary, .empty, first.size, first.revision) }
       let textContent = LocalFilePreviewTextContent(
         text: text, totalByteCount: first.size,
         loadedByteCount: valid.count, lineLimit: limits.textLineLimit)
       let availability: FilePreviewTextAvailability =
         textContent.isByteTruncated || textContent.isLineTruncated
         ? .truncated(availableBytes: valid.count, totalBytes: first.size) : .complete
-      return (.text(availability), .text(textContent), first.size)
+      return (.text(availability), .text(textContent), first.size, first.revision)
     case .image where first.size > limits.imageByteLimit:
-      return (.oversized(byteCount: first.size, limit: limits.imageByteLimit), .empty, first.size)
+      return (
+        .oversized(byteCount: first.size, limit: limits.imageByteLimit), .empty, first.size,
+        first.revision
+      )
     case .quickLookCandidate where first.size > limits.quickLookByteLimit:
       return (
-        .oversized(byteCount: first.size, limit: limits.quickLookByteLimit), .empty, first.size
+        .oversized(byteCount: first.size, limit: limits.quickLookByteLimit), .empty, first.size,
+        first.revision
       )
     case .image, .quickLookCandidate:
-      let lease = try makeResource(ext: ext)
-      let handle = try FileHandle(forWritingTo: lease.url)
+      let staged = try request.scratchTicket.stage(
+        root: FileManager.default.temporaryDirectory.appendingPathComponent("ibudo-file-preview"),
+        pathExtension: ext)
+      let handle = try FileHandle(forWritingTo: staged.url)
       defer { try? handle.close() }
       try handle.write(contentsOf: first.data)
-      var offset = first.data.count
-      while offset < first.size {
-        let next = try await chunk(
-          root: root, path: path, offset: offset, first: first, owner: owner, limit: chunkSize)
-        try handle.write(contentsOf: next.data)
-        offset += next.data.count
-      }
+      try await readPipelined(
+        start: first.data.count, end: first.size, chunkSize: chunkSize,
+        read: { offset, _ in
+          try await chunk(
+            root: root, path: path, offset: offset, first: first, owner: owner, limit: chunkSize
+          ).data
+        },
+        consume: { try handle.write(contentsOf: $0) })
       try handle.close()
       try Task.checkCancellation()
+      let lease = try staged.commit()
       if case .image(let kind) = resolution {
         let image = NSImage(contentsOf: lease.url)
         return (
@@ -113,11 +126,14 @@ struct ServerFilePreviewService: Sendable {
               url: lease.url, kind: kind, image: image,
               pixelWidth: image.map { Int($0.size.width.rounded()) },
               pixelHeight: image.map { Int($0.size.height.rounded()) }, resourceLease: lease)),
-          first.size
+          first.size, first.revision
         )
       }
-      return (resolution, .nativeDocument(.init(url: lease.url, resourceLease: lease)), first.size)
-    default: return (resolution, .empty, first.size)
+      return (
+        resolution, .nativeDocument(.init(url: lease.url, resourceLease: lease)), first.size,
+        first.revision
+      )
+    default: return (resolution, .empty, first.size, first.revision)
     }
   }
 
@@ -131,24 +147,5 @@ struct ServerFilePreviewService: Sendable {
       revision: first.revision, identity: owner, limit: limit)
     guard next.size == first.size else { throw ServerServiceError.invalidResponse }
     return next
-  }
-
-  private func makeResource(ext: String) throws -> FilePreviewResourceLease {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "ibudo-file-preview"
-    )
-    .appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(
-      at: directory, withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700])
-    let url = directory.appendingPathComponent("preview").appendingPathExtension(ext)
-    guard
-      FileManager.default.createFile(
-        atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
-    else {
-      try? FileManager.default.removeItem(at: directory)
-      throw ServerServiceError.disconnected
-    }
-    return FilePreviewResourceLease(url: url) { try? FileManager.default.removeItem(at: directory) }
   }
 }

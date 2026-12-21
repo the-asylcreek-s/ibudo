@@ -41,98 +41,6 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     return files.union(ForwardedFilesRuntime.sshSearchMethods)
   }
 
-  func testRemoteOnlyFilePreviewUsesTheOwner() async throws {
-    let rows = try Self.workspaceRows()
-    let owner = FilesOwnerFixture(
-      replies: [
-        .layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("files"), .mutation("preview"),
-      ], files: ["/repo/owner-only.txt": "owner bytes"])
-    let viewer = FilesOwnerFixture(
-      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
-    let (local, remote) = try await makeRuntime(
-      viewer: viewer, owner: owner, methods: Self.fileMethods)
-    _ = try XCTUnwrap(remote.selectedSurface())
-    let shown = local.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
-    guard case .succeeded = shown else { return XCTFail("Files refused: \(shown)") }
-    try await waitForFiles {
-      FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows
-        .contains { $0.entry.absolutePath == "/repo/owner-only.txt" }
-    }
-    let identity = try XCTUnwrap(local.fileTreePanelPresentation().searchSnapshot?.identity)
-    let state = FileTreePanelViewState(searchQuery: "owner-only")
-    func panel() -> FileTreePanelModel {
-      FileTreePanelModel(presentation: local.fileTreePanelPresentation())
-    }
-    local.updateFileTreePanelSearchQuery(state.searchQueryRequest(model: panel()), expectedIdentity: identity)
-    try await waitForFiles { !panel().visibleSearchRows(for: state).isEmpty }
-    let row = try XCTUnwrap(panel().visibleSearchRows(for: state).first)
-    let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
-      panel().primaryOpenRequest(for: row), context: local.activeActionContext(focusedWindowID: "main-window"),
-      runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")
-    guard case .succeeded = result else { return XCTFail("Owner preview refused: \(result)") }
-    _ = try await openedPreview(in: remote.workspaceStore.selectedTabStore)
-    let tab = try XCTUnwrap(remote.workspaceStore.selectedTabStore.selectedTab)
-    XCTAssertEqual(
-      tab.paneContents.compactMap { $0.filePreviewContext?.location.path },
-      ["/repo/owner-only.txt"])
-    let readAndWatch = try await owner.waitForRequests(["files.read", "files.watch"])
-    XCTAssertTrue(readAndWatch)
-    local.remoteServers.activateLocal()
-    let cancelled = try await owner.waitForWatchCancellation()
-    XCTAssertTrue(cancelled)
-    let viewerRequests = await viewer.fileRequests.count
-    XCTAssertEqual(viewerRequests, 0)
-  }
-
-  func testOwnerPreviewWatchReloadsFileAndStopsWhenFocusMoves() async throws {
-    let path = "/repo/watch.txt"
-    let owner = FilesOwnerFixture(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("preview")],
-      files: [path: "before"])
-    let viewer = FilesOwnerFixture(
-      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer bytes"])
-    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
-    await owner.notifyFileChange()
-    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
-      "path": .string(path), "root_path": .string("/repo"),
-    ])) else { return XCTFail("Could not open the owner preview") }
-    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
-    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
-    func text() -> String? {
-      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
-      return content.text
-    }
-    try await waitForFiles { text() == "before" }
-    let watching = try await owner.waitForRequests(["files.watch"])
-    XCTAssertTrue(watching)
-    for _ in 0..<200 {
-      if await owner.watchedFiles.count >= 2 { break }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    let watched = await owner.watchedFiles
-    XCTAssertEqual(watched, [path, path])
-    await owner.changeFile(path, to: "owner changed")
-    try await waitForFiles { text() == "owner changed" }
-    await owner.pausePreviewRead()
-    await owner.changeFile(path, to: "never displayed")
-    for _ in 0..<200 {
-      if await owner.isPreviewReadPaused { break }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    let reading = await owner.isPreviewReadPaused
-    XCTAssertTrue(reading)
-    _ = graph.claimFocus("files-terminal", in: tabID)
-    let cancelled = try await owner.waitForWatchCancellation()
-    XCTAssertTrue(cancelled)
-    await owner.resumeRequests()
-    let model = try XCTUnwrap(graph.files.previews.model(for: preview.id))
-    try await waitForFiles { model.hasLoadedContent }
-    XCTAssertEqual(text(), "owner changed")
-    let viewerReads = await viewer.fileRequests
-    XCTAssertTrue(viewerReads.isEmpty)
-  }
-
   func testOwnerFileCommentCaptureRevealAndRemoveUseForwardedFiles() async throws {
     let path = "/repo/README.md"
     let snapshot = ServerSessionSnapshot(rows: try Self.workspaceRows())
@@ -157,7 +65,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let bridge = graph.files.commentBridge
     let add = FilePreviewSourceCommentAddRequest(
       workspaceTabID: tabID, paneContentID: pane.id, location: location,
-      previewRequestID: graph.files.previews.model(for: pane.id)?.currentRequestID,
+      previewContentID: graph.files.previews.model(for: pane.id)?.contentID,
       lineRange: try .init(startLine: 1, endLine: 1), selectedText: "owner contents", commentText: "Review")
     let added = await bridge.addSourceComment(add)
     XCTAssertEqual(added, .updated)
@@ -180,7 +88,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     }
     let editRequest = FilePreviewSourceCommentEditRequest(
       workspaceTabID: tabID, paneContentID: revealed.id, location: location,
-      previewRequestID: graph.files.previews.model(for: revealed.id)?.currentRequestID,
+      previewContentID: graph.files.previews.model(for: revealed.id)?.contentID,
       commentID: comment.id, commentText: "Reviewed")
     XCTAssertTrue(bridge.actions.canEdit)
     await owner.failNextComposerUpdate()
@@ -194,7 +102,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       store.selectedTabComposerState?.composerDraft.sourceComments.first?.commentText, "Review")
     let removed = await bridge.deleteSourceComment(.init(
       workspaceTabID: tabID, paneContentID: revealed.id, location: location,
-      previewRequestID: graph.files.previews.model(for: revealed.id)?.currentRequestID, commentID: comment.id))
+      previewContentID: graph.files.previews.model(for: revealed.id)?.contentID, commentID: comment.id))
     XCTAssertEqual(removed, .updated)
     let removals = await owner.composerRemovals
     XCTAssertEqual(removals, [[comment.id.rawValue]])

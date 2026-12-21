@@ -216,6 +216,7 @@ func nativeGitHubPullRequestsProjection(
     (repository?.checks ?? [:]).compactMap { id, value in
       value.lastError != nil || value.refreshState == .failedRetainingData ? id : nil
     })
+  let awaitingCheckIDs = repository?.awaitingCheckIDs(now: Date()) ?? []
   let mutationsBlocked = projection.operationOwnership?.excludesMutations == true
   // The Create sheet refreshes stale metadata and current-PR state while it loads.
   let createEligible = repository != nil && !mutationsBlocked
@@ -228,6 +229,7 @@ func nativeGitHubPullRequestsProjection(
     supportsCurrentBranchFilter: projection.supportsCurrentBranchFilter,
     current: current, list: list,
     checks: checks, staleCheckIDs: staleCheckIDs, failedCheckIDs: failedCheckIDs,
+    awaitingCheckIDs: awaitingCheckIDs,
     createEligible: createEligible,
     requiresRemoteSelection: projection.requiresRemoteSelection,
     operationOwnership: projection.operationOwnership, checkoutProgress: projection.checkoutProgress,

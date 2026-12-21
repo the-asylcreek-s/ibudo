@@ -94,7 +94,7 @@ extension GitFocusedRepoRuntimeModel {
       repositoryID: context.repositoryID, repoRoot: context.repoRoot,
       pathKind: context.pathKind, snapshot: context.snapshot,
       resolvedAt: context.resolvedAt, requestID: context.requestID,
-      contextGeneration: context.contextGeneration)
+      contextGeneration: context.contextGeneration, contentChanges: context.contentChanges)
     if case .refreshFailed(_, let error) = state {
       return .refreshFailed(context: updated, error: error)
     }
@@ -131,7 +131,8 @@ extension GitFocusedRepoContext {
       snapshot: snapshot,
       resolvedAt: resolvedAt,
       requestID: requestID,
-      contextGeneration: contextGeneration
+      contextGeneration: contextGeneration,
+      contentChanges: contentChanges
     )
   }
 }

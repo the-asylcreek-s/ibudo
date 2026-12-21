@@ -135,6 +135,14 @@ actor FilesOwnerFixture: ServerServiceTransport {
   func pausePreviewRead() { paused.insert("files.read") }
   var isPreviewReadPaused: Bool { !pending.isEmpty && paused.contains("files.read") }
 
+  func waitForPausedPreviewRead() async -> Bool {
+    for _ in 0..<200 {
+      if isPreviewReadPaused { return true }
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    return false
+  }
+
   func changeFile(_ path: String, to text: String) {
     files[path] = text
     notifyFileChange()

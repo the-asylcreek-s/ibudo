@@ -54,8 +54,6 @@ extension DiffPaneRuntimeModel {
       guard owns(generation: deliveryGeneration, requestID: deliveryRequestID) else { return }
       let projected = projectedDocument(document, includeFileRail: true)
       do {
-        try await handle.updateDiffPane(projected)
-        try Task.checkCancellation()
         try await handle.replaceFile(file, in: projected)
         try Task.checkCancellation()
         recordDiagnostic(phase: .fileDelivery, result: .succeeded,

@@ -12,7 +12,7 @@ enum GitAuthorAvatarRoute {
 extension IbudoRuntime {
   var gitAuthorAvatarProvider: GitAuthorAvatarProvider {
     GitAuthorAvatarProvider { [weak self] context, sources in
-      guard let self else { return [:] }
+      guard let self else { return .empty }
       switch await self.gitAuthorAvatarRoute(for: context.repositoryID) {
       case .local(let local):
         return await self.gitAuthorAvatarService.images(
@@ -21,7 +21,7 @@ extension IbudoRuntime {
         return await service.images(
           repository: context.repositoryID, sources: sources, backend: forwarded)
       case .unavailable:
-        return [:]
+        return .empty
       }
     }
   }

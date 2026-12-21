@@ -48,6 +48,19 @@ final class GitSidebarSyntaxStateTests: XCTestCase {
     XCTAssertFalse(events.last!.needsAttention)
   }
 
+  func testRequestIgnoresRefreshTimeAndFollowsTheFilesContentVersion() {
+    let source = file()
+    var log = GitContentChangeLog()
+    let before = GitSidebarSyntaxRequest(file: source, context: context(contentChanges: log))
+    let later = GitSidebarSyntaxRequest(
+      file: source, context: context(resolvedAt: Date(timeIntervalSince1970: 99), contentChanges: log))
+    XCTAssertEqual(before, later, "A refresh that left the file alone must not start another read")
+    log.record(.paths(["other.swift"]))
+    XCTAssertEqual(before, GitSidebarSyntaxRequest(file: source, context: context(contentChanges: log)))
+    log.record(.paths(["file.swift"]))
+    XCTAssertNotEqual(before, GitSidebarSyntaxRequest(file: source, context: context(contentChanges: log)))
+  }
+
   func testSyntaxThemeChangeRehighlightsUnchangedSource() async {
     actor Counter {
       var calls = 0
@@ -327,11 +340,14 @@ final class GitSidebarSyntaxStateTests: XCTestCase {
         ])], fallback: nil, lane: .unstaged)
   }
 
-  private func context(root: String = "/test", pane: PaneContentID = "pane", generation: Int = 1) -> GitFocusedRepoContext {
+  private func context(
+    root: String = "/test", pane: PaneContentID = "pane", generation: Int = 1,
+    resolvedAt: Date = Date(timeIntervalSince1970: 1), contentChanges: GitContentChangeLog? = nil
+  ) -> GitFocusedRepoContext {
     GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: pane,
       sourcePaneTitle: "Terminal", sourcePaneIndex: 0, localCWD: root, cwdSource: .shellReported,
       terminalProviderGeneration: 1, repositoryID: GitRepositoryID(root: root), repoRoot: root,
-      pathKind: .directory, snapshot: nil, resolvedAt: Date(timeIntervalSince1970: 1),
-      requestID: GitRequestID("request"), contextGeneration: generation)
+      pathKind: .directory, snapshot: nil, resolvedAt: resolvedAt,
+      requestID: GitRequestID("request"), contextGeneration: generation, contentChanges: contentChanges)
   }
 }

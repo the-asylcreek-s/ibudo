@@ -16,7 +16,7 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.coordinator.reconcile(
       context: actionContext(activePanelMode: nil),
       fileTreePanelState: panel,
-      previewCandidate: { _ in nil }
+      previewCandidates: { [] }
     )
     await harness.yieldCoordinatorWork()
     let hiddenStartedScopes = await harness.watcher.startedScopes()
@@ -25,7 +25,7 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.coordinator.reconcile(
       context: actionContext(activePanelMode: .files),
       fileTreePanelState: panel,
-      previewCandidate: { _ in nil }
+      previewCandidates: { [] }
     )
 
     let visibleStartedScopes = await harness.watcher.startedScopes()
@@ -47,7 +47,7 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.coordinator.reconcile(
       context: actionContext(activePanelMode: .files),
       fileTreePanelState: panel,
-      previewCandidate: { _ in nil }
+      previewCandidates: { [] }
     )
 
     let events = await harness.events.values()
@@ -65,12 +65,12 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.coordinator.reconcile(
       context: actionContext(activePanelMode: .files),
       fileTreePanelState: try fileTreePanel(rootPath: "/workspace/one"),
-      previewCandidate: { _ in nil }
+      previewCandidates: { [] }
     )
     await harness.coordinator.reconcile(
       context: actionContext(activePanelMode: .files),
       fileTreePanelState: try fileTreePanel(rootPath: "/workspace/two"),
-      previewCandidate: { _ in nil }
+      previewCandidates: { [] }
     )
 
     let stoppedScopes = await harness.watcher.stoppedScopes()
@@ -122,7 +122,7 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.coordinator.reconcile(
       context: actionContext(activePanelMode: .files),
       fileTreePanelStateProvider: { panel.value },
-      previewCandidate: { _ in nil }
+      previewCandidates: { [] }
     )
     await harness.events.removeAll()
     let scopes = await harness.watcher.startedScopes()
@@ -281,7 +281,7 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
       let panel = try fileTreePanel(rootPath: "/workspace")
       await harness.coordinator.reconcile(
         contextProvider: { context.value }, fileTreePanelStateProvider: { panel },
-        previewCandidate: { _ in nil })
+        previewCandidates: { [] })
       await harness.events.removeAll()
       let scopes = await harness.watcher.startedScopes()
       let scope = try XCTUnwrap(scopes.last)
@@ -384,6 +384,31 @@ func previewCandidate(
   )
 }
 
+func remotePreviewCandidate(
+  path: String,
+  paneID: PaneContentID,
+  rootPath: String = "/srv/app"
+) throws -> FileWatchRefreshCoordinator.PreviewCandidate {
+  let location = try RemoteFileLocation(
+    sourcePaneContentID: "pane-ssh", launchIdentity: .testProfile(address: "example.invalid"),
+    rootPath: rootPath, path: path)
+  return FileWatchRefreshCoordinator.PreviewCandidate(
+    workspaceID: "workspace-1",
+    workspaceTabID: "tab-1",
+    paneID: paneID,
+    context: FilePreviewPaneContext(location: .remote(location)),
+    recoveryRootPath: FilePreviewLocation.remote(location).previewWatchRootPath,
+    isClosed: false
+  )
+}
+
+extension LocalFileWatchScope {
+  var previewPaneID: PaneContentID? {
+    guard case .previewPane(let scope) = self else { return nil }
+    return scope.paneID
+  }
+}
+
 @MainActor
 final class MutableFileWatchTestState<Value>: @unchecked Sendable {
   var value: Value
@@ -453,7 +478,7 @@ final class FileWatchCoordinatorHarness {
     await coordinator.reconcile(
       context: actionContext(activePanelMode: .files),
       fileTreePanelState: panel,
-      previewCandidate: { _ in nil }
+      previewCandidates: { [] }
     )
   }
 

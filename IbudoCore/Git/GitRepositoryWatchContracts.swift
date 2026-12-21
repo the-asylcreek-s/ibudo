@@ -31,7 +31,7 @@ public enum GitWorktreeContentEvent: String, Sendable, Equatable, Hashable, Case
 }
 
 public enum GitRepositoryWatchSignal: Sendable, Equatable, Hashable {
-  case worktreeContent(GitWorktreeContentEvent)
+  case worktreeContent(GitWorktreeContentEvent, paths: GitChangedPaths = .all)
   case indexReplacement
   case headReplacement
   case refsChanged

@@ -59,6 +59,8 @@ final class DiffPaneRuntimeModel: ObservableObject {
   var isApplyingAutomaticRefresh = false
   var deferredFileDiffPaths: Set<RepositoryRelativePath> = []
   var pendingAutomaticRefresh: DiffPaneAutomaticRefresh?
+  /// Set when a refresh that named its files was dropped or failed: the next one re-reads every file.
+  var unscopedNextRefresh = false
   var fileActivationTask: Task<Void, Never>?
   var fileActivationTaskID: UUID?
   private var pendingFileActivations: [String] = []
@@ -500,6 +502,9 @@ final class DiffPaneRuntimeModel: ObservableObject {
         guard owns(snapshot: snapshot, request: request) else { return }
         presentedRequestID = refreshRequestID
         resetRendererIntentRevisions()
+        // A full refresh re-reads every file, so nothing is left for the next one to widen. A
+        // failed one keeps the old snapshot, so the flag stays set until this point.
+        unscopedNextRefresh = false
         accept(snapshot: snapshot, status: status)
         deliverPendingFileActivation()
         recordDiagnostic(

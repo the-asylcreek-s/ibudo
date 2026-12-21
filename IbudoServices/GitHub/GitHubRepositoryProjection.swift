@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCore
 
 public enum GitHubProjectionSource: Equatable, Sendable {
@@ -89,7 +90,75 @@ public struct GitHubRepositoryModel: Sendable {
   public let metadata: GitHubProjection<GitHubRepositoryMetadata>
   public let current: GitHubProjection<GitHubPullRequestSummary?>
   public let lists: [GitHubPullRequestListSelection: GitHubProjection<[GitHubPullRequestSummary]>]
-  public let checks: [GitHubPullRequestID: GitHubProjection<GitHubCheckSummary>]
+  public private(set) var checks: [GitHubPullRequestID: GitHubProjection<GitHubCheckSummary>]
+  /// When each held head was first seen on a pull request that was already known, or on one that
+  /// appeared in a projection that had loaded before.
+  public private(set) var headsSeenAt: [GitObjectID: Date] = [:]
 
   public var selectedFilter: GitHubPullRequestFilter { selectedList.filter }
+
+  /// How long a freshly pushed head without checks keeps being re-read: GitHub may not have
+  /// registered its check runs yet.
+  public static let freshHeadWindow: TimeInterval = 120
+
+  private var heldHeads: [GitHubPullRequestID: Set<GitObjectID>] {
+    var heads: [GitHubPullRequestID: Set<GitObjectID>] = [:]
+    let summaries = (current.value.flatMap { $0 }.map { [$0] } ?? [])
+      + lists.values.flatMap { $0.value ?? [] }
+    for summary in summaries { heads[summary.id, default: []].insert(summary.headObjectID) }
+    return heads
+  }
+
+  /// Pull requests that appeared in the current branch or a list that had loaded before without
+  /// them. A projection's first load holds every pull request, so none of them is new then. A
+  /// projection's source outlives a mutation's invalidation, which empties its value.
+  private func appearedPullRequests(
+    after previous: GitHubRepositoryModel
+  ) -> Set<GitHubPullRequestID> {
+    var appeared: Set<GitHubPullRequestID> = []
+    if previous.current.source != nil, let summary = current.value.flatMap({ $0 }) {
+      appeared.insert(summary.id)
+    }
+    for (selection, list) in lists where previous.lists[selection]?.source != nil {
+      appeared.formUnion((list.value ?? []).map(\.id))
+    }
+    return appeared
+  }
+
+  /// Notes heads that are new to a pull request, or new with a pull request that appeared after a
+  /// projection's first load (its checks register moments later), and resets the checks of a pull
+  /// request that gained a head so they are never shown against the new commit.
+  func reconcilingChecks(after previous: GitHubRepositoryModel, now: Date) -> Self {
+    let held = heldHeads
+    let before = previous.heldHeads
+    let appeared = appearedPullRequests(after: previous)
+    let allHeads = Set(held.values.joined())
+    var seen = headsSeenAt.filter { allHeads.contains($0.key) }
+    for (id, heads) in held {
+      let old = before[id] ?? (appeared.contains(id) ? [] : heads)
+      for head in heads.subtracting(old) where seen[head] == nil { seen[head] = now }
+    }
+    var reconciled = self
+    reconciled.headsSeenAt = seen
+    for (id, check) in checks {
+      guard let heads = held[id] else { continue }
+      let headChanged = before[id].map { !heads.subtracting($0).isEmpty } ?? false
+      let mismatched = check.value?.headObjectID.map { !heads.contains($0) } ?? false
+      guard headChanged || mismatched else { continue }
+      reconciled.checks[id] = GitHubProjection(generation: check.generation + 1)
+    }
+    return reconciled
+  }
+
+  /// Open pull requests whose newest head has no checks yet but was pushed moments ago.
+  public func awaitingCheckIDs(now: Date) -> Set<GitHubPullRequestID> {
+    Set(
+      checks.compactMap { id, check in
+        guard let value = check.value, value.overallStatus == .noChecks,
+          let head = value.headObjectID, let seen = headsSeenAt[head],
+          now.timeIntervalSince(seen) < Self.freshHeadWindow
+        else { return nil }
+        return id
+      })
+  }
 }

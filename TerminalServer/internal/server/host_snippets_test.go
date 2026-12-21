@@ -285,6 +285,7 @@ func TestSnippetsConcurrentSnapshotDoesNotHideLaterCommit(t *testing.T) {
 func TestSnippetsDirectRoute(t *testing.T) {
 	t.Parallel()
 	h := freshHost(t)
+	h.activity.Committed = nil // exact revision counts below cover snippet invalidations only
 	call := func(method, payload string) hostapi.Response {
 		return h.execute(context.Background(), hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: "snippets." + method, Payload: json.RawMessage(payload)})
 	}

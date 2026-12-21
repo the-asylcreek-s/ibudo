@@ -198,7 +198,7 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 			{"/api/graphql", "pullRequest(number:$number)", map[string]any{"name": "base", "number": float64(7)}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","pullRequest":{"number":7}}}}`},
 		}},
 		{"checks", "", "endCursor", ReadRequest{Root: root, Repository: binding.Repository, Number: 7, Cursor: "opaque cursor"}, []exchange{
-			{"/api/graphql", "statusCheckRollup", map[string]any{"cursor": "opaque cursor"}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","pullRequest":{"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"endCursor":null}}}}}]}}}}}`},
+			{"/api/graphql", "statusCheckRollup", map[string]any{"cursor": "opaque cursor"}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","pullRequest":{"headRefOid":"1234567890123456789012345678901234567890","statusCheckRollup":{"contexts":{"pageInfo":{"endCursor":null}}}}}}}`},
 		}},
 		{"head", "", "Organization", ReadRequest{Root: root, Repository: binding.Repository, Remote: "origin", FullRef: "refs/heads/topic"}, []exchange{
 			{"/api/graphql", "ref(qualifiedName:$qualifiedName)", map[string]any{"name": "fork", "qualifiedName": "refs/heads/topic"}, 200, `{"data":{"repository":{"nameWithOwner":"team/fork","owner":{"__typename":"Organization","login":"team"},"ref":null}}}`},

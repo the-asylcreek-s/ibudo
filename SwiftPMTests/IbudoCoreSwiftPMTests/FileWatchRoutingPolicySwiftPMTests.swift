@@ -212,10 +212,41 @@ struct FileWatchRoutingPolicySwiftPMTests {
             workspaceID: "workspace-1",
             workspaceTabID: "tab-1",
             paneID: "pane-1",
-            location: try LocalFileLocation(
-              path: "/tmp/project/README.md", rootPath: "/tmp/project")
+            location: .local(
+              try LocalFileLocation(path: "/tmp/project/README.md", rootPath: "/tmp/project"))
           )
         ]))
+  }
+
+  @Test
+  func remotePreviewWatchesItsFolderAndRoutesToItsOwnPane() throws {
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "ssh-pane", launchIdentity: .testProfile(),
+      rootPath: "/srv/app", path: "/srv/app/src/main.go")
+    let previewLocation = FilePreviewLocation.remote(location)
+    #expect(previewLocation.previewWatchRootPath == "/srv/app/src")
+
+    let event = try LocalFileWatchEvent(
+      scope: .previewPane(
+        workspaceID: "workspace-1", workspaceTabID: "tab-1", paneID: "pane-1",
+        context: FilePreviewPaneContext(location: previewLocation),
+        recoveryRootPath: previewLocation.previewWatchRootPath),
+      kind: .directoryChanges, changedPaths: ["/srv/app/src"], generation: .initial)
+
+    #expect(
+      FileWatchRoutingPolicy.routePreviewEvent(event).refreshKeys == [
+        FileWatchPreviewRefreshKey(
+          workspaceID: "workspace-1", workspaceTabID: "tab-1", paneID: "pane-1",
+          location: previewLocation)
+      ])
+  }
+
+  @Test
+  func localPreviewWatchRootIsItsRootOrItsFolder() throws {
+    let rooted = try LocalFileLocation(path: "/tmp/project/Sources/App.swift", rootPath: "/tmp/project")
+    let unrooted = try LocalFileLocation(path: "/tmp/project/Sources/App.swift")
+    #expect(FilePreviewLocation.local(rooted).previewWatchRootPath == "/tmp/project")
+    #expect(FilePreviewLocation.local(unrooted).previewWatchRootPath == "/tmp/project/Sources")
   }
 
   @Test
@@ -343,8 +374,8 @@ struct FileWatchRoutingPolicySwiftPMTests {
       workspaceID: "workspace-1",
       workspaceTabID: "tab-1",
       paneID: "pane-1",
-      location: try LocalFileLocation(
-        path: "/tmp/project/Sources/App.swift", rootPath: "/tmp/project")
+      location: .local(
+        try LocalFileLocation(path: "/tmp/project/Sources/App.swift", rootPath: "/tmp/project"))
     )
   }
 }

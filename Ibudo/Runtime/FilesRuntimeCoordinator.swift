@@ -335,10 +335,9 @@ final class FilesRuntimeCoordinator {
         guard let treePanelStateTabID else { return nil }
         return self?.fileTreeRuntimeStore.model(for: treePanelStateTabID)?.state
       },
-      previewCandidate: { [weak self] paneID in
-        guard let self else { return nil }
-        return fileWatchPreviewCandidate(
-          for: paneID,
+      previewCandidates: { [weak self] in
+        guard let self else { return [] }
+        return fileWatchPreviewCandidates(
           context: currentActionContext() ?? context,
           paneOwner: paneOwner
         )
@@ -353,15 +352,31 @@ final class FilesRuntimeCoordinator {
     guard let context = currentActionContext() else { return }
     await fileWatchRefreshCoordinator.reconcilePreview(
       contextProvider: { currentActionContext() ?? context },
-      previewCandidate: { [weak self] paneID in
-        guard let self else { return nil }
-        return fileWatchPreviewCandidate(
-          for: paneID,
+      previewCandidates: { [weak self] in
+        guard let self else { return [] }
+        return fileWatchPreviewCandidates(
           context: currentActionContext() ?? context,
           paneOwner: paneOwner
         )
       }
     )
+  }
+
+  private func fileWatchPreviewCandidates(
+    context: ActionContextSnapshot,
+    paneOwner: @MainActor (PaneContentID) -> WorkspaceRuntimeOwner?
+  ) -> [FileWatchRefreshCoordinator.PreviewCandidate] {
+    guard
+      let selectedTabID = context.workspaceTab?.id,
+      let tab = workspaceStore.workspace(containingTabID: selectedTabID)?.tabStore.tabs
+        .first(where: { $0.id == selectedTabID })
+    else {
+      return []
+    }
+    return tab.paneContents.compactMap { pane in
+      guard pane.kind == .filePreview else { return nil }
+      return fileWatchPreviewCandidate(for: pane.id, context: context, paneOwner: paneOwner)
+    }
   }
 
   private func fileWatchPreviewCandidate(
@@ -376,17 +391,15 @@ final class FilesRuntimeCoordinator {
       let tab = owner.tabStore.tabs.first(where: { $0.id == selectedTabID }),
       let pane = tab.paneContents.first(where: { $0.id == paneID }),
       pane.kind == .filePreview,
+      tab.isPaneVisible(paneID),
       let paneContext = pane.filePreviewContext,
-      paneContext.location.local != nil,
       let model = filePreviewRuntimeStore.model(for: paneID),
       model.isClosed == false,
       model.context.location.matchesSameFile(paneContext.location)
     else {
       return nil
     }
-    let recoveryRootPath =
-      model.context.location.rootPath
-      ?? (model.context.location.path as NSString).deletingLastPathComponent
+    let recoveryRootPath = model.context.location.previewWatchRootPath
     guard !recoveryRootPath.isEmpty else { return nil }
     return FileWatchRefreshCoordinator.PreviewCandidate(
       workspaceID: owner.workspaceID,
@@ -466,7 +479,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
         paneContentID: request.paneContentID,
         location: request.location,
         remoteTarget: request.remoteTarget,
-        previewRequestID: request.previewRequestID
+        previewContentID: request.previewContentID
       )
     else {
       return .stalePreview
@@ -516,7 +529,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
         paneContentID: request.paneContentID,
         location: request.location,
         remoteTarget: request.remoteTarget,
-        previewRequestID: request.previewRequestID
+        previewContentID: request.previewContentID
       )
     else {
       return .stalePreview
@@ -554,7 +567,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
         paneContentID: request.paneContentID,
         location: request.location,
         remoteTarget: request.remoteTarget,
-        previewRequestID: request.previewRequestID
+        previewContentID: request.previewContentID
       )
     else {
       return .stalePreview
@@ -593,7 +606,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
     location: FilePreviewLocation,
-    remoteTarget: TerminalContextTarget?, previewRequestID: String?
+    remoteTarget: TerminalContextTarget?, previewContentID: String?
   ) -> WorkspaceTabStore? {
     guard acceptsSource(workspaceTabID),
       let owner = workspaceStore.workspace(containingTabID: workspaceTabID),
@@ -607,8 +620,8 @@ final class FilePreviewSourceCommentRuntimeBridge {
     if sharedComments != nil || location.remote != nil {
       guard paneLocation == location, let model = runtimeStore?.model(for: paneContentID), !model.isClosed,
         model.context.location == location,
-        previewRequestID != nil, model.currentRequestID == previewRequestID,
-        case .ready(.text, _) = model.state
+        previewContentID != nil, model.contentID == previewContentID,
+        case .text? = model.presentedResolution
       else { return nil }
     }
     if let remote = location.remote {

@@ -83,8 +83,8 @@ struct ServerGitHubServiceTests {
     let commitAvatar = GitAuthorAvatarSource.commit(commitOID, email: "owner@example.com")
     let images = await avatarService.images(
       repository: binding.repositoryID, sources: [prAvatar, commitAvatar], backend: backend)
-    #expect(images[prAvatar] == Data("avatar-bytes".utf8))
-    #expect(images[commitAvatar] == Data("avatar-bytes".utf8))
+    #expect(images.images[prAvatar] == Data("avatar-bytes".utf8))
+    #expect(images.images[commitAvatar] == Data("avatar-bytes".utf8))
     let current: ServerGitHubReadResult<String?> = try await owner.read(.current)
     #expect(current.data == nil)
     let receipt = try await owner.begin(
@@ -252,15 +252,11 @@ actor GitHubOwnerStub: ServerServiceTransport {
       ]
     }
     return [
-      "commits": ["nodes": [[
-        "commit": [
-          "oid": String(repeating: "a", count: 40),
-          "statusCheckRollup": ["contexts": [
-            "pageInfo": ["hasNextPage": next != nil, "endCursor": (next ?? NSNull()) as Any],
-            "nodes": runs,
-          ]],
-        ]
-      ]]]
+      "headRefOid": String(repeating: "a", count: 40),
+      "statusCheckRollup": ["contexts": [
+        "pageInfo": ["hasNextPage": next != nil, "endCursor": (next ?? NSNull()) as Any],
+        "nodes": runs,
+      ]],
     ]
   }
 

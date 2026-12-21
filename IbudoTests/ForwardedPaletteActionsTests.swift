@@ -146,6 +146,38 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(paletteTitles(palette, .snippet), ["Owner renamed"])
   }
 
+  func testForwardedSSHPaneDiagnosticsCarryItsSSHContext() async throws {
+    let (owner, _, _) = try nestedToolOwner(reportsCWD: true)
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods)
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    let diagnostics = viewer.makeActivityDiagnosticsOwner()
+
+    let report = await diagnostics.read().context
+    XCTAssertEqual(report.terminal?.paneKind, .sshTerminal)
+    XCTAssertEqual(report.terminal?.sshCapabilityState, .notStarted)
+  }
+
+  func testForwardedComposerDraftChangeRefreshesTheOpenPalette() async throws {
+    let (viewer, graph) = try await makeRuntime(methods: ServerComposerService.methods)
+    let palette = await openForwardedPalette(viewer, query: "Composer")
+    func offersCopy() -> Bool {
+      palette.results.sections.flatMap(\.rows).contains { $0.actionID == "composer.copy" }
+    }
+    XCTAssertFalse(offersCopy())
+
+    let store = graph.workspaceStore.selectedTabStore
+    store.updateComposerDraftBody("owner draft", for: store.selectedTabID)
+    for _ in 0..<5 { await Task.yield() }
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(offersCopy())
+    store.clearComposerDraft(for: store.selectedTabID)
+    for _ in 0..<5 { await Task.yield() }
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertFalse(offersCopy())
+  }
+
   /// The Files scope shows no snippets; refreshing it would only repeat its file search.
   func testForwardedSnippetRenameLeavesTheFilesScopeAlone() async throws {
     let owner = FilesOwnerFixture(

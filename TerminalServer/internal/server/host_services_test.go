@@ -192,6 +192,7 @@ func TestHostWaitFiltersUnrelatedWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.activity.Committed = nil // exact revision counts below cover the explicit invalidations only
 	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["session"]}`)
 	awaitWait()
 

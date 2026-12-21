@@ -56,7 +56,9 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let binding = try GitHubRepositoryBinding(
       localRepositoryID: checkout, repositoryID: repository, contextGeneration: 7)
     let pending = try GitHubCheckSummary(counts: GitHubCheckCounts(pending: 1))
-    let passing = try GitHubCheckSummary(counts: GitHubCheckCounts(pass: 1))
+    let passing = try GitHubCheckSummary(
+      counts: GitHubCheckCounts(pass: 1),
+      headObjectID: GitObjectID(String(repeating: "a", count: 40)))
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     let runner = GitHubProductionMergeRunner(
@@ -250,8 +252,9 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     XCTAssertEqual(model?.current.value, runtimeCurrent)
     XCTAssertEqual(
       model?.lists[GitHubPullRequestListSelection(filter: .closed)]?.value, [])
-    XCTAssertEqual(reads, ["metadata", "current", "list"])
-    XCTAssertEqual(saves, ["metadata", "current:2", "list"])
+    // Sync reads metadata, current and list concurrently, so only the set is fixed.
+    XCTAssertEqual(Set(reads), ["metadata", "current", "list"])
+    XCTAssertEqual(Set(saves), ["metadata", "current:2", "list"])
   }
 
   func testTerminationPersistsBeforeCancellationAndRelaunchRestoresWithoutNetwork()
@@ -702,7 +705,7 @@ private actor GitHubProductionMergeRunner: GitHubHTTPExecuting {
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     requestCount += 1
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
-    if query.contains("commits(last:1)") {
+    if query.contains("statusCheckRollup") {
       guard passingChecks else { return success(GitHubHTTPTestPayload.emptyChecks) }
       return success(GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(
         of: #""statusCheckRollup":null"#,

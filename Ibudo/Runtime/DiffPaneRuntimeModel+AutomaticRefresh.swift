@@ -8,6 +8,8 @@ struct DiffPaneAutomaticRefresh {
   let executionReceipt: GitRemoteExecutionReceipt?
   let userInitiated: Bool
   let recordsFailureActivity: Bool
+  /// The files a watcher named; `.all` re-reads every loaded file.
+  var changedPaths: GitChangedPaths
 }
 
 extension DiffPaneRuntimeModel {
@@ -59,6 +61,8 @@ extension DiffPaneRuntimeModel {
   }
 
   func cancelAutomaticRefresh() {
+    // A dropped refresh never named its files to a later one.
+    if pendingAutomaticRefresh != nil || automaticRefreshTask != nil { unscopedNextRefresh = true }
     automaticRefreshTask?.cancel()
     automaticRefreshTask = nil
     automaticRefreshID = nil
@@ -69,10 +73,19 @@ extension DiffPaneRuntimeModel {
 
   func enqueueAutomaticRefresh(
     status: GitRepositorySnapshot,
-    executionReceipt: GitRemoteExecutionReceipt?, userInitiated: Bool = false, recordsFailureActivity: Bool = false
+    executionReceipt: GitRemoteExecutionReceipt?, userInitiated: Bool = false, recordsFailureActivity: Bool = false,
+    changedPaths: GitChangedPaths = .all
   ) {
+    var paths = changedPaths
+    if unscopedNextRefresh {
+      paths = .all
+      unscopedNextRefresh = false
+    } else if let pending = pendingAutomaticRefresh {
+      paths = pending.changedPaths.union(changedPaths)
+    }
     pendingAutomaticRefresh = DiffPaneAutomaticRefresh(
-      status: status, executionReceipt: executionReceipt, userInitiated: userInitiated, recordsFailureActivity: recordsFailureActivity)
+      status: status, executionReceipt: executionReceipt, userInitiated: userInitiated, recordsFailureActivity: recordsFailureActivity,
+      changedPaths: paths)
     guard automaticRefreshTask == nil else {
       recordDiagnostic(phase: .refresh, result: .started,
         diagnosticCode: "git_diff_poll_coalesced")
@@ -94,12 +107,18 @@ extension DiffPaneRuntimeModel {
         var activeRecordsFailureActivity = false
         do {
           try await finishActiveFileDelivery()
-          guard let next = pendingAutomaticRefresh else { return }
+          guard var next = pendingAutomaticRefresh else { return }
           pendingAutomaticRefresh = nil
+          // A refresh that failed or was dropped never named its files to this one.
+          if unscopedNextRefresh {
+            next.changedPaths = .all
+            unscopedNextRefresh = false
+          }
           activeUserInitiated = next.userInitiated
           activeRecordsFailureActivity = next.recordsFailureActivity
           try await revalidateAutomatically(next)
         } catch {
+          unscopedNextRefresh = true
           guard !Task.isCancelled, automaticRefreshID == refreshID else { return }
           reportRevalidationFailure(error, userInitiated: activeUserInitiated, recordsFailureActivity: activeRecordsFailureActivity)
         }
@@ -174,10 +193,18 @@ extension DiffPaneRuntimeModel {
     guard owns(snapshot: metadata, request: request) else { return }
     var hydrated: [String: DiffFile] = [:]
     var hydratedContext: [String: Int] = [:]
-    // Status and numstat do not identify content: same-sized edits must still be read.
+    // Watcher paths are content-change signals; status and numstat cannot identify same-sized
+    // edits, so a named file is always read again. Files the watcher did not name keep their content.
     // Finish foreground deliveries first; never replace an open file with a placeholder.
     while true {
       try await finishActiveFileDelivery()
+      let loaded = Dictionary(
+        (baseSnapshot?.document.files ?? []).filter { $0.loadState == nil }.map { ($0.fileID, $0) },
+        uniquingKeysWith: { first, _ in first })
+      for placeholder in metadata.document.files
+      where hydrated[placeholder.fileID] == nil && !refresh.changedPaths.contains(placeholder.displayPath) {
+        hydrated[placeholder.fileID] = loaded[placeholder.fileID]
+      }
       let paths = Set(baseSnapshot?.document.files.filter { $0.loadState == nil }.map(\.displayPath) ?? [])
       let next = metadata.document.files.first {
         guard $0.loadState != nil, paths.contains($0.displayPath), let path = RepositoryRelativePath(rawValue: $0.displayPath) else { return false }

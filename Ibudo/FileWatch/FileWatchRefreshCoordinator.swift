@@ -17,6 +17,8 @@ final class FileWatchRefreshCoordinator {
     var hasLoadedContent = false
     /// Avoid cancelling an in-flight initial load or repeating a load that just completed.
     var skipInitialRefresh = false
+
+    var isRemote: Bool { context.location.remote != nil }
   }
 
   typealias StartWatching = @Sendable (LocalFileWatchScope) async -> any LocalFileWatchSubscription
@@ -26,7 +28,8 @@ final class FileWatchRefreshCoordinator {
     @MainActor @Sendable (LocalFileWatchScope, LocalFileWatchEvent) -> Void
   typealias ActionContextProvider = @MainActor @Sendable () -> ActionContextSnapshot
   typealias TreePanelStateProvider = @MainActor @Sendable () -> FileTreePanelState?
-  typealias PreviewCandidateProvider = @MainActor @Sendable (PaneContentID) -> PreviewCandidate?
+  /// Every preview that is on screen in the selected tab.
+  typealias PreviewCandidatesProvider = @MainActor @Sendable () -> [PreviewCandidate]
   typealias WatchStarted = @Sendable (LocalFileWatchScope) async -> Void
   typealias Trace =
     @MainActor @Sendable (
@@ -55,6 +58,7 @@ final class FileWatchRefreshCoordinator {
   private let startWatching: StartWatching
   /// Starts the watch of a remote tree root; without it a remote tree is not watched.
   private let startRemoteWatching: StartWatching?
+  private let retryBackoff: RetryBackoff
   private let treeRefresh: TreeRefresh
   private let invalidateTreeListings: TreeEventConsumed
   private let previewRefresh: PreviewRefresh
@@ -65,14 +69,15 @@ final class FileWatchRefreshCoordinator {
   private var coalescer: FileWatchCoalescer!
 
   private var treeWatch: ActiveWatch?
-  private var previewWatch: ActiveWatch?
+  private var previewWatches: [PaneContentID: ActiveWatch] = [:]
   private var treeRetry: WatchRetry
-  private var previewRetry: WatchRetry
+  /// Only a pane whose watch failed or ended has an entry.
+  private var previewRetries: [PaneContentID: WatchRetry] = [:]
   /// Runs a full reconcile through the runtime, which serializes it with the other callers.
   var scheduleReconcile: @MainActor () -> Void = {}
   private var currentActionContextProvider: ActionContextProvider?
   private var currentTreePanelStateProvider: TreePanelStateProvider = { nil }
-  private var currentPreviewCandidateProvider: PreviewCandidateProvider = { _ in nil }
+  private var currentPreviewCandidatesProvider: PreviewCandidatesProvider = { [] }
   private var pendingDrainGenerations: [FileWatchRefreshKey: Int] = [:]
   private var pendingTreeEventRefreshCounts: [LocalFileWatchEvent: Int] = [:]
   private var consumedTreeEvents: Set<LocalFileWatchEvent> = []
@@ -95,6 +100,7 @@ final class FileWatchRefreshCoordinator {
   ) {
     self.startWatching = startWatching
     self.startRemoteWatching = startRemoteWatching
+    self.retryBackoff = retryBackoff
     self.treeRefresh = treeRefresh
     self.invalidateTreeListings = invalidateTreeListings
     self.previewRefresh = previewRefresh
@@ -103,7 +109,6 @@ final class FileWatchRefreshCoordinator {
     self.trace = trace
     self.recordActivity = recordActivity
     treeRetry = WatchRetry(backoff: retryBackoff)
-    previewRetry = WatchRetry(backoff: retryBackoff)
     let resolvedThrottle = throttle ?? Self.defaultThrottleForTesting ?? .milliseconds(275)
     self.coalescer = FileWatchCoalescer(throttle: resolvedThrottle, scheduler: scheduler) {
       [weak self]
@@ -115,70 +120,64 @@ final class FileWatchRefreshCoordinator {
   func reconcile(
     context: ActionContextSnapshot,
     fileTreePanelState: FileTreePanelState?,
-    previewCandidate: @escaping PreviewCandidateProvider
+    previewCandidates: @escaping PreviewCandidatesProvider
   ) async {
     await reconcile(
       context: context,
       fileTreePanelStateProvider: { fileTreePanelState },
-      previewCandidate: previewCandidate
+      previewCandidates: previewCandidates
     )
   }
 
   func reconcile(
     context: ActionContextSnapshot,
     fileTreePanelStateProvider: @escaping TreePanelStateProvider,
-    previewCandidate: @escaping PreviewCandidateProvider
+    previewCandidates: @escaping PreviewCandidatesProvider
   ) async {
     await reconcile(
       contextProvider: { context },
       fileTreePanelStateProvider: fileTreePanelStateProvider,
-      previewCandidate: previewCandidate
+      previewCandidates: previewCandidates
     )
   }
 
   func reconcile(
     contextProvider: @escaping ActionContextProvider,
     fileTreePanelStateProvider: @escaping TreePanelStateProvider,
-    previewCandidate: @escaping PreviewCandidateProvider
+    previewCandidates: @escaping PreviewCandidatesProvider
   ) async {
     let context = contextProvider()
     currentActionContextProvider = contextProvider
     currentTreePanelStateProvider = fileTreePanelStateProvider
-    currentPreviewCandidateProvider = previewCandidate
+    currentPreviewCandidatesProvider = previewCandidates
     await reconcileTreeWatch(context: context, fileTreePanelState: fileTreePanelStateProvider())
-    await reconcilePreviewWatch(
-      contextProvider: contextProvider,
-      previewCandidate: previewCandidate
-    )
+    await reconcilePreviewWatches(previewCandidates: previewCandidates)
   }
 
   func stop() {
     stopTreeWatch()
-    stopPreviewWatch()
+    stopAllPreviewWatches()
     resetRetryState(.tree)
-    resetRetryState(.preview)
+    for paneID in Array(previewRetries.keys) { resetRetryState(.preview(paneID)) }
     currentActionContextProvider = nil
     currentTreePanelStateProvider = { nil }
-    currentPreviewCandidateProvider = { _ in nil }
+    currentPreviewCandidatesProvider = { [] }
   }
 
   func reconcilePreview(
     context: ActionContextSnapshot,
-    previewCandidate: @escaping PreviewCandidateProvider
+    previewCandidates: @escaping PreviewCandidatesProvider
   ) async {
-    await reconcilePreview(contextProvider: { context }, previewCandidate: previewCandidate)
+    await reconcilePreview(contextProvider: { context }, previewCandidates: previewCandidates)
   }
 
   func reconcilePreview(
     contextProvider: @escaping ActionContextProvider,
-    previewCandidate: @escaping PreviewCandidateProvider
+    previewCandidates: @escaping PreviewCandidatesProvider
   ) async {
     currentActionContextProvider = contextProvider
-    currentPreviewCandidateProvider = previewCandidate
-    await reconcilePreviewWatch(
-      contextProvider: contextProvider,
-      previewCandidate: previewCandidate
-    )
+    currentPreviewCandidatesProvider = previewCandidates
+    await reconcilePreviewWatches(previewCandidates: previewCandidates)
   }
 
   @discardableResult
@@ -222,8 +221,9 @@ final class FileWatchRefreshCoordinator {
         switch scope {
         case .treeRoot:
           treeWatch?.scope == scope ? treeWatch?.consumer : nil
-        case .previewPane:
-          previewWatch?.scope == scope ? previewWatch?.consumer : nil
+        case .previewPane(let preview):
+          previewWatches[preview.paneID]?.scope == scope
+            ? previewWatches[preview.paneID]?.consumer : nil
         }
       await consumer?.value
     }
@@ -254,7 +254,7 @@ final class FileWatchRefreshCoordinator {
           !(key.workspaceID == scope.workspaceID
           && key.workspaceTabID == scope.workspaceTabID
           && key.paneID == scope.paneID
-          && key.location == scope.context.location.local)
+          && key.location == scope.context.location)
       default:
         return true
       }
@@ -304,82 +304,58 @@ final class FileWatchRefreshCoordinator {
     treeWatch = await start(scope, remote: rootContext.isRemote)
   }
 
-  private func reconcilePreviewWatch(
-    contextProvider: ActionContextProvider,
-    previewCandidate: PreviewCandidateProvider
-  ) async {
-    guard
-      let watchTarget = previewWatchTarget(
-        context: contextProvider(),
-        previewCandidate: previewCandidate
-      )
-    else {
-      stopPreviewWatch()
-      resetRetryState(.preview)
-      return
+  private func reconcilePreviewWatches(previewCandidates: PreviewCandidatesProvider) async {
+    let targets = previewWatchTargets(previewCandidates)
+    let targetScopes = Dictionary(
+      targets.map { ($0.candidate.paneID, $0.scope) }, uniquingKeysWith: { first, _ in first })
+
+    for (paneID, watch) in previewWatches where targetScopes[paneID] != watch.scope {
+      stopPreviewWatch(paneID)
+    }
+    for (paneID, retry) in previewRetries where retry.scope != targetScopes[paneID] {
+      resetRetryState(.preview(paneID))
     }
 
-    if previewRetry.scope != nil, previewRetry.scope != watchTarget.scope {
-      resetRetryState(.preview)
+    for target in targets where previewWatches[target.candidate.paneID]?.scope != target.scope {
+      let paneID = target.candidate.paneID
+      if target.candidate.skipInitialRefresh == false {
+        _ = await previewRefresh(paneID)
+      }
+      guard
+        let revalidated = previewWatchTargets(previewCandidates).first(where: {
+          $0.candidate.paneID == paneID && $0.scope == target.scope
+        }),
+        previewWatches[paneID] == nil
+      else {
+        continue
+      }
+      if revalidated.candidate.hasLoadedContent {
+        clearFailureActivityKeys(for: revalidated.scope)
+      }
+      previewWatches[paneID] = await start(
+        revalidated.scope, remote: revalidated.candidate.isRemote)
     }
-    if previewWatch?.scope == watchTarget.scope {
-      return
-    }
-
-    stopPreviewWatch()
-    if watchTarget.candidate.skipInitialRefresh == false {
-      _ = await previewRefresh(watchTarget.candidate.paneID)
-    }
-    guard
-      let revalidatedTarget = previewWatchTarget(
-        context: contextProvider(),
-        previewCandidate: previewCandidate
-      ),
-      revalidatedTarget.scope == watchTarget.scope
-    else {
-      return
-    }
-    if revalidatedTarget.candidate.hasLoadedContent {
-      clearFailureActivityKeys(for: revalidatedTarget.scope)
-    }
-    previewWatch = await start(revalidatedTarget.scope)
   }
 
-  private func previewWatchTarget(
-    context: ActionContextSnapshot,
-    previewCandidate: PreviewCandidateProvider
-  ) -> (candidate: PreviewCandidate, scope: LocalFileWatchScope)? {
-    guard
-      let candidate = selectedPreviewCandidate(
-        context: context, previewCandidate: previewCandidate),
-      candidate.isClosed == false,
-      let scope = try? LocalFileWatchScope.previewPane(
-        workspaceID: candidate.workspaceID,
-        workspaceTabID: candidate.workspaceTabID,
-        paneID: candidate.paneID,
-        context: candidate.context,
-        recoveryRootPath: candidate.recoveryRootPath
-      )
-    else {
-      return nil
+  private func previewWatchTargets(
+    _ previewCandidates: PreviewCandidatesProvider
+  ) -> [(candidate: PreviewCandidate, scope: LocalFileWatchScope)] {
+    previewCandidates().compactMap { candidate in
+      guard
+        candidate.isClosed == false,
+        !candidate.isRemote || startRemoteWatching != nil,
+        let scope = try? LocalFileWatchScope.previewPane(
+          workspaceID: candidate.workspaceID,
+          workspaceTabID: candidate.workspaceTabID,
+          paneID: candidate.paneID,
+          context: candidate.context,
+          recoveryRootPath: candidate.recoveryRootPath
+        )
+      else {
+        return nil
+      }
+      return (candidate, scope)
     }
-
-    return (candidate, scope)
-  }
-
-  private func selectedPreviewCandidate(
-    context: ActionContextSnapshot,
-    previewCandidate: PreviewCandidateProvider
-  ) -> PreviewCandidate? {
-    if let pane = context.keyboardOwnerPane, pane.kind == .filePreview {
-      return previewCandidate(pane.id)
-    }
-
-    if let pane = context.commandDeliveryTargetPane, pane.kind == .filePreview {
-      return previewCandidate(pane.id)
-    }
-
-    return nil
   }
 
   private func currentTreePanelState(matching scope: LocalFileWatchScope) -> FileTreePanelState? {
@@ -413,19 +389,16 @@ final class FileWatchRefreshCoordinator {
     return (panelState, context.activePanelMode == .files)
   }
 
+  /// Whether the preview is still on screen with the scope it is watched under; focus moving
+  /// elsewhere does not matter.
   private func currentPreviewScopeMatches(_ scope: LocalFileWatchScope) -> Bool {
     guard
-      previewWatch?.scope == scope,
-      let context = currentActionContextProvider?(),
-      let watchTarget = previewWatchTarget(
-        context: context,
-        previewCandidate: currentPreviewCandidateProvider
-      )
+      case .previewPane(let preview) = scope,
+      previewWatches[preview.paneID]?.scope == scope
     else {
       return false
     }
-
-    return watchTarget.scope == scope
+    return previewWatchTargets(currentPreviewCandidatesProvider).contains { $0.scope == scope }
   }
 
   private func start(_ scope: LocalFileWatchScope, remote: Bool = false) async -> ActiveWatch {
@@ -458,16 +431,18 @@ final class FileWatchRefreshCoordinator {
     treeWatch = nil
   }
 
-  private func stopPreviewWatch() {
-    if let scope = previewWatch?.scope {
-      clearPendingDrainKeys(for: scope)
-      Task { @MainActor in
-        await recordTrace("file.watch.subscription_stopped", scope: scope)
-      }
+  private func stopPreviewWatch(_ paneID: PaneContentID) {
+    guard let watch = previewWatches.removeValue(forKey: paneID) else { return }
+    clearPendingDrainKeys(for: watch.scope)
+    Task { @MainActor in
+      await recordTrace("file.watch.subscription_stopped", scope: watch.scope)
     }
-    previewWatch?.subscription.stop()
-    previewWatch?.consumer.cancel()
-    previewWatch = nil
+    watch.subscription.stop()
+    watch.consumer.cancel()
+  }
+
+  private func stopAllPreviewWatches() {
+    for paneID in Array(previewWatches.keys) { stopPreviewWatch(paneID) }
   }
 
   private func watchStreamDidFinish(_ scope: LocalFileWatchScope) {
@@ -484,11 +459,11 @@ final class FileWatchRefreshCoordinator {
         return false
       }
       stopTreeWatch()
-    case .previewPane:
-      guard previewWatch?.scope == scope else {
+    case .previewPane(let preview):
+      guard previewWatches[preview.paneID]?.scope == scope else {
         return false
       }
-      stopPreviewWatch()
+      stopPreviewWatch(preview.paneID)
     }
     return true
   }
@@ -501,33 +476,39 @@ final class FileWatchRefreshCoordinator {
       }
       clearPendingDrainKeys(for: scope)
       treeWatch = nil
-    case .previewPane:
-      guard previewWatch?.scope == scope else {
+    case .previewPane(let preview):
+      guard previewWatches[preview.paneID]?.scope == scope else {
         return false
       }
       clearPendingDrainKeys(for: scope)
-      previewWatch = nil
+      previewWatches[preview.paneID] = nil
     }
     return true
   }
 
   private enum WatchKind {
     case tree
-    case preview
+    case preview(PaneContentID)
   }
 
   private func retryState(for kind: WatchKind) -> WatchRetry {
-    kind == .tree ? treeRetry : previewRetry
+    switch kind {
+    case .tree: treeRetry
+    case .preview(let paneID): previewRetries[paneID] ?? WatchRetry(backoff: retryBackoff)
+    }
   }
 
   private func setRetryState(_ retry: WatchRetry, for kind: WatchKind) {
-    if kind == .tree { treeRetry = retry } else { previewRetry = retry }
+    switch kind {
+    case .tree: treeRetry = retry
+    case .preview(let paneID): previewRetries[paneID] = retry
+    }
   }
 
   private func watchKind(of scope: LocalFileWatchScope) -> WatchKind {
     switch scope {
     case .treeRoot: .tree
-    case .previewPane: .preview
+    case .previewPane(let preview): .preview(preview.paneID)
     }
   }
 
@@ -555,6 +536,14 @@ final class FileWatchRefreshCoordinator {
     retry.scope = nil
     retry.backoff.reset()
     setRetryState(retry, for: kind)
+    if case .preview(let paneID) = kind { previewRetries[paneID] = nil }
+  }
+
+  private func resetBackoff(for kind: WatchKind) {
+    switch kind {
+    case .tree: treeRetry.backoff.reset()
+    case .preview(let paneID): previewRetries[paneID]?.backoff.reset()
+    }
   }
 
   private func receive(_ item: LocalFileWatchItem, scope: LocalFileWatchScope) async {
@@ -564,9 +553,7 @@ final class FileWatchRefreshCoordinator {
         await recordTrace("file.watch.refresh_stale_discarded", scope: scope)
         return
       }
-      var retry = retryState(for: watchKind(of: scope))
-      retry.backoff.reset()
-      setRetryState(retry, for: watchKind(of: scope))
+      resetBackoff(for: watchKind(of: scope))
       await receive(event, scope: scope)
     case .failure(let failure):
       guard failure.scope == scope else {
@@ -712,7 +699,7 @@ final class FileWatchRefreshCoordinator {
         scope.workspaceID == key.workspaceID,
         scope.workspaceTabID == key.workspaceTabID,
         scope.paneID == key.paneID,
-        scope.context.location.local == key.location
+        scope.context.location == key.location
       else {
         await recordTrace(
           "file.watch.refresh_stale_discarded",

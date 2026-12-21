@@ -563,6 +563,7 @@ targets:
           - GitPanelNativeDiffListExpansionTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
+          - GitSidebarScopedReadTests.swift
           - RemoteFileTreeRuntimeTests.swift
           - FileTreeFocusedPaneFolderTests.swift
           - GitFocusedSourceTests.swift
@@ -657,6 +658,7 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests+DiffScope.swift
           - RuntimeLaunchBootstrapGitContextTests+Support.swift
           - RuntimeLaunchBootstrapGitContextTests+FocusedPane.swift
+          - RuntimeGitRefreshHarness.swift
           - RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
           - RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
           - RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
@@ -696,6 +698,7 @@ targets:
           - ForwardedFilesOwnershipTests+ManagedSSH.swift
           - ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
           - ForwardedFilesOwnershipTests+SSHDiffRoot.swift
+          - ForwardedFilesOwnershipTests+Preview.swift
           - ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
           - ForwardedFilesOwnershipTests+SSHPaletteTerminalFolder.swift
           - ForwardedFilesOwnershipTests+LocalControlSearch.swift
@@ -888,6 +891,7 @@ targets:
       - IbudoTests/GitPanelNativeDiffListExpansionTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift
+      - IbudoTests/GitSidebarScopedReadTests.swift
       - path: Ibudo
         excludes:
           - Assets.xcassets
@@ -1038,6 +1042,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffScope.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+FocusedPane.swift
+      - IbudoTests/RuntimeGitRefreshHarness.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
@@ -1160,6 +1165,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHDiffRoot.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+Preview.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHPaletteTerminalFolder.swift
       - IbudoTests/ForwardedFilesOwnershipTests+LocalControlSearch.swift

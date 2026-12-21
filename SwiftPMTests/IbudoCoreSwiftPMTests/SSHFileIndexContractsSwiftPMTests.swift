@@ -51,6 +51,7 @@ struct SSHFileIndexContractsSwiftPMTests {
     #expect(SSHFileIndexRequest.refresh(root: "/c", indexGeneration: "g", cursor: 1).root == "/c")
     #expect(SSHFileIndexRequest.changes(root: "/d", indexGeneration: "g", cursor: 1).root == "/d")
     #expect(SSHFileIndexRequest.watch(root: "/e", after: 1).root == "/e")
+    #expect(SSHFileIndexRequest.watchPaths(root: "/f", after: 1).root == "/f")
   }
 
   @Test
@@ -74,5 +75,10 @@ struct SSHFileIndexContractsSwiftPMTests {
     let unwatched = try decoder.decode(
       SSHFileWatchChanges.self, from: Data(#"{"after":0,"changed":false,"watching":false}"#.utf8))
     #expect(!unwatched.watching && !unwatched.changed)
+
+    let paths = try decoder.decode(
+      SSHFileWatchChanges.self,
+      from: Data(#"{"after":3,"changed":true,"watching":true,"paths":["main.go","main.go.swp"]}"#.utf8))
+    #expect(paths.paths == ["main.go", "main.go.swp"] && paths.directories.isEmpty)
   }
 }

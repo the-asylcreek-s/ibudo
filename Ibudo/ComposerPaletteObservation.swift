@@ -23,8 +23,10 @@ final class ComposerPaletteObservation {
     if let token { store?.removeComposerDraftObserver(token) }
     token = nil
     store = nil
-    if let controller, controller.isOpen, let tabID = controller.openedContext?.workspaceTab?.id,
-      let store = runtimeReference.runtime?.tabStore(containing: tabID) {
+    if let controller, controller.isOpen, let tabID = displayedTabID(),
+      let store = runtimeReference.runtime?.displayedWorkspaceStore?
+        .workspace(containingTabID: tabID)?.tabStore
+    {
       self.store = store
       token = store.observeComposerDraft { [weak self] changedTabID in
         guard changedTabID == tabID else { return }
@@ -39,13 +41,22 @@ final class ComposerPaletteObservation {
     }
   }
 
+  /// A forwarded palette opens with a bare context: its owner reads the displayed selection on every search.
+  private func displayedTabID() -> WorkspaceTabID? {
+    switch runtimeReference.runtime?.workspaceServices {
+    case .local: controller?.openedContext?.workspaceTab?.id
+    case .forwarded(let graph): graph.workspaceStore.selectedTabStore.selectedTabID
+    case .unavailable, nil: nil
+    }
+  }
+
   private func scheduleRefresh(tabID: WorkspaceTabID) {
     guard !pendingRefresh else { return }
     pendingRefresh = true
     Task { @MainActor [weak self] in
       guard let self else { return }
       pendingRefresh = false
-      guard controller?.isOpen == true, controller?.openedContext?.workspaceTab?.id == tabID else { return }
+      guard controller?.isOpen == true, displayedTabID() == tabID else { return }
       controller?.refreshResultsIfOpen()
     }
   }

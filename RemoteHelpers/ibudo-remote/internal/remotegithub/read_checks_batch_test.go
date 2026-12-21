@@ -57,7 +57,7 @@ func (c *checksServer) serve(t *testing.T) func(*http.Request) (*http.Response, 
 			if c.nextPage[number] {
 				next = "true"
 			}
-			fields = append(fields, `"`+alias+`":{"commits":{"nodes":[{"commit":{"oid":"`+strings.Repeat("a", 40)+`","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":`+next+`,"endCursor":"c`+strconv.Itoa(number)+`"},"nodes":[]}}}}]}}`)
+			fields = append(fields, `"`+alias+`":{"headRefOid":"`+strings.Repeat("a", 40)+`","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":`+next+`,"endCursor":"c`+strconv.Itoa(number)+`"},"nodes":[]}}}`)
 		}
 		body := `{"data":{"repository":{` + strings.Join(fields, ",") + `}}` + errors + `}`
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -126,7 +126,7 @@ func TestChecksBatchReadsOnlyTheUnreadablePullRequestsIndividually(t *testing.T)
 	server.missing[3] = true
 	request.Numbers = checksNumbers(5)
 	pulls, code := readBatch(t, s, request)
-	if code != "" || len(pulls) != 5 || string(pulls["3"]) != "null" || !strings.Contains(string(pulls["4"]), "commits") {
+	if code != "" || len(pulls) != 5 || string(pulls["3"]) != "null" || !strings.Contains(string(pulls["4"]), "headRefOid") {
 		t.Fatalf("code=%q pulls=%v", code, pulls)
 	}
 	if len(server.queries) != 1+5 {

@@ -261,6 +261,34 @@ enum RemoteFilesRuntimeComposition {
           isCurrent: {
             launchIdentity(location.sourcePaneContentID) == location.launchIdentity
               && registry.isCurrentRemotePreviewSource(sourceIdentity)
+          },
+          pollWatch: { scope, after in
+            let identity = FilePreviewRequestIdentity(
+              workspaceID: scope.workspaceID, tabID: scope.workspaceTabID, paneID: scope.paneID,
+              location: .remote(location), generation: .initial)
+            let current: @MainActor @Sendable (PaneContentID) -> UInt64? = { paneID in
+              guard isPreviewVisible(identity),
+                let owner = workspaceStore().workspace(containingPaneContentID: paneID),
+                let tab = owner.tabStore.tabs.first(where: { $0.id == owner.workspaceTabID }),
+                tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location
+                  == .remote(location),
+                launchIdentity(location.sourcePaneContentID) == location.launchIdentity
+              else { return nil }
+              return 0
+            }
+            guard current(scope.paneID) != nil else { throw SSHRemoteFilesError.staleContext }
+            let response = try await registry.readRemoteIndex(
+              target: target, request: .watchPaths(root: scope.recoveryRootPath, after: after),
+              captured: SSHCapturedPreviewReadAuthorization(
+                previewPaneContentID: scope.paneID, sourceLaunchIdentity: location.launchIdentity,
+                sourceIdentity: try registry.captureRemoteResourceSource(
+                  target: target, root: scope.recoveryRootPath),
+                focusRevision: 0, requiresStableTerminalFocus: false, currentFocusRevision: current)
+            )
+            guard case .watched(let changes) = response else {
+              throw SSHRemoteFilesError.protocolFailure
+            }
+            return changes
           })
       },
       restoredShellTarget: { location in

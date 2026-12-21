@@ -307,7 +307,8 @@ public actor GitRefreshCoalescer {
       operationFamilies: routedEffect.operationFamilies,
       triggers: routedEffect.triggers.union([request.trigger]),
       eventCount: routedEffect.eventCount,
-      requestCount: max(1, routedEffect.requestCount)
+      requestCount: max(1, routedEffect.requestCount),
+      changedPaths: request.invalidatesActiveDiffs ? .all : routedEffect.changedPaths
     )
     await submit(
       repositoryID: request.acquisition.repositoryID,

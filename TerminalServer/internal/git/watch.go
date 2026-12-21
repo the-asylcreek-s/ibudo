@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"ibudo-remote/gitrepository"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -23,6 +24,9 @@ type hostGitWatchResult struct {
 	Changed       bool     `json:"changed"`
 	DroppedDetail bool     `json:"droppedDetail"`
 	Roles         []string `json:"roles"`
+	// Paths names the repository-relative files the workingTree role covers (sorted, slash-separated).
+	// Absent means anything may have changed; an empty list is never sent.
+	Paths []string `json:"paths,omitempty"`
 	// Watching is false when a remote repository cannot be watched (the helper has no watch for it, or
 	// predates it): the client falls back to polling. Never set by a watch of the local disk.
 	Watching *bool `json:"watching,omitempty"`
@@ -49,6 +53,8 @@ const (
 	codeUnwatchable = "unwatchable"
 	// remoteLayoutTTL is how long a remote repository's directories are trusted without asking git again.
 	remoteLayoutTTL = 10 * time.Second
+	// maxWatchPaths is how many changed paths one reply names before it says "anything may have changed".
+	maxWatchPaths = 256
 )
 
 // remoteLayouts remembers the directories of remote repositories: finding them costs a git process on the
@@ -268,20 +274,42 @@ func readSmallFile(path string, size int64) (string, bool) {
 
 // rootOutcome is what one root's wait loop learned.
 type rootOutcome struct {
-	after   uint64
-	roles   map[watchRole]bool
-	dropped bool
-	code    string
+	after uint64
+	roles map[watchRole]bool
+	// paths are the working tree paths that changed, relative to the root; allPaths says a working
+	// tree change could not be named (or there were too many to).
+	paths    map[string]struct{}
+	allPaths bool
+	dropped  bool
+	code     string
 }
 
 func (o rootOutcome) woke() bool { return o.dropped || len(o.roles) > 0 }
+
+// addPath records a working tree event. A path outside the root (info/exclude) or the root itself
+// cannot be named, and past maxWatchPaths naming them is not worth it. A .gitattributes change
+// alters how other files diff, so it cannot be named either.
+func (o *rootOutcome) addPath(root, eventPath string) {
+	rel, ok := relativePath(root, eventPath)
+	if !ok || rel == "" || filepath.Base(rel) == ".gitattributes" {
+		o.allPaths = true
+	} else if _, seen := o.paths[rel]; !seen {
+		o.paths[rel] = struct{}{}
+	}
+	if len(o.paths) > maxWatchPaths {
+		o.allPaths = true
+	}
+	if o.allPaths {
+		clear(o.paths)
+	}
+}
 
 // waitRoot reads events from the cursor until one has a role a client refreshes
 // for, or until ctx ends, so noise never answers a poll. It returns the cursor it
 // reached either way.
 func (g *Service) waitRoot(ctx context.Context, root string, after uint64, classifier watchClassifier) rootOutcome {
 	wait := g.eventWaiter()
-	outcome := rootOutcome{after: after, roles: map[watchRole]bool{}}
+	outcome := rootOutcome{after: after, roles: map[watchRole]bool{}, paths: map[string]struct{}{}}
 	for {
 		value, code := wait(ctx, root, outcome.after)
 		if code != "" {
@@ -301,6 +329,9 @@ func (g *Service) waitRoot(ctx context.Context, root string, after uint64, class
 			case roleIgnored:
 			case roleUnclassifiable:
 				outcome.dropped = true
+			case roleWorkingTree:
+				outcome.roles[role] = true
+				outcome.addPath(classifier.root, event.Path)
 			default:
 				outcome.roles[role] = true
 			}
@@ -378,6 +409,8 @@ func (g *Service) watch(ctx context.Context, r Request) (any, string) {
 		}(cursors[index])
 	}
 	roles := map[watchRole]bool{}
+	paths := map[string]struct{}{}
+	allPaths := false
 	unwatchable := false
 	for range roots {
 		reply := <-responses
@@ -399,6 +432,10 @@ func (g *Service) watch(ctx context.Context, r Request) (any, string) {
 			result.DroppedDetail = result.DroppedDetail || outcome.dropped
 			for role := range outcome.roles {
 				roles[role] = true
+			}
+			allPaths = allPaths || outcome.allPaths
+			for rel := range outcome.paths {
+				paths[rel] = struct{}{}
 			}
 			cancel()
 		}
@@ -426,5 +463,8 @@ func (g *Service) watch(ctx context.Context, r Request) (any, string) {
 		result.Roles = append(result.Roles, string(role))
 	}
 	slices.Sort(result.Roles)
+	if !result.DroppedDetail && !allPaths && len(paths) > 0 && len(paths) <= maxWatchPaths {
+		result.Paths = slices.Sorted(maps.Keys(paths))
+	}
 	return result, ""
 }

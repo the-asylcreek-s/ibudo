@@ -160,6 +160,116 @@ final class ServerFilePreviewServiceTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
   }
 
+  private func pdfBytes(count: Int, salt: UInt8) -> Data {
+    var bytes = Data("%PDF-1.7\n".utf8)
+    bytes.append(Data((0..<count).map { UInt8(($0 + Int(salt)) % 251) }))
+    return bytes
+  }
+
+  func testReloadsThroughOneScratchKeepTheURLAndReplaceTheBytes() async throws {
+    let scratch = FilePreviewScratch()
+    var firstRequest = try request(path: "/server-only/doc.pdf")
+    firstRequest.scratchTicket = scratch.issueTicket()
+    var secondRequest = firstRequest
+    secondRequest.requestID = "second"
+    let first = pdfBytes(count: 1_000, salt: 1)
+    let second = pdfBytes(count: 2_000, salt: 2)
+
+    let firstResult = await ServerFilePreviewService(
+      service: ServerFilesService(client: ServerServiceClient(transport: Transport(bytes: first)))
+    ).load(firstRequest)
+    secondRequest.scratchTicket = scratch.issueTicket()
+    let secondResult = await ServerFilePreviewService(
+      service: ServerFilesService(client: ServerServiceClient(transport: Transport(bytes: second)))
+    ).load(secondRequest)
+
+    guard case .nativeDocument(let one) = firstResult.content,
+      case .nativeDocument(let two) = secondResult.content
+    else { return XCTFail("Expected native documents") }
+    XCTAssertEqual(one.url, two.url)
+    XCTAssertTrue(one.resourceLease === two.resourceLease)
+    XCTAssertEqual(try Data(contentsOf: two.url), second)
+    let directory = two.url.deletingLastPathComponent()
+    XCTAssertEqual(
+      try FileManager.default.contentsOfDirectory(atPath: directory.path), ["preview.pdf"])
+    XCTAssertEqual(one.url.pathExtension, "pdf")
+  }
+
+  func testLoadWithoutModelScratchRemovesItsDirectoryWithTheResult() async throws {
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client: ServerServiceClient(transport: Transport(bytes: pdfBytes(count: 100, salt: 0)))))
+    var result: FilePreviewRuntimeLoadResult? = await service.load(
+      try request(path: "/server-only/doc.pdf"))
+    let directory: URL
+    if case .nativeDocument(let document)? = result?.content {
+      directory = document.url.deletingLastPathComponent()
+    } else {
+      return XCTFail("Expected native document")
+    }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: directory.path))
+    result = nil
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+  }
+
+  private actor OffsetLog {
+    private(set) var offsets: [Int] = []
+    func record(_ offset: Int) { offsets.append(offset) }
+  }
+
+  /// Holds the first pipelined read until later ones have started, so completions arrive out of order.
+  private struct SlowFirstChunkTransport: ServerServiceTransport {
+    let bytes: Data
+    let log: OffsetLog
+    func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+      let envelope = try JSONSerialization.jsonObject(with: request) as! [String: Any]
+      let service = envelope["service"] as! [String: Any]
+      let payload = service["payload"] as! [String: Any]
+      let value: [String: Any]
+      switch service["method"] as! String {
+      case "server.info":
+        value = ["hostname": "host", "home": "/owner", "os": "darwin", "methods": []]
+      case "files.stat":
+        value = ["kind": "file", "size": bytes.count]
+      case "files.read":
+        let offset = payload["offset"] as! Int
+        await log.record(offset)
+        if offset == 65_536 {
+          for _ in 0..<2_000 where await log.offsets.count < 4 {
+            try await Task.sleep(for: .milliseconds(2))
+          }
+        }
+        let count = min(payload["max_bytes"] as! Int, bytes.count - offset)
+        value = [
+          "kind": "file", "size": bytes.count, "offset": offset,
+          "data": bytes.subdata(in: offset..<(offset + count)).base64EncodedString(),
+          "revision": "revision", "hasMore": offset + count < bytes.count,
+        ]
+      default: throw ServerServiceError.unsupported
+      }
+      return try JSONSerialization.data(withJSONObject: [
+        "type": "service",
+        "service": [
+          "version": 1, "id": service["id"]!, "identity": ["serverID": "owner", "epoch": "epoch"],
+          "revision": 0, "result": value,
+        ],
+      ])
+    }
+  }
+
+  func testSlowEarlyChunkStillLandsInOffsetOrder() async throws {
+    let bytes = pdfBytes(count: 400_000, salt: 3)
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client: ServerServiceClient(
+          transport: SlowFirstChunkTransport(bytes: bytes, log: OffsetLog()))))
+    let result = await service.load(try request(path: "/server-only/doc.pdf"))
+    guard case .nativeDocument(let document) = result.content else {
+      return XCTFail("Expected native document, got \(result.resolution)")
+    }
+    XCTAssertEqual(try Data(contentsOf: document.url), bytes)
+  }
+
   func testQuickLookDocumentDoesNotInheritImageByteLimit() async throws {
     var bytes = Data("%PDF-1.7\n".utf8)
     bytes.append(Data(repeating: 0, count: 32 * 1_024 * 1_024))
@@ -238,7 +348,8 @@ final class ServerFilePreviewServiceTests: XCTestCase {
     let service = ServerFilePreviewService(
       service: ServerFilesService(
         client: ServerServiceClient(
-          transport: RecordingTransport(bytes: bytes, largeChunks: largeChunks, recorder: recorder))))
+          transport: RecordingTransport(bytes: bytes, largeChunks: largeChunks, recorder: recorder))
+      ))
     let result = await service.load(try request(path: "/server-only/doc.pdf"))
     guard case .nativeDocument = result.content else {
       XCTFail("Expected leased Quick Look document, got \(result.resolution)")

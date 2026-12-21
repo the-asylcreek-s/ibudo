@@ -52,7 +52,8 @@ struct GitSidebarImagePreview: View {
         }.padding(12)
       }
     }
-    .task(id: LoadKey(file: file, lane: lane, revision: GitSidebarDiffRevision(context))) { await load() }
+    .task(id: LoadKey(file: file, lane: lane, revision: GitSidebarDiffRevision(context),
+      contentVersion: context.contentChanges?.lastChange(of: file.displayPath))) { await load() }
   }
 
   private func load() async {
@@ -87,5 +88,6 @@ struct GitSidebarImagePreview: View {
     let file: DiffFile
     let lane: DiffLaneIdentity
     let revision: GitSidebarDiffRevision
+    let contentVersion: Int?
   }
 }

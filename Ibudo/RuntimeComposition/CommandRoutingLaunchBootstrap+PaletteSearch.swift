@@ -315,7 +315,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let controller = inputs.controllerReference.controller
     let runtime = inputs.runtimeReference.runtime
     let composerDraft = captured.workspaceTab.flatMap { tabContext in
-      runtime?.tabStore(containing: tabContext.id)?.tabs
+      runtime?.displayedWorkspaceStore?.workspace(containingTabID: tabContext.id)?.tabStore.tabs
         .first(where: { $0.id == tabContext.id })?.composerState.composerDraft
     }
     return CommandPaletteRowCacheKey(

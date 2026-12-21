@@ -587,6 +587,36 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(listQuery?.generation, fixture.context.contextGeneration)
   }
 
+  func testGitRemoteRefreshAfterPushRereadsChecksOfTheNewHead() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let oldHead = try GitObjectID(String(repeating: "a", count: 40))
+    let newHead = try GitObjectID(String(repeating: "c", count: 40))
+    let checkProbe = GitHubCheckReadProbe(head: oldHead)
+    let fixture = try await makeGitRemoteRefreshLifecycleFixture(
+      directory: directory,
+      listResult: [try Self.pullRequest(repositoryID: repositoryID, headObjectID: oldHead)],
+      checkProbe: checkProbe)
+    let id = try GitHubPullRequestID(repositoryID: repositoryID, number: 12)
+    await fixture.coordinator.refreshAfterGitRemoteSync(
+      localRepositoryID: fixture.context.repositoryID, effect: .currentBranchAndLists)
+    let before = await fixture.store.model(for: fixture.context.repositoryID)?.checks[id]?.value
+    XCTAssertEqual(before?.headObjectID, oldHead)
+
+    await fixture.listProbe.returning([
+      try Self.pullRequest(repositoryID: repositoryID, headObjectID: newHead)
+    ])
+    await checkProbe.returning(head: newHead)
+    await fixture.coordinator.refreshAfterGitRemoteSync(
+      localRepositoryID: fixture.context.repositoryID, effect: .currentBranchAndLists)
+
+    let after = await fixture.store.model(for: fixture.context.repositoryID)?.checks[id]?.value
+    XCTAssertEqual(after?.headObjectID, newHead)
+    let reads = await checkProbe.snapshot()
+    XCTAssertEqual(reads, [id, id])
+  }
+
   func testGitRemoteRefreshRebindsPublishedUpstreamBeforeCurrentAndListReads() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -681,14 +711,16 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   private func makeGitRemoteRefreshLifecycleFixture(
-    directory: URL, listSuspends: Bool = false,
+    directory: URL, listSuspends: Bool = false, listResult: [GitHubPullRequestSummary] = [],
+    checkProbe: GitHubCheckReadProbe? = nil,
     executor: any GitHubWorkflowExecuting = GitHubWorkflowExecutorTestDouble(),
     headProbe: GitHubCancellationReturningHeadReadProbe? = nil,
     initialUpstreamRemoteName: String? = "team"
   ) async throws -> (
     runtime: IbudoRuntime, coordinator: GitHubWorkflowCoordinator,
     context: GitFocusedRepoContext,
-    currentProbe: GitHubCurrentQueryProbe, listProbe: GitHubListQueryProbe
+    currentProbe: GitHubCurrentQueryProbe, listProbe: GitHubListQueryProbe,
+    store: GitHubRepositoryStore
   ) {
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
@@ -704,7 +736,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
     let currentProbe = GitHubCurrentQueryProbe()
-    let listProbe = GitHubListQueryProbe(result: [], suspends: listSuspends)
+    let listProbe = GitHubListQueryProbe(result: listResult, suspends: listSuspends)
     let persistence = GitHubPersistenceAdapter(
       cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
@@ -721,7 +753,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
             url: URL(string: "https://github.com/owner/repository")!,
             defaultBranch: "main")
         }, current: { query in await currentProbe.read(query) },
-        list: { query in await listProbe.read(query) }),
+        list: { query in await listProbe.read(query) },
+        checks: GitHubCheckReadProbe.reader(checkProbe)),
       persistence: persistence)
     let operations = GitHubOperationCoordinator(
       loadUnresolved: persistence.loadUnresolved,
@@ -752,6 +785,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let targetID = coordinator.captureLocalContext(attached)
     let ready = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(ready)
-    return (runtime, coordinator, attached, currentProbe, listProbe)
+    return (runtime, coordinator, attached, currentProbe, listProbe, store)
   }
 }

@@ -37,22 +37,22 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     await runtime.filePreviewRuntimeStore.reconcile(workspaces: runtime.workspaceStore.workspaces.map {
       .init(workspaceID: $0.id, tabs: $0.tabStore.tabs)
     })
-    let previewRequestID = runtime.filePreviewRuntimeStore.model(for: paneID)?.currentRequestID
+    let previewContentID = runtime.filePreviewRuntimeStore.model(for: paneID)?.contentID
     let bridge = FilePreviewSourceCommentRuntimeBridge(workspaceStore: runtime.workspaceStore,
       runtimeStore: runtime.filePreviewRuntimeStore, refreshWorkspaceProjection: {})
     let add = FilePreviewSourceCommentAddRequest(workspaceTabID: fixture.tabID,
-      paneContentID: paneID, location: .remote(location), remoteTarget: target, previewRequestID: previewRequestID,
+      paneContentID: paneID, location: .remote(location), remoteTarget: target, previewContentID: previewContentID,
       lineRange: try .init(startLine: 1, endLine: 2), selectedText: "first\nsecond", commentText: "Note")
     let addition = await bridge.addSourceComment(add)
     XCTAssertEqual(addition, .updated)
     let comment = try XCTUnwrap(store.selectedTabComposerState?.composerDraft.sourceComments.first)
     let edit = FilePreviewSourceCommentEditRequest(workspaceTabID: fixture.tabID,
-      paneContentID: paneID, location: .remote(location), remoteTarget: target, previewRequestID: previewRequestID,
+      paneContentID: paneID, location: .remote(location), remoteTarget: target, previewContentID: previewContentID,
       commentID: comment.id, commentText: "Edited")
     let editResult1 = await bridge.updateSourceComment(edit)
     XCTAssertEqual(editResult1, .updated)
     let changedTextAddition = await bridge.addSourceComment(.init(workspaceTabID: fixture.tabID,
-      paneContentID: paneID, location: .remote(location), remoteTarget: target, previewRequestID: previewRequestID,
+      paneContentID: paneID, location: .remote(location), remoteTarget: target, previewContentID: previewContentID,
       lineRange: add.lineRange, selectedText: "changed", commentText: "Stale"))
     XCTAssertEqual(changedTextAddition, .stalePreview)
     _ = store.closePaneContent(paneID, in: fixture.tabID)

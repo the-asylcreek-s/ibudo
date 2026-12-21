@@ -5,18 +5,20 @@ import Foundation
 /// date from a cursor, and `changes` waits for the next change of a folder the helper watches (the
 /// open reply's `watching`). A folder the helper cannot watch is refreshed when the client wants it
 /// current. `watch` is the Files tree's long poll of a folder, which the helper answers when something under it
-/// changed (or after about 20 s with nothing).
+/// changed (or after about 20 s with nothing). `watchPaths` is the same poll answered with the changed paths
+/// below the folder, for a preview that follows one file in it.
 public enum SSHFileIndexRequest: Sendable, Equatable {
   case open(root: String)
   case page(root: String, token: String, page: Int)
   case refresh(root: String, indexGeneration: String, cursor: UInt64)
   case changes(root: String, indexGeneration: String, cursor: UInt64)
   case watch(root: String, after: UInt64)
+  case watchPaths(root: String, after: UInt64)
 
   public var root: String {
     switch self {
     case .open(let root), .page(let root, _, _), .refresh(let root, _, _), .changes(let root, _, _),
-      .watch(let root, _):
+      .watch(let root, _), .watchPaths(let root, _):
       root
     }
   }
@@ -122,10 +124,12 @@ public struct SSHFileWatchChanges: Decodable, Sendable, Equatable {
   public let rescan: Bool
   public let directories: [String]
   public let invalidatedDirectories: [String]
+  /// What a `watchPaths` poll answers: the changed paths below the folder, relative to it.
+  public let paths: [String]
 
   public init(
     after: UInt64, changed: Bool = false, watching: Bool = true, rescan: Bool = false,
-    directories: [String] = [], invalidatedDirectories: [String] = []
+    directories: [String] = [], invalidatedDirectories: [String] = [], paths: [String] = []
   ) {
     self.after = after
     self.changed = changed
@@ -133,10 +137,11 @@ public struct SSHFileWatchChanges: Decodable, Sendable, Equatable {
     self.rescan = rescan
     self.directories = directories
     self.invalidatedDirectories = invalidatedDirectories
+    self.paths = paths
   }
 
   private enum CodingKeys: String, CodingKey {
-    case after, changed, watching, rescan, directories, invalidatedDirectories
+    case after, changed, watching, rescan, directories, invalidatedDirectories, paths
   }
 
   public init(from decoder: Decoder) throws {
@@ -148,6 +153,7 @@ public struct SSHFileWatchChanges: Decodable, Sendable, Equatable {
     directories = try values.decodeIfPresent([String].self, forKey: .directories) ?? []
     invalidatedDirectories =
       try values.decodeIfPresent([String].self, forKey: .invalidatedDirectories) ?? []
+    paths = try values.decodeIfPresent([String].self, forKey: .paths) ?? []
   }
 }
 

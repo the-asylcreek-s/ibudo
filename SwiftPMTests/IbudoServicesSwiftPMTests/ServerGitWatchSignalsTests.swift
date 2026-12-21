@@ -27,6 +27,23 @@ struct ServerGitWatchSignalsTests {
   }
 
   @Test
+  func workingTreePathsScopeTheSignalAndAbsentPathsMeanAnything() throws {
+    #expect(
+      try signals(
+        #"{"after":[9],"changed":true,"droppedDetail":false,"roles":["workingTree"],"paths":["src/a.go","b.go"]}"#
+      ) == [.worktreeContent(.changed, paths: .paths(["src/a.go", "b.go"]))])
+    #expect(
+      try signals(
+        #"{"after":[9],"changed":true,"droppedDetail":false,"roles":["workingTree"]}"#)
+        == [.worktreeContent(.changed, paths: .all)])
+    // Dropped detail refreshes everything whatever paths came with it.
+    #expect(
+      try signals(
+        #"{"after":[9],"changed":true,"droppedDetail":true,"roles":["workingTree"],"paths":["a"]}"#)
+        == [.droppedDetail])
+  }
+
+  @Test
   func anUnchangedPollYieldsNothing() throws {
     #expect(
       try signals(#"{"after":[9],"changed":false,"droppedDetail":false,"roles":[]}"#).isEmpty)

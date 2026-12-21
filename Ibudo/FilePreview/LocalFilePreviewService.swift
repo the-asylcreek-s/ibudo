@@ -7,7 +7,7 @@ struct LocalFilePreviewLimits: Equatable, Sendable {
   var textReadByteLimit: Int
   var textLineLimit: Int
   var imageByteLimit: Int
-  /// Bounds the copy a server preview makes for Quick Look. Local previews open the file in place.
+  /// Bounds the copy a server preview makes for Quick Look.
   var quickLookByteLimit: Int
 
   init(
@@ -102,9 +102,27 @@ enum LocalFilePreviewContent: Equatable, Sendable {
   case nativeDocument(LocalFilePreviewNativeDocument)
 }
 
-struct FilePreviewRuntimeLoadRequest: Equatable, Sendable {
+struct FilePreviewRuntimeLoadRequest: Sendable {
   var requestID: String
   var identity: FilePreviewRequestIdentity
+  /// Where a binary load stages its file, in request order. A model issues it from its own scratch so
+  /// refreshes keep one URL.
+  var scratchTicket: FilePreviewScratch.Ticket
+
+  init(
+    requestID: String, identity: FilePreviewRequestIdentity,
+    scratchTicket: FilePreviewScratch.Ticket = FilePreviewScratch().issueTicket()
+  ) {
+    self.requestID = requestID
+    self.identity = identity
+    self.scratchTicket = scratchTicket
+  }
+}
+
+extension FilePreviewRuntimeLoadRequest: Equatable {
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.requestID == rhs.requestID && lhs.identity == rhs.identity
+  }
 }
 
 struct FilePreviewRuntimeLoadResult: Equatable, Sendable {
@@ -112,6 +130,8 @@ struct FilePreviewRuntimeLoadResult: Equatable, Sendable {
   var resolution: FilePreviewResolution
   var metadata: FilePreviewPersistedMetadata
   var content: LocalFilePreviewContent
+  /// The file's whole-content identity; equal values mean the bytes did not change.
+  var contentRevision: String?
   var interrupted = false
 }
 

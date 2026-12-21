@@ -19,19 +19,28 @@ final class FilePreviewRuntimeModel {
   private(set) var content: LocalFilePreviewContent = .empty
   private(set) var readyResolutionForPendingRefresh: FilePreviewResolution?
   private(set) var selectedText: String?
+  /// The load attempt in flight or last applied; changes on every load, even of identical bytes.
   private(set) var currentRequestID: String?
+  /// Identifies what the pane shows. A refresh that finds the same file revision or the same text
+  /// keeps it, so views keyed on it (open comment popovers, Quick Look) are not rebuilt.
+  private(set) var contentID: String?
   private(set) var isClosed = false
   /// Survives tab switches, which rebuild the pane view and its @State.
   @ObservationIgnored var textPresentationMode = FilePreviewTextPresentationMode.source
   @ObservationIgnored var wrapsTextLines = false
+  @ObservationIgnored let pdfPosition = FilePreviewPDFPositionMemory()
   /// Consumed when the first file watch attaches after a reconcile load so initial open loads once.
   @ObservationIgnored var skipNextWatchAttachRefresh = false
 
-  // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled them.
+  // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled
+  // them.
   @ObservationIgnored private var presentedText: IbudoAppShell.FilePreviewTextContent?
   @ObservationIgnored private var completedLoad: (state: FilePreviewLoadState, id: String)?
   @ObservationIgnored let loader: FilePreviewRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
+  @ObservationIgnored private var contentRevision: String?
+  /// Keeps a binary file's URL stable across refreshes.
+  @ObservationIgnored private var scratch = FilePreviewScratch()
 
   var currentIdentity: FilePreviewRequestIdentity? {
     state.requestIdentity
@@ -40,6 +49,13 @@ final class FilePreviewRuntimeModel {
   var hasLoadedContent: Bool {
     if case .ready = state { return true }
     return false
+  }
+
+  /// What the pane shows: the ready resolution, or the previous one while a refresh loads.
+  var presentedResolution: FilePreviewResolution? {
+    if case .ready(let resolution, _) = state { return resolution }
+    if isLoading { return readyResolutionForPendingRefresh }
+    return nil
   }
 
   var isLoading: Bool {
@@ -73,12 +89,9 @@ final class FilePreviewRuntimeModel {
       generation: generation
     )
     currentRequestID = requestID
-    if context.location.remote != nil {
-      content = .empty
-      readyResolutionForPendingRefresh = nil
-    }
     state = .loading(identity)
-    return FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity)
+    return FilePreviewRuntimeLoadRequest(
+      requestID: requestID, identity: identity, scratchTicket: scratch.issueTicket())
   }
 
   func presentedTextContent(
@@ -127,10 +140,8 @@ final class FilePreviewRuntimeModel {
     self.context = context
     generation = generation.next()
     currentRequestID = nil
-    completedLoad = nil
+    resetContent()
     state = .idle
-    content = .empty
-    readyResolutionForPendingRefresh = nil
     selectedText = selectedText(from: content, selection: context.selection)
   }
 
@@ -164,11 +175,19 @@ final class FilePreviewRuntimeModel {
   func close() {
     isClosed = true
     currentRequestID = nil
-    completedLoad = nil
+    resetContent()
     state = .idle
+    selectedText = nil
+  }
+
+  private func resetContent() {
+    completedLoad = nil
     content = .empty
     readyResolutionForPendingRefresh = nil
-    selectedText = nil
+    contentID = nil
+    contentRevision = nil
+    scratch = FilePreviewScratch()
+    pdfPosition.displayState = nil
   }
 
   @discardableResult
@@ -178,7 +197,9 @@ final class FilePreviewRuntimeModel {
       return false
     }
 
+    if !isSameContent(as: result) { contentID = result.request.requestID }
     content = result.content
+    contentRevision = result.contentRevision
     context.metadata = result.metadata
     selectedText = selectedText(from: result.content, selection: context.selection)
     let identity = result.request.identity
@@ -195,6 +216,17 @@ final class FilePreviewRuntimeModel {
 
     completedLoad = (state, result.request.requestID)
     return true
+  }
+
+  /// The revision follows the file's mtime and ctime, so saving identical bytes changes it. Text is
+  /// compared directly; other content stays tied to the revision.
+  private func isSameContent(as result: FilePreviewRuntimeLoadResult) -> Bool {
+    guard let revision = result.contentRevision, let previous = contentRevision else {
+      return false
+    }
+    if revision == previous { return true }
+    guard case .text = result.content else { return false }
+    return result.content == content
   }
 
   func accepts(_ request: FilePreviewRuntimeLoadRequest) -> Bool {

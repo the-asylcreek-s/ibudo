@@ -28,9 +28,11 @@ public enum GitHubListRefreshStart: Equatable, Sendable {
 }
 
 public actor GitHubRepositoryStore {
-  private struct State {
+  struct State {
     var model: GitHubRepositoryModel
     var bindingEpoch: Int
+    /// The last current-branch query read, so a moved head can re-read `current` without a caller.
+    var currentQuery: GitHubCurrentBranchQueryIdentity?
   }
 
   private enum CacheDecision: Equatable {
@@ -46,20 +48,29 @@ public actor GitHubRepositoryStore {
     let listToken: GitHubRepositoryReadToken
   }
 
-  private var states: [GitRepositoryID: State] = [:]
+  /// Saves a sync holds back until its three reads are in. `persistAccepted` needs the metadata
+  /// accepted first, which the concurrent reads do not guarantee. Only touched on the store's actor.
+  private final class DeferredSaves: @unchecked Sendable {
+    var saves: [(token: GitHubRepositoryReadToken, operation: @Sendable () async throws -> Void)] = []
+  }
+
+  var states: [GitRepositoryID: State] = [:]
   private var activeAcquisitions: [Int: Int] = [:]
   private var nextBindingEpoch = 0
   private var persistenceTail: Task<Void, Never>?
   private var cacheExpirations: [GitHubRepositoryID: UUID] = [:]
-  private let readers: GitHubRepositoryReaders?
+  let readers: GitHubRepositoryReaders?
+  let now: @Sendable () -> Date
   private let persistence: GitHubPersistenceAdapter?
 
   public init(
     readers: GitHubRepositoryReaders? = nil,
-    persistence: GitHubPersistenceAdapter? = nil
+    persistence: GitHubPersistenceAdapter? = nil,
+    now: @escaping @Sendable () -> Date = { Date() }
   ) {
     self.readers = readers
     self.persistence = persistence
+    self.now = now
   }
 
   public var configuredCacheTTL: TimeInterval? { persistence?.cacheTTL }
@@ -168,6 +179,7 @@ public actor GitHubRepositoryStore {
     else { return nil }
     let projection = state.model.current.beginning(refreshing: refreshing)
     state.model = model(state.model, current: projection)
+    state.currentQuery = query
     states[binding.localRepositoryID] = state
     return token(state, projection.generation, .current(query))
   }
@@ -299,16 +311,20 @@ public actor GitHubRepositoryStore {
       return false
     }
     // The three reads are independent; their network waits overlap.
+    let deferred = DeferredSaves()
     async let metadata = acquireMetadata(
       binding: binding, token: acquisition.metadataToken, forceRuntime: true,
-      projectCache: false)
+      projectCache: false, deferredSaves: deferred)
     async let current = acquireCurrent(
       binding: binding, query: currentQuery, token: acquisition.currentToken,
-      forceRuntime: true, projectCache: false)
+      forceRuntime: true, projectCache: false, deferredSaves: deferred)
     async let list = acquireList(
       binding: binding, query: acquisition.listQuery, token: acquisition.listToken,
-      forceRuntime: true, projectCache: false)
+      forceRuntime: true, projectCache: false, deferredSaves: deferred)
     let (metadataAccepted, currentAccepted, listAccepted) = await (metadata, current, list)
+    for save in deferred.saves {
+      await persistAccepted(save.token, operation: save.operation)
+    }
     guard metadataAccepted && currentAccepted && listAccepted else { return false }
     _ = await acquireChecks(binding: binding, ids: openPullRequestIDs(binding: binding))
     return true
@@ -370,11 +386,13 @@ public actor GitHubRepositoryStore {
 
   private func acquireMetadata(
     binding: GitHubRepositoryBinding, token: GitHubRepositoryReadToken,
-    forceRuntime: Bool = false, projectCache: Bool = true
+    forceRuntime: Bool = false, projectCache: Bool = true, deferredSaves: DeferredSaves? = nil
   ) async -> Bool {
     if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
-        await self.acquireMetadata(binding: binding, token: token, forceRuntime: forceRuntime, projectCache: projectCache)
+        await self.acquireMetadata(
+          binding: binding, token: token, forceRuntime: forceRuntime, projectCache: projectCache,
+          deferredSaves: deferredSaves)
       }
     }
     let epoch = token.bindingEpoch
@@ -397,7 +415,7 @@ public actor GitHubRepositoryStore {
       let value = try await readers.metadata(binding)
       guard acceptMetadata(value, for: token, source: .runtime) else { return false }
       if let persistence {
-        await persistAccepted(token) {
+        await persistAccepted(token, deferringTo: deferredSaves) {
           try await persistence.saveRepository(binding.localRepositoryID, value)
         }
       }
@@ -435,11 +453,13 @@ public actor GitHubRepositoryStore {
   private func acquireCurrent(
     binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity,
     token: GitHubRepositoryReadToken, forceRuntime: Bool = false,
-    projectCache: Bool = true
+    projectCache: Bool = true, deferredSaves: DeferredSaves? = nil
   ) async -> Bool {
     if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
-        await self.acquireCurrent(binding: binding, query: query, token: token, forceRuntime: forceRuntime, projectCache: projectCache)
+        await self.acquireCurrent(
+          binding: binding, query: query, token: token, forceRuntime: forceRuntime,
+          projectCache: projectCache, deferredSaves: deferredSaves)
       }
     }
     let epoch = token.bindingEpoch
@@ -462,7 +482,7 @@ public actor GitHubRepositoryStore {
       let value = try await readers.current(query)
       guard acceptCurrent(value, for: token, source: .runtime) else { return false }
       if let persistence {
-        await persistAccepted(token) {
+        await persistAccepted(token, deferringTo: deferredSaves) {
           try await persistence.saveCurrent(binding.localRepositoryID, query, value)
         }
       }
@@ -590,11 +610,13 @@ public actor GitHubRepositoryStore {
   private func acquireList(
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery,
     token: GitHubRepositoryReadToken, forceRuntime: Bool = false,
-    projectCache: Bool = true
+    projectCache: Bool = true, deferredSaves: DeferredSaves? = nil
   ) async -> Bool {
     if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
-        await self.acquireList(binding: binding, query: query, token: token, forceRuntime: forceRuntime, projectCache: projectCache)
+        await self.acquireList(
+          binding: binding, query: query, token: token, forceRuntime: forceRuntime,
+          projectCache: projectCache, deferredSaves: deferredSaves)
       }
     }
     let epoch = token.bindingEpoch
@@ -617,7 +639,7 @@ public actor GitHubRepositoryStore {
       let value = try await readers.list(query)
       guard acceptList(value, for: token, source: .runtime) else { return false }
       if let persistence {
-        await persistAccepted(token) {
+        await persistAccepted(token, deferringTo: deferredSaves) {
           try await persistence.saveList(binding.localRepositoryID, query, value)
         }
       }
@@ -670,7 +692,9 @@ public actor GitHubRepositoryStore {
         checks[pullRequestID] = GitHubProjection(generation: check.generation + 1)
       }
       state.model = model(
-        state.model, current: GitHubProjection(generation: state.model.current.generation + 1),
+        state.model,
+        current: GitHubProjection(
+          generation: state.model.current.generation + 1, source: state.model.current.source),
         lists: lists, checks: checks)
       states[checkout] = state
     }
@@ -709,7 +733,7 @@ public actor GitHubRepositoryStore {
     states[binding.localRepositoryID] = state
   }
 
-  private func acceptedState(_ binding: GitHubRepositoryBinding) -> State? {
+  func acceptedState(_ binding: GitHubRepositoryBinding) -> State? {
     guard let state = states[binding.localRepositoryID], state.model.binding == binding else {
       return nil
     }
@@ -804,7 +828,7 @@ public actor GitHubRepositoryStore {
     return cached.freshness == .fresh ? .fresh : .refresh
   }
 
-  private func failureClass(_ error: Error) -> GitHubFailureClass {
+  func failureClass(_ error: Error) -> GitHubFailureClass {
     guard let error = error as? GitHubServiceError else { return .malformedOutput }
     switch error {
     case .unsupportedNetworkConfiguration: return .unsupportedNetworkConfiguration
@@ -816,6 +840,17 @@ public actor GitHubRepositoryStore {
     case .timeout: return .timeout
     case .cancelled: return .cancelled
     default: return .malformedOutput
+    }
+  }
+
+  private func persistAccepted(
+    _ token: GitHubRepositoryReadToken, deferringTo deferredSaves: DeferredSaves?,
+    operation: @escaping @Sendable () async throws -> Void
+  ) async {
+    if let deferredSaves {
+      deferredSaves.saves.append((token, operation))
+    } else {
+      await persistAccepted(token, operation: operation)
     }
   }
 
@@ -860,7 +895,7 @@ public actor GitHubRepositoryStore {
     }
   }
 
-  private func model(
+  func model(
     _ existing: GitHubRepositoryModel,
     selectedList: GitHubPullRequestListSelection? = nil,
     metadata: GitHubProjection<GitHubRepositoryMetadata>? = nil,
@@ -873,105 +908,20 @@ public actor GitHubRepositoryStore {
       binding: existing.binding, selectedList: selectedList ?? existing.selectedList,
       metadata: metadata ?? existing.metadata,
       current: current ?? existing.current, lists: lists ?? existing.lists,
-      checks: checks ?? existing.checks)
+      checks: checks ?? existing.checks, headsSeenAt: existing.headsSeenAt
+    ).reconcilingChecks(after: existing, now: now())
   }
 
-  private func acceptedSummaries(binding: GitHubRepositoryBinding) -> [GitHubPullRequestSummary] {
+  func acceptedSummaries(binding: GitHubRepositoryBinding) -> [GitHubPullRequestSummary] {
     guard let model = acceptedState(binding)?.model else { return [] }
     var values = model.current.value.flatMap { $0 }.map { [$0] } ?? []
     values.append(contentsOf: model.lists[model.selectedList]?.value ?? [])
     return Array(values.reduce(into: [:]) { $0[$1.id] = $1 }.values)
   }
 
-  private func openPullRequestIDs(binding: GitHubRepositoryBinding) -> [GitHubPullRequestID] {
+  func openPullRequestIDs(binding: GitHubRepositoryBinding) -> [GitHubPullRequestID] {
     acceptedSummaries(binding: binding)
       .filter { $0.state == .open }
       .map(\.id)
-  }
-
-  private func acquireChecks(
-    binding: GitHubRepositoryBinding, ids: [GitHubPullRequestID]
-  ) async -> Bool {
-    if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
-        await self.acquireChecks(binding: binding, ids: ids)
-      }
-    }
-    guard let readers, readers.checks != nil || readers.checksBatch != nil else { return true }
-    let unique = Set(ids)
-    guard !unique.isEmpty else { return true }
-    var generations: [GitHubPullRequestID: Int] = [:]
-    if var state = acceptedState(binding) {
-      var checks = state.model.checks
-      for id in unique {
-        let projection = (checks[id] ?? GitHubProjection()).beginning()
-        checks[id] = projection
-        generations[id] = projection.generation
-      }
-      state.model = model(state.model, checks: checks)
-      states[binding.localRepositoryID] = state
-    }
-    guard generations.count == unique.count else { return false }
-    if let batch = readers.checksBatch {
-      let results = await batch(Array(unique))
-      var accepted = true
-      for (id, generation) in generations {
-        switch results[id] {
-        case .success(let value):
-          accepted = acceptChecks(value, id: id, generation: generation, binding: binding) && accepted
-        case .failure(let error):
-          accepted = failChecks(failureClass(error), id: id, generation: generation, binding: binding) && accepted
-        case nil:
-          accepted = failChecks(.malformedOutput, id: id, generation: generation, binding: binding) && accepted
-        }
-      }
-      return accepted
-    }
-    guard let read = readers.checks else { return true }
-    return await withTaskGroup(of: Bool.self) { group in
-      for (id, generation) in generations {
-        group.addTask { [read] in
-          do {
-            let value = try await read(id)
-            return await self.acceptChecks(
-              value, id: id, generation: generation, binding: binding)
-          } catch {
-            return await self.failChecks(
-              self.failureClass(error), id: id, generation: generation, binding: binding)
-          }
-        }
-      }
-      var accepted = true
-      for await result in group { accepted = result && accepted }
-      return accepted
-    }
-  }
-
-  private func acceptChecks(
-    _ value: GitHubCheckSummary, id: GitHubPullRequestID, generation: Int,
-    binding: GitHubRepositoryBinding
-  ) -> Bool {
-    guard var state = acceptedState(binding),
-      state.model.checks[id]?.generation == generation,
-      acceptedSummaries(binding: binding).contains(where: { $0.id == id })
-    else { return false }
-    var checks = state.model.checks
-    checks[id] = checks[id]?.accepting(value, source: .runtime)
-    state.model = model(state.model, checks: checks)
-    states[binding.localRepositoryID] = state
-    return true
-  }
-
-  private func failChecks(
-    _ failure: GitHubFailureClass, id: GitHubPullRequestID, generation: Int,
-    binding: GitHubRepositoryBinding
-  ) -> Bool {
-    guard var state = acceptedState(binding), state.model.checks[id]?.generation == generation
-    else { return false }
-    var checks = state.model.checks
-    checks[id] = checks[id]?.failing(failure)
-    state.model = model(state.model, checks: checks)
-    states[binding.localRepositoryID] = state
-    return false
   }
 }

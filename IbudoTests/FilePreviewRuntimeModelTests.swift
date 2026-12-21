@@ -71,6 +71,118 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     XCTAssertNil(model.selectedText)
   }
 
+  private nonisolated static func textResult(
+    _ request: FilePreviewRuntimeLoadRequest, text: String, revision: String?
+  ) -> FilePreviewRuntimeLoadResult {
+    FilePreviewRuntimeLoadResult(
+      request: request, resolution: .text(.complete),
+      metadata: FilePreviewPersistedMetadata(displayName: "file.txt", detectedType: .text),
+      content: .text(LocalFilePreviewTextContent(text: text, totalByteCount: text.utf8.count)),
+      contentRevision: revision)
+  }
+
+  private func sshRefreshModel(
+    loader: @escaping FilePreviewRuntimeLoader
+  ) throws -> FilePreviewRuntimeModel {
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "ssh-1", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
+      rootPath: "/project", path: "/project/file.txt")
+    return FilePreviewRuntimeModel(
+      workspaceID: "workspace-1", tabID: "tab-1", paneID: "pane-1",
+      context: FilePreviewPaneContext(location: .remote(location)), loader: loader,
+      traceRecorder: nil)
+  }
+
+  func testSSHRefreshKeepsContentWhileLoading() async throws {
+    let model = try sshRefreshModel { request in
+      Self.textResult(request, text: "kept", revision: "r1")
+    }
+    await model.load()
+    model.beginLoad()
+
+    XCTAssertTrue(model.isLoading)
+    guard case .text(let content) = model.content else { return XCTFail("Expected kept text") }
+    XCTAssertEqual(content.text, "kept")
+    XCTAssertEqual(model.readyResolutionForPendingRefresh, .text(.complete))
+    XCTAssertEqual(model.presentedResolution, .text(.complete))
+  }
+
+  func testUnchangedContentRevisionKeepsContentID() async throws {
+    let revisions = RevisionSequence(["r1", "r1", "r2", nil, nil])
+    let model = try sshRefreshModel { request in
+      let revision = await revisions.next()
+      return Self.textResult(request, text: revision == "r2" ? "y" : "x", revision: revision)
+    }
+
+    await model.load()
+    let first = try XCTUnwrap(model.contentID)
+    await model.refresh()
+    XCTAssertEqual(model.contentID, first)
+    XCTAssertNotEqual(model.currentRequestID, first)
+
+    await model.refresh()
+    let changed = try XCTUnwrap(model.contentID)
+    XCTAssertNotEqual(changed, first)
+
+    await model.refresh()
+    let unknown = try XCTUnwrap(model.contentID)
+    XCTAssertNotEqual(unknown, changed)
+    await model.refresh()
+    XCTAssertNotEqual(model.contentID, unknown)
+  }
+
+  /// Saving identical bytes changes the file's mtime, and with it the revision.
+  func testSameTextUnderANewRevisionKeepsContentID() async throws {
+    let loads = RevisionSequence(["r1", "r2", "r3"])
+    let model = try sshRefreshModel { request in
+      let revision = await loads.next()
+      return Self.textResult(
+        request, text: revision == "r3" ? "changed" : "same", revision: revision)
+    }
+
+    await model.load()
+    let first = try XCTUnwrap(model.contentID)
+    await model.refresh()
+    XCTAssertEqual(model.contentID, first)
+
+    await model.refresh()
+    XCTAssertNotEqual(model.contentID, first)
+  }
+
+  func testReplaceContextForgetsThePDFPosition() throws {
+    let model = FilePreviewRuntimeModel(
+      workspaceID: "workspace-1", tabID: "tab-1", paneID: "pane-1",
+      context: FilePreviewPaneContext(location: try LocalFileLocation(path: "/workspace/a.pdf")),
+      loader: { _ in preconditionFailure("not loaded") }, traceRecorder: nil)
+    model.pdfPosition.displayState = ["CurrentPage": 3] as NSDictionary
+
+    model.replaceContext(
+      FilePreviewPaneContext(location: try LocalFileLocation(path: "/workspace/b.pdf")))
+
+    XCTAssertNil(model.pdfPosition.displayState)
+  }
+
+  func testReplaceContextClearsContentIdentity() async throws {
+    let model = try sshRefreshModel { request in
+      Self.textResult(request, text: "x", revision: "r1")
+    }
+    await model.load()
+    XCTAssertNotNil(model.contentID)
+
+    model.replaceContext(
+      FilePreviewPaneContext(location: .local(try LocalFileLocation(path: "/workspace/other.txt"))))
+    XCTAssertNil(model.contentID)
+    await model.load()
+    let reloaded = try XCTUnwrap(model.contentID)
+    XCTAssertEqual(reloaded, model.currentRequestID)
+  }
+
+  private actor RevisionSequence {
+    private var values: [String?]
+    init(_ values: [String?]) { self.values = values }
+    func next() -> String? { values.removeFirst() }
+  }
+
   func testStoreStartsLoadsForPreviewPanesAndCleansClosedModels() async throws {
     let loads = LoadRecorder()
     let store = FilePreviewRuntimeStore(
@@ -194,6 +306,39 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     XCTAssertEqual(updates.first?.context.metadata?.detectedType, .text)
     XCTAssertEqual(updates.first?.context.metadata?.byteCount, 6)
     XCTAssertEqual(updates.first?.context.metadata?.contentTypeIdentifier, "public.plain-text")
+  }
+
+  func testOnlyVisiblePanesSkipTheirFirstWatchRefreshAfterTheLoad() async throws {
+    let store = FilePreviewRuntimeStore(
+      loader: FilesRuntimeServices.localFixture.preview, traceRecorder: nil)
+    let paneIDs: [PaneContentID] = ["shown", "hidden"]
+    let tab = WorkspaceTabRecord(
+      id: "tab-1",
+      displayIndex: 1,
+      fallbackTitle: "Tab 1",
+      layoutState: .initial(
+        slotID: "slot-1", paneContentID: "shown", now: Date(timeIntervalSince1970: 1)),
+      paneContents: try paneIDs.enumerated().map { index, id in
+        PaneContentRecord(
+          id: id,
+          displayIndex: index + 1,
+          kind: .filePreview,
+          filePreviewContext: FilePreviewPaneContext(
+            location: try LocalFileLocation(path: "/workspace/\(index).md")),
+          fallbackTitle: "Preview \(index)"
+        )
+      },
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: "shown", focusHistory: ["shown"]),
+      createdAt: Date(timeIntervalSince1970: 1),
+      updatedAt: Date(timeIntervalSince1970: 1)
+    )
+
+    await store.reconcile(
+      workspaces: [FilePreviewRuntimeWorkspaceSnapshot(workspaceID: "workspace-1", tabs: [tab])],
+      isPaneVisible: { $0 == "shown" })
+
+    XCTAssertEqual(store.model(for: "shown")?.skipNextWatchAttachRefresh, true)
+    XCTAssertEqual(store.model(for: "hidden")?.skipNextWatchAttachRefresh, false)
   }
 
   func testExternalActionsCopySelectionOnlyWhenModelHasSelection() throws {
