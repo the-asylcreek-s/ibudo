@@ -105,7 +105,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
     if request.method == .get { return success("[]") }
-    if query.contains("commits(last:1)") { return success(GitHubHTTPTestPayload.emptyChecks) }
+    if query.contains("statusCheckRollup") { return success(GitHubHTTPTestPayload.emptyChecks) }
     if query.contains("pullRequests(first:30") {
       return success("{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[\(row)]}}}}")
     }

@@ -24,12 +24,31 @@ struct GitHubAPICheckSwiftPMTests {
   func missingRollupIsAuthoritativeNoChecks() async throws {
     let executor = ReadGitHubHTTPExecutor([
       .success(
-        "{\"data\":{\"repository\":{\"pullRequest\":{\"commits\":{\"nodes\":[{\"commit\":{\"oid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"statusCheckRollup\":null}}]}}}}}"
+        "{\"data\":{\"repository\":{\"pullRequest\":{\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"statusCheckRollup\":null}}}}"
       )
     ])
     let result = try await GitHubService(executor: executor).checks(id())
     #expect(result.overallStatus == .noChecks)
     #expect(result.headObjectID == (try GitObjectID(String(repeating: "a", count: 40))))
+  }
+
+  @Test
+  func headComesFromHeadRefOidNotFromTheCommitList() async throws {
+    // Listed commits follow author date, so the last one need not be the head.
+    let executor = ReadGitHubHTTPExecutor([
+      .success(
+        """
+        {"data":{"repository":{"pullRequest":{"headRefOid":"\(String(repeating: "b", count: 40))",
+        "commits":{"nodes":[{"commit":{"oid":"\(String(repeating: "a", count: 40))"}}]},
+        "statusCheckRollup":{"contexts":{"nodes":[\(check("SUCCESS", started: "2026-01-01T00:00:00Z"))],
+        "pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}}
+        """)
+    ])
+    let result = try await GitHubService(executor: executor).checks(id())
+    #expect(result.overallStatus == .passing)
+    #expect(result.headObjectID == (try GitObjectID(String(repeating: "b", count: 40))))
+    let body = try #require(await executor.requests.first?.body)
+    #expect(String(decoding: body, as: UTF8.self).contains("headRefOid statusCheckRollup"))
   }
 
   @Test
@@ -62,9 +81,9 @@ struct GitHubAPICheckSwiftPMTests {
 
   private func page(_ rows: [String], next: String? = nil) -> String {
     """
-    {"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","statusCheckRollup":{
+    {"data":{"repository":{"pullRequest":{"headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","statusCheckRollup":{
     "contexts":{"nodes":[\(rows.joined(separator: ","))],"pageInfo":{"hasNextPage":\(next != nil),"endCursor":\(next.map { "\"\($0)\"" } ?? "null")}}
-    }}}]}}}}}
+    }}}}}
     """
   }
 }

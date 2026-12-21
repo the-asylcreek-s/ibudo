@@ -16,19 +16,21 @@ const (
 	checksBatchConcurrency = 4
 )
 
-// checkContexts selects the check rollup of a pull request's latest commit, one page.
+// checkContexts selects the head ref's object ID and the pull request's check rollup, one page.
+// The head comes from headRefOid: PullRequest.commits has no documented order, so its last
+// node is not guaranteed to be the head.
 func checkContexts(paged bool) string {
 	after := ""
 	if paged {
 		after = ",after:$cursor"
 	}
-	return `commits(last:1) { nodes { commit { oid statusCheckRollup {
+	return `headRefOid statusCheckRollup {
 		contexts(first:100` + after + `) { pageInfo { hasNextPage endCursor } nodes {
 			__typename
 			... on CheckRun { name status conclusion startedAt checkSuite { workflowRun { event workflow { name } } } }
 			... on StatusContext { context state }
 		} }
-	} } } }`
+	}`
 }
 
 func validChecksNumbers(numbers []int32) bool {

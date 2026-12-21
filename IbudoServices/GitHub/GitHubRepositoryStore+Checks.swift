@@ -56,7 +56,12 @@ extension GitHubRepositoryStore {
         repositoryID: binding.repositoryID, selection: selection,
         generation: binding.contextGeneration)
     else { return false }
-    return await refreshList(binding: binding, query: query)
+    // A list read already in flight adopts the new head and resets the checks itself; a second
+    // checks read now would only fail `staleContext` against the old head again.
+    guard case .started(let token) = beginListRefresh(binding: binding, query: query) else {
+      return false
+    }
+    return await refreshList(binding: binding, query: query, token: token)
   }
 
   private func readChecks(

@@ -705,7 +705,7 @@ private actor GitHubProductionMergeRunner: GitHubHTTPExecuting {
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     requestCount += 1
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
-    if query.contains("commits(last:1)") {
+    if query.contains("statusCheckRollup") {
       guard passingChecks else { return success(GitHubHTTPTestPayload.emptyChecks) }
       return success(GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(
         of: #""statusCheckRollup":null"#,
