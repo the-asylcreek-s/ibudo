@@ -23,7 +23,8 @@ struct ServerFilePreviewService: Sendable {
       if stat.kind == "directory" {
         resolution = .directory
       } else {
-        let loaded = try await loadContent(root: root, path: local.path, owner: owner, request: request)
+        let loaded = try await loadContent(
+          root: root, path: local.path, owner: owner, request: request)
         resolution = loaded.0
         content = loaded.1
         byteCount = loaded.2

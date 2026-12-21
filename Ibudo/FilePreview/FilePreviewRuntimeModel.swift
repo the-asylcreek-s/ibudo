@@ -32,7 +32,8 @@ final class FilePreviewRuntimeModel {
   /// Consumed when the first file watch attaches after a reconcile load so initial open loads once.
   @ObservationIgnored var skipNextWatchAttachRefresh = false
 
-  // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled them.
+  // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled
+  // them.
   @ObservationIgnored private var presentedText: IbudoAppShell.FilePreviewTextContent?
   @ObservationIgnored private var completedLoad: (state: FilePreviewLoadState, id: String)?
   @ObservationIgnored let loader: FilePreviewRuntimeLoader
@@ -89,7 +90,8 @@ final class FilePreviewRuntimeModel {
     )
     currentRequestID = requestID
     state = .loading(identity)
-    return FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity, scratchTicket: scratch.issueTicket())
+    return FilePreviewRuntimeLoadRequest(
+      requestID: requestID, identity: identity, scratchTicket: scratch.issueTicket())
   }
 
   func presentedTextContent(
