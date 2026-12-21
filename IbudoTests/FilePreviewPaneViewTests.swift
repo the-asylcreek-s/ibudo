@@ -799,6 +799,46 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertEqual(recreated.currentPage.map(document.index(for:)), 3)
   }
 
+  func testAnotherPDFInThePaneOpensOnItsFirstPage() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func writePDF(named name: String) throws -> URL {
+      let url = directory.appendingPathComponent(name)
+      var box = CGRect(x: 0, y: 0, width: 200, height: 300)
+      let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+      for _ in 0..<6 {
+        context.beginPDFPage(nil)
+        context.endPDFPage()
+      }
+      context.closePDF()
+      return url
+    }
+    let memory = FilePreviewPDFPositionMemory()
+    let first = FilePreviewNativeHostContainer()
+    first.frame = CGRect(x: 0, y: 0, width: 200, height: 300)
+    first.update(
+      state: FilePreviewNativeContent(url: try writePDF(named: "a.pdf"), fallbackTitle: "a.pdf"),
+      session: .quickLook(pdfPosition: memory))
+    let pdf = try XCTUnwrap(first.subviews.first as? FilePreviewPDFView)
+    pdf.frame = first.bounds
+    pdf.go(to: PDFDestination(page: try XCTUnwrap(pdf.document?.page(at: 3)), at: .zero))
+    // The pane already moved to b.pdf when the view of a.pdf is released.
+    first.release()
+
+    let second = FilePreviewNativeHostContainer()
+    second.frame = first.frame
+    second.update(
+      state: FilePreviewNativeContent(url: try writePDF(named: "b.pdf"), fallbackTitle: "b.pdf"),
+      session: .quickLook(pdfPosition: memory))
+    let other = try XCTUnwrap(second.subviews.first as? FilePreviewPDFView)
+    other.frame = second.bounds
+
+    let document = try XCTUnwrap(other.document)
+    XCTAssertEqual(other.currentPage.map(document.index(for:)), 0)
+  }
+
   func testNativePreviewRendersMetadataFallbackWhenSessionRefusesHost() throws {
     var hostCreations = 0
     let session = FilePreviewNativeSession(

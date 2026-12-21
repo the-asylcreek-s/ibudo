@@ -140,6 +140,9 @@ public struct FilePreviewPDFPosition: Equatable {
 @MainActor
 public final class FilePreviewPDFPositionMemory {
   public var position: FilePreviewPDFPosition?
+  /// The file the position belongs to. A view released after its pane moved on to another file
+  /// still records its own position, which must not carry over to that file.
+  fileprivate var url: URL?
 
   public init() {}
 }
@@ -161,7 +164,7 @@ final class FilePreviewPDFView: PDFView {
     autoScales = true
     displayMode = .singlePageContinuous
     document = PDFDocument(url: url)
-    if let position = memory?.position { restore(position) }
+    if let memory, memory.url == url, let position = memory.position { restore(position) }
   }
 
   @available(*, unavailable)
@@ -177,6 +180,7 @@ final class FilePreviewPDFView: PDFView {
   }
 
   func rememberPosition() {
+    memory?.url = url
     memory?.position = position
   }
 
