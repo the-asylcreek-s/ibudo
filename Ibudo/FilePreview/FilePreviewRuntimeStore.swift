@@ -72,7 +72,7 @@ final class FilePreviewRuntimeStore {
       workspaces: workspaceStore.workspaces.map {
         FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
       },
-      canLoadRemotePreview: { paneID in
+      isPaneVisible: { paneID in
         workspaceStore.selectedWorkspace?.tabStore.selectedTab?.isPaneVisible(paneID) == true
       })
   }
@@ -80,7 +80,7 @@ final class FilePreviewRuntimeStore {
   func reconcile(
     workspaces: [FilePreviewRuntimeWorkspaceSnapshot], reloadInterrupted: Bool = false,
     loadsOnlyPanes: Set<PaneContentID>? = nil,
-    canLoadRemotePreview: (PaneContentID) -> Bool = { _ in true }
+    isPaneVisible: (PaneContentID) -> Bool = { _ in true }
   ) async {
     LinkTiming.log("preview_task_start")
     var livePaneIDs = Set<PaneContentID>()
@@ -154,8 +154,9 @@ final class FilePreviewRuntimeStore {
       guard !model.isClosed, !Task.isCancelled, reloadInterrupted || model.state == .idle
       else { continue }
       if let loadsOnlyPanes, !loadsOnlyPanes.contains(model.paneID) { continue }
-      if model.context.location.remote != nil, !canLoadRemotePreview(model.paneID) { continue }
-      model.skipNextWatchAttachRefresh = true
+      if model.context.location.remote != nil, !isPaneVisible(model.paneID) { continue }
+      // A hidden pane's watch attaches only when its tab is first shown, long after this load.
+      model.skipNextWatchAttachRefresh = isPaneVisible(model.paneID)
       if await model.load() {
         emitContextUpdate(for: model)
       }

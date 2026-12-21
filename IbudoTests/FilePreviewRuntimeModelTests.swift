@@ -308,6 +308,39 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     XCTAssertEqual(updates.first?.context.metadata?.contentTypeIdentifier, "public.plain-text")
   }
 
+  func testOnlyVisiblePanesSkipTheirFirstWatchRefreshAfterTheLoad() async throws {
+    let store = FilePreviewRuntimeStore(
+      loader: FilesRuntimeServices.localFixture.preview, traceRecorder: nil)
+    let paneIDs: [PaneContentID] = ["shown", "hidden"]
+    let tab = WorkspaceTabRecord(
+      id: "tab-1",
+      displayIndex: 1,
+      fallbackTitle: "Tab 1",
+      layoutState: .initial(
+        slotID: "slot-1", paneContentID: "shown", now: Date(timeIntervalSince1970: 1)),
+      paneContents: try paneIDs.enumerated().map { index, id in
+        PaneContentRecord(
+          id: id,
+          displayIndex: index + 1,
+          kind: .filePreview,
+          filePreviewContext: FilePreviewPaneContext(
+            location: try LocalFileLocation(path: "/workspace/\(index).md")),
+          fallbackTitle: "Preview \(index)"
+        )
+      },
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: "shown", focusHistory: ["shown"]),
+      createdAt: Date(timeIntervalSince1970: 1),
+      updatedAt: Date(timeIntervalSince1970: 1)
+    )
+
+    await store.reconcile(
+      workspaces: [FilePreviewRuntimeWorkspaceSnapshot(workspaceID: "workspace-1", tabs: [tab])],
+      isPaneVisible: { $0 == "shown" })
+
+    XCTAssertEqual(store.model(for: "shown")?.skipNextWatchAttachRefresh, true)
+    XCTAssertEqual(store.model(for: "hidden")?.skipNextWatchAttachRefresh, false)
+  }
+
   func testExternalActionsCopySelectionOnlyWhenModelHasSelection() throws {
     var copied: [String] = []
     let location = try LocalFileLocation(path: "/workspace/README.md")

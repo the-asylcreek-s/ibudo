@@ -155,6 +155,7 @@ final class ForwardedFilesRuntime {
       $0.filePreviewContext?.location.remote != nil && tab.isPaneVisible($0.id)
     }
     let visibleIDs = Set(visible.map(\.id))
+    let visibleTabPaneIDs = Set(tabPanes.map(\.id).filter(tab.isPaneVisible))
     let targets = Dictionary(uniqueKeysWithValues: visible.compactMap { pane in
       pane.filePreviewContext?.location.remote.flatMap(sshPreviewTarget).map { (pane.id, $0) }
     })
@@ -179,7 +180,7 @@ final class ForwardedFilesRuntime {
       guard !Task.isCancelled else { return }
       await previews.reconcile(
         workspaces: workspaces, reloadInterrupted: true, loadsOnlyPanes: tabPaneIDs,
-        canLoadRemotePreview: { visibleIDs.contains($0) })
+        isPaneVisible: { visibleTabPaneIDs.contains($0) })
       for id in self?.pendingReturnRefreshes ?? [] {
         guard !Task.isCancelled else { return }
         _ = await previews.refresh(paneID: id)
