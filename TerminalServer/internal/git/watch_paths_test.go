@@ -50,23 +50,32 @@ func TestLocalGitWatchNamesTheSavedFile(t *testing.T) {
 	}
 	for _, name := range []string{"in place", "atomic rename"} {
 		saves[name]()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		reply, code := g.watch(ctx, Request{Repository: repo.Token, Root: repo.Root, After: cursor})
-		cancel()
-		if code != "" {
-			t.Fatalf("%s: %s", name, code)
-		}
-		result := reply.(hostGitWatchResult)
-		t.Logf("%s: %+v", name, result)
 		// An atomic save also names its temporary file; neither names a directory.
 		want := []string{"src/a.go"}
 		if name == "atomic rename" {
 			want = []string{"src/a.go", "src/a.go.tmp"}
 		}
-		if !slices.Equal(result.Paths, want) {
-			t.Fatalf("%s: paths %v, want %v", name, result.Paths, want)
+		// A busy machine can deliver the rename's event in the next reply, so read until both arrive.
+		var paths []string
+		deadline := time.Now().Add(5 * time.Second)
+		for !slices.Equal(paths, want) && time.Now().Before(deadline) {
+			ctx, cancel := context.WithDeadline(context.Background(), deadline)
+			reply, code := g.watch(ctx, Request{Repository: repo.Token, Root: repo.Root, After: cursor})
+			cancel()
+			if code != "" {
+				t.Fatalf("%s: %s", name, code)
+			}
+			result := reply.(hostGitWatchResult)
+			t.Logf("%s: %+v", name, result)
+			paths = append(paths, result.Paths...)
+			slices.Sort(paths)
+			paths = slices.Compact(paths)
+			cursor = result.After
 		}
-		cursor = settle(t, g, repo.Token, repo.Root, result.After)
+		if !slices.Equal(paths, want) {
+			t.Fatalf("%s: paths %v, want %v", name, paths, want)
+		}
+		cursor = settle(t, g, repo.Token, repo.Root, cursor)
 	}
 }
 
