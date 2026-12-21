@@ -79,6 +79,33 @@ func TestLocalGitWatchNamesTheSavedFile(t *testing.T) {
 	}
 }
 
+func TestLocalGitWatchDoesNotNameAGitattributesChange(t *testing.T) {
+	t.Parallel()
+	g, repo := gitFixture(t)
+	cursor := settledCursor(t, g, repo.Token, repo.Root)
+	// It changes how other files diff, so the reply must not scope the refresh to it.
+	if err := os.WriteFile(filepath.Join(repo.Root, ".gitattributes"), []byte("*.txt -diff\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	for {
+		reply, code := g.watch(ctx, Request{Repository: repo.Token, Root: repo.Root, After: cursor})
+		if code != "" {
+			t.Fatal(code)
+		}
+		result := reply.(hostGitWatchResult)
+		if slices.Contains(result.Roles, "workingTree") {
+			if len(result.Paths) != 0 {
+				t.Fatalf("paths %v, want none", result.Paths)
+			}
+			return
+		}
+		cursor = result.After
+	}
+}
+
 // settle drains the events after cursor and returns the cursor past them.
 func settle(t *testing.T, g *Service, token, root string, cursor []uint64) []uint64 {
 	t.Helper()

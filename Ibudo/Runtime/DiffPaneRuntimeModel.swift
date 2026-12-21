@@ -403,8 +403,6 @@ final class DiffPaneRuntimeModel: ObservableObject {
     }
     isWaitingForExecution = trigger != .mutation && executionStartupIsPending
     cancelAutomaticRefresh()
-    // A full refresh re-reads every file, so nothing is left for the next one to widen.
-    unscopedNextRefresh = false
     refreshTask?.cancel()
     fileActivationTask?.cancel()
     fileActivationTask = nil
@@ -504,6 +502,8 @@ final class DiffPaneRuntimeModel: ObservableObject {
         guard owns(snapshot: snapshot, request: request) else { return }
         presentedRequestID = refreshRequestID
         resetRendererIntentRevisions()
+        // A full refresh re-reads every file, so nothing is left for the next one to widen. A failed one leaves the old snapshot.
+        unscopedNextRefresh = false
         accept(snapshot: snapshot, status: status)
         deliverPendingFileActivation()
         recordDiagnostic(
