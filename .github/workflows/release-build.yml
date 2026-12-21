@@ -40,6 +40,21 @@ jobs:
           brew install just xcodegen
           xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
+      # The build scripts check these against their own fingerprints and rebuild anything that does not match.
+      - name: Cache GhosttyKit
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vendor/libghostty-spm/BinaryTarget
+          key: ghosttykit-xcode27.3-${{ hashFiles('scripts/build-ghosttykit.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'vendor/libghostty-spm/Patches/ghostty/**', 'vendor/libghostty-spm/Script/**') }}
+
+      - name: Cache libghostty-vt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/terminal-server/vt
+            .build/terminal-server/vt.fingerprint
+          key: libghostty-vt-xcode27.3-${{ hashFiles('scripts/build-terminal-server.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'TerminalServer/Patches/ghostty-vt/*.patch') }}
+
       - name: Build GhosttyKit
         run: just ghosttykit-build
 
