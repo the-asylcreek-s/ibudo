@@ -52,6 +52,7 @@ final class ForwardedFilesRuntime {
   @ObservationIgnored private var previewWatches: [PaneContentID: PreviewWatch] = [:]
   private var previewTabID: WorkspaceTabID?
   private var previewPanes: [PaneContentRecord] = []
+  private var visibleTabPreviews: Set<PaneContentID> = []
   private var visibleSSHPreviews: Set<PaneContentID> = []
   private var sshPreviewTargets: [PaneContentID: TerminalContextTarget] = [:]
   /// Loaded previews of the tab just returned to that still wait for their refresh. A reconcile
@@ -159,8 +160,11 @@ final class ForwardedFilesRuntime {
     let targets = Dictionary(uniqueKeysWithValues: visible.compactMap { pane in
       pane.filePreviewContext?.location.remote.flatMap(sshPreviewTarget).map { (pane.id, $0) }
     })
+    // Hiding a preview needs no reconcile; showing it again does.
+    let shown = tabChanged ? Set(tabPanes.map(\.id)) : visibleTabPaneIDs.subtracting(visibleTabPreviews)
+    visibleTabPreviews = visibleTabPaneIDs
     guard
-      tabChanged || panes != previewPanes || visibleIDs != visibleSSHPreviews
+      tabChanged || !shown.isEmpty || panes != previewPanes || visibleIDs != visibleSSHPreviews
         || targets != sshPreviewTargets
     else { return }
     let recovered = targets.keys.filter { targets[$0] != sshPreviewTargets[$0] }
@@ -168,12 +172,13 @@ final class ForwardedFilesRuntime {
     sshPreviewTargets = targets
     previewPanes = panes
     let tabPaneIDs = Set(tabPanes.map(\.id))
-    // Loaded models of the tab being returned to are stale; models first created now load in reconcile.
-    if tabChanged {
-      pendingReturnRefreshes = tabPanes.map(\.id).filter { id in
-        guard let model = previews.model(for: id), model.hasLoadedContent else { return false }
-        return model.context.location.remote == nil || visibleIDs.contains(id)
-      }
+    // Loaded models of the tab being returned to, or shown again within it, are stale; models first
+    // created now load in reconcile.
+    let carried = tabChanged ? [] : pendingReturnRefreshes
+    let revealed = tabPanes.map(\.id).filter { shown.contains($0) && !carried.contains($0) }
+    pendingReturnRefreshes = (carried + revealed).filter { id in
+      guard let model = previews.model(for: id), model.hasLoadedContent else { return false }
+      return model.context.location.remote == nil || visibleIDs.contains(id)
     }
     previewTask?.cancel()
     previewTask = Task { [weak self, previews] in
@@ -267,6 +272,7 @@ final class ForwardedFilesRuntime {
   private func clearPreviews() {
     stopPreviewWatch()
     previewPanes = []
+    visibleTabPreviews = []
     visibleSSHPreviews = []
     sshPreviewTargets = [:]
     pendingReturnRefreshes = []

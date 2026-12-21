@@ -139,6 +139,33 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(viewerReads.isEmpty)
   }
 
+  func testPreviewShownAgainInItsSlotRefreshesWhatChangedWhileItWasHidden() async throws {
+    let path = "/repo/watch.txt"
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("preview")],
+      files: [path: "before"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer bytes"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Could not open the owner preview") }
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+    func text() -> String? {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    _ = graph.claimFocus("files-terminal", in: tabID)
+    let cancelled = try await owner.waitForWatchCancellation()
+    XCTAssertTrue(cancelled)
+    await owner.changeFile(path, to: "changed while hidden")
+
+    _ = graph.claimFocus(preview.id, in: tabID)
+    try await waitForFiles { text() == "changed while hidden" }
+  }
+
   func testSwitchingTabsKeepsAPreviewsContentAndPresentationAndRefreshesWhatChangedMeanwhile() async throws {
     let path = "/repo/README.md"
     let otherPath = "/repo/NOTES.md"
