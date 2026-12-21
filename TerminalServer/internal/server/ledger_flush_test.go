@@ -84,10 +84,18 @@ func TestMetadataFlushDoesNotHoldServerLock(t *testing.T) {
 		t.Fatal("flush never started")
 	}
 	// The write is in progress. The server must stay usable, reports included.
-	if !s.mu.TryLock() {
+	// Other work may hold the lock for a moment, so wait for it rather than TryLock.
+	locked := make(chan struct{})
+	go func() {
+		s.mu.Lock()
+		s.mu.Unlock()
+		close(locked)
+	}()
+	select {
+	case <-locked:
+	case <-time.After(5 * time.Second):
 		t.Fatal("server lock held during the ledger write")
 	}
-	s.mu.Unlock()
 	reportTitle(s, term, "second")
 	close(release)
 	waitUntil(t, "second flush", func() bool { return s.persist.flushes.Load() == 2 })
