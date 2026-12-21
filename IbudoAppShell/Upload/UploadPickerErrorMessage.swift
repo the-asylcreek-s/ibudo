@@ -25,6 +25,8 @@ extension SSHRemoteFilesError {
         "The folder path is invalid. Enter an absolute path and retry."
       case .fileChanged:
         "The folder changed while loading. Retry to load its current contents."
+      case .tooBroad:
+        "This folder is too broad to use. Choose a smaller subfolder."
       case .tooLarge:
         "This folder is too large to list. Enter the path of a smaller subfolder."
       case .unsupportedEncoding, .internalError:

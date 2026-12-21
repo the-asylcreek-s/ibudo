@@ -106,6 +106,26 @@ struct SSHFilesWatchSourceTests {
   }
 
   @Test
+  func aPreviewInAFolderTheHelperCannotWatchRereadsTheFileAtEachRetry() async {
+    let polls = Polls()
+    let found = await events(
+      [
+        .success(.init(after: 0, watching: false)), .success(.init(after: 0, watching: false)),
+        .success(.init(after: 0, watching: false)),
+      ], count: 2, afters: polls, watching: previewScope)
+    #expect(found.map(\.kind) == [.rescan, .rescan])
+    #expect(found.first?.changedPaths == ["/srv/app/src"])
+  }
+
+  @Test
+  func aPreviewInAFolderTheHelperRefusesRereadsTheFileAtEachRetry() async {
+    let found = await events(
+      [.failure(.readFailure(.tooBroad)), .failure(.readFailure(.tooBroad))],
+      count: 2, watching: previewScope)
+    #expect(found.map(\.kind) == [.rescan, .rescan])
+  }
+
+  @Test
   func aWriteToThePreviewedFileReportsItsFolderOnce() async {
     let found = await events(
       [
