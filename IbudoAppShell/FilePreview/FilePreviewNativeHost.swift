@@ -180,10 +180,20 @@ final class FilePreviewPDFView: PDFView {
     memory?.position = position
   }
 
+  /// Moves the new pages into the shown document: assigning `document` blanks the view for a few
+  /// hundred milliseconds while PDFKit renders the replacement.
   func reload() {
     let position = position
     guard let reloaded = PDFDocument(url: url) else { return }
-    document = reloaded
+    guard let document else {
+      document = reloaded
+      return
+    }
+    let stalePageCount = document.pageCount
+    for index in 0..<reloaded.pageCount {
+      if let page = reloaded.page(at: index) { document.insert(page, at: document.pageCount) }
+    }
+    for _ in 0..<stalePageCount { document.removePage(at: 0) }
     if let position { restore(position) }
   }
 

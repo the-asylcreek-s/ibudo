@@ -734,8 +734,8 @@ final class FilePreviewPaneViewTests: XCTestCase {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let url = directory.appendingPathComponent("preview.pdf")
-    func writePDF(pages: Int) {
-      var box = CGRect(x: 0, y: 0, width: 200, height: 300)
+    func writePDF(pages: Int, width: CGFloat) {
+      var box = CGRect(x: 0, y: 0, width: width, height: 300)
       let context = CGContext(url as CFURL, mediaBox: &box, nil)!
       for _ in 0..<pages {
         context.beginPDFPage(nil)
@@ -743,7 +743,7 @@ final class FilePreviewPaneViewTests: XCTestCase {
       }
       context.closePDF()
     }
-    writePDF(pages: 6)
+    writePDF(pages: 6, width: 200)
     let session = FilePreviewNativeSession.quickLook()
     let pdf = try XCTUnwrap(
       session.makeHost(for: FilePreviewNativeContent(url: url, fallbackTitle: "a.pdf"))
@@ -752,12 +752,16 @@ final class FilePreviewPaneViewTests: XCTestCase {
     let fourth = try XCTUnwrap(pdf.document?.page(at: 3))
     pdf.go(to: PDFDestination(page: fourth, at: CGPoint(x: 0, y: 150)))
 
-    writePDF(pages: 7)
+    let shownDocument = pdf.document
+
+    writePDF(pages: 7, width: 210)
     session.refreshHost(pdf)
 
     let document = try XCTUnwrap(pdf.document)
+    XCTAssertTrue(document === shownDocument, "replacing the document blanks the view while it renders")
     XCTAssertEqual(document.pageCount, 7)
     XCTAssertEqual(pdf.currentPage.map(document.index(for:)), 3)
+    XCTAssertEqual(pdf.currentPage?.bounds(for: .mediaBox).width, 210)
   }
 
   func testRecreatedPDFHostReturnsToTheRememberedPage() throws {
