@@ -1,6 +1,7 @@
 name: Release build
 
 # Proves that a clean Mac can build the Release app. It is unsigned: no signing key or secret is used here.
+# GhosttyKit and libghostty-vt come from the cache while their inputs are unchanged.
 on:
   workflow_dispatch:
   # Temporary: lets the workflow be tested before it is on main. Remove before merging.
@@ -45,7 +46,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: vendor/libghostty-spm/BinaryTarget
-          key: ghosttykit-xcode27.3-${{ hashFiles('scripts/build-ghosttykit.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'vendor/libghostty-spm/Patches/ghostty/**', 'vendor/libghostty-spm/Script/**') }}
+          key: ghosttykit-${{ env.DEVELOPER_DIR }}-${{ hashFiles('scripts/build-ghosttykit.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'vendor/libghostty-spm/Patches/ghostty/**', 'vendor/libghostty-spm/Script/**') }}
 
       - name: Cache libghostty-vt
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -53,7 +54,7 @@ jobs:
           path: |
             .build/terminal-server/vt
             .build/terminal-server/vt.fingerprint
-          key: libghostty-vt-xcode27.3-${{ hashFiles('scripts/build-terminal-server.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'TerminalServer/Patches/ghostty-vt/*.patch') }}
+          key: libghostty-vt-${{ env.DEVELOPER_DIR }}-${{ hashFiles('scripts/build-terminal-server.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'TerminalServer/Patches/ghostty-vt/*.patch') }}
 
       - name: Build GhosttyKit
         run: just ghosttykit-build
