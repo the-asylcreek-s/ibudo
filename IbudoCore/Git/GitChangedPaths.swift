@@ -13,18 +13,22 @@ public enum GitChangedPaths: Sendable, Hashable {
     }
   }
 
-  /// True for `path` itself and for anything under a changed directory.
+  /// True for `path` itself, for anything under a changed directory, and for a submodule or
+  /// untracked directory row above a changed file.
   public func contains(_ path: String) -> Bool {
     guard case .paths(let changed) = self else { return true }
     let path = Self.normalized(path)
     return changed.contains { changedPath in
       let changedPath = Self.normalized(changedPath)
       return path == changedPath || path.hasPrefix(changedPath + "/")
+        || changedPath.hasPrefix(path + "/")
     }
   }
 
+  /// Unicode-normalised, without the trailing slash git gives an untracked directory.
   static func normalized(_ path: String) -> String {
-    path.precomposedStringWithCanonicalMapping
+    let path = path.precomposedStringWithCanonicalMapping
+    return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
   }
 }
 
@@ -58,11 +62,12 @@ public struct GitContentChangeLog: Sendable, Codable, Equatable {
     }
   }
 
-  /// The newest change that can have touched `path`: a change to everything, to the path, or to a
-  /// directory above it.
+  /// The newest change that can have touched `path`: a change to everything, to the path, to a
+  /// directory above it, or to a file under it (a submodule or untracked directory row).
   public func lastChange(of path: String) -> Int {
-    var latest = allVersion
     var candidate = GitChangedPaths.normalized(path)
+    let below = candidate + "/"
+    var latest = named.reduce(allVersion) { $1.key.hasPrefix(below) ? max($0, $1.value) : $0 }
     while true {
       latest = max(latest, named[candidate] ?? 0)
       guard let slash = candidate.lastIndex(of: "/") else { return latest }
