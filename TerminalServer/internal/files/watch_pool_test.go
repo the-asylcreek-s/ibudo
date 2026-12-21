@@ -253,12 +253,14 @@ func TestWatchPoolRootRemovedAndRecreated(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// FSEvents usually flags the root change (a rescan), but sometimes reports only the removal and
+	// creation as plain events. Either way the reader learns that the root changed.
 	removed, code := p.wait(ctx, root, "", "", after, nil, false)
-	if code != "" || !removed.Changed || !removed.Rescan {
+	if code != "" || !removed.Changed {
 		t.Fatalf("root replacement not reported: %+v %q", removed, code)
 	}
-	// The stream is rebuilt, and a write in the new directory is reported either way: by the
-	// rebuilt stream's event, or by the rescan its newer epoch asks for.
+	// A write in the new directory is reported either way: by the rebuilt stream's event, by the
+	// rescan its newer epoch asks for, or by the same stream when no root change was flagged.
 	if err := os.WriteFile(filepath.Join(root, "new"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}

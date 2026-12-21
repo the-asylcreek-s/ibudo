@@ -1,6 +1,8 @@
 package tmuxwatch
 
 import (
+	"bytes"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -269,5 +271,26 @@ func TestStructuralNotificationsShareOneList(t *testing.T) {
 	time.Sleep(3 * coalesce)
 	if got := st.lists.Load(); got != 1 {
 		t.Fatalf("%d lists", got)
+	}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+// A joining watch can start the dirty timer before run has the client's stdin; that list goes nowhere,
+// and counting it would hold every later notification back for good.
+func TestListSentBeforeTheClientStartsIsNotOutstanding(t *testing.T) {
+	t.Parallel()
+	st := &stream{hub: NewHub(Events{}), key: ServerKey{"/s", 1}, session: "$0"}
+	st.sendList()
+	if !st.settled() {
+		t.Fatal("a list that was never written is outstanding")
+	}
+	var sent bytes.Buffer
+	st.stdin = nopWriteCloser{&sent}
+	st.sendList()
+	if st.settled() || sent.String() != list {
+		t.Fatalf("a written list is outstanding: settled=%v sent=%q", st.settled(), sent.String())
 	}
 }

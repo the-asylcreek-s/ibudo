@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"ibudo-remote/internal/remotegit"
 )
@@ -239,9 +238,10 @@ func TestRateLimitBeyondDeadlineReturnsWithoutSleeping(t *testing.T) {
 		w.Header().Set("Retry-After", "3600")
 		w.WriteHeader(429)
 	})
-	before := time.Now()
+	// The request deadline (seconds) is far shorter than Retry-After, so a client that waited would
+	// end in a deadline failure rather than hand back the 429.
 	result := execute(service, request)
-	if result.StatusCode != 429 || time.Since(before) > time.Second {
+	if result.StatusCode != 429 || result.Failure != "" {
 		t.Fatal(result)
 	}
 }

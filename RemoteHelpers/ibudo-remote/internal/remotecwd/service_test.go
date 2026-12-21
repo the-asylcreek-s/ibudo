@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"net"
 	"path/filepath"
 	"testing"
@@ -27,7 +28,7 @@ func TestReporterHistoryBoundaryClearsWithoutReceiptAndRecoversAfterReplacement(
 	serveReporterConnections(t, listener, service)
 	for index := 0; index <= MaximumRetiredReporters; index++ {
 		input := reportInput(fixedChannel, "bash", fmt.Sprintf("reporter-%d", index), "0", fmt.Sprintf("/%d", index))
-		if err := ReportFromStdin(bytes.NewReader(input), home); err != nil {
+		if err := reportWithinTestBudget(bytes.NewReader(input), home); err != nil {
 			t.Fatalf("rotation %d: %v", index, err)
 		}
 		if event := <-events; event.InvalidCurrent || event.Path != fmt.Sprintf("/%d", index) {
@@ -35,16 +36,16 @@ func TestReporterHistoryBoundaryClearsWithoutReceiptAndRecoversAfterReplacement(
 		}
 	}
 	overflow := reportInput(fixedChannel, "bash", "reporter-overflow", "0", "/private/overflow")
-	if err := ReportFromStdin(bytes.NewReader(overflow), home); err != ErrCurrentRejected {
+	if err := reportWithinTestBudget(bytes.NewReader(overflow), home); err != ErrCurrentRejected {
 		t.Fatalf("overflow error=%v", err)
 	}
 	if event := <-events; !event.InvalidCurrent || event.Path != "" {
 		t.Fatalf("overflow event=%+v", event)
 	}
-	if err := ReportFromStdin(bytes.NewReader(reportInput(fixedChannel, "bash", "reporter-retry", "0", "/retry")), home); err == nil {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInput(fixedChannel, "bash", "reporter-retry", "0", "/retry")), home); err == nil {
 		t.Fatal("unchanged retry received receipt")
 	}
-	if err := ReportFromStdin(bytes.NewReader(reportInput(fixedChannel, "bash", "reporter-0", "0", "/old")), home); err == nil {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInput(fixedChannel, "bash", "reporter-0", "0", "/old")), home); err == nil {
 		t.Fatal("retired replay received receipt")
 	}
 	select {
@@ -57,7 +58,7 @@ func TestReporterHistoryBoundaryClearsWithoutReceiptAndRecoversAfterReplacement(
 		t.Fatal(err)
 	}
 	fresh := reportInput(replacement, "bash", "reporter-overflow", "0", "/fresh")
-	if err := ReportFromStdin(bytes.NewReader(fresh), home); err != nil {
+	if err := reportWithinTestBudget(bytes.NewReader(fresh), home); err != nil {
 		t.Fatal(err)
 	}
 	if event := <-events; event.Path != "/fresh" || event.ReporterInstanceID != "reporter-overflow" {
@@ -102,7 +103,7 @@ func TestReporterAuthenticatesAndReceivesOnlyQueueAdmissionReceipt(t *testing.T)
 	}
 	serveReporterConnections(t, listener, service)
 	input := reportInput(fixedChannel, "bash", "reporter-1", "0", "/srv/app")
-	if err := ReportFromStdin(bytes.NewReader(input), home); err != nil {
+	if err := reportWithinTestBudget(bytes.NewReader(input), home); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -113,7 +114,7 @@ func TestReporterAuthenticatesAndReceivesOnlyQueueAdmissionReceipt(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("report was not admitted")
 	}
-	if err := ReportFromStdin(bytes.NewReader(input), home); err != nil {
+	if err := reportWithinTestBudget(bytes.NewReader(input), home); err != nil {
 		t.Fatal("exact current receipt was not confirmed")
 	}
 	select {
@@ -164,18 +165,18 @@ func TestInvalidCurrentRejectionAllowsNextSequenceToRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	serveReporterConnections(t, listener, service)
-	if err := ReportFromStdin(bytes.NewReader(reportInput(fixedChannel, "bash", "active", "0", "/one")), home); err != nil {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInput(fixedChannel, "bash", "active", "0", "/one")), home); err != nil {
 		t.Fatal(err)
 	}
 	<-events
-	if err := ReportFromStdin(bytes.NewReader(reportInput(fixedChannel, "bash", "active", "1", "relative")), home); err != ErrCurrentRejected {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInput(fixedChannel, "bash", "active", "1", "relative")), home); err != ErrCurrentRejected {
 		t.Fatalf("invalid error=%v", err)
 	}
 	invalid := <-events
 	if !invalid.InvalidCurrent || invalid.Path != "" {
 		t.Fatalf("invalid event=%+v", invalid)
 	}
-	if err := ReportFromStdin(bytes.NewReader(reportInput(fixedChannel, "bash", "active", "2", "/two")), home); err != nil {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInput(fixedChannel, "bash", "active", "2", "/two")), home); err != nil {
 		t.Fatal(err)
 	}
 	recovered := <-events
@@ -200,28 +201,28 @@ func TestAuthenticatedInvalidRawPathsClearCurrentWithoutReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	serveReporterConnections(t, listener, service)
-	if err := ReportFromStdin(bytes.NewReader(reportInput(fixedChannel, "bash", "raw-path", "0", "/current")), home); err != nil {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInput(fixedChannel, "bash", "raw-path", "0", "/current")), home); err != nil {
 		t.Fatal(err)
 	}
 	<-events
 
 	invalidUTF8 := append([]byte{'/', 0xff}, 0)
-	if err := ReportFromStdin(bytes.NewReader(reportInputBytes(fixedChannel, "bash", "raw-path", "1", invalidUTF8)), home); err != ErrCurrentRejected {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInputBytes(fixedChannel, "bash", "raw-path", "1", invalidUTF8)), home); err != ErrCurrentRejected {
 		t.Fatalf("invalid UTF-8 error=%v", err)
 	}
 	assertInvalidCurrentEvent(t, <-events, 1)
 
 	oversized := append(bytes.Repeat([]byte{'x'}, maximumReporterInputBytes*8), 0)
-	if err := ReportFromStdin(bytes.NewReader(reportInputBytes(fixedChannel, "bash", "raw-path", "2", oversized)), home); err != ErrCurrentRejected {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInputBytes(fixedChannel, "bash", "raw-path", "2", oversized)), home); err != ErrCurrentRejected {
 		t.Fatalf("oversized path error=%v", err)
 	}
 	assertInvalidCurrentEvent(t, <-events, 2)
 
-	if err := ReportFromStdin(bytes.NewReader(reportInputBytes(fixedChannel, "bash", "raw-path", "1", invalidUTF8)), home); err == nil {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInputBytes(fixedChannel, "bash", "raw-path", "1", invalidUTF8)), home); err == nil {
 		t.Fatal("stale invalid report received a receipt")
 	}
 	wrongSecret := "v1.AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE.ICEiIyQlJicoKSorLC0uLw"
-	if err := ReportFromStdin(bytes.NewReader(reportInputBytes(wrongSecret, "bash", "raw-path", "3", invalidUTF8)), home); err == nil {
+	if err := reportWithinTestBudget(bytes.NewReader(reportInputBytes(wrongSecret, "bash", "raw-path", "3", invalidUTF8)), home); err == nil {
 		t.Fatal("unauthenticated invalid report succeeded")
 	}
 	select {
@@ -255,7 +256,7 @@ func TestReplacementInvalidatesOldReceiptAndAcceptsSamePathFromNewChannel(t *tes
 	}
 	serveReporterConnections(t, listener, service)
 	first := reportInput(fixedChannel, "zsh", "first", "0", "/same")
-	if err := ReportFromStdin(bytes.NewReader(first), home); err != nil {
+	if err := reportWithinTestBudget(bytes.NewReader(first), home); err != nil {
 		t.Fatal(err)
 	}
 	<-events
@@ -264,11 +265,11 @@ func TestReplacementInvalidatesOldReceiptAndAcceptsSamePathFromNewChannel(t *tes
 		t.Fatal(err)
 	}
 	advanced := reportInput(replacement, "zsh", "first", "1", "/same")
-	if err := ReportFromStdin(bytes.NewReader(advanced), home); err != ErrReporterReplacementRequired {
+	if err := reportWithinTestBudget(bytes.NewReader(advanced), home); err != ErrReporterReplacementRequired {
 		t.Fatalf("replacement error=%v", err)
 	}
 	second := reportInput(replacement, "zsh", "second", "0", "/same")
-	if err := ReportFromStdin(bytes.NewReader(second), home); err != nil {
+	if err := reportWithinTestBudget(bytes.NewReader(second), home); err != nil {
 		t.Fatal(err)
 	}
 	if event := <-events; event.ReporterInstanceID != "second" || event.Path != "/same" {
@@ -300,7 +301,7 @@ func TestReplacementBetweenAdmissionAndReceiptSuppressesOldAcknowledgement(t *te
 	}
 	reported := make(chan error, 1)
 	go func() {
-		reported <- ReportFromStdin(bytes.NewReader(reportInput(fixedChannel, "bash", "old", "0", "/old")), home)
+		reported <- reportWithinTestBudget(bytes.NewReader(reportInput(fixedChannel, "bash", "old", "0", "/old")), home)
 	}()
 	<-reached
 	replacement := "v1.AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE.ICEiIyQlJicoKSorLC0uLw"
@@ -346,4 +347,8 @@ func reportInput(channel, shell, reporter, sequence, path string) []byte {
 func reportInputBytes(channel, shell, reporter, sequence string, path []byte) []byte {
 	input := []byte(channel + "\x00" + shell + "\x00" + reporter + "\x00" + sequence + "\x00")
 	return append(input, path...)
+}
+
+func reportWithinTestBudget(input io.Reader, home string) error {
+	return ReportFromStdinWithin(input, home, 10*time.Second)
 }

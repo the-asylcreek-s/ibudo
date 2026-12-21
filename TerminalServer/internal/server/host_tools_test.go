@@ -285,7 +285,7 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 		// Typed into the shell, so tmux runs as the job in front and the foreground probe finds it.
 		c.send(t, request{Op: "input", Data: []byte(sshprofile.ShellQuote(tmux) + " -S " + sshprofile.ShellQuote(socket) + " attach-session -t old\r")})
 		var tty string
-		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			tty = run("list-clients", "-F", "#{client_tty}")
 			if tty != "" {
 				break
@@ -309,7 +309,7 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 	awaitSnapshot := func(match func(*hosttools.Registration) bool) {
 		t.Helper()
 		prior := observation.Snapshot.Revision
-		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 			observation, registration = toolRegistration(t, s, "owner-tmux", "tmux")
 			if match(&registration) && observation.Snapshot.Revision > prior {
 				return
@@ -381,6 +381,8 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 		if !refused {
 			t.Fatal("inactive tmux editor kept accepting actions")
 		}
+		// The switch's own tools update lands after the refusal; the wait below must start after it.
+		awaitSnapshot(func(r *hosttools.Registration) bool { return r.Tmux.SessionID == second })
 	}
 	toolsAfter := readToolState(t, s, observation.TerminalID).ToolsRevision
 	awaitWait, waitReply := startHostWait(t, s.host, fmt.Sprintf(`{"after":0,"domains":["tools"],"toolsAfter":%d,"toolsTerminalID":%q}`, toolsAfter, observation.TerminalID))

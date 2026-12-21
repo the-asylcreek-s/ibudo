@@ -54,7 +54,7 @@ struct RuntimeTraceFileWriterSwiftPMTests {
       for recorder in [viaWriter, viaSink] {
         recorder.startSpan(
           name: "secret.span", category: .action,
-          attributes: ["api_token": .string("abc"), "ok": .bool(true), "bad": .number(.nan)]
+          attributes: ["api_token": .string("secret-token-value"), "ok": .bool(true), "bad": .number(.nan)]
         ).finish()
         recorder.startSpan(
           name: "plain", category: .storage, attributes: ["n": .number(2)],
@@ -66,7 +66,7 @@ struct RuntimeTraceFileWriterSwiftPMTests {
       let written = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init)
       #expect(written.count == 2)
       #expect(written[0].contains("runtime_trace.record_failed"))
-      #expect(!written[0].contains("abc"))
+      #expect(!written[0].contains("secret-token-value"))
       #expect(written[1].contains("\"name\":\"plain\""))
       #expect(lines.values.count == 2)
       #expect(lines.values[0].contains("runtime_trace.record_failed"))

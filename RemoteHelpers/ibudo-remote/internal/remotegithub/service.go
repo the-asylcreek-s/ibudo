@@ -39,10 +39,12 @@ type Service struct {
 	resolve          func(context.Context, string, map[string]string) (map[string]string, error)
 	network          *environmentCache
 	reads            *readCache
+	// storedLoginProbeWait bounds the optional keyring probe in inspect.
+	storedLoginProbeWait time.Duration
 }
 
 func New(git *remotegit.Service) *Service {
-	s := &Service{git: git, baseline: sessionBaseline(), contexts: map[string]*workflow{}, resolve: resolveEnvironment, transport: networkTransport, reads: newReadCache()}
+	s := &Service{git: git, baseline: sessionBaseline(), contexts: map[string]*workflow{}, resolve: resolveEnvironment, transport: networkTransport, reads: newReadCache(), storedLoginProbeWait: time.Second}
 	s.network = newEnvironmentCache(s.captureNetworkEnvironment, networkEnvironmentTTL)
 	return s
 }

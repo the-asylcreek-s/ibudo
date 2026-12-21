@@ -113,9 +113,8 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let managed = try XCTUnwrap(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
 
+    backUpGeneralPasteboard()
     let clipboard = AppKitTerminalPasteboard()
-    let original = try XCTUnwrap(clipboard.snapshot())
-    defer { XCTAssertTrue(clipboard.restore(original)) }
     let drag = ClipboardTestDrag()
     defer { drag.draggingPasteboard.releaseGlobally() }
     let path = URL(fileURLWithPath: "/viewer/Test File.txt")
@@ -184,9 +183,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     view.frame = try XCTUnwrap(window.contentView?.bounds)
     defer { view.removeFromSuperview() }
 
-    let clipboard = AppKitTerminalPasteboard()
-    let original = try XCTUnwrap(clipboard.snapshot())
-    defer { XCTAssertTrue(clipboard.restore(original)) }
+    backUpGeneralPasteboard()
     let drag = ClipboardTestDrag()
     defer { drag.draggingPasteboard.releaseGlobally() }
     let path = URL(fileURLWithPath: "/viewer/Test.txt")

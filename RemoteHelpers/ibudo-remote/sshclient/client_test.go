@@ -52,7 +52,7 @@ func TestClientAuthenticatesExistingHelperAndReceivesCWD(t *testing.T) {
 		t.Fatal(frame, err)
 	}
 	report := []byte(channel.Configuration() + "\x00bash\x00reporter-1\x000\x00/srv/project\nwith-newline\x00")
-	if err := remotecwd.ReportFromStdin(bytes.NewReader(report), home); err != nil {
+	if err := remotecwd.ReportFromStdinWithin(bytes.NewReader(report), home, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	frame, err = c.NextEvent(ctx)

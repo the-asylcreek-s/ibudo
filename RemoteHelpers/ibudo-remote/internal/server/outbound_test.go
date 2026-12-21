@@ -172,9 +172,10 @@ func TestOutboundSchedulerTimeoutClosesUnsupportedDeadlineWriter(t *testing.T) {
 	if output.closeCalls() != 1 {
 		t.Fatalf("close calls=%d", output.closeCalls())
 	}
+	// close waits for the writer only up to the write timeout, so the release can land after it returns.
 	select {
 	case <-output.writeReturned:
-	default:
+	case <-time.After(5 * time.Second):
 		t.Fatal("blocked write goroutine did not exit")
 	}
 }

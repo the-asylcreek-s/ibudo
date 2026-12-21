@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -163,11 +164,17 @@ func TestTmuxNotificationCoverageEndsWithTheWatch(t *testing.T) {
 				run("kill-server")
 			}
 			awaitTmuxNotification(t, "coverage withdrawn", func() bool { return !terminal.tmuxNotificationCovered.Load() })
+			// The hub is shared by the whole process, so streams of parallel tests show up here too.
 			awaitTmuxNotification(t, "stream forgotten", func() bool {
 				n := &s.tmuxNotifications
 				n.mu.Lock()
 				defer n.mu.Unlock()
-				return len(n.streams) == 0
+				for stream := range n.streams {
+					if filepath.Base(stream.server.Socket) == filepath.Base(socket) {
+						return false
+					}
+				}
+				return true
 			})
 
 			// The shell is back in front, and an OSC it prints reaches the PTY parser.
