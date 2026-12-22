@@ -125,9 +125,11 @@ lint:
 build: generate
     xcodebuild build -project {{project}} -scheme {{scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
 
-# Local Release build retains app_settings personal-team signing and provisioning.
-build-release-app: generate
-    xcodebuild build -project {{project}} -scheme {{scheme}} -configuration Release -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
+# Developer ID signed, notarized and stapled app in .build/release.
+release-app: generate remote-helper-verify-fresh
+    xcodebuild build -project {{project}} -scheme {{scheme}} -configuration Release -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping {{derived_data}}/Build/Products/Release/Ibudo.app/Contents/Resources/remote-helpers
+    ./scripts/release-app.sh {{derived_data}}/Build/Products/Release/Ibudo.app
 
 build-debug-app: generate
     xcodebuild build -project {{project}} -scheme {{debug_scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
@@ -148,27 +150,6 @@ run-debug-app: build-debug-app
     app_executable="$target_build_dir/IbudoDebug.app/Contents/MacOS/IbudoDebug"
     test -x "$app_executable"
     "$app_executable"
-
-copy-app: build-release-app remote-helper-verify-fresh
-    #!/usr/bin/env sh
-    set -eu
-    target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -configuration Release -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
-    full_product_name="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -configuration Release -showBuildSettings | sed -n 's/^[[:space:]]*FULL_PRODUCT_NAME = //p' | head -n 1)"
-    if [ -z "$target_build_dir" ] || [ -z "$full_product_name" ]; then
-      echo "Unable to resolve built app path" >&2
-      exit 1
-    fi
-    case "$full_product_name" in
-      *.app) ;;
-      *)
-        echo "Expected an app bundle, got $full_product_name" >&2
-        exit 1
-        ;;
-    esac
-    app_path="$target_build_dir/$full_product_name"
-    destination="/Applications/$full_product_name"
-    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$app_path/Contents/Resources/remote-helpers"
-    python3 scripts/install-app.py "$app_path" "$destination"
 
 test: generate
     xcodebuild test -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -test-timeouts-enabled YES

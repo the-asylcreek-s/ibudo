@@ -2,24 +2,27 @@
 
 Status: agreed.
 
-Local signing update, 2026-11-17:
+Signing update, 2026-12-22:
 
-- Distribution is blocked until a Developer ID certificate is available.
-- Local Release builds use personal-team Apple Development signing with hardened runtime,
-  retaining the existing entitlements and provisioning profile for data-protection keychain access.
-- Notarization, an ad-hoc variant, a keychain fallback, and signing `ibudo-remote` before
-  computing its checksum are deferred.
-- This update supersedes the ad-hoc signing decisions below for current local builds.
+- `just release-app` builds the distributable app: signed inside-out with Developer ID, hardened
+  runtime and secure timestamps, then notarized, stapled and zipped into `.build/release`.
+- The Developer ID provisioning profile in `signing/` authorizes the keychain access group.
+  SSH credentials saved by the development-signed app stay readable, because both use the same
+  Team ID. Saving and reading credentials was checked in the notarized app.
+- The macOS `ibudo-remote` is signed before its checksum is written to the helper manifest.
+- Install it with `python3 scripts/install-app.py .build/release/Ibudo.app /Applications/Ibudo.app`.
+  There is no separate development-signed install.
+- `.dmg`, auto-update, versioning and a public release workflow remain deferred.
 
 - Ibudo's first package target is a local macOS `.app` bundle.
 - The first package builds only for the host architecture.
 - The `.app` bundle is the first stable distribution checkpoint.
-- `.dmg`, Sparkle, Developer ID signing, notarization, public releases, and auto-update are deferred.
+- `.dmg`, Sparkle, public releases, and auto-update are deferred.
 - Helper binaries are embedded in the app bundle.
 - Local helpers execute from the app bundle.
 - Remote helpers are copied from the app bundle only when SSH bootstrap uploads them to a remote host.
 - Helper lookup uses a manifest, not hardcoded paths.
-- The package is ad-hoc signed inside-out.
+- The package is signed inside-out with Developer ID.
 - Packaging verification must prove real bundle behavior before distribution wrapping is added.
 
 Package scope:
@@ -28,11 +31,11 @@ Package scope:
 | --- | --- |
 | Initial artifact | `Ibudo.app` |
 | Architecture | Host architecture only |
-| Signing | Ad-hoc signing with `codesign --sign -` |
+| Signing | Developer ID |
 | Distribution wrapper | Deferred |
 | Public release | Deferred |
 | Auto-update | Deferred |
-| Notarization | Deferred |
+| Notarization | `just release-app` |
 
 App bundle layout:
 
@@ -89,8 +92,8 @@ Packaging flow:
 5. Set helper permissions to 0755.
 6. Compute helper SHA-256 values.
 7. Generate or validate helper-manifest.json.
-8. Ad-hoc sign nested Mach-O files and helpers.
-9. Ad-hoc sign Ibudo.app.
+8. Sign nested Mach-O files and helpers.
+9. Sign Ibudo.app.
 10. Verify bundle layout, manifest integrity, executable permissions, and codesign.
 ```
 
@@ -120,9 +123,6 @@ Signing rules:
 
 - Sign nested binaries before signing the app bundle.
 - Sign every Mach-O helper in `Contents/Resources`.
-- Use ad-hoc signing for the first local-only package.
-- Keep the signing path close to the future Developer ID flow.
-- Do not require Apple Developer credentials for the first package checkpoint.
 
 Permission rules:
 
@@ -162,8 +162,6 @@ Deferred work:
 
 - `.dmg` creation.
 - Universal binary or per-architecture release matrix.
-- Developer ID signing.
-- Notarization and stapling.
 - Sparkle or other auto-update metadata.
 - Public release workflow.
 - Full SSH upload/install acceptance test against a remote host.
