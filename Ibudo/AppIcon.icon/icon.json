@@ -2,19 +2,19 @@
   "fill-specializations": [
     {
       "value": {
-        "solid": "srgb:0.17255,0.16078,0.17255,1.00000"
+        "solid": "srgb:0.10980,0.10588,0.12549,1.00000"
       }
     },
     {
       "appearance": "dark",
       "value": {
-        "solid": "srgb:0.17255,0.16078,0.17255,1.00000"
+        "solid": "srgb:0.10980,0.10588,0.12549,1.00000"
       }
     }
   ],
   "groups": [
     {
-      "name": "Ground glow",
+      "name": "Marks",
       "opacity": 1,
       "glass": false,
       "specular": false,
@@ -28,8 +28,8 @@
       },
       "layers": [
         {
-          "image-name": "glow.png",
-          "name": "Ground glow",
+          "image-name": "marks.png",
+          "name": "Marks",
           "glass": false,
           "specular": false,
           "opacity-specializations": [
@@ -45,7 +45,7 @@
       ]
     },
     {
-      "name": "Cream poles",
+      "name": "Marks, clear and tinted",
       "opacity": 1,
       "glass": false,
       "specular": false,
@@ -59,15 +59,24 @@
       },
       "layers": [
         {
-          "image-name": "poles.png",
-          "name": "Cream poles",
+          "image-name": "marks-clear.png",
+          "name": "Marks, clear and tinted",
           "glass": false,
-          "specular": false
+          "specular": false,
+          "opacity-specializations": [
+            {
+              "value": 0
+            },
+            {
+              "appearance": "tinted",
+              "value": 1
+            }
+          ]
         }
       ]
     },
     {
-      "name": "Orange cursor",
+      "name": "Letters",
       "opacity": 1,
       "glass": false,
       "specular": false,
@@ -81,8 +90,8 @@
       },
       "layers": [
         {
-          "image-name": "cursor.png",
-          "name": "Orange cursor",
+          "image-name": "letters.png",
+          "name": "Letters",
           "glass": false,
           "specular": false
         }
