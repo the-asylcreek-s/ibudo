@@ -83,6 +83,7 @@ targetTemplates:
           - remote-helpers
           - schemas
           - fonts
+          - Localization
       - path: Ibudo/Assets.xcassets
         buildPhase: resources
       - path: Ibudo/AppIcon.icon
@@ -107,6 +108,7 @@ targetTemplates:
       properties:
         ATSApplicationFontsPath: fonts
         CFBundleDisplayName: "$(PRODUCT_DISPLAY_NAME)"
+        CFBundleName: "$(PRODUCT_DISPLAY_NAME)"
         CFBundleDocumentTypes:
           - CFBundleTypeName: Previewable File
             CFBundleTypeRole: Viewer
@@ -133,6 +135,7 @@ targetTemplates:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         IbudoStorageNamespace: "$(IBUDO_STORAGE_NAMESPACE)"
         LSApplicationCategoryType: public.app-category.developer-tools
+        LSHasLocalizedDisplayName: true
         NSHumanReadableCopyright: ""
         NSPrincipalClass: NSApplication
         # The private half signs each release's feed and DMG. Installed apps trust only this key.
@@ -208,11 +211,14 @@ targets:
   Ibudo:
     templates:
       - app
+    sources:
+      - Ibudo/Localization
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Ibudo/Ibudo.entitlements
         IBUDO_STORAGE_NAMESPACE: Ibudo
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app
+        # Finder only uses the localized name when this one matches the file name.
         PRODUCT_DISPLAY_NAME: Ibudo
         PRODUCT_NAME: Ibudo
       configs:
@@ -228,7 +234,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Ibudo/IbudoDebug.entitlements
         IBUDO_STORAGE_NAMESPACE: IbudoDebug
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.debug
-        PRODUCT_DISPLAY_NAME: Ibudo Debug
+        PRODUCT_DISPLAY_NAME: ibùdó Debug
         PRODUCT_NAME: IbudoDebug
   IbudoCore:
     type: library.static

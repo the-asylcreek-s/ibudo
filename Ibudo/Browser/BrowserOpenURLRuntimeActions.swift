@@ -438,7 +438,7 @@ struct BrowserOpenURLRuntimeActions {
     case .unsafeScheme:
       return "This URL scheme is blocked."
     case .internalScheme:
-      return "Internal Ibudo URLs are blocked."
+      return "Internal ibùdó URLs are blocked."
     case .unsupportedScheme:
       return "This URL scheme is not supported."
     case .malformed:

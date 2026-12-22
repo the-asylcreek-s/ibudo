@@ -463,7 +463,7 @@ extension GitHubWorkflowCoordinator {
 
   static func terminationUnavailable() -> ActionUnavailable {
     ActionUnavailable(
-      reason: "GitHub actions are unavailable while Ibudo is terminating.",
+      reason: "GitHub actions are unavailable while ibùdó is terminating.",
       diagnosticCode: "github_terminating")
   }
 

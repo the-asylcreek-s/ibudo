@@ -4,7 +4,7 @@ import AppKit
 public enum ApplicationQuitConfirmation {
   public static func confirm() -> Bool {
     let alert = NSAlert()
-    alert.messageText = "Quit Ibudo?"
+    alert.messageText = "Quit ibùdó?"
     alert.informativeText =
       "Terminal sessions are still open. Quitting may interrupt running commands."
     alert.alertStyle = .warning

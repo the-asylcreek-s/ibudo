@@ -100,7 +100,7 @@ private struct SystemServerLoginService: ServerLoginService {
     }
     guard Self.hasTeamSignature(bundle) else {
       service = nil
-      unavailableReason = "Start at login requires a signed build of Ibudo."
+      unavailableReason = "Start at login requires a signed build of ibùdó."
       return
     }
     service = SMAppService.agent(plistName: plistName)

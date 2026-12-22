@@ -48,7 +48,7 @@ public struct LocalServerStartupScreen: View {
           .resizable()
           .frame(width: 64, height: 64)
           .accessibilityHidden(true)
-        Text("Ibudo")
+        Text("ibùdó")
           .font(IbudoTheme.swiftUIFont(size: 22, weight: .semibold))
         switch phase {
         case .starting:
@@ -62,7 +62,7 @@ public struct LocalServerStartupScreen: View {
           Button(action: retry) { Text("Retry").font(IbudoTheme.swiftUIFont(size: 13)) }
             .keyboardShortcut(.defaultAction)
         case .outdated:
-          Text("Ibudo was updated since the local server started.")
+          Text("ibùdó was updated since the local server started.")
           detail(restartConsequence)
           HStack(spacing: 12) {
             // Return keeps the running shells; ending them takes a deliberate click.
@@ -71,16 +71,16 @@ public struct LocalServerStartupScreen: View {
             Button(action: restart) { Text("Restart Server").font(IbudoTheme.swiftUIFont(size: 13)) }
           }
         case .sessionRestartRequired:
-          Text("This version of Ibudo needs a server restart.")
+          Text("This version of ibùdó needs a server restart.")
           detail(restartConsequence)
           Button(action: restart) { Text("Restart Server").font(IbudoTheme.swiftUIFont(size: 13)) }
         case .incompatible:
-          Text("The local server is from another version of Ibudo and can't be used.")
+          Text("The local server is from another version of ibùdó and can't be used.")
           detail(restartConsequence)
           Button(action: restart) { Text("Restart Server").font(IbudoTheme.swiftUIFont(size: 13)) }
         case .ownedByAnotherCopy:
-          Text("This copy of Ibudo can't use the running local server.")
-          detail("It was probably started by another copy of Ibudo.")
+          Text("This copy of ibùdó can't use the running local server.")
+          detail("It was probably started by another copy of ibùdó.")
           detail(restartConsequence)
           Button(action: restart) { Text("Restart Server").font(IbudoTheme.swiftUIFont(size: 13)) }
         }

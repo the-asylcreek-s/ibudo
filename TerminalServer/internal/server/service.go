@@ -22,9 +22,9 @@ import (
 // sets it; it is empty in development builds, which never call a running server outdated.
 var buildID string
 
-var errStorageUpgradeRequired = errors.New("storage_upgrade_required: restart the local server from Ibudo to upgrade storage")
+var errStorageUpgradeRequired = errors.New("storage_upgrade_required: restart the local server from ibùdó to upgrade storage")
 
-var errIncompatible = errors.New("incompatible local server; restart it to use this version of Ibudo")
+var errIncompatible = errors.New("incompatible local server; restart it to use this version of ibùdó")
 
 // greet returns the hello of whatever server answers on path, compatible or not.
 func greet(path string) (event, error) {

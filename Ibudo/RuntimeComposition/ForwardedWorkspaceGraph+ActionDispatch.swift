@@ -82,7 +82,7 @@ extension ForwardedWorkspaceGraph {
     let methods = CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)
     guard methods.isSubset(of: handshake.info.methods) else {
       return ActionUnavailable(
-        reason: "Update Ibudo on the remote server.",
+        reason: "Update ibùdó on the remote server.",
         diagnosticCode: "remote_workspace_update_required")
     }
     return files.actionRefusal(id) ?? panels.actionRefusal(id)

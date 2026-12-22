@@ -5,7 +5,7 @@ local uv = vim.uv or vim.loop
 local count, failed = 0, nil
 
 local function fail(message)
-  vim.notify("Ibudo: " .. message, vim.log.levels.ERROR)
+  vim.notify("ibùdó: " .. message, vim.log.levels.ERROR)
 end
 
 -- Returns true, or false and Ibudo's error code. A live Ibudo channel replaces one that closed.
@@ -14,7 +14,7 @@ local function request(method, payload)
   local chan = vim.g.ibudo_channel
   if not live(chan) then chan = nil; for c in pairs(_G.__ibudo_channels or {}) do if live(c) then chan = c; break end end end
   vim.g.ibudo_channel = chan
-  if not chan then return false, "Ibudo is not attached to this Neovim" end
+  if not chan then return false, "ibùdó is not attached to this Neovim" end
   local ok, err = pcall(vim.rpcrequest, chan, method, payload)
   return ok, not ok and tostring(err) or nil
 end
@@ -26,7 +26,7 @@ local function send(payload)
 end
 
 local function prompt(payload)
-  vim.ui.input({ prompt = "Ibudo comment: ", default = payload.comment_text }, function(text)
+  vim.ui.input({ prompt = "ibùdó comment: ", default = payload.comment_text }, function(text)
     if not text or not text:find("%S") then return end
     payload.comment_text = text
     if #text <= 8192 then return send(payload) end

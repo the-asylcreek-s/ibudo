@@ -135,7 +135,7 @@ public struct NvimActionHandlers: Sendable {
       ),
       ActionDescriptor(
         id: "tool.nvim.open_file_in_ibudo",
-        title: "Open File in Ibudo",
+        title: "Open File in ibùdó",
         category: .filePreview,
         context: .terminalPane,
         payloadSchema: ActionPayloadSchema(fields: [

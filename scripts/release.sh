@@ -137,7 +137,7 @@ release_feed() {
   mkdir "$folder"
   cp "$DMG" "$folder/Ibudo.dmg"
   # Shown in the update window.
-  echo "Includes server $(version "$SERVER"). If yours is older, Ibudo then offers to restart it, which ends the shells in open terminals." > "$folder/Ibudo.md"
+  echo "Includes server $(version "$SERVER"). If yours is older, ibùdó then offers to restart it, which ends the shells in open terminals." > "$folder/Ibudo.md"
   "$tools/generate_appcast" "${key[@]}" --embed-release-notes --maximum-deltas 0 \
     --download-url-prefix "https://github.com/the-asylcreek-s/ibudo/releases/download/v$(version "$APP")/" \
     "$folder" <<< "${UPDATE_KEY:-}" 2>&1 | tee "$folder/log"

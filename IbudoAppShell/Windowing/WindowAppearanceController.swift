@@ -17,7 +17,7 @@ public struct WindowAppearancePlan: Equatable {
   public let titlebarTabChrome: WindowTitlebarTabChrome
 
   public static let `default` = WindowAppearancePlan(
-    title: "Ibudo",
+    title: "ibùdó",
     isOpaque: false,
     backgroundColor: .clear,
     prefersLiquidGlass: true,

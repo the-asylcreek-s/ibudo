@@ -71,13 +71,13 @@ public struct ServerSessionService: Sendable {
   public static func forwardedUnavailableReason(for error: Error, serverName: String) -> String {
     switch error {
     case ServerServiceError.unsupported, ServerServiceError.remote("unsupported_method", _):
-      return "Update Ibudo on \(serverName)."
+      return "Update ibùdó on \(serverName)."
     case ServerServiceError.staleIdentity:
       return "The connection to \(serverName) changed."
     case ServerServiceError.remote("storage_bootstrap_required", _):
-      return "Open Ibudo on \(serverName) to prepare its workspace storage."
+      return "Open ibùdó on \(serverName) to prepare its workspace storage."
     case ForwardedLayoutError.ownerResetPending:
-      return "Open Ibudo on \(serverName) to finish resetting its workspace layout."
+      return "Open ibùdó on \(serverName) to finish resetting its workspace layout."
     default:
       return "Could not read the workspace layout on \(serverName)."
     }

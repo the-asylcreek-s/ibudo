@@ -32,7 +32,7 @@ struct UploadPickerServer {
 
   var endpoint: CopyPickerEndpoint { .server(identity.serverID) }
 
-  private static let updateRequired = "Update Ibudo on this server to copy files."
+  private static let updateRequired = "Update ibùdó on this server to copy files."
 
   private var supportsBrowsing: Bool { Self.browseMethods.isSubset(of: methods) }
   private var supportsReading: Bool { supportsBrowsing && methods.contains("files.read") }

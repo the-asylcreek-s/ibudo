@@ -28,6 +28,8 @@ Release update, 2026-12-22:
 - The app is published as a signed and notarized `Ibudo.dmg`, made with `hdiutil` so that no third-party packager
   runs beside the signing key. `scripts/dmg-window.DS_Store` holds the size of its Finder window and the icon
   positions. The server stays a zip, because only the workflow uses it.
+- People see the name `ibùdó`. Files, bundles and storage paths stay `Ibudo`, and Finder shows the accented name
+  through `Ibudo/Localization/en.lproj/InfoPlist.strings`.
 - `just release-app` is the local fallback. It signs its own server, so installing that app asks for a restart.
 
 Update feed, 2026-12-22:

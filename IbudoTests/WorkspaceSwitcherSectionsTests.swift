@@ -86,7 +86,7 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
     let model = model(
       remotes: [
         section("mini", status: .offline, workspaces: ["base", "api"]),
-        section("book", status: .unavailable(reason: "Update Ibudo on book"), workspaces: ["base"]),
+        section("book", status: .unavailable(reason: "Update ibùdó on book"), workspaces: ["base"]),
         section("studio", status: .connecting, workspaces: ["base"]),
         section("air", status: .loading, workspaces: ["base"]),
         section("other", workspaces: ["base"]),
@@ -108,7 +108,7 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
       ])
     XCTAssertFalse(model.canCreateOnSelectedServer)
     XCTAssertEqual(model.closedButtonAccessibilityTitle, "2 api, mini, Offline")
-    XCTAssertEqual(model.remotes[1].accessibilityTitle, "book, Update Ibudo on book")
+    XCTAssertEqual(model.remotes[1].accessibilityTitle, "book, Update ibùdó on book")
   }
 
   func testConfirmingRemoteDeleteAfterServerGoesOfflineReportsRefusalAndClosesSheet() throws {

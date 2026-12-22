@@ -6962,7 +6962,7 @@
                         },
                         {
                           "const" : "tool.nvim.open_file_in_ibudo",
-                          "description" : "Open File in Ibudo"
+                          "description" : "Open File in ibùdó"
                         },
                         {
                           "const" : "tool.remote.nvim.open",
@@ -7111,7 +7111,7 @@
                 }
               ]
             },
-            "description" : "Map a shortcut to an action, [action, payload], or null to disable it. Name a leader prefix with {\"group\": \"name\"}. Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by Ibudo.",
+            "description" : "Map a shortcut to an action, [action, payload], or null to disable it. Name a leader prefix with {\"group\": \"name\"}. Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by ibùdó.",
             "propertyNames" : {
               "minLength" : 1
             },
@@ -7147,7 +7147,7 @@
       "type" : "array"
     }
   },
-  "description" : "The complete keymap. Groups contain a context and shortcut bindings. Ibudo validates shortcut syntax, conflicts, and action availability when applying bindings.",
+  "description" : "The complete keymap. Groups contain a context and shortcut bindings. ibùdó validates shortcut syntax, conflicts, and action availability when applying bindings.",
   "oneOf" : [
     {
       "$ref" : "#/definitions/groups"
@@ -7155,7 +7155,7 @@
     {
       "properties" : {
         "$schema" : {
-          "description" : "Schema location for your editor. Ibudo does not fetch this resource.",
+          "description" : "Schema location for your editor. ibùdó does not fetch this resource.",
           "type" : "string"
         },
         "keymap" : {
@@ -7168,5 +7168,5 @@
       "type" : "object"
     }
   ],
-  "title" : "Ibudo keymap"
+  "title" : "ibùdó keymap"
 }

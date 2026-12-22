@@ -13,32 +13,32 @@
 	<key>LSBackgroundOnly</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to control other apps. Ibudo does not control them itself.</string>
+	<string>A program running in an ibùdó terminal wants to control other apps. ibùdó does not control them itself.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to record your system's audio. Ibudo does not record audio itself.</string>
+	<string>A program running in an ibùdó terminal wants to record your system's audio. ibùdó does not record audio itself.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to use Bluetooth. Ibudo does not use Bluetooth itself.</string>
+	<string>A program running in an ibùdó terminal wants to use Bluetooth. ibùdó does not use Bluetooth itself.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to read and change your calendars. Ibudo does not read them itself.</string>
+	<string>A program running in an ibùdó terminal wants to read and change your calendars. ibùdó does not read them itself.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to use your calendars. Ibudo does not read them itself.</string>
+	<string>A program running in an ibùdó terminal wants to use your calendars. ibùdó does not read them itself.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to add events to your calendars. Ibudo does not add events itself.</string>
+	<string>A program running in an ibùdó terminal wants to add events to your calendars. ibùdó does not add events itself.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to use your camera. Ibudo does not use the camera itself.</string>
+	<string>A program running in an ibùdó terminal wants to use your camera. ibùdó does not use the camera itself.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to use your contacts. Ibudo does not read them itself.</string>
+	<string>A program running in an ibùdó terminal wants to use your contacts. ibùdó does not read them itself.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Ibudo and the programs in its terminals use this to connect to devices on your local network.</string>
+	<string>ibùdó and the programs in its terminals use this to connect to devices on your local network.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to know your location. Ibudo does not use your location itself.</string>
+	<string>A program running in an ibùdó terminal wants to know your location. ibùdó does not use your location itself.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to use your microphone. Ibudo does not record audio itself.</string>
+	<string>A program running in an ibùdó terminal wants to use your microphone. ibùdó does not record audio itself.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to use your photo library. Ibudo does not read your photos itself.</string>
+	<string>A program running in an ibùdó terminal wants to use your photo library. ibùdó does not read your photos itself.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to read and change your reminders. Ibudo does not read them itself.</string>
+	<string>A program running in an ibùdó terminal wants to read and change your reminders. ibùdó does not read them itself.</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>A program running in an Ibudo terminal wants to use your reminders. Ibudo does not read them itself.</string>
+	<string>A program running in an ibùdó terminal wants to use your reminders. ibùdó does not read them itself.</string>
 </dict>
 </plist>

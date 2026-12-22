@@ -123,7 +123,7 @@ struct SSHConnectionDetailsView: View {
     case .stopped(.connectionFailed):
       "SSH could not start. Review the connection settings and terminal output."
     case .stopped(.connectionLost):
-      "The Ibudo server restarted and this SSH session ended."
+      "The ibùdó server restarted and this SSH session ended."
     case .stopped(.connectionEnded):
       "This SSH connection has ended."
     case .stopped:

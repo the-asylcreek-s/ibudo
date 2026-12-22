@@ -108,7 +108,7 @@ struct SettingsFieldView: View {
     }
   }
 
-  private var unsetCaption: String { "Ghostty/default; shown value is the Ibudo fallback" }
+  private var unsetCaption: String { "Ghostty/default; shown value is the ibùdó fallback" }
 
   private var rowHelp: String {
     switch setting {

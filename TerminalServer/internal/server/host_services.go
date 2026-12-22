@@ -258,9 +258,9 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		case string(storage.ErrBusy):
 			message = "Another process is using workspace storage. Retry when it is available."
 		case string(storage.ErrSchemaTooOld):
-			message = "Open the previous version of Ibudo once to upgrade this database."
+			message = "Open the previous version of ibùdó once to upgrade this database."
 		case string(storage.ErrSchemaTooNew):
-			message = "This database is from a newer version of Ibudo. Update Ibudo to open it."
+			message = "This database is from a newer version of ibùdó. Update ibùdó to open it."
 		}
 		response.Error = &hostapi.Error{Code: code, Message: message}
 		return response
