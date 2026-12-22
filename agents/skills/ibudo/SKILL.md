@@ -25,11 +25,11 @@ Global flags work before or after any subcommand: `--json`, `--namespace IbudoDe
 
 ## Find and read panes (local, SSH, and remote Macs)
 
-Start with `panes` whenever the user refers to a tab or pane by name (including SSH profile names like `mega-prod` whose live terminal title may differ):
+Start with `panes` whenever the user refers to a tab or pane by name (including SSH profile names like `prod-box` whose live terminal title may differ):
 
 ```sh
 scripts/ibudo.py panes                         # all saved panes joined with live terminals
-scripts/ibudo.py panes --filter mega-prod      # filter by profile, label, title, workspace, or ID
+scripts/ibudo.py panes --filter prod-box       # filter by profile, label, title, workspace, or ID
 scripts/ibudo.py panes --live-only             # only panes with running terminals
 scripts/ibudo.py read <pane-or-terminal-id>    # read-only plain screen text, pwd, title, atPrompt
 scripts/ibudo.py read <id> --lines 200         # last 200 lines as plain text, including scrollback
@@ -71,7 +71,7 @@ scripts/ibudo.py ports                         # TCP listeners + process command
 scripts/ibudo.py activity --limit 20           # Ibudo activity log
 scripts/ibudo.py service server.info           # host metadata + advertised methods
 scripts/ibudo.py service ssh.profiles.list     # saved SSH profiles
-scripts/ibudo.py service files.list '{"root":"/Users/asyl","path":"/Users/asyl"}'
+scripts/ibudo.py service files.list '{"root":"/path/to/project","path":"/path/to/project"}'
 ```
 
 Managed SSH sessions belong to the server, one per pane, and every app viewing the pane shows the same session. To recover a pane whose session is down, read its `resource.generation` from `ssh.connections.list`, then reconnect it (see `references/protocol.md` for the rules):
