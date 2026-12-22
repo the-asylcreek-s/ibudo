@@ -82,10 +82,12 @@ package_app() {
   mkdir "$folder"
   ditto "$APP" "$folder/Ibudo.app"
   ln -s /Applications "$folder/Applications"
-  # The Finder window: its size, and where the two icons sit.
+  # The Finder window, made by design/build-dmg-window.sh. It finds the background by this path and volume name.
+  mkdir "$folder/.background"
+  cp "$ROOT/scripts/dmg-window.png" "$folder/.background/window.png"
   cp "$ROOT/scripts/dmg-window.DS_Store" "$folder/.DS_Store"
   # The format Sparkle recommends for quick updates.
-  hdiutil create -volname Ibudo -srcfolder "$folder" -fs APFS -format ULFO "$DMG"
+  hdiutil create -volname "ibùdó" -srcfolder "$folder" -fs APFS -format ULFO "$DMG"
   rm -rf "$folder"
   /usr/bin/codesign --timestamp --sign "$IDENTITY" "$DMG"
   notarize "$DMG" -t open --context context:primary-signature
