@@ -128,7 +128,8 @@ func TestSSHHelperRecoversFromRepeatedExitsAfterReady(t *testing.T) {
 		if cycle > 0 {
 			// pkill -f "ibudo-remote serve" takes down every helper at once.
 			for _, process := range []*sshHelperProcess{<-primaries, <-filesystems} {
-				if err := process.command.Process.Signal(syscall.SIGTERM); err != nil {
+				// Losing one helper makes the server stop the other, so it can already be gone.
+				if err := process.command.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
 					t.Fatal(err)
 				}
 			}
