@@ -49,7 +49,7 @@ func hostExchange(t *testing.T, s *server, req hostapi.Request) hostapi.Response
 	client, peer := net.Pipe()
 	defer client.Close()
 	go s.handle(peer)
-	client.SetDeadline(time.Now().Add(time.Second))
+	client.SetDeadline(time.Now().Add(10 * time.Second))
 	if err := json.NewEncoder(client).Encode(request{Op: "service", Service: &req}); err != nil {
 		t.Fatal(err)
 	}

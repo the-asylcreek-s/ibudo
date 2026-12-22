@@ -473,7 +473,7 @@ func TestSSHLinkOpenWorksAfterPaneRename(t *testing.T) {
 	t.Parallel()
 	f := newLinkFixture(t)
 	helper, session := sshLinkHelper(t, f.root)
-	h, profile := sshConnectHost(t)
+	h, profile := sshConnectHostThrough(t, "/bin/sleep 60") // stays up while the link opens
 	pinSessionIDs(t, h, "N1", "N2")
 	if _, code := runCommand(h, "connect", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
 		t.Fatal(code)

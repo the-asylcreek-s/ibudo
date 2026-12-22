@@ -16,11 +16,16 @@ import (
 )
 
 // sshConnectHost is a session host with an owner and one saved profile that
-// connects through a local proxy, so no remote host is used.
+// connects through a local proxy, so no remote host is used. The connection ends
+// by itself after a moment: ssh adds its own exec, and sh refuses "exec exec".
 func sshConnectHost(t *testing.T) (*hostServices, sshprofile.Profile) {
 	t.Helper()
+	return sshConnectHostThrough(t, "exec /bin/sleep 60")
+}
+
+func sshConnectHostThrough(t *testing.T, proxy string) (*hostServices, sshprofile.Profile) {
+	t.Helper()
 	h := paneCreateHost(t, true)
-	proxy := "exec /bin/sleep 60"
 	draft := sshprofile.Draft{DisplayName: "owned connection", Address: "example.invalid", Options: sshprofile.Options{ProxyCommand: &proxy}}
 	payload, _ := json.Marshal(sshprofile.Mutation{Draft: &draft})
 	result, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create", payload)
