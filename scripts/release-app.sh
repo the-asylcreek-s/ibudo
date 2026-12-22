@@ -43,7 +43,7 @@ rm -rf "$SERVER/Contents/Resources/remote-helpers"
 ditto "$HELPERS" "$SERVER/Contents/Resources/remote-helpers"
 
 sign "$SERVER/Contents/Resources/host-tool-helper" "$SERVER/Contents/Frameworks/"*.dylib
-sign "$SERVER"
+sign --entitlements "$ROOT/TerminalServer/TerminalServer.entitlements" "$SERVER"
 
 # Xcode embeds the profile and expands the entitlements when it signs; codesign does neither.
 cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
