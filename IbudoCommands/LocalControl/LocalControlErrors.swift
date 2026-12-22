@@ -42,9 +42,9 @@ public enum LocalControlErrorCode: String, Codable, Equatable, Sendable {
     case .unsupportedSource:
       return "The request source is unsupported."
     case .appUnavailable:
-      return "No compatible Ibudo app endpoint is available."
+      return "No compatible ibùdó app endpoint is available."
     case .controlUnavailable:
-      return "The Ibudo local control endpoint is unavailable."
+      return "The ibùdó local control endpoint is unavailable."
     case .staleRequest:
       return "The request context is stale."
     case .targetNotFound:

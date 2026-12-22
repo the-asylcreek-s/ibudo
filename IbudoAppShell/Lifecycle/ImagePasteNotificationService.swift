@@ -169,7 +169,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     await notifyWorkspaceActionFailure(
       title: "Workspace layout stopped updating",
       category: Self.sessionLayoutUnsavedCategory,
-      message: "Ibudo lost its link to the terminal server. Relaunch Ibudo to continue.",
+      message: "ibùdó lost its link to the terminal server. Relaunch ibùdó to continue.",
       isStillShown: { true })
   }
 

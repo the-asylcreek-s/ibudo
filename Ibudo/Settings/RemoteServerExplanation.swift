@@ -62,22 +62,22 @@ struct RemoteServerExplanation: Error {
         )
       case "server_not_running":
         (
-          "Ibudo is not running on the other Mac.",
+          "ibùdó is not running on the other Mac.",
           "Log in on \(remoteName ?? "the other Mac") if you enabled server startup at login. "
-            + "Otherwise, open Ibudo there, then retry."
+            + "Otherwise, open ibùdó there, then retry."
         )
       case ServerWireVersionMismatch.viewerLower.rawValue:
         (
-          viewerName.map { "Update Ibudo on \($0) (this Mac)." } ?? "Update Ibudo on this Mac.",
+          viewerName.map { "Update ibùdó on \($0) (this Mac)." } ?? "Update ibùdó on this Mac.",
           "Then retry."
         )
       case ServerWireVersionMismatch.remoteLower.rawValue:
-        ("Update Ibudo on \(remoteName ?? "the other Mac").", "Then retry.")
+        ("Update ibùdó on \(remoteName ?? "the other Mac").", "Then retry.")
       case "version_mismatch":
-        ("The Macs use different protocol versions. Update Ibudo on the older Mac.", "Then retry.")
+        ("The Macs use different protocol versions. Update ibùdó on the older Mac.", "Then retry.")
       case "identity_mismatch":
         (
-          "A different Ibudo installation answered.",
+          "A different ibùdó installation answered.",
           "If you intended to connect to it, remove the server and add it again."
         )
       case "duplicate_server":
@@ -90,12 +90,12 @@ struct RemoteServerExplanation: Error {
       case "registry_unavailable":
         (
           "The server list is unavailable.",
-          "Try again. If the problem persists, restart Ibudo on this Mac."
+          "Try again. If the problem persists, restart ibùdó on this Mac."
         )
       case "local_owner_required":
         (
           "This window cannot change the server list.",
-          "Open Ibudo directly on this Mac and try again."
+          "Open ibùdó directly on this Mac and try again."
         )
       default:
         ("The server request could not be completed.", "Try again from Servers in Settings.")

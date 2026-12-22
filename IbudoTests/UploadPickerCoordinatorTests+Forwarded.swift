@@ -149,7 +149,7 @@ extension UploadPickerCoordinatorTests {
     let bytes = hostBytes
     XCTAssertEqual(
       model.endpoints.disabledReason(for: .server("other"), asSource: false),
-      "Update Ibudo on this server to copy files.")
+      "Update ibùdó on this server to copy files.")
     try bytes.write(to: file)
     addTeardownBlock { try FileManager.default.removeItem(at: file) }
     model.source.navigate(folder.path)

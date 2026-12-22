@@ -120,8 +120,8 @@ struct ServersSettingsView: View {
       isOn: Binding(get: { enabled }, set: { loginStartup?.setEnabled($0) })
     ) {
       VStack(alignment: .leading, spacing: 3) {
-        Text("Start Ibudo server at login")
-        Text("Other Macs can connect after you log in, even when Ibudo is closed.")
+        Text("Start ibùdó server at login")
+        Text("Other Macs can connect after you log in, even when ibùdó is closed.")
           .foregroundStyle(IbudoTheme.secondaryText)
       }
     }
@@ -140,8 +140,8 @@ struct ServersSettingsView: View {
         VStack(alignment: .leading, spacing: 3) {
           Text("Waiting for approval").foregroundStyle(IbudoTheme.warning)
           Text(
-            "macOS needs your approval before Ibudo can run in the background. "
-              + "Turn on Ibudo in System Settings → General → Login Items & Extensions."
+            "macOS needs your approval before ibùdó can run in the background. "
+              + "Turn on ibùdó in System Settings → General → Login Items & Extensions."
           )
           .foregroundStyle(IbudoTheme.secondaryText)
         }

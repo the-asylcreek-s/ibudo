@@ -118,7 +118,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     runtime.apply(
       try listing(savedID, owner: old, socket: "/fixture/rotated.sock"), identity: viewer.identity)
     let blocked = WorkspaceSwitcherSection.Status.unavailable(
-      reason: "Open Ibudo on Mini to prepare its workspace storage.")
+      reason: "Open ibùdó on Mini to prepare its workspace storage.")
     try await waitUntil { runtime.workspaceSections.first?.status == blocked }
     XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
     try await runtime.retry(serverID: remoteID)
@@ -206,7 +206,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       ActionRequest(id: "ssh.connect_profile", payload: ["profile_id": .string(UUID().uuidString)]),
       context: remote.actionContext())
     XCTAssertEqual(ssh, .unavailable(.init(
-      reason: "Update Ibudo on the remote server.", diagnosticCode: "remote_workspace_update_required")))
+      reason: "Update ibùdó on the remote server.", diagnosticCode: "remote_workspace_update_required")))
     XCTAssertEqual(local.workspaceTabStore.selectedTab?.sidebarState, localSidebarBefore)
     XCTAssertEqual(
       remote.workspaceStore.selectedTabStore.selectedTab?.sidebarState, remoteSidebarBefore)
@@ -787,14 +787,14 @@ final class RemoteServersRuntimeTests: XCTestCase {
       error: ServerServiceError.remoteWithPhase(
         code: "viewer_version_lower", message: "", phase: "checkVersion"),
       viewerName: "viewer", remoteName: "Mini")
-    XCTAssertEqual(addFailure.message, "Update Ibudo on viewer (this Mac).")
+    XCTAssertEqual(addFailure.message, "Update ibùdó on viewer (this Mac).")
     XCTAssertEqual(addFailure.phase, .checkVersion)
     XCTAssertEqual(
       RemoteServerExplanation(code: "remote_version_lower", remoteName: "Mini").message,
-      "Update Ibudo on Mini.")
+      "Update ibùdó on Mini.")
     XCTAssertEqual(
       RemoteServerExplanation(code: "version_mismatch").message,
-      "The Macs use different protocol versions. Update Ibudo on the older Mac.")
+      "The Macs use different protocol versions. Update ibùdó on the older Mac.")
 
     runtime.apply(try listing(id, owner: owner), identity: viewer)
     let blocked = WorkspaceSwitcherSection.Status.unavailable(reason: addFailure.message)

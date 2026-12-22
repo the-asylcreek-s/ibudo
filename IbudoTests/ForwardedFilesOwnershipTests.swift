@@ -439,7 +439,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(model.target.endpoint, .server(graph.serverID))
     XCTAssertEqual(
       model.endpoints[.server(graph.serverID)]?.disabledReason,
-      "Update Ibudo on this server to copy files.")
+      "Update ibùdó on this server to copy files.")
     XCTAssertFalse(model.canUpload)
     await coordinator.shutdown()
 

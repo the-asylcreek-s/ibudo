@@ -471,7 +471,7 @@ final class LocalServerTerminalSession {
       }
       guard let hostConfiguration = controller?.resolvedHostConfiguration else {
         client.stop()
-        onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild Ibudo.")
+        onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild ibùdó.")
         return
       }
       detachedProbe?.cancel()
@@ -818,7 +818,7 @@ final class LocalServerTerminalSession {
         return
       }
       // Keep transport failures separate from real child exit.
-      feed(Data("\r\n[Ibudo server: \(event["message"] as? String ?? "request failed")]\r\n".utf8))
+      feed(Data("\r\n[ibùdó server: \(event["message"] as? String ?? "request failed")]\r\n".utf8))
       return
     }
     let wasFollowing = presentationGrid != nil

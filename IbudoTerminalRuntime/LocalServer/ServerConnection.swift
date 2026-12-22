@@ -5,7 +5,7 @@ import IbudoServices
 public enum ForwardedTerminalError: LocalizedError, Equatable, Sendable {
   case updateRequired
 
-  public var errorDescription: String? { "Update Ibudo on the remote server." }
+  public var errorDescription: String? { "Update ibùdó on the remote server." }
 }
 
 /// The endpoint a terminal session uses for its entire lifetime.

@@ -57,7 +57,7 @@ struct TerminalConfigRuntimeBridge {
       severity: .warning,
       status: .succeeded,
       summary:
-        "Ghostty config has \(warnings.count) problem\(warnings.count == 1 ? "" : "s"); Ibudo skipped those lines",
+        "Ghostty config has \(warnings.count) problem\(warnings.count == 1 ? "" : "s"); ibùdó skipped those lines",
       message: message.joined(separator: "\n"),
       diagnosticCode: "terminal_config_import_warning",
       recovery: .degraded,

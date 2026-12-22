@@ -9,7 +9,7 @@ public enum ActivityDiagnosticsReportFormatter {
   }
 
   public static func format(_ report: ActivityDiagnosticsSnapshot) -> String {
-    (["Ibudo diagnostics", "Captured: \(timestamp(report.capturedAt))"]
+    (["ibùdó diagnostics", "Captured: \(timestamp(report.capturedAt))"]
       + sections(report).map {
         "\n\($0.title)\n\($0.lines.joined(separator: "\n"))"
       }).joined(separator: "\n")

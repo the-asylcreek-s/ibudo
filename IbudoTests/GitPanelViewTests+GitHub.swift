@@ -462,7 +462,7 @@ extension GitPanelViewTests {
   }
 
   func testRefusedCreateDispatchHasAnInlineReason() {
-    let reason = "GitHub actions are unavailable while Ibudo is terminating."
+    let reason = "GitHub actions are unavailable while ibùdó is terminating."
     XCTAssertEqual(
       GitPanelPullRequestModel.createFailureMessage(
         .unavailable(ActionUnavailable(reason: reason, diagnosticCode: "github_terminating"))),

@@ -111,8 +111,8 @@ extension IbudoRuntime {
           eventType: confirmed ? "app.quit.confirmed" : "app.quit.cancelled",
           summary: confirmed ? "Quit confirmed" : "Quit cancelled",
           message: confirmed
-            ? "Terminal sessions may be interrupted when Ibudo quits."
-            : "Ibudo and its terminal sessions stayed open.",
+            ? "Terminal sessions may be interrupted when ibùdó quits."
+            : "ibùdó and its terminal sessions stayed open.",
           traceContext: span.context)
         guard confirmed else {
           span.cancel(attributes: ["outcome": .string("cancelled")])
@@ -124,7 +124,7 @@ extension IbudoRuntime {
       guard await gitHubTermination.value else {
         recordQuitActivity(
           eventType: "app.quit.blocked", summary: "Quit blocked",
-          message: "Ibudo stayed open because GitHub operations could not be shut down safely.",
+          message: "ibùdó stayed open because GitHub operations could not be shut down safely.",
           blocked: true, traceContext: span.context)
         span.finish(status: .failed, attributes: [
           "outcome": .string("blocked"), "shutdown_stage": .string("github"),

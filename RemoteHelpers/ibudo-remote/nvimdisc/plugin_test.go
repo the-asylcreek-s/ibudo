@@ -37,7 +37,7 @@ func TestBundledPluginCommands(t *testing.T) {
 
 	// Before Ibudo attaches there is no channel: the comment is refused and kept for a retry.
 	e.type_(t, ":1,2IbudoComment\rfirst note\r")
-	awaitMessage("Ibudo is not attached to this Neovim")
+	awaitMessage("ibùdó is not attached to this Neovim")
 
 	s, d := attached(t)
 	forwarded := make(chan remotetool.Request, 4)

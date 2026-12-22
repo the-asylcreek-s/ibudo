@@ -284,7 +284,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
           transport, hostDefaults: hostDefaults, methods: methods, liveLayout: liveLayout)
         XCTFail("Expected missing capability to block loading")
       } catch {
-        XCTAssertEqual(reason(error), "Update Ibudo on mini.")
+        XCTAssertEqual(reason(error), "Update ibùdó on mini.")
       }
     }
     do {
@@ -294,8 +294,8 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       XCTAssertEqual(reason(error), "The connection to mini changed.")
     }
     for expected in [
-      "Open Ibudo on mini to prepare its workspace storage.",
-      "Open Ibudo on mini to finish resetting its workspace layout.",
+      "Open ibùdó on mini to prepare its workspace storage.",
+      "Open ibùdó on mini to finish resetting its workspace layout.",
     ] {
       do {
         _ = try await load(transport)

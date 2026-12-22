@@ -26,8 +26,11 @@ Release update, 2026-12-22:
 - The signing key and the notarization key are secrets of the `release` environment, which only `main` and
   the release tags can use. They are loaded after the build, so build scripts never run beside them.
 - The app is published as a signed and notarized `Ibudo.dmg`, made with `hdiutil` so that no third-party packager
-  runs beside the signing key. `scripts/dmg-window.DS_Store` holds the size of its Finder window and the icon
-  positions. The server stays a zip, because only the workflow uses it.
+  runs beside the signing key. `scripts/dmg-window.DS_Store` holds the size of its Finder window, the icon
+  positions and the link to its background, `scripts/dmg-window.png`, an animated PNG that plays once. Both come
+  from `design/build-dmg-window.sh`. The server stays a zip, because only the workflow uses it.
+- People see the name `ibùdó`. Files, bundles and storage paths stay `Ibudo`, and Finder shows the accented name
+  through `Ibudo/Localization/en.lproj/InfoPlist.strings`.
 - `just release-app` is the local fallback. It signs its own server, so installing that app asks for a restart.
 
 Update feed, 2026-12-22:

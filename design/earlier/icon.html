@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ibudo icon, short mark</title>
+<style>
+  :root { color-scheme: light dark; --fg: var(--foreground, light-dark(#2a2528, #e9e2d6)); --dim: var(--muted-foreground, light-dark(#6b635c, #9b938a)); --line: var(--border, light-dark(#cfc8bf, #4a454a)); }
+  * { box-sizing: border-box; } body { margin: 0 auto; max-width: 736px; color: var(--fg); font: 14px/1.45 var(--font-sans, "Avenir Next", sans-serif); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 22px 16px; }
+  .grid button { all: unset; cursor: pointer; display: block; align-self: start; border-radius: 10px; } .grid canvas.b { width: 100%; display: block; }
+  .grid button:focus-visible { outline: 2px solid #f3943f; outline-offset: 6px; }
+  .cap { display: flex; align-items: center; gap: 8px; margin-top: 8px; } .cap b { font-weight: 600; flex: 1; } .cap canvas { flex: none; }
+  button[aria-pressed=true] .cap b { color: #f3943f; }
+  .tune { display: grid; grid-template-columns: minmax(0, 330px) minmax(0, 1fr); gap: 28px; margin-top: 44px; align-items: start; }
+  .tune > div > canvas { width: 100%; display: block; } .sizes { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  label { display: grid; grid-template-columns: 118px 1fr; align-items: center; gap: 10px; min-height: 29px; color: var(--dim); } input[type=range] { width: 100%; accent-color: #f3943f; }
+  .sec { margin: 0 0 14px !important; } #colours { margin: 0; } #shapes { margin-bottom: 40px; }
+  h2 { font-size: 17px; font-weight: 600; margin: 0 0 10px; } .copy { font: inherit; color: var(--fg); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; margin-top: 12px; cursor: pointer; }
+  @media (max-width: 560px) { .tune { grid-template-columns: 1fr; } }
+  .tune { margin: 0 0 44px; } .play { display: flex; gap: 12px; align-items: center; margin-top: 14px; } .play button { margin: 0; flex: none; } .play input { flex: 1; min-width: 0; }
+</style></head><body>
+<div class="tune"><div><canvas id="big" width="660" height="660"></canvas><div class="play"><button class="copy" id="play">Play</button><input type="range" id="scrub" min="0" max="1" step=".005" value="1" aria-label="Animation position"></div><div class="sizes"></div></div><div><h2 id="name"></h2><div class="ctl"></div><button class="copy" id="copy">Copy settings</button><textarea class="out" readonly rows="5" aria-label="Settings" style="display:block;width:100%;margin-top:10px;background:transparent;color:inherit;border:1px solid var(--line);border-radius:8px;padding:8px;font:12px var(--font-mono,monospace)" onclick="this.select()"></textarea></div></div>
+<h2 class="sec">Weight</h2><div class="grid" id="shapes"></div>
+<h2 class="sec">Colour</h2><div class="grid" id="colours"></div>
+<script>
+const PAL = {
+  'Ember (current)': ['#1c1b20', '#f3e8cd', '#ca6c50', '#f09038', '#f3e8cd', '#f09038'],
+  'Indigo cloth': ['#17255c', '#e6eef0', '#7ea6dd', '#ffb347', '#e6eef0', '#ffb347'],
+  'Indigo, no orange': ['#17255c', '#f2f4ee', '#6f97d6', '#a9d3ee', '#f2f4ee', '#a9d3ee'],
+  'Palm': ['#123226', '#f4ecd4', '#6fae84', '#f4c542', '#f4ecd4', '#f4c542'],
+  'Lagoon': ['#0d2f36', '#f3eee0', '#3fb0a3', '#ff8168', '#f3eee0', '#ff8168'],
+  'Plum': ['#2c1633', '#f8e6e4', '#c25c8c', '#f6bf4f', '#f8e6e4', '#f6bf4f'],
+  'Graphite and lime': ['#1b1d1f', '#f1f2ec', '#8f979c', '#c6ee4e', '#f1f2ec', '#c6ee4e'],
+  'All cream, one key': ['#1c1b20', '#f3e8cd', '#e2d5b6', '#ee6a3c', '#f3e8cd', '#ee6a3c'],
+  'Paper': ['#f3e6cd', '#26232a', '#c9654a', '#f09038', '#26232a', '#f09038'],
+  'Paper and palm': ['#f3e9d3', '#17402f', '#5d9c74', '#ee6f4c', '#17402f', '#ee6f4c'],
+  'Clay tile': ['#c4573a', '#fbf0d9', '#f3c9a0', '#2b2024', '#fbf0d9', '#2b2024'],
+  'Marigold tile': ['#f2b134', '#2a2320', '#a63d2a', '#fff4da', '#2a2320', '#fff4da'],
+};
+const mixc = (h, to, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(h.slice(i, i + 2), 16) * (1 - t) + to * t).toString(16).padStart(2, '0')).join('');
+const shade = h => [mixc(h, 255, .13), mixc(h, 0, .10)], isLight = h => [1, 3, 5].reduce((a, i, k) => a + parseInt(h.slice(i, i + 2), 16) * [.3, .59, .11][k], 0) > 105;
+const P2 = f => { const p = new Path2D(); f(p); return p; };
+const line = (...q) => P2(p => { p.moveTo(q[0], q[1]); p.lineTo(q[2], q[3]); });
+const ring = (x, y, r) => P2(p => p.arc(x, y, r, 0, 7));
+// One raised piece: colour, then light along the top edge and shade along the bottom.
+function raised(g, px, M, paint, col, z) {
+  const mk = () => { const c = document.createElement('canvas'); c.width = c.height = px; return c; }, mask = mk(), h = mask.getContext('2d'); h.setTransform(M); h.lineCap = h.lineJoin = 'round'; h.fillStyle = h.strokeStyle = col; paint(h);
+  const edge = (dy, c) => { const k = mk(), q = k.getContext('2d'); q.fillStyle = c; q.fillRect(0, 0, px, px); q.globalCompositeOperation = 'destination-out'; q.drawImage(mask, 0, dy * z); return k; };
+  const hi = edge(6, '#fff'), lo = edge(-6, '#461804'); h.setTransform(1, 0, 0, 1, 0, 0); h.globalCompositeOperation = 'source-atop'; h.filter = `blur(${2.6 * z}px)`; h.globalAlpha = .34; h.drawImage(hi, 0, 0); h.drawImage(lo, 0, 0);
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(mask, 0, 0); g.restore();
+}
+
+// Lengths are in an 824-unit tile. The mark is centred on its own bounds, then nudged by dx/dy.
+const D = { size: 1, dx: 0, dy: 0, weight: 52, bowl: 114, gap: 36, dot: 62, accent: 118, accentw: 48, angle: 35, lift: 28, cur: 168, curw: 52, curgap: 36, word: 38, secs: 1.3 };
+const V = [
+  ['1. Light', {}],
+  ['2. Thin', { weight: 38, bowl: 121, gap: 38, dot: 46, accent: 112, accentw: 36, cur: 164, curw: 38, curgap: 38, word: 28 }],
+  ['3. Hairline', { weight: 26, bowl: 127, gap: 42, dot: 34, accent: 106, accentw: 25, cur: 160, curw: 26, curgap: 42, word: 20 }],
+  ['4. Medium', { weight: 70, bowl: 105, gap: 34, dot: 80, accent: 120, accentw: 60, cur: 170, curw: 70, curgap: 34, word: 48 }],
+  ['5. Thick, as in the GIF', { weight: 92, bowl: 94, gap: 32, dot: 103, accent: 103, accentw: 77, cur: 172, curw: 92, curgap: 32, lift: 28, word: 60 }],
+  ['6. Thin letters, bold marks', { weight: 38, bowl: 121, gap: 38, dot: 64, accent: 128, accentw: 58, cur: 172, curw: 58, curgap: 34, word: 28 }],
+  ['7. Light, big accent', { accent: 168, accentw: 52, lift: 30 }],
+  ['8. Light, larger', { size: 1.16 }],
+].map(([n, p]) => [n, { ...D, ...p }]);
+const CTL = [['weight', 'Letter weight', 14, 110, 1], ['bowl', 'Letter size', 60, 150, 1], ['gap', 'Letter gap', 0, 110, 1], ['dot', 'Dot size', 14, 130, 1], ['accent', 'Accent length', 20, 220, 1], ['accentw', 'Accent weight', 12, 110, 1], ['angle', 'Accent angle', 0, 80, 1], ['lift', 'Marks above letters', 4, 110, 1], ['cur', 'Cursor length', 40, 300, 1], ['curw', 'Cursor weight', 12, 110, 1], ['curgap', 'Cursor gap', 0, 130, 1], ['size', 'Overall size', .5, 1.5, .01], ['dx', 'Left / right', -200, 200, 1], ['dy', 'Up / down', -200, 200, 1], ['word', 'Full word weight', 14, 80, 1], ['secs', 'Animation seconds', .5, 3, .05]];
+const L = (x1, y1, x2, y2, w) => ({ x1, y1, x2, y2, w }), A = (cx, cy, r, a0, a1, w) => ({ cx, cy, r, a0, a1, w }), H = Math.PI / 2, KEYS = ['dot', 'grave', 'acute'];
+// Tone mark centred on cx, its lowest edge at y. dir 1 = grave, -1 = acute
+const tone = (cx, y, len, w, deg, dir) => { const a = deg * Math.PI / 180, x = Math.cos(a) * len / 2, h = Math.sin(a) * len / 2, cy = y - w / 2 - h; return L(cx - dir * x, cy - h, cx + dir * x, cy + h, w); };
+const dotAt = (cx, y, w) => L(cx, y - w / 2, cx, y - w / 2 + .1, w);
+const place = (p, s) => { let l = 1e9, t = 1e9, r = -1e9, b = -1e9; for (const o of Object.values(p)) { const e = o.w / 2, q = 'r' in o ? [o.cx - o.r, o.cy - o.r, o.cx + o.r, o.cy + o.r] : [Math.min(o.x1, o.x2), Math.min(o.y1, o.y2), Math.max(o.x1, o.x2), Math.max(o.y1, o.y2)]; l = Math.min(l, q[0] - e); t = Math.min(t, q[1] - e); r = Math.max(r, q[2] + e); b = Math.max(b, q[3] + e); }
+  const X = x => (x - (l + r) / 2) * s.size + 412 + s.dx, Y = y => (y - (t + b) / 2) * s.size + 412 + s.dy, k = s.size;
+  return Object.fromEntries(Object.entries(p).map(([n, o]) => [n, 'r' in o ? { ...o, cx: X(o.cx), cy: Y(o.cy), r: o.r * k, w: o.w * k } : L(X(o.x1), Y(o.y1), X(o.x2), Y(o.y2), o.w * k)])); };
+function short(s) { // ió_
+  const t = s.weight, e = t / 2, R = s.bowl, bw = 2 * R + t, ox = t + s.gap, cx = ox + bw + s.curgap, c = s.curw / 2;
+  return place({ i: L(e, -2 * R - e, e, -e, t), dot: dotAt(e, -bw - s.lift, s.dot), o: A(ox + e + R, -R - e, R, -H, 3 * H, t), acute: tone(ox + e + R, -bw - s.lift, s.accent, s.accentw, s.angle, -1), grave: L(cx + c, -c, cx + Math.max(s.cur, s.curw + 1) - c, -c, s.curw) }, s);
+}
+function full(s) { // ibù over dó, with the same proportions of mark to letter as the short form
+  const t = s.word, e = t / 2, R = 96 - e, asc = 92, g = 22 + (60 - t) * .35, bw = 192, st = bw + g, y2 = bw + asc + 40, bx = t + g, ux = bx + st, ox = st, f = t / s.weight, aw = s.accentw * f, al = s.accent * .63, lift = 18, ring = (x, y) => A(x + e + R, y - R - e, R, -H, 3 * H, t), stem = (x, y, h) => L(x, y - h + e, x, y - e, t);
+  return place({ i: stem(e, 0, bw), dot: dotAt(e, -bw - lift, s.dot * f), bS: stem(bx + e, 0, bw + asc), bB: ring(bx, 0), uL: L(ux + e, -2 * R - e, ux + e, -R - e, t), uB: A(ux + e + R, -R - e, R, 0, 2 * H, t), uS: stem(ux + e + 2 * R, 0, bw), grave: tone(ux + e + R, -bw - lift, al, aw, s.angle, 1),
+    dB: ring(0, y2), dS: stem(e + 2 * R, y2, bw + asc), o: ring(ox, y2), acute: tone(ox + e + R, y2 - bw - lift, al, aw, s.angle, -1) }, s);
+}
+const clamp = x => Math.min(1, Math.max(0, x)), ease = x => (x = clamp(x)) < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2, mix = (a, b, p) => Object.fromEntries(Object.keys(a).map(k => [k, a[k] + (b[k] - a[k]) * p]));
+// Loose pieces: [name, start time, which letter it joins]
+const LOOSE = [['bS', 0, 'i'], ['bB', .05, 'o'], ['uL', .08, 'i'], ['uB', .11, 'o'], ['uS', .14, 'i'], ['dS', .17, 'i'], ['dB', .20, 'o']];
+function frame(s, T) { const z = short(s); if (T >= 1) return z; const a = full(s), o = {}, main = ease((T - .34) / .6), g = ease((T - .42) / .58);
+  for (const k of ['i', 'o', 'dot', 'acute']) o[k] = mix(a[k], z[k], main);
+  o.grave = mix(a.grave, z.grave, g); const hop = Math.sin(g * Math.PI) * -46; o.grave.y1 += hop; o.grave.y2 += hop;
+  LOOSE.forEach(([k, t0, to]) => { const p = a[k], c = ease((T - t0) / .24), f = ease((T - t0 - .16) / .36), w = p.w * (1 - .22 * c); if (f >= 1) return;
+    const home = to === 'i' ? [o.i.x1, (o.i.y1 + o.i.y2) / 2] : [o.o.cx - o.o.r * .7071, o.o.cy - o.o.r * .7071], by = (x, y) => [(home[0] - x) * f, (home[1] - y) * f];
+    if ('r' in p) { const [dx, dy] = by(p.cx + p.r * Math.cos(p.a0), p.cy + p.r * Math.sin(p.a0)); o[k] = { ...p, a1: p.a1 + (p.a0 + .01 - p.a1) * c, w, cx: p.cx + dx, cy: p.cy + dy }; }
+    else { const my = (p.y1 + p.y2) / 2, [dx, dy] = by(p.x1, my); o[k] = L(p.x1 + dx, p.y1 + (my - p.y1) * c + dy, p.x2 + dx, p.y2 + (my + .1 - p.y2) * c + dy, w); } });
+  return o; }
+const path = o => 'r' in o ? P2(p => p.arc(o.cx, o.cy, o.r, o.a0, o.a1)) : line(o.x1, o.y1, o.x2, o.y2);
+function draw(c, s, px, { T = 1, hide, bare } = {}) {
+  const pieces = frame(s, T), [tileC, up, , key] = PAL[s.pal || 'Ember (current)'], lt = isLight(tileC); c.width = c.height = px; const g = c.getContext('2d'), z = px / 824; g.scale(z, z);
+  if (!bare) { const t = new Path2D(); t.roundRect(2, 2, 820, 820, 186); g.save(); g.clip(t); let q = g.createLinearGradient(0, 0, 90, 824); q.addColorStop(0, mixc(tileC, 255, lt ? .16 : .08)); q.addColorStop(.45, tileC); q.addColorStop(1, mixc(tileC, 0, lt ? .07 : .3)); g.fillStyle = q; g.fillRect(0, 0, 824, 824); g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 5; g.stroke(t); g.restore(); }
+  const M = g.getTransform(), set = k => Object.entries(pieces).filter(([n, o]) => o.w > .5 && KEYS.includes(n) === k && !(hide && n === 'grave')).map(e => e[1]), ink = (h, l) => l.forEach(o => { h.lineWidth = o.w; h.stroke(path(o)); });
+  const lay = document.createElement('canvas'); lay.width = lay.height = px; const h = lay.getContext('2d'); h.setTransform(M); h.lineCap = 'round'; ink(h, set(false)); ink(h, set(true));
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.shadowColor = lt ? 'rgba(60,25,5,.38)' : 'rgba(0,0,0,.65)'; g.shadowBlur = 20 * z; g.shadowOffsetY = 9 * z; g.drawImage(lay, 0, 0); g.restore();
+  raised(g, px, M, q => ink(q, set(false)), up, z); raised(g, px, M, q => ink(q, set(true)), key, z);
+}
+/* Halve repeatedly so small sizes are honest */
+const small = (src, px, grey) => { const c = document.createElement('canvas'); c.width = c.height = px * 2; c.style.cssText = `width:${px}px;height:${px}px`; let k = src, n = src.width; while (n / 2 >= px * 2) { const m = document.createElement('canvas'); m.width = m.height = n / 2; const x = m.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(k, 0, 0, n / 2, n / 2); k = m; n /= 2; } const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; if (grey) g.filter = 'grayscale(1)'; g.drawImage(k, 0, 0, px * 2, px * 2); return c; };
+const $ = q => document.querySelector(q), big = $('#big'), still = document.createElement('canvas'); let cur = { ...V[0][1], pal: 'Ember (current)' }, shape = 0, T = 1, run = 0, t0 = 0;
+const paint = hide => draw(big, cur, 660, { T, hide });
+const show = () => { $('.out').value = JSON.stringify(cur); paint(); draw(still, cur, 1024); $('.sizes').replaceChildren(...[64, 32, 16].map(p => small(still, p)), ...[64, 32, 16].map(p => small(still, p, 1))); };
+const cards = (box, items, on) => $(box).replaceChildren(...items.map(([n, st, sel]) => { const b = document.createElement('button'), c = document.createElement('canvas'), cap = document.createElement('div'); c.className = 'b'; draw(c, st, 512); cap.className = 'cap'; const t = document.createElement('b'); t.textContent = n; cap.append(t, small(c, 32), small(c, 16)); b.append(c, cap); b.setAttribute('aria-pressed', sel); b.onclick = () => on(n); return b; }));
+const shapes = () => cards('#shapes', V.map(([n, st], i) => [n, { ...st, pal: cur.pal }, i === shape]), n => { shape = V.findIndex(v => v[0] === n); cur = { ...V[shape][1], pal: cur.pal }; sync(); });
+const colours = () => cards('#colours', Object.keys(PAL).map(n => [n, { ...cur, pal: n }, n === cur.pal]), n => { cur.pal = n; sync(); });
+const sync = () => { $('#name').textContent = V[shape][0] + ', ' + cur.pal; CTL.forEach(([k]) => { $(`[name=${k}]`).value = cur[k]; }); show(); shapes(); colours(); };
+// Loop: full word, gather, blink, back to the full word
+const stop = at => { run = 0; T = at; $('#scrub').value = T; $('#play').textContent = 'Play'; paint(); };
+const tick = now => { if (!run) return; const d = cur.secs, hold = 1, rest = 2.9, back = d * .8, t = ((now - t0) / 1000) % (hold + d + rest + back); let hide = false;
+  if (t < hold) T = 0; else if (t < hold + d) T = (t - hold) / d; else if (t < hold + d + rest) { T = 1; hide = (t - hold - d) % .96 > .54; } else T = 1 - (t - hold - d - rest) / back;
+  $('#scrub').value = T; paint(hide); requestAnimationFrame(tick); };
+const play = () => { run = 1; t0 = performance.now(); $('#play').textContent = 'Pause'; requestAnimationFrame(tick); };
+$('.ctl').innerHTML = CTL.map(([k, n, a, b, st]) => `<label>${n}<input type="range" name="${k}" min="${a}" max="${b}" step="${st}"></label>`).join('');
+$('.ctl').oninput = e => { const k = e.target.name; cur[k] = +e.target.value; if (k !== 'secs' && !run) { T = k === 'word' ? 0 : 1; $('#scrub').value = T; } show(); }; $('.ctl').onchange = colours;
+$('#scrub').oninput = e => stop(+e.target.value); $('#play').onclick = () => run ? stop(T) : play();
+$('#copy').onclick = async e => { try { await navigator.clipboard.writeText($('.out').value); e.target.textContent = 'Copied'; } catch { $('.out').select(); e.target.textContent = 'Selected, press ⌘C'; } setTimeout(() => e.target.textContent = 'Copy settings', 1800); };
+sync(); if (!matchMedia('(prefers-reduced-motion: reduce)').matches) play();
+</script></body></html>

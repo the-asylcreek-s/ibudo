@@ -15,7 +15,7 @@ struct UpdatesSettingsView: View {
       Toggle(isOn: $checksAutomatically) {
         VStack(alignment: .leading, spacing: 3) {
           Text("Check for updates automatically")
-          Text("Once a day. Ibudo asks before it installs an update.")
+          Text("Once a day. ibùdó asks before it installs an update.")
             .foregroundStyle(IbudoTheme.secondaryText)
         }
       }

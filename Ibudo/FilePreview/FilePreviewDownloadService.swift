@@ -118,7 +118,7 @@ final class FilePreviewDownloadService {
 
   static func message(for error: Error) -> String {
     if case Failure.folderNotPermitted(let folder) = error {
-      let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Ibudo"
+      let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "ibùdó"
       return "\(app) can't access \((folder as NSString).abbreviatingWithTildeInPath). Allow it in "
         + "System Settings › Privacy & Security › Files and Folders."
     }

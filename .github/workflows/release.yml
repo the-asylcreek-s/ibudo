@@ -216,7 +216,7 @@ jobs:
           # push the server-v tag by hand to publish the server, then rerun all jobs of this release.
           tag=(--target "$COMMIT")
           [[ "$GITHUB_REF_NAME" != "server-v$SERVER" ]] || tag=(--verify-tag)
-          gh release create "server-v$SERVER" "${tag[@]}" --latest=false --title "Ibudo Server $SERVER" --notes "" -- *.zip SHA256SUMS
+          gh release create "server-v$SERVER" "${tag[@]}" --latest=false --title "ibùdó Server $SERVER" --notes "" -- *.zip SHA256SUMS
 
       - name: Publish the app
         if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
@@ -224,4 +224,4 @@ jobs:
         run: |
           sha256sum -- * > SHA256SUMS
           # Installed apps look for updates in the latest release.
-          gh release create "v$APP" --verify-tag --latest --title "Ibudo $APP" --notes "Includes server $SERVER." -- *
+          gh release create "v$APP" --verify-tag --latest --title "ibùdó $APP" --notes "Includes server $SERVER." -- *

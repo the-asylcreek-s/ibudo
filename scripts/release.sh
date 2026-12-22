@@ -82,10 +82,12 @@ package_app() {
   mkdir "$folder"
   ditto "$APP" "$folder/Ibudo.app"
   ln -s /Applications "$folder/Applications"
-  # The Finder window: its size, and where the two icons sit.
+  # The Finder window, made by design/build-dmg-window.sh. It finds the background by this path and volume name.
+  mkdir "$folder/.background"
+  cp "$ROOT/scripts/dmg-window.png" "$folder/.background/window.png"
   cp "$ROOT/scripts/dmg-window.DS_Store" "$folder/.DS_Store"
   # The format Sparkle recommends for quick updates.
-  hdiutil create -volname Ibudo -srcfolder "$folder" -fs APFS -format ULFO "$DMG"
+  hdiutil create -volname "ibùdó" -srcfolder "$folder" -fs APFS -format ULFO "$DMG"
   rm -rf "$folder"
   /usr/bin/codesign --timestamp --sign "$IDENTITY" "$DMG"
   notarize "$DMG" -t open --context context:primary-signature
@@ -137,7 +139,7 @@ release_feed() {
   mkdir "$folder"
   cp "$DMG" "$folder/Ibudo.dmg"
   # Shown in the update window.
-  echo "Includes server $(version "$SERVER"). If yours is older, Ibudo then offers to restart it, which ends the shells in open terminals." > "$folder/Ibudo.md"
+  echo "Includes server $(version "$SERVER"). If yours is older, ibùdó then offers to restart it, which ends the shells in open terminals." > "$folder/Ibudo.md"
   "$tools/generate_appcast" "${key[@]}" --embed-release-notes --maximum-deltas 0 \
     --download-url-prefix "https://github.com/the-asylcreek-s/ibudo/releases/download/v$(version "$APP")/" \
     "$folder" <<< "${UPDATE_KEY:-}" 2>&1 | tee "$folder/log"

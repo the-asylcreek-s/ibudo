@@ -178,7 +178,7 @@ private struct ActivityHistoryRow: View {
     case .retryable: "You can retry this operation."
     case .needsUserAction: "Action is required to continue."
     case .degraded: "The operation is running with reduced functionality."
-    case .autoRecovered: "Ibudo recovered automatically."
+    case .autoRecovered: "ibùdó recovered automatically."
     case .fatal: "The operation could not recover."
     }
   }

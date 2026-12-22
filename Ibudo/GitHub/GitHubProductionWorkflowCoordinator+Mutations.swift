@@ -409,7 +409,7 @@ extension GitHubProductionWorkflowCoordinator {
         guard !Task.isCancelled else { return }
         if result.outcome == .unresolved {
           modalCoordinator.showMergeCleanupIssues(
-            "The pull request was merged, but Ibudo could not confirm that branch cleanup "
+            "The pull request was merged, but ibùdó could not confirm that branch cleanup "
               + "finished. Refresh the repository to check its branches.")
           return
         }

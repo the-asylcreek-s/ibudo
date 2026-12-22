@@ -302,8 +302,8 @@ import Testing
     (.unsupportedProtocol, "The control protocol or schema version is unsupported."),
     (.unauthorizedSource, "The request source is not authorized."),
     (.unsupportedSource, "The request source is unsupported."),
-    (.appUnavailable, "No compatible Ibudo app endpoint is available."),
-    (.controlUnavailable, "The Ibudo local control endpoint is unavailable."),
+    (.appUnavailable, "No compatible ibùdó app endpoint is available."),
+    (.controlUnavailable, "The ibùdó local control endpoint is unavailable."),
   ]
 
   for (code, message) in expectations {

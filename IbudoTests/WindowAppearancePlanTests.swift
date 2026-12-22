@@ -50,7 +50,7 @@ final class WindowAppearancePlanTests: XCTestCase {
   }
 
   func testDefaultPlanPreservesWindowTitleOrFallsBackToAppTitle() {
-    for (title, expected) in [("API", "API"), ("", "Ibudo")] {
+    for (title, expected) in [("API", "API"), ("", "ibùdó")] {
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
         styleMask: [.titled, .closable, .miniaturizable, .resizable],

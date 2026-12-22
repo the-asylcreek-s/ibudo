@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><title>ibùdó icon</title><body style="margin:0;background:#1f2324"><script src="glyphs.js"></script><script src="letters.js"></script><script>
+// build-icon.sh calls draw() for the icon's layers and the frames of ibudo.gif. Units are an 824-unit icon tile.
+const TILE='#1c1b20',INK='#f3e8cd',KEY='#f09038';
+const centred=o=>{const{l,t,r,b}=bounds(o);return shift(o,412-(l+r)/2,412-(t+b)/2)};
+const FORMS={a:centred(lay({i:[0,0],b:[600,0],'ù':[1200,0],d:[0,1010],'ó':[600,1010]},.335)),z:centred(lay(SHORT,.36)),w:90*.335};
+// only: 'letters' or 'marks' draws one layer without the tile
+function draw(px,{T=1,cursor=true,only,key=KEY}={}){const c=document.createElement('canvas');c.width=c.height=px;const o={...frame(FORMS,T)},g=c.getContext('2d'),z=px/824;if(!cursor)delete o.grave;g.scale(z,z);const M=g.getTransform();
+  if(!only){const t=new Path2D;t.roundRect(2,2,820,820,186);g.save();g.clip(t);const q=g.createLinearGradient(0,0,90,824);q.addColorStop(0,mixc(TILE,255,.08));q.addColorStop(.45,TILE);q.addColorStop(1,mixc(TILE,0,.3));g.fillStyle=q;g.fillRect(0,0,824,824);g.strokeStyle='rgba(255,255,255,.12)';g.lineWidth=5;g.stroke(t);g.restore();
+    const lay=document.createElement('canvas');lay.width=lay.height=px;const h=lay.getContext('2d');h.setTransform(M);h.lineCap=h.lineJoin='round';paintLetters(h,o);paintMarks(h,o);
+    g.save();g.setTransform(1,0,0,1,0,0);g.shadowColor='rgba(0,0,0,.65)';g.shadowBlur=20*z;g.shadowOffsetY=9*z;g.drawImage(lay,0,0);g.restore()}
+  if(only!=='marks')raised(g,px,M,h=>paintLetters(h,o),INK,z*.8);if(only!=='letters')raised(g,px,M,h=>paintMarks(h,o),key,z*.8);return c}
+// 45 pictures: 0-43 from the word to the mark, 44 the mark with its cursor off
+function gifFrame(n){const d=document.createElement('canvas');d.width=d.height=512;const g=d.getContext('2d');g.fillStyle='#1f2324';g.fillRect(0,0,512,512);g.imageSmoothingQuality='high';g.drawImage(draw(1024,{T:Math.min(1,n/43),cursor:n<44}),0,0,512,512);return d}
+if(!navigator.webdriver){const c=draw(1024);c.style.width='512px';document.body.append(c)}
+</script>

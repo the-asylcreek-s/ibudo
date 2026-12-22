@@ -3,7 +3,7 @@ import GRDB
 
 public struct NewerDatabaseSchemaError: LocalizedError {
   public var errorDescription: String? {
-    "This database is from a newer version of Ibudo. Update Ibudo to open it."
+    "This database is from a newer version of ibùdó. Update ibùdó to open it."
   }
 }
 

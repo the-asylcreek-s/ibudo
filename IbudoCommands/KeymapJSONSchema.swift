@@ -39,7 +39,7 @@ public enum KeymapJSONSchema {
             "type": "object",
             "description": "Map a shortcut to an action, [action, payload], or null to disable it. "
               + "Name a leader prefix with {\"group\": \"name\"}. "
-              + "Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by Ibudo.",
+              + "Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by ibùdó.",
             "propertyNames": ["minLength": 1],
             "additionalProperties": [
               "oneOf": [
@@ -62,9 +62,9 @@ public enum KeymapJSONSchema {
     ]
     let schema: [String: Any] = [
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "title": "Ibudo keymap",
+      "title": "ibùdó keymap",
       "description": "The complete keymap. Groups contain a context and shortcut bindings. "
-        + "Ibudo validates shortcut syntax, conflicts, and action availability when applying bindings.",
+        + "ibùdó validates shortcut syntax, conflicts, and action availability when applying bindings.",
       "definitions": ["groups": groups],
       "oneOf": [
         ["$ref": "#/definitions/groups"],
@@ -74,7 +74,7 @@ public enum KeymapJSONSchema {
           "properties": [
             "$schema": [
               "type": "string",
-              "description": "Schema location for your editor. Ibudo does not fetch this resource.",
+              "description": "Schema location for your editor. ibùdó does not fetch this resource.",
             ],
             "keymap": ["$ref": "#/definitions/groups"],
           ],

@@ -1,0 +1,34 @@
+<!doctype html><meta charset=utf-8><title>ibùdó DMG window</title>
+<!-- build-dmg-window.sh calls render(seconds, scale) for every frame. -->
+<body style="margin:0"><canvas id=c></canvas><script src="glyphs.js"></script><script src="letters.js"></script><script>
+// The DMG window's content area is 640 x 400 points. The word sits at the top, the two Finder icons below it.
+const W = 640, HH = 400, BG = '#f3e6cd', INK = '#26232a', KEY = '#e8792b', BASELINE = 132;
+const centred = o => { const { l, r } = bounds(o); return shift(o, W / 2 - (l + r) / 2, BASELINE); };
+const FORMS = { a: centred(lay({ i: [0, 0], b: [600, 0], 'ù': [1200, 0], d: [1800, 0], 'ó': [2400, 0] }, .098)), z: centred(lay(SHORT, .105)), w: 90 * .098 };
+// A round-ended bar as evenly spaced points, running the same way round as the letter outlines
+function capsule(x1, y1, x2, y2, w) {
+  const n = GLYPHS._[0].length, len = Math.hypot(x2 - x1, y2 - y1), r = w / 2, a = Math.atan2(y2 - y1, x2 - x1), arc = Math.PI * r, all = 2 * (len + arc);
+  const p = Array.from({ length: n }, (_, i) => { let d = all * i / n; if (d < len) return [d, r]; d -= len; if (d < arc) { const t = Math.PI / 2 - d / r; return [len + r * Math.cos(t), r * Math.sin(t)]; } d -= arc; if (d < len) return [len - d, -r]; const t = -Math.PI / 2 - (d - len) / r; return [r * Math.cos(t), r * Math.sin(t)]; })
+    .map(([x, y]) => [x1 + x * Math.cos(a) - y * Math.sin(a), y1 + x * Math.sin(a) + y * Math.cos(a)]);
+  return area(p) * area(GLYPHS._[0]) < 0 ? p.reverse() : p;
+}
+// Seconds: the mark blinks, opens into the word, then its two accents drop as copies and meet as the drag arrow.
+const T0 = .95, MORPH = 1.35, DROP = 2.45, FALL = .75, NUDGE = 3.3, END = 4.9;
+function scene(t) {
+  const all = { ...frame(FORMS, 1 - clamp((t - T0) / MORPH)) };
+  if (t < T0 && t % .95 > .5 && t < .9) delete all.grave;
+  if (t > DROP) {
+    const a = 40 * Math.PI / 180, len = 34, cx = 320 + (t > NUDGE ? Math.sin(clamp((t - NUDGE) / .55) * Math.PI) * 11 + Math.sin(clamp((t - NUDGE - .7) / .55) * Math.PI) * 11 : 0), cy = 252, x = Math.cos(a) * len / 2, y = Math.sin(a) * len;
+    [['upper', all.grave, -y], ['lower', all.acute, y]].forEach(([n, from, dy], i) => { all[n] = turnInto(from, capsule(cx - x, cy + dy, cx + x, cy, 11), ease((t - DROP - i * .08) / FALL)); });
+  }
+  return all;
+}
+function render(t, z) {
+  const c = document.getElementById('c'), px = Math.max(W, HH) * z; c.width = W * z; c.height = HH * z; const g = c.getContext('2d'); g.fillStyle = BG; g.fillRect(0, 0, c.width, c.height);
+  const o = document.createElement('canvas'); o.width = o.height = px; const og = o.getContext('2d'), M = new DOMMatrix([z, 0, 0, z, 0, 0]), all = scene(t);
+  // raised() is tuned for the 824-unit icon tile, so its edge light is scaled down to the word's size here.
+  raised(og, px, M, h => paintLetters(h, all), INK, z * .34); raised(og, px, M, h => paintMarks(h, all, [...MARKS, 'upper', 'lower']), KEY, z * .34);
+  g.save(); g.shadowColor = 'rgba(80,40,10,.22)'; g.shadowBlur = 5 * z; g.shadowOffsetY = 2 * z; g.drawImage(o, 0, 0); g.restore(); return c.toDataURL('image/png');
+}
+if (!navigator.webdriver) (function play(now) { render((now / 1000) % (END + 1.5), 2); requestAnimationFrame(play); })(0);
+</script>
