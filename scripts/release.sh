@@ -1,7 +1,7 @@
 #!/bin/bash
-# Signs a Release build with Developer ID, notarizes and staples it, then zips it into .build/release.
-#   release.sh server <Ibudo.app>   the server inside the build, as its own bundle
-#   release.sh app <Ibudo.app>      the app, around the signed server already in .build/release
+# Signs a Release build with Developer ID, notarizes and staples it, then packages it in .build/release.
+#   release.sh server <Ibudo.app>   the server inside the build, as IbudoServer.zip
+#   release.sh app <Ibudo.app>      the app, around the signed server already in .build/release, as Ibudo.dmg
 # A running server restarts when its signature changes, and every signing changes it. So an app release
 # embeds the published IbudoServer.app of its server version instead of signing that server again.
 set -euo pipefail
@@ -14,6 +14,7 @@ PROFILE="$ROOT/signing/Ibudo.provisionprofile"
 OUTPUT="$ROOT/.build/release"
 APP="$OUTPUT/Ibudo.app"
 SERVER="$OUTPUT/IbudoServer.app"
+DMG="$OUTPUT/Ibudo.dmg"
 NOTARY=(--keychain-profile ibudo-notary)
 # GitHub has no stored profile, only the key.
 [[ -z "${NOTARY_KEY_FILE:-}" ]] || NOTARY=(--key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
@@ -21,18 +22,22 @@ NOTARY=(--keychain-profile ibudo-notary)
 sign() { /usr/bin/codesign --force --options runtime --timestamp --sign "$IDENTITY" "$@"; }
 
 # Apple can take hours. After a timeout, do not rerun this script: it would sign and submit a new
-# build. Run `xcrun notarytool wait <id>` with the same credentials, then the lines below it.
+# build. Run `xcrun notarytool wait <id>` with the same credentials, then the rest of this function and
+# the steps after the call that timed out.
 notarize() {
-  local bundle="$1" zip="${1%.app}.zip"
-  /usr/bin/codesign --verify --deep --strict "$bundle"
-  ditto -c -k --keepParent "$bundle" "$zip"
-  xcrun notarytool submit "$zip" "${NOTARY[@]}" --wait --timeout 30m
-  rm "$zip"
-  xcrun stapler staple "$bundle"
-  xcrun stapler validate "$bundle"
-  /usr/sbin/spctl -a -vv "$bundle"
-  ditto -c -k --keepParent "$bundle" "$zip"
-  echo "$zip"
+  local item="$1" upload="$1"
+  shift
+  /usr/bin/codesign --verify --deep --strict "$item"
+  # Apple takes disk images as they are, but bundles only in an archive.
+  if [[ -d "$item" ]]; then
+    upload="$OUTPUT/notarize.zip"
+    ditto -c -k --keepParent "$item" "$upload"
+  fi
+  xcrun notarytool submit "$upload" "${NOTARY[@]}" --wait --timeout 30m
+  rm -f "$OUTPUT/notarize.zip"
+  xcrun stapler staple "$item"
+  xcrun stapler validate "$item"
+  /usr/sbin/spctl -a -vv "$@" "$item"
 }
 
 release_server() {
@@ -65,6 +70,22 @@ PY
   sign "$SERVER/Contents/Resources/host-tool-helper" "$SERVER/Contents/Frameworks/"*.dylib
   sign --entitlements "$ROOT/TerminalServer/TerminalServer.entitlements" "$SERVER"
   notarize "$SERVER"
+  ditto -c -k --keepParent "$SERVER" "$OUTPUT/IbudoServer.zip"
+}
+
+package_app() {
+  local folder="$OUTPUT/dmg"
+  rm -rf "$folder"
+  mkdir "$folder"
+  ditto "$APP" "$folder/Ibudo.app"
+  ln -s /Applications "$folder/Applications"
+  # The Finder window: its size, and where the two icons sit.
+  cp "$ROOT/scripts/dmg-window.DS_Store" "$folder/.DS_Store"
+  # The format Sparkle recommends for quick updates.
+  hdiutil create -volname Ibudo -srcfolder "$folder" -fs APFS -format ULFO "$DMG"
+  rm -rf "$folder"
+  /usr/bin/codesign --timestamp --sign "$IDENTITY" "$DMG"
+  notarize "$DMG" -t open --context context:primary-signature
 }
 
 release_app() {
@@ -73,7 +94,7 @@ release_app() {
   [[ -d "$SERVER" ]] || { echo "Missing the signed server: $SERVER" >&2; exit 1; }
   version() { /usr/bin/plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist"; }
   [[ "$(version "$SERVER")" == "$(version "$built")" ]] || { echo "The signed server is $(version "$SERVER"), but this build needs $(version "$built")." >&2; exit 1; }
-  rm -rf "$APP" "$OUTPUT/Ibudo.zip"
+  rm -rf "$APP" "$DMG"
   ditto "$SOURCE" "$APP"
   rm -rf "$APP/Contents/Helpers/IbudoServer.app" "$helpers"
   ditto "$SERVER" "$APP/Contents/Helpers/IbudoServer.app"
@@ -90,7 +111,9 @@ release_app() {
   /usr/bin/plutil -insert 'com\.apple\.application-identifier' -string "$app_id" "$entitlements"
   /usr/bin/plutil -insert 'com\.apple\.developer\.team-identifier' -string "${app_id%%.*}" "$entitlements"
   sign --entitlements "$entitlements" "$APP"
+  # The app needs its own ticket: the one on the disk image does not go along when the app is copied out.
   notarize "$APP"
+  package_app
   # Turns the addresses in this build's crash reports into source lines.
   ditto -c -k --keepParent "$SOURCE.dSYM" "$OUTPUT/Ibudo.app.dSYM.zip"
 }
