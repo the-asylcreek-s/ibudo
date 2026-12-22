@@ -139,11 +139,12 @@ release_feed() {
   mkdir "$folder"
   cp "$DMG" "$folder/Ibudo.dmg"
   # Shown in the update window and on the release page.
-  cat "$ROOT/docs/release-notes/$(version "$APP").md" - > "$folder/Ibudo.md" <<NOTES
+  "$ROOT/scripts/release-notes.sh" "$(version "$APP")" > "$folder/Ibudo.md"
+  cat >> "$folder/Ibudo.md" <<NOTES
 
 Includes server $(version "$SERVER"). If yours is older, ibùdó then offers to restart it, which ends the shells in open terminals.
 
-Skipped a version? See [all releases](https://github.com/the-asylcreek-s/ibudo/releases).
+Skipped a version? See the [changelog](https://github.com/the-asylcreek-s/ibudo/blob/main/CHANGELOG.md).
 NOTES
   cp "$folder/Ibudo.md" "$OUTPUT/release-notes.md"
   "$tools/generate_appcast" "${key[@]}" --embed-release-notes --maximum-deltas 0 \

@@ -130,7 +130,7 @@ server-version-check:
     ./scripts/check-server-version.sh
 
 release-notes-check:
-    @notes="docs/release-notes/$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"$/\1/p' project.yml).md"; test -s "$notes" || { echo "Write the release notes in $notes." >&2; exit 1; }
+    ./scripts/release-notes.sh "$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"$/\1/p' project.yml)"
 
 # Run after adding or updating a library, with the app and the server built.
 third-party-notices:
