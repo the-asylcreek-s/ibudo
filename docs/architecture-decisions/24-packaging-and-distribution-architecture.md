@@ -5,7 +5,7 @@ Status: agreed.
 Signing update, 2026-12-22:
 
 - `just release-app` builds the distributable app: signed inside-out with Developer ID, hardened
-  runtime and secure timestamps, then notarized, stapled and zipped into `.build/release`.
+  runtime and secure timestamps, then notarized, stapled and packaged in `.build/release`.
 - The Developer ID provisioning profile in `signing/` authorizes the keychain access group.
   SSH credentials saved by the development-signed app stay readable, because both use the same
   Team ID. Saving and reading credentials was checked in the notarized app.
@@ -15,7 +15,7 @@ Signing update, 2026-12-22:
 - The macOS `ibudo-remote` is signed before its checksum is written to the helper manifest.
 - Install it with `python3 scripts/install-app.py .build/release/Ibudo.app /Applications/Ibudo.app`.
   There is no separate development-signed install.
-- `.dmg`, auto-update and public downloads remain deferred.
+- Auto-update and public downloads remain deferred.
 
 Release update, 2026-12-22:
 
@@ -26,12 +26,15 @@ Release update, 2026-12-22:
   again would change its signature, and every Mac that updates would be asked to restart its server.
 - The signing key and the notarization key are secrets of the `release` environment, which only `main` and
   the release tags can use. They are loaded after the build, so build scripts never run beside them.
+- The app is published as a signed and notarized `Ibudo.dmg`, made with `hdiutil` so that no third-party packager
+  runs beside the signing key. `scripts/dmg-window.DS_Store` holds the size of its Finder window and the icon
+  positions. The server stays a zip, because only the workflow uses it.
 - `just release-app` is the local fallback. It signs its own server, so installing that app asks for a restart.
 
 - Ibudo's first package target is a local macOS `.app` bundle.
 - The first package builds only for the host architecture.
 - The `.app` bundle is the first stable distribution checkpoint.
-- `.dmg`, Sparkle, public releases, and auto-update are deferred.
+- Sparkle, public releases, and auto-update are deferred.
 - Helper binaries are embedded in the app bundle.
 - Local helpers execute from the app bundle.
 - Remote helpers are copied from the app bundle only when SSH bootstrap uploads them to a remote host.
@@ -46,7 +49,7 @@ Package scope:
 | Initial artifact | `Ibudo.app` |
 | Architecture | Host architecture only |
 | Signing | Developer ID |
-| Distribution wrapper | Deferred |
+| Distribution wrapper | `.dmg` |
 | Release | GitHub workflow, private downloads |
 | Auto-update | Deferred |
 | Notarization | GitHub workflow, or `just release-app` |
@@ -174,7 +177,6 @@ Testing:
 
 Deferred work:
 
-- `.dmg` creation.
 - Universal binary or per-architecture release matrix.
 - Sparkle or other auto-update metadata.
 - Public release workflow.
