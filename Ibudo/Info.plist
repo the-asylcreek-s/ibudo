@@ -68,6 +68,20 @@
 	<string></string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/the-asylcreek-s/ibudo/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>LBjf5wnwzn/P31I7Y91Q2MGJM9KhOLCC1lj5PkJi4BI=</string>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

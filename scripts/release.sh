@@ -2,11 +2,12 @@
 # Signs a Release build with Developer ID, notarizes and staples it, then packages it in .build/release.
 #   release.sh server <Ibudo.app>   the server inside the build, as IbudoServer.zip
 #   release.sh app <Ibudo.app>      the app, around the signed server already in .build/release, as Ibudo.dmg
+#   release.sh feed <Ibudo.app>     appcast.xml, which offers that Ibudo.dmg to installed apps
 # A running server restarts when its signature changes, and every signing changes it. So an app release
 # embeds the published IbudoServer.app of its server version instead of signing that server again.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-USAGE="Usage: $0 server|app <Ibudo.app>"
+USAGE="Usage: $0 server|app|feed <Ibudo.app>"
 MODE="${1:?$USAGE}"
 SOURCE="${2:?$USAGE}"
 IDENTITY="Developer ID Application"
@@ -18,6 +19,8 @@ DMG="$OUTPUT/Ibudo.dmg"
 NOTARY=(--keychain-profile ibudo-notary)
 # GitHub has no stored profile, only the key.
 [[ -z "${NOTARY_KEY_FILE:-}" ]] || NOTARY=(--key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+
+version() { /usr/bin/plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist"; }
 
 sign() { /usr/bin/codesign --force --options runtime --timestamp --sign "$IDENTITY" "$@"; }
 
@@ -92,7 +95,6 @@ release_app() {
   local built="$SOURCE/Contents/Helpers/IbudoServer.app" helpers="$APP/Contents/Resources/remote-helpers"
   [[ -f "$PROFILE" ]] || { echo "Missing the Developer ID provisioning profile: $PROFILE" >&2; exit 1; }
   [[ -d "$SERVER" ]] || { echo "Missing the signed server: $SERVER" >&2; exit 1; }
-  version() { /usr/bin/plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist"; }
   [[ "$(version "$SERVER")" == "$(version "$built")" ]] || { echo "The signed server is $(version "$SERVER"), but this build needs $(version "$built")." >&2; exit 1; }
   rm -rf "$APP" "$DMG"
   ditto "$SOURCE" "$APP"
@@ -100,6 +102,12 @@ release_app() {
   ditto "$SERVER" "$APP/Contents/Helpers/IbudoServer.app"
   ditto "$SERVER/Contents/Resources/remote-helpers" "$helpers"
   "$ROOT/scripts/verify-ibudo-remote-bundle.sh" "$helpers"
+
+  # Sparkle's XPC services are only for sandboxed apps.
+  local sparkle="$APP/Contents/Frameworks/Sparkle.framework"
+  rm -rf "$sparkle/XPCServices" "$sparkle/Versions/B/XPCServices"
+  sign "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app"
+  sign "$sparkle"
 
   # Xcode embeds the profile and expands the entitlements when it signs; codesign does neither.
   cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
@@ -118,8 +126,30 @@ release_app() {
   ditto -c -k --keepParent "$SOURCE.dSYM" "$OUTPUT/Ibudo.app.dSYM.zip"
 }
 
+# Installed apps read this file to find a new release. It must be on the newest app release: they ask for
+# releases/latest/download/appcast.xml.
+release_feed() {
+  local folder="$OUTPUT/feed" tools="${SOURCE%/Build/Products/*}/SourcePackages/artifacts/sparkle/Sparkle/bin"
+  # GitHub has the key as a secret. Locally it is in the login keychain.
+  local key=(--account com.ibudo.app)
+  [[ -z "${UPDATE_KEY:-}" ]] || key=(--ed-key-file -)
+  rm -rf "$folder"
+  mkdir "$folder"
+  cp "$DMG" "$folder/Ibudo.dmg"
+  # Shown in the update window.
+  echo "Includes server $(version "$SERVER"). If yours is older, Ibudo then offers to restart it, which ends the shells in open terminals." > "$folder/Ibudo.md"
+  "$tools/generate_appcast" "${key[@]}" --embed-release-notes --maximum-deltas 0 \
+    --download-url-prefix "https://github.com/the-asylcreek-s/ibudo/releases/download/v$(version "$APP")/" \
+    "$folder" <<< "${UPDATE_KEY:-}" 2>&1 | tee "$folder/log"
+  # A key that does not match the app is only a warning, but no installed app would accept the update.
+  ! grep -q SUPublicEDKey "$folder/log" || { echo "The update key does not match SUPublicEDKey in the app." >&2; exit 1; }
+  mv "$folder/appcast.xml" "$OUTPUT/appcast.xml"
+  rm -rf "$folder"
+}
+
 case "$MODE" in
   server) release_server ;;
   app) release_app ;;
+  feed) release_feed ;;
   *) echo "$USAGE" >&2; exit 2 ;;
 esac

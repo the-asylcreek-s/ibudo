@@ -129,6 +129,7 @@ struct SettingsRootView: View {
       SettingsSourceFileView(configuration: configuration, file: .keymap)
     case ConfigurationSettingCategory.startupAndStorage.rawValue:
       settingsSection("Startup", settings: [.restoreOnStartup])
+      if let updater = AppUpdater.shared { UpdatesSettingsView(updater: updater) }
       settingsSection("Storage", settings: [.githubCacheTTL, .runtimeLogRetention])
       settingsSection("Downloads", settings: [.downloadsDirectory])
     default:
