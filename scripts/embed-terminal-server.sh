@@ -65,6 +65,9 @@ IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 [[ -n "$IDENTITY" ]] || IDENTITY=-
 APP_RESOURCES="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 ICON="$APP_RESOURCES/AppIcon.icns"
+# macOS holds the server responsible for the programs in its terminals. Under the hardened runtime
+# they are refused the microphone, camera and similar without a prompt unless it has these.
+ENTITLEMENTS="$ROOT/TerminalServer/TerminalServer.entitlements"
 # A server installed outside the app reads these from its own bundle. The app's resources
 # phase has already copied them.
 RESOURCE_FOLDERS=(remote-helpers shell-integration tool-integrations)
@@ -75,7 +78,7 @@ HARDENED=false
 # Recopying replaces the file a running server was launched from, so that server then reads
 # as outdated and must be restarted. Keep the helper while nothing it is made from changed.
 STAMP="$TARGET_TEMP_DIR/embedded-terminal-server.stamp"
-INPUTS="$IDENTITY $PRODUCT_BUNDLE_IDENTIFIER $NAME $HARDENED $(find -L "$SOURCE/IbudoTerminalServer.app/Contents/MacOS" "$SOURCE/IbudoTerminalServer.app/Contents/Info.plist" "$SOURCE/IbudoTerminalServer.app/Contents/Resources/host-tool-helper" "$SOURCE/vt/lib" "$ICON" "${RESOURCE_PATHS[@]}" "$0" -type f -print0 | sort -z | xargs -0 shasum | shasum)"
+INPUTS="$IDENTITY $PRODUCT_BUNDLE_IDENTIFIER $NAME $HARDENED $(find -L "$SOURCE/IbudoTerminalServer.app/Contents/MacOS" "$SOURCE/IbudoTerminalServer.app/Contents/Info.plist" "$SOURCE/IbudoTerminalServer.app/Contents/Resources/host-tool-helper" "$SOURCE/vt/lib" "$ICON" "$ENTITLEMENTS" "${RESOURCE_PATHS[@]}" "$0" -type f -print0 | sort -z | xargs -0 shasum | shasum)"
 if [[ -f "$STAMP" && "$(cat "$STAMP")" == "$INPUTS" ]] && /usr/bin/codesign --verify --strict "$SERVER" 2>/dev/null; then
   exit 0
 fi
@@ -101,5 +104,5 @@ SIGN=(--force --sign "$IDENTITY")
 for library in "$SERVER/Contents/Frameworks/"*.dylib; do
   /usr/bin/codesign "${SIGN[@]}" "$library"
 done
-/usr/bin/codesign "${SIGN[@]}" "$SERVER"
+/usr/bin/codesign "${SIGN[@]}" --entitlements "$ENTITLEMENTS" "$SERVER"
 printf '%s\n' "$INPUTS" > "$STAMP"

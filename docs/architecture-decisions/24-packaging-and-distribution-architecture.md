@@ -9,6 +9,9 @@ Signing update, 2026-12-22:
 - The Developer ID provisioning profile in `signing/` authorizes the keychain access group.
   SSH credentials saved by the development-signed app stay readable, because both use the same
   Team ID. Saving and reading credentials was checked in the notarized app.
+- `IbudoServer.app` is signed with `TerminalServer/TerminalServer.entitlements`. macOS holds it
+  responsible for the programs in its terminals, so they can ask for the microphone, camera and
+  similar only if the server has the entitlement and a usage description.
 - The macOS `ibudo-remote` is signed before its checksum is written to the helper manifest.
 - Install it with `python3 scripts/install-app.py .build/release/Ibudo.app /Applications/Ibudo.app`.
   There is no separate development-signed install.
