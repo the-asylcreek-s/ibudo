@@ -17,15 +17,17 @@ jobs:
   mac:
     name: ${{ matrix.name }}
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Release app
             run: just release-build-unchecked
-          - name: App tests
-            run: just unit-test component-test
+          - name: Unit tests
+            run: just unit-test
+          - name: Component tests
+            run: just component-test
           - name: Module tests
             run: just ghosttykit-build swiftpm-test
           - name: Server tests
@@ -40,6 +42,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build-setup
       - run: ${{ matrix.run }}
+      # Parallel Xcode runs leave the failure messages out of the log.
+      - if: failure()
+        run: |
+          for result in ~/Library/Developer/Xcode/DerivedData/ibudo-dev/Logs/Test/*.xcresult; do
+            [ -e "$result" ] || continue
+            xcrun xcresulttool get test-results summary --path "$result" |
+              jq -r '.testFailures[]? | "\(.testIdentifierString): \(.failureText)"'
+          done
 
   remote-helper:
     name: Remote helper tests on Linux

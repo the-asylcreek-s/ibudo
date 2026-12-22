@@ -62,11 +62,18 @@ for name in $targets; do
   fi
 done
 
+# Some tests hold a thread while they wait for another task. Swift has one such thread per core, so
+# running tests at the same time can block them all on a small machine.
+serial=""
+if [ "$(sysctl -n hw.ncpu)" -lt 4 ]; then
+  serial="--no-parallel"
+fi
+
 run_swift_testing() {
   name="$1"
   bundle="$bin/$name.xctest"
   if ! DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
-    "$helper" --test-bundle-path "$bundle/Contents/MacOS/$name" --testing-library swift-testing \
+    "$helper" --test-bundle-path "$bundle/Contents/MacOS/$name" --testing-library swift-testing $serial \
     > "$tmpdir/$name.log" 2>&1; then
     : > "$tmpdir/$name.fail"
     return 1
