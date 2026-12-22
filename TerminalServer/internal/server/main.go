@@ -93,6 +93,7 @@ type event struct {
 	ServerPID          int         `json:"serverPID,omitempty"`
 	ServerID           string      `json:"serverID,omitempty"`
 	Build              string      `json:"build,omitempty"`
+	ServerVersion      string      `json:"serverVersion,omitempty"`
 	ServerOwnedStorage bool        `json:"serverOwnedStorage,omitempty"`
 	Replaced           bool        `json:"replaced,omitempty"`
 	Sequence           uint64      `json:"sequence"`
@@ -1135,7 +1136,7 @@ func (s *server) handle(conn net.Conn) {
 			continue
 		}
 		if r.Op == "hello" {
-			v.send(event{Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion, MinimumProtocolVersion: hostapi.MinimumTerminalProtocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, ServerOwnedStorage: true, Replaced: s.executable.replaced()})
+			v.send(event{Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion, MinimumProtocolVersion: hostapi.MinimumTerminalProtocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, ServerVersion: hostapi.ServerVersion, ServerOwnedStorage: true, Replaced: s.executable.replaced()})
 			continue
 		}
 		if r.Op == "terminate" && t == nil {
@@ -1332,7 +1333,12 @@ func Main() {
 	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
 	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
 	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
+	showVersion := flag.Bool("version", false, "print the server version")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(hostapi.ServerVersion)
+		return
+	}
 	if *ensureAtLogin {
 		ensureServerAtLogin(*namespace)
 		return

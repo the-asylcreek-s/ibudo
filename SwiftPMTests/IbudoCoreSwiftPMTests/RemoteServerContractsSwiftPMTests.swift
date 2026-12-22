@@ -42,7 +42,7 @@ final class RemoteServerContractsSwiftPMTests: XCTestCase {
     XCTAssertEqual(ServerDeviceKind(reported: "future-device").symbolName, "server.rack")
   }
 
-  func testListMetadataDecodesOptionalMinimumProtocolVersion() throws {
+  func testListMetadataDecodesOptionalVersions() throws {
     let row = #"""
       "id":"1E21EFD0-BB80-49F4-998A-C24B4CCE2179","profileID":"D644173E-436D-4202-AC5B-12314CBD29E4",
       "displayName":"Mini","installationID":"installation","status":"offline"
@@ -55,11 +55,15 @@ final class RemoteServerContractsSwiftPMTests: XCTestCase {
     let old = try snapshot(#""hostname":"book","protocolVersion":3"#, "")
     XCTAssertNil(old.local.minimumProtocolVersion)
     XCTAssertNil(old.servers.first?.minimumProtocolVersion)
+    XCTAssertNil(old.local.serverVersion)
+    XCTAssertNil(old.servers.first?.serverVersion)
     let new = try snapshot(
-      #""hostname":"book","protocolVersion":4,"minimumProtocolVersion":3"#,
-      #","protocolVersion":4,"minimumProtocolVersion":3"#)
+      #""hostname":"book","protocolVersion":4,"minimumProtocolVersion":3,"serverVersion":"0.2.0""#,
+      #","protocolVersion":4,"minimumProtocolVersion":3,"serverVersion":"0.1.0""#)
     XCTAssertEqual(new.local.minimumProtocolVersion, 3)
     XCTAssertEqual(new.servers.first?.minimumProtocolVersion, 3)
+    XCTAssertEqual(new.local.serverVersion, "0.2.0")
+    XCTAssertEqual(new.servers.first?.serverVersion, "0.1.0")
   }
 
   func testTerminalRangeRulesMatchTheServer() {

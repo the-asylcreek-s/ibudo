@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"ibudo-remote/internal/protocol"
 )
 
 func TestHelperFreshnessRejectsChangedSourceWithoutReplacingBundle(t *testing.T) {
@@ -18,7 +20,6 @@ func TestHelperFreshnessRejectsChangedSourceWithoutReplacingBundle(t *testing.T)
 	files := []string{
 		"scripts/build-ibudo-remote.sh",
 		"scripts/verify-ibudo-remote-bundle.sh",
-		"Ibudo/Info.plist",
 		"RemoteHelpers/ibudo-remote/go.mod",
 	}
 	for _, relative := range files {
@@ -36,6 +37,9 @@ func TestHelperFreshnessRejectsChangedSourceWithoutReplacingBundle(t *testing.T)
 	}
 	source := filepath.Join(root, "RemoteHelpers/ibudo-remote/cmd/ibudo-remote/main.go")
 	if err := os.MkdirAll(filepath.Dir(source), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "Ibudo"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	writeSource := func(value string) {
@@ -69,7 +73,7 @@ func TestHelperFreshnessRejectsChangedSourceWithoutReplacingBundle(t *testing.T)
 		t.Fatalf("changed sync: %v: %s", err, output)
 	}
 	before, after := manifestAppVersion(t, original), manifestAppVersion(t, bundle)
-	if !strings.HasPrefix(before, "1.0-") || before == after {
+	if !strings.HasPrefix(before, protocol.HelperVersion+"-") || before == after {
 		t.Fatalf("install folder must follow helper bytes: before=%q after=%q", before, after)
 	}
 	entries, err := os.ReadDir(filepath.Join(root, "Ibudo"))

@@ -20,7 +20,10 @@ struct ServersSettingsView: View {
           serverDeviceTile(reportedKind: local.deviceKind)
             .accessibilityHidden(true)
           serverSummary(
-            name: local.hostname, metadata: "Protocol \(local.protocolVersion)")
+            name: local.hostname,
+            metadata: [
+              local.serverVersion.map { "Server \($0)" }, "Protocol \(local.protocolVersion)",
+            ].compactMap { $0 }.joined(separator: " · "))
         }
         .padding(.vertical, 6)
       } else if runtime.loadFailed {
@@ -198,6 +201,7 @@ private struct RemoteServerSettingsRow: View {
     [
       isUnavailable ? "Unavailable" : row.status.title,
       row.profileLabel.map { "SSH profile \($0)" },
+      row.serverVersion.map { "Server \($0)" },
       row.protocolVersion.map { "Protocol \($0)" },
     ].compactMap { $0 }.joined(separator: " · ")
   }

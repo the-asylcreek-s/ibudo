@@ -107,6 +107,7 @@ fi
   -ldflags "-X ibudo-terminal-server/internal/server.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server-debug.new" ./cmd/terminal-server)
 mkdir -p "$APP/Contents/MacOS"
 cp "$SERVER/Info.plist" "$APP/Contents/Info.plist"
+/usr/bin/plutil -insert CFBundleShortVersionString -string "$("$BUILD/terminal-server.new" --version)" "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
 rsync -a --delete "$ROOT/Ibudo/tool-integrations/" "$APP/Contents/Resources/tool-integrations/"
 # Build the native tool client from the same Go sources as the server ingress.

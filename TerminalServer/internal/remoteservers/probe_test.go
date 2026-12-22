@@ -26,7 +26,7 @@ func goodRemoteProbeFrames() remoteProbeFrames {
 
 func versionedRemoteProbeFrames(terminal, host int) remoteProbeFrames {
 	return remoteProbeFrames{
-		hello: fmt.Sprintf(`{"type":"hello","protocolVersion":%d,"serverID":"%s","build":"fixture"}`, terminal, testRemoteEpoch) + "\n",
+		hello: fmt.Sprintf(`{"type":"hello","protocolVersion":%d,"serverID":"%s","build":"fixture","serverVersion":"0.1.0"}`, terminal, testRemoteEpoch) + "\n",
 		info: fmt.Sprintf(`{"type":"service","service":{"version":%d,"id":"remote-probe","identity":{"serverID":%q,"epoch":%q},"result":{"hostname":"fixture","os":"darwin","methods":["server.info"],"directOwnerGUI":false}}}`,
 			host, testRemoteInstallation, testRemoteEpoch) + "\n",
 	}
@@ -49,6 +49,7 @@ func TestRemoteServerProbe(t *testing.T) {
 		{"compatible", "", good},
 		{"device kind", "", remoteProbeFrames{good.hello,
 			strings.Replace(good.info, `"hostname":"fixture"`, `"hostname":"fixture","deviceKind":"studio"`, 1)}},
+		{"server without a version", "", remoteProbeFrames{strings.Replace(good.hello, `,"serverVersion":"0.1.0"`, "", 1), good.info}},
 		{"terminal takes precedence", remoteServerVersionLower, versionedRemoteProbeFrames(hostapi.TerminalProtocolVersion-1, hostapi.Version+1)},
 		{"host error envelope", remoteViewerVersionLower, remoteProbeFrames{good.hello, fmt.Sprintf(
 			`{"type":"service","service":{"version":%d,"id":"remote-probe","error":{"code":"incompatible"}}}`+"\n", hostapi.Version+1)}},
@@ -87,6 +88,13 @@ func TestRemoteServerProbe(t *testing.T) {
 				wantKind := ""
 				if fixture.name == "device kind" {
 					wantKind = "studio"
+				}
+				wantVersion := "0.1.0"
+				if fixture.name == "server without a version" {
+					wantVersion = ""
+				}
+				if probe.ServerVersion != wantVersion {
+					t.Fatalf("server version = %q, want %q", probe.ServerVersion, wantVersion)
 				}
 				if probe.DeviceKind != wantKind {
 					t.Fatalf("device kind = %q, want %q", probe.DeviceKind, wantKind)

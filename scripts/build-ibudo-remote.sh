@@ -11,7 +11,7 @@ esac
 repo_root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
 module_root="$repo_root/RemoteHelpers/ibudo-remote"
 destination="$repo_root/Ibudo/remote-helpers"
-app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$repo_root/Ibudo/Info.plist")"
+helper_version=0.3.0
 stage_root="$(mktemp -d "$repo_root/Ibudo/.remote-helpers-stage.XXXXXX")"
 repeat_root="$(mktemp -d "$repo_root/Ibudo/.remote-helpers-repeat.XXXXXX")"
 pids=""
@@ -106,14 +106,14 @@ fi
 find "$stage_root" "$repeat_root" -type d -exec chmod 0755 {} +
 
 # The install folder on SSH hosts is named after appVersion, so it must change with
-# the helper bytes; otherwise builds sharing a marketing version overwrite each other.
+# the helper bytes; otherwise builds sharing a helper version overwrite each other.
 build_id="$(for platform in linux-amd64 linux-arm64 darwin-arm64; do
   shasum -a 256 "$stage_root/bin/ibudo-remote/$platform/ibudo-remote" | awk '{print $1}'
 done | shasum -a 256 | cut -c1-12)"
 
 manifest="$stage_root/helper-manifest.json"
 {
-  printf '{"format":1,"appVersion":"%s-%s","helperVersion":"0.3.0","protocolVersion":1,"artifacts":[' "$app_version" "$build_id"
+  printf '{"format":1,"appVersion":"%s-%s","helperVersion":"%s","protocolVersion":1,"artifacts":[' "$helper_version" "$build_id" "$helper_version"
   separator=""
   for platform in linux-amd64 linux-arm64 darwin-arm64; do
     artifact="$stage_root/bin/ibudo-remote/$platform/ibudo-remote"

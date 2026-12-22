@@ -69,6 +69,9 @@ func TestRemoteServersHostService(t *testing.T) {
 		if result.Local.DeviceKind == "" || len(result.ColorPalette) != len(remoteservers.Palette) {
 			t.Fatalf("list omitted local device kind or palette: %s", resp.Result)
 		}
+		if result.Local.ServerVersion != hostapi.ServerVersion {
+			t.Fatalf("local server version = %q", result.Local.ServerVersion)
+		}
 		if result.Local.MinimumProtocolVersion != hostapi.MinimumTerminalProtocolVersion {
 			t.Fatalf("list omitted the local minimum protocol version: %s", resp.Result)
 		}
