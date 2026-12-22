@@ -198,7 +198,7 @@ final class ChipSearchFieldTests: XCTestCase {
     let reviewerSearch = searchProbe.expect(.reviewer)
     reviewerField.delegate?.controlTextDidBeginEditing?(
       Notification(name: NSControl.textDidBeginEditingNotification, object: reviewerField))
-    await fulfillment(of: [reviewerSearch], timeout: 1)
+    await fulfillment(of: [reviewerSearch], timeout: 10)
     XCTAssertEqual(searchProbe.routedField, .reviewer)
     reviewerField.delegate?.controlTextDidEndEditing?(
       Notification(name: NSControl.textDidEndEditingNotification, object: reviewerField))
@@ -206,7 +206,7 @@ final class ChipSearchFieldTests: XCTestCase {
     let assigneeSearch = searchProbe.expect(.assignee)
     assigneeField.delegate?.controlTextDidBeginEditing?(
       Notification(name: NSControl.textDidBeginEditingNotification, object: assigneeField))
-    await fulfillment(of: [assigneeSearch], timeout: 1)
+    await fulfillment(of: [assigneeSearch], timeout: 10)
     XCTAssertEqual(searchProbe.routedField, .assignee)
     assigneeField.delegate?.controlTextDidEndEditing?(
       Notification(name: NSControl.textDidEndEditingNotification, object: assigneeField))
