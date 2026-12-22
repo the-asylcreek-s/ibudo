@@ -237,7 +237,7 @@ extension ForwardedFilesOwnershipTests {
         opened = store.selectedTab?.paneContents.first {
           $0.filePreviewContext?.location.local?.path == file
         }
-        return opened != nil
+        return opened.flatMap { graph.files.previews.model(for: $0.id) } != nil
       }
       return try XCTUnwrap(opened)
     }

@@ -713,8 +713,8 @@ private actor PreviewRuntimeFileWatchStarter {
   }
 
   func start(_ scope: LocalFileWatchScope) async -> any LocalFileWatchSubscription {
-    started.append(scope)
     await order.record("watch:\(scope.previewRuntimeTestDescription)")
+    started.append(scope)
     return PreviewRuntimeRecordingLocalFileWatchSubscription(scope: scope) { [weak self] scope in
       Task {
         await self?.stop(scope)

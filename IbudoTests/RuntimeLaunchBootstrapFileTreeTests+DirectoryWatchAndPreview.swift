@@ -782,8 +782,8 @@ private actor RuntimeFileWatchStarter {
     let stream = AsyncStream<LocalFileWatchItem> { continuation in
       continuations[scope] = continuation
     }
-    started.append(scope)
     await order.record("watch:\(scope.runtimeTestDescription)")
+    started.append(scope)
     return RuntimeRecordingLocalFileWatchSubscription(scope: scope, stream: stream) {
       [weak self] scope in
       Task {
