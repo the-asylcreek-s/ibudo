@@ -68,7 +68,22 @@ jobs:
           brew install just xcodegen
           xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
-      # No build caches: a release is built from source.
+      # Release tags can read caches saved on main, which a dry run fills, but not those of other tags.
+      # The build scripts check these against their own fingerprints and rebuild anything that does not match.
+      - name: Cache GhosttyKit
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vendor/libghostty-spm/BinaryTarget
+          key: ghosttykit-${{ env.DEVELOPER_DIR }}-${{ hashFiles('scripts/build-ghosttykit.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'vendor/libghostty-spm/Patches/ghostty/**', 'vendor/libghostty-spm/Script/**') }}
+
+      - name: Cache libghostty-vt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/terminal-server/vt
+            .build/terminal-server/vt.fingerprint
+          key: libghostty-vt-${{ env.DEVELOPER_DIR }}-${{ hashFiles('scripts/build-terminal-server.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'TerminalServer/Patches/ghostty-vt/*.patch') }}
+
       - name: Build the unsigned app
         run: just release-build
 
