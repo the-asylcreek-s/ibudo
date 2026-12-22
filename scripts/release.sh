@@ -2,7 +2,7 @@
 # Signs a Release build with Developer ID, notarizes and staples it, then packages it in .build/release.
 #   release.sh server <Ibudo.app>   the server inside the build, as IbudoServer.zip
 #   release.sh app <Ibudo.app>      the app, around the signed server already in .build/release, as Ibudo.dmg
-#   release.sh feed <Ibudo.app>     appcast.xml, which offers that Ibudo.dmg to installed apps
+#   release.sh feed <Ibudo.app>     appcast.xml, which offers that Ibudo.dmg to installed apps, and release-notes.md
 # A running server restarts when its signature changes, and every signing changes it. So an app release
 # embeds the published IbudoServer.app of its server version instead of signing that server again.
 set -euo pipefail
@@ -138,8 +138,14 @@ release_feed() {
   rm -rf "$folder"
   mkdir "$folder"
   cp "$DMG" "$folder/Ibudo.dmg"
-  # Shown in the update window.
-  echo "Includes server $(version "$SERVER"). If yours is older, ibùdó then offers to restart it, which ends the shells in open terminals." > "$folder/Ibudo.md"
+  # Shown in the update window and on the release page.
+  cat "$ROOT/docs/release-notes/$(version "$APP").md" - > "$folder/Ibudo.md" <<NOTES
+
+Includes server $(version "$SERVER"). If yours is older, ibùdó then offers to restart it, which ends the shells in open terminals.
+
+Skipped a version? See [all releases](https://github.com/the-asylcreek-s/ibudo/releases).
+NOTES
+  cp "$folder/Ibudo.md" "$OUTPUT/release-notes.md"
   "$tools/generate_appcast" "${key[@]}" --embed-release-notes --maximum-deltas 0 \
     --download-url-prefix "https://github.com/the-asylcreek-s/ibudo/releases/download/v$(version "$APP")/" \
     "$folder" <<< "${UPDATE_KEY:-}" 2>&1 | tee "$folder/log"
