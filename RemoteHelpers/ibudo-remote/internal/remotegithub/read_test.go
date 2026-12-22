@@ -122,10 +122,10 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 	readGit(t, root, "branch", "--set-upstream-to=origin/topic")
 
 	resolved := 0
-	token := "owner-enterprise-token"
+	token, path := "owner-enterprise-token", "/usr/bin:/bin"
 	s.resolve = func(context.Context, string, map[string]string) (map[string]string, error) {
 		resolved++
-		return map[string]string{"PATH": "/usr/bin:/bin", "GH_HOST": "git.example.test", "GH_ENTERPRISE_TOKEN": token}, nil
+		return map[string]string{"PATH": path, "GH_HOST": "git.example.test", "GH_ENTERPRISE_TOKEN": token}, nil
 	}
 	type exchange struct {
 		path, document string
@@ -264,7 +264,8 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 			t.Fatalf("failure leaked or changed: code=%q, remaining calls=%d", code, len(exchanges))
 		}
 	}
-	token = ""
+	// GitHub's Linux machines have gh in /usr/bin, so look in an empty folder instead.
+	token, path = "", t.TempDir()
 	// Reads share one environment for readContextTTL; a changed token shows once it lapses.
 	s.reads.closeAll()
 	s.network.clear()

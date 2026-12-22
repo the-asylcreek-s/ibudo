@@ -259,7 +259,7 @@ if [ "$count" -eq "$FAIL_WRITE" ]; then
  printf 'injected write failure\n' >&2
  exit 1
 fi
-exec /bin/cat
+exec /bin/cat "$@"
 `)
 				if err := os.Chmod(failingCat, 0700); err != nil {
 					t.Fatal(err)

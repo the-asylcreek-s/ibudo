@@ -51,9 +51,10 @@ func TestBashHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
 			if err != nil {
 				t.Fatalf("bash: %v: %q", err, output)
 			}
+			// 133;P is not counted: without a terminal, Bash 5.2 draws the later prompts twice.
 			prompt := "USER_HOOK\x1b]133;A\a\x1b]133;P;k=i\arebuilt$ \x1b]133;B\a"
 			if got := string(output); !strings.Contains(got, prompt+"echo RUN_MARK\n\x1b]133;C\aRUN_MARK\n"+prompt) ||
-				strings.Count(got, "133;A") != 3 || strings.Count(got, "133;P") != 3 || strings.Count(got, "133;C") != 2 ||
+				strings.Count(got, "133;A") != 3 || strings.Count(got, "133;C") != 2 ||
 				strings.Contains(got, "declare -x") {
 				t.Fatalf("output=%q", got)
 			}
