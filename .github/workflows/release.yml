@@ -1,0 +1,216 @@
+# Push vX.Y.Z to publish the app, and its server when that server version is not published yet.
+# Push server-vX.Y.Z to publish only the server.
+# Run it by hand for a dry run: it signs and notarizes what a release would, and publishes nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "server-v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    environment: release
+    outputs:
+      commit: ${{ steps.versions.outputs.commit }}
+      app: ${{ steps.versions.outputs.app }}
+      server: ${{ steps.versions.outputs.server }}
+      server_published: ${{ steps.versions.outputs.server_published }}
+    env:
+      # Must match the Xcode that built the committed macOS remote helper.
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      # Strict mode, the default on Actions, rejects our vendored libghostty-spm.
+      SOURCE_NOTICES_STRICT: 0
+    steps:
+      # The build number is the commit count, and the server version check reads the tags.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the versions
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          app="$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"$/\1/p' project.yml)"
+          server="$(sed -n 's/^const ServerVersion = "\(.*\)"$/\1/p' TerminalServer/internal/hostapi/version.go)"
+          published="$(gh release list --limit 1000 --exclude-drafts --json tagName --jq "any(.[]; .tagName == \"server-v$server\")")"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            case "$GITHUB_REF_NAME" in
+              "v$app") ;;
+              "server-v$server") [[ "$published" == false ]] || { echo "::error::Server $server is already published."; exit 1; } ;;
+              *) echo "::error::$GITHUB_REF_NAME does not match app $app or server $server."; exit 1 ;;
+            esac
+            git merge-base --is-ancestor HEAD origin/main || { echo "::error::$GITHUB_REF_NAME is not on main."; exit 1; }
+          fi
+          ./scripts/check-server-version.sh
+          printf '%s\n' "commit=$(git rev-parse HEAD)" "app=$app" "server=$server" "server_published=$published" | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: TerminalServer/go.mod
+          cache: false
+
+      - name: Install build tools
+        run: |
+          brew install just xcodegen
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      # Release tags can read caches saved on main, which a dry run fills, but not those of other tags.
+      # The build scripts check these against their own fingerprints and rebuild anything that does not match.
+      - name: Cache GhosttyKit
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vendor/libghostty-spm/BinaryTarget
+          key: ghosttykit-${{ env.DEVELOPER_DIR }}-${{ hashFiles('scripts/build-ghosttykit.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'vendor/libghostty-spm/Patches/ghostty/**', 'vendor/libghostty-spm/Script/**') }}
+
+      - name: Cache libghostty-vt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/terminal-server/vt
+            .build/terminal-server/vt.fingerprint
+          key: libghostty-vt-${{ env.DEVELOPER_DIR }}-${{ hashFiles('scripts/build-terminal-server.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'TerminalServer/Patches/ghostty-vt/*.patch') }}
+
+      - name: Build the unsigned app
+        run: just release-build
+
+      # After the build, so that no build script runs while the signing key is available.
+      - name: Load the signing key
+        env:
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          base64 --decode <<< "$P12_BASE64" > "$RUNNER_TEMP/developer-id.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/developer-id.p12"
+          # Without this, codesign waits for a password dialog.
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+
+      - name: Download the published server
+        if: steps.versions.outputs.server_published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: server-v${{ steps.versions.outputs.server }}
+        run: |
+          set -euo pipefail
+          mkdir -p .build/release
+          cd .build/release
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern IbudoServer.zip --pattern SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+          ditto -x -k IbudoServer.zip .
+
+      - name: Sign and notarize the server
+        if: steps.versions.outputs.server_published == 'false'
+        env: &notary
+          NOTARY_KEY_FILE: ${{ runner.temp }}/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: just release-sign server
+
+      - name: Sign and notarize the app
+        if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
+        env: *notary
+        run: just release-sign app
+
+      # Gatekeeper accepts an app whose entitlements do not match its profile; macOS then kills it at launch.
+      - name: Check that the signed app starts
+        if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
+        run: |
+          .build/release/Ibudo.app/Contents/MacOS/Ibudo &
+          sleep 10
+          kill $!
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.versions.outputs.server_published == 'false'
+        with:
+          name: server
+          path: .build/release/IbudoServer.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
+        with:
+          name: app
+          path: |
+            .build/release/Ibudo.zip
+            .build/release/Ibudo.app.dSYM.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+      APP: ${{ needs.build.outputs.app }}
+      SERVER: ${{ needs.build.outputs.server }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build.outputs.server_published == 'false'
+        with:
+          name: server
+          path: server
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
+        with:
+          name: app
+          path: app
+
+      # The server first: a rerun after a failure below finds it and embeds the same one.
+      - name: Publish the server
+        if: needs.build.outputs.server_published == 'false'
+        working-directory: server
+        run: |
+          sha256sum -- *.zip > SHA256SUMS
+          # An earlier attempt may have published this server. Another run's server is not the one in this app.
+          if published="$(gh api "repos/$GH_REPO/releases/tags/server-v$SERVER" --jq '.assets[] | select(.name == "IbudoServer.zip").digest')"; then
+            [[ "$published" != "sha256:$(sha256sum IbudoServer.zip | cut -d' ' -f1)" ]] || exit 0
+            echo "::error::Another run published server $SERVER. Rerun all jobs to embed that one."
+            exit 1
+          fi
+          # GitHub refuses --target once a workflow file on main differs from this commit. If that happens,
+          # push the server-v tag by hand to publish the server, then rerun all jobs of this release.
+          tag=(--target "$COMMIT")
+          [[ "$GITHUB_REF_NAME" != "server-v$SERVER" ]] || tag=(--verify-tag)
+          gh release create "server-v$SERVER" "${tag[@]}" --latest=false --title "Ibudo Server $SERVER" --notes "" -- *.zip SHA256SUMS
+
+      - name: Publish the app
+        if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
+        working-directory: app
+        run: |
+          sha256sum -- *.zip > SHA256SUMS
+          gh release create "v$APP" --verify-tag --title "Ibudo $APP" --notes "Includes server $SERVER." -- *.zip SHA256SUMS

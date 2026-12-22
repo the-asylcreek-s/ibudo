@@ -36,7 +36,7 @@ settingGroups:
     DEVELOPMENT_TEAM: 728WYAHGU6
     GENERATE_INFOPLIST_FILE: NO
     INFOPLIST_FILE: Ibudo/Info.plist
-    # The build number orders releases for the updater; release-app sets it. 0 marks a local build.
+    # The build number orders releases for the updater; release-build sets it. 0 marks a local build.
     CURRENT_PROJECT_VERSION: "0"
     MARKETING_VERSION: "0.1.0"
   static_library_settings:

@@ -129,11 +129,17 @@ build: generate
 server-version-check:
     ./scripts/check-server-version.sh
 
-# Developer ID signed, notarized and stapled app in .build/release.
-release-app: server-version-check generate remote-helper-verify-fresh
+# Unsigned Release app; release.sh signs it.
+release-build: server-version-check generate remote-helper-verify-fresh
     xcodebuild build -project {{project}} -scheme {{scheme}} -configuration Release -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" -derivedDataPath {{derived_data}}
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping {{derived_data}}/Build/Products/Release/Ibudo.app/Contents/Resources/remote-helpers
-    ./scripts/release-app.sh {{derived_data}}/Build/Products/Release/Ibudo.app
+
+# release.sh server|app: signs, notarizes and staples that part of the Release build into .build/release.
+release-sign part:
+    ./scripts/release.sh {{part}} {{derived_data}}/Build/Products/Release/Ibudo.app
+
+# Local fallback for the release workflow. It always signs a new server, even when that version is published.
+release-app: release-build (release-sign "server") (release-sign "app")
 
 build-debug-app: generate
     xcodebuild build -project {{project}} -scheme {{debug_scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}

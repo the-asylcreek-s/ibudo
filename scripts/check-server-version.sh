@@ -1,6 +1,6 @@
 #!/bin/bash
 # Fails when the server bundle's sources differ from the release already tagged with their version.
-# release-app.sh also re-signs the server, but it is mostly about the app, so it is left out on purpose.
+# release.sh also signs the server, but it is mostly about the app, so it is left out on purpose.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="$(sed -n 's/^const ServerVersion = "\(.*\)"$/\1/p' TerminalServer/internal/hostapi/version.go)"

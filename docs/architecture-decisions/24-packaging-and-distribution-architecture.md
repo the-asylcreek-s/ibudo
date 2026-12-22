@@ -15,7 +15,18 @@ Signing update, 2026-12-22:
 - The macOS `ibudo-remote` is signed before its checksum is written to the helper manifest.
 - Install it with `python3 scripts/install-app.py .build/release/Ibudo.app /Applications/Ibudo.app`.
   There is no separate development-signed install.
-- `.dmg`, auto-update, versioning and a public release workflow remain deferred.
+- `.dmg`, auto-update and public downloads remain deferred.
+
+Release update, 2026-12-22:
+
+- `.github/workflows/release.yml` publishes releases to this private repository. Pushing `vX.Y.Z` publishes
+  the app, and its server when that server version is not published yet. Pushing `server-vX.Y.Z` publishes only
+  the server. Running it by hand signs and notarizes what a release would, and publishes nothing.
+- An app release embeds the published `IbudoServer.app` of its server version, unchanged. Signing the server
+  again would change its signature, and every Mac that updates would be asked to restart its server.
+- The signing key and the notarization key are secrets of the `release` environment, which only `main` and
+  the release tags can use. They are loaded after the build, so build scripts never run beside them.
+- `just release-app` is the local fallback. It signs its own server, so installing that app asks for a restart.
 
 - Ibudo's first package target is a local macOS `.app` bundle.
 - The first package builds only for the host architecture.
@@ -36,9 +47,9 @@ Package scope:
 | Architecture | Host architecture only |
 | Signing | Developer ID |
 | Distribution wrapper | Deferred |
-| Public release | Deferred |
+| Release | GitHub workflow, private downloads |
 | Auto-update | Deferred |
-| Notarization | `just release-app` |
+| Notarization | GitHub workflow, or `just release-app` |
 
 App bundle layout:
 
