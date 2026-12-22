@@ -41,5 +41,5 @@ for (const entry of (await readdir(pnpm)).sort()) {
   }
 }
 licenses.push(`===== Oniguruma (native scanner) =====\n${await readFile(new URL('../vendor/oniguruma/COPYING', import.meta.url), 'utf8')}`);
-await writeFile(`${out}/THIRD-PARTY-NOTICES.txt`, licenses.join('\n\n'));
+await writeFile(resolve(import.meta.dirname, '../licenses/syntax-highlighter.txt'), licenses.join('\n\n'));
 console.log(`Bundled ${bundledLanguagesInfo.length} languages with aliases and dependency closures.`);

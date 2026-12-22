@@ -71,7 +71,7 @@ ENTITLEMENTS="$ROOT/TerminalServer/TerminalServer.entitlements"
 # A server installed outside the app reads these from its own bundle. The app's resources
 # phase has already copied them.
 RESOURCE_FOLDERS=(remote-helpers shell-integration tool-integrations)
-RESOURCE_PATHS=("${RESOURCE_FOLDERS[@]/#/$APP_RESOURCES/}")
+RESOURCE_PATHS=("${RESOURCE_FOLDERS[@]/#/$APP_RESOURCES/}" "$ROOT/TerminalServer/THIRD-PARTY-NOTICES.txt")
 # Read by the signed server to decide whether its owner must run with the hardened runtime.
 HARDENED=false
 [[ "${ENABLE_HARDENED_RUNTIME:-}" != YES ]] || HARDENED=true

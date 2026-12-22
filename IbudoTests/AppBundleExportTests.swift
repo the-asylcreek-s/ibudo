@@ -25,7 +25,6 @@ final class AppBundleExportTests: XCTestCase {
     let expectedFiles = [
       "MapleMono[wght].ttf",
       "MapleMono-Italic[wght].ttf",
-      "LICENSE.txt",
     ]
     for filename in expectedFiles {
       let fileURL = fontsDirectory.appendingPathComponent(filename)
