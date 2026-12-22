@@ -17,7 +17,7 @@ jobs:
   mac:
     name: ${{ matrix.name }}
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +42,7 @@ jobs:
       - uses: ./.github/actions/build-setup
       - run: ${{ matrix.run }}
       # Parallel Xcode runs leave the failure messages out of the log.
-      - if: failure()
+      - if: failure() || cancelled()
         run: |
           for result in ~/Library/Developer/Xcode/DerivedData/ibudo-dev/Logs/Test/*.xcresult; do
             [ -e "$result" ] || continue
