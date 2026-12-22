@@ -19,4 +19,4 @@ The Swift runtime uses one serial background queue and reuses its highlighter. I
 
 `engine.mjs` uses Shiki's tokens-only primitive (no HTML/hast rendering) and returns tokens as one packed `Int32Array` of `[offset, length, paletteIndex, ...]` plus a palette of validated `#rrggbb` colors; Swift reads the buffer directly. Themes swap in place (`IbudoSyntax.setTheme`) and grammars cross the bridge as raw JSON text, only the ones the context has not loaded. Callers that only need the first N lines pass `maxLine`; tokenizing stops there and the cache never lets a truncated result answer a larger request.
 
-`THIRD-PARTY-NOTICES.txt` includes the installed packages' distributed license files, including the Shiki grammar and theme packages, and Oniguruma's BSD notice from `vendor/oniguruma/COPYING`.
+`licenses/syntax-highlighter.txt`, which `just third-party-notices` copies into the app's notices, includes the installed packages' distributed license files, including the Shiki grammar and theme packages, and Oniguruma's BSD notice from `vendor/oniguruma/COPYING`.
