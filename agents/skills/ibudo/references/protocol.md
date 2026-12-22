@@ -10,7 +10,7 @@ Use `scripts/ibudo.py` for normal tasks. Refer to this file when debugging failu
 
 ### Terminal protocol v3
 
-- `hello`: returns `protocolVersion` (3), `serverPID`, `serverID` (epoch), `build`, `serverOwnedStorage`, `replaced`.
+- `hello`: returns `protocolVersion` (3), `serverPID`, `serverID` (epoch), `build`, `serverVersion`, `serverOwnedStorage`, `replaced`.
 - `list`: returns `terminals[]` with `terminalID`, `backend`, `pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, `exited`, `exitCode?`.
 - `attach`: `{"op":"attach","backend":"ghostty","terminalID":"...","cols":120,"rows":40}`
   - Ordinary creation flags: `hostDefaults: true` (rejects `environment`, `command`, `managed`), `cwd` (absolute path), `recreate: true` (respawn a `lost` ID), `scrollbackLimit`, `scrollbackLimitLines`.

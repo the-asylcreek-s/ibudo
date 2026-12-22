@@ -144,6 +144,7 @@ detaches the viewer; it does not terminate the shell.
   `minimumProtocolVersion` (3, the oldest version the server still speaks), `serverPID`,
   `serverID`, random per server process, and `build`, the fingerprint of the sources
   the server was built from (absent in development builds and servers older than it),
+  `serverVersion`, the server's release version (absent in servers older than it),
   and `replaced: true` once the executable it started from has been replaced on disk.
 
 - `relay`: stream op on a fresh connection, after `hello`; advertised as
@@ -1687,7 +1688,7 @@ Send these requests to the viewing Mac's local server.
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"minimumProtocolVersion":3,"build":"...","deviceKind":"mini"},"servers":[row]}`. Minimum protocol version, build and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
+| `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"minimumProtocolVersion":3,"build":"...","serverVersion":"0.1.0","deviceKind":"mini"},"servers":[row]}`. Minimum protocol version, build, server version and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
 | `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
 | `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
 | `servers.kick` | `{}` | `{}`. Called when this Mac wakes or its network returns. Every running row probes its link now, keeping it when the probe passes, and a row waiting to reconnect retries at once. Off rows stay off, and a kick does not reset the reconnect budget. |
@@ -1704,7 +1705,7 @@ Rows contain `id`, `profileID`, `displayName`, `installationID`, and `status`.
 Optional fields are `color` (`#RRGGBB`, owner GUI only), `disabled` (`true`
 when turned off; omitted when enabled), `profileLabel` and
 `target` from the most recently loaded SSH profile, and `hostname`,
-`protocolVersion`, `minimumProtocolVersion`, `build`, and `deviceKind` from the last
+`protocolVersion`, `minimumProtocolVersion`, `build`, `serverVersion`, and `deviceKind` from the last
 verified probe in this process. `local` carries the same optional `minimumProtocolVersion`;
 clients that do not know it ignore it. A row gets the least-used default colour on its first successful
 connection and keeps it across reconnects. Status is `connecting`, `connected`,

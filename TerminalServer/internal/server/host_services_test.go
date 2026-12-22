@@ -397,7 +397,7 @@ func TestHostCannotSwitchExistingTerminalProtocolConnection(t *testing.T) {
 	if err := decoder.Decode(&hello); err != nil {
 		t.Fatal(err)
 	}
-	if hello.Type != "hello" || hello.ServerID != s.id || hello.ProtocolVersion != hostapi.TerminalProtocolVersion {
+	if hello.Type != "hello" || hello.ServerID != s.id || hello.ProtocolVersion != hostapi.TerminalProtocolVersion || hello.ServerVersion != hostapi.ServerVersion {
 		t.Fatalf("%+v", hello)
 	}
 	if err := encoder.Encode(request{Op: "service", Service: &hostapi.Request{Version: 1, ID: "late", Method: "server.info"}}); err != nil {

@@ -46,13 +46,14 @@ func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 		ProtocolVersion        *int
 		MinimumProtocolVersion int
 		Build                  string
+		ServerVersion          string
 	}
 	code := remoteServerExchange(ctx, socket, "{\"op\":\"hello\"}\n", &hello)
 	if code != "" {
 		return Probe{}, code
 	}
 	if hello.Type != "hello" || !validRemoteServerIdentity(hello.ServerID) || hello.ProtocolVersion == nil ||
-		!validRemoteText(hello.Build, 128) {
+		!validRemoteText(hello.Build, 128) || !validRemoteText(hello.ServerVersion, 64) {
 		return Probe{}, "ssh_failed"
 	}
 	remoteRange, ok := hostapi.PeerTerminalProtocol(hello.MinimumProtocolVersion, *hello.ProtocolVersion)
@@ -107,7 +108,7 @@ func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 		return Probe{}, remoteProbeEpochChanged
 	}
 	return Probe{
-		Version{info.Hostname, remoteRange.Current, remoteRange.Minimum, hello.Build, info.DeviceKind},
+		Version{info.Hostname, remoteRange.Current, remoteRange.Minimum, hello.Build, hello.ServerVersion, info.DeviceKind},
 		response.Identity.ServerID,
 		response.Identity.Epoch,
 	}, ""

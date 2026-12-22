@@ -43,6 +43,7 @@ type Version struct {
 	ProtocolVersion        int    `json:"protocolVersion,omitempty"`
 	MinimumProtocolVersion int    `json:"minimumProtocolVersion,omitempty"`
 	Build                  string `json:"build,omitempty"`
+	ServerVersion          string `json:"serverVersion,omitempty"`
 	DeviceKind             string `json:"deviceKind,omitempty"`
 }
 

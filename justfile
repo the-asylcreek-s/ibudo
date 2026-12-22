@@ -125,9 +125,13 @@ lint:
 build: generate
     xcodebuild build -project {{project}} -scheme {{scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
 
+# Fails when the server changed since the release tagged with its version.
+server-version-check:
+    ./scripts/check-server-version.sh
+
 # Developer ID signed, notarized and stapled app in .build/release.
-release-app: generate remote-helper-verify-fresh
-    xcodebuild build -project {{project}} -scheme {{scheme}} -configuration Release -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
+release-app: server-version-check generate remote-helper-verify-fresh
+    xcodebuild build -project {{project}} -scheme {{scheme}} -configuration Release -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" -derivedDataPath {{derived_data}}
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping {{derived_data}}/Build/Products/Release/Ibudo.app/Contents/Resources/remote-helpers
     ./scripts/release-app.sh {{derived_data}}/Build/Products/Release/Ibudo.app
 

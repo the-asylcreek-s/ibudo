@@ -38,6 +38,7 @@ public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public let protocolVersion: Int?
   public let minimumProtocolVersion: Int?
   public let build: String?
+  public let serverVersion: String?
   public let endpoint: RemoteServerEndpoint?
 
   public var isEnabled: Bool { disabled != true && status != .off }
@@ -50,6 +51,7 @@ public struct RemoteServersSnapshot: Decodable, Sendable {
     public let protocolVersion: Int
     public let minimumProtocolVersion: Int?
     public let build: String?
+    public let serverVersion: String?
   }
 
   public let local: Local

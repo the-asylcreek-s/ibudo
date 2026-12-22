@@ -9,9 +9,8 @@ if [ "${1:-}" = "--compare-shipping" ]; then
 fi
 test "$#" -le 1
 root="${1:-$repo_root/Ibudo/remote-helpers}"
-app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$repo_root/Ibudo/Info.plist")"
 
-/usr/bin/python3 - "$root" "$app_version" <<'PY'
+/usr/bin/python3 - "$root" <<'PY'
 import hashlib
 import json
 import os
@@ -19,7 +18,7 @@ import stat
 import sys
 
 root = os.path.abspath(sys.argv[1])
-app_version = sys.argv[2]
+helper_version = "0.3.0"
 platforms = ("linux-amd64", "linux-arm64", "darwin-arm64")
 expected_directories = {
     ".",
@@ -69,7 +68,7 @@ if set(manifest) != {"format", "appVersion", "helperVersion", "protocolVersion",
 if len(manifest["artifacts"]) != len(platforms):
     raise SystemExit("invalid artifact count")
 build_id = hashlib.sha256("".join(f"{artifact['sha256']}\n" for artifact in manifest["artifacts"]).encode()).hexdigest()[:12]
-if (manifest["format"], manifest["appVersion"], manifest["helperVersion"], manifest["protocolVersion"]) != (1, f"{app_version}-{build_id}", "0.3.0", 1):
+if (manifest["format"], manifest["appVersion"], manifest["helperVersion"], manifest["protocolVersion"]) != (1, f"{helper_version}-{build_id}", helper_version, 1):
     raise SystemExit("invalid manifest identity")
 
 for artifact, platform in zip(manifest["artifacts"], platforms):
