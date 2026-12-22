@@ -1,8 +1,16 @@
 name: Build setup
-description: Go, the build tools and the cached Ghostty builds that every macOS job needs. Set DEVELOPER_DIR first.
+description: Xcode, Go, the build tools and the cached Ghostty builds that every macOS job needs.
 runs:
   using: composite
   steps:
+    # Must match the Xcode that built the committed macOS remote helper. Selected for the whole
+    # machine because test processes do not inherit DEVELOPER_DIR.
+    - name: Select Xcode
+      shell: bash
+      run: |
+        sudo xcode-select -s "$(realpath /Applications/Xcode_27.3.app)"
+        echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: TerminalServer/go.mod

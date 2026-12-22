@@ -178,7 +178,7 @@ bonsplit-test:
     swift test --package-path vendor/bonsplit
 
 component-test: generate
-    xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled YES -parallel-testing-worker-count 8 -derivedDataPath {{derived_data}} {{test_timeouts}}
+    xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled YES -parallel-testing-worker-count $(( $(sysctl -n hw.ncpu) < 8 ? $(sysctl -n hw.ncpu) : 8 )) -derivedDataPath {{derived_data}} {{test_timeouts}}
 
 environment-test: generate
     xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}

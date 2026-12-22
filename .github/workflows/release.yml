@@ -26,8 +26,6 @@ jobs:
       server: ${{ steps.versions.outputs.server }}
       server_published: ${{ steps.versions.outputs.server_published }}
     env:
-      # Must match the Xcode that built the committed macOS remote helper.
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: 1
       # Strict mode, the default on Actions, rejects our vendored libghostty-spm.
       SOURCE_NOTICES_STRICT: 0

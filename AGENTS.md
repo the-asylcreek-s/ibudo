@@ -20,7 +20,7 @@
 - Keep XCTest/Xcode for tests that need Xcode target behavior, AppKit/runtime hosting, or the app host.
 - Keep the Xcode test split intact:
   - `just unit-test` runs remaining Xcode-only unhosted unit tests serially (`-parallel-testing-enabled NO`).
-  - `just component-test` runs unhosted app-support/runtime tests in parallel (`-parallel-testing-enabled YES -parallel-testing-worker-count 8`). Keep large component suites split into cohesive `XCTestCase` classes (sharing a base class without test methods) rather than one giant class with many extension files, so Xcode parallel workers stay load-balanced.
+  - `just component-test` runs unhosted app-support/runtime tests in parallel (`-parallel-testing-enabled YES`, one worker per core up to 8). Keep large component suites split into cohesive `XCTestCase` classes (sharing a base class without test methods) rather than one giant class with many extension files, so Xcode parallel workers stay load-balanced.
   - `just integration-test` runs hosted behavior against `IbudoDebug.app` serially (`-parallel-testing-enabled NO`) because hosted GUI tests share WindowServer focus.
 - Keep tests fast and prevent timing regressions:
   - Use the default-`nil` test-only seams (`beginSheetForTesting`/`endSheetForTesting` for modal sheets, `*ForTesting` delay/debounce/throttle/retry overrides) in `setUp`/`tearDown` instead of waiting on real 600ms AppKit sheet animations or multi-second retry/watcher timers. Reserve real AppKit sheets strictly for tests that assert `attachedSheet`, `sheetParent`, or responder focus.
