@@ -41,7 +41,7 @@ settingGroups:
     INFOPLIST_FILE: Ibudo/Info.plist
     # The build number orders releases for the updater; release-build sets it. 0 marks a local build.
     CURRENT_PROJECT_VERSION: "0"
-    MARKETING_VERSION: "0.2.0"
+    MARKETING_VERSION: "0.2.1"
   static_library_settings:
     CODE_SIGNING_ALLOWED: NO
     DEFINES_MODULE: YES
