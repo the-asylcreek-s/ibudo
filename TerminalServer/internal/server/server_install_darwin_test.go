@@ -208,6 +208,39 @@ func TestServerInstallRemovesStagingOnFailure(t *testing.T) {
 	}
 }
 
+// macOS runs a quarantined copy from a temporary path, which the app then reports as outdated.
+func TestServerInstallClearsQuarantine(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	source, hash := signedBundle(t, filepath.Join(dir, "app"))
+	quarantined := func(bundle string) (paths []string) {
+		t.Helper()
+		if err := filepath.WalkDir(bundle, func(path string, _ os.DirEntry, err error) error {
+			if err == nil && exec.Command("/usr/bin/xattr", "-p", "com.apple.quarantine", path).Run() == nil {
+				paths = append(paths, path)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return paths
+	}
+	// What a browser download leaves on every file of the app.
+	if output, err := exec.Command("/usr/bin/xattr", "-wr", "com.apple.quarantine", "0081;00000000;Browser;", source).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	if len(quarantined(source)) == 0 {
+		t.Fatal("the source is not quarantined")
+	}
+	installed, err := teamInstall(filepath.Join(dir, "server"), source, hash, verifyBundleSignature).install(soon())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paths := quarantined(installed); len(paths) != 0 {
+		t.Fatalf("still quarantined: %v", paths)
+	}
+}
+
 func TestVerifyOwnBundle(t *testing.T) {
 	t.Parallel()
 	executable := "/x/IbudoServer.app/Contents/MacOS/IbudoServer"

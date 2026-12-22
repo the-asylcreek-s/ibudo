@@ -141,6 +141,11 @@ func (i *serverInstall) copyIn(destination string, deadline time.Time) (err erro
 	if output, err := exec.CommandContext(ctx, "/usr/bin/ditto", i.source, staged).CombinedOutput(); err != nil {
 		return fmt.Errorf("copy the local server: %w: %s", err, strings.TrimSpace(string(output)))
 	}
+	// ditto keeps the quarantine flag of a downloaded app, even with --noqtn. macOS would then run this
+	// copy from a temporary path, and a server that is not at its installed path counts as outdated.
+	if output, err := exec.CommandContext(ctx, "/usr/bin/xattr", "-dr", "com.apple.quarantine", staged).CombinedOutput(); err != nil {
+		return fmt.Errorf("clear the quarantine flag of the local server: %w: %s", err, strings.TrimSpace(string(output)))
+	}
 	if err := i.verify(staged, i.hash); err != nil {
 		return fmt.Errorf("copied local server failed verification: %w", err)
 	}
