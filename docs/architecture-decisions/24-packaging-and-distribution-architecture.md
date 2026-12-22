@@ -19,9 +19,8 @@ Signing update, 2026-12-22:
 Release update, 2026-12-22:
 
 - `.github/workflows/release.yml` publishes releases to this repository. Pushing `vX.Y.Z` publishes
-  the app. Pushing `server-vX.Y.Z` publishes the server, and comes first when an app needs a new one. Only
-  repository admins can create, move or delete these tags. Running the workflow by hand signs and notarizes
-  what a release would, and publishes nothing.
+  the app, and its server when that server version is not published yet. Pushing `server-vX.Y.Z` publishes only
+  the server. Running it by hand signs and notarizes what a release would, and publishes nothing.
 - `.github/workflows/checks.yml` builds and tests every pull request, without secrets.
 - An app release embeds the published `IbudoServer.app` of its server version, unchanged. Signing the server
   again would change its signature, and every Mac that updates would be asked to restart its server.

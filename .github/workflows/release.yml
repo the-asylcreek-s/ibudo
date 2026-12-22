@@ -1,4 +1,4 @@
-# Push vX.Y.Z to publish the app. If its server version is new, push server-vX.Y.Z first.
+# Push vX.Y.Z to publish the app, and its server when that server version is not published yet.
 # Push server-vX.Y.Z to publish only the server.
 # Run it by hand for a dry run: it signs and notarizes what a release would, and publishes nothing.
 name: Release
@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 120
     environment: release
     outputs:
+      commit: ${{ steps.versions.outputs.commit }}
       app: ${{ steps.versions.outputs.app }}
       server: ${{ steps.versions.outputs.server }}
       server_published: ${{ steps.versions.outputs.server_published }}
@@ -52,11 +53,10 @@ jobs:
               "server-v$server") [[ "$published" == false ]] || { echo "::error::Server $server is already published."; exit 1; } ;;
               *) echo "::error::$GITHUB_REF_NAME does not match app $app or server $server."; exit 1 ;;
             esac
-            git rev-parse -q --verify "refs/tags/server-v$server" > /dev/null || { echo "::error::Push server-v$server first."; exit 1; }
             git merge-base --is-ancestor HEAD origin/main || { echo "::error::$GITHUB_REF_NAME is not on main."; exit 1; }
           fi
           ./scripts/check-server-version.sh
-          printf '%s\n' "app=$app" "server=$server" "server_published=$published" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "commit=$(git rev-parse HEAD)" "app=$app" "server=$server" "server_published=$published" | tee -a "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/build-setup
 
@@ -160,6 +160,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      COMMIT: ${{ needs.build.outputs.commit }}
       APP: ${{ needs.build.outputs.app }}
       SERVER: ${{ needs.build.outputs.server }}
     steps:
@@ -186,7 +187,11 @@ jobs:
             echo "::error::Another run published server $SERVER. Rerun all jobs to embed that one."
             exit 1
           fi
-          gh release create "server-v$SERVER" --verify-tag --latest=false --title "Ibudo Server $SERVER" --notes "" -- *.zip SHA256SUMS
+          # GitHub refuses --target once a workflow file on main differs from this commit. If that happens,
+          # push the server-v tag by hand, then rerun all jobs of this release.
+          tag=(--target "$COMMIT")
+          [[ "$GITHUB_REF_NAME" != "server-v$SERVER" ]] || tag=(--verify-tag)
+          gh release create "server-v$SERVER" "${tag[@]}" --latest=false --title "Ibudo Server $SERVER" --notes "" -- *.zip SHA256SUMS
 
       - name: Publish the app
         if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
