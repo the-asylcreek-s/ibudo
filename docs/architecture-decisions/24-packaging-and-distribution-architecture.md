@@ -15,11 +15,10 @@ Signing update, 2026-12-22:
 - The macOS `ibudo-remote` is signed before its checksum is written to the helper manifest.
 - Install it with `python3 scripts/install-app.py .build/release/Ibudo.app /Applications/Ibudo.app`.
   There is no separate development-signed install.
-- Auto-update and public downloads remain deferred.
 
 Release update, 2026-12-22:
 
-- `.github/workflows/release.yml` publishes releases to this private repository. Pushing `vX.Y.Z` publishes
+- `.github/workflows/release.yml` publishes releases to this repository. Pushing `vX.Y.Z` publishes
   the app, and its server when that server version is not published yet. Pushing `server-vX.Y.Z` publishes only
   the server. Running it by hand signs and notarizes what a release would, and publishes nothing.
 - An app release embeds the published `IbudoServer.app` of its server version, unchanged. Signing the server
@@ -31,10 +30,27 @@ Release update, 2026-12-22:
   positions. The server stays a zip, because only the workflow uses it.
 - `just release-app` is the local fallback. It signs its own server, so installing that app asks for a restart.
 
+Update feed, 2026-12-22:
+
+- The repository is public, so its releases are the downloads and the update feed. Every app release carries
+  `appcast.xml`, and Ibudo reads `releases/latest/download/appcast.xml`. That address follows the latest
+  release, so server releases must never be marked as latest.
+- Ibudo uses Sparkle and its standard windows. It checks once a day and asks before it installs. Only the
+  Release build of Ibudo is built with Sparkle; the Debug app has no updater.
+- The feed and the DMG are signed with an EdDSA key, and the app refuses them if the signature is wrong. The
+  private key is the secret `SPARKLE_PRIVATE_KEY` of the `release` environment, loaded only for the step that
+  writes the feed. The owner keeps a copy.
+- If that key is lost, a release with a new one still reaches installed apps, because the DMG also carries the
+  Developer ID signature. Sparkle accepts that about 20 days after an app first sees a feed it cannot verify.
+  Never change the key and the Developer ID certificate in the same release.
+- Sparkle's `generate_appcast`, pinned with the framework, is the one third-party tool that runs beside the
+  signing key.
+- Updates replace the app, not the running server. If a release brings a new server, Ibudo offers the
+  usual restart after it relaunches.
+
 - Ibudo's first package target is a local macOS `.app` bundle.
 - The first package builds only for the host architecture.
 - The `.app` bundle is the first stable distribution checkpoint.
-- Sparkle, public releases, and auto-update are deferred.
 - Helper binaries are embedded in the app bundle.
 - Local helpers execute from the app bundle.
 - Remote helpers are copied from the app bundle only when SSH bootstrap uploads them to a remote host.
@@ -50,8 +66,8 @@ Package scope:
 | Architecture | Host architecture only |
 | Signing | Developer ID |
 | Distribution wrapper | `.dmg` |
-| Release | GitHub workflow, private downloads |
-| Auto-update | Deferred |
+| Release | GitHub workflow, public downloads |
+| Auto-update | Sparkle, from GitHub releases |
 | Notarization | GitHub workflow, or `just release-app` |
 
 App bundle layout:
@@ -178,8 +194,6 @@ Testing:
 Deferred work:
 
 - Universal binary or per-architecture release matrix.
-- Sparkle or other auto-update metadata.
-- Public release workflow.
 - Full SSH upload/install acceptance test against a remote host.
 
 Reference lessons:

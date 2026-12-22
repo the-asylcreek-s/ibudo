@@ -17,6 +17,9 @@ packages:
   GRDB:
     url: https://github.com/groue/GRDB.swift.git
     exactVersion: 7.11.0
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle.git
+    exactVersion: 2.11.0
   Markdown:
     url: https://github.com/swiftlang/swift-markdown.git
     from: 0.7.0
@@ -38,7 +41,7 @@ settingGroups:
     INFOPLIST_FILE: Ibudo/Info.plist
     # The build number orders releases for the updater; release-build sets it. 0 marks a local build.
     CURRENT_PROJECT_VERSION: "0"
-    MARKETING_VERSION: "0.1.1"
+    MARKETING_VERSION: "0.2.0"
   static_library_settings:
     CODE_SIGNING_ALLOWED: NO
     DEFINES_MODULE: YES
@@ -132,6 +135,14 @@ targetTemplates:
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""
         NSPrincipalClass: NSApplication
+        # The private half signs each release's feed and DMG. Installed apps trust only this key.
+        SUPublicEDKey: LBjf5wnwzn/P31I7Y91Q2MGJM9KhOLCC1lj5PkJi4BI=
+        SUFeedURL: https://github.com/the-asylcreek-s/ibudo/releases/latest/download/appcast.xml
+        SURequireSignedFeed: true
+        SURequireFeedBundleIdentifier: true
+        SUVerifyUpdateBeforeExtraction: true
+        SUEnableAutomaticChecks: true
+        SUAllowsAutomaticUpdates: false
         UTExportedTypeDeclarations:
           - UTTypeConformsTo:
               - public.data
@@ -204,6 +215,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app
         PRODUCT_DISPLAY_NAME: Ibudo
         PRODUCT_NAME: Ibudo
+      configs:
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SPARKLE"
+    dependencies:
+      - package: Sparkle
   IbudoDebug:
     templates:
       - app

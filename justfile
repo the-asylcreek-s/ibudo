@@ -135,11 +135,12 @@ release-build: server-version-check generate remote-helper-verify-fresh
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping {{derived_data}}/Build/Products/Release/Ibudo.app/Contents/Resources/remote-helpers
 
 # release.sh server|app: signs, notarizes and staples that part of the Release build into .build/release.
+# release.sh feed: the update feed for that app.
 release-sign part:
     ./scripts/release.sh {{part}} {{derived_data}}/Build/Products/Release/Ibudo.app
 
 # Local fallback for the release workflow. It always signs a new server, even when that version is published.
-release-app: release-build (release-sign "server") (release-sign "app")
+release-app: release-build (release-sign "server") (release-sign "app") (release-sign "feed")
 
 build-debug-app: generate
     xcodebuild build -project {{project}} -scheme {{debug_scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}

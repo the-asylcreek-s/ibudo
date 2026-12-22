@@ -136,6 +136,14 @@ jobs:
         env: *notary
         run: just release-sign app
 
+      - name: Write the update feed
+        if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
+        env:
+          UPDATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          [[ -n "$UPDATE_KEY" ]] || { echo "::error::The release environment has no SPARKLE_PRIVATE_KEY."; exit 1; }
+          just release-sign feed
+
       # Gatekeeper accepts an app whose entitlements do not match its profile; macOS then kills it at launch.
       - name: Check that the signed app starts
         if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
@@ -161,6 +169,7 @@ jobs:
           path: |
             .build/release/Ibudo.dmg
             .build/release/Ibudo.app.dSYM.zip
+            .build/release/appcast.xml
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -214,4 +223,5 @@ jobs:
         working-directory: app
         run: |
           sha256sum -- * > SHA256SUMS
-          gh release create "v$APP" --verify-tag --title "Ibudo $APP" --notes "Includes server $SERVER." -- *
+          # Installed apps look for updates in the latest release.
+          gh release create "v$APP" --verify-tag --latest --title "Ibudo $APP" --notes "Includes server $SERVER." -- *
