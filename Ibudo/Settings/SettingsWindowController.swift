@@ -22,7 +22,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     self.configuration = configuration
     self.remoteServers = remoteServers
     model = SettingsNavigationModel()
-    let window = SettingsNativeWindow(
+    let window = AuxiliaryPanel(
       contentRect: NSRect(x: 0, y: 0, width: 850, height: 640),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: false)
@@ -63,7 +63,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   required init?(coder: NSCoder) { nil }
 
   func present(addServer: Bool = false) {
-    if NSApp.keyWindow !== window { previousWindow = NSApp.keyWindow }
+    if !Self.owns(NSApp.keyWindow) { previousWindow = NSApp.keyWindow }
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -79,6 +79,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     model.showsAddServer = false
     installContent()
     previousWindow?.makeKeyAndOrderFront(nil)
+    previousWindow = nil
     didClose?()
   }
 
@@ -223,10 +224,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     Task { await configuration.reloadFiles(forceTerminalReload: true) }
   }
 
-  static func owns(_ window: NSWindow?) -> Bool { window is SettingsNativeWindow }
+  static func owns(_ window: NSWindow?) -> Bool { window is AuxiliaryPanel }
 }
 
-private final class SettingsNativeWindow: NSPanel {
+/// The Settings and About windows. While one is key, the app's own shortcuts stay off.
+final class AuxiliaryPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {

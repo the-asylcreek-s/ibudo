@@ -885,7 +885,10 @@ struct IbudoApp: App {
     }
     .defaultSize(width: 1200, height: 800)
     .commands {
-      CommandGroup(after: .appInfo) {
+      CommandGroup(replacing: .appInfo) {
+        Button("About \(AppDetails.name)") {
+          AboutWindowController.shared.present(remoteServers: runtime?.remoteServers)
+        }
         if let updater = AppUpdater.shared {
           Button("Check for Updates…") { updater.checkForUpdates() }
         }
