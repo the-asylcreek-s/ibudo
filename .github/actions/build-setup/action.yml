@@ -1,0 +1,29 @@
+name: Build setup
+description: Go, the build tools and the cached Ghostty builds that every macOS job needs. Set DEVELOPER_DIR first.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: TerminalServer/go.mod
+        cache: false
+
+    - name: Install build tools
+      shell: bash
+      run: |
+        brew install just xcodegen
+        xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+    - name: Cache GhosttyKit
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: vendor/libghostty-spm/BinaryTarget
+        key: ghosttykit-${{ env.DEVELOPER_DIR }}-${{ hashFiles('scripts/build-ghosttykit.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'vendor/libghostty-spm/Patches/ghostty/**', 'vendor/libghostty-spm/Script/**') }}
+
+    - name: Cache libghostty-vt
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .build/terminal-server/vt
+          .build/terminal-server/vt.fingerprint
+        key: libghostty-vt-${{ env.DEVELOPER_DIR }}-${{ hashFiles('scripts/build-terminal-server.sh', 'scripts/zig-toolchain.sh', 'scripts/zig-sdk-shim.py', 'TerminalServer/Patches/ghostty-vt/*.patch') }}

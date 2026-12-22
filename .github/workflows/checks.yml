@@ -1,0 +1,57 @@
+# The app-hosted integration tests are left out: they need someone at the screen.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mac:
+    name: ${{ matrix.name }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Release app
+            run: just release-build-unchecked
+          - name: App tests
+            run: just unit-test component-test
+          - name: Module tests
+            run: just ghosttykit-build swiftpm-test
+          - name: Server tests
+            run: just terminal-server-lint terminal-server-test terminal-server-interop-test
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      SOURCE_NOTICES_STRICT: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-setup
+      - run: ${{ matrix.run }}
+
+  remote-helper:
+    name: Remote helper tests on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: RemoteHelpers/ibudo-remote/go.mod
+          cache: false
+      - run: go vet ./... && go test ./...
+        working-directory: RemoteHelpers/ibudo-remote

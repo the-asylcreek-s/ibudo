@@ -130,7 +130,10 @@ server-version-check:
     ./scripts/check-server-version.sh
 
 # Unsigned Release app; release.sh signs it.
-release-build: server-version-check generate remote-helper-verify-fresh
+release-build: server-version-check release-build-unchecked
+
+# The same build for pull requests, which may change the server before its version is raised.
+release-build-unchecked: generate remote-helper-verify-fresh
     xcodebuild build -project {{project}} -scheme {{scheme}} -configuration Release -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" -derivedDataPath {{derived_data}}
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping {{derived_data}}/Build/Products/Release/Ibudo.app/Contents/Resources/remote-helpers
 
