@@ -129,6 +129,9 @@ build: generate
 server-version-check:
     ./scripts/check-server-version.sh
 
+release-notes-check:
+    ./scripts/release-notes.sh "$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"$/\1/p' project.yml)"
+
 # Run after adding or updating a library, with the app and the server built.
 third-party-notices:
     python3 scripts/third-party-notices.py
@@ -137,7 +140,7 @@ third-party-notices-check:
     python3 scripts/third-party-notices.py --check
 
 # Unsigned Release app; release.sh signs it.
-release-build: server-version-check third-party-notices-check generate remote-helper-verify-fresh
+release-build: server-version-check release-notes-check third-party-notices-check generate remote-helper-verify-fresh
     xcodebuild build -project {{project}} -scheme {{scheme}} -configuration Release -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" -derivedDataPath {{derived_data}}
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping {{derived_data}}/Build/Products/Release/Ibudo.app/Contents/Resources/remote-helpers
 

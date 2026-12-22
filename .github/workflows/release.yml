@@ -170,6 +170,7 @@ jobs:
             .build/release/Ibudo.dmg
             .build/release/Ibudo.app.dSYM.zip
             .build/release/appcast.xml
+            .build/release/release-notes.md
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -222,6 +223,7 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/server-v') }}
         working-directory: app
         run: |
+          mv release-notes.md ..
           sha256sum -- * > SHA256SUMS
           # Installed apps look for updates in the latest release.
-          gh release create "v$APP" --verify-tag --latest --title "ibùdó $APP" --notes "Includes server $SERVER." -- *
+          gh release create "v$APP" --verify-tag --latest --title "ibùdó $APP" --notes-file ../release-notes.md -- *

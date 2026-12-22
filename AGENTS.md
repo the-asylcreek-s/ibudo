@@ -44,3 +44,4 @@
 - If you create temporary build directories, especially `/private/tmp/ibudo-*`, remove them after verification unless the user explicitly asks to preserve them.
 - Prefer project-local or stable cache paths for reusable build state; use `/private/tmp` only for disposable work.
 - After adding, moving, or deleting source/resource files that should be part of the Xcode project, update `project.yml` when target membership, resources, settings, dependencies, or schemes need to change, then run `just generate` or `xcodegen generate --spec project.yml`.
+- When you raise `MARKETING_VERSION`, add its section to the top of `CHANGELOG.md` in the same change; the release publishes it. List what changed for people using the app since the last `v*` tag, in plain words, one line per bullet. Leave out tests, CI and refactors. The owner approves the text.
