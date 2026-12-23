@@ -383,6 +383,9 @@ enum BrowserRuntimeComposition {
       },
       ownerURL: { url, sshPaneID in
         runtimeReference.runtime?.ownerURL(url, sshPaneID: sshPaneID) ?? url
+      },
+      isPaneOpen: {
+        foundation.workspaceStore().workspace(containingPaneContentID: $0) != nil
       })
     return makeAssembly(
       inputs: inputs, trace: foundation.traceRecorder,

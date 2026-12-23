@@ -83,7 +83,8 @@ final class BrowserSharedPageTests: XCTestCase {
       sender: { { _, url in sent.urls.append(url) } },
       ownerURL: { url, _ in
         URL(string: url.absoluteString.replacingOccurrences(of: ":50000", with: ":3000"))!
-      })
+      },
+      isPaneOpen: { _ in true })
     let factory = TestBrowserWebViewFactory()
     let store = BrowserRuntimeStore(
       webViewFactory: factory, urlDidCommit: writer.urlDidCommit)
@@ -102,6 +103,24 @@ final class BrowserSharedPageTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(50))
 
     XCTAssertEqual(sent.urls.map(\.absoluteString), ["http://127.0.0.1:3000/next"])
+  }
+
+  func testALocalhostPageOfAClosedSSHPaneIsNotShared() async throws {
+    let sent = SentURLs()
+    let writer = BrowserSharedURLWriter(
+      sender: { { _, url in sent.urls.append(url) } }, isPaneOpen: { $0 == "open-ssh" })
+
+    for (sshPane, url) in [
+      ("closed-ssh", "http://localhost:3000/closed"), ("closed-ssh", "https://example.com/"),
+      ("open-ssh", "http://localhost:3000/open"),
+    ] {
+      writer.urlDidCommit("pane-browser", PaneContentID(sshPane), URL(string: url)!)
+    }
+    try await eventually { sent.urls.count == 2 }
+    try await Task.sleep(for: .milliseconds(50))
+
+    XCTAssertEqual(
+      Set(sent.urls.map(\.absoluteString)), ["https://example.com/", "http://localhost:3000/open"])
   }
 
   func testTheOwnersCommittedPageGoesToTheServer() async throws {
