@@ -209,6 +209,60 @@ extension SSHImagePasteClipboardTests {
     }
   }
 
+  func testAQueuedPasteLostWhileTheOneBeforeTidiesUpIsReportedOnce() async throws {
+    let coordinator = SSHImagePasteCoordinator()
+    var tidying: CheckedContinuation<Void, Never>?
+    var told: [String] = []
+    var delivered: [String] = []
+    for name in ["first", "second", "third"] {
+      var operation = queuedPaste(
+        upload: { "/owner/\(name).png" }, deliver: { delivered.append($0) },
+        onFailure: { told.append("\(name) \($0)") })
+      operation.complete = { await withCheckedContinuation { tidying = $0 } }
+      operation.onAbandoned = { _ in told.append("\(name) abandoned") }
+      coordinator.enqueue(operation)
+    }
+    try await waitForPaste { tidying != nil }
+
+    coordinator.cancel("origin")
+    tidying?.resume()
+    try await waitForPaste { !coordinator.isLoading("origin") }
+
+    XCTAssertEqual(delivered, ["/owner/first.png"])
+    XCTAssertEqual(told, ["second abandoned"])
+  }
+
+  func testAnUploadWithNoConfirmedOutcomeCountsAsALostConnection() async throws {
+    let coordinator = SSHImagePasteCoordinator()
+    var told: [String] = []
+    for name in ["first", "second"] {
+      var operation = queuedPaste(
+        upload: {
+          throw SSHFilePasteFailure(cause: SSHFileUploadError.unconfirmed, cleanupFailed: true)
+        }, deliver: { _ in }, onFailure: { told.append("\(name) \($0)") })
+      operation.onAbandoned = { told.append("\(name) abandoned, lost connection: \($0)") }
+      coordinator.enqueue(operation)
+    }
+    try await waitForPaste { !coordinator.isLoading("origin") }
+
+    XCTAssertEqual(told, ["first abandoned, lost connection: true"])
+  }
+
+  private func queuedPaste(
+    upload: @escaping @MainActor () throws -> String, deliver: @escaping @MainActor (String) -> Void,
+    onFailure: @escaping @MainActor (String) -> Void
+  ) -> SSHImagePasteCoordinator.Operation {
+    SSHImagePasteCoordinator.Operation(
+      origin: .init(
+        paneContentID: "origin", processGeneration: .init(), workspaceTabID: nil, windowID: nil),
+      byteCount: 1, fileCount: 1, clipboardMetadata: nil,
+      upload: { _, _ in [try upload()] }, cleanup: { _ in true }, isCurrent: { true },
+      deliver: {
+        deliver($0)
+        return true
+      }, stagedBatch: true, onFailure: onFailure)
+  }
+
   private func makeForwardedPasteView(_ fixture: ForwardedPasteService)
     -> (IbudoGhosttyTerminalView, NSPasteboard, ForwardedPasteTestState)
   {

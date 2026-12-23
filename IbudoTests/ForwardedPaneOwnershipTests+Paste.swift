@@ -113,8 +113,11 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertTrue(fixture.paste(pane))
     XCTAssertTrue(fixture.paste(pane))
     try await wait("first paste held") { await fixture.gate.count == 1 }
-    let terminalID = try XCTUnwrap(fixture.adapter.handles[pane]?.localServerSession?.terminalID)
+    let session = try XCTUnwrap(fixture.adapter.handles[pane]?.localServerSession)
+    let terminalID = session.terminalID
     fixture.switchAway(pane)
+    // Someone types at the owner's own window, which then sets the size.
+    session.receive(Data(#"{"type":"status","sizeOwner":false,"cols":80,"rows":24}"#.utf8))
     XCTAssertTrue(registry.hasLiveEntry(pane))
     XCTAssertFalse(fixture.paste(pane), "A new paste needs the displayed server")
     await fixture.gate.open()
@@ -125,6 +128,7 @@ extension ForwardedPaneOwnershipTests {
     let path = "/tmp/ibudo-paste-11111111-2222-3333-4444-555555555555-0123456789/image.png"
     try await wait("both paths typed") { fixture.socket.input(for: terminalID) == path + path }
     XCTAssertEqual(fixture.socket.input(for: terminalID), path + path)
+    XCTAssertEqual(fixture.socket.sizeClaims, 0, "A hidden paste must not resize the owner's window")
     XCTAssertEqual(fixture.failures.messages, [])
   }
 

@@ -537,7 +537,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     var confirmation: TerminalClipboardConfirmationRequest?
     delegate.capturePasteConfirmation = { confirmation = $0 }
     defer { delegate.capturePasteConfirmation = nil }
-    handle.localServerSession?.claimSizeForUserInput()
+    // A paste that lands after its pane was hidden must not resize the terminal for its viewers.
+    if handle.lastRenderingVisible != false { handle.localServerSession?.claimSizeForUserInput() }
     let invoke = {
       Self.deliverClipboardPaste(to: paneContentID, invokeBinding: handle.view.performBindingAction)
     }

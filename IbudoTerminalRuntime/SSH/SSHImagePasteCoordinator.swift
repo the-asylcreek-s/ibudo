@@ -174,10 +174,12 @@ final class SSHImagePasteCoordinator {
   }
 
   func cancel(_ pane: PaneContentID) {
-    for operation in queues.removeValue(forKey: pane) ?? [] { emit(operation, .cancelled) }
+    let queued = queues.removeValue(forKey: pane) ?? []
+    for operation in queued { emit(operation, .cancelled) }
     active[pane]?.1.cancel()
     // Told now, not when the upload returns: by then the pane of an exited shell can be gone.
-    takeAbandonReport(pane)?(false)
+    // An active paste that already arrived has no report left, but the queued ones are still lost.
+    (takeAbandonReport(pane) ?? queued.first?.onAbandoned)?(false)
   }
 
   /// Hands out the active paste's report once: after that it has arrived or the user knows.
@@ -260,7 +262,7 @@ final class SSHImagePasteCoordinator {
     default: break
     }
     switch error as? SSHFileUploadError {
-    case .destinationUnavailable, .idleTimeout: return true
+    case .destinationUnavailable, .idleTimeout, .unconfirmed: return true
     default: return false
     }
   }
