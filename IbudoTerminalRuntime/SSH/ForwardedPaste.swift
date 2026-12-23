@@ -110,8 +110,6 @@ extension TerminalRuntimeRegistry {
       guard !endsSilently(pane) else { return }
       showFailure(pane, lostConnection ? "paste_connection_lost" : "paste_terminal_ended")
     }
-    // A hidden surface is released after a while, and an upload can take longer than that.
-    adapter.keepsHiddenSurface = { [imagePasteCoordinator] in imagePasteCoordinator.isLoading($0) }
     adapter.forwardedPasteHandler = { [weak self, weak adapter] pane, board in
       guard let self, let adapter, isDisplayed(), isCurrent(pane) else { return false }
       // A managed SSH pane uploads through the owner's SSH session, as on This Mac. The transfer

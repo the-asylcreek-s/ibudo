@@ -131,9 +131,12 @@ extension TerminalRuntimeRegistry {
   }
 
   internal func bindImagePasteInput() {
-    (adapter as? GhosttyTerminalRuntimeAdapter)?.imagePasteHandler = { [weak self] pane, board in
+    guard let adapter = adapter as? GhosttyTerminalRuntimeAdapter else { return }
+    adapter.imagePasteHandler = { [weak self] pane, board in
       self?.captureImagePaste(in: pane, pasteboard: board) ?? false
     }
+    // A hidden surface is released after a while, and an upload can take longer than that.
+    adapter.keepsHiddenSurface = { [imagePasteCoordinator] in imagePasteCoordinator.isLoading($0) }
   }
 
   @discardableResult
