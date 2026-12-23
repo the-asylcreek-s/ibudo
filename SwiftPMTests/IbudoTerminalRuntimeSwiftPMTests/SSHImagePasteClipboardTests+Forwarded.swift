@@ -23,6 +23,19 @@ extension SSHImagePasteClipboardTests {
     XCTAssertTrue(calls.isEmpty)
   }
 
+  func testForwardedPasteSaysWhenTheImageCannotBeDecoded() async {
+    let fixture = ForwardedPasteService()
+    let (view, board, state) = makeForwardedPasteView(fixture)
+    defer { board.releaseGlobally() }
+    board.setData(Data([1, 2, 3]), forType: .tiff)
+
+    view.paste(nil)
+
+    XCTAssertEqual(state.failures, ["image_paste_unsupported_image"])
+    let calls = await fixture.calls
+    XCTAssertTrue(calls.isEmpty)
+  }
+
   func testForwardedFilesOver256MBAreRefusedBeforeUploading() async throws {
     let fixture = ForwardedPasteService()
     let (view, board, state) = makeForwardedPasteView(fixture)

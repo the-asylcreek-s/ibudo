@@ -21,7 +21,11 @@ struct ForwardedPaste {
     let fileCount: Int
     let kind: String
     switch SSHImagePasteClipboard.capture(board, canCapture: coordinator.canCapture(in: pane)) {
-    case .none, .unsupported: return false
+    case .none: return false
+    case .unsupported(let unsupported):
+      coordinator.reject(origin: origin, clipboardMetadata: unsupported)
+      onFailure(SSHImagePasteError.unsupportedImage.rawValue)
+      return true
     case .invalidImage(let invalid, let error):
       coordinator.reject(origin: origin, clipboardMetadata: invalid, code: error.rawValue)
       onFailure(error.rawValue)
