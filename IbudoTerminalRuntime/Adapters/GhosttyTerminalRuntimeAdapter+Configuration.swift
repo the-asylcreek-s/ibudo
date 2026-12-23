@@ -76,6 +76,14 @@ extension GhosttyTerminalRuntimeAdapter {
       return .disabled
     }
 
+    // Only zsh gets a script; there is nothing to miss in any other shell.
+    guard
+      Self.isZsh(
+        base: request.environment, processEnvironment: shellIntegrationProcessEnvironment)
+    else {
+      return .disabled
+    }
+
     let launchEnvironment = Self.environmentWithGhosttyShellIntegration(
       base: request.environment,
       resourcesURL: shellIntegrationResourcesURL,
@@ -259,8 +267,7 @@ extension GhosttyTerminalRuntimeAdapter {
       return base
     }
 
-    let shellPath = base["SHELL"] ?? processEnvironment["SHELL"] ?? "/bin/zsh"
-    guard URL(fileURLWithPath: shellPath).lastPathComponent == "zsh" else {
+    guard isZsh(base: base, processEnvironment: processEnvironment) else {
       return base
     }
 
@@ -272,6 +279,13 @@ extension GhosttyTerminalRuntimeAdapter {
     }
     environment["ZDOTDIR"] = zshDirectory.path
     return environment
+  }
+
+  private static func isZsh(
+    base: [String: String], processEnvironment: [String: String]
+  ) -> Bool {
+    let shellPath = base["SHELL"] ?? processEnvironment["SHELL"] ?? "/bin/zsh"
+    return URL(fileURLWithPath: shellPath).lastPathComponent == "zsh"
   }
 
   internal static func closeConfirmationPrompt(
