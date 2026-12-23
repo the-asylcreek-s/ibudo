@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- **SSH ports and browser forwarding:** the Ports panel now lists listening ports on SSH hosts so you can open them directly. Browser tabs opened from an SSH host show the host's badge, stay tied to that host, and forward extra localhost ports the page calls.
+- **fish and Bash shell support:** added prompt and resize support for `fish` (including fish 3), folder and prompt tracking for local Bash panes, and preserved Bash command timers and nested prompts over SSH.
+- **Animated image previews in diffs:** changed images now preview in Commit, Branch, and Stash diffs instead of showing as binary files, and animated GIFs, PNGs, and WebPs play in diffs and File Preview while updating live.
+- **Reveal folder links:** clicking a folder link in a terminal reveals that folder in the Files panel.
+- **Git worktrees and reliability:** you can open a terminal in a branch's worktree, PR checkouts name any blocking worktree instead of failing unclearly, running Git commands finish even if you disconnect or switch away, and symlinked or same-named repositories work cleanly.
+- **Remote paste and file transfers:** dropping files onto remote panes now uploads them, failed pastes explain why (including size limits or files copied on another Mac), old paste folders clean themselves up, and parallel copies hold up better on slow links.
+- **SSH sessions:** SSH panes now show the host's login message, fall back to a UTF-8 locale when the host sets none, and close automatically if left at an authentication prompt for two minutes.
+- **Notifications and multi-Mac panels:** banners now appear for panes out of sight, finished panes stay unread while the window is closed, and the Files and Git panels keep their state when switching between Macs.
+
 ## 0.2.2
 
 - **New About window:** the name draws itself when the window opens. Click it to watch again, or click the versions to copy them for a bug report.
