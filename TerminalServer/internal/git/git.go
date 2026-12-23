@@ -50,18 +50,17 @@ type Executor interface {
 }
 
 type Service struct {
-	RecordOwnerEvent   func(activity.Event)
-	ActivityScope      string
-	ActivityContext    activity.Context
-	retainActiveLeases bool
-	LeaseIdle          time.Duration
-	ReceiptTTL         time.Duration
-	InlineWait         time.Duration // zero uses gitInlineWait
-	mu                 sync.Mutex
-	Executor           Executor
-	leases             map[string]*hostGitLease
-	jobs               map[string]*hostGitJob
-	inputs             map[string]*hostGitInput
+	RecordOwnerEvent func(activity.Event)
+	ActivityScope    string
+	ActivityContext  activity.Context
+	LeaseIdle        time.Duration
+	ReceiptTTL       time.Duration
+	InlineWait       time.Duration // zero uses gitInlineWait
+	mu               sync.Mutex
+	Executor         Executor
+	leases           map[string]*hostGitLease
+	jobs             map[string]*hostGitJob
+	inputs           map[string]*hostGitInput
 
 	// Test seams for git.watch; zero values use files.WaitEvents and watchPollBound.
 	waitEvents func(context.Context, string, uint64) (files.WatchResult, string)
@@ -104,9 +103,9 @@ func New() *Service {
 	return &Service{LeaseIdle: gitLeaseIdle, Executor: gitrepository.New(), leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
 }
 
-// NewRemote serves git over a remote executor. Leases of running jobs outlive the idle timeout.
+// NewRemote serves git over a remote executor.
 func NewRemote(e Executor) *Service {
-	return &Service{LeaseIdle: gitLeaseIdle, retainActiveLeases: true, Executor: e, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+	return &Service{LeaseIdle: gitLeaseIdle, Executor: e, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
 }
 
 // Counts reports retained jobs, leases and job bytes. For tests.
@@ -142,7 +141,7 @@ func (g *Service) cleanLocked() {
 		}
 	}
 	for root, lease := range g.leases {
-		if !lease.ownerWorkflow && now.Sub(lease.touched) > g.LeaseIdle && !(g.retainActiveLeases && lease.active > 0) {
+		if !lease.ownerWorkflow && lease.active == 0 && now.Sub(lease.touched) > g.LeaseIdle {
 			g.revokeLocked(root, lease)
 		}
 	}
@@ -424,7 +423,8 @@ func (g *Service) touchLeaseLocked(root string, lease *hostGitLease) {
 		if g.leases[root] != lease || lease.revoked {
 			return
 		}
-		if g.retainActiveLeases && lease.active > 0 {
+		// The viewer may be gone; a running command finishes or hits its own timeout.
+		if lease.active > 0 {
 			lease.touched = time.Now()
 		}
 		remaining := g.LeaseIdle - time.Since(lease.touched)
