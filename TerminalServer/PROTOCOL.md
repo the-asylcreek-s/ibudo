@@ -741,7 +741,9 @@ identity epoch it came from. A staged `read`'s `sequence` is a valid
   last `sequence` as `afterSequence`.
 
 After subscribing the client may send more frames on the same connection.
-Handlers run in order. `session.subscribe` again returns `invalid_request`
+Handlers run in order, except `link.open`, `diff.open` and a `pane.create` with
+`cwd`: their checks can be slow, so later commands may finish first.
+`session.subscribe` again returns `invalid_request`
 (`Already subscribed.`), and an unknown method returns `unsupported_method`
 with the `id` echoed; neither closes the connection. Every frame's envelope is
 checked as for one-shot calls, so a wrong identity returns `stale_identity`.

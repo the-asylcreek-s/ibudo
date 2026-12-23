@@ -257,7 +257,7 @@ func (st *sessionStream) command(ctx context.Context, req hostapi.Request) {
 }
 
 // dispatch runs on the read goroutine, so commands stay ordered, except a
-// command with a prepare phase: it runs on its own goroutine so a slow check
+// command with a check that can be slow: it runs on its own goroutine so a slow check
 // does not hold up the connection. Its reply, matched by request id, may come
 // after the replies of commands sent later.
 func (st *sessionStream) dispatch(ctx context.Context, req hostapi.Request) {
@@ -271,7 +271,7 @@ func (st *sessionStream) dispatch(ctx context.Context, req hostapi.Request) {
 	case "session.subscribe":
 		resp = failedResponse(resp, req.ID, "invalid_request", "Already subscribed.", "")
 	case "session.command":
-		if hasPrepare(req.Payload) {
+		if runsOffReader(req.Payload) {
 			go func() {
 				defer func() {
 					if p := recover(); p != nil {

@@ -79,6 +79,13 @@ func paneCreatePrepare(_ context.Context, _ *hostServices, arguments json.RawMes
 	return arguments, nil
 }
 
+func paneCreateNamesFolder(arguments json.RawMessage) bool {
+	var args struct {
+		CWD string `json:"cwd"`
+	}
+	return json.Unmarshal(arguments, &args) == nil && args.CWD != ""
+}
+
 func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[paneCreateArguments](bytes.NewReader(arguments))
 	if err := args.check(); err != nil {

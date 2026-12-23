@@ -631,3 +631,21 @@ func TestSessionPaneCreateInAFolder(t *testing.T) {
 		})
 	}
 }
+
+// A command that leaves the reader can be overtaken by the ones sent after it.
+func TestOnlySlowChecksLeaveTheReader(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		operation, arguments string
+		want                 bool
+	}{
+		{"pane.create", `{"kind":"terminal"}`, false},
+		{"pane.create", `{"kind":"terminal","cwd":"/work"}`, true},
+		{"link.open", `{"text":"a.txt"}`, true},
+		{"pane.close", `{}`, false},
+	} {
+		if got := runsOffReader(commandPayload("c", tc.operation, tc.arguments)); got != tc.want {
+			t.Errorf("%s %s: %v", tc.operation, tc.arguments, got)
+		}
+	}
+}
