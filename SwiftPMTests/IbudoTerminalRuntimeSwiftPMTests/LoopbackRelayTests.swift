@@ -317,4 +317,146 @@ struct LoopbackRelayTests {
       try relay.ownerURL(Self.url("http://localhost:\(spare)/a"), sshPaneID: nil)
         == Self.url("http://[::1]:\(Self.target.port)/a"))
   }
+
+  private static func forward(_ port: UInt16) -> RelayTarget {
+    .loopback(host: "localhost", port: port)
+  }
+
+  private static func isListening(_ port: UInt16) -> Bool {
+    guard let client = try? connect(to: port) else { return false }
+    Darwin.close(client)
+    return true
+  }
+
+  /// Whether the echo answers within `milliseconds`.
+  private static func answers(_ client: Int32, within milliseconds: Int32) -> Bool {
+    var ready = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
+    return poll(&ready, 1, milliseconds) > 0
+  }
+
+  @Test func forwardsTakeNoSparePort() throws {
+    let other = LoopbackRelay { _ in throw Refused() }
+    defer { other.close() }
+    let port = try Self.freePort()
+    #expect(try other.localPort(for: Self.forward(port)) == port)
+    let relay = LoopbackRelay { _ in throw Refused() }
+    defer { relay.close() }
+    #expect(relay.setForwards([Self.forward(port)], sshPaneID: nil) == [port])
+    // A target someone already reached on a spare port stays there.
+    let spare = try relay.localPort(for: Self.forward(port))
+    #expect(spare != port)
+    other.close()
+    #expect(relay.setForwards([Self.forward(port)], sshPaneID: nil) == [port])
+  }
+
+  @Test func aPortServedOnItsOwnNumberIsNotTaken() throws {
+    let relay = LoopbackRelay { _ in throw Refused() }
+    defer { relay.close() }
+    let port = try Self.freePort()
+    _ = try relay.localPort(for: Self.forward(port))
+    #expect(relay.setForwards([.loopback(host: "::1", port: port)], sshPaneID: nil) == [])
+    #expect(relay.reachedPorts().map(\.port) == [port])
+  }
+
+  @Test func aForwardedIPv6PortKeepsALocalhostURL() throws {
+    let relay = LoopbackRelay { _ in throw Refused() }
+    defer { relay.close() }
+    let port = try Self.freePort()
+    let ipv6 = RelayTarget.loopback(host: "::1", port: port)
+    let url = try Self.url("http://localhost:\(port)/")
+    #expect(relay.setForwards([ipv6], sshPaneID: nil) == [])
+    #expect(try relay.localPort(for: Self.forward(port)) == port)
+    #expect(relay.ownerURL(url, sshPaneID: nil) == url)
+    // Asking for the address itself maps back to it.
+    #expect(try relay.localPort(for: ipv6) == port)
+    #expect(relay.ownerURL(url, sshPaneID: nil).host == "::1")
+  }
+
+  @Test func staleForwardsCloseAndAskedForListenersStay() throws {
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    let stale = try Self.freePort()
+    let asked = try Self.freePort()
+    let owned = RelayTarget.ssh(paneID: "ssh-1", host: "::1", port: try Self.freePort())
+    #expect(relay.setForwards([Self.forward(stale), Self.forward(asked)], sshPaneID: nil) == [])
+    #expect(relay.setForwards([owned], sshPaneID: "ssh-1") == [])
+    #expect(try relay.localPort(for: Self.forward(asked)) == asked)
+    let client = try Self.connect(to: stale)
+    defer { Darwin.close(client) }
+    #expect(Darwin.write(client, "x", 1) == 1)
+    #expect(Self.readAll(client) == 1)
+
+    #expect(relay.setForwards([], sshPaneID: nil) == [])
+    #expect(Self.readAll(client) <= 0)
+    #expect(!Self.isListening(stale))
+    #expect(Self.isListening(asked))
+    #expect(Self.isListening(owned.port))
+    let ipv6 = try Self.url("http://localhost:\(owned.port)/")
+    #expect(relay.ownerURL(ipv6, sshPaneID: "ssh-1") == ipv6)
+
+    relay.dropForwards(keeping: [nil])
+    #expect(!Self.isListening(owned.port))
+    #expect(Self.isListening(asked))
+  }
+
+  @Test func aPortClosedAMomentAgoIsFree() throws {
+    let port = try Self.freePort()
+    for _ in 0..<2 {
+      let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+      #expect(relay.setForwards([Self.forward(port)], sshPaneID: nil) == [])
+      let client = try Self.connect(to: port)
+      #expect(Darwin.write(client, "x", 1) == 1)
+      #expect(Self.readAll(client) == 1)
+      // This end closes first, which leaves the port in TIME_WAIT.
+      relay.close()
+      #expect(Self.readAll(client) <= 0)
+      Darwin.close(client)
+    }
+    let ordinary = LoopbackRelay { _ in throw Refused() }
+    defer { ordinary.close() }
+    #expect(try ordinary.localPort(for: Self.forward(port)) == port)
+  }
+
+  @Test func heldConnectionsWaitForTheirRoute() throws {
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    let port = try relay.localPort(for: Self.target)
+    let ssh = try relay.localPort(for: .ssh(paneID: "ssh-1", host: "localhost", port: 3000))
+    let hold = relay.holdConnections(sshPaneID: nil, limit: .seconds(30))
+    let held = try Self.connect(to: port)
+    defer { Darwin.close(held) }
+    #expect(Darwin.write(held, "x", 1) == 1)
+    let other = try Self.connect(to: ssh)
+    defer { Darwin.close(other) }
+    #expect(Darwin.write(other, "x", 1) == 1)
+    #expect(Self.readAll(other) == 1)
+    #expect(!Self.answers(held, within: 100))
+    hold.cancel()
+    #expect(Self.readAll(held) == 1)
+  }
+
+  @Test func aHoldEndsAtItsLimit() throws {
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    let port = try relay.localPort(for: Self.target)
+    _ = relay.holdConnections(sshPaneID: nil, limit: .milliseconds(100))
+    let client = try Self.connect(to: port)
+    defer { Darwin.close(client) }
+    #expect(Darwin.write(client, "x", 1) == 1)
+    #expect(Self.readAll(client) == 1)
+  }
+
+  @Test func closingARelayOrItsSSHPaneEndsItsHolds() async {
+    let relay = LoopbackRelay { _ in throw Refused() }
+    let pane = relay.holdConnections(sshPaneID: "ssh-1", limit: .seconds(30))
+    let owner = relay.holdConnections(sshPaneID: nil, limit: .seconds(30))
+    relay.closeSSHPane("ssh-1")
+    #expect(pane.isCancelled)
+    #expect(!owner.isCancelled)
+    relay.close()
+    #expect(owner.isCancelled)
+    #expect(relay.holdConnections(sshPaneID: nil, limit: .seconds(30)).isCancelled)
+    await pane.value
+    await owner.value
+  }
 }

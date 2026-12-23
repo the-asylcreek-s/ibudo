@@ -366,6 +366,18 @@ public final class BrowserRuntimeHandle {
     webView.load(targetURL)
   }
 
+  var sshPaneID: PaneContentID? { context.sshPaneID }
+
+  var showsLoopbackPage: Bool {
+    context.currentURL.map(BrowserURLPolicy.isLoopbackWebURL) == true
+  }
+
+  func setPortNotice(_ notice: String?) {
+    guard context.portNotice != notice else { return }
+    context.portNotice = notice
+    contextDidUpdate(paneContentID, context)
+  }
+
   public func synchronizeTransientError(_ error: BrowserPaneError) {
     context.lastError = error
   }
@@ -383,6 +395,7 @@ public final class BrowserRuntimeHandle {
     let title = metadata.updatesTitle ? metadata.title : context.title
     let lastCommittedURL = metadata.committed ? currentURL : context.lastCommittedURL
     let lastError = metadata.updatesError ? metadata.error : context.lastError
+    let portNotice = context.portNotice
     context = BrowserPaneContext(
       currentURL: currentURL,
       profileID: profileID,
@@ -396,6 +409,7 @@ public final class BrowserRuntimeHandle {
       canGoForward: metadata.canGoForward,
       lastError: lastError
     )
+    context.portNotice = showsLoopbackPage ? portNotice : nil
     if metadata.committed {
       record(
         .loadCommitted,

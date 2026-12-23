@@ -33,7 +33,7 @@ struct BrowserPaneViewModel: Equatable {
   }
 
   var statusMessage: String? {
-    validationMessage ?? context.lastError?.message
+    validationMessage ?? context.lastError?.message ?? context.portNotice
   }
 
   var shouldFocusAddressFieldWhenPaneReceivesKeyboardFocus: Bool {

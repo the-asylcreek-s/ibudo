@@ -12,6 +12,26 @@ public enum LocalPortURLPolicy {
     return URL(string: "http://\(host.value):\(listener.port)")
   }
 
+  /// Databases and brokers: a page cannot speak their protocols, and a forward could point a local
+  /// tool or test run at the remote one.
+  private static let unforwardedPorts: Set<Int> = [3306, 5432, 5672, 6379, 11211, 27017]
+  /// Apple services that run on both Macs, and Ibudo itself, which would forward its own forwards.
+  private static let unforwardedCommands: Set<String> = [
+    "AirPlay Receiver", "ControlCenter", "rapportd", "Ibudo", "IbudoDebug",
+  ]
+
+  /// The listed ports a page on that host may call. Ports below 1024 cannot be bound here.
+  public static func pageForwards(
+    for listeners: [LocalPortListener], sshPaneID: String?
+  ) -> [RelayTarget] {
+    listeners.compactMap { listener in
+      guard listener.port >= 1024, !unforwardedPorts.contains(listener.port),
+        !unforwardedCommands.contains(listener.command ?? ""), let url = url(for: listener)
+      else { return nil }
+      return RelayTarget(url: url, sshPaneID: sshPaneID)
+    }
+  }
+
   private static func host(_ endpoint: LocalPortEndpoint) -> (value: String, priority: Int)? {
     let address = endpoint.address
     if address == "*", endpoint.ipv6 == true { return ("[::1]", 1) }

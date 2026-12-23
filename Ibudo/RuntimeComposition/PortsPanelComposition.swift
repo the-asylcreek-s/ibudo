@@ -8,22 +8,29 @@ import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
 extension PortScanTarget {
+  /// Nil when `paneID` is not an SSH pane in `store`.
+  @MainActor
+  init?(paneID: PaneContentID, in store: WorkspaceTabStore, registry: TerminalRuntimeRegistry) {
+    guard
+      let context = store.tabs.lazy.flatMap(\.paneContents)
+        .first(where: { $0.id == paneID && $0.kind == .sshTerminal })?.sshTerminalContext
+    else { return nil }
+    let capability = registry.sshRemoteCapabilitySnapshot(for: paneID)
+    self.init(
+      paneID: paneID, hostName: context.resolvedDisplayLabel, resource: context.serverResource,
+      connected: context.connection?.state == .connected,
+      sessionID: capability?.state == .ready ? capability?.sessionID : nil)
+  }
+
   /// The panel follows the terminal used last: an SSH pane lists its host, anything else the
   /// owning server.
   @MainActor
   static func lastUsed(in store: WorkspaceTabStore, registry: TerminalRuntimeRegistry)
     -> PortScanTarget?
   {
-    guard let tab = store.selectedTab,
-      let paneID = tab.focusState.lastFocusedTerminalLikePaneContentID,
-      let context = tab.paneContents.first(where: { $0.id == paneID && $0.kind == .sshTerminal })?
-        .sshTerminalContext
-    else { return nil }
-    let capability = registry.sshRemoteCapabilitySnapshot(for: paneID)
-    return PortScanTarget(
-      paneID: paneID, hostName: context.resolvedDisplayLabel, resource: context.serverResource,
-      connected: context.connection?.state == .connected,
-      sessionID: capability?.state == .ready ? capability?.sessionID : nil)
+    store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID.flatMap {
+      PortScanTarget(paneID: $0, in: store, registry: registry)
+    }
   }
 
   /// Whether the pane the list came from is still there, connected, on the same connection. The

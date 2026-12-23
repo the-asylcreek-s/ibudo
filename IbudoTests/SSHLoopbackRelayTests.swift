@@ -32,6 +32,103 @@ final class SSHLoopbackRelayTests: XCTestCase {
 
   private struct ProbeRefused: Error {}
 
+  /// Lists fixed ports for the owner and for any SSH host, once `gate` ends.
+  private final class FakePortScanner: LocalPortScanning, @unchecked Sendable {
+    private let lock = NSLock()
+    private let owner: [UInt16]
+    private let ssh: [UInt16]
+    private var _finished: [PortScanTarget?] = []
+    var gate: Task<Void, Never>?
+
+    init(owner: [UInt16] = [], ssh: [UInt16]) {
+      self.owner = owner
+      self.ssh = ssh
+    }
+
+    var finished: [PortScanTarget?] { lock.withLock { _finished } }
+
+    func scan(_ target: PortScanTarget?) async -> LocalPortSnapshot {
+      await gate?.value
+      lock.withLock { _finished.append(target) }
+      return LocalPortSnapshot(
+        status: .ready,
+        listeners: (target == nil ? owner : ssh).map {
+          LocalPortListener(port: Int($0), endpoints: [LocalPortEndpoint(address: "127.0.0.1")])
+        })
+    }
+  }
+
+  /// Distinct ports that nothing listened on a moment ago.
+  private static func freePorts(_ count: Int) throws -> [UInt16] {
+    let probe = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { probe.close() }
+    // Ports below 1024 cannot be bound, so each of these takes one the system picks.
+    return try (1...count).map {
+      try probe.localPort(for: .loopback(host: "localhost", port: UInt16($0)))
+    }
+  }
+
+  private static func isFree(_ port: UInt16) throws -> Bool {
+    let probe = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { probe.close() }
+    return try probe.localPort(for: .loopback(host: "localhost", port: port)) == port
+  }
+
+  private static func isReached(
+    _ port: UInt16, through paneID: PaneContentID?, by relay: LoopbackRelay
+  ) -> Bool {
+    relay.reachedPorts().contains { $0.port == port && $0.sshPaneID == paneID?.rawValue }
+  }
+
+  /// Gives the SSH pane a connection and a ready remote helper, so its host's ports can be listed.
+  private static func connectWithHelper(
+    _ paneID: PaneContentID, in store: WorkspaceTabStore, registry: TerminalRuntimeRegistry
+  ) throws {
+    let tab = try XCTUnwrap(tab(of: paneID, in: store))
+    let pane = try XCTUnwrap(tab.paneContents.first { $0.id == paneID })
+    try registry.prepareManagedSSHPaneForTesting(pane, in: tab.id, state: "connected")
+    try setConnection(.connected, of: paneID, in: store)
+    let resource = try XCTUnwrap(registry.managedSSHResource(for: paneID))
+    registry.applyManagedSSHConnection(
+      try managedSSHTestSnapshot("connected", resource: resource, helperSessionID: "session"),
+      for: paneID)
+  }
+
+  private static func showPage(
+    _ paneID: PaneContentID, in tabStore: WorkspaceTabStore, through store: BrowserRuntimeStore
+  ) throws -> BrowserRuntimeHandle {
+    let pane = try XCTUnwrap(
+      tabStore.tabs.lazy.flatMap(\.paneContents).first { $0.id == paneID })
+    return try XCTUnwrap(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID, context: try XCTUnwrap(pane.browserContext))
+      ).handle)
+  }
+
+  private static func notice(of paneID: PaneContentID, in tabStore: WorkspaceTabStore) -> String? {
+    tabStore.tabs.lazy.flatMap(\.paneContents).first { $0.id == paneID }?.browserContext?.portNotice
+  }
+
+  private static func takenNotice(_ port: UInt16) -> String {
+    "Port \(port) is in use on this Mac, so calls to it will not reach this page's host."
+  }
+
+  private static func addPage(
+    _ port: UInt16, through sshPane: PaneContentID?, to tabStore: WorkspaceTabStore,
+    in tabID: WorkspaceTabID
+  ) throws -> PaneContentID {
+    guard
+      case .created(let paneID) = tabStore.createBrowserPane(
+        context: BrowserPaneContext(
+          currentURL: URL(string: "http://localhost:\(port)/"), sshPaneID: sshPane), in: tabID)
+    else {
+      XCTFail("Could not create browser pane")
+      throw CancellationError()
+    }
+    return paneID
+  }
+
   private static func makeRecordingRelay(recorder: TargetRecorder) -> LoopbackRelay {
     LoopbackRelay { target in
       recorder.record(target)
@@ -69,11 +166,12 @@ final class SSHLoopbackRelayTests: XCTestCase {
   }
 
   private static func addSSHPane(
-    to tabStore: WorkspaceTabStore, in tabID: WorkspaceTabID? = nil
+    to tabStore: WorkspaceTabStore, in tabID: WorkspaceTabID? = nil,
+    identity: SSHPaneLaunchIdentity? = nil
   ) throws -> PaneContentID {
     guard
       case .created(let paneID) = tabStore.createSSHTerminalPane(
-        launchIdentity: try makeSSHLaunchIdentity(), in: tabID)
+        launchIdentity: try identity ?? makeSSHLaunchIdentity(), in: tabID)
     else {
       XCTFail("Could not create SSH terminal pane")
       throw CancellationError()
@@ -187,12 +285,18 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertEqual(PortScanTarget.lastUsed(in: store, registry: registry)?.sessionID, "session")
   }
 
+  private static func tab(
+    of paneID: PaneContentID, in store: WorkspaceTabStore
+  ) -> WorkspaceTabRecord? {
+    store.tabs.first { $0.paneContents.contains { $0.id == paneID } }
+  }
+
   /// Writes the connection the server would put on the SSH pane's row.
   private static func setConnection(
     _ state: ServerSSHConnectionSnapshot.State, generation: String = "first",
     of paneID: PaneContentID, in store: WorkspaceTabStore
   ) throws {
-    let tab = try XCTUnwrap(store.selectedTab)
+    let tab = try XCTUnwrap(tab(of: paneID, in: store))
     var pane = try XCTUnwrap(tab.paneContents.first { $0.id == paneID })
     pane.sshTerminalContext?.serverResource = ServerSSHConnectionResource(
       owner: ServerIdentity(serverID: "owner", epoch: "one"), connectionID: "connection",
@@ -489,7 +593,16 @@ final class SSHLoopbackRelayTests: XCTestCase {
   }
 
   /// A viewer of a workspace with a local terminal, "pane-local", and an SSH pane, "pane-ssh".
-  private func makeViewer(relay: LoopbackRelay) async throws -> ForwardedWorkspaceGraph {
+  private func makeViewer(
+    relay: LoopbackRelay, portScanner: (any LocalPortScanning)? = nil
+  ) async throws -> ForwardedWorkspaceGraph {
+    try await makeViewerStream(relay: relay, portScanner: portScanner, observes: false).graph
+  }
+
+  /// The viewer's graph; with `observes`, it applies the batches the returned stream sends.
+  private func makeViewerStream(
+    relay: LoopbackRelay, portScanner: (any LocalPortScanning)? = nil, observes: Bool = true
+  ) async throws -> ViewerStream {
     let rows = try SessionRestoreFixture.rows(
       tabs: [
         SessionRestoreFixture.tabPayload(
@@ -517,12 +630,23 @@ final class SSHLoopbackRelayTests: XCTestCase {
     let handshake = try await client.handshake()
     let loaded = try await ServerSessionService.loadForwarded(
       client: client, handshake: handshake, expectedEpoch: owner.identity.epoch)
-    return try ForwardedWorkspaceGraph(
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let graph = try ForwardedWorkspaceGraph(
       handshake: handshake, service: loaded.service, layout: loaded.layout.value,
       viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
-      adapter: RecordingSessionRestoreTerminalAdapter(),
-      onWriteFailure: { XCTFail("Layout write failed: \($0)") }, onReconnect: {},
-      browserWebViewFactory: TestBrowserWebViewFactory(), relay: relay)
+      adapter: adapter, onWriteFailure: { XCTFail("Layout write failed: \($0)") }, onReconnect: {},
+      browserWebViewFactory: TestBrowserWebViewFactory(), relay: relay, portScanner: portScanner)
+    let sources = StreamSources()
+    let stream = try ViewerStream(
+      graph: graph, adapter: adapter, owner: owner, sources: sources, identity: owner.identity,
+      rows: rows)
+    if observes {
+      graph.observeLayout(
+        loaded: loaded.layout, isCurrent: { true }, reload: { XCTFail("\($0)") },
+        streamSource: { sources.make() })
+      try await stream.start()
+    }
+    return stream
   }
 
   func testAListedPortOfAnOwnerRelaysToTheOwnerOrItsConnectedSSHPane() async throws {
@@ -562,6 +686,143 @@ final class SSHLoopbackRelayTests: XCTestCase {
         .ssh(paneID: "pane-ssh", host: "127.0.0.1", port: port),
         .loopback(host: "127.0.0.1", port: port),
       ])
+  }
+
+  func testAnSSHPageForwardsItsHostsPortsAndSaysWhichAreTaken() async throws {
+    let ports = try Self.freePorts(3)
+    let (page, other) = (ports[0], ports[1])
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    let busy = ports[2]
+    XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: busy)), busy)
+    let scanner = FakePortScanner(ssh: [page, other, busy])
+    let session = try await StreamHarness(
+      browserWebViewFactory: TestBrowserWebViewFactory(), portScanner: scanner)
+    let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+    session.viewer.loopbackRelay = relay
+    defer { relay.close() }
+    try await session.start()
+    let peer = try session.peerStore()
+    let tabs = peer.selectedTabStore
+    let identity = try Self.makeSSHLaunchIdentity()
+    // In a tab of their own: these rows carry no connection, so a batch must not rebuild them.
+    let firstSSH = try Self.addSSHPane(to: tabs, in: "tab-b", identity: identity)
+    let secondSSH = try Self.addSSHPane(to: tabs, in: "tab-b", identity: identity)
+    let firstPage = try Self.addPage(page, through: firstSSH, to: tabs, in: "tab-a")
+    let secondPage = try Self.addPage(page, through: secondSSH, to: tabs, in: "tab-a")
+    let opened = try session.rows(of: peer)
+    session.send(session.batch(2, "open", from: session.rows, to: opened))
+    try await session.waitForSequence(2)
+    let store = session.store.selectedTabStore
+    let registry = session.viewer.terminalRuntimeRegistry
+    try Self.connectWithHelper(firstSSH, in: store, registry: registry)
+    try Self.connectWithHelper(secondSSH, in: store, registry: registry)
+    let browsers = session.viewer.browserRuntimeStore
+
+    _ = try Self.showPage(firstPage, in: store, through: browsers)
+    try await eventually { Self.notice(of: firstPage, in: store) == Self.takenNotice(busy) }
+    XCTAssertTrue(Self.isReached(other, through: firstSSH, by: relay))
+
+    // The second pane reaches the same host, whose ports the first already brought here.
+    _ = try Self.showPage(secondPage, in: store, through: browsers)
+    try await eventually { Self.notice(of: secondPage, in: store) == Self.takenNotice(busy) }
+    XCTAssertFalse(Self.isReached(other, through: secondSSH, by: relay))
+
+    _ = peer.selectedTabStore.closePaneContent(firstPage, in: "tab-a")
+    let withoutFirst = try session.rows(of: peer)
+    session.send(session.batch(3, "close-first", from: opened, to: withoutFirst))
+    try await session.waitForSequence(3)
+    try await eventually { Self.isReached(other, through: secondSSH, by: relay) }
+
+    _ = peer.selectedTabStore.closePaneContent(secondPage, in: "tab-a")
+    let withoutPages = try session.rows(of: peer)
+    session.send(session.batch(4, "close-second", from: withoutFirst, to: withoutPages))
+    try await session.waitForSequence(4)
+    XCTAssertTrue(try Self.isFree(other))
+    // The page's own port was asked for, so it stays.
+    XCTAssertFalse(try Self.isFree(page))
+  }
+
+  func testAPortScanThatFinishesTooLateForwardsNothing() async throws {
+    let ports = try Self.freePorts(2)
+    let (page, other) = (ports[0], ports[1])
+    let scanner = FakePortScanner(ssh: [other])
+    let factory = TestBrowserWebViewFactory()
+    let database = try StorageTestFixture.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/ssh-relay-ibudo-test.sock"),
+      filesServices: .localFixture, configuration: nil, database: database,
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() },
+      browserWebViewFactory: factory, localPortScanner: scanner)
+    let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+    runtime.loopbackRelay = relay
+    defer { relay.close() }
+    let store = runtime.workspaceTabStore
+    let tabID = try XCTUnwrap(store.selectedTab?.id)
+    let sshPane = try Self.addSSHPane(to: store, in: tabID)
+    try Self.connectWithHelper(sshPane, in: store, registry: runtime.terminalRuntimeRegistry)
+    let browserPane = try Self.addPage(page, through: sshPane, to: store, in: tabID)
+
+    // The SSH pane reconnects while the scan runs.
+    scanner.gate = Task { try? await Task.sleep(for: .seconds(30)) }
+    let handle = try Self.showPage(browserPane, in: store, through: runtime.browserRuntimeStore)
+    try Self.setConnection(.connected, generation: "second", of: sshPane, in: store)
+    scanner.gate?.cancel()
+    try await eventually { scanner.finished.count == 1 }
+    try await Task.sleep(for: .milliseconds(20))
+    XCTAssertTrue(try Self.isFree(other))
+
+    // The page leaves for a public site while the next scan runs.
+    scanner.gate = Task { try? await Task.sleep(for: .seconds(30)) }
+    runtime.pagePorts.pageLoaded(through: sshPane)
+    handle.navigate(to: try XCTUnwrap(URL(string: "https://example.com/")))
+    BrowserSharedPageTests.commit(
+      "https://example.com/", on: try XCTUnwrap(factory.webViews.first), handle: handle)
+    scanner.gate?.cancel()
+    try await eventually { scanner.finished.count == 2 }
+    try await Task.sleep(for: .milliseconds(20))
+    XCTAssertTrue(try Self.isFree(other))
+  }
+
+  func testAForwardedWorkspacesLocalAndSSHPagesBothForward() async throws {
+    let ports = try Self.freePorts(5)
+    let (localPage, sshPage, ownerPort, sshPort, busy) =
+      (ports[0], ports[1], ports[2], ports[3], ports[4])
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: busy)), busy)
+    let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+    defer { relay.close() }
+    let stream = try await makeViewerStream(
+      relay: relay, portScanner: FakePortScanner(owner: [ownerPort], ssh: [sshPort, busy]))
+    let graph = stream.graph
+    defer { graph.retire() }
+    let peer = stream.peer.selectedTabStore
+    let local = try Self.addPage(localPage, through: nil, to: peer, in: "tab-a")
+    let remote = try Self.addPage(sshPage, through: "pane-ssh", to: peer, in: "tab-a")
+    try await stream.sendPeerChange()
+    let store = graph.workspaceStore.selectedTabStore
+    try Self.connectWithHelper("pane-ssh", in: store, registry: graph.terminalRuntimeRegistry)
+
+    let localHandle = try Self.showPage(local, in: store, through: graph.browser.runtimeStore)
+    _ = try Self.showPage(remote, in: store, through: graph.browser.runtimeStore)
+    try await eventually { Self.isReached(ownerPort, through: nil, by: relay) }
+    try await eventually { Self.notice(of: remote, in: store) == Self.takenNotice(busy) }
+    XCTAssertTrue(Self.isReached(sshPort, through: "pane-ssh", by: relay))
+    XCTAssertNil(Self.notice(of: local, in: store))
+
+    _ = peer.createBrowserPane(context: BrowserPaneContext(), in: "tab-a")
+    try await stream.sendPeerChange()
+    XCTAssertEqual(Self.notice(of: remote, in: store), Self.takenNotice(busy))
+
+    BrowserSharedPageTests.commit(
+      "https://example.com/",
+      on: try XCTUnwrap(localHandle.webView as? TestBrowserWebView), handle: localHandle)
+    XCTAssertTrue(try Self.isFree(ownerPort))
+
+    _ = peer.closePaneContent(remote, in: "tab-a")
+    try await stream.sendPeerChange()
+    XCTAssertTrue(try Self.isFree(sshPort))
   }
 
   func testViewerPicksLoopbackForLocalPaneAndSSHForSSHPane() async throws {

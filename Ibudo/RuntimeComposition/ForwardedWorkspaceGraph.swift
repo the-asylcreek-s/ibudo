@@ -122,7 +122,7 @@ final class ForwardedWorkspaceGraph {
       focusRetryScheduler: BrowserFocusDispatchRetryScheduler()),
     trace: trace,
     rewriteLoadURL: { [weak self] url, sshPaneID in
-      self?.relayedURL(url, sshPaneID: sshPaneID) ?? .failed
+      self?.relayedPageURL(url, sshPaneID: sshPaneID) ?? .failed
     },
     paneSSHPaneID: { [weak self] paneID in
       self.flatMap { BrowserRuntimeComposition.sshPaneID(of: paneID, in: $0.workspaceStore) }
@@ -135,7 +135,13 @@ final class ForwardedWorkspaceGraph {
     BrowserRuntimeComposition.updateContext(
       paneID: paneID, browserContext: ownerContext(context), workspaceStore: workspaceStore,
       surfaceRegistry: surfaceRegistry, persistence: sessionPersistenceCoordinator)
+    pagePorts.pagesChanged()
   }
+  private let portScanner: any LocalPortScanning
+  private(set) lazy var pagePorts: PagePortForwarder = .init(
+    browserStore: browser.runtimeStore, workspaceStore: workspaceStore,
+    registry: terminalRuntimeRegistry, scanner: portScanner,
+    relay: { [weak self] in self?.relay }, forwardsOwnerPorts: true)
 
   private(set) lazy var browserCoordinator = BrowserRuntimeCoordinator(
     workspaceStore: workspaceStore, bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
@@ -217,7 +223,8 @@ final class ForwardedWorkspaceGraph {
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
     clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil,
-    relay: LoopbackRelay? = nil, replacing previous: ForwardedWorkspaceGraph? = nil,
+    relay: LoopbackRelay? = nil, portScanner: (any LocalPortScanning)? = nil,
+    replacing previous: ForwardedWorkspaceGraph? = nil,
     sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
     configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil,
     pasteboard: NSPasteboard = .general, serverName: String? = nil
@@ -230,6 +237,7 @@ final class ForwardedWorkspaceGraph {
     self.handshake = handshake
     self.serverConnection = serverConnection
     serviceClient = service.client
+    self.portScanner = portScanner ?? ServerPortScanner(client: service.client)
     if let relay {
       self.relay = relay
     } else if case .forwarded(let forwarded)? = serverConnection {

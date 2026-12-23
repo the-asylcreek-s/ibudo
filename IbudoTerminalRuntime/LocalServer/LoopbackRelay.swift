@@ -37,6 +37,8 @@ public final class LoopbackRelay: @unchecked Sendable {
     let port: UInt16
     let exited = DispatchSemaphore(value: 0)
     var connectionCount = 0
+    /// Opened ahead of a page and not asked for since, so it closes when no page needs it.
+    var isForward = false
 
     init(descriptor: Int32, wakeRead: Int32, wakeWrite: Int32, port: UInt16) {
       self.descriptor = descriptor
@@ -67,6 +69,8 @@ public final class LoopbackRelay: @unchecked Sendable {
   /// closes: a later commit or reload must still map its URL back.
   private var ownerTargets: [SparePort: RelayTarget] = [:]
   private var connections: [ObjectIdentifier: Connection] = [:]
+  /// New connections on a route (an SSH pane, or nil) wait for its task to end.
+  private var holds: [String?: Task<Void, Never>] = [:]
   private var closed = false
 
   public init(openStream: @escaping @Sendable (RelayTarget) async throws -> RelayStream) {
@@ -79,16 +83,81 @@ public final class LoopbackRelay: @unchecked Sendable {
     defer { lock.unlock() }
     guard !closed else { throw LoopbackRelayError.closed }
     if let existing = listeners[target] ?? exactListener(forLocalhost: target) {
+      existing.isForward = false
+      // A forward opened for `[::1]` names no URL until someone asks for that address.
+      if target.host == "::1" {
+        ownerTargets[SparePort(local: existing.port, sshPaneID: target.sshPaneID)] = target
+      }
       return existing.port
     }
-    let listener = try Self.makeListener(preferring: target.port)
+    let listener = try Self.makeListener(on: Self.bindPreferred(target.port) ?? Self.bind(port: 0))
+    serve(target, on: listener)
+    return listener.port
+  }
+
+  /// The caller holds `lock`.
+  private func serve(_ target: RelayTarget, on listener: Listener) {
     listeners[target] = listener
     let spare = SparePort(local: listener.port, sshPaneID: target.sshPaneID)
-    ownerTargets[spare] = listener.port != target.port || target.host == "::1" ? target : nil
+    let asked = target.host == "::1" && !listener.isForward
+    ownerTargets[spare] = listener.port != target.port || asked ? target : nil
     let thread = Thread { [self] in acceptLoop(listener, target: target) }
     thread.name = "ibudo.loopback-relay.accept"
     thread.start()
-    return listener.port
+  }
+
+  /// Forwards `targets` for one route, each on its own port number only, and closes the route's
+  /// other forwards. Returns the ports this Mac cannot give.
+  public func setForwards(_ targets: [RelayTarget], sshPaneID: String?) -> [UInt16] {
+    let wanted = Set(targets)
+    stopListeners(
+      lock.withLock { removeForwards { $0.sshPaneID == sshPaneID && !wanted.contains($0) } })
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed else { return [] }
+    var taken: Set<UInt16> = []
+    for target in targets {
+      let served = listeners.contains {
+        $0.key.sshPaneID == sshPaneID && $0.key.port == target.port && $0.value.port == target.port
+      }
+      if served { continue }
+      // A target already on a spare port keeps it: a URL out there names that port.
+      guard listeners[target] == nil, let descriptor = Self.bindPreferred(target.port),
+        let listener = try? Self.makeListener(on: descriptor)
+      else {
+        taken.insert(target.port)
+        continue
+      }
+      listener.isForward = true
+      serve(target, on: listener)
+    }
+    return taken.sorted()
+  }
+
+  /// Closes the forwards of every route not in `routes`.
+  public func dropForwards(keeping routes: Set<String?>) {
+    stopListeners(lock.withLock { removeForwards { !routes.contains($0.sshPaneID) } })
+  }
+
+  /// Each port a route reaches on its own number.
+  public func reachedPorts() -> [(sshPaneID: String?, port: UInt16)] {
+    lock.withLock {
+      listeners.compactMap { target, listener in
+        listener.port == target.port ? (target.sshPaneID, target.port) : nil
+      }
+    }
+  }
+
+  /// New connections on the route wait until the caller cancels the returned task, or `limit`
+  /// passes. Closing the relay or the route's SSH pane ends the wait too.
+  public func holdConnections(
+    sshPaneID: String?, limit: Duration = .seconds(2)
+  ) -> Task<Void, Never> {
+    let hold = Task<Void, Never> { try? await Task.sleep(for: limit) }
+    lock.withLock {
+      if closed { hold.cancel() } else { holds[sshPaneID] = hold }
+    }
+    return hold
   }
 
   /// `localhost` can use a relay to one address. The reverse would not hold: `localhost` on the
@@ -128,17 +197,27 @@ public final class LoopbackRelay: @unchecked Sendable {
     let listening = Array(listeners.values)
     listeners.removeAll()
     ownerTargets.removeAll()
+    for hold in holds.values { hold.cancel() }
+    holds.removeAll()
     lock.unlock()
     stopListeners(listening)
   }
 
   public func closeSSHPane(_ paneID: String) {
     let listening = lock.withLock {
+      holds.removeValue(forKey: paneID)?.cancel()
       let matching = listeners.filter { target, _ in target.sshPaneID == paneID }
       for target in matching.keys { listeners.removeValue(forKey: target) }
       return Array(matching.values)
     }
     stopListeners(listening)
+  }
+
+  /// The caller holds `lock`.
+  private func removeForwards(where matches: (RelayTarget) -> Bool) -> [Listener] {
+    let matching = listeners.filter { target, listener in listener.isForward && matches(target) }
+    for target in matching.keys { listeners.removeValue(forKey: target) }
+    return Array(matching.values)
   }
 
   private func stopListeners(_ listening: [Listener]) {
@@ -161,13 +240,8 @@ public final class LoopbackRelay: @unchecked Sendable {
 
   // MARK: Listener
 
-  private static func makeListener(preferring port: UInt16) throws -> Listener {
-    let descriptor: Int32
-    if isIPv6LoopbackFree(port), let preferred = try? bind(port: port) {
-      descriptor = preferred
-    } else {
-      descriptor = try bind(port: 0)
-    }
+  /// Takes over `descriptor`, and closes it on failure.
+  private static func makeListener(on descriptor: Int32) throws -> Listener {
     var cleanup = true
     defer { if cleanup { Darwin.close(descriptor) } }
     guard listen(descriptor, 128) == 0 else { throw LoopbackRelayError.listenFailed(errno) }
@@ -207,14 +281,29 @@ public final class LoopbackRelay: @unchecked Sendable {
     }
   }
 
-  /// No SO_REUSEADDR: on Darwin it would let this bind succeed beside a wildcard listener.
-  private static func bind(port: UInt16) throws -> Int32 {
+  /// `port` on `127.0.0.1`, or nil when this Mac uses it. SO_REUSEADDR takes a port closed a
+  /// moment ago (TIME_WAIT), and on Darwin also succeeds beside a wildcard listener, so the wildcard
+  /// is checked first. Neither check may `listen`: on a wildcard that raises the firewall prompt.
+  private static func bindPreferred(_ port: UInt16) -> Int32? {
+    guard isIPv6LoopbackFree(port),
+      let wildcard = try? bind(port: port, to: INADDR_ANY, reusing: true)
+    else { return nil }
+    Darwin.close(wildcard)
+    return try? bind(port: port, reusing: true)
+  }
+
+  private static func bind(
+    port: UInt16, to host: in_addr_t = INADDR_LOOPBACK, reusing: Bool = false
+  ) throws -> Int32 {
     let descriptor = try makeSocket(family: AF_INET)
+    var enabled: Int32 = reusing ? 1 : 0
+    setsockopt(
+      descriptor, SOL_SOCKET, SO_REUSEADDR, &enabled, socklen_t(MemoryLayout<Int32>.size))
     var address = sockaddr_in()
     address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
     address.sin_family = sa_family_t(AF_INET)
     address.sin_port = port.bigEndian
-    address.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
+    address.sin_addr = in_addr(s_addr: host.bigEndian)
     let result = withUnsafePointer(to: &address) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
         Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
@@ -300,11 +389,17 @@ public final class LoopbackRelay: @unchecked Sendable {
     }
     listener.connectionCount += 1
     connections[id] = connection
+    let hold = holds[target.sshPaneID]
     lock.unlock()
     let open = openStream
     let task = Task { [self] in
       let stream: RelayStream
-      do { stream = try await open(target) } catch ServerServiceError.remote(let code, _) {
+      do {
+        await hold?.value
+        // Its listener may have closed while it waited.
+        try Task.checkCancellation()
+        stream = try await open(target)
+      } catch ServerServiceError.remote(let code, _) {
         let message = Self.failureMessage(code: code, port: target.port)
         let thread = Thread { [self] in
           Self.writeBadGateway(to: client, body: message)

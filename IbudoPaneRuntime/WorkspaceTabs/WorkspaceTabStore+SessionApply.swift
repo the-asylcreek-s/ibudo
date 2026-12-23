@@ -102,6 +102,7 @@ extension PaneContentRecord {
       browserContext?.canGoBack = live.canGoBack
       browserContext?.canGoForward = live.canGoForward
       browserContext?.lastError = live.lastError
+      browserContext?.portNotice = live.portNotice
     }
   }
 }

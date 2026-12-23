@@ -312,6 +312,44 @@ struct BrowserRuntimeStoreSwiftPMTests {
   }
 
   @Test
+  func thePortNoticeStaysWithALoopbackPageAndIsNeverSaved() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var published: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      contextDidUpdate: { published.append($1) })
+    let url = try #require(URL(string: "http://localhost:3000/"))
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: PaneContentID("browser-pane"),
+          context: BrowserPaneContext(currentURL: url, sshPaneID: "ssh"))
+      ).handle)
+    let webView = try #require(factory.createdWebViews.first)
+    func emit(_ url: URL) {
+      webView.emitMetadata(
+        url: url, title: "App", isLoading: false, estimatedProgress: 1,
+        canGoBack: false, canGoForward: false, committed: true,
+        generation: handle.navigationGeneration)
+    }
+    #expect(store.openLoopbackRoutes == ["ssh"])
+    store.setPortNotice("Another route", sshPaneID: nil)
+    #expect(published.isEmpty)
+
+    store.setPortNotice("Taken", sshPaneID: "ssh")
+    #expect(published.last?.portNotice == "Taken")
+    emit(url.appending(path: "next"))
+    #expect(published.last?.portNotice == "Taken")
+    let saved = try JSONEncoder().encode(try #require(published.last))
+    #expect(!String(decoding: saved, as: UTF8.self).contains("Taken"))
+
+    emit(try #require(URL(string: "https://example.com/")))
+    #expect(published.last?.portNotice == nil)
+    #expect(store.openLoopbackRoutes.isEmpty)
+  }
+
+  @Test
   func aPageThatCannotBeRelayedIsNotLoaded() throws {
     let factory = FakeBrowserWebViewFactory()
     var published: [BrowserPaneContext] = []
