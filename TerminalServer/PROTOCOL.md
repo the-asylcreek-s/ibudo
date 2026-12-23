@@ -551,8 +551,9 @@ New `hostDefaults` terminals use the configured shell and arguments as a login
 shell. An optional `command` with the attach command schema takes precedence.
 An explicit locale clears inherited `LC_*` settings and sets `LANG`.
 Configured environment variables are then applied. Setting `shellIntegration`
-to `false` disables server zsh injection. When omitted, the server injects
+to `false` disables server zsh and fish injection. When omitted, the server injects
 for its default zsh login launch if the integration assets are available.
+A default fish login launch gets a `-C` init command that keeps its prompt intact on resize.
 The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
 and defaults as their attach counterparts.
 The supported exit values are `new_terminal` and `close_workspace_tab`.

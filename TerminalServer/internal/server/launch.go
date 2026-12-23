@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"ibudo-remote/fishshell"
 )
 
 type launchCommand struct {
@@ -165,6 +167,9 @@ func (s *server) launch(r request, policy terminalPolicy) (*exec.Cmd, error) {
 		}
 		args = []string{shell}
 		if r.HostDefaults {
+			if (policy.ShellIntegration == nil || *policy.ShellIntegration) && filepath.Base(shell) == "fish" {
+				args = append(args, "-C", fishshell.Init)
+			}
 			args = append(args, policy.Arguments...)
 		}
 		login = true
