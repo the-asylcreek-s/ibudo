@@ -125,15 +125,13 @@ extension TerminalRuntimeRegistry {
   }
 
   internal func bindImagePasteInput() {
-    (adapter as? GhosttyTerminalRuntimeAdapter)?.imagePasteHandler = { [weak self] pane in
-      self?.captureImagePaste(in: pane) ?? false
+    (adapter as? GhosttyTerminalRuntimeAdapter)?.imagePasteHandler = { [weak self] pane, board in
+      self?.captureImagePaste(in: pane, pasteboard: board) ?? false
     }
   }
 
   @discardableResult
-  internal func captureImagePaste(in pane: PaneContentID, pasteboard: NSPasteboard = .general)
-    -> Bool
-  {
+  internal func captureImagePaste(in pane: PaneContentID, pasteboard: NSPasteboard) -> Bool {
     guard sshRemoteCWDBindings[pane]?.managedResource != nil else { return false }
     return captureManagedImagePaste(in: pane, pasteboard: pasteboard)
   }

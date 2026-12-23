@@ -164,8 +164,8 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     let original = IbudoGhosttyTerminalView.hostKeyEquivalentPolicy
     defer { IbudoGhosttyTerminalView.hostKeyEquivalentPolicy = original }
     var panes: [PaneContentID] = []
-    adapter.imagePasteHandler = {
-      panes.append($0)
+    adapter.imagePasteHandler = { pane, _ in
+      panes.append(pane)
       return true
     }
     let event = try XCTUnwrap(
@@ -180,6 +180,33 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     IbudoGhosttyTerminalView.hostKeyEquivalentPolicy = TerminalHostKeyEquivalentPolicy { _ in true }
     view.keyDown(with: event)
     XCTAssertEqual(panes.count, 2)
+  }
+
+  func testSSHPaneHandlesDroppedFilesAndImagesEvenWhenTheUploadCannotStart() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath)
+    let view = IbudoGhosttyTerminalView(
+      frame: .zero, paneContentID: "origin", adapter: adapter, isSSH: true)
+    let drag = TerminalTestDrag()
+    let board = drag.draggingPasteboard
+    defer { board.releaseGlobally() }
+    var handled: [NSPasteboard.Name] = []
+    adapter.imagePasteHandler = { _, offered in
+      handled.append(offered.name)
+      return false
+    }
+    XCTAssertTrue(board.writeObjects([URL(filePath: #filePath) as NSURL]))
+    XCTAssertEqual(view.draggingEntered(drag), .copy)
+    XCTAssertTrue(view.performDragOperation(drag))
+    board.clearContents()
+    board.setData(Data([137, 80, 78, 71]), forType: .png)
+    XCTAssertEqual(view.draggingUpdated(drag), .copy)
+    XCTAssertTrue(view.performDragOperation(drag))
+    XCTAssertEqual(handled, [board.name, board.name])
+    board.clearContents()
+    board.setString("text", forType: .string)
+    _ = view.performDragOperation(drag)
+    XCTAssertEqual(handled.count, 2)
   }
 
   func testRegistryEligibilityAndUnsupportedImageLifecycleAreSynchronous() throws {
@@ -208,4 +235,27 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     XCTAssertEqual(events.last?.origin.processGeneration, generation)
     registry.endSSHProcessRemoteCapability(for: "pane")
   }
+}
+
+private final class TerminalTestDrag: NSObject, NSDraggingInfo {
+  let draggingPasteboard = NSPasteboard.withUniqueName()
+  var draggingDestinationWindow: NSWindow? { nil }
+  var draggingSourceOperationMask: NSDragOperation { .copy }
+  var draggingLocation: NSPoint { .zero }
+  var draggedImageLocation: NSPoint { .zero }
+  nonisolated var draggedImage: NSImage? { nil }
+  var draggingSource: Any? { nil }
+  var draggingSequenceNumber: Int { 0 }
+  var draggingFormation: NSDraggingFormation = .none
+  var animatesToDestination = false
+  var numberOfValidItemsForDrop = 0
+  var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+  func slideDraggedImage(to screenPoint: NSPoint) {}
+  func resetSpringLoading() {}
+  func enumerateDraggingItems(
+    options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+    searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+    using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+  ) {}
 }

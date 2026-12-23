@@ -92,7 +92,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(surface.controller.allTabIds, tabs)
   }
 
-  func testForwardedClipboardAndDropDeliverTextButNeverViewerFiles() async throws {
+  func testForwardedClipboardAndDropDeliverTextButRefuseViewerFiles() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let socket = try TerminalAttachFixture(owner: owner.identity, capturesInput: true)
     let adapter = GhosttyTerminalRuntimeAdapter(
@@ -136,12 +136,13 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       XCTAssertTrue(drag.draggingPasteboard.writeObjects([path as NSURL]))
       handle.view.paste(nil)
       _ = handle.view.performBindingAction("paste_from_clipboard")
-      XCTAssertEqual(handle.view.draggingEntered(drag), [])
-      XCTAssertFalse(handle.view.performDragOperation(drag))
+      XCTAssertEqual(handle.view.draggingEntered(drag), .copy)
+      XCTAssertTrue(handle.view.performDragOperation(drag))
 
       drag.draggingPasteboard.clearContents()
       XCTAssertTrue(drag.draggingPasteboard.setData(Data(), forType: .png))
-      XCTAssertEqual(handle.view.draggingEntered(drag), [])
+      XCTAssertEqual(handle.view.draggingEntered(drag), .copy)
+      XCTAssertTrue(handle.view.performDragOperation(drag))
       drag.draggingPasteboard.clearContents()
       XCTAssertTrue(drag.draggingPasteboard.setString("drop-sentinel", forType: .string))
       // A copy that offers text and an image delivers the text.
