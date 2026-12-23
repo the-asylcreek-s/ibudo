@@ -325,10 +325,14 @@ struct LoopbackRelayTests {
     func twoServers(_ port: UInt16) { relay.learnPorts(from: split(port), sshPaneID: nil) }
   }
 
-  @Test(arguments: ["127.0.0.1", "localhost", "::1"])
-  func anOpenPageKeepsItsPortAndServerWhenScansChange(host: String) throws {
+  @Test(arguments: ["127.0.0.1", "localhost", "::1"], [false, true])
+  func anOpenPageKeepsItsPortAndServerWhenScansChange(host: String, forwarded: Bool) throws {
     let scanned = ScannedRelay()
     let port = try Self.freePort()
+    if forwarded {
+      #expect(
+        scanned.relay.setForwards([.loopback(host: host, port: port)], sshPaneID: nil) == [])
+    }
     #expect(try scanned.local(host, port) == port)
     #expect(try scanned.dialed(from: port) == "localhost")
     // A link in the page can spell it another way.
@@ -359,6 +363,20 @@ struct LoopbackRelayTests {
     // The other server quits: every page stays where it is.
     scanned.oneServer()
     #expect(try ["::1", "localhost", "127.0.0.1"].map { try scanned.local($0, port) } == locals)
+  }
+
+  @Test func aPageThatTakesOverAForwardLeavesLocalhostToTheHost() throws {
+    let scanned = ScannedRelay()
+    let port = try Self.freePort()
+    #expect(scanned.relay.setForwards([.loopback(host: "::1", port: port)], sshPaneID: nil) == [])
+    #expect(try scanned.local("::1", port) == port)
+    #expect(
+      scanned.relay.ownerURL(try Self.url("http://localhost:\(port)/"), sshPaneID: nil)
+        == (try Self.url("http://[::1]:\(port)/")))
+    scanned.twoServers(port)
+    let localhost = try scanned.local("localhost", port)
+    #expect(localhost != port)
+    #expect(try scanned.dialed(from: localhost) == "localhost")
   }
 
   @Test func aListenerSharedByAllSpellingsClosesOnce() throws {

@@ -35,7 +35,7 @@ public final class LoopbackRelay: @unchecked Sendable {
     let wakeRead: Int32
     let wakeWrite: Int32
     let port: UInt16
-    let target: RelayTarget
+    var target: RelayTarget
     let exited = DispatchSemaphore(value: 0)
     var connectionCount = 0
     /// Opened ahead of a page and not asked for since, so it closes when no page needs it.
@@ -101,8 +101,13 @@ public final class LoopbackRelay: @unchecked Sendable {
     defer { lock.unlock() }
     guard !closed else { throw LoopbackRelayError.closed }
     if let existing = listeners[target] ?? sharedListener(for: target) {
+      if existing.isForward {
+        // The page that takes over a forward decides which server it dials.
+        listeners[existing.target] = nil
+        existing.target = target
+        existing.isForward = false
+      }
       listeners[target] = existing
-      existing.isForward = false
       nameURLs(of: existing)
       return existing.port
     }
