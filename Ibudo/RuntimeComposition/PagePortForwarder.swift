@@ -73,6 +73,11 @@ final class PagePortForwarder {
     pageLoaded(through: paneID)
   }
 
+  /// A pane's row can say it is connected after its helper was already ready.
+  func rowsChanged() {
+    for case let paneID? in browserStore.openLoopbackRoutes { paneReady(paneID) }
+  }
+
   /// Closes the forwards of routes that no open page uses.
   func pagesChanged() {
     let routes = browserStore.openLoopbackRoutes

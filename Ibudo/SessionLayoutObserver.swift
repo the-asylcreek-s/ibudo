@@ -140,6 +140,7 @@ extension IbudoRuntime {
     refreshSSHProfilePaneProjection()
     reconcileBrowserRuntimes()
     if !removed.isEmpty { pagePorts.panesRemoved() }
+    pagePorts.rowsChanged()
     scheduleDiffRuntimeReconcile()
     scheduleFilePreviewRuntimeReconcile()
     scheduleFileTreeRuntimeReconcile()

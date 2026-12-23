@@ -289,12 +289,18 @@ struct LoopbackRelayTests {
     #expect(recorder.hosts == ["127.0.0.1", "::1"])
   }
 
-  @Test func localhostAndAnAddressSomeoneAskedForStayApart() throws {
+  @Test func localhostTakesTheIPv4PortButNotTheReverse() throws {
     let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
     defer { relay.close() }
     let shared = try Self.freePort()
     let exact = try relay.localPort(for: .loopback(host: "127.0.0.1", port: shared))
-    #expect(try relay.localPort(for: .loopback(host: "localhost", port: shared)) != exact)
+    #expect(try relay.localPort(for: .loopback(host: "localhost", port: shared)) == exact)
+    // Another route's relay is not shared.
+    #expect(
+      try relay.localPort(for: .ssh(paneID: "ssh-1", host: "localhost", port: shared)) != exact)
+    let ipv6 = try Self.freePort()
+    let asked = try relay.localPort(for: .loopback(host: "::1", port: ipv6))
+    #expect(try relay.localPort(for: .loopback(host: "localhost", port: ipv6)) != asked)
 
     let named = try Self.freePort()
     let wide = try relay.localPort(for: .loopback(host: "localhost", port: named))

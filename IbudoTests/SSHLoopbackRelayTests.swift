@@ -881,6 +881,38 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertTrue(try Self.isFree(sshPort))
   }
 
+  func testARowThatConnectsAfterItsHelperStillGetsItsForwards() async throws {
+    let ports = try Self.freePorts(2)
+    let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+    defer { relay.close() }
+    let stream = try await makeViewerStream(
+      relay: relay, portScanner: FakePortScanner(ssh: [ports[1]]))
+    let graph = stream.graph
+    defer { graph.retire() }
+    let peer = stream.peer.selectedTabStore
+    let page = try Self.addPage(ports[0], through: "pane-ssh", to: peer, in: "tab-a")
+    try await stream.sendPeerChange()
+    let store = graph.workspaceStore.selectedTabStore
+    try Self.connectWithHelper("pane-ssh", in: store, registry: graph.terminalRuntimeRegistry)
+    try Self.setConnection(.disconnected, of: "pane-ssh", in: store)
+    _ = try Self.showPage(page, in: store, through: graph.browser.runtimeStore)
+
+    let pane = Self.tab(of: "pane-ssh", in: store)?.paneContents.first { $0.id == "pane-ssh" }
+    guard case .profile(let profileID, _, _)? = pane?.sshTerminalContext?.launchIdentity else {
+      return XCTFail("The SSH pane has no profile")
+    }
+    let connectionID = UUID().uuidString
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: connectionID,
+      generation: UUID().uuidString, terminalID: "ssh-\(connectionID)",
+      profileID: profileID.uuidString, profileRevision: 1)
+    try await stream.sendPeerChange(editRows: {
+      try SessionRestoreFixture.settingConnection(
+        $0, paneID: "pane-ssh", resource: resource, state: .init(state: .connected))
+    })
+    try await eventually { Self.isReached(ports[1], through: "pane-ssh", by: relay) }
+  }
+
   func testViewerPicksLoopbackForLocalPaneAndSSHForSSHPane() async throws {
     let recorder = TargetRecorder()
     let relay = Self.makeRecordingRelay(recorder: recorder)

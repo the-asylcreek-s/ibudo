@@ -96,6 +96,7 @@ extension ForwardedWorkspaceGraph {
       terminalBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
     }
     if !removed.isEmpty { pagePorts.panesRemoved() }
+    pagePorts.rowsChanged()
     surfaceRegistry.refreshSSHAttention()
     observeComposerSelection()
     retryPendingTerminalNotifications()
