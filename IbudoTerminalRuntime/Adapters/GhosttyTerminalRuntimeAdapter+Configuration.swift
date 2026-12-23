@@ -68,29 +68,42 @@ extension GhosttyTerminalRuntimeAdapter {
   internal func shellIntegrationStatus(
     for request: LocalTerminalLaunchRequest
   ) -> TerminalShellIntegrationStatus {
+    let snapshot = request.effectiveConfiguration.map { Self.resolvedSnapshot(for: Self.configSource(for: $0)) }
     if let configuration = request.effectiveConfiguration,
-      Self.isShellIntegrationDisabled(
-        in: configuration,
-        finalizedValue: Self.resolvedSnapshot(for: Self.configSource(for: configuration)).shellIntegrationDisabled)
+      Self.isShellIntegrationDisabled(in: configuration, finalizedValue: snapshot?.shellIntegrationDisabled)
     {
       return .disabled
     }
 
-    // Only zsh gets a script; there is nothing to miss in any other shell.
-    guard
-      Self.isZsh(
-        base: request.environment, processEnvironment: shellIntegrationProcessEnvironment)
-    else {
+    let shell = request.environment["SHELL"] ?? shellIntegrationProcessEnvironment["SHELL"] ?? "/bin/zsh"
+    let program = snapshot?.hostConfiguration?.command?.program ?? shell
+    if URL(fileURLWithPath: program).lastPathComponent == "bash" {
+      return bashIntegrationStatus(program)
+    }
+
+    var environment = request.environment
+    if URL(fileURLWithPath: program).lastPathComponent == "zsh" { environment["SHELL"] = program }
+
+    // Only zsh and Bash get a script; there is nothing to miss in any other shell.
+    guard Self.isZsh(base: environment, processEnvironment: shellIntegrationProcessEnvironment) else {
       return .disabled
     }
 
     let launchEnvironment = Self.environmentWithGhosttyShellIntegration(
-      base: request.environment,
+      base: environment,
       resourcesURL: shellIntegrationResourcesURL,
       processEnvironment: shellIntegrationProcessEnvironment,
       fileExists: shellIntegrationFileExists
     )
-    return launchEnvironment == request.environment ? .unavailable : .injected
+    return launchEnvironment == environment ? .unavailable : .injected
+  }
+
+  private func bashIntegrationStatus(_ program: String) -> TerminalShellIntegrationStatus {
+    // The server leaves macOS's own Bash 3.2 alone: it cannot load the integration.
+    guard URL(fileURLWithPath: program).resolvingSymlinksInPath().path != "/bin/bash" else { return .disabled }
+    // The server decides from the command's options, so the app only knows that it asked.
+    let script = shellIntegrationResourcesURL?.appendingPathComponent("shell-integration/bash/ibudo.bash")
+    return script.map { shellIntegrationFileExists($0.path) } == true ? .requested : .unavailable
   }
 
   private static func isShellIntegrationDisabled(
@@ -297,6 +310,13 @@ extension GhosttyTerminalRuntimeAdapter {
       message: "This terminal is still running.",
       destructive: true
     )
+  }
+}
+
+extension TerminalResolvedCommand {
+  /// The first word, before any shell expansion.
+  fileprivate var program: String? {
+    kind == "shell" ? value?.split(separator: " ").first.map(String.init) : arguments?.first
   }
 }
 
