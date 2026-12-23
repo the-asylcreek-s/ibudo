@@ -519,6 +519,8 @@ final class GitRefreshCoordinator {
         signal: signal
       )
     )
+    // Closing an SSH tab fails its watch just before the demand goes, which is no failure to report.
+    guard isActiveWatch(repositoryID, generation: generation) else { return }
     switch signal {
     case .rootChanged:
       await diagnostics.recordWatch(

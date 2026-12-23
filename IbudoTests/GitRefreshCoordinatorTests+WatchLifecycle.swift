@@ -145,6 +145,36 @@ extension GitRefreshCoordinatorTests {
     XCTAssertFalse(secondWatch.wasStopped)
   }
 
+  /// Closing an SSH tab fails its watch just before the repository's demand goes away.
+  func testRepositoryRemovedWhileItsWatchFailsReportsNothing() async throws {
+    let traceGate = GitRefreshCoordinatorRemovalTraceGate()
+    let activities = GitRefreshCoordinatorWatchActivityRecorder()
+    let diagnostics = GitRefreshDiagnostics(
+      traceRecorder: RuntimeTraceRecorder(lineSink: traceGate.receive),
+      recordActivity: { await activities.append($0) }
+    )
+    let watch = GitRefreshCoordinatorLifecycleWatch()
+    let repositoryID = GitRepositoryID(root: "/tmp/project")
+    let coordinator = GitRefreshCoordinator(
+      startWatching: { _, _ in watch },
+      submit: { _, _, _ in },
+      removeAllDemand: { _ in },
+      diagnostics: diagnostics
+    )
+    await coordinator.reconcile(demands: [try watchSidebarDemand(repositoryID)])
+
+    traceGate.arm(for: GitWatchDiagnosticPhase.eventReceived.rawValue)
+    watch.emit(.signal(.failure("server_git_watch_unavailable")))
+    await traceGate.waitUntilBlocked()
+    let removal = Task { @MainActor in await coordinator.reconcile(demands: []) }
+    while watch.wasStopped == false { await Task.yield() }
+    traceGate.open()
+    await removal.value
+
+    let activityCount = await activities.count
+    XCTAssertEqual(activityCount, 0)
+  }
+
   func testProductionFailureFinishSequenceRecordsOneFailureAfterRestartReset() async throws {
     let trace = GitRefreshCoordinatorWatchTraceSink()
     let activities = GitRefreshCoordinatorWatchActivityRecorder()
