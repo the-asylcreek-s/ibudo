@@ -147,28 +147,30 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
         surface.updatePaneContent(content)
         let tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
         XCTAssertEqual(tab.leadingBadge, currentName)
-        XCTAssertTrue(tab.tooltip?.hasPrefix(currentName) == true)
+        XCTAssertTrue(tab.tooltip?.contains(currentName) == true)
       }
     }
   }
 
-  func testABrowserTabNamesItsSSHHostOnlyWhileItsPageComesFromThere() throws {
+  func testABrowserTabNamesItsSSHHostOnAnyPage() throws {
     let surface = BonsplitSurfaceHarness().makeSurface(sshProfileDisplayName: { _ in "gate" })
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
     let identity = try SSHPaneLaunchIdentity.testProfile(address: "192.0.2.10")
-    let badge = { (url: String, host: SSHPaneLaunchIdentity?) in
+    let tab = { (url: String?, host: SSHPaneLaunchIdentity?) in
       surface.updatePaneContent(
         PaneContentRecord(
           id: "pane-1", displayIndex: 1, kind: .browser,
           browserContext: .init(
-            currentURL: URL(string: url), sshPaneID: host == nil ? nil : "ssh", sshLaunchIdentity: host),
+            currentURL: url.flatMap(URL.init(string:)), sshPaneID: host == nil ? nil : "ssh", sshLaunchIdentity: host),
           fallbackTitle: "Browser"))
-      return surface.controller.tabs(inPane: paneID).first?.leadingBadge
+      return surface.controller.tabs(inPane: paneID).first
     }
-    XCTAssertEqual(badge("http://localhost:3000/", identity), "gate")
-    XCTAssertNil(badge("https://example.com/", identity))
-    XCTAssertEqual(badge("http://127.0.0.1:3000/", identity), "gate")
-    XCTAssertNil(badge("http://localhost:3000/", nil))
+    for url in ["http://localhost:3000/", "https://example.com/", nil] {
+      XCTAssertEqual(tab(url, identity)?.leadingBadge, "gate")
+      XCTAssertTrue(tab(url, identity)?.tooltip?.hasSuffix("localhost in this pane opens on gate") == true)
+    }
+    XCTAssertNil(tab("http://localhost:3000/", nil)?.leadingBadge)
+    XCTAssertFalse(tab("http://localhost:3000/", nil)?.tooltip?.contains("opens on") == true)
   }
 
   func testABrowserTabShowsTheConnectionOfTheSSHPaneItsPageComesThrough() throws {

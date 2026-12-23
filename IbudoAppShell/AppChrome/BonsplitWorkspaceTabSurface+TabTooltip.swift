@@ -21,9 +21,10 @@ extension BonsplitWorkspaceTabSurface {
     case .browser:
       let browser = paneContent.browserContext
       lines = [
-        tabBadge(for: paneContent, profileDisplayName: profileDisplayName),
         paneContent.effectiveTitle,
         (browser?.currentURL ?? browser?.lastCommittedURL)?.absoluteString,
+        tabBadge(for: paneContent, profileDisplayName: profileDisplayName)
+          .map { "localhost in this pane opens on \($0)" },
       ]
     case .capturedPanel:
       lines = [paneContent.effectiveTitle]

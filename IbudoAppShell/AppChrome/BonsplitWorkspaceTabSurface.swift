@@ -334,11 +334,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     } else if let remote = paneContent.filePreviewContext?.location.remote {
       identity = remote.launchIdentity
       capturedName = remote.sourceLabel
-    } else if let page = paneContent.browserContext {
-      // A public site loads from this Mac directly, even in a pane opened from an SSH pane.
-      guard let host = page.sshLaunchIdentity, let url = page.currentURL,
-        BrowserURLPolicy.isLoopbackWebURL(url)
-      else { return nil }
+    } else if let host = paneContent.browserContext?.sshLaunchIdentity {
+      // On a public site too: localhost typed in this pane still means that host.
       identity = host
       capturedName = host.displayLabel
     } else if let context = paneContent.diffContext {
