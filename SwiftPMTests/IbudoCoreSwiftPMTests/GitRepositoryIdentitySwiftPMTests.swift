@@ -72,8 +72,8 @@ struct GitRepositoryIdentitySwiftPMTests {
 
   @Test
   func localResolvesSymlinksWhileRemoteUsesOnlyLexicalPaths() throws {
-    let parent = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-identity-test-\(UUID().uuidString)")
+    let parent = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-identity-test-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: parent) }
     let actual = parent.appendingPathComponent("actual")
