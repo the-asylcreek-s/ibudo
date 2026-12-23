@@ -2,17 +2,19 @@
 
 Ibudo should be a native desktop app with selective embedded web surfaces.
 
+> 23 Dec 2026: a per-Mac Ibudo server (`TerminalServer`) now owns terminals, processes, files and host state. See the [23 Nov remote servers spec](specs/2026-11-23-ibudo-remote-servers-design.md).
+
 The current architecture recommendation is:
 
 - macOS-native shell using Swift, AppKit, and SwiftUI where appropriate.
 - libghostty for terminal panes where feasible.
 - WKWebView for browser panes and bundled diff-rendering surfaces.
-- SQLite for app-owned state.
+- SQLite in the server for host state. The app's only database is `client.sqlite`.
 - TOML for user-editable config.
 - `git` CLI for local Git operations.
 - `gh` CLI for scoped GitHub operations.
 - system `ssh` for terminal SSH sessions.
-- app-owned SSH/SFTP connection for remote file tree where needed.
+- `ssh` and the `ibudo-remote` helper, run by the server, for the remote file tree.
 
 ## Why Native Shell
 
@@ -23,7 +25,6 @@ The app needs:
 - high-quality terminal embedding
 - macOS keyboard and focus behavior
 - split pane management
-- process and PTY ownership
 - file operations
 - local config integration
 - system SSH integration
@@ -82,17 +83,22 @@ Native shell owns:
 - keymaps
 - settings GUI
 - config loading
-- SQLite lifecycle
-- filesystem operations
-- process management
+- `client.sqlite` lifecycle
 
-Services/providers own:
+The server owns:
+
+- PTYs and processes
+- `server.sqlite`
+- the workspace list and layout, which the native shell draws
+- filesystem operations
+
+Services/providers own (mostly in the server; diff payload generation and config parsing stay in the app):
 
 - Git CLI execution
 - GitHub operations via `gh`
 - diff payload generation for the Svelte/Pierre renderer
 - file system reads/writes
-- SSH/SFTP reads
+- SSH reads
 - port detection
 - config parsing
 - state persistence
@@ -137,7 +143,7 @@ Ghostty config should influence terminal behavior. Ibudo config should own app-w
 
 ## State Boundaries
 
-Workspace state:
+Workspace state (saved by the server):
 
 - workspace name
 - tabs
@@ -150,7 +156,7 @@ Workspace state:
 
 Runtime-only state:
 
-- running terminal processes
+- running terminal processes, held by the server
 - composer drafts for current session
 - transient focus state
 
@@ -158,9 +164,13 @@ App-wide state:
 
 - themes
 - keymaps
-- snippets
 - browser profile metadata
 - settings
+
+Per-server state:
+
+- snippets
+- SSH profiles
 
 External state:
 
@@ -183,6 +193,6 @@ Off-main or cancellable work:
 - syntax highlighting
 - SQLite writes
 - port scanning
-- SSH/SFTP directory listing
+- SSH directory listing
 
 Every contextual operation should carry enough identity to discard stale results when focus or cwd changes.

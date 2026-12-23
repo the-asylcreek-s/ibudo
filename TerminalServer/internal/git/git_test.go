@@ -208,9 +208,10 @@ func TestHostGitRevokedLeaseRetainsActiveExclusion(t *testing.T) {
 	g.mu.Lock()
 	lease := g.leases[repo.Root]
 	lease.active = 1
-	lease.touched = time.Now().Add(-gitLeaseIdle - time.Second)
-	g.cleanLocked()
 	g.mu.Unlock()
+	if _, code := gitCall(g, "git.lease.release", Request{Owner: "viewer", Repository: repo.Token, Root: repo.Root, Lease: token}); code != "" {
+		t.Fatal(code)
+	}
 	if _, code := gitCall(g, "git.lease.acquire", Request{Owner: "other", OperationID: "next", Repository: repo.Token, Root: repo.Root}); code != "busy" {
 		t.Fatal(code)
 	}
@@ -219,6 +220,7 @@ func TestHostGitRevokedLeaseRetainsActiveExclusion(t *testing.T) {
 	}
 	g.mu.Lock()
 	lease.active = 0
+	lease.touched = time.Now().Add(-gitLeaseIdle - time.Second)
 	g.cleanLocked()
 	g.mu.Unlock()
 	_ = gitLease(t, g, repo, "other")
@@ -325,28 +327,104 @@ func TestHostGitNetworkVariantsNeedALeaseExceptReadbacks(t *testing.T) {
 	}
 }
 
-func TestHostGitIdleLeaseCancelsRunningChild(t *testing.T) {
-	t.Parallel()
-	g, repo := gitFixture(t)
-	g.LeaseIdle = 150 * time.Millisecond
+// startBlockedCommit starts a commit whose hook waits for the returned file, then
+// lets several idle periods pass without renewing the lease.
+func startBlockedCommit(t *testing.T, g *Service, repo gitrepository.Repository) (Request, string) {
+	t.Helper()
+	g.LeaseIdle = 100 * time.Millisecond
 	for _, setting := range [][2]string{{"user.name", "Test"}, {"user.email", "test@example.com"}} {
 		if err := exec.Command("git", "-C", repo.Root, "config", setting[0], setting[1]).Run(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(repo.Root, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\nsleep 30\n"), 0700); err != nil {
+	finish := filepath.Join(t.TempDir(), "finish")
+	hook := "#!/bin/sh\nwhile [ ! -f '" + finish + "' ]; do sleep 0.01; done\n"
+	if err := os.WriteFile(filepath.Join(repo.Root, ".git", "hooks", "pre-commit"), []byte(hook), 0700); err != nil {
 		t.Fatal(err)
 	}
-	token := gitLease(t, g, repo, "viewer")
-	r := Request{Owner: "viewer", ID: "slow", Lease: token, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"commit", "--allow-empty", "-m", "must cancel"}, TimeoutMS: 60000, StderrLimit: 1024}}
+	r := Request{Owner: "viewer", ID: "slow", Lease: gitLease(t, g, repo, "viewer"), Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"commit", "--allow-empty", "-m", "slow"}, TimeoutMS: 8000, StderrLimit: 1024}}
 	if _, code := gitCall(g, "git.command.start", r); code != "" {
 		t.Fatal(code)
 	}
+	time.Sleep(3 * g.LeaseIdle)
+	if _, code := gitCall(g, "git.lease.acquire", Request{Owner: "next-viewer", OperationID: "next", Repository: repo.Token, Root: repo.Root}); code != "busy" {
+		t.Fatalf("running command lost its lease: %q", code)
+	}
+	return r, finish
+}
+
+// gitAwaitFree waits for the idle limit to free a repository with no running command.
+func gitAwaitFree(t *testing.T, g *Service) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, leases, _ := g.Counts(); leases == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("idle lease did not expire")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestHostGitRunningCommandOutlivesIdleLease(t *testing.T) {
+	t.Parallel()
+	g, repo := gitFixture(t)
+	r, finish := startBlockedCommit(t, g, repo)
+	if err := os.WriteFile(finish, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	status := gitWait(t, g, r)
-	if !status.DidStart || !status.Result.Cancelled || status.Result.ExitCode == 0 {
-		t.Fatalf("idle child not cancelled: %+v", status.Result)
+	if status.Result.ExitCode != 0 || status.Result.Cancelled {
+		t.Fatalf("command after viewer left: %+v", status.Result)
+	}
+	gitAwaitFree(t, g)
+}
+
+func TestHostGitReleaseLetsRunningCommandFinish(t *testing.T) {
+	t.Parallel()
+	g, repo := gitFixture(t)
+	r, finish := startBlockedCommit(t, g, repo)
+	if _, code := gitCall(g, "git.lease.release", Request{Owner: r.Owner, Repository: repo.Token, Root: repo.Root, Lease: r.Lease}); code != "" {
+		t.Fatal(code)
+	}
+	if _, code := gitCall(g, "git.lease.acquire", Request{Owner: "next-viewer", OperationID: "next", Repository: repo.Token, Root: repo.Root}); code != "busy" {
+		t.Fatalf("released while its command runs: %q", code)
+	}
+	late := r
+	late.ID = "late"
+	if _, code := gitCall(g, "git.command.start", late); code != "lease_lost" {
+		t.Fatalf("start after release: %q", code)
+	}
+	if err := os.WriteFile(finish, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status := gitWait(t, g, r); status.Result.ExitCode != 0 || status.Result.Cancelled {
+		t.Fatalf("command after release: %+v", status.Result)
 	}
 	_ = gitLease(t, g, repo, "next-viewer")
+}
+
+func TestHostGitCancelStopsCommandPastIdleLease(t *testing.T) {
+	t.Parallel()
+	g, repo := gitFixture(t)
+	r, _ := startBlockedCommit(t, g, repo)
+	if _, code := gitCall(g, "git.command.cancel", Request{Owner: r.Owner, ID: r.ID, Repository: repo.Token, Root: repo.Root}); code != "" {
+		t.Fatal(code)
+	}
+	if status := gitWait(t, g, r); !status.Result.Cancelled {
+		t.Fatalf("command not cancelled: %+v", status.Result)
+	}
+	gitAwaitFree(t, g)
+}
+
+func TestHostGitIdleLeaseWithoutCommandExpires(t *testing.T) {
+	t.Parallel()
+	g, repo := gitFixture(t)
+	g.LeaseIdle = 20 * time.Millisecond
+	_ = gitLease(t, g, repo, "gone-viewer")
+	gitAwaitFree(t, g)
 }
 
 func TestHostGitStashUntrackedFingerprintNeedsNoMutationLease(t *testing.T) {

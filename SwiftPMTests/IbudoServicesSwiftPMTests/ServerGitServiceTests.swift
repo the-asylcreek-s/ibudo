@@ -67,6 +67,56 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertEqual(counts.releases, 1)
   }
 
+  func testLostConnectionLeavesTheCommandRunning() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let binding = try XCTUnwrap(bindings.first)
+    await transport.setMode(.connectionLost)
+    let result = await GitRemoteCommandRunner(server: service, binding: binding)
+      .run(Self.request(binding, arguments: ["push"]))
+    XCTAssertTrue(result.outcomeUncertain)
+    let counts = await transport.counts()
+    XCTAssertEqual(counts.starts, 1)
+    XCTAssertEqual(counts.cancels, 0)
+  }
+
+  func testCancellingAChangeStopsItOnlyWhenItHasACancelAction() async throws {
+    for hasCancelAction in [false, true] {
+      let transport = GitServerStub()
+      let service = ServerGitService(client: ServerServiceClient(transport: transport))
+      let bindings = try await service.discover(path: "/server-only/repository")
+      let binding = try XCTUnwrap(bindings.first)
+      let runner = GitRemoteCommandRunner(server: service, binding: binding)
+      let queue = GitOperationQueue(operationScope: { context, operation in
+        try await service.operation(context, execute: operation)
+      })
+      // As in creating a pull request, whose push runs inside GitHub work.
+      let change = Task {
+        try await ServerGitOperationScope.$stopsWhenCancelled.withValue(hasCancelAction) {
+          try await GitHubEnvironmentScope.withRepository(
+            binding.repositoryID, backend: GitHubRemoteBackend(server: service, binding: binding)
+          ) {
+            _ = try await GitHubEnvironmentScope.current?.remoteContext()
+            await transport.setMode(.disconnectsWhenCancelled)
+            _ = try await queue.enqueue(Self.operation(binding)) { _ in
+              _ = await runner.run(Self.request(binding, arguments: ["push"]))
+              return GitOperationCompletion()
+            }
+          }
+        }
+      }
+      while await transport.counts().statuses == 0 { try await Task.sleep(for: .milliseconds(2)) }
+      change.cancel()
+      _ = await change.result
+      let counts = await transport.counts()
+      XCTAssertEqual(counts.cancels, hasCancelAction ? 1 : 0)
+      // Otherwise a start that arrives after the cancel would still run.
+      XCTAssertEqual(counts.releasesBeforeCancel, hasCancelAction ? 1 : 0)
+      XCTAssertEqual(counts.releases, 1)
+    }
+  }
+
   func testUnknownOutcomeStopsFollowingWorkflowCommand() async throws {
     let transport = GitServerStub()
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
@@ -353,7 +403,7 @@ actor GitServerStub: ServerServiceTransport {
   enum Mode {
     case normal, lostReply, unknown, epochChanged, renewUnanswered, renewRejected, watchUnanswered
     case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered, startRejected
-    case discoveryMissingGit, discoveryStartFailed
+    case discoveryMissingGit, discoveryStartFailed, connectionLost, disconnectsWhenCancelled
   }
   struct Counts: Sendable {
     var starts = 0
@@ -362,6 +412,7 @@ actor GitServerStub: ServerServiceTransport {
     var acks = 0
     var acquires = 0
     var releases = 0
+    var releasesBeforeCancel = 0
     var leases: [String] = []
     var watchScopes: [String?] = []
     var chunks: [Int] = []
@@ -456,12 +507,20 @@ actor GitServerStub: ServerServiceTransport {
         "stdoutBytes": (discovery || github) ? 0 : 6, "stderrBytes": 0, "dataBytes": 0,
       ]
       receipts[payload["id"] as! String] = try JSONSerialization.data(withJSONObject: result)
-      if !discovery && (mode == .lostReply || mode == .unknown) {
+      if !discovery
+        && [.lostReply, .unknown, .connectionLost, .disconnectsWhenCancelled].contains(mode)
+      {
         throw ServerServiceError.disconnected
       }
       if discovery && mode == .discoveryUnanswered { throw ServerServiceError.disconnected }
     case "git.command.status":
       count.statuses += 1
+      if mode == .connectionLost { throw ServerServiceError.disconnected }
+      if mode == .disconnectsWhenCancelled {
+        try? await Task.sleep(for: .seconds(30))
+        mode = .normal
+        throw ServerServiceError.disconnected
+      }
       if mode == .discoveryUnanswered {
         mode = .normal
         throw ServerServiceError.disconnected
@@ -476,7 +535,9 @@ actor GitServerStub: ServerServiceTransport {
       }
     case "git.command.page": result = ["data": Data("output".utf8).base64EncodedString()]
     case "git.command.ack": count.acks += 1
-    case "git.command.cancel": count.cancels += 1
+    case "git.command.cancel":
+      count.cancels += 1
+      count.releasesBeforeCancel = count.releases
     default: throw ServerServiceError.unsupported
     }
     var reply: [String: Any] = [

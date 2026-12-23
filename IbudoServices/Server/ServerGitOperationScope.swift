@@ -3,6 +3,9 @@ import IbudoCore
 
 public actor ServerGitOperationScope {
   @TaskLocal public static var current: ServerGitOperationScope?
+  /// Set for work with a Cancel action. Any other change is cancelled only when its viewer goes
+  /// away, and the git command it is running then finishes on the server.
+  @TaskLocal public static var stopsWhenCancelled = false
   let service: ServerGitService
   let binding: ServerGitRepositoryBinding
   private let operationID: String
@@ -130,7 +133,7 @@ public actor ServerGitOperationScope {
       ServerServiceError.transport
     {
       // The server may never have seen this renewal. It keeps the lease for
-      // 45 seconds, so the next attempts can still save a running command.
+      // 45 seconds, so the next attempts can still save the workflow.
     } catch {
       if self.token == token { lost = true }
     }

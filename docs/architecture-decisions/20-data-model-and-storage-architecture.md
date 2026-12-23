@@ -1,5 +1,17 @@
 # Data Model And Storage Architecture
 
+> **Updated 2026-12-23:** The server owns `server.sqlite`: it creates, migrates and
+> writes it with Go `database/sql`. The app opens only `client.sqlite`, with GRDB.
+>
+> - `client.sqlite` holds command usage, action usage counts and the GitHub cache. It no
+>   longer holds file search indexes.
+> - Server schema v15 dropped `command_usage`, `github_cache`, `recent_locations`,
+>   `git_repo_cache`, `file_tree_index` and `search_records`. `command_usage` and
+>   `github_cache` remain in `client.sqlite`.
+> - `composer_sent_messages` was never built.
+> - The server handles snippets and activity events. Of the stores listed below, only
+>   `CommandUsageStore` and `GitHubCacheStore` exist in the app.
+
 Status: agreed.
 
 - SQLite owns app-managed state.

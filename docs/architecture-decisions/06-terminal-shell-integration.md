@@ -1,5 +1,11 @@
 # Terminal Shell Integration
 
+> **Updated 2026-12-23:** Managed SSH panes are server terminals too. The server owns
+> their PTY, `ssh` processes and remote helpers, not the app. The server also owns the
+> close rule: closing a pane with a live managed connection asks for confirmation.
+> Quitting the app does not ask, and the connection stays up. This replaces the app-owned
+> PTY and close policy below.
+
 Status: agreed. Local terminal behavior updated for the bundled server on 2026-11-11.
 
 - Pane actions create and explicitly close local terminals; the server owns their PTYs and process lifetime.

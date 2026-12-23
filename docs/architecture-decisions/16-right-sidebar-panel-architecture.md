@@ -1,5 +1,9 @@
 # Right Sidebar Panel Architecture
 
+> **Updated 2026-12-23:** Snippets, SSH profiles and activity events belong to a server,
+> not the app. The Snippets, SSH and Activity panels show the data of the selected
+> workspace's server. This replaces those three panels' app scopes below.
+
 Decision:
 
 - Use one right sidebar slot with modes.

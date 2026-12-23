@@ -131,12 +131,20 @@ extension ServerGitService {
         data: streams["data"] ?? Data())
     } catch {
       if dispatched {
-        let service = self
-        _ = await Task.detached {
-          try? await service.execute(
-            method: "git.command.cancel", payload: reference,
-            identity: identity, returning: Empty.self)
-        }.value
+        let stop =
+          Task.isCancelled
+          ? scope == nil || ServerGitOperationScope.stopsWhenCancelled
+          : !Self.isConnectionLoss(error)
+        if stop {
+          // A start still on its way can arrive after the cancel. Without the lease it is refused.
+          await scope?.end()
+          let service = self
+          _ = await Task.detached {
+            try? await service.execute(
+              method: "git.command.cancel", payload: reference,
+              identity: identity, returning: Empty.self)
+          }.value
+        }
         await scope?.lose()
       }
       if case ServerServiceError.staleIdentity = error { invalidate(identity) }
@@ -144,6 +152,13 @@ extension ServerGitService {
         invalidate(identity)
       }
       throw GitRemoteTransportError.interrupted(didStart: didStart, dispatched: dispatched)
+    }
+  }
+
+  private static func isConnectionLoss(_ error: Error) -> Bool {
+    switch error as? ServerServiceError {
+    case .timeout, .disconnected, .transport: true
+    default: false
     }
   }
 
