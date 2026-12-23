@@ -81,7 +81,8 @@ extension GitFocusedRepoRuntimeStore {
       unstageAll: unstageAll,
       commit: commit,
       traceRecorder: traceRecorder,
-      recordActivity: recordActivity
+      recordActivity: recordActivity,
+      memory: panelMemory.tab(workspaceTabID)
     )
     model.executionRuntime = executionRuntime
     models[workspaceTabID] = model
@@ -92,8 +93,8 @@ extension GitFocusedRepoRuntimeStore {
     for tabID in models.keys where !liveTabIDs.contains(tabID) {
       models[tabID]?.close()
       models[tabID] = nil
-      sidebarDiffScopes[tabID] = nil
     }
+    panelMemory.forgetTabs(except: liveTabIDs)
   }
 
   func target(

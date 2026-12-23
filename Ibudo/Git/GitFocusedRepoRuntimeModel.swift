@@ -24,7 +24,6 @@ final class GitFocusedRepoRuntimeModel {
     GitFocusedRepoUnavailableState(reason: .noTerminalContext)
   )
   { didSet { reconcileBranchPaletteRevision() } }
-  private(set) var commitDraft = ""
   private(set) var lastInlineFailure: GitFocusedRepoInlineFailure?
   private(set) var isClosed = false
   private(set) var isRetargeting = false
@@ -62,13 +61,7 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private var requestSequence = 0
   /// The pane that started the current target (see `sidebarReceipt(for:)`).
   @ObservationIgnored var receiptOrigin: (pane: PaneContentID, providerGeneration: UInt64?)?
-  @ObservationIgnored private var commitDraftsByRepository: [GitRepositoryID: String] = [:]
-  @ObservationIgnored private var selectedTabsByRepository:
-    [GitRepositoryID: GitFocusedRepoPanelTab] = [:]
-  @ObservationIgnored private var selectedPathsByRepository: [GitRepositoryID: String] = [:]
-  @ObservationIgnored private var expandedNodeIDsByRepository: [GitRepositoryID: Set<String>] = [:]
-  @ObservationIgnored private var customizedExpansionRepositories: Set<GitRepositoryID> = []
-  @ObservationIgnored private var scrollAnchorsByRepository: [GitRepositoryID: String] = [:]
+  @ObservationIgnored let memory: GitPanelTabMemory
   @ObservationIgnored private var activeRefreshSliceCounts: [GitRepositoryRefreshSlice: Int] = [:]
   @ObservationIgnored var nativePresentation = GitFocusedRepoNativePresentation()
   @ObservationIgnored let stashOperationState = GitFocusedRepoStashOperationState()
@@ -92,8 +85,10 @@ final class GitFocusedRepoRuntimeModel {
     unstageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
     commit: @escaping GitFocusedRepoRuntimeCommitMutation,
     traceRecorder: RuntimeTraceRecorder?,
-    recordActivity: GitFocusedRepoRuntimeActivityRecorder?
+    recordActivity: GitFocusedRepoRuntimeActivityRecorder?,
+    memory: GitPanelTabMemory = GitPanelTabMemory()
   ) {
+    self.memory = memory
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
     self.resolver = resolver
@@ -129,7 +124,6 @@ final class GitFocusedRepoRuntimeModel {
     executionRuntime?.publish(nil, for: workspaceTabID)
     currentRequestID = nil
     mutationCoordinator.reset()
-    commitDraft = ""
     lastInlineFailure = nil
     isRetargeting = false
     repositoryModel = nil
@@ -149,14 +143,7 @@ final class GitFocusedRepoRuntimeModel {
     target = nil
     currentRequestID = nil
     mutationCoordinator.reset()
-    commitDraft = ""
-    commitDraftsByRepository = [:]
     uncertainFailuresByRepository = [:]
-    selectedTabsByRepository = [:]
-    selectedPathsByRepository = [:]
-    expandedNodeIDsByRepository = [:]
-    customizedExpansionRepositories = []
-    scrollAnchorsByRepository = [:]
     lastInlineFailure = nil
     isRetargeting = false
     repositoryModel = nil
@@ -176,10 +163,13 @@ final class GitFocusedRepoRuntimeModel {
     }
   #endif
 
+  var commitDraft: String {
+    state.resolvedContext.flatMap { memory.commitDrafts[$0.repositoryID] } ?? ""
+  }
+
   func updateCommitDraft(_ draft: String) {
-    commitDraft = draft
     if let repositoryID = state.resolvedContext?.repositoryID {
-      commitDraftsByRepository[repositoryID] = draft
+      memory.commitDrafts[repositoryID] = draft
     }
   }
 
@@ -188,7 +178,7 @@ final class GitFocusedRepoRuntimeModel {
     guard let repositoryID = state.resolvedContext?.repositoryID else {
       return .diff
     }
-    return selectedTabsByRepository[repositoryID] ?? .diff
+    return memory.selectedTabs[repositoryID] ?? .diff
   }
 
   var usesCoordinatedRefresh: Bool {
@@ -202,32 +192,27 @@ final class GitFocusedRepoRuntimeModel {
 
   var selectedPanelPath: String? {
     _ = panelPresentationRevision
-    return state.resolvedContext.flatMap { selectedPathsByRepository[$0.repositoryID] }
+    return state.resolvedContext.flatMap { memory.selectedPaths[$0.repositoryID] }
   }
 
   var expandedPanelNodeIDs: Set<String>? {
     _ = panelPresentationRevision
-    guard let repositoryID = state.resolvedContext?.repositoryID,
-      customizedExpansionRepositories.contains(repositoryID)
-    else {
-      return nil
-    }
-    return expandedNodeIDsByRepository[repositoryID] ?? []
+    return state.resolvedContext.flatMap { memory.expandedNodeIDs[$0.repositoryID] }
   }
 
   var panelScrollAnchor: String? {
     _ = panelPresentationRevision
-    return state.resolvedContext.flatMap { scrollAnchorsByRepository[$0.repositoryID] }
+    return state.resolvedContext.flatMap { memory.scrollAnchors[$0.repositoryID] }
   }
 
   func selectPanelTab(_ tab: GitFocusedRepoPanelTab) {
     guard let repositoryID = state.resolvedContext?.repositoryID else {
       return
     }
-    if selectedTabsByRepository[repositoryID] != tab {
+    if memory.selectedTabs[repositoryID] != tab {
       panelPresentationRevision += 1
     }
-    selectedTabsByRepository[repositoryID] = tab
+    memory.selectedTabs[repositoryID] = tab
     guard tab == .history, coordinatedRefresh == nil else {
       return
     }
@@ -249,23 +234,20 @@ final class GitFocusedRepoRuntimeModel {
     guard let repositoryID = state.resolvedContext?.repositoryID else {
       return
     }
-    if selectedPathsByRepository[repositoryID] != path {
+    if memory.selectedPaths[repositoryID] != path {
       panelPresentationRevision += 1
     }
-    selectedPathsByRepository[repositoryID] = path
+    memory.selectedPaths[repositoryID] = path
   }
 
   func setExpandedPanelNodeIDs(_ nodeIDs: Set<String>) {
     guard let repositoryID = state.resolvedContext?.repositoryID else {
       return
     }
-    if !customizedExpansionRepositories.contains(repositoryID)
-      || expandedNodeIDsByRepository[repositoryID] != nodeIDs
-    {
+    if memory.expandedNodeIDs[repositoryID] != nodeIDs {
       panelPresentationRevision += 1
     }
-    customizedExpansionRepositories.insert(repositoryID)
-    expandedNodeIDsByRepository[repositoryID] = nodeIDs
+    memory.expandedNodeIDs[repositoryID] = nodeIDs
   }
 
   func toggleExpandedPanelNodeID(_ nodeID: String, defaultNodeIDs: Set<String>) {
@@ -282,10 +264,10 @@ final class GitFocusedRepoRuntimeModel {
     guard let repositoryID = state.resolvedContext?.repositoryID else {
       return
     }
-    if scrollAnchorsByRepository[repositoryID] != anchor {
+    if memory.scrollAnchors[repositoryID] != anchor {
       panelPresentationRevision += 1
     }
-    scrollAnchorsByRepository[repositoryID] = anchor
+    memory.scrollAnchors[repositoryID] = anchor
   }
 
   /// Focus moving to another pane of the repository on screen keeps the panel as it is, even when
@@ -437,7 +419,7 @@ final class GitFocusedRepoRuntimeModel {
     guard currentRequestID == requestID else { return false }
     if let bundle = execution?.bundle, executionRuntime?.isCurrent(bundle) == false { return false }
     if repositoryID != nil, let resolvedRepositoryID = result.repositoryID {
-      selectedTabsByRepository[resolvedRepositoryID] = selectedPanelTab
+      memory.selectedTabs[resolvedRepositoryID] = selectedPanelTab
     }
     executionBundle = execution?.bundle
     repositoryCandidates = execution?.discovery.repositories ?? []
@@ -627,7 +609,6 @@ final class GitFocusedRepoRuntimeModel {
         ?? result.availability.reason?.focusedRepoUnavailableReason
         ?? .repoUnavailable
       currentRequestID = nil
-      commitDraft = ""
       isRetargeting = false
       state = .unavailable(
         GitFocusedRepoUnavailableState(
@@ -644,9 +625,6 @@ final class GitFocusedRepoRuntimeModel {
     currentRequestID = nil
     isRetargeting = false
     let canonicalRepoRoot = repositoryID.root
-    if previousRepositoryID != repositoryID {
-      commitDraft = commitDraftsByRepository[repositoryID] ?? ""
-    }
     let cachedSnapshot = cachedModel.flatMap { model in
       let snapshot = model.lastKnownGoodSnapshot ?? model.currentSnapshot
       return snapshot.availability.state == .available ? snapshot : nil
@@ -802,10 +780,9 @@ final class GitFocusedRepoRuntimeModel {
   func clearSubmittedCommitDraft(_ mutation: GitFocusedRepoMutation) {
     guard case .commit(let commit) = mutation, let submitted = commit.submittedDraft,
       submitted.trimmingCharacters(in: .whitespacesAndNewlines) == commit.message,
-      commitDraftsByRepository[commit.context.repositoryID] == submitted
+      memory.commitDrafts[commit.context.repositoryID] == submitted
     else { return }
-    commitDraftsByRepository[commit.context.repositoryID] = ""
-    if state.resolvedContext?.repositoryID == commit.context.repositoryID { commitDraft = "" }
+    memory.commitDrafts[commit.context.repositoryID] = ""
   }
 
   func publishSuccessfulMutation(_ mutation: GitFocusedRepoMutation) {

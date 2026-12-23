@@ -85,11 +85,21 @@ extension RuntimeLaunchBootstrapGitContextTests {
     store.selectSidebarDiffScope(.uncommitted, context: runtime.currentActionContext())
     XCTAssertEqual(store.sidebarDiffScope(for: tabID), .uncommitted)
 
+    // Losing the repository for a moment keeps its scope.
+    store.selectSidebarDiffScope(commit, context: runtime.currentActionContext())
+    let model = try XCTUnwrap(store.model(for: tabID))
+    let target = try XCTUnwrap(model.target)
+    model.markUnavailable(.noTerminalContext, workspaceID: target.workspaceID, workspaceTabID: tabID)
+    store.resetSidebarDiffScopeIfRetargeted(tabID)
+    XCTAssertEqual(store.sidebarDiffScope(for: tabID), .uncommitted)
+    _ = await model.retargetAndResolve(target)
+    XCTAssertEqual(store.sidebarDiffScope(for: tabID), commit)
+
     // A scope chosen in another repository reads as Uncommitted and is dropped on retarget.
-    store.sidebarDiffScopes[tabID] = (GitRepositoryID(root: "/elsewhere"), commit)
+    store.panelMemory.tab(tabID).diffScope = (GitRepositoryID(root: "/elsewhere"), commit)
     XCTAssertEqual(store.sidebarDiffScope(for: tabID), .uncommitted)
     store.resetSidebarDiffScopeIfRetargeted(tabID)
-    XCTAssertNil(store.sidebarDiffScopes[tabID])
+    XCTAssertNil(store.panelMemory.tab(tabID).diffScope)
 
     store.selectSidebarDiffScope(commit, context: runtime.currentActionContext())
     guard case .created(let newTabID) = runtime.workspaceTabStore.createTab() else {
@@ -97,7 +107,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     XCTAssertEqual(runtime.workspaceTabStore.closeTab(tabID), .closed(selectedTabID: newTabID))
     await runtime.reconcileGitFocusedRepoRuntime()
-    XCTAssertNil(store.sidebarDiffScopes[tabID])
+    XCTAssertNil(store.panelMemory.tabs[tabID])
   }
 
   /// A restored Branch pane reads through its own execution with the sidebar closed; picking a ref
