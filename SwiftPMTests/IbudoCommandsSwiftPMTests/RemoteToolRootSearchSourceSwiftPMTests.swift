@@ -60,8 +60,14 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
     let source = RemoteToolRootSearchSource(isRemote: false)
     let tmux = source.rows(
       context: context(targets: [RemoteTmuxTarget(kind: .pane, id: "%2", name: "Shell")]))
-    let nvim = source.rows(context: context(targets: [], files: ["/work/src/one.txt"]))
+    let nvimContext = context(targets: [], files: ["/work/src/one.txt"])
+    let nvim = source.rows(context: nvimContext)
     #expect((tmux + nvim).map(\.subtitle) == ["Pane", "/work/src"])
+    for (query, matches) in [("nvim", 1), ("remote", 0)] {
+      let found = RootSearchEngine().search(
+        RootSearchQuery(query), rows: nvim, usage: [:], context: nvimContext, limit: 20)
+      #expect(found.sections.flatMap(\.rows).count == matches)
+    }
   }
 
   @Test func nvimRowsUseBasenamesRemoteParentsAndLocalActionNames() throws {
