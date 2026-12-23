@@ -56,6 +56,36 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     }
   }
 
+  func testUnreadableCopiedFileSaysWhenItCameFromAnotherMac() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    func capture(_ file: URL, fromAnotherMac: Bool) -> SSHImagePasteClipboard {
+      let item = NSPasteboardItem()
+      item.setString(file.absoluteString, forType: .fileURL)
+      if fromAnotherMac { item.setData(Data(), forType: .init("com.apple.is-remote-clipboard")) }
+      board.clearContents()
+      XCTAssertTrue(board.writeObjects([item]))
+      return SSHImagePasteClipboard.capture(board)
+    }
+    let missing = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    for (fromAnotherMac, expected) in [
+      (true, "file_paste_sourceOnAnotherMac"), (false, "file_paste_sourceUnavailable"),
+    ] {
+      let captured = capture(missing, fromAnotherMac: fromAnotherMac)
+      guard case .invalidFiles(_, let code) = captured else {
+        return XCTFail("A missing file must be rejected")
+      }
+      XCTAssertEqual(code, expected)
+    }
+    XCTAssertEqual(
+      SSHImagePasteTransfer.failureMessage("file_paste_sourceOnAnotherMac"),
+      "This file was copied on another Mac, and macOS does not let ibùdó read it. "
+        + "Save it on this Mac, then copy it again.")
+    guard case .files = capture(URL(filePath: #filePath), fromAnotherMac: true) else {
+      return XCTFail("A readable file must still be captured")
+    }
+  }
+
   func testTIFFConversionPreservesPixelDimensionsColorsAndAlpha() async throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }

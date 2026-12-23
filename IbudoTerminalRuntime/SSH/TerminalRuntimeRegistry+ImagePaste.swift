@@ -16,6 +16,10 @@ enum SSHImagePasteClipboard: Equatable {
     let types = pasteboard.types ?? []
     let offeredTypes = types.map(\.rawValue)
     let offers = fileOffers(pasteboard)
+    // An unofficial Universal Clipboard marker, so it only explains a file that could not be read.
+    let unreadableCode =
+      offeredTypes.contains("com.apple.is-remote-clipboard")
+      ? "file_paste_sourceOnAnotherMac" : "file_paste_sourceUnavailable"
     if let first = offers.first {
       let metadata = SSHImagePasteClipboardMetadata(
         offeredTypes: offeredTypes, sourceType: first.0.rawValue, conversion: .originalFiles)
@@ -27,10 +31,10 @@ enum SSHImagePasteClipboard: Equatable {
         return url
       }
       guard urls.count == offers.count else {
-        return .invalidFiles(metadata, "file_paste_sourceUnavailable")
+        return .invalidFiles(metadata, unreadableCode)
       }
       guard urls.count <= 32 else { return .invalidFiles(metadata, "file_paste_tooManyFiles") }
-      return captureFiles(urls, metadata: metadata)
+      return captureFiles(urls, metadata: metadata, unreadableCode: unreadableCode)
     }
     let imageTypes = types.filter { UTType($0.rawValue)?.conforms(to: .image) == true }
     guard !imageTypes.isEmpty, !holdsText(pasteboard) else { return .none }
@@ -93,7 +97,7 @@ enum SSHImagePasteClipboard: Equatable {
   }
 
   private static func captureFiles(
-    _ urls: [URL], metadata: SSHImagePasteClipboardMetadata
+    _ urls: [URL], metadata: SSHImagePasteClipboardMetadata, unreadableCode: String
   ) -> Self {
     do {
       let files = try urls.map { url in
@@ -103,6 +107,8 @@ enum SSHImagePasteClipboard: Equatable {
         return try SSHLocalUploadFile.capture(url)
       }
       return .files(files, metadata)
+    } catch SSHFileUploadError.sourceUnavailable {
+      return .invalidFiles(metadata, unreadableCode)
     } catch { return .invalidFiles(metadata, SSHImagePasteTransfer.diagnosticCode(error)) }
   }
 }

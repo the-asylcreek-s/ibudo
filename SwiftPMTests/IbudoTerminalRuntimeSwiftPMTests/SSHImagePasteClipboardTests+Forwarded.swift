@@ -167,7 +167,7 @@ extension SSHImagePasteClipboardTests {
     registry.bindForwardedPaste(
       client: .init(transport: fixture), identity: fixture.identity,
       methods: Set(HostFileUpload.pasteMethods.subtracting(["files.paste.finish"])),
-      isCurrent: { _ in true })
+      isCurrent: { _ in true }, onHiddenFailure: { _ in })
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let view = IbudoGhosttyTerminalView(
