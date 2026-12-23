@@ -368,8 +368,11 @@ public final class BrowserRuntimeHandle {
 
   var sshPaneID: PaneContentID? { context.sshPaneID }
 
+  /// The committed page stays on screen while another loads, and when that turns into a download.
   var showsLoopbackPage: Bool {
-    context.currentURL.map(BrowserURLPolicy.isLoopbackWebURL) == true
+    [context.currentURL, context.lastCommittedURL].contains {
+      $0.map(BrowserURLPolicy.isLoopbackWebURL) == true
+    }
   }
 
   func setPortNotice(_ notice: String?) {

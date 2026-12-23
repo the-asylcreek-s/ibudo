@@ -289,15 +289,12 @@ struct LoopbackRelayTests {
     #expect(recorder.hosts == ["127.0.0.1", "::1"])
   }
 
-  @Test func localhostSharesAnExactRelayButNotTheReverse() throws {
+  @Test func localhostAndAnAddressSomeoneAskedForStayApart() throws {
     let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
     defer { relay.close() }
     let shared = try Self.freePort()
     let exact = try relay.localPort(for: .loopback(host: "127.0.0.1", port: shared))
-    #expect(try relay.localPort(for: .loopback(host: "localhost", port: shared)) == exact)
-    // Another route's relay is not shared.
-    #expect(
-      try relay.localPort(for: .ssh(paneID: "ssh-1", host: "localhost", port: shared)) != exact)
+    #expect(try relay.localPort(for: .loopback(host: "localhost", port: shared)) != exact)
 
     let named = try Self.freePort()
     let wide = try relay.localPort(for: .loopback(host: "localhost", port: named))
@@ -368,8 +365,37 @@ struct LoopbackRelayTests {
     #expect(try relay.localPort(for: Self.forward(port)) == port)
     #expect(relay.ownerURL(url, sshPaneID: nil) == url)
     // Asking for the address itself maps back to it.
-    #expect(try relay.localPort(for: ipv6) == port)
-    #expect(relay.ownerURL(url, sshPaneID: nil).host == "::1")
+    let exact = try relay.localPort(for: ipv6)
+    #expect(exact != port)
+    #expect(
+      relay.ownerURL(try Self.url("http://localhost:\(exact)/"), sshPaneID: nil)
+        == (try Self.url("http://[::1]:\(port)/")))
+  }
+
+  @Test func localhostTakesOverAForwardAndDialsEitherAddress() async throws {
+    let (dialed, continuation) = AsyncStream.makeStream(of: RelayTarget.self)
+    let relay = LoopbackRelay { target in
+      continuation.yield(target)
+      return try Self.echoStream(target)
+    }
+    defer { relay.close() }
+    let port = try Self.freePort()
+    let ipv6 = RelayTarget.loopback(host: "::1", port: port)
+    #expect(relay.setForwards([ipv6], sshPaneID: nil) == [])
+    let early = try Self.connect(to: port)
+    defer { Darwin.close(early) }
+    #expect(Darwin.write(early, "x", 1) == 1)
+    #expect(Self.readAll(early) == 1)
+
+    #expect(try relay.localPort(for: Self.forward(port)) == port)
+    let late = try Self.connect(to: port)
+    defer { Darwin.close(late) }
+    var targets = dialed.makeAsyncIterator()
+    #expect(await targets.next() == ipv6)
+    #expect(await targets.next() == Self.forward(port))
+    // The connection already open goes on.
+    #expect(Darwin.write(early, "y", 1) == 1)
+    #expect(Self.readAll(early) == 1)
   }
 
   @Test func staleForwardsCloseAndAskedForListenersStay() throws {

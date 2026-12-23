@@ -16,14 +16,16 @@ final class PagePortForwarder {
   private let relay: @MainActor () -> LoopbackRelay?
   /// False on the owning Mac, whose own pages reach its ports directly.
   private let forwardsOwnerPorts: Bool
-  /// Executable names of the apps open on this Mac.
+  /// Executable names of the apps open on this Mac. macOS also lists plain tools such as `node`.
   var openApps: @MainActor () -> Set<String> = {
-    Set(NSWorkspace.shared.runningApplications.compactMap { $0.executableURL?.lastPathComponent })
+    Set(
+      NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.pathExtension == "app" }
+        .compactMap { $0.executableURL?.lastPathComponent })
   }
-  /// By route (an SSH pane, or nil for the owner): the connection being scanned, and the one whose
-  /// ports were last forwarded.
+  /// By route (an SSH pane, or nil for the owner): the connection being scanned, and the one last
+  /// scanned for the pages now open.
   private var scanning: [PaneContentID?: PortScanTarget?] = [:]
-  private var forwarded: [PaneContentID?: PortScanTarget?] = [:]
+  private var scanned: [PaneContentID?: PortScanTarget?] = [:]
 
   init(
     browserStore: BrowserRuntimeStore, workspaceStore: WorkspaceStore,
@@ -52,8 +54,9 @@ final class PagePortForwarder {
     scanning[route] = .some(target)
     // Only the first load waits: later ones must not pay for a scan on every navigation.
     let hold =
-      forwarded[route] == .some(target)
+      scanned[route] == .some(target)
       ? nil : relay.holdConnections(sshPaneID: route?.rawValue)
+    scanned[route] = .some(target)
     let scanner = scanner
     Task { [weak self] in
       let snapshot = await scanner.scan(target)
@@ -62,16 +65,29 @@ final class PagePortForwarder {
     }
   }
 
+  /// The pane's host can be scanned now. A page restored with its pane loads before that.
+  func paneReady(_ paneID: PaneContentID) {
+    guard browserStore.openLoopbackRoutes.contains(paneID),
+      scanned[paneID] != .some(target(of: paneID))
+    else { return }
+    pageLoaded(through: paneID)
+  }
+
   /// Closes the forwards of routes that no open page uses.
   func pagesChanged() {
     let routes = browserStore.openLoopbackRoutes
-    forwarded = forwarded.filter { routes.contains($0.key) }
-    relay()?.dropForwards(keeping: Set(routes.map { $0?.rawValue }))
+    scanned = scanned.filter { routes.contains($0.key) }
+    if relay()?.dropForwards(keeping: Set(routes.map { $0?.rawValue })) == true { scanOpenPages() }
   }
 
   /// A closed pane can leave forwards unused, or free a port another route's page wants.
   func panesRemoved() {
     pagesChanged()
+    scanOpenPages()
+  }
+
+  /// Another route's page may want the ports that were just freed.
+  private func scanOpenPages() {
     for route in browserStore.openLoopbackRoutes { pageLoaded(through: route) }
   }
 
@@ -89,7 +105,6 @@ final class PagePortForwarder {
     let taken = relay.setForwards(
       LocalPortURLPolicy.pageForwards(for: snapshot.listeners, sshPaneID: route?.rawValue),
       sshPaneID: route?.rawValue)
-    forwarded[route] = .some(target)
     let notice = notice(for: taken, listeners: snapshot.listeners, route: route, relay: relay)
     browserStore.setPortNotice(notice, sshPaneID: route)
   }

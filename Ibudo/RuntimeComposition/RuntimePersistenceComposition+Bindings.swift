@@ -118,6 +118,7 @@ extension RuntimePersistenceComposition {
         runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
         runtime.refreshSSHProfilePaneProjection()
         refreshSSHFilePalette(in: runtime, for: paneContentID)
+        runtime.pagePorts.paneReady(paneContentID)
       } else {
         projectionInvalidationObserver?()
         dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)

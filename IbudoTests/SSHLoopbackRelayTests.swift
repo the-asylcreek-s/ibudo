@@ -786,6 +786,55 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertTrue(try Self.isFree(other))
   }
 
+  func testForwardsLastAsLongAsAPageOnTheHostIsOpen() async throws {
+    let ports = try Self.freePorts(2)
+    let (page, other) = (ports[0], ports[1])
+    let scanner = FakePortScanner(ssh: [other])
+    let database = try StorageTestFixture.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/ssh-relay-ibudo-test.sock"),
+      filesServices: .localFixture, configuration: nil, database: database,
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() },
+      browserWebViewFactory: TestBrowserWebViewFactory(), localPortScanner: scanner)
+    let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+    runtime.loopbackRelay = relay
+    defer { relay.close() }
+    let store = runtime.workspaceTabStore
+    let registry = runtime.terminalRuntimeRegistry
+    let tabID = try XCTUnwrap(store.selectedTab?.id)
+    let identity = try Self.makeSSHLaunchIdentity()
+    let firstSSH = try Self.addSSHPane(to: store, in: tabID, identity: identity)
+    let secondSSH = try Self.addSSHPane(to: store, in: tabID, identity: identity)
+
+    // A restored page loads before its host can be scanned.
+    let firstPage = try Self.addPage(page, through: firstSSH, to: store, in: tabID)
+    let first = try Self.showPage(firstPage, in: store, through: runtime.browserRuntimeStore)
+    try Self.connectWithHelper(firstSSH, in: store, registry: registry)
+    try await eventually { Self.isReached(other, through: firstSSH, by: relay) }
+
+    // A link that turns into a download names another site for a moment.
+    let firstView = try XCTUnwrap(first.webView as? TestBrowserWebView)
+    BrowserSharedPageTests.commit("http://localhost:\(page)/", on: firstView, handle: first)
+    firstView.metadataHandler?(
+      BrowserRuntimeMetadata(
+        paneContentID: firstPage, profileID: .default,
+        navigationGeneration: first.navigationGeneration,
+        url: URL(string: "https://example.com/file.zip"), title: nil, isLoading: true,
+        estimatedProgress: 0.1, canGoBack: false, canGoForward: false, committed: false,
+        updatesURL: true))
+    XCTAssertTrue(Self.isReached(other, through: firstSSH, by: relay))
+
+    // The second page uses the first one's forward until that page leaves the host.
+    try Self.connectWithHelper(secondSSH, in: store, registry: registry)
+    let secondPage = try Self.addPage(page, through: secondSSH, to: store, in: tabID)
+    let scans = scanner.finished.count
+    _ = try Self.showPage(secondPage, in: store, through: runtime.browserRuntimeStore)
+    try await eventually { scanner.finished.count > scans }
+    XCTAssertFalse(Self.isReached(other, through: secondSSH, by: relay))
+    BrowserSharedPageTests.commit("https://example.com/", on: firstView, handle: first)
+    try await eventually { Self.isReached(other, through: secondSSH, by: relay) }
+  }
+
   func testAForwardedWorkspacesLocalAndSSHPagesBothForward() async throws {
     let ports = try Self.freePorts(6)
     let (localPage, sshPage, ownerPort, sshPort, busy, appPort) =

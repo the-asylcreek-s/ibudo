@@ -35,16 +35,20 @@ public final class LoopbackRelay: @unchecked Sendable {
     let wakeRead: Int32
     let wakeWrite: Int32
     let port: UInt16
+    var target: RelayTarget
     let exited = DispatchSemaphore(value: 0)
     var connectionCount = 0
     /// Opened ahead of a page and not asked for since, so it closes when no page needs it.
     var isForward = false
 
-    init(descriptor: Int32, wakeRead: Int32, wakeWrite: Int32, port: UInt16) {
+    init(
+      descriptor: Int32, wakeRead: Int32, wakeWrite: Int32, port: UInt16, target: RelayTarget
+    ) {
       self.descriptor = descriptor
       self.wakeRead = wakeRead
       self.wakeWrite = wakeWrite
       self.port = port
+      self.target = target
     }
   }
 
@@ -82,7 +86,7 @@ public final class LoopbackRelay: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     guard !closed else { throw LoopbackRelayError.closed }
-    if let existing = listeners[target] ?? exactListener(forLocalhost: target) {
+    if let existing = listeners[target] ?? takeOverForward(forLocalhost: target) {
       existing.isForward = false
       // A forward opened for `[::1]` names no URL until someone asks for that address.
       if target.host == "::1" {
@@ -90,18 +94,20 @@ public final class LoopbackRelay: @unchecked Sendable {
       }
       return existing.port
     }
-    let listener = try Self.makeListener(on: Self.bindPreferred(target.port) ?? Self.bind(port: 0))
-    serve(target, on: listener)
+    let listener = try Self.makeListener(
+      on: Self.bindPreferred(target.port) ?? Self.bind(port: 0), for: target)
+    serve(listener)
     return listener.port
   }
 
   /// The caller holds `lock`.
-  private func serve(_ target: RelayTarget, on listener: Listener) {
+  private func serve(_ listener: Listener) {
+    let target = listener.target
     listeners[target] = listener
     let spare = SparePort(local: listener.port, sshPaneID: target.sshPaneID)
     let asked = target.host == "::1" && !listener.isForward
     ownerTargets[spare] = listener.port != target.port || asked ? target : nil
-    let thread = Thread { [self] in acceptLoop(listener, target: target) }
+    let thread = Thread { [self] in acceptLoop(listener) }
     thread.name = "ibudo.loopback-relay.accept"
     thread.start()
   }
@@ -123,20 +129,23 @@ public final class LoopbackRelay: @unchecked Sendable {
       if served { continue }
       // A target already on a spare port keeps it: a URL out there names that port.
       guard listeners[target] == nil, let descriptor = Self.bindPreferred(target.port),
-        let listener = try? Self.makeListener(on: descriptor)
+        let listener = try? Self.makeListener(on: descriptor, for: target)
       else {
         taken.insert(target.port)
         continue
       }
       listener.isForward = true
-      serve(target, on: listener)
+      serve(listener)
     }
     return taken.sorted()
   }
 
-  /// Closes the forwards of every route not in `routes`.
-  public func dropForwards(keeping routes: Set<String?>) {
-    stopListeners(lock.withLock { removeForwards { !routes.contains($0.sshPaneID) } })
+  /// Closes the forwards of every route not in `routes`. Returns whether there were any.
+  @discardableResult
+  public func dropForwards(keeping routes: Set<String?>) -> Bool {
+    let dropped = lock.withLock { removeForwards { !routes.contains($0.sshPaneID) } }
+    stopListeners(dropped)
+    return !dropped.isEmpty
   }
 
   /// Each port a route reaches on its own number.
@@ -160,17 +169,18 @@ public final class LoopbackRelay: @unchecked Sendable {
     return hold
   }
 
-  /// `localhost` can use a relay to one address. The reverse would not hold: `localhost` on the
-  /// host may reach the other address first. The caller holds `lock`.
-  private func exactListener(forLocalhost target: RelayTarget) -> Listener? {
-    guard target.host == "localhost" else { return nil }
-    let exact = listeners.filter {
-      $0.key.sshPaneID == target.sshPaneID && $0.key.port == target.port
-    }
-    return exact.min {
-      ($0.value.port == target.port ? 0 : 1, $0.key.host)
-        < ($1.value.port == target.port ? 0 : 1, $1.key.host)
-    }?.value
+  /// `localhost` takes over a forward to one address, and from then on reaches whichever address
+  /// answers on the host. An address someone asked for keeps its listener. The caller holds `lock`.
+  private func takeOverForward(forLocalhost target: RelayTarget) -> Listener? {
+    guard target.host == "localhost",
+      let (exact, listener) = listeners.first(where: {
+        $0.value.isForward && $0.key.sshPaneID == target.sshPaneID && $0.key.port == target.port
+      })
+    else { return nil }
+    listeners[exact] = nil
+    listeners[target] = listener
+    listener.target = target
+    return listener
   }
 
   /// The URL as the route's host knows it: a local port and `localhost` go back to the target's.
@@ -241,7 +251,9 @@ public final class LoopbackRelay: @unchecked Sendable {
   // MARK: Listener
 
   /// Takes over `descriptor`, and closes it on failure.
-  private static func makeListener(on descriptor: Int32) throws -> Listener {
+  private static func makeListener(
+    on descriptor: Int32, for target: RelayTarget
+  ) throws -> Listener {
     var cleanup = true
     defer { if cleanup { Darwin.close(descriptor) } }
     guard listen(descriptor, 128) == 0 else { throw LoopbackRelayError.listenFailed(errno) }
@@ -262,7 +274,7 @@ public final class LoopbackRelay: @unchecked Sendable {
     cleanup = false
     return Listener(
       descriptor: descriptor, wakeRead: wake[0], wakeWrite: wake[1],
-      port: UInt16(bigEndian: address.sin_port))
+      port: UInt16(bigEndian: address.sin_port), target: target)
   }
 
   private static func makeSocket(family: Int32) throws -> Int32 {
@@ -338,7 +350,7 @@ public final class LoopbackRelay: @unchecked Sendable {
 
   // MARK: Accept
 
-  private func acceptLoop(_ listener: Listener, target: RelayTarget) {
+  private func acceptLoop(_ listener: Listener) {
     defer {
       Darwin.close(listener.descriptor)
       Darwin.close(listener.wakeRead)
@@ -355,7 +367,7 @@ public final class LoopbackRelay: @unchecked Sendable {
       let failed = Int16(POLLERR | POLLHUP | POLLNVAL)
       guard ready > 0, polled[1].revents == 0, polled[0].revents & failed == 0 else { return }
       guard let client = Self.accept(listener.descriptor) else { continue }
-      handle(client, listener: listener, target: target)
+      handle(client, listener: listener)
     }
   }
 
@@ -377,10 +389,11 @@ public final class LoopbackRelay: @unchecked Sendable {
     }
   }
 
-  private func handle(_ client: Int32, listener: Listener, target: RelayTarget) {
+  private func handle(_ client: Int32, listener: Listener) {
     let connection = Connection(client: client, listener: listener)
     let id = ObjectIdentifier(connection)
     lock.lock()
+    let target = listener.target
     guard listeners[target] === listener, listener.connectionCount < Self.maxConnectionsPerListener
     else {
       lock.unlock()
@@ -412,7 +425,7 @@ public final class LoopbackRelay: @unchecked Sendable {
         finish(connection)
         return
       }
-      guard attach(stream, to: connection, target: target) else {
+      guard attach(stream, to: connection) else {
         shutdown(stream.descriptor, SHUT_RDWR)
         finish(connection)
         return
@@ -423,11 +436,10 @@ public final class LoopbackRelay: @unchecked Sendable {
     lock.withLock { connection.task = task }
   }
 
-  private func attach(
-    _ stream: RelayStream, to connection: Connection, target: RelayTarget
-  ) -> Bool {
+  private func attach(_ stream: RelayStream, to connection: Connection) -> Bool {
     lock.withLock {
-      guard listeners[target] === connection.listener else { return false }
+      let listener = connection.listener
+      guard listeners[listener.target] === listener else { return false }
       connection.stream = stream
       connection.runningPumps = 2
       return true
