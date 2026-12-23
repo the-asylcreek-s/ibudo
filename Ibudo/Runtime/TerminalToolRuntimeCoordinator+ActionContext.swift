@@ -79,11 +79,6 @@ extension IbudoRuntime {
     await tools.refresh(pane: target)
   }
 
-  /// `portsPanelController`'s lazy initializer does not compile if it awaits the scanner itself.
-  func scanPorts() async -> LocalPortSnapshot {
-    await localPortScanner.scan()
-  }
-
   func needsCwdSensitiveActionPreflight(for context: ActionContextSnapshot) -> Bool {
     ordinaryTerminalTools != nil
       && terminalToolRuntimeCoordinator.toolsRefreshTarget(in: context) != nil

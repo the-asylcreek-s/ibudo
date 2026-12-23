@@ -23,7 +23,7 @@ extension ServerSSHService {
   }
 }
 
-private struct SSHToolRequest: Encodable, Sendable {
+struct SSHToolRequest: Encodable, Sendable {
   let connectionID: String
   let generation: String
   let sessionID: String

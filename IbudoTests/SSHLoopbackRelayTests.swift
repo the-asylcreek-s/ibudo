@@ -139,6 +139,84 @@ final class SSHLoopbackRelayTests: XCTestCase {
       recorder.targets, [.ssh(paneID: sshPane.rawValue, host: "localhost", port: 3123)])
   }
 
+  func testPortsPanelTargetsTheTerminalUsedLast() throws {
+    let runtime = try Self.makeRuntime()
+    let store = runtime.workspaceTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let localPane = try XCTUnwrap(tab.paneContents.first { $0.kind == .terminal }?.id)
+    let sshPane = try Self.addSSHPane(to: store, in: tab.id)
+    func target() -> PortScanTarget? {
+      .lastUsed(in: store, registry: runtime.terminalRuntimeRegistry)
+    }
+
+    _ = store.focusPaneContent(sshPane, in: tab.id)
+    XCTAssertEqual(target()?.paneID, sshPane)
+    guard
+      case .created(let browserPane) = store.createBrowserPane(
+        context: BrowserPaneContext(), in: tab.id)
+    else { return XCTFail("Could not create browser pane") }
+    _ = store.focusPaneContent(browserPane, in: tab.id)
+    XCTAssertEqual(target()?.paneID, sshPane)
+    _ = store.focusPaneContent(localPane, in: tab.id)
+    XCTAssertNil(target())
+  }
+
+  /// Writes the connection the server would put on the SSH pane's row.
+  private static func setConnection(
+    _ state: ServerSSHConnectionSnapshot.State, generation: String = "first",
+    of paneID: PaneContentID, in store: WorkspaceTabStore
+  ) throws {
+    let tab = try XCTUnwrap(store.selectedTab)
+    var pane = try XCTUnwrap(tab.paneContents.first { $0.id == paneID })
+    pane.sshTerminalContext?.serverResource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "one"), connectionID: "connection",
+      generation: generation, terminalID: "terminal", profileID: "profile", profileRevision: 1)
+    pane.sshTerminalContext?.connection = SSHConnectionRowState(state: state)
+    _ = store.replacePaneContent(paneID, with: pane, in: tab.id)
+  }
+
+  func testAListedPortRelaysOnlyWhileItsSSHPaneKeepsThatConnection() throws {
+    let runtime = try Self.makeRuntime()
+    defer { runtime.activeLoopbackRelay?.close() }
+    let store = runtime.workspaceTabStore
+    let sshPane = try Self.addSSHPane(to: store)
+    try Self.setConnection(.connected, of: sshPane, in: store)
+    let listed = try XCTUnwrap(
+      PortScanTarget.lastUsed(in: store, registry: runtime.terminalRuntimeRegistry))
+    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:3000"))
+    var reported: [String] = []
+    let presenter = GestureFailurePresenter { reported.append($0) }
+
+    try GestureFailurePresenter.$override.withValue(presenter) {
+      try Self.setConnection(.disconnected, of: sshPane, in: store)
+      XCTAssertEqual(runtime.relayedPortURL(url, target: listed), .failed)
+      try Self.setConnection(.connected, generation: "second", of: sshPane, in: store)
+      XCTAssertEqual(runtime.relayedPortURL(url, target: listed), .failed)
+    }
+    XCTAssertNil(runtime.activeLoopbackRelay)
+    XCTAssertEqual(reported.first, "This page's port could not be reached from this Mac.")
+
+    try Self.setConnection(.connected, of: sshPane, in: store)
+    _ = try Self.relayed(runtime.relayedPortURL(url, target: listed))
+  }
+
+  func testAListedPortOfAClosedSSHPaneCreatesNoRelayListener() throws {
+    let runtime = try Self.makeRuntime()
+    let store = runtime.workspaceTabStore
+    let sshPane = try Self.addSSHPane(to: store)
+    try Self.setConnection(.connected, of: sshPane, in: store)
+    let listed = try XCTUnwrap(
+      PortScanTarget.lastUsed(in: store, registry: runtime.terminalRuntimeRegistry))
+    let tabID = try XCTUnwrap(store.selectedTab?.id)
+    _ = store.closePaneContent(sshPane, in: tabID)
+
+    XCTAssertEqual(
+      runtime.relayedPortURL(
+        try XCTUnwrap(URL(string: "http://127.0.0.1:3000")), target: listed),
+      .failed)
+    XCTAssertNil(runtime.activeLoopbackRelay)
+  }
+
   func testOpeningLoopbackURLFromSSHPaneSendsSSHPaneIDInPaneCreate() async throws {
     let runtime = try Self.makeRuntime()
     let server = runtime.paneCreateServer

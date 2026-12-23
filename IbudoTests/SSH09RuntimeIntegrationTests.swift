@@ -337,7 +337,7 @@ private actor SSH09CountingLocalPortScanner: LocalPortScanning {
 
   func callCount() -> Int { calls }
 
-  func scan() async -> LocalPortSnapshot {
+  func scan(_ target: PortScanTarget?) async -> LocalPortSnapshot {
     calls += 1
     return LocalPortSnapshot(status: .empty)
   }

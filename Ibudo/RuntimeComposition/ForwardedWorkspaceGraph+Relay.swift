@@ -8,7 +8,11 @@ extension ForwardedWorkspaceGraph {
   /// The URL to use on this Mac. A loopback URL fails on a retired graph, with an old server
   /// that cannot relay, and when no listener could be created.
   func relayedURL(_ url: URL, sshPaneID: PaneContentID? = nil) -> RelayedURL {
-    let url = ownerURL(url, sshPaneID: sshPaneID)
+    relayedHostURL(ownerURL(url, sshPaneID: sshPaneID), sshPaneID: sshPaneID)
+  }
+
+  /// `url` names a port on the owner or SSH host itself, never a spare local relay port.
+  func relayedHostURL(_ url: URL, sshPaneID: PaneContentID?) -> RelayedURL {
     guard BrowserURLPolicy.isLoopbackWebURL(url) else { return .notNeeded }
     guard !retired, let relay, handshake.info.methods.contains("relay.open"),
       let target = RelayTarget(url: url, sshPaneID: sshPaneID?.rawValue),
@@ -16,6 +20,15 @@ extension ForwardedWorkspaceGraph {
       let local = url.relayed(toLocalPort: port)
     else { return .failed }
     return .relayed(local)
+  }
+
+  /// The URL to use on this Mac for a port the Ports panel listed.
+  func relayedPortURL(_ url: URL, target: PortScanTarget?) -> RelayedURL {
+    let result =
+      target?.isCurrent(in: workspaceStore) == false
+      ? .failed : relayedHostURL(url, sshPaneID: target?.paneID)
+    if result == .failed { GestureFailurePresenter.report("relay_unavailable") }
+    return result
   }
 
   /// The URL as the owner (or SSH host) knows it: a spare local port goes back to the target's port.

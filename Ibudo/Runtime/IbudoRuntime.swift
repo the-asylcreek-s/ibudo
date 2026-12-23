@@ -251,27 +251,7 @@ final class IbudoRuntime {
     runtimeProvider: { [weak self] in self })
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
   let browserRuntimeStore: BrowserRuntimeStore
-  lazy var portsPanelController = PortsPanelController(
-    scan: { [weak self] in
-      guard let self else { return LocalPortSnapshot(status: .unavailable) }
-      return await self.scanPorts()
-    },
-    copyURL: { [weak self] in self?.browserPasteboardCopyResult($0) ?? false },
-    openURL: { [weak self] url in
-      self?.browserExternalURLOpener.open(
-        BrowserExternalOpenRequest(
-          url: url, source: .action("ports.open_in_system_browser"), disposition: .systemBrowser)
-      ) == .accepted
-    },
-    recordAction: { [weak self] action, outcome in
-      self?.runtimeTraceRecorder.startSpan(
-        name: "ports.panel.action", category: .action,
-        attributes: [
-          "ports.action": .string(action.rawValue),
-          "ports.outcome": .string(outcome.rawValue),
-        ]
-      ).finish(status: outcome == .succeeded ? .succeeded : .failed)
-    })
+  lazy var portsPanelController: PortsPanelController = makePortsPanelController()
 
   let browserExternalURLOpener: BrowserExternalURLOpener
   let browserPasteboardCopyResult: @Sendable (String) -> Bool

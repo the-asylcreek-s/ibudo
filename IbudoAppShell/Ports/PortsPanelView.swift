@@ -9,8 +9,11 @@ struct PortsPanelView: View {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
           Text("Ports").font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-          Text("TCP listeners").font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(
-            AppChromeStyle.secondaryText)
+          Text(controller.hostLabel)
+            .font(AppChromeStyle.bodyFont(size: 11))
+            .foregroundStyle(AppChromeStyle.secondaryText)
+            .lineLimit(1)
+            .truncationMode(.middle)
         }
         Spacer()
         Button {
@@ -60,10 +63,6 @@ struct PortsPanelView: View {
         )
         .transition(ChromeMotion.fade)
       }
-      if !controller.canUseListenerURLs {
-        Text("Opening this host's ports requires a configured access route.")
-          .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(AppChromeStyle.secondaryText)
-      }
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
           ForEach(controller.snapshot.listeners) { listener in
@@ -76,10 +75,8 @@ struct PortsPanelView: View {
         }
         .chromeAnimation(ChromeMotion.standard, value: controller.snapshot.listeners.map(\.id))
       }
-      if controller.canUseListenerURLs {
-        Text("URLs use HTTP. Some listeners are not web servers.")
-          .font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(AppChromeStyle.secondaryText)
-      }
+      Text("URLs use HTTP. Some listeners are not web servers.")
+        .font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(AppChromeStyle.secondaryText)
     }
     .padding(AppChromeStyle.innerPadding)
     .chromeAnimation(value: controller.isRefreshing)
@@ -128,9 +125,7 @@ struct PortsPanelView: View {
         .accessibilityLabel("Open port \(String(listener.port)) in System Browser")
       }
       .controlSize(.small)
-      .disabled(
-        controller.isRefreshing || !controller.canUseListenerURLs
-          || LocalPortURLPolicy.url(for: listener) == nil)
+      .disabled(controller.isRefreshing || controller.url(for: listener) == nil)
     }
     .padding(.vertical, 10)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -164,6 +159,12 @@ struct PortsPanelView: View {
       return controller.snapshot.listeners.isEmpty
         ? "Could not refresh ports. Try Refresh."
         : "Refresh failed. Showing results from the last successful scan."
+    case .notConnected:
+      return "This SSH pane is not connected. Reconnect it, then Refresh."
+    case .helperNotReady:
+      return "This SSH host's helper is not ready. Refresh to try again."
+    case .helperOutdated:
+      return "This SSH host's helper cannot list ports. Reconnect the pane, then Refresh."
     }
   }
 }

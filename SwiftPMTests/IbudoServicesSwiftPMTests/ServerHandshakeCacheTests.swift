@@ -109,12 +109,12 @@ struct ServerHandshakeCacheTests {
   func portScansReuseTheHandshakeAndSurviveARestart() async throws {
     let transport = IdentityTransport()
     let scanner = ServerPortScanner(client: ServerServiceClient(transport: transport))
-    #expect(await scanner.scan().status != .unavailable)
-    #expect(await scanner.scan().status != .unavailable)
+    #expect(await scanner.scan(nil).status != .unavailable)
+    #expect(await scanner.scan(nil).status != .unavailable)
     #expect(await transport.count("server.info") == 1)
 
     await transport.restart(epoch: "restarted")
-    let afterRestart = await scanner.scan()
+    let afterRestart = await scanner.scan(nil)
     #expect(afterRestart.status != .unavailable)
     #expect(afterRestart.host?.identity.epoch == "restarted")
     #expect(await transport.count("server.info") == 2)

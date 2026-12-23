@@ -91,14 +91,14 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
 private actor RecordingLocalPortScanner: LocalPortScanning {
   private(set) var calls = 0
 
-  func scan() async -> LocalPortSnapshot {
+  func scan(_ target: PortScanTarget?) async -> LocalPortSnapshot {
     calls += 1
     return LocalPortSnapshot(status: .empty)
   }
 }
 
 private struct PanelLocalPortScanner: LocalPortScanning {
-  func scan() async -> LocalPortSnapshot {
+  func scan(_ target: PortScanTarget?) async -> LocalPortSnapshot {
     LocalPortSnapshot(
       status: .ready,
       listeners: [LocalPortListener(port: 3000, endpoints: [LocalPortEndpoint(address: "*")])])

@@ -5,6 +5,9 @@ public enum LocalPortScanStatus: String, Sendable, Codable, CaseIterable {
   case ready
   case empty
   case unavailable
+  case notConnected
+  case helperNotReady
+  case helperOutdated
 }
 
 public struct LocalPortEndpoint: Decodable, Equatable, Hashable, Sendable {
@@ -48,17 +51,21 @@ public struct LocalPortSnapshot: Equatable, Sendable {
   public let status: LocalPortScanStatus
   public let scannedAt: Date?
   public let listeners: [LocalPortListener]
+  /// The owning server, unless the list is an SSH host's.
   public let host: PortHost?
+  public let target: PortScanTarget?
 
   public init(
     status: LocalPortScanStatus = .idle,
     scannedAt: Date? = nil,
     listeners: [LocalPortListener] = [],
-    host: PortHost? = nil
+    host: PortHost? = nil,
+    target: PortScanTarget? = nil
   ) {
     self.status = status
     self.scannedAt = scannedAt
     self.listeners = listeners
     self.host = host
+    self.target = target
   }
 }

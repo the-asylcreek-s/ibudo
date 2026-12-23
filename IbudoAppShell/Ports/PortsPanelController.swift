@@ -12,8 +12,7 @@ public final class PortsPanelController {
   }
   @ObservationIgnored private var confirmationDismissal: Task<Void, Never>?
   private let recordAction: @MainActor (PortsPanelAction, PortsPanelActionOutcome) -> Void
-  private let allowsListenerURLs: Bool
-  private let routeURL: (@MainActor (URL) -> URL?)?
+  private let routeURL: @MainActor (URL, PortScanTarget?) -> RelayedURL
   private var isActive = true
   private var revision = 0
   private let scan: @MainActor () async -> LocalPortSnapshot
@@ -26,14 +25,12 @@ public final class PortsPanelController {
     },
     copyURL: @escaping @MainActor (String) -> Bool = { _ in false },
     openURL: @escaping @MainActor (URL) -> Bool = { _ in false },
-    allowsListenerURLs: Bool = true,
-    routeURL: (@MainActor (URL) -> URL?)? = nil,
+    routeURL: @escaping @MainActor (URL, PortScanTarget?) -> RelayedURL = { _, _ in .notNeeded },
     recordAction: @escaping @MainActor (PortsPanelAction, PortsPanelActionOutcome) -> Void = {
       _, _ in
     }
   ) {
     self.scan = scan
-    self.allowsListenerURLs = allowsListenerURLs
     self.routeURL = routeURL
     self.copyURL = copyURL
     self.openURL = openURL
@@ -52,14 +49,15 @@ public final class PortsPanelController {
     snapshot = keepingLastRows(result)
   }
 
-  /// A scan that fails for the same owner keeps the rows the panel already lists.
+  /// A scan that fails for the same host keeps the rows the panel already lists.
   private func keepingLastRows(_ result: LocalPortSnapshot) -> LocalPortSnapshot {
-    guard result.status == .unavailable,
+    guard result.status == .unavailable, result.target?.paneID == snapshot.target?.paneID,
+      result.target?.resource == snapshot.target?.resource,
       result.host == nil || result.host?.identity.serverID == snapshot.host?.identity.serverID
     else { return result }
     return LocalPortSnapshot(
       status: result.status, scannedAt: snapshot.scannedAt, listeners: snapshot.listeners,
-      host: snapshot.host)
+      host: snapshot.host, target: result.target)
   }
 
   public func setActive(_ active: Bool, preservingSnapshot: Bool = false) {
@@ -73,36 +71,45 @@ public final class PortsPanelController {
   }
 
   public var hostLabel: String {
-    snapshot.host.map { "\($0.name) · TCP listeners" } ?? "This Mac · TCP listeners"
+    if let target = snapshot.target { return "\(target.hostName) · TCP listeners" }
+    guard let host = snapshot.host else { return "TCP listeners" }
+    return "\(host.isLocal ? "This Mac" : host.name) · TCP listeners"
   }
 
-  public var canUseListenerURLs: Bool {
-    allowsListenerURLs && isActive && (routeURL != nil || (snapshot.host?.isLocal ?? true))
+  /// Another machine's port is reachable only through a relay, never as this Mac's localhost.
+  private var needsRelay: Bool {
+    snapshot.target != nil || snapshot.host?.isLocal == false
+  }
+
+  /// The URL a row's buttons act on, or nil when they are disabled. A relay reaches only a
+  /// host's loopback.
+  public func url(for listener: LocalPortListener) -> URL? {
+    guard let url = LocalPortURLPolicy.url(for: listener),
+      !needsRelay || RelayTarget(url: url) != nil
+    else { return nil }
+    return url
   }
 
   public func perform(_ action: PortsPanelAction, listener: LocalPortListener) {
-    guard !isRefreshing else { return }
-    guard canUseListenerURLs else {
-      actionMessage = "Opening this host's ports requires a configured access route."
-      recordAction(action, .unavailable)
-      return
-    }
+    guard isActive, !isRefreshing else { return }
     actionMessage = nil
     // The list is not scanned again, so a restarted server with a new PID still opens.
     guard
       let current = snapshot.listeners.first(where: {
         $0.port == listener.port && $0.endpoints == listener.endpoints
       }),
-      let listenerURL = LocalPortURLPolicy.url(for: current)
+      let listenerURL = url(for: current)
     else {
       actionMessage = "This listener is no longer available. Refresh and try again."
       recordAction(action, .unavailable)
       return
     }
-    let routed = routeURL.map { $0(listenerURL) } ?? listenerURL
-    guard let url = routed else {
-      actionMessage = "Opening this host's ports requires a configured access route."
-      recordAction(action, .unavailable)
+    let url: URL
+    switch routeURL(listenerURL, snapshot.target) {
+    case .relayed(let relayed): url = relayed
+    case .notNeeded where !needsRelay: url = listenerURL
+    case .notNeeded, .failed:
+      recordAction(action, .failed)
       return
     }
     switch action {
