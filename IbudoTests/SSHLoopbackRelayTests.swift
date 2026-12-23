@@ -39,6 +39,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
     private let ssh: [UInt16]
     private var _finished: [PortScanTarget?] = []
     var gate: Task<Void, Never>?
+    var commands: [UInt16: String] = [:]
 
     init(owner: [UInt16] = [], ssh: [UInt16]) {
       self.owner = owner
@@ -53,7 +54,8 @@ final class SSHLoopbackRelayTests: XCTestCase {
       return LocalPortSnapshot(
         status: .ready,
         listeners: (target == nil ? owner : ssh).map {
-          LocalPortListener(port: Int($0), endpoints: [LocalPortEndpoint(address: "127.0.0.1")])
+          LocalPortListener(
+            port: Int($0), command: commands[$0], endpoints: [LocalPortEndpoint(address: "127.0.0.1")])
         })
     }
   }
@@ -785,18 +787,23 @@ final class SSHLoopbackRelayTests: XCTestCase {
   }
 
   func testAForwardedWorkspacesLocalAndSSHPagesBothForward() async throws {
-    let ports = try Self.freePorts(5)
-    let (localPage, sshPage, ownerPort, sshPort, busy) =
-      (ports[0], ports[1], ports[2], ports[3], ports[4])
+    let ports = try Self.freePorts(6)
+    let (localPage, sshPage, ownerPort, sshPort, busy, appPort) =
+      (ports[0], ports[1], ports[2], ports[3], ports[4], ports[5])
     let occupier = LoopbackRelay { _ in throw ProbeRefused() }
     defer { occupier.close() }
-    XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: busy)), busy)
+    for port in [busy, appPort] {
+      XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: port)), port)
+    }
     let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
     defer { relay.close() }
-    let stream = try await makeViewerStream(
-      relay: relay, portScanner: FakePortScanner(owner: [ownerPort], ssh: [sshPort, busy]))
+    let scanner = FakePortScanner(owner: [ownerPort], ssh: [sshPort, busy, appPort])
+    scanner.commands = [busy: "node", appPort: "Shared App"]
+    let stream = try await makeViewerStream(relay: relay, portScanner: scanner)
     let graph = stream.graph
     defer { graph.retire() }
+    // It runs on both Macs, so its port is no news; the server on `busy` is.
+    graph.pagePorts.openApps = { ["Shared App"] }
     let peer = stream.peer.selectedTabStore
     let local = try Self.addPage(localPage, through: nil, to: peer, in: "tab-a")
     let remote = try Self.addPage(sshPage, through: "pane-ssh", to: peer, in: "tab-a")

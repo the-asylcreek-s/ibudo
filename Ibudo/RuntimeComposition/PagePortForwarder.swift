@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import IbudoBrowserRuntime
 import IbudoCore
 import IbudoPaneRuntime
@@ -16,6 +16,10 @@ final class PagePortForwarder {
   private let relay: @MainActor () -> LoopbackRelay?
   /// False on the owning Mac, whose own pages reach its ports directly.
   private let forwardsOwnerPorts: Bool
+  /// Executable names of the apps open on this Mac.
+  var openApps: @MainActor () -> Set<String> = {
+    Set(NSWorkspace.shared.runningApplications.compactMap { $0.executableURL?.lastPathComponent })
+  }
   /// By route (an SSH pane, or nil for the owner): the connection being scanned, and the one whose
   /// ports were last forwarded.
   private var scanning: [PaneContentID?: PortScanTarget?] = [:]
@@ -86,7 +90,8 @@ final class PagePortForwarder {
       LocalPortURLPolicy.pageForwards(for: snapshot.listeners, sshPaneID: route?.rawValue),
       sshPaneID: route?.rawValue)
     forwarded[route] = .some(target)
-    browserStore.setPortNotice(notice(for: taken, route: route, relay: relay), sshPaneID: route)
+    let notice = notice(for: taken, listeners: snapshot.listeners, route: route, relay: relay)
+    browserStore.setPortNotice(notice, sshPaneID: route)
   }
 
   private func target(of paneID: PaneContentID) -> PortScanTarget? {
@@ -95,12 +100,19 @@ final class PagePortForwarder {
     }
   }
 
-  private func notice(for taken: [UInt16], route: PaneContentID?, relay: LoopbackRelay) -> String? {
+  private func notice(
+    for taken: [UInt16], listeners: [LocalPortListener], route: PaneContentID?, relay: LoopbackRelay
+  ) -> String? {
     // A port Ibudo already brought here from the same host works for this page too.
     let reached = relay.reachedPorts().filter {
       isSameHost($0.sshPaneID.map { PaneContentID($0) }, route)
     }
-    let missing = taken.filter { port in !reached.contains { $0.port == port } }
+    // An app open on both Macs holds its port on both, and is not part of the page.
+    let apps = taken.isEmpty ? [] : openApps()
+    let shared = Set(listeners.filter { apps.contains($0.command ?? "") }.map(\.port))
+    let missing = taken.filter { port in
+      !shared.contains(Int(port)) && !reached.contains { $0.port == port }
+    }
     guard !missing.isEmpty else { return nil }
     let list = missing.map(String.init).joined(separator: ", ")
     return missing.count == 1
