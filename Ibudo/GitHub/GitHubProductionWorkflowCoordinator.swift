@@ -110,6 +110,9 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     let switchTargets: [String: GitHubLocalRefIdentity]
     let switchRemotes: [String: GitHubMergeSwitchRemote]
     let remoteHead: GitHubHeadRefIdentity?
+    /// Set only when another worktree has the branch checked out.
+    let headWorktreeName: String?
+    let baseWorktreeName: String?
 
     init(
       localRepositoryID: GitRepositoryID,
@@ -118,7 +121,9 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
       pullRequestLocalHeadIsCurrent: Bool,
       switchTargets: [String: GitHubLocalRefIdentity],
       switchRemotes: [String: GitHubMergeSwitchRemote] = [:],
-      remoteHead: GitHubHeadRefIdentity?
+      remoteHead: GitHubHeadRefIdentity?,
+      headWorktreeName: String? = nil,
+      baseWorktreeName: String? = nil
     ) {
       self.localRepositoryID = localRepositoryID
       self.bindingLocalHead = bindingLocalHead
@@ -127,6 +132,8 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
       self.switchTargets = switchTargets
       self.switchRemotes = switchRemotes
       self.remoteHead = remoteHead
+      self.headWorktreeName = headWorktreeName
+      self.baseWorktreeName = baseWorktreeName
     }
   }
 

@@ -618,6 +618,12 @@ extension GitHubProductionWorkflowCoordinator {
         "Not available for merge queue"
       } else if cleanup.pullRequestLocalHead == nil {
         "No local branch at the pull request head"
+      } else if let worktree = cleanup.headWorktreeName {
+        "Checked out in \(worktree)"
+      } else if cleanup.pullRequestLocalHeadIsCurrent && cleanup.switchTargets.isEmpty,
+        let worktree = cleanup.baseWorktreeName
+      {
+        "Checked out here, and \(summary.baseRefName) is checked out in \(worktree)"
       } else if cleanup.pullRequestLocalHeadIsCurrent && cleanup.switchTargets.isEmpty {
         "Checked out here, with no branch to switch to"
       } else {
@@ -731,12 +737,23 @@ extension GitHubProductionWorkflowCoordinator {
     }
     let switchRemotes = Dictionary(uniqueKeysWithValues: switchRemotePairs)
     let remoteHead = Self.remoteCleanupHead(summary: summary)
+    let worktreePaths = branches.compactMap(\.checkedOutWorktreePath) + [localRepositoryID.root]
+    func otherWorktreeName(_ branch: GitBranchEntry?) -> String? {
+      guard let branch, !branch.isCurrent, let path = branch.checkedOutWorktreePath else {
+        return nil
+      }
+      return GitRepositoryPath.distinctName(path, among: worktreePaths)
+    }
+    let baseBranch = branches.first {
+      $0.kind == .local && $0.fullRefName == "refs/heads/\(summary.baseRefName)"
+    }
     return MergeCleanupContext(
       localRepositoryID: localRepositoryID, bindingLocalHead: bindingLocalHead,
       pullRequestLocalHead: pullRequestLocalHead,
       pullRequestLocalHeadIsCurrent: branch?.isCurrent == true,
       switchTargets: switchTargets, switchRemotes: switchRemotes,
-      remoteHead: remoteHead)
+      remoteHead: remoteHead, headWorktreeName: otherWorktreeName(branch),
+      baseWorktreeName: otherWorktreeName(baseBranch))
   }
 
   static func mergeSwitchRemote(
