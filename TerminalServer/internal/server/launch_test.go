@@ -253,6 +253,12 @@ func TestHostDefaultsLaunchPassesFishItsInitCommand(t *testing.T) {
 		want   []string
 	}{
 		{"fish", terminalPolicy{Shell: "/usr/local/bin/fish", Arguments: []string{"-P"}}, []string{"-fish", "-C", fishshell.Init, "-P"}},
+		{"published by the app", terminalPolicy{
+			Shell: "/usr/local/bin/fish", Command: &launchCommand{Kind: "shell", Value: "/usr/local/bin/fish"}, ShellIntegration: new(true),
+		}, []string{"-fish", "-C", fishshell.Init}},
+		{"configured command", terminalPolicy{
+			Shell: "/usr/local/bin/fish", Command: &launchCommand{Kind: "direct", Arguments: []string{"/usr/bin/top"}}, ShellIntegration: new(true),
+		}, []string{"/usr/bin/top"}},
 		{"integration off", terminalPolicy{Shell: "/usr/local/bin/fish", ShellIntegration: new(false)}, []string{"-fish"}},
 		{"zsh", terminalPolicy{Shell: "/bin/zsh"}, []string{"-zsh"}},
 	} {

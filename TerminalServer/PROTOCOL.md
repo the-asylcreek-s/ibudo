@@ -554,6 +554,8 @@ Configured environment variables are then applied. Setting `shellIntegration`
 to `false` disables server zsh and fish injection. When omitted, the server injects
 for its default zsh login launch if the integration assets are available.
 A default fish login launch gets a `-C` init command that keeps its prompt intact on resize.
+The app publishes the account shell as a `shell` command when none is configured, so for fish a
+command equal to `shell` counts as the default.
 The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
 and defaults as their attach counterparts.
 The supported exit values are `new_terminal` and `close_workspace_tab`.
