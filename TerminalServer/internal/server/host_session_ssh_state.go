@@ -21,7 +21,7 @@ import (
 // owner.mu, writes it in one session transaction and records one batch.
 
 // The only error values a row may carry: closed constants, never free text.
-var sshRowErrors = []string{"launch_failed", "process_exited", "server_restarted", "state_persistence_failed"}
+var sshRowErrors = []string{"authentication_timeout", "launch_failed", "process_exited", "server_restarted", "state_persistence_failed"}
 
 // sshRowConnection is the row's `connection` value.
 type sshRowConnection struct {

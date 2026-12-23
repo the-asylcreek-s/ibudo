@@ -355,17 +355,18 @@ type server struct {
 	helperRoot           string
 	// helperDigests come from the verified catalog at helperRoot, loaded once
 	// because hashing the artifacts is too slow for the connection path.
-	helperDigests           []string
-	resourcesRoot           string
-	hostHome                string
-	hostEnv                 map[string]string
-	relaySSHExecutable      string
-	relaySSHGrace           time.Duration
-	sshHelperRetryDelays    []time.Duration
-	sshHelperHealthIdle     time.Duration
-	sshHelperHealthDeadline time.Duration
-	toolOpenBudget          time.Duration
-	toolOpenChecked         func()
+	helperDigests             []string
+	resourcesRoot             string
+	hostHome                  string
+	hostEnv                   map[string]string
+	relaySSHExecutable        string
+	relaySSHGrace             time.Duration
+	sshAuthenticationDeadline time.Duration
+	sshHelperRetryDelays      []time.Duration
+	sshHelperHealthIdle       time.Duration
+	sshHelperHealthDeadline   time.Duration
+	toolOpenBudget            time.Duration
+	toolOpenChecked           func()
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	executable   launchedExecutable

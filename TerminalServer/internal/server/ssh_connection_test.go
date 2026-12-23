@@ -246,3 +246,87 @@ func TestSSHOwnerCommandCarriesBundledHelperDigests(t *testing.T) {
 		t.Fatal("missing catalog produced digests")
 	}
 }
+
+// startSSHAuthenticationTest runs the owner script against a fake ssh whose
+// master prints a prompt, then follows masterBody.
+func startSSHAuthenticationTest(t *testing.T, deadline time.Duration, masterBody string) (*server, managedTerminalReference, *terminal) {
+	t.Helper()
+	s := testServer(t)
+	s.sshAuthenticationDeadline = deadline
+	s.host = &hostServices{owner: s, identity: hostapi.Identity{ServerID: "installation", Epoch: "epoch"}, changed: make(chan struct{})}
+	directory, err := os.MkdirTemp("/tmp", "ibudo-ssh-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(directory) })
+	fake := filepath.Join(t.TempDir(), "ssh")
+	script := "#!/usr/bin/python3\nimport socket, sys, time\nargs = sys.argv[1:]\n" +
+		"if '-M' in args:\n    print('Enter passphrase:', flush=True)\n" + masterBody +
+		"elif '-O' in args:\n    sys.exit(0)\nelse:\n    time.sleep(30)\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := testSSHConnectionSnapshot()
+	ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	c := &sshConnection{snapshot: snapshot, directory: directory, cancel: cancel}
+	s.managedLedger = map[string]*sshConnectionSnapshot{snapshot.Resource.TerminalID: snapshot}
+	s.sshConnections = map[string]*sshConnection{ref.ConnectionID: c}
+	cmd := sshprofile.OwnerScript(fake, []string{"example.invalid"}, directory)
+	cmd.Env, cmd.Dir, err = sshprofile.OwnerEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	term, err := s.startTerminalLocked(request{TerminalID: snapshot.Resource.TerminalID}, 80, 24, cmd, &ref, nil)
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.observeSSHAuthentication(ctx, c, directory)
+	return s, ref, term
+}
+
+func TestSSHAuthenticationTimeoutFailsPaneKeepingIt(t *testing.T) {
+	t.Parallel()
+	s, ref, term := startSSHAuthenticationTest(t, 50*time.Millisecond, "    time.sleep(30)\n")
+	snapshot := waitSSHState(t, s.host, ref, sshFailed)
+	if snapshot.Error != "authentication_timeout" || snapshot.ExitCode == nil || *snapshot.ExitCode == 0 {
+		t.Fatalf("got %+v", snapshot)
+	}
+	s.mu.Lock()
+	kept := s.terminals[term.id] == term && !s.sshConnections[ref.ConnectionID].snapshot.Closed
+	s.mu.Unlock()
+	if !kept {
+		t.Fatal("timeout dropped the pane")
+	}
+}
+
+func TestSSHExitReplacesEarlierPersistenceError(t *testing.T) {
+	t.Parallel()
+	s := testServer(t)
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.State, snapshot.Error = sshConnected, "state_persistence_failed"
+	ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
+	s.sshConnections = map[string]*sshConnection{ref.ConnectionID: {snapshot: snapshot}}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sshTerminalExitedLocked(&terminal{id: snapshot.Resource.TerminalID, managed: &ref}, 255)
+	if snapshot.State != sshFailed || snapshot.Error != "process_exited" {
+		t.Fatalf("got %+v", snapshot)
+	}
+}
+
+func TestSSHAuthenticatedBeforeDeadlineIsNotTimedOut(t *testing.T) {
+	t.Parallel()
+	s, ref, term := startSSHAuthenticationTest(t, 4*time.Second, `    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(args[args.index('-S')+1])
+    time.sleep(30)
+`)
+	waitSSHState(t, s.host, ref, sshConnected)
+	snapshot, _ := sshConnectionRequest(t, s.host, "ssh.connections.read", ref)
+	if snapshot.State != sshConnected || snapshot.Error != "" || syscall.Kill(term.pid, 0) != nil {
+		t.Fatalf("got %+v", snapshot)
+	}
+}

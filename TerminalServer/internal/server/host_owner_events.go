@@ -101,7 +101,7 @@ func (s *server) recordSSHConnectionOwnerEvent(c *sshConnection) {
 		event.Metadata["exit_code"] = *c.snapshot.ExitCode
 	}
 	switch c.snapshot.Error {
-	case "server_restarted", "process_exited", "launch_failed", "state_persistence_failed":
+	case "server_restarted", "authentication_timeout", "process_exited", "launch_failed", "state_persistence_failed":
 		event.DiagnosticCode = c.snapshot.Error
 	}
 	s.host.recordOwnerEvent(event)

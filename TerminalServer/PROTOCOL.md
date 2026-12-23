@@ -1656,8 +1656,9 @@ The server writes the connection's resource and state on the pane row, in the
 - `state` is `accepted` (also while the process is starting), `authenticating`,
   `connected`, `disconnected`, `failed` or `lost`. A disconnect in progress is
   not written; the row keeps its state until the process ends.
-- `error` is one of `launch_failed`, `process_exited`, `server_restarted`,
-  `state_persistence_failed`; never free text. `exitCode` is the process's.
+- `error` is one of `authentication_timeout`, `launch_failed`,
+  `process_exited`, `server_restarted`, `state_persistence_failed`; never free
+  text. `exitCode` is the process's.
 - A change of state, exit code, error or generation is one write to the row and
   one batch (a pass covers every connection that changed). Startup milestones,
   helper state and timestamps stay on the connection snapshot and write nothing.
