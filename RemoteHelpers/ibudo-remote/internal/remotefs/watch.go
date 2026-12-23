@@ -245,8 +245,8 @@ func (w *indexWatch) run(coalesce, every time.Duration, tick func(), onFail func
 			return
 		case <-ticker.C:
 			tick()
-			// The global excludes file lives outside the root, so no event reports it.
-			if w.index.GlobalExcludesChanged() {
+			// An exclude file outside the root has no events.
+			if w.index.ExcludeFilesChanged() {
 				_ = w.index.Rebuild(ctx)
 			}
 			continue
