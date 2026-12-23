@@ -2,7 +2,39 @@ import Foundation
 import IbudoCore
 import IbudoServices
 
-struct FileTreePresentationRetention {
+/// The helper session and connection generation are left out on purpose: a new SSH session to the
+/// same host in the same pane keeps its open folders and reads them again.
+struct FileTreeSnapshotKey: Hashable {
+  let rootPath: String
+  /// Nil for a local folder, which is one tree whichever pane shows it.
+  private let sourcePaneContentID: PaneContentID?
+  private let launchIdentity: SSHPaneLaunchIdentity?
+
+  init?(_ target: FileTreeRuntimeTarget) {
+    guard let rootPath = try? FileTreePolicy.validateLocalAbsolutePath(target.rootPath)
+    else { return nil }
+    self.rootPath = rootPath
+    let isRemote = target.remoteContext != nil
+    sourcePaneContentID = isRemote ? target.sourcePaneContentID : nil
+    launchIdentity = isRemote ? target.launchIdentity : nil
+  }
+
+  // `SSHPaneLaunchIdentity` is not Hashable; equality still compares it.
+  func hash(into hasher: inout Hasher) {
+    hasher.combine(rootPath)
+    hasher.combine(sourcePaneContentID)
+  }
+}
+
+extension FileTreeRootContext {
+  /// Traces leave remote paths out by the `remote-` prefix.
+  func makeRequestID() -> FileTreeRequestID {
+    FileTreeRequestID((isRemote ? "remote-" : "") + UUID().uuidString)
+  }
+}
+
+@MainActor
+final class FileTreePresentationRetention {
   private struct RootSnapshot {
     var directoryListings: [String: FileTreeDirectoryListing]
     var expandedEntryIDs: Set<FileTreeEntryID>
@@ -11,28 +43,28 @@ struct FileTreePresentationRetention {
     var refreshFailures: [String: FileTreeRefreshFailureReason]
   }
 
-  private var rootSnapshots: [String: RootSnapshot] = [:]
-  private var rootSnapshotAccessOrder: [String] = []
+  private var rootSnapshots: [FileTreeSnapshotKey: RootSnapshot] = [:]
+  private var rootSnapshotAccessOrder: [FileTreeSnapshotKey] = []
 
-  func hasSnapshot(for rootPath: String) -> Bool {
-    rootSnapshots[rootPath] != nil
+  func hasSnapshot(for key: FileTreeSnapshotKey) -> Bool {
+    rootSnapshots[key] != nil
   }
 
-  mutating func invalidateListings(where isInvalidated: (String) -> Bool) {
-    for (rootPath, snapshot) in rootSnapshots {
+  func invalidateListings(where isInvalidated: (String) -> Bool) {
+    for (key, snapshot) in rootSnapshots {
       for directoryPath in snapshot.directoryListings.keys where isInvalidated(directoryPath) {
-        rootSnapshots[rootPath]?.directoryListings[directoryPath] = nil
-        rootSnapshots[rootPath]?.refreshFailures[directoryPath] = nil
+        rootSnapshots[key]?.directoryListings[directoryPath] = nil
+        rootSnapshots[key]?.refreshFailures[directoryPath] = nil
       }
     }
   }
 
-  mutating func retain(state: FileTreePanelState, rootContext: FileTreeRootContext) {
+  func retain(state: FileTreePanelState, for key: FileTreeSnapshotKey) {
     var directoryListings: [String: FileTreeDirectoryListing] = [:]
     for (directoryPath, directoryState) in state.directoryStates
     where isPresentationVisibleDirectoryPath(
       directoryPath,
-      rootPath: rootContext.rootPath,
+      rootPath: key.rootPath,
       expandedEntryIDs: state.expandedEntryIDs
     ) {
       guard case .loaded(let listing, _) = directoryState else {
@@ -43,22 +75,22 @@ struct FileTreePresentationRetention {
     guard !directoryListings.isEmpty else {
       return
     }
-    rootSnapshots[rootContext.rootPath] = RootSnapshot(
+    rootSnapshots[key] = RootSnapshot(
       directoryListings: directoryListings,
       expandedEntryIDs: state.expandedEntryIDs,
       selectedEntryID: state.selectedEntryID,
       filters: state.filters,
       refreshFailures: state.refreshFailures.filter { directoryListings[$0.key] != nil }
     )
-    touchRootSnapshot(rootContext.rootPath)
-    evictInactiveSnapshots(activeRootPath: rootContext.rootPath)
+    touchRootSnapshot(key)
+    evictInactiveSnapshots(activeKey: key)
   }
 
-  mutating func reconcile(
-    rootPath: String,
+  func reconcile(
+    key: FileTreeSnapshotKey,
     rootContext: FileTreeRootContext
   ) -> FileTreePresentationReconciliation? {
-    guard let snapshot = rootSnapshots[rootPath] else {
+    guard let snapshot = rootSnapshots[key] else {
       return nil
     }
     var directoryStates: [String: FileTreeDirectoryState] = [:]
@@ -72,14 +104,14 @@ struct FileTreePresentationRetention {
           directoryPath: directoryPath,
           sourcePaneContentID: rootContext.sourcePaneContentID,
           contextGeneration: rootContext.contextGeneration,
-          requestID: FileTreeRequestID(UUID().uuidString)
+          requestID: rootContext.makeRequestID()
         )
       else {
         continue
       }
       directoryStates[directoryPath] = .loaded(listing, identity)
     }
-    touchRootSnapshot(rootPath)
+    touchRootSnapshot(key)
     return FileTreePresentationReconciliation(
       directoryStates: directoryStates,
       expandedEntryIDs: snapshot.expandedEntryIDs,
@@ -118,23 +150,18 @@ struct FileTreePresentationRetention {
     )
   }
 
-  mutating func evictInactiveSnapshots(activeRootPath: String?) {
+  func evictInactiveSnapshots(activeKey: FileTreeSnapshotKey?) {
     while rootSnapshots.count > 8 {
       guard
         let evictionIndex = rootSnapshotAccessOrder.firstIndex(where: {
-          $0 != activeRootPath && rootSnapshots[$0] != nil
+          $0 != activeKey && rootSnapshots[$0] != nil
         })
       else {
         return
       }
-      let evictedRootPath = rootSnapshotAccessOrder.remove(at: evictionIndex)
-      rootSnapshots[evictedRootPath] = nil
+      let evictedKey = rootSnapshotAccessOrder.remove(at: evictionIndex)
+      rootSnapshots[evictedKey] = nil
     }
-  }
-
-  mutating func removeAll() {
-    rootSnapshots = [:]
-    rootSnapshotAccessOrder = []
   }
 
   private func isPresentationVisibleDirectoryPath(
@@ -150,9 +177,9 @@ struct FileTreePresentationRetention {
       )
   }
 
-  private mutating func touchRootSnapshot(_ rootPath: String) {
-    rootSnapshotAccessOrder.removeAll { $0 == rootPath }
-    rootSnapshotAccessOrder.append(rootPath)
+  private func touchRootSnapshot(_ key: FileTreeSnapshotKey) {
+    rootSnapshotAccessOrder.removeAll { $0 == key }
+    rootSnapshotAccessOrder.append(key)
   }
 
   private func nearestRetainedAncestorEntryID(

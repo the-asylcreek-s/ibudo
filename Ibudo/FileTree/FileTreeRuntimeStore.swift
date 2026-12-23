@@ -19,6 +19,7 @@ final class FileTreeRuntimeStore {
   @ObservationIgnored var serverActionLinkTarget: (path: String, root: String)?
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
+  @ObservationIgnored var panelMemory = FileTreePanelMemory()
   @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
   /// Polls a remote tree root's changes through its SSH helper, as authorised as a listing of it; nil
   /// where there is no SSH host.
@@ -329,7 +330,8 @@ final class FileTreeRuntimeStore {
       workspaceTabID: workspaceTabID,
       loader: loader,
       traceRecorder: traceRecorder,
-      listingFailureObserver: listingFailureObserver
+      listingFailureObserver: listingFailureObserver,
+      presentationRetention: panelMemory.tab(workspaceTabID)
     )
     model.remoteLoader = remoteLoader
     models[workspaceTabID] = model

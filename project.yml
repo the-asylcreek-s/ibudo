@@ -733,6 +733,7 @@ targets:
           - ForwardedFilesOwnershipTests+PaletteRetained.swift
           - ForwardedFilesOwnershipTests+FocusedPane.swift
           - ForwardedFilesOwnershipTests+FileTreeNvim.swift
+          - ForwardedFilesOwnershipTests+PanelMemory.swift
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
@@ -1202,6 +1203,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnershipTests+PaletteRetained.swift
       - IbudoTests/ForwardedFilesOwnershipTests+FocusedPane.swift
       - IbudoTests/ForwardedFilesOwnershipTests+FileTreeNvim.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+PanelMemory.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift

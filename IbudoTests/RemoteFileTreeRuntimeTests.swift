@@ -67,24 +67,30 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
   }
 
   func testSamePathDifferentRemoteOwnersDoesNotRetainSelectionOrRows() async throws {
-    let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
-      loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)
-    model.remoteLoader = { target, request in
-      await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
-        .list([.init(name: "one", kind: .directory, size: 0)])
+    var otherHost = target()
+    otherHost.launchIdentity = .testProfile(address: "other.invalid")
+    var otherPane = target()
+    otherPane.sourcePaneContentID = "other-ssh"
+    for other in [otherHost, otherPane] {
+      let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
+        loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)
+      model.remoteLoader = { target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
+          .list([.init(name: "one", kind: .directory, size: 0)])
+        }
       }
+      model.retarget(target())
+      _ = await model.loadRoot()
+      model.select("one")
+      model.toggleExpansion("one")
+      model.retarget(other)
+      XCTAssertNil(model.state.selectedEntryID)
+      XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
+      XCTAssertTrue(model.state.directoryStates.isEmpty)
     }
-    model.retarget(target())
-    _ = await model.loadRoot()
-    model.select("one")
-    model.toggleExpansion("one")
-    model.retarget(target(helper: "different"))
-    XCTAssertNil(model.state.selectedEntryID)
-    XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
-    XCTAssertTrue(model.state.directoryStates.isEmpty)
   }
 
-  func testRemoteTreeKeepsSelectionAcrossResourceRevisionsButNotANewSession() async throws {
+  func testRemoteTreeKeepsSelectionAcrossResourceRevisionsAndANewSession() async throws {
     let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
       loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)
     model.remoteLoader = { target, request in
@@ -109,8 +115,8 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertEqual(model.state.selectedEntryID, "one")
     XCTAssertEqual(model.state.rootContext?.remoteRootID, token)
     XCTAssertTrue(model.retarget(target(helper: "redeployed")))
-    XCTAssertNil(model.state.selectedEntryID)
-    XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
+    XCTAssertEqual(model.state.selectedEntryID, "one")
+    XCTAssertTrue(model.state.expandedEntryIDs.contains("one"))
     XCTAssertNotEqual(model.state.rootContext?.remoteRootID, token)
   }
 
@@ -173,7 +179,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
   }
 
-  func testLocalExpansionSurvivesAHopThroughARemoteRootWithoutLeakingIntoIt() async throws {
+  func testALocalAndAnSSHFolderAtOnePathKeepSeparateState() async throws {
     let model = FileTreeRuntimeModel(
       workspaceID: "workspace", workspaceTabID: "tab",
       loader: { request in
@@ -201,9 +207,17 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     model.retarget(remoteAtTheSamePath)
     XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
     XCTAssertTrue(model.state.directoryStates.isEmpty)
+    _ = await model.loadRoot()
+    model.select("one")
+    model.toggleExpansion("one")
 
     model.retarget(local)
-    XCTAssertTrue(model.state.expandedEntryIDs.contains(entry.id))
+    XCTAssertEqual(model.state.expandedEntryIDs, [entry.id])
+    XCTAssertNil(model.state.selectedEntryID)
+
+    model.retarget(remoteAtTheSamePath)
+    XCTAssertEqual(model.state.expandedEntryIDs, ["one"])
+    XCTAssertEqual(model.state.selectedEntryID, "one")
   }
 
   func testRemoteFailuresUseBoundedStatesWithoutPathsInDiagnostics() async throws {
@@ -295,6 +309,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     var methods: [SSHRemoteFilesMethod] = []
     var resolveRequests: [SSHRemoteFilesRequest] = []
     var opened: [RemoteFileLocation] = []
+    var listingFails = false
   }
 
   /// A tree rooted at `/remote-only` listing a link row, a link to a folder and a folder.
@@ -308,6 +323,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
       loader: { target, request in
         await RemoteFileTreeLoader.list(target: target, request: request) { _, rpc in
           probe.methods.append(rpc.method)
+          if probe.listingFails { throw SSHRemoteFilesError.unavailable }
           return .list([
             .init(name: "folder", kind: .directory, size: 0),
             .init(name: "dirlink", kind: .symlink, size: 6),
@@ -408,6 +424,29 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertTrue(probe.methods.allSatisfy { $0 == .list })
     XCTAssertTrue(probe.resolveRequests.isEmpty)
     _ = context
+  }
+
+  func testRestoredRemoteRowsOpenAndExpandBeforeTheHostAnswersAgain() async throws {
+    let probe = LinkTreeProbe()
+    let (store, context) = await makeLinkTree(probe) { _ in
+      .resolve(path: "/remote-only/real.txt", kind: .file)
+    }
+    store.model(for: "tab")?.select("link.txt")
+    store.removeAll()
+    probe.listingFails = true
+    await store.reconcileSelectedTab(context: context, liveTabIDs: ["tab"])
+    let model = try XCTUnwrap(store.model(for: "tab"))
+    XCTAssertEqual(model.state.selectedEntryID, "link.txt")
+    guard case .loaded(_, let identity) = model.state.directoryState else {
+      return XCTFail("Expected the remembered rows")
+    }
+    // Traces leave remote paths out by this prefix.
+    XCTAssertTrue(identity.requestID.rawValue.hasPrefix("remote-"))
+    openRow("link.txt", in: store, context: context, probe: probe)
+    try await waitForOpen(probe)
+    XCTAssertEqual(probe.opened.map(\.path), ["/remote-only/real.txt"])
+    openRow("folder", in: store, context: context, probe: probe)
+    XCTAssertEqual(model.state.expandedEntryIDs, ["folder"])
   }
 
   private func actionContext() -> ActionContextSnapshot {

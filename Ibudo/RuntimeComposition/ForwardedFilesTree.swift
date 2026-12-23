@@ -42,6 +42,7 @@ final class ForwardedFilesTree {
     let owner = graph.handshake.cursor.identity
     store = FileTreeRuntimeStore(loader: { await service.list($0, owner: owner) }, traceRecorder: nil)
     store.serverFiles = service
+    store.panelMemory = graph.fileTreePanelMemory
     store.configureRemote(
       loader: { [weak graph] target, request in
         await RemoteFileTreeLoader.list(target: target, request: request) { target, rpc in
@@ -196,6 +197,8 @@ final class ForwardedFilesTree {
       invalidate()
       return
     }
+    store.panelMemory.forgetTabs(
+      except: Set(graph.workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) }))
     let context = graph.actionContext()
     let next = Self.rootTarget(graph: graph, context: context)
     let rootChanged = !Self.sameRoot(target, next)
