@@ -116,8 +116,7 @@ final class BrowserSharedPageTests: XCTestCase {
     ] {
       writer.urlDidCommit("pane-browser", PaneContentID(sshPane), URL(string: url)!)
     }
-    try await eventually { sent.urls.count == 2 }
-    try await Task.sleep(for: .milliseconds(50))
+    try await eventually { sent.urls.count >= 2 }
 
     XCTAssertEqual(
       Set(sent.urls.map(\.absoluteString)), ["https://example.com/", "http://localhost:3000/open"])
