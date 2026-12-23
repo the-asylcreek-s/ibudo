@@ -2,6 +2,7 @@
 
 Date: 2026-10-27.
 Status: proposed architecture. Server-owned managed sessions are the user-confirmed product requirement; implementation has not started.
+Update 2026-12-23: [ADR 32](../architecture-decisions/32-ssh-pane-launch-identity-and-remote-capability-channels.md) stands. Each SSH pane keeps its own connection; there is no shared SSH connection manager.
 
 ## Product contract
 

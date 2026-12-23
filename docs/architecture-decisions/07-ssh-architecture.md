@@ -16,6 +16,10 @@ authenticated cwd drive progress; process liveness alone does not establish Read
 Failed sessions retain output and provide recovery controls. Plain `ssh` inside a
 local terminal retains ordinary OpenSSH behavior and is not automatically upgraded.
 
+Updated 2026-12-23: the server runs these connections and the remote helper. Saved
+profiles are rows in the server's database, not the app-owned records that the original
+design below describes.
+
 Current contracts are owned by:
 
 - [ADR 29](29-ssh-profile-storage-and-import.md): saved-profile storage and explicit import.
