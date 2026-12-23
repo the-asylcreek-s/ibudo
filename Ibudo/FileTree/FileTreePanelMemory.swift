@@ -1,7 +1,8 @@
 import IbudoCore
 
 /// What the Files panel remembers for each tab. It outlives the tab's model, and another Mac's
-/// workspace keeps it across reconnects, so models write here directly and never copy it.
+/// workspace keeps it across reconnects: a model saves here on each change, and the tab's next
+/// model restores from it.
 @MainActor
 final class FileTreePanelMemory {
   private(set) var tabs: [WorkspaceTabID: FileTreePresentationRetention] = [:]
