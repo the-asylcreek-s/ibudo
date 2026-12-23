@@ -56,7 +56,8 @@ struct ForwardedManagedPasteRoutingTests {
     registry.bindForwardedPaste(
       client: .init(transport: UnreachableTransport()),
       identity: ServerIdentity(serverID: "owner", epoch: "epoch"), methods: methods,
-      isCurrent: { _ in true }, onHiddenFailure: { [hidden] in hidden.messages.append($0) })
+      isDisplayed: { true }, isCurrent: { _ in true }, endsSilently: { _ in false },
+      onHiddenFailure: { [hidden] in hidden.messages.append($0) })
   }
 
   private func paste(_ type: NSPasteboard.PasteboardType = .png) async -> Bool {

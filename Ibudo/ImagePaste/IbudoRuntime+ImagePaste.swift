@@ -96,7 +96,9 @@ extension IbudoRuntime {
 extension ForwardedWorkspaceGraph {
   func bindForwardedPasteLoading() {
     terminalRuntimeRegistry.bindImagePasteLoadingObserver { [weak self] pane, loading in
-      guard let self, let tab = workspaceStore.workspace(containingPaneContentID: pane)?.workspaceTabID
+      guard let self else { return }
+      if !loading, !isDisplayed { releaseHiddenSSHViewers() }
+      guard let tab = workspaceStore.workspace(containingPaneContentID: pane)?.workspaceTabID
       else { return }
       surfaceRegistry.surface(for: tab)?.setPaneContentLoading(pane, isLoading: loading)
     }

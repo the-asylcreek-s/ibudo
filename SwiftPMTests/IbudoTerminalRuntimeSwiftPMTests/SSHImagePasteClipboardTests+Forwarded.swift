@@ -167,7 +167,8 @@ extension SSHImagePasteClipboardTests {
     registry.bindForwardedPaste(
       client: .init(transport: fixture), identity: fixture.identity,
       methods: Set(HostFileUpload.pasteMethods.subtracting(["files.paste.finish"])),
-      isCurrent: { _ in true }, onHiddenFailure: { _ in })
+      isDisplayed: { true }, isCurrent: { _ in true }, endsSilently: { _ in false },
+      onHiddenFailure: { _ in })
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let view = IbudoGhosttyTerminalView(
@@ -176,6 +177,36 @@ extension SSHImagePasteClipboardTests {
     view.paste(nil)
     let calls = await fixture.calls
     XCTAssertTrue(calls.isEmpty)
+  }
+
+  /// A viewer can go away while a paste is still tidying up on the owner.
+  func testACancelWhileAPasteTidiesUpSaysNothingMore() async throws {
+    for delivers in [true, false] {
+      let coordinator = SSHImagePasteCoordinator()
+      var tidying: CheckedContinuation<Void, Never>?
+      var told: [String] = []
+      var operation = SSHImagePasteCoordinator.Operation(
+        origin: .init(
+          paneContentID: "origin", processGeneration: .init(), workspaceTabID: nil, windowID: nil),
+        byteCount: 1, fileCount: 1, clipboardMetadata: nil,
+        upload: { _, _ in ["/owner/image.png"] },
+        cleanup: { _ in
+          await withCheckedContinuation { tidying = $0 }
+          return true
+        },
+        isCurrent: { true }, deliver: { _ in delivers }, stagedBatch: true,
+        onFailure: { _ in told.append("failed") })
+      operation.complete = { await withCheckedContinuation { tidying = $0 } }
+      operation.onAbandoned = { _ in told.append("abandoned") }
+      coordinator.enqueue(operation)
+      try await waitForPaste { tidying != nil }
+
+      coordinator.cancel("origin")
+      tidying?.resume()
+      try await waitForPaste { !coordinator.isLoading("origin") }
+
+      XCTAssertEqual(told, delivers ? [] : ["abandoned"], "delivers: \(delivers)")
+    }
   }
 
   private func makeForwardedPasteView(_ fixture: ForwardedPasteService)

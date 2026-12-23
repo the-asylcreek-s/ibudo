@@ -84,6 +84,9 @@ public struct SSHImagePasteTransfer {
       "This image is too large to paste. Copy a smaller one and retry."
     case SSHImagePasteError.unsupportedImage.rawValue:
       "Clipboard image could not be decoded or converted to PNG."
+    case "paste_connection_lost":
+      "The connection was lost before the paste finished. Paste again when it is back."
+    case "paste_terminal_ended": "The terminal ended before the paste finished. Paste again."
     default: nil
     }
   }

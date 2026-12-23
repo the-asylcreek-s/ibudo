@@ -746,6 +746,7 @@ targets:
           - ForwardedPaneOwnershipTests+SessionStream.swift
           - ForwardedPaneOwnershipTests+TitleOrder.swift
           - ForwardedPaneOwnershipTests+TerminalPolicy.swift
+          - ForwardedPaneOwnershipTests+Paste.swift
           - ForwardedPaneAttentionTests.swift
           - PaneAttentionRevealTests.swift
           - PaneAlertCoordinatorTests.swift
@@ -1213,6 +1214,7 @@ targets:
       - IbudoTests/ForwardedPaneOwnershipTests+SessionStream.swift
       - IbudoTests/ForwardedPaneOwnershipTests+TitleOrder.swift
       - IbudoTests/ForwardedPaneOwnershipTests+TerminalPolicy.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+Paste.swift
       - IbudoTests/ForwardedPaneAttentionTests.swift
       - IbudoTests/PaneAttentionRevealTests.swift
       - IbudoTests/PaneAlertCoordinatorTests.swift
