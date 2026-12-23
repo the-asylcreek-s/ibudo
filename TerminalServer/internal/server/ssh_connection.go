@@ -87,7 +87,6 @@ type sshConnection struct {
 	pastes                                        map[string]*sshPasteDirectory
 	pasteCleanupDone                              chan struct{}
 	relays                                        int
-	relayOpened                                   map[int]bool
 	rowWritten                                    sshRowProjection // what the pane row shows; the writer's, under server.mu
 }
 

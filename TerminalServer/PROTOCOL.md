@@ -155,12 +155,13 @@ detaches the viewer; it does not terminate the shell.
   For `loopback`, the server dials the target on its own machine (`localhost`
   tries `127.0.0.1`, then `::1`). For `ssh`, the server resolves `paneID` to
   the pane's live `sshConnected` connection, opens `ssh -W host:port` over its
-  ControlMaster (at most 64 concurrent relays per connection), and waits a 1
-  second grace period on the first open to a port (subsequent opens to that
-  port skip the grace) because `ssh -W` is silent on success and exits on
-  refusal; `AllowTcpForwarding no` and a closed port are not distinguishable.
-  If a relay skips the grace period and ends without sending any bytes, the
-  next open waits again.
+  ControlMaster (at most 64 concurrent relays per connection). It does not wait
+  to learn whether the SSH host opened the port: `ssh -W` is silent on success
+  and exits on refusal. If `ssh -W` ends by itself without sending a byte and
+  the client has sent some, the server writes an HTTP `502 Bad Gateway` reply
+  into the raw stream and ends it; a client that sent nothing just sees the
+  stream close. `AllowTcpForwarding no` and a closed port are not
+  distinguishable.
   On success the server replies `{"type":"relay"}`; from then on both
   directions carry raw bytes with no framing, and the client sends nothing
   until it has read that line. Failure replies
@@ -170,9 +171,8 @@ detaches the viewer; it does not terminate the shell.
   IP literal; names are never resolved), `relay_unreachable` (loopback dial
   failed or timed out after 5 seconds), `relay_no_connection` (no live
   `sshConnected` connection or socket directory for `paneID`),
-  `relay_forward_failed` (`ssh -W` failed to start or exited within the grace
-  period; carries no stderr text), `relay_busy` (64 live relays on that SSH
-  connection). When one side ends cleanly the other side's write end is
+  `relay_forward_failed` (`ssh -W` failed to start; carries no stderr text),
+  `relay_busy` (64 live relays on that SSH connection). When one side ends cleanly the other side's write end is
   half-closed and the stream finishes once both directions have; any other error
   closes both. No authorization beyond socket access.
 
