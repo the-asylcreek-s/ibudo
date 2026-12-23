@@ -870,17 +870,14 @@ public actor GitHubRepositoryStore {
 
   private func isAcceptedRuntimeToken(_ token: GitHubRepositoryReadToken) -> Bool {
     guard let state = matchingState(token, query: token.query),
-      state.model.metadata.value?.repositoryID == state.model.binding.repositoryID,
-      state.model.metadata.freshness == .fresh,
-      state.model.metadata.refreshState == .accepted,
-      state.model.metadata.lastError == nil,
-      state.model.metadata.source == .runtime
+      state.model.metadata.value?.repositoryID == state.model.binding.repositoryID
     else { return false }
     switch token.query {
     case .metadata:
       return state.model.metadata.generation == token.projectionGeneration
         && state.model.metadata.freshness == .fresh
         && state.model.metadata.refreshState == .accepted
+        && state.model.metadata.lastError == nil
         && state.model.metadata.source == .runtime
     case .current:
       return state.model.current.generation == token.projectionGeneration

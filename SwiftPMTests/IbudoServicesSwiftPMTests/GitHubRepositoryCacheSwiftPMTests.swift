@@ -194,6 +194,53 @@ struct GitHubRepositoryCacheSwiftPMTests {
     #expect(await log.saves == ["metadata", "current", "list"])
   }
 
+  @Test(arguments: [GitHubDataFreshness.fresh, .stale])
+  func loneReadsPersistWhenMetadataCameOnlyFromTheCache(freshness: GitHubDataFreshness)
+    async throws
+  {
+    let saves = try await savesOfLoneReads(
+      cachedMetadataFrom: "base/repo", freshness: freshness)
+    #expect(saves == ["current", "list"])
+  }
+
+  @Test
+  func loneReadsDoNotPersistOverMetadataOfAnotherRepository() async throws {
+    let saves = try await savesOfLoneReads(cachedMetadataFrom: "other/repo", freshness: .fresh)
+    #expect(saves.isEmpty)
+  }
+
+  private func savesOfLoneReads(
+    cachedMetadataFrom repository: String, freshness: GitHubDataFreshness
+  ) async throws -> Set<String> {
+    let binding = try binding(generation: 1)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    let listQuery = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, selection: .initial, generation: 1)
+    let metadata = try GitHubRepositoryMetadata(
+      repositoryID: GitHubRepositoryID(host: "github.com", nameWithOwner: repository),
+      url: URL(string: "https://github.com/\(repository)")!, defaultBranch: "main")
+    let runtime = try summary(2, repository: binding.repositoryID)
+    let log = SaveLog()
+    let persistence = GitHubPersistenceAdapter(
+      cacheTTL: 60,
+      loadRepository: { _, _ in GitHubCachedProjection(value: metadata, freshness: freshness) },
+      saveRepository: { _, _ in await log.record("metadata") },
+      loadCurrent: { _, _ in nil },
+      saveCurrent: { _, _, _ in await log.record("current") },
+      loadList: { _, _ in nil },
+      saveList: { _, _, _ in await log.record("list") },
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in metadata }, current: { _ in runtime }, list: { _ in [runtime] }),
+      persistence: persistence)
+    await store.bind(binding)
+    _ = await store.projectCache(binding: binding, currentQuery: nil)
+    #expect(await store.refreshCurrent(binding: binding, query: query))
+    #expect(await store.refreshList(binding: binding, query: listQuery))
+    return await log.saves
+  }
+
   private func binding(repository: String = "base/repo", generation: Int) throws
     -> GitHubRepositoryBinding
   {
