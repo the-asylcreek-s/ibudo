@@ -1005,9 +1005,8 @@ or text that is not a path), `link_unresolved` (`~user`, `$VAR`, or a relative
 path with no directory, or an SSH path the helper cannot be asked about),
 `link_not_found` (nothing there, a dangling link or a path through a file),
 `link_folder_outside_root`, `link_not_regular` (a FIFO, socket or device),
-`link_loop`,
-`link_unresolvable` (the system could not look it up, for example permission
-denied, or the helper could not resolve a link, as an old helper cannot),
+`link_loop`, `link_unresolvable` (the system could not look it up, for example
+permission denied, or the helper could not resolve a link, as an old helper cannot),
 `link_timeout`, `helper_unavailable` (an SSH source whose connection has no
 ready helper, or the helper went away while it resolved a link),
 `stale_context`, and the `pane.create` codes for the preview. Each refusal writes nothing. A source pane
@@ -1946,10 +1945,11 @@ it, so it needs no app to be showing the tab.
    the managed SSH pane's ready helper) and reads the source pane's tab. The
    root is Neovim's working directory when it contains the file, else the
    file's folder.
-2. With no lock held, it checks the path by the `link.open` rules: a link that
-   leaves the root opens its target, rooted at the target's folder, and a
-   folder or a path that is not a regular file is refused. A path that does not
-   exist still opens, so an unsaved buffer gets its missing preview.
+2. With no lock held, it checks the path by the `link.open` rules for a file: a
+   link that leaves the root opens its target, rooted at the target's folder,
+   and a path that is not a regular file is refused. Unlike `link.open`, every
+   folder is refused, and a path that does not exist still opens, so an unsaved
+   buffer gets its missing preview.
 3. One session write creates the preview in the source pane's slot, as
    `pane.create` does, or reuses a preview that already shows the file. The
    write first re-reads the source pane: one that moved to another tab, exited,
@@ -1960,8 +1960,7 @@ it, so it needs no app to be showing the tab.
 The plugin gets the outcome immediately: success, or a refusal code
 (`link_is_directory`, and `link.open`'s refusals for a file except
 `link_not_found`: `link_loop`, `link_not_regular`, `link_unresolvable`,
-`link_timeout`;
-`invalid_request`, `helper_unavailable`, `stale_tool_identity`,
+`link_timeout`; `invalid_request`, `helper_unavailable`, `stale_tool_identity`,
 `stale_tool_context`, `invalid_location`, `internal_error`, or a storage
 code). The whole open has 4 seconds, less than the plugin waits for its helper:
 an open that runs out of time, in the check or waiting for the write, answers

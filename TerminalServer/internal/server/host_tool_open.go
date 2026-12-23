@@ -170,10 +170,10 @@ func (s *server) performToolOpen(ctx context.Context, open toolOpen, cwd *string
 	return code
 }
 
-// prepareToolOpen checks the file with no lock held, by the link.open rules: a
-// link that leaves the root opens its target, rooted at the target's folder, and
-// a folder is refused. A path that does not exist opens: Neovim names unsaved
-// buffers too.
+// prepareToolOpen checks the file with no lock held, by the link.open rules for a
+// file: a link that leaves the root opens its target, rooted at the target's
+// folder. Unlike link.open, a folder is refused, and a path that does not exist
+// opens: Neovim names unsaved buffers too.
 func prepareToolOpen(ctx context.Context, h *hostServices, open toolOpen, cwd string) (json.RawMessage, error) {
 	file := path.Clean(open.file)
 	root := linktarget.Root(file, cwd)
