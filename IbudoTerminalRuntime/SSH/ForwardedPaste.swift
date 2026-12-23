@@ -89,13 +89,16 @@ struct ForwardedPaste {
 extension TerminalRuntimeRegistry {
   public func bindForwardedPaste(
     client: ServerServiceClient, identity: ServerIdentity, methods: Set<String>,
-    isCurrent: @escaping @MainActor @Sendable (PaneContentID) -> Bool
+    isCurrent: @escaping @MainActor @Sendable (PaneContentID) -> Bool,
+    onHiddenFailure: @escaping @MainActor (String) -> Void
   ) {
     guard let adapter = adapter as? GhosttyTerminalRuntimeAdapter else { return }
     let servesShells = HostFileUpload.pasteMethods.isSubset(of: methods)
     let showFailure: @MainActor (PaneContentID, String) -> Void = { [weak adapter] pane, code in
-      (adapter?.handles[pane]?.view as? IbudoGhosttyTerminalView)?.presentPasteFailure(
-        SSHImagePasteTransfer.failureMessage(code) ?? "Could not paste into this remote terminal.")
+      let message =
+        SSHImagePasteTransfer.failureMessage(code) ?? "Could not paste into this remote terminal."
+      let view = adapter?.handles[pane]?.view as? IbudoGhosttyTerminalView
+      if view?.presentPasteFailure(message) != true { onHiddenFailure(message) }
     }
     adapter.forwardedPasteHandler = { [weak self, weak adapter] pane, board in
       guard let self, let adapter, isCurrent(pane) else { return false }

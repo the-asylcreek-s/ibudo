@@ -289,6 +289,10 @@ final class ForwardedWorkspaceGraph {
         // Managed SSH panes paste through the owner's SSH session, so they count too.
         return tabStore.terminalPaneLocation(for: pane) != nil
           || tabStore.tabs.contains { $0.paneContents.contains { $0.id == pane && $0.kind == .sshTerminal } }
+      },
+      onHiddenFailure: { message in
+        guard !LocalTerminalServer.isRunningUnderXCTest else { return }
+        Task { await ImagePasteNotificationService.shared.notifyPasteFailure(message: message) }
       })
 
     bindTerminalLinkOpening()
