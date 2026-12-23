@@ -15,6 +15,7 @@ final class PaneCreationTests: XCTestCase {
     let tabID: WorkspaceTabID
     let source: PaneContentID
     let placement: PaneCreatePlacement
+    var cwd: String?
   }
 
   private struct Case {
@@ -72,9 +73,10 @@ final class PaneCreationTests: XCTestCase {
     }
 
     private func send(
-      _ tab: WorkspaceTabID, _ source: PaneContentID, _ placement: PaneCreatePlacement
+      _ tab: WorkspaceTabID, _ source: PaneContentID, _ placement: PaneCreatePlacement,
+      _ cwd: String?
     ) async throws -> PaneContentID {
-      sent.append(Sent(tabID: tab, source: source, placement: placement))
+      sent.append(Sent(tabID: tab, source: source, placement: placement, cwd: cwd))
       if let refusal { throw ServerServiceError.remote(code: refusal, message: "refused") }
       if deliversPane {
         // The row arrives after the reply, as on the stream.
@@ -170,6 +172,30 @@ final class PaneCreationTests: XCTestCase {
     try await eventually { device.failures == ["source_pane_not_found"] }
     XCTAssertTrue(device.claims.isEmpty)
     XCTAssertFalse(device.hasPane(device.newPane))
+  }
+
+  func testAFolderReachesTheServerAndAMissingOneSaysWhy() async throws {
+    let sentence = "That folder no longer exists. If it was a worktree, run git worktree prune."
+    let device = Device()
+    device.refusal = "folder_missing"
+    var expected = device.expected(.sameSlot)
+    expected.cwd = "/gone"
+    let request = ActionRequest(id: "terminal.new_pane", payload: ["cwd": .string("/gone")])
+
+    let async = try await device.dispatcher.dispatchAsync(request, context: ActionContextSnapshot())
+    XCTAssertEqual(
+      async,
+      .unavailable(ActionUnavailable(reason: sentence, diagnosticCode: "folder_missing")))
+
+    var messages: [String] = []
+    try await GestureFailurePresenter.$override.withValue(
+      GestureFailurePresenter { messages.append($0) }
+    ) {
+      _ = device.dispatcher.dispatch(request, context: ActionContextSnapshot())
+      try await eventually { !messages.isEmpty }
+    }
+    XCTAssertEqual(messages, [sentence])
+    XCTAssertEqual(device.sent, [expected, expected])
   }
 
   private static func code(of result: ActionDispatchResult) -> String? {

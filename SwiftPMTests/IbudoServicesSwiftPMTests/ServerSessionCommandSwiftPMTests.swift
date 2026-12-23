@@ -378,6 +378,39 @@ struct ServerSessionCommandSwiftPMTests {
   }
 
   @Test(.timeLimit(.minutes(1)))
+  func terminalAndSSHPanesCarryTheFolderOnlyWhenGiven() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      [
+        Frames.commandReply(
+          id, commandID: commandID ?? "",
+          created: #","created":{"paneID":"p2","slotID":"s2","outcome":"created"}"#)
+      ]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    let profile = UUID()
+    _ = try await stream.commands.createPane(
+      tabID: "t1", sourcePaneID: "p1", placement: .sameSlot, cwd: "/work/app")
+    for cwd in ["/work/app", nil] {
+      _ = try await stream.commands.connectSSHProfile(
+        tabID: "t1", sourcePaneID: "p1", profileID: profile, expectedRevision: nil, cwd: cwd)
+    }
+
+    let arguments = try connection.sent.suffix(3).map { frame -> [String: String] in
+      let service = try #require(frame["service"] as? [String: Any])
+      let payload = try #require(service["payload"] as? [String: Any])
+      return try #require(payload["arguments"] as? [String: String])
+    }
+    #expect(arguments.map { $0["cwd"] } == ["/work/app", "/work/app", nil])
+    #expect(
+      arguments.last == [
+        "workspaceTabID": "t1", "sourcePaneID": "p1", "placement": "sameSlot",
+        "profileID": profile.uuidString,
+      ])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
   func createPaneWithoutACreatedPaneIsAnInvalidResponse() async throws {
     let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
     connection.respond { id, commandID in [Frames.commandReply(id, commandID: commandID ?? "")] }

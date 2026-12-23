@@ -20,7 +20,7 @@ final class LocalControlSSHProfileDispatchTests: XCTestCase {
     var receivedRevision: UInt64?
     var receivedContext: ActionContextSnapshot?
     let handlers = SSHActionHandlers(
-      connectProfileAsync: { profileID, revision, context in
+      connectProfileAsync: { profileID, revision, _, context in
         receivedProfileID = profileID
         receivedRevision = revision
         receivedContext = context
@@ -60,7 +60,7 @@ final class LocalControlSSHProfileDispatchTests: XCTestCase {
   func testRetiredActionsAndStaleProfileRequestsCannotCreatePanes() async throws {
     let fixture = LocalControlEndpointFixture()
     var didCreate = false
-    let handlers = SSHActionHandlers(connectProfileAsync: { _, _, _ in
+    let handlers = SSHActionHandlers(connectProfileAsync: { _, _, _, _ in
       didCreate = true
       return .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile"))
     })

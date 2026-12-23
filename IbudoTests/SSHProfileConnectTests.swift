@@ -132,7 +132,7 @@ private final class ConnectDevice {
     SSHProfileConnector(
       sender: { [self] in
         guard hasSender else { return nil }
-        return { [self] tab, source, profile, revision in
+        return { [self] tab, source, profile, revision, _ in
           steps.append("send")
           requests.append(Request(tab: tab, source: source, profile: profile, revision: revision))
           return try reply.get()
@@ -229,5 +229,50 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID, pane.id)
     let connected = await owner.connected
     XCTAssertEqual(connected, 1)
+  }
+}
+
+/// The Git panel's branch picker dispatches through `dispatchCapturedGitPanelAction`, where the
+/// action's sync handler would refuse it.
+@MainActor
+final class SSHProfileConnectFromGitPanelTests: ForwardedGitWorkspaceTestCase {
+  private let request = ActionRequest(
+    id: "ssh.connect_profile",
+    payload: [
+      "profile_id": .string(SSHProfileActionFixture.profile().id.uuidString),
+      "cwd": .string("/work/app feature"),
+    ])
+
+  func testTheOwnerSendsOneConnectWithTheFolder() async throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in }, workspaceTabIDGenerator: .deterministic(prefix: "tab"))
+    let server = runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
+
+    try await assertOneConnect(
+      from: runtime.currentActionContext(), runtime: runtime, server: server)
+  }
+
+  func testAViewerSendsOneConnectWithTheFolderToTheOwner() async throws {
+    let fixture = try await makeLocalGitFixture(
+      githubMethods: CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: "ssh.connect_profile"))
+    let graph = try fixture.activateRemote()
+    let server = graph.standInPaneCreateServer()
+    server.sshProfile = SSHProfileActionFixture.profile()
+
+    try await assertOneConnect(
+      from: graph.actionContext(), runtime: fixture.runtime, server: server)
+  }
+
+  private func assertOneConnect(
+    from context: ActionContextSnapshot, runtime: IbudoRuntime, server: PaneCreateServer
+  ) async throws {
+    var outcome: ActionDispatchResult?
+    dispatchCapturedGitPanelAction(
+      request, context: context, runtime: runtime, tracing: ActionDispatchTraceContext(),
+      completion: { outcome = $0 })
+    try await eventually { outcome != nil }
+
+    XCTAssertEqual(server.sshConnects.map { $0["cwd"] }, ["/work/app feature"])
   }
 }

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path"
 	"reflect"
 	"regexp"
@@ -44,6 +45,8 @@ type paneCreateArguments struct {
 	Kind           string              `json:"kind"`
 	Location       *paneCreateLocation `json:"location"`
 	Browser        *paneCreateBrowser  `json:"browser"`
+	// CWD starts a terminal in that folder.
+	CWD string `json:"cwd"`
 	// ssh is set by ssh.connect_profile only. The wire pane.create refuses an
 	// sshTerminal kind.
 	ssh *sshPaneSpec
@@ -96,9 +99,14 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	var contextKey string
 	switch args.Kind {
 	case "terminal":
-		cwd, ok := terminalCWD(h, panes, panes[sourceIndex])
-		if !ok {
-			return nil, sessionRefusal("cwd_unavailable")
+		cwd := args.CWD
+		if cwd == "" {
+			var ok bool
+			if cwd, ok = terminalCWD(h, panes, panes[sourceIndex]); !ok {
+				return nil, sessionRefusal("cwd_unavailable")
+			}
+		} else if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
+			return nil, sessionRefusal("folder_missing")
 		}
 		contextKey, paneContext = "terminalContext", terminalPaneContext(cwd)
 	case "filePreview":
@@ -268,8 +276,11 @@ func (a *paneCreateArguments) check() error {
 	if err := a.checkPlacement(); err != nil {
 		return err
 	}
-	if a.Browser != nil && a.Kind != "browser" {
+	if a.Browser != nil && a.Kind != "browser" || a.CWD != "" && a.Kind != "terminal" {
 		return sessionRefusal("invalid_request")
+	}
+	if a.CWD != "" && !validLocalPath(a.CWD) {
+		return sessionRefusal("invalid_location")
 	}
 	switch a.Kind {
 	case "terminal":

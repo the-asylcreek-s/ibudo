@@ -788,12 +788,12 @@ the client can resend once before the original deadline, using the same
 | `session.bootstrap` | `{}` | Creates the first session when all session row tables are empty. |
 | `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
-| `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
+| `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?,cwd?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
 | `browser.set_url` | `{paneID,url}` | Sets the browser pane's shared `currentURL`. See below. |
 | `browser.unbind_ssh` | `{paneID}` | Removes a browser pane's `sshPaneID` and page once that pane is gone. See below. |
 | `link.open` | `{workspaceTabID,sourcePaneID,text}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
 | `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
-| `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
+| `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?,cwd?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
 | `ssh.reconnect` | `{paneID,expectedGeneration}` | Replaces a pane's down connection with a new attempt. See below. |
 | `tab.rename` | `{workspaceTabID,title}` | Sets the tab's `titleOverride` to the trimmed title. |
 | `tab.clear_title` | `{workspaceTabID}` | Removes the tab's `titleOverride`. |
@@ -890,8 +890,11 @@ A creation writes the new pane row, every pane row of the tab whose `position`
 changed (positions follow the layout's leaf order, then each slot's order), and
 the tab's layout row, as one batch. It does not write selection. The server
 writes rows only: the terminal process starts when an app first attaches to the
-pane, and the terminal id is the pane id. A terminal starts in the first
-non-empty of: the source pane's reported cwd, its requested cwd, the same two
+pane, and the terminal id is the pane id. `cwd` is allowed only for
+`kind:"terminal"` (`invalid_request` otherwise). It is an absolute, clean path
+(`invalid_location` otherwise) that must name a directory on the server's Mac
+(`folder_missing` otherwise), and the terminal starts there. Without it a
+terminal starts in the first non-empty of: the source pane's reported cwd, its requested cwd, the same two
 for the tab's first terminal pane (an SSH source pane has none), then the
 home directory.
 
@@ -899,8 +902,8 @@ Codes: `invalid_request`, `unsupported_kind` (`sshTerminal`, `diff`,
 `capturedPanel` or any other kind), `invalid_url`, `invalid_profile`, `tab_not_found`, `source_pane_not_found`,
 `source_pane_not_in_tab` (the pane exists in another tab), `invalid_layout`
 (the tab has no layout row, it does not decode or validate, or it does not
-hold the source pane), `invalid_location`, `cwd_unavailable`. Each refusal
-writes nothing.
+hold the source pane), `invalid_location`, `cwd_unavailable`, `folder_missing`.
+Each refusal writes nothing.
 
 ##### `browser.set_url`
 
@@ -1050,7 +1053,11 @@ connection generation). Each refusal writes nothing.
 Adds an `sshTerminal` pane for a saved SSH profile and starts its connection on
 the owner, so the owner app and a viewer take the same path. `placement` is as
 for `pane.create`. `expectedRevision`, when present and not 0, is the profile
-revision the user saw; omitted or 0 means the current revision.
+revision the user saw; omitted or 0 means the current revision. `cwd` is the
+remote folder the session starts in. It follows the remote file rules of
+`pane.create` (`invalid_location` otherwise). The server does not look for it:
+when it is gone the session starts in home and the pane says so. A reconnect
+starts in home.
 
 - The profile is read in the creating transaction. Its row holds the
   `launchIdentity` (`kind`, `profileID`, `profileRevision` and a `snapshot` of
@@ -1080,7 +1087,7 @@ Codes: the `pane.create` codes for the tab, source and placement
 `source_pane_not_in_tab`, `invalid_layout`), `profile_not_found`,
 `invalid_profile` (the profile does not decode, or its address is empty, has
 boundary whitespace, starts with `-` or holds a NUL), `stale_revision`,
-`ssh_unavailable` (the server has no owner). Each refusal writes nothing.
+`invalid_location` (`cwd`), `ssh_unavailable` (the server has no owner). Each refusal writes nothing.
 
 ##### `ssh.reconnect`
 

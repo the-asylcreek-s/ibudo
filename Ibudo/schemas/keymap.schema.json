@@ -4784,6 +4784,9 @@
                           {
                             "additionalProperties" : false,
                             "properties" : {
+                              "cwd" : {
+                                "type" : "string"
+                              },
                               "expected_revision" : {
                                 "type" : "string"
                               },
@@ -5316,7 +5319,9 @@
                           {
                             "additionalProperties" : false,
                             "properties" : {
-
+                              "cwd" : {
+                                "type" : "string"
+                              }
                             },
                             "required" : [
 

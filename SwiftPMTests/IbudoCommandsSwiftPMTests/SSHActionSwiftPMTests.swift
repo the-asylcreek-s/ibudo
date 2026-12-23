@@ -105,7 +105,8 @@ struct SSHActionSwiftPMTests {
     let rows = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
       .rows(context: .empty)
 
-    #expect(Set(descriptor.payloadSchema.fields.keys) == ["profile_id", "expected_revision"])
+    #expect(Set(descriptor.payloadSchema.fields.keys) == ["profile_id", "expected_revision", "cwd"])
+    #expect(descriptor.payloadSchema.fields["cwd"]?.isRequired == false)
     #expect(descriptor.payloadSchema.fields["profile_id"]?.isRequired == true)
     #expect(descriptor.payloadSchema.fields["expected_revision"]?.isRequired == false)
     #expect(!rows.contains { $0.actionID == "ssh.connect_profile" })
@@ -129,7 +130,17 @@ struct SSHActionSwiftPMTests {
       #expect(result == .succeeded(receipt))
     }
 
-    #expect(recorder.calls == [Call(profileID: profileID, revision: nil), Call(profileID: profileID, revision: 7)])
+    _ = try await dispatcher.dispatchAsync(
+      ActionRequest(
+        id: "ssh.connect_profile",
+        payload: ["profile_id": .string(profileID.uuidString), "cwd": .string("/work/app")]),
+      context: ActionContextSnapshot())
+
+    #expect(
+      recorder.calls == [
+        Call(profileID: profileID, revision: nil), Call(profileID: profileID, revision: 7),
+        Call(profileID: profileID, revision: nil, cwd: "/work/app"),
+      ])
   }
 
   @Test @MainActor
@@ -174,6 +185,7 @@ struct SSHActionSwiftPMTests {
 private struct Call: Equatable {
   let profileID: UUID
   let revision: UInt64?
+  var cwd: String?
 }
 
 private final class SSHConnectRecorder: @unchecked Sendable {
@@ -187,10 +199,10 @@ private final class SSHConnectRecorder: @unchecked Sendable {
     set { lock.withLock { storedResult = newValue } }
   }
 
-  func connect(_ profileID: UUID, _ revision: UInt64?, _ context: ActionContextSnapshot) async
-    -> ActionDispatchResult
-  {
-    lock.withLock { stored.append(Call(profileID: profileID, revision: revision)) }
+  func connect(
+    _ profileID: UUID, _ revision: UInt64?, _ cwd: String?, _ context: ActionContextSnapshot
+  ) async -> ActionDispatchResult {
+    lock.withLock { stored.append(Call(profileID: profileID, revision: revision, cwd: cwd)) }
     return result
   }
 }

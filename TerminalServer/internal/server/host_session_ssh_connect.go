@@ -29,6 +29,8 @@ type sshConnectProfileArguments struct {
 	Placement        string `json:"placement"`
 	ProfileID        string `json:"profileID"`
 	ExpectedRevision uint64 `json:"expectedRevision"`
+	// CWD is the remote folder the session starts in.
+	CWD string `json:"cwd"`
 }
 
 // sshLaunchSnapshot mirrors SSHProfileLaunchSnapshot: the profile without its
@@ -54,6 +56,9 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 	args := decodeSessionRequest[sshConnectProfileArguments](bytes.NewReader(arguments))
 	if args == nil || hostapi.UUIDFieldProblem("profileID", args.ProfileID) != nil {
 		return nil, sessionRefusal("invalid_request")
+	}
+	if args.CWD != "" && !validRemotePath(args.CWD) {
+		return nil, sessionRefusal("invalid_location")
 	}
 	create := &paneCreateArguments{WorkspaceTabID: args.WorkspaceTabID, SourcePaneID: args.SourcePaneID, Placement: args.Placement, Kind: "sshTerminal"}
 	if err := create.checkPlacement(); err != nil {
@@ -117,6 +122,10 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 		// The reply stays a success even if no connection starts: a retry from the
 		// app would create a second pane.
 		h.startSSHConnectionLocked(profile, paneID, resource, nil)
+		// The launch takes owner.mu first, so it cannot have read the folder yet.
+		if connection := h.owner.sshConnectionForPaneLocked(paneID); connection != nil {
+			connection.startFolder = args.CWD
+		}
 	}
 	return effect, nil
 }

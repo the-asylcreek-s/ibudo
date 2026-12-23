@@ -56,7 +56,8 @@ func dispatchGitPanelActionIfAsync(
 ) -> ActionDispatchResult? {
   let isGitAction = request.id.rawValue.hasPrefix("git.")
   let isGitHubAction = request.id.rawValue.hasPrefix("github.")
-  guard isGitAction || isGitHubAction,
+  // A branch in another worktree opens by connecting there, which only the async path can do.
+  guard isGitAction || isGitHubAction || request.id == "ssh.connect_profile",
     runtime.actionDispatcher.requiresAsyncDispatch(request)
   else {
     return nil
@@ -99,7 +100,8 @@ func dispatchGitPanelActionIfAsync(
       guard isCurrent() else { return }
       if let result {
         switch request.id.rawValue {
-        case "git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff":
+        case "git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff",
+          "ssh.connect_profile":
           GestureFailurePresenter.report(result)
         default: break
         }

@@ -99,4 +99,20 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(stream.tab("tab-a")?.paneContents.map(\.id).contains(created), true)
     XCTAssertTrue(stream.holdsFocus(created))
   }
+
+  func testViewerTerminalInAFolderSendsTheFolderToTheOwner() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let channel = RecordingCommandChannel.attach(
+      to: try XCTUnwrap(stream.graph.sessionWriter.sessionCommands))
+    channel.createdPaneID = try StreamFixtures.split(stream.peer, tab: "tab-a").rawValue
+    let request = ActionRequest(
+      id: "terminal.new_pane", payload: ["cwd": .string("/work/app feature")])
+
+    let creating = Task { @MainActor in try await stream.graph.dispatchAsync(request) }
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(channel.sent.first?.arguments["cwd"], "/work/app feature")
+    try await stream.sendPeerChange()
+    XCTAssertSuccess(try await creating.value)
+  }
 }
