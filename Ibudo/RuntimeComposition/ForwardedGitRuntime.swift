@@ -172,6 +172,8 @@ final class ForwardedGitRuntime {
     persistence = graph.sessionPersistenceCoordinator
     self.trace = trace
     server = ServerGitService(client: graph.serviceClient)
+    store.imagePreviews = graph.imagePreviews
+    store.panelMemory = graph.gitPanelMemory
     if graph.handshake.info.methods.contains("ssh.git.capabilities") {
       let ssh = graph.managedSSHService
       terminalRegistry.bindManagedSSHGitTransport { resource, sessionID, receipt in

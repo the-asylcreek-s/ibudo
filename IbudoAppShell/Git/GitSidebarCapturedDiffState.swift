@@ -185,9 +185,10 @@ extension GitPanelChangeRow {
 }
 
 extension GitSidebarDiffProvider {
-  /// A provider for a read-only scope: no staging, reverting, conflicts or working-tree image reads.
+  /// A provider for a read-only scope: no staging, reverting or conflicts.
   /// Context reads the scope's source again for one file. Comments anchor to the scope's document.
-  func readOnly(source: CapturedDiffSource, direct: Bool, document: DiffDocument?) -> GitSidebarDiffProvider {
+  func readOnly(source: CapturedDiffSource, direct: Bool, document: DiffDocument?,
+    includesWorkingTree: Bool = false) -> GitSidebarDiffProvider {
     var provider = self
     provider.applyHunk = nil
     provider.revert = nil
@@ -202,7 +203,12 @@ extension GitSidebarDiffProvider {
         return try await read(context, source, direct, visible, lines)
       }
     }
-    provider.imageData = nil
+    provider.images = nil
+    if let images, let document, let read = capturedImage {
+      provider.images = GitImagePreviewSource(scope: document.sourceKey, cache: images.cache) { context, file, known in
+        try await read(context, file, includesWorkingTree, known)
+      }
+    }
     let comments = capturedCommentSession
     provider.commentSession = { context, file, lines in
       document.flatMap { comments(context, source, $0, file, lines) }

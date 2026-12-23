@@ -31,6 +31,9 @@ struct GitPanelNativeDiffList: View {
 
   private var isActive: Bool { model.selectedTab == .diff }
 
+  /// Nil until the repository's file list arrives; rows restored before that would match no file.
+  private var listedContext: GitFocusedRepoContext? { context?.snapshot == nil ? nil : context }
+
   private var rows: [GitPanelChangeRow] {
     let paths = Set(context?.snapshot?.workingTree.changedFiles.filter(GitSidebarDiffState.includes).map(\.path) ?? [])
     return model.sections.flatMap(\.rows).filter { paths.contains($0.path) }.sorted { $0.path < $1.path }
@@ -83,18 +86,18 @@ struct GitPanelNativeDiffList: View {
       }
       .onGeometryChange(for: Bool.self) { $0.size.width >= Self.fileTreeMinimumWidth } action: { fitsFileTree = $0 }
     }
-    .task(id: LoadIdentity(revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil,
+    .task(id: LoadIdentity(revision: isActive ? listedContext.map(GitSidebarDiffRevision.init) : nil,
       contentVersion: isActive ? context?.contentChanges?.version : nil, isActive: isActive)) {
       guard isActive else { return }
-      await preview.reload(context: context, provider: provider,
+      await preview.reload(context: listedContext, provider: provider,
         selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : nil,
         restoredExpansion: model.expandedNodeIDs)
       guard !Task.isCancelled else { return }
       await preview.prepare(paths: displayedRows.map(\.path), provider: provider)
     }
     .onChange(of: preview.expanded) { _, expanded in
-      // Without a context (resolving, refresh failed) `reload` clears `expanded`; keep the stored set.
-      guard context != nil else { return }
+      // Without a file list (resolving, refresh failed) `reload` clears `expanded`; keep the stored set.
+      guard listedContext != nil else { return }
       updateInteraction(.setExpandedNodeIDs(expanded))
     }
     .onChange(of: displayedRows.map(\.path)) { selectDisplayedFile() }
@@ -361,8 +364,8 @@ struct GitPanelNativeDiffList: View {
 
   @ViewBuilder
   private func laneContent(_ file: DiffFile, row: GitPanelChangeRow, width: CGFloat) -> some View {
-    if file.isBinaryImage, provider.imageData != nil, let context {
-      GitSidebarImagePreview(file: file, lane: file.lane ?? .unstaged, context: context, provider: provider, width: width)
+    if file.isBinaryImage, let images = provider.images, let context {
+      GitSidebarImagePreview(file: file, context: context, source: images, width: width, isActive: isActive)
     } else if file.hasBinaryContent {
       // The Changes pane can't show non-image binaries either, so there is no full diff to open.
       diffMessage(GitSidebarDiffFallback.binaryMessage)

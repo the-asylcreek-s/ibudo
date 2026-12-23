@@ -409,6 +409,36 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(model.commitDraft, "")
   }
 
+  func testACommitThatFinishesOnAClosedModelClearsTheMessageItsReplacementShows() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let staged = snapshot(
+      repoRoot: canonicalPath(repo),
+      files: [GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)])
+    let refresher = RecordingGitRefreshService(snapshots: [staged])
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path, gitRepositoryRefresh: { await refresher.refresh($0) })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let store = runtime.gitFocusedRepoRuntimeStore
+    let closed = try focusedGitModel(in: runtime)
+    closed.updateCommitDraft("message")
+    guard
+      case .started(let mutation) = closed.mutationCoordinator.prepareCommit(
+        context: closed.state.resolvedContext, message: closed.commitDraft)
+    else { return XCTFail("Commit should start") }
+
+    // Leaving another Mac's workspace closes its models; coming back makes new ones.
+    closed.close()
+    store.models.removeAll()
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let replacement = try focusedGitModel(in: runtime)
+    XCTAssertFalse(replacement === closed)
+    XCTAssertEqual(replacement.commitDraft, "message")
+
+    closed.clearSubmittedCommitDraft(mutation)
+    XCTAssertEqual(replacement.commitDraft, "")
+  }
+
   func testMutationFailureShowsSanitizedDetailOnlyInline() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

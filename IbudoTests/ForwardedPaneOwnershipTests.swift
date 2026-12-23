@@ -46,6 +46,8 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     await replacementOwner.addNotification("first", terminal: pane.rawValue)
     await replacementOwner.addNotification("while-offline", terminal: pane.rawValue)
     let replacement = try makeGraph(await load(replacementOwner), replacing: graph)
+    XCTAssertTrue(replacement.imagePreviews === graph.imagePreviews)
+    XCTAssertTrue(replacement.gitPanelMemory === graph.gitPanelMemory)
     defer { replacement.retire() }
     replacement.isDisplayed = true
     let replacementSurface = try XCTUnwrap(replacement.selectedSurface())

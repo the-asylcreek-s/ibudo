@@ -58,16 +58,20 @@ extension GitFocusedRepoRuntimeStore {
       guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
       return result
     }
-    provider.imageData = { [weak self] context, path, lane in
+    provider.images = GitImagePreviewSource(
+      scope: CapturedDiffSource.uncommittedDocumentSourceKey, cache: imagePreviews
+    ) { [weak self] context, file, known in
+      guard let self, let path = RepositoryRelativePath(rawValue: file.displayPath) else { throw CancellationError() }
+      let request = self.sidebarRequest(context)
+      return try await self.sidebarImage(context) {
+        try await $0.read(request, path: path, lane: file.lane ?? .unstaged, known: known)
+      }
+    }
+    provider.capturedImage = { [weak self] context, file, includesWorkingTree, known in
       guard let self else { throw CancellationError() }
-      let bundle = try self.sidebarBundle(context)
-      do {
-        let data = try await bundle.imagePreview.read(self.sidebarRequest(context), path: path, lane: lane)
-        guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
-        return data
-      } catch {
-        guard (try? self.sidebarBundle(context)) === bundle else { throw CancellationError() }
-        throw error
+      return try await self.sidebarImage(context) {
+        try await $0.readCaptured(file, includesWorkingTree: includesWorkingTree,
+          repositoryID: context.repositoryID, requestID: GitRequestID(UUID().uuidString), known: known)
       }
     }
     provider.commentSession = { [weak self] context, file, lines in
@@ -93,6 +97,20 @@ extension GitFocusedRepoRuntimeStore {
       try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
     }
     return provider
+  }
+
+  /// A read that failed because the repository moved on is cancelled, so the view keeps its image.
+  private func sidebarImage(_ context: GitFocusedRepoContext,
+    read: (GitImagePreviewReader) async throws -> GitImagePreviewRead) async throws -> GitImagePreviewRead {
+    let bundle = try sidebarBundle(context)
+    do {
+      let result = try await read(bundle.imagePreview)
+      guard try sidebarBundle(context) === bundle else { throw CancellationError() }
+      return result
+    } catch {
+      guard (try? sidebarBundle(context)) === bundle else { throw CancellationError() }
+      throw error
+    }
   }
 
   private func performSidebarFileAction(_ context: GitFocusedRepoContext,

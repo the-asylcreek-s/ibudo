@@ -52,21 +52,6 @@ extension DiffPaneRuntimeModel {
         guard let self, self.matchesNativeContext(captured, identity: identity) else { throw CancellationError() }
         return try await self.nativeFile(identity, path: path, lane: lane, contextLines: count)
       }
-      provider.imageData = { [weak self] captured, path, lane in
-        guard let self, self.matchesNativeContext(captured, identity: identity), self.ownsPresentation(identity: identity) else {
-          throw CancellationError()
-        }
-        let bundle = try await self.nativeBundle(identity)
-        do {
-          let data = try await bundle.imagePreview.read(self.nativeRequest(identity), path: path, lane: lane)
-          try self.validateNativeBundle(bundle, identity: identity)
-          return data
-        } catch {
-          // A read that failed because the pane moved on is cancelled, so the view keeps its image.
-          try self.validateNativeBundle(bundle, identity: identity)
-          throw error
-        }
-      }
       provider.applyHunk = { [weak self] captured, file, hunk, line in
         guard let self, self.matchesNativeContext(captured, identity: identity) else { return "The hunk selection changed. Refresh and try again." }
         return self.startNativeMutation(.hunk(file, hunk, anchorLine: line), identity: identity)
@@ -92,6 +77,14 @@ extension DiffPaneRuntimeModel {
         guard let self, self.matchesNativeContext(captured, identity: identity) else { throw CancellationError() }
         return try await self.nativeCapturedContextFile(identity, path: path, contextLines: count)
       }
+    }
+    // A refresh can keep the generation, but it ends reads that belong to the previous request.
+    provider.images = GitImagePreviewSource(
+      scope: lastSafeDocument?.sourceKey ?? "", revision: identity.requestID, contentChanges: contentChanges,
+      cache: conflictStore?.imagePreviews ?? GitImagePreviewCache()
+    ) { [weak self] captured, file, known in
+      guard let self, self.matchesNativeContext(captured, identity: identity) else { throw CancellationError() }
+      return try await self.nativeImage(identity, file: file, known: known)
     }
     provider.syntaxHighlight = { source, language in
       try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
@@ -205,6 +198,29 @@ extension DiffPaneRuntimeModel {
     let result = try await bundle.workingTreeDiff.acquireFile(request, path: path, lane: lane)
     try validateNativeBundle(bundle, identity: identity)
     return result
+  }
+
+  private func nativeImage(_ identity: DiffRendererIdentity, file: DiffFile,
+    known: GitImageVersion?) async throws -> GitImagePreviewRead {
+    let bundle = try await nativeBundle(identity)
+    do {
+      let result: GitImagePreviewRead
+      if isWorkingTreeSource {
+        guard let path = RepositoryRelativePath(rawValue: file.displayPath) else { throw CancellationError() }
+        result = try await bundle.imagePreview.read(
+          nativeRequest(identity), path: path, lane: file.lane ?? .unstaged, known: known)
+      } else {
+        result = try await bundle.imagePreview.readCaptured(
+          file, includesWorkingTree: branchResolution?.includesWorkingTree == true,
+          repositoryID: capturedRepositoryID, requestID: GitRequestID(identity.requestID), known: known)
+      }
+      try validateNativeBundle(bundle, identity: identity)
+      return result
+    } catch {
+      // A read that failed because the pane moved on is cancelled, so the view keeps its image.
+      try validateNativeBundle(bundle, identity: identity)
+      throw error
+    }
   }
 
   /// Reads one file of a commit, stash or branch source again with `contextLines` of context.

@@ -29,8 +29,8 @@ public struct GitSidebarDiffProvider: Sendable {
   public var statistics: @MainActor @Sendable (GitFocusedRepoContext) async throws -> [String: DiffStats]
   public var file: @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile
 
-  /// Bytes of the lane's version of a changed file, used to preview binary images.
-  public var imageData: (@MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> Data)?
+  /// Previews changed binary images; nil shows the binary message.
+  public var images: GitImagePreviewSource?
 
   public var contextFile: (@MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity, Int) async throws -> DiffFile)?
 
@@ -58,6 +58,9 @@ public struct GitSidebarDiffProvider: Sendable {
   /// Reads one file of a read-only scope that was listed without content, keeping the file's identity.
   public var capturedFile: (@MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, Bool, DiffFile)
     async throws -> DiffFile)?
+  /// Reads a read-only scope's image. The flag says the scope includes the working tree.
+  public var capturedImage: (@MainActor @Sendable (GitFocusedRepoContext, DiffFile, Bool, GitImageVersion?)
+    async throws -> GitImagePreviewRead)?
   /// Comments on a read-only scope's file, anchored to that scope's document.
   public var capturedCommentSession: @MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, DiffDocument, DiffFile, Int)
     -> GitSidebarCommentSession? = { _, _, _, _, _ in nil }

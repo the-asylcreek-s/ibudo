@@ -367,7 +367,7 @@ final class NativeDiffPaneState: ObservableObject {
       let sources = resolveCommentSources(support, identity: identity)
       var provider = GitSidebarDiffProvider.unavailable
       // Keeps an image on screen through a refresh; a stale read is cancelled, not failed.
-      provider.imageData = support.provider.imageData
+      provider.images = support.provider.images
       provider.commentSession = { _, file, contextLines in
         guard let source = sources[file.fileID] else { return nil }
         let document = source.document

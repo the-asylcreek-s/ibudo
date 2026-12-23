@@ -25,7 +25,7 @@ extension GitFocusedRepoRuntimeModel {
 extension GitFocusedRepoRuntimeStore {
   /// The sidebar's scope for a tab. It belongs to the repository it was chosen in.
   func sidebarDiffScope(for tabID: WorkspaceTabID) -> CapturedDiffSource {
-    guard let selection = sidebarDiffScopes[tabID],
+    guard let selection = panelMemory.tabs[tabID]?.diffScope,
       selection.repositoryID == models[tabID]?.state.resolvedContext?.repositoryID
     else { return .uncommitted }
     return selection.source
@@ -36,16 +36,17 @@ extension GitFocusedRepoRuntimeStore {
       let repositoryID = model.state.resolvedContext?.repositoryID
     else { return }
     if case .stash = source { return }
-    sidebarDiffScopes[tabID] = source == .uncommitted ? nil : (repositoryID, source)
+    model.memory.diffScope = source == .uncommitted ? nil : (repositoryID, source)
     model.panelPresentationRevision += 1
   }
 
-  /// Retargeting to another repository returns the sidebar to Uncommitted.
+  /// Retargeting to another repository returns the sidebar to Uncommitted. A repository that has
+  /// not resolved yet is not another one.
   func resetSidebarDiffScopeIfRetargeted(_ tabID: WorkspaceTabID) {
-    guard let selection = sidebarDiffScopes[tabID],
-      selection.repositoryID != models[tabID]?.state.resolvedContext?.repositoryID
+    guard let model = models[tabID], let selection = model.memory.diffScope,
+      let repositoryID = model.state.resolvedContext?.repositoryID, selection.repositoryID != repositoryID
     else { return }
-    sidebarDiffScopes[tabID] = nil
+    model.memory.diffScope = nil
   }
 
   /// Reads a read-only source for the sidebar through the tab's current execution bundle.

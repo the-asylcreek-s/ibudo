@@ -221,6 +221,7 @@ extension DiffPaneRuntimeModel {
       hydratedContext[next.displayPath] = acquisition.contextLines
     }
     guard owns(generation: request.generation, requestID: request.requestID) else { return }
+    contentChanges.record(refresh.changedPaths)
     let files = metadata.document.files.map { hydrated[$0.fileID] ?? $0 }
     let rail = updatedFileRail(
       metadata.document.fileRail, files: files, paths: Set(hydrated.values.map(\.displayPath)))

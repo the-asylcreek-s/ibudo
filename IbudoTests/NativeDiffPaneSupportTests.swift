@@ -35,6 +35,73 @@ final class NativeDiffPaneSupportTests: XCTestCase {
     XCTAssertNotNil(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID)
   }
 
+  func testCapturedImagesComeFromTheStashAndFromTheWorkingTree() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.close() }
+    let image = fixture.root.appendingPathComponent("image.png")
+    let stashed = Data([0x89, 0x50, 0x4E, 0x47, 0, 1])
+    let onDisk = Data([0x89, 0x50, 0x4E, 0x47, 0, 2])
+    try stashed.write(to: image)
+    _ = try fixture.git(["stash", "push", "--include-untracked"])
+    _ = try fixture.git(["branch", "base"])
+    try onDisk.write(to: image)
+    let stash = try GitObjectID(
+      fixture.git(["rev-parse", "stash@{0}"]).trimmingCharacters(in: .whitespacesAndNewlines))
+
+    let sources: [(CapturedDiffSource, Data)] = [
+      (.stash(ref: "stash@{0}", objectID: stash), stashed),
+      (.branch(GitBranchScopeRefs(base: nil, against: "refs/heads/base")), onDisk),
+    ]
+    for (source, expected) in sources {
+      let model = fixture.capturedModel(source)
+      defer { model.cancel() }
+      model.load()
+      try await fixture.wait { model.presentationState == .ready }
+      let identity = try XCTUnwrap(model.presentedCapturedProjectionIdentity)
+      let support = try XCTUnwrap(model.nativeSupport(identity: identity) { _, _, _ in nil })
+      let file = try XCTUnwrap(model.lastSafeDocument?.files.first { $0.displayPath == "image.png" })
+      guard case .loaded(let data, _) = try await XCTUnwrap(support.provider.images).read(support.context, file, nil)
+      else { return XCTFail("No image for \(source)") }
+      XCTAssertEqual(data, expected)
+    }
+  }
+
+  func testAutomaticRefreshChecksImagesAgain() async throws {
+    let fixture = try await Fixture(useNativeSession: true)
+    defer { fixture.close() }
+    let session = try XCTUnwrap(fixture.nativeHarness?.session)
+    // The same size, so status and the diff look the same after the edit.
+    let before = Data([0x89, 0x50, 0x4E, 0x47, 0, 1])
+    let after = Data([0x89, 0x50, 0x4E, 0x47, 0, 2])
+    let tracked = fixture.root.appendingPathComponent("tracked.png")
+    let untracked = fixture.root.appendingPathComponent("untracked.png")
+    try Data([0x89, 0x50, 0x4E, 0x47, 0, 0]).write(to: tracked)
+    _ = try fixture.git(["add", "tracked.png"])
+    _ = try fixture.git(["commit", "-qm", "image"])
+    try before.write(to: tracked)
+    try before.write(to: untracked)
+    try await fixture.automaticRefresh()
+    try await fixture.finishNativeDelivery()
+
+    // Syntax colours follow the context's changes, and a poll must not re-read every text file.
+    XCTAssertNil(session.state.support?.context.contentChanges)
+    func versions() throws -> [Int] {
+      let images = try XCTUnwrap(session.state.support?.provider.images)
+      return try [tracked, untracked].map {
+        try XCTUnwrap(images.contentChanges).lastChange(of: $0.lastPathComponent)
+      }
+    }
+    for (index, url) in [tracked, untracked].enumerated() {
+      let old = try versions()
+      try after.write(to: url)
+      try await fixture.automaticRefresh(changedPaths: .paths([url.lastPathComponent]))
+      try await fixture.finishNativeDelivery()
+      let new = try versions()
+      XCTAssertGreaterThan(new[index], old[index], url.lastPathComponent)
+      XCTAssertEqual(new[1 - index], old[1 - index], "The other image did not change")
+    }
+  }
+
   func testBulkActionsFollowTheWorkingTreeAndStageEverything() async throws {
     let fixture = try await Fixture()
     defer { fixture.close() }
@@ -806,11 +873,31 @@ final class NativeDiffPaneSupportTests: XCTestCase {
       try await wait { self.model.presentationState == .ready }
     }
 
-    func automaticRefresh() async throws {
+    /// A read-only Diff pane on the same repository.
+    func capturedModel(_ source: CapturedDiffSource) -> DiffPaneRuntimeModel {
+      let bundle = bundle
+      return DiffPaneRuntimeModel(paneContentID: "captured",
+        capturedContext: DiffPaneContext(repoRoot: root.path, repositoryID: bundle.repositoryID,
+          sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "terminal",
+          capturedSource: source),
+        handle: DiffRendererRuntimeHandle(paneID: "captured", sessionFactory: DiffPaneRuntimeSessionFactory()),
+        dependencies: DiffPaneRuntimeDependencies(
+          resolveNativeExecution: { bundle },
+          refreshStatus: { _, _ in throw GitWorkingTreeDiffError.commandFailed },
+          acquireDiff: { _ in throw GitWorkingTreeDiffError.commandFailed },
+          acquireCapturedDiff: { try await bundle.capturedDiff.acquire($0) },
+          resolveCurrentStashEntry: { _, objectID, _ in
+            guard case .stash(let ref, _) = source else { return nil }
+            return GitStashEntry(ref: ref, index: 0, objectID: objectID, subject: "", branchName: nil, createdAt: nil)
+          },
+          mutateFile: { _, _, _ in throw GitWorkingTreeDiffError.commandFailed }))
+    }
+
+    func automaticRefresh(changedPaths: GitChangedPaths = .all) async throws {
       let outcome = await bundle.refresh.refresh(repoRoot: root.path, slices: [.workingTree])
       if let error = outcome.error { throw error }
       let status = try XCTUnwrap(outcome.snapshot)
-      model.enqueueAutomaticRefresh(status: status, executionReceipt: nil)
+      model.enqueueAutomaticRefresh(status: status, executionReceipt: nil, changedPaths: changedPaths)
       await model.automaticRefreshTask?.value
     }
 

@@ -88,6 +88,23 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
       "A failed refresh must not overwrite the stored expansion with an empty set")
   }
 
+  /// Another Mac's repository resolves before its file list arrives.
+  func testExpansionIsRestoredOnceTheFileListArrives() async throws {
+    let state = GitSidebarDiffState()
+    let host = mount(view(state, root: "/other", stored: nil))
+    try await waitUntil { self.recorder.reloads.last == "/other|/other" }
+    state.toggle("b", fileCount: 2, provider: provider)
+    try await waitUntil { self.recorder.expansions.last == ["b"] }
+    let written = recorder.expansions.count
+
+    host.rootView = view(state, root: "/repo", stored: ["a"], hasFileList: false)
+    try await waitUntil { state.expanded.isEmpty }
+    host.rootView = view(state, root: "/repo", stored: ["a"])
+    try await waitUntil { state.expanded == ["a"] }
+    XCTAssertFalse(recorder.expansions.dropFirst(written).contains([]),
+      "Waiting for the file list must not overwrite the stored expansion")
+  }
+
   /// A refresh keeps the context generation; only the content change log tells the list to re-read.
   func testSameGenerationRefreshWithBumpedLogReadsTheExpandedFileAgain() async throws {
     let state = GitSidebarDiffState()
@@ -115,8 +132,8 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
   }
 
   private func view(_ state: GitSidebarDiffState, root: String, cwd: String? = nil, stored: Set<String>?,
-    refreshFailed: Bool = false, log: GitContentChangeLog? = nil) -> GitPanelNativeDiffList {
-    var context = context(root: root, cwd: cwd ?? root)
+    refreshFailed: Bool = false, hasFileList: Bool = true, log: GitContentChangeLog? = nil) -> GitPanelNativeDiffList {
+    var context = context(root: root, cwd: cwd ?? root, hasFileList: hasFileList)
     context.contentChanges = log
     let model = GitPanelModel(
       state: refreshFailed ? .refreshFailed(context: context, reason: .refreshFailed) : .resolved(context),
@@ -128,7 +145,7 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
       updateInteraction: { recorder.interactions.append($0) })
   }
 
-  private func context(root: String, cwd: String) -> GitFocusedRepoContext {
+  private func context(root: String, cwd: String, hasFileList: Bool) -> GitFocusedRepoContext {
     let repositoryID = GitRepositoryID(root: root)
     let files = ["a", "b"].map {
       GitChangedFile(path: $0, status: .modified, unstagedState: .modified, bucket: .unstaged)
@@ -140,7 +157,7 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
     return GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab",
       sourcePaneContentID: "pane", sourcePaneTitle: "Terminal", sourcePaneIndex: 0, localCWD: cwd,
       cwdSource: .shellReported, repositoryID: repositoryID, repoRoot: root, pathKind: .directory,
-      snapshot: snapshot, resolvedAt: Date(timeIntervalSince1970: 1), requestID: GitRequestID("request"),
+      snapshot: hasFileList ? snapshot : nil, resolvedAt: Date(timeIntervalSince1970: 1), requestID: GitRequestID("request"),
       contextGeneration: 1)
   }
 

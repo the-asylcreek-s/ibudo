@@ -51,6 +51,47 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, terminalID)
   }
 
+  func testImagePreviewsOutliveAWorkspaceSwitch() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let graph = try fixture.activateRemote()
+    let previews = try XCTUnwrap(graph.git).store.imagePreviews
+
+    fixture.servers.activateLocal()
+    XCTAssertNil(graph.git)
+    _ = try fixture.activateRemote()
+    XCTAssertTrue(try XCTUnwrap(graph.git).store.imagePreviews === previews)
+  }
+
+  func testThePanelComesBackAsItWasAfterAWorkspaceSwitch() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let tabID = WorkspaceTabID("tab-a")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    func model() -> GitFocusedRepoRuntimeModel? { graph.git?.store.model(for: tabID) }
+    try await waitUntil { model()?.state.resolvedContext?.repoRoot == "/repo" }
+    let scope = CapturedDiffSource.branch(GitBranchScopeRefs(base: nil, against: "refs/heads/main"))
+    let before = try XCTUnwrap(model())
+    before.setExpandedPanelNodeIDs(["owner.txt"])
+    before.selectPanelPath("owner.txt")
+    before.setPanelScrollAnchor("owner.txt")
+    before.updateCommitDraft("half a message")
+    graph.git?.store.selectSidebarDiffScope(scope, context: graph.actionContext())
+    before.selectPanelTab(.history)
+
+    fixture.servers.activateLocal()
+    XCTAssertNil(graph.git)
+    _ = try fixture.activateRemote()
+    try await waitUntil { model()?.state.resolvedContext?.repoRoot == "/repo" }
+    let after = try XCTUnwrap(model())
+    XCTAssertFalse(after === before)
+    XCTAssertEqual(after.expandedPanelNodeIDs, ["owner.txt"])
+    XCTAssertEqual(after.selectedPanelPath, "owner.txt")
+    XCTAssertEqual(after.panelScrollAnchor, "owner.txt")
+    XCTAssertEqual(after.commitDraft, "half a message")
+    XCTAssertEqual(after.selectedPanelTab, .history)
+    XCTAssertEqual(graph.git?.store.sidebarDiffScope(for: tabID), scope)
+  }
+
   func testForwardedSidebarTogglesReachTheObservableProjection() async throws {
     let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
     let graph = try fixture.activateRemote()

@@ -1,46 +1,51 @@
-import AppKit
 import IbudoCore
-import ImageIO
 import SwiftUI
 
-enum GitImageThumbnail {
-  /// Decodes at most `maxPixelSize` on the longest side so large images stay cheap to hold.
-  static func decode(_ data: Data, maxPixelSize: Int) -> CGImage? {
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-    return CGImageSourceCreateThumbnailAtIndex(
-      source, 0,
-      [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-        kCGImageSourceShouldCacheImmediately: true,
-      ] as CFDictionary)
-  }
-}
-
-/// Shows the lane's version of a changed binary image in place of a text diff.
+/// Shows the diff's version of a changed binary image in place of a text diff. An image opened before
+/// appears from the cache at once and is read again only when its version changed.
 struct GitSidebarImagePreview: View {
   let file: DiffFile
-  let lane: DiffLaneIdentity
   let context: GitFocusedRepoContext
-  let provider: GitSidebarDiffProvider
+  let source: GitImagePreviewSource
   let width: CGFloat
   var maxHeight: CGFloat = 320
-  var maxPixelSize = 1_024
-  @State private var image: CGImage?
-  @State private var failed = false
+  var isActive = true
+  @State private var loaded: Loaded?
+  @State private var isOnScreen = true
+  /// The content version a running read started from. A newer one waits for it to finish: a host
+  /// that polls names every file each time, which would restart a slow read forever.
+  @State private var readingVersion: Int?
+
+  private struct Loaded {
+    let key: GitImagePreviewCache.Key
+    /// Nil when there is nothing to show.
+    let image: GitPreviewImage?
+  }
+
+  private var key: GitImagePreviewCache.Key { source.key(for: file, in: context) }
+
+  private var contentVersion: Int? {
+    (source.contentChanges ?? context.contentChanges)?.lastChange(of: file.displayPath)
+  }
+
+  private var shown: Loaded? {
+    if let loaded, loaded.key == key { return loaded }
+    return source.cache[key].map { Loaded(key: key, image: $0) }
+  }
 
   var body: some View {
     Group {
-      if let image {
-        let size = displaySize(image, width: width - 24)
-        Image(decorative: image, scale: 1)
-          .resizable().interpolation(.high)
+      if let image = shown?.image {
+        let size = displaySize(image.frame, width: width - 24)
+        picture(image)
           .frame(width: size.width, height: size.height)
           .background(AppChromeStyle.selectedTabFill)
           .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+          .accessibilityElement()
+          .accessibilityAddTraits(.isImage)
           .accessibilityLabel("Image preview of \(file.displayPath)")
-      } else if failed {
+          .onScrollVisibilityChange(threshold: 0.01) { isOnScreen = $0 }
+      } else if shown != nil {
         Text(GitSidebarDiffFallback.binaryMessage)
           .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(AppChromeStyle.secondaryText)
           .frame(maxWidth: .infinity, alignment: .leading).padding(12)
@@ -52,29 +57,45 @@ struct GitSidebarImagePreview: View {
         }.padding(12)
       }
     }
-    .task(id: LoadKey(file: file, lane: lane, revision: GitSidebarDiffRevision(context),
-      contentVersion: context.contentChanges?.lastChange(of: file.displayPath))) { await load() }
+    .task(id: LoadKey(file: file, scope: source.scope, sourceRevision: source.revision,
+      revision: GitSidebarDiffRevision(context),
+      contentVersion: readingVersion ?? contentVersion)) { await load() }
+  }
+
+  @ViewBuilder
+  private func picture(_ image: GitPreviewImage) -> some View {
+    if let animation = image.animation {
+      AnimatedImageView(data: animation, firstFrame: image.frame, isActive: isActive && isOnScreen)
+    } else {
+      Image(decorative: image.frame, scale: 1).resizable().interpolation(.high)
+    }
   }
 
   private func load() async {
-    guard let read = provider.imageData, let path = RepositoryRelativePath(rawValue: file.displayPath) else {
-      failed = true
-      return
-    }
+    let key = key
+    readingVersion = contentVersion
+    // A cancelled read leaves the version to the one that replaced it.
+    defer { if !Task.isCancelled { readingVersion = nil } }
     // A refresh keeps the previous image on screen until the new one decodes.
+    let previous = shown?.image
     do {
-      let data = try await read(context, path, lane)
-      let pixelSize = maxPixelSize
-      let decoded = await Task.detached(priority: .userInitiated) {
-        GitImageThumbnail.decode(data, maxPixelSize: pixelSize)
-      }.value
+      let image: GitPreviewImage?
+      switch try await source.read(context, file, previous?.version) {
+      case .unchanged:
+        image = previous
+      case .unavailable:
+        image = nil
+      case .loaded(let data, let version):
+        image = await Task.detached(priority: .userInitiated) {
+          GitPreviewImage.decode(data, version: version)
+        }.value
+      }
       guard !Task.isCancelled else { return }
-      image = decoded
-      failed = decoded == nil
+      source.cache[key] = image
+      loaded = Loaded(key: key, image: image)
     } catch {
       guard !Task.isCancelled, !(error is CancellationError) else { return }
-      image = nil
-      failed = true
+      loaded = Loaded(key: key, image: previous)
     }
   }
 
@@ -86,7 +107,8 @@ struct GitSidebarImagePreview: View {
 
   private struct LoadKey: Equatable {
     let file: DiffFile
-    let lane: DiffLaneIdentity
+    let scope: String
+    let sourceRevision: String
     let revision: GitSidebarDiffRevision
     let contentVersion: Int?
   }
