@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"ibudo-remote/sshclient"
@@ -139,8 +143,9 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 	}
 }
 
-// heldReads completes the first window of chunk reads highest offset first, so a copy finishes
-// only if they run concurrently and their data is appended by offset.
+// heldReads completes the first full window of chunk reads highest offset first, so a copy
+// finishes only if they run concurrently and their data is appended by offset. The window opens
+// after the first chunk.
 type heldReads struct {
 	sshFileRequester
 	arrived atomic.Int32
@@ -153,10 +158,10 @@ func (h *heldReads) Request(ctx context.Context, channel sshclient.Channel, payl
 		Offset   int64 `json:"offset"`
 		MaxBytes int   `json:"max_bytes"`
 	}
-	if json.Unmarshal(payload, &request) != nil || request.MaxBytes != sshCopyReadSize || request.Offset >= sshCopyReadWindow*sshCopyReadSize {
+	if json.Unmarshal(payload, &request) != nil || request.MaxBytes != sshCopyReadSize || request.Offset == 0 || request.Offset > sshCopyReadWindow*sshCopyReadSize {
 		return frame, err
 	}
-	index := request.Offset / sshCopyReadSize
+	index := request.Offset/sshCopyReadSize - 1
 	if h.arrived.Add(1) == sshCopyReadWindow {
 		close(h.turns[sshCopyReadWindow-1])
 	}
@@ -169,6 +174,67 @@ func (h *heldReads) Request(ctx context.Context, channel sshclient.Channel, payl
 		defer close(h.turns[index-1])
 	}
 	return frame, err
+}
+
+// acceptingUpload answers an upload's header and then takes every byte.
+type acceptingUpload struct{ io.Reader }
+
+func (acceptingUpload) Write(data []byte) (int, error) { return len(data), nil }
+func (acceptingUpload) Close() error                   { return nil }
+
+func TestEightSSHCopiesShareASlowLinkWithoutTimingOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const size = 10 * sshCopyReadSize
+		var mu sync.Mutex
+		free := time.Now()
+		// One link carries every read in turn, a chunk every 1.5 s: about 60 KB/s as base64.
+		link := sshCopyTestReader(func(ctx context.Context, _ sshclient.Channel, payload []byte) (sshclient.Frame, error) {
+			var request struct {
+				Offset   int64 `json:"offset"`
+				MaxBytes int   `json:"max_bytes"`
+			}
+			if err := json.Unmarshal(payload, &request); err != nil {
+				return sshclient.Frame{}, err
+			}
+			mu.Lock()
+			if now := time.Now(); free.Before(now) {
+				free = now
+			}
+			free = free.Add(1500 * time.Millisecond)
+			wait := time.Until(free)
+			mu.Unlock()
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return sshclient.Frame{}, ctx.Err()
+			}
+			reply, err := json.Marshal(sshCopyRead{Kind: "file", Size: size, Offset: request.Offset, Encoding: "base64", Data: make([]byte, request.MaxBytes), Revision: "revision"})
+			return sshclient.Frame{MessageKind: "response", Payload: reply}, err
+		})
+		var copies sync.WaitGroup
+		for range 8 {
+			copies.Go(func() {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				expected := int64(size)
+				upload, err := sshclient.NewUpload(acceptingUpload{strings.NewReader(`{"type":"ready","operationID":"11111111-2222-3333-4444-555555555555","bytes":0}` + "\n")}, sshclient.UploadHeader{OperationID: "11111111-2222-3333-4444-555555555555", Destination: "/tmp", Basename: "source", ExpectedSize: &expected, CollisionPolicy: "keepBoth"})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				j := &sshUploadJob{copy: true, status: sshUploadStatus{State: "receiving", ExpectedSize: size}, upload: upload, cancel: cancel, started: make(chan struct{})}
+				close(j.started)
+				j.idle = time.AfterFunc(30*time.Second, cancel)
+				defer j.idle.Stop()
+				// Ending at the final probe is enough: every chunk has arrived by then.
+				j.runCopy(ctx, link, "/source", "revision", size, func(context.Context) error { return errSSHCopySourceChanged })
+				if j.status.Received != size {
+					t.Errorf("copy stopped early: %+v", j.status)
+				}
+			})
+		}
+		copies.Wait()
+	})
 }
 
 type sshCopyTestReader func(context.Context, sshclient.Channel, []byte) (sshclient.Frame, error)

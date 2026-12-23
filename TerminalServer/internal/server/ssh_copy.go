@@ -19,6 +19,8 @@ const (
 	sshCopyReadSize = 64 << 10
 	// A destination runs up to 8 copies, so 4 reads each fills the transport's 32 request slots.
 	sshCopyReadWindow = 4
+	// A slower read means the link is full; reading ahead would queue chunks past their timeout.
+	sshCopyQuickRead = 2 * time.Second
 )
 
 var errSSHCopySourceChanged = &sshclient.UploadError{Code: "source_changed"}
@@ -26,6 +28,7 @@ var errSSHCopySameFile = &sshclient.UploadError{Code: "same_file"}
 
 type sshCopyChunk struct {
 	read sshCopyRead
+	took time.Duration
 	err  error
 }
 type sshTransferSession struct {
@@ -217,13 +220,15 @@ func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester,
 	// Reads run ahead of the append that consumes them, in offset order.
 	var window []chan sshCopyChunk
 	var offset, requested int64
+	ahead := 1
 	for offset < size {
-		for len(window) < sshCopyReadWindow && requested < size {
+		for len(window) < ahead && requested < size {
 			next := make(chan sshCopyChunk, 1)
 			count := min(sshCopyReadSize, size-requested)
 			go func(offset int64) {
+				started := time.Now()
 				read, err := readSSHCopyFile(readCtx, reader, sourcePath, revision, offset, int(count))
-				next <- sshCopyChunk{read, err}
+				next <- sshCopyChunk{read, time.Since(started), err}
 			}(requested)
 			window = append(window, next)
 			requested += count
@@ -231,6 +236,10 @@ func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester,
 		chunk := <-window[0]
 		window = window[1:]
 		read, err := chunk.read, chunk.err
+		ahead = 1
+		if chunk.took < sshCopyQuickRead {
+			ahead = sshCopyReadWindow
+		}
 		if err != nil {
 			fail(err)
 			return
