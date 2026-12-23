@@ -136,6 +136,8 @@ extension ServerGitService {
           ? scope == nil || ServerGitOperationScope.stopsWhenCancelled
           : !Self.isConnectionLoss(error)
         if stop {
+          // A start still on its way can arrive after the cancel. Without the lease it is refused.
+          await scope?.end()
           let service = self
           _ = await Task.detached {
             try? await service.execute(

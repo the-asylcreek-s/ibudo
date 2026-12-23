@@ -392,6 +392,11 @@ func TestHostGitReleaseLetsRunningCommandFinish(t *testing.T) {
 	if _, code := gitCall(g, "git.lease.acquire", Request{Owner: "next-viewer", OperationID: "next", Repository: repo.Token, Root: repo.Root}); code != "busy" {
 		t.Fatalf("released while its command runs: %q", code)
 	}
+	late := r
+	late.ID = "late"
+	if _, code := gitCall(g, "git.command.start", late); code != "lease_lost" {
+		t.Fatalf("start after release: %q", code)
+	}
 	if err := os.WriteFile(finish, nil, 0600); err != nil {
 		t.Fatal(err)
 	}

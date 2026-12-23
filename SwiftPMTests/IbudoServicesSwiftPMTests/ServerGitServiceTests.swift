@@ -111,6 +111,8 @@ final class ServerGitServiceTests: XCTestCase {
       _ = await change.result
       let counts = await transport.counts()
       XCTAssertEqual(counts.cancels, hasCancelAction ? 1 : 0)
+      // Otherwise a start that arrives after the cancel would still run.
+      XCTAssertEqual(counts.releasesBeforeCancel, hasCancelAction ? 1 : 0)
       XCTAssertEqual(counts.releases, 1)
     }
   }
@@ -410,6 +412,7 @@ actor GitServerStub: ServerServiceTransport {
     var acks = 0
     var acquires = 0
     var releases = 0
+    var releasesBeforeCancel = 0
     var leases: [String] = []
     var watchScopes: [String?] = []
     var chunks: [Int] = []
@@ -532,7 +535,9 @@ actor GitServerStub: ServerServiceTransport {
       }
     case "git.command.page": result = ["data": Data("output".utf8).base64EncodedString()]
     case "git.command.ack": count.acks += 1
-    case "git.command.cancel": count.cancels += 1
+    case "git.command.cancel":
+      count.cancels += 1
+      count.releasesBeforeCancel = count.releases
     default: throw ServerServiceError.unsupported
     }
     var reply: [String: Any] = [
