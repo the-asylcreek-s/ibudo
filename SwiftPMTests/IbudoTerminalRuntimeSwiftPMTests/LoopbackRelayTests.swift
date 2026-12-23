@@ -298,6 +298,50 @@ struct LoopbackRelayTests {
     }
   }
 
+  @Test func aPageKeepsItsPortWhenAScanChangesItsAnswer() throws {
+    let relay = LoopbackRelay { _ in throw Refused() }
+    defer { relay.close() }
+    func local(_ host: String, _ port: UInt16) throws -> UInt16 {
+      try relay.localPort(for: .loopback(host: host, port: port))
+    }
+    // One server becomes two.
+    for host in ["127.0.0.1", "localhost", "::1"] {
+      let port = try Self.freePort()
+      #expect(try local(host, port) == port)
+      relay.learnPorts(from: Self.split(port), sshPaneID: nil)
+      #expect(try local(host, port) == port)
+      relay.learnPorts(from: LocalPortSnapshot(status: .empty), sshPaneID: nil)
+    }
+    // Two servers become one.
+    for host in ["127.0.0.1", "localhost", "::1"] {
+      let port = try Self.freePort()
+      relay.learnPorts(from: Self.split(port), sshPaneID: nil)
+      #expect(try local(host, port) == port)
+      relay.learnPorts(from: LocalPortSnapshot(status: .empty), sshPaneID: nil)
+      for spelling in [host, "localhost", "127.0.0.1", "::1"] {
+        #expect(try local(spelling, port) == port)
+      }
+    }
+  }
+
+  @Test func aConnectionThatWaitedForTheScanDialsTheServerItFound() async throws {
+    let (dialed, continuation) = AsyncStream.makeStream(of: RelayTarget.self)
+    let relay = LoopbackRelay { target in
+      continuation.yield(target)
+      return try Self.echoStream(target)
+    }
+    defer { relay.close() }
+    let port = try Self.freePort()
+    let hold = relay.holdConnections(sshPaneID: nil, limit: .seconds(30))
+    let client = try Self.connect(
+      to: try relay.localPort(for: .loopback(host: "127.0.0.1", port: port)))
+    defer { Darwin.close(client) }
+    relay.learnPorts(from: Self.split(port), sshPaneID: nil)
+    hold.cancel()
+    var targets = dialed.makeAsyncIterator()
+    #expect(await targets.next() == .loopback(host: "127.0.0.1", port: port))
+  }
+
   @Test func loopbackAddressesEachOpenTheirOwnHost() throws {
     let port = try Self.freePort()
     let recorder = HostRecorder()
@@ -320,16 +364,14 @@ struct LoopbackRelayTests {
     #expect(recorder.hosts == ["127.0.0.1", "::1"])
   }
 
-  @Test func localhostAndAnAddressStayApartWhenTwoServersShareThePort() throws {
+  @Test func onlyIPv6StaysApartWhenTwoServersShareThePort() throws {
     let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
     defer { relay.close() }
-    let (shared, named) = (try Self.freePort(), try Self.freePort())
-    relay.learnPorts(from: Self.split(shared, named), sshPaneID: nil)
-    let exact = try relay.localPort(for: .loopback(host: "127.0.0.1", port: shared))
-    #expect(try relay.localPort(for: .loopback(host: "localhost", port: shared)) != exact)
-
-    let wide = try relay.localPort(for: .loopback(host: "localhost", port: named))
-    #expect(try relay.localPort(for: .loopback(host: "127.0.0.1", port: named)) != wide)
+    let port = try Self.freePort()
+    relay.learnPorts(from: Self.split(port), sshPaneID: nil)
+    #expect(try relay.localPort(for: .loopback(host: "127.0.0.1", port: port)) == port)
+    #expect(try relay.localPort(for: Self.forward(port)) == port)
+    #expect(try relay.localPort(for: .loopback(host: "::1", port: port)) != port)
   }
 
   @Test func ipv6RelaysMapBackToTheirAddress() throws {
@@ -405,7 +447,7 @@ struct LoopbackRelayTests {
         == (try Self.url("http://[::1]:\(port)/")))
   }
 
-  @Test func localhostTakesOverAForwardAndDialsEitherAddress() async throws {
+  @Test func localhostTakesOverAForwardToTheOtherServer() async throws {
     let (dialed, continuation) = AsyncStream.makeStream(of: RelayTarget.self)
     let relay = LoopbackRelay { target in
       continuation.yield(target)
@@ -426,7 +468,7 @@ struct LoopbackRelayTests {
     defer { Darwin.close(late) }
     var targets = dialed.makeAsyncIterator()
     #expect(await targets.next() == ipv6)
-    #expect(await targets.next() == Self.forward(port))
+    #expect(await targets.next() == .loopback(host: "127.0.0.1", port: port))
     // The connection already open goes on.
     #expect(Darwin.write(early, "y", 1) == 1)
     #expect(Self.readAll(early) == 1)

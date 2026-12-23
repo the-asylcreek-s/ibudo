@@ -75,8 +75,8 @@ public final class LoopbackRelay: @unchecked Sendable {
   private var connections: [ObjectIdentifier: Connection] = [:]
   /// New connections on a route (an SSH pane, or nil) wait for its task to end.
   private var holds: [String?: Task<Void, Never>] = [:]
-  /// Ports that two servers share, by route, as the last scan found them. Every other port has one
-  /// listener for all spellings of the loopback address.
+  /// Ports that two servers share, by route, as the last scan found them. Only there does `::1` need
+  /// a listener besides the one for `localhost` and `127.0.0.1`.
   private var splitPorts: [String?: Set<UInt16>] = [:]
   private var closed = false
 
@@ -92,8 +92,15 @@ public final class LoopbackRelay: @unchecked Sendable {
   }
 
   /// The caller holds `lock`.
-  private func served(_ target: RelayTarget) -> RelayTarget {
-    splitPorts[target.sshPaneID]?.contains(target.port) == true ? target : target.onLocalhost
+  private func isSplit(_ target: RelayTarget) -> Bool {
+    splitPorts[target.sshPaneID]?.contains(target.port) == true
+  }
+
+  /// The address to dial for a listener. An SSH host resolves `localhost` itself, often to `::1`
+  /// first, so it is not used where another server answers there. The caller holds `lock`.
+  private func dialed(_ target: RelayTarget) -> RelayTarget {
+    guard isSplit(target) else { return target.on(host: "localhost") }
+    return target.host == "::1" ? target : target.on(host: "127.0.0.1")
   }
 
   /// The local port that reaches `asked`. It is the owner's port when this Mac leaves it free.
@@ -101,11 +108,11 @@ public final class LoopbackRelay: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     guard !closed else { throw LoopbackRelayError.closed }
-    let target = served(asked)
-    if let existing = listeners[target] ?? takeOverForward(forLocalhost: target) {
+    let target = asked.host == "::1" ? asked : asked.on(host: "localhost")
+    if let existing = listeners[target] ?? sharedListener(for: target) {
       existing.isForward = false
       // A forward opened for `[::1]` names no URL until someone asks for that address.
-      if target.host == "::1" {
+      if existing.target.host == "::1" {
         ownerTargets[SparePort(local: existing.port, sshPaneID: target.sshPaneID)] = target
       }
       return existing.port
@@ -131,7 +138,9 @@ public final class LoopbackRelay: @unchecked Sendable {
   /// Forwards `targets` for one route, each on its own port number only, and closes the route's
   /// other forwards. Returns the ports this Mac cannot give.
   public func setForwards(_ targets: [RelayTarget], sshPaneID: String?) -> [UInt16] {
-    let targets = lock.withLock { targets.map(served) }
+    let targets = lock.withLock {
+      targets.map { $0.host == "::1" && isSplit($0) ? $0 : $0.on(host: "localhost") }
+    }
     let wanted = Set(targets)
     stopListeners(
       lock.withLock { removeForwards { $0.sshPaneID == sshPaneID && !wanted.contains($0) } })
@@ -186,17 +195,19 @@ public final class LoopbackRelay: @unchecked Sendable {
     return hold
   }
 
-  /// `localhost` takes over a forward to one address, and from then on reaches whichever address
-  /// answers on the host. An address someone asked for keeps its listener. The caller holds `lock`.
-  private func takeOverForward(forLocalhost target: RelayTarget) -> Listener? {
-    guard target.host == "localhost",
-      let (exact, listener) = listeners.first(where: {
-        $0.value.isForward && $0.key.sshPaneID == target.sshPaneID && $0.key.port == target.port
-      })
+  /// The listener on the port's own number that the other spelling opened, when one server answers
+  /// both. `localhost` also takes over a forward to `::1`. The caller holds `lock`.
+  private func sharedListener(for target: RelayTarget) -> Listener? {
+    let other = target.on(host: target.host == "::1" ? "localhost" : "::1")
+    guard let listener = listeners[other], listener.port == target.port,
+      !isSplit(target) || (listener.isForward && other.host == "::1")
     else { return nil }
-    listeners[exact] = nil
-    listeners[target] = listener
-    listener.target = target
+    if other.host == "::1" {
+      listeners[other] = nil
+      listeners[target] = listener
+      listener.target = target
+      ownerTargets[SparePort(local: listener.port, sshPaneID: target.sshPaneID)] = nil
+    }
     return listener
   }
 
@@ -429,7 +440,8 @@ public final class LoopbackRelay: @unchecked Sendable {
         await hold?.value
         // Its listener may have closed while it waited.
         try Task.checkCancellation()
-        stream = try await open(target)
+        // The scan it waited for can tell two servers apart.
+        stream = try await open(lock.withLock { dialed(listener.target) })
       } catch ServerServiceError.remote(let code, _) {
         let message = Self.failureMessage(code: code, port: target.port)
         let thread = Thread { [self] in

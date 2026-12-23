@@ -50,9 +50,11 @@ final class LocalPortURLPolicySwiftPMTests: XCTestCase {
   }
 
   func testSplitPortsAreThoseTwoServersShareAcrossAddresses() {
-    func listener(_ port: Int, _ pid: Int, _ addresses: String...) -> LocalPortListener {
+    func listener(_ port: Int, _ pid: Int, _ addresses: String..., command: String? = nil)
+      -> LocalPortListener
+    {
       LocalPortListener(
-        port: port, pid: pid,
+        port: port, pid: pid, command: command,
         endpoints: addresses.map { LocalPortEndpoint(address: $0, ipv6: $0.contains(":")) })
     }
     XCTAssertEqual(
@@ -62,6 +64,9 @@ final class LocalPortURLPolicySwiftPMTests: XCTestCase {
         listener(4000, 3, "127.0.0.1", "::1"), listener(5000, 4, "*"), listener(5000, 5, "*"),
         // Another server on the network address only.
         listener(6000, 6, "127.0.0.1"), listener(6000, 7, "192.168.1.4"),
+        // Docker runs one proxy per address family for a published port.
+        listener(7000, 8, "0.0.0.0", command: "docker-proxy"),
+        listener(7000, 9, "::", command: "docker-proxy"),
       ]), [3000])
   }
 

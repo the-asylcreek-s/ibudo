@@ -2,8 +2,8 @@ import Foundation
 
 /// Where a relay connection ends up (the owner Mac or an SSH pane's host).
 public enum RelayTarget: Hashable, Sendable {
-  /// `127.0.0.1` and `::1` keep their host, because two servers can share a port across them.
-  /// `localhost` and the wildcards share the host `localhost`.
+  /// `127.0.0.1` and `::1` keep their host, because two servers can share a port across them. The
+  /// wildcards become `localhost`.
   case loopback(host: String, port: UInt16)
   case ssh(paneID: String, host: String, port: UInt16)
 
@@ -40,11 +40,11 @@ public enum RelayTarget: Hashable, Sendable {
     }
   }
 
-  /// The same port under the host `localhost`, which reaches whichever address answers.
-  public var onLocalhost: RelayTarget {
+  /// The same port under another loopback host.
+  public func on(host: String) -> RelayTarget {
     switch self {
-    case .loopback(_, let port): .loopback(host: "localhost", port: port)
-    case .ssh(let paneID, _, let port): .ssh(paneID: paneID, host: "localhost", port: port)
+    case .loopback(_, let port): .loopback(host: host, port: port)
+    case .ssh(let paneID, _, let port): .ssh(paneID: paneID, host: host, port: port)
     }
   }
 
