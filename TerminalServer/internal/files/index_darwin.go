@@ -19,7 +19,7 @@ const (
 	// each time another follows within indexBackoffMax of the last, up to that.
 	indexBackoffMin = time.Second
 	indexBackoffMax = 30 * time.Second
-	// indexCheckEvery is how often a quiet index looks for a change to the global excludes file.
+	// indexCheckEvery is how often a quiet index looks for a change to an exclude file.
 	indexCheckEvery = 30 * time.Second
 )
 
@@ -407,8 +407,8 @@ func (r *IndexRegistry) follow(ctx context.Context, entry *indexEntry, stream *i
 		if entry.index.RefillNeeded() {
 			return // deletions made room for what the record cap turned away
 		}
-		// The global excludes file lives outside the root, so no event reports it.
-		if entry.index.GlobalExcludesChanged() {
+		// An exclude file outside the root has no events.
+		if entry.index.ExcludeFilesChanged() {
 			return
 		}
 		select {

@@ -644,13 +644,13 @@ func TestIndexGlobalExcludesChangeIsDetectedAndRebuilt(t *testing.T) {
 	f.write("a.tmp", "x")
 	f.write("a.txt", "x")
 	f.build()
-	if f.index.GlobalExcludesChanged() {
+	if f.index.ExcludeFilesChanged() {
 		t.Fatal("nothing changed yet")
 	}
 	if err := os.WriteFile(f.options.GlobalExcludes, []byte("*.tmp\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !f.index.GlobalExcludesChanged() {
+	if !f.index.ExcludeFilesChanged() {
 		t.Fatal("the global excludes file changed")
 	}
 	replica := &indexReplica{}
@@ -658,7 +658,7 @@ func TestIndexGlobalExcludesChangeIsDetectedAndRebuilt(t *testing.T) {
 	if err := f.index.Rebuild(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if f.index.GlobalExcludesChanged() {
+	if f.index.ExcludeFilesChanged() {
 		t.Fatal("the rebuild read the new file")
 	}
 	f.assertConverged(replica)
@@ -1104,5 +1104,108 @@ func TestIndexDirectoryHookRunsBeforeEachListing(t *testing.T) {
 	slices.Sort(heard)
 	if want := []string{"a/c", "a/c/d"}; !slices.Equal(heard, want) {
 		t.Fatalf("after a new directory: heard %q, want %q", heard, want)
+	}
+}
+
+// Git reads info/exclude from the common git directory: a linked worktree shares the main
+// checkout's, and a submodule has its own. Both have a .git file, not a directory.
+func TestIndexReadsExcludesBehindADotGitFile(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &indexFixture{t: t, root: base, options: IndexOptions{GlobalExcludes: filepath.Join(base, "none")}}
+	for _, repository := range []string{"main", "library"} {
+		f.mkdir(repository)
+		runGit(t, filepath.Join(base, repository), "init", "-q", "-b", "main")
+		runGit(t, filepath.Join(base, repository), "commit", "-q", "--allow-empty", "-m", "init")
+	}
+	main := filepath.Join(base, "main")
+	runGit(t, main, "-c", "protocol.file.allow=always", "submodule", "add", "-q", filepath.Join(base, "library"), "sub")
+	runGit(t, main, "worktree", "add", "-q", filepath.Join(base, "wt"))
+	runGit(t, main, "worktree", "add", "-q", "--relative-paths", filepath.Join(base, "relative"))
+	f.write("main/.git/info/exclude", "shared.local\n")
+	f.write("main/.git/modules/sub/info/exclude", "sub.local\n")
+	for _, name := range []string{"wt/shared.local", "wt/nested/shared.local", "relative/shared.local", "main/sub/sub.local", "main/sub/shared.local"} {
+		f.write(name, "x")
+	}
+
+	listed := func(root string) []string {
+		index := (&indexFixture{t: t, root: filepath.Join(base, root), options: f.options}).build()
+		var files []string
+		for _, record := range index.Snapshot().Records {
+			if strings.HasSuffix(record.Path, ".local") {
+				files = append(files, record.Path)
+			}
+		}
+		slices.Sort(files)
+		return files
+	}
+	for root, want := range map[string][]string{
+		"wt":        nil,
+		"wt/nested": nil,
+		"relative":  nil,
+		"main/sub":  {"shared.local"},
+		// A submodule met during the scan of its superproject keeps its own excludes.
+		"main": {"sub/shared.local"},
+	} {
+		if got := listed(root); !slices.Equal(got, want) {
+			t.Errorf("%s lists %v, want %v", root, got, want)
+		}
+	}
+}
+
+func TestIndexIgnoresABrokenDotGitFile(t *testing.T) {
+	t.Parallel()
+	for name, content := range map[string]string{
+		"missing directory": "gitdir: /nonexistent/ibudo\n",
+		"no prefix":         "not a git file\n",
+		"no path":           "gitdir: \n",
+		"huge":              "gitdir: " + strings.Repeat("a/", 1<<20),
+		"nul":               "gitdir: \x00\n",
+	} {
+		f := newIndexFixture(t, IndexOptions{})
+		f.write(".git", content)
+		f.write("info/exclude", "kept.txt\n")
+		f.write("kept.txt", "x")
+		f.build()
+		if _, ok := recordMap(f.index.Snapshot().Records)["kept.txt"]; !ok {
+			t.Errorf("%s: kept.txt is hidden", name)
+		}
+	}
+}
+
+// A linked worktree's exclude file is outside its root, so no event reports a change to it.
+func TestIndexLinkedWorktreeExcludeChangeIsDetected(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, worktree := filepath.Join(base, "main"), filepath.Join(base, "wt")
+	if err := os.Mkdir(main, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, main, "init", "-q", "-b", "main")
+	runGit(t, main, "commit", "-q", "--allow-empty", "-m", "init")
+	runGit(t, main, "worktree", "add", "-q", worktree)
+	f := &indexFixture{t: t, root: worktree, options: IndexOptions{GlobalExcludes: filepath.Join(base, "none")}}
+	f.write("a.tmp", "x")
+	f.build()
+	if f.index.ExcludeFilesChanged() {
+		t.Fatal("nothing changed yet")
+	}
+	if err := os.WriteFile(filepath.Join(main, ".git", "info", "exclude"), []byte("*.tmp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !f.index.ExcludeFilesChanged() {
+		t.Fatal("the shared exclude file changed")
+	}
+	if err := f.index.Rebuild(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := recordMap(f.index.Snapshot().Records)["a.tmp"]; ok || f.index.ExcludeFilesChanged() {
+		t.Fatal("the rebuild read the new file")
 	}
 }

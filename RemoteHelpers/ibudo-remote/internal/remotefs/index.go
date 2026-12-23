@@ -41,7 +41,7 @@ type Index struct {
 	depth   int
 	elapsed time.Duration
 	global  *ignoreSet
-	stamp   fileStamp
+	stamps  excludeStamps
 	seq     uint64
 	floor   uint64 // the highest sequence number the ring dropped
 	ring    []indexBatch
@@ -152,6 +152,9 @@ type indexBatch struct {
 	removes []string
 }
 
+// excludeStamps are the states of the two exclude files a change to which may arrive with no event.
+type excludeStamps struct{ global, repository fileStamp }
+
 type fileStamp struct {
 	exists bool
 	size   int64
@@ -200,7 +203,7 @@ func (ix *Index) SetDirectoryHook(hook func(rel string)) { ix.directoryHook = ho
 func (ix *Index) Build(ctx context.Context) error {
 	ix.writer.Lock()
 	defer ix.writer.Unlock()
-	global, stamp := ix.loadGlobal()
+	global, stamps := ix.loadExcludes()
 	result, err := ix.scan(ctx, "", ix.limits.Records, global)
 	if err != nil {
 		return err
@@ -208,7 +211,7 @@ func (ix *Index) Build(ctx context.Context) error {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	ix.top = result.top
-	ix.global, ix.stamp = global, stamp
+	ix.global, ix.stamps = global, stamps
 	ix.count = result.count
 	ix.limited, ix.skipped, ix.depth, ix.elapsed = result.reasons, result.skipped, result.depth, result.elapsed
 	return nil
@@ -219,7 +222,7 @@ func (ix *Index) Build(ctx context.Context) error {
 func (ix *Index) Rebuild(ctx context.Context) error {
 	ix.writer.Lock()
 	defer ix.writer.Unlock()
-	global, stamp := ix.loadGlobal()
+	global, stamps := ix.loadExcludes()
 	result, err := ix.scan(ctx, "", ix.limits.Records, global)
 	if err != nil {
 		return err
@@ -228,24 +231,29 @@ func (ix *Index) Rebuild(ctx context.Context) error {
 	ix.mu.Lock()
 	ix.count += ix.diff(b, "", ix.top, result.top)
 	ix.top.scanned = result.top.scanned
-	ix.global, ix.stamp = global, stamp
+	ix.global, ix.stamps = global, stamps
 	ix.limited, ix.skipped, ix.depth, ix.elapsed = result.reasons, result.skipped, result.depth, result.elapsed
 	ix.mu.Unlock()
 	ix.publish(b)
 	return nil
 }
 
-// GlobalExcludesChanged reports whether the git global excludes file differs from the one the
-// scan read. No event reports it, because it lives outside the root.
-func (ix *Index) GlobalExcludesChanged() bool {
+// ExcludeFilesChanged reports whether the git global excludes file, or the info/exclude of the
+// root's repository, differs from the one the scan read. No event reports a file outside the root:
+// the global one, and the shared one of a linked worktree.
+func (ix *Index) ExcludeFilesChanged() bool {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	return statFile(ix.globalPath) != ix.stamp
+	return ix.excludeStamps() != ix.stamps
 }
 
-func (ix *Index) loadGlobal() (*ignoreSet, fileStamp) {
-	stamp := statFile(ix.globalPath)
-	return loadIgnoreSet(ix.globalPath), stamp
+func (ix *Index) excludeStamps() excludeStamps {
+	return excludeStamps{statFile(ix.globalPath), statFile(containingExcludeFile(ix.root))}
+}
+
+func (ix *Index) loadExcludes() (*ignoreSet, excludeStamps) {
+	stamps := ix.excludeStamps()
+	return loadIgnoreSet(ix.globalPath), stamps
 }
 
 func statFile(path string) fileStamp {
