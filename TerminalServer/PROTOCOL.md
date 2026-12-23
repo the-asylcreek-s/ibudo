@@ -157,10 +157,12 @@ detaches the viewer; it does not terminate the shell.
   the pane's live `sshConnected` connection, opens `ssh -W host:port` over its
   ControlMaster (at most 64 concurrent relays per connection). It does not wait
   to learn whether the SSH host opened the port: `ssh -W` is silent on success
-  and exits on refusal. If `ssh -W` ends by itself without sending a byte and
-  the client has sent some, the server writes an HTTP `502 Bad Gateway` reply
-  into the raw stream and ends it; a client that sent nothing just sees the
-  stream close. `AllowTcpForwarding no` and a closed port are not
+  and exits on refusal. If `ssh -W` ends by itself without sending a byte, the
+  server waits up to 1 second for the client's first byte. A client that has sent
+  some gets an HTTP `502 Bad Gateway` reply in the raw stream, which then ends; a
+  client that sent nothing just sees the stream close. Once `ssh -W` has ended and
+  its output is delivered, the server closes the stream if the client is still
+  there 5 seconds later. `AllowTcpForwarding no` and a closed port are not
   distinguishable.
   On success the server replies `{"type":"relay"}`; from then on both
   directions carry raw bytes with no framing, and the client sends nothing
