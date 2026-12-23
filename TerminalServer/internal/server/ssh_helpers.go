@@ -642,6 +642,29 @@ func (h *hostServices) executeSSHFilesIndex(ctx context.Context, method string, 
 	return sshFilesReply(frame)
 }
 
+// executeSSHPortsScan lists the TCP ports a connection's host listens on, through its helper.
+func (h *hostServices) executeSSHPortsScan(ctx context.Context, payload json.RawMessage) (any, string) {
+	var request struct {
+		ConnectionID string `json:"connectionID"`
+		Generation   string `json:"generation"`
+		SessionID    string `json:"sessionID"`
+	}
+	if hostapi.Decode(payload, &request) != nil || request.ConnectionID == "" || request.Generation == "" || request.SessionID == "" {
+		return nil, "invalid_request"
+	}
+	// Longer than the helper's own scan deadline, so its answer arrives first.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	frame, code := h.sshFilesChannel(ctx, request.ConnectionID, request.Generation, request.SessionID, []byte(`{"method":"ports.scan"}`))
+	if code == "cancelled" && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		code = "timeout"
+	}
+	if code != "" {
+		return nil, code
+	}
+	return sshFilesReply(frame)
+}
+
 // sshFilesReply is a helper reply passed on as it is, or its error code if it is one the client knows.
 func sshFilesReply(frame sshclient.Frame) (any, string) {
 	if frame.MessageKind != "error" {

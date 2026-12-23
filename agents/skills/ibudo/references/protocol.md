@@ -60,7 +60,7 @@ Request (single request per connection; server replies once and closes):
 
 - Discovery & sync: `server.info`, `changes.wait` (`{"after":<rev>}`), `servers.list`
 - Files & uploads: `files.{list,stat,read,search,page,watch}`, `files.upload.{destination,begin,append,commit,status,cancel,release}`, `files.paste.{begin,finish}`
-- Ports & activity: `ports.scan`, `activity.{history,get,health}`
+- Ports & activity: `ports.scan`, `ssh.ports.scan` (`{connectionID,generation,sessionID}`), `activity.{history,get,health}`
 - Terminal notifications: the server records OSC 9/777 notifications as `terminal.notification` events with `attentionState` `unread` or `cleared`, shared by every app viewing the pane. Filter with `activity.history` `{"limit":5,"filter":{"eventType":"terminal.notification"}}`. Mark them read with `activity.acknowledge_terminal_notifications` `{"paneID":"<pane-uuid>","throughID":"<notification event id>"}` (clears that event and older unread ones on the pane). An app that shows the pane focused clears new notifications on arrival.
 - Program status (OSC 7501): the server answers `OSC 7501 ; ?` and keeps each pane's records in memory. They appear as `programStatus` `{"<paneID>":[{"id","state","kind","progress","app","title","message","updatedAt"}]}` in session reads, `session.snapshot` and `session.metadata`. A new shell prompt or the program's exit drops `idle`, `working` and `blocked`; `done` and `error` stay until `terminal.acknowledge_program_status` `{"panes":[{"paneID":"<pane-uuid>","throughUpdatedAt":<ms>}]}` removes them.
 - Ordinary terminal tools: `tools.read` (`{"terminalID":"..."}`), `tools.action`. Both apps read nvim/tmux registrations for ordinary terminals from here, whichever Mac created the shell.

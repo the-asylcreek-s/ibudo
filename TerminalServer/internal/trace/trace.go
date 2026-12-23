@@ -151,7 +151,7 @@ func (t *Trace) ServiceFailure(request hostapi.Request, code string, elapsed tim
 		"git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch",
 		"ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
 		"ssh.tools.read", "ssh.tools.action", "ssh.files.request", "tools.read", "tools.action", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",
-		"ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh", "ssh.files.index.changes", "ssh.files.watch",
+		"ssh.files.index.open", "ssh.files.index.page", "ssh.files.index.refresh", "ssh.files.index.changes", "ssh.files.watch", "ssh.ports.scan",
 		"ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.git.watch",
 		"snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete",
 		"snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release",

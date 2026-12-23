@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"ibudo-remote/internal/protocol"
+	"ibudo-remote/portscan"
 )
 
 type filesystemResult struct{ frame protocol.Frame }
@@ -89,6 +90,28 @@ func serveFilesystem(reader *frameReaderTask, writer *outboundScheduler, state *
 		}
 	}
 	return nil
+}
+
+// withPortScan answers ports.scan, which is not a filesystem request, on the transport that runs
+// requests off the control loop and can cancel them.
+func withPortScan(files func(context.Context, []byte) ([]byte, string)) func(context.Context, []byte) ([]byte, string) {
+	return func(ctx context.Context, payload []byte) ([]byte, string) {
+		var request struct {
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(payload, &request) != nil || request.Method != "ports.scan" {
+			return files(ctx, payload)
+		}
+		result, err := portscan.Scan(ctx)
+		if err != nil {
+			return nil, portscan.Code(err)
+		}
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			return nil, "internal_error"
+		}
+		return encoded, ""
+	}
 }
 
 func filesystemResponse(request protocol.Frame, payload []byte, code string) protocol.Frame {

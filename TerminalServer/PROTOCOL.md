@@ -1886,6 +1886,12 @@ Replies carry at most 256 rows and 16 addresses per row; the rest are dropped. S
 5 s, and callers that overlap share one scan. Errors are `timeout`, `cancelled`, `too_large` and
 `internal_error`.
 
+`ssh.ports.scan` accepts `{connectionID,generation,sessionID}`, all required, and returns the same
+result for that SSH host, scanned by its remote helper. It only reads. A Linux host lists every
+user's listeners and names only the SSH user's own processes. The server waits 10 s for the
+helper. Errors add `invalid_request`, `unavailable`, `stale_generation`, `stale_session`,
+`helper_unavailable` and, for a helper that cannot scan, `unsupported_method`.
+
 `tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.
 The action uses the tool snapshot's address, registration ID, registration
 generation and capability ID. Supported methods are `tool.tmux.select`
