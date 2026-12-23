@@ -625,10 +625,6 @@ extension GitHubProductionWorkflowCoordinator {
         "No local branch at the pull request head"
       } else if let worktree = cleanup.headWorktreeName {
         "Checked out in \(worktree)"
-      } else if cleanup.pullRequestLocalHeadIsCurrent && cleanup.switchTargets.isEmpty,
-        let worktree = cleanup.baseWorktreeName
-      {
-        "Checked out here, and \(summary.baseRefName) is checked out in \(worktree)"
       } else if cleanup.pullRequestLocalHeadIsCurrent && cleanup.switchTargets.isEmpty {
         "Checked out here, with no branch to switch to"
       } else {
@@ -647,6 +643,8 @@ extension GitHubProductionWorkflowCoordinator {
         && cleanup.pullRequestLocalHeadIsCurrent,
       switchTargets: switchTargets, selectedSwitchTarget: selectedSwitchTarget,
       localDeletionNote: localDeletionNote,
+      switchNote: cleanupAllowed
+        ? cleanup.baseWorktreeName.map { "\(summary.baseRefName) is checked out in \($0)" } : nil,
       pullRequestNumber: summary.id.number,
       headShortSHA: String(summary.headObjectID.rawValue.prefix(7)),
       blockers: blockers)
