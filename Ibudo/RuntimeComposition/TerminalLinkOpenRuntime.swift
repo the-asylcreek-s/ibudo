@@ -10,9 +10,6 @@ struct TerminalLinkOpenRequest: Equatable, Sendable {
   let sourcePaneID: PaneContentID
   /// The clicked text as written.
   let text: String
-  /// The directory this Mac resolved for an SSH pane. Nil for a local pane and when unknown: the
-  /// server resolves a local pane's folder itself, and ignores one sent for it.
-  let cwd: String?
 }
 
 /// Opens a file path clicked in a terminal as a preview. The owner Mac and a viewer take the same
@@ -34,8 +31,6 @@ struct TerminalLinkOpener {
 
   let side: LinkTiming.Side
   let pane: @MainActor (PaneContentID) -> (tabID: WorkspaceTabID, kind: PaneKind)?
-  /// The directory of an SSH pane's shell. A local pane's folder is the server's to resolve.
-  let sshCWD: @MainActor (PaneContentID, WorkspaceTabID) -> String?
   /// Nil when the session stream is not available.
   let sender: @MainActor () -> Sender?
   let isPresent: @MainActor (PaneContentID, WorkspaceTabID) -> Bool
@@ -78,9 +73,7 @@ struct TerminalLinkOpener {
       GestureFailurePresenter.report("session_unavailable")
       return (true, false, "result=unavailable")
     }
-    let request = TerminalLinkOpenRequest(
-      tabID: source.tabID, sourcePaneID: paneID, text: text,
-      cwd: source.kind == .sshTerminal ? sshCWD(paneID, source.tabID) : nil)
+    let request = TerminalLinkOpenRequest(tabID: source.tabID, sourcePaneID: paneID, text: text)
     let sent = ContinuousClock.now
     LinkTiming.log("command_sent")
     let opened: LinkOpenResult
@@ -148,7 +141,7 @@ struct TerminalLinkOpener {
     return { request in
       try await commands.openLink(
         tabID: request.tabID.rawValue, sourcePaneID: request.sourcePaneID.rawValue,
-        text: request.text, cwd: request.cwd)
+        text: request.text)
     }
   }
 }
@@ -187,9 +180,6 @@ extension IbudoRuntime {
     let lookup = TerminalLinkOpener.store(workspaceStore)
     let opener = TerminalLinkOpener(
       side: .owner, pane: lookup.pane,
-      sshCWD: { [weak self] paneID, tabID in
-        self?.refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)?.remoteCWD
-      },
       sender: { [weak self] in
         TerminalLinkOpener.sender(
           for: self?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
@@ -234,12 +224,6 @@ extension ForwardedWorkspaceGraph {
     let lookup = TerminalLinkOpener.store(workspaceStore)
     let opener = TerminalLinkOpener(
       side: .viewer, pane: lookup.pane,
-      sshCWD: { [weak self] paneID, _ in
-        guard let registry = self?.terminalRuntimeRegistry else { return nil }
-        return Self.linkCWD(
-          tools: registry.remoteToolSnapshot(for: paneID), paneID: paneID,
-          shell: registry.sshTrustedRemoteCWD(for: paneID)?.path)
-      },
       sender: { [weak self] in TerminalLinkOpener.sender(for: self?.sessionWriter.sessionCommands) },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       previewPath: { paneID, tabID in
@@ -257,19 +241,6 @@ extension ForwardedWorkspaceGraph {
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
       self?.relayedTerminalLink(text, in: pane)
     }
-  }
-
-  /// The folder relative links resolve against: the nvim, then tmux, folder the tools report, else
-  /// the shell's, as the terminal context orders them.
-  nonisolated static func linkCWD(tools: RemoteToolProviderSnapshot?, paneID: PaneContentID, shell: String?)
-    -> String?
-  {
-    if let tools, tools.address.paneContentID == paneID.rawValue,
-      let cwd = tools.selectedResourceTool?.cwd
-    {
-      return cwd
-    }
-    return shell
   }
 
   /// The click keeps the focus while this graph is shown on the same workspace and tab and no

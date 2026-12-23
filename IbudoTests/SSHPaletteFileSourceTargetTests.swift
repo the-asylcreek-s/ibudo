@@ -84,21 +84,4 @@ final class SSHPaletteFileSourceTargetTests: XCTestCase {
   func testNoToolAndNoShellCWDHasNoTarget() {
     XCTAssertNil(SSHPaletteFileSource.target(from: context(), nvim: nil, tmux: nil))
   }
-
-  // Viewer link resolution orders folders the same way.
-  func testViewerLinkCWDPrefersTmuxOverShell() {
-    let tmux = registration(.tmux, cwd: "/srv/tmux")
-    XCTAssertEqual(
-      ForwardedWorkspaceGraph.linkCWD(tools: tmux.snapshot, paneID: paneID, shell: "/srv/shell"),
-      "/srv/tmux")
-  }
-
-  func testViewerLinkCWDFallsBackToShellForOtherPaneOrNoTools() {
-    let other = registration(.tmux, cwd: "/srv/tmux", pane: "pane-b")
-    XCTAssertEqual(
-      ForwardedWorkspaceGraph.linkCWD(tools: other.snapshot, paneID: paneID, shell: "/srv/shell"),
-      "/srv/shell")
-    XCTAssertEqual(
-      ForwardedWorkspaceGraph.linkCWD(tools: nil, paneID: paneID, shell: "/srv/shell"), "/srv/shell")
-  }
 }

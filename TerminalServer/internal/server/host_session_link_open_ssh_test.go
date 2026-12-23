@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"ibudo-remote/hosttools"
 	"ibudo-remote/sshclient"
 )
 
@@ -106,13 +107,11 @@ func TestSessionLinkOpenSSH(t *testing.T) {
 	f := newLinkFixture(t)
 	outsideReal := filepath.Join(f.outside, "real.txt")
 	for _, tc := range []struct {
-		name, text, cwd, helperCWD string // helperCWD "-" is none
-		code, line                 string
-		path, root                 string
+		name, text, helperCWD string // helperCWD "-" is none
+		code, line            string
+		path, root            string
 	}{
 		{name: "relative to the helper's directory", text: "sub/b.txt", path: filepath.Join(f.root, "sub/b.txt"), root: f.root},
-		{name: "relative to the app's directory", text: "b.txt", cwd: filepath.Join(f.root, "sub"),
-			path: filepath.Join(f.root, "sub/b.txt"), root: filepath.Join(f.root, "sub")},
 		{name: "link inside the root is rewritten to its target", text: "inside", path: filepath.Join(f.root, "a.txt"), root: f.root},
 		{name: "tilde", text: "~/a.txt", code: "link_unresolved"},
 		{name: "relative path with no directory", text: "a.txt", helperCWD: "-", code: "link_unresolved"},
@@ -129,7 +128,7 @@ func TestSessionLinkOpenSSH(t *testing.T) {
 			h, _ := sshLinkHost(t, helperCWD)
 			before, counter := sessionRead(t, h), h.sessionCounter
 			pinSessionIDs(t, h, "N1")
-			reply, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", tc.text, tc.cwd))
+			reply, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", tc.text))
 			if code != tc.code {
 				t.Fatalf("got %q, want %q", code, tc.code)
 			}
@@ -153,15 +152,36 @@ func TestSessionLinkOpenSSH(t *testing.T) {
 	}
 }
 
+// setSSHToolFolder gives the connection's helper a current tmux pane in cwd.
+func (c *sshConnection) setSSHToolFolder(cwd string) {
+	registration := hosttools.Registration{IsCurrent: true, CWD: &cwd, Address: hosttools.Address{ToolKind: "tmux"}}
+	c.helper.tools = &sshToolBridge{snapshot: &sshclient.ToolSnapshot{Registrations: []hosttools.Registration{registration}}}
+}
+
+func TestSessionLinkOpenSSHUsesTheToolFolder(t *testing.T) {
+	t.Parallel()
+	f := newLinkFixture(t)
+	h, connection := sshLinkHost(t, f.root)
+	connection.setSSHToolFolder(filepath.Join(f.root, "sub"))
+	pinSessionIDs(t, h, "N1")
+	if _, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "b.txt")); code != "" {
+		t.Fatal(code)
+	}
+	if path, _, _ := remotePreviewOf(t, h, "N1"); path != filepath.Join(f.root, "sub/b.txt") {
+		t.Fatalf("preview at %q", path)
+	}
+}
+
 // A shell that reports nothing is in front: its kernel directory beats both the
-// reported one and the one the app sends.
+// tool's folder and the reported one.
 func TestSessionLinkOpenSSHPrefersTheFallbackDirectory(t *testing.T) {
 	t.Parallel()
 	f := newLinkFixture(t)
 	h, connection := sshLinkHost(t, f.root)
+	connection.setSSHToolFolder(f.outside)
 	connection.setHelper(h.owner, func(helper *sshHelperSnapshot) { helper.FallbackCWD = filepath.Join(f.root, "sub") })
 	pinSessionIDs(t, h, "N1")
-	if _, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "b.txt", f.root)); code != "" {
+	if _, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "b.txt")); code != "" {
 		t.Fatal(code)
 	}
 	if path, _, _ := remotePreviewOf(t, h, "N1"); path != filepath.Join(f.root, "sub/b.txt") {
@@ -173,13 +193,13 @@ func TestSessionLinkOpenSSHReusesAnExistingPreview(t *testing.T) {
 	t.Parallel()
 	f := newLinkFixture(t)
 	h, _ := sshLinkHost(t, f.root)
-	first, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "a.txt", ""))
+	first, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "a.txt"))
 	if code != "" || first.Created["outcome"] != "created" {
 		t.Fatal(code, first)
 	}
 	counter, batches := h.sessionCounter, batchCount(t, h)
 	// A link to the same file lands on the same preview.
-	reused, code := runCommand(h, "c2", "link.open", linkArguments("t2", "ssh1", "inside:4", ""))
+	reused, code := runCommand(h, "c2", "link.open", linkArguments("t2", "ssh1", "inside:4"))
 	if code != "" || reused.Created["outcome"] != "reused" || reused.Created["paneID"] != first.Created["paneID"] || reused.Created["line"] != "4" {
 		t.Fatal(code, reused)
 	}
@@ -188,7 +208,7 @@ func TestSessionLinkOpenSSHReusesAnExistingPreview(t *testing.T) {
 	}
 	// The pane now launches another host: its earlier preview is not that file.
 	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, 'owner.example', 'other.example') WHERE id = 'ssh1'`)
-	if reply, code := runCommand(h, "c3", "link.open", linkArguments("t2", "ssh1", "a.txt", "")); code != "" || reply.Created["outcome"] != "created" {
+	if reply, code := runCommand(h, "c3", "link.open", linkArguments("t2", "ssh1", "a.txt")); code != "" || reply.Created["outcome"] != "created" {
 		t.Fatal(code, reply)
 	}
 }
@@ -197,7 +217,7 @@ func TestSessionLinkOpenSSHHelperStates(t *testing.T) {
 	f := newLinkFixture(t)
 	t.Run("pane without a connection", func(t *testing.T) {
 		h := paneCreateHost(t, true)
-		assertLinkRefused(t, h, linkArguments("t2", "ssh1", "a.txt", ""), "helper_unavailable")
+		assertLinkRefused(t, h, linkArguments("t2", "ssh1", "a.txt"), "helper_unavailable")
 	})
 	for _, tc := range []struct {
 		name   string
@@ -221,7 +241,7 @@ func TestSessionLinkOpenSSHHelperStates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, connection := sshLinkHost(t, f.root)
 			tc.mutate(connection, h.owner)
-			assertLinkRefused(t, h, linkArguments("t2", "ssh1", "a.txt", ""), tc.code)
+			assertLinkRefused(t, h, linkArguments("t2", "ssh1", "a.txt"), tc.code)
 		})
 	}
 
@@ -250,7 +270,7 @@ func TestSessionLinkOpenSSHHelperStates(t *testing.T) {
 					return prepared, err
 				}
 			})
-			assertLinkRefused(t, h, linkArguments("t2", "ssh1", "a.txt", ""), "stale_context")
+			assertLinkRefused(t, h, linkArguments("t2", "ssh1", "a.txt"), "stale_context")
 		})
 	}
 	t.Run("pane bound to another connection during the check", func(t *testing.T) {
@@ -263,7 +283,7 @@ func TestSessionLinkOpenSSHHelperStates(t *testing.T) {
 			}
 		})
 		counter := h.sessionCounter
-		if _, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "a.txt", "")); code != "stale_context" || h.sessionCounter != counter {
+		if _, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "a.txt")); code != "stale_context" || h.sessionCounter != counter {
 			t.Fatal(code)
 		}
 	})

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -26,10 +27,9 @@ import (
 const linkTextMaximumBytes = 4096
 
 type linkOpenArguments struct {
-	WorkspaceTabID string  `json:"workspaceTabID"`
-	SourcePaneID   string  `json:"sourcePaneID"`
-	Text           string  `json:"text"`
-	CWD            *string `json:"cwd"`
+	WorkspaceTabID string `json:"workspaceTabID"`
+	SourcePaneID   string `json:"sourcePaneID"`
+	Text           string `json:"text"`
 }
 
 // linkOpenPrepared is what prepare hands to run: the pane to create, the line
@@ -127,7 +127,7 @@ func (h *hostServices) readLinkSource(ctx context.Context, args *linkOpenArgumen
 func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
 	args := decodeSessionRequest[linkOpenArguments](bytes.NewReader(arguments))
 	if args == nil || args.WorkspaceTabID == "" || args.SourcePaneID == "" || args.Text == "" ||
-		len(args.Text) > linkTextMaximumBytes || (args.CWD != nil && *args.CWD == "") {
+		len(args.Text) > linkTextMaximumBytes {
 		return nil, sessionRefusal("invalid_request")
 	}
 	source, err := h.readLinkSource(ctx, args)
@@ -147,8 +147,7 @@ func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 	}}
 	location := prepared.Create.Location
 	if source.kind == "terminal" {
-		// Read after readLinkSource returns: toolSession takes locks that call holds. A cwd the
-		// app sent for a local pane is ignored, as a stale one is what this lookup replaces.
+		// Read after readLinkSource returns: toolSession takes locks that call holds.
 		cwd := source.cwd
 		if tool := toolLinkCWD(h, args.SourcePaneID); tool != "" {
 			cwd = tool
@@ -156,7 +155,7 @@ func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 		location.Path, location.RootPath, err = prepareLocalLink(h, cwd, text)
 	} else {
 		location.SSHPaneID = args.SourcePaneID
-		location.Path, location.RootPath, prepared.SSH, err = prepareSSHLink(ctx, h, args, source.resource, text)
+		location.Path, location.RootPath, prepared.SSH, err = prepareSSHLink(ctx, h, source.resource, text)
 	}
 	if err != nil {
 		return nil, err
@@ -196,6 +195,24 @@ func toolCWD(snapshot hosttools.Snapshot) string {
 	return ""
 }
 
+// sshToolLinkCWD is toolLinkCWD for an SSH pane's helper session.
+func sshToolLinkCWD(helper *sshHelperSession) string {
+	helper.mu.Lock()
+	tools := helper.tools
+	helper.mu.Unlock()
+	if tools == nil {
+		return ""
+	}
+	read, _ := tools.read()
+	if read.Snapshot == nil {
+		return ""
+	}
+	if cwd := toolCWD(*read.Snapshot); validRemotePath(cwd) {
+		return cwd
+	}
+	return ""
+}
+
 // prepareLocalLink returns the path and root to preview against cwd.
 func prepareLocalLink(h *hostServices, cwd, text string) (file, root string, err error) {
 	home, _ := h.userHomeDir()
@@ -215,7 +232,7 @@ func prepareLocalLink(h *hostServices, cwd, text string) (file, root string, err
 
 // prepareSSHLink returns the path and root to preview and the helper session
 // the check used. A pane with no known directory is checked against root "/".
-func prepareSSHLink(ctx context.Context, h *hostServices, args *linkOpenArguments, resource *sshConnectionResource, text string) (file, root string, session *sshTransferSession, err error) {
+func prepareSSHLink(ctx context.Context, h *hostServices, resource *sshConnectionResource, text string) (file, root string, session *sshTransferSession, err error) {
 	var helperCWD, fallback, sessionID string
 	if h.owner != nil {
 		// Entering a shell that reports nothing marks no edge, so the click asks the helper now.
@@ -231,32 +248,24 @@ func prepareSSHLink(ctx context.Context, h *hostServices, args *linkOpenArgument
 	if err != nil {
 		return "", "", nil, err
 	}
-	cwd := helperCWD
-	if args.CWD != nil {
-		if cwd = path.Clean(*args.CWD); !validRemotePath(cwd) {
-			return "", "", nil, sessionRefusal("invalid_request")
-		}
-	}
-	// The fallback is set only while a shell that reports nothing is in front, when the
-	// directory a client sends is that of the shell behind it.
-	if fallback != "" {
-		cwd = fallback
-	}
-	if !validRemotePath(cwd) {
-		cwd = "" // a directory the helper reported that we cannot address is no directory
-	}
-	file, ok := linktarget.ResolvePath(text, cwd, "")
-	if !ok || !validRemotePath(file) {
-		return "", "", nil, sessionRefusal("link_unresolved")
-	}
 	session = &sshTransferSession{ConnectionID: resource.ConnectionID, Generation: resource.Generation, SessionID: sessionID}
-	_, _, files, code := h.transferSession(*session)
+	_, helper, files, code := h.transferSession(*session)
 	switch code {
 	case "":
 	case "stale_generation":
 		return "", "", nil, sessionRefusal("stale_context")
 	default:
 		return "", "", nil, sessionRefusal("helper_unavailable")
+	}
+	// The fallback is set only while a shell that reports nothing is in front, when the
+	// reported directory is that of the shell behind it.
+	cwd := cmp.Or(fallback, sshToolLinkCWD(helper), helperCWD)
+	if !validRemotePath(cwd) {
+		cwd = "" // a directory the helper reported that we cannot address is no directory
+	}
+	file, ok := linktarget.ResolvePath(text, cwd, "")
+	if !ok || !validRemotePath(file) {
+		return "", "", nil, sessionRefusal("link_unresolved")
 	}
 	sessionRoot := cwd
 	if sessionRoot == "" {

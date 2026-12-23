@@ -789,7 +789,7 @@ the client can resend once before the original deadline, using the same
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
 | `browser.set_url` | `{paneID,url}` | Sets the browser pane's shared `currentURL`. See below. |
-| `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
+| `link.open` | `{workspaceTabID,sourcePaneID,text}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
 | `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
 | `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
 | `ssh.reconnect` | `{paneID,expectedGeneration}` | Replaces a pane's down connection with a new attempt. See below. |
@@ -916,19 +916,18 @@ is not true. Codes:
 
 Opens the text a user clicked in a terminal pane as a file preview, so the owner
 app and a viewer take the same path. Arguments:
-`{workspaceTabID,sourcePaneID,text,cwd?}`.
+`{workspaceTabID,sourcePaneID,text}`.
 
 - `text` is the clicked text, 1 to 4096 bytes. The server reads it as a path
   with an optional `:line[:column]` suffix, a `file:` URL, or something else.
   The column is parsed and dropped.
-- `cwd` applies to an `sshTerminal` source only: the directory the app resolved
-  for the pane. The server cleans it (a trailing slash, `.` and `..`); it must
-  then be valid under the remote file rules, else `invalid_request`. For a
-  `terminal` source the server ignores `cwd` and uses the folder of the pane's
-  current Neovim, else of its tmux active pane, else the directory its shell
-  reported, else the one it was started in. With none, a relative path is
+- The server picks the folder. For a `terminal` source it is the folder of the
+  pane's current Neovim, else of its tmux active pane, else the directory its
+  shell reported, else the one it was started in. For an `sshTerminal` source it
+  is the kernel directory of a shell in front that reports nothing, else the
+  folder of the current Neovim, else of the tmux active pane, on the pane's
+  host, else the directory the helper reports. With none, a relative path is
   `link_unresolved`; no other pane's directory and no home directory stands in.
-  An empty `cwd` is `invalid_request` for either kind.
 - The path is resolved as the Swift app did: `~` and `~/…` expand to the
   server's home directory, `~user` and `$VAR…` are unresolved, a relative path
   joins the directory. The preview's root is the directory when it contains the
@@ -937,8 +936,8 @@ app and a viewer take the same path. Arguments:
   root keeps the clicked name. A link leaving the root opens its target, rooted
   at the target's folder.
 - For an `sshTerminal` source the file is on the pane's host, checked through
-  the connection's filesystem helper. `~` is unresolved, and `cwd` defaults to
-  the directory the helper reports. The helper's reads refuse links, so a link
+  the connection's filesystem helper. `~` is unresolved. The helper's reads
+  refuse links, so a link
   inside the root is rewritten to its target (in the same root) and a link
   leaving the root opens its target rooted at the target's folder. The check is
   a `fs.stat` plus two `fs.resolve` requests (the path and the root) when the
