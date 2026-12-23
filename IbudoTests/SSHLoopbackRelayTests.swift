@@ -161,6 +161,26 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertNil(target())
   }
 
+  func testPortsPanelScansAnSSHHostThroughItsReadyHelper() throws {
+    let runtime = try Self.makeRuntime()
+    let store = runtime.workspaceTabStore
+    let registry = runtime.terminalRuntimeRegistry
+    let tabID = try XCTUnwrap(store.selectedTab?.id)
+    let sshPane = try Self.addSSHPane(to: store, in: tabID)
+    let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.id == sshPane })
+    try registry.prepareManagedSSHPaneForTesting(pane, in: tabID, state: "connected")
+    try Self.setConnection(.connected, of: sshPane, in: store)
+    let waiting = try XCTUnwrap(PortScanTarget.lastUsed(in: store, registry: registry))
+    XCTAssertTrue(waiting.connected)
+    XCTAssertNil(waiting.sessionID)
+
+    let resource = try XCTUnwrap(registry.managedSSHResource(for: sshPane))
+    registry.applyManagedSSHConnection(
+      try managedSSHTestSnapshot("connected", resource: resource, helperSessionID: "session"),
+      for: sshPane)
+    XCTAssertEqual(PortScanTarget.lastUsed(in: store, registry: registry)?.sessionID, "session")
+  }
+
   /// Writes the connection the server would put on the SSH pane's row.
   private static func setConnection(
     _ state: ServerSSHConnectionSnapshot.State, generation: String = "first",
@@ -429,11 +449,8 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertEqual(context.currentURL?.absoluteString, "http://localhost:3000/")
   }
 
-  func testViewerPicksLoopbackForLocalPaneAndSSHForSSHPane() async throws {
-    let recorder = TargetRecorder()
-    let relay = Self.makeRecordingRelay(recorder: recorder)
-    defer { relay.close() }
-
+  /// A viewer of a workspace with a local terminal, "pane-local", and an SSH pane, "pane-ssh".
+  private func makeViewer(relay: LoopbackRelay) async throws -> ForwardedWorkspaceGraph {
     let rows = try SessionRestoreFixture.rows(
       tabs: [
         SessionRestoreFixture.tabPayload(
@@ -461,12 +478,58 @@ final class SSHLoopbackRelayTests: XCTestCase {
     let handshake = try await client.handshake()
     let loaded = try await ServerSessionService.loadForwarded(
       client: client, handshake: handshake, expectedEpoch: owner.identity.epoch)
-    let graph = try ForwardedWorkspaceGraph(
+    return try ForwardedWorkspaceGraph(
       handshake: handshake, service: loaded.service, layout: loaded.layout.value,
       viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
       adapter: RecordingSessionRestoreTerminalAdapter(),
       onWriteFailure: { XCTFail("Layout write failed: \($0)") }, onReconnect: {},
       browserWebViewFactory: TestBrowserWebViewFactory(), relay: relay)
+  }
+
+  func testAListedPortOfAnOwnerRelaysToTheOwnerOrItsConnectedSSHPane() async throws {
+    let recorder = TargetRecorder()
+    let relay = Self.makeRecordingRelay(recorder: recorder)
+    defer { relay.close() }
+    let graph = try await makeViewer(relay: relay)
+    defer { graph.retire() }
+    let store = graph.workspaceStore.selectedTabStore
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    let probe = LoopbackRelay { _ in throw ProbeRefused() }
+    let port = try probe.localPort(for: .loopback(host: "localhost", port: 1))
+    probe.close()
+    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)"))
+
+    _ = store.focusPaneContent("pane-ssh", in: "tab-a")
+    try Self.setConnection(.connected, of: "pane-ssh", in: store)
+    let listed = try XCTUnwrap(
+      PortScanTarget.lastUsed(in: store, registry: graph.terminalRuntimeRegistry))
+    try Self.setConnection(.disconnected, of: "pane-ssh", in: store)
+    GestureFailurePresenter.$override.withValue(GestureFailurePresenter { _ in }) {
+      XCTAssertEqual(graph.relayedPortURL(url, target: listed), .failed)
+    }
+    // Nothing listens on the port, so another relay can still take it.
+    XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: port)), port)
+
+    try Self.setConnection(.connected, of: "pane-ssh", in: store)
+    for target in [listed, nil] {
+      let local = try Self.relayed(graph.relayedPortURL(url, target: target))
+      try Self.connectAndDrain(UInt16(try XCTUnwrap(local.port)))
+    }
+    try await eventually { recorder.targets.count == 2 }
+    XCTAssertEqual(
+      Set(recorder.targets),
+      [
+        .ssh(paneID: "pane-ssh", host: "localhost", port: port),
+        .loopback(host: "localhost", port: port),
+      ])
+  }
+
+  func testViewerPicksLoopbackForLocalPaneAndSSHForSSHPane() async throws {
+    let recorder = TargetRecorder()
+    let relay = Self.makeRecordingRelay(recorder: recorder)
+    defer { relay.close() }
+    let graph = try await makeViewer(relay: relay)
     defer { graph.retire() }
 
     let occupier = LoopbackRelay { _ in throw ProbeRefused() }

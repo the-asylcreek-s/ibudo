@@ -528,10 +528,15 @@ func managedSSHTestResource(for paneID: PaneContentID, profileID: UUID = UUID())
 }
 
 func managedSSHTestSnapshot(
-  _ state: String, resource: ServerSSHConnectionResource, exitCode: Int? = nil
+  _ state: String, resource: ServerSSHConnectionResource, exitCode: Int? = nil,
+  helperSessionID: String? = nil
 ) throws -> ServerSSHConnectionSnapshot {
   let closed = state == "disconnecting" || state == "disconnected"
   let exit = exitCode.map { ",\"exitCode\":\($0)" } ?? ""
+  let helper =
+    helperSessionID.map {
+      #","helper":{"generation":"helper","sessionID":"\#($0)","state":"ready","capabilities":["control","filesystem.transport"]}"#
+    } ?? ""
   return try JSONDecoder().decode(
     ServerSSHConnectionSnapshot.self,
     from: Data(
@@ -540,7 +545,7 @@ func managedSSHTestSnapshot(
       "connectionID":"\(resource.connectionID)","generation":"\(resource.generation)",
       "terminalID":"\(resource.terminalID)","profileID":"\(resource.profileID)",
       "profileRevision":\(resource.profileRevision)},
-      "state":"\(state)","closed":\(closed)\(exit)}
+      "state":"\(state)","closed":\(closed)\(exit)\(helper)}
       """.utf8))
 }
 

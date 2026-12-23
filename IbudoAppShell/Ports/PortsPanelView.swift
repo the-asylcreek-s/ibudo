@@ -43,8 +43,12 @@ struct PortsPanelView: View {
         }
       } else {
         HStack {
-          TimelineView(.periodic(from: .now, by: 1)) { timeline in
-            Text(lastChecked(at: timeline.date))
+          if let scannedAt = controller.snapshot.scannedAt {
+            TimelineView(.periodic(from: .now, by: 1)) { timeline in
+              Text(lastChecked(scannedAt, at: timeline.date))
+            }
+          } else if controller.snapshot.status == .idle {
+            Text("Not checked yet")
           }
           Spacer(minLength: 4)
           Text("\(controller.snapshot.listeners.count) ports")
@@ -137,11 +141,8 @@ struct PortsPanelView: View {
     controller.perform(action, listener: listener)
   }
 
-  private func lastChecked(at date: Date) -> String {
-    guard let refreshedAt = controller.snapshot.scannedAt else {
-      return "Not checked yet"
-    }
-    let seconds = max(0, Int(date.timeIntervalSince(refreshedAt)))
+  private func lastChecked(_ scannedAt: Date, at date: Date) -> String {
+    let seconds = max(0, Int(date.timeIntervalSince(scannedAt)))
     if seconds < 5 { return "Last checked just now" }
     if seconds < 60 { return "Last checked \(seconds)s ago" }
     if seconds < 3600 { return "Last checked \(seconds / 60)m ago" }

@@ -100,21 +100,23 @@ final class PortsPanelControllerTests: XCTestCase {
     XCTAssertEqual(controller.actionMessage, "Could not open the system browser.")
   }
 
-  func testConcurrentRefreshesDoNotStartAnotherScan() async {
-    var continuation: CheckedContinuation<LocalPortSnapshot, Never>?
-    var calls = 0
+  func testReopeningDuringAScanShowsTheNewScan() async {
+    var scans: [CheckedContinuation<LocalPortSnapshot, Never>] = []
     let controller = PortsPanelController(scan: {
-      calls += 1
-      return await withCheckedContinuation { continuation = $0 }
+      await withCheckedContinuation { scans.append($0) }
     })
-    let pending = Task { await controller.refresh() }
-    while continuation == nil { await Task.yield() }
+    let closed = Task { await controller.refresh() }
+    while scans.count < 1 { await Task.yield() }
+    let reopened = Task { await controller.refresh() }
+    while scans.count < 2 { await Task.yield() }
+    closed.cancel()
+    scans[0].resume(returning: snapshot(pid: 1))
+    await closed.value
     XCTAssertTrue(controller.isRefreshing)
-    await controller.refresh()
-    XCTAssertEqual(calls, 1)
-    continuation?.resume(returning: snapshot())
-    await pending.value
+    scans[1].resume(returning: snapshot(pid: 2))
+    await reopened.value
     XCTAssertFalse(controller.isRefreshing)
+    XCTAssertEqual(controller.snapshot.listeners.map(\.pid), [2])
   }
 
   func testPortsModeUsesRuntimeVisibilityAndClosesOnReselection() throws {

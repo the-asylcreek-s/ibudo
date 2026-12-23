@@ -1,6 +1,6 @@
 import Foundation
 
-public enum LocalPortScanStatus: String, Sendable, Codable, CaseIterable {
+public enum LocalPortScanStatus: String, Sendable {
   case idle
   case ready
   case empty

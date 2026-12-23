@@ -38,7 +38,9 @@ public final class PortsPanelController {
   }
 
   public func refresh() async {
-    guard isActive, !isRefreshing else { return }
+    guard isActive else { return }
+    // A panel reopened during a scan starts its own: the older one has lost its view.
+    revision += 1
     let request = revision
     isRefreshing = true
     actionMessage = nil
