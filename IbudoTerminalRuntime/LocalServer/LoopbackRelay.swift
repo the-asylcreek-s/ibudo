@@ -24,6 +24,12 @@ public enum LoopbackRelayError: Error, Equatable {
 public final class LoopbackRelay: @unchecked Sendable {
   static let maxConnectionsPerListener = 64
 
+  /// A spare local port and the route that bound it: the owner (nil) or an SSH pane's host.
+  private struct SparePort: Hashable {
+    let local: UInt16
+    let sshPaneID: String?
+  }
+
   private final class Listener: @unchecked Sendable {
     let descriptor: Int32
     let wakeRead: Int32
@@ -57,7 +63,8 @@ public final class LoopbackRelay: @unchecked Sendable {
   private let openStream: @Sendable (RelayTarget) async throws -> RelayStream
   private let lock = NSLock()
   private var listeners: [RelayTarget: Listener] = [:]
-  private var ownerPorts: [UInt16: UInt16] = [:]
+  /// Kept when an SSH pane closes: a later commit or reload must still map its spare port back.
+  private var ownerPorts: [SparePort: UInt16] = [:]
   private var connections: [ObjectIdentifier: Connection] = [:]
   private var closed = false
 
@@ -73,18 +80,19 @@ public final class LoopbackRelay: @unchecked Sendable {
     if let existing = listeners[target] { return existing.port }
     let listener = try Self.makeListener(preferring: target.port)
     listeners[target] = listener
-    if listener.port != target.port { ownerPorts[listener.port] = target.port }
+    let spare = SparePort(local: listener.port, sshPaneID: Self.sshPaneID(of: target))
+    ownerPorts[spare] = listener.port == target.port ? nil : target.port
     let thread = Thread { [self] in acceptLoop(listener, target: target) }
     thread.name = "ibudo.loopback-relay.accept"
     thread.start()
     return listener.port
   }
 
-  /// The owner's port behind a spare local port, or nil when the port is not a spare.
-  public func ownerPort(forLocal port: UInt16) -> UInt16? {
+  /// The target's port behind a spare local port on the same route, or nil when the port is not one.
+  public func ownerPort(forLocal port: UInt16, sshPaneID: String?) -> UInt16? {
     lock.lock()
     defer { lock.unlock() }
-    return ownerPorts[port]
+    return ownerPorts[SparePort(local: port, sshPaneID: sshPaneID)]
   }
 
   public func close() {
@@ -103,17 +111,16 @@ public final class LoopbackRelay: @unchecked Sendable {
 
   public func closeSSHPane(_ paneID: String) {
     let listening = lock.withLock {
-      let matching = listeners.filter { target, _ in
-        guard case .ssh(let id, _, _) = target else { return false }
-        return id == paneID
-      }
-      for (target, listener) in matching {
-        listeners.removeValue(forKey: target)
-        ownerPorts.removeValue(forKey: listener.port)
-      }
+      let matching = listeners.filter { target, _ in Self.sshPaneID(of: target) == paneID }
+      for target in matching.keys { listeners.removeValue(forKey: target) }
       return Array(matching.values)
     }
     stopListeners(listening)
+  }
+
+  private static func sshPaneID(of target: RelayTarget) -> String? {
+    guard case .ssh(let paneID, _, _) = target else { return nil }
+    return paneID
   }
 
   private func stopListeners(_ listening: [Listener]) {

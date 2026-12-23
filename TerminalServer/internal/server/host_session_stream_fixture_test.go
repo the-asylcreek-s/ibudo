@@ -111,10 +111,10 @@ func exportCommandFixtures(t *testing.T, write func(string, streamFrame)) {
 	c.subscribe("s-1", nil)
 	c.expect("session.snapshot")
 
-	c.command("c-1", "link.open", linkArguments("t1", "p1", "a.txt:12", f.root))
+	c.command("c-1", "link.open", linkArguments("t1", "p1", "a.txt:12"))
 	c.expect("session.batch")
 	write("command-reply", c.expect("service"))
 
-	c.command("c-2", "link.open", linkArguments("t1", "p1", "nowhere.txt", f.root))
+	c.command("c-2", "link.open", linkArguments("t1", "p1", "nowhere.txt"))
 	write("command-error", c.expect("service"))
 }

@@ -487,7 +487,7 @@ func TestSSHLinkOpenWorksAfterPaneRename(t *testing.T) {
 		t.Fatal(code)
 	}
 
-	reply, code := runCommand(h, "link", "link.open", linkArguments("t1", "N1", filepath.Join(f.root, "a.txt"), ""))
+	reply, code := runCommand(h, "link", "link.open", linkArguments("t1", "N1", filepath.Join(f.root, "a.txt")))
 	if code != "" || reply.Created["outcome"] != "created" {
 		t.Fatalf("link.open from the SSH pane: %q, %v", code, reply.Created)
 	}

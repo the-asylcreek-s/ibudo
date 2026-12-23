@@ -360,7 +360,6 @@ type server struct {
 	hostHome                  string
 	hostEnv                   map[string]string
 	relaySSHExecutable        string
-	relaySSHGrace             time.Duration
 	sshAuthenticationDeadline time.Duration
 	sshHelperRetryDelays      []time.Duration
 	sshHelperHealthIdle       time.Duration

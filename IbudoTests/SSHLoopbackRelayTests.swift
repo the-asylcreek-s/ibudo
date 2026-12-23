@@ -53,7 +53,8 @@ final class SSHLoopbackRelayTests: XCTestCase {
   }
 
   private static func makeRuntime(
-    browserWebViewFactory: any BrowserWebViewFactory = TestBrowserWebViewFactory()
+    browserWebViewFactory: any BrowserWebViewFactory = TestBrowserWebViewFactory(),
+    browserExternalOpenURL: @escaping @MainActor (URL) -> Bool = { _ in true }
   ) throws -> IbudoRuntime {
     let database = try StorageTestFixture.migratedDatabase()
     return try RuntimeLaunchBootstrap.runtime(
@@ -62,7 +63,8 @@ final class SSHLoopbackRelayTests: XCTestCase {
       configuration: nil,
       database: database,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() },
-      browserWebViewFactory: browserWebViewFactory)
+      browserWebViewFactory: browserWebViewFactory,
+      browserExternalOpenURL: browserExternalOpenURL)
   }
 
   private static func addSSHPane(
@@ -99,6 +101,16 @@ final class SSHLoopbackRelayTests: XCTestCase {
     _ = Darwin.read(fd, &buf, buf.count)
   }
 
+  private static func relayed(
+    _ result: RelayedURL, file: StaticString = #filePath, line: UInt = #line
+  ) throws -> URL {
+    guard case .relayed(let url) = result else {
+      XCTFail("Expected a relayed URL, got \(result)", file: file, line: line)
+      throw CancellationError()
+    }
+    return url
+  }
+
   func testOwnerRewritesLoopbackLinkOnlyForSSHPanesAndPicksSSHTarget() async throws {
     let runtime = try Self.makeRuntime()
     let recorder = TargetRecorder()
@@ -111,13 +123,14 @@ final class SSHLoopbackRelayTests: XCTestCase {
     let sshPane = try Self.addSSHPane(to: runtime.workspaceTabStore, in: tab.id)
 
     // Plain local terminal loopback link stays untouched on the owner.
-    XCTAssertNil(runtime.relayedTerminalLink("http://localhost:3123/a", in: localPane))
+    XCTAssertEqual(
+      runtime.relayedTerminalLink("http://localhost:3123/a", in: localPane), .notNeeded)
     // Non-loopback link in SSH pane stays untouched.
-    XCTAssertNil(runtime.relayedTerminalLink("https://example.com:3123/a", in: sshPane))
+    XCTAssertEqual(
+      runtime.relayedTerminalLink("https://example.com:3123/a", in: sshPane), .notNeeded)
 
-    let rewritten = try XCTUnwrap(
+    let rewrittenURL = try Self.relayed(
       runtime.relayedTerminalLink("http://localhost:3123/a?x=1", in: sshPane))
-    let rewrittenURL = try XCTUnwrap(URL(string: rewritten))
     let localPort = try XCTUnwrap(
       URLComponents(url: rewrittenURL, resolvingAgainstBaseURL: false)?.port)
     try Self.connectAndDrain(UInt16(localPort))
@@ -188,7 +201,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
     let sparePort = try XCTUnwrap(
       URLComponents(url: loadedURL, resolvingAgainstBaseURL: false)?.port)
     XCTAssertNotEqual(sparePort, Int(busyPort))
-    XCTAssertEqual(runtime.relayedURL(loadedURL, sshPaneID: sshPane), loadedURL)
+    XCTAssertEqual(runtime.relayedURL(loadedURL, sshPaneID: sshPane), .relayed(loadedURL))
     try Self.connectAndDrain(UInt16(sparePort))
     XCTAssertEqual(
       recorder.targets, [.ssh(paneID: sshPane.rawValue, host: "localhost", port: busyPort)])
@@ -213,6 +226,44 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertEqual(updatedPane.browserContext?.sshPaneID, sshPane)
     XCTAssertEqual(
       updatedPane.browserContext?.currentURL?.absoluteString, "http://localhost:\(busyPort)/next")
+  }
+
+  func testOpeningAnSSHBrowserPaneExternallyRelaysBeforeItHasAWebView() throws {
+    var opened: [URL] = []
+    let runtime = try Self.makeRuntime(browserExternalOpenURL: { url in
+      opened.append(url)
+      return true
+    })
+    let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+    defer { relay.close() }
+    runtime.loopbackRelay = relay
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    let busyPort = try occupier.localPort(for: .loopback(host: "localhost", port: 1))
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let sshPane = try Self.addSSHPane(to: runtime.workspaceTabStore, in: tabID)
+    let hostURL = try XCTUnwrap(URL(string: "http://localhost:\(busyPort)/start"))
+    guard
+      case .created(let browserPane) = runtime.workspaceTabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: hostURL, sshPaneID: sshPane), in: tabID)
+    else { return XCTFail("Could not create browser pane") }
+    XCTAssertNil(runtime.browserRuntimeStore.handle(for: browserPane))
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "browser.open_externally",
+          payload: [
+            "workspace_tab_id": .string(tabID.rawValue), "pane_id": .string(browserPane.rawValue),
+          ]),
+        context: runtime.currentActionContext()),
+      .succeeded(ActionDispatchReceipt(actionID: "browser.open_externally")))
+
+    guard case .relayed(let expected) = runtime.relayedURL(hostURL, sshPaneID: sshPane) else {
+      return XCTFail("The SSH host's port was not relayed")
+    }
+    XCTAssertEqual(opened, [expected])
+    XCTAssertNotEqual(expected, hostURL)
   }
 
   func testOwnerRemovingAnSSHPaneRowClosesItsListener() async throws {
@@ -324,19 +375,17 @@ final class SSHLoopbackRelayTests: XCTestCase {
     let occupier = LoopbackRelay { _ in throw ProbeRefused() }
     defer { occupier.close() }
     let busyPort = try occupier.localPort(for: .loopback(host: "localhost", port: 1))
-    let localRewritten = try XCTUnwrap(
+    let localURL = try Self.relayed(
       graph.relayedTerminalLink("http://localhost:\(busyPort)/a", in: "pane-local"))
-    let sshRewritten = try XCTUnwrap(
+    let sshURL = try Self.relayed(
       graph.relayedTerminalLink("https://localhost:\(busyPort)/b?x=1", in: "pane-ssh"))
-    let localURL = try XCTUnwrap(URL(string: localRewritten))
-    let sshURL = try XCTUnwrap(URL(string: sshRewritten))
     let localPort = try XCTUnwrap(localURL.port)
     let sshPort = try XCTUnwrap(sshURL.port)
     XCTAssertNotEqual(localPort, sshPort)
     XCTAssertNotEqual(localPort, Int(busyPort))
     XCTAssertNotEqual(sshPort, Int(busyPort))
-    XCTAssertEqual(graph.relayedURL(localURL), localURL)
-    XCTAssertEqual(graph.relayedURL(sshURL, sshPaneID: "pane-ssh"), sshURL)
+    XCTAssertEqual(graph.relayedURL(localURL), .relayed(localURL))
+    XCTAssertEqual(graph.relayedURL(sshURL, sshPaneID: "pane-ssh"), .relayed(sshURL))
 
     try Self.connectAndDrain(UInt16(localPort))
     try Self.connectAndDrain(UInt16(sshPort))

@@ -84,7 +84,11 @@ final class ForwardedWorkspacePanels {
     self.pasteboard = pasteboard
     let copy = pasteboard.textWriter()
     ports = Self.makePorts(
-      client: client, copy: copy, route: { [weak graph] in graph?.relayedURL($0) })
+      client: client, copy: copy,
+      route: { [weak graph] url in
+        guard case .relayed(let local)? = graph?.relayedURL(url) else { return nil }
+        return local
+      })
     activity = makeForwardedActivityPanel(client: client, copy: copy)
     let snippetsService = ServerSnippetsService(client: client)
     snippets = ServerSnippetsRuntime(service: snippetsService) { operation in

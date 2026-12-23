@@ -268,6 +268,10 @@ extension CommandRoutingLaunchBootstrap {
           )
       },
       paneOpener: { runtimeReference.runtime?.browserPaneOpener() },
+      unbindSSHPane: { paneID in
+        SharedPaneFieldSender(commands: { runtimeReference.runtime?.browserSessionCommands })
+          .unbindSSHPane(for: paneID)
+      },
       searchEngine: {
         runtimeReference.runtime?.settingsConfiguration?.current.config.browser.defaultSearchEngine
           ?? browser.searchEngine()
@@ -283,6 +287,7 @@ extension CommandRoutingLaunchBootstrap {
     ) -> ActionDispatchResult,
     scheduleReconcile: @escaping @MainActor @Sendable () -> Void,
     paneOpener: @escaping @MainActor @Sendable () -> BrowserPaneOpener?,
+    unbindSSHPane: @escaping @MainActor @Sendable (PaneContentID) -> Void,
     searchEngine: @escaping @MainActor @Sendable () -> BrowserSearchEngine
   ) -> BrowserActionHandlers {
     let paneActions: @MainActor @Sendable () -> BrowserPaneRuntimeActions = {
@@ -308,7 +313,8 @@ extension CommandRoutingLaunchBootstrap {
         searchEngine: searchEngine,
         focusPane: { paneID, tabID, context in _ = focusPane(paneID, tabID, context) },
         scheduleReconcile: scheduleReconcile,
-        paneOpener: paneOpener)
+        paneOpener: paneOpener,
+        unbindSSHPane: unbindSSHPane)
     }
     return BrowserActionHandlers(
       openURL: { request, context in openActions().openURL(request, context: context) },

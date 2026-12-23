@@ -14,18 +14,16 @@ extension ServerSessionCommands {
     let workspaceTabID: String
     let sourcePaneID: String
     let text: String
-    let cwd: String?
   }
 
   /// Asks the server to open the clicked `text` as a file preview next to `sourcePaneID`.
-  /// `cwd` is the directory this app resolved for the pane; nil leaves it to the server.
   public func openLink(
-    tabID: String, sourcePaneID: String, text: String, cwd: String?
+    tabID: String, sourcePaneID: String, text: String
   ) async throws -> LinkOpenResult {
     let reply = try await command(
       "link.open",
       arguments: LinkOpenArguments(
-        workspaceTabID: tabID, sourcePaneID: sourcePaneID, text: text, cwd: cwd))
+        workspaceTabID: tabID, sourcePaneID: sourcePaneID, text: text))
     let pane = try reply.createdPane()
     return LinkOpenResult(
       paneID: pane.paneID, slotID: pane.slotID, reused: pane.reused,

@@ -51,6 +51,21 @@ struct TerminalLinkRoutingSwiftPMTests {
     #expect(recorder.external.map(\.0) == ["rewritten:/tmp/dir"])
   }
 
+  @Test func aRewriteToNilOpensNothing() async {
+    let (adapter, recorder) = makeAdapter()
+    var asked: [String] = []
+    adapter.openPathHandler = { _, _ in false }
+    adapter.openURLRewriteHandler = { _, text in
+      asked.append(text)
+      return nil
+    }
+    adapter.openTerminalLink("http://localhost:3000/", in: pane, ghosttyFile: false)
+    adapter.openTerminalLink("/tmp/dir", in: pane, ghosttyFile: false)
+    await settle { asked.count == 2 }
+    #expect(asked == ["http://localhost:3000/", "/tmp/dir"])
+    #expect(recorder.external.isEmpty)
+  }
+
   @Test func urlsKeepTheExternalOpener() {
     let (adapter, recorder) = makeAdapter()
     adapter.openPathHandler = { _, _ in

@@ -12,12 +12,8 @@ import (
 	"time"
 )
 
-func linkArguments(tab, source, text, cwd string) string {
-	arguments := map[string]any{"workspaceTabID": tab, "sourcePaneID": source, "text": text}
-	if cwd != "" {
-		arguments["cwd"] = cwd
-	}
-	data, _ := json.Marshal(arguments)
+func linkArguments(tab, source, text string) string {
+	data, _ := json.Marshal(map[string]any{"workspaceTabID": tab, "sourcePaneID": source, "text": text})
 	return string(data)
 }
 
@@ -93,11 +89,11 @@ func TestSessionLinkOpenLocal(t *testing.T) {
 	f := newLinkFixture(t)
 	outsideReal := filepath.Join(f.outside, "real.txt")
 	for _, tc := range []struct {
-		name, text, cwd string
-		reported        string // the directory the shell reports
-		code            string
-		line            string
-		path, root      string
+		name, text string
+		reported   string // the directory the shell reports
+		code       string
+		line       string
+		path, root string
 	}{
 		{name: "plain file", text: filepath.Join(f.root, "a.txt"), path: filepath.Join(f.root, "a.txt"), root: f.root},
 		{name: "relative to the pane directory", text: "sub/b.txt", path: filepath.Join(f.root, "sub/b.txt"), root: f.root},
@@ -106,7 +102,6 @@ func TestSessionLinkOpenLocal(t *testing.T) {
 		{name: "dot dot", text: "../a.txt", reported: filepath.Join(f.root, "sub"), path: filepath.Join(f.root, "a.txt"), root: f.root},
 		{name: "the reported directory with a trailing slash", text: "b.txt", reported: filepath.Join(f.root, "sub") + "/",
 			path: filepath.Join(f.root, "sub/b.txt"), root: filepath.Join(f.root, "sub")},
-		{name: "a directory the app sends is ignored", text: "a.txt", cwd: f.outside, path: filepath.Join(f.root, "a.txt"), root: f.root},
 		{name: "line and column", text: "a.txt:12:3", path: filepath.Join(f.root, "a.txt"), root: f.root, line: "12"},
 		{name: "line only", text: "sub/b.txt:7", path: filepath.Join(f.root, "sub/b.txt"), root: f.root, line: "7"},
 		{name: "file URL", text: "file://" + strings.ReplaceAll(filepath.Join(f.root, "with space.txt"), " ", "%20") + ":4",
@@ -135,7 +130,7 @@ func TestSessionLinkOpenLocal(t *testing.T) {
 			}
 			before, counter := sessionRead(t, h), h.sessionCounter
 			pinSessionIDs(t, h, "N1")
-			reply, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", tc.text, tc.cwd))
+			reply, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", tc.text))
 			if code != tc.code {
 				t.Fatalf("got %q, want %q", code, tc.code)
 			}
@@ -172,7 +167,7 @@ func TestSessionLinkOpenTilde(t *testing.T) {
 	setReportedCWD(h, "p1", f.outside)
 	pinSessionIDs(t, h, "N1")
 	// The pane's own directory is elsewhere: ~ is the home directory.
-	reply, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "~/sub/b.txt", ""))
+	reply, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "~/sub/b.txt"))
 	if code != "" {
 		t.Fatal(code)
 	}
@@ -188,8 +183,8 @@ func TestSessionLinkOpenWithoutADirectory(t *testing.T) {
 	t.Setenv("HOME", f.root)
 	h := linkHost(t, f)
 	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, ',"terminalContext":{"requestedCWD":"/work/p2"}', '') WHERE id = 'p2'`)
-	assertLinkRefused(t, h, linkArguments("t1", "p2", "a.txt", ""), "link_unresolved")
-	reply, code := runCommand(h, "ok", "link.open", linkArguments("t1", "p2", filepath.Join(f.root, "sub/b.txt"), ""))
+	assertLinkRefused(t, h, linkArguments("t1", "p2", "a.txt"), "link_unresolved")
+	reply, code := runCommand(h, "ok", "link.open", linkArguments("t1", "p2", filepath.Join(f.root, "sub/b.txt")))
 	if code != "" {
 		t.Fatal(code)
 	}
@@ -218,26 +213,25 @@ func TestSessionLinkOpenRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, arguments, code string }{
 		{"unknown field", `{"workspaceTabID":"t1","sourcePaneID":"p1","text":"a.txt","line":3}`, "invalid_request"},
 		{"not an object", `[]`, "invalid_request"},
-		{"missing tab", linkArguments("", "p1", "a.txt", ""), "invalid_request"},
-		{"text over the limit", linkArguments("t1", "p1", strings.Repeat("a", 4097), ""), "invalid_request"},
-		{"empty cwd", `{"workspaceTabID":"t1","sourcePaneID":"p1","text":"a.txt","cwd":""}`, "invalid_request"},
-		{"missing tab row", linkArguments("nope", "p1", "a.txt", ""), "tab_not_found"},
-		{"missing source pane", linkArguments("t1", "nope", "a.txt", ""), "source_pane_not_found"},
-		{"source pane of another tab", linkArguments("t1", "ssh1", "a.txt", ""), "source_pane_not_in_tab"},
-		{"ssh source without a connection", linkArguments("t2", "ssh1", "a.txt", ""), "helper_unavailable"},
-		{"ssh source and text that is no file", linkArguments("t2", "ssh1", "https://example.com", ""), "link_not_a_file"},
+		{"missing tab", linkArguments("", "p1", "a.txt"), "invalid_request"},
+		{"text over the limit", linkArguments("t1", "p1", strings.Repeat("a", 4097)), "invalid_request"},
+		{"missing tab row", linkArguments("nope", "p1", "a.txt"), "tab_not_found"},
+		{"missing source pane", linkArguments("t1", "nope", "a.txt"), "source_pane_not_found"},
+		{"source pane of another tab", linkArguments("t1", "ssh1", "a.txt"), "source_pane_not_in_tab"},
+		{"ssh source without a connection", linkArguments("t2", "ssh1", "a.txt"), "helper_unavailable"},
+		{"ssh source and text that is no file", linkArguments("t2", "ssh1", "https://example.com"), "link_not_a_file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertLinkRefused(t, linkHost(t, f), tc.arguments, tc.code)
 		})
 	}
 	t.Run("text of exactly the limit is checked, and a name the system cannot look up is unresolvable", func(t *testing.T) {
-		assertLinkRefused(t, linkHost(t, f), linkArguments("t1", "p1", strings.Repeat("a", 4096), ""), "link_unresolvable")
+		assertLinkRefused(t, linkHost(t, f), linkArguments("t1", "p1", strings.Repeat("a", 4096)), "link_unresolvable")
 	})
 	t.Run("source that is a file preview", func(t *testing.T) {
 		h := linkHost(t, f)
 		sessionSQL(t, h, `UPDATE session_pane_tabs SET kind = 'filePreview' WHERE id = 'p2'`)
-		assertLinkRefused(t, h, linkArguments("t1", "p2", "a.txt", ""), "invalid_request")
+		assertLinkRefused(t, h, linkArguments("t1", "p2", "a.txt"), "invalid_request")
 	})
 }
 
@@ -245,16 +239,16 @@ func TestSessionLinkOpenReusesAnExistingPreview(t *testing.T) {
 	t.Parallel()
 	f := newLinkFixture(t)
 	h := linkHost(t, f)
-	first, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "a.txt:5", ""))
+	first, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "a.txt:5"))
 	if code != "" || first.Created["outcome"] != "created" {
 		t.Fatal(code, first)
 	}
-	other, code := runCommand(h, "c2", "link.open", linkArguments("t1", "p1", "inside", ""))
+	other, code := runCommand(h, "c2", "link.open", linkArguments("t1", "p1", "inside"))
 	if code != "" || other.Created["outcome"] != "created" {
 		t.Fatal("a link keeps its own name, so it is another file", code, other)
 	}
 	counter, batches := h.sessionCounter, batchCount(t, h)
-	reused, code := runCommand(h, "c3", "link.open", linkArguments("t1", "p1", filepath.Join(f.root, "a.txt")+":9", ""))
+	reused, code := runCommand(h, "c3", "link.open", linkArguments("t1", "p1", filepath.Join(f.root, "a.txt")+":9"))
 	if code != "" || reused.Created["outcome"] != "reused" || reused.Created["paneID"] != first.Created["paneID"] ||
 		reused.Created["line"] != "9" || reused.Sequence != counter {
 		t.Fatal(code, reused)
@@ -267,7 +261,7 @@ func TestSessionLinkOpenReusesAnExistingPreview(t *testing.T) {
 func TestSessionLinkOpenRetryDoesNotCheckAgain(t *testing.T) {
 	f := newLinkFixture(t)
 	h := linkHost(t, f)
-	arguments := linkArguments("t1", "p1", "a.txt:2", "")
+	arguments := linkArguments("t1", "p1", "a.txt:2")
 	first, code := runCommand(h, "c1", "link.open", arguments)
 	if code != "" {
 		t.Fatal(code)
@@ -279,7 +273,7 @@ func TestSessionLinkOpenRetryDoesNotCheckAgain(t *testing.T) {
 	if again, code := runCommand(h, "c1", "link.open", arguments); code != "" || !reflect.DeepEqual(again, first) {
 		t.Fatal("the retry did not return the first reply", code, again)
 	}
-	if _, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "sub/b.txt", "")); code != "command_id_reused" {
+	if _, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "sub/b.txt")); code != "command_id_reused" {
 		t.Fatal(code)
 	}
 	if h.sessionCounter != counter {
@@ -316,7 +310,7 @@ func TestSessionLinkOpenHoldsNoLockWhileChecking(t *testing.T) {
 	})
 	done := make(chan string)
 	go func() {
-		_, code := runCommand(h, "link", "link.open", linkArguments("t1", "p1", "a.txt", ""))
+		_, code := runCommand(h, "link", "link.open", linkArguments("t1", "p1", "a.txt"))
 		done <- code
 	}()
 	<-entered
@@ -357,7 +351,7 @@ func TestSessionLinkOpenSourceChangesDuringTheCheck(t *testing.T) {
 				}
 			})
 			counter := h.sessionCounter
-			if _, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "a.txt", "")); code != "stale_context" {
+			if _, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "a.txt")); code != "stale_context" {
 				t.Fatal(code)
 			}
 			if h.sessionCounter != counter || len(sessionRead(t, h).Snapshot.PaneTabs) > len(paneCreateSnapshot().PaneTabs) {
@@ -385,7 +379,7 @@ func TestSessionLinkOpenTimesOut(t *testing.T) {
 			return nil, nil
 		}
 	})
-	assertLinkRefused(t, h, linkArguments("t1", "p1", "a.txt", ""), "link_timeout")
+	assertLinkRefused(t, h, linkArguments("t1", "p1", "a.txt"), "link_timeout")
 }
 
 func TestSessionLinkOpenAnswerAfterTheBudgetIsRefused(t *testing.T) {
@@ -400,7 +394,7 @@ func TestSessionLinkOpenAnswerAfterTheBudgetIsRefused(t *testing.T) {
 			return prepare(context.Background(), h, arguments)
 		}
 	})
-	assertLinkRefused(t, h, linkArguments("t1", "p1", "a.txt", ""), "link_timeout")
+	assertLinkRefused(t, h, linkArguments("t1", "p1", "a.txt"), "link_timeout")
 }
 
 func TestSessionStreamSlowLinkDoesNotDelayOtherCommands(t *testing.T) {
@@ -420,7 +414,7 @@ func TestSessionStreamSlowLinkDoesNotDelayOtherCommands(t *testing.T) {
 	c.subscribe("s", nil)
 	c.expect("session.snapshot")
 
-	c.command("slow", "link.open", linkArguments("t1", "p1", "a.txt", ""))
+	c.command("slow", "link.open", linkArguments("t1", "p1", "a.txt"))
 	c.command("fast", "pane.rename", renameArguments("p2", "Quick"))
 	if batch := c.expect("session.batch"); len(batch.Upserts.PaneTabs) != 1 || batch.Upserts.PaneTabs[0].ID != "p2" {
 		t.Fatal(batch.raw)

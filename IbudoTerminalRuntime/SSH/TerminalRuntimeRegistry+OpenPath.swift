@@ -8,7 +8,7 @@ extension TerminalRuntimeRegistry {
   }
 
   /// Binds a rewrite applied to a URL clicked in a terminal before it opens. The handler
-  /// returns nil to keep the URL as written.
+  /// returns what to open, or nil to open nothing.
   public func bindOpenURLRewriteHandler(_ handler: (@MainActor (PaneContentID, String) -> String?)?)
   {
     (adapter as? GhosttyTerminalRuntimeAdapter)?.openURLRewriteHandler = handler

@@ -139,14 +139,72 @@ func browserSetURL(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments j
 	return &sessionEffect{upserts: sessionSnapshot{PaneTabs: []sessionPaneTab{pane}}}, nil
 }
 
+type browserUnbindSSHArguments struct {
+	PaneID string `json:"paneID"`
+}
+
+// browserUnbindSSH forgets the SSH pane a browser pane names once that pane is
+// gone, so the next address it gets is not read as a port on that host.
+func browserUnbindSSH(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
+	args := decodeSessionRequest[browserUnbindSSHArguments](bytes.NewReader(arguments))
+	if args == nil || args.PaneID == "" {
+		return nil, sessionRefusal("invalid_request")
+	}
+	pane, err := readSessionPane(ctx, tx, args.PaneID)
+	if err != nil {
+		return nil, err
+	}
+	if pane.Kind != "browser" {
+		return nil, sessionRefusal("not_a_browser_pane")
+	}
+	fields, browser, err := browserPayloadFields(pane.Payload)
+	if err != nil {
+		return nil, sessionRefusal("internal_error")
+	}
+	var sshPaneID string
+	if json.Unmarshal(browser["sshPaneID"], &sshPaneID) != nil || sshPaneID == "" {
+		return nil, nil
+	}
+	var live int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = ?", sshPaneID).Scan(&live); err != nil {
+		return nil, err
+	}
+	if live > 0 {
+		return nil, nil
+	}
+	delete(browser, "sshPaneID")
+	payload, err := encodeBrowserPayload(fields, browser)
+	if err != nil {
+		return nil, sessionRefusal("internal_error")
+	}
+	return writePanePayload(ctx, tx, pane, payload, now)
+}
+
+// browserPayloadFields splits a browser pane's payload, keeping each value's bytes.
+func browserPayloadFields(payload string) (fields, browser map[string]json.RawMessage, err error) {
+	if json.Unmarshal([]byte(payload), &fields) != nil || fields == nil ||
+		json.Unmarshal(fields["browserContext"], &browser) != nil || browser == nil {
+		return nil, nil, errPanePayloadNotObject
+	}
+	return fields, browser, nil
+}
+
+func encodeBrowserPayload(fields, browser map[string]json.RawMessage) (string, error) {
+	var err error
+	if fields["browserContext"], err = encodeJSON(browser); err != nil {
+		return "", err
+	}
+	out, err := encodeJSON(fields)
+	return string(out), err
+}
+
 // setBrowserCurrentURL sets browserContext.currentURL and clears the
 // droppedCurrentURL flag, keeping every other value's bytes. changed is false
 // when the stored URL already decodes to target: Swift escapes "/" and Go does not.
 func setBrowserCurrentURL(payload, target string) (updated string, changed bool, err error) {
-	var fields, browser map[string]json.RawMessage
-	if json.Unmarshal([]byte(payload), &fields) != nil || fields == nil ||
-		json.Unmarshal(fields["browserContext"], &browser) != nil || browser == nil {
-		return "", false, errPanePayloadNotObject
+	fields, browser, err := browserPayloadFields(payload)
+	if err != nil {
+		return "", false, err
 	}
 	var stored string
 	var dropped bool
@@ -161,9 +219,6 @@ func setBrowserCurrentURL(payload, target string) (updated string, changed bool,
 	}
 	browser["currentURL"] = encoded
 	delete(browser, "droppedCurrentURL")
-	if fields["browserContext"], err = encodeJSON(browser); err != nil {
-		return "", false, err
-	}
-	out, err := encodeJSON(fields)
-	return string(out), true, err
+	updated, err = encodeBrowserPayload(fields, browser)
+	return updated, true, err
 }

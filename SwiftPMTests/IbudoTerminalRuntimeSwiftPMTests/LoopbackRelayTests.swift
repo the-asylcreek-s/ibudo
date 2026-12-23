@@ -98,8 +98,8 @@ struct LoopbackRelayTests {
     defer { relay.close() }
     let local = try relay.localPort(for: .loopback(host: "localhost", port: takenPort))
     #expect(local != takenPort)
-    #expect(relay.ownerPort(forLocal: local) == takenPort)
-    #expect(relay.ownerPort(forLocal: takenPort) == nil)
+    #expect(relay.ownerPort(forLocal: local, sshPaneID: nil) == takenPort)
+    #expect(relay.ownerPort(forLocal: takenPort, sshPaneID: nil) == nil)
   }
 
   @Test func usesTheOwnerPortWhenFree() throws {
@@ -107,7 +107,7 @@ struct LoopbackRelayTests {
     let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
     defer { relay.close() }
     #expect(try relay.localPort(for: .loopback(host: "localhost", port: port)) == port)
-    #expect(relay.ownerPort(forLocal: port) == nil)
+    #expect(relay.ownerPort(forLocal: port, sshPaneID: nil) == nil)
   }
 
   @Test func failedOpenClosesTheClient() throws {
@@ -145,12 +145,13 @@ struct LoopbackRelayTests {
     defer { Darwin.close(client) }
     #expect(Darwin.write(client, "x", 1) == 1)
     #expect(Self.readAll(client) == 1)
-    #expect(relay.ownerPort(forLocal: released) == target.port)
+    #expect(relay.ownerPort(forLocal: released, sshPaneID: "removed") == target.port)
 
     relay.closeSSHPane("removed")
 
     #expect(Self.readAll(client) == 0)
-    #expect(relay.ownerPort(forLocal: released) == nil)
+    // A browser pane can outlive its SSH pane and still has to report the host's port.
+    #expect(relay.ownerPort(forLocal: released, sshPaneID: "removed") == target.port)
     let rebound = LoopbackRelay { _ in throw Refused() }
     defer { rebound.close() }
     #expect(try rebound.localPort(for: .loopback(host: "localhost", port: released)) == released)
@@ -160,7 +161,7 @@ struct LoopbackRelayTests {
     }
     let reopened = try relay.localPort(for: target)
     #expect(reopened != released)
-    #expect(relay.ownerPort(forLocal: reopened) == target.port)
+    #expect(relay.ownerPort(forLocal: reopened, sshPaneID: "removed") == target.port)
   }
 
   @Test func connectionsBeyondTheCapAreClosed() async throws {
@@ -238,6 +239,9 @@ struct LoopbackRelayTests {
     let sshLocal = try relay.localPort(for: .ssh(paneID: "ssh-1", host: "localhost", port: port))
     #expect(ownerLocal == port)
     #expect(sshLocal != port)
-    #expect(relay.ownerPort(forLocal: sshLocal) == port)
+    #expect(relay.ownerPort(forLocal: sshLocal, sshPaneID: "ssh-1") == port)
+    // Another host's spare port is an ordinary port on this route.
+    #expect(relay.ownerPort(forLocal: sshLocal, sshPaneID: "ssh-2") == nil)
+    #expect(relay.ownerPort(forLocal: sshLocal, sshPaneID: nil) == nil)
   }
 }

@@ -253,6 +253,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     let isComposerFailure = notification.request.content.categoryIdentifier == "composer-send-failure"
     let isCloseFailure = notification.request.content.categoryIdentifier == "close-action-failure"
     let isRemoteRefusal = notification.request.content.categoryIdentifier == "remote-action-unavailable"
+    let isGestureFailure = notification.request.content.categoryIdentifier == "gesture-action-failure"
     let isLayoutUnsaved =
       notification.request.content.categoryIdentifier == Self.sessionLayoutUnsavedCategory
     let isDownload = [Self.fileDownloadCategory, Self.fileDownloadFailureCategory]
@@ -261,7 +262,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       notification.request.content.categoryIdentifier == Self.gitRemoteSyncCategory
     completionHandler(
       isImagePaste || isUpload || isComposerFailure || isCloseFailure || isRemoteRefusal
-        || isLayoutUnsaved || isDownload || isGitRemoteSync
+        || isGestureFailure || isLayoutUnsaved || isDownload || isGitRemoteSync
         ? [.banner, .list] : [])
   }
 
