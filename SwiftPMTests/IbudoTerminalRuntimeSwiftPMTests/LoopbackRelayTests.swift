@@ -298,30 +298,83 @@ struct LoopbackRelayTests {
     }
   }
 
-  @Test func aPageKeepsItsPortWhenAScanChangesItsAnswer() throws {
-    let relay = LoopbackRelay { _ in throw Refused() }
-    defer { relay.close() }
+  private final class ScannedRelay {
+    let recorder = HostRecorder()
+    let relay: LoopbackRelay
+    init() {
+      let recorder = recorder
+      relay = LoopbackRelay { target in
+        recorder.record(target)
+        return try LoopbackRelayTests.echoStream(target)
+      }
+    }
+    deinit { relay.close() }
+
     func local(_ host: String, _ port: UInt16) throws -> UInt16 {
       try relay.localPort(for: .loopback(host: host, port: port))
     }
-    // One server becomes two.
-    for host in ["127.0.0.1", "localhost", "::1"] {
-      let port = try Self.freePort()
-      #expect(try local(host, port) == port)
-      relay.learnPorts(from: Self.split(port), sshPaneID: nil)
-      #expect(try local(host, port) == port)
-      relay.learnPorts(from: LocalPortSnapshot(status: .empty), sshPaneID: nil)
+    /// The host a new connection to `local` dials.
+    func dialed(from local: UInt16) throws -> String? {
+      let client = try LoopbackRelayTests.connect(to: local)
+      defer { Darwin.close(client) }
+      #expect(Darwin.write(client, "x", 1) == 1)
+      #expect(LoopbackRelayTests.readAll(client) == 1)
+      return recorder.hosts.last
     }
-    // Two servers become one.
-    for host in ["127.0.0.1", "localhost", "::1"] {
-      let port = try Self.freePort()
-      relay.learnPorts(from: Self.split(port), sshPaneID: nil)
-      #expect(try local(host, port) == port)
-      relay.learnPorts(from: LocalPortSnapshot(status: .empty), sshPaneID: nil)
+    func oneServer() { relay.learnPorts(from: LocalPortSnapshot(status: .empty), sshPaneID: nil) }
+    func twoServers(_ port: UInt16) { relay.learnPorts(from: split(port), sshPaneID: nil) }
+  }
+
+  @Test(arguments: ["127.0.0.1", "localhost", "::1"])
+  func anOpenPageKeepsItsPortAndServerWhenScansChange(host: String) throws {
+    let scanned = ScannedRelay()
+    let port = try Self.freePort()
+    #expect(try scanned.local(host, port) == port)
+    #expect(try scanned.dialed(from: port) == "localhost")
+    // A link in the page can spell it another way.
+    for other in ["localhost", "127.0.0.1", "::1"] {
+      #expect(try scanned.local(other, port) == port)
+    }
+    for _ in 1...2 {
+      scanned.twoServers(port)
       for spelling in [host, "localhost", "127.0.0.1", "::1"] {
-        #expect(try local(spelling, port) == port)
+        #expect(try scanned.local(spelling, port) == port)
       }
+      #expect(try scanned.dialed(from: port) == host)
+      scanned.oneServer()
+      #expect(try scanned.local(host, port) == port)
+      #expect(try scanned.dialed(from: port) == "localhost")
     }
+  }
+
+  @Test func aSpellingFirstOpenedWhileTwoServersRunReachesItsOwn() throws {
+    let scanned = ScannedRelay()
+    let port = try Self.freePort()
+    scanned.twoServers(port)
+    let locals = try ["::1", "localhost", "127.0.0.1"].map { try scanned.local($0, port) }
+    #expect(locals[0] == port)
+    #expect(Set(locals).count == 3)
+    #expect(
+      try locals.map { try scanned.dialed(from: $0) } == ["::1", "localhost", "127.0.0.1"])
+    // The other server quits: every page stays where it is.
+    scanned.oneServer()
+    #expect(try ["::1", "localhost", "127.0.0.1"].map { try scanned.local($0, port) } == locals)
+  }
+
+  @Test func aListenerSharedByAllSpellingsClosesOnce() throws {
+    let relay = LoopbackRelay { _ in throw Refused() }
+    let port = try Self.freePort()
+    for host in ["127.0.0.1", "localhost", "::1"] {
+      #expect(
+        try relay.localPort(for: .ssh(paneID: "ssh-1", host: host, port: port)) == port)
+    }
+    relay.closeSSHPane("ssh-1")
+    #expect(!Self.isListening(port))
+    for host in ["127.0.0.1", "localhost"] {
+      #expect(try relay.localPort(for: .loopback(host: host, port: port)) == port)
+    }
+    relay.close()
+    #expect(!Self.isListening(port))
   }
 
   @Test func aConnectionThatWaitedForTheScanDialsTheServerItFound() async throws {
@@ -362,16 +415,6 @@ struct LoopbackRelayTests {
       #expect(Self.readAll(client) == 1)
     }
     #expect(recorder.hosts == ["127.0.0.1", "::1"])
-  }
-
-  @Test func onlyIPv6StaysApartWhenTwoServersShareThePort() throws {
-    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
-    defer { relay.close() }
-    let port = try Self.freePort()
-    relay.learnPorts(from: Self.split(port), sshPaneID: nil)
-    #expect(try relay.localPort(for: .loopback(host: "127.0.0.1", port: port)) == port)
-    #expect(try relay.localPort(for: Self.forward(port)) == port)
-    #expect(try relay.localPort(for: .loopback(host: "::1", port: port)) != port)
   }
 
   @Test func ipv6RelaysMapBackToTheirAddress() throws {
@@ -445,33 +488,6 @@ struct LoopbackRelayTests {
     #expect(
       relay.ownerURL(try Self.url("http://localhost:\(exact)/"), sshPaneID: nil)
         == (try Self.url("http://[::1]:\(port)/")))
-  }
-
-  @Test func localhostTakesOverAForwardToTheOtherServer() async throws {
-    let (dialed, continuation) = AsyncStream.makeStream(of: RelayTarget.self)
-    let relay = LoopbackRelay { target in
-      continuation.yield(target)
-      return try Self.echoStream(target)
-    }
-    defer { relay.close() }
-    let port = try Self.freePort()
-    relay.learnPorts(from: Self.split(port), sshPaneID: nil)
-    let ipv6 = RelayTarget.loopback(host: "::1", port: port)
-    #expect(relay.setForwards([ipv6], sshPaneID: nil) == [])
-    let early = try Self.connect(to: port)
-    defer { Darwin.close(early) }
-    #expect(Darwin.write(early, "x", 1) == 1)
-    #expect(Self.readAll(early) == 1)
-
-    #expect(try relay.localPort(for: Self.forward(port)) == port)
-    let late = try Self.connect(to: port)
-    defer { Darwin.close(late) }
-    var targets = dialed.makeAsyncIterator()
-    #expect(await targets.next() == ipv6)
-    #expect(await targets.next() == .loopback(host: "127.0.0.1", port: port))
-    // The connection already open goes on.
-    #expect(Darwin.write(early, "y", 1) == 1)
-    #expect(Self.readAll(early) == 1)
   }
 
   @Test func staleForwardsCloseAndAskedForListenersStay() throws {

@@ -32,11 +32,15 @@ public enum LocalPortURLPolicy {
     }
   }
 
-  /// Ports where one server answers `127.0.0.1` and another answers `::1`. Docker runs a proxy per
-  /// address family for one published port, so those do not count.
+  /// Ports where one server answers `127.0.0.1` and another answers `::1`. Docker's proxies for one
+  /// port, one per address family, count as one server.
   public static func splitPorts(in listeners: [LocalPortListener]) -> Set<UInt16> {
+    let isProxy = { (listener: LocalPortListener) in listener.command == "docker-proxy" }
+    let proxies = Dictionary(grouping: listeners.filter(isProxy), by: \.port).map {
+      LocalPortListener(port: $0.key, endpoints: $0.value.flatMap(\.endpoints))
+    }
     var hosts: [UInt16: Set<String>] = [:]
-    for listener in listeners where listener.command != "docker-proxy" {
+    for listener in listeners.filter({ !isProxy($0) }) + proxies {
       guard let target = url(for: listener).flatMap({ RelayTarget(url: $0) }) else { continue }
       hosts[target.port, default: []].insert(target.host)
     }

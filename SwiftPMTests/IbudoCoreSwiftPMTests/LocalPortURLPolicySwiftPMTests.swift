@@ -67,7 +67,9 @@ final class LocalPortURLPolicySwiftPMTests: XCTestCase {
         // Docker runs one proxy per address family for a published port.
         listener(7000, 8, "0.0.0.0", command: "docker-proxy"),
         listener(7000, 9, "::", command: "docker-proxy"),
-      ]), [3000])
+        // A container on one address, another server on the other.
+        listener(8000, 10, "127.0.0.1", command: "docker-proxy"), listener(8000, 11, "::1"),
+      ]), [3000, 8000])
   }
 
   func testPageForwardsSkipPortsAPageCannotUse() {
