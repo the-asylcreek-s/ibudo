@@ -565,9 +565,6 @@ private struct FileTreePanelRows: View {
         }
         .id(Self.topID)
       }
-      .onChange(of: model.selectedEntryID) { _, selectedID in
-        if let selectedID { proxy.scrollTo(selectedID) }
-      }
       .onChange(of: state.pendingReveal, initial: true) { _, reveal in
         guard let reveal else { return }
         if let entryID = reveal.entryID {

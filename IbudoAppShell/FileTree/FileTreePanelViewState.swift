@@ -34,7 +34,7 @@ public struct FileTreePanelViewState: Equatable, Sendable {
   public var searchQuery: String
   /// The panel comes and goes and tabs share this state, so an old request must not replay.
   private var handledRevealAt: ContinuousClock.Instant?
-  /// The reveal the tree rows still have to scroll to.
+  /// The row the tree still has to scroll to, for a reveal or a keyboard move.
   var pendingReveal: FileTreeRevealRequest?
 
   public init(
@@ -225,6 +225,7 @@ public struct FileTreePanelViewState: Equatable, Sendable {
     switch localIntent {
     case .selected(let entryID):
       selectEntry(entryID)
+      pendingReveal = FileTreeRevealRequest(entryID: entryID)
     case .dispatch(let request):
       _ = dispatch(request)
     case .none, .expanded, .collapsed:

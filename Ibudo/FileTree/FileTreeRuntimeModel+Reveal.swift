@@ -1,3 +1,4 @@
+import Foundation
 import IbudoAppShell
 import IbudoCore
 
@@ -10,8 +11,11 @@ extension FileTreeRuntimeModel {
       let relativePath = try? FileTreePolicy.relativePath(
         rootPath: root.rootPath, absolutePath: path)
     else { return false }
+    let revealID = UUID()
+    latestRevealID = revealID
     var isStale: Bool {
-      isClosed || state.rootContext?.contextGeneration != root.contextGeneration
+      latestRevealID != revealID
+        || state.rootContext?.contextGeneration != root.contextGeneration
     }
 
     var directory = root.rootPath

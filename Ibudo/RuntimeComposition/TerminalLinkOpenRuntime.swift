@@ -40,8 +40,9 @@ struct TerminalLinkOpener {
   /// Scrolls the preview to the clicked line, whoever holds the keyboard by then.
   let reveal: @MainActor (PaneContentID, Int) -> Void
   let focus: @MainActor (PaneContentID, WorkspaceTabID) -> Void
-  /// Shows the folder in the Files panel. False when it is not under the tree's root.
-  let revealFolder: @MainActor (String, WorkspaceTabID) async -> Bool
+  /// Shows the folder in the Files panel, whose tree follows the clicked pane. False when it is not
+  /// under the tree's root.
+  let revealFolder: @MainActor (String, PaneContentID, WorkspaceTabID) async -> Bool
   /// A viewer must not open a path of the same name on its own disk.
   let fallsBackToExternal: Bool
   /// The pane can arrive in a batch, a replay or a fresh snapshot; each fires this.
@@ -129,7 +130,7 @@ struct TerminalLinkOpener {
   ) async -> (result: Bool, opened: Bool, timing: String) {
     guard mayFocus() else { return (true, false, "result=folder focus=0") }
     focus(paneID, tabID)
-    guard await revealFolder(path, tabID) else {
+    guard await revealFolder(path, paneID, tabID) else {
       failed(paneID, "link_folder_outside_root")
       GestureFailurePresenter.report("link_folder_outside_root")
       return (true, false, "result=refused code=link_folder_outside_root")
@@ -234,8 +235,8 @@ extension IbudoRuntime {
           paneID, tabID: tabID, context: context, reason: .paneFocusAction,
           scheduleFileWatchReconcile: false)
       },
-      revealFolder: { [weak self] path, tabID in
-        await self?.revealFolderInFiles(path, tabID: tabID) ?? true
+      revealFolder: { [weak self] path, paneID, tabID in
+        await self?.revealFolderInFiles(path, from: paneID, tabID: tabID) ?? true
       },
       fallsBackToExternal: true, layoutChanges: layoutChanges)
   }
@@ -250,13 +251,16 @@ extension IbudoRuntime {
     }
   }
 
-  private func revealFolderInFiles(_ path: String, tabID: WorkspaceTabID) async -> Bool {
+  private func revealFolderInFiles(
+    _ path: String, from paneID: PaneContentID, tabID: WorkspaceTabID
+  ) async -> Bool {
     if selectedWorkspaceTabStore.showSidebarMode(.files, for: tabID) {
       let id: ActionID = "workspace_tab.toggle_files_sidebar"
       postDispatchObserver?(ActionRequest(id: id), .succeeded(ActionDispatchReceipt(actionID: id)))
     }
     await reconcileFileTreeRuntimes()
-    guard selectedWorkspaceTabStore.selectedTab?.id == tabID,
+    guard let tab = selectedWorkspaceTabStore.selectedTab, tab.id == tabID,
+      tab.focusState.selectedPaneContentID == paneID,
       let tree = fileTreeRuntimeStore.model(for: tabID)
     else { return true }
     return await tree.reveal(path)
@@ -288,9 +292,13 @@ extension ForwardedWorkspaceGraph {
       reveal: { [weak self] paneID, line in
         self?.files.previews.requestReveal(line: line, in: paneID)
       },
-      focus: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) },
-      revealFolder: { [weak self] path, tabID in
-        await self?.revealFolderInFiles(path, tabID: tabID) ?? true
+      focus: { [weak self] paneID, tabID in
+        // Every claim ends the focus guard of a later click still waiting for its reply.
+        guard let self, !paneHasKeyboardFocus(paneID, in: tabID) else { return }
+        _ = claimFocus(paneID, in: tabID)
+      },
+      revealFolder: { [weak self] path, paneID, tabID in
+        await self?.revealFolderInFiles(path, from: paneID, tabID: tabID) ?? true
       },
       fallsBackToExternal: false, layoutChanges: layoutChanges)
   }
@@ -305,14 +313,17 @@ extension ForwardedWorkspaceGraph {
     }
   }
 
-  private func revealFolderInFiles(_ path: String, tabID: WorkspaceTabID) async -> Bool {
+  private func revealFolderInFiles(
+    _ path: String, from paneID: PaneContentID, tabID: WorkspaceTabID
+  ) async -> Bool {
     if workspaceStore.selectedTabStore.showSidebarMode(.files, for: tabID) {
       let id = ForwardedFilesRuntime.sidebarAction
       didDispatch(ActionRequest(id: id), result: .succeeded(ActionDispatchReceipt(actionID: id)))
     }
     // The tree's own reconcile loads in a task; this one can be awaited.
     await files.tree.store.reconcileSelectedTab(context: actionContext(), liveTabIDs: [tabID])
-    guard workspaceStore.selectedTabStore.selectedTab?.id == tabID,
+    guard let tab = workspaceStore.selectedTabStore.selectedTab, tab.id == tabID,
+      tab.focusState.selectedPaneContentID == paneID,
       let tree = files.tree.store.model(for: tabID)
     else { return true }
     return await tree.reveal(path)

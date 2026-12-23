@@ -115,6 +115,23 @@ final class FileTreeRevealTests: XCTestCase {
     XCTAssertNil(model.revealRequest)
   }
 
+  func testTheLatestOfTwoRevealsWins() async throws {
+    let disk = RevealDisk()
+    let model = revealModel(disk)
+    await model.loadRoot()
+    await disk.hold("/repo/src")
+    let earlier = Task { await model.reveal("/repo/src/deep") }
+    let held = await disk.waitUntilHeld()
+    XCTAssertTrue(held)
+
+    _ = await model.reveal("/repo/other")
+    await disk.release()
+    _ = await earlier.value
+
+    XCTAssertEqual(model.state.selectedEntryID, "other")
+    XCTAssertEqual(model.revealRequest?.entryID, "other")
+  }
+
   func testOnlyANewerRevealClearsTheSearch() {
     let start = ContinuousClock.now
     var state = FileTreePanelViewState(searchQuery: "read")
