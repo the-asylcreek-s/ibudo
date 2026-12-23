@@ -81,7 +81,8 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 		directory := c.directory
 		s.mu.Unlock()
 		remove := func() { s.mu.Lock(); delete(c.pastes, id); s.mu.Unlock() }
-		script := "set -eu; umask 077; dir=; cleanup() { [ -z \"$dir\" ] || rm -rf -- \"$dir\"; }; trap cleanup EXIT; trap 'exit 130' HUP INT TERM; dir=$(mktemp -d /tmp/ibudo-paste-" + id + "-XXXXXXXXXX); chmod 700 \"$dir\"; printf '%s\\n' \"$dir\"; dir="
+		// The sweep runs detached so that it can neither delay nor fail this paste.
+		script := "set -eu; umask 077; { " + sshPasteSweep("/tmp") + "; } </dev/null >/dev/null 2>&1 & dir=; cleanup() { [ -z \"$dir\" ] || rm -rf -- \"$dir\"; }; trap cleanup EXIT; trap 'exit 130' HUP INT TERM; dir=$(mktemp -d /tmp/ibudo-paste-" + id + "-XXXXXXXXXX); chmod 700 \"$dir\"; printf '%s\\n' \"$dir\"; dir="
 		output, err := run(ctx, c.profile, directory, "sh -c "+sshPasteQuote(script), nil)
 		path := strings.TrimSuffix(string(output), "\n")
 		if err != nil || !validSSHPastePath(path, id) || string(output) != path+"\n" {
@@ -157,6 +158,15 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 	default:
 		return nil, "unsupported_method"
 	}
+}
+
+// sshPasteSweep removes this user's paste folders under root that hold nothing changed in a day.
+// A folder that find cannot inspect stays.
+func sshPasteSweep(root string) string {
+	hex4 := strings.Repeat("[0-9A-F]", 4)
+	uuid := strings.Join([]string{hex4 + hex4, hex4, hex4, hex4, hex4 + hex4 + hex4}, "-")
+	return "for old in " + sshPasteQuote(root) + "/ibudo-paste-" + uuid + "-" + strings.Repeat("[A-Za-z0-9]", 10) +
+		`; do if [ -d "$old" ] && [ ! -L "$old" ] && [ -O "$old" ] && recent=$(find "$old" -mmin -1440) && [ -z "$recent" ]; then rm -rf -- "$old" || :; fi; done`
 }
 
 func sshPasteQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
