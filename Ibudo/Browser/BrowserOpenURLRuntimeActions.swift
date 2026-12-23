@@ -28,6 +28,7 @@ struct BrowserOpenURLRuntimeActions {
   var scheduleReconcile: () -> Void
   /// The server creates the pane; nil when the session stream is not available.
   var paneOpener: () -> BrowserPaneOpener?
+  var unbindSSHPane: (PaneContentID) -> Void
 
   private enum Resolution {
     case embedded(URL, BrowserProfileID)
@@ -244,8 +245,22 @@ struct BrowserOpenURLRuntimeActions {
     var browserContext = requestedBrowserContext
     browserContext.profileID = currentContext.profileID
     browserContext.sshPaneID = currentContext.sshPaneID
+    // A new address leaves a closed SSH pane behind. The same one is a retry and keeps it, so it
+    // never opens this Mac's own port.
+    if let sshPaneID = currentContext.sshPaneID,
+      workspaceStore.workspace(containingPaneContentID: sshPaneID) == nil,
+      Self.withRootPath(browserContext.currentURL) != Self.withRootPath(currentContext.currentURL)
+    {
+      browserContext.sshPaneID = nil
+      unbindSSHPane(paneID)
+    }
 
-    let existingHandle = runtimeStore.handle(for: paneID)
+    var existingHandle = runtimeStore.handle(for: paneID)
+    // A web view keeps the SSH pane it was made for.
+    if let handle = existingHandle, handle.sshPaneID != browserContext.sshPaneID {
+      runtimeStore.releaseHandle(for: paneID)
+      existingHandle = nil
+    }
     var preparedHandle: BrowserRuntimeHandle?
     if existingHandle == nil, browserContext.currentURL != nil {
       let preparation = runtimeStore.prepareHandle(
@@ -301,6 +316,14 @@ struct BrowserOpenURLRuntimeActions {
     focusPane(paneID, target.tabID, actionContext)
     scheduleReconcile()
     return .succeeded
+  }
+
+  private static func withRootPath(_ url: URL?) -> URL? {
+    guard let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      parts.path.isEmpty
+    else { return url }
+    parts.path = "/"
+    return parts.url
   }
 
   private func openExternalURL(
