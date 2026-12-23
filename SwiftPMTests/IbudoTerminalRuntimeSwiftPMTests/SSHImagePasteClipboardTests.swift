@@ -12,14 +12,12 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     let bytes = Data([137, 80, 78, 71, 0, 255, 10, 13])
     board.setData(bytes, forType: .png)
     board.setData(try bitmap().representation(using: .tiff, properties: [:]), forType: .tiff)
-    board.setString("original", forType: .string)
     let change = board.changeCount
     let metadata = SSHImagePasteClipboardMetadata(offeredTypes: board.types!.map(\.rawValue),
       sourceType: NSPasteboard.PasteboardType.png.rawValue, conversion: .originalPNG)
     let captured = SSHImagePasteClipboard.capture(board)
     XCTAssertEqual(captured, .image(.init(bytes: bytes, metadata: metadata)))
     XCTAssertEqual(board.changeCount, change)
-    XCTAssertEqual(board.string(forType: .string), "original")
     board.clearContents()
     board.setString("later", forType: .string)
     XCTAssertEqual(captured, .image(.init(bytes: bytes, metadata: metadata)))
@@ -40,6 +38,22 @@ final class SSHImagePasteClipboardTests: XCTestCase {
       offeredTypes: board.types!.map(\.rawValue), conversion: .unsupported)))
     XCTAssertEqual(board.changeCount, change)
     XCTAssertEqual(board.data(forType: .tiff), Data([1, 2]))
+  }
+
+  func testTextBeatsAnImageUnlessItIsThePicturesOwnAddress() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let bytes = Data([137, 80, 78, 71])
+    board.setData(bytes, forType: .png)
+    board.setString("caption", forType: .string)
+    XCTAssertEqual(SSHImagePasteClipboard.capture(board), .none)
+    board.clearContents()
+    board.setData(bytes, forType: .png)
+    board.setString("https://example.com/cat.png", forType: .URL)
+    board.setString("https://example.com/cat.png", forType: .string)
+    guard case .image = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("The picture must win over its own address")
+    }
   }
 
   func testTIFFConversionPreservesPixelDimensionsColorsAndAlpha() async throws {

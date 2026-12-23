@@ -20,9 +20,7 @@ struct ForwardedPaste {
     let byteCount: Int
     let fileCount: Int
     let kind: String
-    switch SSHImagePasteClipboard.captureForwarded(
-      board, canReadImage: coordinator.canCaptureImage(in: pane))
-    {
+    switch SSHImagePasteClipboard.capture(board, canCapture: coordinator.canCapture(in: pane)) {
     case .none, .unsupported: return false
     case .invalidImage(let invalid, let error):
       coordinator.reject(origin: origin, clipboardMetadata: invalid, code: error.rawValue)

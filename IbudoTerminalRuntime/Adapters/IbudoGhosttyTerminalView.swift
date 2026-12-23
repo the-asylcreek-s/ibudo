@@ -2,7 +2,6 @@ import AppKit
 import Foundation
 import GhosttyTerminal
 import IbudoCore
-import UniformTypeIdentifiers
 
 @MainActor
 public protocol TerminalPaneHostView: AnyObject {
@@ -168,17 +167,11 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   }
 
   private nonisolated static func refusesTransfer(from pasteboard: NSPasteboard) -> Bool {
-    let types = pasteboard.types ?? []
-    if types.contains(.fileURL) { return true }
-    if types.contains(.URL),
-      let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL],
-      urls.contains(where: \.isFileURL) { return true }
+    if SSHImagePasteClipboard.holdsFiles(pasteboard) { return true }
     // Text is delivered even when the same copy also offers an image or rich text.
-    if pasteboard.string(forType: .string)?.isEmpty == false { return false }
-    return types.contains { type in
-      type == .rtf || type == .rtfd || type == .html
-        || UTType(type.rawValue)?.conforms(to: .image) == true
-    }
+    if SSHImagePasteClipboard.holdsText(pasteboard) { return false }
+    return SSHImagePasteClipboard.holdsImage(pasteboard)
+      || pasteboard.types?.contains { $0 == .rtf || $0 == .rtfd || $0 == .html } == true
   }
 
   func presentPasteFailure(_ message: String) {

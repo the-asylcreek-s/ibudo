@@ -16,7 +16,7 @@ extension TerminalRuntimeRegistry {
       workspaceTabID: entries[pane]?.workspaceTabID,
       windowID: hostViews[pane]?.window.map { String($0.windowNumber) })
     switch SSHImagePasteClipboard.capture(
-      pasteboard, canReadImage: imagePasteCoordinator.canCaptureImage(in: pane))
+      pasteboard, canCapture: imagePasteCoordinator.canCapture(in: pane))
     {
     case .none: return false
     case .unsupported(let metadata):
