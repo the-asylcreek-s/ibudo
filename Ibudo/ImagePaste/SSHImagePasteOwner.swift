@@ -131,8 +131,7 @@ final class SSHImagePasteOwner {
         status: failed ? .failed : finished ? .succeeded : .started, summary: summary,
         diagnosticCode: event.diagnosticCode ?? (event.phase == .cancelled ? "image_paste_cancelled" : nil),
         metadata: operation.metadata,
-        message: unsupported ? "Clipboard image could not be decoded or converted to PNG."
-          : uploaded ? (event.isFilePaste ? "Uploaded files remain on the remote host. Copy paths or their containing directory from this event."
+        message: uploaded ? (event.isFilePaste ? "Uploaded files remain on the remote host. Copy paths or their containing directory from this event."
             : "The image remains on the remote host. Copy its path from this event.")
           : failed ? SSHImagePasteTransfer.failureMessage(event.diagnosticCode)
             ?? (event.isFilePaste ? "The file batch could not be pasted. No paths were inserted." : nil) : nil,

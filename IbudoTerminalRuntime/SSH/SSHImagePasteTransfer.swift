@@ -64,7 +64,7 @@ public struct SSHImagePasteTransfer {
   /// What the user can do about a failed paste, or nil when the code calls for no particular advice.
   public static func failureMessage(_ code: String?) -> String? {
     switch code {
-    case "file_paste_helperUnavailable": "File paste requires the remote file helper to be ready."
+    case "file_paste_helperUnavailable": "Paste requires the remote file helper to be ready."
     case "file_paste_sourceNotRegular":
       "Paste supports regular files only, excluding folders, packages, and symbolic links."
     case "file_paste_sourceUnavailable":
@@ -76,7 +76,11 @@ public struct SSHImagePasteTransfer {
     case "file_paste_tooManyFiles":
       "Paste supports up to 32 files at once. Copy fewer files and retry."
     case "file_paste_tooLarge":
-      "Paste supports up to 256 MB at once in this terminal. Copy fewer files and retry."
+      "Paste supports up to 256 MB at once in this terminal. Copy less and retry."
+    case SSHImagePasteError.imageTooLarge.rawValue:
+      "This image is too large to paste. Copy a smaller one and retry."
+    case SSHImagePasteError.unsupportedImage.rawValue:
+      "Clipboard image could not be decoded or converted to PNG."
     default: nil
     }
   }
