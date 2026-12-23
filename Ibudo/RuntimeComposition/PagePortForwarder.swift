@@ -101,6 +101,7 @@ final class PagePortForwarder {
       browserStore.openLoopbackRoutes.contains(route),
       route.flatMap({ self.target(of: $0) }) == target, let relay = relay()
     else { return }
+    relay.learnPorts(from: snapshot, sshPaneID: route?.rawValue)
     let taken = relay.setForwards(
       LocalPortURLPolicy.pageForwards(for: snapshot.listeners, sshPaneID: route?.rawValue),
       sshPaneID: route?.rawValue)

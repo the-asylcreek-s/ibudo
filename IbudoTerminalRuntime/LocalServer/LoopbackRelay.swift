@@ -75,17 +75,33 @@ public final class LoopbackRelay: @unchecked Sendable {
   private var connections: [ObjectIdentifier: Connection] = [:]
   /// New connections on a route (an SSH pane, or nil) wait for its task to end.
   private var holds: [String?: Task<Void, Never>] = [:]
+  /// Ports that two servers share, by route, as the last scan found them. Every other port has one
+  /// listener for all spellings of the loopback address.
+  private var splitPorts: [String?: Set<UInt16>] = [:]
   private var closed = false
 
   public init(openStream: @escaping @Sendable (RelayTarget) async throws -> RelayStream) {
     self.openStream = openStream
   }
 
-  /// The local port that reaches `target`. It is the owner's port when this Mac leaves it free.
-  public func localPort(for target: RelayTarget) throws -> UInt16 {
+  /// Learns from a finished scan of the route's host which ports two servers share.
+  public func learnPorts(from snapshot: LocalPortSnapshot, sshPaneID: String?) {
+    guard snapshot.status == .ready || snapshot.status == .empty else { return }
+    let split = LocalPortURLPolicy.splitPorts(in: snapshot.listeners)
+    lock.withLock { splitPorts[sshPaneID] = split }
+  }
+
+  /// The caller holds `lock`.
+  private func served(_ target: RelayTarget) -> RelayTarget {
+    splitPorts[target.sshPaneID]?.contains(target.port) == true ? target : target.onLocalhost
+  }
+
+  /// The local port that reaches `asked`. It is the owner's port when this Mac leaves it free.
+  public func localPort(for asked: RelayTarget) throws -> UInt16 {
     lock.lock()
     defer { lock.unlock() }
     guard !closed else { throw LoopbackRelayError.closed }
+    let target = served(asked)
     if let existing = listeners[target] ?? takeOverForward(forLocalhost: target) {
       existing.isForward = false
       // A forward opened for `[::1]` names no URL until someone asks for that address.
@@ -115,6 +131,7 @@ public final class LoopbackRelay: @unchecked Sendable {
   /// Forwards `targets` for one route, each on its own port number only, and closes the route's
   /// other forwards. Returns the ports this Mac cannot give.
   public func setForwards(_ targets: [RelayTarget], sshPaneID: String?) -> [UInt16] {
+    let targets = lock.withLock { targets.map(served) }
     let wanted = Set(targets)
     stopListeners(
       lock.withLock { removeForwards { $0.sshPaneID == sshPaneID && !wanted.contains($0) } })
@@ -216,6 +233,7 @@ public final class LoopbackRelay: @unchecked Sendable {
   public func closeSSHPane(_ paneID: String) {
     let listening = lock.withLock {
       holds.removeValue(forKey: paneID)?.cancel()
+      splitPorts[paneID] = nil
       let matching = listeners.filter { target, _ in target.sshPaneID == paneID }
       for target in matching.keys { listeners.removeValue(forKey: target) }
       return Array(matching.values)

@@ -32,6 +32,16 @@ public enum LocalPortURLPolicy {
     }
   }
 
+  /// Ports where one server answers `127.0.0.1` and another answers `::1`.
+  public static func splitPorts(in listeners: [LocalPortListener]) -> Set<UInt16> {
+    var hosts: [UInt16: Set<String>] = [:]
+    for listener in listeners {
+      guard let target = url(for: listener).flatMap({ RelayTarget(url: $0) }) else { continue }
+      hosts[target.port, default: []].insert(target.host)
+    }
+    return Set(hosts.filter { $0.value.count > 1 }.keys)
+  }
+
   private static func host(_ endpoint: LocalPortEndpoint) -> (value: String, priority: Int)? {
     let address = endpoint.address
     if address == "*", endpoint.ipv6 == true { return ("[::1]", 1) }

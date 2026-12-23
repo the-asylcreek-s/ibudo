@@ -268,6 +268,36 @@ struct LoopbackRelayTests {
     try #require(URL(string: text))
   }
 
+  /// A scan that found two servers sharing each port, one per loopback address.
+  private static func split(_ ports: UInt16...) -> LocalPortSnapshot {
+    LocalPortSnapshot(
+      status: .ready,
+      listeners: ports.flatMap { port in
+        ["127.0.0.1", "::1"].enumerated().map { pid, address in
+          LocalPortListener(
+            port: Int(port), pid: pid + 1, endpoints: [LocalPortEndpoint(address: address)])
+        }
+      })
+  }
+
+  @Test(arguments: [
+    ["127.0.0.1", "localhost", "[::1]"], ["localhost", "127.0.0.1", "[::1]"],
+    ["[::1]", "127.0.0.1", "localhost"],
+  ])
+  func oneServerKeepsItsPortForEverySpelling(hosts: [String]) throws {
+    let relay = LoopbackRelay { _ in throw Refused() }
+    defer { relay.close() }
+    let (opened, forwarded) = (try Self.freePort(), try Self.freePort())
+    #expect(
+      relay.setForwards([.loopback(host: "::1", port: forwarded)], sshPaneID: nil) == [])
+    for host in hosts {
+      for port in [opened, forwarded] {
+        let target = try #require(RelayTarget(url: Self.url("http://\(host):\(port)")))
+        #expect(try relay.localPort(for: target) == port)
+      }
+    }
+  }
+
   @Test func loopbackAddressesEachOpenTheirOwnHost() throws {
     let port = try Self.freePort()
     let recorder = HostRecorder()
@@ -276,6 +306,7 @@ struct LoopbackRelayTests {
       return try Self.echoStream(target)
     }
     defer { relay.close() }
+    relay.learnPorts(from: Self.split(port), sshPaneID: nil)
     let locals = try ["http://127.0.0.1:\(port)", "http://[::1]:\(port)"].map {
       try relay.localPort(for: try #require(RelayTarget(url: Self.url($0))))
     }
@@ -289,14 +320,14 @@ struct LoopbackRelayTests {
     #expect(recorder.hosts == ["127.0.0.1", "::1"])
   }
 
-  @Test func localhostAndAnAddressSomeoneAskedForStayApart() throws {
+  @Test func localhostAndAnAddressStayApartWhenTwoServersShareThePort() throws {
     let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
     defer { relay.close() }
-    let shared = try Self.freePort()
+    let (shared, named) = (try Self.freePort(), try Self.freePort())
+    relay.learnPorts(from: Self.split(shared, named), sshPaneID: nil)
     let exact = try relay.localPort(for: .loopback(host: "127.0.0.1", port: shared))
     #expect(try relay.localPort(for: .loopback(host: "localhost", port: shared)) != exact)
 
-    let named = try Self.freePort()
     let wide = try relay.localPort(for: .loopback(host: "localhost", port: named))
     #expect(try relay.localPort(for: .loopback(host: "127.0.0.1", port: named)) != wide)
   }
@@ -305,6 +336,7 @@ struct LoopbackRelayTests {
     let relay = LoopbackRelay { _ in throw Refused() }
     defer { relay.close() }
     let own = try Self.freePort()
+    relay.learnPorts(from: Self.split(own, Self.target.port), sshPaneID: nil)
     #expect(try relay.localPort(for: .loopback(host: "::1", port: own)) == own)
     #expect(
       try relay.ownerURL(Self.url("http://localhost:\(own)/a?b"), sshPaneID: nil)
@@ -359,6 +391,7 @@ struct LoopbackRelayTests {
     let relay = LoopbackRelay { _ in throw Refused() }
     defer { relay.close() }
     let port = try Self.freePort()
+    relay.learnPorts(from: Self.split(port), sshPaneID: nil)
     let ipv6 = RelayTarget.loopback(host: "::1", port: port)
     let url = try Self.url("http://localhost:\(port)/")
     #expect(relay.setForwards([ipv6], sshPaneID: nil) == [])
@@ -380,6 +413,7 @@ struct LoopbackRelayTests {
     }
     defer { relay.close() }
     let port = try Self.freePort()
+    relay.learnPorts(from: Self.split(port), sshPaneID: nil)
     let ipv6 = RelayTarget.loopback(host: "::1", port: port)
     #expect(relay.setForwards([ipv6], sshPaneID: nil) == [])
     let early = try Self.connect(to: port)

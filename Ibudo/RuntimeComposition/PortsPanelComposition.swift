@@ -51,8 +51,13 @@ extension IbudoRuntime {
     PortsPanelController(
       scan: { [weak self] in
         guard let self else { return LocalPortSnapshot(status: .unavailable) }
-        return await localPortScanner.scan(
-          .lastUsed(in: selectedWorkspaceTabStore, registry: terminalRuntimeRegistry))
+        let target = PortScanTarget.lastUsed(
+          in: selectedWorkspaceTabStore, registry: terminalRuntimeRegistry)
+        let snapshot = await localPortScanner.scan(target)
+        if let target {
+          loopbackRelay.learnPorts(from: snapshot, sshPaneID: target.paneID.rawValue)
+        }
+        return snapshot
       },
       copyURL: { [weak self] in self?.browserPasteboardCopyResult($0) ?? false },
       openURL: { [weak self] url in

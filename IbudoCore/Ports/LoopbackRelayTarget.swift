@@ -40,6 +40,14 @@ public enum RelayTarget: Hashable, Sendable {
     }
   }
 
+  /// The same port under the host `localhost`, which reaches whichever address answers.
+  public var onLocalhost: RelayTarget {
+    switch self {
+    case .loopback(_, let port): .loopback(host: "localhost", port: port)
+    case .ssh(let paneID, _, let port): .ssh(paneID: paneID, host: "localhost", port: port)
+    }
+  }
+
   public var sshPaneID: String? {
     guard case .ssh(let paneID, _, _) = self else { return nil }
     return paneID

@@ -37,12 +37,15 @@ final class SSHLoopbackRelayTests: XCTestCase {
     private let lock = NSLock()
     private let owner: [UInt16]
     private let ssh: [UInt16]
+    private let addresses: [String]
     private var _finished: [PortScanTarget?] = []
     var gate: Task<Void, Never>?
 
-    init(owner: [UInt16] = [], ssh: [UInt16]) {
+    /// Each port has one server per address.
+    init(owner: [UInt16] = [], ssh: [UInt16], addresses: [String] = ["127.0.0.1"]) {
       self.owner = owner
       self.ssh = ssh
+      self.addresses = addresses
     }
 
     var finished: [PortScanTarget?] { lock.withLock { _finished } }
@@ -52,9 +55,10 @@ final class SSHLoopbackRelayTests: XCTestCase {
       lock.withLock { _finished.append(target) }
       return LocalPortSnapshot(
         status: .ready,
-        listeners: (target == nil ? owner : ssh).map {
-          LocalPortListener(
-            port: Int($0), endpoints: [LocalPortEndpoint(address: "127.0.0.1")])
+        listeners: (target == nil ? owner : ssh).flatMap { port in
+          addresses.map {
+            LocalPortListener(port: Int(port), endpoints: [LocalPortEndpoint(address: $0)])
+          }
         })
     }
   }
@@ -334,6 +338,30 @@ final class SSHLoopbackRelayTests: XCTestCase {
 
     try Self.setConnection(.connected, of: sshPane, in: store)
     _ = try Self.relayed(runtime.relayedPortURL(url, target: listed))
+  }
+
+  func testListedPortsStayApartOnlyWhenTwoServersShareThem() async throws {
+    let port = try Self.freePorts(1)[0]
+    for (addresses, listeners) in [(["127.0.0.1"], 1), (["127.0.0.1", "::1"], 2)] {
+      let runtime = try RuntimeLaunchBootstrapPortsTests.runtime(
+        localPortScanner: FakePortScanner(ssh: [port], addresses: addresses))
+      let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+      runtime.loopbackRelay = relay
+      defer { relay.close() }
+      let store = runtime.workspaceTabStore
+      let sshPane = try Self.addSSHPane(to: store, in: try XCTUnwrap(store.selectedTab?.id))
+      try Self.connectWithHelper(sshPane, in: store, registry: runtime.terminalRuntimeRegistry)
+      let target = try XCTUnwrap(
+        PortScanTarget(paneID: sshPane, in: store, registry: runtime.terminalRuntimeRegistry))
+      await runtime.portsPanelController.refresh()
+      let opened = try ["127.0.0.1", "[::1]"].map {
+        try Self.relayed(
+          runtime.relayedPortURL(
+            try XCTUnwrap(URL(string: "http://\($0):\(port)")), target: target)
+        ).port
+      }
+      XCTAssertEqual(Set(opened).count, listeners)
+    }
   }
 
   func testAListedPortOfAClosedSSHPaneCreatesNoRelayListener() throws {
@@ -689,8 +717,8 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertEqual(
       Set(recorder.targets),
       [
-        .ssh(paneID: "pane-ssh", host: "127.0.0.1", port: port),
-        .loopback(host: "127.0.0.1", port: port),
+        .ssh(paneID: "pane-ssh", host: "localhost", port: port),
+        .loopback(host: "localhost", port: port),
       ])
   }
 

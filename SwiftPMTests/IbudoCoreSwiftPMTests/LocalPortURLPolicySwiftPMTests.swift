@@ -49,6 +49,22 @@ final class LocalPortURLPolicySwiftPMTests: XCTestCase {
     }
   }
 
+  func testSplitPortsAreThoseTwoServersShareAcrossAddresses() {
+    func listener(_ port: Int, _ pid: Int, _ addresses: String...) -> LocalPortListener {
+      LocalPortListener(
+        port: port, pid: pid,
+        endpoints: addresses.map { LocalPortEndpoint(address: $0, ipv6: $0.contains(":")) })
+    }
+    XCTAssertEqual(
+      LocalPortURLPolicy.splitPorts(in: [
+        listener(3000, 1, "127.0.0.1"), listener(3000, 2, "::1"),
+        // One server on both addresses, and two workers of one server.
+        listener(4000, 3, "127.0.0.1", "::1"), listener(5000, 4, "*"), listener(5000, 5, "*"),
+        // Another server on the network address only.
+        listener(6000, 6, "127.0.0.1"), listener(6000, 7, "192.168.1.4"),
+      ]), [3000])
+  }
+
   func testPageForwardsSkipPortsAPageCannotUse() {
     func listener(_ port: Int, _ command: String? = nil, address: String = "*", ipv6: Bool = false)
       -> LocalPortListener
