@@ -82,6 +82,46 @@ func TestContextBindingFreshnessEndAndCapacity(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+func TestRunningGitCommandOutlivesEndedContext(t *testing.T) {
+	t.Parallel()
+	service, request := fixture(t)
+	markers := t.TempDir()
+	started, release := filepath.Join(markers, "started"), filepath.Join(markers, "release")
+	hook := "#!/bin/sh\ntouch '" + started + "'\ni=0\nwhile [ ! -e '" + release + "' ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done\n"
+	if err := os.WriteFile(filepath.Join(request.Root, ".git", "hooks", "pre-commit"), []byte(hook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{"user.name": "Test", "user.email": "test@example.com"} {
+		if err := exec.Command("git", "-C", request.Root, "config", key, value).Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request.Context = execute(service, request).Context
+	commit := request
+	commit.Method, commit.GitHubContext = "git.run", request.Context
+	commit.Arguments = []string{"commit", "--allow-empty", "-m", "message"}
+	commit.StdoutLimit, commit.StderrLimit = 4096, 4096
+	done := make(chan remotegit.Result, 1)
+	go func() {
+		done <- service.Git(context.Background(), commit, nil, func(remotegit.Event) error { return nil })
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("hook did not start")
+		}
+	}
+	request.Method = "github.end"
+	execute(service, request)
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-done; result.ExitCode != 0 || result.Cancelled {
+		t.Fatal(result)
+	}
+}
 func TestCredentialPrecedenceIsolationAndStoredLogin(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

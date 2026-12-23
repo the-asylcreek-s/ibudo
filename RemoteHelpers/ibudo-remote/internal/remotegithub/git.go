@@ -34,8 +34,7 @@ func (s *Service) Git(ctx context.Context, request remotegit.Request, input *os.
 			s.mu.Unlock()
 		}
 	}()
-	stop := context.AfterFunc(w.context, cancel)
-	defer stop()
+	// Ending the context does not stop a started command: a workflow also ends when its viewer goes away.
 	env := copyEnvironment(w.environment)
 	if len(request.Arguments) > 0 && request.Arguments[0] == "fetch" {
 		var code string

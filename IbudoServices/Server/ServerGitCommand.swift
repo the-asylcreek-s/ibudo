@@ -131,8 +131,11 @@ extension ServerGitService {
         data: streams["data"] ?? Data())
     } catch {
       if dispatched {
-        // A lost connection is not a request to stop: the command finishes on the server.
-        if Task.isCancelled || !Self.isConnectionLoss(error) {
+        // The command finishes on the server when its viewer goes away. Tasks for repository changes
+        // are cancelled only by that; a pull request checkout, which has a Cancel action, is the exception.
+        let viewerLeft = scope != nil && GitHubEnvironmentScope.current == nil
+        let stop = Task.isCancelled ? !viewerLeft : !Self.isConnectionLoss(error)
+        if stop {
           let service = self
           _ = await Task.detached {
             try? await service.execute(
