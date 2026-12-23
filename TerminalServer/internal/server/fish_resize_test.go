@@ -143,12 +143,23 @@ func TestFishPromptSurvivesResize(t *testing.T) {
 	// Only a fish that marks each prompt it draws keeps a wrapped line intact on resize.
 	marksPrompts := exec.Command(fish, "--no-config", "-c", "string match -qr '^[4-9]' -- $version")
 	marksPrompts.Env = []string{"HOME=" + home}
+	const clearLine = "\x15"
+	typed := "echo" + strings.Repeat("abcdefghi", 12) + "END"
 	if marksPrompts.Run() != nil {
+		// A shell started from fish still redraws its own marked prompt.
+		client.send(t, request{Op: "input", Data: []byte(clearLine + `env PS1="%{"\e"]133;A"\a"%}INNER> " /bin/zsh -f` + "\r")})
+		waitFor("-fINNER>")
+		client.send(t, request{Op: "input", Data: []byte("echo KEPT\r")})
+		waitFor("KEPTINNER>")
+		client.send(t, request{Op: "input", Data: []byte(typed)})
+		waitFor(typed)
+		for _, cols := range []int{50, 30, 80} {
+			resize(cols)
+			check(cols, "echoKEPTKEPTINNER>"+typed)
+		}
 		return
 	}
 
-	const clearLine = "\x15"
-	typed := "echo" + strings.Repeat("abcdefghi", 12) + "END"
 	client.send(t, request{Op: "input", Data: []byte(clearLine + typed)})
 	waitFor(typed)
 
@@ -169,6 +180,7 @@ func TestFishPromptSurvivesResize(t *testing.T) {
 		typed += "x"
 		client.send(t, request{Op: "input", Data: []byte("x")})
 		settle()
-		check(cols, "HISTORY", "Unexpected", "PROMPT>"+typed)
+		// The error ends right above the prompt, where a wrong erase or a leftover prompt shows.
+		check(cols, "HISTORY", "parenthesisecho)^PROMPT>"+typed)
 	}
 }
