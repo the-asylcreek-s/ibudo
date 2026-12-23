@@ -7,7 +7,8 @@ struct GitHubNativePullRequestCheckout: Sendable {
   let credentialResolver: any GitHubCredentialResolving
   let timeout: TimeInterval
 
-  func checkout(_ context: GitHubCheckoutLiveContext) async -> GitCommandResult {
+  /// Throws only when another worktree has the branch checked out.
+  func checkout(_ context: GitHubCheckoutLiveContext) async throws -> GitCommandResult {
     let repository = context.localRepositoryID
     let presentation = context.presentation
     let id = presentation.pullRequestID
@@ -23,6 +24,8 @@ struct GitHubNativePullRequestCheckout: Sendable {
       } else {
         runner = GitHubRemoteCheckoutGitRunner(base: self.runner, repositories: Array(repositories))
       }
+      try await refuseBranchInOtherWorktree(
+        presentation.headRefName, repository, runner: runner)
       let remotes = try await GitHubCreateRemoteResolver(runner: runner, timeout: timeout)
         .repositories(
           localRepositoryID: repository, host: id.repositoryID.host,
@@ -73,7 +76,27 @@ struct GitHubNativePullRequestCheckout: Sendable {
       }
       return await run(
         ["checkout", "--track", "-b", branch, trackingRef, "--"], repository, runner: runner)
+    } catch let error as GitContractError
+      where error.diagnosticCode == "github_checkout_other_worktree"
+    {
+      throw error
     } catch { return refusal(didStart: false) }
+  }
+
+  /// Git refuses this too, but only after the fetch and without saying where. A failed read is left to git.
+  private func refuseBranchInOtherWorktree(
+    _ branch: String, _ repository: GitRepositoryID, runner: any GitCommandRunning
+  ) async throws {
+    let read = await run(
+      ["for-each-ref", "--format=%(HEAD)|%(worktreepath)", "refs/heads/\(branch)"], repository,
+      runner: runner)
+    guard read.succeeded, let line = value(read), line.hasPrefix("|"), line.count > 1
+    else { return }
+    let name = GitRepositoryPath.distinctName(String(line.dropFirst()), among: [repository.root])
+    throw GitContractError(
+      code: .commandFailed, repoRoot: repository.root, operationFamily: .branch,
+      diagnosticCode: "github_checkout_other_worktree", retrySuitability: .notRetryable,
+      message: "\(branch) is checked out in another worktree: \(name).")
   }
 
   private func headRemote(

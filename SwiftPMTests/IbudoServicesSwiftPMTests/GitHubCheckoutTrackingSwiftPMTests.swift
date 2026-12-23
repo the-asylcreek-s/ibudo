@@ -44,8 +44,8 @@ struct GitHubCheckoutTrackingSwiftPMTests {
       localRepositoryID: working.repositoryID, localFullRef: "refs/heads/main",
       localHeadObjectID: try GitObjectID(working.objectID("HEAD")), workingTreeDirty: false)
     let runner = LocalMirrorCheckoutGitRunner()
-    let result = await GitHubEnvironmentScope.withRoot(working.repositoryID.root) {
-      await GitHubNativePullRequestCheckout(
+    let result = try await GitHubEnvironmentScope.withRoot(working.repositoryID.root) {
+      try await GitHubNativePullRequestCheckout(
         runner: runner,
         environmentResolver: GitHubTestEnvironment(),
         credentialResolver: GitHubCredentialResolver(), timeout: 10

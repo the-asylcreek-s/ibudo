@@ -45,6 +45,7 @@ public enum GitHubCheckoutResult: Equatable, Sendable {
   case stalePresentation
   case confirmationInvalid(GitHubConfirmationDecision)
   case operationExcluded
+  case otherWorktree(message: String)
   case cancelled
   case outcomeUncertain
 }
@@ -140,7 +141,7 @@ public actor GitHubCheckoutPullRequestService {
             await coordinator.ownership(
               for: captured.presentation.pullRequestID.repositoryID) == nil
           else { throw Self.checkoutExcludedError(repoRoot: operation.request.repoRoot) }
-          let result = await GitHubNativePullRequestCheckout(
+          let result = try await GitHubNativePullRequestCheckout(
             runner: runner, environmentResolver: environmentResolver,
             credentialResolver: credentialResolver, timeout: timeout
           ).checkout(captured)
@@ -176,6 +177,10 @@ public actor GitHubCheckoutPullRequestService {
       where error.diagnosticCode == "github_checkout_operation_excluded"
     {
       return .operationExcluded
+    } catch let error as GitContractError
+      where error.diagnosticCode == "github_checkout_other_worktree"
+    {
+      return .otherWorktree(message: error.message)
     } catch CheckoutRefusal.stale {
       return Task.isCancelled ? .cancelled : .stalePresentation
     } catch CheckoutRefusal.notStarted {

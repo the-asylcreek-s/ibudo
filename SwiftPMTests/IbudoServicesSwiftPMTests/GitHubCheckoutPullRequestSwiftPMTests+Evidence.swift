@@ -176,6 +176,44 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     #expect(await runner.requests.allSatisfy { $0.environmentSnapshot?["HOME"] == "/test-home" })
   }
 
+  @Test
+  func aBranchInAnotherWorktreeIsNamedBeforeAnyFetch() async throws {
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let runner = RecordingNativeCheckoutRunner([
+      .succeeded(stdout: Data(" |/trees/review\n".utf8), stderr: Data())
+    ])
+    let service = try await checkoutService(runner: runner, context: context)
+    let authorization = try await service.prepare(context)
+
+    #expect(
+      await service.checkout(authorization, operationID: "other-worktree")
+        == .otherWorktree(
+          message:
+            "\(context.presentation.headRefName) is checked out in another worktree: review."))
+    #expect(
+      await runner.requests.map(\.arguments) == [
+        [
+          "for-each-ref", "--format=%(HEAD)|%(worktreepath)",
+          "refs/heads/\(context.presentation.headRefName)",
+        ]
+      ])
+  }
+
+  @Test
+  func aBranchInTheCurrentWorktreeIsCheckedOut() async throws {
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let runner = RecordingNativeCheckoutRunner([
+      .succeeded(stdout: Data("*|/repo\n".utf8), stderr: Data())
+    ])
+    let service = try await checkoutService(runner: runner, context: context)
+    let authorization = try await service.prepare(context)
+
+    #expect(await service.checkout(authorization, operationID: "current-worktree") == .succeeded)
+    #expect(await runner.requests.filter { $0.arguments.first == "checkout" }.count == 1)
+  }
+
   private func checkoutContext(
     fixture: GitHubMutationFixture, root: String, dirty: Bool
   ) throws -> GitHubCheckoutLiveContext {

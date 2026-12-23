@@ -81,6 +81,11 @@ extension GitHubProductionWorkflowCoordinator {
               "Checkout may have completed. Refresh Git and check the current branch before trying again.",
             diagnosticCode: "github_checkout_uncertain")),
         outcome: .unresolved, diagnosticCode: "github_checkout_uncertain")
+    case .otherWorktree(let message):
+      let code = "github_checkout_other_worktree"
+      // A modal shows the reason itself; other sources have nowhere to show it.
+      if Self.currentModalSubmissionID == nil { GestureFailurePresenter.report(code, message) }
+      return mutationUnavailable(reason: message, code: code)
     default:
       return mutationUnavailable(
         reason: "The pull request was not checked out.",

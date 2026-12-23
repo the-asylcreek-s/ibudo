@@ -75,7 +75,7 @@ final class GestureFailurePresenter {
   static let folderMissing =
     "That folder no longer exists. If it was a worktree, run git worktree prune."
 
-  private static func report(_ code: String, _ sentence: String) {
+  static func report(_ code: String, _ sentence: String) {
     guard !isSuppressed, !Task.isCancelled else { return }
     switch code {
     case "cancelled", "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
