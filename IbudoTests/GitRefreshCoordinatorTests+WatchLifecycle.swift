@@ -66,6 +66,41 @@ extension GitRefreshCoordinatorTests {
     XCTAssertEqual(activityCount, 1)
   }
 
+  func testScopeChangeDoesNotReportTheStoppedWatchAsFailed() async throws {
+    let traceGate = GitRefreshCoordinatorRemovalTraceGate()
+    let activities = GitRefreshCoordinatorWatchActivityRecorder()
+    let diagnostics = GitRefreshDiagnostics(
+      traceRecorder: RuntimeTraceRecorder(lineSink: traceGate.receive),
+      recordActivity: { await activities.append($0) }
+    )
+    let repositoryID = GitRepositoryID(root: "/tmp/project")
+    let coordinator = GitRefreshCoordinator(
+      startWatching: { _, _ in GitRefreshCoordinatorLifecycleWatch() },
+      submit: { _, _, _ in },
+      removeAllDemand: { _ in },
+      diagnostics: diagnostics
+    )
+    await coordinator.reconcile(demands: [try watchSidebarDemand(repositoryID)])
+
+    // The stopped watch's stream ends while the stop is still being traced.
+    traceGate.arm(for: GitWatchDiagnosticPhase.subscriptionStopped.rawValue)
+    let scopeChange = Task { @MainActor in
+      await coordinator.reconcile(
+        demands: [try self.watchSidebarDemand(repositoryID, needsWorkingTree: false)])
+    }
+    await traceGate.waitUntilBlocked()
+    let streamEnd = Task { @MainActor in
+      await coordinator.waitForWatchStreamCompletion(repositoryID: repositoryID)
+    }
+    await Task.yield()
+    traceGate.open()
+    try await scopeChange.value
+    await streamEnd.value
+
+    let activityCount = await activities.count
+    XCTAssertEqual(activityCount, 0)
+  }
+
   func testProductionFailureFinishSequenceRecordsOneFailureAfterRestartReset() async throws {
     let trace = GitRefreshCoordinatorWatchTraceSink()
     let activities = GitRefreshCoordinatorWatchActivityRecorder()
@@ -291,7 +326,8 @@ extension GitRefreshCoordinatorTests {
     _ repositoryID: GitRepositoryID,
     contextGeneration: Int = 1,
     providerGeneration: UInt64 = 1,
-    sourcePaneContentID: PaneContentID = "terminal"
+    sourcePaneContentID: PaneContentID = "terminal",
+    needsWorkingTree: Bool = true
   ) throws -> GitRepositoryDemand {
     let receipt = try GitSidebarRefreshReceipt(
       workspaceID: "workspace",
@@ -305,7 +341,8 @@ extension GitRefreshCoordinatorTests {
     return try GitRepositoryDemand(
       id: GitRepositoryDemandID("sidebar:tab"),
       repositoryID: repositoryID,
-      source: .sidebar(receipt)
+      source: .sidebar(receipt),
+      needsWorkingTree: needsWorkingTree
     )
   }
 
