@@ -43,7 +43,7 @@ final class TerminalMetadataCoordinator {
   private var acknowledgedProgramStatus: [PaneContentID: Int64] = [:]
   private var statusAcknowledger: StatusAcknowledger?
   private var activationObservers: [NSObjectProtocol] = []
-  /// Whether the user can be looking at Ibudo: it is in front and its window is not minimized.
+  /// Whether the user can be looking at Ibudo: it is in front, with its window open.
   /// Settable so runtime-composed tests can stand in for an active app.
   var isAppActive: @MainActor () -> Bool
   private let notificationCenter: NotificationCenter
@@ -96,7 +96,8 @@ final class TerminalMetadataCoordinator {
     self.isAppActive =
       isAppActive
       ?? { [weak terminalRuntimeRegistry] in
-        NSApp.isActive && terminalRuntimeRegistry?.mainWindow?.isMiniaturized != true
+        NSApp.isActive
+          && terminalRuntimeRegistry?.mainWindow.map { $0.isVisible && !$0.isMiniaturized } ?? true
       }
     self.notificationCenter = notificationCenter
     self.onSessionMetadataChanged = onSessionMetadataChanged
@@ -402,6 +403,8 @@ final class TerminalMetadataCoordinator {
     }
     activationObservers = [
       NSApplication.didBecomeActiveNotification, NSWindow.didDeminiaturizeNotification,
+      // The close button only hides the window, and showing it again makes it key.
+      NSWindow.didBecomeKeyNotification,
     ].map { name in
       notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {

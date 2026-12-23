@@ -247,9 +247,10 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertNil(fixture.statuses.status(for: fixture.pane).indicator)
   }
 
-  func testFinishedPaneWaitsForTheAppToBecomeActiveOrItsWindowToBeRestored() async throws {
+  func testFinishedPaneWaitsForTheAppToBecomeActiveOrItsWindowToReturn() async throws {
     for shown in [
       NSApplication.didBecomeActiveNotification, NSWindow.didDeminiaturizeNotification,
+      NSWindow.didBecomeKeyNotification,
     ] {
       let fixture = try await ProgramStatusFixture(isActive: false)
       defer { fixture.stop() }
