@@ -260,10 +260,14 @@ struct ServerSessionCommandSwiftPMTests {
 
     let opened = try await stream.commands.openLink(
       tabID: "t1", sourcePaneID: "p1", text: "a.txt:12")
-    #expect(!opened.paneID.isEmpty)
-    #expect(opened.slotID == "s1")
-    #expect(!opened.reused)
-    #expect(opened.line == 12)
+    guard case .preview(let paneID, let slotID, let reused, let line) = opened else {
+      Issue.record("Expected a preview")
+      return
+    }
+    #expect(!paneID.isEmpty)
+    #expect(slotID == "s1")
+    #expect(!reused)
+    #expect(line == 12)
     await #expect(
       throws: ServerServiceError.remote(
         code: "link_not_found", message: "Session command: link_not_found")
@@ -271,6 +275,24 @@ struct ServerSessionCommandSwiftPMTests {
       _ = try await stream.commands.openLink(
         tabID: "t1", sourcePaneID: "p1", text: "nowhere.txt")
     }
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func aFolderReplyNamesThePathAndNoPane() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      [
+        Frames.commandReply(
+          id, commandID: commandID ?? "", created: #","created":{"outcome":"folder","path":"/repo/src"}"#
+        )
+      ]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+
+    let opened = try await stream.commands.openLink(tabID: "t1", sourcePaneID: "p1", text: "src")
+
+    #expect(opened == .folder(path: "/repo/src"))
   }
 
   @Test(.timeLimit(.minutes(1)))

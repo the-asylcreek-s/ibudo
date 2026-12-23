@@ -235,13 +235,15 @@ final class FilesRuntimeCoordinator {
         isSearching: $0.isSearching
       )
     }
-    return makeFileTreePanelPresentation(
+    var presentation = makeFileTreePanelPresentation(
       treeState: treeState,
       searchSnapshot: searchSnapshot,
       searchWorkIdentities: fileSearchRuntimeStore.activePresentationWorkIdentities(
         for: targetTabID
       )
     )
+    presentation.revealRequest = fileTreeRuntimeStore.model(for: targetTabID)?.revealRequest
+    return presentation
   }
 
   func updateFileTreePanelSearchQuery(

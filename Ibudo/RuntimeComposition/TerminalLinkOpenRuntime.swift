@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
@@ -12,21 +13,20 @@ struct TerminalLinkOpenRequest: Equatable, Sendable {
   let text: String
 }
 
-/// Opens a file path clicked in a terminal as a preview. The owner Mac and a viewer take the same
-/// path: the server checks the file and creates the pane, and this Mac waits for the pane to arrive
-/// on the session stream, then reveals the line and takes focus. Each device supplies the parts that
-/// differ as closures.
+/// Opens a path clicked in a terminal: a file as a preview, a folder in the Files panel. The owner
+/// Mac and a viewer take the same path. The server checks the path. For a file it creates the pane,
+/// and this Mac waits for the pane to arrive on the session stream, then reveals the line and takes
+/// focus. For a folder this Mac shows it itself. Each device supplies the parts that differ as
+/// closures.
 @MainActor
 struct TerminalLinkOpener {
   typealias Sender = @MainActor (TerminalLinkOpenRequest) async throws -> LinkOpenResult
-  /// Asked once the pane is here: does the click still own the focus?
+  /// Asked after the server replied: does the click still own the focus?
   typealias FocusGuard = @MainActor () -> Bool
 
-  /// Refusals for text that is no file here, as for a missing path or a folder. On the owner they
-  /// leave the click to the external opener, as before.
-  private static let externalOpenerCodes: Set<String> = [
-    "link_not_a_file", "link_not_found", "link_is_directory",
-  ]
+  /// Refusals for text that is no file here, as for a missing path. On the owner they leave the
+  /// click to the external opener, as before.
+  private static let externalOpenerCodes: Set<String> = ["link_not_a_file", "link_not_found"]
   private static let logger = Logger(subsystem: "com.ibudo.app", category: "TerminalLink")
 
   let side: LinkTiming.Side
@@ -35,11 +35,13 @@ struct TerminalLinkOpener {
   let sender: @MainActor () -> Sender?
   let isPresent: @MainActor (PaneContentID, WorkspaceTabID) -> Bool
   let previewPath: @MainActor (PaneContentID, WorkspaceTabID) -> String?
-  /// Called at the click. The guard it returns is asked after the pane arrived.
+  /// Called at the click. The guard it returns is asked after the reply.
   let focusGuard: @MainActor (WorkspaceTabID) -> FocusGuard
   /// Scrolls the preview to the clicked line, whoever holds the keyboard by then.
   let reveal: @MainActor (PaneContentID, Int) -> Void
   let focus: @MainActor (PaneContentID, WorkspaceTabID) -> Void
+  /// Shows the folder in the Files panel. False when it is not under the tree's root.
+  let revealFolder: @MainActor (String, WorkspaceTabID) async -> Bool
   /// A viewer must not open a path of the same name on its own disk.
   let fallsBackToExternal: Bool
   /// The pane can arrive in a batch, a replay or a fresh snapshot; each fires this.
@@ -91,10 +93,19 @@ struct TerminalLinkOpener {
       GestureFailurePresenter.report(code)
       return (true, false, "result=refused code=\(code)")
     }
+    let previewID: String
+    let line: Int?
+    switch opened {
+    case .folder(let path):
+      LinkTiming.log("command_reply", since: sent, "ok=1 folder=1")
+      return await showFolder(path, from: paneID, in: source.tabID, mayFocus: mayFocus)
+    case .preview(let id, _, let reused, let previewLine):
+      (previewID, line) = (id, previewLine)
+      LinkTiming.log("command_reply", since: sent, "ok=1 reused=\(reused ? 1 : 0)")
+    }
     let replied = ContinuousClock.now
-    LinkTiming.log("command_reply", since: sent, "ok=1 reused=\(opened.reused ? 1 : 0)")
 
-    let preview = PaneContentID(opened.paneID)
+    let preview = PaneContentID(previewID)
     guard
       await layoutChanges.wait(
         timeout: paneWait, until: { isPresent(preview, source.tabID) })
@@ -105,12 +116,25 @@ struct TerminalLinkOpener {
     }
     if let path = previewPath(preview, source.tabID) { LinkTiming.setPath(path, for: click) }
     LinkTiming.log("pane_in_store", since: replied)
-    if let line = opened.line { reveal(preview, line) }
+    if let line { reveal(preview, line) }
     guard mayFocus() else { return (true, true, "result=opened focus=0") }
     let claimStarted = ContinuousClock.now
     focus(preview, source.tabID)
     LinkTiming.log("focus_claimed", since: claimStarted)
     return (true, true, "result=opened focus=1")
+  }
+
+  private func showFolder(
+    _ path: String, from paneID: PaneContentID, in tabID: WorkspaceTabID, mayFocus: FocusGuard
+  ) async -> (result: Bool, opened: Bool, timing: String) {
+    guard mayFocus() else { return (true, false, "result=folder focus=0") }
+    focus(paneID, tabID)
+    guard await revealFolder(path, tabID) else {
+      failed(paneID, "link_folder_outside_root")
+      GestureFailurePresenter.report("link_folder_outside_root")
+      return (true, false, "result=refused code=link_folder_outside_root")
+    }
+    return (true, false, "result=folder focus=1")
   }
 
   static func reason(_ error: Error) -> String {
@@ -187,13 +211,14 @@ extension TerminalLinkOpener {
 }
 
 extension IbudoRuntime {
-  func bindTerminalLinkOpening() {
+  func makeTerminalLinkOpener() -> TerminalLinkOpener {
     let lookup = TerminalLinkOpener.store(workspaceStore)
-    let opener = TerminalLinkOpener(
+    return TerminalLinkOpener(
       side: .owner, pane: lookup.pane,
       sender: { [weak self] in
         TerminalLinkOpener.sender(
-          for: self?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+          for: self?.sessionCommandsForTesting
+            ?? self?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
       },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       previewPath: { paneID, tabID in
@@ -209,13 +234,32 @@ extension IbudoRuntime {
           paneID, tabID: tabID, context: context, reason: .paneFocusAction,
           scheduleFileWatchReconcile: false)
       },
+      revealFolder: { [weak self] path, tabID in
+        await self?.revealFolderInFiles(path, tabID: tabID) ?? true
+      },
       fallsBackToExternal: true, layoutChanges: layoutChanges)
+  }
+
+  func bindTerminalLinkOpening() {
+    let opener = makeTerminalLinkOpener()
     terminalRuntimeRegistry.bindOpenPathHandler { pane, text in
       await opener.open(text, in: pane)
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
       TerminalLinkOpener.openableLink(text, self?.relayedTerminalLink(text, in: pane) ?? .failed)
     }
+  }
+
+  private func revealFolderInFiles(_ path: String, tabID: WorkspaceTabID) async -> Bool {
+    if selectedWorkspaceTabStore.showSidebarMode(.files, for: tabID) {
+      let id: ActionID = "workspace_tab.toggle_files_sidebar"
+      postDispatchObserver?(ActionRequest(id: id), .succeeded(ActionDispatchReceipt(actionID: id)))
+    }
+    await reconcileFileTreeRuntimes()
+    guard selectedWorkspaceTabStore.selectedTab?.id == tabID,
+      let tree = fileTreeRuntimeStore.model(for: tabID)
+    else { return true }
+    return await tree.reveal(path)
   }
 
   /// The click keeps the focus while this window shows the tab and the keyboard stays on the pane
@@ -231,9 +275,9 @@ extension IbudoRuntime {
 }
 
 extension ForwardedWorkspaceGraph {
-  func bindTerminalLinkOpening() {
+  func makeTerminalLinkOpener() -> TerminalLinkOpener {
     let lookup = TerminalLinkOpener.store(workspaceStore)
-    let opener = TerminalLinkOpener(
+    return TerminalLinkOpener(
       side: .viewer, pane: lookup.pane,
       sender: { [weak self] in TerminalLinkOpener.sender(for: self?.sessionWriter.sessionCommands) },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
@@ -245,13 +289,33 @@ extension ForwardedWorkspaceGraph {
         self?.files.previews.requestReveal(line: line, in: paneID)
       },
       focus: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) },
+      revealFolder: { [weak self] path, tabID in
+        await self?.revealFolderInFiles(path, tabID: tabID) ?? true
+      },
       fallsBackToExternal: false, layoutChanges: layoutChanges)
+  }
+
+  func bindTerminalLinkOpening() {
+    let opener = makeTerminalLinkOpener()
     terminalRuntimeRegistry.bindOpenPathHandler { pane, text in
       await opener.open(text, in: pane)
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
       TerminalLinkOpener.openableLink(text, self?.relayedTerminalLink(text, in: pane) ?? .failed)
     }
+  }
+
+  private func revealFolderInFiles(_ path: String, tabID: WorkspaceTabID) async -> Bool {
+    if workspaceStore.selectedTabStore.showSidebarMode(.files, for: tabID) {
+      let id = ForwardedFilesRuntime.sidebarAction
+      didDispatch(ActionRequest(id: id), result: .succeeded(ActionDispatchReceipt(actionID: id)))
+    }
+    // The tree's own reconcile loads in a task; this one can be awaited.
+    await files.tree.store.reconcileSelectedTab(context: actionContext(), liveTabIDs: [tabID])
+    guard workspaceStore.selectedTabStore.selectedTab?.id == tabID,
+      let tree = files.tree.store.model(for: tabID)
+    else { return true }
+    return await tree.reveal(path)
   }
 
   /// The click keeps the focus while this graph is shown on the same workspace and tab and no

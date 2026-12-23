@@ -595,6 +595,7 @@ targets:
           - GitSidebarImagePreviewTests.swift
           - RemoteFileTreeRuntimeTests.swift
           - FileTreeFocusedPaneFolderTests.swift
+          - FileTreeRevealTests.swift
           - GitFocusedSourceTests.swift
           - GitBranchUpstreamAvailabilityTests.swift
           - FilePreviewRuntimeModelTests.swift
@@ -978,6 +979,7 @@ targets:
       - IbudoTests/FileSearchRuntimeTests+WatcherRebuild.swift
       - IbudoTests/RemoteFileTreeRuntimeTests.swift
       - IbudoTests/FileTreeFocusedPaneFolderTests.swift
+      - IbudoTests/FileTreeRevealTests.swift
       - IbudoTests/GitFocusedSourceTests.swift
       - IbudoTests/GitBranchUpstreamAvailabilityTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift

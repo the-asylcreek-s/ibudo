@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
@@ -16,6 +17,7 @@ final class FileTreeRuntimeModel {
   private(set) var workspaceTabID: WorkspaceTabID
   private(set) var state = FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
   private(set) var isClosed = false
+  var revealRequest: FileTreeRevealRequest?
 
   @ObservationIgnored private let loader: FileTreeRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?

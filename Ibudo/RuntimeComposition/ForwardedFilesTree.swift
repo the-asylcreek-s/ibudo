@@ -363,6 +363,7 @@ final class ForwardedFilesTree {
           context: context)
       }
     }
+    result.revealRequest = model?.revealRequest
     result.allowsViewerPaths = false
     result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
     result.allowsSearch = target?.remoteContext == nil

@@ -1,12 +1,11 @@
 import Foundation
 import IbudoCore
 
-public struct LinkOpenResult: Equatable, Sendable {
-  public let paneID: String
-  public let slotID: String
-  /// The tab already showed the file, so no pane was created.
-  public let reused: Bool
-  public let line: Int?
+public enum LinkOpenResult: Equatable, Sendable {
+  /// `reused`: the tab already showed the file, so no pane was created.
+  case preview(paneID: String, slotID: String, reused: Bool, line: Int?)
+  /// The client shows the folder itself, so no pane was created. `path` is as clicked.
+  case folder(path: String)
 }
 
 extension ServerSessionCommands {
@@ -16,7 +15,8 @@ extension ServerSessionCommands {
     let text: String
   }
 
-  /// Asks the server to open the clicked `text` as a file preview next to `sourcePaneID`.
+  /// Asks the server to open the clicked `text`. A file becomes a preview next to `sourcePaneID`;
+  /// a folder comes back for the client to show.
   public func openLink(
     tabID: String, sourcePaneID: String, text: String
   ) async throws -> LinkOpenResult {
@@ -24,8 +24,12 @@ extension ServerSessionCommands {
       "link.open",
       arguments: LinkOpenArguments(
         workspaceTabID: tabID, sourcePaneID: sourcePaneID, text: text))
+    if reply.created["outcome"] == "folder" {
+      guard let path = reply.created["path"] else { throw ServerServiceError.invalidResponse }
+      return .folder(path: path)
+    }
     let pane = try reply.createdPane()
-    return LinkOpenResult(
+    return .preview(
       paneID: pane.paneID, slotID: pane.slotID, reused: pane.reused,
       line: reply.created["line"].flatMap { Int($0) })
   }

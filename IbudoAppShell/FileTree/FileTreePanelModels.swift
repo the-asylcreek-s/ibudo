@@ -16,6 +16,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
   public private(set) var remoteHelperRetryAvailable = false
   public private(set) var uploadProfileID: UUID?
   private var nvimOpenPayload: [String: ActionPayload]?
+  public private(set) var revealRequest: FileTreeRevealRequest?
 
   public init(
     state: FileTreePanelState = FileTreePanelState(
@@ -70,6 +71,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     self.remoteHelperRetryAvailable = presentation.remoteHelperRetryAvailable
     self.uploadProfileID = presentation.uploadProfileID
     self.nvimOpenPayload = presentation.nvimOpenPayload
+    self.revealRequest = presentation.revealRequest
   }
 
   public var uploadRequest: ActionRequest? {
