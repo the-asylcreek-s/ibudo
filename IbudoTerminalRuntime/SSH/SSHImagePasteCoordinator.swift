@@ -103,7 +103,8 @@ final class SSHImagePasteCoordinator {
     var complete: @MainActor () async -> Void = {}
     var stagedBatch = false
     var quotePaths = false
-    var onFailure: @MainActor () -> Void = {}
+    /// Takes the failure's diagnostic code.
+    var onFailure: @MainActor (String) -> Void = { _ in }
   }
   var observer: (@MainActor (SSHImagePasteEvent) -> Void)?
   var loadingObserver: (@MainActor (PaneContentID, Bool) -> Void)?
@@ -211,14 +212,17 @@ final class SSHImagePasteCoordinator {
           cleanupFailed = !(await operation.cleanup(paths))
           paths = []
         }
-        if !cancelled { operation.onFailure() }
-        self.emit(
-          operation, cancelled ? .cancelled : .failed, paths: paths,
-          code: cancelled
-            ? (cleanupFailed || (error as? SSHFilePasteFailure)?.cleanupFailed == true
-              ? "file_paste_cleanup_failed" : nil)
-            : SSHImagePasteTransfer.diagnosticCode(
-              cleanupFailed ? SSHFilePasteFailure(cause: error, cleanupFailed: true) : error))
+        if cancelled {
+          cleanupFailed = cleanupFailed || (error as? SSHFilePasteFailure)?.cleanupFailed == true
+          self.emit(
+            operation, .cancelled, paths: paths,
+            code: cleanupFailed ? "file_paste_cleanup_failed" : nil)
+        } else {
+          let code = SSHImagePasteTransfer.diagnosticCode(
+            cleanupFailed ? SSHFilePasteFailure(cause: error, cleanupFailed: true) : error)
+          operation.onFailure(code)
+          self.emit(operation, .failed, paths: paths, code: code)
+        }
       }
       if self.reportedPercent.removeValue(forKey: pane) != nil { self.progressObserver?(pane, nil) }
       self.active.removeValue(forKey: pane)

@@ -134,7 +134,8 @@ final class SSHImagePasteOwner {
         message: unsupported ? "Clipboard image could not be decoded or converted to PNG."
           : uploaded ? (event.isFilePaste ? "Uploaded files remain on the remote host. Copy paths or their containing directory from this event."
             : "The image remains on the remote host. Copy its path from this event.")
-          : failed && event.isFilePaste ? Self.fileFailureMessage(event.diagnosticCode) : nil,
+          : failed ? SSHImagePasteTransfer.failureMessage(event.diagnosticCode)
+            ?? (event.isFilePaste ? "The file batch could not be pasted. No paths were inserted." : nil) : nil,
         durationMS: Int(elapsed)))
     } catch { recordPersistenceFailure(event) }
     operation.phase = event.phase
@@ -191,20 +192,6 @@ final class SSHImagePasteOwner {
       values["clipboard_conversion"] = .string(clipboard.conversion.rawValue)
     }
     return values
-  }
-
-  private static func fileFailureMessage(_ code: String?) -> String {
-    switch code {
-    case "file_paste_helperUnavailable": return "File paste requires the remote file helper to be ready."
-    case "file_paste_sourceNotRegular": return "Paste supports regular files only, excluding folders, packages, and symbolic links."
-    case "file_paste_sourceUnavailable": return "A copied file is missing, unreadable, or a symbolic link. Copy regular files and retry."
-    case "file_paste_sourceChanged": return "A copied file changed during transfer. Copy it again and retry."
-    case "file_paste_queueFull":
-      return "Too many pastes are waiting for this terminal. Retry when they finish."
-    case "file_paste_tooManyFiles":
-      return "Paste supports up to 32 files at once. Copy fewer files and retry."
-    default: return "The file batch could not be pasted. No paths were inserted."
-    }
   }
 
   private func recordPersistenceFailure(_ event: SSHImagePasteEvent) {

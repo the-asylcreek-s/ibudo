@@ -6,7 +6,8 @@ extension TerminalRuntimeRegistry {
   /// Called before the legacy image-paste path attempts to capture a GUI-owned connection.
   /// `onFailure` tells a viewer that has no paste activity or notifications that the paste failed.
   func captureManagedImagePaste(
-    in pane: PaneContentID, pasteboard: NSPasteboard, onFailure: @escaping @MainActor () -> Void = {}
+    in pane: PaneContentID, pasteboard: NSPasteboard,
+    onFailure: @escaping @MainActor (String) -> Void = { _ in }
   ) -> Bool {
     guard sshRemoteCWDBindings[pane]?.managedResource != nil else { return false }
     let session: SSHCapturedUploadSession
@@ -21,13 +22,13 @@ extension TerminalRuntimeRegistry {
     case .none: return false
     case .unsupported(let metadata):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata)
-      onFailure()
+      onFailure(SSHImagePasteError.unsupportedImage.rawValue)
     case .invalidImage(let metadata, let error):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata, code: error.rawValue)
-      onFailure()
+      onFailure(error.rawValue)
     case .invalidFiles(let metadata, let code):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata, code: code)
-      onFailure()
+      onFailure(code)
     case .image(let image):
       enqueueManagedPaste(
         origin: origin, metadata: image.metadata, session: session, byteCount: image.bytes.count, fileCount: 1,
@@ -90,7 +91,7 @@ extension TerminalRuntimeRegistry {
   private func enqueueManagedPaste(
     origin: SSHImagePasteOrigin, metadata: SSHImagePasteClipboardMetadata,
     session: SSHCapturedUploadSession, byteCount: Int, fileCount: Int,
-    onFailure: @escaping @MainActor () -> Void,
+    onFailure: @escaping @MainActor (String) -> Void,
     upload: @escaping @MainActor (
       TerminalRuntimeRegistry, @MainActor () async throws -> (ServerSSHPasteDirectory, String),
       @escaping SSHImagePasteCoordinator.Progress

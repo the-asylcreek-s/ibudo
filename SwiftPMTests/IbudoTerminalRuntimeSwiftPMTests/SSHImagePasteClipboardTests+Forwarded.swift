@@ -161,7 +161,7 @@ extension SSHImagePasteClipboardTests {
         from: board, pane: pane, attachment: state.attachment,
         isCurrent: { state.current },
         deliver: { state.delivered.append($0); return state.acceptsDelivery },
-        onFailure: { state.failures += 1 })
+        onFailure: { _ in state.failures += 1 })
       if consumed { state.consumed += 1 }
       return consumed
     }
