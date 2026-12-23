@@ -3,10 +3,13 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -227,6 +230,49 @@ func TestRelaySSHClosesWhenSSHEnds(t *testing.T) {
 	if _, err := io.ReadAll(c.conn); err != nil {
 		t.Fatalf("connection not closed: %v", err)
 	}
+}
+
+func TestRelaySSHEndsWhenClientKeepsSendingAfterSSH(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("/tmp", "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client, err := net.Dial("unix", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	conn, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := startSSHHelperCommand(context.Background(), exec.Command("/bin/sh", "-c", "printf hi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pumped := make(chan struct{})
+	go func() {
+		defer close(pumped)
+		pumpProcess(conn, p, 3000, 20*time.Millisecond)
+	}()
+	client.SetDeadline(time.Now().Add(5 * time.Second))
+	if reply, err := io.ReadAll(client); err != nil || string(reply) != "hi" {
+		t.Fatalf("read %q, %v", reply, err)
+	}
+	for err == nil {
+		_, err = client.Write([]byte("more"))
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("the relay kept reading after ssh ended")
+	}
+	<-pumped
 }
 
 func TestRelaySSHRefusesStaleTargets(t *testing.T) {

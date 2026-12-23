@@ -13,6 +13,9 @@ import (
 
 const relaySSHMaxPerConnection = 64
 
+// relaySSHDrain is how long a client may keep sending after ssh has ended.
+const relaySSHDrain = 5 * time.Second
+
 var relaySSHExecutable = "/usr/bin/ssh"
 
 // serveSSHRelay opens ssh -W over an SSH pane's existing ControlMaster and
@@ -68,7 +71,7 @@ func (s *server) serveSSHRelay(conn net.Conn, target *relayTarget) {
 	if writeEvent(conn, event{Type: "relay"}) != nil {
 		return
 	}
-	pumpProcess(conn, p, target.Port)
+	pumpProcess(conn, p, target.Port, relaySSHDrain)
 }
 
 // pumpProcess copies conn to p.input and p.output to conn until both finish.
@@ -76,7 +79,7 @@ func (s *server) serveSSHRelay(conn net.Conn, target *relayTarget) {
 //
 // ssh -W is silent on success and exits when the host refuses the channel, so a
 // client that sent bytes and got none back is answered with a 502.
-func pumpProcess(conn net.Conn, p *sshHelperProcess, port int) {
+func pumpProcess(conn net.Conn, p *sshHelperProcess, port int, drain time.Duration) {
 	var closeOnce sync.Once
 	closeBoth := func() {
 		closeOnce.Do(func() {
@@ -105,6 +108,7 @@ func pumpProcess(conn net.Conn, p *sshHelperProcess, port int) {
 				// reset the connection and lose the 502.
 				if _, writeErr := input.Write(buffer[:n]); writeErr != nil {
 					input = io.Discard
+					conn.SetReadDeadline(time.Now().Add(drain))
 				}
 			}
 			if err == io.EOF {
@@ -136,7 +140,7 @@ func pumpProcess(conn net.Conn, p *sshHelperProcess, port int) {
 			}
 			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			err = writeRelaySSHBadGateway(conn, port)
-			conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			conn.SetReadDeadline(time.Now().Add(drain))
 		}
 		if err != nil || !closeWrite(conn) {
 			closeBoth()
