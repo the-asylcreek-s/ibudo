@@ -199,13 +199,11 @@ func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage
 
 func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester, sourcePath, revision string, size int64, validate func(context.Context) error) {
 	fail := func(err error) { j.mu.Lock(); j.failLocked(err); j.mu.Unlock() }
-	if j.started != nil {
-		select {
-		case <-j.started:
-		case <-copyCtx.Done():
-			fail(copyCtx.Err())
-			return
-		}
+	select {
+	case <-j.started:
+	case <-copyCtx.Done():
+		fail(copyCtx.Err())
+		return
 	}
 	j.mu.Lock()
 	state := j.status.State

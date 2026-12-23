@@ -93,7 +93,8 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			j := &sshUploadJob{copy: true, status: sshUploadStatus{State: "receiving", ExpectedSize: size}, upload: upload, cancel: cancel}
+			j := &sshUploadJob{copy: true, status: sshUploadStatus{State: "receiving", ExpectedSize: size}, upload: upload, cancel: cancel, started: make(chan struct{})}
+			close(j.started)
 			j.idle = time.AfterFunc(30*time.Second, cancel)
 			defer j.idle.Stop()
 			var chunks sshFileRequester = files
@@ -197,7 +198,8 @@ func TestSSHCopyDistinguishesReadFailuresFromSourceChanges(t *testing.T) {
 					if phase == "chunk" {
 						size = 1
 					}
-					j := &sshUploadJob{status: sshUploadStatus{State: "receiving", ExpectedSize: size}, cancel: func() {}}
+					j := &sshUploadJob{status: sshUploadStatus{State: "receiving", ExpectedSize: size}, cancel: func() {}, started: make(chan struct{})}
+					close(j.started)
 					j.runCopy(context.Background(), reader, "/source", "revision", size, func(ctx context.Context) error {
 						if phase == "chunk" {
 							t.Fatal("reached final probe after failed chunk")
