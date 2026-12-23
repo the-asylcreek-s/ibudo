@@ -46,15 +46,15 @@ func TestBashHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
 			}
 			command := exec.Command("bash", "--noprofile", "--rcfile", rcfile, "-i")
 			command.Env = []string{"HOME=" + directory, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
-			command.Stdin = strings.NewReader("echo RUN_MARK\nexport -p | grep -E 'PROMPT_COMMAND|PS0' || :\n")
+			command.Stdin = strings.NewReader("echo RUN_MARK\nenv | grep -E 'PROMPT_COMMAND|__ibudo' | sed 's/^/LEAK''ED /'\n")
 			output, err := command.CombinedOutput()
 			if err != nil {
 				t.Fatalf("bash: %v: %q", err, output)
 			}
-			prompt := "USER_HOOK\x1b]133;A\a\x1b]133;P;k=i\arebuilt$ \x1b]133;B\a"
+			prompt := "USER_HOOK\x1b]133;A;redraw=last\a\x1b]133;P;k=i\arebuilt$ \x1b]133;B\a"
 			if got := string(output); !strings.Contains(got, prompt+"echo RUN_MARK\n\x1b]133;C\aRUN_MARK\n"+prompt) ||
-				strings.Count(got, "133;A") != 3 || strings.Count(got, "133;P") != 3 || strings.Count(got, "133;C") != 2 ||
-				strings.Contains(got, "declare -x") {
+				strings.Count(got, "133;A;redraw=last") != 3 || strings.Count(got, "133;P") != 3 || strings.Count(got, "133;C") != 2 ||
+				strings.Contains(got, "LEAKED ") {
 				t.Fatalf("output=%q", got)
 			}
 		})
@@ -143,7 +143,7 @@ func TestBashHookKeepsBashPreexecFiringForTheNextCommand(t *testing.T) {
 				t.Fatalf("bash: %v: %q", err, output)
 			}
 			got := string(output)
-			for _, want := range []string{"PREEXEC<echo one>", "PREEXEC<echo two>", "\x1b]133;A\a\x1b]133;P;k=i\arebuilt$ \x1b]133;B\a", "\x1b]133;C\a"} {
+			for _, want := range []string{"PREEXEC<echo one>", "PREEXEC<echo two>", "\x1b]133;A;redraw=last\a\x1b]133;P;k=i\arebuilt$ \x1b]133;B\a", "\x1b]133;C\a"} {
 				if !strings.Contains(got, want) {
 					t.Fatalf("missing %q in output=%q", want, got)
 				}
@@ -281,8 +281,51 @@ func TestBashHookKeepsNestedShellsWorkingWithExportedPromptCommand(t *testing.T)
 		t.Fatalf("bash: %v: %q", err, output)
 	}
 	if got := string(output); strings.Contains(got, "not found") || !strings.Contains(got, "NESTED\nUSER_HOOK 0\n") ||
+		!strings.Contains(got, "\x1b]133;A;redraw=1\a\x1b]133;C\a") ||
 		!strings.Contains(got, "USER_HOOK 3\n") {
 		t.Fatalf("output=%q", got)
+	}
+}
+
+// Command timers clear their state in PROMPT_COMMAND and restart it from a DEBUG
+// trap, so our commands must not run it in between.
+func TestBashHookLeavesDebugTrapsAloneAfterTheUserPromptCommand(t *testing.T) {
+	t.Parallel()
+	requirePromptMarkBash(t)
+	for name, test := range map[string]struct{ hooks, want string }{
+		// Only the echo itself.
+		"trap set before": {"trap 'count=$((count + 1))' DEBUG\nPROMPT_COMMAND='count=0'", "COUNT=1\n"},
+		// The echo, and the one call that follows the user's text.
+		"trap set by it": {`PROMPT_COMMAND="count=0; trap 'count=\$((count + 1))' DEBUG"`, "COUNT=2\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			directory := t.TempDir()
+			reporter, _ := reporterFixture(t, directory)
+			script, err := RenderScript(Bash, reporter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scriptPath := filepath.Join(directory, "ibudo.bash")
+			rcfile := filepath.Join(directory, "bashrc")
+			if err := os.WriteFile(scriptPath, script, 0600); err != nil {
+				t.Fatal(err)
+			}
+			rc := test.hooks + "\nIBUDO_REMOTE_CWD_CHANNEL=private-channel\n. '" + scriptPath + "'\n"
+			if err := os.WriteFile(rcfile, []byte(rc), 0600); err != nil {
+				t.Fatal(err)
+			}
+			command := exec.Command("bash", "--noprofile", "--rcfile", rcfile, "-i")
+			command.Env = []string{"HOME=" + directory, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
+			command.Stdin = strings.NewReader("echo COUNT=$count\nexit 0\n")
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("bash: %v: %q", err, output)
+			}
+			if got := string(output); !strings.Contains(got, test.want) {
+				t.Fatalf("output=%q", got)
+			}
+		})
 	}
 }
 
@@ -321,8 +364,8 @@ func TestBashHooksPreserveCommandStatusForLaterPromptCommands(t *testing.T) {
 			if err != nil {
 				t.Fatalf("bash: %v: %q", err, output)
 			}
-			if got := string(output); !strings.Contains(got, "MIDDLE=3\n\x1b]133;A\aLAST=3\n") ||
-				!strings.Contains(got, "\x1b]133;C\a0\nMIDDLE=1\n\x1b]133;A\aLAST=1\n") {
+			if got := string(output); !strings.Contains(got, "MIDDLE=3\n\x1b]133;A;redraw=last\aLAST=3\n") ||
+				!strings.Contains(got, "\x1b]133;C\a0\nMIDDLE=1\n\x1b]133;A;redraw=last\aLAST=1\n") {
 				t.Fatalf("output=%q", got)
 			}
 		})

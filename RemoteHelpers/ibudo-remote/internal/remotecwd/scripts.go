@@ -196,51 +196,63 @@ func bashPromptEntry(function string) string {
 // bashPromptMarks emits OSC 133 prompt marks in the shape Ghostty's own bash
 // integration uses: 133;A before the prompt, P/B around PS1 so readline
 // redraws stay marked, and 133;C from PS0 once a command is accepted (PS0 is
-// not a readline prompt, so it takes no \[ \] wrappers). PS0 requires Bash
+// not a readline prompt, so it takes no \[ \] wrappers). redraw=last because
+// Bash redraws only the last prompt line after a resize; PS0 sets it back for
+// the command, because fish started from here redraws its whole prompt. PS0 requires Bash
 // 4.4; older shells get no marks rather than a prompt that never leaves the
 // input state.
 //
-// The hook runs after the user's PROMPT_COMMAND so prompts rebuilt there are
-// still wrapped, but before bash-preexec's pending install string or its
-// __bp_interactive_mode entry: the DEBUG trap spends that entry's "next
-// command is interactive" flag on whichever command runs after it, so a hook
-// placed there would swallow preexec for the next command line.
-var bashPromptMarks = `case $- in *i*)
+// The last PROMPT_COMMAND entry becomes one call that runs the user's text and
+// then adds the marks, so prompts rebuilt there are still wrapped. A command
+// after the user's own would fire their DEBUG trap and restart command timers
+// such as Starship's. The user's text now runs in a function, so a bare declare
+// in it is local. Nested shells that inherit an exported PROMPT_COMMAND
+// have no __ibudo_prompt_mark_run and fall back to eval.
+//
+// bash-preexec's pending install string and its __bp_interactive_mode entry
+// stay outside the call: the DEBUG trap spends that entry's "next command is
+// interactive" flag on whichever command runs after it, so a hook placed there
+// would swallow preexec for the next command line. "&& (:)" does what "&& :"
+// does in bashPromptEntry without firing the DEBUG trap.
+const bashPromptMarks = `case $- in *i*)
   if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; }; then
-    case $- in *a*) set +a; __ibudo_prompt_mark_allexport=1 ;; *) __ibudo_prompt_mark_allexport= ;; esac
     __ibudo_prompt_mark() {
-      local - status=${__ibudo_prompt_status-0}
-      set +a +x
-      unset __ibudo_prompt_status
-      case $PS1 in *'\[\e]133;B\a\]') ;; *) PS1='\[\e]133;P;k=i\a\]'$PS1'\[\e]133;B\a\]' ;; esac
-      case ${PS0-} in *'\e]133;C\a'*) ;; *) PS0=${PS0-}'\e]133;C\a' ;; esac
-      builtin printf '\033]133;A\007'
-      return "$status"
+      builtin eval "$1"
+      __ibudo_prompt_mark_print "$?"
     }
+    # Its own function, so a DEBUG trap set by the user's text fires once for the
+    # call and not for each line.
+    __ibudo_prompt_mark_print() {
+      local -
+      set +a +x
+      case $PS1 in *'\[\e]133;B\a\]') ;; *) PS1='\[\e]133;P;k=i\a\]'$PS1'\[\e]133;B\a\]' ;; esac
+      case ${PS0-} in *'\e]133;C\a'*) ;; *) PS0='\e]133;A;redraw=1\a\e]133;C\a'${PS0-} ;; esac
+      # A nested shell that inherits the marked PS1 needs PS0 to end the prompt.
+      # Nothing there sets redraw=last again, so redraw=1 would erase its upper
+      # prompt lines on a resize.
+      [[ ${PS1@a} != *x* ]] || { PS0=${PS0/'\e]133;A;redraw=1\a'}; builtin export PS0; }
+      builtin printf '\033]133;A;redraw=last\007'
+      return "$1"
+    }
+    export -fn __ibudo_prompt_mark __ibudo_prompt_mark_print
     __ibudo_prompt_mark_install() {
-      local - anchor index entry hook='` + bashPromptEntry("__ibudo_prompt_mark") + `'
-      set +u
+      local - anchor index=0 entry= tail=
+      set +au
+      __ibudo_prompt_mark_run=__ibudo_prompt_mark
       case "${PROMPT_COMMAND[*]-}" in *__ibudo_prompt_mark*) return ;; esac
-      for anchor in '__bp_trap_string=' '__bp_interactive_mode'; do
-        for index in "${!PROMPT_COMMAND[@]}"; do
-          entry=${PROMPT_COMMAND[index]}
-          case $entry in *"$anchor"*) ;; *) continue ;; esac
-          entry="${entry%%"$anchor"*}$hook"$'\n'"$anchor${entry#*"$anchor"}"
-          if [[ ${PROMPT_COMMAND@a} == *a* ]]; then PROMPT_COMMAND[index]=$entry; else PROMPT_COMMAND=$entry; fi
-          return
+      for index in "${!PROMPT_COMMAND[@]}"; do
+        entry=${PROMPT_COMMAND[index]}
+        for anchor in '__bp_trap_string=' '__bp_interactive_mode'; do
+          [[ $entry != *"$anchor"* ]] || { tail=$'\n'$anchor${entry#*"$anchor"}; entry=${entry%%"$anchor"*}; break 2; }
         done
+        # Older versions run only the first entry.
+        ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)) || break
       done
-      if [[ ${PROMPT_COMMAND@a} == *a* ]]; then
-        PROMPT_COMMAND+=("$hook")
-      else
-        PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND
-}$hook"
-      fi
+      entry="\"\${__ibudo_prompt_mark_run-eval}\" ${entry@Q} && (:)$tail"
+      if [[ ${PROMPT_COMMAND@a} == *a* ]]; then PROMPT_COMMAND[index]=$entry; else PROMPT_COMMAND=$entry; fi
     }
     __ibudo_prompt_mark_install
     unset -f __ibudo_prompt_mark_install
-    if [ -n "$__ibudo_prompt_mark_allexport" ]; then set -a; fi
-    unset __ibudo_prompt_mark_allexport
   fi
   ;;
 esac

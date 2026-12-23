@@ -551,11 +551,18 @@ New `hostDefaults` terminals use the configured shell and arguments as a login
 shell. An optional `command` with the attach command schema takes precedence.
 An explicit locale clears inherited `LC_*` settings and sets `LANG`.
 Configured environment variables are then applied. Setting `shellIntegration`
-to `false` disables server zsh and fish injection. When omitted, the server injects
-for its default zsh login launch if the integration assets are available.
+to `false` disables server shell integration. When omitted, the server injects
+it for its default login launch if the integration assets are available.
 A default fish login launch gets a `-C` init command for prompt marks and prompt redraw on resize.
 The app publishes the account shell as a `shell` command when none is configured, so for fish a
 command equal to `shell` counts as the default.
+Otherwise the server integrates the shell it launches: a `bash` command gets the
+Bash integration whatever `SHELL` is, and otherwise a zsh command or `SHELL` gets the
+zsh one. Bash needs version 4.4 or newer, a login launch and no options besides
+`-i`, `-l`, `-il`, `-li` and `--login`. macOS's own `/bin/bash` (3.2) runs without
+it. The Bash hook lives in `PROMPT_COMMAND`: replacing that variable in a running
+shell, for example by sourcing a profile that sets it, stops the reports until a
+new pane is opened.
 The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
 and defaults as their attach counterparts.
 The supported exit values are `new_terminal` and `close_workspace_tab`.

@@ -359,6 +359,39 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(signals == [.shellIntegrationStatus(.disabled)])
   }
 
+  @Test(arguments: [
+    ("/opt/bash", nil, TerminalShellIntegrationStatus.requested),
+    ("/bin/bash", nil, .disabled),
+    ("/bin/zsh", "/opt/bash --login", .requested),
+    ("/bin/zsh", "/bin/bash", .disabled),
+    ("/opt/bash", "/bin/zsh", .injected),
+  ])
+  func shellIntegrationStatusFollowsTheLaunchedShell(
+    shell: String, command: String?, expected: TerminalShellIntegrationStatus
+  ) {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() },
+      shellIntegrationResourcesURL: URL(fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
+      shellIntegrationProcessEnvironment: [:],
+      shellIntegrationFileExists: { _ in true }
+    )
+    let status = adapter.shellIntegrationStatus(
+      for: LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: "pane-bash",
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        environment: ["SHELL": shell],
+        effectiveConfiguration: command.map {
+          EffectiveTerminalConfiguration(
+            contents: "command = \($0)\n", fingerprint: $0, layerNames: ["ibudo_toml"])
+        }
+      )
+    )
+    #expect(status == expected)
+  }
+
   @Test func testGhosttySPMAdapterReportsDisabledShellIntegrationAndDoesNotInjectEnvironment() {
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
