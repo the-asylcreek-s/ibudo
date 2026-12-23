@@ -3,6 +3,9 @@ import IbudoCore
 
 public actor ServerGitOperationScope {
   @TaskLocal public static var current: ServerGitOperationScope?
+  /// Set for work with a Cancel action. Any other change is cancelled only when its viewer goes
+  /// away, and the command it is running then finishes on the server.
+  @TaskLocal public static var stopsWhenCancelled = false
   let service: ServerGitService
   let binding: ServerGitRepositoryBinding
   private let operationID: String

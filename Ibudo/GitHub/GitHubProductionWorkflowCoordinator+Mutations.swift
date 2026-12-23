@@ -53,8 +53,10 @@ extension GitHubProductionWorkflowCoordinator {
     let taskID = UUID()
     let task = Task {
       let backend = await backendProvider(repositoryID)
-      return await checkout.checkout(
-        authorization, operationID: invocation.operationID, backend: backend)
+      return await ServerGitOperationScope.$stopsWhenCancelled.withValue(true) {
+        await checkout.checkout(
+          authorization, operationID: invocation.operationID, backend: backend)
+      }
     }
     activeCheckoutTasks[taskID] = task
     activeCheckoutRepositories[taskID] = repositoryID
