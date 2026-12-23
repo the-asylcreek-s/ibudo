@@ -7,31 +7,6 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 @Suite struct HostFileCopySourceTests {
-  @Test(arguments: [false, true])
-  func transfersUseAdvertisedChunkSize(largeChunks: Bool) async throws {
-    let bytes = Data(repeating: 0xff, count: (1 << 20) + 1)
-    let source = CopyHostFixture(role: .source, bytes: bytes, largeChunks: largeChunks)
-    let target = CopyHostFixture(role: .destination, largeChunks: largeChunks)
-    try await withLocalFolder { folder in
-      let reader = try await source.reader()
-      let result = try await SSHFileDownloadTransfer.copy(reader, to: folder)
-      let reads = await source.reads.filter { $0.limit > 1 }
-      #expect(reads.map(\.limit) == Array(repeating: largeChunks ? 1 << 20 : 1 << 16,
-        count: largeChunks ? 1 : 16))
-      #expect(try Data(contentsOf: URL(filePath: result.path)) == bytes)
-      let upload = try HostFileUpload(
-        client: target.client, identity: target.identity, advertisedMethods: HostFileUpload.hostMethods)
-      let local = try SSHLocalUploadFile.capture(URL(filePath: result.path))
-      _ = try await upload.upload(
-        local, to: CopyHostFixture.directory, policy: .keepBoth, isCurrent: { true },
-        progress: { _ in }, finalizing: {})
-      let appends = await target.appendSizes
-      #expect(appends == Array(repeating: largeChunks ? 1 << 20 : 1 << 15,
-        count: largeChunks ? 1 : 32) + [1])
-      #expect(await target.uploaded == bytes)
-    }
-  }
-
   @Test func rejectsRequestsAboveTheClientCaps() async throws {
     let transport = UnixServerServiceTransport(socketPath: "/unused")
     let identity = ServerIdentity(serverID: "server", epoch: "epoch")
@@ -61,8 +36,8 @@ import Testing
         try FileManager.default.contentsOfDirectory(atPath: folder.url.path) == [reader.basename])
 
       let reads = await source.reads
-      #expect(reads.map(\.offset) == [0, 0, 0, 65_536, 131_072, 0])
-      #expect(reads.map(\.limit) == [1, 1, 65_536, 65_536, 8_935, 1])
+      #expect(reads.map(\.offset) == [0, 0, 0, 1 << 20, 2 << 20, 0])
+      #expect(reads.map(\.limit) == [1, 1, 1 << 20, 1 << 20, 8_935, 1])
       #expect(reads.first?.revision == nil)
       #expect(reads.dropFirst().allSatisfy { $0.revision == CopyHostFixture.revision })
     }
@@ -127,14 +102,14 @@ import Testing
           reader, to: CopyHostFixture.directory, policy: .keepBoth, isCurrent: { true })
       }
       #expect(await destination.operations == ["beginHost", "append", "release"])
-      #expect(await destination.uploaded == CopyHostFixture.bytes.prefix(32_768))
+      #expect(await destination.uploaded == CopyHostFixture.bytes.prefix(1 << 20))
       #expect(await destination.digest == nil)
     } else {
       let result = try await upload.upload(
         reader, to: CopyHostFixture.directory, policy: .keepBoth, isCurrent: { true })
       #expect(result.path == CopyHostFixture.path)
       #expect(
-        await destination.operations == ["beginHost"] + Array(repeating: "append", count: 5) + [
+        await destination.operations == ["beginHost"] + Array(repeating: "append", count: 3) + [
           "commit", "release",
         ])
       #expect(await destination.uploaded == CopyHostFixture.bytes)
@@ -177,7 +152,7 @@ private actor CopyHostFixture: ServerServiceTransport {
     let revision: String?
   }
 
-  static let bytes = Data((0..<140_007).map { UInt8(truncatingIfNeeded: $0) })
+  static let bytes = Data((0..<((2 << 20) + 8_935)).map { UInt8(truncatingIfNeeded: $0) })
   static let revision = String(repeating: "a", count: 64)
   static let directory = "/same/folder"
   static let path = directory + "/binary.dat"
@@ -185,7 +160,6 @@ private actor CopyHostFixture: ServerServiceTransport {
   private let role: Role
   private let bytes: Data
   private let failure: Failure?
-  private let largeChunks: Bool
   private let uploadID = UUID().uuidString
   private var expectedSize = 0
   private(set) var reads: [Read] = []
@@ -194,11 +168,10 @@ private actor CopyHostFixture: ServerServiceTransport {
   private(set) var uploaded = Data()
   private(set) var digest: String?
 
-  init(role: Role, bytes: Data = CopyHostFixture.bytes, failure: Failure? = nil, largeChunks: Bool = false) {
+  init(role: Role, bytes: Data = CopyHostFixture.bytes, failure: Failure? = nil) {
     self.role = role
     self.bytes = bytes
     self.failure = failure
-    self.largeChunks = largeChunks
     identity = ServerIdentity(serverID: role.rawValue, epoch: "original")
   }
 
@@ -225,12 +198,10 @@ private actor CopyHostFixture: ServerServiceTransport {
     ]
     switch method {
     case "server.info":
-      var info: [String: Any] = [
+      reply["result"] = [
         "hostname": identity.serverID, "home": "/", "os": "linux",
         "methods": Array(HostFileUpload.hostMethods),
       ]
-      if largeChunks { info["largeFileChunks"] = true }
-      reply["result"] = info
     case "files.read":
       try #require(role == .source)
       try read(payload, reply: &reply)

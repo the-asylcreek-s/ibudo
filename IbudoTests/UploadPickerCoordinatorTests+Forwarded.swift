@@ -218,7 +218,8 @@ extension UploadPickerCoordinatorTests {
 
   func testChangedSourceOrStaleOwnerReleasesHostUpload() async throws {
     for staleOwner in [nil, "x", "y"] as [String?] {
-      let (x, source) = try await makeHost("x", bytes: hostBytes, holdSecondChunk: true)
+      let (x, source) = try await makeHost(
+        "x", bytes: Data(repeating: 7, count: (1 << 20) + 1), holdSecondChunk: true)
       let (y, writer) = try await makeHost("y")
       defer { x.retire(); y.retire() }
       let (coordinator, parent, model) = try await presentHosts([x, y])

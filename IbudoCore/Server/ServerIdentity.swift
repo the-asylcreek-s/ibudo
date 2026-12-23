@@ -44,7 +44,6 @@ public struct ServerInfo: Decodable, Sendable {
   public let inputAcknowledgements: Bool?
   public let whenLastPaneExits: TerminalLastPaneExitPolicy?
   public let sessionLayoutCleanup: Bool?
-  public let largeFileChunks: Bool?
   /// Domains `changes.wait` accepts beyond the original set. Absent on older servers.
   public let changeDomains: [String]?
 }

@@ -386,11 +386,10 @@ host-owned launches. Forwarded terminal clients require this capability before
 attaching. The terminal protocol version remains 3. `server.info` does not carry the
 terminal range; use `hello`.
 
-`largeFileChunks: true` advertises 1 MiB host `files.read` chunks for base64
-reads and 1 MiB raw `files.upload.append` chunks. Clients use 64 KiB reads and
-32 KiB upload chunks when the flag is absent. Upload append request envelopes
-may be up to 2 MiB, excluding the newline. Other host requests retain their
-64 KiB limit. The response envelope limit remains 2 MiB plus 4 KiB.
+Host `files.read` chunks for base64 reads and raw `files.upload.append` chunks
+are up to 1 MiB. Upload append request envelopes may be up to 2 MiB, excluding
+the newline. Other host requests retain their 64 KiB limit. The response
+envelope limit remains 2 MiB plus 4 KiB.
 
 The installation ID is a random 128-bit lowercase hex value stored in
 `installation-id` in the state directory. It survives process replacement.

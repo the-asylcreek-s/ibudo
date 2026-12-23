@@ -32,15 +32,8 @@ public struct HostFileCopySource: Sendable {
       })
     else { throw SSHFileUploadError.protocolFailure }
     let size = first.size
-    let chunkSize: Int
-    do {
-      chunkSize = try await source.files.transferChunkSize(identity: identity)
-      try await source.requireCurrent()
-    } catch {
-      throw normalizedError(error, pinned: true)
-    }
     return SSHFileCopyReader(
-      basename: basename, size: Int64(size), chunkSize: chunkSize,
+      basename: basename, size: Int64(size), chunkSize: ServerFilesService.maximumReadBytes,
       validate: {
         _ = try await source.read(offset: 0, limit: 1, revision: revision, size: size)
       },

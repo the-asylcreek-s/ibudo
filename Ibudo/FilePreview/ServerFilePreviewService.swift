@@ -48,8 +48,8 @@ struct ServerFilePreviewService: Sendable {
   private func loadContent(
     root: String, path: String, owner: ServerIdentity, request: FilePreviewRuntimeLoadRequest
   ) async throws -> (FilePreviewResolution, LocalFilePreviewContent, Int, String) {
-    // The server's own chunk size: one round trip covers most files, and big ones take 16x fewer.
-    let chunkSize = try await service.transferChunkSize(identity: owner)
+    // The largest read the server takes: one round trip covers most files.
+    let chunkSize = ServerFilesService.maximumReadBytes
     let first = try await service.read(
       root: root, path: path, offset: 0, identity: owner, limit: chunkSize)
     let parser = LocalFilePreviewService()

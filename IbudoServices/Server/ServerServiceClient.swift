@@ -151,12 +151,6 @@ public struct ServerServiceClient: Sendable {
   public var pinnedLocalOwnerIdentity: ServerIdentity? { localOwner?.identity }
   public var hasPinnedLocalOwner: Bool { localOwner != nil }
 
-  public func supportsLargeFileChunks(for identity: ServerIdentity) async throws -> Bool {
-    let server = try await handshake(expectedServerID: identity.serverID)
-    guard server.cursor.identity == identity else { throw ServerServiceError.staleIdentity }
-    return server.info.largeFileChunks == true
-  }
-
   public func waitForChanges(
     after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil
   ) async throws -> ServerChangeCursor {
