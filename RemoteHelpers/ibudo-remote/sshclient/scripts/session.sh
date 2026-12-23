@@ -1,5 +1,14 @@
 unset IBUDO_REMOTE_CWD_CHANNEL
 [ -f "$HOME/.hushlogin" ] || cat /run/motd.dynamic /etc/motd 2>/dev/null
+# macOS sets no locale for SSH sessions. zsh then counts the bytes of a non-ASCII prompt and draws over it.
+if [ -z "${LC_ALL-}${LC_CTYPE-}${LANG-}" ]; then
+  for name in C.UTF-8 en_US.UTF-8; do
+    if [ "$(LC_ALL=$name locale charmap 2>/dev/null)" = UTF-8 ]; then
+      export LC_CTYPE="$name"
+      break
+    fi
+  done
+fi
 locator=$1
 shift
 launcher="$HOME/.ibudo/shell-integration/ibudo.session"
