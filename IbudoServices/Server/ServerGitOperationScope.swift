@@ -130,7 +130,7 @@ public actor ServerGitOperationScope {
       ServerServiceError.transport
     {
       // The server may never have seen this renewal. It keeps the lease for
-      // 45 seconds, so the next attempts can still save a running command.
+      // 45 seconds, so the next attempts can still save the workflow.
     } catch {
       if self.token == token { lost = true }
     }

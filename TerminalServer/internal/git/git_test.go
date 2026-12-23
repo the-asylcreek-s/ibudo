@@ -382,6 +382,25 @@ func TestHostGitRunningCommandOutlivesIdleLease(t *testing.T) {
 	gitAwaitFree(t, g)
 }
 
+func TestHostGitReleaseLetsRunningCommandFinish(t *testing.T) {
+	t.Parallel()
+	g, repo := gitFixture(t)
+	r, finish := startBlockedCommit(t, g, repo)
+	if _, code := gitCall(g, "git.lease.release", Request{Owner: r.Owner, Repository: repo.Token, Root: repo.Root, Lease: r.Lease}); code != "" {
+		t.Fatal(code)
+	}
+	if _, code := gitCall(g, "git.lease.acquire", Request{Owner: "next-viewer", OperationID: "next", Repository: repo.Token, Root: repo.Root}); code != "busy" {
+		t.Fatalf("released while its command runs: %q", code)
+	}
+	if err := os.WriteFile(finish, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status := gitWait(t, g, r); status.Result.ExitCode != 0 || status.Result.Cancelled {
+		t.Fatalf("command after release: %+v", status.Result)
+	}
+	_ = gitLease(t, g, repo, "next-viewer")
+}
+
 func TestHostGitCancelStopsCommandPastIdleLease(t *testing.T) {
 	t.Parallel()
 	g, repo := gitFixture(t)

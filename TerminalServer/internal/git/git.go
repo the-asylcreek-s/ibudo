@@ -151,12 +151,8 @@ func (g *Service) revokeLocked(root string, lease *hostGitLease) {
 	if lease.timer != nil {
 		lease.timer.Stop()
 	}
-	for _, job := range g.jobs {
-		if job.lease == lease && job.state != "completed" {
-			job.cancel()
-		}
-	}
-	// Keep exclusion until every accepted child has actually returned.
+	// Accepted commands finish, and keep the repository exclusive until they return.
+	// Only git.command.cancel stops one: a release can come from a viewer that lost its connection.
 	if lease.active == 0 && g.leases[root] == lease {
 		delete(g.leases, root)
 	}
