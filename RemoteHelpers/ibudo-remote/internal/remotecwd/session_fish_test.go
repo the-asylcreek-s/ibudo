@@ -56,22 +56,21 @@ func TestFishInitMarksPrompts(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	for _, reflow := range []string{"", "0", "1", "false"} {
-		set := ""
-		if reflow != "" {
-			set = "set -g fish_handle_reflow " + reflow + "; "
-		}
-		output := runFishBootstrap(t, "exec "+shellQuote(fish)+` "$@" -c '`+set+`echo "version=$version"; emit fish_prompt; emit fish_preexec; false; emit fish_postexec'`)
-		old := !strings.Contains(output, "version=4")
-		want := "\x1b]133;A;redraw=0\a"
-		if reflow == "1" || reflow == "" && !old {
-			want = "\x1b]133;A;redraw=1\a"
-		}
-		if old {
-			want += "\x1b]133;C\a\x1b]133;D;1\a"
-		}
-		if marks := strings.Join(regexp.MustCompile("\x1b\\]133;[^\a]*\a").FindAllString(output, -1), ""); marks != want {
-			t.Errorf("reflow %q: got %q, want marks %q", reflow, output, want)
+	for _, tc := range []struct{ setup, redraw string }{
+		{"", "1"},
+		{"set -g fish_handle_reflow 0; ", "0"},
+		{"set -g fish_handle_reflow false; ", "0"},
+	} {
+		for _, features := range []string{"", "no-mark-prompt"} {
+			output := runFishBootstrap(t, "fish_features="+features+" exec "+shellQuote(fish)+
+				` "$@" -c '`+tc.setup+`echo "version=$version"; emit fish_prompt; emit fish_preexec; false; emit fish_postexec'`)
+			want := "\x1b]133;A;redraw=" + tc.redraw + "\a"
+			if features != "" || !strings.Contains(output, "version=4") {
+				want += "\x1b]133;C\a\x1b]133;D;1\a"
+			}
+			if marks := strings.Join(regexp.MustCompile("\x1b\\]133;[^\a]*\a").FindAllString(output, -1), ""); marks != want {
+				t.Errorf("%q, features %q: got %q, want marks %q", tc.setup, features, output, want)
+			}
 		}
 	}
 }

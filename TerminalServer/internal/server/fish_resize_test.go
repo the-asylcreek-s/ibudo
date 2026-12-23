@@ -111,16 +111,19 @@ func TestFishPromptSurvivesResize(t *testing.T) {
 	client.send(t, request{Op: "input", Data: []byte(typed)})
 	waitFor(typed)
 
-	// An app that attaches now gets the prompt without its mark. A repaint may add one.
-	term.mu.Lock()
-	replay, err := term.emu.Snapshot()
-	term.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	// An app that attaches now gets the prompt without its mark. Only fish 4 marks a prompt it draws
+	// again, so only there can the screen recover before the next prompt.
+	if exec.Command(fish, "--no-config", "-c", "status test-feature mark-prompt").Run() == nil {
+		term.mu.Lock()
+		replay, err := term.emu.Snapshot()
+		term.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		screens["reattached app"] = newApp(replay)
+		client.send(t, request{Op: "input", Data: []byte(repaint)})
+		settle()
 	}
-	screens["reattached app"] = newApp(replay)
-	client.send(t, request{Op: "input", Data: []byte(repaint)})
-	settle()
 
 	for _, cols := range []int{50, 30, 80} {
 		for _, screen := range screens {
@@ -129,9 +132,14 @@ func TestFishPromptSurvivesResize(t *testing.T) {
 		client.send(t, request{Op: "resize", Cols: cols, Rows: rows})
 		drain(func(e event) bool { return e.Type == "status" && e.Cols == cols })
 		settle()
+		// Typing shows whether fish and the terminal still agree on where the prompt is.
+		typed += "x"
+		client.send(t, request{Op: "input", Data: []byte("x")})
+		settle()
 		check := func(name string, emu *vt.Emulator) {
 			t.Helper()
-			if got := text(emu); strings.Count(got, "HISTORY") != 1 || strings.Count(got, "PROMPT>"+typed) != 1 {
+			got := text(emu)
+			if strings.Count(got, "HISTORY") != 1 || strings.Count(got, "PROMPT>") != 1 || !strings.Contains(got, "PROMPT>"+typed) {
 				t.Errorf("%d columns: %s shows %q", cols, name, got)
 			}
 		}
