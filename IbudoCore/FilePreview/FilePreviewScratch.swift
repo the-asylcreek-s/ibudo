@@ -8,6 +8,7 @@ public final class FilePreviewScratch: @unchecked Sendable {
   private var directory: URL?
   private var lease: FilePreviewResourceLease?
   private var latestTicket = 0
+  private var committedTicket = 0
   private var openStages = 0
 
   public init() {}
@@ -64,7 +65,7 @@ public final class FilePreviewScratch: @unchecked Sendable {
 
     deinit { scratch.finish(self, committing: false) }
 
-    /// Throws `CancellationError` when a newer ticket has superseded this one.
+    /// Throws `CancellationError` when a newer ticket has already committed.
     public func commit() throws -> FilePreviewResourceLease {
       try scratch.commit(self)
     }
@@ -74,7 +75,7 @@ public final class FilePreviewScratch: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     guard !staged.isFinished, let directory else { throw CancellationError() }
-    guard staged.ticket == latestTicket else {
+    guard staged.ticket >= committedTicket else {
       finishLocked(staged, committing: false)
       throw CancellationError()
     }
@@ -85,6 +86,7 @@ public final class FilePreviewScratch: @unchecked Sendable {
       finishLocked(staged, committing: false)
       throw error
     }
+    committedTicket = staged.ticket
     finishLocked(staged, committing: true)
     if let lease { return lease }
     let created = FilePreviewResourceLease(url: destination) {

@@ -36,6 +36,9 @@ final class FilePreviewRuntimeModel {
   // them.
   @ObservationIgnored private var presentedText: IbudoAppShell.FilePreviewTextContent?
   @ObservationIgnored private var completedLoad: (state: FilePreviewLoadState, id: String)?
+  /// Loads whose result can still be shown, oldest first. Applying one drops it and all before it,
+  /// so an older result never replaces a newer one.
+  @ObservationIgnored private var pendingRequestIDs: [String] = []
   @ObservationIgnored let loader: FilePreviewRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private var contentRevision: String?
@@ -89,6 +92,7 @@ final class FilePreviewRuntimeModel {
       generation: generation
     )
     currentRequestID = requestID
+    pendingRequestIDs.append(requestID)
     state = .loading(identity)
     return FilePreviewRuntimeLoadRequest(
       requestID: requestID, identity: identity, scratchTicket: scratch.issueTicket())
@@ -112,7 +116,7 @@ final class FilePreviewRuntimeModel {
     let loadStarted = LinkTiming.previewLoadStarted(path: timingPath)
     let result = await loader(request)
     if result.interrupted || (Task.isCancelled && request.identity.location.local != nil) {
-      if accepts(request) {
+      if request.requestID == currentRequestID, accepts(request) {
         let previous = result.interrupted ? nil : completedLoad
         state = previous?.state ?? .idle
         currentRequestID = previous?.id
@@ -182,6 +186,7 @@ final class FilePreviewRuntimeModel {
 
   private func resetContent() {
     completedLoad = nil
+    pendingRequestIDs = []
     content = .empty
     readyResolutionForPendingRefresh = nil
     contentID = nil
@@ -192,9 +197,20 @@ final class FilePreviewRuntimeModel {
 
   @discardableResult
   func apply(_ result: FilePreviewRuntimeLoadResult) -> Bool {
-    guard accepts(result.request) else {
+    let isReady =
+      switch result.resolution {
+      case .text, .image, .quickLookCandidate: true
+      case .binary, .directory, .missing, .unreadable, .unsupported, .oversized, .remoteUnavailable,
+        .remoteError:
+        false
+      }
+    // An overtaken read may fail only because it was overtaken, so failures wait for the newest.
+    guard accepts(result.request), isReady || result.request.requestID == currentRequestID else {
       traceStaleResult(result.request)
       return false
+    }
+    if let index = pendingRequestIDs.firstIndex(of: result.request.requestID) {
+      pendingRequestIDs.removeFirst(index + 1)
     }
 
     if !isSameContent(as: result) { contentID = result.request.requestID }
@@ -204,15 +220,8 @@ final class FilePreviewRuntimeModel {
     selectedText = selectedText(from: result.content, selection: context.selection)
     let identity = result.request.identity
 
-    switch result.resolution {
-    case .text, .image, .quickLookCandidate:
-      state = .ready(result.resolution, identity)
-      readyResolutionForPendingRefresh = result.resolution
-    case .binary, .directory, .missing, .unreadable, .unsupported, .oversized, .remoteUnavailable,
-      .remoteError:
-      state = .failed(result.resolution, identity)
-      readyResolutionForPendingRefresh = nil
-    }
+    state = isReady ? .ready(result.resolution, identity) : .failed(result.resolution, identity)
+    readyResolutionForPendingRefresh = isReady ? result.resolution : nil
 
     completedLoad = (state, result.request.requestID)
     return true
@@ -229,8 +238,12 @@ final class FilePreviewRuntimeModel {
     return result.content == content
   }
 
+  /// True for the current load and for earlier ones not yet overtaken by a result, so their reads
+  /// keep going.
   func accepts(_ request: FilePreviewRuntimeLoadRequest) -> Bool {
-    guard !isClosed, request.requestID == currentRequestID else {
+    guard !isClosed,
+      request.requestID == currentRequestID || pendingRequestIDs.contains(request.requestID)
+    else {
       return false
     }
     guard let identity = state.requestIdentity else {
