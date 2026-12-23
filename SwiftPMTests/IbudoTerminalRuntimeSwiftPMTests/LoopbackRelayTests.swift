@@ -62,6 +62,15 @@ struct LoopbackRelayTests {
     return descriptor
   }
 
+  /// The host's port behind a local port on a route, or nil when the URL stays as it is.
+  private static func ownerPort(
+    _ relay: LoopbackRelay, forLocal port: UInt16, sshPaneID: String?
+  ) -> UInt16? {
+    let url = URL(string: "http://localhost:\(port)")!
+    let owner = relay.ownerURL(url, sshPaneID: sshPaneID)
+    return owner == url ? nil : owner.port.flatMap(UInt16.init(exactly:))
+  }
+
   private static func readAll(_ descriptor: Int32) -> Int {
     var buffer = [UInt8](repeating: 0, count: 4096)
     return Darwin.read(descriptor, &buffer, buffer.count)
@@ -98,8 +107,8 @@ struct LoopbackRelayTests {
     defer { relay.close() }
     let local = try relay.localPort(for: .loopback(host: "localhost", port: takenPort))
     #expect(local != takenPort)
-    #expect(relay.ownerPort(forLocal: local, sshPaneID: nil) == takenPort)
-    #expect(relay.ownerPort(forLocal: takenPort, sshPaneID: nil) == nil)
+    #expect(Self.ownerPort(relay, forLocal: local, sshPaneID: nil) == takenPort)
+    #expect(Self.ownerPort(relay, forLocal: takenPort, sshPaneID: nil) == nil)
   }
 
   @Test func usesTheOwnerPortWhenFree() throws {
@@ -107,7 +116,7 @@ struct LoopbackRelayTests {
     let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
     defer { relay.close() }
     #expect(try relay.localPort(for: .loopback(host: "localhost", port: port)) == port)
-    #expect(relay.ownerPort(forLocal: port, sshPaneID: nil) == nil)
+    #expect(Self.ownerPort(relay, forLocal: port, sshPaneID: nil) == nil)
   }
 
   @Test func failedOpenClosesTheClient() throws {
@@ -145,13 +154,13 @@ struct LoopbackRelayTests {
     defer { Darwin.close(client) }
     #expect(Darwin.write(client, "x", 1) == 1)
     #expect(Self.readAll(client) == 1)
-    #expect(relay.ownerPort(forLocal: released, sshPaneID: "removed") == target.port)
+    #expect(Self.ownerPort(relay, forLocal: released, sshPaneID: "removed") == target.port)
 
     relay.closeSSHPane("removed")
 
     #expect(Self.readAll(client) == 0)
     // A browser pane can outlive its SSH pane and still has to report the host's port.
-    #expect(relay.ownerPort(forLocal: released, sshPaneID: "removed") == target.port)
+    #expect(Self.ownerPort(relay, forLocal: released, sshPaneID: "removed") == target.port)
     let rebound = LoopbackRelay { _ in throw Refused() }
     defer { rebound.close() }
     #expect(try rebound.localPort(for: .loopback(host: "localhost", port: released)) == released)
@@ -161,7 +170,7 @@ struct LoopbackRelayTests {
     }
     let reopened = try relay.localPort(for: target)
     #expect(reopened != released)
-    #expect(relay.ownerPort(forLocal: reopened, sshPaneID: "removed") == target.port)
+    #expect(Self.ownerPort(relay, forLocal: reopened, sshPaneID: "removed") == target.port)
   }
 
   @Test func connectionsBeyondTheCapAreClosed() async throws {
@@ -237,9 +246,75 @@ struct LoopbackRelayTests {
     let sshLocal = try relay.localPort(for: .ssh(paneID: "ssh-1", host: "localhost", port: port))
     #expect(ownerLocal == port)
     #expect(sshLocal != port)
-    #expect(relay.ownerPort(forLocal: sshLocal, sshPaneID: "ssh-1") == port)
+    #expect(Self.ownerPort(relay, forLocal: sshLocal, sshPaneID: "ssh-1") == port)
     // Another host's spare port is an ordinary port on this route.
-    #expect(relay.ownerPort(forLocal: sshLocal, sshPaneID: "ssh-2") == nil)
-    #expect(relay.ownerPort(forLocal: sshLocal, sshPaneID: nil) == nil)
+    #expect(Self.ownerPort(relay, forLocal: sshLocal, sshPaneID: "ssh-2") == nil)
+    #expect(Self.ownerPort(relay, forLocal: sshLocal, sshPaneID: nil) == nil)
+  }
+
+  private final class HostRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    var hosts: [String] { lock.withLock { recorded } }
+
+    func record(_ target: RelayTarget) {
+      guard case .loopback(let host, _) = target else { return }
+      lock.withLock { recorded.append(host) }
+    }
+  }
+
+  private static func url(_ text: String) throws -> URL {
+    try #require(URL(string: text))
+  }
+
+  @Test func loopbackAddressesEachOpenTheirOwnHost() throws {
+    let port = try Self.freePort()
+    let recorder = HostRecorder()
+    let relay = LoopbackRelay { target in
+      recorder.record(target)
+      return try Self.echoStream(target)
+    }
+    defer { relay.close() }
+    let locals = try ["http://127.0.0.1:\(port)", "http://[::1]:\(port)"].map {
+      try relay.localPort(for: try #require(RelayTarget(url: Self.url($0))))
+    }
+    #expect(Set(locals).count == 2)
+    for local in locals {
+      let client = try Self.connect(to: local)
+      defer { Darwin.close(client) }
+      #expect(Darwin.write(client, "x", 1) == 1)
+      #expect(Self.readAll(client) == 1)
+    }
+    #expect(recorder.hosts == ["127.0.0.1", "::1"])
+  }
+
+  @Test func localhostSharesAnExactRelayButNotTheReverse() throws {
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    let shared = try Self.freePort()
+    let exact = try relay.localPort(for: .loopback(host: "127.0.0.1", port: shared))
+    #expect(try relay.localPort(for: .loopback(host: "localhost", port: shared)) == exact)
+    // Another route's relay is not shared.
+    #expect(
+      try relay.localPort(for: .ssh(paneID: "ssh-1", host: "localhost", port: shared)) != exact)
+
+    let named = try Self.freePort()
+    let wide = try relay.localPort(for: .loopback(host: "localhost", port: named))
+    #expect(try relay.localPort(for: .loopback(host: "127.0.0.1", port: named)) != wide)
+  }
+
+  @Test func ipv6RelaysMapBackToTheirAddress() throws {
+    let relay = LoopbackRelay { _ in throw Refused() }
+    defer { relay.close() }
+    let own = try Self.freePort()
+    #expect(try relay.localPort(for: .loopback(host: "::1", port: own)) == own)
+    #expect(
+      try relay.ownerURL(Self.url("http://localhost:\(own)/a?b"), sshPaneID: nil)
+        == Self.url("http://[::1]:\(own)/a?b"))
+    let spare = try relay.localPort(for: .loopback(host: "::1", port: Self.target.port))
+    #expect(
+      try relay.ownerURL(Self.url("http://localhost:\(spare)/a"), sshPaneID: nil)
+        == Self.url("http://[::1]:\(Self.target.port)/a"))
   }
 }

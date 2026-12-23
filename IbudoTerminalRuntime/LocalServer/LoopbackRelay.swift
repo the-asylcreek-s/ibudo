@@ -63,8 +63,9 @@ public final class LoopbackRelay: @unchecked Sendable {
   private let openStream: @Sendable (RelayTarget) async throws -> RelayStream
   private let lock = NSLock()
   private var listeners: [RelayTarget: Listener] = [:]
-  /// Kept when an SSH pane closes: a later commit or reload must still map its spare port back.
-  private var ownerPorts: [SparePort: UInt16] = [:]
+  /// What a local port stands for, when the URL alone no longer says it. Kept when an SSH pane
+  /// closes: a later commit or reload must still map its URL back.
+  private var ownerTargets: [SparePort: RelayTarget] = [:]
   private var connections: [ObjectIdentifier: Connection] = [:]
   private var closed = false
 
@@ -77,22 +78,44 @@ public final class LoopbackRelay: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     guard !closed else { throw LoopbackRelayError.closed }
-    if let existing = listeners[target] { return existing.port }
+    if let existing = listeners[target] ?? exactListener(forLocalhost: target) {
+      return existing.port
+    }
     let listener = try Self.makeListener(preferring: target.port)
     listeners[target] = listener
-    let spare = SparePort(local: listener.port, sshPaneID: Self.sshPaneID(of: target))
-    ownerPorts[spare] = listener.port == target.port ? nil : target.port
+    let spare = SparePort(local: listener.port, sshPaneID: target.sshPaneID)
+    ownerTargets[spare] = listener.port != target.port || target.host == "::1" ? target : nil
     let thread = Thread { [self] in acceptLoop(listener, target: target) }
     thread.name = "ibudo.loopback-relay.accept"
     thread.start()
     return listener.port
   }
 
-  /// The target's port behind a spare local port on the same route, or nil when the port is not one.
-  public func ownerPort(forLocal port: UInt16, sshPaneID: String?) -> UInt16? {
-    lock.lock()
-    defer { lock.unlock() }
-    return ownerPorts[SparePort(local: port, sshPaneID: sshPaneID)]
+  /// `localhost` can use a relay to one address. The reverse would not hold: `localhost` on the
+  /// host may reach the other address first. The caller holds `lock`.
+  private func exactListener(forLocalhost target: RelayTarget) -> Listener? {
+    guard target.host == "localhost" else { return nil }
+    let exact = listeners.filter {
+      $0.key.sshPaneID == target.sshPaneID && $0.key.port == target.port
+    }
+    return exact.min {
+      ($0.value.port == target.port ? 0 : 1, $0.key.host)
+        < ($1.value.port == target.port ? 0 : 1, $1.key.host)
+    }?.value
+  }
+
+  /// The URL as the route's host knows it: a local port and `localhost` go back to the target's.
+  public func ownerURL(_ url: URL, sshPaneID: String?) -> URL {
+    guard let local = RelayTarget(url: url)?.port else { return url }
+    let spare = SparePort(local: local, sshPaneID: sshPaneID)
+    guard let target = lock.withLock({ ownerTargets[spare] }),
+      var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else { return url }
+    if target.port != local { components.port = Int(target.port) }
+    if target.host == "::1", components.host?.lowercased() == "localhost" {
+      components.host = "[::1]"
+    }
+    return components.url ?? url
   }
 
   public func close() {
@@ -104,23 +127,18 @@ public final class LoopbackRelay: @unchecked Sendable {
     closed = true
     let listening = Array(listeners.values)
     listeners.removeAll()
-    ownerPorts.removeAll()
+    ownerTargets.removeAll()
     lock.unlock()
     stopListeners(listening)
   }
 
   public func closeSSHPane(_ paneID: String) {
     let listening = lock.withLock {
-      let matching = listeners.filter { target, _ in Self.sshPaneID(of: target) == paneID }
+      let matching = listeners.filter { target, _ in target.sshPaneID == paneID }
       for target in matching.keys { listeners.removeValue(forKey: target) }
       return Array(matching.values)
     }
     stopListeners(listening)
-  }
-
-  private static func sshPaneID(of target: RelayTarget) -> String? {
-    guard case .ssh(let paneID, _, _) = target else { return nil }
-    return paneID
   }
 
   private func stopListeners(_ listening: [Listener]) {

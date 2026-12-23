@@ -559,8 +559,8 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertEqual(
       Set(recorder.targets),
       [
-        .ssh(paneID: "pane-ssh", host: "localhost", port: port),
-        .loopback(host: "localhost", port: port),
+        .ssh(paneID: "pane-ssh", host: "127.0.0.1", port: port),
+        .loopback(host: "127.0.0.1", port: port),
       ])
   }
 
