@@ -178,11 +178,13 @@ extension ForwardedPaneOwnershipTests {
     var peerRecord = try XCTUnwrap(
       stream.peer.selectedTabStore.tabs.first { $0.id == "tab-a" }?.paneContents.first { $0.id == pane })
     peerRecord.browserContext?.currentURL = URL(string: "https://peer.example/c")
+    peerRecord.browserContext?.sshPaneID = "peer-ssh"
     _ = stream.peer.selectedTabStore.replacePaneContent(pane, with: peerRecord, in: "tab-a")
     try await stream.sendPeerChange()
 
     let kept = try XCTUnwrap(stream.tab("tab-a")?.paneContents.first { $0.id == pane })
     XCTAssertEqual(kept.browserContext?.currentURL?.absoluteString, BrowserSharedPageTests.mine)
+    XCTAssertNil(kept.browserContext?.sshPaneID)
     XCTAssertEqual(kept.browserContext?.title, "Mine")
     XCTAssertTrue(kept.effectiveTitle.contains("Mine"), kept.effectiveTitle)
     XCTAssertEqual(webView.loadCount, 1)

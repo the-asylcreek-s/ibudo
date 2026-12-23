@@ -109,6 +109,11 @@ final class BrowserContractSwiftPMTests: XCTestCase {
       BrowserURLPolicy.resolve("127.0.0.1:8080"),
       .embeddedLoad(URL(string: "http://127.0.0.1:8080")!, .loopback)
     )
+    for wildcard in ["0.0.0.0:3000", "[::]:3000"] {
+      XCTAssertEqual(
+        BrowserURLPolicy.resolve(wildcard),
+        .embeddedLoad(URL(string: "http://\(wildcard)")!, .loopback))
+    }
     XCTAssertEqual(
       BrowserURLPolicy.resolve("example.com/path"),
       .embeddedLoad(URL(string: "https://example.com/path")!, .remoteWeb)

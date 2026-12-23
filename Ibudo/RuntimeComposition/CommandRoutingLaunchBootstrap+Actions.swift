@@ -268,7 +268,8 @@ extension CommandRoutingLaunchBootstrap {
           )
       },
       paneOpener: { runtimeReference.runtime?.browserPaneOpener() },
-      unbindSSHPane: { paneID in
+      unbindSSHPane: { paneID, sshPaneID in
+        runtimeReference.runtime?.activeLoopbackRelay?.closeSSHPane(sshPaneID.rawValue)
         SharedPaneFieldSender(commands: { runtimeReference.runtime?.browserSessionCommands })
           .unbindSSHPane(for: paneID)
       },
@@ -287,7 +288,7 @@ extension CommandRoutingLaunchBootstrap {
     ) -> ActionDispatchResult,
     scheduleReconcile: @escaping @MainActor @Sendable () -> Void,
     paneOpener: @escaping @MainActor @Sendable () -> BrowserPaneOpener?,
-    unbindSSHPane: @escaping @MainActor @Sendable (PaneContentID) -> Void,
+    unbindSSHPane: @escaping @MainActor @Sendable (PaneContentID, PaneContentID) -> Void,
     searchEngine: @escaping @MainActor @Sendable () -> BrowserSearchEngine
   ) -> BrowserActionHandlers {
     let paneActions: @MainActor @Sendable () -> BrowserPaneRuntimeActions = {

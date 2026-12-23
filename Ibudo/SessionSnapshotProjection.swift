@@ -262,7 +262,8 @@ struct SessionSnapshotProjection {
             SessionBrowserPaneContextPayloadV1(browser), decodeFailed: false),
           let url = context.currentURL
         {
-          result.browsers[paneID] = SessionViewState.Browser(tabID: tabID, url: url)
+          result.browsers[paneID] = SessionViewState.Browser(
+            tabID: tabID, url: url, sshPaneID: context.sshPaneID?.rawValue ?? "")
         }
       default:
         break

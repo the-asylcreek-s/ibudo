@@ -28,7 +28,8 @@ struct BrowserOpenURLRuntimeActions {
   var scheduleReconcile: () -> Void
   /// The server creates the pane; nil when the session stream is not available.
   var paneOpener: () -> BrowserPaneOpener?
-  var unbindSSHPane: (PaneContentID) -> Void
+  /// Lets a browser pane go of a closed SSH pane, given in that order.
+  var unbindSSHPane: (PaneContentID, PaneContentID) -> Void
 
   private enum Resolution {
     case embedded(URL, BrowserProfileID)
@@ -252,7 +253,7 @@ struct BrowserOpenURLRuntimeActions {
       Self.withRootPath(browserContext.currentURL) != Self.withRootPath(currentContext.currentURL)
     {
       browserContext.sshPaneID = nil
-      unbindSSHPane(paneID)
+      unbindSSHPane(paneID, sshPaneID)
     }
 
     var existingHandle = runtimeStore.handle(for: paneID)

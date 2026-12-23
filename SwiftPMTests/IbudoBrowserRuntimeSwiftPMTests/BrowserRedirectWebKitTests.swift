@@ -92,6 +92,21 @@ final class BrowserRedirectWebKitTests: XCTestCase {
     XCTAssertEqual(unreachable.paths, [])
     try await expectFailure("too_many_redirects", loading: "/loop")
     XCTAssertEqual(local.paths.filter { $0 == "/loop" }.count, 21)
+
+    // A form's body cannot be sent on, so it goes nowhere.
+    errors = []
+    _ = try await fixture.webView.evaluateJavaScript(
+      """
+      const form = document.createElement('form'); form.method = 'post';
+      form.action = '\(url(owner, "/form").absoluteString)'; document.body.append(form); form.submit(); null
+      """)
+    let deadline = ContinuousClock.now + .seconds(15)
+    while errors.isEmpty, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertEqual(errors.map { $0?.code }, ["relay_unavailable"])
+    XCTAssertEqual(owner.paths, [])
+    XCTAssertFalse(local.paths.contains("/form"))
   }
 
   func testScriptedHTTPSNavigationResolvesTheOriginalPolicyOnce() async throws {

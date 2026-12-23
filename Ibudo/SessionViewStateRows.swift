@@ -51,6 +51,9 @@ struct SessionViewState: Codable {
   struct Browser: Codable {
     var tabID: String
     var url: URL
+    /// The SSH pane whose host the page's loopback URLs name, or "" for none. Nil in a state saved
+    /// before this field, when the row always agreed.
+    var sshPaneID: String?
   }
 
   var version = 1
@@ -158,7 +161,7 @@ enum SessionViewStateRows {
       }
       if case .browser(.restored(let context)) = pane.context, let url = context.currentURL {
         result.browsers[pane.id.rawValue] = SessionViewState.Browser(
-          tabID: pane.workspaceTabID.rawValue, url: url)
+          tabID: pane.workspaceTabID.rawValue, url: url, sshPaneID: context.sshPaneID?.rawValue ?? "")
       }
     }
     return result
@@ -339,6 +342,9 @@ enum SessionViewStateRows {
             row.kind == PaneKind.browser.rawValue
           {
             browser["currentURL"] = view.url.absoluteString
+            if let sshPaneID = view.sshPaneID {
+              browser["sshPaneID"] = sshPaneID.isEmpty ? nil : sshPaneID
+            }
           }
           json["browserContext"] = browser
         }

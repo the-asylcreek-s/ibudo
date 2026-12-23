@@ -9,13 +9,16 @@ final class SessionViewStateBrowserTests: XCTestCase {
   private let shared = "https://shared.example/a"
   private let mine = "https://mine.example/b"
 
-  private func rows(url: String?, tab: WorkspaceTabID = "tab-a") throws -> SessionRowSnapshot {
+  private func rows(
+    url: String?, sshPaneID: PaneContentID? = nil, tab: WorkspaceTabID = "tab-a"
+  ) throws -> SessionRowSnapshot {
     try SessionRestoreFixture.rows(
       tabs: [SessionRestoreFixture.tabPayload(id: tab, focusedPaneID: "pane-browser")],
       panes: [
         SessionRestoreFixture.panePayload(
           id: "pane-browser", tabID: tab, kind: .browser, terminalContext: nil,
-          browserContext: BrowserPaneContext(currentURL: url.flatMap(URL.init(string:))))
+          browserContext: BrowserPaneContext(
+            currentURL: url.flatMap(URL.init(string:)), sshPaneID: sshPaneID))
       ],
       layouts: [
         SessionRestoreFixture.layoutPayload(
@@ -24,10 +27,14 @@ final class SessionViewStateBrowserTests: XCTestCase {
   }
 
   private func restoredURL(_ rows: SessionRowSnapshot) throws -> String? {
+    try restoredContext(rows)?.currentURL?.absoluteString
+  }
+
+  private func restoredContext(_ rows: SessionRowSnapshot) throws -> BrowserPaneContext? {
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
       .plan(from: rows)
     let pane = try XCTUnwrap(plan.workspaces.first?.tabs.first?.paneContents.first)
-    return pane.browserContext?.currentURL?.absoluteString
+    return pane.browserContext
   }
 
   func testThisMacsPageRoundTripsAndOverridesTheSharedOne() throws {
@@ -39,6 +46,22 @@ final class SessionViewStateBrowserTests: XCTestCase {
 
     XCTAssertEqual(
       try restoredURL(SessionViewStateRows.overlay(decoded, on: try rows(url: shared))), mine)
+  }
+
+  func testThisMacsPageKeepsItsOwnSSHPane() throws {
+    let local = "http://localhost:3000/"
+    let bound = SessionViewStateRows.extract(try rows(url: local, sshPaneID: "closed-ssh"))
+    let unbound = SessionViewStateRows.extract(try rows(url: local))
+    var older = bound
+    older.browsers["pane-browser"]?.sshPaneID = nil
+
+    let peerLetGo = try rows(url: shared)
+    let peerHolds = try rows(url: shared, sshPaneID: "closed-ssh")
+    XCTAssertEqual(
+      try restoredContext(SessionViewStateRows.overlay(bound, on: peerLetGo))?.sshPaneID, "closed-ssh")
+    XCTAssertNil(try restoredContext(SessionViewStateRows.overlay(unbound, on: peerHolds))?.sshPaneID)
+    XCTAssertEqual(
+      try restoredContext(SessionViewStateRows.overlay(older, on: peerHolds))?.sshPaneID, "closed-ssh")
   }
 
   func testAStateFileWithoutBrowsersLoadsAndSeedsTheSharedPage() throws {

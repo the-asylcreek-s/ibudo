@@ -650,7 +650,8 @@ extension CommandRoutingLaunchBootstrap {
       },
       scheduleReconcile: { [weak graph] in graph?.browserCoordinator.scheduleRuntimeReconcile() },
       paneOpener: { [weak graph] in graph?.browserPaneOpener() },
-      unbindSSHPane: { [weak graph] paneID in
+      unbindSSHPane: { [weak graph] paneID, sshPaneID in
+        graph?.relay?.closeSSHPane(sshPaneID.rawValue)
         SharedPaneFieldSender(commands: { graph?.sessionWriter.sessionCommands })
           .unbindSSHPane(for: paneID)
       },
