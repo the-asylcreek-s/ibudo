@@ -228,6 +228,25 @@ final class SSHLoopbackRelayTests: XCTestCase {
       updatedPane.browserContext?.currentURL?.absoluteString, "http://localhost:\(busyPort)/next")
   }
 
+  /// A spelling the relay cannot serve is bound too, so it fails instead of loading this Mac's port.
+  func testEveryLoopbackSpellingOpenedFromAnSSHPaneIsBoundToIt() async throws {
+    let runtime = try Self.makeRuntime()
+    let commands = ServerSessionCommands()
+    runtime.sessionCommandsForTesting = commands
+    let channel = RecordingCommandChannel.attach(to: commands)
+    let sshPane = try Self.addSSHPane(to: runtime.workspaceTabStore)
+
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("http://app.localhost:3000/")]),
+      context: runtime.currentActionContext())
+
+    try await eventually { !channel.sentArguments.isEmpty }
+    let arguments = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: channel.sentArguments[0]) as? [String: Any])
+    XCTAssertEqual(
+      (arguments["browser"] as? [String: Any])?["sshPaneID"] as? String, sshPane.rawValue)
+  }
+
   func testOpeningAnSSHBrowserPaneExternallyRelaysBeforeItHasAWebView() throws {
     var opened: [URL] = []
     let runtime = try Self.makeRuntime(browserExternalOpenURL: { url in

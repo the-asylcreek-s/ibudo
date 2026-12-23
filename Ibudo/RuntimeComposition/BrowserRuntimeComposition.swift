@@ -388,7 +388,7 @@ enum BrowserRuntimeComposition {
       inputs: inputs, trace: foundation.traceRecorder,
       rewriteLoadURL: { url, sshPaneID in
         runtimeReference.runtime?.relayedURL(url, sshPaneID: sshPaneID)
-          ?? (sshPaneID == nil ? .notNeeded : .failed)
+          ?? (sshPaneID != nil && BrowserURLPolicy.isLoopbackWebURL(url) ? .failed : .notNeeded)
       },
       paneSSHPaneID: { sshPaneID(of: $0, in: foundation.workspaceStore()) },
       urlDidCommit: sharedURL.urlDidCommit

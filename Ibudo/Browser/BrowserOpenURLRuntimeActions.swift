@@ -150,7 +150,7 @@ struct BrowserOpenURLRuntimeActions {
     let targetURL = url == Self.emptyPage ? nil : url
     let source = context.workspaceTab?.id == targetTab.id ? context.selectedPane?.id : nil
     let sshPaneID: PaneContentID? =
-      if let targetURL, RelayTarget(url: targetURL) != nil, let source,
+      if let targetURL, BrowserURLPolicy.isLoopbackWebURL(targetURL), let source,
         pane(ownerPaneID: source, in: targetTab.store, tabID: targetTab.id)?.kind == .sshTerminal
       {
         source
