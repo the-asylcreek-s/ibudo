@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -286,6 +287,44 @@ func TestSSHPasteConcurrentCloseWaitsForCleanup(t *testing.T) {
 			}
 		case <-time.After(time.Second):
 			t.Error("close did not complete after cleanup")
+		}
+	}
+}
+
+func TestSSHPasteSweepRemovesOnlyDayOldFolders(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dayOld := time.Now().Add(-25 * time.Hour)
+	// Fills the folder first, since creating the file touches the folder.
+	folder := func(path string, folderTime, fileTime time.Time) string {
+		t.Helper()
+		file := filepath.Join(path, "image.png")
+		if err := errors.Join(os.Mkdir(path, 0700), os.WriteFile(file, []byte("paste"), 0600),
+			os.Chtimes(file, fileTime, fileTime), os.Chtimes(path, folderTime, folderTime)); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	paste := func(suffix string) string {
+		return filepath.Join(root, "ibudo-paste-ABCDEF01-2222-3333-4444-555555555555-"+suffix)
+	}
+	stale := folder(paste("Stale00000"), dayOld, dayOld)
+	written := folder(paste("Written000"), dayOld, time.Now())
+	fresh := folder(paste("Fresh00000"), time.Now(), time.Now())
+	linked := folder(filepath.Join(root, "linked"), dayOld, dayOld)
+	if err := os.Symlink(filepath.Dir(linked), paste("Symlink000")); err != nil {
+		t.Fatal(err)
+	}
+	other := folder(filepath.Join(root, "ibudo-paste-other"), dayOld, dayOld)
+	if output, err := exec.Command("/bin/sh", "-c", "set -eu; "+sshPasteSweep(root)).CombinedOutput(); err != nil || len(output) != 0 {
+		t.Fatal(err, string(output))
+	}
+	if _, err := os.Stat(filepath.Dir(stale)); !os.IsNotExist(err) {
+		t.Fatal("day-old paste folder retained", err)
+	}
+	for _, kept := range []string{written, fresh, linked, other} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Error("removed", kept, err)
 		}
 	}
 }

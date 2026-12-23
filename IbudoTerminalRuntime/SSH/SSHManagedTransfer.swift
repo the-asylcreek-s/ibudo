@@ -52,7 +52,7 @@ struct SSHManagedTransfer: Sendable {
     do {
       accepted = try await status("ssh.upload.begin", begin, beforeSubmit: validate)
     } catch is CancellationError { throw SSHFileUploadError.cancelled }
-    var command = try await acceptedCommand(accepted, expectedSize: source.size)
+    var command = try acceptedCommand(accepted, expectedSize: source.size)
     var committing = false
     let terminal: ServerSSHUploadStatus
     do {
@@ -104,6 +104,17 @@ struct SSHManagedTransfer: Sendable {
         current, command: command, validate: validate, progress: progress, finalizing: {})
     } catch {
       if committing {
+        if Task.isCancelled {
+          // The owner may have published before the cancel arrived, so ask it.
+          command.sha256 = nil
+          let query = command
+          let receipt = await Task.detached { try? await status("ssh.upload.status", query) }.value
+          if let receipt, receipt.state == "completed" {
+            return try await finish(
+              receipt, command: query, basename: source.basename, size: source.size,
+              destination: destination, policy: collisionPolicy, validate: validate)
+          }
+        }
         if case SSHFileUploadError.remote = error { throw error }
         if case SSHFileUploadError.cancelled = error { throw error }
         throw SSHFileUploadError.unconfirmed
@@ -131,7 +142,7 @@ struct SSHManagedTransfer: Sendable {
       reply = try await begin(payload, validate)
     } catch is CancellationError { throw SSHFileUploadError.cancelled }
     let accepted = try JSONDecoder().decode(ServerSSHUploadStatus.self, from: reply)
-    let command = try await acceptedCommand(accepted, expectedSize: copy.size)
+    let command = try acceptedCommand(accepted, expectedSize: copy.size)
     let terminal: ServerSSHUploadStatus
     do {
       terminal = try await wait(
@@ -139,9 +150,20 @@ struct SSHManagedTransfer: Sendable {
     } catch {
       // Cancel the transfer while leaving the owner connection and helper session intact.
       let cancelled = await cancel(command)
+      if Task.isCancelled, let cancelled, cancelled.state == "completed" {
+        // Published before the cancel arrived. `cancel` has already released the receipt.
+        do {
+          let published = try result(
+            cancelled, basename: basename, size: copy.size, destination: copy.directory,
+            policy: copy.collisionPolicy)
+          try await validate()
+          return published
+        } catch { throw SSHFileUploadError.unconfirmed }
+      }
       if cancelled?.state == "completed" || cancelled?.state == "unconfirmed" || cancelled == nil {
         throw SSHFileUploadError.unconfirmed
       }
+      if Task.isCancelled { throw SSHFileUploadError.cancelled }
       throw error
     }
     return try await finish(
@@ -163,23 +185,16 @@ struct SSHManagedTransfer: Sendable {
         receipt, basename: basename, size: size, destination: destination, policy: policy)
       await release(command)
       try await validate()
-      try Task.checkCancellation()
       return result
     } catch { throw SSHFileUploadError.unconfirmed }
   }
 
   private func acceptedCommand(_ accepted: ServerSSHUploadStatus, expectedSize: Int64)
-    async throws -> ServerSSHUploadRequest
+    throws -> ServerSSHUploadRequest
   {
     try validateAcceptance(accepted, expectedSize: expectedSize)
     var command = reference
     command.id = accepted.id
-    if Task.isCancelled {
-      switch await cancel(command)?.state {
-      case "failed", "cancelled": throw SSHFileUploadError.cancelled
-      default: throw SSHFileUploadError.unconfirmed
-      }
-    }
     return command
   }
 
@@ -189,12 +204,10 @@ struct SSHManagedTransfer: Sendable {
     finalizing: @Sendable () async -> Void
   ) async throws -> ServerSSHUploadStatus {
     var value = accepted
-    let deadline = ContinuousClock.now.advanced(by: .seconds(300))
     var wasFinalizing = false
     while ["starting", "receiving", "finalizing"].contains(value.state) {
       try Task.checkCancellation()
       try await validate()
-      guard ContinuousClock.now < deadline else { throw SSHFileUploadError.unconfirmed }
       if value.state == "finalizing", !wasFinalizing {
         await finalizing()
         wasFinalizing = true
@@ -205,7 +218,6 @@ struct SSHManagedTransfer: Sendable {
     }
     if value.state == "completed" {
       do {
-        try Task.checkCancellation()
         try await validate()
       } catch {
         // Publication may already have happened even when this viewer became stale.

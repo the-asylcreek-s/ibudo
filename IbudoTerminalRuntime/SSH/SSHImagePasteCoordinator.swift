@@ -117,7 +117,7 @@ final class SSHImagePasteCoordinator {
     active[pane] != nil || queues[pane]?.isEmpty == false
   }
 
-  func canCaptureImage(in pane: PaneContentID) -> Bool {
+  func canCapture(in pane: PaneContentID) -> Bool {
     (queues[pane]?.count ?? 0) < 4
   }
 

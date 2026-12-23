@@ -61,7 +61,6 @@ type Info struct {
 	// not listed. The host-revision domains, such as snippets and sshProfiles, are always accepted.
 	ChangeDomains     []string `json:"changeDomains,omitempty"`
 	SessionCleanup    bool     `json:"sessionLayoutCleanup,omitempty"`
-	LargeFileChunks   bool     `json:"largeFileChunks"`
 	WhenLastPaneExits string   `json:"whenLastPaneExits"`
 
 	InputAcknowledgements bool `json:"inputAcknowledgements"`

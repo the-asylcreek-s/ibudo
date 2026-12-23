@@ -12,14 +12,12 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     let bytes = Data([137, 80, 78, 71, 0, 255, 10, 13])
     board.setData(bytes, forType: .png)
     board.setData(try bitmap().representation(using: .tiff, properties: [:]), forType: .tiff)
-    board.setString("original", forType: .string)
     let change = board.changeCount
     let metadata = SSHImagePasteClipboardMetadata(offeredTypes: board.types!.map(\.rawValue),
       sourceType: NSPasteboard.PasteboardType.png.rawValue, conversion: .originalPNG)
     let captured = SSHImagePasteClipboard.capture(board)
     XCTAssertEqual(captured, .image(.init(bytes: bytes, metadata: metadata)))
     XCTAssertEqual(board.changeCount, change)
-    XCTAssertEqual(board.string(forType: .string), "original")
     board.clearContents()
     board.setString("later", forType: .string)
     XCTAssertEqual(captured, .image(.init(bytes: bytes, metadata: metadata)))
@@ -40,6 +38,22 @@ final class SSHImagePasteClipboardTests: XCTestCase {
       offeredTypes: board.types!.map(\.rawValue), conversion: .unsupported)))
     XCTAssertEqual(board.changeCount, change)
     XCTAssertEqual(board.data(forType: .tiff), Data([1, 2]))
+  }
+
+  func testTextBeatsAnImageUnlessItIsThePicturesOwnAddress() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let bytes = Data([137, 80, 78, 71])
+    board.setData(bytes, forType: .png)
+    board.setString("caption", forType: .string)
+    XCTAssertEqual(SSHImagePasteClipboard.capture(board), .none)
+    board.clearContents()
+    board.setData(bytes, forType: .png)
+    board.setString("https://example.com/cat.png", forType: .URL)
+    board.setString("https://example.com/cat.png", forType: .string)
+    guard case .image = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("The picture must win over its own address")
+    }
   }
 
   func testTIFFConversionPreservesPixelDimensionsColorsAndAlpha() async throws {
@@ -150,8 +164,8 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     let original = IbudoGhosttyTerminalView.hostKeyEquivalentPolicy
     defer { IbudoGhosttyTerminalView.hostKeyEquivalentPolicy = original }
     var panes: [PaneContentID] = []
-    adapter.imagePasteHandler = {
-      panes.append($0)
+    adapter.imagePasteHandler = { pane, _ in
+      panes.append(pane)
       return true
     }
     let event = try XCTUnwrap(
@@ -166,6 +180,33 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     IbudoGhosttyTerminalView.hostKeyEquivalentPolicy = TerminalHostKeyEquivalentPolicy { _ in true }
     view.keyDown(with: event)
     XCTAssertEqual(panes.count, 2)
+  }
+
+  func testSSHPaneHandlesDroppedFilesAndImagesEvenWhenTheUploadCannotStart() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath)
+    let view = IbudoGhosttyTerminalView(
+      frame: .zero, paneContentID: "origin", adapter: adapter, isSSH: true)
+    let drag = TerminalTestDrag()
+    let board = drag.draggingPasteboard
+    defer { board.releaseGlobally() }
+    var handled: [NSPasteboard.Name] = []
+    adapter.imagePasteHandler = { _, offered in
+      handled.append(offered.name)
+      return false
+    }
+    XCTAssertTrue(board.writeObjects([URL(filePath: #filePath) as NSURL]))
+    XCTAssertEqual(view.draggingEntered(drag), .copy)
+    XCTAssertTrue(view.performDragOperation(drag))
+    board.clearContents()
+    board.setData(Data([137, 80, 78, 71]), forType: .png)
+    XCTAssertEqual(view.draggingUpdated(drag), .copy)
+    XCTAssertTrue(view.performDragOperation(drag))
+    XCTAssertEqual(handled, [board.name, board.name])
+    board.clearContents()
+    board.setString("text", forType: .string)
+    _ = view.performDragOperation(drag)
+    XCTAssertEqual(handled.count, 2)
   }
 
   func testRegistryEligibilityAndUnsupportedImageLifecycleAreSynchronous() throws {
@@ -194,4 +235,27 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     XCTAssertEqual(events.last?.origin.processGeneration, generation)
     registry.endSSHProcessRemoteCapability(for: "pane")
   }
+}
+
+private final class TerminalTestDrag: NSObject, NSDraggingInfo {
+  let draggingPasteboard = NSPasteboard.withUniqueName()
+  var draggingDestinationWindow: NSWindow? { nil }
+  var draggingSourceOperationMask: NSDragOperation { .copy }
+  var draggingLocation: NSPoint { .zero }
+  var draggedImageLocation: NSPoint { .zero }
+  nonisolated var draggedImage: NSImage? { nil }
+  var draggingSource: Any? { nil }
+  var draggingSequenceNumber: Int { 0 }
+  var draggingFormation: NSDraggingFormation = .none
+  var animatesToDestination = false
+  var numberOfValidItemsForDrop = 0
+  var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+  func slideDraggedImage(to screenPoint: NSPoint) {}
+  func resetSpringLoading() {}
+  func enumerateDraggingItems(
+    options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+    searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+    using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+  ) {}
 }

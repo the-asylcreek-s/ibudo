@@ -2,7 +2,6 @@ import AppKit
 import Foundation
 import GhosttyTerminal
 import IbudoCore
-import UniformTypeIdentifiers
 
 @MainActor
 public protocol TerminalPaneHostView: AnyObject {
@@ -19,9 +18,11 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   private var returnsKeyboardWhenShown = false
   private let paneContentID: PaneContentID
   private let isForwarded: Bool
+  /// The shell runs on another machine, where a path on this Mac means nothing.
+  private let isRemote: Bool
   private let pasteboard: NSPasteboard
   private static let transferUnavailable =
-    "File, image and rich-text transfers are unavailable in remote workspaces. You can paste plain text."
+    "File, image and rich-text transfers are unavailable in this remote terminal. You can paste plain text."
 
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
   private var paneBounds: NSRect?
@@ -34,14 +35,16 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   init(
     frame: NSRect,
     paneContentID: PaneContentID,
-    adapter: GhosttyTerminalRuntimeAdapter, pasteboard: NSPasteboard = .general
+    adapter: GhosttyTerminalRuntimeAdapter, pasteboard: NSPasteboard = .general,
+    isSSH: Bool = false
   ) {
     self.paneContentID = paneContentID
     self.adapter = adapter
     self.pasteboard = pasteboard
     isForwarded = !adapter.serverConnection.isLocal
+    isRemote = isSSH || isForwarded
     super.init(frame: frame)
-    if isForwarded {
+    if isRemote {
       // Ghostty then rejects file drops and drops text instead of staging an image.
       acceptsFileDrops = false
       // Ghostty bindings can reach the clipboard without using AppKit's paste action.
@@ -93,7 +96,7 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   override func keyDown(with event: NSEvent) {
     guard !Self.hostKeyEquivalentPolicy.shouldDeferToHost(event) else { return }
     claimSizeForUserInput()
-    if Self.isImagePasteKey(event), handleSpecialPaste() { return }
+    if Self.isImagePasteKey(event), handleSpecialPaste(pasteboard) { return }
     let wasHandlingKeyDown = handlingKeyDown
     handlingKeyDown = true
     defer { handlingKeyDown = wasHandlingKeyDown }
@@ -107,8 +110,30 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
 
   override func paste(_ sender: Any?) {
     claimSizeForUserInput()
-    if handleSpecialPaste() { return }
+    if handleSpecialPaste(pasteboard) { return }
     super.paste(sender)
+  }
+
+  // Ghostty would drop a Mac path or stage the picture on this Mac, so remote panes upload instead.
+  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    uploads(sender) ? .copy : super.draggingEntered(sender)
+  }
+
+  override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    uploads(sender) ? .copy : super.draggingUpdated(sender)
+  }
+
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    guard uploads(sender) else { return super.performDragOperation(sender) }
+    claimSizeForUserInput()
+    return handleSpecialPaste(sender.draggingPasteboard)
+  }
+
+  private func uploads(_ drag: any NSDraggingInfo) -> Bool {
+    let board = drag.draggingPasteboard
+    return isRemote
+      && (SSHImagePasteClipboard.holdsFiles(board)
+        || !SSHImagePasteClipboard.holdsText(board) && SSHImagePasteClipboard.holdsImage(board))
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -159,33 +184,27 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
     if frame != target { frame = target }
   }
 
-  private func handleSpecialPaste() -> Bool {
-    if !isForwarded { return adapter?.imagePasteHandler?(paneContentID) == true }
-    if adapter?.forwardedPasteHandler?(paneContentID, pasteboard) == true { return true }
-    guard Self.refusesTransfer(from: pasteboard) else { return false }
+  private func handleSpecialPaste(_ board: NSPasteboard) -> Bool {
+    let handler = isForwarded ? adapter?.forwardedPasteHandler : adapter?.imagePasteHandler
+    if handler?(paneContentID, board) == true { return true }
+    guard isRemote, Self.refusesTransfer(from: board) else { return false }
     presentPasteFailure(Self.transferUnavailable)
     return true
   }
 
   private nonisolated static func refusesTransfer(from pasteboard: NSPasteboard) -> Bool {
-    let types = pasteboard.types ?? []
-    if types.contains(.fileURL) { return true }
-    if types.contains(.URL),
-      let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL],
-      urls.contains(where: \.isFileURL) { return true }
+    if SSHImagePasteClipboard.holdsFiles(pasteboard) { return true }
     // Text is delivered even when the same copy also offers an image or rich text.
-    if pasteboard.string(forType: .string)?.isEmpty == false { return false }
-    return types.contains { type in
-      type == .rtf || type == .rtfd || type == .html
-        || UTType(type.rawValue)?.conforms(to: .image) == true
-    }
+    if SSHImagePasteClipboard.holdsText(pasteboard) { return false }
+    return SSHImagePasteClipboard.holdsImage(pasteboard)
+      || pasteboard.types?.contains { $0 == .rtf || $0 == .rtfd || $0 == .html } == true
   }
 
   func presentPasteFailure(_ message: String) {
-    guard let window, window.isVisible, window.attachedSheet == nil else { return }
+    guard let window, window.isVisible else { return }
     let alert = NSAlert()
     alert.messageText = message
-    alert.beginSheetModal(for: window)
+    alert.beginSheetModal(for: window.attachedSheet ?? window)
   }
 
   static func isImagePasteKey(_ event: NSEvent) -> Bool {

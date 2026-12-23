@@ -199,6 +199,10 @@ final class SSHImagePasteOwner {
     case "file_paste_sourceNotRegular": return "Paste supports regular files only, excluding folders, packages, and symbolic links."
     case "file_paste_sourceUnavailable": return "A copied file is missing, unreadable, or a symbolic link. Copy regular files and retry."
     case "file_paste_sourceChanged": return "A copied file changed during transfer. Copy it again and retry."
+    case "file_paste_queueFull":
+      return "Too many pastes are waiting for this terminal. Retry when they finish."
+    case "file_paste_tooManyFiles":
+      return "Paste supports up to 32 files at once. Copy fewer files and retry."
     default: return "The file batch could not be pasted. No paths were inserted."
     }
   }

@@ -15,9 +15,19 @@ import (
 	"ibudo-terminal-server/internal/hostapi"
 )
 
+const (
+	sshCopyReadSize = 64 << 10
+	// A destination runs up to 8 copies, so 4 reads each fills the transport's 32 request slots.
+	sshCopyReadWindow = 4
+)
+
 var errSSHCopySourceChanged = &sshclient.UploadError{Code: "source_changed"}
 var errSSHCopySameFile = &sshclient.UploadError{Code: "same_file"}
 
+type sshCopyChunk struct {
+	read sshCopyRead
+	err  error
+}
 type sshTransferSession struct {
 	ConnectionID string `json:"connectionID"`
 	Generation   string `json:"generation"`
@@ -189,27 +199,40 @@ func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage
 
 func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester, sourcePath, revision string, size int64, validate func(context.Context) error) {
 	fail := func(err error) { j.mu.Lock(); j.failLocked(err); j.mu.Unlock() }
-	for {
-		j.mu.Lock()
-		state := j.status.State
-		j.mu.Unlock()
-		if state == "receiving" {
-			break
-		}
-		if state != "starting" {
-			return
-		}
+	if j.started != nil {
 		select {
+		case <-j.started:
 		case <-copyCtx.Done():
 			fail(copyCtx.Err())
 			return
-		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	j.mu.Lock()
+	state := j.status.State
+	j.mu.Unlock()
+	if state != "receiving" {
+		return
+	}
 	digest := sha256.New()
-	var offset int64
+	readCtx, stopReads := context.WithCancel(copyCtx)
+	defer stopReads()
+	// Reads run ahead of the append that consumes them, in offset order.
+	var window []chan sshCopyChunk
+	var offset, requested int64
 	for offset < size {
-		read, err := readSSHCopyFile(copyCtx, reader, sourcePath, revision, offset, int(min(int64(64*1024), size-offset)))
+		for len(window) < sshCopyReadWindow && requested < size {
+			next := make(chan sshCopyChunk, 1)
+			count := min(sshCopyReadSize, size-requested)
+			go func(offset int64) {
+				read, err := readSSHCopyFile(readCtx, reader, sourcePath, revision, offset, int(count))
+				next <- sshCopyChunk{read, err}
+			}(requested)
+			window = append(window, next)
+			requested += count
+		}
+		chunk := <-window[0]
+		window = window[1:]
+		read, err := chunk.read, chunk.err
 		if err != nil {
 			fail(err)
 			return
@@ -218,8 +241,9 @@ func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester,
 			fail(errSSHCopySourceChanged)
 			return
 		}
-		if len(read.Data) == 0 {
-			fail(errors.New("empty filesystem read before end of file"))
+		// The reads behind this one already assume its full length.
+		if int64(len(read.Data)) != min(sshCopyReadSize, size-offset) {
+			fail(errors.New("short filesystem read before end of file"))
 			return
 		}
 		j.mu.Lock()

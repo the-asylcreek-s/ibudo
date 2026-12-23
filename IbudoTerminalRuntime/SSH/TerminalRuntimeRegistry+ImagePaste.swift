@@ -10,25 +10,31 @@ enum SSHImagePasteClipboard: Equatable {
   case files([SSHLocalUploadFile], SSHImagePasteClipboardMetadata)
   case invalidFiles(SSHImagePasteClipboardMetadata, String)
 
+  /// Files are pasted as files, then text as text, and only then an image as an upload.
   @MainActor
-  static func capture(_ pasteboard: NSPasteboard, canReadImage: Bool = true) -> Self {
+  static func capture(_ pasteboard: NSPasteboard, canCapture: Bool = true) -> Self {
     let types = pasteboard.types ?? []
     let offeredTypes = types.map(\.rawValue)
-    if types.contains(.fileURL) {
+    let offers = fileOffers(pasteboard)
+    if let first = offers.first {
       let metadata = SSHImagePasteClipboardMetadata(
-        offeredTypes: offeredTypes,
-        sourceType: NSPasteboard.PasteboardType.fileURL.rawValue, conversion: .originalFiles)
-      guard
-        let urls = pasteboard.readObjects(
-          forClasses: [NSURL.self],
-          options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
-        urls.count == pasteboard.pasteboardItems?.filter({ $0.types.contains(.fileURL) }).count
-      else { return .invalidFiles(metadata, "file_paste_sourceUnavailable") }
+        offeredTypes: offeredTypes, sourceType: first.0.rawValue, conversion: .originalFiles)
+      guard canCapture else { return .invalidFiles(metadata, "file_paste_queueFull") }
+      let urls = offers.compactMap { _, url -> URL? in
+        guard let url, url.isFileURL,
+          url.host == nil || url.host == "" || url.host?.lowercased() == "localhost"
+        else { return nil }
+        return url
+      }
+      guard urls.count == offers.count else {
+        return .invalidFiles(metadata, "file_paste_sourceUnavailable")
+      }
+      guard urls.count <= 32 else { return .invalidFiles(metadata, "file_paste_tooManyFiles") }
       return captureFiles(urls, metadata: metadata)
     }
     let imageTypes = types.filter { UTType($0.rawValue)?.conforms(to: .image) == true }
-    guard !imageTypes.isEmpty else { return .none }
-    guard canReadImage else {
+    guard !imageTypes.isEmpty, !holdsText(pasteboard) else { return .none }
+    guard canCapture else {
       return .invalidImage(.init(offeredTypes: offeredTypes, conversion: .unsupported), .queueFull)
     }
     if types.contains(.png), let bytes = pasteboard.data(forType: .png) {
@@ -58,10 +64,24 @@ enum SSHImagePasteClipboard: Equatable {
     if let oversized { return .invalidImage(oversized, .imageTooLarge) }
     return .unsupported(.init(offeredTypes: offeredTypes, conversion: .unsupported))
   }
-  @MainActor
-  static func captureForwarded(_ pasteboard: NSPasteboard, canReadImage: Bool = true) -> Self {
-    let offers = (pasteboard.pasteboardItems ?? []).compactMap { item
-      -> (NSPasteboard.PasteboardType, URL?)? in
+  static func holdsFiles(_ pasteboard: NSPasteboard) -> Bool {
+    !fileOffers(pasteboard).isEmpty
+  }
+
+  static func holdsText(_ pasteboard: NSPasteboard) -> Bool {
+    guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return false }
+    // A browser's picture can carry its own address as text; that is still only the picture.
+    return !holdsImage(pasteboard) || text != pasteboard.string(forType: .URL)
+  }
+
+  static func holdsImage(_ pasteboard: NSPasteboard) -> Bool {
+    pasteboard.types?.contains { UTType($0.rawValue)?.conforms(to: .image) == true } == true
+  }
+
+  private static func fileOffers(_ pasteboard: NSPasteboard)
+    -> [(NSPasteboard.PasteboardType, URL?)]
+  {
+    (pasteboard.pasteboardItems ?? []).compactMap { item in
       if item.types.contains(.fileURL) {
         return (.fileURL, item.string(forType: .fileURL).flatMap(URL.init(string:)))
       }
@@ -70,25 +90,6 @@ enum SSHImagePasteClipboard: Equatable {
       }
       return nil
     }
-    if let first = offers.first {
-      let metadata = SSHImagePasteClipboardMetadata(
-        offeredTypes: (pasteboard.types ?? []).map(\.rawValue),
-        sourceType: first.0.rawValue, conversion: .originalFiles)
-      let urls = offers.compactMap { _, url -> URL? in
-        guard let url, url.isFileURL,
-          url.host == nil || url.host == "" || url.host?.lowercased() == "localhost"
-        else { return nil }
-        return url
-      }
-      guard urls.count == offers.count, urls.count <= 32 else {
-        return .invalidFiles(metadata, "file_paste_sourceUnavailable")
-      }
-      return captureFiles(urls, metadata: metadata)
-    }
-    if pasteboard.types?.contains(.fileURL) != true,
-      pasteboard.string(forType: .string)?.isEmpty == false
-    { return .none }
-    return capture(pasteboard, canReadImage: canReadImage)
   }
 
   private static func captureFiles(
@@ -124,15 +125,13 @@ extension TerminalRuntimeRegistry {
   }
 
   internal func bindImagePasteInput() {
-    (adapter as? GhosttyTerminalRuntimeAdapter)?.imagePasteHandler = { [weak self] pane in
-      self?.captureImagePaste(in: pane) ?? false
+    (adapter as? GhosttyTerminalRuntimeAdapter)?.imagePasteHandler = { [weak self] pane, board in
+      self?.captureImagePaste(in: pane, pasteboard: board) ?? false
     }
   }
 
   @discardableResult
-  internal func captureImagePaste(in pane: PaneContentID, pasteboard: NSPasteboard = .general)
-    -> Bool
-  {
+  internal func captureImagePaste(in pane: PaneContentID, pasteboard: NSPasteboard) -> Bool {
     guard sshRemoteCWDBindings[pane]?.managedResource != nil else { return false }
     return captureManagedImagePaste(in: pane, pasteboard: pasteboard)
   }

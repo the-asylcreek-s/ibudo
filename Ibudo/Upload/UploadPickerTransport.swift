@@ -160,14 +160,14 @@ final class UploadPickerTransport {
     return try await registry.uploadRemoteHome(session)
   }
   func list(_ side: UploadPickerSide, endpoint: UploadPickerEndpoint, path: String) async throws
-    -> [UploadPickerEntry]
+    -> UploadPickerListing
   {
     if case .server = endpoint {
       guard let server = servers[endpoint]
       else { throw SSHFileUploadError.staleSession }
       return try await server.list(path)
     }
-    if endpoint == .local { return try await files.list(path) }
+    if endpoint == .local { return UploadPickerListing(try await files.list(path)) }
     if managed[endpoint] != nil {
       guard let capture = managedCapture(side, endpoint: endpoint)
       else { throw SSHFileUploadError.staleSession }
@@ -187,17 +187,22 @@ final class UploadPickerTransport {
     return capture
   }
 
-  private func entries(from response: SSHRemoteFilesResponse, at path: String) throws -> [UploadPickerEntry] {
+  private func entries(from response: SSHRemoteFilesResponse, at path: String) throws
+    -> UploadPickerListing
+  {
     let entries: [SSHRemoteFileEntry]
+    var limitedTotal: Int?
     switch response {
-    case .list(let listed), .truncatedList(let listed, _): entries = listed
+    case .list(let listed): entries = listed
+    case .truncatedList(let listed, let total): (entries, limitedTotal) = (listed, total)
     default: throw SSHFileUploadError.protocolFailure
     }
-    return entries.filter { $0.kind == .directory || $0.kind == .file }.map {
+    let shown = entries.filter { $0.kind == .directory || $0.kind == .file }.map {
       UploadPickerEntry(
         path: (path as NSString).appendingPathComponent($0.name),
         name: $0.name, isDirectory: $0.kind == .directory, size: $0.size)
     }
+    return UploadPickerListing(shown, limitedTotal: limitedTotal)
   }
   func prepare(
     source: UploadPickerEndpoint, destination endpoint: UploadPickerEndpoint,

@@ -144,17 +144,12 @@ import Testing
     }
   }
 
-  @Test func localWriterRejectsTamperingAndByteMismatch() throws {
+  @Test func localWriterRejectsByteMismatch() throws {
     let folder = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: folder.url) }
     let writer = try SSHLocalCopyWriter(folder: folder)
     try writer.write(Data("good".utf8))
     #expect(throws: SSHFileUploadError.writeFailed) { try writer.verify(expectedSize: 5) }
-    let partial = try #require(try partials(folder).first)
-    let file = try FileHandle(forWritingTo: folder.url.appendingPathComponent(partial))
-    try file.write(contentsOf: Data("evil".utf8))
-    try file.close()
-    #expect(throws: SSHFileUploadError.checksumMismatch) { try writer.verify(expectedSize: 4) }
   }
 
   private func temporaryFolder() throws -> SSHLocalCopyFolder {

@@ -70,7 +70,7 @@ struct UploadPickerServer {
     return destination
   }
 
-  func list(_ path: String) async throws -> [UploadPickerEntry] {
+  func list(_ path: String) async throws -> UploadPickerListing {
     guard isCurrent() else { throw SSHFileUploadError.staleSession }
     guard supportsBrowsing else {
       throw SSHFileUploadError.destinationUnavailable
@@ -88,13 +88,15 @@ struct UploadPickerServer {
       throw SSHFileUploadError.destinationUnavailable
     }
     guard isCurrent() else { throw SSHFileUploadError.staleSession }
-    return listing.entries.compactMap { entry in
+    let entries: [UploadPickerEntry] = listing.entries.compactMap { entry in
       guard entry.kind == .file || entry.kind == .directory || entry.kind == .package
       else { return nil }
       return UploadPickerEntry(
         path: entry.absolutePath, name: entry.name, isDirectory: entry.kind != .file,
         size: Int64(entry.byteSize ?? 0))
     }
+    return UploadPickerListing(
+      entries, limitedTotal: listing.isLimited ? listing.totalEntryCount : nil)
   }
 }
 
