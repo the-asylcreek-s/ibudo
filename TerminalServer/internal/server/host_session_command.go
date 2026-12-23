@@ -91,7 +91,7 @@ var sessionCommands = map[string]sessionCommand{
 	"session.bootstrap": {run: sessionBootstrap},
 	"pane.rename":       {run: paneRename},
 	"pane.clear_title":  {run: paneClearTitle},
-	"pane.create":       {run: paneCreate, readsTerminals: true},
+	"pane.create":       {prepare: paneCreatePrepare, run: paneCreate, readsTerminals: true, timeoutCode: "cwd_unavailable"},
 	"browser.set_url":   {run: browserSetURL},
 	"link.open":         {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
 	"diff.open":         {prepare: diffOpenPrepare, run: diffOpen, timeoutCode: "git_timeout"},

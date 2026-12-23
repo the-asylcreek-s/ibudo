@@ -64,6 +64,21 @@ type paneCreateLocation struct {
 	SourceName string `json:"sourceName"`
 }
 
+// paneCreatePrepare looks for the requested folder, which can be on a mount that
+// does not answer.
+func paneCreatePrepare(_ context.Context, _ *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
+	args := decodeSessionRequest[paneCreateArguments](bytes.NewReader(arguments))
+	if err := args.check(); err != nil {
+		return nil, err
+	}
+	if args.CWD != "" {
+		if info, err := os.Stat(args.CWD); err != nil || !info.IsDir() {
+			return nil, sessionRefusal("folder_missing")
+		}
+	}
+	return arguments, nil
+}
+
 func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[paneCreateArguments](bytes.NewReader(arguments))
 	if err := args.check(); err != nil {
@@ -105,8 +120,6 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 			if cwd, ok = terminalCWD(h, panes, panes[sourceIndex]); !ok {
 				return nil, sessionRefusal("cwd_unavailable")
 			}
-		} else if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
-			return nil, sessionRefusal("folder_missing")
 		}
 		contextKey, paneContext = "terminalContext", terminalPaneContext(cwd)
 	case "filePreview":

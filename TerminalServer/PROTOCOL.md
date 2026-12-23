@@ -893,7 +893,7 @@ writes rows only: the terminal process starts when an app first attaches to the
 pane, and the terminal id is the pane id. `cwd` is allowed only for
 `kind:"terminal"` (`invalid_request` otherwise). It is an absolute, clean path
 (`invalid_location` otherwise) that must name a directory on the server's Mac
-(`folder_missing` otherwise), and the terminal starts there. Without it a
+(`folder_missing` otherwise, `cwd_unavailable` when its disk does not answer), and the terminal starts there. Without it a
 terminal starts in the first non-empty of: the source pane's reported cwd, its requested cwd, the same two
 for the tab's first terminal pane (an SSH source pane has none), then the
 home directory.
