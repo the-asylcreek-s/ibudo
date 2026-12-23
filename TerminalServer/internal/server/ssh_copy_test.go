@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"publish", "midstream", "final_probe"} {
+	for _, mode := range []string{"publish", "reordered", "midstream", "final_probe"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -47,7 +48,7 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 			defer reader.Close()
 			source := filepath.Join(t.TempDir(), "source")
 			source, _ = filepath.Abs(source)
-			data := bytes.Repeat([]byte("copy chunk\x00"), 20000)
+			data := bytes.Repeat([]byte("copy chunk\x00"), 100000)
 			if err := os.WriteFile(source, data, 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -75,7 +76,7 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Exhaust the first transport during the multi-chunk copy, not before it.
-			for range 4094 {
+			for range 4091 {
 				if _, err := readSSHCopyFile(ctx, files, source, initial.Revision, 0, 1); err != nil {
 					t.Fatal(err)
 				}
@@ -95,7 +96,15 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 			j := &sshUploadJob{copy: true, status: sshUploadStatus{State: "receiving", ExpectedSize: size}, upload: upload, cancel: cancel}
 			j.idle = time.AfterFunc(30*time.Second, cancel)
 			defer j.idle.Stop()
-			j.runCopy(ctx, files, source, initial.Revision, size, func(ctx context.Context) error {
+			var chunks sshFileRequester = files
+			if mode == "reordered" {
+				held := &heldReads{sshFileRequester: files}
+				for i := range held.turns {
+					held.turns[i] = make(chan struct{})
+				}
+				chunks = held
+			}
+			j.runCopy(ctx, chunks, source, initial.Revision, size, func(ctx context.Context) error {
 				if mode == "final_probe" {
 					if err := os.WriteFile(source, []byte("changed"), 0600); err != nil {
 						return err
@@ -106,7 +115,7 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 			if starts != 2 {
 				t.Fatal("filesystem did not renew during copy", starts)
 			}
-			if mode != "publish" {
+			if mode == "midstream" || mode == "final_probe" {
 				if mode == "midstream" && (j.status.Received <= 0 || j.status.Received >= size) {
 					t.Fatalf("source did not change between chunks: %+v", j.status)
 				}
@@ -127,6 +136,38 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 			}
 		})
 	}
+}
+
+// heldReads completes the first window of chunk reads highest offset first, so a copy finishes
+// only if they run concurrently and their data is appended by offset.
+type heldReads struct {
+	sshFileRequester
+	arrived atomic.Int32
+	turns   [sshCopyReadWindow]chan struct{}
+}
+
+func (h *heldReads) Request(ctx context.Context, channel sshclient.Channel, payload []byte) (sshclient.Frame, error) {
+	frame, err := h.sshFileRequester.Request(ctx, channel, payload)
+	var request struct {
+		Offset   int64 `json:"offset"`
+		MaxBytes int   `json:"max_bytes"`
+	}
+	if json.Unmarshal(payload, &request) != nil || request.MaxBytes != sshCopyReadSize || request.Offset >= sshCopyReadWindow*sshCopyReadSize {
+		return frame, err
+	}
+	index := request.Offset / sshCopyReadSize
+	if h.arrived.Add(1) == sshCopyReadWindow {
+		close(h.turns[sshCopyReadWindow-1])
+	}
+	select {
+	case <-h.turns[index]:
+	case <-ctx.Done():
+		return sshclient.Frame{}, ctx.Err()
+	}
+	if index > 0 {
+		defer close(h.turns[index-1])
+	}
+	return frame, err
 }
 
 type sshCopyTestReader func(context.Context, sshclient.Channel, []byte) (sshclient.Frame, error)
