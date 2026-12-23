@@ -144,7 +144,8 @@ type browserUnbindSSHArguments struct {
 }
 
 // browserUnbindSSH forgets the SSH pane a browser pane names once that pane is
-// gone, so the next address it gets is not read as a port on that host.
+// gone, so the next address it gets is not read as a port on that host. The page
+// goes too: without the pane, its loopback URL would name this server's port.
 func browserUnbindSSH(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[browserUnbindSSHArguments](bytes.NewReader(arguments))
 	if args == nil || args.PaneID == "" {
@@ -173,6 +174,7 @@ func browserUnbindSSH(ctx context.Context, _ *hostServices, tx *sql.Tx, argument
 		return nil, nil
 	}
 	delete(browser, "sshPaneID")
+	delete(browser, "currentURL")
 	payload, err := encodeBrowserPayload(fields, browser)
 	if err != nil {
 		return nil, sessionRefusal("internal_error")

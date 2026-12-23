@@ -308,7 +308,9 @@ func TestBrowserUnbindSSH(t *testing.T) {
 	if len(batch.Upserts.PaneTabs) != 1 || batch.Upserts.PaneTabs[0].ID != "B1" {
 		t.Fatalf("batch %+v", batch)
 	}
-	if want := strings.Replace(bound.Payload, `,"sshPaneID":"ssh1"`, "", 1); paneRowByID(t, h, "B1").Payload != want {
+	// The page goes with the pane, or another Mac would read it as this server's own port.
+	want := strings.NewReplacer(`,"sshPaneID":"ssh1"`, "", `"currentURL":"http://localhost:3000/",`, "").Replace(bound.Payload)
+	if paneRowByID(t, h, "B1").Payload != want {
 		t.Fatalf("payload %s", paneRowByID(t, h, "B1").Payload)
 	}
 	counter = h.sessionCounter
