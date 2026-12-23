@@ -218,7 +218,7 @@ struct BrowserRuntimeStoreSwiftPMTests {
     let store = BrowserRuntimeStore(
       webViewFactory: factory,
       profileDataStoreProvider: BrowserProfileDataStoreProvider(),
-      urlDidCommit: { _, url in committed.append(url) }
+      urlDidCommit: { _, _, url in committed.append(url) }
     )
     let start = try #require(URL(string: "https://example.com/start"))
     let next = try #require(URL(string: "https://example.com/next"))
@@ -261,7 +261,7 @@ struct BrowserRuntimeStoreSwiftPMTests {
     let store = BrowserRuntimeStore(
       webViewFactory: factory,
       profileDataStoreProvider: BrowserProfileDataStoreProvider(),
-      urlDidCommit: { _, url in committed.append(url) }
+      urlDidCommit: { _, _, url in committed.append(url) }
     )
     let typed = try #require(URL(string: "https://example.com/typed"))
     let handle = try #require(
@@ -291,7 +291,7 @@ struct BrowserRuntimeStoreSwiftPMTests {
       webViewFactory: factory,
       profileDataStoreProvider: BrowserProfileDataStoreProvider(),
       rewriteLoadURL: { url, _ in url == original ? rewritten : url },
-      urlDidCommit: { _, url in committed.append(url) }
+      urlDidCommit: { _, _, url in committed.append(url) }
     )
     let handle = try #require(
       store.prepareHandle(

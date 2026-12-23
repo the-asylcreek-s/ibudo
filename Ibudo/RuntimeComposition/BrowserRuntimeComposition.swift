@@ -381,7 +381,9 @@ enum BrowserRuntimeComposition {
       sender: {
         BrowserSharedURLWriter.sender(for: runtimeReference.runtime?.browserSessionCommands)
       },
-      ownerURL: { url in runtimeReference.runtime?.ownerURL(url) ?? url })
+      ownerURL: { url, sshPaneID in
+        runtimeReference.runtime?.ownerURL(url, sshPaneID: sshPaneID) ?? url
+      })
     return makeAssembly(
       inputs: inputs, trace: foundation.traceRecorder,
       rewriteLoadURL: { url, sshPaneID in
@@ -400,7 +402,7 @@ enum BrowserRuntimeComposition {
   static func makeAssembly(
     inputs: RuntimeLaunchInputs.Browser, trace: RuntimeTraceRecorder,
     rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
-    urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil,
+    urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)? = nil,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void
   ) -> BrowserRuntimeAssembly {
     let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: trace)

@@ -81,7 +81,9 @@ final class BrowserSharedPageTests: XCTestCase {
     let sent = SentURLs()
     let writer = BrowserSharedURLWriter(
       sender: { { _, url in sent.urls.append(url) } },
-      ownerURL: { URL(string: $0.absoluteString.replacingOccurrences(of: ":50000", with: ":3000"))! })
+      ownerURL: { url, _ in
+        URL(string: url.absoluteString.replacingOccurrences(of: ":50000", with: ":3000"))!
+      })
     let factory = TestBrowserWebViewFactory()
     let store = BrowserRuntimeStore(
       webViewFactory: factory, urlDidCommit: writer.urlDidCommit)

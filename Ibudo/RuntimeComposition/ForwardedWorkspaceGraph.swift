@@ -110,7 +110,7 @@ final class ForwardedWorkspaceGraph {
 
   private lazy var sharedURL = BrowserSharedURLWriter(
     sender: { [weak self] in BrowserSharedURLWriter.sender(for: self?.sessionWriter.sessionCommands) },
-    ownerURL: { [weak self] url in self?.ownerURL(url) ?? url })
+    ownerURL: { [weak self] url, sshPaneID in self?.ownerURL(url, sshPaneID: sshPaneID) ?? url })
 
   private(set) lazy var browser = BrowserRuntimeComposition.makeAssembly(
     inputs: .init(
@@ -124,7 +124,9 @@ final class ForwardedWorkspaceGraph {
     rewriteLoadURL: { [weak self] url, sshPaneID in
       self?.relayedURL(url, sshPaneID: sshPaneID) ?? url
     },
-    urlDidCommit: { [weak self] paneID, url in self?.sharedURL.urlDidCommit(paneID, url) }
+    urlDidCommit: { [weak self] paneID, sshPaneID, url in
+      self?.sharedURL.urlDidCommit(paneID, sshPaneID, url)
+    }
   ) { [weak self] paneID, context in
     guard let self, servicesAvailable else { return }
     BrowserRuntimeComposition.updateContext(

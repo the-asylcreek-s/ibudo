@@ -8,7 +8,7 @@ import IbudoTerminalRuntime
 extension IbudoRuntime {
   func relayedURL(_ url: URL, sshPaneID: PaneContentID?) -> URL? {
     guard let sshPaneID else { return nil }
-    let url = ownerURL(url)
+    let url = ownerURL(url, sshPaneID: sshPaneID)
     guard let target = RelayTarget(url: url, sshPaneID: sshPaneID.rawValue),
       let port = try? loopbackRelay.localPort(for: target)
     else { return nil }
@@ -16,17 +16,19 @@ extension IbudoRuntime {
   }
 
   /// The URL as the SSH host knows it: a spare local relay port goes back to the host's port.
-  func ownerURL(_ url: URL) -> URL {
+  func ownerURL(_ url: URL, sshPaneID: PaneContentID?) -> URL {
     guard let local = RelayTarget(url: url)?.port,
-      let port = activeLoopbackRelay?.ownerPort(forLocal: local)
+      let port = activeLoopbackRelay?.ownerPort(forLocal: local, sshPaneID: sshPaneID?.rawValue)
     else { return url }
     return url.replacingPort(port) ?? url
   }
 
   func ownerContext(_ context: BrowserPaneContext) -> BrowserPaneContext {
     var context = context
-    context.currentURL = context.currentURL.map(ownerURL)
-    context.lastCommittedURL = context.lastCommittedURL.map(ownerURL)
+    context.currentURL = context.currentURL.map { ownerURL($0, sshPaneID: context.sshPaneID) }
+    context.lastCommittedURL = context.lastCommittedURL.map {
+      ownerURL($0, sshPaneID: context.sshPaneID)
+    }
     return context
   }
 

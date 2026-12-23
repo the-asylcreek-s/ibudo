@@ -696,7 +696,7 @@ public final class BrowserRuntimeHandle {
   private let contextDidUpdate: @MainActor (PaneContentID, BrowserPaneContext) -> Void
   private let diagnostics: BrowserRuntimeTraceRecorder?
   private let rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)?
-  private let urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)?
+  private let urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)?
   /// The page last reported through `urlDidCommit`; the page the handle loads counts as reported.
   private var lastReportedURL: URL?
 
@@ -711,7 +711,7 @@ public final class BrowserRuntimeHandle {
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void,
     diagnostics: BrowserRuntimeTraceRecorder?,
     rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
-    urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil
+    urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)? = nil
   ) {
     self.rewriteLoadURL = rewriteLoadURL
     self.urlDidCommit = urlDidCommit
@@ -891,7 +891,7 @@ public final class BrowserRuntimeHandle {
       )
       if let currentURL, currentURL != lastReportedURL {
         lastReportedURL = currentURL
-        urlDidCommit?(paneContentID, currentURL)
+        urlDidCommit?(paneContentID, context.sshPaneID, currentURL)
       }
     }
     contextDidUpdate(paneContentID, context)

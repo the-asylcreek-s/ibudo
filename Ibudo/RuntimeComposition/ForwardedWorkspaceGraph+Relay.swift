@@ -8,7 +8,7 @@ extension ForwardedWorkspaceGraph {
   /// The URL to use on this Mac, or nil when the owner cannot relay it: not a loopback URL,
   /// an old server, a retired graph or a listener that could not be created.
   func relayedURL(_ url: URL, sshPaneID: PaneContentID? = nil) -> URL? {
-    let url = ownerURL(url)
+    let url = ownerURL(url, sshPaneID: sshPaneID)
     guard !retired, let relay, handshake.info.methods.contains("relay.open"),
       let target = RelayTarget(url: url, sshPaneID: sshPaneID?.rawValue),
       let port = try? relay.localPort(for: target)
@@ -17,9 +17,9 @@ extension ForwardedWorkspaceGraph {
   }
 
   /// The URL as the owner (or SSH host) knows it: a spare local port goes back to the target's port.
-  func ownerURL(_ url: URL) -> URL {
+  func ownerURL(_ url: URL, sshPaneID: PaneContentID?) -> URL {
     guard let relay, let local = RelayTarget(url: url)?.port,
-      let port = relay.ownerPort(forLocal: local)
+      let port = relay.ownerPort(forLocal: local, sshPaneID: sshPaneID?.rawValue)
     else { return url }
     return url.replacingPort(port) ?? url
   }
@@ -27,8 +27,10 @@ extension ForwardedWorkspaceGraph {
   /// The pane context is saved to the owner's session, which must never see a spare local port.
   func ownerContext(_ context: BrowserPaneContext) -> BrowserPaneContext {
     var context = context
-    context.currentURL = context.currentURL.map(ownerURL)
-    context.lastCommittedURL = context.lastCommittedURL.map(ownerURL)
+    context.currentURL = context.currentURL.map { ownerURL($0, sshPaneID: context.sshPaneID) }
+    context.lastCommittedURL = context.lastCommittedURL.map {
+      ownerURL($0, sshPaneID: context.sshPaneID)
+    }
     return context
   }
 
