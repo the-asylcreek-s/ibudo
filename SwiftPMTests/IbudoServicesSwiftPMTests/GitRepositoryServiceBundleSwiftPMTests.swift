@@ -214,8 +214,8 @@ private struct ServiceRepositoryFixture {
   var id: GitRepositoryID { GitRepositoryID(root: url.path) }
 
   init() throws {
-    url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-      "Documents/ibudo-task3-services-\(UUID().uuidString)")
+    url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-task3-services-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
   }
 

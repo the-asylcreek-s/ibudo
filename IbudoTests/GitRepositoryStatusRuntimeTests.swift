@@ -33,8 +33,8 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
   }
 
   func testRecheckResolvesFolderThatBecameARepository() async throws {
-    let folder = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-status-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = GitRepositoryStore()
@@ -59,8 +59,8 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
   }
 
   func testFinishedCommandResolvesFolderThatBecameARepository() async throws {
-    let folder = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-status-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
@@ -82,8 +82,8 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
   }
 
   func testOpeningPaletteResolvesFolderThatBecameARepository() async throws {
-    let folder = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-status-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
@@ -106,8 +106,8 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
   }
 
   func testVisibleGitPanelPollsUntilFolderBecomesARepository() async throws {
-    let folder = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-status-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
@@ -124,8 +124,8 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
   }
 
   func testDeletedRepositoryReportedByItsWatchShowsNoRepository() async throws {
-    let folder = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-status-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     try await gitInit(folder)
@@ -509,8 +509,8 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
   }
 
   private func makeRepositories() async throws -> (parent: URL, repositories: [String]) {
-    let parent = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    let parent = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-status-tests-\(UUID().uuidString)")
     let roots = ["alpha", "zeta"].map { parent.appendingPathComponent($0) }
     for root in roots {
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
