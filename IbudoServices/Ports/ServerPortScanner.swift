@@ -2,10 +2,10 @@ import Foundation
 import IbudoCore
 
 public protocol LocalPortScanning: Sendable {
-  func scan(requestID: LocalPortRequestID?, generation: Int) async -> LocalPortSnapshot
+  func scan() async -> LocalPortSnapshot
 }
 
-/// Keeps native parsing and presentation while the owning server performs discovery.
+/// The owning server performs discovery.
 public struct ServerPortScanner: LocalPortScanning {
   private let client: ServerServiceClient
   private let isLocal: Bool
@@ -17,10 +17,9 @@ public struct ServerPortScanner: LocalPortScanning {
     self.expectedServerID = expectedServerID
   }
 
-  public func scan(requestID: LocalPortRequestID?, generation: Int) async -> LocalPortSnapshot {
+  public func scan() async -> LocalPortSnapshot {
     var host: PortHost?
     do {
-      let scannedAt = Date()
       let response: ServerServiceResult<Scan>
       do {
         response = try await scanOnce(&host)
@@ -28,26 +27,12 @@ public struct ServerPortScanner: LocalPortScanning {
         // A restarted server rejects the cached identity once. Scanning only reads.
         response = try await scanOnce(&host)
       }
-      let parsed = await LocalPortScanner(
-        processRunner: CapturedResults(scan: response.value), now: { scannedAt }
-      )
-      .scan(requestID: requestID, generation: generation)
+      let listeners = response.value.listeners
       return LocalPortSnapshot(
-        requestID: parsed.requestID, generation: parsed.generation, status: parsed.status,
-        scannedAt: parsed.scannedAt, listeners: parsed.listeners, freshness: parsed.freshness,
-        diagnostics: parsed.diagnostics, host: host)
-    } catch {
-      let cancelled = Task.isCancelled || error is CancellationError
-      return LocalPortSnapshot(
-        requestID: requestID, generation: generation, status: cancelled ? .cancelled : .unavailable,
-        scannedAt: Date(),
-        diagnostics: [
-          LocalPortDiagnostic(
-            code: cancelled ? .portsScanCancelled : .portsScanUnavailable,
-            message: cancelled
-              ? "Port scan cancelled." : "The owning server is unavailable. Refresh to retry.")
-        ],
+        status: listeners.isEmpty ? .empty : .ready, scannedAt: Date(), listeners: listeners,
         host: host)
+    } catch {
+      return LocalPortSnapshot(status: .unavailable, host: host)
     }
   }
 
@@ -62,14 +47,6 @@ public struct ServerPortScanner: LocalPortScanning {
 
   private struct Empty: Encodable, Sendable {}
   private struct Scan: Decodable, Sendable {
-    let listeners: LocalPortProcessResult
-    let processes: LocalPortProcessResult
-  }
-  private struct CapturedResults: LocalPortProcessRunning {
-    let scan: Scan
-    func run(_ invocation: LocalPortProcessInvocation) async -> LocalPortProcessResult {
-      if Task.isCancelled { return .cancelled() }
-      return invocation.executablePath == "/usr/sbin/lsof" ? scan.listeners : scan.processes
-    }
+    let listeners: [LocalPortListener]
   }
 }

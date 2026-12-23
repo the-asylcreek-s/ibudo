@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"ibudo-remote/portscan"
 	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/exchange"
 	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/github"
 	"ibudo-terminal-server/internal/hostapi"
-	"ibudo-terminal-server/internal/ports"
 	"ibudo-terminal-server/internal/remoteservers"
 	"ibudo-terminal-server/internal/storage"
 	"ibudo-terminal-server/internal/trace"
@@ -494,7 +494,12 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			}{h.activity.Health(), h.trace.FailureCount()}
 		}
 	case "ports.scan":
-		result = ports.Scan(ctx)
+		scanned, err := portscan.Scan(ctx)
+		if err != nil {
+			code := portscan.Code(err)
+			return fail(code, "Port scan: "+code)
+		}
+		result = scanned
 	case "files.paste.begin", "files.paste.finish":
 		if h.owner == nil {
 			return fail("unavailable", "Host paste is unavailable.")

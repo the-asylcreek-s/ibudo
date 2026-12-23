@@ -337,17 +337,8 @@ private actor SSH09CountingLocalPortScanner: LocalPortScanning {
 
   func callCount() -> Int { calls }
 
-  func scan(requestID: LocalPortRequestID?, generation: Int) async -> LocalPortSnapshot {
+  func scan() async -> LocalPortSnapshot {
     calls += 1
-    return LocalPortSnapshot(
-      requestID: requestID,
-      generation: generation,
-      status: .ready,
-      scannedAt: Date(timeIntervalSince1970: 1),
-      freshness: LocalPortFreshness(
-        refreshedAt: Date(timeIntervalSince1970: 1),
-        staleAfter: 5
-      )
-    )
+    return LocalPortSnapshot(status: .empty)
   }
 }

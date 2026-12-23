@@ -54,12 +54,12 @@ public final class PortsPanelController {
 
   /// A scan that fails for the same owner keeps the rows the panel already lists.
   private func keepingLastRows(_ result: LocalPortSnapshot) -> LocalPortSnapshot {
-    guard [.failed, .cancelled, .unavailable].contains(result.status),
+    guard result.status == .unavailable,
       result.host == nil || result.host?.identity.serverID == snapshot.host?.identity.serverID
     else { return result }
     return LocalPortSnapshot(
       status: result.status, scannedAt: snapshot.scannedAt, listeners: snapshot.listeners,
-      freshness: snapshot.freshness, diagnostics: result.diagnostics, host: snapshot.host)
+      host: snapshot.host)
   }
 
   public func setActive(_ active: Bool, preservingSnapshot: Bool = false) {

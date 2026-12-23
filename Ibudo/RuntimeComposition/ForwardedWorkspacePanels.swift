@@ -188,7 +188,7 @@ final class ForwardedWorkspacePanels {
   ) -> PortsPanelController {
     let scanner = ServerPortScanner(client: client)
     return PortsPanelController(
-      scan: { await scanner.scan(requestID: nil, generation: 0) },
+      scan: { await scanner.scan() },
       copyURL: copy, openURL: { NSWorkspace.shared.open($0) }, routeURL: route)
   }
 

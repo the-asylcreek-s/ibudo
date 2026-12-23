@@ -109,12 +109,12 @@ struct ServerHandshakeCacheTests {
   func portScansReuseTheHandshakeAndSurviveARestart() async throws {
     let transport = IdentityTransport()
     let scanner = ServerPortScanner(client: ServerServiceClient(transport: transport))
-    #expect(await scanner.scan(requestID: nil, generation: 1).status != .unavailable)
-    #expect(await scanner.scan(requestID: nil, generation: 2).status != .unavailable)
+    #expect(await scanner.scan().status != .unavailable)
+    #expect(await scanner.scan().status != .unavailable)
     #expect(await transport.count("server.info") == 1)
 
     await transport.restart(epoch: "restarted")
-    let afterRestart = await scanner.scan(requestID: nil, generation: 3)
+    let afterRestart = await scanner.scan()
     #expect(afterRestart.status != .unavailable)
     #expect(afterRestart.host?.identity.epoch == "restarted")
     #expect(await transport.count("server.info") == 2)
@@ -187,10 +187,7 @@ private actor IdentityTransport: ServerServiceTransport {
           "expectedSize": 1,
         ]
       case "ports.scan":
-        reply["result"] = [
-          "listeners": try Self.processResult(),
-          "processes": try Self.processResult(),
-        ]
+        reply["result"] = ["listeners": [] as [Any]]
       case "ssh.connections.list":
         reply["result"] = ["connections": [] as [Any]]
       default:
@@ -198,10 +195,5 @@ private actor IdentityTransport: ServerServiceTransport {
       }
     }
     return try JSONSerialization.data(withJSONObject: ["type": "service", "service": reply])
-  }
-
-  private static func processResult() throws -> Any {
-    try JSONSerialization.jsonObject(
-      with: JSONEncoder().encode(LocalPortProcessResult.success(stdout: Data())))
   }
 }

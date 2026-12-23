@@ -53,7 +53,7 @@ final class PortsPanelControllerTests: XCTestCase {
     controller.perform(
       .openInSystemBrowser,
       listener: LocalPortListener(
-        port: 4000, endpoints: [LocalPortEndpoint(bindAddress: "127.0.0.1")]))
+        port: 4000, endpoints: [LocalPortEndpoint(address: "127.0.0.1")]))
     XCTAssertEqual(actions, 0)
     XCTAssertEqual(
       controller.actionMessage, "This listener is no longer available. Refresh and try again.")
@@ -122,8 +122,8 @@ final class PortsPanelControllerTests: XCTestCase {
       status: .ready,
       listeners: [
         LocalPortListener(
-          port: 3000, endpoints: [LocalPortEndpoint(bindAddress: "127.0.0.1")],
-          process: LocalPortProcessMetadata(pid: pid, lsofCommandName: "node"))
+          port: 3000, pid: pid, command: "node",
+          endpoints: [LocalPortEndpoint(address: "127.0.0.1")])
       ], host: host)
   }
 

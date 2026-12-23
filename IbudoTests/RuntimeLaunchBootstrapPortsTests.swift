@@ -13,10 +13,10 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
     let scanner = RecordingLocalPortScanner()
     let runtime = try Self.runtime(localPortScanner: scanner)
 
-    let startupCalls = await scanner.callCount()
+    let startupCalls = await scanner.calls
     XCTAssertEqual(startupCalls, 0)
     await runtime.portsPanelController.refresh()
-    let refreshCalls = await scanner.callCount()
+    let refreshCalls = await scanner.calls
     XCTAssertEqual(refreshCalls, 1)
   }
 
@@ -89,29 +89,18 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
 }
 
 private actor RecordingLocalPortScanner: LocalPortScanning {
-  private(set) var calls: [(requestID: LocalPortRequestID?, generation: Int)] = []
+  private(set) var calls = 0
 
-  func callCount() -> Int {
-    calls.count
-  }
-
-  func scan(requestID: LocalPortRequestID?, generation: Int) async -> LocalPortSnapshot {
-    calls.append((requestID: requestID, generation: generation))
-    return LocalPortSnapshot(
-      requestID: requestID,
-      generation: generation,
-      status: .ready,
-      scannedAt: Date(timeIntervalSince1970: 1),
-      freshness: LocalPortFreshness(refreshedAt: Date(timeIntervalSince1970: 1), staleAfter: 5)
-    )
+  func scan() async -> LocalPortSnapshot {
+    calls += 1
+    return LocalPortSnapshot(status: .empty)
   }
 }
 
 private struct PanelLocalPortScanner: LocalPortScanning {
-  func scan(requestID: LocalPortRequestID?, generation: Int) async -> LocalPortSnapshot {
+  func scan() async -> LocalPortSnapshot {
     LocalPortSnapshot(
-      requestID: requestID, generation: generation, status: .ready,
-      listeners: [LocalPortListener(port: 3000, endpoints: [LocalPortEndpoint(bindAddress: "*")])],
-      freshness: LocalPortFreshness(refreshedAt: Date(), staleAfter: 30))
+      status: .ready,
+      listeners: [LocalPortListener(port: 3000, endpoints: [LocalPortEndpoint(address: "*")])])
   }
 }

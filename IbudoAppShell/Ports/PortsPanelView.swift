@@ -66,7 +66,7 @@ struct PortsPanelView: View {
       }
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
-          ForEach(controller.snapshot.listeners, id: \.id) { listener in
+          ForEach(controller.snapshot.listeners) { listener in
             VStack(spacing: 0) {
               row(listener)
               Divider()
@@ -92,20 +92,18 @@ struct PortsPanelView: View {
           .font(AppChromeStyle.labelFont(size: 13, weight: .semibold))
           .fixedSize()
         Spacer(minLength: 0)
-        Text(
-          listener.process.lsofCommandName ?? listener.process.executableLabel ?? "Unknown process"
-        )
-        .font(AppChromeStyle.bodyFont(size: 12))
-        .lineLimit(1)
-        .truncationMode(.middle)
+        Text(listener.command ?? "Unknown process")
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .lineLimit(1)
+          .truncationMode(.middle)
       }
       HStack(alignment: .firstTextBaseline, spacing: 12) {
-        Text(Array(Set(listener.endpoints.map(\.bindAddress))).sorted().joined(separator: ", "))
+        Text(Array(Set(listener.endpoints.map(\.address))).sorted().joined(separator: ", "))
           .lineLimit(1)
           .truncationMode(.middle)
           .textSelection(.enabled)
         Spacer(minLength: 0)
-        if let pid = listener.process.pid {
+        if let pid = listener.pid {
           Text("PID \(String(pid))").fixedSize()
         }
       }
@@ -119,7 +117,7 @@ struct PortsPanelView: View {
           Text("Copy URL").font(AppChromeStyle.bodyFont(size: 11))
         }
         .accessibilityLabel("Copy URL for port \(String(listener.port))")
-        .accessibilityIdentifier("ports-copy-url-\(listener.id.rawValue)")
+        .accessibilityIdentifier("ports-copy-url-\(listener.id)")
         Button {
           perform(.openInSystemBrowser, listener)
         } label: {
@@ -137,7 +135,7 @@ struct PortsPanelView: View {
     .padding(.vertical, 10)
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("ports-listener-\(listener.id.rawValue)")
+    .accessibilityIdentifier("ports-listener-\(listener.id)")
   }
 
   private func perform(_ action: PortsPanelAction, _ listener: LocalPortListener) {
@@ -145,7 +143,7 @@ struct PortsPanelView: View {
   }
 
   private func lastChecked(at date: Date) -> String {
-    guard let refreshedAt = controller.snapshot.freshness?.refreshedAt else {
+    guard let refreshedAt = controller.snapshot.scannedAt else {
       return "Not checked yet"
     }
     let seconds = max(0, Int(date.timeIntervalSince(refreshedAt)))
@@ -158,16 +156,14 @@ struct PortsPanelView: View {
 
   private var statusMessage: String? {
     switch controller.snapshot.status {
-    case .idle, .refreshing, .ready:
+    case .idle, .ready:
       return nil
     case .empty:
       return "No TCP listeners found."
-    case .failed, .unavailable, .cancelled:
+    case .unavailable:
       return controller.snapshot.listeners.isEmpty
         ? "Could not refresh ports. Try Refresh."
         : "Refresh failed. Showing results from the last successful scan."
-    case .partial:
-      return "Partial results. Some listener or process details are unavailable."
     }
   }
 }

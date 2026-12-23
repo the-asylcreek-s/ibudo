@@ -81,7 +81,7 @@ extension IbudoRuntime {
 
   /// `portsPanelController`'s lazy initializer does not compile if it awaits the scanner itself.
   func scanPorts() async -> LocalPortSnapshot {
-    await localPortScanner.scan(requestID: nil, generation: 0)
+    await localPortScanner.scan()
   }
 
   func needsCwdSensitiveActionPreflight(for context: ActionContextSnapshot) -> Bool {
