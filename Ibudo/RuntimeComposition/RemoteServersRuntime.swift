@@ -150,6 +150,8 @@ final class RemoteServersRuntime {
   @ObservationIgnored var onLocalWorkspaceDisplayChanged: ((Bool) -> Void)? {
     didSet { onLocalWorkspaceDisplayChanged?(activeServerID == nil) }
   }
+  /// Runs after a server's workspaces were loaded again or dropped, so panes may be gone.
+  @ObservationIgnored var onGraphsChanged: (() -> Void)?
   private(set) var workspaceSelectionRevision = UUID()
   private(set) var activeServerID: String? {
     didSet {
@@ -786,6 +788,7 @@ final class RemoteServersRuntime {
         }
         bindPalette(graph)
         entries[row.id]?.graph = graph
+        onGraphsChanged?()
         entries[row.id]?.status = .connected
         if pendingDisplayedServerID == row.installationID {
           activeServerID = row.installationID
@@ -966,6 +969,7 @@ final class RemoteServersRuntime {
     entry.graph = nil
     entry.status = status
     entries[id] = entry
+    onGraphsChanged?()
   }
 
   private func removeEntry(_ id: UUID) {
@@ -973,5 +977,6 @@ final class RemoteServersRuntime {
     removed?.loading?.cancel()
     removed?.graph?.suspend()
     removed?.graph?.retire()
+    onGraphsChanged?()
   }
 }

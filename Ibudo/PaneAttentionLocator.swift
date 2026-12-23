@@ -48,6 +48,15 @@ extension IbudoRuntime {
     PaneAttentionInbox(items: store.attentionItems, locate: paneAttentionLocator().locate)
   }
 
+  /// True when the displayed server, workspace and tab show the pane. A pane behind another one in
+  /// its slot, or behind a maximized pane, is not shown.
+  func isPaneDisplayed(_ paneID: PaneContentID) -> Bool {
+    let displayed =
+      remoteServers.activeServerID == nil
+      ? workspaceStore : remoteServers.activeGraph?.workspaceStore
+    return displayed?.selectedTabStore.selectedTab?.isPaneVisible(paneID) == true
+  }
+
   /// Shows the pane's workspace and tab, wherever it lives, and gives it the keyboard. Focusing a
   /// finished pane acknowledges it through the existing focus path.
   @discardableResult

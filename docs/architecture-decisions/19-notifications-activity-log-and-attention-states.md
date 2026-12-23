@@ -159,8 +159,11 @@ MacOS notifications and sound:
 - macOS notifications are configurable.
 - Sounds are configurable.
 - macOS notifications and sounds follow the same focus rule.
-- If Ibudo is focused, suppress macOS notifications and sounds.
-- If Ibudo is not focused, macOS notification and optional sound may fire.
+- Suppress them only when the user can already see the pane: Ibudo is focused and shows the pane's server, workspace and tab, with no other pane in front of it and its window neither closed nor minimized. (Changed 23 Dec 2026, IBD-800. Before, a focused Ibudo suppressed them for every pane.)
+- Otherwise the macOS notification and optional sound may fire, also while Ibudo is focused.
+- Each Mac applies this on its own, so a pane alert can show on both the owner and a viewer.
+- Remove a delivered notification once its pane no longer needs the user or is gone, for example because its server was turned off. Neither bringing Ibudo to the front nor a lost connection removes it; after a reconnect the server's first status decides.
+- Results of an action (paste, copy, download, Git, failed gesture) show only on the Mac that ran it.
 - In-app feedback while focused uses pane flash, pane ring, pane badges, workspace-tab dots, dock badge, and Notifications sidebar.
 - In-app toast notifications are deferred.
 

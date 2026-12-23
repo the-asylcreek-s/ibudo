@@ -117,7 +117,7 @@ Terminal metadata:
 Notification rules:
 
 - Terminal notifications are recorded in the activity log even when the pane is focused.
-- macOS notifications are suppressed when the originating pane is currently focused.
+- macOS notifications are suppressed when the user can already see the originating pane (see ADR 19).
 - Notification clicks focus the originating workspace tab and pane.
 - Notification payloads carry stable navigation context.
 

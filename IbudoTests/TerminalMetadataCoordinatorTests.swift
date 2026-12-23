@@ -247,19 +247,25 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertNil(fixture.statuses.status(for: fixture.pane).indicator)
   }
 
-  func testFinishedPaneWaitsForTheAppToBecomeActive() async throws {
-    let fixture = try await ProgramStatusFixture(isActive: false)
-    defer { fixture.stop() }
-    fixture.focusPane()
-    fixture.finish(at: 100)
-    fixture.finish(at: 200)
+  func testFinishedPaneWaitsForTheAppToBecomeActiveOrItsWindowToReturn() async throws {
+    for shown in [
+      NSApplication.didBecomeActiveNotification, NSWindow.didDeminiaturizeNotification,
+      NSWindow.didBecomeKeyNotification,
+    ] {
+      let fixture = try await ProgramStatusFixture(isActive: false)
+      defer { fixture.stop() }
+      fixture.focusPane()
+      fixture.finish(at: 100)
+      fixture.finish(at: 200)
 
-    fixture.isActive.value = true
-    fixture.center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
-    try await fixture.waitForAcknowledgements(1)
+      fixture.isActive.value = true
+      fixture.center.post(name: shown, object: nil)
+      try await fixture.waitForAcknowledgements(1)
 
-    let acknowledgements = await fixture.owner.programStatusAcknowledgements
-    XCTAssertEqual(acknowledgements, [.init(paneID: fixture.pane.rawValue, throughUpdatedAt: 200)])
+      let acknowledgements = await fixture.owner.programStatusAcknowledgements
+      XCTAssertEqual(
+        acknowledgements, [.init(paneID: fixture.pane.rawValue, throughUpdatedAt: 200)])
+    }
   }
 
   func testFinishedPaneIsAcknowledgedWhenItGainsFocus() async throws {

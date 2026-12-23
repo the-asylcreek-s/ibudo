@@ -9,28 +9,31 @@ private final class NotifierFixture {
   let store = PaneStatusStore()
   let pane: PaneContentID = "p1"
   var now = Date(timeIntervalSince1970: 1000)
-  var isActive = false
+  var onScreen: Set<PaneContentID> = []
   var config = IbudoConfig.defaults.notifications
   var locations: [PaneContentID: PaneAttentionLocation] = [
     "p1": PaneAttentionLocation(workspaceName: "api", tabTitle: "server", paneTitle: "server")
   ]
   var inboxCount = 0
   private(set) var banners: [PaneAlertNotifier.Banner] = []
+  private(set) var withdrawn: [PaneContentID] = []
   private(set) var badges: [String?] = []
   private(set) var notifier: PaneAlertNotifier!
 
   init(seed: (PaneStatusStore) -> Void = { _ in }) {
     seed(store)
     notifier = PaneAlertNotifier(
-      store: store, config: { [unowned self] in config }, isAppActive: { [unowned self] in isActive },
+      store: store, config: { [unowned self] in config },
+      isPaneOnScreen: { [unowned self] in onScreen.contains($0) },
       now: { [unowned self] in now }, locate: { [unowned self] in locations[$0] },
       inboxCount: { [unowned self] in inboxCount }, post: { [unowned self] in banners.append($0) },
+      withdraw: { [unowned self] in withdrawn.append($0) },
       setBadge: { [unowned self] in badges.append($0) }, badgeDelay: .milliseconds(1))
   }
 
   /// The pane finished and the server says so, and the alert for it is raised.
-  func finish(app: String? = "make") {
-    store.setRecords([.init(state: .done, app: app, updatedAt: 5)], for: pane)
+  func finish(app: String? = "make", owner: AnyObject? = nil) {
+    store.setRecords([.init(state: .done, app: app, updatedAt: 5)], for: pane, owner: owner)
     store.raise(PaneAlert(paneID: pane, kind: .done, source: .record, app: app, updatedAt: 5))
   }
 
@@ -50,7 +53,7 @@ private final class NotifierFixture {
 
 @MainActor
 final class PaneAlertNotifierTests: XCTestCase {
-  func testABackgroundAlertPostsOnceTheWindowHasPassedWithItsLocationAndSound() {
+  func testAnAlertForAPaneOutOfSightPostsOnceTheWindowHasPassedWithItsLocationAndSound() {
     let fixture = NotifierFixture()
     fixture.config.soundEnabled = true
     fixture.finish()
@@ -75,21 +78,76 @@ final class PaneAlertNotifierTests: XCTestCase {
     XCTAssertEqual(fixture.banners.map(\.sound), [false])
   }
 
-  func testAnAlertWhileIbudoIsActiveIsDropped() {
+  func testAnAlertForAPaneOnScreenIsDropped() {
     let fixture = NotifierFixture()
-    fixture.isActive = true
+    fixture.onScreen = [fixture.pane]
     fixture.finish()
-    fixture.isActive = false
+    fixture.onScreen = []
     fixture.flushAfterTheWindow()
     XCTAssertTrue(fixture.banners.isEmpty)
   }
 
-  func testBecomingActiveBeforeTheWindowEndsDropsThePendingAlert() {
+  func testShowingThePaneBeforeTheWindowEndsDropsThePendingAlert() {
     let fixture = NotifierFixture()
     fixture.finish()
-    fixture.isActive = true
+    fixture.onScreen = [fixture.pane]
     fixture.flushAfterTheWindow()
     XCTAssertTrue(fixture.banners.isEmpty)
+  }
+
+  func testTheBannerIsWithdrawnOnceThePaneNoLongerNeedsTheUser() {
+    let fixture = NotifierFixture()
+    fixture.finish()
+    fixture.flushAfterTheWindow()
+    XCTAssertTrue(fixture.withdrawn.isEmpty)
+
+    fixture.store.setRecords([.init(state: .working, updatedAt: 6)], for: fixture.pane)
+    XCTAssertEqual(fixture.withdrawn, [fixture.pane])
+  }
+
+  func testALostConnectionKeepsTheBanner() {
+    let fixture = NotifierFixture()
+    let owner = NSObject()
+    fixture.finish(owner: owner)
+    fixture.flushAfterTheWindow()
+
+    fixture.store.release(owner: owner)
+    XCTAssertTrue(fixture.withdrawn.isEmpty)
+
+    // The connection is back with the same record, and then the user deals with it.
+    fixture.finish()
+    XCTAssertTrue(fixture.withdrawn.isEmpty)
+    fixture.store.setRecords([], for: fixture.pane)
+    XCTAssertEqual(fixture.withdrawn, [fixture.pane])
+  }
+
+  func testAPaneDealtWithWhileDisconnectedLosesItsBannerOnReconnect() {
+    let idle = ProgramStatusRecord(state: .idle, updatedAt: 6)
+    let working = ProgramStatusRecord(state: .working, updatedAt: 6)
+    for records in [[], [idle], [working]] {
+      let fixture = NotifierFixture()
+      let owner = NSObject()
+      fixture.finish(owner: owner)
+      fixture.flushAfterTheWindow()
+      fixture.store.release(owner: owner)
+
+      fixture.store.setRecords(records, for: fixture.pane)
+      XCTAssertEqual(fixture.withdrawn, [fixture.pane])
+    }
+  }
+
+  func testOnlyBannersOfPanesThatAreGoneAreWithdrawnAsUnreachable() {
+    let fixture = NotifierFixture()
+    fixture.finish()
+    fixture.flushAfterTheWindow()
+    fixture.notifier.withdrawUnreachable()
+    XCTAssertTrue(fixture.withdrawn.isEmpty)
+    XCTAssertTrue(fixture.notifier.isBannerWanted(for: fixture.pane))
+
+    fixture.locations = [:]
+    fixture.notifier.withdrawUnreachable()
+    XCTAssertEqual(fixture.withdrawn, [fixture.pane])
+    XCTAssertFalse(fixture.notifier.isBannerWanted(for: fixture.pane))
   }
 
   func testDisabledMacOSNotificationsPostNothing() {

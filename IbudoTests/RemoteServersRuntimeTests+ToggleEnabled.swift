@@ -189,6 +189,10 @@ extension RemoteServersRuntimeTests {
       adapter: { _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     let savedID = UUID()
     let viewer = ServerIdentity(serverID: "local", epoch: "local-1")
+    var liveGraphCounts: [Int] = []
+    servers.onGraphsChanged = { [unowned servers] in
+      liveGraphCounts.append(servers.liveGraphs.count)
+    }
     servers.apply(try listing(savedID, owner: remoteTransport.identity), identity: viewer)
     try await waitUntil { servers.workspaceSections.first?.status == .connected }
     let project = ServerResourceReference(
@@ -230,6 +234,7 @@ extension RemoteServersRuntimeTests {
 
     servers.apply(try offListing(savedID, owner: remoteTransport.identity), identity: viewer)
     XCTAssertNil(servers.activeServerID)
+    XCTAssertEqual(liveGraphCounts, [1, 0], "A lost connection keeps the workspaces")
 
     // While on This Mac with the palette already open, server on/off transitions refresh live
     // without reopening.
