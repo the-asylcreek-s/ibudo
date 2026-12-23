@@ -36,9 +36,9 @@ struct NativeDiffFileView: View {
             onSelection: { state.selected(file, selection: $0) })
             .frame(width: max(1, width)).id(hunk.hunkID)
         }
-      } else if file.isBinaryImage, let support = state.presentationSupport, support.provider.imageData != nil {
-        GitSidebarImagePreview(file: file, lane: file.lane ?? .unstaged, context: support.context, provider: support.provider,
-          width: width, maxHeight: 720, maxPixelSize: 2_048)
+      } else if file.isBinaryImage, let support = state.presentationSupport, let images = support.provider.images {
+        GitSidebarImagePreview(file: file, context: support.context, source: images,
+          width: width, maxHeight: 720, isActive: state.isVisible)
       } else if file.hasBinaryContent {
         Text(GitSidebarDiffFallback.binaryMessage)
           .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(AppChromeStyle.secondaryText)

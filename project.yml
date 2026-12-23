@@ -592,6 +592,7 @@ targets:
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
           - GitSidebarScopedReadTests.swift
+          - GitSidebarImagePreviewTests.swift
           - RemoteFileTreeRuntimeTests.swift
           - FileTreeFocusedPaneFolderTests.swift
           - GitFocusedSourceTests.swift
@@ -921,6 +922,7 @@ targets:
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift
       - IbudoTests/GitSidebarScopedReadTests.swift
+      - IbudoTests/GitSidebarImagePreviewTests.swift
       - path: Ibudo
         excludes:
           - Assets.xcassets

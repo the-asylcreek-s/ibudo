@@ -19,7 +19,8 @@ struct GitSidebarCapturedDiffList: View {
   @State private var scrollTarget: String?
 
   private var provider: GitSidebarDiffProvider { baseProvider.readOnly(
-    source: source, direct: state.comparesDirectly, document: state.document) }
+    source: source, direct: state.comparesDirectly, document: state.document,
+    includesWorkingTree: state.branchResolution?.includesWorkingTree == true) }
 
   /// Status refreshes move only `updatedAt`; keying on it would cancel any read longer than the refresh interval.
   struct LoadIdentity: Equatable {
@@ -200,6 +201,8 @@ struct GitSidebarCapturedDiffList: View {
           guard isActive else { return }
           await state.loadFile(file, context: context, provider: provider)
         }
+    } else if file.isBinaryImage, let images = provider.images, let context {
+      GitSidebarImagePreview(file: file, context: context, source: images, width: width, isActive: isActive)
     } else if file.hasBinaryContent {
       message(GitSidebarDiffFallback.binaryMessage)
     } else if case .boundedRawPatch(let content, _, _, _) = file.fallback {

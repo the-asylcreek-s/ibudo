@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -20,6 +21,7 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
   /// The owner's layout record for a pane, so previews and diffs report their own folder.
   @ObservationIgnored var paneRecord: @MainActor (PaneContentID) -> PaneContentRecord? = { _ in nil }
+  @ObservationIgnored var imagePreviews = GitImagePreviewCache()
   var conflictSession = GitConflictSessionState()
   var allowsViewerFiles = true
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]

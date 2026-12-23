@@ -60,14 +60,112 @@ struct GitImagePreviewReaderSwiftPMTests {
   }
 
   @Test
+  func aKnownVersionIsNotReadAgain() async throws {
+    let repo = try ImagePreviewRepository()
+    defer { repo.remove() }
+    try repo.write("image.png", Self.index)
+    try repo.git(["add", "--all"])
+    try repo.write("image.png", Self.worktree)
+    let changed = [GitChangedFile(path: "image.png", stagedState: .added, unstagedState: .modified)]
+
+    for lane in [DiffLaneIdentity.unstaged, .staged] {
+      guard case .loaded(_, let version) = try await repo.readVersioned("image.png", lane: lane, changed: changed)
+      else { Issue.record("The first read returned no image"); return }
+      #expect(version != nil)
+      #expect(
+        try await repo.readVersioned("image.png", lane: lane, changed: changed, known: version) == .unchanged)
+    }
+  }
+
+  @Test
+  func anEditedImageIsReadAgain() async throws {
+    let repo = try ImagePreviewRepository()
+    defer { repo.remove() }
+    let changed = [GitChangedFile(path: "image.png", status: .untracked, unstagedState: .untracked)]
+    try repo.write("image.png", Self.head)
+    guard case .loaded(_, let version) = try await repo.readVersioned("image.png", lane: .unstaged, changed: changed)
+    else { Issue.record("The first read returned no image"); return }
+    // The same size, so only the modification time tells them apart.
+    try repo.write("image.png", Self.worktree)
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date(timeIntervalSinceNow: 5)],
+      ofItemAtPath: repo.root.appendingPathComponent("image.png").path)
+
+    guard case .loaded(let data, _) = try await repo.readVersioned(
+      "image.png", lane: .unstaged, changed: changed, known: version)
+    else { Issue.record("An edited image was reported unchanged"); return }
+    #expect(data == Self.worktree)
+  }
+
+  @Test
+  func commitsShowTheirOwnVersionAndDeletionsTheRemovedOne() async throws {
+    let repo = try ImagePreviewRepository()
+    defer { repo.remove() }
+    try repo.write("image.png", Self.head)
+    try repo.git(["add", "--all"])
+    try repo.git(["commit", "-m", "Add"])
+    let added = try repo.head()
+    try repo.write("image.png", Self.index)
+    try repo.git(["commit", "--all", "-m", "Change"])
+    let changed = try repo.head()
+    try repo.git(["rm", "--quiet", "image.png"])
+    try repo.git(["commit", "-m", "Delete"])
+    let deleted = try repo.head()
+
+    #expect(try await repo.readCaptured(.commit(objectID: added)) == Self.head)
+    #expect(try await repo.readCaptured(.commit(objectID: changed)) == Self.index)
+    #expect(try await repo.readCaptured(.commit(objectID: deleted)) == Self.index)
+  }
+
+  @Test
+  func stashesShowTheStashedVersion() async throws {
+    let repo = try ImagePreviewRepository()
+    defer { repo.remove() }
+    try repo.write("image.png", Self.head)
+    try repo.write("removed.png", Self.head)
+    try repo.git(["add", "--all"])
+    try repo.git(["commit", "-m", "Initial"])
+    try repo.write("image.png", Self.index)
+    try repo.write("untracked.png", Self.worktree)
+    try FileManager.default.removeItem(at: repo.root.appendingPathComponent("removed.png"))
+    try repo.git(["stash", "push", "--include-untracked"])
+    let stash = GitCapturedDiffSource.stash(objectID: try repo.objectID("stash@{0}"))
+
+    #expect(try await repo.readCaptured(stash) == Self.index)
+    #expect(try await repo.readCaptured(stash, path: "removed.png") == Self.head)
+    #expect(try await repo.readCaptured(stash, path: "untracked.png") == Self.worktree)
+  }
+
+  @Test
+  func branchesWithTheWorkingTreeShowTheFileOnDisk() async throws {
+    let repo = try ImagePreviewRepository()
+    defer { repo.remove() }
+    try repo.write("image.png", Self.head)
+    try repo.git(["add", "--all"])
+    try repo.git(["commit", "-m", "Initial"])
+    try repo.git(["checkout", "--quiet", "-b", "feature"])
+    try repo.write("image.png", Self.index)
+    try repo.git(["commit", "--all", "-m", "Change"])
+    try repo.write("image.png", Self.worktree)
+    try repo.write("untracked.png", Self.head)
+    let refs = GitBranchScopeRefs(base: nil, against: "refs/heads/main")
+
+    #expect(try await repo.readCaptured(.branch(refs, direct: false)) == Self.worktree)
+    #expect(try await repo.readCaptured(.branch(refs, direct: false), path: "untracked.png") == Self.head)
+    #expect(try await repo.readCaptured(.branch(refs, direct: true)) == Self.index)
+  }
+
+  @Test
   func oversizedImagesAreNotRead() async throws {
     let repo = try ImagePreviewRepository()
     defer { repo.remove() }
     try repo.write("new.png", Self.worktree)
-    let changed = [GitChangedFile(path: "new.png", status: .untracked, unstagedState: .untracked)]
+    try repo.git(["add", "new.png"])
+    let changed = [GitChangedFile(path: "new.png", stagedState: .added, unstagedState: .modified)]
 
-    await #expect(throws: GitWorkingTreeDiffError.commandFailed) {
-      try await repo.read("new.png", lane: .unstaged, changed: changed, byteLimit: 4)
+    for lane in [DiffLaneIdentity.unstaged, .staged] {
+      #expect(
+        try await repo.readVersioned("new.png", lane: lane, changed: changed, byteLimit: 4) == .unavailable)
     }
   }
 
@@ -124,15 +222,54 @@ private struct ImagePreviewRepository {
   func read(
     _ path: String, lane: DiffLaneIdentity, changed: [GitChangedFile],
     byteLimit: Int = GitImagePreviewReader.defaultByteLimit
-  ) async throws -> Data {
-    let reader = GitImagePreviewReader(
-      commandRunner: GitProcessCommandRunner(), files: GitLocalRepositoryFiles(), byteLimit: byteLimit)
+  ) async throws -> Data? {
+    guard case .loaded(let data, _) = try await readVersioned(
+      path, lane: lane, changed: changed, byteLimit: byteLimit) else { return nil }
+    return data
+  }
+
+  func readVersioned(
+    _ path: String, lane: DiffLaneIdentity, changed: [GitChangedFile], known: GitImageVersion? = nil,
+    byteLimit: Int = GitImagePreviewReader.defaultByteLimit
+  ) async throws -> GitImagePreviewRead {
     let request = GitWorkingTreeDiffRequest(
       repoRoot: root.path, paneContentID: PaneContentID("pane"), requestID: GitRequestID("request"),
       documentID: "document", generation: 1,
       workingTree: GitWorkingTreeSnapshot(changedFiles: changed),
       statusIdentity: GitWorkingTreeStatusIdentity("status"))
-    return try await reader.read(request, path: try #require(RepositoryRelativePath(rawValue: path)), lane: lane)
+    return try await reader(byteLimit).read(
+      request, path: try #require(RepositoryRelativePath(rawValue: path)), lane: lane, known: known)
+  }
+
+  func readCaptured(_ source: GitCapturedDiffSource, path: String = "image.png") async throws -> Data? {
+    let snapshot = try await GitCapturedDiffService().acquire(GitCapturedDiffRequest(
+      repoRoot: root.path, requestID: GitRequestID("captured"), documentID: "document", generation: 1,
+      source: source))
+    let file = try #require(snapshot.document.files.first { $0.displayPath == path })
+    #expect(file.isBinaryImage)
+    guard case .loaded(let data, _) = try await reader().readCaptured(
+      file, includesWorkingTree: snapshot.branch?.includesWorkingTree == true, repositoryID: id,
+      requestID: GitRequestID("image")) else { return nil }
+    return data
+  }
+
+  func head() throws -> GitObjectID { try objectID("HEAD") }
+
+  func objectID(_ revision: String) throws -> GitObjectID {
+    let pipe = Pipe()
+    let process = Process()
+    process.executableURL = SwiftPMTestGitBinary.url
+    process.arguments = ["-C", root.path, "rev-parse", revision]
+    process.standardOutput = pipe
+    try process.run()
+    let output = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return try GitObjectID(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+  }
+
+  private func reader(_ byteLimit: Int = GitImagePreviewReader.defaultByteLimit) -> GitImagePreviewReader {
+    GitImagePreviewReader(
+      commandRunner: GitProcessCommandRunner(), files: GitLocalRepositoryFiles(), byteLimit: byteLimit)
   }
 
   func git(_ arguments: [String]) throws {

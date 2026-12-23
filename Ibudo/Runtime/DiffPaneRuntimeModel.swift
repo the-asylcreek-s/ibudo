@@ -61,6 +61,8 @@ final class DiffPaneRuntimeModel: ObservableObject {
   var pendingAutomaticRefresh: DiffPaneAutomaticRefresh?
   /// Set when a refresh that named its files was dropped or failed: the next one re-reads every file.
   var unscopedNextRefresh = false
+  /// An untracked image's diff never changes, so its open row reads again when this names it.
+  var contentChanges = GitContentChangeLog()
   var fileActivationTask: Task<Void, Never>?
   var fileActivationTaskID: UUID?
   private var pendingFileActivations: [String] = []

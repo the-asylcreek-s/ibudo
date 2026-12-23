@@ -361,8 +361,8 @@ struct GitPanelNativeDiffList: View {
 
   @ViewBuilder
   private func laneContent(_ file: DiffFile, row: GitPanelChangeRow, width: CGFloat) -> some View {
-    if file.isBinaryImage, provider.imageData != nil, let context {
-      GitSidebarImagePreview(file: file, lane: file.lane ?? .unstaged, context: context, provider: provider, width: width)
+    if file.isBinaryImage, let images = provider.images, let context {
+      GitSidebarImagePreview(file: file, context: context, source: images, width: width, isActive: isActive)
     } else if file.hasBinaryContent {
       // The Changes pane can't show non-image binaries either, so there is no full diff to open.
       diffMessage(GitSidebarDiffFallback.binaryMessage)

@@ -51,6 +51,17 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, terminalID)
   }
 
+  func testImagePreviewsOutliveAWorkspaceSwitch() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let graph = try fixture.activateRemote()
+    let previews = try XCTUnwrap(graph.git).store.imagePreviews
+
+    fixture.servers.activateLocal()
+    XCTAssertNil(graph.git)
+    _ = try fixture.activateRemote()
+    XCTAssertTrue(try XCTUnwrap(graph.git).store.imagePreviews === previews)
+  }
+
   func testForwardedSidebarTogglesReachTheObservableProjection() async throws {
     let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
     let graph = try fixture.activateRemote()

@@ -1,5 +1,6 @@
 import AppKit
 import IbudoCore
+import ImageIO
 import SwiftUI
 
 public struct FilePreviewImageContent {
@@ -17,6 +18,7 @@ public struct FilePreviewImageContent {
 
 public struct FilePreviewImageView: View {
   public let content: FilePreviewImageContent
+  @State private var animation: AnimatedFile?
   @State private var zoom: CGFloat?
   @State private var viewportSize = CGSize.zero
   @State private var committedPan = CGSize.zero
@@ -55,8 +57,7 @@ public struct FilePreviewImageView: View {
       GeometryReader { proxy in
         FilePreviewImageViewport(size: proxy.size) {
           if let image = content.image {
-            Image(nsImage: image)
-              .resizable()
+            picture(image)
               .frame(
                 width: image.size.width * displayScale,
                 height: image.size.height * displayScale
@@ -95,6 +96,36 @@ public struct FilePreviewImageView: View {
         )
       }
     }
+    // A refresh reuses the file's URL, so the decoded image identifies its content.
+    .task(id: content.image.map(ObjectIdentifier.init)) { await loadAnimation() }
+  }
+
+  private struct AnimatedFile {
+    let image: NSImage
+    let data: Data
+    let firstFrame: CGImage
+  }
+
+  @ViewBuilder
+  private func picture(_ image: NSImage) -> some View {
+    if let animation, animation.image === image {
+      AnimatedImageView(data: animation.data, firstFrame: animation.firstFrame)
+    } else {
+      Image(nsImage: image).resizable()
+    }
+  }
+
+  /// The preview decodes a still image; an animated file is read again for its frames.
+  private func loadAnimation() async {
+    guard let image = content.image, let url = content.resourceLease?.url else { return }
+    let loaded = await Task.detached(priority: .userInitiated) { () -> (Data, CGImage)? in
+      guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), AnimatedImageView.animates(source),
+        let firstFrame = CGImageSourceCreateImageAtIndex(source, 0, nil), let data = try? Data(contentsOf: url)
+      else { return nil }
+      return (data, firstFrame)
+    }.value
+    guard !Task.isCancelled else { return }
+    animation = loaded.map { AnimatedFile(image: image, data: $0.0, firstFrame: $0.1) }
   }
 
   private var currentPan: CGSize {
