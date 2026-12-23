@@ -39,7 +39,6 @@ final class SSHLoopbackRelayTests: XCTestCase {
     private let ssh: [UInt16]
     private var _finished: [PortScanTarget?] = []
     var gate: Task<Void, Never>?
-    var commands: [UInt16: String] = [:]
 
     init(owner: [UInt16] = [], ssh: [UInt16]) {
       self.owner = owner
@@ -55,7 +54,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
         status: .ready,
         listeners: (target == nil ? owner : ssh).map {
           LocalPortListener(
-            port: Int($0), command: commands[$0], endpoints: [LocalPortEndpoint(address: "127.0.0.1")])
+            port: Int($0), endpoints: [LocalPortEndpoint(address: "127.0.0.1")])
         })
     }
   }
@@ -113,7 +112,12 @@ final class SSHLoopbackRelayTests: XCTestCase {
   }
 
   private static func takenNotice(_ port: UInt16) -> String {
-    "Port \(port) is in use on this Mac, so calls to it will not reach this page's host."
+    "Port \(port) is in use on this Mac, so this page's calls to it don't reach its own host."
+  }
+
+  /// The page on screen calls `port` on `localhost`.
+  private static func call(_ port: UInt16, from page: BrowserRuntimeHandle) {
+    (page.webView as? TestBrowserWebView)?.portCallHandler?(port)
   }
 
   private static func addPage(
@@ -690,7 +694,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
       ])
   }
 
-  func testAnSSHPageForwardsItsHostsPortsAndSaysWhichAreTaken() async throws {
+  func testAnSSHPageForwardsItsHostsPortsAndSaysWhichOfItsCallsAreTaken() async throws {
     let ports = try Self.freePorts(3)
     let (page, other) = (ports[0], ports[1])
     let occupier = LoopbackRelay { _ in throw ProbeRefused() }
@@ -721,12 +725,17 @@ final class SSHLoopbackRelayTests: XCTestCase {
     try Self.connectWithHelper(secondSSH, in: store, registry: registry)
     let browsers = session.viewer.browserRuntimeStore
 
-    _ = try Self.showPage(firstPage, in: store, through: browsers)
+    let first = try Self.showPage(firstPage, in: store, through: browsers)
+    try await eventually { Self.isReached(other, through: firstSSH, by: relay) }
+    XCTAssertNil(Self.notice(of: firstPage, in: store))
+    Self.call(other, from: first)
+    Self.call(busy, from: first)
     try await eventually { Self.notice(of: firstPage, in: store) == Self.takenNotice(busy) }
-    XCTAssertTrue(Self.isReached(other, through: firstSSH, by: relay))
 
     // The second pane reaches the same host, whose ports the first already brought here.
-    _ = try Self.showPage(secondPage, in: store, through: browsers)
+    let second = try Self.showPage(secondPage, in: store, through: browsers)
+    Self.call(other, from: second)
+    Self.call(busy, from: second)
     try await eventually { Self.notice(of: secondPage, in: store) == Self.takenNotice(busy) }
     XCTAssertFalse(Self.isReached(other, through: secondSSH, by: relay))
 
@@ -836,23 +845,18 @@ final class SSHLoopbackRelayTests: XCTestCase {
   }
 
   func testAForwardedWorkspacesLocalAndSSHPagesBothForward() async throws {
-    let ports = try Self.freePorts(6)
-    let (localPage, sshPage, ownerPort, sshPort, busy, appPort) =
-      (ports[0], ports[1], ports[2], ports[3], ports[4], ports[5])
+    let ports = try Self.freePorts(5)
+    let (localPage, sshPage, ownerPort, sshPort, busy) =
+      (ports[0], ports[1], ports[2], ports[3], ports[4])
     let occupier = LoopbackRelay { _ in throw ProbeRefused() }
     defer { occupier.close() }
-    for port in [busy, appPort] {
-      XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: port)), port)
-    }
+    XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: busy)), busy)
     let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
     defer { relay.close() }
-    let scanner = FakePortScanner(owner: [ownerPort], ssh: [sshPort, busy, appPort])
-    scanner.commands = [busy: "node", appPort: "Shared App"]
+    let scanner = FakePortScanner(owner: [ownerPort], ssh: [sshPort, busy])
     let stream = try await makeViewerStream(relay: relay, portScanner: scanner)
     let graph = stream.graph
     defer { graph.retire() }
-    // It runs on both Macs, so its port is no news; the server on `busy` is.
-    graph.pagePorts.openApps = { ["Shared App"] }
     let peer = stream.peer.selectedTabStore
     let local = try Self.addPage(localPage, through: nil, to: peer, in: "tab-a")
     let remote = try Self.addPage(sshPage, through: "pane-ssh", to: peer, in: "tab-a")
@@ -861,10 +865,13 @@ final class SSHLoopbackRelayTests: XCTestCase {
     try Self.connectWithHelper("pane-ssh", in: store, registry: graph.terminalRuntimeRegistry)
 
     let localHandle = try Self.showPage(local, in: store, through: graph.browser.runtimeStore)
-    _ = try Self.showPage(remote, in: store, through: graph.browser.runtimeStore)
+    let remoteHandle = try Self.showPage(remote, in: store, through: graph.browser.runtimeStore)
     try await eventually { Self.isReached(ownerPort, through: nil, by: relay) }
+    try await eventually { Self.isReached(sshPort, through: "pane-ssh", by: relay) }
+    XCTAssertNil(Self.notice(of: remote, in: store))
+    Self.call(busy, from: localHandle)
+    Self.call(busy, from: remoteHandle)
     try await eventually { Self.notice(of: remote, in: store) == Self.takenNotice(busy) }
-    XCTAssertTrue(Self.isReached(sshPort, through: "pane-ssh", by: relay))
     XCTAssertNil(Self.notice(of: local, in: store))
 
     _ = peer.createBrowserPane(context: BrowserPaneContext(), in: "tab-a")

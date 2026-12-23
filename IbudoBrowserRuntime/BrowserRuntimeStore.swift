@@ -67,9 +67,9 @@ public final class BrowserRuntimeStore {
     Set(handles.values.filter(\.showsLoopbackPage).map(\.sshPaneID))
   }
 
-  public func setPortNotice(_ notice: String?, sshPaneID: PaneContentID?) {
+  public func setTakenPorts(_ ports: Set<UInt16>, sshPaneID: PaneContentID?) {
     for handle in handles.values where handle.showsLoopbackPage && handle.sshPaneID == sshPaneID {
-      handle.setPortNotice(notice)
+      handle.setTakenPorts(ports)
     }
   }
 

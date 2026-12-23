@@ -86,7 +86,7 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
   public var canGoBack: Bool
   public var canGoForward: Bool
   public var lastError: BrowserPaneError?
-  /// Ports of the page's host that this Mac cannot forward. Never saved or shared.
+  /// Ports the page calls that this Mac cannot forward to its host. Never saved or shared.
   public var portNotice: String?
 
   public init(

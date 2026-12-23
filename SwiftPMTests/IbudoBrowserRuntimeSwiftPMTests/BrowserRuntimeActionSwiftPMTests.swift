@@ -120,6 +120,7 @@ private final class ActionBrowserWebView: BrowserWebView {
   let hostView = NSView()
   var metadataHandler: BrowserRuntimeMetadataHandler?
   var lifecycleHandler: BrowserRuntimeLifecycleHandler?
+  var portCallHandler: BrowserPortCallHandler?
   var navigationGeneration = 0
   var liveNavigationState = BrowserWebViewNavigationState()
   private(set) var backCount = 0

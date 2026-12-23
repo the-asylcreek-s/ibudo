@@ -4,6 +4,8 @@ import IbudoCore
 
 public typealias BrowserRuntimeMetadataHandler = @MainActor (BrowserRuntimeMetadata) -> Void
 public typealias BrowserRuntimeLifecycleHandler = @MainActor (BrowserRuntimeLifecycleEvent) -> Void
+/// A port on `localhost` that the page called.
+public typealias BrowserPortCallHandler = @MainActor (UInt16) -> Void
 
 public enum BrowserRuntimeLifecyclePhase: Equatable, Sendable {
   case loadStarted
@@ -146,6 +148,7 @@ public protocol BrowserWebView: AnyObject {
   var hostView: NSView { get }
   var metadataHandler: BrowserRuntimeMetadataHandler? { get set }
   var lifecycleHandler: BrowserRuntimeLifecycleHandler? { get set }
+  var portCallHandler: BrowserPortCallHandler? { get set }
   var navigationGeneration: Int { get set }
   var liveNavigationState: BrowserWebViewNavigationState { get }
   func load(_ url: URL)
@@ -196,6 +199,10 @@ public final class BrowserRuntimeHandle {
   private let urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)?
   /// The page last reported through `urlDidCommit`; the page the handle loads counts as reported.
   private var lastReportedURL: URL?
+  /// Ports on `localhost` that the document on screen called.
+  private var calledPorts: Set<UInt16> = []
+  /// Ports of the page's host that this Mac cannot forward.
+  private var takenPorts: Set<UInt16> = []
 
   /// For a handle made to load a page the server has not heard of: its first commit is reported.
   public func forgetReportedURL() { lastReportedURL = nil }
@@ -225,6 +232,10 @@ public final class BrowserRuntimeHandle {
     }
     self.webView.lifecycleHandler = { [weak self] event in
       self?.receiveLifecycle(event)
+    }
+    self.webView.portCallHandler = { [weak self] port in
+      self?.calledPorts.insert(port)
+      self?.publishPortNotice()
     }
   }
 
@@ -375,10 +386,26 @@ public final class BrowserRuntimeHandle {
     }
   }
 
-  func setPortNotice(_ notice: String?) {
+  func setTakenPorts(_ ports: Set<UInt16>) {
+    takenPorts = ports
+    publishPortNotice()
+  }
+
+  private func publishPortNotice() {
+    let notice = portNotice
     guard context.portNotice != notice else { return }
     context.portNotice = notice
     contextDidUpdate(paneContentID, context)
+  }
+
+  private var portNotice: String? {
+    let ports = calledPorts.intersection(takenPorts).sorted()
+    guard showsLoopbackPage, !ports.isEmpty else { return nil }
+    let list = ports.map(String.init).joined(separator: ", ")
+    let (subject, object) =
+      ports.count == 1 ? ("Port \(list) is", "it") : ("Ports \(list) are", "them")
+    return
+      "\(subject) in use on this Mac, so this page's calls to \(object) don't reach its own host."
   }
 
   public func synchronizeTransientError(_ error: BrowserPaneError) {
@@ -398,7 +425,6 @@ public final class BrowserRuntimeHandle {
     let title = metadata.updatesTitle ? metadata.title : context.title
     let lastCommittedURL = metadata.committed ? currentURL : context.lastCommittedURL
     let lastError = metadata.updatesError ? metadata.error : context.lastError
-    let portNotice = context.portNotice
     context = BrowserPaneContext(
       currentURL: currentURL,
       profileID: profileID,
@@ -412,7 +438,9 @@ public final class BrowserRuntimeHandle {
       canGoForward: metadata.canGoForward,
       lastError: lastError
     )
-    context.portNotice = showsLoopbackPage ? portNotice : nil
+    // A commit is a new document. It has made no calls yet.
+    if metadata.committed { calledPorts = [] }
+    context.portNotice = portNotice
     if metadata.committed {
       record(
         .loadCommitted,
