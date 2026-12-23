@@ -242,6 +242,28 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(!handle.view.isSurfaceReleased)
   }
 
+  @Test func testAHiddenSurfaceStaysWhileSomethingStillWritesIntoIt() throws {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath)
+    let paneID = PaneContentID("pane-ghostty-pasting")
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1", paneContentID: paneID, paneIndex: 1,
+        requestedCWD: "/tmp/ghostty-cwd")
+    )
+    let handle = try #require(adapter.handles[paneID])
+    var pasting = true
+    adapter.keepsHiddenSurface = { _ in pasting }
+
+    adapter.setRenderingVisible(false, for: paneID)
+    try #require(handle.hiddenSurfaceReleaseWorkItem).perform()
+    #expect(!handle.view.isSurfaceReleased)
+
+    pasting = false
+    try #require(handle.hiddenSurfaceReleaseWorkItem).perform()
+    #expect(handle.view.isSurfaceReleased)
+  }
+
   @Test func testVisibleReportRestoresSurfaceReleasedWhileLastReportWasVisible() throws {
     let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ghostty-visible")

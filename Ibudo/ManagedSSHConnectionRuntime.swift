@@ -177,7 +177,8 @@ final class ManagedSSHConnectionRuntime {
       if changed { publish(paneID, tabID: tabID) }
       return
     }
-    if registry.managedSSHResource(for: paneID) == nil, snapshot.resource.owner == owner,
+    if isActive(), registry.managedSSHResource(for: paneID) == nil,
+      snapshot.resource.owner == owner,
       snapshot.state == .authenticating || snapshot.state == .connected
     {
       registry.discardDestroyedEntry(paneID)

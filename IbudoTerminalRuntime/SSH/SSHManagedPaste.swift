@@ -5,9 +5,11 @@ import IbudoCore
 extension TerminalRuntimeRegistry {
   /// Called before the legacy image-paste path attempts to capture a GUI-owned connection.
   /// `onFailure` tells a viewer that has no paste activity or notifications that the paste failed.
+  /// A viewer also passes `onAbandoned`, to hear about a paste that ended without an error.
   func captureManagedImagePaste(
     in pane: PaneContentID, pasteboard: NSPasteboard,
-    onFailure: @escaping @MainActor (String) -> Void = { _ in }
+    onFailure: @escaping @MainActor (String) -> Void = { _ in },
+    onAbandoned: (@MainActor (Bool) -> Void)? = nil
   ) -> Bool {
     guard sshRemoteCWDBindings[pane]?.managedResource != nil else { return false }
     let session: SSHCapturedUploadSession
@@ -32,7 +34,7 @@ extension TerminalRuntimeRegistry {
     case .image(let image):
       enqueueManagedPaste(
         origin: origin, metadata: image.metadata, session: session, byteCount: image.bytes.count, fileCount: 1,
-        onFailure: onFailure
+        onFailure: onFailure, onAbandoned: onAbandoned
       ) { registry, stage, progress in
         let bytes = try await image.pngData {
           (try? registry.validateUploadSession(session)) != nil
@@ -44,7 +46,8 @@ extension TerminalRuntimeRegistry {
     case .files(let files, let metadata):
       enqueueManagedPaste(
         origin: origin, metadata: metadata, session: session,
-        byteCount: files.reduce(0) { $0 + Int($1.size) }, fileCount: files.count, onFailure: onFailure
+        byteCount: files.reduce(0) { $0 + Int($1.size) }, fileCount: files.count, onFailure: onFailure,
+        onAbandoned: onAbandoned
       ) { registry, stage, progress in
         let (directory, path) = try await stage()
         let total = files.reduce(Int64(0)) { $0 + $1.size }
@@ -92,6 +95,7 @@ extension TerminalRuntimeRegistry {
     origin: SSHImagePasteOrigin, metadata: SSHImagePasteClipboardMetadata,
     session: SSHCapturedUploadSession, byteCount: Int, fileCount: Int,
     onFailure: @escaping @MainActor (String) -> Void,
+    onAbandoned: (@MainActor (Bool) -> Void)?,
     upload: @escaping @MainActor (
       TerminalRuntimeRegistry, @MainActor () async throws -> (ServerSSHPasteDirectory, String),
       @escaping SSHImagePasteCoordinator.Progress
@@ -125,7 +129,7 @@ extension TerminalRuntimeRegistry {
         complete: { [weak self] in
           guard let self, let directory else { return }
           _ = await self.finishManagedPaste(directory, session: session, cleanup: false)
-        }, stagedBatch: true, onFailure: onFailure))
+        }, stagedBatch: true, onFailure: onFailure, onAbandoned: onAbandoned))
   }
 
   private func createManagedPasteDirectory(_ session: SSHCapturedUploadSession) async throws

@@ -11,7 +11,8 @@ struct ForwardedPaste {
     from board: NSPasteboard, pane: PaneContentID, attachment: SSHProcessGeneration,
     isCurrent: @escaping @MainActor @Sendable () -> Bool,
     deliver: @escaping @MainActor (String) -> Bool,
-    onFailure: @escaping @MainActor (String) -> Void
+    onFailure: @escaping @MainActor (String) -> Void,
+    onAbandoned: (@MainActor (Bool) -> Void)? = nil
   ) -> Bool {
     let origin = SSHImagePasteOrigin(
       paneContentID: pane, processGeneration: attachment, workspaceTabID: nil, windowID: nil)
@@ -80,16 +81,21 @@ struct ForwardedPaste {
         guard let stageID else { return false }
         return await upload.abortPaste(stageID)
       },
-      isCurrent: isCurrent, deliver: deliver, stagedBatch: true, quotePaths: true, onFailure: onFailure)
+      isCurrent: isCurrent, deliver: deliver, stagedBatch: true, quotePaths: true, onFailure: onFailure,
+      onAbandoned: onAbandoned)
     coordinator.enqueue(operation)
     return true
   }
 }
 
 extension TerminalRuntimeRegistry {
+  /// New pastes need the displayed server. A started one needs only `isCurrent`, and says nothing
+  /// when it cannot arrive if `endsSilently`.
   public func bindForwardedPaste(
     client: ServerServiceClient, identity: ServerIdentity, methods: Set<String>,
+    isDisplayed: @escaping @MainActor () -> Bool,
     isCurrent: @escaping @MainActor @Sendable (PaneContentID) -> Bool,
+    endsSilently: @escaping @MainActor (PaneContentID) -> Bool,
     onHiddenFailure: @escaping @MainActor (String) -> Void
   ) {
     guard let adapter = adapter as? GhosttyTerminalRuntimeAdapter else { return }
@@ -100,13 +106,21 @@ extension TerminalRuntimeRegistry {
       let view = adapter?.handles[pane]?.view as? IbudoGhosttyTerminalView
       if view?.presentPasteFailure(message) != true { onHiddenFailure(message) }
     }
+    let abandon: @MainActor (PaneContentID, Bool) -> Void = { pane, lostConnection in
+      guard !endsSilently(pane) else { return }
+      showFailure(pane, lostConnection ? "paste_connection_lost" : "paste_terminal_ended")
+    }
+    // A hidden surface is released after a while, and an upload can take longer than that.
+    adapter.keepsHiddenSurface = { [imagePasteCoordinator] in imagePasteCoordinator.isLoading($0) }
     adapter.forwardedPasteHandler = { [weak self, weak adapter] pane, board in
-      guard let self, let adapter, isCurrent(pane) else { return false }
+      guard let self, let adapter, isDisplayed(), isCurrent(pane) else { return false }
       // A managed SSH pane uploads through the owner's SSH session, as on This Mac. The transfer
       // request is bound only when the owner advertises the methods it needs.
       if sshRemoteCWDBindings[pane]?.managedResource != nil {
         return managedSSHTransferRequest != nil
-          && captureManagedImagePaste(in: pane, pasteboard: board) { showFailure(pane, $0) }
+          && captureManagedImagePaste(
+            in: pane, pasteboard: board, onFailure: { showFailure(pane, $0) },
+            onAbandoned: { _ in abandon(pane, true) })
       }
       guard servesShells, let attachment = adapter.forwardedUploadAttachment(pane, requireInput: true)
       else { return false }
@@ -122,7 +136,14 @@ extension TerminalRuntimeRegistry {
           guard let handle = adapter?.handles[pane], handle.state == .running else { return false }
           return handle.viewState.paste(text: text)
         },
-        onFailure: { showFailure(pane, $0) })
+        onFailure: { showFailure(pane, $0) },
+        onAbandoned: { [weak adapter] lostConnection in
+          // The same shell still being there means only the way to it is gone.
+          abandon(
+            pane,
+            lostConnection || !isCurrent(pane)
+              || adapter?.forwardedUploadAttachment(pane, requireInput: false) == attachment)
+        })
     }
   }
 }
