@@ -5,110 +5,100 @@ import XCTest
 
 @MainActor
 final class PortsPanelControllerTests: XCTestCase {
-  let date = Date(timeIntervalSince1970: 100)
-
-  func testEveryActivationAndManualRefreshUpdatesRows() async {
-    var calls: [LocalPortRefreshReason] = []
+  func testEveryRefreshUpdatesRows() async {
+    var calls = 0
     let snapshot = snapshot()
-    let controller = PortsPanelController(
-      scan: { reason in
-        calls.append(reason)
-        return snapshot
-      }, now: { self.date })
-    await controller.activate()
-    await controller.activate()
-    XCTAssertEqual(calls, [.initial, .initial])
+    let controller = PortsPanelController(scan: {
+      calls += 1
+      return snapshot
+    })
     await controller.refresh()
-    XCTAssertEqual(calls, [.initial, .initial, .manual])
+    await controller.refresh()
+    XCTAssertEqual(calls, 2)
     XCTAssertEqual(controller.snapshot.listeners.count, 1)
     XCTAssertFalse(controller.isRefreshing)
   }
 
-  func testExpiredRowsRefreshBeforeCopyAndDisappearedRowsDoNotOpen() async throws {
-    var clock = date
+  func testClickOpensTheListedPortWithoutScanningAndMatchesARestartedServer() async throws {
     var calls = 0
     var copies: [String] = []
-    var opens = 0
-    let first = snapshot()
     let controller = PortsPanelController(
-      scan: { _ in
+      scan: {
         calls += 1
-        return calls < 3
-          ? self.snapshot(at: clock)
-          : LocalPortSnapshot(
-            status: .empty, freshness: LocalPortFreshness(refreshedAt: clock, staleAfter: 5))
+        return self.snapshot(pid: calls)
       },
       copyURL: {
         copies.append($0)
         return true
-      },
-      openURL: { _ in
-        opens += 1
-        return true
-      }, now: { clock })
-    await controller.activate()
-    let row = try XCTUnwrap(first.listeners.first)
-    clock = date.addingTimeInterval(6)
-    XCTAssertTrue(controller.isStale(at: clock))
-    await controller.perform(.copyURL, listener: row)
-    XCTAssertEqual(copies, ["http://127.0.0.1:3000"])
+      })
+    await controller.refresh()
+    let listedBeforeRestart = try XCTUnwrap(controller.snapshot.listeners.first)
+    controller.perform(.copyURL, listener: listedBeforeRestart)
+    XCTAssertEqual(calls, 1)
+    await controller.refresh()
+    controller.perform(.copyURL, listener: listedBeforeRestart)
+    XCTAssertEqual(copies, ["http://127.0.0.1:3000", "http://127.0.0.1:3000"])
     XCTAssertEqual(calls, 2)
-    clock = clock.addingTimeInterval(6)
-    await controller.perform(.openInSystemBrowser, listener: row)
-    XCTAssertEqual(opens, 0)
-    XCTAssertEqual(calls, 3)
-    XCTAssertNotNil(controller.actionMessage)
   }
 
-  func testFailedRefreshKeepsRowsVisibleButCannotCopyOrOpen() async throws {
-    let retained = snapshot()
-    var calls = 0
+  func testClickOnAPortNoLongerListedShowsTheMessage() async {
     var actions = 0
     let controller = PortsPanelController(
-      scan: { _ in
-        calls += 1
-        return calls == 1
-          ? retained
-          : LocalPortSnapshot(
-            status: .failed, listeners: retained.listeners, freshness: retained.freshness)
-      },
-      copyURL: { _ in
-        actions += 1
-        return true
-      },
+      scan: { self.snapshot() },
       openURL: { _ in
         actions += 1
         return true
-      }, now: { self.date })
-    await controller.activate()
+      })
     await controller.refresh()
-    let row = try XCTUnwrap(controller.snapshot.listeners.first)
-    XCTAssertTrue(controller.isStale(at: date))
-    await controller.perform(.copyURL, listener: row)
-    await controller.perform(.openInSystemBrowser, listener: row)
+    controller.perform(
+      .openInSystemBrowser,
+      listener: LocalPortListener(
+        port: 4000, endpoints: [LocalPortEndpoint(bindAddress: "127.0.0.1")]))
     XCTAssertEqual(actions, 0)
-    XCTAssertEqual(controller.snapshot.listeners.count, 1)
+    XCTAssertEqual(
+      controller.actionMessage, "This listener is no longer available. Refresh and try again.")
+  }
+
+  func testFailedRefreshKeepsUsableRowsForTheSameOwnerOnly() async throws {
+    var result = snapshot(host: host("owner"))
+    var copies = 0
+    let controller = PortsPanelController(
+      scan: { result },
+      copyURL: { _ in
+        copies += 1
+        return true
+      },
+      routeURL: { $0 })
+    await controller.refresh()
+    result = LocalPortSnapshot(status: .unavailable)
+    await controller.refresh()
+    XCTAssertEqual(controller.snapshot.status, .unavailable)
+    let row = try XCTUnwrap(controller.snapshot.listeners.first)
+    controller.perform(.copyURL, listener: row)
+    XCTAssertEqual(copies, 1)
+    result = LocalPortSnapshot(status: .unavailable, host: host("replacement"))
+    await controller.refresh()
+    XCTAssertTrue(controller.snapshot.listeners.isEmpty)
   }
 
   func testFreshActionsSurfacePasteboardAndOpenerFailures() async throws {
-    let controller = PortsPanelController(scan: { _ in self.snapshot() }, now: { self.date })
-    await controller.activate()
+    let controller = PortsPanelController(scan: { self.snapshot() })
+    await controller.refresh()
     let row = try XCTUnwrap(controller.snapshot.listeners.first)
-    await controller.perform(.copyURL, listener: row)
+    controller.perform(.copyURL, listener: row)
     XCTAssertEqual(controller.actionMessage, "Could not copy the URL.")
-    await controller.perform(.openInSystemBrowser, listener: row)
+    controller.perform(.openInSystemBrowser, listener: row)
     XCTAssertEqual(controller.actionMessage, "Could not open the system browser.")
   }
 
   func testConcurrentRefreshesDoNotStartAnotherScan() async {
     var continuation: CheckedContinuation<LocalPortSnapshot, Never>?
     var calls = 0
-    let controller = PortsPanelController(
-      scan: { _ in
-        calls += 1
-        return await withCheckedContinuation { continuation = $0 }
-      }, now: { self.date })
-    let pending = Task { await controller.activate() }
+    let controller = PortsPanelController(scan: {
+      calls += 1
+      return await withCheckedContinuation { continuation = $0 }
+    })
+    let pending = Task { await controller.refresh() }
     while continuation == nil { await Task.yield() }
     XCTAssertTrue(controller.isRefreshing)
     await controller.refresh()
@@ -127,26 +117,26 @@ final class PortsPanelControllerTests: XCTestCase {
     XCTAssertNil(RightSidebarPresentationState(activeMode: .ports, isVisible: false).presentedMode)
   }
 
-  private func snapshot(at date: Date? = nil) -> LocalPortSnapshot {
+  private func snapshot(pid: Int = 123, host: PortHost? = nil) -> LocalPortSnapshot {
     LocalPortSnapshot(
       status: .ready,
       listeners: [
         LocalPortListener(
           port: 3000, endpoints: [LocalPortEndpoint(bindAddress: "127.0.0.1")],
-          process: LocalPortProcessMetadata(pid: 123, lsofCommandName: "node"))
-      ], freshness: LocalPortFreshness(refreshedAt: date ?? self.date, staleAfter: 5))
+          process: LocalPortProcessMetadata(pid: pid, lsofCommandName: "node"))
+      ], host: host)
+  }
+
+  private func host(_ serverID: String) -> PortHost {
+    PortHost(
+      identity: ServerIdentity(serverID: serverID, epoch: "one"), name: "Mac A", isLocal: false)
   }
 
   func testRemoteHostCannotCopyOrOpenViewerLocalhost() async throws {
-    let base = snapshot()
-    let remote = LocalPortSnapshot(
-      status: base.status, listeners: base.listeners,
-      freshness: base.freshness,
-      host: PortHost(
-        identity: ServerIdentity(serverID: "remote", epoch: "one"), name: "Mac A", isLocal: false))
+    let remote = snapshot(host: host("remote"))
     var actions = 0
     let controller = PortsPanelController(
-      scan: { _ in remote },
+      scan: { remote },
       copyURL: { _ in
         actions += 1
         return true
@@ -154,27 +144,22 @@ final class PortsPanelControllerTests: XCTestCase {
       openURL: { _ in
         actions += 1
         return true
-      },
-      now: { self.date })
-    await controller.activate()
+      })
+    await controller.refresh()
     let row = try XCTUnwrap(controller.snapshot.listeners.first)
-    await controller.perform(.copyURL, listener: row)
-    await controller.perform(.openInSystemBrowser, listener: row)
+    controller.perform(.copyURL, listener: row)
+    controller.perform(.openInSystemBrowser, listener: row)
     XCTAssertEqual(actions, 0)
     XCTAssertFalse(controller.canUseListenerURLs)
     XCTAssertEqual(controller.hostLabel, "Mac A · TCP listeners")
   }
 
   func testRemoteHostCopiesAndOpensTheRoutedURL() async throws {
-    let base = snapshot()
-    let remote = LocalPortSnapshot(
-      status: base.status, listeners: base.listeners, freshness: base.freshness,
-      host: PortHost(
-        identity: ServerIdentity(serverID: "remote", epoch: "one"), name: "Mac A", isLocal: false))
+    let remote = snapshot(host: host("remote"))
     var copied: [String] = []
     var opened: [URL] = []
     let controller = PortsPanelController(
-      scan: { _ in remote },
+      scan: { remote },
       copyURL: {
         copied.append($0)
         return true
@@ -183,13 +168,12 @@ final class PortsPanelControllerTests: XCTestCase {
         opened.append($0)
         return true
       },
-      routeURL: { $0.replacingPort(49_999) },
-      now: { self.date })
-    await controller.activate()
+      routeURL: { $0.replacingPort(49_999) })
+    await controller.refresh()
     let row = try XCTUnwrap(controller.snapshot.listeners.first)
     XCTAssertTrue(controller.canUseListenerURLs)
-    await controller.perform(.copyURL, listener: row)
-    await controller.perform(.openInSystemBrowser, listener: row)
+    controller.perform(.copyURL, listener: row)
+    controller.perform(.openInSystemBrowser, listener: row)
     XCTAssertEqual(copied.count, 1)
     XCTAssertEqual(opened.count, 1)
     XCTAssertEqual(opened.first?.port, 49_999)
@@ -197,14 +181,10 @@ final class PortsPanelControllerTests: XCTestCase {
   }
 
   func testNilRouteRefusesWithTheAccessRouteMessage() async throws {
-    let base = snapshot()
-    let remote = LocalPortSnapshot(
-      status: base.status, listeners: base.listeners, freshness: base.freshness,
-      host: PortHost(
-        identity: ServerIdentity(serverID: "remote", epoch: "one"), name: "Mac A", isLocal: false))
+    let remote = snapshot(host: host("remote"))
     var actions = 0
     let controller = PortsPanelController(
-      scan: { _ in remote },
+      scan: { remote },
       copyURL: { _ in
         actions += 1
         return true
@@ -213,39 +193,12 @@ final class PortsPanelControllerTests: XCTestCase {
         actions += 1
         return true
       },
-      routeURL: { _ in nil },
-      now: { self.date })
-    await controller.activate()
+      routeURL: { _ in nil })
+    await controller.refresh()
     let row = try XCTUnwrap(controller.snapshot.listeners.first)
-    await controller.perform(.openInSystemBrowser, listener: row)
+    controller.perform(.openInSystemBrowser, listener: row)
     XCTAssertEqual(actions, 0)
     XCTAssertEqual(
       controller.actionMessage, "Opening this host's ports requires a configured access route.")
-  }
-
-  func testActionDoesNotCrossAnOwnerEpochChangeDuringRefresh() async throws {
-    var clock = date
-    var epoch = "old"
-    var opens = 0
-    let controller = PortsPanelController(
-      scan: { _ in
-        let base = self.snapshot(at: clock)
-        return LocalPortSnapshot(
-          status: base.status, listeners: base.listeners,
-          freshness: base.freshness,
-          host: PortHost(
-            identity: ServerIdentity(serverID: "same-installation", epoch: epoch),
-            name: "This Mac", isLocal: true))
-      },
-      openURL: { _ in
-        opens += 1
-        return true
-      }, now: { clock })
-    await controller.activate()
-    let row = try XCTUnwrap(controller.snapshot.listeners.first)
-    clock = clock.addingTimeInterval(6)
-    epoch = "replacement"
-    await controller.perform(.openInSystemBrowser, listener: row)
-    XCTAssertEqual(opens, 0)
   }
 }

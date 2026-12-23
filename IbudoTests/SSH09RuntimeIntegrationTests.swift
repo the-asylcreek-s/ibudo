@@ -135,14 +135,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(actionContext.selectedPane?.kind, .sshTerminal)
     XCTAssertEqual(actionContext.selectedPane?.remoteCWD, "/PRIVATE_REMOTE_PATH")
 
-    let portOutcome = await runtime.refreshLocalPorts(reason: .manual)
-    XCTAssertNil(portOutcome.request.context.localCWD)
-    XCTAssertNil(portOutcome.request.context.localScanRoot)
-    XCTAssertEqual(portOutcome.request.context.remoteContextState?.processState, .running)
-    XCTAssertEqual(
-      portOutcome.request.context.remoteContextState?.reportedRemoteCWD?.path,
-      "/PRIVATE_REMOTE_PATH"
-    )
+    await runtime.portsPanelController.refresh()
     let scanCount = await scanner.callCount()
     XCTAssertEqual(scanCount, 1)
 

@@ -1,6 +1,10 @@
 import Foundation
 import IbudoCore
 
+public protocol LocalPortScanning: Sendable {
+  func scan(requestID: LocalPortRequestID?, generation: Int) async -> LocalPortSnapshot
+}
+
 /// Keeps native parsing and presentation while the owning server performs discovery.
 public struct ServerPortScanner: LocalPortScanning {
   private let client: ServerServiceClient

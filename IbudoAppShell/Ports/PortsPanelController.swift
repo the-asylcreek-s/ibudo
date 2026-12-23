@@ -16,20 +16,18 @@ public final class PortsPanelController {
   private let routeURL: (@MainActor (URL) -> URL?)?
   private var isActive = true
   private var revision = 0
-  private let scan: @MainActor (LocalPortRefreshReason) async -> LocalPortSnapshot
+  private let scan: @MainActor () async -> LocalPortSnapshot
   private let copyURL: @MainActor (String) -> Bool
   private let openURL: @MainActor (URL) -> Bool
-  private let now: @MainActor () -> Date
 
   public init(
-    scan: @escaping @MainActor (LocalPortRefreshReason) async -> LocalPortSnapshot = { _ in
+    scan: @escaping @MainActor () async -> LocalPortSnapshot = {
       LocalPortSnapshot(status: .unavailable)
     },
     copyURL: @escaping @MainActor (String) -> Bool = { _ in false },
     openURL: @escaping @MainActor (URL) -> Bool = { _ in false },
     allowsListenerURLs: Bool = true,
     routeURL: (@MainActor (URL) -> URL?)? = nil,
-    now: @escaping @MainActor () -> Date = Date.init,
     recordAction: @escaping @MainActor (PortsPanelAction, PortsPanelActionOutcome) -> Void = {
       _, _ in
     }
@@ -39,24 +37,29 @@ public final class PortsPanelController {
     self.routeURL = routeURL
     self.copyURL = copyURL
     self.openURL = openURL
-    self.now = now
     self.recordAction = recordAction
   }
 
-  public func activate() async {
-    await refresh(reason: .initial)
-  }
-
-  public func refresh(reason: LocalPortRefreshReason = .manual) async {
+  public func refresh() async {
     guard isActive, !isRefreshing else { return }
     let request = revision
     isRefreshing = true
     actionMessage = nil
-    let result = await scan(reason)
+    let result = await scan()
     guard request == revision else { return }
     isRefreshing = false
     guard !Task.isCancelled else { return }
-    snapshot = result
+    snapshot = keepingLastRows(result)
+  }
+
+  /// A scan that fails for the same owner keeps the rows the panel already lists.
+  private func keepingLastRows(_ result: LocalPortSnapshot) -> LocalPortSnapshot {
+    guard [.failed, .cancelled, .unavailable].contains(result.status),
+      result.host == nil || result.host?.identity.serverID == snapshot.host?.identity.serverID
+    else { return result }
+    return LocalPortSnapshot(
+      status: result.status, scannedAt: snapshot.scannedAt, listeners: snapshot.listeners,
+      freshness: snapshot.freshness, diagnostics: result.diagnostics, host: snapshot.host)
   }
 
   public func setActive(_ active: Bool, preservingSnapshot: Bool = false) {
@@ -69,15 +72,6 @@ public final class PortsPanelController {
     }
   }
 
-  public func isStale(at date: Date) -> Bool {
-    switch snapshot.status {
-    case .ready, .empty, .partial:
-      return snapshot.freshness?.isStale(at: date) ?? true
-    default:
-      return true
-    }
-  }
-
   public var hostLabel: String {
     snapshot.host.map { "\($0.name) · TCP listeners" } ?? "This Mac · TCP listeners"
   }
@@ -86,30 +80,22 @@ public final class PortsPanelController {
     allowsListenerURLs && isActive && (routeURL != nil || (snapshot.host?.isLocal ?? true))
   }
 
-  public func perform(_ action: PortsPanelAction, listener: LocalPortListener) async {
+  public func perform(_ action: PortsPanelAction, listener: LocalPortListener) {
     guard !isRefreshing else { return }
     guard canUseListenerURLs else {
       actionMessage = "Opening this host's ports requires a configured access route."
       recordAction(action, .unavailable)
       return
     }
-    let originalHost = snapshot.host?.identity
     actionMessage = nil
-    if isStale(at: now()) || listener.freshness?.isStale(at: now()) == true {
-      await refresh()
-    }
-    guard !isStale(at: now()),
-      originalHost == snapshot.host?.identity,
-      canUseListenerURLs,
-      let current = snapshot.listeners.first(where: { $0.id == listener.id }),
-      current.endpoints == listener.endpoints,
-      current.freshness?.isStale(at: now()) != true,
+    // The list is not scanned again, so a restarted server with a new PID still opens.
+    guard
+      let current = snapshot.listeners.first(where: {
+        $0.port == listener.port && $0.endpoints == listener.endpoints
+      }),
       let listenerURL = LocalPortURLPolicy.url(for: current)
     else {
-      actionMessage =
-        canUseListenerURLs
-        ? "This listener is no longer available. Refresh and try again."
-        : "Opening this host's ports requires a configured access route."
+      actionMessage = "This listener is no longer available. Refresh and try again."
       recordAction(action, .unavailable)
       return
     }

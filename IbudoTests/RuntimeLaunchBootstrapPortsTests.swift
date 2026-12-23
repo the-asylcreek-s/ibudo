@@ -2,7 +2,6 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import XCTest
 
@@ -10,86 +9,18 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
-  func testRuntimeConstructionRetainsLocalPortDiscoveryStoreWithoutStartupScan() async throws {
-    let scanner = RecordingLocalPortScanner()
-
-    let runtime = try Self.runtime(localPortScanner: scanner)
-
-    XCTAssertNotNil(runtime.localPortDiscoveryStore)
-    let status = await runtime.localPortDiscoveryStore.status()
-    let callCount = await scanner.callCount()
-    XCTAssertEqual(status, .idle)
-    XCTAssertEqual(callCount, 0)
-  }
-
-  func testExplicitRefreshInvokesScannerAndUsesRuntimeTraceRecorder() async throws {
+  func testRuntimeConstructionDoesNotScanUntilThePanelRefreshes() async throws {
     let scanner = RecordingLocalPortScanner()
     let runtime = try Self.runtime(localPortScanner: scanner)
 
-    let outcome = await runtime.refreshLocalPorts(reason: LocalPortRefreshReason.manual)
-    let callCount = await scanner.callCount()
-
-    XCTAssertEqual(outcome.kind, LocalPortRefreshOutcomeKind.completed)
-    XCTAssertEqual(callCount, 1)
+    let startupCalls = await scanner.callCount()
+    XCTAssertEqual(startupCalls, 0)
+    await runtime.portsPanelController.refresh()
+    let refreshCalls = await scanner.callCount()
+    XCTAssertEqual(refreshCalls, 1)
   }
 
-  func testExplicitRefreshAnnotatesLocalTerminalContext() async throws {
-    let scanner = RecordingLocalPortScanner()
-    let runtime = try Self.runtime(localPortScanner: scanner)
-    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.id)
-    let paneID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first?.id)
-    let workspaceID = try XCTUnwrap(runtime.workspaceStore.selectedWorkspaceID)
-
-    runtime.recordToolCWD(
-      LocalToolFixture(workingDirectory: "/provider-cwd", instanceID: "nvim-1"),
-      for: paneID
-    )
-
-    let outcome = await runtime.refreshLocalPorts(reason: LocalPortRefreshReason.manual)
-
-    XCTAssertEqual(outcome.request.context.workspaceID, workspaceID)
-    XCTAssertEqual(outcome.request.context.workspaceTabID, tabID)
-    XCTAssertEqual(outcome.request.context.paneContentID, paneID)
-    XCTAssertEqual(outcome.request.context.localCWD, "/provider-cwd")
-    XCTAssertEqual(outcome.request.context.localScanRoot, "/provider-cwd")
-    XCTAssertNil(outcome.request.context.remoteContextState)
-  }
-
-  func testExplicitRefreshKeepsSSHRemoteContextOutOfLocalScanRoot() async throws {
-    let scanner = RecordingLocalPortScanner()
-    let runtime = try Self.runtime(localPortScanner: scanner)
-    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.id)
-    let paneID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first?.id)
-    let remote = RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
-    let sshPane = PaneContentRecord(
-      id: paneID,
-      displayIndex: 1,
-      kind: .sshTerminal,
-      sshTerminalContext: SSHTerminalPaneContext(
-        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
-        reportedRemoteCWD: remote,
-        remoteCapabilityState: .unavailable,
-        processState: .running
-      ),
-      fallbackTitle: "ssh prod"
-    )
-    XCTAssertEqual(
-      runtime.workspaceTabStore.replacePaneContent(paneID, with: sshPane, in: tabID),
-      .replaced(oldPaneContentID: paneID, newPaneContentID: paneID)
-    )
-
-    let outcome = await runtime.refreshLocalPorts(reason: LocalPortRefreshReason.manual)
-
-    XCTAssertNil(outcome.request.context.localCWD)
-    XCTAssertNil(outcome.request.context.localScanRoot)
-    XCTAssertEqual(outcome.request.context.remoteContextState?.reportedRemoteCWD, remote)
-    XCTAssertEqual(outcome.request.context.remoteContextState?.processState, .running)
-    XCTAssertEqual(outcome.request.context.remoteContextState?.capabilityState, .unavailable)
-    let callCount = await scanner.callCount()
-    XCTAssertEqual(callCount, 1)
-  }
-
-  func testPanelActivationUsesScannerAndExternalOpenInjection() async throws {
+  func testPanelRefreshUsesScannerAndExternalOpenInjection() async throws {
     let database = try RuntimeLaunchBootstrapTests.migratedDatabase()
     var opened: [URL] = []
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -99,9 +30,9 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
         return true
       },
       localPortScanner: PanelLocalPortScanner())
-    await runtime.portsPanelController.activate()
+    await runtime.portsPanelController.refresh()
     let listener = try XCTUnwrap(runtime.portsPanelController.snapshot.listeners.first)
-    await runtime.portsPanelController.perform(.openInSystemBrowser, listener: listener)
+    runtime.portsPanelController.perform(.openInSystemBrowser, listener: listener)
     XCTAssertEqual(opened.map(\.absoluteString), ["http://127.0.0.1:3000"])
   }
 
@@ -113,11 +44,11 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
       pasteboardCopyResult: { _ in true },
       browserExternalOpenURL: { _ in false },
       localPortScanner: PanelLocalPortScanner())
-    await runtime.portsPanelController.activate()
+    await runtime.portsPanelController.refresh()
     let listener = try XCTUnwrap(runtime.portsPanelController.snapshot.listeners.first)
-    await runtime.portsPanelController.perform(.copyURL, listener: listener)
-    await runtime.portsPanelController.perform(.openInSystemBrowser, listener: listener)
-    await runtime.portsPanelController.perform(
+    runtime.portsPanelController.perform(.copyURL, listener: listener)
+    runtime.portsPanelController.perform(.openInSystemBrowser, listener: listener)
+    runtime.portsPanelController.perform(
       .copyURL, listener: LocalPortListener(port: 9999, endpoints: []))
     let actions = lines.lines.filter { $0.contains("\"name\":\"ports.panel.action\"") }
     for outcome in ["succeeded", "failed", "unavailable"] {
@@ -145,15 +76,12 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible, false)
   }
 
-  static func runtime(
-    localPortScanner: any LocalPortScanning,
-    runtimeTraceRecorder: RuntimeTraceRecorder = RuntimeLaunchBootstrapTests.testTraceRecorder()
-  ) throws -> IbudoRuntime {
+  static func runtime(localPortScanner: any LocalPortScanning) throws -> IbudoRuntime {
     let database = try RuntimeLaunchBootstrapTests.migratedDatabase()
     return try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
-      runtimeTraceRecorder: runtimeTraceRecorder,
+      runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(),
       copyToPasteboard: { _ in },
       localPortScanner: localPortScanner
     )

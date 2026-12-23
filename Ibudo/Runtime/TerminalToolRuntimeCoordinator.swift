@@ -14,7 +14,6 @@ final class TerminalToolRuntimeCoordinator {
   let workspacePaneRuntimeCoordinator: WorkspacePaneRuntimeCoordinator
   let gitRuntimeCoordinator: GitRuntimeCoordinator
   let runtimeTraceRecorder: RuntimeTraceRecorder
-  let localPortDiscoveryStore: LocalPortDiscoveryStore
   let commandPaletteController: CommandPaletteController
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
   let workspaceStore: WorkspaceStore
@@ -41,7 +40,6 @@ final class TerminalToolRuntimeCoordinator {
     workspacePaneRuntimeCoordinator: WorkspacePaneRuntimeCoordinator,
     gitRuntimeCoordinator: GitRuntimeCoordinator,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    localPortDiscoveryStore: LocalPortDiscoveryStore,
     commandPaletteController: CommandPaletteController,
     localControlRuntimeIdentity: LocalControlRuntimeIdentity,
     workspaceStore: WorkspaceStore,
@@ -67,7 +65,6 @@ final class TerminalToolRuntimeCoordinator {
     self.workspacePaneRuntimeCoordinator = workspacePaneRuntimeCoordinator
     self.gitRuntimeCoordinator = gitRuntimeCoordinator
     self.runtimeTraceRecorder = runtimeTraceRecorder
-    self.localPortDiscoveryStore = localPortDiscoveryStore
     self.commandPaletteController = commandPaletteController
     self.localControlRuntimeIdentity = localControlRuntimeIdentity
     self.workspaceStore = workspaceStore

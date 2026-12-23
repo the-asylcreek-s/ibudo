@@ -16,21 +16,6 @@ public enum LocalPortContractLimits {
     Array(values.prefix(maxListCount))
   }
 
-  public static func acceptedLocalCWD(_ value: String?) -> String? {
-    guard let value else {
-      return nil
-    }
-
-    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, trimmed.hasPrefix("/") else {
-      return nil
-    }
-    guard !trimmed.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
-      return nil
-    }
-
-    return bounded(trimmed)
-  }
 }
 
 public enum LocalPortScanStatus: String, Sendable, Codable, CaseIterable {
@@ -66,13 +51,6 @@ public enum LocalPortMetadataQuality: String, Sendable, Codable, CaseIterable {
   case unavailable
   case partial
   case complete
-}
-
-public enum LocalPortRefreshReason: String, Sendable, Codable, CaseIterable {
-  case initial
-  case manual
-  case contextChanged = "context_changed"
-  case retry
 }
 
 public enum LocalPortDiagnosticCode: String, Sendable, Codable, CaseIterable {
@@ -445,155 +423,6 @@ public struct LocalPortSnapshot: Sendable, Codable, Equatable {
       diagnostics: try container.decodeIfPresent([LocalPortDiagnostic].self, forKey: .diagnostics)
         ?? [],
       host: try container.decodeIfPresent(PortHost.self, forKey: .host)
-    )
-  }
-}
-
-public struct LocalPortRemoteContextState: Sendable, Codable, Equatable {
-  public let requestedRemoteCWD: RemoteLocation?
-  public let reportedRemoteCWD: RemoteLocation?
-  public let processState: SSHProcessState
-  public let capabilityState: SSHRemoteCapabilityState
-
-  public init(
-    requestedRemoteCWD: RemoteLocation? = nil,
-    reportedRemoteCWD: RemoteLocation? = nil,
-    processState: SSHProcessState = .notStarted,
-    capabilityState: SSHRemoteCapabilityState = .notStarted
-  ) {
-    self.requestedRemoteCWD = requestedRemoteCWD
-    self.reportedRemoteCWD = reportedRemoteCWD
-    self.processState = processState
-    self.capabilityState = capabilityState
-  }
-
-  public var effectiveRemoteCWD: RemoteLocation? {
-    reportedRemoteCWD ?? requestedRemoteCWD
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case requestedRemoteCWD
-    case reportedRemoteCWD
-    case processState
-    case capabilityState
-  }
-
-  public init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.init(
-      requestedRemoteCWD: try container.decodeIfPresent(
-        RemoteLocation.self, forKey: .requestedRemoteCWD),
-      reportedRemoteCWD: try container.decodeIfPresent(
-        RemoteLocation.self, forKey: .reportedRemoteCWD),
-      processState: try container.decodeLossyEnum(
-        SSHProcessState.self,
-        forKey: .processState,
-        default: .notStarted
-      ),
-      capabilityState: try container.decodeLossyEnum(
-        SSHRemoteCapabilityState.self,
-        forKey: .capabilityState,
-        default: .notStarted
-      )
-    )
-  }
-}
-
-public struct LocalPortRequestContext: Sendable, Codable, Equatable {
-  public let workspaceID: WorkspaceID?
-  public let workspaceTabID: WorkspaceTabID?
-  public let paneContentID: PaneContentID?
-  public let localCWD: String?
-  public let remoteContextState: LocalPortRemoteContextState?
-
-  public init(
-    workspaceID: WorkspaceID? = nil,
-    workspaceTabID: WorkspaceTabID? = nil,
-    paneContentID: PaneContentID? = nil,
-    localCWD: String? = nil,
-    remoteContextState: LocalPortRemoteContextState? = nil
-  ) {
-    self.workspaceID = workspaceID
-    self.workspaceTabID = workspaceTabID
-    self.paneContentID = paneContentID
-    self.localCWD = LocalPortContractLimits.acceptedLocalCWD(localCWD)
-    self.remoteContextState = remoteContextState
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case workspaceID
-    case workspaceTabID
-    case paneContentID
-    case localCWD
-    case remoteContextState
-  }
-
-  public init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.init(
-      workspaceID: try container.decodeIfPresent(WorkspaceID.self, forKey: .workspaceID),
-      workspaceTabID: try container.decodeIfPresent(WorkspaceTabID.self, forKey: .workspaceTabID),
-      paneContentID: try container.decodeIfPresent(PaneContentID.self, forKey: .paneContentID),
-      localCWD: try container.decodeIfPresent(String.self, forKey: .localCWD),
-      remoteContextState: try container.decodeIfPresent(
-        LocalPortRemoteContextState.self,
-        forKey: .remoteContextState
-      )
-    )
-  }
-
-  public var localScanRoot: String? {
-    guard let localCWD, !localCWD.isEmpty else {
-      return nil
-    }
-
-    return localCWD
-  }
-}
-
-public struct LocalPortRefreshRequest: Sendable, Codable, Equatable {
-  public let requestID: LocalPortRequestID
-  public let refreshGeneration: Int
-  public let requestedAt: Date
-  public let reason: LocalPortRefreshReason
-  public let context: LocalPortRequestContext
-
-  public init(
-    requestID: LocalPortRequestID,
-    refreshGeneration: Int,
-    requestedAt: Date = Date(timeIntervalSince1970: 0),
-    reason: LocalPortRefreshReason = .manual,
-    context: LocalPortRequestContext = LocalPortRequestContext()
-  ) {
-    self.requestID = requestID
-    self.refreshGeneration = refreshGeneration
-    self.requestedAt = requestedAt
-    self.reason = reason
-    self.context = context
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case requestID
-    case refreshGeneration
-    case requestedAt
-    case reason
-    case context
-  }
-
-  public init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.init(
-      requestID: try container.decode(LocalPortRequestID.self, forKey: .requestID),
-      refreshGeneration: try container.decodeIfPresent(Int.self, forKey: .refreshGeneration) ?? 0,
-      requestedAt: try container.decodeIfPresent(Date.self, forKey: .requestedAt)
-        ?? Date(timeIntervalSince1970: 0),
-      reason: try container.decodeLossyEnum(
-        LocalPortRefreshReason.self,
-        forKey: .reason,
-        default: .manual
-      ),
-      context: try container.decodeIfPresent(LocalPortRequestContext.self, forKey: .context)
-        ?? LocalPortRequestContext()
     )
   }
 }

@@ -28,7 +28,7 @@ struct PortsPanelView: View {
       content
     }
     .accessibilityIdentifier("ports-panel")
-    .task { await controller.activate() }
+    .task { await controller.refresh() }
   }
 
   private var content: some View {
@@ -141,7 +141,7 @@ struct PortsPanelView: View {
   }
 
   private func perform(_ action: PortsPanelAction, _ listener: LocalPortListener) {
-    Task { await controller.perform(action, listener: listener) }
+    controller.perform(action, listener: listener)
   }
 
   private func lastChecked(at date: Date) -> String {

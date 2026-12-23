@@ -180,108 +180,12 @@ struct LocalPortContractSwiftPMTests {
       LocalPortSnapshot.self,
       from: #"{"status":"future_status"}"#.data(using: .utf8)!
     )
-    let request = try JSONDecoder().decode(
-      LocalPortRefreshRequest.self,
-      from: #"{"requestID":{"rawValue":"req"},"refreshGeneration":1,"reason":"future_reason"}"#
-        .data(using: .utf8)!
-    )
-    let remoteContext = try JSONDecoder().decode(
-      LocalPortRemoteContextState.self,
-      from: #"{"processState":"future_process","capabilityState":"future_capability"}"#
-        .data(using: .utf8)!
-    )
 
     #expect(endpoint.addressFamily == .unknown)
     #expect(endpoint.scope == .unknown)
     #expect(metadata.quality == .unavailable)
     #expect(listener.transport == .tcp)
     #expect(snapshot.status == .idle)
-    #expect(request.reason == .manual)
-    #expect(remoteContext.processState == .notStarted)
-    #expect(remoteContext.capabilityState == .notStarted)
-  }
-
-  @Test
-  func refreshRequestKeepsSSHRemoteContextAnnotationOnly() throws {
-    let requestedAt = Date(timeIntervalSince1970: 1_780_000_100)
-    let context = LocalPortRequestContext(
-      workspaceID: WorkspaceID("workspace-1"),
-      workspaceTabID: WorkspaceTabID("tab-1"),
-      paneContentID: PaneContentID("pane-1"),
-      localCWD: nil,
-      remoteContextState: LocalPortRemoteContextState(
-        requestedRemoteCWD: RemoteLocation(
-          authority: "prod-web",
-          path: "/srv/app",
-          trust: .requested
-        ),
-        reportedRemoteCWD: RemoteLocation(
-          authority: "prod-web",
-          path: "/srv/app/current",
-          trust: .reported
-        ),
-        processState: .running,
-        capabilityState: .unavailable
-      )
-    )
-    let request = LocalPortRefreshRequest(
-      requestID: LocalPortRequestID("request-1"),
-      refreshGeneration: 2,
-      requestedAt: requestedAt,
-      reason: .contextChanged,
-      context: context
-    )
-
-    #expect(request.requestedAt == requestedAt)
-    #expect(request.context.workspaceID == WorkspaceID("workspace-1"))
-    #expect(request.context.workspaceTabID == WorkspaceTabID("tab-1"))
-    #expect(request.context.paneContentID == PaneContentID("pane-1"))
-    #expect(request.context.localScanRoot == nil)
-    #expect(request.context.remoteContextState?.effectiveRemoteCWD?.path == "/srv/app/current")
-    #expect(request.reason.rawValue == "context_changed")
-
-    let decoded = try JSONDecoder().decode(
-      LocalPortRefreshRequest.self,
-      from: try JSONEncoder().encode(request)
-    )
-    #expect(decoded == request)
-
-    let legacy = try JSONDecoder().decode(
-      LocalPortRefreshRequest.self,
-      from: """
-        {
-          "requestID": { "rawValue": "legacy-request" },
-          "refreshGeneration": 1
-        }
-        """.data(using: .utf8)!
-    )
-    #expect(legacy.requestedAt == Date(timeIntervalSince1970: 0))
-    #expect(legacy.reason == .manual)
-    #expect(legacy.context == LocalPortRequestContext())
-  }
-
-  @Test
-  func requestContextAcceptsOnlyAbsoluteControlFreeLocalCWDAsScanRoot() throws {
-    let valid = LocalPortRequestContext(localCWD: "  /Users/asyl/project  ")
-
-    #expect(valid.localCWD == "/Users/asyl/project")
-    #expect(valid.localScanRoot == "/Users/asyl/project")
-
-    let relative = LocalPortRequestContext(localCWD: "project")
-    let controlCharacter = LocalPortRequestContext(localCWD: "/Users/asyl/\u{0007}project")
-
-    #expect(relative.localCWD == nil)
-    #expect(relative.localScanRoot == nil)
-    #expect(controlCharacter.localCWD == nil)
-    #expect(controlCharacter.localScanRoot == nil)
-
-    let decoded = try JSONDecoder().decode(
-      LocalPortRequestContext.self,
-      from: #"{"localCWD":"relative/project"}"#.data(using: .utf8)!
-    )
-
-    #expect(decoded.localCWD == nil)
-    #expect(decoded.localScanRoot == nil)
   }
 
   @Test

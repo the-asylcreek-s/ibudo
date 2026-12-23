@@ -137,9 +137,9 @@ extension IbudoRuntime {
       } else { git = .unknown }
       report.gitStates[git, default: 0] += 1
     }
-    report.portsState = await localPortDiscoveryStore.status()
-    report.portListenerCount = await localPortDiscoveryStore.snapshot()?.listeners.count ?? 0
-    report.portsRefreshPending = await localPortDiscoveryStore.pendingRefresh() != nil
+    report.portsState = portsPanelController.snapshot.status
+    report.portListenerCount = portsPanelController.snapshot.listeners.count
+    report.portsRefreshPending = portsPanelController.isRefreshing
     return report
   }
 }

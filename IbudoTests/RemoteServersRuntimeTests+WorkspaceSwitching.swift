@@ -24,7 +24,7 @@ extension RemoteServersRuntimeTests {
     defer { remote.retire() }
     let history = Task { await panels.activity.watchEvents() }
     defer { history.cancel() }
-    await panels.ports.activate()
+    await panels.ports.refresh()
     await panels.activity.refreshOwnerHealth()
     await panels.profiles.waitForPendingLoadForTesting()
     try await waitUntil { panels.snippets.loadState == .idle && !panels.activity.events.isEmpty }
