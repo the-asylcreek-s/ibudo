@@ -2,8 +2,6 @@ import Foundation
 import IbudoCore
 
 public enum SSHFileUploadTransfer {
-  public static let chunkSize = 65_536
-
   static func validDirectory(_ path: String) -> Bool {
     path == "/"
       || (SSHRemoteFilesRequest.isValidPath(path) && !path.hasSuffix("/")

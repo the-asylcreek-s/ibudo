@@ -204,9 +204,10 @@ struct SSHManagedTransferTests {
     #expect(await owner.methods == ["ssh.upload.begin", "ssh.upload.status", "ssh.upload.commit"])
   }
 
-  @Test func cancellingAfterPublicationReportsTheFinishedUpload() async throws {
+  @Test(arguments: ["completed", "failed"])
+  func cancellingAfterTheCommitReportsWhatTheOwnerDid(state: String) async throws {
     let commit = TransferSuspension()
-    let owner = ManagedUploadStub(size: 0, commitPause: commit)
+    let owner = ManagedUploadStub(size: 0, commitState: state, commitPause: commit)
     let task = Task {
       try await make(owner).upload(
         emptyReader, destination: "/dest", collisionPolicy: .keepBoth,
@@ -215,7 +216,11 @@ struct SSHManagedTransferTests {
     await commit.waitUntilPaused()
     task.cancel()
     await commit.resume()
-    #expect(try await task.value.path == "/dest/source.bin")
+    if state == "completed" {
+      #expect(try await task.value.path == "/dest/source.bin")
+    } else {
+      await #expect(throws: SSHFileUploadError.remote("collision")) { try await task.value }
+    }
     #expect(
       await owner.methods == [
         "ssh.upload.begin", "ssh.upload.status", "ssh.upload.commit", "ssh.upload.status",

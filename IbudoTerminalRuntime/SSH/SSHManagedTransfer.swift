@@ -105,11 +105,11 @@ struct SSHManagedTransfer: Sendable {
     } catch {
       if committing {
         if Task.isCancelled {
-          // The owner may have published before the cancel arrived, so ask it.
+          // The owner may have finished before the cancel arrived, so ask it.
           command.sha256 = nil
           let query = command
           let receipt = await Task.detached { try? await status("ssh.upload.status", query) }.value
-          if let receipt, receipt.state == "completed" {
+          if let receipt, ["completed", "failed", "cancelled"].contains(receipt.state) {
             return try await finish(
               receipt, command: query, basename: source.basename, size: source.size,
               destination: destination, policy: collisionPolicy, validate: validate)
