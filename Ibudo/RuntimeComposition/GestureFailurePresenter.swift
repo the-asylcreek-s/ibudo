@@ -115,6 +115,8 @@ final class GestureFailurePresenter {
       "The browser address is invalid."
     case "profile_not_found", "invalid_profile", "stale_revision":
       "The profile is unavailable or has changed."
+    case "relay_unavailable":
+      "This page's port could not be reached from this Mac."
     case "ssh_unavailable", "helper_unavailable":
       "The required connection service is unavailable."
     case "stale_context", "stale_identity":

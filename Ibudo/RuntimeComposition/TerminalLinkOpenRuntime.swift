@@ -131,6 +131,17 @@ struct TerminalLinkOpener {
     }
   }
 
+  /// What a clicked URL opens on this Mac. Nil opens nothing and tells the user why.
+  static func openableLink(_ text: String, _ relayed: RelayedURL) -> String? {
+    switch relayed {
+    case .notNeeded: return text
+    case .relayed(let url): return url.absoluteString
+    case .failed:
+      GestureFailurePresenter.report("relay_unavailable")
+      return nil
+    }
+  }
+
   static func logFailure(pane _: PaneContentID, reason: String) {
     logger.notice("terminal_link.open_failed code=\(reason, privacy: .public)")
   }
@@ -203,7 +214,7 @@ extension IbudoRuntime {
       await opener.open(text, in: pane)
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
-      self?.relayedTerminalLink(text, in: pane)
+      TerminalLinkOpener.openableLink(text, self?.relayedTerminalLink(text, in: pane) ?? .failed)
     }
   }
 
@@ -239,7 +250,7 @@ extension ForwardedWorkspaceGraph {
       await opener.open(text, in: pane)
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
-      self?.relayedTerminalLink(text, in: pane)
+      TerminalLinkOpener.openableLink(text, self?.relayedTerminalLink(text, in: pane) ?? .failed)
     }
   }
 

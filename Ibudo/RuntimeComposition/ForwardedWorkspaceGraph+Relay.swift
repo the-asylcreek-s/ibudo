@@ -5,15 +5,17 @@ import IbudoTerminalRuntime
 /// Reaches the owner's loopback ports from this Mac: `localhost:3000` in an owner workspace is
 /// rewritten to a local listener that relays to the owner's port 3000.
 extension ForwardedWorkspaceGraph {
-  /// The URL to use on this Mac, or nil when the owner cannot relay it: not a loopback URL,
-  /// an old server, a retired graph or a listener that could not be created.
-  func relayedURL(_ url: URL, sshPaneID: PaneContentID? = nil) -> URL? {
+  /// The URL to use on this Mac. A loopback URL fails on a retired graph, with an old server
+  /// that cannot relay, and when no listener could be created.
+  func relayedURL(_ url: URL, sshPaneID: PaneContentID? = nil) -> RelayedURL {
     let url = ownerURL(url, sshPaneID: sshPaneID)
+    guard BrowserURLPolicy.isLoopbackWebURL(url) else { return .notNeeded }
     guard !retired, let relay, handshake.info.methods.contains("relay.open"),
       let target = RelayTarget(url: url, sshPaneID: sshPaneID?.rawValue),
-      let port = try? relay.localPort(for: target)
-    else { return nil }
-    return url.relayed(toLocalPort: port)
+      let port = try? relay.localPort(for: target),
+      let local = url.relayed(toLocalPort: port)
+    else { return .failed }
+    return .relayed(local)
   }
 
   /// The URL as the owner (or SSH host) knows it: a spare local port goes back to the target's port.
@@ -35,20 +37,20 @@ extension ForwardedWorkspaceGraph {
   }
 
   /// Local terminals relay to the owner's loopback; SSH panes relay to their SSH host's loopback.
-  func relayedTerminalLink(_ text: String, in paneID: PaneContentID) -> String? {
-    guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased()),
-      let owner = workspaceStore.workspace(containingPaneContentID: paneID),
-      let tabID = owner.workspaceTabID,
-      let kind = owner.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
-        .first(where: { $0.id == paneID })?.kind
-    else { return nil }
+  func relayedTerminalLink(_ text: String, in paneID: PaneContentID) -> RelayedURL {
+    guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased())
+    else { return .notNeeded }
+    let owner = workspaceStore.workspace(containingPaneContentID: paneID)
+    let kind = owner?.tabStore.tabs.first(where: { $0.id == owner?.workspaceTabID })?.paneContents
+      .first(where: { $0.id == paneID })?.kind
     switch kind {
     case .terminal:
-      return relayedURL(url)?.absoluteString
+      return relayedURL(url)
     case .sshTerminal:
-      return relayedURL(url, sshPaneID: paneID)?.absoluteString
+      return relayedURL(url, sshPaneID: paneID)
     default:
-      return nil
+      // Whose port it names is unknown.
+      return BrowserURLPolicy.isLoopbackWebURL(url) ? .failed : .notNeeded
     }
   }
 }

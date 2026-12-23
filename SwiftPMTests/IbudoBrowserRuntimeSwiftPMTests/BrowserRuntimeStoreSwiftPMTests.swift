@@ -290,7 +290,7 @@ struct BrowserRuntimeStoreSwiftPMTests {
     let store = BrowserRuntimeStore(
       webViewFactory: factory,
       profileDataStoreProvider: BrowserProfileDataStoreProvider(),
-      rewriteLoadURL: { url, _ in url == original ? rewritten : url },
+      rewriteLoadURL: { url, _ in url == original ? .relayed(rewritten) : .notNeeded },
       urlDidCommit: { _, _, url in committed.append(url) }
     )
     let handle = try #require(
@@ -309,6 +309,33 @@ struct BrowserRuntimeStoreSwiftPMTests {
       generation: handle.navigationGeneration)
 
     #expect(committed.isEmpty)
+  }
+
+  @Test
+  func aPageThatCannotBeRelayedIsNotLoaded() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var published: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      rewriteLoadURL: { _, _ in .failed },
+      contextDidUpdate: { _, context in published.append(context) }
+    )
+    let url = try #require(URL(string: "http://localhost:3000/"))
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: PaneContentID("browser-pane"),
+          context: BrowserPaneContext(currentURL: url))
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+
+    #expect(webView.loadedURLs.isEmpty)
+    #expect(webView.didStopLoading)
+    #expect(handle.lastError?.code == "relay_unavailable")
+    #expect(published.last?.currentURL == url)
+    #expect(published.last?.lastError == handle.lastError)
   }
 
   @Test

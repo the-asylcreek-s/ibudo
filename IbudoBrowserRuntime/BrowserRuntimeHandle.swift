@@ -33,6 +33,11 @@ public struct BrowserRuntimeLifecycleEvent: Equatable, Sendable {
   }
 }
 
+extension BrowserPaneError {
+  static let relayUnavailable = BrowserPaneError(
+    code: "relay_unavailable", message: "This page's port could not be reached from this Mac.")
+}
+
 public struct BrowserRuntimeMetadata: Equatable, Sendable {
   public var paneContentID: PaneContentID
   public var profileID: BrowserProfileID
@@ -179,7 +184,7 @@ public final class BrowserRuntimeHandle {
   private var context: BrowserPaneContext
   private let contextDidUpdate: @MainActor (PaneContentID, BrowserPaneContext) -> Void
   private let diagnostics: BrowserRuntimeTraceRecorder?
-  private let rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)?
+  private let rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> RelayedURL)?
   private let urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)?
   /// The page last reported through `urlDidCommit`; the page the handle loads counts as reported.
   private var lastReportedURL: URL?
@@ -194,7 +199,7 @@ public final class BrowserRuntimeHandle {
     webView: any BrowserWebView,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void,
     diagnostics: BrowserRuntimeTraceRecorder?,
-    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
+    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> RelayedURL)? = nil,
     urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)? = nil
   ) {
     self.rewriteLoadURL = rewriteLoadURL
@@ -228,6 +233,10 @@ public final class BrowserRuntimeHandle {
 
   public var canGoForward: Bool {
     webView.liveNavigationState.canGoForward
+  }
+
+  public var lastError: BrowserPaneError? {
+    context.lastError
   }
 
   public var canReload: Bool {
@@ -331,7 +340,16 @@ public final class BrowserRuntimeHandle {
     context.currentURL = loadURL
     context.lastError = nil
     record(.navigate, url: loadURL, classification: classification)
-    let targetURL = rewriteLoadURL?(loadURL, context.sshPaneID) ?? loadURL
+    let targetURL: URL
+    switch rewriteLoadURL?(loadURL, context.sshPaneID) ?? .notNeeded {
+    case .notNeeded: targetURL = loadURL
+    case .relayed(let localURL): targetURL = localURL
+    case .failed:
+      webView.stopLoading()
+      context.lastError = .relayUnavailable
+      contextDidUpdate(paneContentID, context)
+      return
+    }
     if lastReportedURL == loadURL || lastReportedURL == url {
       lastReportedURL = targetURL
     }

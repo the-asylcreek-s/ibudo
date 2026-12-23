@@ -9,6 +9,8 @@ struct RelayTargetSwiftPMTests {
     ("http://[::1]:5173", "localhost", 5173),
     ("http://LOCALHOST", "localhost", 80),
     ("https://localhost", "localhost", 443),
+    ("http://0.0.0.0:8000", "localhost", 8000),
+    ("http://[::]:8000", "localhost", 8000),
   ])
   func acceptsLoopbackURLs(input: String, host: String, port: UInt16) throws {
     let url = try #require(URL(string: input))
@@ -17,7 +19,7 @@ struct RelayTargetSwiftPMTests {
 
   @Test(arguments: [
     "http://example.com:3000", "http://192.168.1.5:3000", "http://app.localhost:3000",
-    "http://127.0.0.1.nip.io:80", "http://127.0.0:80", "http://0.0.0.0:80", "ftp://localhost",
+    "http://127.0.0.1.nip.io:80", "http://127.0.0:80", "ftp://localhost",
     "http://localhost:0", "http://localhost:70000", "file:///tmp/x", "localhost:3000",
     "http://127.0.0.2:9000", "http://127.0.0.1.evil.com", "http://localhost./",
     "http://localhost:3000@evil.com",
@@ -43,6 +45,28 @@ struct RelayTargetSwiftPMTests {
     let named = try #require(URL(string: "https://localhost:8443/a/b?q=1&r=2#frag"))
     #expect(
       named.relayed(toLocalPort: 4001)?.absoluteString == "https://localhost:4001/a/b?q=1&r=2#frag")
+  }
+
+  @Test(arguments: ["http://0.0.0.0:8000/a", "http://[::]:8000/a"])
+  func wildcardHostsAreRelayedAsLocalhost(input: String) throws {
+    let url = try #require(URL(string: input))
+    #expect(url.relayed(toLocalPort: 6000)?.absoluteString == "http://localhost:6000/a")
+  }
+
+  @Test(arguments: [
+    "http://localhost:3000", "https://127.0.0.2", "http://[::1]:1", "http://0.0.0.0:8000",
+    "http://[::]:8000", "http://app.localhost:3000", "http://LOCALHOST./",
+  ])
+  func loopbackWebURLs(input: String) throws {
+    #expect(BrowserURLPolicy.isLoopbackWebURL(try #require(URL(string: input))))
+  }
+
+  @Test(arguments: [
+    "http://example.com", "http://192.168.1.5:3000", "http://localhost.evil.com",
+    "http://mylocalhost:3000", "ftp://localhost",
+  ])
+  func otherURLsAreNotLoopbackWebURLs(input: String) throws {
+    #expect(!BrowserURLPolicy.isLoopbackWebURL(try #require(URL(string: input))))
   }
 
   @Test func portRewriteKeepsEverythingElse() throws {

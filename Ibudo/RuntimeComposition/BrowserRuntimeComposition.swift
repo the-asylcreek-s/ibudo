@@ -387,7 +387,8 @@ enum BrowserRuntimeComposition {
     return makeAssembly(
       inputs: inputs, trace: foundation.traceRecorder,
       rewriteLoadURL: { url, sshPaneID in
-        runtimeReference.runtime?.relayedURL(url, sshPaneID: sshPaneID) ?? url
+        runtimeReference.runtime?.relayedURL(url, sshPaneID: sshPaneID)
+          ?? (sshPaneID == nil ? .notNeeded : .failed)
       },
       urlDidCommit: sharedURL.urlDidCommit
     ) { paneID, context in
@@ -401,7 +402,7 @@ enum BrowserRuntimeComposition {
 
   static func makeAssembly(
     inputs: RuntimeLaunchInputs.Browser, trace: RuntimeTraceRecorder,
-    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
+    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> RelayedURL)? = nil,
     urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)? = nil,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void
   ) -> BrowserRuntimeAssembly {

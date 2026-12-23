@@ -122,7 +122,7 @@ final class ForwardedWorkspaceGraph {
       focusRetryScheduler: BrowserFocusDispatchRetryScheduler()),
     trace: trace,
     rewriteLoadURL: { [weak self] url, sshPaneID in
-      self?.relayedURL(url, sshPaneID: sshPaneID) ?? url
+      self?.relayedURL(url, sshPaneID: sshPaneID) ?? .failed
     },
     urlDidCommit: { [weak self] paneID, sshPaneID, url in
       self?.sharedURL.urlDidCommit(paneID, sshPaneID, url)

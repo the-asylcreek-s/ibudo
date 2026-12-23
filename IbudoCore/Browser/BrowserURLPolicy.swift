@@ -107,6 +107,15 @@ public enum BrowserURLPolicy {
     return .denied(.searchTerm)
   }
 
+  /// Whether an http(s) URL names a port on the machine that opens it, in any spelling.
+  public static func isLoopbackWebURL(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      let host = url.host(percentEncoded: false)?.lowercased()
+    else { return false }
+    return isLoopbackHost(host) || ["0.0.0.0", "::", "[::]", "localhost."].contains(host)
+      || host.hasSuffix(".localhost")
+  }
+
   public static func diagnosticAttributes(
     for url: URL,
     classification: BrowserURLClassification
