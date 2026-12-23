@@ -89,10 +89,8 @@ extension GitRepositoryExecutionRuntimeTests {
   }
 
   func testPickedRepositoryIsKeptPerFolderWhenFocusReturns() async throws {
-    // Discovery compares canonical roots, which the symlinked temp directory never matches; like the
-    // sibling discovery test, use a folder without symlinks in its path.
-    let root = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-pick-test-\(UUID().uuidString)", isDirectory: true)
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-pick-test-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let folderOne = root.appendingPathComponent("one", isDirectory: true)
     let folderTwo = root.appendingPathComponent("two", isDirectory: true)
@@ -133,8 +131,8 @@ extension GitRepositoryExecutionRuntimeTests {
 
   func testDeletedLocalGitDirectoryCannotReuseCandidateWhenEnclosingRepositoryAppears() async throws
   {
-    let directory = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-selection-test-\(UUID().uuidString)")
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-selection-test-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
     let alpha = directory.appendingPathComponent("alpha")
     let zeta = directory.appendingPathComponent("zeta")

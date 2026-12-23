@@ -29,6 +29,28 @@ struct GitRepositoryDiscoverySwiftPMTests {
     #expect(removed.selectedRepositoryID == alpha)
   }
 
+  @Test(arguments: ["logical", "physical", "symlinked"])
+  func childrenAreFoundWhicheverWayTheFolderIsSpelled(spelling: String) async throws {
+    let fixture = try DiscoveryFixture()
+    defer { fixture.remove() }
+    try fixture.git("init", "folder/repo")
+    let folder = fixture.root.appendingPathComponent("folder")
+    let link = fixture.root.appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+    // The temporary directory is itself behind the /var link to /private/var.
+    let path =
+      switch spelling {
+      case "physical": "/private" + GitRepositoryPath.canonicalRoot(folder.path)
+      case "symlinked": link.path
+      default: folder.path
+      }
+    // A server path keeps its spelling; `init(path:)` would resolve it first.
+    let result = try await GitRepositoryDiscoveryService().discover(
+      in: GitRepositoryDiscoveryContext(serverPath: path), requestID: GitRequestID(spelling))
+    let repo = GitRepositoryID(root: folder.appendingPathComponent("repo").path)
+    #expect(result.repositories == [repo])
+  }
+
   @Test
   func localDiscoveryOnlyConsidersChildrenWithAGitEntry() async throws {
     let fixture = try DiscoveryFixture()
@@ -129,8 +151,8 @@ private struct DiscoveryFixture {
   let root: URL
 
   init() throws {
-    root = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-discovery-test-\(UUID().uuidString)")
+    root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-discovery-test-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
   }
 
