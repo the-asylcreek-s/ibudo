@@ -246,8 +246,14 @@ final class GitPanelBranchPickerTests: XCTestCase {
         $0.title == "origin/topic"
       }
     )
-    XCTAssertNil(occupied.primaryRequest)
+    XCTAssertEqual(
+      occupied.primaryRequest,
+      ActionRequest(id: "terminal.new_pane", payload: ["cwd": .string("/worktrees/topic")]))
     XCTAssertEqual(occupied.secondaryRequest?.id, "git.open_checkout_remote_branch_modal")
+    XCTAssertEqual(occupied.helpText, "Open a terminal in this worktree: /worktrees/topic")
+    XCTAssertEqual(
+      occupied.accessibilityLabel,
+      "origin/topic, checked out in another worktree, opens a terminal")
   }
 
   func testProjectionCoversLoadingDetachedPendingFailureAndUnavailableStates() throws {

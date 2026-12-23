@@ -12,8 +12,9 @@ import (
 
 // runSessionScript runs the shipped session.sh with /run/motd.dynamic and
 // /etc/motd redirected into a temp tree, against a valid fake launcher that
-// prints LAUNCHED. It returns the combined output and exit error.
-func runSessionScript(t *testing.T, motd, hushlogin bool) (string, error) {
+// prints LAUNCHED, or the locale when SHOW_LOCALE is set. It returns the combined
+// output and exit error.
+func runSessionScript(t *testing.T, motd, hushlogin bool, environment ...string) (string, error) {
 	t.Helper()
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
@@ -24,7 +25,8 @@ func runSessionScript(t *testing.T, motd, hushlogin bool) (string, error) {
 	if err := os.Chmod(integration, 0700); err != nil {
 		t.Fatal(err)
 	}
-	launcher := "IBUDO_SESSION_BOOTSTRAP_VERSION=3\nprintf 'LAUNCHED\\n'\n"
+	launcher := "IBUDO_SESSION_BOOTSTRAP_VERSION=3\n" +
+		"if [ -n \"${SHOW_LOCALE-}\" ]; then echo \"$LANG|$LC_ALL|$LC_CTYPE\"; else echo LAUNCHED; fi\n"
 	if err := os.WriteFile(filepath.Join(integration, "ibudo.session"), []byte(launcher), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +60,7 @@ func runSessionScript(t *testing.T, motd, hushlogin bool) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", text, "sh", strings.Repeat("0", 32))
-	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	cmd.Env = append([]string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}, environment...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -93,5 +95,35 @@ func TestSessionScriptMissingMotdIsSilentAndProceeds(t *testing.T) {
 	}
 	if out != "LAUNCHED\n" {
 		t.Fatalf("output = %q, want only the launcher output", out)
+	}
+}
+
+func TestSessionScriptGivesAHostWithoutALocaleUTF8(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		installed   string
+		environment []string
+		want        string
+	}{
+		"nothing set":         {installed: "C.UTF-8|en_US.UTF-8", want: "||C.UTF-8"},
+		"older Mac":           {installed: "en_US.UTF-8", want: "||en_US.UTF-8"},
+		"no UTF-8 locale":     {installed: "C", want: "||"},
+		"LANG from the host":  {installed: "C.UTF-8", environment: []string{"LANG=de_DE.UTF-8"}, want: "de_DE.UTF-8||"},
+		"C chosen by a user":  {installed: "C.UTF-8", environment: []string{"LC_ALL=C"}, want: "|C|"},
+		"LC_CTYPE was passed": {installed: "C.UTF-8", environment: []string{"LC_CTYPE=en_GB.UTF-8"}, want: "||en_GB.UTF-8"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bin := t.TempDir()
+			locale := "#!/bin/sh\ncase $LC_ALL in " + tc.installed + ") echo UTF-8 ;; *) echo US-ASCII ;; esac\n"
+			if err := os.WriteFile(filepath.Join(bin, "locale"), []byte(locale), 0700); err != nil {
+				t.Fatal(err)
+			}
+			environment := append([]string{"SHOW_LOCALE=1", "PATH=" + bin + ":/usr/bin:/bin"}, tc.environment...)
+			out, err := runSessionScript(t, false, false, environment...)
+			if err != nil || out != tc.want+"\n" {
+				t.Fatalf("output = %q, %v, want %q", out, err, tc.want)
+			}
+		})
 	}
 }

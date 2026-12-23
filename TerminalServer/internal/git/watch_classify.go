@@ -80,6 +80,10 @@ func classifyShared(rel string) watchRole {
 		return roleConfig
 	case rel == "packed-refs":
 		return rolePackedRefs
+	// The branch list says which checkout holds each branch. Another checkout's switch is not this
+	// one's head, and config reloads the branches with the least else.
+	case rel == "HEAD", changesWorktrees(rel):
+		return roleConfig
 	case rel == "info/exclude":
 		return roleWorkingTree
 	case rel == "refs/stash", rel == "logs/refs/stash":
@@ -88,6 +92,15 @@ func classifyShared(rel string) watchRole {
 		return roleRefs
 	}
 	return roleIgnored
+}
+
+// changesWorktrees reports whether rel, under the common directory, says which linked worktrees
+// exist, where they are or what they have checked out. Their indexes and logs change constantly and
+// say none of that.
+func changesWorktrees(rel string) bool {
+	parts := strings.Split(rel, "/")
+	return parts[0] == "worktrees" &&
+		(len(parts) <= 2 || len(parts) == 3 && (parts[2] == "HEAD" || parts[2] == "gitdir"))
 }
 
 // relativePath returns path relative to dir ("" for dir itself) when it is dir or inside it.

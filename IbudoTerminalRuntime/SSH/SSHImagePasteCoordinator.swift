@@ -105,6 +105,8 @@ final class SSHImagePasteCoordinator {
     var quotePaths = false
     /// Takes the failure's diagnostic code.
     var onFailure: @MainActor (String) -> Void = { _ in }
+    /// Set for a paste that outlives its view: it ended undelivered without an error of its own.
+    var onAbandoned: (@MainActor (_ lostConnection: Bool) -> Void)?
   }
   var observer: (@MainActor (SSHImagePasteEvent) -> Void)?
   var loadingObserver: (@MainActor (PaneContentID, Bool) -> Void)?
@@ -172,8 +174,18 @@ final class SSHImagePasteCoordinator {
   }
 
   func cancel(_ pane: PaneContentID) {
-    for operation in queues.removeValue(forKey: pane) ?? [] { emit(operation, .cancelled) }
+    let queued = queues.removeValue(forKey: pane) ?? []
+    for operation in queued { emit(operation, .cancelled) }
     active[pane]?.1.cancel()
+    // Told now, not when the upload returns: by then the pane of an exited shell can be gone.
+    // An active paste that already arrived has no report left, but the queued ones are still lost.
+    (takeAbandonReport(pane) ?? queued.first?.onAbandoned)?(false)
+  }
+
+  /// Hands out the active paste's report once: after that it has arrived or the user knows.
+  private func takeAbandonReport(_ pane: PaneContentID) -> (@MainActor (Bool) -> Void)? {
+    defer { active[pane]?.0.onAbandoned = nil }
+    return active[pane]?.0.onAbandoned
   }
 
   private func startNext(_ pane: PaneContentID) {
@@ -200,11 +212,14 @@ final class SSHImagePasteCoordinator {
         // Observer callbacks may close or replace the originating pane.
         guard operation.isCurrent(), !Task.isCancelled else { throw CancellationError() }
         guard operation.deliver(uploadedPath) else { throw SSHImagePasteError.deliveryFailed }
+        _ = self.takeAbandonReport(pane)
         await operation.complete()
         self.emit(operation, .succeeded, paths: paths)
       } catch {
         var cleanupFailed = false
-        let cancelled = error is CancellationError || Task.isCancelled || !operation.isCurrent()
+        let lost = operation.onAbandoned != nil && Self.isLostConnection(error)
+        let cancelled =
+          lost || error is CancellationError || Task.isCancelled || !operation.isCurrent()
         if !paths.isEmpty,
           operation.stagedBatch
             || (cancelled && operation.clipboardMetadata?.conversion == .originalFiles)
@@ -212,15 +227,22 @@ final class SSHImagePasteCoordinator {
           cleanupFailed = !(await operation.cleanup(paths))
           paths = []
         }
+        let report = self.takeAbandonReport(pane)
         if cancelled {
           cleanupFailed = cleanupFailed || (error as? SSHFilePasteFailure)?.cleanupFailed == true
           self.emit(
             operation, .cancelled, paths: paths,
             code: cleanupFailed ? "file_paste_cleanup_failed" : nil)
+          if let report {
+            // One report covers the queued pastes that cannot arrive either.
+            self.queues[pane]?.removeAll { lost || !$0.isCurrent() }
+            report(lost)
+          }
         } else {
           let code = SSHImagePasteTransfer.diagnosticCode(
             cleanupFailed ? SSHFilePasteFailure(cause: error, cleanupFailed: true) : error)
-          operation.onFailure(code)
+          // A viewer that `cancel` already told hears nothing more.
+          if operation.onAbandoned == nil || report != nil { operation.onFailure(code) }
           self.emit(operation, .failed, paths: paths, code: code)
         }
       }
@@ -230,6 +252,19 @@ final class SSHImagePasteCoordinator {
       if !self.isLoading(pane) { self.loadingObserver?(pane, false) }
     }
     active[pane] = (operation, task)
+  }
+
+  /// The owner never answered, as opposed to refusing the request.
+  private static func isLostConnection(_ error: Error) -> Bool {
+    if let batch = error as? SSHFilePasteFailure { return isLostConnection(batch.cause) }
+    switch error as? ServerServiceError {
+    case .disconnected, .transport, .timeout: return true
+    default: break
+    }
+    switch error as? SSHFileUploadError {
+    case .destinationUnavailable, .idleTimeout, .unconfirmed: return true
+    default: return false
+    }
   }
 
   /// Callbacks arrive off the main actor, so one can land after its operation has ended.

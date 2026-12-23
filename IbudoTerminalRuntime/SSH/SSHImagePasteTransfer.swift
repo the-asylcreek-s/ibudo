@@ -69,6 +69,9 @@ public struct SSHImagePasteTransfer {
       "Paste supports regular files only, excluding folders, packages, and symbolic links."
     case "file_paste_sourceUnavailable":
       "A copied file is missing, unreadable, or a symbolic link. Copy regular files and retry."
+    case "file_paste_sourceOnAnotherMac":
+      "This file was copied on another Mac, and macOS does not let ibùdó read it. "
+        + "Save it on this Mac, then copy it again."
     case "file_paste_sourceChanged":
       "A copied file changed during transfer. Copy it again and retry."
     case "file_paste_queueFull", SSHImagePasteError.queueFull.rawValue:
@@ -81,6 +84,9 @@ public struct SSHImagePasteTransfer {
       "This image is too large to paste. Copy a smaller one and retry."
     case SSHImagePasteError.unsupportedImage.rawValue:
       "Clipboard image could not be decoded or converted to PNG."
+    case "paste_connection_lost":
+      "The connection was lost before the paste finished. Paste again when it is back."
+    case "paste_terminal_ended": "The terminal ended before the paste finished. Paste again."
     default: nil
     }
   }

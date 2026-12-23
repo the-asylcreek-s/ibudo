@@ -17,6 +17,8 @@ public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
   public let selectedSwitchTarget: String?
   /// Why the local branch cannot be deleted, shown under the disabled option.
   public let localDeletionNote: String?
+  /// Why the base branch is not among the switch targets.
+  public let switchNote: String?
   public let pullRequestNumber: Int?
   public let headShortSHA: String?
   /// Why GitHub would refuse the merge now; Merge stays disabled while any remain.
@@ -30,7 +32,7 @@ public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
     canDeleteRemoteHead: Bool = false,
     requiresSwitchForLocalDeletion: Bool = false,
     switchTargets: [String] = [], selectedSwitchTarget: String? = nil,
-    localDeletionNote: String? = nil,
+    localDeletionNote: String? = nil, switchNote: String? = nil,
     pullRequestNumber: Int? = nil, headShortSHA: String? = nil,
     blockers: [GitHubMergeBlocker] = []
   ) {
@@ -47,6 +49,7 @@ public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
     self.switchTargets = switchTargets
     self.selectedSwitchTarget = selectedSwitchTarget
     self.localDeletionNote = localDeletionNote
+    self.switchNote = switchNote
     self.pullRequestNumber = pullRequestNumber
     self.headShortSHA = headShortSHA
     self.blockers = blockers
@@ -468,15 +471,15 @@ public struct GitHubMergePullRequestFormView: View {
           }
         }
 
-        HStack(spacing: 6) {
-          Toggle("Then switch to", isOn: $state.switchesBranch)
-            .disabled(
-              state.isPending || state.locksOptions
-                || state.presentation.switchTargets.isEmpty
-            )
-            .accessibilityIdentifier("github-merge-switch")
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Toggle("Then switch to", isOn: $state.switchesBranch)
+              .disabled(
+                state.isPending || state.locksOptions
+                  || state.presentation.switchTargets.isEmpty
+              )
+              .accessibilityIdentifier("github-merge-switch")
 
-          if !state.presentation.switchTargets.isEmpty {
             IbudoPopUpButton(
               selection: $state.switchTarget,
               options: switchTargetOptions,
@@ -488,7 +491,16 @@ public struct GitHubMergePullRequestFormView: View {
             .disabled(state.isPending || state.locksOptions || !state.switchesBranch)
             Text("and pull")
               .foregroundStyle(
-                state.switchesBranch ? AppChromeStyle.primaryText : AppChromeStyle.secondaryText)
+                state.presentation.switchTargets.isEmpty
+                  ? AppChromeStyle.tertiaryText
+                  : state.switchesBranch ? AppChromeStyle.primaryText : AppChromeStyle.secondaryText)
+          }
+          if let note = state.presentation.switchNote {
+            Text(note)
+              .font(AppChromeStyle.bodyFont(size: 11))
+              .foregroundStyle(AppChromeStyle.secondaryText)
+              .padding(.leading, 20)
+              .accessibilityIdentifier("github-merge-switch-note")
           }
         }
       }
@@ -549,6 +561,7 @@ public struct GitHubMergePullRequestFormView: View {
 
   private var switchTargetOptions: [(value: String?, title: String)] {
     let targets = state.presentation.switchTargets.map { (value: Optional($0), title: $0) }
+    if targets.isEmpty { return [(nil, state.presentation.baseTitle)] }
     return state.switchTarget == nil ? [(nil, "Choose a branch")] + targets : targets
   }
 

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path"
 	"reflect"
 	"regexp"
@@ -44,6 +45,8 @@ type paneCreateArguments struct {
 	Kind           string              `json:"kind"`
 	Location       *paneCreateLocation `json:"location"`
 	Browser        *paneCreateBrowser  `json:"browser"`
+	// CWD starts a terminal in that folder.
+	CWD string `json:"cwd"`
 	// ssh is set by ssh.connect_profile only. The wire pane.create refuses an
 	// sshTerminal kind.
 	ssh *sshPaneSpec
@@ -59,6 +62,28 @@ type paneCreateLocation struct {
 	RootPath   string `json:"rootPath"`
 	SSHPaneID  string `json:"sshPaneID"`
 	SourceName string `json:"sourceName"`
+}
+
+// paneCreatePrepare looks for the requested folder, which can be on a mount that
+// does not answer.
+func paneCreatePrepare(_ context.Context, _ *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
+	args := decodeSessionRequest[paneCreateArguments](bytes.NewReader(arguments))
+	if err := args.check(); err != nil {
+		return nil, err
+	}
+	if args.CWD != "" {
+		if info, err := os.Stat(args.CWD); err != nil || !info.IsDir() {
+			return nil, sessionRefusal("folder_missing")
+		}
+	}
+	return arguments, nil
+}
+
+func paneCreateNamesFolder(arguments json.RawMessage) bool {
+	var args struct {
+		CWD string `json:"cwd"`
+	}
+	return json.Unmarshal(arguments, &args) == nil && args.CWD != ""
 }
 
 func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
@@ -96,9 +121,12 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	var contextKey string
 	switch args.Kind {
 	case "terminal":
-		cwd, ok := terminalCWD(h, panes, panes[sourceIndex])
-		if !ok {
-			return nil, sessionRefusal("cwd_unavailable")
+		cwd := args.CWD
+		if cwd == "" {
+			var ok bool
+			if cwd, ok = terminalCWD(h, panes, panes[sourceIndex]); !ok {
+				return nil, sessionRefusal("cwd_unavailable")
+			}
 		}
 		contextKey, paneContext = "terminalContext", terminalPaneContext(cwd)
 	case "filePreview":
@@ -268,8 +296,11 @@ func (a *paneCreateArguments) check() error {
 	if err := a.checkPlacement(); err != nil {
 		return err
 	}
-	if a.Browser != nil && a.Kind != "browser" {
+	if a.Browser != nil && a.Kind != "browser" || a.CWD != "" && a.Kind != "terminal" {
 		return sessionRefusal("invalid_request")
+	}
+	if a.CWD != "" && !validLocalPath(a.CWD) {
+		return sessionRefusal("invalid_location")
 	}
 	switch a.Kind {
 	case "terminal":

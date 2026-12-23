@@ -27,12 +27,21 @@ extension GhosttyTerminalRuntimeAdapter {
       (handle.view as? IbudoGhosttyTerminalView)?.retrySurfaceCreationFromAdapter()
       return
     }
-    // The local server keeps the screen and scrollback, so a long-hidden surface is freed and
-    // rebuilt from the server's snapshot on reveal, like a hidden tab at launch.
+    scheduleHiddenSurfaceRelease(handle, for: paneContentID)
+  }
+
+  /// The local server keeps the screen and scrollback, so a long-hidden surface is freed and
+  /// rebuilt from the server's snapshot on reveal, like a hidden tab at launch.
+  private func scheduleHiddenSurfaceRelease(
+    _ handle: GhosttyTerminalHandle, for paneContentID: PaneContentID
+  ) {
     let workItem = DispatchWorkItem { [weak self, weak handle] in
       MainActor.assumeIsolated {
         guard let self, let handle, handle.isLive, self.handles[paneContentID] === handle else { return }
         handle.hiddenSurfaceReleaseWorkItem = nil
+        guard !self.keepsHiddenSurface(paneContentID) else {
+          return self.scheduleHiddenSurfaceRelease(handle, for: paneContentID)
+        }
         handle.view.releaseSurface()
       }
     }

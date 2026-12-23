@@ -397,6 +397,13 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     func record(_ location: FilePreviewLocation) { lock.withLock { locations.append(location) } }
   }
 
+  @MainActor
+  private final class PreviewRefresher {
+    var store: FilePreviewRuntimeStore?
+    private(set) var refreshed: Bool?
+    func refresh() async { refreshed = await store?.refresh(paneID: "preview-1") }
+  }
+
   private struct LinkedImageReads {
     var paths: [String] = []
     var roots: [String] = []
@@ -569,6 +576,33 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     XCTAssertEqual(
       log.entries,
       [.local(markdown), .local(try LocalFileLocation(path: "/project/a.png", rootPath: "/project"))])
+  }
+
+  /// The view asks for each image only once, so one dropped by a refresh would stay missing.
+  func testStoreKeepsALinkedImageThatLoadsWhileThePreviewRefreshes() async throws {
+    let markdown = try LocalFileLocation(path: "/project/docs/readme.md", rootPath: "/project")
+    let imageFile = temporaryCacheRoot().appendingPathComponent("a.png")
+    try FileManager.default.createDirectory(
+      at: imageFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Self.pngData.write(to: imageFile)
+    let refresher = PreviewRefresher()
+    let store = await storeWithPreview(location: .local(markdown)) { request in
+      let isMarkdown = request.identity.location == .local(markdown)
+      if !isMarkdown { await refresher.refresh() }
+      return FilePreviewRuntimeLoadResult(
+        request: request, resolution: isMarkdown ? .text(.complete) : .image(.png),
+        metadata: FilePreviewPersistedMetadata(displayName: "x", detectedType: .text),
+        content: isMarkdown
+          ? .text(LocalFilePreviewTextContent(text: "![a](../a.png)", totalByteCount: 14))
+          : .image(.init(url: imageFile, kind: .png)))
+    }
+    refresher.store = store
+
+    let image = await store.loadLinkedImage(
+      path: "/project/a.png", paneID: "preview-1", allowsViewerPaths: false)
+
+    XCTAssertEqual(refresher.refreshed, true)
+    XCTAssertEqual(image?.size, NSSize(width: 3, height: 2))
   }
 
   func testStoreOnlyReadsImageExtensionsSoNothingLargerThanTheImageLimitStreams() async throws {

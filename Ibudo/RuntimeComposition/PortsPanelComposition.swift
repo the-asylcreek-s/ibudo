@@ -8,22 +8,29 @@ import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
 extension PortScanTarget {
+  /// Nil when `paneID` is not an SSH pane in `store`.
+  @MainActor
+  init?(paneID: PaneContentID, in store: WorkspaceTabStore, registry: TerminalRuntimeRegistry) {
+    guard
+      let context = store.tabs.lazy.flatMap(\.paneContents)
+        .first(where: { $0.id == paneID && $0.kind == .sshTerminal })?.sshTerminalContext
+    else { return nil }
+    let capability = registry.sshRemoteCapabilitySnapshot(for: paneID)
+    self.init(
+      paneID: paneID, hostName: context.resolvedDisplayLabel, resource: context.serverResource,
+      connected: context.connection?.state == .connected,
+      sessionID: capability?.state == .ready ? capability?.sessionID : nil)
+  }
+
   /// The panel follows the terminal used last: an SSH pane lists its host, anything else the
   /// owning server.
   @MainActor
   static func lastUsed(in store: WorkspaceTabStore, registry: TerminalRuntimeRegistry)
     -> PortScanTarget?
   {
-    guard let tab = store.selectedTab,
-      let paneID = tab.focusState.lastFocusedTerminalLikePaneContentID,
-      let context = tab.paneContents.first(where: { $0.id == paneID && $0.kind == .sshTerminal })?
-        .sshTerminalContext
-    else { return nil }
-    let capability = registry.sshRemoteCapabilitySnapshot(for: paneID)
-    return PortScanTarget(
-      paneID: paneID, hostName: context.resolvedDisplayLabel, resource: context.serverResource,
-      connected: context.connection?.state == .connected,
-      sessionID: capability?.state == .ready ? capability?.sessionID : nil)
+    store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID.flatMap {
+      PortScanTarget(paneID: $0, in: store, registry: registry)
+    }
   }
 
   /// Whether the pane the list came from is still there, connected, on the same connection. The
@@ -44,8 +51,13 @@ extension IbudoRuntime {
     PortsPanelController(
       scan: { [weak self] in
         guard let self else { return LocalPortSnapshot(status: .unavailable) }
-        return await localPortScanner.scan(
-          .lastUsed(in: selectedWorkspaceTabStore, registry: terminalRuntimeRegistry))
+        let target = PortScanTarget.lastUsed(
+          in: selectedWorkspaceTabStore, registry: terminalRuntimeRegistry)
+        let snapshot = await localPortScanner.scan(target)
+        if let target {
+          loopbackRelay.learnPorts(from: snapshot, sshPaneID: target.paneID.rawValue)
+        }
+        return snapshot
       },
       copyURL: { [weak self] in self?.browserPasteboardCopyResult($0) ?? false },
       openURL: { [weak self] url in

@@ -76,6 +76,9 @@ extension BuiltInActions {
         title: "New Terminal Pane",
         category: .terminal,
         context: .workspaceTab,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "cwd": ActionPayloadField(.string, required: false)
+        ]),
         sideEffects: [.mutatesSession],
         availability: actions.newTerminalAvailability,
         asyncHandler: actions.newTerminalAsync,

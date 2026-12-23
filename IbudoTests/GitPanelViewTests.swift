@@ -76,6 +76,19 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertEqual(model.row(path: "conflict.swift")?.actionIDs, [])
   }
 
+  func testRepositoriesFoundThroughASymlinkedFolderCanBeChosen() {
+    // Git reports repositories by their real paths, so none starts with the folder's own path.
+    let repository = GitRepositoryID(root: fixtureRepoRoot)
+    let other = GitRepositoryID(root: "/real/beta")
+    for (candidates, offersChoice) in [([repository, other], true), ([repository], false)] {
+      let model = GitPanelModel(
+        state: .resolved(context(snapshot: snapshot())),
+        transient: GitPanelTransientState(
+          repositoryCandidates: candidates, repositoryDiscoveryPath: "/link"))
+      XCTAssertEqual(model.repositoryPicker.isEnabled, offersChoice)
+    }
+  }
+
   func testIgnoredFilesAreExcludedFromVisualBuckets() throws {
     let model = GitPanelModel(
       state: .resolved(

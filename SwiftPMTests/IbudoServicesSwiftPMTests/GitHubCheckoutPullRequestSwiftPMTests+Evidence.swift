@@ -176,6 +176,41 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     #expect(await runner.requests.allSatisfy { $0.environmentSnapshot?["HOME"] == "/test-home" })
   }
 
+  @Test(arguments: [true, false])
+  func aCheckoutGitRefusesForAnotherWorktreeNamesIt(localBranchIsStale: Bool) async throws {
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let runner = RecordingNativeCheckoutRunner(
+      [.failure(exitCode: 128, stderr: "fatal: 'x' is already used by worktree at '/trees/review'")],
+      existingOID: localBranchIsStale
+        ? String(repeating: "f", count: 40) : fixture.headOID.rawValue,
+      worktree: " |/trees/review\n")
+    let service = try await checkoutService(runner: runner, context: context)
+    let authorization = try await service.prepare(context)
+
+    #expect(
+      await service.checkout(authorization, operationID: "other-worktree")
+        == .otherWorktree(
+          message:
+            "\(context.presentation.headRefName) is checked out in another worktree: review."))
+  }
+
+  /// Git lists a bare repository as the worktree of its HEAD branch.
+  @Test(arguments: [true, false])
+  func aBareRepositoryIsNotTheReasonForARefusal(checkoutSucceeds: Bool) async throws {
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let runner = RecordingNativeCheckoutRunner(
+      [checkoutSucceeds ? .success() : .failure(exitCode: 1, stderr: "error: local changes")],
+      existingOID: fixture.headOID.rawValue, worktree: " |/trees/repo.git\n")
+    let service = try await checkoutService(runner: runner, context: context)
+    let authorization = try await service.prepare(context)
+
+    #expect(
+      await service.checkout(authorization, operationID: "bare")
+        == (checkoutSucceeds ? .succeeded : .commandFailed))
+  }
+
   private func checkoutContext(
     fixture: GitHubMutationFixture, root: String, dirty: Bool
   ) throws -> GitHubCheckoutLiveContext {

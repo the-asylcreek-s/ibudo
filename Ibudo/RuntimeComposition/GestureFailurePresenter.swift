@@ -72,7 +72,10 @@ final class GestureFailurePresenter {
 
   private static let fallback = "The action could not be completed."
 
-  private static func report(_ code: String, _ sentence: String) {
+  static let folderMissing =
+    "That folder no longer exists. If it was a worktree, run git worktree prune."
+
+  static func report(_ code: String, _ sentence: String) {
     guard !isSuppressed, !Task.isCancelled else { return }
     switch code {
     case "cancelled", "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
@@ -104,6 +107,8 @@ final class GestureFailurePresenter {
       "Enter a valid title or name."
     case "cwd_unavailable", "invalid_location":
       "The folder or file location is unavailable."
+    case "folder_missing":
+      folderMissing
     case "link_not_a_file", "link_not_found", "link_is_directory", "link_not_regular",
       "link_loop", "link_unresolvable", "link_unresolved", "link_timeout":
       "The link could not be opened as a file."

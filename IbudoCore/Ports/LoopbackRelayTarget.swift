@@ -2,7 +2,8 @@ import Foundation
 
 /// Where a relay connection ends up (the owner Mac or an SSH pane's host).
 public enum RelayTarget: Hashable, Sendable {
-  /// Every accepted spelling shares one case value with the host `localhost`.
+  /// `127.0.0.1` and `::1` keep their host, because two servers can share a port across them. The
+  /// wildcards become `localhost`.
   case loopback(host: String, port: UInt16)
   case ssh(paneID: String, host: String, port: UInt16)
 
@@ -18,11 +19,12 @@ public enum RelayTarget: Hashable, Sendable {
     guard let value = components.port ?? defaultPort, let port = UInt16(exactly: value), port > 0
     else { return nil }
     guard ["localhost", "::1", "127.0.0.1", "0.0.0.0", "::"].contains(host) else { return nil }
+    if host != "127.0.0.1", host != "::1" { host = "localhost" }
     if let sshPaneID {
       guard !sshPaneID.isEmpty else { return nil }
-      self = .ssh(paneID: sshPaneID, host: "localhost", port: port)
+      self = .ssh(paneID: sshPaneID, host: host, port: port)
     } else {
-      self = .loopback(host: "localhost", port: port)
+      self = .loopback(host: host, port: port)
     }
   }
 
@@ -30,6 +32,25 @@ public enum RelayTarget: Hashable, Sendable {
     switch self {
     case .loopback(_, let port), .ssh(_, _, let port): port
     }
+  }
+
+  public var host: String {
+    switch self {
+    case .loopback(let host, _), .ssh(_, let host, _): host
+    }
+  }
+
+  /// The same port under another loopback host.
+  public func on(host: String) -> RelayTarget {
+    switch self {
+    case .loopback(_, let port): .loopback(host: host, port: port)
+    case .ssh(let paneID, _, let port): .ssh(paneID: paneID, host: host, port: port)
+    }
+  }
+
+  public var sshPaneID: String? {
+    guard case .ssh(let paneID, _, _) = self else { return nil }
+    return paneID
   }
 
   public var relayRequest: [String: Any] {
@@ -68,15 +89,6 @@ extension URL {
     if let host = components.host, ["::1", "[::1]", "::", "[::]", "0.0.0.0"].contains(host) {
       components.host = "localhost"
     }
-    return components.url
-  }
-
-  /// The same URL with only the port replaced.
-  public func replacingPort(_ port: UInt16) -> URL? {
-    guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else {
-      return nil
-    }
-    components.port = Int(port)
     return components.url
   }
 }

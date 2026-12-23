@@ -12,6 +12,41 @@ public enum LocalPortURLPolicy {
     return URL(string: "http://\(host.value):\(listener.port)")
   }
 
+  /// Databases and brokers: a page cannot speak their protocols, and a forward could point a local
+  /// tool or test run at the remote one.
+  private static let unforwardedPorts: Set<Int> = [3306, 5432, 5672, 6379, 11211, 27017]
+  /// Apple services that run on both Macs, and Ibudo itself, which would forward its own forwards.
+  private static let unforwardedCommands: Set<String> = [
+    "AirPlay Receiver", "ControlCenter", "rapportd", "Ibudo", "IbudoDebug",
+  ]
+
+  /// The listed ports a page on that host may call. Ports below 1024 cannot be bound here.
+  public static func pageForwards(
+    for listeners: [LocalPortListener], sshPaneID: String?
+  ) -> [RelayTarget] {
+    listeners.compactMap { listener in
+      guard listener.port >= 1024, !unforwardedPorts.contains(listener.port),
+        !unforwardedCommands.contains(listener.command ?? ""), let url = url(for: listener)
+      else { return nil }
+      return RelayTarget(url: url, sshPaneID: sshPaneID)
+    }
+  }
+
+  /// Ports where one server answers `127.0.0.1` and another answers `::1`. Docker's proxies for one
+  /// port, one per address family, count as one server.
+  public static func splitPorts(in listeners: [LocalPortListener]) -> Set<UInt16> {
+    let isProxy = { (listener: LocalPortListener) in listener.command == "docker-proxy" }
+    let proxies = Dictionary(grouping: listeners.filter(isProxy), by: \.port).map {
+      LocalPortListener(port: $0.key, endpoints: $0.value.flatMap(\.endpoints))
+    }
+    var hosts: [UInt16: Set<String>] = [:]
+    for listener in listeners.filter({ !isProxy($0) }) + proxies {
+      guard let target = url(for: listener).flatMap({ RelayTarget(url: $0) }) else { continue }
+      hosts[target.port, default: []].insert(target.host)
+    }
+    return Set(hosts.filter { $0.value.count > 1 }.keys)
+  }
+
   private static func host(_ endpoint: LocalPortEndpoint) -> (value: String, priority: Int)? {
     let address = endpoint.address
     if address == "*", endpoint.ipv6 == true { return ("[::1]", 1) }

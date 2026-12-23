@@ -53,7 +53,14 @@ func TestWatchClassifierRoles(t *testing.T) {
 		{"merge head", ordinary, "/r/.git/MERGE_HEAD", roleIgnored},
 		{"rebase", ordinary, "/r/.git/rebase-merge/done", roleIgnored},
 		{"hook", ordinary, "/r/.git/hooks/pre-commit", roleIgnored},
-		{"other worktree", ordinary, "/r/.git/worktrees/w/HEAD", roleIgnored},
+		{"other worktree head", ordinary, "/r/.git/worktrees/w/HEAD", roleConfig},
+		{"other worktree head lock", ordinary, "/r/.git/worktrees/w/HEAD.lock", roleIgnored},
+		{"other worktree moves", ordinary, "/r/.git/worktrees/w/gitdir", roleConfig},
+		{"worktree added or removed", ordinary, "/r/.git/worktrees/w", roleConfig},
+		{"first or last worktree", ordinary, "/r/.git/worktrees", roleConfig},
+		{"other worktree index", ordinary, "/r/.git/worktrees/w/index", roleIgnored},
+		{"other worktree log", ordinary, "/r/.git/worktrees/w/logs/HEAD", roleIgnored},
+		{"other worktree orig head", ordinary, "/r/.git/worktrees/w/ORIG_HEAD", roleIgnored},
 		{"working tree", ordinary, "/r/src/main.go", roleWorkingTree},
 		{"working tree lock file", ordinary, "/r/build.lock", roleWorkingTree},
 		{"working tree root", ordinary, "/r", roleWorkingTree},
@@ -68,7 +75,9 @@ func TestWatchClassifierRoles(t *testing.T) {
 		{"linked orig head", linked, "/r/.git/worktrees/w/ORIG_HEAD", roleIgnored},
 		{"linked shared branch", linked, "/r/.git/refs/heads/main", roleRefs},
 		{"linked shared config", linked, "/r/.git/config", roleConfig},
-		{"main worktree head is not ours", linked, "/r/.git/HEAD", roleIgnored},
+		{"main worktree head", linked, "/r/.git/HEAD", roleConfig},
+		{"sibling worktree head", linked, "/r/.git/worktrees/x/HEAD", roleConfig},
+		{"sibling worktree index", linked, "/r/.git/worktrees/x/index", roleIgnored},
 		{"main worktree index is not ours", linked, "/r/.git/index", roleIgnored},
 		{"linked working tree", linked, "/w/src/main.go", roleWorkingTree},
 	}
@@ -271,5 +280,48 @@ func TestHostGitWatchRolesFromRealGit(t *testing.T) {
 				t.Fatalf("%s woke the watch: %v", tc.unwanted, seen)
 			}
 		})
+	}
+}
+
+// git switch, worktree add --detach and worktree remove here write no ref, so only the other
+// checkout's own files can tell this one to reload its branches.
+func TestHostGitWatchReportsOtherCheckoutsFromRealGit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		watchesLinked bool
+		act           func(t *testing.T, main, linked string)
+	}{
+		{"main switches", true, func(t *testing.T, main, _ string) { runGit(t, main, "switch", "spare") }},
+		{"linked switches", false, func(t *testing.T, _, linked string) { runGit(t, linked, "switch", "spare") }},
+		{"worktree added", false, func(t *testing.T, main, linked string) {
+			runGit(t, main, "worktree", "add", "--detach", linked+"-second")
+		}},
+		{"worktree removed", false, func(t *testing.T, main, linked string) { runGit(t, main, "worktree", "remove", linked) }},
+	} {
+		for _, scope := range []string{watchScopeAll, watchScopeMetadata} {
+			t.Run(tc.name+" "+scope, func(t *testing.T) {
+				t.Parallel()
+				g, repo := gitFixture(t)
+				runGit(t, repo.Root, "commit", "--allow-empty", "-m", "initial")
+				runGit(t, repo.Root, "branch", "spare")
+				linked := filepath.Join(t.TempDir(), "linked")
+				runGit(t, repo.Root, "worktree", "add", "-b", "linked", linked)
+				watched := repo
+				if tc.watchesLinked {
+					watched = bindRepository(t, g, linked)
+				}
+				request := Request{Repository: watched.Token, Root: watched.Root, Scope: scope}
+				baseline, code := g.watch(t.Context(), request)
+				if code != "" {
+					t.Fatal(code)
+				}
+				request.After = baseline.(hostGitWatchResult).After
+				tc.act(t, repo.Root, linked)
+				if seen := pollUntil(t, g, request, "config"); seen["head"] {
+					t.Fatalf("another checkout is not this one's head: %v", seen)
+				}
+			})
+		}
 	}
 }

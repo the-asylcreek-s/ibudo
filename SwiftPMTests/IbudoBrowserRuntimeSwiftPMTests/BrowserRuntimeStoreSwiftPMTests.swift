@@ -312,6 +312,66 @@ struct BrowserRuntimeStoreSwiftPMTests {
   }
 
   @Test
+  func thePortNoticeNamesOnlyTakenPortsThatTheLoopbackPageCalls() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var published: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      contextDidUpdate: { published.append($1) })
+    let url = try #require(URL(string: "http://localhost:3000/"))
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: PaneContentID("browser-pane"),
+          context: BrowserPaneContext(currentURL: url, sshPaneID: "ssh"))
+      ).handle)
+    let webView = try #require(factory.createdWebViews.first)
+    func emit(_ url: URL, committed: Bool = true) {
+      webView.emitMetadata(
+        url: url, title: "App", isLoading: false, estimatedProgress: 1,
+        canGoBack: false, canGoForward: false, committed: committed,
+        generation: handle.navigationGeneration)
+    }
+    func one(_ port: UInt16) -> String {
+      "Port \(port) is in use on this Mac, so this page's calls to it don't reach its own host."
+    }
+    let both =
+      "Ports 8103, 8110 are in use on this Mac, so this page's calls to them don't reach its own host."
+    emit(url)
+
+    // Taken but not called, and called but not taken.
+    store.setTakenPorts([8103], sshPaneID: "ssh")
+    webView.portCallHandler?(8110)
+    #expect(published.last?.portNotice == nil)
+
+    // Taken, then called.
+    webView.portCallHandler?(8103)
+    #expect(published.last?.portNotice == one(8103))
+
+    // Called, then taken. Another route's ports are not this page's.
+    store.setTakenPorts([8110, 8103], sshPaneID: "ssh")
+    store.setTakenPorts([], sshPaneID: nil)
+    #expect(published.last?.portNotice == both)
+
+    // The page changes its own address, which is no new document.
+    emit(url.appending(path: "same"), committed: false)
+    #expect(published.last?.portNotice == both)
+    let saved = try JSONEncoder().encode(try #require(published.last))
+    #expect(!String(decoding: saved, as: UTF8.self).contains("in use"))
+
+    emit(url.appending(path: "next"))
+    #expect(published.last?.portNotice == nil)
+    webView.portCallHandler?(8110)
+    #expect(published.last?.portNotice == one(8110))
+
+    emit(try #require(URL(string: "https://example.com/")))
+    webView.portCallHandler?(8103)
+    #expect(published.last?.portNotice == nil)
+    #expect(store.openLoopbackRoutes.isEmpty)
+  }
+
+  @Test
   func aPageThatCannotBeRelayedIsNotLoaded() throws {
     let factory = FakeBrowserWebViewFactory()
     var published: [BrowserPaneContext] = []
@@ -807,6 +867,7 @@ private final class FakeBrowserWebView: BrowserWebView {
   let hostView = NSView()
   var metadataHandler: BrowserRuntimeMetadataHandler?
   var lifecycleHandler: BrowserRuntimeLifecycleHandler?
+  var portCallHandler: BrowserPortCallHandler?
   var navigationGeneration = 0
   var liveNavigationState = BrowserWebViewNavigationState()
   private(set) var loadedURLs: [URL] = []

@@ -13,18 +13,19 @@ extension ServerSessionCommands {
     let workspaceTabID: String
     let sourcePaneID: String
     let placement: PaneCreatePlacement
+    let cwd: String?
     let kind = "terminal"
   }
 
-  /// Asks the server for a new terminal next to `sourcePaneID`. The server picks its folder.
-  /// Returns the new pane's id.
+  /// Asks the server for a new terminal next to `sourcePaneID`, in `cwd` or else the folder the
+  /// server picks. Returns the new pane's id.
   public func createPane(
-    tabID: String, sourcePaneID: String, placement: PaneCreatePlacement
+    tabID: String, sourcePaneID: String, placement: PaneCreatePlacement, cwd: String? = nil
   ) async throws -> String {
     let reply = try await command(
       "pane.create",
       arguments: TerminalArguments(
-        workspaceTabID: tabID, sourcePaneID: sourcePaneID, placement: placement))
+        workspaceTabID: tabID, sourcePaneID: sourcePaneID, placement: placement, cwd: cwd))
     let pane = try reply.createdPane()
     guard !pane.reused else { throw ServerServiceError.invalidResponse }
     return pane.paneID

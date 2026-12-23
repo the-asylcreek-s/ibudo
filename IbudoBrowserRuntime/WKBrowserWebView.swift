@@ -16,6 +16,7 @@ public final class WKBrowserWebViewFactory: BrowserWebViewFactory {
 final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WKUIDelegate {
   var metadataHandler: BrowserRuntimeMetadataHandler?
   var lifecycleHandler: BrowserRuntimeLifecycleHandler?
+  var portCallHandler: BrowserPortCallHandler?
   var navigationGeneration = 0
   private let runtimeConfiguration: BrowserWebViewConfiguration
   private let externalNavigationPolicy: BrowserExternalNavigationPolicy
@@ -52,8 +53,18 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     let webConfiguration = WKWebViewConfiguration()
     webConfiguration.websiteDataStore = configuration.dataStore.websiteDataStore
     webConfiguration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    for (source, world) in [
+      (BrowserPortCalls.relayScript, BrowserPortCalls.world), (BrowserPortCalls.script, .page),
+    ] {
+      webConfiguration.userContentController.addUserScript(
+        WKUserScript(
+          source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
+    }
     webView = FocusManagedWKWebView(frame: .zero, configuration: webConfiguration)
     super.init()
+    webView.configuration.userContentController.add(
+      BrowserPortCalls { [weak self] port in self?.portCallHandler?(port) },
+      contentWorld: BrowserPortCalls.world, name: BrowserPortCalls.name)
     webView.navigationDelegate = self
     webView.uiDelegate = self
     observations = [
@@ -160,6 +171,9 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     webView.uiDelegate = nil
     metadataHandler = nil
     lifecycleHandler = nil
+    portCallHandler = nil
+    webView.configuration.userContentController.removeScriptMessageHandler(
+      forName: BrowserPortCalls.name, contentWorld: BrowserPortCalls.world)
   }
 
   func webView(
@@ -286,12 +300,26 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     url: URL, type: WKNavigationType, navigation: WKNavigation?
   ) -> Bool {
     // On macOS 26, match the requested URL and action type once before provisional start.
-    guard let initialBrowserAction, initialBrowserAction.url == url,
+    guard let initialBrowserAction,
+      Self.webKitSpelling(initialBrowserAction.url) == Self.webKitSpelling(url),
       initialBrowserAction.type == type,
       navigation == nil || navigation === activeNavigation
     else { return false }
     self.initialBrowserAction = nil
     return true
+  }
+
+  /// WebKit reports a web address back with a lowercase scheme and host, no default port and at
+  /// least "/" as its path.
+  private static func webKitSpelling(_ url: URL) -> URL? {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: true),
+      let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme)
+    else { return url }
+    components.scheme = scheme
+    components.encodedHost = components.encodedHost?.lowercased()
+    if components.port == (scheme == "https" ? 443 : 80) { components.port = nil }
+    if components.percentEncodedPath.isEmpty { components.percentEncodedPath = "/" }
+    return components.url
   }
 
   private func mainFrameNavigation(for action: WKNavigationAction) -> WKNavigation? {
@@ -500,6 +528,58 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
         phase: phase
       )
     )
+  }
+}
+
+/// Reports the ports a page on `localhost` calls on `localhost`, once per port and document. It
+/// watches the calls and changes none of them. Calls made by workers are not seen.
+private final class BrowserPortCalls: NSObject, WKScriptMessageHandler {
+  static let name = "ports"
+  /// The handler stays out of the page's own world: it would add `window.webkit` there, which pages
+  /// take for a sign that a native app wraps them.
+  static let world = WKContentWorld.world(name: "ibudo-ports")
+  static let relayScript = """
+    addEventListener('ibudo-port', e => webkit.messageHandlers.\(name).postMessage(e.detail));
+    """
+  static let script = """
+    (() => {
+      const loopback = /^(localhost|127\\.0\\.0\\.1|\\[::1\\])$/;
+      if (!loopback.test(location.hostname)) return;
+      const seen = new Set();
+      const post = detail => dispatchEvent(new CustomEvent('ibudo-port', { detail }));
+      const defaults = { 'http:': 80, 'ws:': 80, 'https:': 443, 'wss:': 443 };
+      const note = a => { try {
+        const u = new URL(a instanceof Request ? a.url : a, document.baseURI);
+        const fallback = defaults[u.protocol];
+        if (!fallback || !loopback.test(u.hostname)) return;
+        const port = Number(u.port || fallback);
+        if (seen.has(port)) return;
+        seen.add(port); post(port); } catch {} };
+      // A page restored by Back keeps `seen`, but its calls were forgotten when it committed.
+      addEventListener('pageshow', e => e.persisted && seen.forEach(p => post(p)));
+      const wrap = (o, k, i) => { const f = o[k];
+        o[k] = function () { note(arguments[i]); return f.apply(this, arguments); }; };
+      wrap(window, 'fetch', 0); wrap(XMLHttpRequest.prototype, 'open', 1);
+      for (const k of ['WebSocket', 'EventSource']) {
+        window[k] = new Proxy(window[k], {
+          construct(t, a, n) { note(a[0]); return Reflect.construct(t, a, n); } });
+        window[k].prototype.constructor = window[k];
+      }
+      new PerformanceObserver(l => l.getEntries().forEach(e => note(e.name)))
+        .observe({ type: 'resource', buffered: true });
+    })()
+    """
+
+  private let report: @MainActor (UInt16) -> Void
+
+  init(report: @escaping @MainActor (UInt16) -> Void) {
+    self.report = report
+  }
+
+  func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+    // The page can post anything.
+    guard let port = (message.body as? Double).flatMap(UInt16.init(exactly:)) else { return }
+    report(port)
   }
 }
 

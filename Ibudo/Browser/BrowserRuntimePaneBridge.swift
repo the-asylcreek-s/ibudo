@@ -129,6 +129,7 @@ struct BrowserRuntimePaneBridge: View {
               : BrowserPaneChrome.error
           )
           .lineLimit(1)
+          .help(statusMessage)
           .padding(.horizontal, 10)
           .padding(.bottom, 7)
       }
@@ -587,6 +588,8 @@ final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputResponder {
   var onWindowChanged: () -> Void
   var claimPaneFocus: () -> Void
   var attemptPendingFocus: () -> BrowserWebViewFocusOutcome?
+  private static let containers = NSHashTable<BrowserNativeContainerView>.weakObjects()
+  /// The page this copy of the pane shows. While two copies are on screen, only one holds it.
   private var hostedView: NSView?
   private var hostedConstraints: [NSLayoutConstraint] = []
   private var lastClaimedMouseDownEventNumber: Int?
@@ -601,6 +604,7 @@ final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputResponder {
     self.claimPaneFocus = claimPaneFocus
     self.attemptPendingFocus = attemptPendingFocus
     super.init(frame: .zero)
+    Self.containers.add(self)
     host(hostView)
   }
 
@@ -621,19 +625,24 @@ final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputResponder {
     super.viewDidMoveToWindow()
     onWindowChanged()
     guard window != nil else {
+      if let hostedView, hostedView.superview === self { giveBack(hostedView) }
       return
     }
+    host(hostedView, enteringWindow: true)
     _ = attemptPendingFocus()
   }
 
-  func host(_ view: NSView?) {
+  /// SwiftUI can update the outgoing copy of a pane after its replacement is on screen, or mount a
+  /// copy for a moment. Only a copy entering the window takes the page from one already there.
+  func host(_ view: NSView?, enteringWindow: Bool = false) {
     guard hostedView !== view || view?.superview !== self else {
       return
     }
 
-    if hostedView?.superview === self {
+    if let hostedView, hostedView !== view, hostedView.superview === self {
       NSLayoutConstraint.deactivate(hostedConstraints)
-      hostedView?.removeFromSuperview()
+      hostedView.removeFromSuperview()
+      giveBack(hostedView)
     }
     hostedConstraints = []
     hostedView = view
@@ -642,7 +651,8 @@ final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputResponder {
       return
     }
 
-    if let currentParent = view.superview, currentParent !== self {
+    if let owner = view.superview, owner !== self {
+      if !enteringWindow, owner is BrowserNativeContainerView, owner.window != nil { return }
       view.removeFromSuperview()
     }
 
@@ -658,6 +668,13 @@ final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputResponder {
     ]
     NSLayoutConstraint.activate(hostedConstraints)
     _ = attemptPendingFocus()
+  }
+
+  /// Another copy of the pane may still be on screen, waiting for the page this one held.
+  private func giveBack(_ view: NSView) {
+    Self.containers.allObjects.first {
+      $0 !== self && $0.window != nil && $0.hostedView === view
+    }?.host(view, enteringWindow: true)
   }
 
   private func claimPaneFocusForCurrentMouseDown() {

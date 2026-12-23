@@ -47,7 +47,6 @@ public struct GitBranchRootSearchSource: Sendable {
   /// Why a row's primary action is unavailable.
   private enum UnavailableReason {
     case current
-    case otherWorktree(path: String)
     case onCurrentBranch(name: String)
     case nameTaken
   }
@@ -64,7 +63,8 @@ public struct GitBranchRootSearchSource: Sendable {
       id: "git-branch:\(branch.fullRefName)",
       kind: .gitBranch,
       title: branch.remoteQualifiedDisplayName,
-      subtitle: reason.map { subtitle($0, for: branch) } ?? subtitle(branch),
+      subtitle: reason.map { subtitle($0, for: branch) }
+        ?? resolved.flatMap { worktreeSubtitle($0.policy, index: $0.index) } ?? subtitle(branch),
       category: ActionCategory.git.rawValue,
       typeLabel: RootSearchResultKind.gitBranch.typeLabel,
       actionID: nil,
@@ -84,6 +84,15 @@ public struct GitBranchRootSearchSource: Sendable {
         "git-branch", RootSearchRow.usageScope(for: repositoryID.endpoint), repositoryID.root,
         branch.fullRefName)
     )
+  }
+
+  private func worktreeSubtitle(
+    _ policy: GitBranchRowPolicy, index: GitBranchPolicyIndex
+  ) -> String? {
+    guard case .openWorktree(let target) = policy.primary else { return nil }
+    let name = GitRepositoryPath.distinctName(
+      target.path, among: index.worktreePaths + [repositoryID.root])
+    return "Checked out in \(name)"
   }
 
   private func subtitle(_ branch: GitBranchEntry) -> String {
@@ -117,9 +126,7 @@ public struct GitBranchRootSearchSource: Sendable {
     switch policy.availability {
     case .current:
       return .current
-    case .checkedOutInOtherWorktree(let path):
-      return .otherWorktree(path: path)
-    case .available, .unavailable:
+    case .checkedOutInOtherWorktree, .available, .unavailable:
       if branch.kind == .remoteTracking,
         case .sameUpstream(let localFullRefName) = index.derivedLocalState(for: branch),
         !status.isDetached, let current = status.currentName,
@@ -135,8 +142,6 @@ public struct GitBranchRootSearchSource: Sendable {
     switch reason {
     case .current:
       relation(branch).map { "Current branch · \($0)" } ?? "Current branch"
-    case .otherWorktree(let path):
-      "Checked out in \(URL(fileURLWithPath: path).lastPathComponent)"
     case .onCurrentBranch:
       "Remote branch · current upstream"
     case .nameTaken:
@@ -147,7 +152,6 @@ public struct GitBranchRootSearchSource: Sendable {
   private func title(_ reason: UnavailableReason?) -> String {
     switch reason {
     case .current: "Current Branch"
-    case .otherWorktree: "In Another Worktree"
     case .onCurrentBranch(let name): "On \(name)"
     case .nameTaken: "Name Taken: Use ⌘K"
     case nil: "Unavailable"
@@ -158,8 +162,6 @@ public struct GitBranchRootSearchSource: Sendable {
   private func explanation(_ reason: UnavailableReason?) -> String? {
     switch reason {
     case .current: "This is the current branch."
-    case .otherWorktree(let path):
-      "Checked out in another worktree: \(URL(fileURLWithPath: path).lastPathComponent)."
     case .onCurrentBranch(let name): "The local branch \(name) is already checked out."
     case .nameTaken:
       "A local branch with this name exists. Use ⌘K → Checkout Branch As."
@@ -198,6 +200,9 @@ public struct GitBranchRootSearchSource: Sendable {
         ],
         context: context
       )
+    case .openWorktree(let target):
+      availablePrimaryAction(
+        title: "Open Terminal", request: target.openTerminalRequest, context: context)
     }
   }
 
@@ -207,9 +212,16 @@ public struct GitBranchRootSearchSource: Sendable {
     payload: [String: ActionPayload],
     context: ActionContextSnapshot
   ) -> RootSearchAction {
-    let request = ActionRequest(id: ActionID(actionID.rawValue), payload: payload)
-    return RootSearchAction(
-      title: title, actionID: request.id, payload: payload,
+    availablePrimaryAction(
+      title: title, request: ActionRequest(id: ActionID(actionID.rawValue), payload: payload),
+      context: context)
+  }
+
+  private func availablePrimaryAction(
+    title: String, request: ActionRequest, context: ActionContextSnapshot
+  ) -> RootSearchAction {
+    RootSearchAction(
+      title: title, actionID: request.id, payload: request.payload,
       availability: availability(request, context))
   }
 
@@ -345,5 +357,19 @@ public struct GitBranchRootSearchSource: Sendable {
     return RootSearchAction(
       title: title, actionID: request.id, payload: payload,
       availability: availability(request, context))
+  }
+}
+
+extension GitWorktreeTarget {
+  /// Opens a terminal pane in the folder, on the host the repository is on.
+  public var openTerminalRequest: ActionRequest {
+    switch repositoryID.endpoint {
+    case .local:
+      return ActionRequest(id: "terminal.new_pane", payload: ["cwd": .string(path)])
+    case .ssh(.profile(let profileID, _, _)):
+      return ActionRequest(
+        id: "ssh.connect_profile",
+        payload: ["profile_id": .string(profileID.uuidString), "cwd": .string(path)])
+    }
   }
 }

@@ -102,6 +102,8 @@ final class ForwardedWorkspaceGraph {
     await ImagePasteNotificationService.shared.notifyCloseFailure(
       message: message, isStillShown: isStillShown)
   }
+  static var pasteFailureForTesting: (@MainActor (String) -> Void)?
+  private var quitting = false
   private var managedSSHWorkspaceID: WorkspaceID?
   private var managedSSHResumeTask: Task<Void, Never>?
   // A tab whose surface does not exist yet realizes preview focus once the surface is made.
@@ -122,7 +124,7 @@ final class ForwardedWorkspaceGraph {
       focusRetryScheduler: BrowserFocusDispatchRetryScheduler()),
     trace: trace,
     rewriteLoadURL: { [weak self] url, sshPaneID in
-      self?.relayedURL(url, sshPaneID: sshPaneID) ?? .failed
+      self?.relayedPageURL(url, sshPaneID: sshPaneID) ?? .failed
     },
     paneSSHPaneID: { [weak self] paneID in
       self.flatMap { BrowserRuntimeComposition.sshPaneID(of: paneID, in: $0.workspaceStore) }
@@ -135,7 +137,13 @@ final class ForwardedWorkspaceGraph {
     BrowserRuntimeComposition.updateContext(
       paneID: paneID, browserContext: ownerContext(context), workspaceStore: workspaceStore,
       surfaceRegistry: surfaceRegistry, persistence: sessionPersistenceCoordinator)
+    pagePorts.pagesChanged()
   }
+  private let portScanner: any LocalPortScanning
+  private(set) lazy var pagePorts: PagePortForwarder = .init(
+    browserStore: browser.runtimeStore, workspaceStore: workspaceStore,
+    registry: terminalRuntimeRegistry, scanner: portScanner,
+    relay: { [weak self] in self?.relay }, forwardsOwnerPorts: true)
 
   private(set) lazy var browserCoordinator = BrowserRuntimeCoordinator(
     workspaceStore: workspaceStore, bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
@@ -217,7 +225,8 @@ final class ForwardedWorkspaceGraph {
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
     clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil,
-    relay: LoopbackRelay? = nil, replacing previous: ForwardedWorkspaceGraph? = nil,
+    relay: LoopbackRelay? = nil, portScanner: (any LocalPortScanning)? = nil,
+    replacing previous: ForwardedWorkspaceGraph? = nil,
     sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
     configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil,
     pasteboard: NSPasteboard = .general, serverName: String? = nil
@@ -230,6 +239,7 @@ final class ForwardedWorkspaceGraph {
     self.handshake = handshake
     self.serverConnection = serverConnection
     serviceClient = service.client
+    self.portScanner = portScanner ?? ServerPortScanner(client: service.client)
     if let relay {
       self.relay = relay
     } else if case .forwarded(let forwarded)? = serverConnection {
@@ -282,13 +292,23 @@ final class ForwardedWorkspaceGraph {
     bindForwardedPasteLoading()
     terminalRuntimeRegistry.bindForwardedPaste(
       client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
+      isDisplayed: { [weak self] in self?.isDisplayed == true },
       isCurrent: { [weak self] pane in
-        guard let self, isDisplayed, servicesAvailable,
+        guard let self, servicesAvailable,
           let tabStore = workspaceStore.workspace(containingPaneContentID: pane)?.tabStore
         else { return false }
         // Managed SSH panes paste through the owner's SSH session, so they count too.
         return tabStore.terminalPaneLocation(for: pane) != nil
           || tabStore.tabs.contains { $0.paneContents.contains { $0.id == pane && $0.kind == .sshTerminal } }
+      },
+      endsSilently: { [weak self, workspaceStore] pane in
+        // A removed server's graph can be gone by now, and its paste still reports.
+        self?.quitting == true || workspaceStore.workspace(containingPaneContentID: pane) == nil
+      },
+      onHiddenFailure: { message in
+        if let report = Self.pasteFailureForTesting { return report(message) }
+        guard !LocalTerminalServer.isRunningUnderXCTest else { return }
+        Task { await ImagePasteNotificationService.shared.notifyPasteFailure(message: message) }
       })
 
     bindTerminalLinkOpening()
@@ -630,6 +650,7 @@ final class ForwardedWorkspaceGraph {
   }
 
   func finishSavingForAppTermination() async {
+    quitting = true
     await git?.commitDiffRestoreHints()
     await sessionPersistenceCoordinator.finishSavingForAppTermination()
   }
@@ -675,17 +696,12 @@ final class ForwardedWorkspaceGraph {
   func refreshManagedSSHViewers() {
     guard let managed = terminalBootstrap.managedSSHRuntime else { return }
     let next = isDisplayed && servicesAvailable ? workspaceStore.selectedWorkspaceID : nil
+    // Ahead of the guard: an already hidden graph can still hold a viewer for a paste.
+    if next == nil { releaseHiddenSSHViewers() }
     guard next != managedSSHWorkspaceID else { return }
     managedSSHResumeTask?.cancel()
     // A workspace switch keeps earlier viewers: their hosts hide and release like terminal panes.
     // Only a graph that stops being active drops them and the observation.
-    if next == nil {
-      managed.cancelPreparations()
-      for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
-      where pane.kind == .sshTerminal && terminalRuntimeRegistry.hasLiveEntry(pane.id) {
-        terminalRuntimeRegistry.destroy(pane.id)
-      }
-    }
     managedSSHWorkspaceID = next
     guard let next else { return }
     managedSSHResumeTask = Task { [weak self] in
@@ -694,6 +710,21 @@ final class ForwardedWorkspaceGraph {
       }
       terminalBootstrap.prepareRestoredManagedSSH(in: workspaceStore.selectedTabStore)
     }
+  }
+
+  /// A viewer with a paste still running stays until it ends, while the server is reachable. The
+  /// owner's connections stay observed that long, so a dropped one still ends the paste.
+  func releaseHiddenSSHViewers() {
+    var pasting = false
+    for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
+    where pane.kind == .sshTerminal && terminalRuntimeRegistry.hasLiveEntry(pane.id) {
+      if servicesAvailable && terminalRuntimeRegistry.isImagePasteLoading(for: pane.id) {
+        pasting = true
+      } else {
+        terminalRuntimeRegistry.destroy(pane.id)
+      }
+    }
+    if !pasting { terminalBootstrap.managedSSHRuntime?.cancelPreparations() }
   }
 
   private func browserRenderer() -> (PaneContentRenderRequest) -> AnyView {

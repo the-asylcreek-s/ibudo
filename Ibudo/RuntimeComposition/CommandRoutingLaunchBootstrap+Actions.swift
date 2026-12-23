@@ -134,14 +134,14 @@ extension CommandRoutingLaunchBootstrap {
       },
       profileActions: profileActions,
       secretInsertionActions: secretInsertionActions,
-      connectProfileAsync: { profileID, revision, context in
+      connectProfileAsync: { profileID, revision, cwd, context in
         guard let runtime = foundation.runtimeReference.runtime else {
           return .unavailable(
             ActionUnavailable(
               reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
         }
         return await runtime.sshProfileConnector(refreshProfiles: inputs.ssh.refreshProfiles)
-          .connect(profileID: profileID, expectedRevision: revision, context: context)
+          .connect(profileID: profileID, expectedRevision: revision, cwd: cwd, context: context)
       }
     )
   }

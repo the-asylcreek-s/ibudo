@@ -37,6 +37,7 @@ final class TerminalAttachFixture: Sendable {
     var operations: [String] = []
     var input: [String: Data] = [:]
     var detaches = 0
+    var sizeClaims = 0
   }
   private let cues = OSAllocatedUnfairLock(initialState: Cues())
   enum PasteReply: Sendable { case acknowledge, disconnect }
@@ -52,6 +53,7 @@ final class TerminalAttachFixture: Sendable {
   }
   var operations: [String] { cues.withLock { $0.operations } }
   var detaches: Int { cues.withLock { $0.detaches } }
+  var sizeClaims: Int { cues.withLock { $0.sizeClaims } }
 
   func input(for terminalID: String) -> String {
     cues.withLock { String(decoding: $0.input[terminalID] ?? Data(), as: UTF8.self) }
@@ -141,6 +143,8 @@ final class TerminalAttachFixture: Sendable {
         if capturesInput {
           try send(Data(#"{"type":"snapshot","data":"","inputAcknowledgements":true}"#.utf8), to: fd)
         }
+      case "resize":
+        if frame["claim"] as? Bool == true { cues.withLock { $0.sizeClaims += 1 } }
       case "input":
         if let terminalID, let payload = frame["data"] as? String, let bytes = Data(base64Encoded: payload) {
           cues.withLock { $0.input[terminalID, default: Data()].append(bytes) }

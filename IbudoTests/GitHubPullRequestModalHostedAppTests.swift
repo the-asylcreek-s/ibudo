@@ -651,6 +651,28 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
         ).isSubmissionEnabled)
     }
 
+    let headElsewhere = GitHubProductionWorkflowCoordinator.mergePresentation(
+      summary: summary, authority: ordinary,
+      cleanup: .init(
+        localRepositoryID: GitRepositoryID(root: "/repo"),
+        bindingLocalHead: localHead, pullRequestLocalHead: localHead,
+        pullRequestLocalHeadIsCurrent: false, switchTargets: [:], remoteHead: nil,
+        headWorktreeName: "topic-tree"))
+    XCTAssertFalse(headElsewhere.canDeleteLocalHead)
+    XCTAssertEqual(headElsewhere.localDeletionNote, "Checked out in topic-tree")
+    XCTAssertNil(headElsewhere.switchNote)
+
+    let baseElsewhere = GitHubProductionWorkflowCoordinator.mergePresentation(
+      summary: summary, authority: ordinary,
+      cleanup: .init(
+        localRepositoryID: GitRepositoryID(root: "/repo"),
+        bindingLocalHead: localHead, pullRequestLocalHead: localHead,
+        pullRequestLocalHeadIsCurrent: true, switchTargets: ["aaa": alphabeticTarget],
+        remoteHead: nil, baseWorktreeName: "main-tree"))
+    XCTAssertTrue(baseElsewhere.canDeleteLocalHead)
+    XCTAssertNil(baseElsewhere.selectedSwitchTarget)
+    XCTAssertEqual(baseElsewhere.switchNote, "main is checked out in main-tree")
+
     let deletedFork = try mergeSummary(base: base, head: nil, oid: oid)
     let noSwitch = GitHubProductionWorkflowCoordinator.MergeCleanupContext(
       localRepositoryID: GitRepositoryID(root: "/repo"),

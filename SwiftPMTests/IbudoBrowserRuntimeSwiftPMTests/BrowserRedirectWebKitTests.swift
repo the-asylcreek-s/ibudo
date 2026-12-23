@@ -30,7 +30,7 @@ final class BrowserRedirectWebKitTests: XCTestCase {
       relayURL: { requested in
         if requested.port == Int(unreachable.port) { return .failed }
         // A relayed URL relays to itself.
-        return .relayed(requested.replacingPort(local.port)!)
+        return .relayed(requested.relayed(toLocalPort: local.port)!)
       })
     defer { fixture.adapter.detachRuntimeObservers() }
     var actions: [URL] = []
@@ -109,6 +109,53 @@ final class BrowserRedirectWebKitTests: XCTestCase {
     XCTAssertFalse(local.paths.contains("/form"))
   }
 
+  func testOnlyARealRedirectAsksAfterLoadingAnAddressWebKitRewrites() async throws {
+    let server = try LoopbackHTTPServer()
+    defer { server.stop() }
+    var confirmations: [URL] = []
+    let fixture = BrowserRedirectTestFixture(
+      externalNavigationPolicy: .init(
+        externalOpener: { _ in .declined },
+        confirmInPlaceRedirect: { url, _ in
+          confirmations.append(url)
+          return false
+        }))
+    defer { fixture.adapter.detachRuntimeObservers() }
+    let loaded = expectation(description: "page of another host")
+    fixture.finished = { loaded.fulfill() }
+    fixture.adapter.load(URL(string: "http://127.0.0.1:\(server.port)/")!)
+    await fulfillment(of: [loaded], timeout: 15)
+    fixture.finished = nil
+
+    for address in [
+      "https://destination.invalid", "HTTPS://Destination.Invalid:443/page",
+      "https://destination.invalid?query",
+    ] {
+      let decided = expectation(description: address)
+      fixture.interceptAction = { [unowned fixture] action, resolve in
+        fixture.adapter.webView(fixture.webView, decidePolicyFor: action) { _ in
+          // Decided without sending traffic off the machine.
+          resolve(.cancel)
+          decided.fulfill()
+        }
+        return true
+      }
+      fixture.adapter.load(URL(string: address)!)
+      await fulfillment(of: [decided], timeout: 15)
+    }
+    XCTAssertEqual(confirmations, [])
+
+    fixture.interceptAction = nil
+    let elsewhere = URL(string: "https://localhost:\(server.port)/")!
+    server.redirect("/", to: elsewhere.absoluteString)
+    fixture.adapter.load(URL(string: "http://127.0.0.1:\(server.port)")!)
+    let deadline = ContinuousClock.now + .seconds(15)
+    while confirmations.isEmpty, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertEqual(confirmations, [elsewhere])
+  }
+
   func testScriptedHTTPSNavigationResolvesTheOriginalPolicyOnce() async throws {
     let source = try XCTUnwrap(URL(string: "https://source.example/"))
     let destination = try XCTUnwrap(URL(string: "https://destination.example/"))
@@ -172,7 +219,7 @@ final class BrowserRedirectWebKitTests: XCTestCase {
 }
 
 /// Answers on a 127.0.0.1 port the system picks, with a page or a redirect, and records the paths.
-private final class LoopbackHTTPServer: @unchecked Sendable {
+final class LoopbackHTTPServer: @unchecked Sendable {
   private struct ListenFailed: Error {}
 
   let port: UInt16
@@ -180,6 +227,7 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
   private let lock = NSLock()
   private var recorded: [String] = []
   private var redirects: [String: String] = [:]
+  private var pages: [String: String] = [:]
 
   var paths: [String] { lock.withLock { recorded } }
 
@@ -215,6 +263,10 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
     lock.withLock { redirects[path] = location }
   }
 
+  func serve(_ path: String, _ body: String) {
+    lock.withLock { pages[path] = body }
+  }
+
   func stop() {
     source.cancel()
   }
@@ -227,14 +279,15 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
     // WebKit can open a connection it never uses.
     guard words.count > 1 else { return }
     let path = String(words[1])
-    let location = lock.withLock {
+    let (location, page) = lock.withLock {
       recorded.append(path)
-      return redirects[path]
+      return (redirects[path], pages[path])
     }
     let status = location.map { "302 Found\r\nLocation: \($0)" } ?? "200 OK"
-    let body = "<title>\(path)</title>"
+    let body = page ?? "<title>\(path)</title>"
     let response =
       "HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n"
+      + "Access-Control-Allow-Origin: *\r\n"
       + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
     _ = response.withCString { write(client, $0, response.utf8.count) }
   }

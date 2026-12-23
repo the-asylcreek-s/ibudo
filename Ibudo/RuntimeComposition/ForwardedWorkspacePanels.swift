@@ -184,11 +184,12 @@ final class ForwardedWorkspacePanels {
     let scanner = ServerPortScanner(client: client)
     return PortsPanelController(
       scan: { [weak graph] in
-        await scanner.scan(
-          graph.flatMap {
-            .lastUsed(
-              in: $0.workspaceStore.selectedTabStore, registry: $0.terminalRuntimeRegistry)
-          })
+        let target: PortScanTarget? = graph.flatMap {
+          .lastUsed(in: $0.workspaceStore.selectedTabStore, registry: $0.terminalRuntimeRegistry)
+        }
+        let snapshot = await scanner.scan(target)
+        graph?.relay?.learnPorts(from: snapshot, sshPaneID: target?.paneID.rawValue)
+        return snapshot
       },
       copyURL: copy, openURL: { NSWorkspace.shared.open($0) },
       routeURL: { [weak graph] in graph?.relayedPortURL($0, target: $1) ?? .failed })

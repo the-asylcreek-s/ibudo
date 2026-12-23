@@ -178,6 +178,9 @@ struct GitPanelModel: Equatable, Sendable {
       }
       guard let context,
         transient.repositoryCandidates.contains(identity.repositoryID) else { return nil }
+      // Several repositories only come from a parent folder. Its path may go through a symlink, which
+      // git's paths never do.
+      if transient.repositoryCandidates.count > 1 { return identity }
       let directory = GitRepositoryPath.lexicalRoot(transient.repositoryDiscoveryPath ?? context.localCWD)
       let parent = "/" + identity.repositoryID.root.split(separator: "/").dropLast().joined(separator: "/")
       return parent == directory ? identity : nil

@@ -139,6 +139,8 @@ extension IbudoRuntime {
     terminalMetadataCoordinator.retryPendingNotifications()
     refreshSSHProfilePaneProjection()
     reconcileBrowserRuntimes()
+    if !removed.isEmpty { pagePorts.panesRemoved() }
+    pagePorts.rowsChanged()
     scheduleDiffRuntimeReconcile()
     scheduleFilePreviewRuntimeReconcile()
     scheduleFileTreeRuntimeReconcile()

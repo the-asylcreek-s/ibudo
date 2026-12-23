@@ -638,10 +638,10 @@ extension CommandRoutingLaunchBootstrap {
         }
       },
       profileActions: graph.panels.profileActions(),
-      connectProfileAsync: { [weak graph] profileID, revision, context in
+      connectProfileAsync: { [weak graph] profileID, revision, cwd, context in
         guard let graph else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
         return await graph.sshProfileConnector()
-          .connect(profileID: profileID, expectedRevision: revision, context: context)
+          .connect(profileID: profileID, expectedRevision: revision, cwd: cwd, context: context)
       })
     let browserActions = makeBrowserActions(
       browser: graph.browser, workspaceStore: { store }, surfaceRegistry: graph.surfaceRegistry,

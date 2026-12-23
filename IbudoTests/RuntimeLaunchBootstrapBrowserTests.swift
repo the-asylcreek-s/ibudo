@@ -674,6 +674,7 @@ final class TestBrowserWebView: BrowserWebView {
   let testHostView = TestBrowserFocusableHostView()
   var metadataHandler: BrowserRuntimeMetadataHandler?
   var lifecycleHandler: BrowserRuntimeLifecycleHandler?
+  var portCallHandler: BrowserPortCallHandler?
   var navigationGeneration = 0
   private var navigationState = BrowserWebViewNavigationState()
   private(set) var navigationStateReadCount = 0

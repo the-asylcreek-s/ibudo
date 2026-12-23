@@ -14,6 +14,7 @@ struct ForwardedManagedPasteRoutingTests {
   private let adapter: GhosttyTerminalRuntimeAdapter
   private let board = NSPasteboard.withUniqueName()
   private let requests = RequestLog()
+  private let hidden = HiddenFailureLog()
 
   init() {
     adapter = GhosttyTerminalRuntimeAdapter(
@@ -55,7 +56,8 @@ struct ForwardedManagedPasteRoutingTests {
     registry.bindForwardedPaste(
       client: .init(transport: UnreachableTransport()),
       identity: ServerIdentity(serverID: "owner", epoch: "epoch"), methods: methods,
-      isCurrent: { _ in true })
+      isDisplayed: { true }, isCurrent: { _ in true }, endsSilently: { _ in false },
+      onHiddenFailure: { [hidden] in hidden.messages.append($0) })
   }
 
   private func paste(_ type: NSPasteboard.PasteboardType = .png) async -> Bool {
@@ -92,6 +94,23 @@ struct ForwardedManagedPasteRoutingTests {
     #expect(SSHImagePasteTransfer.failureMessage(failures.first) != nil)
   }
 
+  /// A background workspace tab's view is in no window, and a closed pane has no view at all.
+  @Test(arguments: [false, true])
+  func failureThatCannotShowOnThePaneIsReportedOnce(paneHasView: Bool) async throws {
+    defer { board.releaseGlobally() }
+    if paneHasView {
+      _ = adapter.prepare(
+        LocalTerminalLaunchRequest(
+          workspaceTabID: "tab", paneContentID: pane, paneIndex: 1, requestedCWD: "/tmp"))
+      let view = try #require(adapter.handles[pane]?.view)
+      #expect(view is IbudoGhosttyTerminalView && view.window == nil)
+    }
+    try bind()
+    #expect(await paste())
+    for _ in 0..<200 where hidden.messages.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+    #expect(hidden.messages == ["Paste requires the remote file helper to be ready."])
+  }
+
   @Test func managedPaneDoesNotNeedTheShellPasteMethods() async throws {
     defer { board.releaseGlobally() }
     try bind(methods: [])
@@ -121,6 +140,11 @@ struct ForwardedManagedPasteRoutingTests {
     #expect(await paste() == false)
     #expect(requests.methods.isEmpty)
   }
+}
+
+@MainActor
+private final class HiddenFailureLog {
+  var messages: [String] = []
 }
 
 private final class RequestLog: @unchecked Sendable {

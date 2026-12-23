@@ -62,6 +62,17 @@ public final class BrowserRuntimeStore {
     Set(handles.keys)
   }
 
+  /// The SSH pane, or nil for the server's own Mac, behind each open loopback page.
+  public var openLoopbackRoutes: Set<PaneContentID?> {
+    Set(handles.values.filter(\.showsLoopbackPage).map(\.sshPaneID))
+  }
+
+  public func setTakenPorts(_ ports: Set<UInt16>, sshPaneID: PaneContentID?) {
+    for handle in handles.values where handle.showsLoopbackPage && handle.sshPaneID == sshPaneID {
+      handle.setTakenPorts(ports)
+    }
+  }
+
   public func recordRestoreDeferred(_ request: BrowserRuntimeRequest) {
     restoredPaneContentIDs.insert(request.paneContentID)
     record(.restoreDeferred, request: request)

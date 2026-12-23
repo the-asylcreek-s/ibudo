@@ -81,6 +81,11 @@ extension GitHubProductionWorkflowCoordinator {
               "Checkout may have completed. Refresh Git and check the current branch before trying again.",
             diagnosticCode: "github_checkout_uncertain")),
         outcome: .unresolved, diagnosticCode: "github_checkout_uncertain")
+    case .otherWorktree(let message):
+      let code = "github_checkout_other_worktree"
+      // A modal shows the reason itself; other sources have nowhere to show it.
+      if Self.currentModalSubmissionID == nil { GestureFailurePresenter.report(code, message) }
+      return mutationUnavailable(reason: message, code: code)
     default:
       return mutationUnavailable(
         reason: "The pull request was not checked out.",
@@ -618,6 +623,8 @@ extension GitHubProductionWorkflowCoordinator {
         "Not available for merge queue"
       } else if cleanup.pullRequestLocalHead == nil {
         "No local branch at the pull request head"
+      } else if let worktree = cleanup.headWorktreeName {
+        "Checked out in \(worktree)"
       } else if cleanup.pullRequestLocalHeadIsCurrent && cleanup.switchTargets.isEmpty {
         "Checked out here, with no branch to switch to"
       } else {
@@ -636,6 +643,8 @@ extension GitHubProductionWorkflowCoordinator {
         && cleanup.pullRequestLocalHeadIsCurrent,
       switchTargets: switchTargets, selectedSwitchTarget: selectedSwitchTarget,
       localDeletionNote: localDeletionNote,
+      switchNote: cleanupAllowed
+        ? cleanup.baseWorktreeName.map { "\(summary.baseRefName) is checked out in \($0)" } : nil,
       pullRequestNumber: summary.id.number,
       headShortSHA: String(summary.headObjectID.rawValue.prefix(7)),
       blockers: blockers)
@@ -731,12 +740,23 @@ extension GitHubProductionWorkflowCoordinator {
     }
     let switchRemotes = Dictionary(uniqueKeysWithValues: switchRemotePairs)
     let remoteHead = Self.remoteCleanupHead(summary: summary)
+    let worktreePaths = branches.compactMap(\.checkedOutWorktreePath) + [localRepositoryID.root]
+    func otherWorktreeName(_ branch: GitBranchEntry?) -> String? {
+      guard let branch, !branch.isCurrent, let path = branch.checkedOutWorktreePath else {
+        return nil
+      }
+      return GitRepositoryPath.distinctName(path, among: worktreePaths)
+    }
+    let baseBranch = branches.first {
+      $0.kind == .local && $0.fullRefName == "refs/heads/\(summary.baseRefName)"
+    }
     return MergeCleanupContext(
       localRepositoryID: localRepositoryID, bindingLocalHead: bindingLocalHead,
       pullRequestLocalHead: pullRequestLocalHead,
       pullRequestLocalHeadIsCurrent: branch?.isCurrent == true,
       switchTargets: switchTargets, switchRemotes: switchRemotes,
-      remoteHead: remoteHead)
+      remoteHead: remoteHead, headWorktreeName: otherWorktreeName(branch),
+      baseWorktreeName: otherWorktreeName(baseBranch))
   }
 
   static func mergeSwitchRemote(

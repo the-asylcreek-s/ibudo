@@ -200,11 +200,13 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
       || pasteboard.types?.contains { $0 == .rtf || $0 == .rtfd || $0 == .html } == true
   }
 
-  func presentPasteFailure(_ message: String) {
-    guard let window, window.isVisible else { return }
+  @discardableResult
+  func presentPasteFailure(_ message: String) -> Bool {
+    guard let window, window.isVisible else { return false }
     let alert = NSAlert()
     alert.messageText = message
     alert.beginSheetModal(for: window.attachedSheet ?? window)
+    return true
   }
 
   static func isImagePasteKey(_ event: NSEvent) -> Bool {

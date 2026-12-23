@@ -5,6 +5,15 @@ import Testing
 @Suite("GitRepositoryIdentitySwiftPMTests")
 struct GitRepositoryIdentitySwiftPMTests {
   @Test
+  func sameNamedFoldersShowOnlyAsManyParentsAsTellThemApart() {
+    let paths = ["/src/a/app", "/src/b/app", "/src/a/tools", "/old/x/api", "/new/x/api"]
+    let names = paths.map { GitRepositoryPath.distinctName($0, among: paths) }
+
+    #expect(names == ["a/app", "b/app", "tools", "old/x/api", "new/x/api"])
+    #expect(GitRepositoryPath.distinctName("/a/app", among: ["/a/app", "/x/a/app"]) == "a/app")
+  }
+
+  @Test
   func endpointsSeparateSamePathsAndRoundTrip() throws {
     let first = try endpoint(address: "one.invalid")
     let second = try endpoint(address: "two.invalid")

@@ -334,6 +334,17 @@ public struct GitLocalBranchDeleteTarget: Sendable, Equatable {
   }
 }
 
+/// A folder in which the chosen branch is already checked out.
+public struct GitWorktreeTarget: Sendable, Equatable {
+  public let repositoryID: GitRepositoryID
+  public let path: String
+
+  public init(repositoryID: GitRepositoryID, path: String) {
+    self.repositoryID = repositoryID
+    self.path = path
+  }
+}
+
 public enum GitBranchRowAvailability: Sendable, Equatable {
   case current
   case available
@@ -345,10 +356,11 @@ public enum GitBranchPrimaryAction: Sendable, Equatable {
   case unavailable
   case switchLocal(GitLocalBranchTarget)
   case checkoutRemote(GitRemoteBranchCheckoutTarget)
+  case openWorktree(GitWorktreeTarget)
 
   public var actionID: GitBranchActionID? {
     switch self {
-    case .unavailable:
+    case .unavailable, .openWorktree:
       nil
     case .switchLocal:
       .switchBranch
@@ -429,7 +441,7 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
     if let path = branch.checkedOutWorktreePath {
       return Self(
         availability: .checkedOutInOtherWorktree(path: path),
-        primary: .unavailable,
+        primary: .openWorktree(GitWorktreeTarget(repositoryID: repositoryID, path: path)),
         secondaries: []
       )
     }
@@ -500,7 +512,7 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
       if let path = local.checkedOutWorktreePath {
         return Self(
           availability: .checkedOutInOtherWorktree(path: path),
-          primary: .unavailable,
+          primary: .openWorktree(GitWorktreeTarget(repositoryID: repositoryID, path: path)),
           secondaries: secondaries
         )
       }

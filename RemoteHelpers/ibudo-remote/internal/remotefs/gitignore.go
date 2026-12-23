@@ -224,16 +224,58 @@ func pathExists(path string) bool {
 }
 
 // repositoryIgnoreStack holds the rules of the work tree whose top is top: the global excludes,
-// then .git/info/exclude.
+// then the repository's info/exclude.
 func repositoryIgnoreStack(top string, global *ignoreSet) *ignoreStack {
 	stack := &ignoreStack{}
 	if global != nil {
 		stack.sets = append(stack.sets, *global)
 	}
-	if text, ok := readIgnoreFile(filepath.Join(top, ".git", "info", "exclude")); ok {
+	if text, ok := readIgnoreFile(excludeFile(top)); ok {
 		stack.sets = append(stack.sets, parseIgnoreSet(text, 0))
 	}
 	return stack
+}
+
+// excludeFile is where git reads info/exclude for the work tree whose top is top: the common git
+// directory. A linked worktree or submodule has a .git file naming its git directory, and a linked
+// worktree's git directory names the common one in commondir. A .git file that does not parse
+// leaves a path below a file, which reads as no excludes.
+func excludeFile(top string) string {
+	gitDir := filepath.Join(top, ".git")
+	if text, ok := readIgnoreFile(gitDir); ok {
+		if target, found := strings.CutPrefix(text, "gitdir: "); found {
+			gitDir = gitTarget(gitDir, top, target)
+		}
+	}
+	if text, ok := readIgnoreFile(filepath.Join(gitDir, "commondir")); ok {
+		gitDir = gitTarget(gitDir, gitDir, text)
+	}
+	return filepath.Join(gitDir, "info", "exclude")
+}
+
+// gitTarget is the path a git pointer file names, relative to base when not absolute, or fallback when
+// it names none.
+func gitTarget(fallback, base, text string) string {
+	switch target := strings.TrimRight(text, "\r\n"); {
+	case target == "":
+		return fallback
+	case filepath.IsAbs(target):
+		return target
+	default:
+		return filepath.Join(base, target)
+	}
+}
+
+// containingExcludeFile is the exclude file of the work tree directory is in, or "" outside one.
+func containingExcludeFile(directory string) string {
+	for !pathExists(filepath.Join(directory, ".git")) {
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			return ""
+		}
+		directory = parent
+	}
+	return excludeFile(directory)
 }
 
 // containingIgnoreStack is the stack for root when it sits inside a work tree, including the

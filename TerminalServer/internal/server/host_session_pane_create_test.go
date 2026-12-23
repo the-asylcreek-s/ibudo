@@ -598,3 +598,54 @@ func TestSessionPaneCreateExportFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSessionPaneCreateInAFolder(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	file := filepath.Join(folder, "file")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	arguments := func(kind, cwd string) string {
+		return fmt.Sprintf(`{"workspaceTabID":"t1","sourcePaneID":"p1","placement":"sameSlot","kind":%q,"cwd":%q}`, kind, cwd)
+	}
+
+	h := paneCreateHost(t, false)
+	pinSessionIDs(t, h, "N1")
+	if _, code := runCommand(h, "c1", "pane.create", arguments("terminal", folder)); code != "" {
+		t.Fatal(code)
+	}
+	var payload struct{ TerminalContext struct{ RequestedCWD string } }
+	if err := json.Unmarshal([]byte(paneRowByID(t, h, "N1").Payload), &payload); err != nil || payload.TerminalContext.RequestedCWD != folder {
+		t.Fatal(payload, err)
+	}
+
+	for _, tc := range []struct{ name, arguments, code string }{
+		{"missing folder", arguments("terminal", filepath.Join(folder, "gone")), "folder_missing"},
+		{"a file", arguments("terminal", file), "folder_missing"},
+		{"relative path", arguments("terminal", "work"), "invalid_location"},
+		{"another kind", arguments("browser", folder), "invalid_request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertCreateRefused(t, paneCreateHost(t, false), tc.arguments, tc.code)
+		})
+	}
+}
+
+// A command that leaves the reader can be overtaken by the ones sent after it.
+func TestOnlySlowChecksLeaveTheReader(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		operation, arguments string
+		want                 bool
+	}{
+		{"pane.create", `{"kind":"terminal"}`, false},
+		{"pane.create", `{"kind":"terminal","cwd":"/work"}`, true},
+		{"link.open", `{"text":"a.txt"}`, true},
+		{"pane.close", `{}`, false},
+	} {
+		if got := runsOffReader(commandPayload("c", tc.operation, tc.arguments)); got != tc.want {
+			t.Errorf("%s %s: %v", tc.operation, tc.arguments, got)
+		}
+	}
+}

@@ -5,6 +5,7 @@ extension BuiltInActions {
   private static let sshConnectProfilePayloadSchema = ActionPayloadSchema(fields: [
     "profile_id": ActionPayloadField(.string),
     "expected_revision": ActionPayloadField(.string, required: false),
+    "cwd": ActionPayloadField(.string, required: false),
   ])
 
   private static let sshProfileDraftPayloadSchema = ActionPayloadSchema(fields: [

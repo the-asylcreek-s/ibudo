@@ -148,7 +148,9 @@ struct GitBranchRootSearchSourceSwiftPMTests {
     ).rows(context: context())
 
     let occupiedRow = try #require(rows.first { $0.title == "occupied" })
-    #expect(occupiedRow.primaryAction.actionID == nil)
+    #expect(occupiedRow.primaryAction.title == "Open Terminal")
+    #expect(occupiedRow.primaryAction.actionID == "terminal.new_pane")
+    #expect(occupiedRow.primaryAction.payload == ["cwd": .string("/worktrees/occupied")])
     #expect(occupiedRow.secondaryActions.isEmpty)
 
     let linkedRow = try #require(rows.first { $0.title == "origin/linked" })
@@ -191,20 +193,47 @@ struct GitBranchRootSearchSourceSwiftPMTests {
 
     #expect(summary["main"] == "Current Branch | Current branch · origin/main")
     #expect(summary["origin/main"] == "On main | Remote branch · current upstream")
-    #expect(summary["occupied"] == "In Another Worktree | Checked out in occupied")
-    #expect(summary["origin/linked"] == "In Another Worktree | Checked out in linked")
+    #expect(summary["occupied"] == "Open Terminal | Checked out in occupied")
+    #expect(summary["origin/linked"] == "Open Terminal | Checked out in linked")
     #expect(summary["origin/conflict"] == "Name Taken: Use ⌘K | Remote branch · local name taken")
     #expect(summary["topic"] == "Switch Branch | Local branch")
-    for title in ["main", "origin/main", "occupied", "origin/linked", "origin/conflict"] {
+    for title in ["main", "origin/main", "origin/conflict"] {
       let action = try #require(rows.first { $0.title == title }).primaryAction
       #expect(!action.enabled && action.actionID == nil)
     }
     let reasons = Dictionary(
       uniqueKeysWithValues: rows.map { ($0.title, $0.primaryAction.unavailableReason) })
     #expect(reasons["main"] == "This is the current branch.")
-    #expect(reasons["occupied"] == "Checked out in another worktree: occupied.")
     #expect(reasons["origin/main"] == "The local branch main is already checked out.")
     #expect(reasons["topic"] == .some(nil))
+  }
+
+  @Test
+  func worktreeNamedLikeTheRepositoryShowsItsParent() throws {
+    let occupied = try local("occupied", checkedOutWorktreePath: "/worktrees/a/repo")
+
+    let rows = source(branches: [try local("main"), occupied]).rows(context: context())
+
+    #expect(try #require(rows.last).subtitle == "Checked out in a/repo")
+  }
+
+  @Test
+  func aWorktreeOfAnSSHRepositoryConnectsItsProfileThere() throws {
+    let profile = try SSHProfileEditableDraft(displayName: "host", address: "host.invalid")
+      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    let occupied = try local("occupied", checkedOutWorktreePath: "/worktrees/occupied")
+    let source = GitBranchRootSearchSource(
+      repositoryID: GitRepositoryID(
+        root: "/repo", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile))),
+      branches: [occupied], status: GitBranchSnapshot(currentName: "main"))
+
+    let action = try #require(source.rows(context: context()).first).primaryAction
+
+    #expect(action.actionID == "ssh.connect_profile")
+    #expect(
+      action.payload == [
+        "profile_id": .string(profile.id.uuidString), "cwd": .string("/worktrees/occupied"),
+      ])
   }
 
   @Test

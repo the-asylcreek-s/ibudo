@@ -77,7 +77,10 @@ type sessionCommand struct {
 	// reader, so a slow check cannot hold up its other commands. run must
 	// re-validate what could have changed while prepare ran.
 	prepare sessionPrepareFunc
-	run     sessionCommandFunc
+	// leavesOrder limits that dispatch to the arguments whose check can be slow;
+	// the rest stay in order. Nil is all of them.
+	leavesOrder func(arguments json.RawMessage) bool
+	run         sessionCommandFunc
 	// readsTerminals marks an operation that reads h.owner.terminalMetadata. The
 	// runner then holds owner.mu from before the transaction begins, as replace
 	// does, so the operation must not take it.
@@ -91,7 +94,7 @@ var sessionCommands = map[string]sessionCommand{
 	"session.bootstrap": {run: sessionBootstrap},
 	"pane.rename":       {run: paneRename},
 	"pane.clear_title":  {run: paneClearTitle},
-	"pane.create":       {run: paneCreate, readsTerminals: true},
+	"pane.create":       {prepare: paneCreatePrepare, leavesOrder: paneCreateNamesFolder, run: paneCreate, readsTerminals: true, timeoutCode: "cwd_unavailable"},
 	"browser.set_url":   {run: browserSetURL},
 	"link.open":         {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
 	"diff.open":         {prepare: diffOpenPrepare, run: diffOpen, timeoutCode: "git_timeout"},
@@ -130,13 +133,18 @@ const (
 // sessionPrepareTimeout bounds a prepare. A var so tests can shorten it.
 var sessionPrepareTimeout = 10 * time.Second
 
-// hasPrepare reports whether the session.command payload names an operation
-// with a prepare phase.
-func hasPrepare(payload json.RawMessage) bool {
+// runsOffReader reports whether the session.command payload has a check that can
+// be slow, so it must not hold up the connection's reader.
+func runsOffReader(payload json.RawMessage) bool {
 	var request struct {
-		Operation string `json:"operation"`
+		Operation string          `json:"operation"`
+		Arguments json.RawMessage `json:"arguments"`
 	}
-	return json.Unmarshal(payload, &request) == nil && sessionCommands[request.Operation].prepare != nil
+	if json.Unmarshal(payload, &request) != nil {
+		return false
+	}
+	command := sessionCommands[request.Operation]
+	return command.prepare != nil && (command.leavesOrder == nil || command.leavesOrder(request.Arguments))
 }
 
 type sessionReceipt struct {

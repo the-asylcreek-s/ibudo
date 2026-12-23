@@ -11,9 +11,13 @@ final class ServerFilesServiceTests: XCTestCase {
     var methods: [String] = []
     let unavailable: Bool
     let watchedDirectories: [String]?
-    init(unavailable: Bool = false, watchedDirectories: [String]? = nil) {
+    let watchesOneWrite: Bool
+    init(
+      unavailable: Bool = false, watchedDirectories: [String]? = nil, watchesOneWrite: Bool = false
+    ) {
       self.unavailable = unavailable
       self.watchedDirectories = watchedDirectories
+      self.watchesOneWrite = watchesOneWrite
     }
     func changeOwner() { installation = "other" }
     func changeEpoch() { epoch = "next" }
@@ -47,7 +51,11 @@ final class ServerFilesServiceTests: XCTestCase {
       case "files.watch":
         let payload = service["payload"] as! [String: Any]
         let after = payload["after"] as! Int
-        var reply: [String: Any] = ["after": after + 1, "changed": after != 0]
+        // One write seen by the third poll; the fourth fails, which ends a test's list of events.
+        if watchesOneWrite, after == 3 { throw ServerServiceError.disconnected }
+        var reply: [String: Any] = [
+          "after": after + 1, "changed": watchesOneWrite ? after == 2 : after != 0,
+        ]
         reply["directories"] = watchedDirectories
         if watchedDirectories?.contains("Expanded") == true {
           reply["invalidatedDirectories"] = ["Expanded"]
@@ -126,6 +134,26 @@ final class ServerFilesServiceTests: XCTestCase {
       XCTAssertEqual(change.changedPaths, directories?.map { $0 == "." ? "/owner" : "/owner/" + $0 } ?? ["/owner"])
       XCTAssertEqual(change.invalidatedDirectories, directories?.contains("Expanded") == true ? ["/owner/Expanded"] : [])
     }
+  }
+
+  func testPreviewWatchRereadsTheFileAtItsFirstBaseline() async throws {
+    let scope = try LocalFileWatchScope.previewPane(
+      workspaceID: "workspace", workspaceTabID: "tab", paneID: "preview",
+      context: FilePreviewPaneContext(location: try LocalFileLocation(path: "/owner/file.txt")),
+      recoveryRootPath: "/owner")
+    let service = ServerFilesService(
+      client: ServerServiceClient(transport: Transport(watchesOneWrite: true)))
+    let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service))
+      .startWatching(scope)
+    defer { subscription.stop() }
+    var events: [LocalFileWatchEvent] = []
+    for await item in subscription.items {
+      guard case .event(let event) = item else { break }
+      events.append(event)
+    }
+    // The baseline and the write; a write before the baseline is in no later answer.
+    XCTAssertEqual(events.map(\.kind), [.rescan, .rescan])
+    XCTAssertEqual(events.first?.changedPaths, ["/owner/file.txt"])
   }
 
   func testWatchRoundsShareOneHandshake() async throws {

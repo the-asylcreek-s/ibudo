@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -254,4 +255,39 @@ func TestSSHConnectProfileRowHoldsNoSecret(t *testing.T) {
 			t.Fatalf("%s holds a secret: %s", name, text)
 		}
 	}
+}
+
+func sshConnectFolderArguments(profileID, cwd string) string {
+	data, _ := json.Marshal(sshConnectProfileArguments{WorkspaceTabID: "t1", SourcePaneID: "p1", Placement: "sameSlot", ProfileID: profileID, CWD: cwd})
+	return string(data)
+}
+
+func TestSSHConnectProfileStartsInTheFolder(t *testing.T) {
+	t.Parallel()
+	h, profile := sshConnectHost(t)
+	pinSessionIDs(t, h, "N1")
+
+	if _, code := runCommand(h, "c1", "ssh.connect_profile", sshConnectFolderArguments(profile.ID, "/work/app feature")); code != "" {
+		t.Fatal(code)
+	}
+	resource := sshPaneResource(paneRowByID(t, h, "N1").Payload)
+	waitFor(t, "the launched command to change to the folder", func() bool {
+		h.owner.mu.Lock()
+		defer h.owner.mu.Unlock()
+		terminal := h.owner.terminals[resource.TerminalID]
+		return terminal != nil && strings.Contains(strings.Join(terminal.cmd.Args, " "), "/work/app feature")
+	})
+}
+
+func TestSSHConnectProfileRefusesAFolderThatIsNotAnAbsolutePath(t *testing.T) {
+	t.Parallel()
+	h, profile := sshConnectHost(t)
+	counter, panes := h.sessionCounter, len(sessionRead(t, h).Snapshot.PaneTabs)
+
+	for i, cwd := range []string{"work", "-P", "/work/../x", "/work\nrm"} {
+		if _, code := runCommand(h, fmt.Sprint("c", i), "ssh.connect_profile", sshConnectFolderArguments(profile.ID, cwd)); code != "invalid_location" {
+			t.Fatalf("%q: code = %q", cwd, code)
+		}
+	}
+	assertSSHConnectWroteNothing(t, h, counter, panes)
 }

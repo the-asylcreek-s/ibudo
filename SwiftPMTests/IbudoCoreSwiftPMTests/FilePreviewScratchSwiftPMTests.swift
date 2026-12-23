@@ -62,28 +62,29 @@ struct FilePreviewScratchSwiftPMTests {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }
     let scratch = FilePreviewScratch()
-    let stale = try stage(scratch, root: root, bytes: "stale")
-    let latest = try stage(scratch, root: root, bytes: "latest")
+    let older = scratch.issueTicket()
+    let newer = scratch.issueTicket()
+    let latest = try stage(newer, root: root, bytes: "latest")
+    let stale = try stage(older, root: root, bytes: "stale")
 
-    #expect(throws: CancellationError.self) { try stale.commit() }
     let lease = try latest.commit()
+    #expect(throws: CancellationError.self) { try stale.commit() }
 
     #expect(try String(contentsOf: lease.url, encoding: .utf8) == "latest")
     let directory = root.appendingPathComponent(try entries(root)[0])
     #expect(try entries(directory) == ["preview.pdf"])
   }
 
-  @Test func newerRequestStagedFirstStillCommitsAndOlderIsSuperseded() throws {
+  @Test func olderStageCommitsUntilANewerOneHas() throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }
     let scratch = FilePreviewScratch()
     let older = scratch.issueTicket()
     let newer = scratch.issueTicket()
-    let newerStaged = try stage(newer, root: root, bytes: "newer")
-    let olderStaged = try stage(older, root: root, bytes: "older")
 
-    #expect(throws: CancellationError.self) { try olderStaged.commit() }
-    let lease = try newerStaged.commit()
+    let first = try stage(older, root: root, bytes: "older").commit()
+    #expect(try String(contentsOf: first.url, encoding: .utf8) == "older")
+    let lease = try stage(newer, root: root, bytes: "newer").commit()
 
     #expect(try String(contentsOf: lease.url, encoding: .utf8) == "newer")
     let directory = root.appendingPathComponent(try entries(root)[0])

@@ -62,8 +62,8 @@ public struct SSHActionHandlers: Sendable {
     profileActions: SSHProfileActionHandlers = .unavailable,
     secretInsertionActions: SSHSecretInsertionActionHandlers = .unavailable,
     connectProfileAsync:
-      @escaping @MainActor @Sendable (UUID, UInt64?, ActionContextSnapshot) async ->
-      ActionDispatchResult = { _, _, _ in
+      @escaping @MainActor @Sendable (UUID, UInt64?, String?, ActionContextSnapshot) async ->
+      ActionDispatchResult = { _, _, _, _ in
         .unavailable(
           ActionUnavailable(
             reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
@@ -107,7 +107,9 @@ public struct SSHActionHandlers: Sendable {
           Self.failure(request.id, "SSH profile revision is invalid.", "ssh_invalid_revision")
         )
       }
-      return await connectProfileAsync(profileID, revision, context)
+      var cwd: String?
+      if case .string(let folder) = request.payload["cwd"] { cwd = folder }
+      return await connectProfileAsync(profileID, revision, cwd, context)
     }
     self.connectProfile = { request, _ in
       guard Self.profileID(from: request) != nil else {
