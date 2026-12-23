@@ -204,6 +204,25 @@ struct SSHManagedTransferTests {
     #expect(await owner.methods == ["ssh.upload.begin", "ssh.upload.status", "ssh.upload.commit"])
   }
 
+  @Test func cancellingAfterPublicationReportsTheFinishedUpload() async throws {
+    let commit = TransferSuspension()
+    let owner = ManagedUploadStub(size: 0, commitPause: commit)
+    let task = Task {
+      try await make(owner).upload(
+        emptyReader, destination: "/dest", collisionPolicy: .keepBoth,
+        validate: {}, progress: { _ in }, finalizing: {})
+    }
+    await commit.waitUntilPaused()
+    task.cancel()
+    await commit.resume()
+    #expect(try await task.value.path == "/dest/source.bin")
+    #expect(
+      await owner.methods == [
+        "ssh.upload.begin", "ssh.upload.status", "ssh.upload.commit", "ssh.upload.status",
+        "ssh.upload.release",
+      ])
+  }
+
   @Test(arguments: ["failed", "cancelled", "unconfirmed"], [false, true])
   func commitReleasesOnlyDefinitiveFailures(state: String, polled: Bool) async throws {
     let owner = ManagedUploadStub(size: 0, commitState: state, pollCommit: polled)
@@ -266,8 +285,14 @@ struct SSHManagedTransferTests {
     await owner.reply.waitUntilPaused()
     task.cancel()
     await owner.reply.resume()
-    let expected: SSHFileUploadError = cancelState == "failed" ? .cancelled : .unconfirmed
-    await #expect(throws: expected) { try await task.value }
+    // An upload has committed nothing yet; a copy runs on the owner and may have published.
+    if copy && cancelState == "completed" {
+      #expect(try await task.value.path == "/dest/source.bin")
+    } else {
+      let expected: SSHFileUploadError =
+        copy && cancelState == "unconfirmed" ? .unconfirmed : .cancelled
+      await #expect(throws: expected) { try await task.value }
+    }
     var methods = [
       "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.page",
       "ssh.exchange.release", "ssh.upload.cancel",
@@ -378,6 +403,7 @@ private actor ManagedUploadStub {
   let commitState: String
   let pollCommit: Bool
   let failPasteCleanup: Bool
+  let commitPause: TransferSuspension?
   private var committed = false
   var methods: [String] = []
   var chunks: [Int] = []
@@ -389,13 +415,15 @@ private actor ManagedUploadStub {
   private var destination = "/dest"
   init(
     size: Int64, loseCommit: Bool = false, commitState: String = "completed",
-    pollCommit: Bool = false, failPasteCleanup: Bool = false
+    pollCommit: Bool = false, failPasteCleanup: Bool = false,
+    commitPause: TransferSuspension? = nil
   ) {
     self.size = size
     self.loseCommit = loseCommit
     self.commitState = commitState
     self.pollCommit = pollCommit
     self.failPasteCleanup = failPasteCleanup
+    self.commitPause = commitPause
   }
   func request(_ method: String, _ request: ServerSSHUploadRequest) async throws -> Data {
     methods.append(method)
@@ -423,7 +451,6 @@ private actor ManagedUploadStub {
     }
     #expect(request.id == (method == "ssh.upload.begin" ? nil : id))
     var state = "receiving"
-    var result: [String: Any] = [:]
     switch method {
     case "ssh.upload.begin":
       #expect(request.expectedSize == size)
@@ -439,13 +466,11 @@ private actor ManagedUploadStub {
       hash = request.sha256
       if loseCommit { throw ServerServiceError.disconnected }
       committed = true
-      state = pollCommit ? "finalizing" : commitState
-      if state == "completed" {
-        result = [
-          "type": "result", "operationID": id, "outcome": "uploaded", "basename": basename,
-          "path": destination + "/" + basename, "bytes": size,
-        ]
+      if let commitPause {
+        await commitPause.pause()
+        try Task.checkCancellation()
       }
+      state = pollCommit ? "finalizing" : commitState
     case "ssh.upload.status" where committed: state = commitState
     case "ssh.upload.cancel": state = "failed"
     default: break
@@ -453,7 +478,12 @@ private actor ManagedUploadStub {
     var value: [String: Any] = [
       "id": id, "state": state, "received": received, "expectedSize": size,
     ]
-    if !result.isEmpty { value["result"] = result }
+    if state == "completed" {
+      value["result"] = [
+        "type": "result", "operationID": id, "outcome": "uploaded", "basename": basename,
+        "path": destination + "/" + basename, "bytes": size,
+      ]
+    }
     if state == "failed" && committed { value["error"] = "collision" }
     return try JSONSerialization.data(withJSONObject: value)
   }
@@ -528,6 +558,13 @@ private actor ManagedBeginExchange: ServerServiceTransport {
   }
 
   private func job(state: String) -> [String: Any] {
-    ["id": jobID, "state": state, "expectedSize": 0, "received": 0]
+    var job: [String: Any] = ["id": jobID, "state": state, "expectedSize": 0, "received": 0]
+    if state == "completed" {
+      job["result"] = [
+        "type": "result", "operationID": jobID, "outcome": "uploaded", "basename": "source.bin",
+        "path": "/dest/source.bin", "bytes": 0,
+      ]
+    }
+    return job
   }
 }
