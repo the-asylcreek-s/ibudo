@@ -29,6 +29,9 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   private var browserCommandRevision = 0
   private var isConfirmingRedirect = false
   private weak var declinedRedirect: WKNavigation?
+  /// Main-frame loads sent on to a relay port since a page last committed.
+  private var relayedReloads = 0
+  private static let maximumRelayedReloads = 20
 
   var hostView: NSView {
     webView
@@ -244,6 +247,12 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
       guard ["GET", "HEAD"].contains(request.httpMethod ?? "GET") else {
         return publishRelayFailure()
       }
+      // Each load restarts WebKit's own redirect limit, so a server that keeps redirecting to the
+      // port it knows would loop.
+      relayedReloads += 1
+      guard relayedReloads <= Self.maximumRelayedReloads else {
+        return publishRelayFailure(.tooManyRedirects)
+      }
       var relayedRequest = request
       relayedRequest.url = localURL
       load(relayedRequest)
@@ -262,11 +271,12 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     url.host == localURL.host && RelayTarget(url: url)?.port == RelayTarget(url: localURL)?.port
   }
 
-  private func publishRelayFailure() {
+  private func publishRelayFailure(_ error: BrowserPaneError = .relayUnavailable) {
+    relayedReloads = 0
     // Dropping the navigation keeps WebKit's "policy interrupted" from clearing the error.
     activeNavigation = nil
     publishMetadata(
-      isLoading: false, committed: false, updatesError: true, error: .relayUnavailable)
+      isLoading: false, committed: false, updatesError: true, error: error)
   }
 
   private func consumeInitialBrowserAction(
@@ -308,6 +318,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     _ webView: WKWebView,
     didCommit navigation: WKNavigation!
   ) {
+    relayedReloads = 0
     provisionalNavigations.end(navigation)
     guard let generation = currentGeneration(for: navigation) else { return }
     publishMetadata(generation: generation, url: webView.url, updatesURL: true, committed: true)

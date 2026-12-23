@@ -36,6 +36,8 @@ public struct BrowserRuntimeLifecycleEvent: Equatable, Sendable {
 extension BrowserPaneError {
   static let relayUnavailable = BrowserPaneError(
     code: "relay_unavailable", message: "This page's port could not be reached from this Mac.")
+  static let tooManyRedirects = BrowserPaneError(
+    code: "too_many_redirects", message: "This page redirected too many times.")
 }
 
 public struct BrowserRuntimeMetadata: Equatable, Sendable {

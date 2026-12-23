@@ -22,6 +22,7 @@ final class BrowserRedirectWebKitTests: XCTestCase {
     }
     local.redirect("/redirect", to: "/landed")
     local.redirect("/canonical", to: url(owner, "/landed").absoluteString)
+    local.redirect("/loop", to: url(owner, "/loop").absoluteString)
     local.redirect("/elsewhere", to: url(unreachable, "/").absoluteString)
 
     let fixture = BrowserRedirectTestFixture(
@@ -76,16 +77,21 @@ final class BrowserRedirectWebKitTests: XCTestCase {
     XCTAssertEqual(owner.paths, [])
     XCTAssertFalse(errors.contains { $0 != nil })
 
-    errors = []
-    try await assign("/elsewhere")
-    let deadline = ContinuousClock.now + .seconds(15)
-    while fixture.webView.isLoading || !local.paths.contains("/elsewhere") || errors.isEmpty,
-      ContinuousClock.now < deadline
-    {
-      try await Task.sleep(for: .milliseconds(5))
+    func expectFailure(_ code: String, loading path: String) async throws {
+      errors = []
+      try await assign(path)
+      let deadline = ContinuousClock.now + .seconds(15)
+      while fixture.webView.isLoading || !local.paths.contains(path) || errors.isEmpty,
+        ContinuousClock.now < deadline
+      {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      XCTAssertEqual(errors.map { $0?.code }, [code])
     }
-    XCTAssertEqual(errors.map { $0?.code }, ["relay_unavailable"])
+    try await expectFailure("relay_unavailable", loading: "/elsewhere")
     XCTAssertEqual(unreachable.paths, [])
+    try await expectFailure("too_many_redirects", loading: "/loop")
+    XCTAssertEqual(local.paths.filter { $0 == "/loop" }.count, 21)
   }
 
   func testScriptedHTTPSNavigationResolvesTheOriginalPolicyOnce() async throws {
