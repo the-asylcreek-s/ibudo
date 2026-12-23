@@ -205,7 +205,8 @@ final class FilePreviewRuntimeStore {
     guard Self.isLinkedImagePath(path), let model = models[paneID],
       let requestID = model.currentRequestID, let identity = model.currentIdentity
     else { return nil }
-    let request = FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity)
+    var request = FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity)
+    request.isLinkedImage = true
     let image: NSImage?
     switch identity.location {
     case .remote:

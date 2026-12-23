@@ -108,6 +108,9 @@ struct FilePreviewRuntimeLoadRequest: Sendable {
   /// Where a binary load stages its file, in request order. A model issues it from its own scratch so
   /// refreshes keep one URL.
   var scratchTicket: FilePreviewScratch.Ticket
+  /// An image the previewed document links to. The view asks for it once, so it stays wanted while
+  /// the pane shows that document, whichever load is current.
+  var isLinkedImage = false
 
   init(
     requestID: String, identity: FilePreviewRequestIdentity,

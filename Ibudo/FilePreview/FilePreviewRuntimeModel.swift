@@ -244,7 +244,8 @@ final class FilePreviewRuntimeModel {
   /// keep going.
   func accepts(_ request: FilePreviewRuntimeLoadRequest) -> Bool {
     guard !isClosed,
-      request.requestID == currentRequestID || pendingRequestIDs.contains(request.requestID)
+      request.isLinkedImage || request.requestID == currentRequestID
+        || pendingRequestIDs.contains(request.requestID)
     else {
       return false
     }
