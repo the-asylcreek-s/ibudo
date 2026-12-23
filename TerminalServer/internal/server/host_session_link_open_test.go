@@ -28,7 +28,7 @@ func newLinkFixture(t *testing.T) linkFixture {
 		t.Fatal(err)
 	}
 	f := linkFixture{root: filepath.Join(base, "root"), outside: filepath.Join(base, "outside")}
-	for _, dir := range []string{f.root, filepath.Join(f.root, "sub"), filepath.Join(f.root, "folder"), f.outside} {
+	for _, dir := range []string{f.root, filepath.Join(f.root, "sub"), filepath.Join(f.root, "sub/deep"), filepath.Join(f.root, "folder"), f.outside} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -46,6 +46,7 @@ func newLinkFixture(t *testing.T) linkFixture {
 		"escaping": filepath.Join(f.outside, "real.txt"),
 		"dangling": "nowhere",
 		"loop":     "loop",
+		"linkdir":  f.outside,
 	} {
 		if err := os.Symlink(target, filepath.Join(f.root, name)); err != nil {
 			t.Fatal(err)
@@ -94,6 +95,7 @@ func TestSessionLinkOpenLocal(t *testing.T) {
 		code       string
 		line       string
 		path, root string
+		folder     string // the reply names a folder and nothing is written
 	}{
 		{name: "plain file", text: filepath.Join(f.root, "a.txt"), path: filepath.Join(f.root, "a.txt"), root: f.root},
 		{name: "relative to the pane directory", text: "sub/b.txt", path: filepath.Join(f.root, "sub/b.txt"), root: f.root},
@@ -109,8 +111,12 @@ func TestSessionLinkOpenLocal(t *testing.T) {
 		{name: "file outside the pane directory", text: outsideReal, path: outsideReal, root: f.outside},
 		{name: "link inside the root keeps its name", text: "inside", path: filepath.Join(f.root, "inside"), root: f.root},
 		{name: "link leaving the root opens its target", text: "escaping", path: outsideReal, root: f.outside},
-		{name: "folder", text: "folder", code: "link_is_directory"},
-		{name: "folder with a line", text: "folder:3", code: "link_is_directory"},
+		{name: "folder", text: "folder", folder: filepath.Join(f.root, "folder")},
+		{name: "folder with a line", text: "folder:3", folder: filepath.Join(f.root, "folder")},
+		{name: "nested folder with a trailing slash", text: "sub/deep/", folder: filepath.Join(f.root, "sub/deep")},
+		{name: "the pane's folder itself", text: ".", reported: filepath.Join(f.root, "sub") + "/", folder: filepath.Join(f.root, "sub")},
+		{name: "link to a folder elsewhere keeps its name", text: "linkdir", folder: filepath.Join(f.root, "linkdir")},
+		{name: "folder outside the pane directory", text: f.outside, code: "link_folder_outside_root"},
 		{name: "missing", text: "nope.txt", code: "link_not_found"},
 		{name: "path through a file", text: "a.txt/x", code: "link_not_found"},
 		{name: "dangling link", text: "dangling", code: "link_not_found"},
@@ -129,6 +135,10 @@ func TestSessionLinkOpenLocal(t *testing.T) {
 				setReportedCWD(h, "p1", tc.reported)
 			}
 			before, counter := sessionRead(t, h), h.sessionCounter
+			if tc.folder != "" {
+				assertLinkFolder(t, h, linkArguments("t1", "p1", tc.text), tc.folder)
+				return
+			}
 			pinSessionIDs(t, h, "N1")
 			reply, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", tc.text))
 			if code != tc.code {
@@ -184,12 +194,32 @@ func TestSessionLinkOpenWithoutADirectory(t *testing.T) {
 	h := linkHost(t, f)
 	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, ',"terminalContext":{"requestedCWD":"/work/p2"}', '') WHERE id = 'p2'`)
 	assertLinkRefused(t, h, linkArguments("t1", "p2", "a.txt"), "link_unresolved")
+	assertLinkRefused(t, h, linkArguments("t1", "p2", filepath.Join(f.root, "folder")), "link_folder_outside_root")
 	reply, code := runCommand(h, "ok", "link.open", linkArguments("t1", "p2", filepath.Join(f.root, "sub/b.txt")))
 	if code != "" {
 		t.Fatal(code)
 	}
 	if path, root := previewLocationOf(t, h, reply.Created["paneID"]); path != filepath.Join(f.root, "sub/b.txt") || root != filepath.Join(f.root, "sub") {
 		t.Fatal(path, root)
+	}
+}
+
+// assertLinkFolder checks a folder answer: it writes nothing, and a retry gets it again.
+func assertLinkFolder(t *testing.T, h *hostServices, arguments, folder string) {
+	t.Helper()
+	before, counter, batches := sessionRead(t, h), h.sessionCounter, batchCount(t, h)
+	reply, code := runCommand(h, "folder", "link.open", arguments)
+	if code != "" {
+		t.Fatal(code)
+	}
+	if want := map[string]string{"outcome": "folder", "path": folder}; !reflect.DeepEqual(reply.Created, want) || reply.Sequence != counter {
+		t.Fatal(reply)
+	}
+	if again, code := runCommand(h, "folder", "link.open", arguments); code != "" || !reflect.DeepEqual(again, reply) {
+		t.Fatal("the retry did not return the first reply", code, again)
+	}
+	if !reflect.DeepEqual(sessionRead(t, h).Snapshot, before.Snapshot) || h.sessionCounter != counter || batchCount(t, h) != batches {
+		t.Fatal("a folder answer wrote")
 	}
 }
 

@@ -110,9 +110,16 @@ func TestSessionLinkOpenSSH(t *testing.T) {
 		name, text, helperCWD string // helperCWD "-" is none
 		code, line            string
 		path, root            string
+		folder                string // the reply names a folder and nothing is written
 	}{
 		{name: "relative to the helper's directory", text: "sub/b.txt", path: filepath.Join(f.root, "sub/b.txt"), root: f.root},
 		{name: "link inside the root is rewritten to its target", text: "inside", path: filepath.Join(f.root, "a.txt"), root: f.root},
+		{name: "folder with a line", text: "folder:3", folder: filepath.Join(f.root, "folder")},
+		{name: "nested folder with a trailing slash", text: "sub/deep/", folder: filepath.Join(f.root, "sub/deep")},
+		{name: "the pane's folder itself", text: ".", folder: f.root},
+		{name: "link to a folder elsewhere keeps its name", text: "linkdir", folder: filepath.Join(f.root, "linkdir")},
+		{name: "folder outside the pane directory", text: f.outside, code: "link_folder_outside_root"},
+		{name: "folder with no directory", text: filepath.Join(f.root, "folder"), helperCWD: "-", code: "link_folder_outside_root"},
 		{name: "tilde", text: "~/a.txt", code: "link_unresolved"},
 		{name: "relative path with no directory", text: "a.txt", helperCWD: "-", code: "link_unresolved"},
 		{name: "absolute path with no directory is checked against /", text: filepath.Join(f.root, "a.txt"), helperCWD: "-",
@@ -127,6 +134,10 @@ func TestSessionLinkOpenSSH(t *testing.T) {
 			}
 			h, _ := sshLinkHost(t, helperCWD)
 			before, counter := sessionRead(t, h), h.sessionCounter
+			if tc.folder != "" {
+				assertLinkFolder(t, h, linkArguments("t2", "ssh1", tc.text), tc.folder)
+				return
+			}
 			pinSessionIDs(t, h, "N1")
 			reply, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", tc.text))
 			if code != tc.code {
