@@ -279,6 +279,11 @@ func TestRemoteGitWatchReadsTheLayoutFromGitAloneForALinkedWorktree(t *testing.T
 	if !result.Changed || !slices.Equal(result.Roles, []string{"head"}) {
 		t.Fatalf("a linked worktree's HEAD change is seen through the common directory: %+v", result)
 	}
+	fake.answers[common] = []RemoteChanges{{After: 2<<40 + 3, Changed: true, Watching: true, Paths: []string{"HEAD"}}}
+	result = watchOnce(t, g, linked, result.After)
+	if !result.Changed || !slices.Equal(result.Roles, []string{"config"}) {
+		t.Fatalf("the main checkout switching reloads the branches: %+v", result)
+	}
 }
 
 // The helper's reply to a quiet poll arrives after its own 20 s, and git.watch's bound ends the poll
