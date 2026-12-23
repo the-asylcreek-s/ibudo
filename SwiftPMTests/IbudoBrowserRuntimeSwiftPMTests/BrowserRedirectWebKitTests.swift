@@ -109,6 +109,53 @@ final class BrowserRedirectWebKitTests: XCTestCase {
     XCTAssertFalse(local.paths.contains("/form"))
   }
 
+  func testOnlyARealRedirectAsksAfterLoadingAnAddressWebKitRewrites() async throws {
+    let server = try LoopbackHTTPServer()
+    defer { server.stop() }
+    var confirmations: [URL] = []
+    let fixture = BrowserRedirectTestFixture(
+      externalNavigationPolicy: .init(
+        externalOpener: { _ in .declined },
+        confirmInPlaceRedirect: { url, _ in
+          confirmations.append(url)
+          return false
+        }))
+    defer { fixture.adapter.detachRuntimeObservers() }
+    let loaded = expectation(description: "page of another host")
+    fixture.finished = { loaded.fulfill() }
+    fixture.adapter.load(URL(string: "http://127.0.0.1:\(server.port)/")!)
+    await fulfillment(of: [loaded], timeout: 15)
+    fixture.finished = nil
+
+    for address in [
+      "https://destination.invalid", "HTTPS://Destination.Invalid:443/page",
+      "https://destination.invalid?query",
+    ] {
+      let decided = expectation(description: address)
+      fixture.interceptAction = { [unowned fixture] action, resolve in
+        fixture.adapter.webView(fixture.webView, decidePolicyFor: action) { _ in
+          // Decided without sending traffic off the machine.
+          resolve(.cancel)
+          decided.fulfill()
+        }
+        return true
+      }
+      fixture.adapter.load(URL(string: address)!)
+      await fulfillment(of: [decided], timeout: 15)
+    }
+    XCTAssertEqual(confirmations, [])
+
+    fixture.interceptAction = nil
+    let elsewhere = URL(string: "https://localhost:\(server.port)/")!
+    server.redirect("/", to: elsewhere.absoluteString)
+    fixture.adapter.load(URL(string: "http://127.0.0.1:\(server.port)")!)
+    let deadline = ContinuousClock.now + .seconds(15)
+    while confirmations.isEmpty, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertEqual(confirmations, [elsewhere])
+  }
+
   func testScriptedHTTPSNavigationResolvesTheOriginalPolicyOnce() async throws {
     let source = try XCTUnwrap(URL(string: "https://source.example/"))
     let destination = try XCTUnwrap(URL(string: "https://destination.example/"))

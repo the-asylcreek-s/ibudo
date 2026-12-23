@@ -286,12 +286,26 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     url: URL, type: WKNavigationType, navigation: WKNavigation?
   ) -> Bool {
     // On macOS 26, match the requested URL and action type once before provisional start.
-    guard let initialBrowserAction, initialBrowserAction.url == url,
+    guard let initialBrowserAction,
+      Self.webKitSpelling(initialBrowserAction.url) == Self.webKitSpelling(url),
       initialBrowserAction.type == type,
       navigation == nil || navigation === activeNavigation
     else { return false }
     self.initialBrowserAction = nil
     return true
+  }
+
+  /// WebKit reports a web address back with a lowercase scheme and host, no default port and at
+  /// least "/" as its path.
+  private static func webKitSpelling(_ url: URL) -> URL? {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: true),
+      let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme)
+    else { return url }
+    components.scheme = scheme
+    components.encodedHost = components.encodedHost?.lowercased()
+    if components.port == (scheme == "https" ? 443 : 80) { components.port = nil }
+    if components.percentEncodedPath.isEmpty { components.percentEncodedPath = "/" }
+    return components.url
   }
 
   private func mainFrameNavigation(for action: WKNavigationAction) -> WKNavigation? {

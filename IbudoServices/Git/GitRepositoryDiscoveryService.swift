@@ -101,12 +101,14 @@ public struct GitRepositoryDiscoveryService: Sendable {
         context: context, repositories: [], error: enclosing.error)
     }
     let children = try await backend.directChildDirectories(in: context)
+    let folder = GitRepositoryPath.normalizedRoot(context.path, endpoint: context.endpoint)
     var repositories: [GitRepositoryID] = []
     for child in children {
       try Task.checkCancellation()
       let lexicalChild = GitRepositoryPath.lexicalRoot(child)
-      let parent = lexicalChild.split(separator: "/").dropLast().joined(separator: "/")
-      guard "/" + parent == GitRepositoryPath.lexicalRoot(context.path) else { continue }
+      let parent = "/" + lexicalChild.split(separator: "/").dropLast().joined(separator: "/")
+      guard GitRepositoryPath.normalizedRoot(parent, endpoint: context.endpoint) == folder
+      else { continue }
       let resolution = await backend.resolve(
         path: child, endpoint: context.endpoint, requestID: requestID)
       guard let repositoryID = resolution.repositoryID,
@@ -144,7 +146,8 @@ public struct GitLocalRepositoryDiscoveryBackend: GitRepositoryDiscoveryBackend 
     // A repository's top level always has a .git entry (a directory, or a file for worktrees and
     // submodules); skipping the rest keeps a large non-repository folder from spawning git per child.
     return try FileManager.default.contentsOfDirectory(
-      at: URL(fileURLWithPath: context.path), includingPropertiesForKeys: [.isDirectoryKey]
+      at: URL(fileURLWithPath: context.path).resolvingSymlinksInPath(),
+      includingPropertiesForKeys: [.isDirectoryKey]
     ).filter { try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }
       .filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent(".git").path) }
       .map(\.path)
