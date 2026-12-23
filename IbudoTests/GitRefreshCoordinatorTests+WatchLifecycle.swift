@@ -66,6 +66,115 @@ extension GitRefreshCoordinatorTests {
     XCTAssertEqual(activityCount, 1)
   }
 
+  func testScopeChangeDoesNotReportTheStoppedWatchAsFailed() async throws {
+    let traceGate = GitRefreshCoordinatorRemovalTraceGate()
+    let activities = GitRefreshCoordinatorWatchActivityRecorder()
+    let diagnostics = GitRefreshDiagnostics(
+      traceRecorder: RuntimeTraceRecorder(lineSink: traceGate.receive),
+      recordActivity: { await activities.append($0) }
+    )
+    let starts = GitRefreshCoordinatorLifecycleCounter()
+    let firstWatch = GitRefreshCoordinatorLifecycleWatch()
+    let secondWatch = GitRefreshCoordinatorLifecycleWatch()
+    let repositoryID = GitRepositoryID(root: "/tmp/project")
+    let coordinator = GitRefreshCoordinator(
+      startWatching: { _, _ in await starts.increment() == 1 ? firstWatch : secondWatch },
+      submit: { _, _, _ in },
+      removeAllDemand: { _ in },
+      diagnostics: diagnostics
+    )
+    await coordinator.reconcile(demands: [try watchSidebarDemand(repositoryID)])
+
+    // The stopped watch's stream ends while the stop is still being traced.
+    traceGate.arm(for: GitWatchDiagnosticPhase.subscriptionStopped.rawValue)
+    let scopeChange = Task { @MainActor in
+      await coordinator.reconcile(
+        demands: [try self.watchSidebarDemand(repositoryID, needsWorkingTree: false)])
+    }
+    await traceGate.waitUntilBlocked()
+    let streamEnd = Task { @MainActor in
+      await coordinator.waitForWatchStreamCompletion(repositoryID: repositoryID)
+    }
+    await Task.yield()
+    traceGate.open()
+    try await scopeChange.value
+    await streamEnd.value
+
+    let activityCount = await activities.count
+    let startCount = await starts.value
+    XCTAssertEqual(activityCount, 0)
+    XCTAssertEqual(startCount, 2)
+    XCTAssertTrue(firstWatch.wasStopped)
+    XCTAssertFalse(secondWatch.wasStopped)
+  }
+
+  func testRemovedWatchEndingLateLeavesTheReaddedRepositoryWatched() async throws {
+    let traceGate = GitRefreshCoordinatorRemovalTraceGate()
+    let activities = GitRefreshCoordinatorWatchActivityRecorder()
+    let diagnostics = GitRefreshDiagnostics(
+      traceRecorder: RuntimeTraceRecorder(lineSink: traceGate.receive),
+      recordActivity: { await activities.append($0) }
+    )
+    let starts = GitRefreshCoordinatorLifecycleCounter()
+    let firstWatch = GitRefreshCoordinatorLifecycleWatch(finishesOnStop: false)
+    let secondWatch = GitRefreshCoordinatorLifecycleWatch()
+    let repositoryID = GitRepositoryID(root: "/tmp/project")
+    let coordinator = GitRefreshCoordinator(
+      startWatching: { _, _ in await starts.increment() == 1 ? firstWatch : secondWatch },
+      submit: { _, _, _ in },
+      removeAllDemand: { _ in },
+      diagnostics: diagnostics
+    )
+    let demand = try watchSidebarDemand(repositoryID)
+    await coordinator.reconcile(demands: [demand])
+
+    traceGate.arm(for: GitWatchDiagnosticPhase.subscriptionStopped.rawValue)
+    let removal = Task { @MainActor in await coordinator.reconcile(demands: []) }
+    await traceGate.waitUntilBlocked()
+    let readd = Task { @MainActor in await coordinator.reconcile(demands: [demand]) }
+    while await starts.value < 2 { await Task.yield() }
+    traceGate.open()
+    await readd.value
+
+    // The removal waits for the old watch's stream, which ends only now.
+    firstWatch.finish()
+    await removal.value
+
+    let activityCount = await activities.count
+    XCTAssertEqual(activityCount, 0)
+    XCTAssertFalse(secondWatch.wasStopped)
+  }
+
+  /// Closing an SSH tab fails its watch just before the repository's demand goes away.
+  func testRepositoryRemovedWhileItsWatchFailsReportsNothing() async throws {
+    let traceGate = GitRefreshCoordinatorRemovalTraceGate()
+    let activities = GitRefreshCoordinatorWatchActivityRecorder()
+    let diagnostics = GitRefreshDiagnostics(
+      traceRecorder: RuntimeTraceRecorder(lineSink: traceGate.receive),
+      recordActivity: { await activities.append($0) }
+    )
+    let watch = GitRefreshCoordinatorLifecycleWatch()
+    let repositoryID = GitRepositoryID(root: "/tmp/project")
+    let coordinator = GitRefreshCoordinator(
+      startWatching: { _, _ in watch },
+      submit: { _, _, _ in },
+      removeAllDemand: { _ in },
+      diagnostics: diagnostics
+    )
+    await coordinator.reconcile(demands: [try watchSidebarDemand(repositoryID)])
+
+    traceGate.arm(for: GitWatchDiagnosticPhase.eventReceived.rawValue)
+    watch.emit(.signal(.failure("server_git_watch_unavailable")))
+    await traceGate.waitUntilBlocked()
+    let removal = Task { @MainActor in await coordinator.reconcile(demands: []) }
+    while watch.wasStopped == false { await Task.yield() }
+    traceGate.open()
+    await removal.value
+
+    let activityCount = await activities.count
+    XCTAssertEqual(activityCount, 0)
+  }
+
   func testProductionFailureFinishSequenceRecordsOneFailureAfterRestartReset() async throws {
     let trace = GitRefreshCoordinatorWatchTraceSink()
     let activities = GitRefreshCoordinatorWatchActivityRecorder()
@@ -291,7 +400,8 @@ extension GitRefreshCoordinatorTests {
     _ repositoryID: GitRepositoryID,
     contextGeneration: Int = 1,
     providerGeneration: UInt64 = 1,
-    sourcePaneContentID: PaneContentID = "terminal"
+    sourcePaneContentID: PaneContentID = "terminal",
+    needsWorkingTree: Bool = true
   ) throws -> GitRepositoryDemand {
     let receipt = try GitSidebarRefreshReceipt(
       workspaceID: "workspace",
@@ -305,7 +415,8 @@ extension GitRefreshCoordinatorTests {
     return try GitRepositoryDemand(
       id: GitRepositoryDemandID("sidebar:tab"),
       repositoryID: repositoryID,
-      source: .sidebar(receipt)
+      source: .sidebar(receipt),
+      needsWorkingTree: needsWorkingTree
     )
   }
 
@@ -341,12 +452,16 @@ private final class GitRefreshCoordinatorLifecycleWatch:
   let items: AsyncStream<GitRepositoryWatchItem>
   let startOutcome: GitRepositoryWatchStartOutcome
   private let continuation: AsyncStream<GitRepositoryWatchItem>.Continuation
+  private let finishesOnStop: Bool
 
-  init(startOutcome: GitRepositoryWatchStartOutcome = .started(at: Date())) {
+  init(
+    startOutcome: GitRepositoryWatchStartOutcome = .started(at: Date()), finishesOnStop: Bool = true
+  ) {
     var continuation: AsyncStream<GitRepositoryWatchItem>.Continuation!
     items = AsyncStream { continuation = $0 }
     self.continuation = continuation
     self.startOutcome = startOutcome
+    self.finishesOnStop = finishesOnStop
   }
 
   func finish() {
@@ -363,7 +478,7 @@ private final class GitRefreshCoordinatorLifecycleWatch:
 
   func stop() {
     lock.withLock { stopped = true }
-    continuation.finish()
+    if finishesOnStop { continuation.finish() }
   }
 
   private let lock = NSLock()

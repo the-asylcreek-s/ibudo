@@ -60,6 +60,8 @@ final class GitRefreshCoordinator {
   private var diffPanePresentedSlices: [GitRepositoryID: Set<GitRepositoryRefreshSlice>] = [:]
   private var invalidatedReceipts: [GitRepositoryID: Set<GitRefreshConsumerReceipt>] = [:]
   private var reconcileEpoch = 0
+  /// Shared by all repositories, so a removed watch never matches the one of a re-added repository.
+  private var lastWatchGeneration = 0
   private var isStopped = false
   private var isStopping = false
   private var stopWaiters: [CheckedContinuation<Void, Never>] = []
@@ -393,8 +395,9 @@ final class GitRefreshCoordinator {
     guard runtime.isInstalling == false else { return }
     runtime.isInstalling = true
     runtime.installEpoch = reconcileEpoch
-    runtime.watchGeneration += 1
-    let generation = runtime.watchGeneration
+    lastWatchGeneration += 1
+    let generation = lastWatchGeneration
+    runtime.watchGeneration = generation
     repositories[repositoryID] = runtime
 
     guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false),
@@ -516,6 +519,8 @@ final class GitRefreshCoordinator {
         signal: signal
       )
     )
+    // Closing an SSH tab fails its watch just before the demand goes, which is no failure to report.
+    guard isActiveWatch(repositoryID, generation: generation) else { return }
     switch signal {
     case .rootChanged:
       await diagnostics.recordWatch(
@@ -682,19 +687,8 @@ final class GitRefreshCoordinator {
     else {
       return
     }
-    runtime.subscription?.stop()
-    if runtime.subscription != nil {
-      await diagnostics.recordWatch(
-        GitWatchDiagnostic(
-          phase: .subscriptionStopped,
-          repositoryID: repositoryID,
-          generation: generation,
-          reason: reason,
-          startedAt: runtime.watchStartedAt,
-          endedAt: Date()
-        )
-      )
-    }
+    let subscription = runtime.subscription
+    let startedAt = runtime.watchStartedAt
     if cancelConsumer {
       runtime.consumer?.cancel()
     }
@@ -704,7 +698,20 @@ final class GitRefreshCoordinator {
     runtime.watchScope = nil
     runtime.isInstalling = false
     runtime.installEpoch = nil
+    // Stopping ends the stream, so clear the watch first or its consumer reports it as failed.
     repositories[repositoryID] = runtime
+    guard let subscription else { return }
+    subscription.stop()
+    await diagnostics.recordWatch(
+      GitWatchDiagnostic(
+        phase: .subscriptionStopped,
+        repositoryID: repositoryID,
+        generation: generation,
+        reason: reason,
+        startedAt: startedAt,
+        endedAt: Date()
+      )
+    )
   }
 
   private func recordWatchFailure(

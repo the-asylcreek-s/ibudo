@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"ibudo-remote/fishshell"
 )
 
 func RenderSession(reporter string) ([]byte, error) {
@@ -69,7 +71,7 @@ unset IBUDO_REMOTE_CWD_CHANNEL
 `)
 	// Registers this process, the pane's session leader, before any shell takes over. Never blocks the prompt.
 	fmt.Fprintf(&script, "[ -x %[1]s ] && ( env -i HOME=\"$HOME\" PATH=/usr/bin:/bin %[1]s internal-shell-anchor \"${1-}\" \"${2-}\" \"$$\" </dev/null >/dev/null 2>&1 & )\n", shellQuote(reporter))
-	script.WriteString(`case ${SHELL-} in */bash) kind=bash ;; */zsh) kind=zsh ;; *) exec "${SHELL:-/bin/sh}" -l ;; esac
+	script.WriteString(`case ${SHELL-} in */bash) kind=bash ;; */zsh) kind=zsh ;; */fish) exec "$SHELL" -l -C ` + shellQuote(fishshell.Init) + ` ;; *) exec "${SHELL:-/bin/sh}" -l ;; esac
 session_now=$(date +%s) || exec "$SHELL" -l
 session_deadline=${2-$((session_now + 30))}
 case $session_deadline in ''|*[!0-9]*) exec "$SHELL" -l ;; esac

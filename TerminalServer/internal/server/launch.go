@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"ibudo-remote/fishshell"
 )
 
 type launchCommand struct {
@@ -127,7 +129,10 @@ func (s *server) launch(r request, policy terminalPolicy) (*exec.Cmd, error) {
 		if shell == "" {
 			shell = "/bin/zsh"
 		}
-		if policy.Command != nil {
+		// The app publishes the account shell as the command when none is configured.
+		defaultFish := filepath.Base(shell) == "fish" && policy.Command != nil &&
+			policy.Command.Kind == "shell" && policy.Command.Value == shell
+		if policy.Command != nil && !defaultFish {
 			r.Command = policy.Command
 		}
 		if (r.Command == nil || policy.ShellIntegration != nil) &&
@@ -165,6 +170,9 @@ func (s *server) launch(r request, policy terminalPolicy) (*exec.Cmd, error) {
 		}
 		args = []string{shell}
 		if r.HostDefaults {
+			if (policy.ShellIntegration == nil || *policy.ShellIntegration) && filepath.Base(shell) == "fish" {
+				args = append(args, "-C", fishshell.Init)
+			}
 			args = append(args, policy.Arguments...)
 		}
 		login = true

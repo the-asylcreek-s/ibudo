@@ -331,6 +331,34 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(signals == [.shellIntegrationStatus(.unavailable)])
   }
 
+  @Test(arguments: ["/opt/homebrew/bin/fish", "/bin/bash"])
+  func testGhosttySPMAdapterDoesNotReportMissingShellIntegrationForShellsWithoutAScript(shell: String) {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() },
+      shellIntegrationResourcesURL: URL(
+        fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
+      shellIntegrationProcessEnvironment: [:],
+      shellIntegrationFileExists: { $0.hasSuffix("/shell-integration/zsh/.zshenv") }
+    )
+    var signals: [TerminalMetadataSignal] = []
+    adapter.metadataHandler = { _, signal in
+      signals.append(signal)
+    }
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: "pane-shell-without-script",
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        environment: ["SHELL": shell]
+      )
+    )
+
+    #expect(signals == [.shellIntegrationStatus(.disabled)])
+  }
+
   @Test func testGhosttySPMAdapterReportsDisabledShellIntegrationAndDoesNotInjectEnvironment() {
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),

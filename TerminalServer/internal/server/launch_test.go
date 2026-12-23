@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-remote/fishshell"
 )
 
 func TestCommandEnvironmentAndReconnect(t *testing.T) {
@@ -241,6 +243,35 @@ func TestHostDefaultsLaunchSetsUTF8Locale(t *testing.T) {
 		}
 	}
 	t.Fatal("host-default shell did not receive a UTF-8 LANG")
+}
+
+func TestHostDefaultsLaunchPassesFishItsInitCommand(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, tc := range []struct {
+		name   string
+		policy terminalPolicy
+		want   []string
+	}{
+		{"fish", terminalPolicy{Shell: "/usr/local/bin/fish", Arguments: []string{"-P"}}, []string{"-fish", "-C", fishshell.Init, "-P"}},
+		{"published by the app", terminalPolicy{
+			Shell: "/usr/local/bin/fish", Command: &launchCommand{Kind: "shell", Value: "/usr/local/bin/fish"}, ShellIntegration: new(true),
+		}, []string{"-fish", "-C", fishshell.Init}},
+		{"configured command", terminalPolicy{
+			Shell: "/usr/local/bin/fish", Command: &launchCommand{Kind: "direct", Arguments: []string{"/usr/bin/top"}}, ShellIntegration: new(true),
+		}, []string{"/usr/bin/top"}},
+		{"integration off", terminalPolicy{Shell: "/usr/local/bin/fish", ShellIntegration: new(false)}, []string{"-fish"}},
+		{"zsh", terminalPolicy{Shell: "/bin/zsh"}, []string{"-zsh"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, err := (&server{}).launch(request{HostDefaults: true}, tc.policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(cmd.Args, tc.want) {
+				t.Fatalf("got %q, want %q", cmd.Args, tc.want)
+			}
+		})
+	}
 }
 
 func TestHostDefaultsLaunchPreservesLocale(t *testing.T) {
