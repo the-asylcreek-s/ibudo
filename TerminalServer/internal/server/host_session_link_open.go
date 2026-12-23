@@ -22,7 +22,8 @@ import (
 // link.open turns a clicked terminal text into a file preview in the source
 // pane's slot. The prepare phase decides what the text names and checks the
 // file with no lock held; the run phase re-validates the source pane and
-// creates the pane as pane.create does.
+// creates the pane as pane.create does. A folder inside the pane's folder is
+// only named in the reply.
 
 const linkTextMaximumBytes = 4096
 
@@ -39,7 +40,11 @@ type linkOpenPrepared struct {
 	Line       string              `json:"line,omitempty"`
 	SourceKind string              `json:"sourceKind"`
 	SSH        *sshTransferSession `json:"ssh,omitempty"` // the helper session the check used
+	Folder     string              `json:"folder,omitempty"`
 }
+
+// linkClick is the clicked path, resolved, and the folder it was resolved against.
+type linkClick struct{ path, cwd string }
 
 // linkSource is the source pane as the prepare phase read it.
 type linkSource struct {
@@ -146,18 +151,26 @@ func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 		Placement: paneCreatePlacementSame, Kind: "filePreview", Location: &paneCreateLocation{},
 	}}
 	location := prepared.Create.Location
+	var click linkClick
 	if source.kind == "terminal" {
 		// Read after readLinkSource returns: toolSession takes locks that call holds.
 		cwd := source.cwd
 		if tool := toolLinkCWD(h, args.SourcePaneID); tool != "" {
 			cwd = tool
 		}
-		location.Path, location.RootPath, err = prepareLocalLink(h, cwd, text)
+		location.Path, location.RootPath, click, err = prepareLocalLink(h, cwd, text)
 	} else {
 		location.SSHPaneID = args.SourcePaneID
-		location.Path, location.RootPath, prepared.SSH, err = prepareSSHLink(ctx, h, source.resource, text)
+		location.Path, location.RootPath, click, prepared.SSH, err = prepareSSHLink(ctx, h, source.resource, text)
 	}
-	if err != nil {
+	if errors.Is(err, sessionRefusal("link_is_directory")) {
+		// Clean turns an unknown folder into ".", which holds no absolute path;
+		// Contained with "" would hold every one.
+		if !linktarget.Contained(click.path, path.Clean(click.cwd)) {
+			return nil, sessionRefusal("link_folder_outside_root")
+		}
+		prepared.Folder = click.path
+	} else if err != nil {
 		return nil, err
 	}
 	if line > 0 {
@@ -214,25 +227,26 @@ func sshToolLinkCWD(helper *sshHelperSession) string {
 }
 
 // prepareLocalLink returns the path and root to preview against cwd.
-func prepareLocalLink(h *hostServices, cwd, text string) (file, root string, err error) {
+func prepareLocalLink(h *hostServices, cwd, text string) (file, root string, click linkClick, err error) {
 	home, _ := h.userHomeDir()
 	file, ok := linktarget.ResolvePath(text, cwd, home)
 	if !ok {
-		return "", "", sessionRefusal("link_unresolved")
+		return "", "", click, sessionRefusal("link_unresolved")
 	}
+	click = linkClick{file, cwd}
 	root = linktarget.Root(file, cwd)
 	if err := checkLocalLinkFile(file); err != nil {
-		return "", "", err
+		return "", "", click, err
 	}
 	if target, folder, escaped := linktarget.LocalEscape(file, root); escaped {
 		file, root = target, folder
 	}
-	return file, root, nil
+	return file, root, click, nil
 }
 
 // prepareSSHLink returns the path and root to preview and the helper session
 // the check used. A pane with no known directory is checked against root "/".
-func prepareSSHLink(ctx context.Context, h *hostServices, resource *sshConnectionResource, text string) (file, root string, session *sshTransferSession, err error) {
+func prepareSSHLink(ctx context.Context, h *hostServices, resource *sshConnectionResource, text string) (file, root string, click linkClick, session *sshTransferSession, err error) {
 	var helperCWD, fallback, sessionID string
 	if h.owner != nil {
 		// Entering a shell that reports nothing marks no edge, so the click asks the helper now.
@@ -246,16 +260,16 @@ func prepareSSHLink(ctx context.Context, h *hostServices, resource *sshConnectio
 		err = sessionRefusal("helper_unavailable")
 	}
 	if err != nil {
-		return "", "", nil, err
+		return "", "", click, nil, err
 	}
 	session = &sshTransferSession{ConnectionID: resource.ConnectionID, Generation: resource.Generation, SessionID: sessionID}
 	_, helper, files, code := h.transferSession(*session)
 	switch code {
 	case "":
 	case "stale_generation":
-		return "", "", nil, sessionRefusal("stale_context")
+		return "", "", click, nil, sessionRefusal("stale_context")
 	default:
-		return "", "", nil, sessionRefusal("helper_unavailable")
+		return "", "", click, nil, sessionRefusal("helper_unavailable")
 	}
 	// The fallback is set only while a shell that reports nothing is in front, when the
 	// reported directory is that of the shell behind it.
@@ -265,14 +279,15 @@ func prepareSSHLink(ctx context.Context, h *hostServices, resource *sshConnectio
 	}
 	file, ok := linktarget.ResolvePath(text, cwd, "")
 	if !ok || !validRemotePath(file) {
-		return "", "", nil, sessionRefusal("link_unresolved")
+		return "", "", click, nil, sessionRefusal("link_unresolved")
 	}
+	click = linkClick{file, cwd}
 	sessionRoot := cwd
 	if sessionRoot == "" {
 		sessionRoot = "/"
 	}
 	file, root, err = checkSSHLink(ctx, files, file, linktarget.Root(file, cwd), sessionRoot)
-	return file, root, session, err
+	return file, root, click, session, err
 }
 
 // checkLocalLinkFile follows links, as the preview will: only a regular file
@@ -318,6 +333,9 @@ func linkOpen(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.R
 		if sessionID, _, _, err := h.sshPaneHelper(resource); err != nil || sessionID != checked.SessionID {
 			return nil, sessionRefusal("stale_context")
 		}
+	}
+	if prepared.Folder != "" {
+		return &sessionEffect{created: map[string]string{"outcome": "folder", "path": prepared.Folder}}, nil
 	}
 	effect, err := createPane(ctx, h, tx, create, now)
 	if err != nil {

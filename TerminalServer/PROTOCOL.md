@@ -777,7 +777,7 @@ records one batch.
   cursor. `result.sequence` is the sequence of the batch the command recorded
   (the current sequence if it changed nothing), and that batch is on the wire
   before the reply. `result.created` (string map) appears only when an
-  operation creates something.
+  operation creates something, or when `link.open` names a folder.
 - The payload and `arguments` reject unknown fields. `commandId` is 1 to 128
   bytes. Any peer on the stream may send commands.
 - Receipts: the server keeps the reply of the last 1024 successful commands by
@@ -803,7 +803,7 @@ the client can resend once before the original deadline, using the same
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?,cwd?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
 | `browser.set_url` | `{paneID,url}` | Sets the browser pane's shared `currentURL`. See below. |
 | `browser.unbind_ssh` | `{paneID}` | Removes a browser pane's `sshPaneID` and page once that pane is gone. See below. |
-| `link.open` | `{workspaceTabID,sourcePaneID,text}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
+| `link.open` | `{workspaceTabID,sourcePaneID,text}` | Opens a clicked path as a file preview in the source pane's slot, or names a clicked folder. See below. |
 | `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
 | `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?,cwd?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
 | `ssh.reconnect` | `{paneID,expectedGeneration}` | Replaces a pane's down connection with a new attempt. See below. |
@@ -942,9 +942,9 @@ new page follows in `browser.set_url`. Nothing is written when the pane has no
 
 ##### `link.open`
 
-Opens the text a user clicked in a terminal pane as a file preview, so the owner
-app and a viewer take the same path. Arguments:
-`{workspaceTabID,sourcePaneID,text}`.
+Opens the text a user clicked in a terminal pane as a file preview, or answers
+with the folder it names, so the owner app and a viewer take the same path.
+Arguments: `{workspaceTabID,sourcePaneID,text}`.
 
 - `text` is the clicked text, 1 to 4096 bytes. The server reads it as a path
   with an optional `:line[:column]` suffix, a `file:` URL, or something else.
@@ -960,7 +960,14 @@ app and a viewer take the same path. Arguments:
   server's home directory, `~user` and `$VAR…` are unresolved, a relative path
   joins the directory. The preview's root is the directory when it contains the
   file, otherwise the file's folder.
-- The file must be a regular file once links are followed. A link inside the
+- A folder opens nothing. The pane's folder itself, or a folder inside it, is
+  answered with `result.created` `{outcome:"folder",path}`, with no `paneID`,
+  `slotID` or `line`. It writes nothing and records no batch. "Inside" is judged
+  on the path as clicked, once cleaned, so a link inside the pane's folder that
+  points at a folder elsewhere is inside, and `path` is the link's own path. A
+  folder outside it, or any folder for a pane with no known directory, is
+  `link_folder_outside_root`.
+- A file must be a regular file once links are followed. A link inside the
   root keeps the clicked name. A link leaving the root opens its target, rooted
   at the target's folder.
 - For an `sshTerminal` source the file is on the pane's host, checked through
@@ -974,10 +981,10 @@ app and a viewer take the same path. Arguments:
   preview of the source pane: a reuse also compares the launch identity.
 - The preview goes in the source pane's slot (`sameSlot`). An existing preview
   of the same file is reused, by the `pane.create` rule.
-- The reply's `result.created` is `{paneID,slotID,outcome,line?}` as for
-  `pane.create`. `line` is a decimal string, present when the text carried one.
+- For a file, the reply's `result.created` is `{paneID,slotID,outcome,line?}` as
+  for `pane.create`. `line` is a decimal string, present when the text carried one.
 
-Prepare phase: `link.open` checks the file before it takes the session lock. A
+Prepare phase: `link.open` checks the path before it takes the session lock. A
 retried `commandId` is looked up first and returns its receipt without checking
 again. The check runs with no lock and no transaction, so other commands on any
 connection proceed. It has a 10 second budget (`link_timeout`). The command then
@@ -997,9 +1004,9 @@ Codes: `invalid_request`, `tab_not_found`, `source_pane_not_found`,
 or text that is not a path), `link_unresolved` (`~user`, `$VAR`, or a relative
 path with no directory, or an SSH path the helper cannot be asked about),
 `link_not_found` (nothing there, a dangling link or a path through a file),
-`link_is_directory`, `link_not_regular` (a FIFO, socket or device), `link_loop`,
-`link_unresolvable` (the system could not look it up, for example permission
-denied, or the helper could not resolve a link, as an old helper cannot),
+`link_folder_outside_root`, `link_not_regular` (a FIFO, socket or device),
+`link_loop`, `link_unresolvable` (the system could not look it up, for example
+permission denied, or the helper could not resolve a link, as an old helper cannot),
 `link_timeout`, `helper_unavailable` (an SSH source whose connection has no
 ready helper, or the helper went away while it resolved a link),
 `stale_context`, and the `pane.create` codes for the preview. Each refusal writes nothing. A source pane
@@ -1938,10 +1945,11 @@ it, so it needs no app to be showing the tab.
    the managed SSH pane's ready helper) and reads the source pane's tab. The
    root is Neovim's working directory when it contains the file, else the
    file's folder.
-2. With no lock held, it checks the path by the `link.open` rules: a link that
-   leaves the root opens its target, rooted at the target's folder, and a
-   folder or a path that is not a regular file is refused. A path that does not
-   exist still opens, so an unsaved buffer gets its missing preview.
+2. With no lock held, it checks the path by the `link.open` rules for a file: a
+   link that leaves the root opens its target, rooted at the target's folder,
+   and a path that is not a regular file is refused. Unlike `link.open`, every
+   folder is refused, and a path that does not exist still opens, so an unsaved
+   buffer gets its missing preview.
 3. One session write creates the preview in the source pane's slot, as
    `pane.create` does, or reuses a preview that already shows the file. The
    write first re-reads the source pane: one that moved to another tab, exited,
@@ -1950,9 +1958,9 @@ it, so it needs no app to be showing the tab.
    A reused preview records a batch with no rows and the same `reveal`.
 
 The plugin gets the outcome immediately: success, or a refusal code
-(`link.open`'s refusals except `link_not_found`: `link_is_directory`,
-`link_loop`, `link_not_regular`, `link_unresolvable`, `link_timeout`;
-`invalid_request`, `helper_unavailable`, `stale_tool_identity`,
+(`link_is_directory`, and `link.open`'s refusals for a file except
+`link_not_found`: `link_loop`, `link_not_regular`, `link_unresolvable`,
+`link_timeout`; `invalid_request`, `helper_unavailable`, `stale_tool_identity`,
 `stale_tool_context`, `invalid_location`, `internal_error`, or a storage
 code). The whole open has 4 seconds, less than the plugin waits for its helper:
 an open that runs out of time, in the check or waiting for the write, answers

@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
@@ -16,6 +17,7 @@ final class FileTreeRuntimeModel {
   private(set) var workspaceTabID: WorkspaceTabID
   private(set) var state = FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
   private(set) var isClosed = false
+  var revealRequest: FileTreeRevealRequest?
 
   @ObservationIgnored private let loader: FileTreeRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
@@ -24,20 +26,22 @@ final class FileTreeRuntimeModel {
   @ObservationIgnored var remoteLoader: RemoteFileTreeRuntimeLoader?
   @ObservationIgnored private var currentRequestIdentities: [String: FileTreeRequestIdentity] = [:]
   @ObservationIgnored private var lastVisibleListingFailureKey: VisibleListingFailureKey?
-  @ObservationIgnored private var presentationRetention = FileTreePresentationRetention()
+  @ObservationIgnored private let presentationRetention: FileTreePresentationRetention
 
   init(
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID,
     loader: @escaping FileTreeRuntimeLoader,
     traceRecorder: RuntimeTraceRecorder?,
-    listingFailureObserver: FileTreeRuntimeListingFailureObserver? = nil
+    listingFailureObserver: FileTreeRuntimeListingFailureObserver? = nil,
+    presentationRetention: FileTreePresentationRetention = FileTreePresentationRetention()
   ) {
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
     self.loader = loader
     self.traceRecorder = traceRecorder
     self.listingFailureObserver = listingFailureObserver
+    self.presentationRetention = presentationRetention
   }
 
   @discardableResult
@@ -55,7 +59,8 @@ final class FileTreeRuntimeModel {
     cacheCurrentPresentation()
     let previousTarget = self.target
     if target.remoteContext != nil || previousTarget?.remoteContext != nil {
-      // Retained snapshots are local only; a remote root never restores one.
+      // Without a snapshot, a remote `/work` must not inherit a local `/work`'s expansion,
+      // nor the reverse.
       state = FileTreePanelState(requestGeneration: state.requestGeneration)
     }
     let normalizedRootPath = try? FileTreePolicy.validateLocalAbsolutePath(target.rootPath)
@@ -80,20 +85,19 @@ final class FileTreeRuntimeModel {
     )
     state.directoryState = state.rootContext == nil ? .unavailable(.invalidPath) : .idle
     state.directoryStates = [:]
-    if let rootContext = state.rootContext, !rootContext.isRemote {
-      restorePresentation(rootPath: rootContext.rootPath, rootContext: rootContext)
+    let snapshotKey = FileTreeSnapshotKey(target)
+    if let snapshotKey, let rootContext = state.rootContext {
+      restorePresentation(key: snapshotKey, rootContext: rootContext)
     }
     traceRootState(
       state.rootContext == nil
         ? .unavailable(.invalidPath) : (previousTarget == nil ? .resolved : .retargeted),
       target: target
     )
-    if rootChanged,
-      target.remoteContext != nil || !presentationRetention.hasSnapshot(for: normalizedRootPath ?? "")
-    {
+    if rootChanged, snapshotKey.map(presentationRetention.hasSnapshot(for:)) != true {
       pruneTransientSelection()
     }
-    presentationRetention.evictInactiveSnapshots(activeRootPath: normalizedRootPath)
+    presentationRetention.evictInactiveSnapshots(activeKey: snapshotKey)
     return state.rootContext != nil
   }
 
@@ -232,7 +236,6 @@ final class FileTreeRuntimeModel {
     target = nil
     currentRequestIdentities = [:]
     lastVisibleListingFailureKey = nil
-    presentationRetention.removeAll()
     state = FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
   }
 
@@ -364,26 +367,26 @@ final class FileTreeRuntimeModel {
   }
 
   private func cacheCurrentPresentation() {
-    guard let rootContext = state.rootContext, !rootContext.isRemote else {
+    guard state.rootContext != nil, let key = target.flatMap(FileTreeSnapshotKey.init) else {
       return
     }
-    presentationRetention.retain(state: state, rootContext: rootContext)
+    presentationRetention.retain(state: state, for: key)
   }
 
   private func restorePresentation(
-    rootPath: String,
+    key: FileTreeSnapshotKey,
     rootContext: FileTreeRootContext
   ) {
     guard
       let reconciliation = presentationRetention.reconcile(
-        rootPath: rootPath,
+        key: key,
         rootContext: rootContext
       )
     else {
       return
     }
     state.directoryStates = reconciliation.directoryStates
-    state.directoryState = state.directoryStates[rootPath] ?? .idle
+    state.directoryState = state.directoryStates[rootContext.rootPath] ?? .idle
     state.expandedEntryIDs = reconciliation.expandedEntryIDs
     state.selectedEntryID = reconciliation.selectedEntryID
     state.filters = reconciliation.filters
@@ -401,7 +404,7 @@ final class FileTreeRuntimeModel {
       return FileTreeRuntimeLoadResult(accepted: false, loadedSuccessfully: false)
     }
 
-    let requestID = FileTreeRequestID((rootContext.isRemote ? "remote-" : "") + UUID().uuidString)
+    let requestID = rootContext.makeRequestID()
     let identity: FileTreeRequestIdentity
     do {
       identity = try FileTreeRequestIdentity(

@@ -109,6 +109,17 @@ public struct FileTreePanelCompactFailure: Equatable, Sendable {
   }
 }
 
+/// Asks the panel to scroll to a revealed folder. A nil entry is the root.
+public struct FileTreeRevealRequest: Equatable, Sendable {
+  public let entryID: FileTreeEntryID?
+  public let requestedAt: ContinuousClock.Instant
+
+  public init(entryID: FileTreeEntryID?, requestedAt: ContinuousClock.Instant = .now) {
+    self.entryID = entryID
+    self.requestedAt = requestedAt
+  }
+}
+
 public struct FileTreePanelPresentation: Equatable, Sendable {
   public var allowsViewerPaths = true
   public var allowsPreview = true
@@ -117,6 +128,7 @@ public struct FileTreePanelPresentation: Equatable, Sendable {
   public var uploadProfileID: UUID?
   /// The nvim of the pane the tree follows, as `tool.remote.nvim.open` scope; nil when it has none.
   public var nvimOpenPayload: [String: ActionPayload]?
+  public var revealRequest: FileTreeRevealRequest?
   public let state: FileTreePanelState
   public let searchSnapshot: FileTreePanelSearchSnapshot?
   public let isRefreshing: Bool

@@ -36,6 +36,7 @@ final class ForwardedWorkspaceGraph {
   /// The server's name as the Servers list showed it when this graph connected.
   nonisolated let serverName: String
   let handshake: ServerHandshake
+  let fileTreePanelMemory: FileTreePanelMemory
   // These live here because `git` ends whenever another Mac's workspace is shown.
   let imagePreviews: GitImagePreviewCache
   let gitPanelMemory: GitPanelMemory
@@ -237,6 +238,7 @@ final class ForwardedWorkspaceGraph {
     self.pasteboard = pasteboard
     imagePreviews = previous?.imagePreviews ?? GitImagePreviewCache()
     gitPanelMemory = previous?.gitPanelMemory ?? GitPanelMemory()
+    fileTreePanelMemory = previous?.fileTreePanelMemory ?? FileTreePanelMemory()
     self.serverName = serverName ?? handshake.info.hostname
     self.composerRemovalQueue = composerRemovalQueue
     self.sessionPersistenceScheduler = sessionPersistenceScheduler

@@ -192,6 +192,10 @@ struct FileTreePanelView: View {
       .transition(ChromeMotion.fade)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    // `initial`: the panel can appear after the request.
+    .onChange(of: model.revealRequest, initial: true) { _, request in
+      if let request { state.handleReveal(request) }
+    }
     .onChange(of: state.searchQuery) { _, _ in
       state.reconcileSearchSelection(model: model)
     }
@@ -533,27 +537,42 @@ private struct FileTreePanelRows: View {
   let limited: Bool
   let totalEntryCount: Int
 
-  var body: some View {
-    ScrollView {
-      LazyVStack(spacing: 0) {
-        if limited {
-          FileTreePanelLimitRow(totalEntryCount: totalEntryCount)
-        }
+  private static let topID = "file-tree-top"
 
-        ForEach(model.visibleRows) { row in
-          FileTreePanelRowView(
-            row: row,
-            isSelected: model.selectedEntryID == row.id,
-            isExpanded: model.state.expandedEntryIDs.contains(row.id),
-            primaryAction: { run(state.primaryAction(rowID: row.id, model: model)) },
-            toggleExpansion: {
-              ChromeMotion.animate { run(state.toggleExpansion(rowID: row.id, model: model)) }
-            },
-            dispatch: dispatch,
-            model: model
-          )
-          .transition(ChromeMotion.fade)
+  var body: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          if limited {
+            FileTreePanelLimitRow(totalEntryCount: totalEntryCount)
+          }
+
+          ForEach(model.visibleRows) { row in
+            FileTreePanelRowView(
+              row: row,
+              isSelected: model.selectedEntryID == row.id,
+              isExpanded: model.state.expandedEntryIDs.contains(row.id),
+              primaryAction: { run(state.primaryAction(rowID: row.id, model: model)) },
+              toggleExpansion: {
+                ChromeMotion.animate { run(state.toggleExpansion(rowID: row.id, model: model)) }
+              },
+              dispatch: dispatch,
+              model: model
+            )
+            .id(row.id)
+            .transition(ChromeMotion.fade)
+          }
         }
+        .id(Self.topID)
+      }
+      .onChange(of: state.pendingReveal, initial: true) { _, reveal in
+        guard let reveal else { return }
+        if let entryID = reveal.entryID {
+          proxy.scrollTo(entryID)
+        } else {
+          proxy.scrollTo(Self.topID, anchor: .top)
+        }
+        state.pendingReveal = nil
       }
     }
     .focusable()

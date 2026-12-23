@@ -145,6 +145,7 @@ actor OwnerPaneService: ServerServiceTransport {
   private var statKinds: [String: String] = [:]
   private var statErrors: [String: String] = [:]
   private var linkTargets: [String: (path: String, kind: String)] = [:]
+  private var directories: Set<String> = []
   private var resolveErrors: [String: String] = [:]
   private var fileSearchCWDSequence: UInt64 = 0
   private var pausedFileSearches: [CheckedContinuation<Void, Never>] = []
@@ -164,6 +165,8 @@ actor OwnerPaneService: ServerServiceTransport {
   func setStatKind(_ path: String, _ kind: String) { statKinds[path] = kind }
 
   func failStat(_ path: String, code: String) { statErrors[path] = code }
+
+  func addDirectory(_ path: String) { directories.insert(path) }
 
   /// What `fs.resolve` answers for a link. Anything else gets an old helper's answer.
   func setLink(_ path: String, to target: String, kind: String = "file") {
@@ -791,6 +794,10 @@ actor OwnerPaneService: ServerServiceTransport {
       let name = copyBytes != nil ? "from-book.txt" : reportsCWD ? "notes.txt" : nil
       var entries: [[String: Any]] = name.map { [["name": $0, "kind": "file", "size": bytes.count]] } ?? []
       let folder = path == "/" ? "" : path
+      for directory in directories.sorted() where directory.hasPrefix(folder + "/") {
+        let name = String(directory.dropFirst(folder.count + 1))
+        if !name.contains("/") { entries.append(["name": name, "kind": "directory", "size": 0]) }
+      }
       for link in linkTargets.keys.sorted() where link.hasPrefix(folder + "/") {
         let name = String(link.dropFirst(folder.count + 1))
         if !name.contains("/") { entries.append(["name": name, "kind": "symlink", "size": 5]) }

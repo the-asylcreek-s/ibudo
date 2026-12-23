@@ -759,7 +759,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(loadedEntryNames(in: model.state.directoryStates[sourcesPath]), ["Fresh.swift"])
   }
 
-  func testRootSnapshotCacheEvictsLeastRecentlyUsedInactiveRootAndCloseClearsIt() async throws {
+  func testRootSnapshotCacheEvictsLeastRecentlyUsedInactiveRootAndSurvivesClose() async throws {
     let directories = try (0..<9).map { _ in try runtimeTemporaryDirectory() }
     defer {
       for directory in directories {
@@ -799,7 +799,10 @@ extension RuntimeLaunchBootstrapFileTreeTests {
 
     model.close()
     XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: directories[8].path)))
-    XCTAssertEqual(model.state.directoryState, .idle)
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryState),
+      [directories[8].lastPathComponent]
+    )
   }
 
   func testDirectoryRefreshFallsBackSelectionToNearestExistingAncestorWhenSelectedChildVanishes()

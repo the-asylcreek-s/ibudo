@@ -32,6 +32,10 @@ public struct FileTreePanelViewState: Equatable, Sendable {
   public var expandedEntryIDs: Set<FileTreeEntryID>
   public var lastLocalIntent: FileTreePanelLocalIntent
   public var searchQuery: String
+  /// The panel comes and goes and tabs share this state, so an old request must not replay.
+  private var handledRevealAt: ContinuousClock.Instant?
+  /// The row the tree still has to scroll to, for a reveal or a keyboard move.
+  var pendingReveal: FileTreeRevealRequest?
 
   public init(
     selectedEntryID: FileTreeEntryID? = nil,
@@ -49,6 +53,14 @@ public struct FileTreePanelViewState: Equatable, Sendable {
 
   public var hasActiveSearch: Bool {
     !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  /// A search hides the tree, so a new reveal clears it.
+  mutating func handleReveal(_ request: FileTreeRevealRequest) {
+    if let handledRevealAt, request.requestedAt <= handledRevealAt { return }
+    handledRevealAt = request.requestedAt
+    searchQuery = ""
+    pendingReveal = request
   }
 
   public func searchQueryRequest(model: FileTreePanelModel) -> FileSearchQuery {
@@ -213,6 +225,7 @@ public struct FileTreePanelViewState: Equatable, Sendable {
     switch localIntent {
     case .selected(let entryID):
       selectEntry(entryID)
+      pendingReveal = FileTreeRevealRequest(entryID: entryID)
     case .dispatch(let request):
       _ = dispatch(request)
     case .none, .expanded, .collapsed:

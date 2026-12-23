@@ -1,0 +1,167 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+import XCTest
+
+@testable import IbudoAppShell
+
+/// Another Mac's Files panel remembers each tab's selection, open folders and filters.
+extension ForwardedFilesOwnershipTests {
+  private static func twoFolderRows() throws -> ServerSessionSnapshot {
+    let tabs: [(tab: WorkspaceTabID, pane: PaneContentID, cwd: String)] = [
+      ("files-tab", "files-terminal", "/repo"), ("other-tab", "other-terminal", "/other"),
+    ]
+    return ServerSessionSnapshot(
+      rows: try SessionRestoreFixture.rows(
+        selectedTabID: "files-tab",
+        tabs: tabs.map { SessionRestoreFixture.tabPayload(id: $0.tab, focusedPaneID: $0.pane) },
+        panes: tabs.map {
+          SessionRestoreFixture.panePayload(
+            id: $0.pane, tabID: $0.tab,
+            terminalContext: SessionRestoreFixture.terminalContext(
+              requestedCWD: $0.cwd, reportedCWD: $0.cwd))
+        },
+        layouts: tabs.map {
+          SessionRestoreFixture.layoutPayload(
+            tabID: $0.tab, paneIDs: [$0.pane], slotIDs: ["\($0.tab.rawValue)-slot"])
+        }))
+  }
+
+  private static let folderFiles = [
+    "/repo/.hidden": "owner", "/repo/sub/inner.txt": "owner", "/other/b.txt": "owner",
+  ]
+
+  private func names(_ path: String, in graph: ForwardedWorkspaceGraph) -> [String] {
+    guard
+      case .loaded(let listing, _) = graph.files.tree.presentation().state.directoryStates[path]
+    else { return [] }
+    return listing.entries.map(\.name)
+  }
+
+  private func run(_ id: ActionID, tab: WorkspaceTabID? = nil, in graph: ForwardedWorkspaceGraph) {
+    let payload: [String: ActionPayload] =
+      tab.map { ["workspace_tab_id": .string($0.rawValue)] } ?? [:]
+    guard case .succeeded = graph.dispatch(.init(id: id, payload: payload)) else {
+      return XCTFail("\(id.rawValue) was refused")
+    }
+  }
+
+  func testForwardedFilesPanelIsRememberedAcrossLeavingAndReturning() async throws {
+    let layout = try Self.twoFolderRows()
+    let owner = FilesOwnerFixture(replies: [.layout("remote", layout)], files: Self.folderFiles)
+    let restarted = FilesOwnerFixture(
+      replies: [.layout("updated", layout)],
+      identity: .init(serverID: owner.identity.serverID, epoch: "updated-run"),
+      files: Self.folderFiles)
+    await owner.addDirectory("/repo/sub")
+    await restarted.addDirectory("/repo/sub")
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
+    var (local, graph) = try await makeRuntime(
+      viewer: viewer, owner: owner, methods: Self.fileMethods,
+      reconnect: (restarted, Self.fileMethods))
+    run("workspace_tab.select", tab: "other-tab", in: graph)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    run("workspace_tab.select", tab: "files-tab", in: graph)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { self.names("/repo", in: graph).contains("sub") }
+
+    let model = try XCTUnwrap(graph.files.tree.store.model(for: "files-tab"))
+    model.toggleExpansion("sub")
+    await model.loadOpenedDirectory(path: "/repo/sub")
+    graph.files.tree.select("sub/inner.txt")
+    run("file_tree.toggle_dotfiles", in: graph)
+    run("file_tree.toggle_noise", in: graph)
+    try await waitForFiles {
+      self.names("/repo", in: graph).contains(".hidden")
+        && self.names("/repo/sub", in: graph) == ["inner.txt"]
+    }
+
+    enum Trip: CaseIterable { case thisMac, otherTab, hiddenPanel, reconnect }
+    for trip in Trip.allCases {
+      // A file added while away shows up only if the folder is listed again.
+      let added = "new-\(trip).txt"
+      let answering = trip == .reconnect ? restarted : owner
+      let paths = ["/repo/" + added, "/repo/sub/" + added]
+      switch trip {
+      case .thisMac:
+        local.remoteServers.activateLocal()
+      case .otherTab:
+        run("workspace_tab.select", tab: "other-tab", in: graph)
+        try await waitForFiles { self.names("/other", in: graph) == ["b.txt"] }
+      case .hiddenPanel:
+        run("workspace_tab.toggle_files_sidebar", in: graph)
+      case .reconnect:
+        break
+      }
+      if trip != .reconnect {
+        try await waitForFiles { graph.files.tree.store.model(for: "files-tab") == nil }
+      }
+      for path in paths { await answering.addFile(path) }
+      switch trip {
+      case .thisMac:
+        let selection = local.remoteServers.dispatchSwitcherAction(
+          .select(
+            .init(
+              serverID: graph.serverID,
+              resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
+          confirmation: .none)
+        guard case .succeeded = selection else { return XCTFail("Could not return") }
+      case .otherTab:
+        run("workspace_tab.select", tab: "files-tab", in: graph)
+      case .hiddenPanel:
+        run("workspace_tab.toggle_files_sidebar", in: graph)
+      case .reconnect:
+        let servers = local.remoteServers
+        let saved = try XCTUnwrap(servers.snapshot?.servers.first)
+        servers.apply(try makeListing(restarted, id: saved.id), identity: viewer.identity)
+        try await waitForFiles {
+          servers.activeGraph?.handshake.cursor.identity == restarted.identity
+        }
+        graph = try XCTUnwrap(servers.activeGraph)
+      }
+      try await waitForFiles { self.names("/repo", in: graph).contains(added) }
+      let state = graph.files.tree.presentation().state
+      XCTAssertEqual(state.selectedEntryID, "sub/inner.txt", "\(trip)")
+      XCTAssertEqual(state.expandedEntryIDs, ["sub"], "\(trip)")
+      XCTAssertEqual(
+        state.filters, FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true), "\(trip)")
+      try await waitForFiles { self.names("/repo/sub", in: graph).contains(added) }
+    }
+  }
+
+  func testAClosedTabIsForgotten() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", try Self.twoFolderRows())], files: Self.folderFiles)
+    let (_, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    run("workspace_tab.select", tab: "other-tab", in: graph)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { self.names("/other", in: graph) == ["b.txt"] }
+    run("workspace_tab.select", tab: "files-tab", in: graph)
+    try await waitForFiles { graph.files.tree.store.model(for: "files-tab") != nil }
+    XCTAssertEqual(Set(graph.fileTreePanelMemory.tabs.keys), ["files-tab", "other-tab"])
+    // A hidden panel forgets closed tabs too.
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    _ = graph.workspaceStore.selectedTabStore.closeTab("other-tab")
+    graph.files.reconcile()
+    XCTAssertEqual(Set(graph.fileTreePanelMemory.tabs.keys), ["files-tab"])
+
+    let local = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"))
+    await local.reconcileFileTreeRuntimes()
+    guard case .created("tab-2") = local.workspaceTabStore.createTab() else {
+      return XCTFail("Expected tab-2 creation")
+    }
+    await local.reconcileFileTreeRuntimes()
+    XCTAssertEqual(Set(local.fileTreeRuntimeStore.panelMemory.tabs.keys), ["tab-1", "tab-2"])
+    _ = local.workspaceTabStore.closeTab("tab-2")
+    await local.reconcileFileTreeRuntimes()
+    XCTAssertEqual(Set(local.fileTreeRuntimeStore.panelMemory.tabs.keys), ["tab-1"])
+  }
+}

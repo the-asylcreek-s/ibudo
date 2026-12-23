@@ -9,6 +9,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private let sshOwner: OwnerPaneService?
   private let sshGit: GitOwnerFixture?
   private var files: [String: String]
+  private var directories: Set<String> = []
   private var paused: Set<String>
   private var copyReadPaths: Set<String> = []
   private var pending: [CheckedContinuation<Void, Never>] = []
@@ -128,6 +129,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
   func notifyFileChange() { watchRevision += 1 }
 
   func addFile(_ path: String) { files[path] = "owner" }
+
+  /// `files.list` shows only files unless a folder is named here.
+  func addDirectory(_ path: String) { directories.insert(path) }
 
   /// Serves `path` like the server does for copies: honours offset and max_bytes, with a 64-hex revision.
   func serveCopyReads(of path: String) { copyReadPaths.insert(path) }
@@ -272,7 +276,10 @@ actor FilesOwnerFixture: ServerServiceTransport {
           "name": (file as NSString).lastPathComponent, "kind": "file", "size": body.utf8.count,
         ]
       }
-      result = ["entries": entries, "limited": false, "token": "", "pages": 0]
+      let folders: [[String: Any]] = directories.sorted()
+        .filter { ($0 as NSString).deletingLastPathComponent == path }
+        .map { ["name": ($0 as NSString).lastPathComponent, "kind": "directory", "size": 0] }
+      result = ["entries": folders + entries, "limited": false, "token": "", "pages": 0]
     case "files.index.open":
       if failFirstSearch {
         failFirstSearch = false

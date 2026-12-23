@@ -112,6 +112,8 @@ final class GestureFailurePresenter {
     case "link_not_a_file", "link_not_found", "link_is_directory", "link_not_regular",
       "link_loop", "link_unresolvable", "link_unresolved", "link_timeout":
       "The link could not be opened as a file."
+    case "link_folder_outside_root":
+      "The folder is outside this pane's folder."
     case "stash_not_found":
       "The stash is no longer available."
     case "git_timeout", "git_unavailable", "invalid_diff":

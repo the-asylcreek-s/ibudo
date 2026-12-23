@@ -184,6 +184,7 @@ final class FilesRuntimeCoordinator {
         continue
       }
       let liveTabIDs = Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
+      fileTreeRuntimeStore.panelMemory.forgetTabs(except: liveTabIDs)
       await fileTreeRuntimeStore.reconcileSelectedTab(context: context, liveTabIDs: liveTabIDs)
       await fileSearchRuntimeStore.reconcileSelectedTab(
         context: context,
@@ -234,13 +235,15 @@ final class FilesRuntimeCoordinator {
         isSearching: $0.isSearching
       )
     }
-    return makeFileTreePanelPresentation(
+    var presentation = makeFileTreePanelPresentation(
       treeState: treeState,
       searchSnapshot: searchSnapshot,
       searchWorkIdentities: fileSearchRuntimeStore.activePresentationWorkIdentities(
         for: targetTabID
       )
     )
+    presentation.revealRequest = fileTreeRuntimeStore.model(for: targetTabID)?.revealRequest
+    return presentation
   }
 
   func updateFileTreePanelSearchQuery(

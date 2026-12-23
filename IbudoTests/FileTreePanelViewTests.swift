@@ -523,6 +523,7 @@ final class FileTreePanelViewTests: XCTestCase {
     )
 
     XCTAssertEqual(selectedEntryID, folder.id)
+    XCTAssertEqual(state.pendingReveal?.entryID, folder.id, "the row scrolls into view")
     XCTAssertTrue(dispatchedRequests.isEmpty)
   }
 
