@@ -71,6 +71,10 @@ final class IbudoRuntime {
     }
     set { activeLoopbackRelay = newValue }
   }
+  private(set) lazy var pagePorts = PagePortForwarder(
+    browserStore: browserRuntimeStore, workspaceStore: workspaceStore,
+    registry: terminalRuntimeRegistry, scanner: localPortScanner,
+    relay: { [weak self] in self?.activeLoopbackRelay })
   /// Replaces this Mac's session stream as the way Diff panes open, for component tests.
   var diffPaneOpenerOverride: DiffPaneOpener?
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult)?

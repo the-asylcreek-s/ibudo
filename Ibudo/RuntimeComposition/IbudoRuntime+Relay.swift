@@ -11,6 +11,13 @@ extension IbudoRuntime {
     return relayedHostURL(ownerURL(url, sshPaneID: sshPaneID), sshPaneID: sshPaneID)
   }
 
+  /// A page loading through the relay also forwards its host's other ports.
+  func relayedPageURL(_ url: URL, sshPaneID: PaneContentID?) -> RelayedURL {
+    let result = relayedURL(url, sshPaneID: sshPaneID)
+    if case .relayed = result { pagePorts.pageLoaded(through: sshPaneID) }
+    return result
+  }
+
   /// `url` names a port on the SSH host itself, never a spare local relay port. It fails once the
   /// SSH pane is closed, rather than open this Mac's own port.
   func relayedHostURL(_ url: URL, sshPaneID: PaneContentID) -> RelayedURL {
@@ -36,10 +43,7 @@ extension IbudoRuntime {
 
   /// The URL as the SSH host knows it: a spare local relay port goes back to the host's port.
   func ownerURL(_ url: URL, sshPaneID: PaneContentID?) -> URL {
-    guard let local = RelayTarget(url: url)?.port,
-      let port = activeLoopbackRelay?.ownerPort(forLocal: local, sshPaneID: sshPaneID?.rawValue)
-    else { return url }
-    return url.replacingPort(port) ?? url
+    activeLoopbackRelay?.ownerURL(url, sshPaneID: sshPaneID?.rawValue) ?? url
   }
 
   func ownerContext(_ context: BrowserPaneContext) -> BrowserPaneContext {

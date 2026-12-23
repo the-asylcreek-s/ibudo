@@ -387,7 +387,7 @@ enum BrowserRuntimeComposition {
     return makeAssembly(
       inputs: inputs, trace: foundation.traceRecorder,
       rewriteLoadURL: { url, sshPaneID in
-        runtimeReference.runtime?.relayedURL(url, sshPaneID: sshPaneID)
+        runtimeReference.runtime?.relayedPageURL(url, sshPaneID: sshPaneID)
           ?? (sshPaneID != nil && BrowserURLPolicy.isLoopbackWebURL(url) ? .failed : .notNeeded)
       },
       paneSSHPaneID: { sshPaneID(of: $0, in: foundation.workspaceStore()) },
@@ -398,6 +398,7 @@ enum BrowserRuntimeComposition {
         paneID: paneID, browserContext: sharedContext, workspaceStore: foundation.workspaceStore(),
         surfaceRegistry: foundation.surfaceRegistry,
         persistence: foundation.persistenceSchedulingReference.coordinator)
+      runtimeReference.runtime?.pagePorts.pagesChanged()
     }
   }
 

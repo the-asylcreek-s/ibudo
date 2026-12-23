@@ -129,6 +129,7 @@ struct BrowserRuntimePaneBridge: View {
               : BrowserPaneChrome.error
           )
           .lineLimit(1)
+          .help(statusMessage)
           .padding(.horizontal, 10)
           .padding(.bottom, 7)
       }

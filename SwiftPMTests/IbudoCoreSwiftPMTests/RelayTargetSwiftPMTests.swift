@@ -5,8 +5,8 @@ import Testing
 struct RelayTargetSwiftPMTests {
   @Test(arguments: [
     ("http://localhost:3000", "localhost", UInt16(3000)),
-    ("https://127.0.0.1:8443/x", "localhost", 8443),
-    ("http://[::1]:5173", "localhost", 5173),
+    ("https://127.0.0.1:8443/x", "127.0.0.1", 8443),
+    ("http://[::1]:5173", "::1", 5173),
     ("http://LOCALHOST", "localhost", 80),
     ("https://localhost", "localhost", 443),
     ("http://0.0.0.0:8000", "localhost", 8000),
@@ -29,12 +29,15 @@ struct RelayTargetSwiftPMTests {
     #expect(url.flatMap { RelayTarget(url: $0) } == nil)
   }
 
-  @Test func loopbackSpellingsShareOneTarget() throws {
+  @Test func loopbackAddressesAreSeparateTargets() throws {
     let targets = try ["http://[::1]:5173", "http://127.0.0.1:5173", "http://localhost:5173"]
       .map { try #require(URL(string: $0)) }
       .map { RelayTarget(url: $0) }
-    #expect(Set(targets).count == 1)
-    #expect(targets.first == .loopback(host: "localhost", port: 5173))
+    #expect(
+      targets == [
+        .loopback(host: "::1", port: 5173), .loopback(host: "127.0.0.1", port: 5173),
+        .loopback(host: "localhost", port: 5173),
+      ])
   }
 
   @Test func relayedURLKeepsPathQueryAndFragment() throws {
@@ -69,17 +72,12 @@ struct RelayTargetSwiftPMTests {
     #expect(!BrowserURLPolicy.isLoopbackWebURL(try #require(URL(string: input))))
   }
 
-  @Test func portRewriteKeepsEverythingElse() throws {
-    let url = try #require(URL(string: "https://127.0.0.1:8443/a/b?q=1&r=2#frag"))
-    #expect(url.replacingPort(4001)?.absoluteString == "https://127.0.0.1:4001/a/b?q=1&r=2#frag")
-  }
-
   @Test func sshPaneIDProducesSSHTargetAndDistinctKeys() throws {
     let url = try #require(URL(string: "http://127.0.0.1:3000/app"))
     let sshA = RelayTarget(url: url, sshPaneID: "pane-a")
     let sshB = RelayTarget(url: url, sshPaneID: "pane-b")
     let local = RelayTarget(url: url)
-    #expect(sshA == .ssh(paneID: "pane-a", host: "localhost", port: 3000))
+    #expect(sshA == .ssh(paneID: "pane-a", host: "127.0.0.1", port: 3000))
     #expect(sshA?.port == 3000)
     #expect(Set([sshA, sshB, local]).count == 3)
     #expect(RelayTarget(url: url, sshPaneID: "") == nil)

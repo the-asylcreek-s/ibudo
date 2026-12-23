@@ -30,7 +30,7 @@ final class BrowserRedirectWebKitTests: XCTestCase {
       relayURL: { requested in
         if requested.port == Int(unreachable.port) { return .failed }
         // A relayed URL relays to itself.
-        return .relayed(requested.replacingPort(local.port)!)
+        return .relayed(requested.relayed(toLocalPort: local.port)!)
       })
     defer { fixture.adapter.detachRuntimeObservers() }
     var actions: [URL] = []

@@ -1,4 +1,5 @@
 import Foundation
+import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
@@ -156,7 +157,9 @@ final class StreamHarness {
 
   init(
     mode: Mode = .owner, sshService: ServerSSHService? = nil, pinsOwner: Bool = false,
-    resumes: Bool = false, heldRevision: String? = nil
+    resumes: Bool = false, heldRevision: String? = nil,
+    browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
+    portScanner: (any LocalPortScanning)? = nil
   ) async throws {
     let rows = try liveLayoutRows()
     self.rows = rows
@@ -193,7 +196,8 @@ final class StreamHarness {
         SessionPersistenceWindowSnapshotContext(windowID: SessionRestoreFixture.windowID)
       },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      workspaceProjectionInvalidationObserver: { liveProjection?.refresh() })
+      workspaceProjectionInvalidationObserver: { liveProjection?.refresh() },
+      browserWebViewFactory: browserWebViewFactory, localPortScanner: portScanner)
     self.viewer = viewer
     store = viewer.workspaceStore
     let projection = WorkspaceTabActionContextProjection(
