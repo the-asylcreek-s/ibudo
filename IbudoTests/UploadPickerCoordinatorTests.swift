@@ -79,7 +79,9 @@ final class UploadPickerCoordinatorTests: XCTestCase {
       originWindowID: nil, endpoints: CopyPickerEndpoints([
         .init(id: .local, label: "This Mac"), .init(id: .remote("managed"), label: "Managed"),
       ]), home: { _, _ in "/remote" },
-      list: { _, endpoint, path in endpoint == .local ? try await files.list(path) : [] },
+      list: { _, endpoint, path in
+        .init(endpoint == .local ? try await files.list(path) : [])
+      },
       resetSources: { await files.reset() },
       transfer: { entry, destination, _, _, _, _ in
         let source = try await files.source(entry.path)

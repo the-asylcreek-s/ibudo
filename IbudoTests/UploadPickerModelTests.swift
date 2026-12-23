@@ -87,6 +87,16 @@ final class UploadPickerModelTests: XCTestCase {
     }
   }
 
+  func testCutShortListingIsReportedUntilTheEndpointChanges() async {
+    let browser = UploadPickerBrowser(
+      home: { _ in "/remote" }, list: { _, _ in .init([], limitedTotal: 2001) })
+    browser.load("/remote")
+    for _ in 0..<100 where browser.limited.isEmpty { await Task.yield() }
+    XCTAssertEqual(browser.limited, ["/remote": 2001])
+    browser.choose(.remote(pane))
+    XCTAssertTrue(browser.limited.isEmpty)
+  }
+
   private let pane = PaneContentID("upload-session")
   private func entry(_ path: String, directory: Bool = false) -> UploadPickerEntry {
     UploadPickerEntry(
@@ -116,8 +126,8 @@ final class UploadPickerModelTests: XCTestCase {
         return "/local"
       },
       list: { _, endpoint, path in
-        if endpoint == .local { return try await listLocal(path) }
-        return try await listRemote(path)
+        if endpoint == .local { return .init(try await listLocal(path)) }
+        return .init(try await listRemote(path))
       }, transfer: transfer)
   }
   private func ready(_ model: UploadPickerModel) async {

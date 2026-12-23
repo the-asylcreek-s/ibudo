@@ -26,6 +26,7 @@ public final class UploadPickerBrowser {
   public var root: String
   public var folder: String
   public var children: [String: [UploadPickerEntry]] = [:]
+  public var limited: [String: Int] = [:]
   public var filters = FileTreeFilters()
   public var expanded: Set<String> = []
   public var errors: [String: String] = [:]
@@ -35,12 +36,12 @@ public final class UploadPickerBrowser {
   private var generation = UUID()
   private var requests: [String: UUID] = [:]
   private let home: @MainActor (UploadPickerEndpoint) async throws -> String
-  private let list: @MainActor (UploadPickerEndpoint, String) async throws -> [UploadPickerEntry]
+  private let list: @MainActor (UploadPickerEndpoint, String) async throws -> UploadPickerListing
 
   public init(
     endpoint: UploadPickerEndpoint = .local,
     home: @escaping @MainActor (UploadPickerEndpoint) async throws -> String,
-    list: @escaping @MainActor (UploadPickerEndpoint, String) async throws -> [UploadPickerEntry]
+    list: @escaping @MainActor (UploadPickerEndpoint, String) async throws -> UploadPickerListing
   ) {
     self.endpoint = endpoint
     let initialRoot = endpoint == .local ? FileManager.default.homeDirectoryForCurrentUser.path : ""
@@ -57,6 +58,7 @@ public final class UploadPickerBrowser {
     generation = UUID()
     requests = [:]
     children = [:]
+    limited = [:]
     errors = [:]
     expanded = []
     root = ""
@@ -94,14 +96,16 @@ public final class UploadPickerBrowser {
     errors[path] = nil
     Task {
       do {
-        let entries = try await list(endpoint, path)
+        let listing = try await list(endpoint, path)
         guard self.generation == generation, self.endpoint == endpoint, requests[path] == request
         else { return }
-        children[path] = entries
+        children[path] = listing.entries
+        limited[path] = listing.limitedTotal
       } catch {
         guard self.generation == generation, self.endpoint == endpoint, requests[path] == request
         else { return }
         children[path] = nil
+        limited[path] = nil
         errors[path] = Self.message(error)
       }
     }
@@ -122,14 +126,20 @@ public final class UploadPickerBrowser {
     let generation = generation
     let endpoint = endpoint
     var refreshed: [String: [UploadPickerEntry]] = [:]
+    var totals: [String: Int] = [:]
     var failures: [String: String] = [:]
     for path in expanded.union([root]) {
-      do { refreshed[path] = try await list(endpoint, path) } catch {
+      do {
+        let listing = try await list(endpoint, path)
+        refreshed[path] = listing.entries
+        totals[path] = listing.limitedTotal
+      } catch {
         failures[path] = Self.message(error)
       }
     }
     guard self.generation == generation, self.endpoint == endpoint else { return }
     children = refreshed
+    limited = totals
     errors = failures
   }
   public func visible(_ path: String) -> [UploadPickerEntry] {

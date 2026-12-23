@@ -506,7 +506,7 @@ extension UploadPickerCoordinatorTests {
     var release: CheckedContinuation<String, Error>?
     let browser = UploadPickerBrowser(
       home: { _ in try await withCheckedThrowingContinuation { release = $0 } },
-      list: { _, _ in [] })
+      list: { _, _ in .init([]) })
     XCTAssertFalse(browser.isLoadingHome)
     browser.choose(.remote("pane"))
     XCTAssertTrue(browser.isLoadingHome)
