@@ -563,7 +563,8 @@ private final class GitBranchPickerDismissalGate: NSObject {
     Task { @MainActor [weak self] in
       await Task.yield()
       guard let self else { return }
-      finish(pickerWindow?.isVisible == false && pickerWindow !== originWindow)
+      // A closed SwiftUI popover releases its window, so a nil picker window means dismissed.
+      finish(pickerWindow?.isVisible != true && pickerWindow !== originWindow)
     }
   }
 
