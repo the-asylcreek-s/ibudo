@@ -47,7 +47,7 @@ public struct GitBranchRootSearchSource: Sendable {
   /// Why a row's primary action is unavailable.
   private enum UnavailableReason {
     case current
-    case otherWorktree(path: String)
+    case otherWorktree(name: String)
     case onCurrentBranch(name: String)
     case nameTaken
   }
@@ -118,7 +118,9 @@ public struct GitBranchRootSearchSource: Sendable {
     case .current:
       return .current
     case .checkedOutInOtherWorktree(let path):
-      return .otherWorktree(path: path)
+      return .otherWorktree(
+        name: GitRepositoryPath.distinctName(
+          path, among: index.worktreePaths + [repositoryID.root]))
     case .available, .unavailable:
       if branch.kind == .remoteTracking,
         case .sameUpstream(let localFullRefName) = index.derivedLocalState(for: branch),
@@ -135,8 +137,8 @@ public struct GitBranchRootSearchSource: Sendable {
     switch reason {
     case .current:
       relation(branch).map { "Current branch · \($0)" } ?? "Current branch"
-    case .otherWorktree(let path):
-      "Checked out in \(URL(fileURLWithPath: path).lastPathComponent)"
+    case .otherWorktree(let name):
+      "Checked out in \(name)"
     case .onCurrentBranch:
       "Remote branch · current upstream"
     case .nameTaken:
@@ -158,8 +160,7 @@ public struct GitBranchRootSearchSource: Sendable {
   private func explanation(_ reason: UnavailableReason?) -> String? {
     switch reason {
     case .current: "This is the current branch."
-    case .otherWorktree(let path):
-      "Checked out in another worktree: \(URL(fileURLWithPath: path).lastPathComponent)."
+    case .otherWorktree(let name): "Checked out in another worktree: \(name)."
     case .onCurrentBranch(let name): "The local branch \(name) is already checked out."
     case .nameTaken:
       "A local branch with this name exists. Use ⌘K → Checkout Branch As."

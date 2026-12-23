@@ -208,6 +208,15 @@ struct GitBranchRootSearchSourceSwiftPMTests {
   }
 
   @Test
+  func worktreeNamedLikeTheRepositoryShowsItsParent() throws {
+    let occupied = try local("occupied", checkedOutWorktreePath: "/worktrees/a/repo")
+
+    let rows = source(branches: [try local("main"), occupied]).rows(context: context())
+
+    #expect(try #require(rows.last).subtitle == "Checked out in a/repo")
+  }
+
+  @Test
   func localSubtitlesShowTheUpstreamRelation() throws {
     let tracks: [(String, GitBranchUpstreamTrack?)] = [
       ("synced", .upToDate), ("behind", .behind(3)), ("ahead", .ahead(2)),
