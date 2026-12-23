@@ -208,8 +208,7 @@ func TestRelayRefusesWithoutDialling(t *testing.T) {
 
 func TestRelayUnreachable(t *testing.T) {
 	t.Parallel()
-	l, port := loopbackListener(t)
-	l.Close()
+	const port = 1 // Nothing listens here, and no parallel test can be given it.
 	c := connectTest(t, testServer(t))
 	c.send(t, relayRequest("127.0.0.1", port))
 	c.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
