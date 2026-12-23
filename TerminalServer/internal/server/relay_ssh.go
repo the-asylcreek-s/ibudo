@@ -13,7 +13,7 @@ import (
 
 const relaySSHMaxPerConnection = 64
 
-// relaySSHDrain is how long a client may keep sending after ssh has ended.
+// relaySSHDrain is how long a client may stay after ssh has ended and its output is delivered.
 const relaySSHDrain = 5 * time.Second
 
 var relaySSHExecutable = "/usr/bin/ssh"
@@ -108,7 +108,6 @@ func pumpProcess(conn net.Conn, p *sshHelperProcess, port int, drain time.Durati
 				// reset the connection and lose the 502.
 				if _, writeErr := input.Write(buffer[:n]); writeErr != nil {
 					input = io.Discard
-					conn.SetReadDeadline(time.Now().Add(drain))
 				}
 			}
 			if err == io.EOF {
@@ -140,10 +139,15 @@ func pumpProcess(conn net.Conn, p *sshHelperProcess, port int, drain time.Durati
 			}
 			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			err = writeRelaySSHBadGateway(conn, port)
-			conn.SetReadDeadline(time.Now().Add(drain))
 		}
 		if err != nil || !closeWrite(conn) {
 			closeBoth()
+			return
+		}
+		select {
+		case <-p.done:
+			conn.SetReadDeadline(time.Now().Add(drain))
+		case <-ended:
 		}
 	}()
 	wg.Wait()

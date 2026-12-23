@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -232,45 +232,75 @@ func TestRelaySSHClosesWhenSSHEnds(t *testing.T) {
 	}
 }
 
-func TestRelaySSHEndsWhenClientKeepsSendingAfterSSH(t *testing.T) {
-	t.Parallel()
+// pumpEndedSSH relays a client to a process that runs script and has already exited.
+func pumpEndedSSH(t *testing.T, script string, drain time.Duration) (client net.Conn, pumped chan struct{}) {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "relay")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	client, err := net.Dial("unix", listener.Addr().String())
+	t.Cleanup(func() { listener.Close() })
+	client, err = net.Dial("unix", listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	t.Cleanup(func() { client.Close() })
+	client.SetDeadline(time.Now().Add(5 * time.Second))
 	conn, err := listener.Accept()
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := startSSHHelperCommand(context.Background(), exec.Command("/bin/sh", "-c", "printf hi"))
+	p, err := startSSHHelperCommand(context.Background(), exec.Command("/bin/sh", "-c", script))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pumped := make(chan struct{})
+	pumped = make(chan struct{})
 	go func() {
 		defer close(pumped)
-		pumpProcess(conn, p, 3000, 20*time.Millisecond)
+		pumpProcess(conn, p, 3000, drain)
 	}()
-	client.SetDeadline(time.Now().Add(5 * time.Second))
-	if reply, err := io.ReadAll(client); err != nil || string(reply) != "hi" {
-		t.Fatalf("read %q, %v", reply, err)
+	<-p.done
+	return client, pumped
+}
+
+func TestRelaySSHEndsAfterSSHWhateverTheClientDoes(t *testing.T) {
+	t.Parallel()
+	for _, sending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sending=%t", sending), func(t *testing.T) {
+			t.Parallel()
+			client, pumped := pumpEndedSSH(t, "printf hi", 20*time.Millisecond)
+			reply, err := io.ReadAll(client)
+			if err != nil || string(reply) != "hi" {
+				t.Fatalf("read %q, %v", reply, err)
+			}
+			for sending && err == nil {
+				_, err = client.Write([]byte("more"))
+			}
+			select {
+			case <-pumped:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the relay stayed open after ssh ended")
+			}
+		})
 	}
-	for err == nil {
-		_, err = client.Write([]byte("more"))
+}
+
+func TestRelaySSHDeliversEverythingToASlowReader(t *testing.T) {
+	t.Parallel()
+	const size = 60_000 // fits the output pipe, so the process exits before the client reads
+	drain := 20 * time.Millisecond
+	client, pumped := pumpEndedSSH(t, fmt.Sprintf("printf %%0%dd 0", size), drain)
+	if _, err := client.Write([]byte("more")); err != nil {
+		t.Fatal(err)
 	}
-	if errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatal("the relay kept reading after ssh ended")
+	time.Sleep(3 * drain)
+	if reply, err := io.ReadAll(client); err != nil || len(reply) != size {
+		t.Fatalf("read %d of %d bytes, %v", len(reply), size, err)
 	}
 	<-pumped
 }
