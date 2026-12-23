@@ -3,8 +3,8 @@ import IbudoAppShell
 import IbudoCore
 import IbudoStorage
 
-/// Posts a macOS banner when a pane starts needing the user or finishes while Ibudo is not the
-/// active app, and keeps the Dock badge equal to the bell's count.
+/// Posts a macOS banner when a pane the user cannot see starts needing them or finishes, removes it
+/// once the pane no longer does, and keeps the Dock badge equal to the bell's count.
 @MainActor
 final class PaneAlertNotifier {
   struct Banner: Equatable {
@@ -17,16 +17,19 @@ final class PaneAlertNotifier {
 
   private let store: PaneStatusStore
   private let config: @MainActor () -> IbudoConfig.Notifications
-  private let isAppActive: @MainActor () -> Bool
+  private let isPaneOnScreen: @MainActor (PaneContentID) -> Bool
   private let now: () -> Date
   private let locate: @MainActor (PaneContentID) -> PaneAttentionLocation?
   private let inboxCount: @MainActor () -> Int
   private let post: @MainActor (Banner) -> Void
+  private let withdraw: @MainActor (PaneContentID) -> Void
   private let setBadge: @MainActor (String?) -> Void
   private let badgeDelay: Duration
 
   private var scheduler = PaneAlertScheduler()
   private var flushTask: Task<Void, Never>?
+  /// Panes whose banner may still be in Notification Center.
+  private var posted: Set<PaneContentID> = []
   /// Panes whose glyph asks something of the user. Only a change here can change the bell's count.
   private var counted: Set<PaneContentID> = []
   private var badgeTask: Task<Void, Never>?
@@ -36,21 +39,23 @@ final class PaneAlertNotifier {
   init(
     store: PaneStatusStore = .shared,
     config: @escaping @MainActor () -> IbudoConfig.Notifications,
-    isAppActive: @escaping @MainActor () -> Bool = { NSApp.isActive },
+    isPaneOnScreen: @escaping @MainActor (PaneContentID) -> Bool,
     now: @escaping () -> Date = Date.init,
     locate: @escaping @MainActor (PaneContentID) -> PaneAttentionLocation?,
     inboxCount: @escaping @MainActor () -> Int,
     post: @escaping @MainActor (Banner) -> Void,
+    withdraw: @escaping @MainActor (PaneContentID) -> Void,
     setBadge: @escaping @MainActor (String?) -> Void = { NSApp.dockTile.badgeLabel = $0 },
     badgeDelay: Duration = .milliseconds(100)
   ) {
     self.store = store
     self.config = config
-    self.isAppActive = isAppActive
+    self.isPaneOnScreen = isPaneOnScreen
     self.now = now
     self.locate = locate
     self.inboxCount = inboxCount
     self.post = post
+    self.withdraw = withdraw
     self.setBadge = setBadge
     self.badgeDelay = badgeDelay
     store.onAlert(self) { [weak self] alert in self?.receive(alert) }
@@ -64,19 +69,18 @@ final class PaneAlertNotifier {
   // MARK: Banners
 
   private func receive(_ alert: PaneAlert) {
-    guard !isAppActive(), config().macosEnabled else { return }
+    guard config().macosEnabled, !isPaneOnScreen(alert.paneID) else { return }
     scheduler.submit(alert, now: now())
     scheduleFlush()
   }
 
-  /// Posts what is ready. The pane must still need the user, still be in a workspace, and Ibudo
-  /// must still be in the background.
+  /// Posts what is ready. The pane must still need the user, still be in a workspace, and still
+  /// be out of the user's sight.
   func flush() {
     let settings = config()
-    let background = !isAppActive()
     var locations: [PaneContentID: PaneAttentionLocation] = [:]
     let ready = scheduler.flush(now: now()) { alert in
-      guard background, settings.macosEnabled, needsAttention(alert.paneID),
+      guard settings.macosEnabled, needsAttention(alert.paneID), !isPaneOnScreen(alert.paneID),
         let location = locate(alert.paneID)
       else { return false }
       locations[alert.paneID] = location
@@ -85,12 +89,25 @@ final class PaneAlertNotifier {
     for alert in ready {
       guard let location = locations[alert.paneID] else { continue }
       let content = PaneAlertContent.make(alert, location: location)
+      posted.insert(alert.paneID)
       post(
         Banner(
           title: content.title, subtitle: content.subtitle, body: content.body,
           paneID: alert.paneID, sound: settings.soundEnabled))
     }
     scheduleFlush()
+  }
+
+  /// False once the banner was withdrawn, which can happen while macOS still asks for permission.
+  func isBannerWanted(for paneID: PaneContentID) -> Bool { posted.contains(paneID) }
+
+  /// Removes the banners of panes that are gone, like those of a server that was turned off.
+  /// Clicking one would do nothing.
+  func withdrawUnreachable() {
+    for paneID in posted where locate(paneID) == nil {
+      posted.remove(paneID)
+      withdraw(paneID)
+    }
   }
 
   private func needsAttention(_ paneID: PaneContentID) -> Bool {
@@ -108,12 +125,14 @@ final class PaneAlertNotifier {
     }
   }
 
-  // MARK: Dock badge
+  // MARK: Status changes
 
   private func statusChanged(_ paneID: PaneContentID, _ status: PaneStatus) {
-    let changed =
-      Self.asksSomething(status) ? counted.insert(paneID).inserted : counted.remove(paneID) != nil
-    if changed { scheduleBadgeRefresh() }
+    let asks = Self.asksSomething(status)
+    // A lost connection also clears the status, but the pane may still need the user.
+    if !asks, !store.isReleasing, posted.remove(paneID) != nil { withdraw(paneID) }
+    guard asks ? counted.insert(paneID).inserted : counted.remove(paneID) != nil else { return }
+    scheduleBadgeRefresh()
   }
 
   private static func asksSomething(_ status: PaneStatus) -> Bool {
@@ -152,16 +171,25 @@ extension IbudoRuntime {
         self?.settingsConfiguration?.current.config.notifications
           ?? IbudoConfig.defaults.notifications
       },
+      isPaneOnScreen: { [weak self] in
+        guard let self, NSApp.isActive, let window = terminalRuntimeRegistry.mainWindow else {
+          return false
+        }
+        return window.isVisible && !window.isMiniaturized && isPaneDisplayed($0)
+      },
       locate: { [weak self] in self?.paneAttentionLocator().locate($0) },
       inboxCount: { [weak self] in self?.paneAttentionInbox().count ?? 0 },
-      post: { banner in
+      post: { [weak self] banner in
         Task {
           await service.notifyPaneStatus(
             title: banner.title, subtitle: banner.subtitle, body: banner.body,
-            paneID: banner.paneID, sound: banner.sound)
+            paneID: banner.paneID, sound: banner.sound,
+            isStillWanted: { self?.paneAlertNotifier?.isBannerWanted(for: banner.paneID) == true })
         }
-      })
+      },
+      withdraw: { ImagePasteNotificationService.removePaneStatusNotification(for: $0) })
     paneAlertNotifier = notifier
+    remoteServers.onGraphsChanged = { [weak notifier] in notifier?.withdrawUnreachable() }
     service.bindPaneStatusResponseHandler { [weak self] response in
       self?.revealPane(response.paneID)
     }

@@ -42,7 +42,8 @@ final class TerminalMetadataCoordinator {
   /// The updatedAt already sent for acknowledgement, until the server's metadata drops the record.
   private var acknowledgedProgramStatus: [PaneContentID: Int64] = [:]
   private var statusAcknowledger: StatusAcknowledger?
-  private var activationObserver: NSObjectProtocol?
+  private var activationObservers: [NSObjectProtocol] = []
+  /// Whether the user can be looking at Ibudo: it is in front and its window is not minimized.
   /// Settable so runtime-composed tests can stand in for an active app.
   var isAppActive: @MainActor () -> Bool
   private let notificationCenter: NotificationCenter
@@ -61,7 +62,7 @@ final class TerminalMetadataCoordinator {
     policy: TerminalMetadataPolicy = TerminalMetadataPolicy(),
     paneStatusStore: PaneStatusStore = .shared,
     progressExpiry: Duration = .seconds(15),
-    isAppActive: @escaping @MainActor () -> Bool = { NSApp.isActive },
+    isAppActive: (@MainActor () -> Bool)? = nil,
     notificationCenter: NotificationCenter = .default,
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
@@ -92,7 +93,11 @@ final class TerminalMetadataCoordinator {
     self.policy = policy
     self.paneStatusStore = paneStatusStore
     self.progressExpiry = progressExpiry
-    self.isAppActive = isAppActive
+    self.isAppActive =
+      isAppActive
+      ?? { [weak terminalRuntimeRegistry] in
+        NSApp.isActive && terminalRuntimeRegistry?.mainWindow?.isMiniaturized != true
+      }
     self.notificationCenter = notificationCenter
     self.onSessionMetadataChanged = onSessionMetadataChanged
     self.onProjectionInvalidated = onProjectionInvalidated
@@ -359,8 +364,8 @@ final class TerminalMetadataCoordinator {
     notificationObservation = nil
     retryNotificationRows = nil
     statusAcknowledger = nil
-    if let activationObserver { notificationCenter.removeObserver(activationObserver) }
-    activationObserver = nil
+    activationObservers.forEach(notificationCenter.removeObserver)
+    activationObservers = []
     terminalRuntimeRegistry.bindPaneFocusedHandler(nil)
   }
 
@@ -395,13 +400,15 @@ final class TerminalMetadataCoordinator {
       if let notification = unreadNotifications[paneID] { acknowledge(notification, using: service) }
       acknowledgeSeenProgramStatus(of: [paneID], requiringVisibleFocus: false)
     }
-    activationObserver = notificationCenter.addObserver(
-      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.acknowledgeSeenProgramStatus(of: self.programStatusPanes.keys)
-        self.retryPendingNotifications()
+    activationObservers = [
+      NSApplication.didBecomeActiveNotification, NSWindow.didDeminiaturizeNotification,
+    ].map { name in
+      notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.acknowledgeSeenProgramStatus(of: self.programStatusPanes.keys)
+          self.retryPendingNotifications()
+        }
       }
     }
     retryNotificationRows = { [weak self, weak workspaceStore] in

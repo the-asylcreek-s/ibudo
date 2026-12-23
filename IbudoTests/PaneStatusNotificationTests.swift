@@ -20,9 +20,10 @@ final class PaneStatusNotificationTests: XCTestCase {
 
     await service.notifyPaneStatus(
       title: "claude needs permission", subtitle: "api › server", body: "Run it?", paneID: "p1",
-      sound: false)
+      sound: false, isStillWanted: { true })
     await service.notifyPaneStatus(
-      title: "claude finished", subtitle: "api › server", body: "Done", paneID: "p1", sound: true)
+      title: "claude finished", subtitle: "api › server", body: "Done", paneID: "p1", sound: true,
+      isStillWanted: { true })
 
     XCTAssertEqual(requests.map(\.identifier), ["pane-status-p1", "pane-status-p1"])
     let first = try XCTUnwrap(requests.first?.content)
@@ -40,7 +41,15 @@ final class PaneStatusNotificationTests: XCTestCase {
     var requests: [UNNotificationRequest] = []
     let service = service(status: .denied) { requests.append($0) }
     await service.notifyPaneStatus(
-      title: "t", subtitle: "s", body: "b", paneID: "p1", sound: false)
+      title: "t", subtitle: "s", body: "b", paneID: "p1", sound: false, isStillWanted: { true })
+    XCTAssertTrue(requests.isEmpty)
+  }
+
+  func testABannerWithdrawnWhileWaitingForPermissionIsNotPosted() async {
+    var requests: [UNNotificationRequest] = []
+    let service = service { requests.append($0) }
+    await service.notifyPaneStatus(
+      title: "t", subtitle: "s", body: "b", paneID: "p1", sound: false, isStillWanted: { false })
     XCTAssertTrue(requests.isEmpty)
   }
 
@@ -48,7 +57,7 @@ final class PaneStatusNotificationTests: XCTestCase {
     var requests: [UNNotificationRequest] = []
     let service = service { requests.append($0) }
     await service.notifyPaneStatus(
-      title: "t", subtitle: "s", body: "b", paneID: "p1", sound: false)
+      title: "t", subtitle: "s", body: "b", paneID: "p1", sound: false, isStillWanted: { true })
     let response = try XCTUnwrap(
       ImagePasteNotificationService.paneStatusResponse(try XCTUnwrap(requests.first).content))
     XCTAssertEqual(response.paneID, "p1")

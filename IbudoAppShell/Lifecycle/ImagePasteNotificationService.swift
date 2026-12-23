@@ -62,13 +62,8 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   public func install() {
     UNUserNotificationCenter.current().delegate = self
     UNUserNotificationCenter.current().setNotificationCategories(Self.fileDownloadNotificationCategories)
-    Task { await Self.removeStaleSessionLayoutNotifications() }
+    Task { await Self.removeNotificationsOfEarlierLaunches() }
     Task { await Self.requestBadgesIfNeverAsked() }
-    NotificationCenter.default.addObserver(
-      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-    ) { _ in
-      Task { await Self.removeDeliveredPaneStatusNotifications() }
-    }
   }
 
   /// Installs authorized before badges were requested have no "Badge application icon" setting, so
@@ -82,11 +77,15 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
   }
 
-  /// A new launch resumes saving, so an earlier "not saved" notice no longer applies.
-  private static func removeStaleSessionLayoutNotifications() async {
+  /// A new launch resumes saving, so an earlier "not saved" notice no longer applies. Nothing tracks
+  /// the pane banners of an earlier launch, so they would never be withdrawn.
+  private static func removeNotificationsOfEarlierLaunches() async {
     let center = UNUserNotificationCenter.current()
     let stale = await center.deliveredNotifications()
-      .filter { $0.request.content.categoryIdentifier == sessionLayoutUnsavedCategory }
+      .filter {
+        [sessionLayoutUnsavedCategory, paneStatusCategory]
+          .contains($0.request.content.categoryIdentifier)
+      }
       .map(\.request.identifier)
     center.removeDeliveredNotifications(withIdentifiers: stale)
   }
@@ -266,6 +265,11 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       .contains(notification.request.content.categoryIdentifier)
     let isGitRemoteSync =
       notification.request.content.categoryIdentifier == Self.gitRemoteSyncCategory
+    // Posted only for a pane out of sight, and its content has a sound only when the user wants one.
+    if notification.request.content.categoryIdentifier == Self.paneStatusCategory {
+      completionHandler([.banner, .list, .sound])
+      return
+    }
     completionHandler(
       isImagePaste || isUpload || isComposerFailure || isCloseFailure || isRemoteRefusal
         || isGestureFailure || isLayoutUnsaved || isDownload || isGitRemoteSync
