@@ -366,8 +366,7 @@ public final class LoopbackRelay: @unchecked Sendable {
   private static func failureMessage(code: String, port: UInt16) -> String {
     switch code {
     case "relay_forward_failed":
-      return
-        "The SSH host did not open port \(port): it forbids TCP forwarding (AllowTcpForwarding no) or nothing listens there."
+      return "The SSH relay to port \(port) could not start."
     case "relay_no_connection":
       return "This pane's SSH connection is not connected."
     case "relay_busy":

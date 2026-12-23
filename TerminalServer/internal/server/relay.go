@@ -60,7 +60,7 @@ var relayMessages = map[string]string{
 	"relay_invalid":        "The relay target is invalid.",
 	"relay_unreachable":    "The relay target did not accept the connection.",
 	"relay_no_connection":  "This pane's SSH connection is not connected.",
-	"relay_forward_failed": "The SSH host did not open the port.",
+	"relay_forward_failed": "The SSH relay could not start.",
 	"relay_busy":           "Too many relay connections are open on this SSH pane.",
 }
 

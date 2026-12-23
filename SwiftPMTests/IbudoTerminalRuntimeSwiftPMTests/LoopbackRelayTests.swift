@@ -207,9 +207,7 @@ struct LoopbackRelayTests {
     let response = Self.readHTTPResponse(client)
     #expect(response.hasPrefix("HTTP/1.1 502 Bad Gateway\r\n"))
     #expect(
-      response.contains(
-        "The SSH host did not open port 3000: it forbids TCP forwarding (AllowTcpForwarding no) or nothing listens there."
-      ))
+      response.contains("The SSH relay to port 3000 could not start."))
     #expect(!response.contains("secret-path"))
     #expect(!response.contains("topsecret"))
     #expect(!response.contains("secret-stderr"))
