@@ -66,7 +66,7 @@ func TestFishInitMarksPrompts(t *testing.T) {
 				` "$@" -c '`+tc.setup+`echo "version=$version"; emit fish_prompt; emit fish_preexec; false; emit fish_postexec'`)
 			want := "\x1b]133;A;redraw=" + tc.redraw + "\a"
 			if features != "" || !strings.Contains(output, "version=4") {
-				want += "\x1b]133;C\a\x1b]133;D;1\a"
+				want = "\x1b]133;A;redraw=0\a\x1b]133;C\a\x1b]133;D;1\a"
 			}
 			if marks := strings.Join(regexp.MustCompile("\x1b\\]133;[^\a]*\a").FindAllString(output, -1), ""); marks != want {
 				t.Errorf("%q, features %q: got %q, want marks %q", tc.setup, features, output, want)

@@ -553,7 +553,7 @@ An explicit locale clears inherited `LC_*` settings and sets `LANG`.
 Configured environment variables are then applied. Setting `shellIntegration`
 to `false` disables server zsh and fish injection. When omitted, the server injects
 for its default zsh login launch if the integration assets are available.
-A default fish login launch gets a `-C` init command that keeps its prompt intact on resize.
+A default fish login launch gets a `-C` init command for prompt marks and prompt redraw on resize.
 The app publishes the account shell as a `shell` command when none is configured, so for fish a
 command equal to `shell` counts as the default.
 The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units

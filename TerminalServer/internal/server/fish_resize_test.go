@@ -20,7 +20,7 @@ func TestFishPromptSurvivesResize(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	const rows = 12
+	const rows = 20
 	home := t.TempDir()
 	config := filepath.Join(home, ".config", "fish")
 	if err := os.MkdirAll(config, 0700); err != nil {
@@ -105,49 +105,70 @@ func TestFishPromptSurvivesResize(t *testing.T) {
 		settle()
 	}
 
-	typed := "echo" + strings.Repeat("abcdefghi", 12) + "END"
-	client.send(t, request{Op: "input", Data: []byte("start\n")})
-	waitFor("PROMPT>")
-	client.send(t, request{Op: "input", Data: []byte(typed)})
-	waitFor(typed)
-
-	// An app that attaches now gets the prompt without its mark. Only fish 4 marks a prompt it draws
-	// again, so only there can the screen recover before the next prompt.
-	if exec.Command(fish, "--no-config", "-c", "status test-feature mark-prompt").Run() == nil {
-		term.mu.Lock()
-		replay, err := term.emu.Snapshot()
-		term.mu.Unlock()
-		if err != nil {
-			t.Fatal(err)
-		}
-		screens["reattached app"] = newApp(replay)
-		client.send(t, request{Op: "input", Data: []byte(repaint)})
-		settle()
-	}
-
-	for _, cols := range []int{50, 30, 80} {
+	resize := func(cols int) {
+		t.Helper()
 		for _, screen := range screens {
 			screen.Resize(cols, rows, 0, 0)
 		}
 		client.send(t, request{Op: "resize", Cols: cols, Rows: rows})
 		drain(func(e event) bool { return e.Type == "status" && e.Cols == cols })
 		settle()
+	}
+	check := func(cols int, wants ...string) {
+		t.Helper()
+		term.mu.Lock()
+		got := map[string]string{"server": text(term.emu)}
+		term.mu.Unlock()
+		for name, screen := range screens {
+			got[name] = text(screen)
+		}
+		for name, shown := range got {
+			for _, want := range wants {
+				if strings.Count(shown, want) != 1 {
+					t.Errorf("%d columns: %s shows %q, want one %q", cols, name, shown, want)
+				}
+			}
+		}
+	}
+
+	client.send(t, request{Op: "input", Data: []byte("start\n")})
+	waitFor("PROMPT>")
+	// fish prints this above a prompt it draws again, without a new prompt event.
+	client.send(t, request{Op: "input", Data: []byte("echo )\r")})
+	waitFor("Unexpected")
+	for _, cols := range []int{50, 80} {
+		resize(cols)
+		check(cols, "HISTORY", "Unexpected")
+	}
+	// Only a fish that marks each prompt it draws keeps a wrapped line intact on resize.
+	marksPrompts := exec.Command(fish, "--no-config", "-c", "string match -qr '^[4-9]' -- $version")
+	marksPrompts.Env = []string{"HOME=" + home}
+	if marksPrompts.Run() != nil {
+		return
+	}
+
+	const clearLine = "\x15"
+	typed := "echo" + strings.Repeat("abcdefghi", 12) + "END"
+	client.send(t, request{Op: "input", Data: []byte(clearLine + typed)})
+	waitFor(typed)
+
+	// An app that attaches now gets the prompt without its mark, until fish draws it again.
+	term.mu.Lock()
+	replay, err := term.emu.Snapshot()
+	term.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	screens["reattached app"] = newApp(replay)
+	client.send(t, request{Op: "input", Data: []byte(repaint)})
+	settle()
+
+	for _, cols := range []int{50, 30, 80} {
+		resize(cols)
 		// Typing shows whether fish and the terminal still agree on where the prompt is.
 		typed += "x"
 		client.send(t, request{Op: "input", Data: []byte("x")})
 		settle()
-		check := func(name string, emu *vt.Emulator) {
-			t.Helper()
-			got := text(emu)
-			if strings.Count(got, "HISTORY") != 1 || strings.Count(got, "PROMPT>") != 1 || !strings.Contains(got, "PROMPT>"+typed) {
-				t.Errorf("%d columns: %s shows %q", cols, name, got)
-			}
-		}
-		for name, screen := range screens {
-			check(name, screen)
-		}
-		term.mu.Lock()
-		check("server", term.emu)
-		term.mu.Unlock()
+		check(cols, "HISTORY", "Unexpected", "PROMPT>"+typed)
 	}
 }
