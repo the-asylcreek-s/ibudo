@@ -475,6 +475,7 @@ targets:
           - AppShellSSHImportTests.swift
           - AppShellSSHImportReceiptTests.swift
           - BrowserPaneViewModelTests.swift
+          - BrowserNativeContainerViewTests.swift
           - BrowserNavigationWebKitTests.swift
           - CommandRoutingLaunchBootstrapRouteTests.swift
           - CommandRoutingLaunchBootstrapTests.swift
@@ -1243,6 +1244,7 @@ targets:
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift
       - IbudoTests/WorkspaceSwitcherSectionsTests.swift
+      - IbudoTests/BrowserNativeContainerViewTests.swift
       - IbudoTests/BrowserNavigationWebKitTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
