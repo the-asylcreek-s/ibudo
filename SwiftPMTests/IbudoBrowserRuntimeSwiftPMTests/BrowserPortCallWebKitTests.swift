@@ -22,7 +22,8 @@ final class BrowserPortCallWebKitTests: XCTestCase {
       "/",
       """
       <script>
-      for (const junk of [70000, 1.5, '80', null]) webkit.messageHandlers.ports?.postMessage(junk);
+      for (const detail of [70000, 1.5, '80', null])
+        dispatchEvent(new CustomEvent('ibudo-port', { detail }));
       window.answer = fetch('http://127.0.0.1:\(fetched.port)/data').then(r => r.text());
       new WebSocket('ws://127.0.0.1:\(socket.port)/');
       </script>
@@ -53,6 +54,10 @@ final class BrowserPortCallWebKitTests: XCTestCase {
     let answer = try await webView.callAsyncJavaScript(
       "return await window.answer", contentWorld: .page)
     XCTAssertEqual(answer as? String, "the body")
+    // Pages take `webkit` for a sign that a native app wraps them.
+    let unchanged = try await webView.callAsyncJavaScript(
+      "return !window.webkit && WebSocket.prototype.constructor === WebSocket", contentWorld: .page)
+    XCTAssertEqual(unchanged as? Bool, true)
     // The page's own load is not a call, and the calls come after the commit that forgets them.
     let expected = ["committed", "\(fetched.port)", "\(socket.port)"]
     try await eventually { events.count >= expected.count }

@@ -53,15 +53,18 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     let webConfiguration = WKWebViewConfiguration()
     webConfiguration.websiteDataStore = configuration.dataStore.websiteDataStore
     webConfiguration.preferences.javaScriptCanOpenWindowsAutomatically = false
-    webConfiguration.userContentController.addUserScript(
-      WKUserScript(
-        source: BrowserPortCalls.script, injectionTime: .atDocumentStart, forMainFrameOnly: false,
-        in: .page))
+    for (source, world) in [
+      (BrowserPortCalls.relayScript, BrowserPortCalls.world), (BrowserPortCalls.script, .page),
+    ] {
+      webConfiguration.userContentController.addUserScript(
+        WKUserScript(
+          source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
+    }
     webView = FocusManagedWKWebView(frame: .zero, configuration: webConfiguration)
     super.init()
     webView.configuration.userContentController.add(
-      BrowserPortCalls { [weak self] port in self?.portCallHandler?(port) }, contentWorld: .page,
-      name: BrowserPortCalls.name)
+      BrowserPortCalls { [weak self] port in self?.portCallHandler?(port) },
+      contentWorld: BrowserPortCalls.world, name: BrowserPortCalls.name)
     webView.navigationDelegate = self
     webView.uiDelegate = self
     observations = [
@@ -170,7 +173,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     lifecycleHandler = nil
     portCallHandler = nil
     webView.configuration.userContentController.removeScriptMessageHandler(
-      forName: BrowserPortCalls.name, contentWorld: .page)
+      forName: BrowserPortCalls.name, contentWorld: BrowserPortCalls.world)
   }
 
   func webView(
@@ -532,11 +535,18 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
 /// watches the calls and changes none of them. Calls made by workers are not seen.
 private final class BrowserPortCalls: NSObject, WKScriptMessageHandler {
   static let name = "ports"
+  /// The handler stays out of the page's own world: it would add `window.webkit` there, which pages
+  /// take for a sign that a native app wraps them.
+  static let world = WKContentWorld.world(name: "ibudo-ports")
+  static let relayScript = """
+    addEventListener('ibudo-port', e => webkit.messageHandlers.\(name).postMessage(e.detail));
+    """
   static let script = """
     (() => {
       const loopback = /^(localhost|127\\.0\\.0\\.1|\\[::1\\])$/;
       if (!loopback.test(location.hostname)) return;
-      const seen = new Set(), post = webkit.messageHandlers.\(name);
+      const seen = new Set();
+      const post = detail => dispatchEvent(new CustomEvent('ibudo-port', { detail }));
       const defaults = { 'http:': 80, 'ws:': 80, 'https:': 443, 'wss:': 443 };
       const note = a => { try {
         const u = new URL(a instanceof Request ? a.url : a, document.baseURI);
@@ -544,15 +554,17 @@ private final class BrowserPortCalls: NSObject, WKScriptMessageHandler {
         if (!fallback || !loopback.test(u.hostname)) return;
         const port = Number(u.port || fallback);
         if (seen.has(port)) return;
-        seen.add(port); post.postMessage(port); } catch {} };
+        seen.add(port); post(port); } catch {} };
       // A page restored by Back keeps `seen`, but its calls were forgotten when it committed.
-      addEventListener('pageshow', e => e.persisted && seen.forEach(p => post.postMessage(p)));
+      addEventListener('pageshow', e => e.persisted && seen.forEach(p => post(p)));
       const wrap = (o, k, i) => { const f = o[k];
         o[k] = function () { note(arguments[i]); return f.apply(this, arguments); }; };
       wrap(window, 'fetch', 0); wrap(XMLHttpRequest.prototype, 'open', 1);
-      for (const k of ['WebSocket', 'EventSource'])
+      for (const k of ['WebSocket', 'EventSource']) {
         window[k] = new Proxy(window[k], {
           construct(t, a, n) { note(a[0]); return Reflect.construct(t, a, n); } });
+        window[k].prototype.constructor = window[k];
+      }
       new PerformanceObserver(l => l.getEntries().forEach(e => note(e.name)))
         .observe({ type: 'resource', buffered: true });
     })()
