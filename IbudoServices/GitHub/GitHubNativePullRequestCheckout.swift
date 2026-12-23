@@ -24,8 +24,6 @@ struct GitHubNativePullRequestCheckout: Sendable {
       } else {
         runner = GitHubRemoteCheckoutGitRunner(base: self.runner, repositories: Array(repositories))
       }
-      try await refuseBranchInOtherWorktree(
-        presentation.headRefName, repository, runner: runner)
       let remotes = try await GitHubCreateRemoteResolver(runner: runner, timeout: timeout)
         .repositories(
           localRepositoryID: repository, host: id.repositoryID.host,
@@ -52,8 +50,16 @@ struct GitHubNativePullRequestCheckout: Sendable {
         !existing.stdoutTruncated, existing.exitCode == 0 || existing.exitCode == 1
       else { return existing }
       if existing.exitCode == 0 {
-        guard value(existing) == presentation.headObjectID.rawValue else { return refusal() }
-        return await run(["checkout", branch, "--"], repository, runner: runner)
+        guard value(existing) == presentation.headObjectID.rawValue else {
+          try await refuseBranchInOtherWorktree(branch, repository, runner: runner)
+          return refusal()
+        }
+        let checkout = await run(["checkout", branch, "--"], repository, runner: runner)
+        if !checkout.succeeded {
+          try await refuseBranchInOtherWorktree(
+            branch, repository, runner: runner, gitError: checkout.stderr)
+        }
+        return checkout
       }
       guard let headRepository = presentation.headRepositoryID else {
         return await run(
@@ -83,16 +89,20 @@ struct GitHubNativePullRequestCheckout: Sendable {
     } catch { return refusal(didStart: false) }
   }
 
-  /// Git refuses this too, but only after the fetch and without saying where. A failed read is left to git.
+  /// Names the worktree behind a refused checkout. Git decides first: a bare repository is listed
+  /// as a worktree but blocks nothing. `gitError` must name the folder, whatever git's language.
   private func refuseBranchInOtherWorktree(
-    _ branch: String, _ repository: GitRepositoryID, runner: any GitCommandRunning
+    _ branch: String, _ repository: GitRepositoryID, runner: any GitCommandRunning,
+    gitError: Data? = nil
   ) async throws {
     let read = await run(
       ["for-each-ref", "--format=%(HEAD)|%(worktreepath)", "refs/heads/\(branch)"], repository,
       runner: runner)
     guard read.succeeded, let line = value(read), line.hasPrefix("|"), line.count > 1
     else { return }
-    let name = GitRepositoryPath.distinctName(String(line.dropFirst()), among: [repository.root])
+    let path = String(line.dropFirst())
+    if let gitError, !String(decoding: gitError, as: UTF8.self).contains(path) { return }
+    let name = GitRepositoryPath.distinctName(path, among: [repository.root])
     throw GitContractError(
       code: .commandFailed, repoRoot: repository.root, operationFamily: .branch,
       diagnosticCode: "github_checkout_other_worktree", retrySuitability: .notRetryable,

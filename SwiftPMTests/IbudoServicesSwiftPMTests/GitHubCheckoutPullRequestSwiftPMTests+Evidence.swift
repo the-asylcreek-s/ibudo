@@ -176,13 +176,15 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     #expect(await runner.requests.allSatisfy { $0.environmentSnapshot?["HOME"] == "/test-home" })
   }
 
-  @Test
-  func aBranchInAnotherWorktreeIsNamedBeforeAnyFetch() async throws {
+  @Test(arguments: [true, false])
+  func aCheckoutGitRefusesForAnotherWorktreeNamesIt(localBranchIsStale: Bool) async throws {
     let fixture = try GitHubMutationFixture()
     let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
-    let runner = RecordingNativeCheckoutRunner([
-      .succeeded(stdout: Data(" |/trees/review\n".utf8), stderr: Data())
-    ])
+    let runner = RecordingNativeCheckoutRunner(
+      [.failure(exitCode: 128, stderr: "fatal: 'x' is already used by worktree at '/trees/review'")],
+      existingOID: localBranchIsStale
+        ? String(repeating: "f", count: 40) : fixture.headOID.rawValue,
+      worktree: " |/trees/review\n")
     let service = try await checkoutService(runner: runner, context: context)
     let authorization = try await service.prepare(context)
 
@@ -191,27 +193,22 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
         == .otherWorktree(
           message:
             "\(context.presentation.headRefName) is checked out in another worktree: review."))
-    #expect(
-      await runner.requests.map(\.arguments) == [
-        [
-          "for-each-ref", "--format=%(HEAD)|%(worktreepath)",
-          "refs/heads/\(context.presentation.headRefName)",
-        ]
-      ])
   }
 
-  @Test
-  func aBranchInTheCurrentWorktreeIsCheckedOut() async throws {
+  /// Git lists a bare repository as the worktree of its HEAD branch.
+  @Test(arguments: [true, false])
+  func aBareRepositoryIsNotTheReasonForARefusal(checkoutSucceeds: Bool) async throws {
     let fixture = try GitHubMutationFixture()
     let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
-    let runner = RecordingNativeCheckoutRunner([
-      .succeeded(stdout: Data("*|/repo\n".utf8), stderr: Data())
-    ])
+    let runner = RecordingNativeCheckoutRunner(
+      [checkoutSucceeds ? .success() : .failure(exitCode: 1, stderr: "error: local changes")],
+      existingOID: fixture.headOID.rawValue, worktree: " |/trees/repo.git\n")
     let service = try await checkoutService(runner: runner, context: context)
     let authorization = try await service.prepare(context)
 
-    #expect(await service.checkout(authorization, operationID: "current-worktree") == .succeeded)
-    #expect(await runner.requests.filter { $0.arguments.first == "checkout" }.count == 1)
+    #expect(
+      await service.checkout(authorization, operationID: "bare")
+        == (checkoutSucceeds ? .succeeded : .commandFailed))
   }
 
   private func checkoutContext(

@@ -7,10 +7,12 @@ actor RecordingNativeCheckoutRunner: GitCommandRunning {
   let result: GitCommandResult
   let fetchedOID: String
   let existingOID: String?
+  let worktree: String
   init(
     _ results: [GitCommandResult], fetchedOID: String = "0123456789012345678901234567890123456789",
-    existingOID: String? = nil
+    existingOID: String? = nil, worktree: String = ""
   ) {
+    self.worktree = worktree
     result = results.first ?? .failed(exitCode: 1, stdout: Data(), stderr: Data())
     self.fetchedOID = fetchedOID
     self.existingOID = existingOID
@@ -26,6 +28,7 @@ actor RecordingNativeCheckoutRunner: GitCommandRunning {
     case "ls-remote":
       return .succeeded(stdout: Data("https://github.com/fork/widgets.git".utf8), stderr: Data())
     case "fetch": return .succeeded(stdout: Data(), stderr: Data())
+    case "for-each-ref": return .succeeded(stdout: Data(worktree.utf8), stderr: Data())
     case "rev-parse"
     where request.arguments.last == "FETCH_HEAD"
       || request.arguments.last?.hasPrefix("refs/remotes/") == true:
