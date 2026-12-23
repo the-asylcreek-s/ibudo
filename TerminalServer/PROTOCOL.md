@@ -789,6 +789,7 @@ the client can resend once before the original deadline, using the same
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
 | `browser.set_url` | `{paneID,url}` | Sets the browser pane's shared `currentURL`. See below. |
+| `browser.unbind_ssh` | `{paneID}` | Removes a browser pane's `sshPaneID` once that pane is gone. See below. |
 | `link.open` | `{workspaceTabID,sourcePaneID,text}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
 | `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
 | `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
@@ -911,6 +912,15 @@ already decodes to `url` (Swift escapes `/`; Go does not) and `droppedCurrentURL
 is not true. Codes:
 `invalid_request`, `pane_not_found`, `not_a_browser_pane`, `invalid_url` (the
 `pane.create` rule; an empty `url` is refused). Each refusal writes nothing.
+
+##### `browser.unbind_ssh`
+
+Arguments `{paneID}`. A browser pane with an `sshPaneID` reads its loopback URLs
+as ports on that pane's host, and keeps the binding after that pane closes. A Mac
+sends this when such a pane is given a new address. The server removes
+`browserContext.sshPaneID`; every other key keeps its bytes. Nothing is written
+when the pane has no `sshPaneID` or a pane with that id still exists. Codes:
+`invalid_request`, `pane_not_found`, `not_a_browser_pane`.
 
 ##### `link.open`
 
