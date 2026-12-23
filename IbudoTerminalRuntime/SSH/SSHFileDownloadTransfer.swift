@@ -34,7 +34,7 @@ public enum SSHFileDownloadTransfer {
             state.touch()
             await progress(offset)
           }
-          try writer.verify(expectedSize: source.size, progress: { state.touch() })
+          try writer.verify(expectedSize: source.size)
           state.touch()
           await finalizing()
           try await source.validate()
