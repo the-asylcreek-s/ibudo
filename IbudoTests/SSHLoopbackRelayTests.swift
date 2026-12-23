@@ -129,6 +129,11 @@ final class SSHLoopbackRelayTests: XCTestCase {
     // Non-loopback link in SSH pane stays untouched.
     XCTAssertEqual(
       runtime.relayedTerminalLink("https://example.com:3123/a", in: sshPane), .notNeeded)
+    // A closed pane's loopback link must not reach this Mac's own port.
+    XCTAssertEqual(
+      runtime.relayedTerminalLink("http://localhost:3123/a", in: "closed"), .sshPaneClosed)
+    XCTAssertEqual(
+      runtime.relayedTerminalLink("https://example.com:3123/a", in: "closed"), .notNeeded)
 
     let rewrittenURL = try Self.relayed(
       runtime.relayedTerminalLink("http://localhost:3123/a?x=1", in: sshPane))

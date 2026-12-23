@@ -53,12 +53,13 @@ extension IbudoRuntime {
 
   /// Only an SSH pane's loopback http(s) links. Plain terminal loopback links stay untouched.
   func relayedTerminalLink(_ text: String, in paneID: PaneContentID) -> RelayedURL {
-    guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased()),
-      let owner = workspaceStore.workspace(containingPaneContentID: paneID),
-      let tabID = owner.workspaceTabID,
-      owner.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
-        .first(where: { $0.id == paneID })?.kind == .sshTerminal
+    guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased())
     else { return .notNeeded }
+    let owner = workspaceStore.workspace(containingPaneContentID: paneID)
+    let kind = owner?.tabStore.tabs.first(where: { $0.id == owner?.workspaceTabID })?.paneContents
+      .first(where: { $0.id == paneID })?.kind
+    // A pane that is gone may have been an SSH pane, so its loopback link is refused.
+    guard kind == .sshTerminal || kind == nil else { return .notNeeded }
     return relayedURL(url, sshPaneID: paneID)
   }
 }
