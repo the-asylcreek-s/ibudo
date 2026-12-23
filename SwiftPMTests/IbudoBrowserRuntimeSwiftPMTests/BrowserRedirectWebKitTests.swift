@@ -219,7 +219,7 @@ final class BrowserRedirectWebKitTests: XCTestCase {
 }
 
 /// Answers on a 127.0.0.1 port the system picks, with a page or a redirect, and records the paths.
-private final class LoopbackHTTPServer: @unchecked Sendable {
+final class LoopbackHTTPServer: @unchecked Sendable {
   private struct ListenFailed: Error {}
 
   let port: UInt16
@@ -227,6 +227,7 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
   private let lock = NSLock()
   private var recorded: [String] = []
   private var redirects: [String: String] = [:]
+  private var pages: [String: String] = [:]
 
   var paths: [String] { lock.withLock { recorded } }
 
@@ -262,6 +263,10 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
     lock.withLock { redirects[path] = location }
   }
 
+  func serve(_ path: String, _ body: String) {
+    lock.withLock { pages[path] = body }
+  }
+
   func stop() {
     source.cancel()
   }
@@ -274,14 +279,15 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
     // WebKit can open a connection it never uses.
     guard words.count > 1 else { return }
     let path = String(words[1])
-    let location = lock.withLock {
+    let (location, page) = lock.withLock {
       recorded.append(path)
-      return redirects[path]
+      return (redirects[path], pages[path])
     }
     let status = location.map { "302 Found\r\nLocation: \($0)" } ?? "200 OK"
-    let body = "<title>\(path)</title>"
+    let body = page ?? "<title>\(path)</title>"
     let response =
       "HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n"
+      + "Access-Control-Allow-Origin: *\r\n"
       + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
     _ = response.withCString { write(client, $0, response.utf8.count) }
   }
