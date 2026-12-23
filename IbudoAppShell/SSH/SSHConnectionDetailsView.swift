@@ -121,7 +121,9 @@ struct SSHConnectionDetailsView: View {
     switch progress?.phase {
     case .ready: "Directory tracking is active."
     case .stopped(.connectionFailed):
-      "SSH could not start. Review the connection settings and terminal output."
+      progress?.serverError == "authentication_timeout"
+        ? "Timed out waiting for authentication. Reconnect and try again."
+        : "SSH could not start. Review the connection settings and terminal output."
     case .stopped(.connectionLost):
       "The ibùdó server restarted and this SSH session ended."
     case .stopped(.connectionEnded):

@@ -60,7 +60,7 @@ public struct RemoteToolRootSearchSource: Sendable {
             title: String(path[path.index(after: separator)...]),
             subtitle: subtitle(parent),
             actionID: RemoteToolActions.openNvim, payload: ["remote_path": .string(path)],
-            searchableText: "remote neovim nvim \(path)")
+            searchableText: (isRemote ? "remote " : "") + "neovim nvim \(path)")
         }
       }
     }

@@ -1,4 +1,5 @@
 unset IBUDO_REMOTE_CWD_CHANNEL
+[ -f "$HOME/.hushlogin" ] || cat /run/motd.dynamic /etc/motd 2>/dev/null
 locator=$1
 shift
 launcher="$HOME/.ibudo/shell-integration/ibudo.session"

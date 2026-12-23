@@ -198,6 +198,47 @@ final class GitBranchPickerDeferredPresentationHostedAppTests: XCTestCase {
     originWindow.close()
   }
 
+  /// A closed SwiftUI popover releases its window before `onDisappear` resolves the gate.
+  func testPresentationDispatchesWhenClosedPickerWindowIsReleased() async throws {
+    let originWindow = makeWindow()
+    let originResponder = NSView(frame: .zero)
+    originWindow.contentView?.addSubview(originResponder)
+    originWindow.makeKeyAndOrderFront(nil)
+    let context = deferredPickerContext(windowID: String(originWindow.windowNumber))
+    let presentation = GitBranchPickerDeferredPresentation()
+    weak var releasedPickerWindow: NSWindow?
+    var pickerWindow: NSWindow? = makeWindow()
+    releasedPickerWindow = pickerWindow
+    pickerWindow?.orderFront(nil)
+    var dispatchCount = 0
+
+    presentation.schedule(
+      request: deferredRenameRequest(),
+      session: GitBranchPickerSession(
+        identity: deferredPickerIdentity(),
+        context: context,
+        focusOrigin: GitPanelFocusOrigin(window: originWindow, responder: originResponder)
+      ),
+      pickerWindow: pickerWindow,
+      dispatch: { _, _, _, _ in dispatchCount += 1 },
+      close: {}
+    )
+    // Let the gate start waiting while the picker window is still visible.
+    await Task.yield()
+    await Task.yield()
+    XCTAssertEqual(dispatchCount, 0)
+    autoreleasepool {
+      pickerWindow?.orderOut(nil)
+      pickerWindow = nil
+    }
+    XCTAssertNil(releasedPickerWindow)
+    presentation.pickerDidDisappear()
+    try await waitUntil { dispatchCount == 1 }
+
+    HostedAppKitFixtureLifetimePool.retain(originWindow)
+    originWindow.close()
+  }
+
   func testCancellationReleasesCapturedDispatch() async throws {
     let originWindow = makeWindow()
     let pickerWindow = makeWindow()

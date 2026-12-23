@@ -15,6 +15,10 @@ import (
 
 type sshConnectionState string
 
+// sshd closes a connection still unauthenticated after LoginGraceTime (120s by
+// default), but local ssh keeps blocking on the TTY, so the pane would look live.
+const sshAuthenticationDeadline = 120 * time.Second
+
 const (
 	sshAccepted       sshConnectionState = "accepted"
 	sshStarting       sshConnectionState = "starting"
@@ -177,7 +181,10 @@ func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
 	if c.snapshot.State == sshDisconnecting || code == 0 {
 		c.snapshot.State = sshDisconnected
 	} else {
-		c.snapshot.State, c.snapshot.Error = sshFailed, "process_exited"
+		c.snapshot.State = sshFailed
+		if c.snapshot.Error != "authentication_timeout" {
+			c.snapshot.Error = "process_exited"
+		}
 	}
 	c.snapshot.ExitCode, c.snapshot.EndedAt = &code, time.Now().UnixMilli()
 	if c.directory != "" {
@@ -233,9 +240,29 @@ func (s *server) launchSSHConnection(c *sshConnection, cols, rows int) {
 func (s *server) observeSSHAuthentication(ctx context.Context, c *sshConnection, directory string) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
+	limit := s.sshAuthenticationDeadline
+	if limit <= 0 {
+		limit = sshAuthenticationDeadline
+	}
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if ctx.Err() != nil || c.snapshot.State != sshAuthenticating {
+				return
+			}
+			// Not sshDisconnecting: the exit must land as failed and keep the pane.
+			c.snapshot.Error = "authentication_timeout"
+			if t := s.terminals[c.snapshot.Resource.TerminalID]; t != nil {
+				t.mu.Lock()
+				t.terminate()
+				t.mu.Unlock()
+			}
 			return
 		case <-ticker.C:
 			if _, err := os.Stat(directory + "/authenticated"); err != nil {
