@@ -106,7 +106,8 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     // A folder outside the repository is a real retarget.
     try report(cwd: "/elsewhere")
     try await waitUntil { (model()?.contextGeneration ?? 0) > terminal.contextGeneration }
-    XCTAssertNil(model()?.state.resolvedContext)
+    // The old repository stays on screen until the new folder has resolved.
+    try await waitUntil { model()?.state.resolvedContext == nil }
   }
 
   func testForwardedGitDiffCommentFromADiffSourcePaneStillReopens() async throws {
