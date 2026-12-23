@@ -3,8 +3,7 @@ import IbudoAppShell
 import IbudoCore
 
 extension FileTreeRuntimeStore {
-  /// Call before waiting for the tree: the waits do not end in click order. The result says whether
-  /// this is still the latest reveal.
+  /// The result says whether this is still the latest claim.
   func claimReveal() -> @MainActor () -> Bool {
     let id = UUID()
     latestRevealID = id

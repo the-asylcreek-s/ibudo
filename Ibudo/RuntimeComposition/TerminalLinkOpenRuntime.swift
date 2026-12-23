@@ -23,6 +23,8 @@ struct TerminalLinkOpener {
   typealias Sender = @MainActor (TerminalLinkOpenRequest) async throws -> LinkOpenResult
   /// Asked after the server replied: does the click still own the focus?
   typealias FocusGuard = @MainActor () -> Bool
+  /// Is this click still the latest one?
+  typealias LatestCheck = @MainActor () -> Bool
 
   /// Refusals for text that is no file here, as for a missing path. On the owner they leave the
   /// click to the external opener, as before.
@@ -40,9 +42,11 @@ struct TerminalLinkOpener {
   /// Scrolls the preview to the clicked line, whoever holds the keyboard by then.
   let reveal: @MainActor (PaneContentID, Int) -> Void
   let focus: @MainActor (PaneContentID, WorkspaceTabID) -> Void
+  /// Called at the click: neither the replies nor the tree's loads end in click order.
+  let claimReveal: @MainActor () -> LatestCheck
   /// Shows the folder in the Files panel, whose tree follows the clicked pane. False when it is not
   /// under the tree's root.
-  let revealFolder: @MainActor (String, PaneContentID, WorkspaceTabID) async -> Bool
+  let revealFolder: @MainActor (String, PaneContentID, WorkspaceTabID, LatestCheck) async -> Bool
   /// A viewer must not open a path of the same name on its own disk.
   let fallsBackToExternal: Bool
   /// The pane can arrive in a batch, a replay or a fresh snapshot; each fires this.
@@ -71,6 +75,7 @@ struct TerminalLinkOpener {
     click: LinkTiming.Click
   ) async -> (result: Bool, opened: Bool, timing: String) {
     let mayFocus = focusGuard(source.tabID)
+    let isLatest = claimReveal()
     guard let send = sender() else {
       failed(paneID, "session_unavailable")
       GestureFailurePresenter.report("session_unavailable")
@@ -99,7 +104,8 @@ struct TerminalLinkOpener {
     switch opened {
     case .folder(let path):
       LinkTiming.log("command_reply", since: sent, "ok=1 folder=1")
-      return await showFolder(path, from: paneID, in: source.tabID, mayFocus: mayFocus)
+      return await showFolder(
+        path, from: paneID, in: source.tabID, mayFocus: mayFocus, isLatest: isLatest)
     case .preview(let id, _, let reused, let previewLine):
       (previewID, line) = (id, previewLine)
       LinkTiming.log("command_reply", since: sent, "ok=1 reused=\(reused ? 1 : 0)")
@@ -126,11 +132,12 @@ struct TerminalLinkOpener {
   }
 
   private func showFolder(
-    _ path: String, from paneID: PaneContentID, in tabID: WorkspaceTabID, mayFocus: FocusGuard
+    _ path: String, from paneID: PaneContentID, in tabID: WorkspaceTabID, mayFocus: FocusGuard,
+    isLatest: LatestCheck
   ) async -> (result: Bool, opened: Bool, timing: String) {
-    guard mayFocus() else { return (true, false, "result=folder focus=0") }
+    guard mayFocus(), isLatest() else { return (true, false, "result=folder focus=0") }
     focus(paneID, tabID)
-    guard await revealFolder(path, paneID, tabID) else {
+    guard await revealFolder(path, paneID, tabID, isLatest) else {
       failed(paneID, "link_folder_outside_root")
       GestureFailurePresenter.report("link_folder_outside_root")
       return (true, false, "result=refused code=link_folder_outside_root")
@@ -235,8 +242,10 @@ extension IbudoRuntime {
           paneID, tabID: tabID, context: context, reason: .paneFocusAction,
           scheduleFileWatchReconcile: false)
       },
-      revealFolder: { [weak self] path, paneID, tabID in
-        await self?.revealFolderInFiles(path, from: paneID, tabID: tabID) ?? true
+      claimReveal: { [weak self] in self?.fileTreeRuntimeStore.claimReveal() ?? { false } },
+      revealFolder: { [weak self] path, paneID, tabID, isLatest in
+        await self?.revealFolderInFiles(path, from: paneID, tabID: tabID, isLatest: isLatest)
+          ?? true
       },
       fallsBackToExternal: true, layoutChanges: layoutChanges)
   }
@@ -252,13 +261,13 @@ extension IbudoRuntime {
   }
 
   private func revealFolderInFiles(
-    _ path: String, from paneID: PaneContentID, tabID: WorkspaceTabID
+    _ path: String, from paneID: PaneContentID, tabID: WorkspaceTabID,
+    isLatest: TerminalLinkOpener.LatestCheck
   ) async -> Bool {
     if selectedWorkspaceTabStore.showSidebarMode(.files, for: tabID) {
       let id: ActionID = "workspace_tab.toggle_files_sidebar"
       postDispatchObserver?(ActionRequest(id: id), .succeeded(ActionDispatchReceipt(actionID: id)))
     }
-    let isLatest = fileTreeRuntimeStore.claimReveal()
     await reconcileFileTreeRuntimes()
     guard isLatest(), let tab = selectedWorkspaceTabStore.selectedTab, tab.id == tabID,
       tab.focusState.selectedPaneContentID == paneID,
@@ -298,8 +307,10 @@ extension ForwardedWorkspaceGraph {
         guard let self, !paneHasKeyboardFocus(paneID, in: tabID) else { return }
         _ = claimFocus(paneID, in: tabID)
       },
-      revealFolder: { [weak self] path, paneID, tabID in
-        await self?.revealFolderInFiles(path, from: paneID, tabID: tabID) ?? true
+      claimReveal: { [weak self] in self?.files.tree.store.claimReveal() ?? { false } },
+      revealFolder: { [weak self] path, paneID, tabID, isLatest in
+        await self?.revealFolderInFiles(path, from: paneID, tabID: tabID, isLatest: isLatest)
+          ?? true
       },
       fallsBackToExternal: false, layoutChanges: layoutChanges)
   }
@@ -315,13 +326,13 @@ extension ForwardedWorkspaceGraph {
   }
 
   private func revealFolderInFiles(
-    _ path: String, from paneID: PaneContentID, tabID: WorkspaceTabID
+    _ path: String, from paneID: PaneContentID, tabID: WorkspaceTabID,
+    isLatest: TerminalLinkOpener.LatestCheck
   ) async -> Bool {
     if workspaceStore.selectedTabStore.showSidebarMode(.files, for: tabID) {
       let id = ForwardedFilesRuntime.sidebarAction
       didDispatch(ActionRequest(id: id), result: .succeeded(ActionDispatchReceipt(actionID: id)))
     }
-    let isLatest = files.tree.store.claimReveal()
     // The tree's own reconcile loads in a task; this one can be awaited.
     await files.tree.store.reconcileSelectedTab(context: actionContext(), liveTabIDs: [tabID])
     guard isLatest(), let tab = workspaceStore.selectedTabStore.selectedTab, tab.id == tabID,
