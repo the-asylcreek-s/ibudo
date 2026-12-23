@@ -147,6 +147,7 @@ extension ForwardedWorkspaceGraph {
   /// index ticks leave the other rows as they were.
   /// Every loaded graph is bound, so only the displayed one may refresh the shared palette.
   func bindPalette(to controller: CommandPaletteController) {
+    commandPaletteController = controller
     let refreshKeepingRows: () -> Void = { [weak self, weak controller] in
       guard self?.isDisplayed == true else { return }
       controller?.refreshResultsIfOpenKeepingRows()

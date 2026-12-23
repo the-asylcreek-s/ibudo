@@ -738,6 +738,7 @@ targets:
           - ForwardedPaletteOptionsTests.swift
           - GestureFailurePresenterTests.swift
           - ForwardedGitFocusedPaneTests.swift
+          - ForwardedGitPaletteFocusTests.swift
           - ForwardedPaneOwnershipTests.swift
           - ForwardedPaneOwnershipTests+ManagedSSH.swift
           - ForwardedPaneOwnershipTests+ManagedSSHWorkspaceSwitch.swift
@@ -1205,6 +1206,7 @@ targets:
       - IbudoTests/ForwardedPaletteOptionsTests.swift
       - IbudoTests/GestureFailurePresenterTests.swift
       - IbudoTests/ForwardedGitFocusedPaneTests.swift
+      - IbudoTests/ForwardedGitPaletteFocusTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedPaneOwnershipTests+ManagedSSHWorkspaceSwitch.swift

@@ -214,7 +214,8 @@ final class ForwardedGitRuntime {
     store.branchPresentationHandler = { [weak self] presentation in
       guard let self, isCurrent else { return }
       scheduleGitBranchInputModalPresentation(
-        presentation, coordinator: branchModal,
+        presentation, commandPaletteController: self.graph?.commandPaletteController,
+        coordinator: branchModal,
         cancelPresentation: { [weak self] in
           guard let tab = presentation.capturedContext.workspaceTab?.id else { return }
           self?.store.model(for: tab)?.cancelBranchPresentation()
