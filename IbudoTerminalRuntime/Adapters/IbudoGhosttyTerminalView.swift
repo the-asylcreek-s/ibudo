@@ -201,10 +201,10 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   }
 
   func presentPasteFailure(_ message: String) {
-    guard let window, window.isVisible, window.attachedSheet == nil else { return }
+    guard let window, window.isVisible else { return }
     let alert = NSAlert()
     alert.messageText = message
-    alert.beginSheetModal(for: window)
+    alert.beginSheetModal(for: window.attachedSheet ?? window)
   }
 
   static func isImagePasteKey(_ event: NSEvent) -> Bool {
