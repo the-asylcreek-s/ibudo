@@ -28,15 +28,11 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
         var after: UInt64 = 0
         var lastChange: ContinuousClock.Instant?
         var previousOwner: ServerIdentity?
-        var reconnectPending = false
         while !Task.isCancelled {
           do {
             // A failed round clears the cached handshake, so a replaced server is seen next round.
             let owner = try await service.identity(reusingVerified: true)
-            if let previousOwner, previousOwner != owner {
-              after = 0
-              reconnectPending = true
-            }
+            if let previousOwner, previousOwner != owner { after = 0 }
             previousOwner = owner
             let change = try await service.client.execute(
               method: "files.watch",
@@ -61,7 +57,8 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
                   scope: scope, kind: .directoryChanges,
                   changedPaths: directories.map(absolutePath),
                   invalidatedDirectories: (change.invalidatedDirectories ?? []).map(absolutePath)))
-            } else if change.changed || (after == 0 && (!isPreviewScope || reconnectPending)) {
+            } else if change.changed || after == 0 {
+              // A baseline reports no change, and there may have been one since the last read.
               let path: String
               switch scope {
               case .treeRoot: path = scope.watchRootPath
@@ -69,7 +66,6 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
               }
               continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [path]))
             }
-            reconnectPending = false
             after = change.after
             if change.changed, !isPreviewScope {
               // Back-to-back tree changes are a storm: take them in a few batches, not one poll
@@ -89,7 +85,6 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
                   message: "Files server is unavailable.")))
             // Keep the subscription alive across an explicit server replacement.
             after = 0
-            reconnectPending = true
             try? await Task.sleep(for: .seconds(2))
           }
         }

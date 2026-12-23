@@ -92,10 +92,14 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
           }
           if let previewedFile {
             // The poll reports the paths changed in the file's folder; only the file's own is a change of it.
-            if after != 0 && change.changed && change.paths.contains(where: { absolutePath($0) == previewedFile }) {
-              continuation.yield(.rawEvent(scope: scope, kind: .directoryChanges, changedPaths: [root]))
-            } else if after == 0 && gap {
+            // A baseline reports none, and the file may have changed since it was read.
+            if after == 0 {
               continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [root]))
+            } else if change.changed,
+              change.paths.contains(where: { absolutePath($0) == previewedFile })
+            {
+              continuation.yield(
+                .rawEvent(scope: scope, kind: .directoryChanges, changedPaths: [root]))
             }
           } else if after != 0, change.changed, !change.directories.isEmpty {
             continuation.yield(

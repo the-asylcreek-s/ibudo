@@ -128,15 +128,27 @@ struct SSHFilesWatchSourceTests {
   }
 
   @Test
+  func theFirstBaselineOfAPreviewRereadsTheFileOnce() async {
+    // A write between the preview's first read and the baseline is in no later answer.
+    let found = await events(
+      [
+        .success(.init(after: 5)), .success(.init(after: 5)),
+        .success(.init(after: 6, changed: true, paths: ["main.go"])),
+      ], count: 2, watching: previewScope)
+    #expect(found.map(\.kind) == [.rescan, .directoryChanges])
+    #expect(found.first?.changedPaths == ["/srv/app/src"])
+  }
+
+  @Test
   func aWriteToThePreviewedFileReportsItsFolderOnce() async {
     let found = await events(
       [
         .success(.init(after: 5)),
         .success(.init(after: 6, changed: true, paths: ["main.go", "sub/other.go"])),
-      ], count: 1, watching: previewScope)
-    #expect(found.map(\.kind) == [.directoryChanges])
-    #expect(found.first?.changedPaths == ["/srv/app/src"])
-    #expect(found.first?.invalidatedDirectories == [])
+      ], count: 2, watching: previewScope)
+    #expect(found.map(\.kind) == [.rescan, .directoryChanges])
+    #expect(found.last?.changedPaths == ["/srv/app/src"])
+    #expect(found.last?.invalidatedDirectories == [])
   }
 
   @Test
@@ -147,18 +159,18 @@ struct SSHFilesWatchSourceTests {
         .success(.init(after: 6, changed: true, paths: ["sub/main.go"])),
         .success(.init(after: 7, changed: true, paths: [".main.go.swp", "other.go"])),
         .success(.init(after: 8, changed: true, paths: ["other.go", "main.go"])),
-      ], count: 1, watching: previewScope)
-    #expect(found.map(\.kind) == [.directoryChanges])
-    #expect(found.first?.changedPaths == ["/srv/app/src"])
+      ], count: 2, watching: previewScope)
+    #expect(found.map(\.kind) == [.rescan, .directoryChanges])
+    #expect(found.last?.changedPaths == ["/srv/app/src"])
   }
 
   @Test
   func aGapInThePreviewWatchRereadsTheFile() async {
     let found = await events(
       [.success(.init(after: 5)), .failure(.staleContext), .success(.init(after: 8))],
-      count: 1, watching: previewScope)
-    #expect(found.map(\.kind) == [.rescan])
-    #expect(found.first?.changedPaths == ["/srv/app/src"])
+      count: 2, watching: previewScope)
+    #expect(found.map(\.kind) == [.rescan, .rescan])
+    #expect(found.last?.changedPaths == ["/srv/app/src"])
   }
 
   @Test

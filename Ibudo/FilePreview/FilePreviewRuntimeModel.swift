@@ -29,7 +29,9 @@ final class FilePreviewRuntimeModel {
   @ObservationIgnored var textPresentationMode = FilePreviewTextPresentationMode.source
   @ObservationIgnored var wrapsTextLines = false
   @ObservationIgnored let pdfPosition = FilePreviewPDFPositionMemory()
-  /// Consumed when the first file watch attaches after a reconcile load so initial open loads once.
+  /// Set by a reconcile load until the first file watch attaches, which then skips its own read: the
+  /// watch reads again at its baseline. The read on attach is for a watch that never answers (a stale
+  /// SSH session, a folder that cannot be watched).
   @ObservationIgnored var skipNextWatchAttachRefresh = false
 
   // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled
