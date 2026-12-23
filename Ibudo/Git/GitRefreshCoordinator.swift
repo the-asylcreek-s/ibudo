@@ -60,6 +60,8 @@ final class GitRefreshCoordinator {
   private var diffPanePresentedSlices: [GitRepositoryID: Set<GitRepositoryRefreshSlice>] = [:]
   private var invalidatedReceipts: [GitRepositoryID: Set<GitRefreshConsumerReceipt>] = [:]
   private var reconcileEpoch = 0
+  /// Shared by all repositories, so a removed watch never matches the one of a re-added repository.
+  private var lastWatchGeneration = 0
   private var isStopped = false
   private var isStopping = false
   private var stopWaiters: [CheckedContinuation<Void, Never>] = []
@@ -393,8 +395,9 @@ final class GitRefreshCoordinator {
     guard runtime.isInstalling == false else { return }
     runtime.isInstalling = true
     runtime.installEpoch = reconcileEpoch
-    runtime.watchGeneration += 1
-    let generation = runtime.watchGeneration
+    lastWatchGeneration += 1
+    let generation = lastWatchGeneration
+    runtime.watchGeneration = generation
     repositories[repositoryID] = runtime
 
     guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false),
