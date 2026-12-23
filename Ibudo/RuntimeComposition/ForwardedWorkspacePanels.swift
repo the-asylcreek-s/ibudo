@@ -7,7 +7,7 @@ import IbudoServices
 /// Panel state and receipts belong to one verified server run.
 @MainActor
 final class ForwardedWorkspacePanels {
-  static let portsMethods: Set<String> = ["ports.scan"]
+  static let portsMethods: Set<String> = ["ports.scan", "ssh.ports.scan"]
   static let activityMethods: Set<String> = ["activity.history", "activity.get", "activity.health"]
   private static let snippetsExchangeMethods: Set<String> = [
     "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit",
@@ -83,12 +83,7 @@ final class ForwardedWorkspacePanels {
     let pasteboard = graph.pasteboard
     self.pasteboard = pasteboard
     let copy = pasteboard.textWriter()
-    ports = Self.makePorts(
-      client: client, copy: copy,
-      route: { [weak graph] url in
-        guard case .relayed(let local)? = graph?.relayedURL(url) else { return nil }
-        return local
-      })
+    ports = Self.makePorts(graph: graph, client: client, copy: copy)
     activity = makeForwardedActivityPanel(client: client, copy: copy)
     let snippetsService = ServerSnippetsService(client: client)
     snippets = ServerSnippetsRuntime(service: snippetsService) { operation in
@@ -183,13 +178,20 @@ final class ForwardedWorkspacePanels {
     diagnosticCode: "workspace_panel_unavailable")
 
   private static func makePorts(
-    client: ServerServiceClient, copy: @escaping @Sendable (String) -> Bool,
-    route: @escaping @MainActor (URL) -> URL?
+    graph: ForwardedWorkspaceGraph, client: ServerServiceClient,
+    copy: @escaping @Sendable (String) -> Bool
   ) -> PortsPanelController {
     let scanner = ServerPortScanner(client: client)
     return PortsPanelController(
-      scan: { _ in await scanner.scan(requestID: nil, generation: 0) },
-      copyURL: copy, openURL: { NSWorkspace.shared.open($0) }, routeURL: route)
+      scan: { [weak graph] in
+        await scanner.scan(
+          graph.flatMap {
+            .lastUsed(
+              in: $0.workspaceStore.selectedTabStore, registry: $0.terminalRuntimeRegistry)
+          })
+      },
+      copyURL: copy, openURL: { NSWorkspace.shared.open($0) },
+      routeURL: { [weak graph] in graph?.relayedPortURL($0, target: $1) ?? .failed })
   }
 
   func snippetActions() -> SnippetActionHandlers {

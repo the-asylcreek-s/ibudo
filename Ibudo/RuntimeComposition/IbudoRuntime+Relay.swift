@@ -8,13 +8,27 @@ import IbudoTerminalRuntime
 extension IbudoRuntime {
   func relayedURL(_ url: URL, sshPaneID: PaneContentID?) -> RelayedURL {
     guard let sshPaneID else { return .notNeeded }
-    let url = ownerURL(url, sshPaneID: sshPaneID)
+    return relayedHostURL(ownerURL(url, sshPaneID: sshPaneID), sshPaneID: sshPaneID)
+  }
+
+  /// `url` names a port on the SSH host itself, never a spare local relay port.
+  func relayedHostURL(_ url: URL, sshPaneID: PaneContentID) -> RelayedURL {
     guard BrowserURLPolicy.isLoopbackWebURL(url) else { return .notNeeded }
     guard let target = RelayTarget(url: url, sshPaneID: sshPaneID.rawValue),
       let port = try? loopbackRelay.localPort(for: target),
       let local = url.relayed(toLocalPort: port)
     else { return .failed }
     return .relayed(local)
+  }
+
+  /// The URL to use for a port the Ports panel listed.
+  func relayedPortURL(_ url: URL, target: PortScanTarget?) -> RelayedURL {
+    guard let target else { return .notNeeded }
+    let result =
+      target.isCurrent(in: workspaceStore)
+      ? relayedHostURL(url, sshPaneID: target.paneID) : .failed
+    if result == .failed { GestureFailurePresenter.report("relay_unavailable") }
+    return result
   }
 
   /// The URL as the SSH host knows it: a spare local relay port goes back to the host's port.

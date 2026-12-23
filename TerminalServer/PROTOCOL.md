@@ -1878,6 +1878,20 @@ replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
 (`ssh-<connectionID>`) tools revision and wakes `changes.wait` on `tools` for that terminal in
 `toolsTerminals`; it does not move the host revision or `sshConnections`.
 
+`ports.scan` returns the TCP ports the server's machine listens on:
+`{"listeners":[{"port":3000,"pid":123,"command":"node","addresses":[{"address":"127.0.0.1"},{"address":"::1","ipv6":true}]}]}`.
+There is one row per port and process, sorted by port then PID; `pid` and `command` are omitted
+when unknown, and `ipv6` when false. Addresses have no brackets, and `*` is macOS's wildcard.
+Replies carry at most 256 rows and 16 addresses per row; the rest are dropped. Scans give up after
+5 s, and callers that overlap share one scan. Errors are `timeout`, `cancelled`, `too_large` and
+`internal_error`.
+
+`ssh.ports.scan` accepts `{connectionID,generation,sessionID}`, all required, and returns the same
+result for that SSH host, scanned by its remote helper. It only reads. A Linux host lists every
+user's listeners and names only the SSH user's own processes. The server waits 10 s for the
+helper. Errors add `invalid_request`, `unavailable`, `stale_generation`, `stale_session`,
+`helper_unavailable` and, for a helper that cannot scan, `unsupported_method`.
+
 `tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.
 The action uses the tool snapshot's address, registration ID, registration
 generation and capability ID. Supported methods are `tool.tmux.select`

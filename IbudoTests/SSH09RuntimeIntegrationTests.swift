@@ -135,14 +135,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(actionContext.selectedPane?.kind, .sshTerminal)
     XCTAssertEqual(actionContext.selectedPane?.remoteCWD, "/PRIVATE_REMOTE_PATH")
 
-    let portOutcome = await runtime.refreshLocalPorts(reason: .manual)
-    XCTAssertNil(portOutcome.request.context.localCWD)
-    XCTAssertNil(portOutcome.request.context.localScanRoot)
-    XCTAssertEqual(portOutcome.request.context.remoteContextState?.processState, .running)
-    XCTAssertEqual(
-      portOutcome.request.context.remoteContextState?.reportedRemoteCWD?.path,
-      "/PRIVATE_REMOTE_PATH"
-    )
+    await runtime.portsPanelController.refresh()
     let scanCount = await scanner.callCount()
     XCTAssertEqual(scanCount, 1)
 
@@ -344,17 +337,8 @@ private actor SSH09CountingLocalPortScanner: LocalPortScanning {
 
   func callCount() -> Int { calls }
 
-  func scan(requestID: LocalPortRequestID?, generation: Int) async -> LocalPortSnapshot {
+  func scan(_ target: PortScanTarget?) async -> LocalPortSnapshot {
     calls += 1
-    return LocalPortSnapshot(
-      requestID: requestID,
-      generation: generation,
-      status: .ready,
-      scannedAt: Date(timeIntervalSince1970: 1),
-      freshness: LocalPortFreshness(
-        refreshedAt: Date(timeIntervalSince1970: 1),
-        staleAfter: 5
-      )
-    )
+    return LocalPortSnapshot(status: .empty)
   }
 }

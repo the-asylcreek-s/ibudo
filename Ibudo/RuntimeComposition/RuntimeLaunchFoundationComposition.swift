@@ -22,7 +22,6 @@ private struct DiscardingActivityEventSink: ActivityEventSink {
 @MainActor
 struct RuntimeLaunchPreludeAssembly {
   let traceRecorder: RuntimeTraceRecorder
-  let localPortDiscoveryStore: LocalPortDiscoveryStore
 }
 
 @MainActor
@@ -46,7 +45,6 @@ struct RuntimeLaunchFoundationAssembly {
   let surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
 
   var traceRecorder: RuntimeTraceRecorder { prelude.traceRecorder }
-  var localPortDiscoveryStore: LocalPortDiscoveryStore { prelude.localPortDiscoveryStore }
 
   func workspaceStore() -> WorkspaceStore {
     workspaceStoreReference.resolved()
@@ -58,14 +56,7 @@ enum RuntimeLaunchFoundationComposition {
   static func makePrelude(inputs: RuntimeLaunchInputs) -> RuntimeLaunchPreludeAssembly {
     let traceRecorder =
       inputs.core.runtimeTraceRecorder ?? AppDiagnosticsBootstrap.runtimeTraceRecorder()
-    return RuntimeLaunchPreludeAssembly(
-      traceRecorder: traceRecorder,
-      localPortDiscoveryStore: LocalPortDiscoveryStore(
-        scanner: inputs.core.localPortScanner,
-        traceRecorder: AsyncServiceTraceRecorder(traceRecorder: traceRecorder),
-        diagnostics: LocalPortDiagnostics(traceRecorder: traceRecorder)
-      )
-    )
+    return RuntimeLaunchPreludeAssembly(traceRecorder: traceRecorder)
   }
 
   static func makeFoundation(

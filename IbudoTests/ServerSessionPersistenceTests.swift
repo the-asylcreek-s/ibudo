@@ -556,13 +556,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         "nextOffset": 1, "hasMore": false,
       ])
     case "ports.scan":
-      let listeners = LocalPortProcessResult.success(
-        stdout: Data("p123\ncnode\ntIPv4\nn127.0.0.1:43210\n".utf8))
-      let processes = LocalPortProcessResult.success(
-        stdout: Data("123 /usr/bin/node node server.js\n".utf8))
       return try envelopeReply(requestID, result: [
-        "listeners": JSONSerialization.jsonObject(with: JSONEncoder().encode(listeners)),
-        "processes": JSONSerialization.jsonObject(with: JSONEncoder().encode(processes)),
+        "listeners": [
+          ["port": 43210, "pid": 123, "command": "node", "addresses": [["address": "127.0.0.1"]]]
+        ]
       ])
     case "server.info":
       if !serverInfoFailures.isEmpty { throw serverInfoFailures.removeFirst() }

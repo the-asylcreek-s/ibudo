@@ -248,7 +248,7 @@ enum RuntimeLaunchComposition {
       actionDispatcher: commandRouting.dispatcher,
       localControlRuntimeIdentity: terminal.localControlRuntimeIdentity,
       localControlEndpoint: dependencies.localControlEndpoint,
-      localPortDiscoveryStore: foundation.localPortDiscoveryStore,
+      localPortScanner: inputs.core.localPortScanner,
       commandUsageStore: foundation.usageStore,
       usageScoreCache: foundation.usageScoreCache,
       commandPaletteController: controller,

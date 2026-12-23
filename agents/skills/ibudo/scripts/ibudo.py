@@ -1335,34 +1335,15 @@ def cmd_service(args: argparse.Namespace) -> None:
 def cmd_ports(args: argparse.Namespace) -> None:
     sock = resolve_daemon_socket(args)
     reply = ts_service(sock, "ports.scan", {}, timeout=args.timeout)
-    res = reply["result"]
-    listeners_raw = base64.b64decode(res.get("listeners", {}).get("stdout", "")).decode("utf-8", errors="replace")
-    procs_raw = base64.b64decode(res.get("processes", {}).get("stdout", "")).decode("utf-8", errors="replace")
-    proc_map: dict[str, str] = {}
-    for line in procs_raw.splitlines():
-        parts = line.strip().split(None, 2)
-        if len(parts) >= 2:
-            proc_map[parts[0]] = parts[2] if len(parts) == 3 else parts[1]
-    rows = []
-    cur_pid = ""
-    cur_cmd = ""
-    for line in listeners_raw.splitlines():
-        if not line:
-            continue
-        tag, val = line[0], line[1:]
-        if tag == "p":
-            cur_pid = val
-        elif tag == "c":
-            cur_cmd = val
-        elif tag == "n":
-            rows.append({"pid": cur_pid, "comm": cur_cmd, "address": val, "command": proc_map.get(cur_pid, "")})
+    rows = reply["result"]["listeners"]
 
-    def show(items: list[dict[str, str]]) -> None:
+    def show(items: list[dict[str, Any]]) -> None:
         if not items:
             print("(no listening TCP ports)")
             return
         for r in items:
-            print(f"pid={r['pid']:<7s}  {r['address']:26s}  {r['comm']:16s}  {r['command']}")
+            addresses = ", ".join(a["address"] for a in r["addresses"])
+            print(f"port={r['port']:<5d}  pid={r.get('pid', '-')!s:<7}  {addresses:26s}  {r.get('command', '')}")
 
     emit(args, rows, show)
 

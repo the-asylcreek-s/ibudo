@@ -855,7 +855,7 @@ struct IbudoApp: App {
             else { forwardedPanels?.refreshProfiles() }
           },
           portsPanelController: (usesLocalPanels ? runtime?.portsPanelController : forwardedPanels?.ports)
-            ?? PortsPanelController(allowsListenerURLs: usesLocalPanels),
+            ?? PortsPanelController(),
           makeDiagnosticsControllerForWindow: {
             runtime?.imagePasteActivityPanel(windowID: $0) ?? ActivityDiagnosticsPanelController()
           },
