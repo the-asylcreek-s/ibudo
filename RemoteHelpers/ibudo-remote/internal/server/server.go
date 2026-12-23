@@ -189,7 +189,7 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 	if options.Transport == protocol.Filesystem {
 		service := remotefs.NewService(remotefs.IndexOptions{})
 		defer service.Close() // stops the watches of the indexed folders
-		return serveFilesystem(readerTask, writer, state, service.Execute)
+		return serveFilesystem(readerTask, writer, state, withPortScan(service.Execute))
 	}
 
 	actions := newToolActionRunner(writer)

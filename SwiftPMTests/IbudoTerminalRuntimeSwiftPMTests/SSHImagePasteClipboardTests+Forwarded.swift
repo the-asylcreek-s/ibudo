@@ -23,6 +23,38 @@ extension SSHImagePasteClipboardTests {
     XCTAssertTrue(calls.isEmpty)
   }
 
+  func testForwardedPasteSaysWhenTheImageCannotBeDecoded() async {
+    let fixture = ForwardedPasteService()
+    let (view, board, state) = makeForwardedPasteView(fixture)
+    defer { board.releaseGlobally() }
+    board.setData(Data([1, 2, 3]), forType: .tiff)
+
+    view.paste(nil)
+
+    XCTAssertEqual(state.failures, ["image_paste_unsupported_image"])
+    let calls = await fixture.calls
+    XCTAssertTrue(calls.isEmpty)
+  }
+
+  func testForwardedFilesOver256MBAreRefusedBeforeUploading() async throws {
+    let fixture = ForwardedPasteService()
+    let (view, board, state) = makeForwardedPasteView(fixture)
+    defer { board.releaseGlobally() }
+    let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: nil))
+    defer { try? FileManager.default.removeItem(at: file) }
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.truncate(atOffset: (256 << 20) + 1)
+    try handle.close()
+    XCTAssertTrue(board.writeObjects([file as NSURL]))
+
+    view.paste(nil)
+
+    XCTAssertEqual(state.failures, ["file_paste_tooLarge"])
+    let calls = await fixture.calls
+    XCTAssertTrue(calls.isEmpty)
+  }
+
   func testStalledForwardedUploadBoundsQueueBeforeReadingImageData() async throws {
     let fixture = ForwardedPasteService()
     let (view, board, state) = makeForwardedPasteView(fixture)
@@ -48,7 +80,7 @@ extension SSHImagePasteClipboardTests {
     XCTAssertEqual(provider.reads, 4)
     XCTAssertEqual(events.filter { $0.phase == .queued }.count, 5)
     XCTAssertEqual(events.filter { $0.diagnosticCode == "image_paste_queue_full" }.count, 4)
-    XCTAssertEqual(state.failures, 4)
+    XCTAssertEqual(state.failures.count, 4)
   }
 
   func testForwardedMenuPasteWaitsForPNGSealAndDeliversRemotePath() async throws {
@@ -65,7 +97,7 @@ extension SSHImagePasteClipboardTests {
     await fixture.acknowledgeSeal()
     try await waitForPaste { !state.delivered.isEmpty }
     XCTAssertEqual(state.delivered, ["'/tmp/owner'\"'\"'s paste/\(fixture.stageID)/image.png'"])
-    XCTAssertEqual(state.failures, 0)
+    XCTAssertEqual(state.failures, [])
   }
 
   func testForwardedCommandVPastesFileURLsInOrderAndTextWinsOverImage() async throws {
@@ -124,7 +156,7 @@ extension SSHImagePasteClipboardTests {
       await fixture.acknowledgeSeal()
       try await waitForPaste { await fixture.aborted }
       XCTAssertEqual(state.delivered.count, stalePane ? 0 : 1)
-      if !stalePane { try await waitForPaste { state.failures == 1 } }
+      if !stalePane { try await waitForPaste { state.failures.count == 1 } }
     }
   }
 
@@ -161,7 +193,7 @@ extension SSHImagePasteClipboardTests {
         from: board, pane: pane, attachment: state.attachment,
         isCurrent: { state.current },
         deliver: { state.delivered.append($0); return state.acceptsDelivery },
-        onFailure: { state.failures += 1 })
+        onFailure: { state.failures.append($0) })
       if consumed { state.consumed += 1 }
       return consumed
     }
@@ -206,7 +238,7 @@ private final class ForwardedPasteTestState {
   var current = true
   var acceptsDelivery = true
   var consumed = 0
-  var failures = 0
+  var failures: [String] = []
   var delivered: [String] = []
   init(adapter: GhosttyTerminalRuntimeAdapter) { self.adapter = adapter }
 }

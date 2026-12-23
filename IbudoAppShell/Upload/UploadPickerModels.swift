@@ -51,7 +51,7 @@ public final class UploadPickerModel {
     home: @escaping @MainActor (UploadPickerSide, UploadPickerEndpoint) async throws -> String,
     list:
       @escaping @MainActor (UploadPickerSide, UploadPickerEndpoint, String) async throws ->
-      [UploadPickerEntry],
+      UploadPickerListing,
     resetSources: @escaping @MainActor () async -> Void = {},
     prepare:
       @escaping @MainActor (UploadPickerEndpoint, UploadPickerEndpoint, String, [UploadPickerEntry])

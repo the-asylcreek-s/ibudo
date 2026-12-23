@@ -745,6 +745,7 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
   var currentURL: URL?
   var profileID: String?
   var sshPaneID: String?
+  var sshLaunchIdentity: SSHPaneLaunchIdentity?
   // An empty new pane saves no URL; a saved URL dropped by bounds is still invalid.
   private(set) var droppedCurrentURL = false
 
@@ -752,15 +753,20 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
     case currentURL
     case profileID
     case sshPaneID
+    case sshLaunchIdentity
     case droppedCurrentURL
   }
 
-  init(currentURL: URL?, profileID: String?, sshPaneID: String? = nil) {
+  init(
+    currentURL: URL?, profileID: String?, sshPaneID: String? = nil,
+    sshLaunchIdentity: SSHPaneLaunchIdentity? = nil
+  ) {
     self.currentURL = Self.bounded(currentURL, limit: Self.maximumURLLength)
     self.droppedCurrentURL = currentURL != nil && self.currentURL == nil
     self.profileID = profileID?.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedSSH = sshPaneID?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.sshPaneID = trimmedSSH?.isEmpty == false ? trimmedSSH : nil
+    self.sshLaunchIdentity = sshLaunchIdentity
   }
 
   init(from decoder: Decoder) throws {
@@ -768,7 +774,9 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
     self.init(
       currentURL: try container.decodeIfPresent(URL.self, forKey: .currentURL),
       profileID: try container.decodeIfPresent(String.self, forKey: .profileID),
-      sshPaneID: try container.decodeIfPresent(String.self, forKey: .sshPaneID)
+      sshPaneID: try container.decodeIfPresent(String.self, forKey: .sshPaneID),
+      sshLaunchIdentity: try container.decodeIfPresent(
+        SSHPaneLaunchIdentity.self, forKey: .sshLaunchIdentity)
     )
     let savedDroppedCurrentURL =
       try container.decodeIfPresent(Bool.self, forKey: .droppedCurrentURL) ?? false
@@ -778,7 +786,7 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
   init(_ context: BrowserPaneContext) {
     self.init(
       currentURL: context.currentURL, profileID: context.profileID.rawValue,
-      sshPaneID: context.sshPaneID?.rawValue)
+      sshPaneID: context.sshPaneID?.rawValue, sshLaunchIdentity: context.sshLaunchIdentity)
   }
 
   private static func bounded(_ url: URL?, limit: Int) -> URL? {

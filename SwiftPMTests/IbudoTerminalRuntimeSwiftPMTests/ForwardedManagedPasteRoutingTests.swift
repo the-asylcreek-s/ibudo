@@ -84,10 +84,12 @@ struct ForwardedManagedPasteRoutingTests {
     } else {
       board.setData(Data([137, 80, 78, 71]), forType: .png)
     }
-    var failures = 0
-    #expect(registry.captureManagedImagePaste(in: pane, pasteboard: board) { failures += 1 })
-    for _ in 0..<200 where failures == 0 { try? await Task.sleep(for: .milliseconds(5)) }
-    #expect(failures == 1)
+    var failures: [String] = []
+    #expect(registry.captureManagedImagePaste(in: pane, pasteboard: board) { failures.append($0) })
+    for _ in 0..<200 where failures.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+    #expect(
+      failures == [rejectedBeforeUpload ? "file_paste_sourceNotRegular" : "file_paste_helperUnavailable"])
+    #expect(SSHImagePasteTransfer.failureMessage(failures.first) != nil)
   }
 
   @Test func managedPaneDoesNotNeedTheShellPasteMethods() async throws {

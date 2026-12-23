@@ -58,6 +58,27 @@ final class SSHFilePasteTests: XCTestCase {
     }
   }
 
+  func testTooManyFilesAndAFullQueueRejectFiles() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let file = URL(filePath: #filePath)
+    let items = (0..<33).map { _ in
+      let item = NSPasteboardItem()
+      item.setString(file.absoluteString, forType: .fileURL)
+      return item
+    }
+    XCTAssertTrue(board.writeObjects(items))
+    guard case .invalidFiles(_, let tooMany) = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("33 files must be rejected")
+    }
+    XCTAssertEqual(tooMany, "file_paste_tooManyFiles")
+    board.clearContents()
+    XCTAssertTrue(board.writeObjects([file as NSURL]))
+    guard case .invalidFiles(_, let full) = SSHImagePasteClipboard.capture(board, canCapture: false)
+    else { return XCTFail("A full queue must reject files") }
+    XCTAssertEqual(full, "file_paste_queueFull")
+  }
+
   func testPlaintextAndWebURLsAreNotFilePastes() {
     for value in ["file:///tmp/a.pdf", "/tmp/a.pdf", "https://example.com/a.pdf"] {
       let board = NSPasteboard.withUniqueName()

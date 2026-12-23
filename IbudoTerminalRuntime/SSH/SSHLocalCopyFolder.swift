@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 import IbudoCore
@@ -46,7 +45,6 @@ final class SSHLocalCopyWriter {
   private let partial = ".ibudo-copy-\(UUID().uuidString).partial"
   private let descriptor: Int32
   private var bytes: Int64 = 0
-  private var digest = SHA256()
   private let inode: UInt64
   private let device: Int32
 
@@ -89,29 +87,13 @@ final class SSHLocalCopyWriter {
       written += count
     }
     bytes += Int64(written)
-    digest.update(data: data)
   }
 
-  func verify(expectedSize: Int64, progress: () -> Void = {}) throws {
-    guard bytes == expectedSize, fsync(descriptor) == 0 else {
-      throw SSHFileUploadError.writeFailed
-    }
-    var stored = SHA256()
-    var offset: Int64 = 0
-    var buffer = [UInt8](repeating: 0, count: SSHFileUploadTransfer.chunkSize)
-    while offset < expectedSize {
-      try Task.checkCancellation()
-      let count = pread(descriptor, &buffer, min(buffer.count, Int(clamping: expectedSize - offset)), offset)
-      if count < 0, errno == EINTR { continue }
-      guard count > 0 else { throw SSHFileUploadError.checksumMismatch }
-      stored.update(data: Data(buffer.prefix(count)))
-      offset += Int64(count)
-      progress()
-    }
+  func verify(expectedSize: Int64) throws {
     var value = stat()
-    guard fstat(descriptor, &value) == 0, value.st_size == expectedSize,
-      stored.finalize() == digest.finalize()
-    else { throw SSHFileUploadError.checksumMismatch }
+    guard bytes == expectedSize, fsync(descriptor) == 0,
+      fstat(descriptor, &value) == 0, value.st_size == expectedSize
+    else { throw SSHFileUploadError.writeFailed }
   }
 
   func publish(name: String, policy: SSHFileUploadCollisionPolicy) throws -> SSHFileUploadResult {

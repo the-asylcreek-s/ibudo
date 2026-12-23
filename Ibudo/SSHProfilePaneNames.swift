@@ -18,7 +18,9 @@ enum SSHProfilePaneNames {
   }
 
   private static func showsProfileName(_ pane: PaneContentRecord) -> Bool {
-    if pane.sshTerminalContext != nil || pane.filePreviewContext?.location.remote != nil {
+    if pane.sshTerminalContext != nil || pane.filePreviewContext?.location.remote != nil
+      || pane.browserContext?.sshLaunchIdentity != nil
+    {
       return true
     }
     if case .ssh = pane.diffContext?.repositoryID.endpoint { return true }

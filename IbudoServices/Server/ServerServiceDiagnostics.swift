@@ -66,6 +66,7 @@ public struct ServerServiceFailure: Sendable {
       ("ssh.tools", ["read", "claim", "reply", "action"]),
       ("ssh.files", ["request", "watch"]),
       ("ssh.files.index", ["open", "page", "refresh", "changes"]),
+      ("ssh.ports", ["scan"]),
       ("ssh.upload", ["status", "append", "commit", "cancel", "release"]),
       ("ssh.git.command", ["start", "status", "input", "page", "cancel", "ack"]),
       ("ssh.git.lease", ["acquire", "renew", "release"]),

@@ -262,7 +262,7 @@ func TestBrowserSetURLReceiptReplay(t *testing.T) {
 	}
 }
 
-func TestPaneCreateBrowserSSHPaneIDRoundTripsAndSurvivesSetURL(t *testing.T) {
+func TestPaneCreateBrowserKeepsItsSSHHostAcrossSetURL(t *testing.T) {
 	t.Parallel()
 	h := paneCreateHost(t, false)
 	pinSessionIDs(t, h, "B1")
@@ -271,15 +271,20 @@ func TestPaneCreateBrowserSSHPaneIDRoundTripsAndSurvivesSetURL(t *testing.T) {
 	if code != "" || reply.Created["paneID"] != "B1" {
 		t.Fatal(reply, code)
 	}
-	if got := fmt.Sprint(browserContextOf(t, paneRowByID(t, h, "B1").Payload)); got != "map[currentURL:http://localhost:3000/ profileID:default sshPaneID:ssh1]" {
-		t.Fatalf("after create: %s", got)
+	check := func(url string) {
+		t.Helper()
+		payload := paneRowByID(t, h, "B1").Payload
+		want := `"browserContext":{"currentURL":"` + url + `","profileID":"default","sshLaunchIdentity":` +
+			paneCreateLaunchIdentity + `,"sshPaneID":"ssh1"}`
+		if !strings.Contains(payload, want) {
+			t.Fatalf("payload %s\nwant %s", payload, want)
+		}
 	}
+	check("http://localhost:3000/")
 	if _, code := runCommand(h, "c2", "browser.set_url", setURLArguments("B1", "http://localhost:3000/next")); code != "" {
 		t.Fatal(code)
 	}
-	if got := fmt.Sprint(browserContextOf(t, paneRowByID(t, h, "B1").Payload)); got != "map[currentURL:http://localhost:3000/next profileID:default sshPaneID:ssh1]" {
-		t.Fatalf("after set_url: %s", got)
-	}
+	check("http://localhost:3000/next")
 }
 
 func TestPaneCreateBrowserRefusesBadSSHPaneID(t *testing.T) {

@@ -22,7 +22,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalRenderingVisibilityAdapter
 {
   internal var confirmProgrammaticPaste: @MainActor (String) -> Bool = terminalConfirmUnsafePaste
-  internal var imagePasteHandler: (@MainActor (PaneContentID) -> Bool)?
+  internal var imagePasteHandler: (@MainActor (PaneContentID, NSPasteboard) -> Bool)?
   /// Opens a clicked file path for a pane; false leaves it to the external opener.
   internal var openPathHandler: (@MainActor (PaneContentID, String) async -> Bool)?
   internal var openURLRewriteHandler: (@MainActor (PaneContentID, String) -> String?)?
@@ -177,7 +177,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let terminalView = IbudoGhosttyTerminalView(
       frame: .zero,
       paneContentID: request.paneContentID,
-      adapter: self
+      adapter: self,
+      isSSH: managedResource != nil
     )
     terminalView.setAccessibilityIdentifier(
       "ibudo-ghostty-terminal-\(request.paneContentID.rawValue)"

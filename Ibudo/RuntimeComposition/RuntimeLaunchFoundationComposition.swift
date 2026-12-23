@@ -20,14 +20,8 @@ private struct DiscardingActivityEventSink: ActivityEventSink {
 }
 
 @MainActor
-struct RuntimeLaunchPreludeAssembly {
-  let traceRecorder: RuntimeTraceRecorder
-  let localPortDiscoveryStore: LocalPortDiscoveryStore
-}
-
-@MainActor
 struct RuntimeLaunchFoundationAssembly {
-  let prelude: RuntimeLaunchPreludeAssembly
+  let traceRecorder: RuntimeTraceRecorder
   let usageStore: CommandUsageStore
   let serverSnippets: ServerSnippetsRuntime
   let initialSnippets: [Snippet]
@@ -45,9 +39,6 @@ struct RuntimeLaunchFoundationAssembly {
   let workspaceStoreReference: WorkspaceStoreReference
   let surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
 
-  var traceRecorder: RuntimeTraceRecorder { prelude.traceRecorder }
-  var localPortDiscoveryStore: LocalPortDiscoveryStore { prelude.localPortDiscoveryStore }
-
   func workspaceStore() -> WorkspaceStore {
     workspaceStoreReference.resolved()
   }
@@ -55,24 +46,10 @@ struct RuntimeLaunchFoundationAssembly {
 
 @MainActor
 enum RuntimeLaunchFoundationComposition {
-  static func makePrelude(inputs: RuntimeLaunchInputs) -> RuntimeLaunchPreludeAssembly {
-    let traceRecorder =
-      inputs.core.runtimeTraceRecorder ?? AppDiagnosticsBootstrap.runtimeTraceRecorder()
-    return RuntimeLaunchPreludeAssembly(
-      traceRecorder: traceRecorder,
-      localPortDiscoveryStore: LocalPortDiscoveryStore(
-        scanner: inputs.core.localPortScanner,
-        traceRecorder: AsyncServiceTraceRecorder(traceRecorder: traceRecorder),
-        diagnostics: LocalPortDiagnostics(traceRecorder: traceRecorder)
-      )
-    )
-  }
-
   static func makeFoundation(
     inputs: RuntimeLaunchInputs,
-    prelude: RuntimeLaunchPreludeAssembly
+    traceRecorder: RuntimeTraceRecorder
   ) -> RuntimeLaunchFoundationAssembly {
-    let traceRecorder = prelude.traceRecorder
     let usageStore = CommandUsageStore(database: inputs.core.clientDatabase)
     let serverService = ServerSnippetsService(client: inputs.core.localServer.client)
     let snippetsService = inputs.files.snippetsService ?? serverService
@@ -111,7 +88,7 @@ enum RuntimeLaunchFoundationComposition {
       for: inputs.persistence.restorePlan
     )
     return RuntimeLaunchFoundationAssembly(
-      prelude: prelude,
+      traceRecorder: traceRecorder,
       usageStore: usageStore,
       serverSnippets: serverSnippets,
       initialSnippets: [],

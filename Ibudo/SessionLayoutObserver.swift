@@ -124,7 +124,9 @@ extension IbudoRuntime {
 
   private func didChangePanes(removed: [SessionPane], inserted: [SessionPane]) {
     for pane in removed {
-      activeLoopbackRelay?.closeListeners(forRemoved: pane.content, in: workspaceStore)
+      if pane.content.kind == .sshTerminal {
+        activeLoopbackRelay?.closeSSHPane(pane.content.id.rawValue)
+      }
       removeTerminalContextProviders(for: pane.content.id)
       releaseBrowserRuntime(for: pane.content.id)
       releaseDiffRuntime(for: pane.content.id)
@@ -132,6 +134,7 @@ extension IbudoRuntime {
     for pane in inserted {
       terminalRuntimeBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
     }
+    bonsplitWorkspaceTabSurfaceRegistry.refreshSSHAttention()
     observeOwnerComposerTabs()
     terminalMetadataCoordinator.retryPendingNotifications()
     refreshSSHProfilePaneProjection()

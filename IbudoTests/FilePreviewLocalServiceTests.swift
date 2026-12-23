@@ -234,7 +234,7 @@ final class ServerFilePreviewServiceTests: XCTestCase {
       case "files.read":
         let offset = payload["offset"] as! Int
         await log.record(offset)
-        if offset == 65_536 {
+        if offset == 1 << 20 {
           for _ in 0..<2_000 where await log.offsets.count < 4 {
             try await Task.sleep(for: .milliseconds(2))
           }
@@ -258,7 +258,7 @@ final class ServerFilePreviewServiceTests: XCTestCase {
   }
 
   func testSlowEarlyChunkStillLandsInOffsetOrder() async throws {
-    let bytes = pdfBytes(count: 400_000, salt: 3)
+    let bytes = pdfBytes(count: 3_500_000, salt: 3)
     let service = ServerFilePreviewService(
       service: ServerFilesService(
         client: ServerServiceClient(
@@ -304,7 +304,6 @@ final class ServerFilePreviewServiceTests: XCTestCase {
 
   private struct RecordingTransport: ServerServiceTransport {
     let bytes: Data
-    let largeChunks: Bool
     let recorder: ReadRecorder
     func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
       let envelope = try JSONSerialization.jsonObject(with: request) as! [String: Any]
@@ -313,10 +312,7 @@ final class ServerFilePreviewServiceTests: XCTestCase {
       let value: [String: Any]
       switch service["method"] as! String {
       case "server.info":
-        value = [
-          "hostname": "host", "home": "/owner", "os": "darwin", "methods": [],
-          "largeFileChunks": largeChunks,
-        ]
+        value = ["hostname": "host", "home": "/owner", "os": "darwin", "methods": []]
       case "files.stat":
         value = ["kind": "file", "size": bytes.count]
       case "files.read":
@@ -341,14 +337,14 @@ final class ServerFilePreviewServiceTests: XCTestCase {
     }
   }
 
-  private func readSizes(largeChunks: Bool, byteCount: Int) async throws -> [Int] {
+  private func readSizes(byteCount: Int) async throws -> [Int] {
     let recorder = ReadRecorder()
     var bytes = Data("%PDF-1.7\n".utf8)
     bytes.append(Data(repeating: 0, count: byteCount))
     let service = ServerFilePreviewService(
       service: ServerFilesService(
         client: ServerServiceClient(
-          transport: RecordingTransport(bytes: bytes, largeChunks: largeChunks, recorder: recorder))
+          transport: RecordingTransport(bytes: bytes, recorder: recorder))
       ))
     let result = await service.load(try request(path: "/server-only/doc.pdf"))
     guard case .nativeDocument = result.content else {
@@ -358,14 +354,9 @@ final class ServerFilePreviewServiceTests: XCTestCase {
     return await recorder.sizes
   }
 
-  func testPreviewReadsInTheServersLargeChunksWhenItOffersThem() async throws {
-    let sizes = try await readSizes(largeChunks: true, byteCount: 2_500_000)
+  func testPreviewReadsInTheLargestChunksTheServerTakes() async throws {
+    let sizes = try await readSizes(byteCount: 2_500_000)
     XCTAssertEqual(sizes, [1 << 20, 1 << 20, 1 << 20])
-  }
-
-  func testPreviewKeepsSixtyFourKilobyteChunksForAServerWithoutLargeChunks() async throws {
-    let sizes = try await readSizes(largeChunks: false, byteCount: 150_000)
-    XCTAssertEqual(sizes, [65_536, 65_536, 65_536])
   }
 
   func testServerTextRetainsByteAndLineTruncation() async throws {

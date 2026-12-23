@@ -312,7 +312,7 @@ final class LocalSessionViewStateSaverTests: XCTestCase {
       id: "pane-browser", displayIndex: 1, kind: .browser,
       browserContext: BrowserPaneContext(
         currentURL: try XCTUnwrap(URL(string: "https://example.com/docs")),
-        profileID: try BrowserProfileID("work")),
+        profileID: try BrowserProfileID("work"), sshPaneID: "pane-ssh"),
       fallbackTitle: "Browser")
     let splitLayout = WorkspaceTabLayoutState(
       root: .split(

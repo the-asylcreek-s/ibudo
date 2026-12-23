@@ -334,6 +334,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     } else if let remote = paneContent.filePreviewContext?.location.remote {
       identity = remote.launchIdentity
       capturedName = remote.sourceLabel
+    } else if let host = paneContent.browserContext?.sshLaunchIdentity {
+      // On a public site too: localhost typed in this pane still means that host.
+      identity = host
+      capturedName = host.displayLabel
     } else if let context = paneContent.diffContext {
       return diffConnectionLabel(for: context, profileDisplayName: profileDisplayName)
     } else {

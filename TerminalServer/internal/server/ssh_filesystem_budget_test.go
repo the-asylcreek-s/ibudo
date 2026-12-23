@@ -88,6 +88,29 @@ func TestSSHFilesystemBudgetRetirementIsReportedOnce(t *testing.T) {
 	}
 }
 
+// The first of these retires a spent, idle client, which closes it at once while others already
+// hold it.
+func TestSSHFilesystemBudgetRetirementKeepsConcurrentRequests(t *testing.T) {
+	t.Parallel()
+	files, _, _ := budgetFixture(t)
+	payload, _ := json.Marshal(map[string]any{"method": "fs.read", "root": "/", "path": "/nonexistent", "offset": 0, "max_bytes": 1, "encoding": "base64"})
+	begin := make(chan struct{})
+	results := make(chan error, 32)
+	for range cap(results) {
+		go func() {
+			<-begin
+			_, err := files.Request(context.Background(), sshclient.FilesystemChannel, payload)
+			results <- err
+		}()
+	}
+	close(begin)
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestSSHFilesystemBudgetGivesUpWhileRetiredClientsDrain(t *testing.T) {
 	t.Parallel()
 	files, events, _ := budgetFixture(t)

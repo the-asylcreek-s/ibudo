@@ -13,8 +13,8 @@ public enum LocalPortURLPolicy {
   }
 
   private static func host(_ endpoint: LocalPortEndpoint) -> (value: String, priority: Int)? {
-    let address = endpoint.bindAddress
-    if address == "*", endpoint.addressFamily == .ipv6 { return ("[::1]", 1) }
+    let address = endpoint.address
+    if address == "*", endpoint.ipv6 == true { return ("[::1]", 1) }
     if address == "*" || address == "0.0.0.0" {
       return ("127.0.0.1", 0)
     }

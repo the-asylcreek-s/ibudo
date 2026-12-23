@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,8 +14,19 @@ import (
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
+// sweepOnly points the sweep in a create command at root, away from the real /tmp.
+func sweepOnly(t *testing.T, command, root string) string {
+	quoted := func(root string) string { return strings.Trim(sshPasteQuote(sshPasteSweep(root)), "'") }
+	swept := strings.ReplaceAll(command, quoted("/tmp"), quoted(root))
+	if strings.Contains(command, "mktemp") && swept == command {
+		t.Error("the create command's sweep was not redirected")
+	}
+	return swept
+}
+
 func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
 	t.Parallel()
+	sweepRoot := t.TempDir()
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.State = sshConnected
 	snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: "helper"}
@@ -24,7 +36,7 @@ func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
 	calls := 0
 	run := func(ctx context.Context, _ sshprofile.Profile, _, command string, _ []byte) ([]byte, error) {
 		calls++
-		return exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
+		return exec.CommandContext(ctx, "/bin/sh", "-c", sweepOnly(t, command, sweepRoot)).Output()
 	}
 	call := func(method, id string) (any, string) {
 		payload, _ := json.Marshal(map[string]string{"connectionID": snapshot.Resource.ConnectionID, "generation": snapshot.Resource.Generation, "sessionID": "helper", "id": id})
@@ -116,6 +128,7 @@ func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
 
 func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
 	t.Parallel()
+	sweepRoot := t.TempDir()
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.State = sshConnected
 	snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: "helper"}
@@ -159,7 +172,7 @@ func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
 			}
 			removals = append(removals, command)
 		}
-		return exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
+		return exec.CommandContext(ctx, "/bin/sh", "-c", sweepOnly(t, command, sweepRoot)).Output()
 	}
 	call := func(method, id string) sshPasteResult {
 		t.Helper()
@@ -187,7 +200,7 @@ func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		pendingRun := func(ctx context.Context, _ sshprofile.Profile, _, command string, _ []byte) ([]byte, error) {
-			output, err := exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
+			output, err := exec.CommandContext(ctx, "/bin/sh", "-c", sweepOnly(t, command, sweepRoot)).Output()
 			if strings.HasPrefix(command, "sh -c ") {
 				close(createStarted)
 				select {
@@ -286,6 +299,44 @@ func TestSSHPasteConcurrentCloseWaitsForCleanup(t *testing.T) {
 			}
 		case <-time.After(time.Second):
 			t.Error("close did not complete after cleanup")
+		}
+	}
+}
+
+func TestSSHPasteSweepRemovesOnlyDayOldFolders(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dayOld := time.Now().Add(-25 * time.Hour)
+	// Fills the folder first, since creating the file touches the folder.
+	folder := func(path string, folderTime, fileTime time.Time) string {
+		t.Helper()
+		file := filepath.Join(path, "image.png")
+		if err := errors.Join(os.Mkdir(path, 0700), os.WriteFile(file, []byte("paste"), 0600),
+			os.Chtimes(file, fileTime, fileTime), os.Chtimes(path, folderTime, folderTime)); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	paste := func(suffix string) string {
+		return filepath.Join(root, "ibudo-paste-ABCDEF01-2222-3333-4444-555555555555-"+suffix)
+	}
+	stale := folder(paste("Stale00000"), dayOld, dayOld)
+	written := folder(paste("Written000"), dayOld, time.Now())
+	fresh := folder(paste("Fresh00000"), time.Now(), time.Now())
+	linked := folder(filepath.Join(root, "linked"), dayOld, dayOld)
+	if err := os.Symlink(filepath.Dir(linked), paste("Symlink000")); err != nil {
+		t.Fatal(err)
+	}
+	other := folder(filepath.Join(root, "ibudo-paste-other"), dayOld, dayOld)
+	if output, err := exec.Command("/bin/sh", "-c", "set -eu; "+sshPasteSweep(root)).CombinedOutput(); err != nil || len(output) != 0 {
+		t.Fatal(err, string(output))
+	}
+	if _, err := os.Stat(filepath.Dir(stale)); !os.IsNotExist(err) {
+		t.Fatal("day-old paste folder retained", err)
+	}
+	for _, kept := range []string{written, fresh, linked, other} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Error("removed", kept, err)
 		}
 	}
 }

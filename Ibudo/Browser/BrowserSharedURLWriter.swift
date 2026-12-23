@@ -15,13 +15,13 @@ struct BrowserSharedURLWriter {
   /// Nil when the session stream is not available.
   let sender: @MainActor () -> Sender?
   /// A viewer's page can sit on a spare local port; the server must see the owner's.
-  var ownerURL: @MainActor (URL) -> URL = { $0 }
+  var ownerURL: @MainActor (URL, PaneContentID?) -> URL = { url, _ in url }
 
-  func urlDidCommit(_ paneID: PaneContentID, _ url: URL) {
+  func urlDidCommit(_ paneID: PaneContentID, _ sshPaneID: PaneContentID?, _ url: URL) {
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
       let send = sender()
     else { return }
-    let shared = ownerURL(url)
+    let shared = ownerURL(url, sshPaneID)
     Task { @MainActor in
       do {
         try await send(paneID, shared)

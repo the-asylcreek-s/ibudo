@@ -6,12 +6,13 @@ import IbudoPaneRuntime
 @MainActor
 enum RuntimeLaunchComposition {
   static func runtime(inputs: RuntimeLaunchInputs) throws -> IbudoRuntime {
-    let prelude = RuntimeLaunchFoundationComposition.makePrelude(inputs: inputs)
-    let runtimeSpan = prelude.traceRecorder.startSpan(name: "startup.runtime", category: .startup)
+    let traceRecorder =
+      inputs.core.runtimeTraceRecorder ?? AppDiagnosticsBootstrap.runtimeTraceRecorder()
+    let runtimeSpan = traceRecorder.startSpan(name: "startup.runtime", category: .startup)
 
     do {
       let foundation = RuntimeLaunchFoundationComposition.makeFoundation(
-        inputs: inputs, prelude: prelude)
+        inputs: inputs, traceRecorder: traceRecorder)
       let terminal = TerminalRuntimeBootstrap.makeCompositionAssembly(
         inputs: inputs, foundation: foundation)
       let filesPreviewTree = FilesRuntimeComposition.makePreviewTreeAssembly(
@@ -248,7 +249,7 @@ enum RuntimeLaunchComposition {
       actionDispatcher: commandRouting.dispatcher,
       localControlRuntimeIdentity: terminal.localControlRuntimeIdentity,
       localControlEndpoint: dependencies.localControlEndpoint,
-      localPortDiscoveryStore: foundation.localPortDiscoveryStore,
+      localPortScanner: inputs.core.localPortScanner,
       commandUsageStore: foundation.usageStore,
       usageScoreCache: foundation.usageScoreCache,
       commandPaletteController: controller,

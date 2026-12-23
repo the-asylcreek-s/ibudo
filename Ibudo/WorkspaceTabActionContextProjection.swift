@@ -14,9 +14,21 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
     statusStore.observe(self) { [weak self] paneID, status in
       self?.surfaces.values.forEach { $0.setStatusGlyph(status.indicator, for: paneID) }
     }
-    SSHPaneConnectionStatusCenter.shared.observe(self) { [weak self] paneID, attention in
-      self?.surfaces.values.forEach { $0.setSSHAttention(attention, for: paneID) }
+    SSHPaneConnectionStatusCenter.shared.observe(self) { [weak self] _, _ in
+      self?.refreshSSHAttention()
     }
+  }
+
+  /// Finds the SSH pane a browser page comes through, which can be in another tab.
+  var workspaceStore: @MainActor () -> WorkspaceStore? = { nil }
+
+  func refreshSSHAttention() {
+    surfaces.values.forEach(refreshSSHAttention)
+  }
+
+  private func refreshSSHAttention(on surface: BonsplitWorkspaceTabSurface) {
+    guard let store = workspaceStore() else { return surface.refreshSSHAttention() }
+    surface.refreshSSHAttention(ofPagesThrough: store.sshAttention)
   }
 
   private var surfaces: [WorkspaceTabID: BonsplitWorkspaceTabSurface] = [:]
@@ -84,7 +96,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
   private func refreshTabDecorations(on surface: BonsplitWorkspaceTabSurface) {
     // Tabs created or rebuilt for a pane pick up its current status here.
     surface.refreshStatusGlyphs { [statusStore] in statusStore.status(for: $0).indicator }
-    surface.refreshSSHAttention()
+    refreshSSHAttention(on: surface)
   }
 
   func register(_ surface: BonsplitWorkspaceTabSurface, for tabID: WorkspaceTabID) {

@@ -275,6 +275,7 @@ public struct UploadPickerView: View {
             Text(children.isEmpty ? "Empty folder" : "No files match these filters")
               .foregroundStyle(IbudoTheme.secondaryText).padding(6)
           }
+          limitRow(model.source.limited[path], depth: depth)
         } else {
           ProgressView().controlSize(.small)
         }
@@ -324,10 +325,18 @@ public struct UploadPickerView: View {
             Text(children.isEmpty ? "Empty folder" : "No files match these filters")
               .foregroundStyle(IbudoTheme.secondaryText).padding(6)
           }
+          limitRow(model.target.limited[path], depth: depth)
         } else if !path.isEmpty {
           ProgressView().controlSize(.small)
         }
       })
+  }
+
+  @ViewBuilder private func limitRow(_ total: Int?, depth: Int) -> some View {
+    if let total {
+      Text("\(total) entries limited")
+        .foregroundStyle(IbudoTheme.secondaryText).padding(6).padding(.leading, CGFloat(depth * 14))
+    }
   }
 
   private var results: some View {

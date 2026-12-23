@@ -114,6 +114,11 @@ func (f *sshFilesystem) connection(ctx context.Context) (*sshclient.Client, erro
 		return client, nil
 	}
 }
+func (f *sshFilesystem) replaced(client *sshclient.Client) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.client != client && !f.closed
+}
 func (f *sshFilesystem) Request(ctx context.Context, channel sshclient.Channel, payload []byte) (sshclient.Frame, error) {
 	for attempts := 0; attempts < 2; attempts++ {
 		client, err := f.connection(ctx)
@@ -121,7 +126,9 @@ func (f *sshFilesystem) Request(ctx context.Context, channel sshclient.Channel, 
 			return sshclient.Frame{}, err
 		}
 		frame, err := client.Request(ctx, channel, payload)
-		if !errors.Is(err, sshclient.ErrRequestBudget) {
+		// A retired client closes once it drains, so a caller that picked it up just before sees it
+		// closed rather than spent. Requests only read, so repeating one is safe.
+		if !errors.Is(err, sshclient.ErrRequestBudget) && !(errors.Is(err, sshclient.ErrClosed) && f.replaced(client)) {
 			return frame, err
 		}
 		f.mu.Lock()

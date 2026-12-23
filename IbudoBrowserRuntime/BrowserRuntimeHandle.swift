@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import IbudoCore
-import WebKit
 
 public typealias BrowserRuntimeMetadataHandler = @MainActor (BrowserRuntimeMetadata) -> Void
 public typealias BrowserRuntimeLifecycleHandler = @MainActor (BrowserRuntimeLifecycleEvent) -> Void
@@ -32,6 +31,17 @@ public struct BrowserRuntimeLifecycleEvent: Equatable, Sendable {
     self.url = url
     self.phase = phase
   }
+}
+
+extension BrowserPaneError {
+  static let relayUnavailable = BrowserPaneError(
+    code: "relay_unavailable", message: "This page's port could not be reached from this Mac.")
+  static let sshPaneClosed = BrowserPaneError(
+    code: "ssh_pane_closed",
+    message: "Not connected: this page's SSH pane is closed. "
+      + "For a port on another host, open a new browser pane.")
+  static let tooManyRedirects = BrowserPaneError(
+    code: "too_many_redirects", message: "This page redirected too many times.")
 }
 
 public struct BrowserRuntimeMetadata: Equatable, Sendable {
@@ -88,6 +98,8 @@ public struct BrowserWebViewConfiguration: Sendable {
   public var profileID: BrowserProfileID
   let dataStore: BrowserProfileDataStore
   let externalNavigationPolicy: BrowserExternalNavigationPolicy
+  /// What a main-frame navigation needs before it may load.
+  var relayURL: @MainActor (URL) -> RelayedURL = { _ in .notNeeded }
 
   public var dataStoreProfileID: BrowserProfileID { dataStore.profileID }
 
@@ -161,521 +173,6 @@ public protocol BrowserWebViewFactory {
   func makeWebView(configuration: BrowserWebViewConfiguration) -> any BrowserWebView
 }
 
-@MainActor
-public final class WKBrowserWebViewFactory: BrowserWebViewFactory {
-  public init() {}
-
-  public func makeWebView(configuration: BrowserWebViewConfiguration) -> any BrowserWebView {
-    WKBrowserWebView(configuration: configuration)
-  }
-}
-
-@MainActor
-final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WKUIDelegate {
-  var metadataHandler: BrowserRuntimeMetadataHandler?
-  var lifecycleHandler: BrowserRuntimeLifecycleHandler?
-  var navigationGeneration = 0
-  private let runtimeConfiguration: BrowserWebViewConfiguration
-  private let externalNavigationPolicy: BrowserExternalNavigationPolicy
-  private let webView: FocusManagedWKWebView
-  private var observations: [NSKeyValueObservation] = []
-  private let navigationGenerations = NSMapTable<WKNavigation, NSNumber>(
-    keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
-  private var activeNavigation: WKNavigation?
-  private let provisionalNavigations = BrowserProvisionalNavigations()
-  private var initialBrowserAction: (url: URL, type: WKNavigationType)?
-  private var browserCommandRevision = 0
-  private var isConfirmingRedirect = false
-  private weak var declinedRedirect: WKNavigation?
-
-  var hostView: NSView {
-    webView
-  }
-
-  var liveNavigationState: BrowserWebViewNavigationState {
-    BrowserWebViewNavigationState(
-      currentURL: webView.url,
-      canGoBack: webView.canGoBack,
-      canGoForward: webView.canGoForward,
-      isLoading: webView.isLoading
-    )
-  }
-
-  init(configuration: BrowserWebViewConfiguration) {
-    runtimeConfiguration = configuration
-    externalNavigationPolicy = configuration.externalNavigationPolicy
-    let webConfiguration = WKWebViewConfiguration()
-    webConfiguration.websiteDataStore = configuration.dataStore.websiteDataStore
-    webConfiguration.preferences.javaScriptCanOpenWindowsAutomatically = false
-    webView = FocusManagedWKWebView(frame: .zero, configuration: webConfiguration)
-    super.init()
-    webView.navigationDelegate = self
-    webView.uiDelegate = self
-    observations = [
-      webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
-        Task { @MainActor in
-          self?.publishMetadata(url: webView.url, updatesURL: true, committed: false)
-        }
-      },
-      webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
-        Task { @MainActor in
-          self?.publishMetadata(title: webView.title, updatesTitle: true, committed: false)
-        }
-      },
-      webView.observe(\.isLoading, options: [.new]) { [weak self] webView, _ in
-        Task { @MainActor in
-          self?.publishMetadata(isLoading: webView.isLoading, committed: false)
-        }
-      },
-      webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
-        Task { @MainActor in
-          self?.publishMetadata(estimatedProgress: webView.estimatedProgress, committed: false)
-        }
-      },
-      webView.observe(\.canGoBack, options: [.new]) { [weak self] webView, _ in
-        Task { @MainActor in
-          self?.publishMetadata(canGoBack: webView.canGoBack, committed: false)
-        }
-      },
-      webView.observe(\.canGoForward, options: [.new]) { [weak self] webView, _ in
-        Task { @MainActor in
-          self?.publishMetadata(canGoForward: webView.canGoForward, committed: false)
-        }
-      },
-    ]
-  }
-
-  func load(_ url: URL) {
-    load(URLRequest(url: url))
-  }
-
-  private func load(_ request: URLRequest) {
-    webView.prepareForImplicitFocusAttempt()
-    beginBrowserCommand(url: request.url, type: .other)
-    trackNavigation(webView.load(request))
-  }
-
-  func focus() -> BrowserWebViewFocusOutcome {
-    guard let window = webView.window else {
-      return .webViewNotInWindow
-    }
-    if window.firstResponder === webView {
-      return .focused
-    }
-    guard webView.performAuthorizedFocus(in: window), window.firstResponder === webView else {
-      return .focusRejected
-    }
-    return .focused
-  }
-
-  func restoreFocus(to responder: NSResponder) -> BrowserWebViewFocusOutcome {
-    guard let window = webView.window else { return .webViewNotInWindow }
-    return webView.performAuthorizedFocus(in: window, restoring: responder)
-      ? .focused : .focusRejected
-  }
-
-  func goBack() {
-    beginBrowserCommand(url: webView.backForwardList.backItem?.url, type: .backForward)
-    trackNavigation(webView.goBack())
-  }
-
-  func goForward() {
-    beginBrowserCommand(url: webView.backForwardList.forwardItem?.url, type: .backForward)
-    trackNavigation(webView.goForward())
-  }
-
-  func reload() {
-    beginBrowserCommand(url: webView.backForwardList.currentItem?.url ?? webView.url, type: .reload)
-    trackNavigation(webView.reload())
-  }
-
-  private func beginBrowserCommand(url: URL?, type: WKNavigationType = .other) {
-    browserCommandRevision += 1
-    initialBrowserAction = url.map { ($0, type) }
-  }
-
-  func setAllowsImplicitFocus(_ allowed: Bool) {
-    webView.allowsImplicitFocus = allowed
-  }
-
-  func stopLoading() {
-    beginBrowserCommand(url: nil)
-    webView.stopLoading()
-    provisionalNavigations.reset()
-  }
-
-  func detachRuntimeObservers() {
-    beginBrowserCommand(url: nil)
-    observations.forEach { $0.invalidate() }
-    observations = []
-    activeNavigation = nil
-    navigationGenerations.removeAllObjects()
-    provisionalNavigations.reset()
-    webView.navigationDelegate = nil
-    webView.uiDelegate = nil
-    metadataHandler = nil
-    lifecycleHandler = nil
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    decidePolicyFor navigationAction: WKNavigationAction,
-    decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
-  ) {
-    guard !isConfirmingRedirect else {
-      decisionHandler(.cancel)
-      return
-    }
-
-    let request = navigationAction.request
-    let targetFrame = navigationAction.targetFrame
-    let source = BrowserExternalOpenSource.browserPane(runtimeConfiguration.paneContentID)
-    let decision = externalNavigationPolicy.decideNavigation(
-      url: request.url,
-      opensNewWindow: targetFrame == nil,
-      isMainFrame: targetFrame?.isMainFrame ?? true,
-      isUserActivated: navigationAction.navigationType == .linkActivated,
-      source: source
-    )
-
-    guard decision == .allow else {
-      decisionHandler(.cancel)
-      return
-    }
-    guard let url = request.url, targetFrame?.isMainFrame == true,
-      targetFrame?.webView === webView
-    else {
-      decisionHandler(.allow)
-      return
-    }
-
-    let navigation = mainFrameNavigation(for: navigationAction)
-    let previousURL = provisionalNavigations.previousURL(for: navigation)
-    let isProvisional = previousURL != nil || provisionalNavigations.contains(navigation)
-    let isInitialBrowserNavigation = consumeInitialBrowserAction(
-      url: url, type: navigationAction.navigationType, navigation: navigation)
-    let sourceFrame = navigationAction.sourceFrame
-    let isContentRuleRedirect =
-      if #available(macOS 26.0, *) { navigationAction.isContentRuleListRedirect } else { false }
-    let isDirectLink =
-      navigationAction.navigationType == .linkActivated && !isProvisional && !isContentRuleRedirect
-
-    if isDirectLink, let replacement = BrowserLinkNavigation.replacementRequest(
-      for: request,
-      navigationType: navigationAction.navigationType,
-      sourceURL: sourceFrame.request.url,
-      sourceIsMainFrame: sourceFrame.isMainFrame && sourceFrame.webView === webView,
-      targetIsMainFrame: true,
-      shouldPerformDownload: navigationAction.shouldPerformDownload
-    ) {
-      decisionHandler(.cancel)
-      load(replacement)
-      return
-    }
-
-    let isInitialHistory = navigationAction.navigationType == .backForward && !isProvisional
-    if BrowserRedirectConfirmation.isRequired(
-      destination: url,
-      previousURL: previousURL,
-      sourceHost: targetFrame?.request.url?.host ?? sourceFrame.request.url?.host,
-      isInitialBrowserNavigation: (isInitialBrowserNavigation || isInitialHistory) && !isContentRuleRedirect,
-      isDirectLink: isDirectLink
-    ) {
-      let revision = browserCommandRevision
-      let generation = navigationGeneration
-      isConfirmingRedirect = true
-      let confirmed = externalNavigationPolicy.confirmInPlaceRedirect(url, source: source)
-      isConfirmingRedirect = false
-      guard confirmed, revision == browserCommandRevision, generation == navigationGeneration else {
-        if !confirmed, revision == browserCommandRevision, generation == navigationGeneration {
-          declinedRedirect = navigation ?? (isProvisional ? activeNavigation : nil)
-        }
-        decisionHandler(.cancel)
-        return
-      }
-    }
-
-    provisionalNavigations.recordAllowedURL(url, for: navigation, isInitial: isInitialBrowserNavigation || isInitialHistory)
-    // Resolve WebKit's pending action in place so WebKit retains the original request.
-    decisionHandler(.allow)
-  }
-
-  private func consumeInitialBrowserAction(
-    url: URL, type: WKNavigationType, navigation: WKNavigation?
-  ) -> Bool {
-    // On macOS 26, match the requested URL and action type once before provisional start.
-    guard let initialBrowserAction, initialBrowserAction.url == url,
-      initialBrowserAction.type == type,
-      navigation == nil || navigation === activeNavigation
-    else { return false }
-    self.initialBrowserAction = nil
-    return true
-  }
-
-  private func mainFrameNavigation(for action: WKNavigationAction) -> WKNavigation? {
-    if #available(macOS 27.0, *) {
-      return action.mainFrameNavigation
-    }
-    return nil
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    didStartProvisionalNavigation navigation: WKNavigation!
-  ) {
-    guard let navigation else { return }
-    if navigationGenerations.object(forKey: navigation) == nil {
-      trackNavigation(navigation)
-    }
-    let generation = currentGeneration(for: navigation)
-    provisionalNavigations.start(
-      navigation, isCurrent: generation != nil, initialURL: webView.url)
-    if generation != nil { initialBrowserAction = nil }
-    guard let generation else { return }
-    publishLifecycle(generation: generation, url: webView.url, phase: .loadStarted)
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    didCommit navigation: WKNavigation!
-  ) {
-    provisionalNavigations.end(navigation)
-    guard let generation = currentGeneration(for: navigation) else { return }
-    publishMetadata(generation: generation, url: webView.url, updatesURL: true, committed: true)
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    didFinish navigation: WKNavigation!
-  ) {
-    provisionalNavigations.end(navigation)
-    guard let generation = currentGeneration(for: navigation) else { return }
-    publishLifecycle(generation: generation, url: webView.url, phase: .loadFinished)
-    publishMetadata(
-      generation: generation,
-      url: webView.url,
-      isLoading: false,
-      estimatedProgress: 1,
-      updatesURL: true,
-      committed: false,
-      updatesError: true
-    )
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    didFail navigation: WKNavigation!,
-    withError error: any Error
-  ) {
-    publishFailure(error, navigation: navigation, url: webView.url)
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    didFailProvisionalNavigation navigation: WKNavigation!,
-    withError error: any Error
-  ) {
-    publishFailure(error, navigation: navigation, url: webView.url)
-  }
-
-  private func trackNavigation(_ navigation: WKNavigation?) {
-    activeNavigation = navigation
-    if let navigation {
-      navigationGenerations.setObject(NSNumber(value: navigationGeneration), forKey: navigation)
-    }
-  }
-
-  private func currentGeneration(for navigation: WKNavigation?) -> Int? {
-    guard let navigation, navigation === activeNavigation,
-      let generation = navigationGenerations.object(forKey: navigation)?.intValue,
-      generation == navigationGeneration
-    else {
-      return nil
-    }
-    return generation
-  }
-
-  private func publishFailure(_ error: any Error, navigation: WKNavigation?, url: URL?) {
-    provisionalNavigations.end(navigation)
-    guard let generation = currentGeneration(for: navigation) else { return }
-    let underlyingError = error as NSError
-    if let navigation, navigation === declinedRedirect {
-      declinedRedirect = nil
-      // WebKit reports a declined provisional redirect as a policy interruption.
-      if underlyingError.domain == "WebKitErrorDomain", underlyingError.code == 102 {
-        publishMetadata(generation: generation, url: url, isLoading: false,
-          updatesURL: true, committed: false, updatesError: true)
-        return
-      }
-    }
-    guard underlyingError.domain != NSURLErrorDomain || underlyingError.code != NSURLErrorCancelled
-    else {
-      return
-    }
-    let paneError = BrowserPaneError(code: "load_failed", message: error.localizedDescription)
-    publishLifecycle(generation: generation, url: url, phase: .loadFailed(paneError))
-    publishMetadata(
-      generation: generation,
-      url: url,
-      isLoading: false,
-      updatesURL: true,
-      committed: false,
-      updatesError: true,
-      error: paneError
-    )
-  }
-
-  func webViewWebContentProcessDidTerminate(_: WKWebView) {
-    beginBrowserCommand(url: nil)
-    provisionalNavigations.reset()
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    createWebViewWith _: WKWebViewConfiguration,
-    for navigationAction: WKNavigationAction,
-    windowFeatures _: WKWindowFeatures
-  ) -> WKWebView? {
-    guard !isConfirmingRedirect else { return nil }
-    _ = externalNavigationPolicy.decideNavigation(
-      url: navigationAction.request.url,
-      opensNewWindow: true,
-      isMainFrame: true,
-      isUserActivated: navigationAction.navigationType == .linkActivated,
-      source: .browserPane(runtimeConfiguration.paneContentID)
-    )
-    return nil
-  }
-
-  func webView(
-    _: WKWebView,
-    runOpenPanelWith _: WKOpenPanelParameters,
-    initiatedByFrame _: WKFrameInfo,
-    completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
-  ) {
-    _ = BrowserPermissionPolicy.decision(for: .filePicker)
-    completionHandler(nil)
-  }
-
-  @available(macOS 12.0, *)
-  func webView(
-    _: WKWebView,
-    requestMediaCapturePermissionFor _: WKSecurityOrigin,
-    initiatedByFrame _: WKFrameInfo,
-    type _: WKMediaCaptureType,
-    decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void
-  ) {
-    _ = BrowserPermissionPolicy.decision(for: .other("mediaCapture"))
-    decisionHandler(.deny)
-  }
-
-  private func publishMetadata(
-    generation: Int? = nil,
-    url: URL? = nil,
-    title: String? = nil,
-    isLoading: Bool? = nil,
-    estimatedProgress: Double? = nil,
-    canGoBack: Bool? = nil,
-    canGoForward: Bool? = nil,
-    updatesURL: Bool = false,
-    updatesTitle: Bool = false,
-    committed: Bool,
-    updatesError: Bool = false,
-    error: BrowserPaneError? = nil
-  ) {
-    metadataHandler?(
-      BrowserRuntimeMetadata(
-        paneContentID: runtimeConfiguration.paneContentID,
-        profileID: runtimeConfiguration.profileID,
-        navigationGeneration: generation ?? navigationGeneration,
-        url: url,
-        title: title,
-        isLoading: isLoading ?? webView.isLoading,
-        estimatedProgress: estimatedProgress ?? webView.estimatedProgress,
-        canGoBack: canGoBack ?? webView.canGoBack,
-        canGoForward: canGoForward ?? webView.canGoForward,
-        committed: committed,
-        updatesURL: updatesURL,
-        updatesTitle: updatesTitle,
-        updatesError: updatesError,
-        error: error
-      )
-    )
-  }
-
-  private func publishLifecycle(
-    generation: Int,
-    url: URL?,
-    phase: BrowserRuntimeLifecyclePhase
-  ) {
-    lifecycleHandler?(
-      BrowserRuntimeLifecycleEvent(
-        paneContentID: runtimeConfiguration.paneContentID,
-        profileID: runtimeConfiguration.profileID,
-        navigationGeneration: generation,
-        url: url,
-        phase: phase
-      )
-    )
-  }
-}
-
-@MainActor
-final class FocusManagedWKWebView: WKWebView {
-  var allowsImplicitFocus = false {
-    didSet {
-      if !allowsImplicitFocus {
-        captureProtectedResponder()
-      }
-    }
-  }
-  private var isAuthorizedFocus = false
-  private weak var protectedResponder: NSView?
-
-  override func becomeFirstResponder() -> Bool {
-    guard allowsImplicitFocus || isAuthorizedFocus else {
-      guard let window, let protectedResponder, protectedResponder.window === window else {
-        return false
-      }
-      return window.makeFirstResponder(protectedResponder)
-    }
-    return super.becomeFirstResponder()
-  }
-
-  func prepareForImplicitFocusAttempt() {
-    guard !allowsImplicitFocus else {
-      return
-    }
-    captureProtectedResponder()
-  }
-
-  func performAuthorizedFocus(in window: NSWindow, restoring responder: NSResponder? = nil) -> Bool
-  {
-    let target = responder ?? self
-    guard let view = target as? NSView, view.window === window,
-      view === self || view.isDescendant(of: self)
-    else { return false }
-    isAuthorizedFocus = true
-    defer { isAuthorizedFocus = false }
-    guard window.makeFirstResponder(target) else { return false }
-    let restored =
-      window.firstResponder === target
-      || (target as? NSControl)?.currentEditor() === window.firstResponder
-        && window.firstResponder != nil
-    if restored { allowsImplicitFocus = true }
-    return restored
-  }
-
-  private func captureProtectedResponder() {
-    guard let window, let firstResponder = window.firstResponder as? NSView,
-      firstResponder !== self, firstResponder.window === window
-    else {
-      return
-    }
-    protectedResponder = firstResponder
-  }
-}
-
 public struct BrowserRuntimeNavigationSnapshot: Equatable, Sendable {
   public let navigationGeneration: Int
   public let currentURL: URL?
@@ -695,8 +192,8 @@ public final class BrowserRuntimeHandle {
   private var context: BrowserPaneContext
   private let contextDidUpdate: @MainActor (PaneContentID, BrowserPaneContext) -> Void
   private let diagnostics: BrowserRuntimeTraceRecorder?
-  private let rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)?
-  private let urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)?
+  private let rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> RelayedURL)?
+  private let urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)?
   /// The page last reported through `urlDidCommit`; the page the handle loads counts as reported.
   private var lastReportedURL: URL?
 
@@ -710,8 +207,8 @@ public final class BrowserRuntimeHandle {
     webView: any BrowserWebView,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void,
     diagnostics: BrowserRuntimeTraceRecorder?,
-    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
-    urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil
+    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> RelayedURL)? = nil,
+    urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)? = nil
   ) {
     self.rewriteLoadURL = rewriteLoadURL
     self.urlDidCommit = urlDidCommit
@@ -744,6 +241,10 @@ public final class BrowserRuntimeHandle {
 
   public var canGoForward: Bool {
     webView.liveNavigationState.canGoForward
+  }
+
+  public var lastError: BrowserPaneError? {
+    context.lastError
   }
 
   public var canReload: Bool {
@@ -832,7 +333,8 @@ public final class BrowserRuntimeHandle {
         navigationGeneration += 1
         webView.navigationGeneration = navigationGeneration
         context = BrowserPaneContext(
-          currentURL: url, profileID: profileID, sshPaneID: context.sshPaneID)
+          currentURL: url, profileID: profileID, sshPaneID: context.sshPaneID,
+          sshLaunchIdentity: context.sshLaunchIdentity)
         contextDidUpdate(paneContentID, context)
         record(.navigate, url: url, classification: .emptyNewPane)
         return
@@ -847,7 +349,17 @@ public final class BrowserRuntimeHandle {
     context.currentURL = loadURL
     context.lastError = nil
     record(.navigate, url: loadURL, classification: classification)
-    let targetURL = rewriteLoadURL?(loadURL, context.sshPaneID) ?? loadURL
+    let targetURL: URL
+    let relayed = rewriteLoadURL?(loadURL, context.sshPaneID) ?? .notNeeded
+    switch relayed {
+    case .notNeeded: targetURL = loadURL
+    case .relayed(let localURL): targetURL = localURL
+    case .failed, .sshPaneClosed:
+      webView.stopLoading()
+      context.lastError = relayed == .sshPaneClosed ? .sshPaneClosed : .relayUnavailable
+      contextDidUpdate(paneContentID, context)
+      return
+    }
     if lastReportedURL == loadURL || lastReportedURL == url {
       lastReportedURL = targetURL
     }
@@ -875,6 +387,7 @@ public final class BrowserRuntimeHandle {
       currentURL: currentURL,
       profileID: profileID,
       sshPaneID: context.sshPaneID,
+      sshLaunchIdentity: context.sshLaunchIdentity,
       title: title,
       lastCommittedURL: lastCommittedURL,
       isLoading: metadata.isLoading,
@@ -891,7 +404,7 @@ public final class BrowserRuntimeHandle {
       )
       if let currentURL, currentURL != lastReportedURL {
         lastReportedURL = currentURL
-        urlDidCommit?(paneContentID, currentURL)
+        urlDidCommit?(paneContentID, context.sshPaneID, currentURL)
       }
     }
     contextDidUpdate(paneContentID, context)

@@ -119,12 +119,14 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 			"scroll": map[string]int{"column": 0, "line": 0, "verticalOffset": 0},
 		}
 	case "browser":
+		contextKey, paneContext = "browserContext", browserPaneContext(args.Browser)
 		if args.Browser != nil && args.Browser.SSHPaneID != "" {
-			if err := requireBrowserSSHPane(ctx, tx, args.WorkspaceTabID, args.Browser.SSHPaneID); err != nil {
+			identity, err := browserSSHIdentity(ctx, tx, args.WorkspaceTabID, args.Browser.SSHPaneID)
+			if err != nil {
 				return nil, err
 			}
+			paneContext["sshPaneID"], paneContext["sshLaunchIdentity"] = args.Browser.SSHPaneID, identity
 		}
-		contextKey, paneContext = "browserContext", browserPaneContext(args.Browser)
 	case "sshTerminal":
 		contextKey, paneContext = "sshTerminalContext", args.ssh.context
 	}
@@ -391,23 +393,33 @@ func previewLocation(ctx context.Context, tx *sql.Tx, l *paneCreateLocation) (lo
 		}
 		return nil, nil, err
 	}
-	var payload struct {
-		SSHTerminalContext *struct {
-			LaunchIdentity json.RawMessage `json:"launchIdentity"`
-		} `json:"sshTerminalContext"`
+	if ssh.Kind == "sshTerminal" {
+		identity = sshPaneLaunchIdentity(ssh.Payload)
 	}
-	if ssh.Kind != "sshTerminal" || json.Unmarshal([]byte(ssh.Payload), &payload) != nil ||
-		payload.SSHTerminalContext == nil || len(payload.SSHTerminalContext.LaunchIdentity) == 0 {
+	if identity == nil {
 		return nil, nil, invalid
 	}
 	inner := map[string]any{
-		"sourcePaneContentID": l.SSHPaneID, "launchIdentity": payload.SSHTerminalContext.LaunchIdentity,
+		"sourcePaneContentID": l.SSHPaneID, "launchIdentity": identity,
 		"rootPath": l.RootPath, "path": l.Path,
 	}
 	if l.SourceName != "" {
 		inner["sourceName"] = l.SourceName
 	}
-	return map[string]any{"remote": inner}, payload.SSHTerminalContext.LaunchIdentity, nil
+	return map[string]any{"remote": inner}, identity, nil
+}
+
+// sshPaneLaunchIdentity is the launch identity in an SSH pane's payload, or nil.
+func sshPaneLaunchIdentity(payload string) json.RawMessage {
+	var pane struct {
+		SSHTerminalContext struct {
+			LaunchIdentity json.RawMessage `json:"launchIdentity"`
+		} `json:"sshTerminalContext"`
+	}
+	if json.Unmarshal([]byte(payload), &pane) != nil {
+		return nil
+	}
+	return pane.SSHTerminalContext.LaunchIdentity
 }
 
 func validLocalPath(p string) bool {

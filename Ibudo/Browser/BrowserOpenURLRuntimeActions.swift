@@ -149,7 +149,7 @@ struct BrowserOpenURLRuntimeActions {
     let targetURL = url == Self.emptyPage ? nil : url
     let source = context.workspaceTab?.id == targetTab.id ? context.selectedPane?.id : nil
     let sshPaneID: PaneContentID? =
-      if let targetURL, RelayTarget(url: targetURL) != nil, let source,
+      if let targetURL, BrowserURLPolicy.isLoopbackWebURL(targetURL), let source,
         pane(ownerPaneID: source, in: targetTab.store, tabID: targetTab.id)?.kind == .sshTerminal
       {
         source
@@ -244,6 +244,7 @@ struct BrowserOpenURLRuntimeActions {
     var browserContext = requestedBrowserContext
     browserContext.profileID = currentContext.profileID
     browserContext.sshPaneID = currentContext.sshPaneID
+    browserContext.sshLaunchIdentity = currentContext.sshLaunchIdentity
 
     let existingHandle = runtimeStore.handle(for: paneID)
     var preparedHandle: BrowserRuntimeHandle?
@@ -260,6 +261,8 @@ struct BrowserOpenURLRuntimeActions {
       }
       // The first page this pane loads is the one the user typed: the server hears of it.
       handle.forgetReportedURL()
+      // The context written below would otherwise clear the load's own error.
+      browserContext.lastError = handle.lastError
       preparedHandle = handle
     }
 

@@ -1,9 +1,11 @@
 import AppKit
 import IbudoBrowserRuntime
+import IbudoCore
 
 @MainActor
 final class BrowserExternalURLOpener {
   private let openURL: @MainActor (URL) -> Bool
+  private let localURL: @MainActor (URL, BrowserExternalOpenSource) -> RelayedURL
   private let confirmAppLaunch: @MainActor (URL) -> Bool
   private let record: @MainActor (BrowserExternalOpenRequest, BrowserExternalOpenResult) -> Void
   private let now: @MainActor () -> Date
@@ -15,18 +17,30 @@ final class BrowserExternalURLOpener {
 
   init(
     openURL: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
+    localURL: @escaping @MainActor (URL, BrowserExternalOpenSource) -> RelayedURL = { _, _ in
+      .notNeeded
+    },
     confirmAppLaunch: @escaping @MainActor (URL) -> Bool = BrowserExternalURLOpener.confirmWithAlert,
     record: @escaping @MainActor (BrowserExternalOpenRequest, BrowserExternalOpenResult) -> Void = { _, _ in },
     now: @escaping @MainActor () -> Date = Date.init
   ) {
     self.openURL = openURL
+    self.localURL = localURL
     self.confirmAppLaunch = confirmAppLaunch
     self.record = record
     self.now = now
   }
 
   func open(_ request: BrowserExternalOpenRequest) -> BrowserExternalOpenResult {
-    let result: BrowserExternalOpenResult = openURL(request.url) ? .accepted : .declined
+    let url: URL?
+    switch localURL(request.url, request.source) {
+    case .notNeeded: url = request.url
+    case .relayed(let relayed): url = relayed
+    case .failed, .sshPaneClosed:
+      GestureFailurePresenter.report("relay_unavailable")
+      url = nil
+    }
+    let result: BrowserExternalOpenResult = url.map(openURL) == true ? .accepted : .declined
     record(request, result)
     return result
   }

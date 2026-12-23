@@ -1,7 +1,12 @@
 import Foundation
 import IbudoCore
 
-/// Keeps native parsing and presentation while the owning server performs discovery.
+public protocol LocalPortScanning: Sendable {
+  /// Lists `target`'s host, or the owning server without one.
+  func scan(_ target: PortScanTarget?) async -> LocalPortSnapshot
+}
+
+/// The owning server performs discovery, through the remote helper for an SSH host.
 public struct ServerPortScanner: LocalPortScanning {
   private let client: ServerServiceClient
   private let isLocal: Bool
@@ -13,10 +18,14 @@ public struct ServerPortScanner: LocalPortScanning {
     self.expectedServerID = expectedServerID
   }
 
-  public func scan(requestID: LocalPortRequestID?, generation: Int) async -> LocalPortSnapshot {
+  public func scan(_ target: PortScanTarget?) async -> LocalPortSnapshot {
+    if let target { return await scanSSHHost(target) }
+    return await scanOwner()
+  }
+
+  private func scanOwner() async -> LocalPortSnapshot {
     var host: PortHost?
     do {
-      let scannedAt = Date()
       let response: ServerServiceResult<Scan>
       do {
         response = try await scanOnce(&host)
@@ -24,27 +33,44 @@ public struct ServerPortScanner: LocalPortScanning {
         // A restarted server rejects the cached identity once. Scanning only reads.
         response = try await scanOnce(&host)
       }
-      let parsed = await LocalPortScanner(
-        processRunner: CapturedResults(scan: response.value), now: { scannedAt }
-      )
-      .scan(requestID: requestID, generation: generation)
-      return LocalPortSnapshot(
-        requestID: parsed.requestID, generation: parsed.generation, status: parsed.status,
-        scannedAt: parsed.scannedAt, listeners: parsed.listeners, freshness: parsed.freshness,
-        diagnostics: parsed.diagnostics, host: host)
+      return listed(response.value.listeners, host: host)
     } catch {
-      let cancelled = Task.isCancelled || error is CancellationError
-      return LocalPortSnapshot(
-        requestID: requestID, generation: generation, status: cancelled ? .cancelled : .unavailable,
-        scannedAt: Date(),
-        diagnostics: [
-          LocalPortDiagnostic(
-            code: cancelled ? .portsScanCancelled : .portsScanUnavailable,
-            message: cancelled
-              ? "Port scan cancelled." : "The owning server is unavailable. Refresh to retry.")
-        ],
-        host: host)
+      return LocalPortSnapshot(status: .unavailable, host: host)
     }
+  }
+
+  private func scanSSHHost(_ target: PortScanTarget) async -> LocalPortSnapshot {
+    guard target.connected, let resource = target.resource else {
+      return LocalPortSnapshot(status: .notConnected, target: target)
+    }
+    guard let sessionID = target.sessionID else {
+      return LocalPortSnapshot(status: .helperNotReady, target: target)
+    }
+    do {
+      let response = try await client.execute(
+        method: "ssh.ports.scan", payload: SSHToolRequest(resource, sessionID),
+        identity: resource.owner, timeout: 15, returning: Scan.self)
+      return listed(response.value.listeners, target: target)
+    } catch ServerServiceError.remote(let code, _) {
+      let status: LocalPortScanStatus =
+        switch code {
+        case "stale_generation": .notConnected
+        case "helper_unavailable", "stale_session": .helperNotReady
+        case "unsupported_method": .helperOutdated
+        default: .unavailable
+        }
+      return LocalPortSnapshot(status: status, target: target)
+    } catch {
+      return LocalPortSnapshot(status: .unavailable, target: target)
+    }
+  }
+
+  private func listed(
+    _ listeners: [LocalPortListener], host: PortHost? = nil, target: PortScanTarget? = nil
+  ) -> LocalPortSnapshot {
+    LocalPortSnapshot(
+      status: listeners.isEmpty ? .empty : .ready, scannedAt: Date(), listeners: listeners,
+      host: host, target: target)
   }
 
   private func scanOnce(_ host: inout PortHost?) async throws -> ServerServiceResult<Scan> {
@@ -58,14 +84,6 @@ public struct ServerPortScanner: LocalPortScanning {
 
   private struct Empty: Encodable, Sendable {}
   private struct Scan: Decodable, Sendable {
-    let listeners: LocalPortProcessResult
-    let processes: LocalPortProcessResult
-  }
-  private struct CapturedResults: LocalPortProcessRunning {
-    let scan: Scan
-    func run(_ invocation: LocalPortProcessInvocation) async -> LocalPortProcessResult {
-      if Task.isCancelled { return .cancelled() }
-      return invocation.executablePath == "/usr/sbin/lsof" ? scan.listeners : scan.processes
-    }
+    let listeners: [LocalPortListener]
   }
 }

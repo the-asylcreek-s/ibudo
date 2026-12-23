@@ -259,7 +259,7 @@ struct ServerSessionCommandSwiftPMTests {
     defer { stream.stop() }
 
     let opened = try await stream.commands.openLink(
-      tabID: "t1", sourcePaneID: "p1", text: "a.txt:12", cwd: "/work")
+      tabID: "t1", sourcePaneID: "p1", text: "a.txt:12")
     #expect(!opened.paneID.isEmpty)
     #expect(opened.slotID == "s1")
     #expect(!opened.reused)
@@ -269,20 +269,19 @@ struct ServerSessionCommandSwiftPMTests {
         code: "link_not_found", message: "Session command: link_not_found")
     ) {
       _ = try await stream.commands.openLink(
-        tabID: "t1", sourcePaneID: "p1", text: "nowhere.txt", cwd: "/work")
+        tabID: "t1", sourcePaneID: "p1", text: "nowhere.txt")
     }
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [("/work" as String?), nil])
-  func linkOpenRequestCarriesOnlyItsArguments(cwd: String?) async throws {
+  @Test(.timeLimit(.minutes(1)))
+  func linkOpenRequestCarriesOnlyItsArguments() async throws {
     let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
     connection.respond { id, commandID in
       [Frames.commandReply(id, commandID: commandID ?? "")]
     }
     let stream = makeStream(FakeConnector([.connection(connection)]))
     defer { stream.stop() }
-    _ = try? await stream.commands.openLink(
-      tabID: "t1", sourcePaneID: "p1", text: "a.txt", cwd: cwd)
+    _ = try? await stream.commands.openLink(tabID: "t1", sourcePaneID: "p1", text: "a.txt")
 
     let service = try #require(connection.sent.last?["service"] as? [String: Any])
     #expect(service["method"] as? String == "session.command")
@@ -290,9 +289,7 @@ struct ServerSessionCommandSwiftPMTests {
     let payload = try #require(service["payload"] as? [String: Any])
     #expect(payload["operation"] as? String == "link.open")
     let arguments = try #require(payload["arguments"] as? [String: String])
-    var expected = ["workspaceTabID": "t1", "sourcePaneID": "p1", "text": "a.txt"]
-    expected["cwd"] = cwd
-    #expect(arguments == expected)
+    #expect(arguments == ["workspaceTabID": "t1", "sourcePaneID": "p1", "text": "a.txt"])
   }
 
   @Test(.timeLimit(.minutes(1)))

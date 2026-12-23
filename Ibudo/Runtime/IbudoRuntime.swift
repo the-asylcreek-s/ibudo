@@ -251,27 +251,7 @@ final class IbudoRuntime {
     runtimeProvider: { [weak self] in self })
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
   let browserRuntimeStore: BrowserRuntimeStore
-  lazy var portsPanelController = PortsPanelController(
-    scan: { [weak self] reason in
-      guard let self else { return LocalPortSnapshot(status: .unavailable) }
-      return await self.refreshLocalPorts(reason: reason).snapshot
-    },
-    copyURL: { [weak self] in self?.browserPasteboardCopyResult($0) ?? false },
-    openURL: { [weak self] url in
-      self?.browserExternalURLOpener.open(
-        BrowserExternalOpenRequest(
-          url: url, source: .action("ports.open_in_system_browser"), disposition: .systemBrowser)
-      ) == .accepted
-    },
-    recordAction: { [weak self] action, outcome in
-      self?.runtimeTraceRecorder.startSpan(
-        name: "ports.panel.action", category: .action,
-        attributes: [
-          "ports.action": .string(action.rawValue),
-          "ports.outcome": .string(outcome.rawValue),
-        ]
-      ).finish(status: outcome == .succeeded ? .succeeded : .failed)
-    })
+  lazy var portsPanelController: PortsPanelController = makePortsPanelController()
 
   let browserExternalURLOpener: BrowserExternalURLOpener
   let browserPasteboardCopyResult: @Sendable (String) -> Bool
@@ -279,7 +259,7 @@ final class IbudoRuntime {
   let serverSnippets: ServerSnippetsRuntime
   let actionDispatcher: ActionDispatcher
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
-  let localPortDiscoveryStore: LocalPortDiscoveryStore
+  let localPortScanner: any LocalPortScanning
   let commandUsageStore: CommandUsageStore
   private let usageScoreCache: CommandUsageScoreCache
   let commandPaletteController: CommandPaletteController
@@ -365,7 +345,7 @@ final class IbudoRuntime {
     actionDispatcher: ActionDispatcher,
     localControlRuntimeIdentity: LocalControlRuntimeIdentity,
     localControlEndpoint: LocalControlEndpointLifecycle?,
-    localPortDiscoveryStore: LocalPortDiscoveryStore,
+    localPortScanner: any LocalPortScanning,
     commandUsageStore: CommandUsageStore,
     usageScoreCache: CommandUsageScoreCache,
     commandPaletteController: CommandPaletteController,
@@ -425,7 +405,7 @@ final class IbudoRuntime {
     self.refreshSSHProfilePaneSnapshot = refreshSSHProfilePaneSnapshot
     self.actionDispatcher = actionDispatcher
     self.localControlRuntimeIdentity = localControlRuntimeIdentity
-    self.localPortDiscoveryStore = localPortDiscoveryStore
+    self.localPortScanner = localPortScanner
     self.commandUsageStore = commandUsageStore
     self.usageScoreCache = usageScoreCache
     self.commandPaletteController = commandPaletteController
@@ -490,7 +470,7 @@ final class IbudoRuntime {
     self.terminalToolRuntimeCoordinator = TerminalToolRuntimeCoordinator(
       workspacePaneRuntimeCoordinator: workspacePaneRuntimeCoordinator,
       gitRuntimeCoordinator: gitRuntimeCoordinator,
-      runtimeTraceRecorder: runtimeTraceRecorder, localPortDiscoveryStore: localPortDiscoveryStore,
+      runtimeTraceRecorder: runtimeTraceRecorder,
       commandPaletteController: commandPaletteController,
       localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore,
       terminalContextProviderStore: terminalContextProviderStore,

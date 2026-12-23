@@ -107,6 +107,14 @@ public enum BrowserURLPolicy {
     return .denied(.searchTerm)
   }
 
+  /// Whether an http(s) URL names a port on the machine that opens it, in any spelling.
+  public static func isLoopbackWebURL(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      let host = url.host(percentEncoded: false)?.lowercased()
+    else { return false }
+    return isLoopbackHost(host) || host == "localhost." || host.hasSuffix(".localhost")
+  }
+
   public static func diagnosticAttributes(
     for url: URL,
     classification: BrowserURLClassification
@@ -217,7 +225,8 @@ public enum BrowserURLPolicy {
   private static func isLoopbackHost(_ host: String) -> Bool {
     let lowercasedHost = host.lowercased()
 
-    return lowercasedHost == "localhost" || lowercasedHost == "::1" || lowercasedHost == "[::1]"
+    // Dev servers print the wildcards 0.0.0.0 and [::] as their own address.
+    return ["localhost", "::1", "[::1]", "0.0.0.0", "::", "[::]"].contains(lowercasedHost)
       || isNumericIPv4LoopbackHost(lowercasedHost)
   }
 

@@ -31,8 +31,8 @@ public final class BrowserRuntimeStore {
   private let externalNavigationPolicy: BrowserExternalNavigationPolicy
   private let contextDidUpdate: @MainActor (PaneContentID, BrowserPaneContext) -> Void
   private let diagnostics: BrowserRuntimeTraceRecorder?
-  private let rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)?
-  private let urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)?
+  private let rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> RelayedURL)?
+  private let urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)?
   private var handles: [PaneContentID: BrowserRuntimeHandle] = [:]
   private var restoredPaneContentIDs = Set<PaneContentID>()
 
@@ -41,8 +41,8 @@ public final class BrowserRuntimeStore {
     profileDataStoreProvider: BrowserProfileDataStoreProvider = BrowserProfileDataStoreProvider(),
     externalNavigationPolicy: BrowserExternalNavigationPolicy = .declining,
     diagnostics: BrowserRuntimeTraceRecorder? = nil,
-    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
-    urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil,
+    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> RelayedURL)? = nil,
+    urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)? = nil,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void = { _, _ in }
   ) {
     self.rewriteLoadURL = rewriteLoadURL
@@ -94,12 +94,16 @@ public final class BrowserRuntimeStore {
       return BrowserRuntimePrepareResult(handle: nil, failure: .profileUnavailable)
     }
 
-    let configuration = BrowserWebViewConfiguration(
+    var configuration = BrowserWebViewConfiguration(
       paneContentID: request.paneContentID,
       profileID: request.context.profileID,
       dataStore: dataStore,
       externalNavigationPolicy: externalNavigationPolicy
     )
+    if let rewriteLoadURL {
+      let sshPaneID = request.context.sshPaneID
+      configuration.relayURL = { rewriteLoadURL($0, sshPaneID) }
+    }
     let webView = webViewFactory.makeWebView(configuration: configuration)
     let handle = BrowserRuntimeHandle(
       paneContentID: request.paneContentID,

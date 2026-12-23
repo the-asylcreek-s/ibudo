@@ -79,18 +79,6 @@ extension IbudoRuntime {
     await tools.refresh(pane: target)
   }
 
-  func refreshLocalPorts(
-    reason: LocalPortRefreshReason = .manual,
-    focusedWindowID: String? = nil,
-    force: Bool = false
-  ) async -> LocalPortRefreshOutcome {
-    await terminalToolRuntimeCoordinator.refreshLocalPorts(
-      reason: reason,
-      focusedWindowID: focusedWindowID,
-      force: force
-    )
-  }
-
   func needsCwdSensitiveActionPreflight(for context: ActionContextSnapshot) -> Bool {
     ordinaryTerminalTools != nil
       && terminalToolRuntimeCoordinator.toolsRefreshTarget(in: context) != nil
@@ -169,63 +157,6 @@ extension TerminalToolRuntimeCoordinator {
         .paneContents.first(where: { $0.id == lastTerminalLikePane.id })?.kind
     else { return nil }
     return kind == .terminal ? lastTerminalLikePane.id : nil
-  }
-
-  func refreshLocalPorts(
-    reason: LocalPortRefreshReason = .manual,
-    focusedWindowID: String? = nil,
-    force: Bool = false
-  ) async -> LocalPortRefreshOutcome {
-    let context = workspacePaneRuntimeCoordinator.selectedActionContext(
-      focusedWindowID: focusedWindowID
-    )
-    return await localPortDiscoveryStore.refresh(
-      reason: reason,
-      context: localPortRequestContext(from: context),
-      force: force
-    )
-  }
-
-  func localPortRequestContext(
-    from context: ActionContextSnapshot
-  ) -> LocalPortRequestContext {
-    let terminalContext =
-      context.keyboardOwnerPane?.resolvedTerminalContext
-      ?? context.lastTerminalLikePane?.resolvedTerminalContext
-    let sshContext = terminalContext.flatMap {
-      sshTerminalContext(for: $0.paneContentID, in: context.workspaceTab?.id)
-    }
-    return LocalPortRequestContext(
-      workspaceID: context.workspace?.id,
-      workspaceTabID: context.workspaceTab?.id,
-      paneContentID: terminalContext?.paneContentID,
-      localCWD: terminalContext?.localCWD,
-      remoteContextState: Self.localPortRemoteContext(from: terminalContext, sshContext: sshContext)
-    )
-  }
-
-  func sshTerminalContext(
-    for paneID: PaneContentID,
-    in tabID: WorkspaceTabID?
-  ) -> SSHTerminalPaneContext? {
-    let store = tabID.flatMap { tabStore(containing: $0) } ?? selectedWorkspaceTabStore
-    let tab = tabID.flatMap { id in store.tabs.first { $0.id == id } } ?? store.selectedTab
-    return tab?.paneContents.first { $0.id == paneID }?.sshTerminalContext
-  }
-
-  static func localPortRemoteContext(
-    from terminalContext: ResolvedTerminalContextSnapshot?,
-    sshContext: SSHTerminalPaneContext?
-  ) -> LocalPortRemoteContextState? {
-    guard let remoteCWD = terminalContext?.remoteCWD else {
-      return nil
-    }
-    return LocalPortRemoteContextState(
-      requestedRemoteCWD: remoteCWD.trust == .requested ? remoteCWD : nil,
-      reportedRemoteCWD: remoteCWD.trust == .reported ? remoteCWD : nil,
-      processState: sshContext?.processState ?? .notStarted,
-      capabilityState: sshContext?.remoteCapabilityState ?? .notStarted
-    )
   }
 
   func refreshedActionContext(

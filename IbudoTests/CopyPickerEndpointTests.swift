@@ -18,7 +18,8 @@ final class CopyPickerEndpointTests: XCTestCase {
       var observations: [UploadPickerObservation] = []
       var fail = true
       let model = UploadPickerModel(
-        originWindowID: nil, endpoints: endpoints, home: { _, _ in "/home" }, list: { _, _, _ in [] },
+        originWindowID: nil, endpoints: endpoints, home: { _, _ in "/home" },
+        list: { _, _, _ in .init([]) },
         prepare: { source, target, path, entries in
           captures.append((source, target, path, entries.map(\.path)))
           return [:]
@@ -93,8 +94,8 @@ final class CopyPickerEndpointTests: XCTestCase {
         return "/new"
       },
       list: { _, endpoint, _ in
-        if endpoint == .local { return await withCheckedContinuation { oldListing = $0 } }
-        return []
+        if endpoint == .local { return .init(await withCheckedContinuation { oldListing = $0 }) }
+        return .init([])
       }, resetSources: { resets += 1 },
       transfer: { _, _, _, _, _, _ in throw SSHFileUploadError.protocolFailure })
     model.source.load("/old")
@@ -126,7 +127,7 @@ final class CopyPickerEndpointTests: XCTestCase {
       originWindowID: nil, endpoints: endpoints, home: { _, _ in "/source" },
       list: { _, endpoint, path in
         listed.append((endpoint, path))
-        return [self.file]
+        return .init([self.file])
       },
       resetSources: { resets += 1 },
       prepare: { _, _, _, _ in
@@ -173,8 +174,8 @@ final class CopyPickerEndpointTests: XCTestCase {
         return "/destination"
       },
       list: { side, _, _ in
-        if side == .source { return await withCheckedContinuation { sourceListing = $0 } }
-        return []
+        if side == .source { return .init(await withCheckedContinuation { sourceListing = $0 }) }
+        return .init([])
       }, transfer: { _, _, _, _, _, _ in throw SSHFileUploadError.protocolFailure })
     model.chooseSource(first)
     await settle()
@@ -208,7 +209,8 @@ final class CopyPickerEndpointTests: XCTestCase {
 
   private func makeModel() -> UploadPickerModel {
     UploadPickerModel(
-      originWindowID: nil, endpoints: endpoints, home: { _, _ in "/home" }, list: { _, _, _ in [] },
+      originWindowID: nil, endpoints: endpoints, home: { _, _ in "/home" },
+      list: { _, _, _ in .init([]) },
       transfer: { _, _, _, _, _, _ in throw SSHFileUploadError.protocolFailure })
   }
   private func settle() async { for _ in 0..<100 { await Task.yield() } }

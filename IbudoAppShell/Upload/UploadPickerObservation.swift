@@ -16,6 +16,16 @@ public struct UploadPickerEntry: Identifiable, Sendable {
   }
 }
 
+public struct UploadPickerListing: Sendable {
+  public let entries: [UploadPickerEntry]
+  /// How many entries the folder holds when `entries` is cut short.
+  public let limitedTotal: Int?
+  public init(_ entries: [UploadPickerEntry], limitedTotal: Int? = nil) {
+    self.entries = entries
+    self.limitedTotal = limitedTotal
+  }
+}
+
 public struct UploadPickerResult: Identifiable, Sendable {
   public let id: UUID
   public let source: UploadPickerEntry

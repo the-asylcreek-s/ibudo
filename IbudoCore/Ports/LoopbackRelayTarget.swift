@@ -2,11 +2,12 @@ import Foundation
 
 /// Where a relay connection ends up (the owner Mac or an SSH pane's host).
 public enum RelayTarget: Hashable, Sendable {
-  /// `localhost`, `127.0.0.1` and `[::1]` share one case value with the host `localhost`.
+  /// Every accepted spelling shares one case value with the host `localhost`.
   case loopback(host: String, port: UInt16)
   case ssh(paneID: String, host: String, port: UInt16)
 
-  /// Accepts `localhost`, `127.0.0.1` and `[::1]`, with an explicit or scheme-default port.
+  /// Accepts `localhost`, `127.0.0.1`, `[::1]` and the wildcards `0.0.0.0` and `[::]` that dev
+  /// servers print, with an explicit or scheme-default port.
   public init?(url: URL, sshPaneID: String? = nil) {
     guard let scheme = url.scheme?.lowercased(),
       let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -16,7 +17,7 @@ public enum RelayTarget: Hashable, Sendable {
     let defaultPort = ["http": 80, "https": 443][scheme]
     guard let value = components.port ?? defaultPort, let port = UInt16(exactly: value), port > 0
     else { return nil }
-    guard ["localhost", "::1", "127.0.0.1"].contains(host) else { return nil }
+    guard ["localhost", "::1", "127.0.0.1", "0.0.0.0", "::"].contains(host) else { return nil }
     if let sshPaneID {
       guard !sshPaneID.isEmpty else { return nil }
       self = .ssh(paneID: sshPaneID, host: "localhost", port: port)
@@ -44,15 +45,29 @@ public enum RelayTarget: Hashable, Sendable {
   }
 }
 
+/// What a URL needs before this Mac may open it.
+public enum RelayedURL: Equatable, Sendable {
+  /// It names no other host's port: open it as written.
+  case notNeeded
+  /// A relay serves it at this URL, which can equal the one asked about.
+  case relayed(URL)
+  /// It names a port this Mac cannot reach. Opening it as written could hit a local service.
+  case failed
+  /// The SSH pane it came through is closed, so its host cannot be reached.
+  case sshPaneClosed
+}
+
 extension URL {
-  /// The URL to open on the viewer: the relay's local port, and `localhost` for `[::1]` because
-  /// the relay listens on `127.0.0.1` only.
+  /// The URL to open on this Mac: the relay's local port, and `localhost` for `[::1]`, `[::]` and
+  /// `0.0.0.0` because the relay listens on `127.0.0.1` only.
   public func relayed(toLocalPort port: UInt16) -> URL? {
     guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else {
       return nil
     }
     components.port = Int(port)
-    if let host = components.host, ["::1", "[::1]"].contains(host) { components.host = "localhost" }
+    if let host = components.host, ["::1", "[::1]", "::", "[::]", "0.0.0.0"].contains(host) {
+      components.host = "localhost"
+    }
     return components.url
   }
 

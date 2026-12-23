@@ -24,10 +24,14 @@ final class SessionViewStateBrowserTests: XCTestCase {
   }
 
   private func restoredURL(_ rows: SessionRowSnapshot) throws -> String? {
+    try restoredContext(rows)?.currentURL?.absoluteString
+  }
+
+  private func restoredContext(_ rows: SessionRowSnapshot) throws -> BrowserPaneContext? {
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
       .plan(from: rows)
     let pane = try XCTUnwrap(plan.workspaces.first?.tabs.first?.paneContents.first)
-    return pane.browserContext?.currentURL?.absoluteString
+    return pane.browserContext
   }
 
   func testThisMacsPageRoundTripsAndOverridesTheSharedOne() throws {

@@ -136,6 +136,10 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
         diffContext: .init(repoRoot: "/docs", repositoryID: .init(root: "/docs", endpoint: .ssh(identity)),
           sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "ssh"),
         fallbackTitle: "Changes"),
+      PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .browser,
+        browserContext: .init(currentURL: URL(string: "http://localhost:3000/"), sshPaneID: "ssh",
+          sshLaunchIdentity: identity),
+        fallbackTitle: "Browser"),
     ]
     for currentName in ["My server", "Renamed server"] {
       name = currentName
@@ -143,9 +147,53 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
         surface.updatePaneContent(content)
         let tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
         XCTAssertEqual(tab.leadingBadge, currentName)
-        XCTAssertTrue(tab.tooltip?.hasPrefix(currentName) == true)
+        XCTAssertTrue(tab.tooltip?.contains(currentName) == true)
       }
     }
+  }
+
+  func testABrowserTabNamesItsSSHHostOnAnyPage() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface(sshProfileDisplayName: { _ in "gate" })
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let identity = try SSHPaneLaunchIdentity.testProfile(address: "192.0.2.10")
+    let tab = { (url: String?, host: SSHPaneLaunchIdentity?) in
+      surface.updatePaneContent(
+        PaneContentRecord(
+          id: "pane-1", displayIndex: 1, kind: .browser,
+          browserContext: .init(
+            currentURL: url.flatMap(URL.init(string:)), sshPaneID: host == nil ? nil : "ssh", sshLaunchIdentity: host),
+          fallbackTitle: "Browser"))
+      return surface.controller.tabs(inPane: paneID).first
+    }
+    for url in ["http://localhost:3000/", "https://example.com/", nil] {
+      XCTAssertEqual(tab(url, identity)?.leadingBadge, "gate")
+      XCTAssertTrue(tab(url, identity)?.tooltip?.hasSuffix("localhost in this pane opens on gate") == true)
+    }
+    XCTAssertNil(tab("http://localhost:3000/", nil)?.leadingBadge)
+    XCTAssertFalse(tab("http://localhost:3000/", nil)?.tooltip?.contains("opens on") == true)
+  }
+
+  func testABrowserTabShowsTheConnectionOfTheSSHPaneItsPageComesThrough() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface()
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    surface.updatePaneContent(
+      PaneContentRecord(
+        id: "pane-1", displayIndex: 1, kind: .browser,
+        browserContext: .init(
+          currentURL: URL(string: "http://localhost:3000/"), sshPaneID: "ssh",
+          sshLaunchIdentity: try .testProfile(address: "192.0.2.10")),
+        fallbackTitle: "Browser"))
+    for (attention, tone) in [
+      (SSHConnectionAttention.connecting, TabStatusTone.warning), (.lost, .error), (nil, nil),
+    ] as [(SSHConnectionAttention?, TabStatusTone?)] {
+      surface.refreshSSHAttention { id in
+        XCTAssertEqual(id, "ssh")
+        return attention
+      }
+      XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadgeTone, tone)
+    }
+    // A pane that is gone is a lost connection.
+    XCTAssertEqual(WorkspaceStore().sshAttention(of: "ssh"), .lost)
   }
 
   func testNoPlaceholderExistsForUnmappedWelcomeTabs() {

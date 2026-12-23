@@ -70,7 +70,7 @@ func TestSessionLinkOpenUsesTheToolFolder(t *testing.T) {
 		}
 		return registered
 	}
-	open := func(t *testing.T, setup func(t *testing.T, tools *hosttools.Session, pid int), text, cwd string) (path, root string) {
+	open := func(t *testing.T, setup func(t *testing.T, tools *hosttools.Session, pid int), text string) (path, root string) {
 		t.Helper()
 		s, _ := hostToolFixture(t)
 		h := s.host
@@ -91,7 +91,7 @@ func TestSessionLinkOpenUsesTheToolFolder(t *testing.T) {
 			setup(t, tools, attached.PID)
 		}
 		pinSessionIDs(t, h, "N1")
-		reply, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", text, cwd))
+		reply, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", text))
 		if code != "" {
 			t.Fatal(code)
 		}
@@ -99,10 +99,10 @@ func TestSessionLinkOpenUsesTheToolFolder(t *testing.T) {
 	}
 	sub := filepath.Join(f.root, "sub")
 
-	t.Run("the tmux folder, with no folder sent", func(t *testing.T) {
+	t.Run("the tmux folder", func(t *testing.T) {
 		path, root := open(t, func(t *testing.T, tools *hosttools.Session, pid int) {
 			register(t, tools, pid, "tmux", "tmux", sub)
-		}, "b.txt", "")
+		}, "b.txt")
 		if path != filepath.Join(sub, "b.txt") || root != sub {
 			t.Fatal(path, root)
 		}
@@ -111,15 +111,7 @@ func TestSessionLinkOpenUsesTheToolFolder(t *testing.T) {
 		path, root := open(t, func(t *testing.T, tools *hosttools.Session, pid int) {
 			register(t, tools, pid, "tmux", "tmux", f.outside)
 			register(t, tools, pid, "nvim", "nvim", sub)
-		}, "b.txt", "")
-		if path != filepath.Join(sub, "b.txt") || root != sub {
-			t.Fatal(path, root)
-		}
-	})
-	t.Run("a folder the app sends is ignored", func(t *testing.T) {
-		path, root := open(t, func(t *testing.T, tools *hosttools.Session, pid int) {
-			register(t, tools, pid, "tmux", "tmux", sub)
-		}, "b.txt", f.outside)
+		}, "b.txt")
 		if path != filepath.Join(sub, "b.txt") || root != sub {
 			t.Fatal(path, root)
 		}
@@ -128,7 +120,7 @@ func TestSessionLinkOpenUsesTheToolFolder(t *testing.T) {
 		path, root := open(t, func(t *testing.T, tools *hosttools.Session, pid int) {
 			registered := register(t, tools, pid, "tmux", "tmux", f.outside)
 			tools.Service().Unregister(registered.RegistrationID)
-		}, "sub/b.txt", "")
+		}, "sub/b.txt")
 		if path != filepath.Join(sub, "b.txt") || root != f.root {
 			t.Fatal(path, root)
 		}

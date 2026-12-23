@@ -53,7 +53,7 @@ extension TerminalRuntimeRegistry {
         try await refuseSameRemoteFile(file, destination: path, session: session)
       }
       let checkedReader = SSHFileCopyReader(
-        basename: reader.basename, size: reader.size,
+        basename: reader.basename, size: reader.size, chunkSize: reader.chunkSize,
         validate: { [weak self] in
           try await reader.validate()
           if collisionPolicy == .replace, case .remote(let file) = source {

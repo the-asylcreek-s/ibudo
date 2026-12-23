@@ -9,8 +9,11 @@ struct PortsPanelView: View {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
           Text("Ports").font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-          Text("TCP listeners").font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(
-            AppChromeStyle.secondaryText)
+          Text(controller.hostLabel)
+            .font(AppChromeStyle.bodyFont(size: 11))
+            .foregroundStyle(AppChromeStyle.secondaryText)
+            .lineLimit(1)
+            .truncationMode(.middle)
         }
         Spacer()
         Button {
@@ -28,7 +31,7 @@ struct PortsPanelView: View {
       content
     }
     .accessibilityIdentifier("ports-panel")
-    .task { await controller.activate() }
+    .task { await controller.refresh() }
   }
 
   private var content: some View {
@@ -40,8 +43,12 @@ struct PortsPanelView: View {
         }
       } else {
         HStack {
-          TimelineView(.periodic(from: .now, by: 1)) { timeline in
-            Text(lastChecked(at: timeline.date))
+          if let scannedAt = controller.snapshot.scannedAt {
+            TimelineView(.periodic(from: .now, by: 1)) { timeline in
+              Text(lastChecked(scannedAt, at: timeline.date))
+            }
+          } else if controller.snapshot.status == .idle {
+            Text("Not checked yet")
           }
           Spacer(minLength: 4)
           Text("\(controller.snapshot.listeners.count) ports")
@@ -60,13 +67,9 @@ struct PortsPanelView: View {
         )
         .transition(ChromeMotion.fade)
       }
-      if !controller.canUseListenerURLs {
-        Text("Opening this host's ports requires a configured access route.")
-          .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(AppChromeStyle.secondaryText)
-      }
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
-          ForEach(controller.snapshot.listeners, id: \.id) { listener in
+          ForEach(controller.snapshot.listeners) { listener in
             VStack(spacing: 0) {
               row(listener)
               Divider()
@@ -76,10 +79,8 @@ struct PortsPanelView: View {
         }
         .chromeAnimation(ChromeMotion.standard, value: controller.snapshot.listeners.map(\.id))
       }
-      if controller.canUseListenerURLs {
-        Text("URLs use HTTP. Some listeners are not web servers.")
-          .font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(AppChromeStyle.secondaryText)
-      }
+      Text("URLs use HTTP. Some listeners are not web servers.")
+        .font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(AppChromeStyle.secondaryText)
     }
     .padding(AppChromeStyle.innerPadding)
     .chromeAnimation(value: controller.isRefreshing)
@@ -92,20 +93,18 @@ struct PortsPanelView: View {
           .font(AppChromeStyle.labelFont(size: 13, weight: .semibold))
           .fixedSize()
         Spacer(minLength: 0)
-        Text(
-          listener.process.lsofCommandName ?? listener.process.executableLabel ?? "Unknown process"
-        )
-        .font(AppChromeStyle.bodyFont(size: 12))
-        .lineLimit(1)
-        .truncationMode(.middle)
+        Text(listener.command ?? "Unknown process")
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .lineLimit(1)
+          .truncationMode(.middle)
       }
       HStack(alignment: .firstTextBaseline, spacing: 12) {
-        Text(Array(Set(listener.endpoints.map(\.bindAddress))).sorted().joined(separator: ", "))
+        Text(Array(Set(listener.endpoints.map(\.address))).sorted().joined(separator: ", "))
           .lineLimit(1)
           .truncationMode(.middle)
           .textSelection(.enabled)
         Spacer(minLength: 0)
-        if let pid = listener.process.pid {
+        if let pid = listener.pid {
           Text("PID \(String(pid))").fixedSize()
         }
       }
@@ -119,7 +118,7 @@ struct PortsPanelView: View {
           Text("Copy URL").font(AppChromeStyle.bodyFont(size: 11))
         }
         .accessibilityLabel("Copy URL for port \(String(listener.port))")
-        .accessibilityIdentifier("ports-copy-url-\(listener.id.rawValue)")
+        .accessibilityIdentifier("ports-copy-url-\(listener.id)")
         Button {
           perform(.openInSystemBrowser, listener)
         } label: {
@@ -130,25 +129,20 @@ struct PortsPanelView: View {
         .accessibilityLabel("Open port \(String(listener.port)) in System Browser")
       }
       .controlSize(.small)
-      .disabled(
-        controller.isRefreshing || !controller.canUseListenerURLs
-          || LocalPortURLPolicy.url(for: listener) == nil)
+      .disabled(controller.isRefreshing || controller.url(for: listener) == nil)
     }
     .padding(.vertical, 10)
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("ports-listener-\(listener.id.rawValue)")
+    .accessibilityIdentifier("ports-listener-\(listener.id)")
   }
 
   private func perform(_ action: PortsPanelAction, _ listener: LocalPortListener) {
-    Task { await controller.perform(action, listener: listener) }
+    controller.perform(action, listener: listener)
   }
 
-  private func lastChecked(at date: Date) -> String {
-    guard let refreshedAt = controller.snapshot.freshness?.refreshedAt else {
-      return "Not checked yet"
-    }
-    let seconds = max(0, Int(date.timeIntervalSince(refreshedAt)))
+  private func lastChecked(_ scannedAt: Date, at date: Date) -> String {
+    let seconds = max(0, Int(date.timeIntervalSince(scannedAt)))
     if seconds < 5 { return "Last checked just now" }
     if seconds < 60 { return "Last checked \(seconds)s ago" }
     if seconds < 3600 { return "Last checked \(seconds / 60)m ago" }
@@ -158,16 +152,20 @@ struct PortsPanelView: View {
 
   private var statusMessage: String? {
     switch controller.snapshot.status {
-    case .idle, .refreshing, .ready:
+    case .idle, .ready:
       return nil
     case .empty:
       return "No TCP listeners found."
-    case .failed, .unavailable, .cancelled:
+    case .unavailable:
       return controller.snapshot.listeners.isEmpty
         ? "Could not refresh ports. Try Refresh."
         : "Refresh failed. Showing results from the last successful scan."
-    case .partial:
-      return "Partial results. Some listener or process details are unavailable."
+    case .notConnected:
+      return "This SSH pane is not connected. Reconnect it, then Refresh."
+    case .helperNotReady:
+      return "This SSH host's helper is not ready. Refresh to try again."
+    case .helperOutdated:
+      return "This SSH host's helper cannot list ports. Reconnect the pane, then Refresh."
     }
   }
 }

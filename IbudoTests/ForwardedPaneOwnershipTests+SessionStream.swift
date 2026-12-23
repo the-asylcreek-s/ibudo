@@ -124,6 +124,25 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(BonsplitWorkspaceTabSurface.tabBadge(for: received), "Renamed profile")
   }
 
+  func testViewerMarksAPageWhenItsSSHPaneClosesInAnotherTab() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let peerTabs = stream.peer.selectedTabStore
+    guard case .created(let pane) = peerTabs.createSSHTerminalPane(
+      launchIdentity: .testProfile(), in: "tab-b")
+    else { return XCTFail("Could not add a peer SSH pane") }
+    let browser = try SSHLoopbackRelayTests.addPage(through: pane, to: peerTabs, in: "tab-a")
+    try await stream.sendPeerChange()
+    let surface = try XCTUnwrap(stream.graph.selectedSurface())
+    XCTAssertEqual(surface.badge(of: browser)?.text, "prod")
+    XCTAssertNil(surface.badge(of: browser)?.tone)
+
+    _ = peerTabs.closePaneContent(pane, in: "tab-b")
+    try await stream.sendPeerChange()
+    XCTAssertEqual(surface.badge(of: browser)?.text, "prod")
+    XCTAssertEqual(surface.badge(of: browser)?.tone, .error)
+  }
+
   func testViewerNewTabLeavesTheComposerFocusedAfterTheUserMoves() async throws {
     let stream = try await startViewerStream()
     defer { stream.graph.retire() }

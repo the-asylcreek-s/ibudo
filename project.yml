@@ -616,7 +616,6 @@ targets:
           - LocalControlEndpointTests+Support.swift
           - LocalControlEndpointTests+TargetResolution.swift
           - LocalControlSearchScopeTests.swift
-          - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
           - GitPanelCommitBoxTests.swift
           - GitPanelRepositoryPickerHostedTests.swift
@@ -1010,7 +1009,6 @@ targets:
       - IbudoTests/LocalControlEndpointTests+Support.swift
       - IbudoTests/LocalControlEndpointTests+TargetResolution.swift
       - IbudoTests/LocalControlSearchScopeTests.swift
-      - IbudoTests/LocalPortScannerEnvironmentTests.swift
       - IbudoTests/NativeShortcutBridgeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Actions.swift

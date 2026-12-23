@@ -155,12 +155,15 @@ detaches the viewer; it does not terminate the shell.
   For `loopback`, the server dials the target on its own machine (`localhost`
   tries `127.0.0.1`, then `::1`). For `ssh`, the server resolves `paneID` to
   the pane's live `sshConnected` connection, opens `ssh -W host:port` over its
-  ControlMaster (at most 64 concurrent relays per connection), and waits a 1
-  second grace period on the first open to a port (subsequent opens to that
-  port skip the grace) because `ssh -W` is silent on success and exits on
-  refusal; `AllowTcpForwarding no` and a closed port are not distinguishable.
-  If a relay skips the grace period and ends without sending any bytes, the
-  next open waits again.
+  ControlMaster (at most 64 concurrent relays per connection). It does not wait
+  to learn whether the SSH host opened the port: `ssh -W` is silent on success
+  and exits on refusal. If `ssh -W` ends by itself without sending a byte, the
+  server waits up to 1 second for the client's first byte. A client that has sent
+  some gets an HTTP `502 Bad Gateway` reply in the raw stream, which then ends; a
+  client that sent nothing just sees the stream close. Once `ssh -W` has ended and
+  its output is delivered, the server closes the stream if the client is still
+  there 5 seconds later. `AllowTcpForwarding no` and a closed port are not
+  distinguishable.
   On success the server replies `{"type":"relay"}`; from then on both
   directions carry raw bytes with no framing, and the client sends nothing
   until it has read that line. Failure replies
@@ -170,9 +173,8 @@ detaches the viewer; it does not terminate the shell.
   IP literal; names are never resolved), `relay_unreachable` (loopback dial
   failed or timed out after 5 seconds), `relay_no_connection` (no live
   `sshConnected` connection or socket directory for `paneID`),
-  `relay_forward_failed` (`ssh -W` failed to start or exited within the grace
-  period; carries no stderr text), `relay_busy` (64 live relays on that SSH
-  connection). When one side ends cleanly the other side's write end is
+  `relay_forward_failed` (`ssh -W` failed to start; carries no stderr text),
+  `relay_busy` (64 live relays on that SSH connection). When one side ends cleanly the other side's write end is
   half-closed and the stream finishes once both directions have; any other error
   closes both. No authorization beyond socket access.
 
@@ -386,11 +388,10 @@ host-owned launches. Forwarded terminal clients require this capability before
 attaching. The terminal protocol version remains 3. `server.info` does not carry the
 terminal range; use `hello`.
 
-`largeFileChunks: true` advertises 1 MiB host `files.read` chunks for base64
-reads and 1 MiB raw `files.upload.append` chunks. Clients use 64 KiB reads and
-32 KiB upload chunks when the flag is absent. Upload append request envelopes
-may be up to 2 MiB, excluding the newline. Other host requests retain their
-64 KiB limit. The response envelope limit remains 2 MiB plus 4 KiB.
+Host `files.read` chunks for base64 reads and raw `files.upload.append` chunks
+are up to 1 MiB. Upload append request envelopes may be up to 2 MiB, excluding
+the newline. Other host requests retain their 64 KiB limit. The response
+envelope limit remains 2 MiB plus 4 KiB.
 
 The installation ID is a random 128-bit lowercase hex value stored in
 `installation-id` in the state directory. It survives process replacement.
@@ -789,7 +790,8 @@ the client can resend once before the original deadline, using the same
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
 | `browser.set_url` | `{paneID,url}` | Sets the browser pane's shared `currentURL`. See below. |
-| `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
+| `browser.unbind_ssh` | `{paneID}` | Removes a browser pane's `sshPaneID` and page once that pane is gone. See below. |
+| `link.open` | `{workspaceTabID,sourcePaneID,text}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
 | `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
 | `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
 | `ssh.reconnect` | `{paneID,expectedGeneration}` | Replaces a pane's down connection with a new attempt. See below. |
@@ -912,23 +914,33 @@ is not true. Codes:
 `invalid_request`, `pane_not_found`, `not_a_browser_pane`, `invalid_url` (the
 `pane.create` rule; an empty `url` is refused). Each refusal writes nothing.
 
+##### `browser.unbind_ssh`
+
+Arguments `{paneID}`. A browser pane with an `sshPaneID` reads its loopback URLs
+as ports on that pane's host, and keeps the binding after that pane closes. A Mac
+sends this when such a pane is given a new address. The server removes
+`browserContext.sshPaneID` and `browserContext.currentURL`, whose loopback URL
+would otherwise name a port on the server; every other key keeps its bytes. The
+new page follows in `browser.set_url`. Nothing is written when the pane has no
+`sshPaneID` or a pane with that id still exists. Codes:
+`invalid_request`, `pane_not_found`, `not_a_browser_pane`.
+
 ##### `link.open`
 
 Opens the text a user clicked in a terminal pane as a file preview, so the owner
 app and a viewer take the same path. Arguments:
-`{workspaceTabID,sourcePaneID,text,cwd?}`.
+`{workspaceTabID,sourcePaneID,text}`.
 
 - `text` is the clicked text, 1 to 4096 bytes. The server reads it as a path
   with an optional `:line[:column]` suffix, a `file:` URL, or something else.
   The column is parsed and dropped.
-- `cwd` applies to an `sshTerminal` source only: the directory the app resolved
-  for the pane. The server cleans it (a trailing slash, `.` and `..`); it must
-  then be valid under the remote file rules, else `invalid_request`. For a
-  `terminal` source the server ignores `cwd` and uses the folder of the pane's
-  current Neovim, else of its tmux active pane, else the directory its shell
-  reported, else the one it was started in. With none, a relative path is
+- The server picks the folder. For a `terminal` source it is the folder of the
+  pane's current Neovim, else of its tmux active pane, else the directory its
+  shell reported, else the one it was started in. For an `sshTerminal` source it
+  is the kernel directory of a shell in front that reports nothing, else the
+  folder of the current Neovim, else of the tmux active pane, on the pane's
+  host, else the directory the helper reports. With none, a relative path is
   `link_unresolved`; no other pane's directory and no home directory stands in.
-  An empty `cwd` is `invalid_request` for either kind.
 - The path is resolved as the Swift app did: `~` and `~/…` expand to the
   server's home directory, `~user` and `$VAR…` are unresolved, a relative path
   joins the directory. The preview's root is the directory when it contains the
@@ -937,8 +949,8 @@ app and a viewer take the same path. Arguments:
   root keeps the clicked name. A link leaving the root opens its target, rooted
   at the target's folder.
 - For an `sshTerminal` source the file is on the pane's host, checked through
-  the connection's filesystem helper. `~` is unresolved, and `cwd` defaults to
-  the directory the helper reports. The helper's reads refuse links, so a link
+  the connection's filesystem helper. `~` is unresolved. The helper's reads
+  refuse links, so a link
   inside the root is rewritten to its target (in the same root) and a link
   leaving the root opens its target rooted at the target's folder. The check is
   a `fs.stat` plus two `fs.resolve` requests (the path and the root) when the
@@ -1869,6 +1881,20 @@ replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
 `toolsRevision` is read before the snapshot. A newer helper snapshot stamps the SSH terminal's
 (`ssh-<connectionID>`) tools revision and wakes `changes.wait` on `tools` for that terminal in
 `toolsTerminals`; it does not move the host revision or `sshConnections`.
+
+`ports.scan` returns the TCP ports the server's machine listens on:
+`{"listeners":[{"port":3000,"pid":123,"command":"node","addresses":[{"address":"127.0.0.1"},{"address":"::1","ipv6":true}]}]}`.
+There is one row per port and process, sorted by port then PID; `pid` and `command` are omitted
+when unknown, and `ipv6` when false. Addresses have no brackets, and `*` is macOS's wildcard.
+Replies carry at most 256 rows and 16 addresses per row; the rest are dropped. Scans give up after
+5 s, and callers that overlap share one scan. Errors are `timeout`, `cancelled`, `too_large` and
+`internal_error`.
+
+`ssh.ports.scan` accepts `{connectionID,generation,sessionID}`, all required, and returns the same
+result for that SSH host, scanned by its remote helper. It only reads. A Linux host lists every
+user's listeners and names only the SSH user's own processes. The server waits 10 s for the
+helper. Errors add `invalid_request`, `unavailable`, `stale_generation`, `stale_session`,
+`helper_unavailable` and, for a helper that cannot scan, `unsupported_method`.
 
 `tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.
 The action uses the tool snapshot's address, registration ID, registration

@@ -11,7 +11,7 @@ struct ForwardedPaste {
     from board: NSPasteboard, pane: PaneContentID, attachment: SSHProcessGeneration,
     isCurrent: @escaping @MainActor @Sendable () -> Bool,
     deliver: @escaping @MainActor (String) -> Bool,
-    onFailure: @escaping @MainActor () -> Void
+    onFailure: @escaping @MainActor (String) -> Void
   ) -> Bool {
     let origin = SSHImagePasteOrigin(
       paneContentID: pane, processGeneration: attachment, workspaceTabID: nil, windowID: nil)
@@ -20,17 +20,19 @@ struct ForwardedPaste {
     let byteCount: Int
     let fileCount: Int
     let kind: String
-    switch SSHImagePasteClipboard.captureForwarded(
-      board, canReadImage: coordinator.canCaptureImage(in: pane))
-    {
-    case .none, .unsupported: return false
+    switch SSHImagePasteClipboard.capture(board, canCapture: coordinator.canCapture(in: pane)) {
+    case .none: return false
+    case .unsupported(let unsupported):
+      coordinator.reject(origin: origin, clipboardMetadata: unsupported)
+      onFailure(SSHImagePasteError.unsupportedImage.rawValue)
+      return true
     case .invalidImage(let invalid, let error):
       coordinator.reject(origin: origin, clipboardMetadata: invalid, code: error.rawValue)
-      onFailure()
+      onFailure(error.rawValue)
       return true
     case .invalidFiles(let invalid, let code):
       coordinator.reject(origin: origin, clipboardMetadata: invalid, code: code)
-      onFailure()
+      onFailure(code)
       return true
     case .image(let image):
       metadata = image.metadata
@@ -53,7 +55,10 @@ struct ForwardedPaste {
       let limit: Int64 = 256 << 20
       guard files.allSatisfy({ $0.size <= limit }),
         files.reduce(Int64(0), { $0 + $1.size }) <= limit
-      else { onFailure(); return true }
+      else {
+        onFailure("file_paste_tooLarge")
+        return true
+      }
       metadata = captured
       kind = "files"
       byteCount = files.reduce(0) { $0 + Int($1.size) }
@@ -88,16 +93,17 @@ extension TerminalRuntimeRegistry {
   ) {
     guard let adapter = adapter as? GhosttyTerminalRuntimeAdapter else { return }
     let servesShells = HostFileUpload.pasteMethods.isSubset(of: methods)
+    let showFailure: @MainActor (PaneContentID, String) -> Void = { [weak adapter] pane, code in
+      (adapter?.handles[pane]?.view as? IbudoGhosttyTerminalView)?.presentPasteFailure(
+        SSHImagePasteTransfer.failureMessage(code) ?? "Could not paste into this remote terminal.")
+    }
     adapter.forwardedPasteHandler = { [weak self, weak adapter] pane, board in
       guard let self, let adapter, isCurrent(pane) else { return false }
       // A managed SSH pane uploads through the owner's SSH session, as on This Mac. The transfer
       // request is bound only when the owner advertises the methods it needs.
       if sshRemoteCWDBindings[pane]?.managedResource != nil {
         return managedSSHTransferRequest != nil
-          && captureManagedImagePaste(in: pane, pasteboard: board) { [weak adapter] in
-            (adapter?.handles[pane]?.view as? IbudoGhosttyTerminalView)?.presentPasteFailure(
-              "Could not paste into this remote terminal.")
-          }
+          && captureManagedImagePaste(in: pane, pasteboard: board) { showFailure(pane, $0) }
       }
       guard servesShells, let attachment = adapter.forwardedUploadAttachment(pane, requireInput: true)
       else { return false }
@@ -113,10 +119,7 @@ extension TerminalRuntimeRegistry {
           guard let handle = adapter?.handles[pane], handle.state == .running else { return false }
           return handle.viewState.paste(text: text)
         },
-        onFailure: { [weak adapter] in
-          (adapter?.handles[pane]?.view as? IbudoGhosttyTerminalView)?.presentPasteFailure(
-            "Could not paste into this remote terminal.")
-        })
+        onFailure: { showFailure(pane, $0) })
     }
   }
 }

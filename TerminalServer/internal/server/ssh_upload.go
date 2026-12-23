@@ -32,6 +32,7 @@ type sshUploadJob struct {
 	status                           sshUploadStatus
 	sessionID                        string
 	upload                           *sshclient.Upload
+	started                          chan struct{} // closed once the upload process has started or failed
 	cancel                           context.CancelFunc
 	idle                             *time.Timer
 	lastOffset                       int64
@@ -113,7 +114,7 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 		return nil, "helper_unavailable"
 	}
 	ctx, cancel := context.WithCancel(sessionCtx)
-	j := &sshUploadJob{status: sshUploadStatus{ID: id, State: "starting", ExpectedSize: *request.ExpectedSize}, sessionID: request.SessionID, cancel: cancel}
+	j := &sshUploadJob{status: sshUploadStatus{ID: id, State: "starting", ExpectedSize: *request.ExpectedSize}, sessionID: request.SessionID, cancel: cancel, started: make(chan struct{})}
 	j.idle = time.AfterFunc(30*time.Second, cancel)
 	if c.uploads == nil {
 		c.uploads = map[string]*sshUploadJob{}
@@ -133,6 +134,7 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 	directory := c.directory
 	accepted := j.status
 	go func() {
+		defer close(j.started)
 		process, err := startSSHHelper(ctx, c.profile, directory, installation.UploadCommand())
 		var upload *sshclient.Upload
 		if err == nil {
