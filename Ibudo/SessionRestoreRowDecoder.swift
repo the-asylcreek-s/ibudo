@@ -390,7 +390,9 @@ extension SessionRestoreRowDecoder {
     }
     let sshPaneID = payload.sshPaneID.flatMap { $0.isEmpty ? nil : PaneContentID($0) }
     guard let currentURL = payload.currentURL else {
-      return .restored(BrowserPaneContext(profileID: profileID, sshPaneID: sshPaneID))
+      return .restored(
+        BrowserPaneContext(
+          profileID: profileID, sshPaneID: sshPaneID, sshLaunchIdentity: payload.sshLaunchIdentity))
     }
     let resolvedURL = BrowserURLPolicy.resolve(
       currentURL.absoluteString,
@@ -410,7 +412,8 @@ extension SessionRestoreRowDecoder {
     }
     return .restored(
       BrowserPaneContext(
-        currentURL: restoredCurrentURL, profileID: profileID, sshPaneID: sshPaneID))
+        currentURL: restoredCurrentURL, profileID: profileID, sshPaneID: sshPaneID,
+        sshLaunchIdentity: payload.sshLaunchIdentity))
   }
 
   private func decodeLayouts(

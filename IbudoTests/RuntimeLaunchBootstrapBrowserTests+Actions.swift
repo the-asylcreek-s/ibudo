@@ -437,8 +437,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
       searchEngine: { .default },
       focusPane: { _, _, _ in },
       scheduleReconcile: {},
-      paneOpener: { nil },
-      unbindSSHPane: { _, _ in })
+      paneOpener: { nil })
     _ = openURLActions.openURL(
       BrowserOpenURLActionRequest(
         actionID: "browser.open_url",

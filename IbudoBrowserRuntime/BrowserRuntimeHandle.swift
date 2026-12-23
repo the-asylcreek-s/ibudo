@@ -36,6 +36,10 @@ public struct BrowserRuntimeLifecycleEvent: Equatable, Sendable {
 extension BrowserPaneError {
   static let relayUnavailable = BrowserPaneError(
     code: "relay_unavailable", message: "This page's port could not be reached from this Mac.")
+  static let sshPaneClosed = BrowserPaneError(
+    code: "ssh_pane_closed",
+    message: "Not connected: this page's SSH pane is closed. "
+      + "For a port on another host, open a new browser pane.")
   static let tooManyRedirects = BrowserPaneError(
     code: "too_many_redirects", message: "This page redirected too many times.")
 }
@@ -239,11 +243,6 @@ public final class BrowserRuntimeHandle {
     webView.liveNavigationState.canGoForward
   }
 
-  /// The SSH pane whose host this page's loopback URLs name.
-  public var sshPaneID: PaneContentID? {
-    context.sshPaneID
-  }
-
   public var lastError: BrowserPaneError? {
     context.lastError
   }
@@ -334,7 +333,8 @@ public final class BrowserRuntimeHandle {
         navigationGeneration += 1
         webView.navigationGeneration = navigationGeneration
         context = BrowserPaneContext(
-          currentURL: url, profileID: profileID, sshPaneID: context.sshPaneID)
+          currentURL: url, profileID: profileID, sshPaneID: context.sshPaneID,
+          sshLaunchIdentity: context.sshLaunchIdentity)
         contextDidUpdate(paneContentID, context)
         record(.navigate, url: url, classification: .emptyNewPane)
         return
@@ -350,12 +350,13 @@ public final class BrowserRuntimeHandle {
     context.lastError = nil
     record(.navigate, url: loadURL, classification: classification)
     let targetURL: URL
-    switch rewriteLoadURL?(loadURL, context.sshPaneID) ?? .notNeeded {
+    let relayed = rewriteLoadURL?(loadURL, context.sshPaneID) ?? .notNeeded
+    switch relayed {
     case .notNeeded: targetURL = loadURL
     case .relayed(let localURL): targetURL = localURL
-    case .failed:
+    case .failed, .sshPaneClosed:
       webView.stopLoading()
-      context.lastError = .relayUnavailable
+      context.lastError = relayed == .sshPaneClosed ? .sshPaneClosed : .relayUnavailable
       contextDidUpdate(paneContentID, context)
       return
     }
@@ -386,6 +387,7 @@ public final class BrowserRuntimeHandle {
       currentURL: currentURL,
       profileID: profileID,
       sshPaneID: context.sshPaneID,
+      sshLaunchIdentity: context.sshLaunchIdentity,
       title: title,
       lastCommittedURL: lastCommittedURL,
       isLoading: metadata.isLoading,

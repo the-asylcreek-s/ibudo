@@ -110,10 +110,7 @@ final class ForwardedWorkspaceGraph {
 
   private lazy var sharedURL = BrowserSharedURLWriter(
     sender: { [weak self] in BrowserSharedURLWriter.sender(for: self?.sessionWriter.sessionCommands) },
-    ownerURL: { [weak self] url, sshPaneID in self?.ownerURL(url, sshPaneID: sshPaneID) ?? url },
-    isPaneOpen: { [weak self] in
-      self?.workspaceStore.workspace(containingPaneContentID: $0) != nil
-    })
+    ownerURL: { [weak self] url, sshPaneID in self?.ownerURL(url, sshPaneID: sshPaneID) ?? url })
 
   private(set) lazy var browser = BrowserRuntimeComposition.makeAssembly(
     inputs: .init(
@@ -274,6 +271,7 @@ final class ForwardedWorkspaceGraph {
         workspaceTabLifecycleRecorder: lifecycle, runtimeTraceRecorder: trace,
         activityEventStore: nil))
     workspaceStore = launchState.workspaceStore
+    surfaceRegistry.workspaceStore = { [workspaceStore] in workspaceStore }
     terminalBootstrap.workspaceIDProvider = { [workspaceStore] tabID in
       workspaceStore.workspace(containingTabID: tabID)?.workspaceID
     }

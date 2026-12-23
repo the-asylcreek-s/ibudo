@@ -17,15 +17,10 @@ struct BrowserSharedURLWriter {
   /// A viewer's page can sit on a spare local port; the server must see the owner's.
   var ownerURL: @MainActor (URL, PaneContentID?) -> URL = { url, _ in url }
 
-  let isPaneOpen: @MainActor (PaneContentID) -> Bool
-
   func urlDidCommit(_ paneID: PaneContentID, _ sshPaneID: PaneContentID?, _ url: URL) {
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
       let send = sender()
     else { return }
-    // Another Mac may have let go of the closed SSH pane. Without it, this address would name the
-    // owner's own port.
-    if let sshPaneID, !isPaneOpen(sshPaneID), BrowserURLPolicy.isLoopbackWebURL(url) { return }
     let shared = ownerURL(url, sshPaneID)
     Task { @MainActor in
       do {

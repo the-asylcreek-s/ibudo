@@ -9,16 +9,13 @@ final class SessionViewStateBrowserTests: XCTestCase {
   private let shared = "https://shared.example/a"
   private let mine = "https://mine.example/b"
 
-  private func rows(
-    url: String?, sshPaneID: PaneContentID? = nil, tab: WorkspaceTabID = "tab-a"
-  ) throws -> SessionRowSnapshot {
+  private func rows(url: String?, tab: WorkspaceTabID = "tab-a") throws -> SessionRowSnapshot {
     try SessionRestoreFixture.rows(
       tabs: [SessionRestoreFixture.tabPayload(id: tab, focusedPaneID: "pane-browser")],
       panes: [
         SessionRestoreFixture.panePayload(
           id: "pane-browser", tabID: tab, kind: .browser, terminalContext: nil,
-          browserContext: BrowserPaneContext(
-            currentURL: url.flatMap(URL.init(string:)), sshPaneID: sshPaneID))
+          browserContext: BrowserPaneContext(currentURL: url.flatMap(URL.init(string:))))
       ],
       layouts: [
         SessionRestoreFixture.layoutPayload(
@@ -46,22 +43,6 @@ final class SessionViewStateBrowserTests: XCTestCase {
 
     XCTAssertEqual(
       try restoredURL(SessionViewStateRows.overlay(decoded, on: try rows(url: shared))), mine)
-  }
-
-  func testThisMacsPageKeepsItsOwnSSHPane() throws {
-    let local = "http://localhost:3000/"
-    let bound = SessionViewStateRows.extract(try rows(url: local, sshPaneID: "closed-ssh"))
-    let unbound = SessionViewStateRows.extract(try rows(url: local))
-    var older = bound
-    older.browsers["pane-browser"]?.sshPaneID = nil
-
-    let peerLetGo = try rows(url: shared)
-    let peerHolds = try rows(url: shared, sshPaneID: "closed-ssh")
-    XCTAssertEqual(
-      try restoredContext(SessionViewStateRows.overlay(bound, on: peerLetGo))?.sshPaneID, "closed-ssh")
-    XCTAssertNil(try restoredContext(SessionViewStateRows.overlay(unbound, on: peerHolds))?.sshPaneID)
-    XCTAssertEqual(
-      try restoredContext(SessionViewStateRows.overlay(older, on: peerHolds))?.sshPaneID, "closed-ssh")
   }
 
   func testAStateFileWithoutBrowsersLoadsAndSeedsTheSharedPage() throws {

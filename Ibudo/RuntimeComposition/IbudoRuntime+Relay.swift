@@ -11,9 +11,12 @@ extension IbudoRuntime {
     return relayedHostURL(ownerURL(url, sshPaneID: sshPaneID), sshPaneID: sshPaneID)
   }
 
-  /// `url` names a port on the SSH host itself, never a spare local relay port.
+  /// `url` names a port on the SSH host itself, never a spare local relay port. It fails once the
+  /// SSH pane is closed, rather than open this Mac's own port.
   func relayedHostURL(_ url: URL, sshPaneID: PaneContentID) -> RelayedURL {
     guard BrowserURLPolicy.isLoopbackWebURL(url) else { return .notNeeded }
+    guard workspaceStore.workspace(containingPaneContentID: sshPaneID) != nil
+    else { return .sshPaneClosed }
     guard let target = RelayTarget(url: url, sshPaneID: sshPaneID.rawValue),
       let port = try? loopbackRelay.localPort(for: target),
       let local = url.relayed(toLocalPort: port)
@@ -57,20 +60,5 @@ extension IbudoRuntime {
         .first(where: { $0.id == paneID })?.kind == .sshTerminal
     else { return .notNeeded }
     return relayedURL(url, sshPaneID: paneID)
-  }
-}
-
-extension LoopbackRelay {
-  /// Closes the listeners a removed pane leaves behind. A browser pane that outlives its SSH pane
-  /// opens that pane's listener again when it navigates, so its own removal closes it too.
-  @MainActor
-  func closeListeners(forRemoved pane: PaneContentRecord, in store: WorkspaceStore) {
-    if pane.kind == .sshTerminal {
-      closeSSHPane(pane.id.rawValue)
-    } else if let sshPane = pane.browserContext?.sshPaneID,
-      store.workspace(containingPaneContentID: sshPane) == nil
-    {
-      closeSSHPane(sshPane.rawValue)
-    }
   }
 }

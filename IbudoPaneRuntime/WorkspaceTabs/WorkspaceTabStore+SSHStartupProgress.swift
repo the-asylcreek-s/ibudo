@@ -1,5 +1,16 @@
 import IbudoCore
 
+extension WorkspaceStore {
+  /// What a page that comes through SSH pane `id` shows: a closed pane is a lost connection.
+  public func sshAttention(of id: PaneContentID) -> SSHConnectionAttention? {
+    guard
+      let pane = workspace(containingPaneContentID: id)?.tabStore.tabs.lazy
+        .flatMap(\.paneContents).first(where: { $0.id == id })
+    else { return .lost }
+    return pane.sshTerminalContext?.startupProgress?.attention
+  }
+}
+
 extension WorkspaceTabStore {
   @discardableResult
   public func updateSSHStartupProgress(

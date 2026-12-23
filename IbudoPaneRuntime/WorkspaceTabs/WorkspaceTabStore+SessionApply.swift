@@ -95,8 +95,6 @@ extension PaneContentRecord {
     if let live = previous.browserContext {
       // The page is this Mac's own: a peer pointing the pane elsewhere must not move it.
       browserContext?.currentURL = live.currentURL
-      // Whose localhost that page names goes with it, even after a peer let go of the SSH pane.
-      browserContext?.sshPaneID = live.sshPaneID
       browserContext?.title = live.title
       browserContext?.lastCommittedURL = live.lastCommittedURL
       browserContext?.isLoading = live.isLoading

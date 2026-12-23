@@ -136,6 +136,10 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
         diffContext: .init(repoRoot: "/docs", repositoryID: .init(root: "/docs", endpoint: .ssh(identity)),
           sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "ssh"),
         fallbackTitle: "Changes"),
+      PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .browser,
+        browserContext: .init(currentURL: URL(string: "http://localhost:3000/"), sshPaneID: "ssh",
+          sshLaunchIdentity: identity),
+        fallbackTitle: "Browser"),
     ]
     for currentName in ["My server", "Renamed server"] {
       name = currentName
@@ -146,6 +150,48 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
         XCTAssertTrue(tab.tooltip?.hasPrefix(currentName) == true)
       }
     }
+  }
+
+  func testABrowserTabNamesItsSSHHostOnlyWhileItsPageComesFromThere() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface(sshProfileDisplayName: { _ in "gate" })
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let identity = try SSHPaneLaunchIdentity.testProfile(address: "192.0.2.10")
+    let badge = { (url: String, host: SSHPaneLaunchIdentity?) in
+      surface.updatePaneContent(
+        PaneContentRecord(
+          id: "pane-1", displayIndex: 1, kind: .browser,
+          browserContext: .init(
+            currentURL: URL(string: url), sshPaneID: host == nil ? nil : "ssh", sshLaunchIdentity: host),
+          fallbackTitle: "Browser"))
+      return surface.controller.tabs(inPane: paneID).first?.leadingBadge
+    }
+    XCTAssertEqual(badge("http://localhost:3000/", identity), "gate")
+    XCTAssertNil(badge("https://example.com/", identity))
+    XCTAssertEqual(badge("http://127.0.0.1:3000/", identity), "gate")
+    XCTAssertNil(badge("http://localhost:3000/", nil))
+  }
+
+  func testABrowserTabShowsTheConnectionOfTheSSHPaneItsPageComesThrough() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface()
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    surface.updatePaneContent(
+      PaneContentRecord(
+        id: "pane-1", displayIndex: 1, kind: .browser,
+        browserContext: .init(
+          currentURL: URL(string: "http://localhost:3000/"), sshPaneID: "ssh",
+          sshLaunchIdentity: try .testProfile(address: "192.0.2.10")),
+        fallbackTitle: "Browser"))
+    for (attention, tone) in [
+      (SSHConnectionAttention.connecting, TabStatusTone.warning), (.lost, .error), (nil, nil),
+    ] as [(SSHConnectionAttention?, TabStatusTone?)] {
+      surface.refreshSSHAttention { id in
+        XCTAssertEqual(id, "ssh")
+        return attention
+      }
+      XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadgeTone, tone)
+    }
+    // A pane that is gone is a lost connection.
+    XCTAssertEqual(WorkspaceStore().sshAttention(of: "ssh"), .lost)
   }
 
   func testNoPlaceholderExistsForUnmappedWelcomeTabs() {

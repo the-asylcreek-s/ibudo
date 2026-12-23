@@ -262,7 +262,7 @@ func TestBrowserSetURLReceiptReplay(t *testing.T) {
 	}
 }
 
-func TestPaneCreateBrowserSSHPaneIDRoundTripsAndSurvivesSetURL(t *testing.T) {
+func TestPaneCreateBrowserKeepsItsSSHHostAcrossSetURL(t *testing.T) {
 	t.Parallel()
 	h := paneCreateHost(t, false)
 	pinSessionIDs(t, h, "B1")
@@ -271,54 +271,20 @@ func TestPaneCreateBrowserSSHPaneIDRoundTripsAndSurvivesSetURL(t *testing.T) {
 	if code != "" || reply.Created["paneID"] != "B1" {
 		t.Fatal(reply, code)
 	}
-	if got := fmt.Sprint(browserContextOf(t, paneRowByID(t, h, "B1").Payload)); got != "map[currentURL:http://localhost:3000/ profileID:default sshPaneID:ssh1]" {
-		t.Fatalf("after create: %s", got)
+	check := func(url string) {
+		t.Helper()
+		payload := paneRowByID(t, h, "B1").Payload
+		want := `"browserContext":{"currentURL":"` + url + `","profileID":"default","sshLaunchIdentity":` +
+			paneCreateLaunchIdentity + `,"sshPaneID":"ssh1"}`
+		if !strings.Contains(payload, want) {
+			t.Fatalf("payload %s\nwant %s", payload, want)
+		}
 	}
+	check("http://localhost:3000/")
 	if _, code := runCommand(h, "c2", "browser.set_url", setURLArguments("B1", "http://localhost:3000/next")); code != "" {
 		t.Fatal(code)
 	}
-	if got := fmt.Sprint(browserContextOf(t, paneRowByID(t, h, "B1").Payload)); got != "map[currentURL:http://localhost:3000/next profileID:default sshPaneID:ssh1]" {
-		t.Fatalf("after set_url: %s", got)
-	}
-}
-
-func TestBrowserUnbindSSH(t *testing.T) {
-	t.Parallel()
-	h := paneCreateHost(t, false)
-	pinSessionIDs(t, h, "B1")
-	if _, code := runCommand(h, "c1", "pane.create", browserCreateArguments("t1", `{"url":"http://localhost:3000/","sshPaneID":"ssh1"}`)); code != "" {
-		t.Fatal(code)
-	}
-	unbind := func(id, paneID, want string) {
-		t.Helper()
-		if _, code := runCommand(h, id, "browser.unbind_ssh", fmt.Sprintf(`{"paneID":%q}`, paneID)); code != want {
-			t.Fatalf("%s: got %q, want %q", id, code, want)
-		}
-	}
-	bound := paneRowByID(t, h, "B1")
-	counter := h.sessionCounter
-	unbind("live", "B1", "")
-	if h.sessionCounter != counter || paneRowByID(t, h, "B1").Payload != bound.Payload {
-		t.Fatal("a live SSH pane was unbound")
-	}
-
-	sessionSQL(t, h, "DELETE FROM session_pane_tabs WHERE id = 'ssh1'")
-	unbind("gone", "B1", "")
-	batch := lastBatch(t, h, counter)
-	if len(batch.Upserts.PaneTabs) != 1 || batch.Upserts.PaneTabs[0].ID != "B1" {
-		t.Fatalf("batch %+v", batch)
-	}
-	// The page goes with the pane, or another Mac would read it as this server's own port.
-	want := strings.NewReplacer(`,"sshPaneID":"ssh1"`, "", `"currentURL":"http://localhost:3000/",`, "").Replace(bound.Payload)
-	if paneRowByID(t, h, "B1").Payload != want {
-		t.Fatalf("payload %s", paneRowByID(t, h, "B1").Payload)
-	}
-	counter = h.sessionCounter
-	unbind("again", "B1", "")
-	if h.sessionCounter != counter {
-		t.Fatal("unbinding an unbound pane wrote")
-	}
-	unbind("terminal", "p1", "not_a_browser_pane")
+	check("http://localhost:3000/next")
 }
 
 func TestPaneCreateBrowserRefusesBadSSHPaneID(t *testing.T) {

@@ -259,6 +259,9 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     case .failed:
       publishRelayFailure()
       decisionHandler(.cancel)
+    case .sshPaneClosed:
+      publishRelayFailure(.sshPaneClosed)
+      decisionHandler(.cancel)
     case .notNeeded, .relayed:
       provisionalNavigations.recordAllowedURL(url, for: navigation, isInitial: isInitialBrowserNavigation || isInitialHistory)
       // Resolve WebKit's pending action in place so WebKit retains the original request.

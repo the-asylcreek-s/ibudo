@@ -89,6 +89,7 @@ enum RuntimePersistenceComposition {
         )
       )
       foundation.workspaceStoreReference.workspaceStore = workspaceLaunchState.workspaceStore
+      foundation.surfaceRegistry.workspaceStore = foundation.workspaceStore
       let activeWorkspaceStore = foundation.workspaceStore()
       let workspaceTabStore = activeWorkspaceStore.selectedTabStore
       let paneKeyboardFocusState = PaneKeyboardFocusState()

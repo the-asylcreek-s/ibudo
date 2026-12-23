@@ -1,3 +1,4 @@
+import Bonsplit
 import Darwin
 import Foundation
 import IbudoBrowserRuntime
@@ -389,7 +390,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
     let peer = try session.peerStore()
     let pane = try Self.addSSHPane(to: peer.selectedTabStore, in: "tab-a")
     guard
-      case .created(let browser) = peer.selectedTabStore.createBrowserPane(
+      case .created = peer.selectedTabStore.createBrowserPane(
         context: BrowserPaneContext(
           currentURL: URL(string: "http://localhost:3000/"), sshPaneID: pane), in: "tab-a")
     else { return XCTFail("Could not create browser pane") }
@@ -414,17 +415,48 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertFalse(try XCTUnwrap(session.tab("tab-a")).paneContents.contains { $0.id == pane })
     XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: port)), port)
 
-    // The surviving browser pane navigates and opens the gone pane's listener again.
-    let reopened = try relay.localPort(
-      for: .ssh(paneID: pane.rawValue, host: "localhost", port: busyPort))
-    _ = peer.selectedTabStore.closePaneContent(browser, in: "tab-a")
-    session.send(session.batch(4, "browser-close", from: withoutSSH, to: try session.rows(of: peer)))
-    try await session.waitForSequence(4)
+    // The browser pane that is left keeps its host, and opens none of this Mac's ports.
     XCTAssertEqual(
-      try occupier.localPort(for: .loopback(host: "localhost", port: reopened)), reopened)
+      session.viewer.relayedURL(URL(string: "http://localhost:4000/")!, sshPaneID: pane), .sshPaneClosed)
+  }
+
+  func testClosingAnSSHPaneMarksItsPageInAnotherTab() async throws {
+    let session = try await StreamHarness()
+    try await session.start()
+    let peer = try session.peerStore()
+    let pane = try Self.addSSHPane(to: peer.selectedTabStore, in: "tab-b")
+    let browser = try Self.addPage(through: pane, to: peer.selectedTabStore, in: "tab-a")
+    let withSSH = try session.rows(of: peer)
+    session.send(session.batch(2, "ssh-open", from: session.rows, to: withSSH))
+    try await session.waitForSequence(2)
+    let surface = try XCTUnwrap(session.projection.bonsplitSurface(for: "tab-a"))
+    XCTAssertEqual(surface.badge(of: browser)?.text, "prod")
+    XCTAssertNil(surface.badge(of: browser)?.tone)
+
+    _ = peer.selectedTabStore.closePaneContent(pane, in: "tab-b")
+    session.send(session.batch(3, "ssh-close", from: withSSH, to: try session.rows(of: peer)))
+    try await session.waitForSequence(3)
+    XCTAssertEqual(surface.badge(of: browser)?.text, "prod")
+    XCTAssertEqual(surface.badge(of: browser)?.tone, .error)
+  }
+
+  static func addPage(
+    through sshPane: PaneContentID, to tabStore: WorkspaceTabStore, in tabID: WorkspaceTabID
+  ) throws -> PaneContentID {
+    guard
+      case .created(let paneID) = tabStore.createBrowserPane(
+        context: BrowserPaneContext(
+          currentURL: URL(string: "http://localhost:3000/"), sshPaneID: sshPane,
+          sshLaunchIdentity: .testProfile()), in: tabID)
+    else {
+      XCTFail("Could not create browser pane")
+      throw CancellationError()
+    }
+    return paneID
   }
 
   func testSSHPaneIDRoundTripsThroughSessionBrowserPayloadAndRestoreDecoder() throws {
+    let identity = try SSHPaneLaunchIdentity.testProfile(address: "192.0.2.10")
     let rows = try SessionRestoreFixture.rows(
       tabs: [
         SessionRestoreFixture.tabPayload(
@@ -434,7 +466,8 @@ final class SSHLoopbackRelayTests: XCTestCase {
         SessionRestoreFixture.panePayload(
           id: "pane-browser", tabID: "tab-a", kind: .browser, terminalContext: nil,
           browserContext: BrowserPaneContext(
-            currentURL: URL(string: "http://localhost:3000/"), sshPaneID: "ssh-pane-1"))
+            currentURL: URL(string: "http://localhost:3000/"), sshPaneID: "ssh-pane-1",
+            sshLaunchIdentity: identity))
       ],
       layouts: [
         SessionRestoreFixture.layoutPayload(
@@ -446,6 +479,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
       return XCTFail("Expected restored browser context, got \(pane.context)")
     }
     XCTAssertEqual(context.sshPaneID, "ssh-pane-1")
+    XCTAssertEqual(context.sshLaunchIdentity, identity)
     XCTAssertEqual(context.currentURL?.absoluteString, "http://localhost:3000/")
   }
 
@@ -546,6 +580,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertNotEqual(sshPort, Int(busyPort))
     XCTAssertEqual(graph.relayedURL(localURL), .relayed(localURL))
     XCTAssertEqual(graph.relayedURL(sshURL, sshPaneID: "pane-ssh"), .relayed(sshURL))
+    XCTAssertEqual(graph.relayedURL(sshURL, sshPaneID: "closed-ssh"), .sshPaneClosed)
 
     try Self.connectAndDrain(UInt16(localPort))
     try Self.connectAndDrain(UInt16(sshPort))
@@ -556,5 +591,15 @@ final class SSHLoopbackRelayTests: XCTestCase {
         .loopback(host: "localhost", port: busyPort),
         .ssh(paneID: "pane-ssh", host: "localhost", port: busyPort),
       ])
+  }
+}
+
+@MainActor
+extension BonsplitWorkspaceTabSurface {
+  /// The host pill on a pane's tab.
+  func badge(of paneID: PaneContentID) -> (text: String?, tone: TabStatusTone?)? {
+    guard let tabID = tabID(for: paneID) else { return nil }
+    return controller.allPaneIds.lazy.flatMap { self.controller.tabs(inPane: $0) }
+      .first { $0.id == tabID }.map { ($0.leadingBadge, $0.leadingBadgeTone) }
   }
 }

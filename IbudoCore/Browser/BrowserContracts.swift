@@ -74,7 +74,11 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
 
   public var currentURL: URL?
   public var profileID: BrowserProfileID
+  /// The SSH pane whose host the page's loopback URLs name. Fixed when the server creates the pane:
+  /// it stays after that SSH pane closes, so the page never opens this Mac's own port.
   public var sshPaneID: PaneContentID?
+  /// Names that host once the SSH pane is gone.
+  public var sshLaunchIdentity: SSHPaneLaunchIdentity?
   public var title: String?
   public var lastCommittedURL: URL?
   public var isLoading: Bool
@@ -87,6 +91,7 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
     currentURL: URL? = nil,
     profileID: BrowserProfileID = .default,
     sshPaneID: PaneContentID? = nil,
+    sshLaunchIdentity: SSHPaneLaunchIdentity? = nil,
     title: String? = nil,
     lastCommittedURL: URL? = nil,
     isLoading: Bool = false,
@@ -98,6 +103,7 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
     self.currentURL = currentURL
     self.profileID = profileID
     self.sshPaneID = sshPaneID
+    self.sshLaunchIdentity = sshLaunchIdentity
     self.title = Self.nonEmpty(title)
     self.lastCommittedURL = lastCommittedURL
     self.isLoading = isLoading
@@ -111,6 +117,7 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
     case currentURL
     case profileID
     case sshPaneID
+    case sshLaunchIdentity
     case title
     case lastCommittedURL
     case isLoading
@@ -127,6 +134,8 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
       profileID: try container.decodeIfPresent(BrowserProfileID.self, forKey: .profileID)
         ?? .default,
       sshPaneID: try container.decodeIfPresent(PaneContentID.self, forKey: .sshPaneID),
+      sshLaunchIdentity: try container.decodeIfPresent(
+        SSHPaneLaunchIdentity.self, forKey: .sshLaunchIdentity),
       title: try container.decodeIfPresent(String.self, forKey: .title),
       lastCommittedURL: try container.decodeIfPresent(URL.self, forKey: .lastCommittedURL),
       isLoading: try container.decodeIfPresent(Bool.self, forKey: .isLoading) ?? false,

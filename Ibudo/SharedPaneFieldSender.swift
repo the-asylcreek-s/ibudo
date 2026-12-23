@@ -46,14 +46,6 @@ struct SharedPaneFieldSender {
           sshPaneID: location.sourcePaneContentID.rawValue, sourceName: location.sourceName)))
   }
 
-  private struct PaneArguments: Encodable, Sendable {
-    let paneID: String
-  }
-
-  func unbindSSHPane(for paneID: PaneContentID) {
-    send("browser.unbind_ssh", PaneArguments(paneID: paneID.rawValue))
-  }
-
   /// `isUserGesture` is true when the person picked the source, so a failure is shown to them.
   @discardableResult
   func setDiffSource(

@@ -53,6 +53,8 @@ public enum RelayedURL: Equatable, Sendable {
   case relayed(URL)
   /// It names a port this Mac cannot reach. Opening it as written could hit a local service.
   case failed
+  /// The SSH pane it came through is closed, so its host cannot be reached.
+  case sshPaneClosed
 }
 
 extension URL {

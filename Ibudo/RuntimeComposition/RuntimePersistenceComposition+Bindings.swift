@@ -42,6 +42,8 @@ extension RuntimePersistenceComposition {
         let owner = inputs.activeWorkspaceStore.workspace(containingPaneContentID: paneContentID),
         owner.tabStore.updateSSHStartupProgress(progress, for: paneContentID)
       else { return }
+      // A page from this host can be in another tab.
+      dependencies.foundation.surfaceRegistry.refreshSSHAttention()
       if let tab = owner.tabStore.tabs.first(where: {
         $0.paneContents.contains { $0.id == paneContentID }
       }), let pane = tab.paneContents.first(where: { $0.id == paneContentID }) {

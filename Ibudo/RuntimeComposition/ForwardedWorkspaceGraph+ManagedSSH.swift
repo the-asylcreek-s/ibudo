@@ -75,6 +75,7 @@ extension ForwardedWorkspaceGraph {
       isActive: { [weak self] in self?.isDisplayed == true && self?.servicesAvailable == true })
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in
       self?.updateSSHPane(paneID) { $0.updateSSHStartupProgress(progress, for: paneID) }
+      self?.surfaceRegistry.refreshSSHAttention()
     }
     terminalRuntimeRegistry.bindSSHProcessTransitionHandler { [weak self] paneID, snapshot in
       self?.updateSSHPane(paneID) { $0.updateSSHTerminalProcessState(snapshot.state, for: paneID) }

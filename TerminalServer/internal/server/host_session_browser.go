@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -59,30 +60,29 @@ func browserPaneContext(b *paneCreateBrowser) map[string]any {
 	if b.ProfileID != nil {
 		paneContext["profileID"] = strings.TrimSpace(*b.ProfileID)
 	}
-	if b.SSHPaneID != "" {
-		paneContext["sshPaneID"] = b.SSHPaneID
-	}
 	return paneContext
 }
 
-// requireBrowserSSHPane checks that sshPaneID names an sshTerminal pane in the
-// same workspace as tabID.
-func requireBrowserSSHPane(ctx context.Context, tx *sql.Tx, tabID, sshPaneID string) error {
-	var count int
+// browserSSHIdentity is the launch identity of sshPaneID, which must be an
+// sshTerminal pane in the same workspace as tabID. The browser pane keeps it to
+// name its host after the SSH pane closes.
+func browserSSHIdentity(ctx context.Context, tx *sql.Tx, tabID, sshPaneID string) (json.RawMessage, error) {
+	var payload string
 	err := tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)
+		SELECT p.payload
 		FROM session_pane_tabs p
 		JOIN session_workspace_tabs pt ON pt.id = p.workspace_tab_id
 		JOIN session_workspace_tabs target ON target.id = ?
 		WHERE p.id = ? AND p.kind = 'sshTerminal' AND pt.workspace_id = target.workspace_id`,
-		tabID, sshPaneID).Scan(&count)
-	if err != nil {
-		return err
+		tabID, sshPaneID).Scan(&payload)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
 	}
-	if count == 0 {
-		return sessionRefusal("invalid_request")
+	identity := sshPaneLaunchIdentity(payload)
+	if identity == nil {
+		return nil, sessionRefusal("invalid_request")
 	}
-	return nil
+	return identity, nil
 }
 
 // validBrowserURL accepts an absolute http or https URL with a host, no
@@ -137,49 +137,6 @@ func browserSetURL(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments j
 		return nil, err
 	}
 	return &sessionEffect{upserts: sessionSnapshot{PaneTabs: []sessionPaneTab{pane}}}, nil
-}
-
-type browserUnbindSSHArguments struct {
-	PaneID string `json:"paneID"`
-}
-
-// browserUnbindSSH forgets the SSH pane a browser pane names once that pane is
-// gone, so the next address it gets is not read as a port on that host. The page
-// goes too: without the pane, its loopback URL would name this server's port.
-func browserUnbindSSH(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
-	args := decodeSessionRequest[browserUnbindSSHArguments](bytes.NewReader(arguments))
-	if args == nil || args.PaneID == "" {
-		return nil, sessionRefusal("invalid_request")
-	}
-	pane, err := readSessionPane(ctx, tx, args.PaneID)
-	if err != nil {
-		return nil, err
-	}
-	if pane.Kind != "browser" {
-		return nil, sessionRefusal("not_a_browser_pane")
-	}
-	fields, browser, err := browserPayloadFields(pane.Payload)
-	if err != nil {
-		return nil, sessionRefusal("internal_error")
-	}
-	var sshPaneID string
-	if json.Unmarshal(browser["sshPaneID"], &sshPaneID) != nil || sshPaneID == "" {
-		return nil, nil
-	}
-	var live int
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = ?", sshPaneID).Scan(&live); err != nil {
-		return nil, err
-	}
-	if live > 0 {
-		return nil, nil
-	}
-	delete(browser, "sshPaneID")
-	delete(browser, "currentURL")
-	payload, err := encodeBrowserPayload(fields, browser)
-	if err != nil {
-		return nil, sessionRefusal("internal_error")
-	}
-	return writePanePayload(ctx, tx, pane, payload, now)
 }
 
 // browserPayloadFields splits a browser pane's payload, keeping each value's bytes.

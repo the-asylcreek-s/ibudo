@@ -191,23 +191,24 @@ private struct SSHPaneConnectionCard: View {
 }
 
 extension BonsplitWorkspaceTabSurface {
-  public func setSSHAttention(_ attention: SSHConnectionAttention?, for paneID: PaneContentID) {
-    guard let tabID = tabID(for: paneID) else { return }
-    controller.updateTab(tabID, leadingBadgeTone: .some(attention.map(Self.badgeTone)))
-  }
-
-  /// Applies current SSH status to tabs that were just created or rebuilt.
-  public func refreshSSHAttention() {
+  /// Applies current SSH status to tabs. A page from an SSH host shows the state of the SSH pane it
+  /// comes through.
+  public func refreshSSHAttention(
+    ofPagesThrough sshPane: (PaneContentID) -> SSHConnectionAttention? = { _ in nil }
+  ) {
     for (tabID, paneID) in tabIDMap {
-      let attention = SSHPaneConnectionStatusCenter.shared.attention(for: paneID)
+      let attention =
+        contentByID[paneID]?.browserContext?.sshPaneID.map(sshPane)
+        ?? SSHPaneConnectionStatusCenter.shared.attention(for: paneID)
       controller.updateTab(tabID, leadingBadgeTone: .some(attention.map(Self.badgeTone)))
     }
   }
 
   func installSSHBadgePopover() {
     controller.leadingBadgePopover = { [weak self] tabID in
-      guard let paneID = self?.tabIDMap[tabID],
-        SSHPaneConnectionStatusCenter.shared.entries[paneID] != nil
+      guard let self, let tabPaneID = tabIDMap[tabID] else { return nil }
+      let paneID = contentByID[tabPaneID]?.browserContext?.sshPaneID ?? tabPaneID
+      guard SSHPaneConnectionStatusCenter.shared.entries[paneID] != nil
       else { return nil }
       return AnyView(SSHPaneConnectionCard(paneContentID: paneID))
     }

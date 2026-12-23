@@ -36,7 +36,7 @@ final class BrowserExternalURLOpener {
     switch localURL(request.url, request.source) {
     case .notNeeded: url = request.url
     case .relayed(let relayed): url = relayed
-    case .failed:
+    case .failed, .sshPaneClosed:
       GestureFailurePresenter.report("relay_unavailable")
       url = nil
     }

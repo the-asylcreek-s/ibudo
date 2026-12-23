@@ -110,7 +110,7 @@ public final class PortsPanelController {
     switch routeURL(listenerURL, snapshot.target) {
     case .relayed(let relayed): url = relayed
     case .notNeeded where !needsRelay: url = listenerURL
-    case .notNeeded, .failed:
+    case .notNeeded, .failed, .sshPaneClosed:
       recordAction(action, .failed)
       return
     }

@@ -21,6 +21,7 @@ extension BonsplitWorkspaceTabSurface {
     case .browser:
       let browser = paneContent.browserContext
       lines = [
+        tabBadge(for: paneContent, profileDisplayName: profileDisplayName),
         paneContent.effectiveTitle,
         (browser?.currentURL ?? browser?.lastCommittedURL)?.absoluteString,
       ]

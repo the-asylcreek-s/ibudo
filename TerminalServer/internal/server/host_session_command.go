@@ -117,7 +117,6 @@ var sessionCommands = map[string]sessionCommand{
 	"file_preview.set_metadata": {run: previewSetMetadata},
 	"file_preview.set_location": {run: previewSetLocation},
 	"diff.set_source":           {run: diffSetSource},
-	"browser.unbind_ssh":        {run: browserUnbindSSH},
 }
 
 const (

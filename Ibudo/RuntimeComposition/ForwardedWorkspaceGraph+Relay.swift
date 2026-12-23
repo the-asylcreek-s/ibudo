@@ -14,6 +14,9 @@ extension ForwardedWorkspaceGraph {
   /// `url` names a port on the owner or SSH host itself, never a spare local relay port.
   func relayedHostURL(_ url: URL, sshPaneID: PaneContentID?) -> RelayedURL {
     guard BrowserURLPolicy.isLoopbackWebURL(url) else { return .notNeeded }
+    if let sshPaneID, workspaceStore.workspace(containingPaneContentID: sshPaneID) == nil {
+      return .sshPaneClosed
+    }
     guard !retired, let relay, handshake.info.methods.contains("relay.open"),
       let target = RelayTarget(url: url, sshPaneID: sshPaneID?.rawValue),
       let port = try? relay.localPort(for: target),
