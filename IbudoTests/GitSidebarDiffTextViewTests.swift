@@ -122,6 +122,113 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     window.contentView = nil
   }
 
+  func testCursorShowsWhatAClickWouldDo() throws {
+    let view = GitSidebarDiffTextView()
+    view.update(hunks: [DiffHunk(hunkID: "cursor", header: "", oldRange: DiffRange(start: 1, count: 1),
+      newRange: DiffRange(start: 1, count: 3), lines: [
+        DiffLine(lineID: "context", kind: .context, oldLineNumber: 1, newLineNumber: 1, content: "context"),
+        DiffLine(lineID: "changed", kind: .addition, oldLineNumber: nil, newLineNumber: 2, content: "changed"),
+        DiffLine(lineID: "commented", kind: .addition, oldLineNumber: nil, newLineNumber: 3, content: "commented"),
+        DiffLine(lineID: "end", kind: .noNewline, oldLineNumber: nil, newLineNumber: nil, content: "no newline")
+      ])])
+    let window = HunkHoverTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 500),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = view
+    view.frame.size = view.size(for: 300)
+    let comments = [DiffCommentProjection(commentID: "comment", fileID: "file", side: .new,
+      startLine: 3, endLine: 3, commentText: "Note")]
+    func configure(allowsComments: Bool, canStage: Bool) {
+      view.configureComments(fileID: "file", comments: comments, allowsComments: allowsComments, onComment: { _ in })
+      view.configureHunkAction(GitSidebarHunkAction(id: "cursor", title: "Stage hunk",
+        accessibilityLabel: "Stage hunk", isEnabled: canStage, perform: { _ in }))
+    }
+    let layout = try XCTUnwrap(view.layoutManager)
+    func point(_ row: String, x: CGFloat) -> NSPoint {
+      let character = (view.string as NSString).range(of: row + "\n").location
+      let fragment = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: character), effectiveRange: nil)
+      return NSPoint(x: x, y: fragment.midY + view.textContainerOrigin.y)
+    }
+    configure(allowsComments: true, canStage: true)
+    let button = try revealHunkButton(in: view, window: window, character: (view.string as NSString).range(of: "changed").location)
+    let onButton = NSPoint(x: button.frame.midX, y: button.frame.midY)
+
+    XCTAssertEqual(try cursor(in: view, at: onButton), .pointingHand)
+    XCTAssertEqual(try cursor(in: view, at: onButton, moved: true), .pointingHand)
+    XCTAssertEqual(try cursor(in: view, at: point("changed", x: 20)), .pointingHand, "Add comment")
+    XCTAssertEqual(try cursor(in: view, at: point("commented", x: 6)), .pointingHand, "Comment marker")
+    XCTAssertEqual(try cursor(in: view, at: point("changed", x: 6)), .arrow, "No comment to open")
+    XCTAssertEqual(try cursor(in: view, at: point("changed", x: 40)), .arrow, "Line number")
+    XCTAssertEqual(try cursor(in: view, at: point("no newline", x: 20)), .arrow, "Row without comments")
+    XCTAssertEqual(try cursor(in: view, at: point("context", x: 120)), .iBeam)
+    XCTAssertEqual(try cursor(in: view, at: point("context", x: 120), moved: true), .iBeam)
+
+    configure(allowsComments: false, canStage: false)
+    XCTAssertEqual(try cursor(in: view, at: onButton, moved: true), .operationNotAllowed)
+    XCTAssertEqual(try cursor(in: view, at: onButton), .operationNotAllowed)
+    XCTAssertEqual(try cursor(in: view, at: point("changed", x: 20)), .arrow)
+    XCTAssertEqual(try cursor(in: view, at: point("commented", x: 6)), .arrow)
+    window.contentView = nil
+  }
+
+  func testHunkButtonAppearingUnderThePointerShowsThePointingHand() throws {
+    let view = GitSidebarDiffTextView()
+    view.update(hunks: [hunk(["changed"])])
+    let window = HunkHoverTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 500),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = view
+    view.frame.size = view.size(for: 300)
+    view.configureHunkAction(GitSidebarHunkAction(id: "cursor", title: "Stage hunk",
+      accessibilityLabel: "Stage hunk", isEnabled: true, perform: { _ in }))
+    XCTAssertTrue(view.subviews.compactMap { $0 as? NSButton }.isEmpty)
+
+    XCTAssertEqual(try cursor(in: view, at: NSPoint(x: 270, y: 8), moved: true), .pointingHand)
+    window.contentView = nil
+  }
+
+  func testPinnedFileHeaderKeepsItsCursorOverTheDiffText() throws {
+    let hunks = [hunk((0..<60).map { "row \($0)" })]
+    let host = NSHostingView(rootView: ScrollView {
+      GitSidebarFileSection { _ in
+        Button(action: {}) { Color.gray.frame(height: 34) }.buttonStyle(.plain)
+      } content: {
+        GitSidebarDiffText(hunks: hunks)
+      }
+    }.coordinateSpace(name: "git-sidebar-scroll"))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    defer { window.close() }
+    try assertHostedLayout(host)
+    let text = try XCTUnwrap(descendants(host).compactMap { $0 as? GitSidebarDiffTextView }.first)
+    let scroll = try XCTUnwrap(text.enclosingScrollView)
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: 200))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    try assertHostedLayout(host)
+    let top = text.visibleRect.minY
+    XCTAssertGreaterThan(top, 0)
+
+    let underHeader = NSPoint(x: 150, y: top + 17)
+    XCTAssertEqual(try cursor(in: text, at: underHeader), .crosshair, "The header's cursor must stand")
+    XCTAssertEqual(try cursor(in: text, at: underHeader, moved: true), .crosshair)
+    XCTAssertEqual(try cursor(in: text, at: NSPoint(x: 150, y: top + 100)), .iBeam)
+  }
+
+  /// The cursor after one event at `point`; crosshair means the view left it alone.
+  private func cursor(in view: NSView, at point: NSPoint, moved: Bool = false) throws -> NSCursor {
+    let window = try XCTUnwrap(view.window)
+    let location = view.convert(point, to: nil)
+    (window as? HunkHoverTestWindow)?.pointer = location
+    let event = try XCTUnwrap(moved
+      ? NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+      : NSEvent.enterExitEvent(with: .cursorUpdate, location: location, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+    NSCursor.crosshair.set()
+    if moved { view.mouseMoved(with: event) } else { view.cursorUpdate(with: event) }
+    return try XCTUnwrap(NSCursor.current)
+  }
+
   func testOnlyFirstChangedRowOfEachHunkRevealsStageAndUnstageActions() throws {
     let kinds: [DiffLineKind] = [.addition, .addition, .context, .deletion, .deletion,
       .noNewline, .addition, .context, .addition]

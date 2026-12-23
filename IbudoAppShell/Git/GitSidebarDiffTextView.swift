@@ -525,7 +525,30 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
       hoveredRow = next
       setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
     }
+    // Over another view, super would still set the I-beam.
+    guard let cursor = cursor(at: point) else { return }
     super.mouseMoved(with: event)
+    cursor.set()
+  }
+
+  override func cursorUpdate(with event: NSEvent) {
+    cursor(at: convert(event.locationInWindow, from: nil))?.set()
+  }
+
+  /// NSTextView's I-beam rect ignores views lying on the text; `cursor(at:)` decides instead.
+  override func resetCursorRects() {}
+
+  /// Nil leaves the cursor to a view lying over the text, such as a pinned file header.
+  private func cursor(at point: NSPoint) -> NSCursor? {
+    guard let content = window?.contentView else { return nil }
+    let location = convert(point, to: nil)
+    guard let hit = content.hitTest(content.superview?.convert(location, from: nil) ?? location),
+      hit.isDescendant(of: self) else { return nil }
+    if let hunkButton, hit.isDescendant(of: hunkButton) {
+      return hunkButton.isEnabled ? .pointingHand : .operationNotAllowed
+    }
+    if point.x < gutterWidth { return gutterTarget(at: point) == nil ? .arrow : .pointingHand }
+    return isSelectable ? .iBeam : .arrow
   }
 
   override func mouseExited(with event: NSEvent) {
@@ -565,16 +588,22 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     commentStart = nil
     commentEnd = nil
     activatesMarker = false
-    guard allowsComments, let row = commentRow(at: point) else { return }
-    if addRegion.contains(Int(point.x)) {
-      commentStart = row
-      commentEnd = row
+    guard let target = gutterTarget(at: point) else { return }
+    commentStart = target.row
+    activatesMarker = target.isMarker
+    if !target.isMarker {
+      commentEnd = target.row
       selectionGroup?.begin(in: self, at: point)
-    } else if markerRegion.contains(Int(point.x)), !rowComments(rows[row]).isEmpty {
-      commentStart = row
-      activatesMarker = true
     }
     setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+  }
+
+  /// What a gutter click at `point` acts on.
+  private func gutterTarget(at point: NSPoint) -> (row: Int, isMarker: Bool)? {
+    guard allowsComments, let row = commentRow(at: point) else { return nil }
+    if addRegion.contains(Int(point.x)) { return (row, false) }
+    guard markerRegion.contains(Int(point.x)), !rowComments(rows[row]).isEmpty else { return nil }
+    return (row, true)
   }
 
   func finishComment(at point: NSPoint) {
