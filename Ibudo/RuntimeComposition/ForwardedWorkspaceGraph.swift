@@ -124,6 +124,9 @@ final class ForwardedWorkspaceGraph {
     rewriteLoadURL: { [weak self] url, sshPaneID in
       self?.relayedURL(url, sshPaneID: sshPaneID) ?? .failed
     },
+    paneSSHPaneID: { [weak self] paneID in
+      self.flatMap { BrowserRuntimeComposition.sshPaneID(of: paneID, in: $0.workspaceStore) }
+    },
     urlDidCommit: { [weak self] paneID, sshPaneID, url in
       self?.sharedURL.urlDidCommit(paneID, sshPaneID, url)
     }

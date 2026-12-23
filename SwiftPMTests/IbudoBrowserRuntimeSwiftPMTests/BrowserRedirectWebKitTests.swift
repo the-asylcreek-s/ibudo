@@ -7,6 +7,87 @@ import XCTest
 
 @MainActor
 final class BrowserRedirectWebKitTests: XCTestCase {
+  func testACrossPortNavigationLoadsTheRelayedURLOnceAndDoesNotLoop() async throws {
+    // `owner` is the port a page names, `local` the relay that serves it: nothing may reach `owner`.
+    let owner = try LoopbackHTTPServer()
+    let local = try LoopbackHTTPServer()
+    let unreachable = try LoopbackHTTPServer()
+    defer {
+      owner.stop()
+      local.stop()
+      unreachable.stop()
+    }
+    func url(_ server: LoopbackHTTPServer, _ path: String) -> URL {
+      URL(string: "http://127.0.0.1:\(server.port)\(path)")!
+    }
+    local.redirect("/redirect", to: "/landed")
+    local.redirect("/canonical", to: url(owner, "/landed").absoluteString)
+    local.redirect("/elsewhere", to: url(unreachable, "/").absoluteString)
+
+    let fixture = BrowserRedirectTestFixture(
+      externalNavigationPolicy: .declining,
+      relayURL: { requested in
+        if requested.port == Int(unreachable.port) { return .failed }
+        // A relayed URL relays to itself.
+        return .relayed(requested.replacingPort(local.port)!)
+      })
+    defer { fixture.adapter.detachRuntimeObservers() }
+    var actions: [URL] = []
+    fixture.interceptAction = { action, _ in
+      actions.append(action.request.url!)
+      return false
+    }
+    var errors: [BrowserPaneError?] = []
+    fixture.adapter.metadataHandler = { if $0.updatesError { errors.append($0.error) } }
+
+    func expectLoad(
+      _ expected: [URL], file: StaticString = #filePath, line: UInt = #line,
+      after navigate: () async throws -> Void
+    ) async throws {
+      let loaded = expectation(description: "loaded \(expected.last!.path)")
+      fixture.finished = { loaded.fulfill() }
+      actions = []
+      try await navigate()
+      await fulfillment(of: [loaded], timeout: 15)
+      fixture.finished = nil
+      XCTAssertEqual(actions, expected, file: file, line: line)
+      XCTAssertEqual(fixture.webView.url, expected.last, file: file, line: line)
+    }
+    func assign(_ target: String) async throws {
+      _ = try await fixture.webView.evaluateJavaScript("location.href = '\(target)'; null")
+    }
+
+    try await expectLoad([url(local, "/start")]) { fixture.adapter.load(url(local, "/start")) }
+    try await expectLoad([url(owner, "/next"), url(local, "/next")]) {
+      try await assign(url(owner, "/next").absoluteString)
+    }
+    XCTAssertEqual(local.paths.filter { $0 == "/next" }.count, 1)
+    try await expectLoad([url(local, "/next")]) { fixture.adapter.reload() }
+    try await expectLoad([url(local, "/start")]) { fixture.adapter.goBack() }
+    try await expectLoad([url(local, "/next")]) { fixture.adapter.goForward() }
+
+    // A redirect asks for each URL once; the last one is where the page landed.
+    try await expectLoad([url(local, "/redirect"), url(local, "/landed")]) {
+      try await assign("/redirect")
+    }
+    try await expectLoad([url(local, "/canonical"), url(owner, "/landed"), url(local, "/landed")]) {
+      try await assign("/canonical")
+    }
+    XCTAssertEqual(owner.paths, [])
+    XCTAssertFalse(errors.contains { $0 != nil })
+
+    errors = []
+    try await assign("/elsewhere")
+    let deadline = ContinuousClock.now + .seconds(15)
+    while fixture.webView.isLoading || !local.paths.contains("/elsewhere") || errors.isEmpty,
+      ContinuousClock.now < deadline
+    {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertEqual(errors.map { $0?.code }, ["relay_unavailable"])
+    XCTAssertEqual(unreachable.paths, [])
+  }
+
   func testScriptedHTTPSNavigationResolvesTheOriginalPolicyOnce() async throws {
     let source = try XCTUnwrap(URL(string: "https://source.example/"))
     let destination = try XCTUnwrap(URL(string: "https://destination.example/"))
@@ -69,6 +150,75 @@ final class BrowserRedirectWebKitTests: XCTestCase {
   }
 }
 
+/// Answers on a 127.0.0.1 port the system picks, with a page or a redirect, and records the paths.
+private final class LoopbackHTTPServer: @unchecked Sendable {
+  private struct ListenFailed: Error {}
+
+  let port: UInt16
+  private let source: DispatchSourceRead
+  private let lock = NSLock()
+  private var recorded: [String] = []
+  private var redirects: [String: String] = [:]
+
+  var paths: [String] { lock.withLock { recorded } }
+
+  init() throws {
+    let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let listening = withUnsafeMutablePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        bind(descriptor, $0, length) == 0 && listen(descriptor, 16) == 0
+          && getsockname(descriptor, $0, &length) == 0
+      }
+    }
+    guard listening else {
+      close(descriptor)
+      throw ListenFailed()
+    }
+    port = UInt16(bigEndian: address.sin_port)
+    source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .global())
+    source.setEventHandler { [weak self] in
+      let client = accept(descriptor, nil, nil)
+      guard client >= 0 else { return }
+      DispatchQueue.global().async { self?.answer(client) }
+    }
+    source.setCancelHandler { close(descriptor) }
+    source.resume()
+  }
+
+  func redirect(_ path: String, to location: String) {
+    lock.withLock { redirects[path] = location }
+  }
+
+  func stop() {
+    source.cancel()
+  }
+
+  private func answer(_ client: Int32) {
+    defer { close(client) }
+    var buffer = [UInt8](repeating: 0, count: 8192)
+    let count = read(client, &buffer, buffer.count)
+    let words = String(decoding: buffer.prefix(max(count, 0)), as: UTF8.self).split(separator: " ")
+    // WebKit can open a connection it never uses.
+    guard words.count > 1 else { return }
+    let path = String(words[1])
+    let location = lock.withLock {
+      recorded.append(path)
+      return redirects[path]
+    }
+    let status = location.map { "302 Found\r\nLocation: \($0)" } ?? "200 OK"
+    let body = "<title>\(path)</title>"
+    let response =
+      "HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n"
+      + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+    _ = response.withCString { write(client, $0, response.utf8.count) }
+  }
+}
+
 @MainActor
 private final class BrowserRedirectTestFixture: NSObject, WKNavigationDelegate {
   let adapter: WKBrowserWebView
@@ -80,14 +230,18 @@ private final class BrowserRedirectTestFixture: NSObject, WKNavigationDelegate {
         Bool
     )?
 
-  init(externalNavigationPolicy: BrowserExternalNavigationPolicy) {
+  init(
+    externalNavigationPolicy: BrowserExternalNavigationPolicy,
+    relayURL: @escaping @MainActor (URL) -> RelayedURL = { _ in .notNeeded }
+  ) {
     _ = NSApplication.shared
-    adapter = WKBrowserWebView(
-      configuration: BrowserWebViewConfiguration(
-        paneContentID: "browser-redirect-test", profileID: .default,
-        dataStore: BrowserProfileDataStore(
-          profileID: .default, websiteDataStore: .nonPersistent()),
-        externalNavigationPolicy: externalNavigationPolicy))
+    var configuration = BrowserWebViewConfiguration(
+      paneContentID: "browser-redirect-test", profileID: .default,
+      dataStore: BrowserProfileDataStore(
+        profileID: .default, websiteDataStore: .nonPersistent()),
+      externalNavigationPolicy: externalNavigationPolicy)
+    configuration.relayURL = relayURL
+    adapter = WKBrowserWebView(configuration: configuration)
     webView = adapter.hostView as! WKWebView
     super.init()
     webView.navigationDelegate = self
@@ -113,5 +267,13 @@ private final class BrowserRedirectTestFixture: NSObject, WKNavigationDelegate {
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     adapter.webView(webView, didFinish: navigation)
     finished?()
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: any Error
+  ) {
+    adapter.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
   }
 }

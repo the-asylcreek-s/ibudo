@@ -92,6 +92,8 @@ public struct BrowserWebViewConfiguration: Sendable {
   public var profileID: BrowserProfileID
   let dataStore: BrowserProfileDataStore
   let externalNavigationPolicy: BrowserExternalNavigationPolicy
+  /// What a main-frame navigation needs before it may load.
+  var relayURL: @MainActor (URL) -> RelayedURL = { _ in .notNeeded }
 
   public var dataStoreProfileID: BrowserProfileID { dataStore.profileID }
 
@@ -233,6 +235,11 @@ public final class BrowserRuntimeHandle {
 
   public var canGoForward: Bool {
     webView.liveNavigationState.canGoForward
+  }
+
+  /// The SSH pane whose host this page's loopback URLs name.
+  public var sshPaneID: PaneContentID? {
+    context.sshPaneID
   }
 
   public var lastError: BrowserPaneError? {

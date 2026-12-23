@@ -390,6 +390,7 @@ enum BrowserRuntimeComposition {
         runtimeReference.runtime?.relayedURL(url, sshPaneID: sshPaneID)
           ?? (sshPaneID == nil ? .notNeeded : .failed)
       },
+      paneSSHPaneID: { sshPaneID(of: $0, in: foundation.workspaceStore()) },
       urlDidCommit: sharedURL.urlDidCommit
     ) { paneID, context in
       let sharedContext = runtimeReference.runtime?.ownerContext(context) ?? context
@@ -403,12 +404,18 @@ enum BrowserRuntimeComposition {
   static func makeAssembly(
     inputs: RuntimeLaunchInputs.Browser, trace: RuntimeTraceRecorder,
     rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> RelayedURL)? = nil,
+    paneSSHPaneID: @escaping @MainActor (PaneContentID) -> PaneContentID? = { _ in nil },
     urlDidCommit: (@MainActor (PaneContentID, PaneContentID?, URL) -> Void)? = nil,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void
   ) -> BrowserRuntimeAssembly {
     let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: trace)
     let externalURLOpener = BrowserExternalURLOpener(
       openURL: inputs.externalOpenURL,
+      localURL: { url, source in
+        guard case .browserPane(let paneID) = source, let rewriteLoadURL else { return .notNeeded }
+        // The store, not a web view: a pane not yet shown has none.
+        return rewriteLoadURL(url, paneSSHPaneID(paneID))
+      },
       record: diagnostics.recordExternalHandoff)
     let runtimeStore = BrowserRuntimeStore(
       webViewFactory: inputs.webViewFactory,
@@ -433,6 +440,13 @@ enum BrowserRuntimeComposition {
       focusRetryScheduler: inputs.focusRetryScheduler,
       runtimeTraceRecorder: trace
     )
+  }
+
+  static func sshPaneID(
+    of paneID: PaneContentID, in workspaceStore: WorkspaceStore
+  ) -> PaneContentID? {
+    workspaceStore.workspace(containingPaneContentID: paneID)?.tabStore.tabs.lazy
+      .flatMap(\.paneContents).first { $0.id == paneID }?.browserContext?.sshPaneID
   }
 
   static func updateContext(

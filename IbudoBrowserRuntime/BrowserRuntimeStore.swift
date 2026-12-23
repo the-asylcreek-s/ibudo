@@ -94,12 +94,16 @@ public final class BrowserRuntimeStore {
       return BrowserRuntimePrepareResult(handle: nil, failure: .profileUnavailable)
     }
 
-    let configuration = BrowserWebViewConfiguration(
+    var configuration = BrowserWebViewConfiguration(
       paneContentID: request.paneContentID,
       profileID: request.context.profileID,
       dataStore: dataStore,
       externalNavigationPolicy: externalNavigationPolicy
     )
+    if let rewriteLoadURL {
+      let sshPaneID = request.context.sshPaneID
+      configuration.relayURL = { rewriteLoadURL($0, sshPaneID) }
+    }
     let webView = webViewFactory.makeWebView(configuration: configuration)
     let handle = BrowserRuntimeHandle(
       paneContentID: request.paneContentID,

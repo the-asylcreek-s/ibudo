@@ -237,9 +237,36 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
       }
     }
 
-    provisionalNavigations.recordAllowedURL(url, for: navigation, isInitial: isInitialBrowserNavigation || isInitialHistory)
-    // Resolve WebKit's pending action in place so WebKit retains the original request.
-    decisionHandler(.allow)
+    switch runtimeConfiguration.relayURL(url) {
+    case .relayed(let localURL) where !Self.isSameAddress(url, localURL):
+      decisionHandler(.cancel)
+      // A body cannot be reliably sent a second time.
+      guard ["GET", "HEAD"].contains(request.httpMethod ?? "GET") else {
+        return publishRelayFailure()
+      }
+      var relayedRequest = request
+      relayedRequest.url = localURL
+      load(relayedRequest)
+    case .failed:
+      publishRelayFailure()
+      decisionHandler(.cancel)
+    case .notNeeded, .relayed:
+      provisionalNavigations.recordAllowedURL(url, for: navigation, isInitial: isInitialBrowserNavigation || isInitialHistory)
+      // Resolve WebKit's pending action in place so WebKit retains the original request.
+      decisionHandler(.allow)
+    }
+  }
+
+  /// Ports compare with the scheme's default, so a ":80" the relay writes out is no new address.
+  private static func isSameAddress(_ url: URL, _ localURL: URL) -> Bool {
+    url.host == localURL.host && RelayTarget(url: url)?.port == RelayTarget(url: localURL)?.port
+  }
+
+  private func publishRelayFailure() {
+    // Dropping the navigation keeps WebKit's "policy interrupted" from clearing the error.
+    activeNavigation = nil
+    publishMetadata(
+      isLoading: false, committed: false, updatesError: true, error: .relayUnavailable)
   }
 
   private func consumeInitialBrowserAction(

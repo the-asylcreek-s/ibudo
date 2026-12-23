@@ -65,6 +65,31 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(openedURLs.map(\.absoluteString), ["mailto:valid@example.com"])
   }
 
+  func testExternalOpenUsesTheRelayedURLAndDeclinesOneThatCannotBeRelayed() throws {
+    var opened: [String] = []
+    var recorded: [(String, BrowserExternalOpenResult)] = []
+    var relayed: RelayedURL = .failed
+    let opener = BrowserExternalURLOpener(
+      openURL: {
+        opened.append($0.absoluteString)
+        return true
+      },
+      localURL: { _, _ in relayed },
+      record: { recorded.append(($0.url.absoluteString, $1)) })
+    let request = BrowserExternalOpenRequest(
+      url: try XCTUnwrap(URL(string: "http://localhost:3000/")),
+      source: .browserPane(PaneContentID("pane")), disposition: .newWindow)
+
+    XCTAssertEqual(opener.openFromPageContent(request), .declined)
+    XCTAssertEqual(opened, [])
+    relayed = .relayed(try XCTUnwrap(URL(string: "http://localhost:50000/")))
+    XCTAssertEqual(opener.openFromPageContent(request), .accepted)
+
+    XCTAssertEqual(opened, ["http://localhost:50000/"])
+    XCTAssertEqual(recorded.map(\.0), ["http://localhost:3000/", "http://localhost:3000/"])
+    XCTAssertEqual(recorded.map(\.1), [.declined, .accepted])
+  }
+
   func testPageContentAppLaunchRequiresConfirmation() throws {
     var confirmed: [String] = []
     var opened: [String] = []
