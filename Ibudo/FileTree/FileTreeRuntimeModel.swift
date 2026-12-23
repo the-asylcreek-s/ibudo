@@ -18,8 +18,6 @@ final class FileTreeRuntimeModel {
   private(set) var state = FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
   private(set) var isClosed = false
   var revealRequest: FileTreeRevealRequest?
-  /// The latest reveal wins, however long an earlier one keeps reading.
-  @ObservationIgnored var latestRevealID: UUID?
 
   @ObservationIgnored private let loader: FileTreeRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?

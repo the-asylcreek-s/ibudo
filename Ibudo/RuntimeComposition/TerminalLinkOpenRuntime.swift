@@ -258,12 +258,13 @@ extension IbudoRuntime {
       let id: ActionID = "workspace_tab.toggle_files_sidebar"
       postDispatchObserver?(ActionRequest(id: id), .succeeded(ActionDispatchReceipt(actionID: id)))
     }
+    let isLatest = fileTreeRuntimeStore.claimReveal()
     await reconcileFileTreeRuntimes()
-    guard let tab = selectedWorkspaceTabStore.selectedTab, tab.id == tabID,
+    guard isLatest(), let tab = selectedWorkspaceTabStore.selectedTab, tab.id == tabID,
       tab.focusState.selectedPaneContentID == paneID,
       let tree = fileTreeRuntimeStore.model(for: tabID)
     else { return true }
-    return await tree.reveal(path)
+    return await tree.reveal(path, isLatest: isLatest)
   }
 
   /// The click keeps the focus while this window shows the tab and the keyboard stays on the pane
@@ -320,13 +321,14 @@ extension ForwardedWorkspaceGraph {
       let id = ForwardedFilesRuntime.sidebarAction
       didDispatch(ActionRequest(id: id), result: .succeeded(ActionDispatchReceipt(actionID: id)))
     }
+    let isLatest = files.tree.store.claimReveal()
     // The tree's own reconcile loads in a task; this one can be awaited.
     await files.tree.store.reconcileSelectedTab(context: actionContext(), liveTabIDs: [tabID])
-    guard let tab = workspaceStore.selectedTabStore.selectedTab, tab.id == tabID,
+    guard isLatest(), let tab = workspaceStore.selectedTabStore.selectedTab, tab.id == tabID,
       tab.focusState.selectedPaneContentID == paneID,
       let tree = files.tree.store.model(for: tabID)
     else { return true }
-    return await tree.reveal(path)
+    return await tree.reveal(path, isLatest: isLatest)
   }
 
   /// The click keeps the focus while this graph is shown on the same workspace and tab and no

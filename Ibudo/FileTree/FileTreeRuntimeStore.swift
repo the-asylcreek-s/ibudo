@@ -20,6 +20,7 @@ final class FileTreeRuntimeStore {
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
   @ObservationIgnored var panelMemory = FileTreePanelMemory()
+  @ObservationIgnored var latestRevealID: UUID?
   @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
   /// Polls a remote tree root's changes through its SSH helper, as authorised as a listing of it; nil
   /// where there is no SSH host.

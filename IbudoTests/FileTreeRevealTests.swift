@@ -115,15 +115,17 @@ final class FileTreeRevealTests: XCTestCase {
     XCTAssertNil(model.revealRequest)
   }
 
-  func testTheLatestOfTwoRevealsWins() async throws {
+  func testAnEarlierRevealStopsMidReadForALaterOne() async throws {
     let disk = RevealDisk()
     let model = revealModel(disk)
     await model.loadRoot()
     await disk.hold("/repo/src")
-    let earlier = Task { await model.reveal("/repo/src/deep") }
+    var isLatest = true
+    let earlier = Task { await model.reveal("/repo/src/deep", isLatest: { isLatest }) }
     let held = await disk.waitUntilHeld()
     XCTAssertTrue(held)
 
+    isLatest = false
     _ = await model.reveal("/repo/other")
     await disk.release()
     _ = await earlier.value

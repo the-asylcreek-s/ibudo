@@ -2,20 +2,27 @@ import Foundation
 import IbudoAppShell
 import IbudoCore
 
+extension FileTreeRuntimeStore {
+  /// Call before waiting for the tree: the waits do not end in click order. The result says whether
+  /// this is still the latest reveal.
+  func claimReveal() -> @MainActor () -> Bool {
+    let id = UUID()
+    latestRevealID = id
+    return { [weak self] in self?.latestRevealID == id }
+  }
+}
+
 extension FileTreeRuntimeModel {
   /// Opens the folders down to `path`, selects it and asks the panel to scroll there. False when
   /// `path` is not under this tree's root. A tree with no root shows why itself.
-  func reveal(_ path: String) async -> Bool {
+  func reveal(_ path: String, isLatest: @MainActor () -> Bool = { true }) async -> Bool {
     guard let root = state.rootContext else { return true }
     guard
       let relativePath = try? FileTreePolicy.relativePath(
         rootPath: root.rootPath, absolutePath: path)
     else { return false }
-    let revealID = UUID()
-    latestRevealID = revealID
     var isStale: Bool {
-      latestRevealID != revealID
-        || state.rootContext?.contextGeneration != root.contextGeneration
+      !isLatest() || state.rootContext?.contextGeneration != root.contextGeneration
     }
 
     var directory = root.rootPath
