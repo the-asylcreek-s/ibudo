@@ -86,7 +86,7 @@ public final class LoopbackRelay: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     guard !closed else { throw LoopbackRelayError.closed }
-    if let existing = listeners[target] ?? takeOver(forLocalhost: target) {
+    if let existing = listeners[target] ?? takeOverForward(forLocalhost: target) {
       existing.isForward = false
       // A forward opened for `[::1]` names no URL until someone asks for that address.
       if target.host == "::1" {
@@ -170,13 +170,11 @@ public final class LoopbackRelay: @unchecked Sendable {
   }
 
   /// `localhost` takes over a forward to one address, and from then on reaches whichever address
-  /// answers on the host. It takes `127.0.0.1` even when someone asked for it, to keep the page on
-  /// the port number it expects. An `::1` someone asked for stays. The caller holds `lock`.
-  private func takeOver(forLocalhost target: RelayTarget) -> Listener? {
+  /// answers on the host. An address someone asked for keeps its listener. The caller holds `lock`.
+  private func takeOverForward(forLocalhost target: RelayTarget) -> Listener? {
     guard target.host == "localhost",
       let (exact, listener) = listeners.first(where: {
-        ($0.value.isForward || $0.key.host == "127.0.0.1")
-          && $0.key.sshPaneID == target.sshPaneID && $0.key.port == target.port
+        $0.value.isForward && $0.key.sshPaneID == target.sshPaneID && $0.key.port == target.port
       })
     else { return nil }
     listeners[exact] = nil
