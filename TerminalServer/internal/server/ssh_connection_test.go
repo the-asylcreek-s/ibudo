@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-remote/sshclient"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -231,12 +232,16 @@ func TestSSHOwnerCommandCarriesBundledHelperDigests(t *testing.T) {
 	if len(digests) == 0 {
 		t.Fatal("bundled helper catalog has no digests")
 	}
-	cmd, directory, err := sshprofile.OwnerCommand(sshprofile.Profile{Address: "example.invalid"}, "locator", digests)
+	cmd, directory, err := sshprofile.OwnerCommand(sshprofile.Profile{Address: "example.invalid"}, "locator", digests, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(directory)
 	script := strings.Join(cmd.Args, " ")
+	// Without a start folder the remote command is the session command alone.
+	if !strings.Contains(script, " "+sshprofile.ShellQuote(sshclient.SessionCommand("locator", digests...))+" </dev/tty &") {
+		t.Fatalf("remote command changed: %s", script)
+	}
 	for _, digest := range digests {
 		if !strings.Contains(script, digest) {
 			t.Fatalf("owner command lacks digest %s: %s", digest, script)

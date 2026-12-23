@@ -10,7 +10,7 @@ import IbudoServices
 @MainActor
 struct SSHProfileConnector {
   typealias Sender =
-    @MainActor (WorkspaceTabID, PaneContentID, UUID, UInt64?) async throws -> String
+    @MainActor (WorkspaceTabID, PaneContentID, UUID, UInt64?, String?) async throws -> String
 
   /// Nil when the session stream is not available.
   let sender: @MainActor () -> Sender?
@@ -30,7 +30,7 @@ struct SSHProfileConnector {
 
   /// Returns when the pane is here. A refusal comes back as the action's `unavailable`.
   func connect(
-    profileID: UUID, expectedRevision: UInt64?, context: ActionContextSnapshot
+    profileID: UUID, expectedRevision: UInt64?, cwd: String? = nil, context: ActionContextSnapshot
   ) async -> ActionDispatchResult {
     guard let send = sender() else {
       return Self.unavailable("The session is not available.", code: "session_unavailable")
@@ -41,7 +41,7 @@ struct SSHProfileConnector {
     let mayFocus = focusGuard(target.tabID)
     let paneID: String
     do {
-      paneID = try await send(target.tabID, target.source, profileID, expectedRevision)
+      paneID = try await send(target.tabID, target.source, profileID, expectedRevision, cwd)
     } catch {
       return Self.result(for: error)
     }
@@ -79,10 +79,10 @@ struct SSHProfileConnector {
   /// The sender of a stream's command channel.
   static func sender(for commands: ServerSessionCommands?) -> Sender? {
     guard let commands else { return nil }
-    return { tabID, source, profileID, revision in
+    return { tabID, source, profileID, revision, cwd in
       try await commands.connectSSHProfile(
         tabID: tabID.rawValue, sourcePaneID: source.rawValue, profileID: profileID,
-        expectedRevision: revision)
+        expectedRevision: revision, cwd: cwd)
     }
   }
 

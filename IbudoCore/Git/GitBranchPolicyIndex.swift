@@ -45,6 +45,11 @@ public struct GitBranchPolicyIndex: Sendable {
     remotesByLocalName = remotes
   }
 
+  /// Folders in which local branches are checked out.
+  public var worktreePaths: [String] {
+    localsByRef.values.compactMap(\.checkedOutWorktreePath)
+  }
+
   public func localBranch(fullRefName: String) -> GitBranchEntry? {
     localsByRef[fullRefName]
   }

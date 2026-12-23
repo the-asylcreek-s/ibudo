@@ -11,7 +11,7 @@ struct GitPanelRepositoryPickerModel: Sendable, Equatable {
   var isEnabled: Bool { identity != nil && !candidates.isEmpty && !isRetargeting }
 
   func title(for repository: GitRepositoryID) -> String {
-    repository.root.split(separator: "/").last.map(String.init) ?? repository.root
+    GitRepositoryPath.distinctName(repository.root, among: candidates.map(\.root))
   }
 
   func filteredRepositories(query: String) -> [GitRepositoryID] {

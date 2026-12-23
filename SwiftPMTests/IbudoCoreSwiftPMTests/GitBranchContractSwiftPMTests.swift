@@ -248,7 +248,10 @@ struct GitBranchContractSwiftPMTests {
       repositoryID: repositoryID
     )
     #expect(linkedPolicy.availability == .checkedOutInOtherWorktree(path: "/tmp/linked"))
-    #expect(linkedPolicy.primary == .unavailable)
+    #expect(
+      linkedPolicy.primary
+        == .openWorktree(GitWorktreeTarget(repositoryID: repositoryID, path: "/tmp/linked")))
+    #expect(linkedPolicy.primary.actionID == nil)
     #expect(linkedPolicy.secondaries.isEmpty)
   }
 
@@ -344,7 +347,9 @@ struct GitBranchContractSwiftPMTests {
     #expect(
       otherWorktree.availability == .checkedOutInOtherWorktree(path: "/tmp/linked")
     )
-    #expect(otherWorktree.primary == .unavailable)
+    #expect(
+      otherWorktree.primary
+        == .openWorktree(GitWorktreeTarget(repositoryID: repositoryID, path: "/tmp/linked")))
     #expect(otherWorktree.secondaries.map(\.actionID) == [.openCheckoutRemoteBranchModal])
 
     let conflicting = GitBranchRowPolicy.policy(

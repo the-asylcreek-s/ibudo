@@ -130,13 +130,13 @@ struct GitBranchPickerRow: Identifiable, Sendable, Equatable {
   let primaryRequest: ActionRequest?
   let secondaryRequest: ActionRequest?
   let mutationsEnabled: Bool
+  var worktreePath: String?
 
   var id: String { branch.fullRefName }
   var trailingLabels: [String] { [] }
   var accessibilityLabel: String { "\(title), \(accessibilityKind)" }
   var helpText: String? {
-    guard !isCurrent, let path = branch.checkedOutWorktreePath else { return nil }
-    return "Checked out in another worktree: \(path)"
+    worktreePath.map { "Open a terminal in this worktree: \($0)" }
   }
   var primaryActivation: GitBranchPickerRowPrimaryActivation {
     if isCurrent { return .closePicker }
@@ -146,7 +146,7 @@ struct GitBranchPickerRow: Identifiable, Sendable, Equatable {
 
   private var accessibilityKind: String {
     if isCurrent { return "current branch" }
-    if branch.checkedOutWorktreePath != nil { return "checked out in another worktree" }
+    if worktreePath != nil { return "checked out in another worktree, opens a terminal" }
     return branch.kind == .local ? "local branch" : "remote branch"
   }
 }
@@ -287,7 +287,7 @@ struct GitBranchPickerModel: Sendable, Equatable {
         status: status,
         repositoryID: repositoryID
       )
-      return GitBranchPickerRow(
+      var row = GitBranchPickerRow(
         branch: branch,
         title: branch.remoteQualifiedDisplayName,
         iconName: iconName(branch, status: status),
@@ -296,6 +296,8 @@ struct GitBranchPickerModel: Sendable, Equatable {
         secondaryRequest: mutationsEnabled ? policy.secondaries.first.map(request) : nil,
         mutationsEnabled: mutationsEnabled
       )
+      if case .checkedOutInOtherWorktree(let path) = policy.availability { row.worktreePath = path }
+      return row
     }
   }
 
@@ -345,6 +347,8 @@ struct GitBranchPickerModel: Sendable, Equatable {
           "local_name": .string(target.localName),
         ]
       )
+    case .openWorktree(let target):
+      target.openTerminalRequest
     }
   }
 
@@ -897,9 +901,11 @@ struct GitBranchPicker: View {
     }
   }
 
+  /// Actions that move the keyboard elsewhere, so the popover closes first.
   private func isPresentationAction(_ actionID: ActionID) -> Bool {
     actionID == ActionID(GitBranchActionID.openRenameCurrentBranchModal.rawValue)
       || actionID == ActionID(GitBranchActionID.openCheckoutRemoteBranchModal.rawValue)
+      || actionID == "terminal.new_pane" || actionID == "ssh.connect_profile"
   }
 
   private var retainsUnavailableSession: Bool {

@@ -8,6 +8,7 @@ extension ServerSessionCommands {
     let placement = "sameSlot"
     let profileID: String
     let expectedRevision: UInt64?
+    let cwd: String?
   }
 
   private struct SSHReconnectArguments: Encodable, Sendable {
@@ -26,15 +27,16 @@ extension ServerSessionCommands {
 
   /// Asks the server for an SSH pane for the saved profile in the slot of `sourcePaneID`, and to
   /// start its connection. Returns the new pane's id. `expectedRevision` is the revision the user
-  /// saw; nil means the current one.
+  /// saw; nil means the current one. `cwd` is the remote folder the session starts in.
   public func connectSSHProfile(
-    tabID: String, sourcePaneID: String, profileID: UUID, expectedRevision: UInt64?
+    tabID: String, sourcePaneID: String, profileID: UUID, expectedRevision: UInt64?,
+    cwd: String? = nil
   ) async throws -> String {
     let reply = try await command(
       "ssh.connect_profile",
       arguments: SSHConnectArguments(
         workspaceTabID: tabID, sourcePaneID: sourcePaneID, profileID: profileID.uuidString,
-        expectedRevision: expectedRevision))
+        expectedRevision: expectedRevision, cwd: cwd))
     return try reply.createdPane().paneID
   }
 

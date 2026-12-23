@@ -31,6 +31,18 @@ public enum GitRepositoryPath {
     }
   }
 
+  /// The fewest trailing components of `path` that no other path in `paths` also ends with.
+  public static func distinctName(_ path: String, among paths: [String]) -> String {
+    let components = path.split(separator: "/")
+    guard !components.isEmpty else { return path }
+    let others = paths.map { $0.split(separator: "/") }.filter { $0 != components }
+    let length =
+      (1...components.count).first { length in
+        !others.contains { $0.suffix(length) == components.suffix(length) }
+      } ?? components.count
+    return components.suffix(length).joined(separator: "/")
+  }
+
   public static func lexicalRoot(_ root: String) -> String {
     var components: [Substring] = []
     for component in root.split(separator: "/") {

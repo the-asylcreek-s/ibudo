@@ -75,6 +75,7 @@ type sshConnection struct {
 	snapshot                                      *sshConnectionSnapshot
 	profile                                       sshprofile.Profile
 	directory                                     string
+	startFolder                                   string // where the remote session starts, "" for home
 	cancel                                        context.CancelFunc
 	cwdChannel                                    *sshclient.CWDChannel
 	startHelpers                                  func()
@@ -208,7 +209,7 @@ func (s *server) launchSSHConnection(c *sshConnection, cols, rows int) {
 		return
 	}
 	c.cwdChannel = channel
-	command, directory, err := sshprofile.OwnerCommand(c.profile, channel.Locator(), s.helperDigests)
+	command, directory, err := sshprofile.OwnerCommand(c.profile, channel.Locator(), s.helperDigests, c.startFolder)
 	if err != nil {
 		c.snapshot.State, c.snapshot.Error, c.snapshot.EndedAt = sshFailed, "launch_failed", time.Now().UnixMilli()
 		c.cwdChannel.Clear()

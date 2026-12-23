@@ -60,9 +60,21 @@ func ShellCommand(executable string, arguments []string) string {
 	return strings.Join(words, " ")
 }
 
+// startInFolder makes command start in folder. The login shell that runs it can
+// be sh, bash, zsh or fish. A folder that is gone leaves the session in home,
+// after cd's own error and this sentence.
+func startInFolder(folder, command string) string {
+	if folder == "" {
+		return command
+	}
+	// fish treats a backslash as an escape even inside single quotes.
+	quoted := strings.ReplaceAll(ShellQuote(folder), `\`, `'\\'`)
+	return "cd " + quoted + " || echo " + ShellQuote("That folder no longer exists. If it was a worktree, run git worktree prune.") + "; " + command
+}
+
 // helperDigests let the remote launcher wait for the ibudo.session that the
 // concurrent helper bootstrap installs instead of running an older one.
-func OwnerCommand(profile Profile, locator string, helperDigests []string) (*exec.Cmd, string, error) {
+func OwnerCommand(profile Profile, locator string, helperDigests []string, startFolder string) (*exec.Cmd, string, error) {
 	base, err := Arguments(profile)
 	if err != nil {
 		return nil, "", err
@@ -80,7 +92,7 @@ func OwnerCommand(profile Profile, locator string, helperDigests []string) (*exe
 		os.RemoveAll(directory)
 		return nil, "", errors.New("SSH socket path too long")
 	}
-	cmd := OwnerScript("/usr/bin/ssh", base, directory, sshclient.SessionCommand(locator, helperDigests...))
+	cmd := OwnerScript("/usr/bin/ssh", base, directory, startInFolder(startFolder, sshclient.SessionCommand(locator, helperDigests...)))
 	cmd.Env, cmd.Dir = env, home
 	return cmd, directory, nil
 }

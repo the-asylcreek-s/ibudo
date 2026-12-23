@@ -338,9 +338,10 @@ extension PaneActionHandlers {
       runtime,
       spanName: span,
       additionalAttributes: { _ in direction.map { ["pane.direction": .string($0)] } ?? [:] },
-      operation: { _, target, runtime, context, _ in
+      operation: { request, target, runtime, context, _ in
         startCreatePane(
-          actionID: actionID, placement: placement, target: target, context: context,
+          actionID: actionID, placement: placement, cwd: requestedFolder(request), target: target,
+          context: context,
           store: runtime.store(), creation: runtime.creation,
           claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
       }
@@ -357,7 +358,8 @@ extension PaneActionHandlers {
       let store = runtime.store()
       let target = PaneActionTarget.resolve(request: request, context: context, store: store)
       let result = await createPane(
-        actionID: actionID, placement: placement, target: target, context: context, store: store,
+        actionID: actionID, placement: placement, cwd: requestedFolder(request), target: target,
+        context: context, store: store,
         creation: runtime.creation, claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
       return tracePaneOperation(
         runtimeTraceRecorder: runtime.runtimeTraceRecorder, spanName: span, actionID: request.id,
@@ -365,6 +367,10 @@ extension PaneActionHandlers {
         additionalAttributes: direction.map { ["pane.direction": .string($0)] } ?? [:]
       ) { result }
     }
+  }
+
+  private nonisolated static func requestedFolder(_ request: ActionRequest) -> String? {
+    if case .string(let folder) = request.payload["cwd"] { folder } else { nil }
   }
 
   /// A close is a server command and so always dispatched async; the dispatch sites pick the
