@@ -492,3 +492,121 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     }
   }
 }
+
+/// A watch refresh can start a second load while the first is still reading.
+@MainActor
+final class FilePreviewOverlappingLoadTests: XCTestCase {
+  func testFirstResultIsShownWhileASecondLoadIsInFlightAndThenReplaced() async throws {
+    let gates = LoadGates()
+    let model = try gatedModel(gates)
+    let first = Task { await model.load() }
+    await gates.waitForStarts(1)
+    let second = Task { await model.load() }
+    await gates.waitForStarts(2)
+
+    await gates.release(0, text: "first")
+    let firstApplied = await first.value
+    XCTAssertTrue(firstApplied)
+    XCTAssertTrue(model.hasLoadedContent)
+    XCTAssertEqual(loadedText(model), "first")
+
+    await gates.release(1, text: "second")
+    let secondApplied = await second.value
+    XCTAssertTrue(secondApplied)
+    XCTAssertEqual(loadedText(model), "second")
+  }
+
+  func testAnOlderResultNeverOverwritesANewerOne() async throws {
+    let gates = LoadGates()
+    let model = try gatedModel(gates)
+    let first = Task { await model.load() }
+    await gates.waitForStarts(1)
+    let second = Task { await model.load() }
+    await gates.waitForStarts(2)
+
+    await gates.release(1, text: "after the change")
+    _ = await second.value
+    await gates.release(0, text: "before the change")
+    let olderApplied = await first.value
+
+    XCTAssertFalse(olderApplied)
+    XCTAssertEqual(loadedText(model), "after the change")
+  }
+
+  func testAResultAfterAContextChangeIsDropped() async throws {
+    let gates = LoadGates()
+    let model = try gatedModel(gates)
+    let first = Task { await model.load() }
+    await gates.waitForStarts(1)
+    model.replaceContext(
+      FilePreviewPaneContext(location: try LocalFileLocation(path: "/workspace/other.txt")))
+
+    await gates.release(0, text: "stale")
+    let applied = await first.value
+
+    XCTAssertFalse(applied)
+    XCTAssertEqual(model.state, .idle)
+  }
+
+  /// An overtaken read often fails only because it was overtaken, so the newest load decides.
+  func testAnEarlierLoadThatFailedOrWasInterruptedIsNotShown() async throws {
+    let gates = LoadGates()
+    let model = try gatedModel(gates)
+    let interrupted = Task { await model.load() }
+    await gates.waitForStarts(1)
+    let failed = Task { await model.load() }
+    await gates.waitForStarts(2)
+    let newest = Task { await model.load() }
+    await gates.waitForStarts(3)
+
+    await gates.release(0, resolution: .remoteUnavailable, interrupted: true)
+    _ = await interrupted.value
+    await gates.release(1, resolution: .unreadable)
+    let failureApplied = await failed.value
+    XCTAssertFalse(failureApplied)
+    XCTAssertTrue(model.isLoading)
+
+    await gates.release(2, text: "newest")
+    _ = await newest.value
+    XCTAssertEqual(loadedText(model), "newest")
+  }
+
+  private func gatedModel(_ gates: LoadGates) throws -> FilePreviewRuntimeModel {
+    FilePreviewRuntimeModel(
+      workspaceID: "workspace-1", tabID: "tab-1", paneID: "pane-1",
+      context: FilePreviewPaneContext(
+        location: try LocalFileLocation(path: "/workspace/README.md")),
+      loader: { request in await gates.wait(request) }, traceRecorder: nil)
+  }
+
+  private func loadedText(_ model: FilePreviewRuntimeModel) -> String? {
+    if case .text(let content) = model.content { return content.text }
+    return nil
+  }
+
+  private actor LoadGates {
+    private typealias Waiter = CheckedContinuation<FilePreviewRuntimeLoadResult, Never>
+    private var waiting: [(FilePreviewRuntimeLoadRequest, Waiter)] = []
+
+    func wait(_ request: FilePreviewRuntimeLoadRequest) async -> FilePreviewRuntimeLoadResult {
+      await withCheckedContinuation { waiting.append((request, $0)) }
+    }
+
+    func release(
+      _ index: Int, text: String = "", resolution: FilePreviewResolution = .text(.complete),
+      interrupted: Bool = false
+    ) {
+      let (request, continuation) = waiting[index]
+      var result = FilePreviewRuntimeLoadResult(
+        request: request, resolution: resolution,
+        metadata: FilePreviewPersistedMetadata(displayName: "README.md", detectedType: .text),
+        content: .text(LocalFilePreviewTextContent(text: text, totalByteCount: text.utf8.count)))
+      result.interrupted = interrupted
+      continuation.resume(returning: result)
+    }
+
+    func waitForStarts(_ count: Int) async {
+      while waiting.count < count { await Task.yield() }
+    }
+  }
+}
