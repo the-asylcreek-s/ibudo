@@ -42,6 +42,10 @@ public final class PaneStatusStore: Observable {
 
   private enum Source: CaseIterable { case progress, records, notification, upload }
   private struct WeakOwner { weak var object: AnyObject? }
+  /// True while `release` runs: its owner lost touch with the panes, which says nothing about them.
+  @ObservationIgnored public private(set) var isReleasing = false
+  /// Panes whose records `release` cleared and nobody has written since.
+  @ObservationIgnored private var lostRecords: Set<PaneContentID> = []
   /// Who wrote each source last, so a retired owner clears only what it still holds.
   @ObservationIgnored private var owners: [PaneContentID: [Source: WeakOwner]] = [:]
 
@@ -66,6 +70,11 @@ public final class PaneStatusStore: Observable {
     _ records: [ProgramStatusRecord], for paneID: PaneContentID, owner: AnyObject? = nil
   ) {
     update(paneID, .records, owner: owner) { $0.records = records }
+    // After a lost connection "idle" or no records changes nothing here, but it is news to observers.
+    if lostRecords.remove(paneID) != nil {
+      let status = status(for: paneID)
+      for observer in observers { observer.handler(paneID, status) }
+    }
   }
 
   public func setNotification(
@@ -82,8 +91,11 @@ public final class PaneStatusStore: Observable {
   /// Clears every source `owner` wrote last. A replacement that has since written the same pane
   /// keeps its entry, whichever of the two runs first.
   public func release(owner: AnyObject) {
+    isReleasing = true
+    defer { isReleasing = false }
     for (paneID, held) in owners {
       for source in Source.allCases where held[source]?.object === owner {
+        if source == .records { lostRecords.insert(paneID) }
         update(paneID, source, owner: nil) { sources in
           switch source {
           case .progress: sources.progress = .none
@@ -112,7 +124,8 @@ public final class PaneStatusStore: Observable {
       })
   }
 
-  /// Pushes every merged-status change to `handler` until `owner` goes away. The handler must not
+  /// Pushes every merged-status change to `handler` until `owner` goes away, and the first records
+  /// after a `release` even if they change nothing, so a status can repeat. The handler must not
   /// retain `owner`.
   public func observe(
     _ owner: AnyObject, _ handler: @escaping (PaneContentID, PaneStatus) -> Void

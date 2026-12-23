@@ -13,11 +13,13 @@ extension ImagePasteNotificationService {
 
   /// One banner per pane: a repeat replaces the earlier one. Asks for permission the first time.
   public func notifyPaneStatus(
-    title: String, subtitle: String, body: String, paneID: PaneContentID, sound: Bool
+    title: String, subtitle: String, body: String, paneID: PaneContentID, sound: Bool,
+    isStillWanted: @MainActor () -> Bool
   ) async {
     preparePermission(eventID: nil, record: { _, _ in })
     _ = await permission?.value
-    guard [.authorized, .provisional].contains(await client.authorization()) else { return }
+    guard [.authorized, .provisional].contains(await client.authorization()), isStillWanted()
+    else { return }
     let content = UNMutableNotificationContent()
     content.categoryIdentifier = Self.paneStatusCategory
     content.title = title
@@ -27,7 +29,17 @@ extension ImagePasteNotificationService {
     content.userInfo = [Self.paneStatusPaneIDKey: paneID.rawValue]
     try? await client.add(
       UNNotificationRequest(
-        identifier: "\(Self.paneStatusCategory)-\(paneID.rawValue)", content: content, trigger: nil))
+        identifier: Self.paneStatusIdentifier(paneID), content: content, trigger: nil))
+  }
+
+  nonisolated static func paneStatusIdentifier(_ paneID: PaneContentID) -> String {
+    "\(paneStatusCategory)-\(paneID.rawValue)"
+  }
+
+  /// The pane no longer needs the user, wherever they dealt with it.
+  public static func removePaneStatusNotification(for paneID: PaneContentID) {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(
+      withIdentifiers: [paneStatusIdentifier(paneID)])
   }
 
   public func bindPaneStatusResponseHandler(
@@ -51,14 +63,5 @@ extension ImagePasteNotificationService {
       let id = content.userInfo[paneStatusPaneIDKey] as? String, !id.isEmpty
     else { return nil }
     return PaneStatusNotificationResponse(paneID: PaneContentID(id))
-  }
-
-  /// The user is back, so the banners in Notification Center are stale.
-  static func removeDeliveredPaneStatusNotifications() async {
-    let center = UNUserNotificationCenter.current()
-    let delivered = await center.deliveredNotifications()
-      .filter { $0.request.content.categoryIdentifier == paneStatusCategory }
-      .map(\.request.identifier)
-    center.removeDeliveredNotifications(withIdentifiers: delivered)
   }
 }

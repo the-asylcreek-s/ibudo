@@ -73,6 +73,25 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(graph.paneHasKeyboardFocus("other-terminal", in: "files-tab"))
   }
 
+  func testOnlyPanesOfTheDisplayedServerAndTabAreDisplayed() async throws {
+    let (viewer, graph) = try await makeRuntime(owner: try twoPaneOwner())
+    let localTabs = viewer.workspaceTabStore
+    let localPane = try XCTUnwrap(localTabs.selectedTab?.focusState.selectedPaneContentID)
+    let remotePane = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID)
+    XCTAssertTrue(viewer.isPaneDisplayed(remotePane))
+    XCTAssertFalse(viewer.isPaneDisplayed(localPane))
+
+    viewer.remoteServers.activateLocal()
+    XCTAssertTrue(viewer.isPaneDisplayed(localPane))
+    XCTAssertFalse(viewer.isPaneDisplayed(remotePane))
+
+    guard case .created = localTabs.createTab(select: true) else {
+      return XCTFail("Expected a new local tab")
+    }
+    XCTAssertFalse(viewer.isPaneDisplayed(localPane))
+  }
+
   func testRevealPaneRefusesAPaneThatIsGone() async throws {
     let (viewer, _) = try await makeRuntime(owner: try twoPaneOwner())
 
