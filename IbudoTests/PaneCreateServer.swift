@@ -481,8 +481,8 @@ final class PaneCreateServer {
     let location: FilePreviewLocation
     if let sshPaneID = command.sshPaneID {
       guard
-        let launch = tab.paneContents.first(where: { $0.id.rawValue == sshPaneID })?
-          .sshTerminalContext?.launchIdentity,
+        let launch = store()?.workspaces.flatMap(\.tabStore.tabs).flatMap(\.paneContents)
+          .first(where: { $0.id.rawValue == sshPaneID })?.sshTerminalContext?.launchIdentity,
         let remote = try? RemoteFileLocation(
           sourcePaneContentID: PaneContentID(sshPaneID), launchIdentity: launch,
           rootPath: command.rootPath ?? "", path: command.path, sourceName: sourceName)

@@ -186,6 +186,7 @@ final class FilesRuntimeCoordinator {
       let liveTabIDs = Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
       fileTreeRuntimeStore.panelMemory.forgetTabs(except: liveTabIDs)
       await fileTreeRuntimeStore.reconcileSelectedTab(context: context, liveTabIDs: liveTabIDs)
+      fileTreeRuntimeStore.sshSearch.revalidate()
       await fileSearchRuntimeStore.reconcileSelectedTab(
         context: context,
         fileTreePanelState: (context.workspaceTab?.id).flatMap {
@@ -219,7 +220,8 @@ final class FilesRuntimeCoordinator {
     let treeState =
       fileTreeRuntimeStore.model(for: targetTabID)?.state
       ?? FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
-    let searchSnapshot = fileSearchRuntimeStore.currentRootSnapshot(for: targetTabID).map {
+    let remoteRoot = treeState.rootContext.flatMap { $0.isRemote ? $0 : nil }
+    let localSearchSnapshot = fileSearchRuntimeStore.currentRootSnapshot(for: targetTabID).map {
       FileTreePanelSearchSnapshot(
         identity: FileTreePanelSearchIdentity(
           workspaceID: $0.root.workspaceID,
@@ -235,6 +237,9 @@ final class FilesRuntimeCoordinator {
         isSearching: $0.isSearching
       )
     }
+    let searchSnapshot =
+      remoteRoot.map { fileTreeRuntimeStore.sshSearch.snapshot(for: $0.searchIdentity) }
+      ?? localSearchSnapshot
     var presentation = makeFileTreePanelPresentation(
       treeState: treeState,
       searchSnapshot: searchSnapshot,
@@ -261,6 +266,11 @@ final class FilesRuntimeCoordinator {
     else {
       return
     }
+    if fileTreeRuntimeStore.model(for: selectedTabID)?.state.rootContext?.isRemote == true {
+      fileTreeRuntimeStore.sshSearch.update(query, identity: expectedIdentity)
+      return
+    }
+    fileTreeRuntimeStore.sshSearch.end()
     if !query.normalizedText.isEmpty {
       fileSearchRuntimeStore.requestIndex(tabID: expectedIdentity.workspaceTabID)
     }

@@ -38,16 +38,20 @@ extension ForwardedFilesOwnershipTests {
   /// has moved to `/srv/next`, so only the diff pane names `/repo`.
   func viewerWithFocusedSSHDiff(
     localControlEndpointFactory: LocalControlEndpointFactory? = nil,
-    sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] })
+    sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] }),
+    viewerService: FilesOwnerFixture = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run")),
+    omitting: Set<String> = []
   ) async throws -> (
     FilesOwnerFixture, OwnerPaneService, IbudoRuntime, ForwardedWorkspaceGraph
   ) {
     let (owner, ssh) = try sshGitOwner()
     await ssh.reportFileSearchCWD("/repo")
     let (viewer, graph) = try await makeRuntime(
-      owner: owner,
+      viewer: viewerService, owner: owner,
       methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
-        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods),
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods)
+        .subtracting(omitting),
       localControlEndpointFactory: localControlEndpointFactory,
       sshProfiles: sshProfiles)
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
@@ -80,7 +84,7 @@ extension ForwardedFilesOwnershipTests {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
       filesServices: .localFixture, configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
+      database: StorageTestFixture.migratedDatabase(), pasteboard: pasteboard,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
@@ -454,7 +458,7 @@ extension ForwardedFilesOwnershipTests {
 
   /// The state after `file_preview.refresh` recovered a preview to another SSH pane: the preview
   /// sits in the selected tab, and its source is the SSH pane in another tab.
-  private func recoveredPreviewOwner() throws -> (FilesOwnerFixture, OwnerPaneService) {
+  func recoveredPreviewOwner() throws -> (FilesOwnerFixture, OwnerPaneService) {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
     let resource = OwnerPaneService.persistedResource(owner: identity)
     let profile = try SSHProfile(
@@ -557,6 +561,22 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(helperRequests.contains("fs.read:/repo/notes.txt"))
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.index.open"), "never the owner's disk")
+
+    await searchFiles("other", in: palette, context: graph.actionContext())
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    try await waitForPreview(of: "/repo/other.txt", in: graph)
+  }
+
+  func waitForPreview(
+    of path: String, in graph: ForwardedWorkspaceGraph, file: StaticString = #filePath,
+    line: UInt = #line
+  ) async throws {
+    try await waitForFiles(file: file, line: line) {
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains {
+        $0.filePreviewContext?.location.remote?.path == path
+      } == true
+    }
   }
 
   // MARK: The preview of a picked result holds the keyboard on the Mac that picked it

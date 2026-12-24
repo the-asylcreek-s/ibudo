@@ -122,6 +122,9 @@ public struct FileTreePanelModel: Equatable, Sendable {
 
   public var viewerPathActionsAvailable: Bool { allowsViewerPaths && !isRemote }
 
+  /// A remote tree with no root keeps its message and retry on screen instead.
+  public var showsSearchField: Bool { allowsSearch && !(isRemote && state.rootContext == nil) }
+
   public var hasNvimOpenActions: Bool { nvimOpenPayload != nil }
 
   public var selectedEntryID: FileTreeEntryID? {
@@ -239,8 +242,9 @@ public struct FileTreePanelModel: Equatable, Sendable {
   }
 
   public func openPreviewRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
+    // `file_preview.open` reads this Mac's disk, so an SSH result opens through the tree.
     boundRequest(
-      id: "file_preview.open",
+      id: state.rootContext?.isRemote == true ? "file_tree.open_preview" : "file_preview.open",
       payload: [
         "path": .string(row.absolutePath),
         "root_path": .string(row.rootPath),
@@ -534,7 +538,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     case .noSelectedRoot:
       "No local Files root is selected."
     case .remoteUnavailable:
-      "Remote file search is not available yet."
+      "The SSH folder can't be reached. Refresh, or reconnect the SSH pane."
     case .invalidPath:
       "The terminal path is not a valid local folder."
     case .missing:

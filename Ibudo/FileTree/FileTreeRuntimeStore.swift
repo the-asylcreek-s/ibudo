@@ -20,6 +20,8 @@ final class FileTreeRuntimeStore {
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
   @ObservationIgnored var panelMemory = FileTreePanelMemory()
+  /// The panel's search of an SSH root.
+  let sshSearch = SSHPanelSearch()
   @ObservationIgnored var latestRevealID: UUID?
   @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
   /// Polls a remote tree root's changes through its SSH helper, as authorised as a listing of it; nil
@@ -591,15 +593,17 @@ final class FileTreeRuntimeStore {
       guard case .loaded(let listing, _) = state else { return nil }
       return listing.entries.first { SSHRemoteFilesRequest.pathsEqual($0.absolutePath, path) }
     }.first
+    // A search result can sit in a folder the tree never listed.
+    let kind = entry?.kind ?? sshSearch.resultKind(path: path, root: rootContext)
     let isRoot = SSHRemoteFilesRequest.pathsEqual(path, rootContext.rootPath)
-    guard isRoot || entry != nil else {
+    guard isRoot || kind != nil else {
       return .failure(.unavailable(unavailableRuntimeState()))
     }
     return .success(
       ValidatedTarget(
         model: model, rootPath: rootContext.rootPath, path: path,
         entryID: entry?.id ?? FileTreeEntryID(""),
-        isDirectory: isRoot || entry?.kind == .directory, isSymlink: entry?.kind == .symlink))
+        isDirectory: isRoot || kind == .directory, isSymlink: kind == .symlink))
   }
 
   private func resolvedTargetPath(
@@ -805,14 +809,18 @@ final class FileTreeRuntimeStore {
       guard let pane = remoteSourceContext(preview.sourcePaneContentID) else {
         return .unavailable(.remoteUnavailable)
       }
-      return sshResolution(pane, preview: preview)
+      return sshResolution(
+        pane, preview: preview, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
     }
     switch selected.kind {
     case .terminal, .sshTerminal:
       guard let pane = context.lastTerminalLikePane, pane.id == selected.id,
         let resolved = pane.resolvedTerminalContext
       else { return .unavailable(.noTerminalContext) }
-      if resolved.paneKind == .sshTerminal { return sshResolution(pane, preview: nil) }
+      if resolved.paneKind == .sshTerminal {
+        return sshResolution(
+          pane, preview: nil, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
+      }
       guard resolved.remoteCWD == nil else { return .unavailable(.remoteUnavailable) }
       guard let localCWD = resolved.localCWD else { return .unavailable(.noTerminalContext) }
       return .target(
@@ -837,7 +845,8 @@ final class FileTreeRuntimeStore {
         guard let pane = remoteSourceContext(location.sourcePaneContentID) else {
           return .unavailable(.remoteUnavailable)
         }
-        return sshResolution(pane, preview: location)
+        return sshResolution(
+          pane, preview: location, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
       case .remotePreview:
         return .unavailable(.remoteUnavailable)
       case .terminal, .sshTerminal, .none:
@@ -848,14 +857,17 @@ final class FileTreeRuntimeStore {
     }
   }
 
-  private func sshResolution(_ pane: TerminalLikeActionContext, preview: RemoteFileLocation?)
-    -> Resolution
-  {
+  /// The tree belongs to the tab that shows it: a preview's SSH pane may be in another one.
+  private func sshResolution(
+    _ pane: TerminalLikeActionContext, preview: RemoteFileLocation?, workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID
+  ) -> Resolution {
     guard let resolved = pane.resolvedTerminalContext, resolved.paneKind == .sshTerminal,
       let launch = remoteLaunchIdentity(pane.id),
       preview == nil || preview?.launchIdentity == launch,
       let target = FileTreeRuntimeTarget.ssh(
-        resolved, launchIdentity: launch, sourcePaneIndex: pane.sourcePaneIndex, preview: preview)
+        resolved, workspaceID: workspaceID, workspaceTabID: workspaceTabID, launchIdentity: launch,
+        sourcePaneIndex: pane.sourcePaneIndex, preview: preview)
     else { return .unavailable(.remoteUnavailable) }
     return .target(target)
   }

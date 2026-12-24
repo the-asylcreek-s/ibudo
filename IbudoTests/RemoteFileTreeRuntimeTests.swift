@@ -302,6 +302,41 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertNil(store.model(for: "tab")?.state.rootContext)
   }
 
+  /// A preview recovered to an SSH pane in another tab lists and acts on that pane's folder in the
+  /// tab that shows the preview.
+  func testAPreviewWhoseSSHPaneIsInAnotherTabKeepsItsTreeInItsOwnTab() async throws {
+    let source = actionContext()
+    let launch = SSHPaneLaunchIdentity.testProfile(address: "example.invalid")
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "source", launchIdentity: launch, rootPath: "/remote-only",
+      path: "/remote-only/readme.txt")
+    var context = source
+    context.workspaceTab = .init(id: "preview-tab", index: 1, title: "Preview")
+    context.selectedPane = .init(id: "preview", index: 0, kind: .filePreview, title: "Preview")
+    context.lastTerminalLikePane = nil
+    let store = FileTreeRuntimeStore(loader: { _ in fatalError("Local loader") }, traceRecorder: nil)
+    store.configureRemote(
+      loader: { target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
+          .list([.init(name: "readme.txt", kind: .file, size: 4)])
+        }
+      }, launchIdentity: { _ in launch },
+      previewLocation: { $0 == "preview" ? location : nil },
+      sourceContext: { $0 == "source" ? source.lastTerminalLikePane : nil })
+
+    await store.reconcileSelectedTab(context: context, liveTabIDs: ["tab", "preview-tab"])
+
+    let state = try XCTUnwrap(store.model(for: "preview-tab")?.state)
+    XCTAssertEqual(state.rootContext?.workspaceTabID, "preview-tab")
+    XCTAssertEqual(
+      FileTreePanelModel(state: state).visibleRows.map(\.entry.name), ["readme.txt"])
+    let refresh = store.refresh(
+      FileTreeActionTarget(
+        actionID: "file_tree.refresh", rootPath: "/remote-only",
+        remoteRootID: state.rootContext?.remoteRootID), context: context)
+    XCTAssertEqual(refresh, .succeeded)
+  }
+
   // MARK: Link rows
 
   @MainActor
