@@ -96,12 +96,10 @@ final class ForwardedFilesTree {
       ).map { .target($0) } ?? .unavailable(.noTerminalContext)
     case .sshTerminal:
       return sshTarget(
-        graph: graph, tab: tab, selected: selected, preview: nil, workspaceID: workspaceID,
-        tabID: tabID)
+        graph: graph, selected: selected, preview: nil, workspaceID: workspaceID, tabID: tabID)
     case .remotePreview(let preview):
       return sshTarget(
-        graph: graph, tab: tab, selected: selected, preview: preview, workspaceID: workspaceID,
-        tabID: tabID)
+        graph: graph, selected: selected, preview: preview, workspaceID: workspaceID, tabID: tabID)
     case .local(let path, let title, let index):
       return .target(
         FileTreeRuntimeTarget(
@@ -109,8 +107,7 @@ final class ForwardedFilesTree {
           sourcePaneTitle: title, sourcePaneIndex: index, rootPath: path))
     case .remoteDiff(let diffRoot):
       return sshTarget(
-        graph: graph, tab: tab, selected: selected, preview: diffRoot, workspaceID: workspaceID,
-        tabID: tabID)
+        graph: graph, selected: selected, preview: diffRoot, workspaceID: workspaceID, tabID: tabID)
     case .none:
       return .unavailable(.noFolder)
     }
@@ -144,11 +141,11 @@ final class ForwardedFilesTree {
   }
 
   private static func sshTarget(
-    graph: ForwardedWorkspaceGraph, tab: WorkspaceTabRecord, selected: PaneContentRecord,
-    preview: RemoteFileLocation?, workspaceID: WorkspaceID, tabID: WorkspaceTabID
+    graph: ForwardedWorkspaceGraph, selected: PaneContentRecord, preview: RemoteFileLocation?,
+    workspaceID: WorkspaceID, tabID: WorkspaceTabID
   ) -> RootResolution {
     let sourceID = preview?.sourcePaneContentID ?? selected.id
-    let source = tab.paneContents.first { $0.id == sourceID }
+    let source = graph.files.sshSource(sourceID)?.pane
     guard let launch = source?.sshTerminalContext?.launchIdentity else {
       return .unavailable(.remoteUnavailable)
     }

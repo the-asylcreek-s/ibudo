@@ -138,6 +138,26 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(opens, ["open:/repo"])
   }
 
+  func testViewerPanelWorksForAPreviewWhoseSourceIsInAnotherTab() async throws {
+    let (owner, ssh) = try recoveredPreviewOwner()
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods.union(Self.fileMethods))
+    try await waitForFiles {
+      guard case .text = graph.files.previews.model(for: "ssh-preview")?.content else {
+        return false
+      }
+      return true
+    }
+    try await showFiles(viewer, graph)
+    try await search("other", in: viewer, finds: ["/repo/other.txt"])
+
+    try openFirstResult("other", in: viewer, graph)
+
+    try await waitForPreview(of: "/repo/other.txt", in: graph)
+  }
+
   func testViewerPanelPreviewsTheTargetOfASymlinkHit() async throws {
     let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
     await ssh.setIndexedFiles(["sub/link.txt"], kinds: ["sub/link.txt": "symlink"])
