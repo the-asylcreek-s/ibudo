@@ -9,8 +9,12 @@ import XCTest
 final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
   func testGestureFailureUsesSafeCopyAndCoalescesRepeats() {
     var instant = ContinuousClock.now
+    var titles: [String] = []
     var messages: [String] = []
-    let presenter = GestureFailurePresenter(now: { instant }) { messages.append($0) }
+    let presenter = GestureFailurePresenter(now: { instant }) { title, message in
+      titles.append(title)
+      messages.append(message)
+    }
     GestureFailurePresenter.$override.withValue(presenter) {
       let refusal = ServerServiceError.remote(code: "timeout", message: "/private/secret")
       GestureFailurePresenter.report(TerminalLinkOpener.reason(refusal))
@@ -21,17 +25,19 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       instant += .seconds(3)
       GestureFailurePresenter.report("timeout")
     }
+    XCTAssertEqual(
+      titles, ["Action not confirmed", "Action failed", "Action failed", "Action not confirmed"])
     XCTAssertEqual(messages, [
-      "The server did not confirm the action in time.",
+      "The server did not confirm the action in time. It may still finish.",
       "The workspace connection is unavailable.",
       "The action could not be completed.",
-      "The server did not confirm the action in time.",
+      "The server did not confirm the action in time. It may still finish.",
     ])
   }
 
   func testLocalPreconditionFromADispatchStaysSilent() {
     var messages: [String] = []
-    let presenter = GestureFailurePresenter { messages.append($0) }
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
     GestureFailurePresenter.$override.withValue(presenter) {
       for code in ["pane_adjacent_target_missing", "session_unavailable", "internal_error"] {
         GestureFailurePresenter.reportDispatch(
@@ -58,7 +64,7 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       // Count every delivery attempt, including repeats a production presenter would coalesce.
       instant += .seconds(3)
       return instant
-    }) { messages.append($0) }
+    }) { _, message in messages.append(message) }
     try await GestureFailurePresenter.$override.withValue(presenter) {
       harness.writer.sessionCommands = nil
       let unsent = RuntimeLaunchBootstrap.dispatchWithTrace(
@@ -102,7 +108,7 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
         "The workspace connection is unavailable.",
         "The folder or file location is unavailable.",
         "The diff could not be opened.",
-        "The server replied, but the new item did not appear.",
+        "The new item has not appeared yet. It may still arrive.",
       ])
     }
     try await harness.stop()
@@ -116,7 +122,7 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
     let refusal = ActionDispatchResult.unavailable(
       ActionUnavailable(reason: "/private/path", diagnosticCode: "timeout"))
     var messages: [String] = []
-    let presenter = GestureFailurePresenter { messages.append($0) }
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
     try await GestureFailurePresenter.$override.withValue(presenter) {
       let exclusions: [(String, ActionID)] = [
         ("command_palette", "workspace_tab.create"), ("local_control", "workspace_tab.create"),

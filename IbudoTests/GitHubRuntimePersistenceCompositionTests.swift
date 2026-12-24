@@ -31,8 +31,8 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
 
   func testMetadataPartialSuccessUsesOneMessage() throws {
     for (message, expected) in [
-      ("The pull request was created, but some metadata could not be applied.",
-       "The pull request was created, but some metadata could not be applied."),
+      ("The pull request was created, but some of its details could not be confirmed. Check it on GitHub.",
+       "The pull request was created, but some of its details could not be confirmed. Check it on GitHub."),
       ("", "The pull request was created, but GitHub did not apply all metadata."),
     ] {
       let result = GitHubProductionWorkflowCoordinator.createDispatchResult(

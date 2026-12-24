@@ -34,13 +34,17 @@ extension ForwardedWorkspaceGraph {
       if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
       return operation()
     }
+    // A finished action keeps its own result even if the link dropped since.
+    guard case .requiresConfirmation = result else {
+      didDispatch(request, result: result)
+      return result
+    }
     if (request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")),
       gitAtDispatch !== git
     {
       return .unavailable(Self.gitUnavailable)
     }
     if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
-    didDispatch(request, result: result)
     return result
   }
 

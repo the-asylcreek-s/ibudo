@@ -31,7 +31,7 @@ final class ComposerCommentObserver {
     service: ServerComposerService, workspaceStore: WorkspaceStore,
     removalQueue: ComposerCommentRemovalQueue? = nil,
     didChange: @escaping @MainActor () -> Void,
-    report: @escaping @MainActor (String) -> Void = ComposerActionHandlers.presentSendFailure
+    report: @escaping @MainActor (String) -> Void = ComposerActionHandlers.presentCommentRemovalFailure
   ) {
     self.service = service
     self.workspaceStore = workspaceStore

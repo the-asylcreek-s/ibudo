@@ -30,6 +30,7 @@ extension ForwardedFilesOwnershipTests {
 
     var notices: [String] = []
     graph.notifyComposerFailure = { notices.append($0) }
+    graph.notifyCommentRemovalFailure = { notices.append($0) }
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
     let terminalID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
     let ownerStore = try composerStore(rows)
@@ -268,6 +269,7 @@ extension ForwardedFilesOwnershipTests {
       owner: owner, methods: ServerComposerService.methods, remoteAdapter: adapter,
       usesSystemPasteboard: true)
     graph.notifyComposerFailure = { _ in }
+    graph.notifyCommentRemovalFailure = { _ in }
     adapter.confirmProgrammaticPaste = { _ in true }
     let store = graph.workspaceStore.selectedTabStore
     let tabID = store.selectedTabID
@@ -328,6 +330,7 @@ extension ForwardedFilesOwnershipTests {
     let (viewer, graph) = try await makeRuntime(
       owner: owner, methods: ServerComposerService.methods)
     graph.notifyComposerFailure = { _ in }
+    graph.notifyCommentRemovalFailure = { _ in }
     let store = graph.workspaceStore.selectedTabStore
     let tabID = store.selectedTabID
     store.updateComposerDraftBody("unsent", for: tabID)
@@ -438,6 +441,7 @@ extension ForwardedFilesOwnershipTests {
       owner: owner, methods: ServerComposerService.methods, remoteAdapter: adapter)
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
     graph.notifyComposerFailure = { _ in }
+    graph.notifyCommentRemovalFailure = { _ in }
     let paneID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
     let comment = try composerComment(id: "shared", text: "Owner comment")
     try await SharedComposerComments(service: composerService(owner)).add(comment, tabID: tabID)

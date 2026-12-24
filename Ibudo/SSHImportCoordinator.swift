@@ -151,7 +151,11 @@ final class SSHImportCoordinator {
       case .failure(.outcomeLost):
         headlessPreview = nil
         refreshProfiles()
-        return Self.importUnavailable()
+        return Self.importUnavailable(
+          "The import could not be confirmed. Check your SSH profiles before importing again.")
+      case .failure(.unconfirmed):
+        return Self.importUnavailable(
+          "The import is unconfirmed. Run it again with the same preview token to check its original result.")
       case .failure:
         return Self.importUnavailable()
       case .cancelled:
@@ -168,9 +172,11 @@ final class SSHImportCoordinator {
     ])
   }
 
-  private static func importUnavailable() -> ActionDispatchResult {
+  private static func importUnavailable(
+    _ reason: String = "OpenSSH import could not be completed."
+  ) -> ActionDispatchResult {
     .unavailable(ActionUnavailable(
-      reason: "OpenSSH import could not be completed.", diagnosticCode: "ssh_import_unavailable"))
+      reason: reason, diagnosticCode: "ssh_import_unavailable"))
   }
 
   private static func apply(

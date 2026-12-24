@@ -81,7 +81,7 @@ final class SharedPaneFieldCommandTests: XCTestCase {
       // Count every report, including repeats a production presenter would coalesce.
       instant += .seconds(3)
       return instant
-    }) { messages.append($0) }
+    }) { _, message in messages.append(message) }
     try await GestureFailurePresenter.$override.withValue(presenter) {
       let sender = SharedPaneFieldSender { commands }
       XCTAssertTrue(sender.setDiffSource(.uncommitted, for: "pane-a", isUserGesture: true))

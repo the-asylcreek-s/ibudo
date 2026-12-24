@@ -363,7 +363,49 @@ func nullableCursor(value string) any {
 
 const MutationInputLimit = 1024 * 1024
 
-func (c *MutationCheckout) mutate(ctx context.Context, method, path string, input any, output any) (ok bool, refusal string) {
+// MutationRefusal is set only when GitHub certainly did not apply the mutation.
+type MutationRefusal struct {
+	Code string
+	// Message is GitHub's own reason, when it gave one.
+	Message string
+}
+
+const maxRefusalMessageBytes = 2048
+
+// refusalMessage reads the reason from a REST or GraphQL error body.
+func refusalMessage(body []byte) string {
+	var reply struct {
+		Message string
+		Errors  []json.RawMessage
+	}
+	if json.Unmarshal(body, &reply) != nil {
+		return ""
+	}
+	var reasons []string
+	for _, raw := range reply.Errors {
+		var detail struct{ Message string }
+		if json.Unmarshal(raw, &detail) != nil {
+			_ = json.Unmarshal(raw, &detail.Message)
+		}
+		if detail.Message != "" {
+			reasons = append(reasons, detail.Message)
+		}
+	}
+	if len(reasons) == 0 {
+		reasons = []string{reply.Message}
+	}
+	return joinRefusalReasons(reasons)
+}
+
+func joinRefusalReasons(reasons []string) string {
+	message := strings.Join(reasons, " ")
+	if len(message) > maxRefusalMessageBytes {
+		message = strings.ToValidUTF8(message[:maxRefusalMessageBytes], "")
+	}
+	return message
+}
+
+func (c *MutationCheckout) mutate(ctx context.Context, method, path string, input any, output any) (ok bool, refusal MutationRefusal) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var body []byte
@@ -371,7 +413,7 @@ func (c *MutationCheckout) mutate(ctx context.Context, method, path string, inpu
 		var err error
 		body, err = json.Marshal(input)
 		if err != nil || len(body) > MutationInputLimit {
-			return false, "invalidRequest"
+			return false, MutationRefusal{Code: "invalidRequest"}
 		}
 	}
 	request := remotegit.Request{Host: c.Base.Host, Path: path, HTTPMethod: method,
@@ -386,16 +428,16 @@ func (c *MutationCheckout) mutate(ctx context.Context, method, path string, inpu
 		return err
 	})
 	if result.Outcome == "notDispatched" {
-		return false, readFailure(ctx, result.Failure)
+		return false, MutationRefusal{Code: readFailure(ctx, result.Failure)}
 	}
 	switch result.StatusCode {
 	case 400, 401, 403, 404, 405, 409, 412, 413, 415, 422, 429:
-		return false, "github_rejected"
+		return false, MutationRefusal{Code: "github_rejected", Message: refusalMessage(response.Bytes())}
 	}
 	if result.Failure != "" || result.StatusCode < 200 || result.StatusCode >= 300 {
-		return false, ""
+		return false, MutationRefusal{}
 	}
-	return output == nil || json.Unmarshal(response.Bytes(), output) == nil, ""
+	return output == nil || json.Unmarshal(response.Bytes(), output) == nil, MutationRefusal{}
 }
 
 func (c *MutationCheckout) createPayload(base, head, headRepository, title, body string, draft bool) map[string]any {
@@ -415,17 +457,17 @@ func (c *MutationCheckout) CreateInputFits(base, head, headRepository, title, bo
 	return len(payload) <= MutationInputLimit
 }
 
-func (c *MutationCheckout) Create(ctx context.Context, base, head, headRepository, title, body string, draft bool) (int, string) {
+func (c *MutationCheckout) Create(ctx context.Context, base, head, headRepository, title, body string, draft bool) (int, MutationRefusal) {
 	input := c.createPayload(base, head, headRepository, title, body, draft)
 	var pr struct{ Number int }
 	ok, refusal := c.mutate(ctx, "POST", "repos/"+c.Base.NameWithOwner+"/pulls", input, &pr)
 	if !ok {
 		return 0, refusal
 	}
-	return pr.Number, ""
+	return pr.Number, MutationRefusal{}
 }
 
-func (c *MutationCheckout) Close(ctx context.Context, number int) (bool, string) {
+func (c *MutationCheckout) Close(ctx context.Context, number int) (bool, MutationRefusal) {
 	var pr struct {
 		Number int
 		State  string
@@ -435,7 +477,7 @@ func (c *MutationCheckout) Close(ctx context.Context, number int) (bool, string)
 	return ok && pr.Number == number && pr.State == "closed", refusal
 }
 
-func (c *MutationCheckout) Merge(ctx context.Context, id, oid, method string, deferred bool) (MutationPR, string) {
+func (c *MutationCheckout) Merge(ctx context.Context, id, oid, method string, deferred bool) (MutationPR, MutationRefusal) {
 	operation, inputType := "mergePullRequest", "MergePullRequestInput"
 	fields := "id state merged headRefOid headRefName headRepository { nameWithOwner } baseRefName"
 	if deferred {
@@ -448,14 +490,29 @@ func (c *MutationCheckout) Merge(ctx context.Context, id, oid, method string, de
 			"pullRequestId": id, "expectedHeadOid": oid, "mergeMethod": strings.ToUpper(method),
 		}},
 	}
+	type graphQLError struct{ Type, Message string }
 	var response struct {
-		Data   map[string]struct{ PullRequest MutationPR }
-		Errors []json.RawMessage
+		Data   map[string]*struct{ PullRequest MutationPR }
+		Errors []graphQLError
 	}
 	ok, refusal := c.mutate(ctx, "POST", "graphql", body, &response)
-	pr := response.Data[operation].PullRequest
+	payload := response.Data[operation]
+	if ok && payload == nil && len(response.Errors) != 0 && !slices.ContainsFunc(response.Errors, func(e graphQLError) bool {
+		return e.Type != "UNPROCESSABLE" && e.Type != "FORBIDDEN" && e.Type != "NOT_FOUND"
+	}) {
+		// GitHub answers a refused merge with HTTP 200. Any other error leaves the outcome unknown.
+		reasons := make([]string, len(response.Errors))
+		for index, e := range response.Errors {
+			reasons[index] = e.Message
+		}
+		return MutationPR{}, MutationRefusal{Code: "github_rejected", Message: joinRefusalReasons(reasons)}
+	}
+	if payload == nil {
+		return MutationPR{}, refusal
+	}
+	pr := payload.PullRequest
 	if !ok || len(response.Errors) != 0 || pr.ID != id {
 		return MutationPR{}, refusal
 	}
-	return pr, ""
+	return pr, MutationRefusal{}
 }

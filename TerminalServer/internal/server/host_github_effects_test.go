@@ -59,7 +59,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 						t.Error("create payload differs from typed form")
 					}
 					if reject {
-						return fixtureHTTP(422, `{"message":"sensitive-upstream-error"}`)
+						return fixtureHTTP(422, `{"message":"Validation Failed","errors":[{"code":"custom","message":"No commits between main and topic"}]}`)
 					}
 					return fixtureHTTP(201, `{"number":7}`)
 				case r.Method == "GET" && r.URL.Path == "/user":
@@ -98,7 +98,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 				t.Fatalf("publish/create result: %+v %+v, creates=%d", done, done.Result, creates.Load())
 			}
 			if reject {
-				if done.Result.Outcome != "not_applied" || issues.Load()+reviews.Load() != 0 {
+				if done.Result.Outcome != "not_applied" || done.Result.Message != "No commits between main and topic" || issues.Load()+reviews.Load() != 0 {
 					t.Fatalf("pushed but not created: %+v", done.Result)
 				}
 			} else if done.Result.Outcome != "applied" || !done.Result.MetadataIncomplete || issues.Load() != 1 || reviews.Load() != 1 {
@@ -122,7 +122,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
@@ -211,6 +211,9 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					}
 					close(started)
 					<-release
+					if mode == "refused_merge" {
+						return fixtureHTTP(200, `{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE","path":["mergePullRequest"],"message":"Pull Request is not mergeable"}]}`)
+					}
 					merged.Store(!deferred)
 					queued.Store(deferred)
 					if mode == "moved_remote_head" {
@@ -389,6 +392,11 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				}
 				if deletionTargets.Load() != 0 || remoteHeadReads.Load() != 0 {
 					t.Fatalf("remote reads: metadata=%d tip=%d, want 0, 0", deletionTargets.Load(), remoteHeadReads.Load())
+				}
+			case "refused_merge":
+				pending, err := github.Unfinished(context.Background(), h.storage, "github.com", "fixture/project")
+				if done.Result.Outcome != "not_applied" || done.Result.Message != "Pull Request is not mergeable" || deletes.Load() != 0 || err != nil || len(pending) != 0 {
+					t.Fatalf("refused merge: %+v, pending=%+v %v", done.Result, pending, err)
 				}
 			case "deferred":
 				if done.Result == nil || done.Result.Outcome != "queued" || deletes.Load() != 0 || done.CleanupCompleted != 0 {

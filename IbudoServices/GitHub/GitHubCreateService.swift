@@ -31,6 +31,8 @@ public enum GitHubCreateExecutionFailure: Equatable, Sendable {
   case metadataUpdateFailed(String)
   case persistenceFailed
   case ownerMetadataIncomplete(String?)
+  /// GitHub's own reason for refusing.
+  case ownerRefused(String)
   case ownerUpgradeRequired
   case ownerOperationExcluded
 }
@@ -192,7 +194,7 @@ public final class GitHubCreateService: @unchecked Sendable {
       }
       let rejection =
         creation.created && !creation.metadataComplete
-        ? "The pull request was created, but some metadata could not be applied."
+        ? "The pull request was created, but some of its details could not be confirmed. Check it on GitHub."
         : (creation.response.succeeded ? nil : "GitHub could not confirm pull request creation.")
       let outcome: GitHubMutationOutcome
       do {
@@ -272,7 +274,9 @@ public final class GitHubCreateService: @unchecked Sendable {
           pushSucceeded: status.published, formDisposition: .clear)
       }
       if status.published, !Task.isCancelled { await refreshLocalTruth(authorization) }
-      return .init(outcome: outcome, pushSucceeded: status.published)
+      return .init(
+        outcome: outcome, failure: status.gitHubRefusal.map { .ownerRefused($0) },
+        pushSucceeded: status.published)
     } catch ServerGitHubService.Failure.upgradeRequired {
       return .init(failure: .ownerUpgradeRequired)
     } catch GitHubOwnerMutationWorkflow.Failure.staleContext {

@@ -891,7 +891,7 @@ final class GitHubWorkflowCoordinator {
     }
     finishActivity(
       operationID: operationID, actionID: actionID, outcome: result.outcome,
-      diagnosticCode: result.diagnosticCode)
+      diagnosticCode: result.diagnosticCode, message: result.activityMessage)
     if actionID == "github.checkout_pull_request" { await reprojectMatchingTargets(for: targetID) }
     return result
   }

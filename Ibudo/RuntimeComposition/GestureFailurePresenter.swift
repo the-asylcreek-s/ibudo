@@ -5,9 +5,9 @@ import IbudoCore
 
 @MainActor
 final class GestureFailurePresenter {
-  private static let shared = GestureFailurePresenter { message in
+  private static let shared = GestureFailurePresenter { title, message in
     guard !LocalTerminalServer.isRunningUnderXCTest else { return }
-    Task { await ImagePasteNotificationService.shared.notifyGestureFailure(message: message) }
+    Task { await ImagePasteNotificationService.shared.notifyGestureFailure(title: title, message: message) }
   }
 
   @TaskLocal static var override: GestureFailurePresenter?
@@ -28,12 +28,12 @@ final class GestureFailurePresenter {
   ]
 
   private let now: () -> ContinuousClock.Instant
-  private let deliver: @MainActor (String) -> Void
+  private let deliver: @MainActor (_ title: String, _ message: String) -> Void
   private var shown: [String: ContinuousClock.Instant] = [:]
 
   init(
     now: @escaping () -> ContinuousClock.Instant = { .now },
-    deliver: @escaping @MainActor (String) -> Void
+    deliver: @escaping @MainActor (_ title: String, _ message: String) -> Void
   ) {
     self.now = now
     self.deliver = deliver
@@ -79,15 +79,18 @@ final class GestureFailurePresenter {
     guard !isSuppressed, !Task.isCancelled else { return }
     switch code {
     case "cancelled", "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
-    default: (override ?? shared).show(sentence)
+    // The server may still have done these, so they are not called failures.
+    case "timeout", "disconnected", "stale_identity", "pane_not_arrived", "tab_not_arrived":
+      (override ?? shared).show(sentence, title: "Action not confirmed")
+    default: (override ?? shared).show(sentence, title: "Action failed")
     }
   }
 
-  private func show(_ message: String) {
+  private func show(_ message: String, title: String) {
     let instant = now()
     if let previous = shown[message], instant - previous < .seconds(3) { return }
     shown[message] = instant
-    deliver(message)
+    deliver(title, message)
   }
 
   private static func sentence(for code: String) -> String? {
@@ -95,9 +98,9 @@ final class GestureFailurePresenter {
     case "session_unavailable", "disconnected", "remote_workspace_offline":
       "The workspace connection is unavailable."
     case "timeout":
-      "The server did not confirm the action in time."
+      "The server did not confirm the action in time. It may still finish."
     case "pane_not_arrived", "tab_not_arrived":
-      "The server replied, but the new item did not appear."
+      "The new item has not appeared yet. It may still arrive."
     case "pane_not_found", "source_pane_not_found", "source_pane_not_in_tab", "tab_not_found",
       "workspace_not_found", "window_not_found", "slot_not_found", "branch_not_found":
       "The item you acted on is no longer available."
