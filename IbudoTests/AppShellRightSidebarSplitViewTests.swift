@@ -134,6 +134,14 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
     XCTAssertEqual(sidebar.width, 500, accuracy: 1)
   }
 
+  func testTheWidthReturnsWhenTheNewMaximumArrivesBeforeTheNewFrame() {
+    let sidebar = SidebarFixture()
+    sidebar.configure(ideal: 580)
+    sidebar.resizeWindow(to: 500)
+    sidebar.resizeWindow(to: 1000, maximumFirst: true)
+    XCTAssertEqual(sidebar.width, 580, accuracy: 1)
+  }
+
   func testConfiguredWidthIsClampedToTheWindowMaximum() {
     let sidebar = SidebarFixture()
     sidebar.configure(ideal: 1200)
@@ -158,15 +166,24 @@ private final class SidebarFixture {
   var width: CGFloat { container.sidebarHost.frame.width }
 
   func configure(ideal: CGFloat, isPresented: Bool = true) {
-    container.configure(
-      leading: .clear, sidebar: .clear,
-      minimumSidebarWidth: 320, idealSidebarWidth: ideal,
-      maximumSidebarWidth: max(320, container.frame.width * 0.6),
-      isSidebarPresented: isPresented)
+    configureWithoutLayout(
+      ideal: ideal, isPresented: isPresented, windowWidth: container.frame.width)
     container.layoutSubtreeIfNeeded()
   }
 
-  func resizeWindow(to width: CGFloat) {
+  private func configureWithoutLayout(ideal: CGFloat, isPresented: Bool, windowWidth: CGFloat) {
+    container.configure(
+      leading: .clear, sidebar: .clear,
+      minimumSidebarWidth: 320, idealSidebarWidth: ideal,
+      maximumSidebarWidth: max(320, windowWidth * 0.6),
+      isSidebarPresented: isPresented)
+  }
+
+  func resizeWindow(to width: CGFloat, maximumFirst: Bool = false) {
+    if maximumFirst {
+      configureWithoutLayout(
+        ideal: container.idealSidebarWidth, isPresented: true, windowWidth: width)
+    }
     container.frame.size.width = width
     container.layoutSubtreeIfNeeded()
     configure(ideal: container.idealSidebarWidth)

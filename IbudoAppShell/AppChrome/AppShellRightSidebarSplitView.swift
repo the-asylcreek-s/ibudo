@@ -265,8 +265,8 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       } else {
         sidebarHost.rootView = sidebar
       }
+      // The new maximum can arrive before the new frame, so the divider waits for layout.
       if layoutInputsChanged { needsLayout = true }
-      applyInitialDividerIfPossible()
     }
 
     func collapseSidebar() -> Bool {
