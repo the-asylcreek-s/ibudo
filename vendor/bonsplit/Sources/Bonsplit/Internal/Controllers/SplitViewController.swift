@@ -131,13 +131,19 @@ final class SplitViewController {
     // MARK: - Split Operations
 
     /// Split the specified pane in the given orientation
-    func splitPane(_ paneId: PaneID, orientation: SplitOrientation, with newTab: TabItem? = nil) {
+    func splitPane(
+        _ paneId: PaneID,
+        orientation: SplitOrientation,
+        with newTab: TabItem? = nil,
+        animated: Bool = true
+    ) {
         clearPaneZoom()
         rootNode = splitNodeRecursively(
             node: rootNode,
             targetPaneId: paneId,
             orientation: orientation,
-            newTab: newTab
+            newTab: newTab,
+            animated: animated
         )
     }
 
@@ -145,7 +151,8 @@ final class SplitViewController {
         node: SplitNode,
         targetPaneId: PaneID,
         orientation: SplitOrientation,
-        newTab: TabItem?
+        newTab: TabItem?,
+        animated: Bool
     ) -> SplitNode {
         switch node {
         case .pane(let paneState):
@@ -167,7 +174,7 @@ final class SplitViewController {
                     // from an edge via animationOrigin, but the model should never represent a
                     // fully-collapsed pane (which can get stuck under view reparenting timing).
                     dividerPosition: 0.5,
-                    animationOrigin: .fromSecond  // New pane slides in from right/bottom
+                    animationOrigin: animated ? .fromSecond : nil
                 )
 
                 // Focus the new pane
@@ -183,13 +190,15 @@ final class SplitViewController {
                 node: splitState.first,
                 targetPaneId: targetPaneId,
                 orientation: orientation,
-                newTab: newTab
+                newTab: newTab,
+                animated: animated
             )
             splitState.second = splitNodeRecursively(
                 node: splitState.second,
                 targetPaneId: targetPaneId,
                 orientation: orientation,
-                newTab: newTab
+                newTab: newTab,
+                animated: animated
             )
             return .split(splitState)
         }

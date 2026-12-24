@@ -97,6 +97,58 @@ struct LocalServerConnectionTests {
     #expect(request?.service?.method == ServerSessionStream.method)
     #expect(server.launches == 1)
   }
+
+  @Test(.timeLimit(.minutes(1))) func probeRunningReturnsFalseWhenSocketMissing() async throws {
+    let service = LocalServerService(socketPath: "/tmp/ibudo-missing-\(UUID().uuidString).sock")
+    let running = try await service.probeRunning()
+    #expect(!running)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func probeRunningReportsCompatibleServer() async throws {
+    let peer = try PrivateSocketPeer()
+    let service = LocalServerService(socketPath: peer.path)
+    let reported = AsyncStream<String>.makeStream()
+    await MainActor.run {
+      service.serverReady = { reported.continuation.yield($0) }
+    }
+    let reply = """
+      {"type":"hello","protocolVersion":\(ServerProtocol.terminalRange.upperBound),"minimumProtocolVersion":\(ServerProtocol.terminalRange.lowerBound),"serverPID":42,"serverID":"srv-live"}\n
+      """
+    let responder = Task.detached {
+      let fd = await peer.acceptConnection()
+      guard fd >= 0 else { return }
+      defer { Darwin.close(fd) }
+      _ = try? await readFrame(fd)
+      let bytes = Array(reply.utf8)
+      _ = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+    }
+    let running = try await service.probeRunning()
+    await responder.value
+    #expect(running)
+    var iterator = reported.stream.makeAsyncIterator()
+    #expect(await iterator.next() == "srv-live")
+  }
+
+  @Test(.timeLimit(.minutes(1))) func probeRunningThrowsForIncompatibleProtocol() async throws {
+    let peer = try PrivateSocketPeer()
+    let service = LocalServerService(socketPath: peer.path)
+    let futureVersion = ServerProtocol.terminalRange.upperBound + 5
+    let reply = """
+      {"type":"hello","protocolVersion":\(futureVersion),"minimumProtocolVersion":\(futureVersion),"serverPID":42,"serverID":"srv-future"}\n
+      """
+    let responder = Task.detached {
+      let fd = await peer.acceptConnection()
+      guard fd >= 0 else { return }
+      defer { Darwin.close(fd) }
+      _ = try? await readFrame(fd)
+      let bytes = Array(reply.utf8)
+      _ = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+    }
+    await #expect(throws: LocalServerService.IncompatibleServer.self) {
+      _ = try await service.probeRunning()
+    }
+    await responder.value
+  }
 }
 
 /// Binds its socket only when the service starts it, like a server that was stopped.

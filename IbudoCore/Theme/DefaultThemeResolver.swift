@@ -51,38 +51,70 @@ public enum DefaultThemeResolver {
     ghosttyDefaults: @Sendable () async -> ResolvedTerminalColors?,
     system: ThemeDefinition.Appearance
   ) async -> ThemeResolution {
+    let preloaded = await preload(picked: picked, catalog: catalog, system: system)
+    if let picked = preloaded.picked { return picked }
+    let configured = await ghostty()
+    let defaults = configured == nil ? nil : await ghosttyDefaults()
+    return finalize(preloaded, ghostty: { configured }, ghosttyDefaults: { defaults })
+  }
+
+  /// Theme files pre-loaded off the main actor so warm launch can finish theme resolution
+  /// synchronously without suspending before the first window frame.
+  public struct PreloadedTheme: Sendable {
+    fileprivate let picked: ThemeResolution?
+    fileprivate let pickedDiagnostic: String?
+    fileprivate let bundledDefault: ThemeResolution
+  }
+
+  /// Loads theme files off the main actor. Ghostty color inspection still runs synchronously on
+  /// the main actor via `finalize(_:ghostty:ghosttyDefaults:)` only when no picked theme loaded.
+  public static func preload(
+    picked: String?, catalog: ThemeCatalog, system: ThemeDefinition.Appearance
+  ) async -> PreloadedTheme {
     var diagnostic: String?
     if let picked {
       do {
         let theme = try await catalog.load(qualified: picked)
-        return ThemeResolution(
+        let resolution = ThemeResolution(
           theme: theme, qualifiedID: picked, origin: .picked, writesTerminalOverrides: true,
           diagnostic: nil)
+        return PreloadedTheme(
+          picked: resolution, pickedDiagnostic: nil, bundledDefault: resolution)
       } catch {
         diagnostic = "Theme '\(picked)' could not be loaded (\(describe(error))); using the default."
       }
     }
 
-    if let configured = await ghostty(), let defaults = await ghosttyDefaults(),
-      configured != defaults
-    {
-      return ThemeResolution(
-        theme: ghosttyConfigTheme(configured), qualifiedID: ThemeSourceID.ghosttyConfig.qualify("config"),
-        origin: .ghosttyConfig, writesTerminalOverrides: false, diagnostic: diagnostic)
-    }
-
     let id = bundledDefaultID(for: system)
+    let bundled: ThemeResolution
     do {
-      return ThemeResolution(
+      bundled = ThemeResolution(
         theme: try await catalog.load(qualified: id), qualifiedID: id, origin: .bundledDefault,
         writesTerminalOverrides: true, diagnostic: diagnostic)
     } catch {
-      // The bundle is missing its own themes; keep the app usable.
-      return ThemeResolution(
+      bundled = ThemeResolution(
         theme: .gruvboxDark, qualifiedID: id, origin: .bundledDefault,
         writesTerminalOverrides: true,
         diagnostic: diagnostic ?? "Bundled theme '\(id)' could not be loaded (\(describe(error)))")
     }
+    return PreloadedTheme(picked: nil, pickedDiagnostic: diagnostic, bundledDefault: bundled)
+  }
+
+  public static func finalize(
+    _ preloaded: PreloadedTheme,
+    ghostty: () -> ResolvedTerminalColors?,
+    ghosttyDefaults: () -> ResolvedTerminalColors?
+  ) -> ThemeResolution {
+    if let picked = preloaded.picked { return picked }
+    if let configured = ghostty(), let defaults = ghosttyDefaults(), configured != defaults {
+      return ThemeResolution(
+        theme: ghosttyConfigTheme(configured),
+        qualifiedID: ThemeSourceID.ghosttyConfig.qualify("config"),
+        origin: .ghosttyConfig,
+        writesTerminalOverrides: false,
+        diagnostic: preloaded.pickedDiagnostic)
+    }
+    return preloaded.bundledDefault
   }
 
   /// What the theme list says under "Default": where the colours come from right now.
