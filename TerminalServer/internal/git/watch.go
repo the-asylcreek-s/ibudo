@@ -406,8 +406,14 @@ func (g *Service) watch(ctx context.Context, r Request) (any, string) {
 	waitCtx, cancel := context.WithCancel(boundedCtx)
 	defer cancel()
 	for index, root := range roots {
+		// Noise names files of the working tree; in a git directory, build may be part of a branch name.
+		// A bare repository can hold the working tree, and then needs the list too.
+		var noise []string
+		if root == r.Root || isWithin(root, r.Root) {
+			noise = r.Noise
+		}
 		go func(cursor uint64) {
-			responses <- response{index, g.waitRoot(waitCtx, root, cursor, layout.classifier, r.Noise)}
+			responses <- response{index, g.waitRoot(waitCtx, root, cursor, layout.classifier, noise)}
 		}(cursors[index])
 	}
 	roles := map[watchRole]bool{}

@@ -139,15 +139,19 @@ func TestRemoteGitWatchBaselineAsksTheHelperForACursorAndSignalsNothing(t *testi
 func TestRemoteGitWatchMetadataScopeAsksTheHelperOnlyForTheGitDirectory(t *testing.T) {
 	t.Parallel()
 	g, repo, fake, _ := remoteFixture(t)
-	request := Request{Repository: repo.Token, Root: repo.Root, Scope: watchScopeMetadata}
+	request := Request{Repository: repo.Token, Root: repo.Root, Scope: watchScopeMetadata, Noise: []string{"build"}}
 	if _, code := g.watch(context.Background(), request); code != "" {
 		t.Fatalf("watch: %s", code)
 	}
 	if calls := fake.callsFor(repo.Root); len(calls) != 0 {
 		t.Fatalf("a metadata watch leaves the working tree alone: %+v", calls)
 	}
-	if calls := fake.callsFor(filepath.Join(repo.Root, ".git")); len(calls) != 1 {
+	calls := fake.callsFor(filepath.Join(repo.Root, ".git"))
+	if len(calls) != 1 {
 		t.Fatalf("a metadata watch asks for the git directory: %+v", fake.calls)
+	}
+	if calls[0].noise != nil {
+		t.Fatalf("a branch called build/x is not noise: %+v", calls)
 	}
 }
 
@@ -288,6 +292,45 @@ func TestRemoteGitWatchReadsTheLayoutFromGitAloneForALinkedWorktree(t *testing.T
 	result = watchOnce(t, g, linked, result.After)
 	if !result.Changed || !slices.Equal(result.Roles, []string{"config"}) {
 		t.Fatalf("the main checkout switching reloads the branches: %+v", result)
+	}
+}
+
+// A bare repository's directory is not called .git, so its helper cannot tell a branch called build/x
+// from a build folder. It still needs the list when the working tree is inside that directory.
+func TestRemoteGitWatchSendsABareRepositoryTheNoiseOnlyWhenItHoldsTheWorkingTree(t *testing.T) {
+	t.Parallel()
+	g, repo, fake, _ := remoteFixture(t)
+	parent, _ := filepath.EvalSymlinks(t.TempDir())
+	bare := filepath.Join(parent, "proj.git")
+	outside, inside := filepath.Join(parent, "outside"), filepath.Join(bare, "inside")
+	for _, args := range [][]string{
+		{"-C", repo.Root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial"},
+		{"clone", "--bare", repo.Root, bare},
+		{"-C", bare, "worktree", "add", "-b", "build/x", outside},
+		{"-C", bare, "worktree", "add", "-b", "build/y", inside},
+	} {
+		if output, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s %v", args, output, err)
+		}
+	}
+	noise := []string{"build"}
+	for _, test := range []struct {
+		worktree string
+		want     []string
+	}{{outside, nil}, {inside, noise}} {
+		linked := bindRepository(t, g, test.worktree)
+		for _, scope := range []string{watchScopeAll, watchScopeMetadata} {
+			if _, code := g.watch(context.Background(), Request{Repository: linked.Token, Root: linked.Root, Scope: scope, Noise: noise}); code != "" {
+				t.Fatalf("watch %s: %s", scope, code)
+			}
+			calls := fake.callsFor(bare)
+			if len(calls) == 0 || !slices.Equal(calls[len(calls)-1].noise, test.want) {
+				t.Fatalf("%s, scope %s: want noise %v for the bare repository: %+v", test.worktree, scope, test.want, calls)
+			}
+		}
+		if calls := fake.callsFor(linked.Root); len(calls) != 1 || !slices.Equal(calls[0].noise, noise) {
+			t.Fatalf("the working tree leaves the noise out: %+v", calls)
+		}
 	}
 }
 
