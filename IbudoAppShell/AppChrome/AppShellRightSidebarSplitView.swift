@@ -245,6 +245,13 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       self.minimumSidebarWidth = minimumSidebarWidth
       self.idealSidebarWidth = idealSidebarWidth
       self.maximumSidebarWidth = maximumSidebarWidth
+      // NSSplitView takes a shrinking window's width from the terminal alone, down to nothing.
+      if didApplyInitialDivider, !isImmediatelyCollapsed, !isAnimatingDivider,
+        sidebarClip.frame.width > maximumSidebarWidth
+      {
+        lastSidebarWidth = maximumSidebarWidth
+        didApplyInitialDivider = false
+      }
       let animated = presentationScope == self.presentationScope
       self.presentationScope = presentationScope
       setSidebarPresented(isSidebarPresented, animated: animated)

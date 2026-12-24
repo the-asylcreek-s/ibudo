@@ -116,6 +116,21 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
     XCTAssertEqual(sidebar.width, 450, accuracy: 1)
   }
 
+  func testNarrowerWindowShrinksASidebarWiderThanItsMaximum() {
+    let sidebar = SidebarFixture()
+    sidebar.configure(ideal: 1200)
+    XCTAssertEqual(sidebar.width, 600, accuracy: 1)
+
+    sidebar.resizeWindow(to: 700)
+    sidebar.configure(ideal: 1200)
+    XCTAssertEqual(sidebar.width, 420, accuracy: 1)
+
+    sidebar.drag(to: 350)
+    sidebar.resizeWindow(to: 650)
+    sidebar.configure(ideal: 1200)
+    XCTAssertEqual(sidebar.width, 350, accuracy: 1)
+  }
+
   func testConfiguredWidthIsClampedToTheWindowMaximum() {
     let sidebar = SidebarFixture()
     sidebar.configure(ideal: 1200)
@@ -123,7 +138,7 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
   }
 }
 
-/// A laid-out split view in a 1000 point window whose sidebar may be 320 to 600 points wide.
+/// A laid-out split view in a 1000 point window whose sidebar may take 320 points to 60% of it.
 @MainActor
 private final class SidebarFixture {
   private let container = AppShellRightSidebarSplitView<Color, Color>.SplitContainerView(
@@ -142,8 +157,14 @@ private final class SidebarFixture {
   func configure(ideal: CGFloat, isPresented: Bool = true) {
     container.configure(
       leading: .clear, sidebar: .clear,
-      minimumSidebarWidth: 320, idealSidebarWidth: ideal, maximumSidebarWidth: 600,
+      minimumSidebarWidth: 320, idealSidebarWidth: ideal,
+      maximumSidebarWidth: container.frame.width * 0.6,
       isSidebarPresented: isPresented)
+    container.layoutSubtreeIfNeeded()
+  }
+
+  func resizeWindow(to width: CGFloat) {
+    container.frame.size.width = width
     container.layoutSubtreeIfNeeded()
   }
 
