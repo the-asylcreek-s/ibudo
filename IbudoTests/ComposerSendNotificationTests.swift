@@ -59,6 +59,17 @@ final class ComposerSendNotificationTests: XCTestCase {
 
 @MainActor
 final class WorkspaceActionNotificationTests: XCTestCase {
+  func testAnUnconfirmedCloseIsNotCalledAFailure() async {
+    var titles: [String] = []
+    let service = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .authorized }, requestAuthorization: { true },
+        add: { titles.append($0.content.title) }, canPresentBanner: { true }))
+    await service.notifyCloseFailure(message: ImagePasteNotificationService.closeUnconfirmed)
+    await service.notifyCloseFailure(message: "Cannot close the last pane.")
+    XCTAssertEqual(titles, ["Close not confirmed", "Could not close"])
+  }
+
   func testFailureIsSuppressedWhenWorkspaceChangesDuringSettingsRead() async {
     for bannersEnabled in [false, true] {
       var isShowing = true

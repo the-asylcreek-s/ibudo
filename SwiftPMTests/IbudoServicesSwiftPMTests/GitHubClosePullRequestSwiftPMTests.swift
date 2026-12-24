@@ -19,6 +19,27 @@ struct GitHubClosePullRequestSwiftPMTests {
   }
 
   @Test
+  func aFailedReadBeforeClosingIsNotCalledUnavailable() async throws {
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let presentation = try GitHubMutationFixture().presentation()
+    let runner = RecordingGitHubRunner([])
+    let service = GitHubPullRequestMutationService(
+      executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      readDetail: { _ in throw GitHubServiceError.unreachable },
+      readAuthority: { _ in throw GitHubServiceError.mergeQueueAuthorityUnavailable })
+    let binding = GitHubCloseConfirmationBinding(presentation: presentation)
+    let confirmation = await service.confirmClose(binding)
+
+    let result = await service.close(
+      binding, confirmationID: confirmation, localRepositoryRoot: "/repo", operationID: "close-7")
+
+    #expect(result.failure == .gitHubUnreadable)
+    #expect(await runner.requests.isEmpty)
+  }
+
+  @Test
   func startedCloseUsesAuthoritativeClosedReadback() async throws {
     let fixture = try GitHubMutationFixture()
     let open = GitHubPullRequestDetail(

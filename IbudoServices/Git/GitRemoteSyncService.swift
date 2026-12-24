@@ -164,10 +164,16 @@ public actor GitRemoteSyncService {
           outcome: .cancelled, code: "git_remote_sync_cancelled",
           message: "The Git network operation was cancelled before it started."))
     }
-    guard
-      let live = await liveAuthority(
-        captured: captured, executionContext: executionContext,
-        repoRoot: repoRoot, requestID: requestID),
+    let observed = await liveAuthority(
+      captured: captured, executionContext: executionContext,
+      repoRoot: repoRoot, requestID: requestID)
+    if case .unreadable = observed {
+      return rejected(
+        Self.notStarted(
+          outcome: .notApplied(.rejected), code: Self.unreadableCode,
+          message: Self.unreadableMessage))
+    }
+    guard case .read(let live) = observed,
       Self.matchesInitialAuthority(captured: captured, live: live, action: action)
     else {
       return rejected(
@@ -249,9 +255,11 @@ public actor GitRemoteSyncService {
     guard case .fetchAll = action, classified.commandStartDisposition == .started,
       classified.outcome == .notApplied(.rejected) || classified.outcome == .authenticationRequired
     else { return classified }
+    let reason = GitRemoteSyncParser.failureReason(result) ?? "Git gave no reason."
+    let remotes = GitRemoteSyncParser.unfetchedRemotes(result).joined(separator: ", ")
     return Self.started(
       action: action, outcome: classified.outcome, code: "git_remote_fetch_all_partial",
-      message: "Some remotes could not be fetched.")
+      message: remotes.isEmpty ? reason : "Failed: \(remotes). \(reason)")
   }
 
   private func executePull(
@@ -326,7 +334,7 @@ public actor GitRemoteSyncService {
       repoRoot: repoRoot, requestID: requestID,
       arguments: Self.readbackArguments(remote: operands.remote, destination: destination),
       command: .observation, lifecycle: lifecycle)
-    guard beforeResult.didStart else {
+    guard beforeResult.didStart || beforeResult.outcomeUncertain else {
       return Self.classifySimple(
         beforeResult, action: action, successCode: "git_remote_observation_succeeded")
     }
@@ -346,10 +354,15 @@ public actor GitRemoteSyncService {
       break
     }
 
-    guard
-      let live = await liveAuthority(
-        captured: captured, executionContext: executionContext,
-        repoRoot: repoRoot, requestID: requestID),
+    let observed = await liveAuthority(
+      captured: captured, executionContext: executionContext,
+      repoRoot: repoRoot, requestID: requestID)
+    if case .unreadable = observed {
+      return Self.notStarted(
+        outcome: .notApplied(.rejected), code: Self.unreadableCode,
+        message: Self.unreadableMessage)
+    }
+    guard case .read(let live) = observed,
       Self.matchesPostObservationAuthority(
         captured: captured, live: live, action: action, remote: operands.remote)
     else {
@@ -388,7 +401,7 @@ public actor GitRemoteSyncService {
     let reconciled: GitRemoteSyncServiceResult
     if !pushResult.outcomeUncertain, !pushResult.cancelled, !pushResult.timedOut, !pushResult.stdoutTruncated,
       let definitive = Self.classifyDefinitivePushPorcelain(
-        action: action, porcelain: porcelain)
+        action: action, porcelain: porcelain, process: pushResult)
     {
       reconciled = definitive
     } else {
@@ -432,21 +445,32 @@ public actor GitRemoteSyncService {
     return reconciled
   }
 
+  static let unreadableCode = "git_remote_sync_repository_unreadable"
+  static let unreadableMessage =
+    "The repository could not be read, or changed while Git was reading it. Nothing was sent."
+
+  enum LiveAuthority {
+    case read(GitRemoteSyncAuthority)
+    /// The user has moved on, so the operation is dropped quietly.
+    case superseded
+    case unreadable
+  }
+
   func liveAuthority(
     captured: GitRemoteSyncAuthority,
     executionContext: GitRemoteSyncExecutionContext?,
     repoRoot: String,
     requestID: GitRequestID
-  ) async -> GitRemoteSyncAuthority? {
+  ) async -> LiveAuthority {
     guard await matchesExecutionContext(executionContext, captured: captured)
-    else { return nil }
-    guard
-      let authority = try? await authorityAcquirer.acquire(
-        repoRoot: repoRoot, contextGeneration: captured.contextGeneration,
-        requestID: requestID),
-      await matchesExecutionContext(executionContext, captured: captured)
-    else { return nil }
-    return authority
+    else { return .superseded }
+    let authority = try? await authorityAcquirer.acquire(
+      repoRoot: repoRoot, contextGeneration: captured.contextGeneration,
+      requestID: requestID)
+    guard await matchesExecutionContext(executionContext, captured: captured)
+    else { return .superseded }
+    if let authority { return .read(authority) }
+    return Task.isCancelled ? .superseded : .unreadable
   }
 
   private func matchesExecutionContext(

@@ -76,6 +76,15 @@ public enum RelayedURL: Equatable, Sendable {
   case failed
   /// The SSH pane it came through is closed, so its host cannot be reached.
   case sshPaneClosed
+
+  /// Why nothing can open, or nil when something can.
+  public var failureCode: String? {
+    switch self {
+    case .notNeeded, .relayed: nil
+    case .failed: "relay_unavailable"
+    case .sshPaneClosed: "ssh_pane_closed"
+    }
+  }
 }
 
 extension URL {

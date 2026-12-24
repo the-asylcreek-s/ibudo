@@ -12,7 +12,7 @@ struct ThemePickerServices {
   var pickedID: () -> String?
   /// Saves the pick; the reload applies it. False when the save did not go through.
   var save: (ThemePick) async throws -> Bool
-  var search: (String) async throws -> [OpenVSXExtension]
+  var search: (String) async throws -> OpenVSXSearchResults
   /// Fetches and stores the theme; returns its installed local id.
   var install: (OpenVSXVariant) async throws -> String
   /// Re-fetches an installed theme from its extension's latest version; returns its local id.
@@ -29,7 +29,7 @@ final class ThemePickerModel {
 
   enum SearchState: Equatable {
     case idle, searching
-    case results([OpenVSXExtension])
+    case results(OpenVSXSearchResults)
     case failed(String)
   }
 

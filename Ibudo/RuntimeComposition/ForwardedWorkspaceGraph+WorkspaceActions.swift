@@ -98,7 +98,7 @@ extension ForwardedWorkspaceGraph {
       return .refused(
         .unavailable(
           ActionUnavailable(
-            reason: "The default workspace cannot be changed.",
+            reason: "The default workspace cannot be renamed.",
             diagnosticCode: "protected_default_workspace")))
     }
     return .send(.renameWorkspace(workspaceID, name: name))

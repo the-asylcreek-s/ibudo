@@ -62,5 +62,14 @@ final class LocalControlSearchScopeTests: XCTestCase {
       RootSearchQuery("NeedleFile"), context, 10, PaletteScopes.scope(id: "files"))
     XCTAssertEqual(scoped.map(\.title), ["NeedleFile.swift"])
     XCTAssertEqual(indexRuns.withLock { $0 }, 1)
+
+    context.deliveryTargetPane = PaneActionContext(
+      id: "unsearchable", index: 0, kind: .terminal, title: "Terminal",
+      localCWD: rootURL.appendingPathComponent("missing").path)
+    do {
+      let rows = try await search(
+        RootSearchQuery("NeedleFile"), context, 10, PaletteScopes.scope(id: "files"))
+      XCTFail("A folder that was not searched must not answer with \(rows.count) matches")
+    } catch is LocalControlSearchRefusal {}
   }
 }

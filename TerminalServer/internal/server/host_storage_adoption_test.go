@@ -62,6 +62,10 @@ func TestHostStorageAdoptsLegacyFilename(t *testing.T) {
 				t.Fatal(err)
 			}
 			blocked := storage.New(dir, false).StartupFailure()
+			// A child another test is starting can briefly inherit the file, so closing alone may not unlock it.
+			if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+				t.Fatal(err)
+			}
 			if err := lock.Close(); err != nil {
 				t.Fatal(err)
 			}

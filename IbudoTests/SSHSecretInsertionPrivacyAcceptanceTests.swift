@@ -201,6 +201,7 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
     let insertionContext = runtime.currentActionContext(focusedWindowID: "main-window")
     XCTAssertEqual(insertionContext.keyboardOwnerPane?.id, paneID)
     let palette = runtime.commandPaletteController
+    let refusals = PaletteRefusals(palette)
     var insertionSurfaces: [(name: String, value: String)] = []
 
     for (actionID, purpose, deliveryResult) in invocations {
@@ -239,7 +240,7 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
       if deliveryResult == .failedMayBePartial {
         XCTAssertTrue(palette.isOpen)
         XCTAssertEqual(
-          palette.feedback,
+          refusals.last,
           "SSH secret delivery may be incomplete. Inspect or clear terminal input before deliberately trying again."
         )
       }

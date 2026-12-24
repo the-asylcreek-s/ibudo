@@ -78,9 +78,24 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
     XCTAssertEqual(activity.draft.eventType, "git.remote.refresh_reconciliation_failed")
     XCTAssertEqual(
       activity.draft.summary,
-      "Git push: Remote operation succeeded, but refreshed local truth requires attention.")
+      "Git push: Remote operation succeeded, but the repository could not be refreshed afterwards.")
     XCTAssertEqual(activity.draft.diagnosticCode, "git_remote_refresh_reconciliation_failed")
     XCTAssertEqual(activity.draft.metadata["outcome"], .string("succeeded"))
+  }
+
+  func testActivityKeepsALongReasonWhole() throws {
+    let store = InMemoryActivityEventSink()
+    let recorder = GitRemoteSyncActivityRecorder(
+      store: store, traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }))
+    let reason = String(repeating: "Push cannot contain secrets. ", count: 25) + "End."
+    let startedAt = recorder.begin(operationID: GitOperationID("push"), action: .push)
+    recorder.finish(
+      operationID: GitOperationID("push"), action: .push, outcome: .notApplied(.rejected),
+      diagnosticCode: "git_remote_push_rejected", diagnosticMessage: reason,
+      refreshReconciliationFailed: false, commandStartDisposition: .started, startedAt: startedAt)
+    let draft = try XCTUnwrap(store.recent(limit: 1, filter: ActivityEventFilter(category: .git)).first).draft
+    XCTAssertEqual(
+      try ActivityEventRedactor().sanitize(draft).message, "Remote operation was rejected. \(reason)")
   }
 
   func testEveryStartedOutcomeRefreshesExactTruthWhilePreNetworkStaleDoesNot() async throws {

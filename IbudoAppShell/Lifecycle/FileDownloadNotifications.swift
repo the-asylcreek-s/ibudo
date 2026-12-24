@@ -96,6 +96,8 @@ extension ImagePasteNotificationService {
     alert.informativeText = name
     alert.addButton(withTitle: "Show in Finder")
     alert.addButton(withTitle: "OK")
-    if alert.runModal() == .alertFirstButtonReturn { revealInFinder(url) }
+    whenRunLoopIsIdle {
+      if alert.runModal() == .alertFirstButtonReturn { revealInFinder(url) }
+    }
   }
 }

@@ -87,7 +87,11 @@ extension TerminalRuntimeBootstrap {
       case .local = workspaceStoreReference.connection
     {
       launchAssembly.registryAssembly.registry.bindManagedSSHFileTransfers(to: service)
-      launchAssembly.registryAssembly.registry.bindManagedSSHHelperRetry { try await service.retryRemoteHelper($0) }
+      launchAssembly.registryAssembly.registry.bindManagedSSHHelperRetry { resource in
+        await GestureFailurePresenter.reporting("The remote helper could not be restarted.") {
+          try await service.retryRemoteHelper(resource)
+        }
+      }
       launchAssembly.registryAssembly.registry.bindManagedSSHGitTransport {
         resource, sessionID, receipt in
         ServerSSHGitTransport(

@@ -437,6 +437,7 @@ extension CommandRoutingLaunchBootstrap {
       controller.scopeFacts = { scopeFacts() }
       controller.scopeChanged = { scopeChanged($0) }
       controller.prepareDispatchRequest = captureForwardedPaneTarget
+      controller.presentRefusal = GestureFailurePresenter.reportPaletteRefusal
       let openedForwardedPane = openedForwardedPane
       controller.didOpen = {
         guard case .forwarded(let graph) = dispatchTarget() else {
@@ -657,6 +658,7 @@ final class FileSearchPaletteObservation {
     let root: FileSearchRootIdentity?
     let revision: Int?
     let isLimited: Bool
+    let isFailure: Bool
     let isAwaitingIndex: Bool
 
     func snapshotInputsDiffer(from other: Value) -> Bool {
@@ -665,6 +667,7 @@ final class FileSearchPaletteObservation {
         || root != other.root
         || revision != other.revision
         || isLimited != other.isLimited
+        || isFailure != other.isFailure
         || isAwaitingIndex != other.isAwaitingIndex
     }
   }
@@ -726,6 +729,7 @@ final class FileSearchPaletteObservation {
       root: model?.rootIdentity,
       revision: model?.mirrorRevision,
       isLimited: model?.status.isLimited == true,
+      isFailure: model?.status.isSearchFailure == true,
       isAwaitingIndex: model?.status.isAwaitingIndex == true
     )
   }

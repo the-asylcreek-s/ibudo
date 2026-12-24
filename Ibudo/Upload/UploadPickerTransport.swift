@@ -21,8 +21,8 @@ struct UploadPickerManagedSession {
 
   static func load(
     from inventory: ManagedSSHCopyInventory, owner: CopyPickerOwner, methods: Set<String>? = nil
-  ) async -> [Self] {
-    let entries = (try? await inventory.endpoints()) ?? []
+  ) async throws -> [Self] {
+    let entries = try await inventory.endpoints()
     let update = "Update ibùdó on this server to copy files through SSH."
     let canRead = methods.map { readMethods.isSubset(of: $0) } ?? true
     let canWrite = methods.map { writeMethods.isSubset(of: $0) } ?? true

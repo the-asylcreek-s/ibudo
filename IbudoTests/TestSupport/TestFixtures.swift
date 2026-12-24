@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 @testable import IbudoStorage
@@ -274,5 +275,16 @@ extension ActivityEventSink {
 
   func count(filter: ActivityEventFilter = ActivityEventFilter()) throws -> Int {
     try XCTUnwrap(self as? InMemoryActivityEventSink).count(filter: filter)
+  }
+}
+
+/// Records the refusals a palette hands to notifications, in place of posting them.
+@MainActor
+final class PaletteRefusals {
+  private(set) var messages: [String] = []
+  var last: String? { messages.last }
+
+  init(_ palette: CommandPaletteController) {
+    palette.presentRefusal = { [weak self] message, _ in self?.messages.append(message) }
   }
 }

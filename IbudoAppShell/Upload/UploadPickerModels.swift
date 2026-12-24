@@ -84,8 +84,9 @@ public final class UploadPickerModel {
       && target.children[target.folder] != nil && target.errors[target.folder] == nil
   }
   public var retryable: [UploadPickerResult] {
-    // A retry reuses the batch's pinned destination, which a stale result shows is gone.
-    guard !results.contains(where: { $0.error == .staleDestination }) else { return [] }
+    // A retry reuses the batch's pinned session and destination, which a stale result shows is gone.
+    guard !results.contains(where: { $0.error == .staleDestination || $0.error == .staleSession })
+    else { return [] }
     return results.filter { $0.canRetry && captureFailures[$0.source.path] == nil }
   }
   public func label(_ endpoint: UploadPickerEndpoint) -> String {
@@ -221,6 +222,7 @@ public final class UploadPickerModel {
       }
       var completedBytes: Int64 = 0
       var uploaded = false
+      var stopped = false
       for file in files {
         let fileID = fileIDs[file.path] ?? UUID()
         fileIDs[file.path] = fileID
@@ -236,6 +238,7 @@ public final class UploadPickerModel {
         var failure: SSHFileUploadError?
         do {
           try Task.checkCancellation()
+          if stopped { throw SSHFileUploadError.notStarted }
           if let error = captureFailures[file.path] { throw error }
           let base = completedBytes
           result = try await transfer(
@@ -267,7 +270,7 @@ public final class UploadPickerModel {
           bytes: result?.bytes ?? attemptTransferred, result: result, error: failure,
           started: attemptStarted)
         if failure == .staleSession || failure == .unconfirmed || failure == .staleDestination {
-          batchTask?.cancel()
+          stopped = true
         }
       }
       running = false
@@ -311,7 +314,7 @@ public final class UploadPickerModel {
         session: frozenTarget?.endpoint.paneID ?? frozenSource?.endpoint.paneID,
         sessionLabel: (frozenTarget?.endpoint == .local ? frozenSource?.label : frozenTarget?.label)
           ?? "Destination",
-        originWindowID: originWindowID, basename: file?.name,
+        originWindowID: originWindowID, basename: result?.basename ?? file?.name,
         expectedBytes: file?.size ?? batchBytes,
         bytesTransferred: bytes ?? result?.bytes ?? 0, batchTotalBytes: batchBytes,
         batchTransferredBytes: transferred, batchFileCount: batchCount,

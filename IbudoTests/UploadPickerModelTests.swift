@@ -34,7 +34,7 @@ final class UploadPickerModelTests: XCTestCase {
     await finish(model)
     XCTAssertEqual(attempts, ["a", "b"])
     XCTAssertEqual(model.results.map(\.result?.outcome), [.uploaded, nil, nil])
-    XCTAssertEqual(model.results.map(\.error), [nil, .staleDestination, .cancelled])
+    XCTAssertEqual(model.results.map(\.error), [nil, .staleDestination, .notStarted])
     XCTAssertTrue(model.retryable.isEmpty)
   }
 
@@ -364,7 +364,7 @@ final class UploadPickerModelTests: XCTestCase {
     XCTAssertTrue(observations.contains { $0.expectedBytes == 12 && $0.bytesTransferred == 6 })
     XCTAssertTrue(observations.contains { $0.phase == .finalizing && $0.bytesTransferred == 12 })
   }
-  func testUnconfirmedStopsRemainingFilesAndCannotRetry() async {
+  func testUnconfirmedStopsRemainingFilesAndRetriesOnlyThoseNeverStarted() async {
     var calls = 0
     let model = model(transfer: { _, _, _, _, _, _ in
       calls += 1
@@ -375,9 +375,9 @@ final class UploadPickerModelTests: XCTestCase {
     model.upload()
     await finish(model)
     XCTAssertEqual(calls, 1)
-    XCTAssertEqual(model.results.map(\.error), [.unconfirmed, .cancelled])
+    XCTAssertEqual(model.results.map(\.error), [.unconfirmed, .notStarted])
     XCTAssertEqual(TransferActionRuntime.batchState(model), "unconfirmed")
-    XCTAssertTrue(model.retryable.isEmpty)
+    XCTAssertEqual(model.retryable.map(\.source.name), ["b"])
     for error in [SSHFileUploadError.sourceUnavailable, .sourceChanged, .sourceNotRegular] {
       let failure = UploadPickerResult(
         id: UUID(), source: entry("/source"), attemptID: UUID(), result: nil, error: error)

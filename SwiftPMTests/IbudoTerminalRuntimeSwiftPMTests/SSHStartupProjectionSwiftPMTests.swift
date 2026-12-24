@@ -29,6 +29,8 @@ struct SSHStartupProjectionSwiftPMTests {
       ("connected", ",\"helper\":{\(readyHelper)}", .ready),
       ("connected", ",\"helper\":{\(readyHelper),\"cwd\":{\(cwd)}}", .ready),
       ("failed", "", .stopped(.connectionFailed)),
+      ("failed", #","startupMilestones":["connecting","authenticating"]"#, .stopped(.connectionFailed)),
+      ("failed", #","startupMilestones":["connecting","helperStarting"]"#, .stopped(.connectionEnded)),
       ("lost", "", .stopped(.connectionLost)),
     ]
     for (state, helper, expected) in phases {

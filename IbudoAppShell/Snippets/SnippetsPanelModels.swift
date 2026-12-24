@@ -352,10 +352,7 @@ public struct SnippetsPanelState: Equatable, Sendable {
     case "snippet.create", "snippet.update": finishDraftDispatch(result)
     case "snippet.delete":
       guard case .string(let rawID) = request.payload["snippet_id"] else { return }
-      let confirmation = pendingDeleteConfirmation
       finishDeleteDispatch(id: SnippetID(rawID), result: result)
-      if case .failed = result { pendingDeleteConfirmation = confirmation }
-      if case .unavailable = result { pendingDeleteConfirmation = confirmation }
     default: finishNonMutatingDispatch(result)
     }
   }

@@ -42,11 +42,14 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     defer { opening = false }
     let ssh = await loadManagedSessions(servers: servers, local: localSSH)
     let model = makeModel(
-      originWindowID: context.focusedWindowID, origin: origin, servers: servers, managedSSH: ssh)
+      originWindowID: context.focusedWindowID, origin: origin, servers: servers,
+      managedSSH: ssh.sessions, unlistedSSH: ssh.unlisted)
     guard let selection = model.endpoints.defaults(
       owner: origin.owner, sshPane: origin.sshPane, folder: origin.folder),
       origin.profileID == nil || model.endpoints[origin.endpoint]?.profileID == origin.profileID
     else {
+      GestureFailurePresenter.report(
+        SSHFileUploadError.staleSession, "Files cannot be copied: this SSH session is not available.")
       finishFocus?()
       return
     }
@@ -96,35 +99,48 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     }
   }
 
+  /// An owner whose SSH sessions could not be listed gets a disabled row that says so.
   private func loadManagedSessions(
     servers: [UploadPickerServer], local: ManagedSSHCopyInventory?
-  ) async -> [UploadPickerManagedSession] {
-    await withTaskGroup(of: [UploadPickerManagedSession].self) { group in
+  ) async -> (sessions: [UploadPickerManagedSession], unlisted: [CopyPickerEndpointOption]) {
+    await withTaskGroup(of: (CopyPickerOwner, [UploadPickerManagedSession]?).self) { group in
       if let local {
-        group.addTask { await UploadPickerManagedSession.load(from: local, owner: .local) }
+        group.addTask {
+          (.local, try? await UploadPickerManagedSession.load(from: local, owner: .local))
+        }
       }
       for server in servers {
+        let owner = server.endpoint.owner
         group.addTask {
-          await UploadPickerManagedSession.load(
-            from: server.managedSSHInventory, owner: server.endpoint.owner, methods: server.methods)
+          (owner, try? await UploadPickerManagedSession.load(
+            from: server.managedSSHInventory, owner: owner, methods: server.methods))
         }
       }
       var sessions: [UploadPickerManagedSession] = []
-      for await ownerSessions in group { sessions += ownerSessions }
-      return sessions
+      var unlisted: [CopyPickerEndpointOption] = []
+      for await (owner, listed) in group {
+        sessions += listed ?? []
+        if listed == nil {
+          unlisted.append(CopyPickerEndpointOption(
+            id: .ssh(owner, "unlisted-ssh"), label: "SSH sessions",
+            disabledReason: "The SSH sessions could not be listed. Reopen Copy files to try again."))
+        }
+      }
+      return (sessions, unlisted)
     }
   }
 
   private func makeModel(
     originWindowID: String?, origin: UploadPickerOrigin? = nil, servers: [UploadPickerServer] = [],
-    managedSSH: [UploadPickerManagedSession] = [], transport: UploadPickerTransport? = nil
+    managedSSH: [UploadPickerManagedSession] = [], unlistedSSH: [CopyPickerEndpointOption] = [],
+    transport: UploadPickerTransport? = nil
   ) -> UploadPickerModel {
     let transport = transport ?? UploadPickerTransport(
       registry: registry, servers: servers, managedSSH: managedSSH)
     let managedOptions = managedSSH.map(\.option)
     let managedIDs = Set(managedOptions.map(\.id))
     var options = [CopyPickerEndpointOption(id: .local, label: "This Mac")]
-      + servers.map(\.option) + managedOptions
+      + servers.map(\.option) + managedOptions + unlistedSSH
     options += registry.uploadSessionOptions().compactMap {
       let key = CopyPickerEndpoint.remote($0.id)
       guard !managedIDs.contains(key),

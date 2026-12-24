@@ -75,7 +75,7 @@ public actor GitHubMergeCleanupService {
         {
           result = GitHubMergeCleanupStepResult(
             step: step, status: .skipped,
-            message: "Local deletion was skipped because the branch switch failed.",
+            message: "Local deletion was skipped because the branch was not switched and updated.",
             diagnosticCode: "github_cleanup_local_delete_skipped")
         } else {
           result = Self.failed(
@@ -90,7 +90,20 @@ public actor GitHubMergeCleanupService {
           results.append(result)
           continue
         }
-        guard (try? await liveRemoteHead(head)) == head else {
+        let live: GitHubHeadRefIdentity?
+        do { live = try await liveRemoteHead(head) } catch {
+          result = Self.failed(
+            step, code: "github_cleanup_remote_head_unreadable",
+            message: "The remote branch was not deleted because GitHub could not be read.")
+          results.append(result)
+          continue
+        }
+        guard let live else {
+          // GitHub can delete a merged branch by itself.
+          result = GitHubMergeCleanupStepResult(step: step, status: .completed)
+          break
+        }
+        guard live == head else {
           result = Self.failed(
             step, code: "github_cleanup_remote_head_changed",
             message: "The remote branch changed before deletion.")

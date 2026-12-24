@@ -10,6 +10,8 @@ public enum SSHFileUploadError: Error, Sendable, Equatable {
   case connectionEnded, reconnectFailed
   case sameFile, destinationUnavailable, writeFailed, checksumMismatch
   case protocolFailure, idleTimeout, cancelled, unconfirmed
+  /// An earlier file stopped the batch before this one began.
+  case notStarted
   case remote(String)
 }
 

@@ -42,6 +42,13 @@ public struct ImagePasteNotificationClient {
   }
 }
 
+/// A modal alert opened from a main-actor task holds up every other one, such as the rest of an
+/// upload, until it is dismissed. Opened from the run loop, it does not.
+@MainActor
+public func whenRunLoopIsIdle(_ body: @escaping @MainActor @Sendable () -> Void) {
+  RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated(body) }
+}
+
 /// Retained by AppDelegate because UNUserNotificationCenter keeps its delegate weakly.
 @MainActor
 public final class ImagePasteNotificationService: NSObject, UNUserNotificationCenterDelegate {
@@ -57,7 +64,34 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   private var responseHandler: ((ImagePasteNotificationResponse) -> Void)?
   private var pendingResponses: [ImagePasteNotificationResponse] = []
 
-  public init(client: ImagePasteNotificationClient) { self.client = client }
+  /// Tells the user about a failure when no banner can.
+  let presentAlert: @MainActor (_ title: String, _ message: String) -> Void
+
+  public init(
+    client: ImagePasteNotificationClient,
+    presentAlert: @escaping @MainActor (_ title: String, _ message: String) -> Void = { title, message in
+      let alert = NSAlert()
+      alert.messageText = title
+      alert.informativeText = message
+      alert.alertStyle = .warning
+      alert.addButton(withTitle: "OK")
+      whenRunLoopIsIdle { alert.runModal() }
+    }
+  ) {
+    self.client = client
+    self.presentAlert = presentAlert
+  }
+
+  /// For notices that also cover successes: only a failure is worth an alert when banners are off.
+  func alertIfBannersAreOff(title: String, message: String) async {
+    guard !(await canShowBanner()) else { return }
+    presentAlert(title, message)
+  }
+
+  private func canShowBanner() async -> Bool {
+    guard [.authorized, .provisional].contains(await client.authorization()) else { return false }
+    return await client.canPresentBanner()
+  }
 
   public func install() {
     UNUserNotificationCenter.current().delegate = self
@@ -115,17 +149,16 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     }
   }
 
-  public func notify(eventID: String, failed: Bool, uploaded: Bool, fileCount: Int? = nil) async {
+  public func notify(
+    eventID: String, failed: Bool, uploaded: Bool, fileCount: Int? = nil,
+    cancelled: Bool = false
+  ) async {
     preparePermission(eventID: eventID)
     _ = await permission?.value
-    let authorization = await client.authorization()
-    guard [.authorized, .provisional].contains(authorization) else {
-      recordOutcome("notification_denied", eventID)
-      return
-    }
     let content = UNMutableNotificationContent()
     let noun = fileCount.map { $0 == 1 ? "File" : "Files" } ?? "Image"
-    content.title = failed ? "\(noun) paste failed" : "\(noun) pasted"
+    content.title =
+      cancelled ? "\(noun) paste cancelled" : failed ? "\(noun) paste failed" : "\(noun) pasted"
     content.body = fileCount == nil ? (failed
       ? (uploaded ? "Image uploaded; path could not be pasted. Open Activity to copy the path."
         : "The image could not be pasted. Open Activity for details.")
@@ -134,6 +167,11 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
         : "\(noun) could not be pasted. Open Activity for details.")
       : "\(noun) paths were pasted into their terminal."
     content.userInfo = ["image_paste_event_id": eventID, "image_paste_failed": failed]
+    if failed, !cancelled { await alertIfBannersAreOff(title: content.title, message: content.body) }
+    guard [.authorized, .provisional].contains(await client.authorization()) else {
+      recordOutcome("notification_denied", eventID)
+      return
+    }
     do {
       try await client.add(UNNotificationRequest(identifier: "image-paste-\(eventID)", content: content, trigger: nil))
       recordOutcome("notification_sent", eventID)
@@ -152,13 +190,18 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       message: message, fallback: fallback)
   }
 
+  /// The server may have closed it, so this is not called a failure.
+  public static let closeUnconfirmed =
+    "The server did not confirm it. Check whether it is still open before you try again."
+
   public func notifyCloseFailure(
     message: String,
     isStillShown: @MainActor () -> Bool = { true },
     fallback: (@MainActor (String) -> Void)? = nil
   ) async {
     await notifyWorkspaceActionFailure(
-      title: "Could not close", category: "close-action-failure", message: message,
+      title: message == Self.closeUnconfirmed ? "Close not confirmed" : "Could not close",
+      category: "close-action-failure", message: message,
       isStillShown: isStillShown, fallback: fallback)
   }
 
@@ -216,12 +259,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
         fallback(message)
         return
       }
-      let alert = NSAlert()
-      alert.messageText = title
-      alert.informativeText = message
-      alert.alertStyle = .warning
-      alert.addButton(withTitle: "OK")
-      alert.runModal()
+      presentAlert(title, message)
     }
     guard canPresentBanner, [.authorized, .provisional].contains(await client.authorization()) else {
       showAlert()

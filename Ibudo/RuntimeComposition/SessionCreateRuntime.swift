@@ -70,7 +70,7 @@ struct SessionCreator {
     from source: PaneContentID, in workspaceID: WorkspaceID, actionID: ActionID,
     select: @escaping Select
   ) -> ActionDispatchResult {
-    start(actionID) {
+    start(actionID, "tab") {
       await createTab(from: source, in: workspaceID, actionID: actionID, select: select)
     }
   }
@@ -78,13 +78,15 @@ struct SessionCreator {
   func startCreateWorkspace(
     name: String, actionID: ActionID, select: @escaping Select
   ) -> ActionDispatchResult {
-    start(actionID) { await createWorkspace(name: name, actionID: actionID, select: select) }
+    start(actionID, "workspace") {
+      await createWorkspace(name: name, actionID: actionID, select: select)
+    }
   }
 
   private func start(
-    _ actionID: ActionID, _ run: @escaping @MainActor () async -> ActionDispatchResult
+    _ actionID: ActionID, _ subject: String, _ run: @escaping @MainActor () async -> ActionDispatchResult
   ) -> ActionDispatchResult {
-    guard sender() != nil else { return Self.unavailable("session_unavailable") }
+    guard sender() != nil else { return Self.unavailable("session_unavailable", subject) }
     Task { @MainActor in
       if case .unavailable(let unavailable) = await run() {
         let code = unavailable.diagnosticCode
@@ -100,15 +102,17 @@ struct SessionCreator {
   ) async -> ActionDispatchResult {
     sequence.latest += 1
     let started = sequence.latest
+    var subject = "tab"
+    if case .workspace = request { subject = "workspace" }
     guard let send = sender(), let store = store() else {
-      return Self.unavailable("session_unavailable")
+      return Self.unavailable("session_unavailable", subject)
     }
     let clicked = selection(in: store, workspaceID: workspaceID)
     let reply: SessionCreatedTab
     do {
       reply = try await send(request)
     } catch {
-      return Self.unavailable(TerminalLinkOpener.reason(error))
+      return Self.unavailable(TerminalLinkOpener.reason(error), subject)
     }
     let tabID = WorkspaceTabID(reply.tabID)
     let paneID = PaneContentID(reply.paneID)
@@ -116,7 +120,7 @@ struct SessionCreator {
     guard
       await layoutChanges.wait(timeout: arrivalWait, until: { present(paneID, tabID) != nil }),
       let owner = store.workspace(containingTabID: tabID)
-    else { return Self.unavailable("tab_not_arrived") }
+    else { return Self.unavailable("tab_not_arrived", subject) }
     let created = Created(
       workspaceID: owner.workspaceID, tabID: tabID, paneID: paneID,
       isNewWorkspace: reply.workspaceID != nil)
@@ -136,8 +140,11 @@ struct SessionCreator {
       workspaceID: store.selectedWorkspaceID, tabID: target?.tabStore.selectedTabID)
   }
 
-  private static func unavailable(_ code: String) -> ActionDispatchResult {
-    .unavailable(ActionUnavailable(reason: "The tab could not be created.", diagnosticCode: code))
+  private static func unavailable(_ code: String, _ subject: String) -> ActionDispatchResult {
+    .unavailable(
+      ActionUnavailable(
+        reason: GestureFailurePresenter.unconfirmed(code) ?? "The \(subject) could not be created.",
+        diagnosticCode: code))
   }
 
   /// The sender of a stream's command channel.

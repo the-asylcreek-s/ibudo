@@ -159,13 +159,26 @@ public enum BrowserURLPolicy {
       let classification: BrowserURLClassification =
         isLoopbackHost(url.host(percentEncoded: false) ?? "") ? .loopback : .remoteWeb
       return .embeddedLoad(url, classification)
-    case "mailto", "tel":
+    case "mailto", "tel", "sms":
       return .externalHandoff(url, .externalHandoff)
     default:
+      // `nas:5000` is a host and port, not an app link.
+      if let hostURL = singleLabelHostURL(input) { return .embeddedLoad(hostURL, .remoteWeb) }
       return validExternalURL(url)
         ? .externalHandoff(url, .externalHandoff)
         : .denied(.unsupportedScheme)
     }
+  }
+
+  /// Plain http, as such names are on the local network.
+  private static func singleLabelHostURL(_ input: String) -> URL? {
+    let parts = authorityCandidate(from: input).split(
+      separator: ":", omittingEmptySubsequences: false)
+    guard parts.count == 2, parts[0].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
+      !parts[1].isEmpty, parts[1].allSatisfy(\.isNumber),
+      let url = URL(string: "http://\(input)"), validHTTPURL(url)
+    else { return nil }
+    return url
   }
 
   private static func validHTTPURL(_ url: URL) -> Bool {

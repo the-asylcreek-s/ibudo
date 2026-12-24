@@ -104,6 +104,7 @@ func nativeWorkspaceTabGitPanelTransientState(
       GitPanelPendingRowOperation(rawValue: $0.rawValue) ?? .stage
     },
     isBulkOperationPending: model.isBulkOperationPending,
+    isCommitPending: model.isCommitPending,
     inlineFailure: model.lastInlineFailure.map {
       GitPanelInlineFailure(
         actionID: $0.actionID,
@@ -246,7 +247,9 @@ private func gitHubPullRequestAccess(_ failure: GitHubFailureClass)
   case .executableMissing: .executableMissing
   case .repositoryAmbiguous: .repositoryAmbiguous
   case .authenticationRequired: .authenticationRequired
-  default: .repositoryUnresolved
+  case .unreachable, .timeout: .unreachable
+  case .repositoryUnresolved, .unsupportedRepository: .repositoryUnresolved
+  default: .requestFailed
   }
 }
 

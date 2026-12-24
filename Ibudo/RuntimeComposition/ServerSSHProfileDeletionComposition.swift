@@ -36,8 +36,8 @@ struct ServerSSHProfileDeletionComposition: Sendable {
       case .succeeded:
         outcome = .saved
         await refreshProfiles()
-      case .missing: outcome = .itemMissing
-      case .stale: outcome = .staleProfile
+      // `.itemMissing` is about a saved credential; here the profile itself is gone.
+      case .missing, .stale: outcome = .staleProfile
       case .unavailable, .failed: outcome = .profileSaveFailed
       }
     } catch {

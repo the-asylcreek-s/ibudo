@@ -1,5 +1,16 @@
 import Foundation
 
+public struct OpenVSXSearchResults: Sendable, Equatable {
+  public let extensions: [OpenVSXExtension]
+  /// Matches whose details could not be loaded.
+  public let failedCount: Int
+
+  public init(extensions: [OpenVSXExtension] = [], failedCount: Int = 0) {
+    self.extensions = extensions
+    self.failedCount = failedCount
+  }
+}
+
 /// Searches Open VSX for colour themes and turns one into a `ThemeDefinition`. Stateless: the caller
 /// debounces and cancels.
 ///
@@ -26,10 +37,10 @@ public struct OpenVSXThemeClient: Sendable {
   // MARK: - Search
 
   /// Extensions in search order, each with its theme variants in manifest order. Extensions that
-  /// cannot be expanded or contribute no theme are left out.
-  public func search(_ query: String, limit: Int = 8) async throws -> [OpenVSXExtension] {
+  /// contribute no theme are left out; those that cannot be expanded are counted.
+  public func search(_ query: String, limit: Int = 8) async throws -> OpenVSXSearchResults {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return [] }
+    guard !trimmed.isEmpty else { return OpenVSXSearchResults() }
     let size = max(1, limit)
     let url = URL(
       string: "\(Self.apiBase)-/search?query=\(Self.encodeQuery(trimmed))&category=Themes&size=\(size)")
@@ -56,7 +67,9 @@ public struct OpenVSXThemeClient: Sendable {
     if !results.isEmpty, case .failure(let error)? = results.first, results.allSatisfy(\.isFailure) {
       throw error
     }
-    return results.compactMap { try? $0.get() }
+    return OpenVSXSearchResults(
+      extensions: results.compactMap { try? $0.get() },
+      failedCount: results.count(where: \.isFailure))
   }
 
   /// nil for an extension with no usable theme. A cancelled expansion cancels the whole search.

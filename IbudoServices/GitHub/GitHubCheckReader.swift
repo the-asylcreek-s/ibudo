@@ -255,7 +255,7 @@ struct GitHubCheckReader: Sendable {
       switch state {
       case "SUCCESS": bucket = "pass"
       case "SKIPPED", "NEUTRAL": bucket = "skipping"
-      case "ERROR", "FAILURE", "TIMED_OUT", "ACTION_REQUIRED": bucket = "fail"
+      case "ERROR", "FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE": bucket = "fail"
       case "CANCELLED": bucket = "cancel"
       default: bucket = "pending"
       }

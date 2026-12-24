@@ -42,6 +42,19 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     }
   }
 
+  func testGitHubsReasonEndsBeforeAnotherSentenceFollows() {
+    for (reason, expected) in [
+      ("Validation failed", "GitHub refused the merge: Validation failed."),
+      ("Validation failed.", "GitHub refused the merge: Validation failed."),
+      (String(repeating: "a", count: 201), "GitHub refused the merge: \(String(repeating: "a", count: 200))…"),
+    ] {
+      let result = GitHubWorkflowCoordinator.WorkflowMutationResult.refused(
+        "GitHub refused the merge", reason: reason, diagnosticCode: "code")
+      XCTAssertEqual(
+        result.dispatchResult, .unavailable(ActionUnavailable(reason: expected, diagnosticCode: "code")))
+    }
+  }
+
   func testUnconfirmedOwnerReceiptKeepsTheFormOnItsRetryPath() {
     let unresolved = GitHubProductionWorkflowCoordinator.createDispatchResult(
       outcome: .unresolved, failure: nil, formDisposition: .retain)

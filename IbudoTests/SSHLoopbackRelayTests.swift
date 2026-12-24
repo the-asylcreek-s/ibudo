@@ -377,7 +377,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertEqual(
       runtime.relayedPortURL(
         try XCTUnwrap(URL(string: "http://127.0.0.1:3000")), target: listed),
-      .failed)
+      .sshPaneClosed)
     XCTAssertNil(runtime.activeLoopbackRelay)
   }
 

@@ -16,8 +16,9 @@ struct TransferActionRuntime {
       }
       guard let runtime = runtime.runtime,
         let pane = context.commandDeliveryTargetPane ?? context.selectedOrCurrentPane,
-        request.payload["pane_id"].map({ $0 == .string(pane.id.rawValue) }) ?? true,
-        case .string(let encodedPaths)? = request.payload["source_paths"],
+        request.payload["pane_id"].map({ $0 == .string(pane.id.rawValue) }) ?? true
+      else { return Self.unavailable }
+      guard case .string(let encodedPaths)? = request.payload["source_paths"],
         let paths = try? JSONDecoder().decode([String].self, from: Data(encodedPaths.utf8)),
         (1...64).contains(paths.count), Set(paths).count == paths.count,
         paths.allSatisfy({ $0.hasPrefix("/") && !$0.utf8.contains(0) }),
@@ -26,7 +27,7 @@ struct TransferActionRuntime {
         case .string(let rawPolicy)? = request.payload["collision_policy"],
         let policy = SSHFileUploadCollisionPolicy(rawValue: rawPolicy),
         (policy == .replace) == (request.id == "transfer.start_replace")
-      else { return Self.unavailable }
+      else { return Self.invalidRequest }
       do {
         guard
           let transferID = try await startTransfer(
@@ -125,6 +126,14 @@ struct TransferActionRuntime {
       let id = UUID(uuidString: value)
     else { return nil }
     return runtime.runtime?.uploadPickerCoordinator?.transfer(id: id)
+  }
+
+  private static var invalidRequest: ActionDispatchResult {
+    .unavailable(
+      ActionUnavailable(
+        reason: "The file transfer request is invalid. It needs 1 to 64 different absolute "
+          + "source paths, an absolute destination and a collision policy that fits the action.",
+        diagnosticCode: "transfer_invalid_request"))
   }
 
   private static var unavailable: ActionDispatchResult {

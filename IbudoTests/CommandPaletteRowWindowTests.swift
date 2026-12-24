@@ -116,6 +116,83 @@ final class CommandPaletteRowWindowTests: XCTestCase {
     h.press(#selector(NSResponder.cancelOperation(_:)))
     XCTAssertFalse(h.controller.isOpen)
   }
+
+  /// IBD-840: a palette that faded out could stay on screen when the fade never ran. Most routes also
+  /// change something the palette animates while it is open.
+  func testClosingRemovesThePaletteWithoutWaitingForAnAnimation() async throws {
+    try XCTSkipIf(ChromeMotion.reducesMotion, "Reduce Motion already turns these animations off")
+    let routes: [(name: String, scopeID: String?, run: (Harness) async throws -> Void)] = [
+      ("return", nil, { $0.press(#selector(NSResponder.insertNewline(_:))) }),
+      ("return in a scope", "files", { $0.press(#selector(NSResponder.insertNewline(_:))) }),
+      ("row without other actions", nil, { $0.controller.runRow(at: 1) }),
+      ("command number", nil, { h in
+        try await h.showNumberHints()
+        // One key event hides the hints and runs the row.
+        CommandPaletteNumberHints.shared.keyDown()
+        h.controller.runRow(at: 1)
+      }),
+      ("command click in the actions list", nil, { h in
+        try await h.waitUntil {
+          h.controller.openActionList()
+          return h.controller.isActionListOpen
+        }
+        try await h.showNumberHints()
+        h.controller.runActionListSelected()
+      }),
+      ("actions list", nil, { h in
+        try await h.waitUntil {
+          h.controller.openActionList()
+          return h.controller.isActionListOpen
+        }
+        h.host.layoutSubtreeIfNeeded()
+        h.controller.runActionListSelected()
+      }),
+    ]
+    for route in routes {
+      let h = try await Harness.make(scope: route.scopeID.flatMap { PaletteScopes.scope(id: $0) })
+      defer { h.close() }
+      h.type("a")
+      let firstRow = route.scopeID == nil ? "Root Command 0" : "Component0Controller.swift"
+      try await h.waitUntil { h.renderedRows[firstRow] != nil }
+      try await route.run(h)
+      try await h.waitUntil { !h.controller.isOpen }
+      h.host.layoutSubtreeIfNeeded()
+      CommandPaletteNumberHints.shared.reset()
+      XCTAssertNil(h.field.window, "still on screen after: \(route.name)")
+    }
+  }
+
+  /// IBD-840: SwiftUI can redraw a view while `isOpen` is being set. That view reads the old value, so
+  /// it has to hear about the change again or the palette stays closed, or on screen.
+  func testAViewRedrawnWhileThePaletteOpensOrClosesHearsAboutItAgain() {
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      recordUsage: { _ in })
+    let view = RedrawnWhileSet(controller)
+    view.draw()
+    controller.open(context: ActionContextSnapshot())
+    XCTAssertEqual(view.drawn, true)
+    controller.close()
+    XCTAssertEqual(view.drawn, false)
+  }
+}
+
+/// Reads `isOpen` again as soon as it hears of a change, which is before the new value is stored.
+@MainActor
+private final class RedrawnWhileSet {
+  private(set) var drawn: Bool?
+  private let controller: CommandPaletteController
+
+  init(_ controller: CommandPaletteController) { self.controller = controller }
+
+  func draw() {
+    withObservationTracking {
+      drawn = controller.isOpen
+    } onChange: { [weak self] in
+      MainActor.assumeIsolated { self?.draw() }
+    }
+  }
 }
 
 @MainActor
@@ -143,7 +220,9 @@ private struct Harness {
         } else {
           rows = (0..<3).map {
             RootSearchRowFixture.action(
-              actionID: ActionID(rawValue: "test.root\($0)"), title: "Root Command \($0)")
+              actionID: ActionID(rawValue: "test.root\($0)"), title: "Root Command \($0)",
+              secondaryActions: $0 == 0
+                ? [RootSearchAction(title: "Other", actionID: "test.other", enabled: true)] : [])
           }
         }
         return [RootSearchSection(title: "Results", rows: rows)]
@@ -184,6 +263,16 @@ private struct Harness {
     XCTAssertTrue(
       window.firstResponder === field.currentEditor(), "the search field lost focus", file: file,
       line: line)
+  }
+
+  /// Holds ⌘ until the row numbers show.
+  func showNumberHints() async throws {
+    let hints = CommandPaletteNumberHints.shared
+    try await waitUntil {
+      hints.modifiersChanged(commandOnly: true)
+      return hints.isVisible
+    }
+    host.layoutSubtreeIfNeeded()
   }
 
   func type(_ text: String) { editor.insertText(text, replacementRange: editor.selectedRange()) }

@@ -25,7 +25,11 @@ extension ForwardedWorkspaceGraph {
     let service = managedSSHService
     terminalRuntimeRegistry.bindManagedSSHFileTransfers(to: service)
     if handshake.info.methods.contains("ssh.retry_remote_helper") {
-      terminalRuntimeRegistry.bindManagedSSHHelperRetry { try await service.retryRemoteHelper($0) }
+      terminalRuntimeRegistry.bindManagedSSHHelperRetry { resource in
+        await GestureFailurePresenter.reporting("The remote helper could not be restarted.") {
+          try await service.retryRemoteHelper(resource)
+        }
+      }
     }
     terminalRuntimeRegistry.bindManagedSSHTools(managedSSHTools(service))
     terminalRuntimeRegistry.bindRemoteToolTransitionHandler { [weak self] pane, snapshot in
@@ -131,7 +135,7 @@ extension ForwardedWorkspaceGraph {
         default: return
         }
       } catch {
-        message = "The close could not be confirmed. Try again."
+        message = ImagePasteNotificationService.closeUnconfirmed
       }
       guard isStillShown() else { return }
       await showCloseFailure(message, isStillShown)

@@ -678,7 +678,8 @@ public final class SSHProfilesPanelState {
     case .authenticationDenied: "System authentication was denied."
     case .keychainLocked: "The Keychain is unavailable."
     case .itemMissing: "The saved credential is missing."
-    case .profileSaveFailed, .failed: "SSH credential operation failed."
+    case .profileSaveFailed: "The SSH profile could not be changed."
+    case .failed: "SSH credential operation failed."
     case .saved, .preserved: ""
     }
   }
@@ -697,7 +698,7 @@ public final class SSHProfilesPanelState {
     case .keychainLocked: return "Keychain unavailable"
     case .itemMissing: return "Saved credential missing"
     case .staleProfile: return "SSH profile changed"
-    case .profileSaveFailed: return "SSH profile save failed"
+    case .profileSaveFailed: return "The SSH profile could not be changed"
     case .keychainCleanupFailed, .failed: return "SSH credential operation failed"
     }
   }

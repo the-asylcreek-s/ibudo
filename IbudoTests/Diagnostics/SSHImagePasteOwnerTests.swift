@@ -14,6 +14,7 @@ final class SSHImagePasteOwnerTests: XCTestCase {
     var permissionRequests = 0
     var requests: [UNNotificationRequest] = []
     var failSend = false
+    var alerts: [String] = []
     enum Failure: Error { case send }
     lazy var service = ImagePasteNotificationService(client: ImagePasteNotificationClient(
       authorization: { self.status },
@@ -21,7 +22,7 @@ final class SSHImagePasteOwnerTests: XCTestCase {
       add: { request in
         if self.failSend { throw Failure.send }
         self.requests.append(request)
-      }))
+      }), presentAlert: { title, _ in self.alerts.append(title) })
   }
 
   private final class TraceLines: @unchecked Sendable {
@@ -217,6 +218,28 @@ final class SSHImagePasteOwnerTests: XCTestCase {
     XCTAssertEqual(controller.revealedEventID, eventID)
     XCTAssertTrue(controller.expandedEventIDs.contains(eventID))
     XCTAssertFalse(controller === runtime.imagePasteActivityPanel(windowID: "another-window"))
+  }
+
+  func testOnlyAFailedPasteAlertsWhenNotificationsAreOff() async {
+    let fake = NotificationFake()
+    fake.status = .denied
+    await fake.service.notify(eventID: UUID().uuidString, failed: false, uploaded: true)
+    XCTAssertEqual(fake.alerts, [])
+    await fake.service.notify(eventID: UUID().uuidString, failed: true, uploaded: false)
+    XCTAssertEqual(fake.alerts, ["Image paste failed"])
+  }
+
+  func testACancelledPasteDoesNotAlert() async throws {
+    let fake = NotificationFake()
+    fake.status = .denied
+    let owner = makeOwner(store: try makeStore(), fake: fake)
+    let cancelled = UUID(), failed = UUID()
+    for id in [cancelled, failed] { owner.receive(event(id, .captured)) }
+    owner.receive(event(cancelled, .cancelled))
+    owner.receive(event(failed, .failed))
+    for _ in 0..<200 where fake.alerts.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    try await Task.sleep(for: .milliseconds(10))
+    XCTAssertEqual(fake.alerts.count, 1)
   }
 
   func testNotificationDeliveryFailureIsObservable() async {

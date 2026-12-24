@@ -162,6 +162,28 @@ public struct ServerGitHubMutationStatus: Decodable, Sendable {
     return message
   }
 
+  /// Why the server itself stopped before asking GitHub.
+  var serverRefusal: String? {
+    // Once the branch is pushed, that is what the user needs to hear.
+    guard result?.outcome == .notApplied, !published else { return nil }
+    return switch result?.failure {
+    case "push_failed":
+      result?.message.map { "The branch could not be pushed: \($0)." }
+        ?? "The branch could not be pushed."
+    case "existing_pull_request": "This branch already has an open pull request."
+    case "behind_upstream": "The branch is behind its upstream. Pull first."
+    case "merge_not_authorized":
+      "GitHub does not allow this merge right now. Check the pull request on GitHub."
+    case "stale_context":
+      "The branch or pull request may have changed since this dialog opened."
+    case "authenticationRequired", "http_status", "malformedOutput", "notFound",
+      "repositoryUnresolved", "transport", "timeout", "credentialExecutableMissing",
+      "unsupportedNetworkConfiguration", "mergeQueueAuthorityUnavailable":
+      "Could not read the latest state from GitHub, so nothing was changed."
+    default: nil
+    }
+  }
+
   func validating(_ operationID: String) throws -> Self {
     guard self.operationID == operationID else { throw ServerServiceError.requestMismatch }
     return self

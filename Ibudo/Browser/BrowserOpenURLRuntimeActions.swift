@@ -173,7 +173,9 @@ struct BrowserOpenURLRuntimeActions {
     case "invalid_url":
       return failed(request.actionID, "Browser URL is invalid.", "browser_url_malformed")
     case let code?:
-      return failed(request.actionID, "The browser pane could not be opened.", code)
+      return failed(
+        request.actionID,
+        GestureFailurePresenter.unconfirmed(code) ?? "The browser pane could not be opened.", code)
     }
   }
 

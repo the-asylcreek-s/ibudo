@@ -136,11 +136,17 @@ final class ForwardedGitRuntime {
       return graph.dispatch(request, context: context)
     }
     Task { @MainActor [weak self, weak graph] in
-      guard let graph,
-        case .requiresConfirmation(let prompt)? = try? await graph.dispatchAsync(request, context: context),
-        self?.isCurrent == true, RuntimeLaunchBootstrap.confirmAction(prompt)
-      else { return }
-      _ = try? await graph.dispatchAsync(request, context: context, confirmation: .confirmed(prompt.id))
+      await GestureFailurePresenter.reporting("The change could not be completed.") {
+        guard let graph else { return }
+        var result = try await graph.dispatchAsync(request, context: context)
+        guard self?.isCurrent == true else { return }
+        if case .requiresConfirmation(let prompt) = result {
+          guard RuntimeLaunchBootstrap.confirmAction(prompt) else { return }
+          result = try await graph.dispatchAsync(
+            request, context: context, confirmation: .confirmed(prompt.id))
+        }
+        GestureFailurePresenter.reportReason(result)
+      }
     }
     return .succeeded(ActionDispatchReceipt(actionID: request.id))
   }

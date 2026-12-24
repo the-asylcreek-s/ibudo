@@ -11,7 +11,24 @@ final class GestureFailurePresenter {
   }
 
   @TaskLocal static var override: GestureFailurePresenter?
-  @TaskLocal static var isSuppressed = false
+  @TaskLocal static var silence = Silence.none
+
+  /// Who else tells the user. A task started by a dispatch inherits it.
+  enum Silence {
+    case none
+    /// The palette reports what its dispatch returns, but not what fails after that.
+    case untilReturn
+    case all
+  }
+
+  static func silence(for source: String) -> Silence {
+    switch source {
+    case _ where silence == .all: .all
+    case "local_control": .all
+    case "command_palette": .untilReturn
+    default: silence
+    }
+  }
 
   private static let sources: Set<String> = [
     "menu", "shortcut", "workspace_switcher", "workspace_tab_strip", "native_tab_button",
@@ -25,6 +42,11 @@ final class GestureFailurePresenter {
     "pane.clear_title", "file_preview.open",
     "file_preview.open_remote_sibling", "browser.open_url", "git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff",
     "ssh.connect_profile",
+  ]
+
+  /// Buttons whose refusal changes nothing on screen, so the reason itself is shown.
+  private static let actionsShowingTheirReason: Set<ActionID> = [
+    "git.commit", "git.amend", "git.revert_all", "git.diff_pane.revert_all",
   ]
 
   private let now: () -> ContinuousClock.Instant
@@ -42,11 +64,22 @@ final class GestureFailurePresenter {
   static func reportDispatch(
     _ result: ActionDispatchResult, action: ActionID, source: String, reportsRemoteRefusal: Bool
   ) {
-    guard sources.contains(source), actions.contains(action) else { return }
+    guard sources.contains(source) else { return }
     if reportsRemoteRefusal, case .unavailable(let refusal) = result, refusal.isRemoteWorkspaceRefusal {
       return
     }
+    if actionsShowingTheirReason.contains(action) { return reportReason(result) }
+    guard actions.contains(action) else { return }
     report(result)
+  }
+
+  /// For a button whose refusal changes nothing on screen.
+  static func reportReason(_ result: ActionDispatchResult) {
+    switch result {
+    case .unavailable(let refusal): report(refusal.diagnosticCode, refusal.reason)
+    case .failed(let failure): report(failure.diagnostic.diagnosticCode, failure.message)
+    case .succeeded, .requiresConfirmation: break
+    }
   }
 
   /// An action's own result. It can also be a local precondition (no pane to the left, nothing
@@ -70,19 +103,64 @@ final class GestureFailurePresenter {
     report(code, sentence(for: code) ?? fallback)
   }
 
+  /// Says why a port on another machine cannot open. Silent when it can.
+  static func report(relay: RelayedURL) {
+    if let code = relay.failureCode { report(code) }
+  }
+
+  /// Runs work its dispatch does not wait for, and reports what it throws.
+  static func reporting(_ sentence: String, _ work: () async throws -> Void) async {
+    do { try await work() } catch { report(error, sentence) }
+  }
+
+  /// For work its dispatch did not wait for. `failed` says what did not happen. A lost reply keeps
+  /// its own sentence: the server may have acted.
+  static func report(_ error: Error, _ failed: String) {
+    let code = TerminalLinkOpener.reason(error)
+    $silence.withValue(silence == .untilReturn ? .none : silence) {
+      switch code {
+      case "timeout", "disconnected", "stale_identity": report(code)
+      default: report(code, failed)
+      }
+    }
+  }
+
   private static let fallback = "The action could not be completed."
 
   static let folderMissing =
     "That folder no longer exists. If it was a worktree, run git worktree prune."
 
   static func report(_ code: String, _ sentence: String) {
-    guard !isSuppressed, !Task.isCancelled else { return }
+    guard silence == .none, !Task.isCancelled else { return }
     switch code {
-    case "cancelled", "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
-    // The server may still have done these, so they are not called failures.
+    case _ where isCancellation(code): return
+    case "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
+    default: (override ?? shared).show(sentence, title: title(for: code))
+    }
+  }
+
+  /// The palette always says why: the user picked the action by name, and a repeat is a new attempt.
+  static func reportPaletteRefusal(_ message: String, _ code: String) {
+    guard !isCancellation(code) else { return }
+    (override ?? shared).deliver(title(for: code), message)
+  }
+
+  /// The user stopped it, such as by closing a password prompt. A stopped checkout may already have
+  /// changed the branch, so that one is still reported.
+  private static func isCancellation(_ code: String) -> Bool {
+    code == "cancelled" || code.hasSuffix("_cancelled") && code != "github_checkout_cancelled"
+  }
+
+  private static func title(for code: String) -> String {
+    unconfirmed(code) == nil && code != "close_not_applied" ? "Action failed" : "Action not confirmed"
+  }
+
+  /// The server may still have done these, so they are not called failures.
+  static func unconfirmed(_ code: String) -> String? {
+    switch code {
     case "timeout", "disconnected", "stale_identity", "pane_not_arrived", "tab_not_arrived":
-      (override ?? shared).show(sentence, title: "Action not confirmed")
-    default: (override ?? shared).show(sentence, title: "Action failed")
+      sentence(for: code)
+    default: nil
     }
   }
 
@@ -95,8 +173,10 @@ final class GestureFailurePresenter {
 
   private static func sentence(for code: String) -> String? {
     switch code {
-    case "session_unavailable", "disconnected", "remote_workspace_offline":
+    case "session_unavailable", "remote_workspace_offline":
       "The workspace connection is unavailable."
+    case "disconnected", "stale_identity":
+      "The connection dropped before the server confirmed the action. Check before you repeat it."
     case "timeout":
       "The server did not confirm the action in time. It may still finish."
     case "pane_not_arrived", "tab_not_arrived":
@@ -105,7 +185,7 @@ final class GestureFailurePresenter {
       "workspace_not_found", "window_not_found", "slot_not_found", "branch_not_found":
       "The item you acted on is no longer available."
     case "protected_default_workspace":
-      "The default workspace is protected."
+      "The default workspace cannot be renamed or deleted."
     case "invalid_tab_title", "invalid_workspace_name", "invalid_pane_title":
       "Enter a valid title or name."
     case "cwd_unavailable", "invalid_location":
@@ -127,9 +207,11 @@ final class GestureFailurePresenter {
       "The profile is unavailable or has changed."
     case "relay_unavailable":
       "This page's port could not be reached from this Mac."
+    case "ssh_pane_closed":
+      "The SSH pane this address came from is closed, so its host cannot be reached."
     case "ssh_unavailable", "helper_unavailable":
       "The required connection service is unavailable."
-    case "stale_context", "stale_identity":
+    case "stale_context":
       "The workspace connection or source has changed."
     case "storage_unavailable", "storage_busy", "storage_schema_too_old", "storage_schema_too_new",
       "storage_invalid_ledger", "storage_filename_conflict":

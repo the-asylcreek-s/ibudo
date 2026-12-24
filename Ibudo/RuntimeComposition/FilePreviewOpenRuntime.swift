@@ -109,7 +109,9 @@ struct FilePreviewOpener {
   }
 
   private static func unavailable(_ code: String) -> ActionUnavailable {
-    ActionUnavailable(reason: "The file preview could not be opened.", diagnosticCode: code)
+    ActionUnavailable(
+      reason: GestureFailurePresenter.unconfirmed(code) ?? "The file preview could not be opened.",
+      diagnosticCode: code)
   }
 
   /// The sender of a stream's command channel.

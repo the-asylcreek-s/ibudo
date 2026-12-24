@@ -121,7 +121,7 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
     let prompt = ActionConfirmationPrompt(
       id: "busy-terminal", title: "Delete?", message: "Terminal running", destructive: true)
     let offline = ActionUnavailable(
-      reason: "Remote server offline. Reconnect to change its layout.",
+      reason: "Remote server offline. Reconnect, then try again.",
       diagnosticCode: "remote_workspace_offline")
     let dispatchLocal: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult = {
       _, _ in

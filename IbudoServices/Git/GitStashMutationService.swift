@@ -330,6 +330,7 @@ public final class GitStashMutationService: @unchecked Sendable {
           GitCommandRequest(
             repoRoot: context.request.repoRoot, repositoryID: commandRunner.repositoryID(forRoot: context.request.repoRoot),
             arguments: Self.actionArguments(action: request.action, selector: request.selector),
+            environmentOverrides: ["LC_ALL": "C"],
             timeout: timeout,
             requestID: request.requestID
           ))
@@ -637,6 +638,9 @@ public final class GitStashMutationService: @unchecked Sendable {
     } else if result.exitCode == 127 {
       code = .gitUnavailable
       diagnosticCode = "git_unavailable"
+    } else if String(decoding: result.stdout, as: UTF8.self).contains("CONFLICT (") {
+      code = .commandFailed
+      diagnosticCode = "git_stash_conflicts"
     } else {
       code = .commandFailed
       diagnosticCode = "git_stash_failed"
@@ -650,7 +654,9 @@ public final class GitStashMutationService: @unchecked Sendable {
     case .gitUnavailable:
       message = "Local Git executable is unavailable."
     default:
-      message = "Git stash mutation failed."
+      message =
+        diagnosticCode == "git_stash_conflicts"
+        ? "Applied with conflicts. The stash was kept." : "Git stash mutation failed."
     }
     return GitContractError(
       code: code,

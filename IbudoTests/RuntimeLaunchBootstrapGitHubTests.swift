@@ -204,7 +204,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         context: Self.actionContext(prepared.context)),
       .unavailable(
         ActionUnavailable(
-          reason: "The captured GitHub authority is stale.",
+          reason: "This GitHub information is out of date. Sync and try again.",
           diagnosticCode: "stale_github_authority")))
     XCTAssertEqual(
       runtime.gitHubWorkflowCoordinator.availability(

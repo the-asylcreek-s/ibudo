@@ -733,6 +733,13 @@ public actor GitHubRepositoryStore {
     states[binding.localRepositoryID] = state
   }
 
+  /// The branch is published, but what GitHub has for it could not be looked up.
+  public func failCurrent(_ error: Error, binding: GitHubRepositoryBinding) {
+    guard var state = acceptedState(binding) else { return }
+    state.model = model(state.model, current: state.model.current.failing(failureClass(error)))
+    states[binding.localRepositoryID] = state
+  }
+
   func acceptedState(_ binding: GitHubRepositoryBinding) -> State? {
     guard let state = states[binding.localRepositoryID], state.model.binding == binding else {
       return nil
@@ -838,6 +845,7 @@ public actor GitHubRepositoryStore {
     case .repositoryAmbiguous: return .repositoryAmbiguous
     case .authenticationRequired: return .authenticationRequired
     case .timeout: return .timeout
+    case .unreachable: return .unreachable
     case .cancelled: return .cancelled
     default: return .malformedOutput
     }

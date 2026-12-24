@@ -100,6 +100,20 @@ struct GitHubClosePullRequestSwiftPMTestsAdditional {
     #expect(await runner.requests.isEmpty)
   }
 
+  @Test(arguments: [
+    #"{"message":"Validation Failed","errors":[{"message":"The branch is locked."}]}"#,
+    #"{"message":"The branch is locked."}"#,
+  ])
+  func aRefusedCloseKeepsTheReasonGitHubGave(body: String) async throws {
+    let fixture = try GitHubMutationFixture()
+    let result = await close(
+      fixture: fixture, process: .failure(exitCode: 1, stdout: body),
+      postflight: .detail(try fixture.detail(checkStatus: .noChecks)))
+
+    #expect(result.outcome == .notApplied)
+    #expect(result.refusal == "The branch is locked.")
+  }
+
   private func close(
     fixture: GitHubMutationFixture, process: GitHubHTTPResult,
     postflight: GitHubDetailOutcomeSequence.Outcome

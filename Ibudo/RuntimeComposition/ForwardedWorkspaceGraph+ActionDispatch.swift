@@ -1,3 +1,4 @@
+import Foundation
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
@@ -6,6 +7,24 @@ import IbudoServices
 /// Routes actions through the forwarded workspace: the owner's capability and connection gates,
 /// followed by post-dispatch reconciliation.
 extension ForwardedWorkspaceGraph {
+  /// The app's own dispatcher never sees these refusals, so a refused send is reported here.
+  private var actionDispatcher: ActionDispatcher {
+    ActionDispatcher(
+      registry: actionRegistry,
+      availabilityRejectionObserver: { [weak self] request, context, unavailable in
+        guard Thread.isMainThread, !unavailable.isRemoteWorkspaceRefusal else { return }
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          let store = self.workspaceStore
+          ComposerActionHandlers.handleSendAvailabilityRejection(
+            request: request, context: context, unavailable: unavailable,
+            storeProvider: { store.selectedTabStore },
+            refreshActionProjection: { [weak self] in self?.refreshProjection() },
+            notifySendFailure: self.notifyComposerFailure)
+        }
+      })
+  }
+
   func dispatch(
     _ request: ActionRequest, context: ActionContextSnapshot? = nil,
     confirmation: ActionDispatchConfirmation = .none
@@ -13,7 +32,7 @@ extension ForwardedWorkspaceGraph {
     guard actionRegistry.contains(id: request.id) else {
       return .unavailable(Self.unsupportedAction)
     }
-    let result = ActionDispatcher(registry: actionRegistry).dispatch(
+    let result = actionDispatcher.dispatch(
       request, context: context ?? actionContext(), confirmation: confirmation)
     didDispatch(request, result: result)
     return result
@@ -28,7 +47,7 @@ extension ForwardedWorkspaceGraph {
     }
     let context = context ?? actionContext()
     let gitAtDispatch = git
-    let result = try await ActionDispatcher(registry: actionRegistry).dispatchAsync(
+    let result = try await actionDispatcher.dispatchAsync(
       request, context: context, confirmation: confirmation
     ) { [self] operation in
       if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
@@ -74,7 +93,7 @@ extension ForwardedWorkspaceGraph {
     if id.rawValue.hasPrefix("git.") || id == "workspace_tab.toggle_git_sidebar",
       git == nil || !ownsDisplayedGit()
     {
-      return Self.gitUnavailable
+      return servicesAvailable ? Self.gitUnavailable : Self.offlineAction
     }
     guard servicesAvailable || allowsOfflineNavigation(id) else { return Self.offlineAction }
     if id.rawValue.hasPrefix("composer."), !isDisplayed { return Self.offlineAction }

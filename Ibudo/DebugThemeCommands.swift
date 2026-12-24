@@ -35,7 +35,7 @@
       let logger = Logger(subsystem: "com.ibudo.app", category: "OpenVSXDebug")
       let start = ContinuousClock.now
       do {
-        let results = try await OpenVSXThemeClient().search("gruvbox")
+        let results = try await OpenVSXThemeClient().search("gruvbox").extensions
         let variants = results.first { $0.id == "jdinhlife/gruvbox" }?.variants ?? []
         guard let variant = variants.first(where: { $0.label == "Gruvbox Light Hard" }) else {
           logger.error("Gruvbox Light Hard not found among \(results.count) results")

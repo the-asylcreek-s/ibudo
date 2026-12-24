@@ -91,6 +91,18 @@ final class BrowserContractSwiftPMTests: XCTestCase {
     )
   }
 
+  func testURLPolicyOpensASingleLabelHostWithAPort() {
+    for input in ["nas:5000", "my-nas:5000/photos?x=1"] {
+      XCTAssertEqual(
+        BrowserURLPolicy.resolve(input),
+        .embeddedLoad(URL(string: "http://\(input)")!, .remoteWeb), input)
+    }
+    for link in ["tel:911", "sms:40404", "nas:70000", "slack:open"] {
+      XCTAssertEqual(
+        BrowserURLPolicy.resolve(link), .externalHandoff(URL(string: link)!, .externalHandoff), link)
+    }
+  }
+
   func testURLPolicyAllowsHttpHttpsAboutBlankLoopbackAndHostLikeInputs() {
     XCTAssertEqual(
       BrowserURLPolicy.resolve("https://example.com/a?secret=1#frag"),

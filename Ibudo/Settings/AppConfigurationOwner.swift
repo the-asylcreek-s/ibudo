@@ -68,6 +68,11 @@ final class AppConfigurationOwner {
       && setting.value(in: current.config) != setting.value(in: startup.config)
   }
 
+  var saveFailureMessage: String {
+    operationError ?? terminalApplicationError
+      ?? "Saved, not applied. Review Config & Diagnostics."
+  }
+
   var reloadFailureMessage: String? {
     operationError ?? terminalApplicationError
       ?? current.diagnostics.first(where: { $0.domain == .config || $0.domain == .keymap })?.summary
@@ -98,21 +103,25 @@ final class AppConfigurationOwner {
   /// Saves a theme pick; the reload applies it.
   @discardableResult
   func saveTheme(_ pick: ThemePick, expected: ConfigurationSourceSnapshot) async -> Bool {
-    await saveAndReload { _ = try editor.setTheme(pick, expected: expected) }
+    guard await saveAndReload({ _ = try editor.setTheme(pick, expected: expected) }) else { return false }
+    // For the theme itself, a theme that cannot load is a failure.
+    guard let warning = current.diagnostics.first(where: { $0.domain == .config }) else { return true }
+    operationError = "Saved, not applied. \(warning.summary)"
+    return false
   }
 
   private func saveAndReload(_ write: () throws -> Void) async -> Bool {
     do {
       try write()
       let reloaded = await reloadFiles(retryPendingTerminals: false)
-      // A keymap problem shows in the diagnostics but is independent of the saved setting.
+      // Keymap problems and a missing theme show in the diagnostics but are independent of the
+      // saved setting.
+      let configError = current.diagnostics.first { $0.domain == .config && $0.severity == .error }
       let accepted =
-        reloaded
-        || (operationError == nil && !terminalApplicationPending
-          && !current.diagnostics.contains { $0.domain == .config })
-      if !accepted {
-        operationError = "Saved, not applied. \(operationError ?? "Review source diagnostics.")"
-      }
+        reloaded || (operationError == nil && !terminalApplicationPending && configError == nil)
+      // A failed terminal reload has its own message in terminalApplicationError.
+      let reason = operationError ?? configError?.summary
+      if !accepted, let reason { operationError = "Saved, not applied. \(reason)" }
       return accepted
     } catch {
       fail(error.localizedDescription, code: "settings_save_failed")
@@ -148,7 +157,7 @@ final class AppConfigurationOwner {
         }
         guard await save(setting, value: value, expected: snapshot) else {
           return Self.controlError(
-            "settings_save_failed", operationError ?? "Setting could not be applied.")
+            "settings_save_failed", operationError ?? terminalApplicationError ?? "Setting could not be applied.")
         }
       }
       guard let updated = try? source() else {
@@ -286,7 +295,7 @@ final class AppConfigurationOwner {
 
   func reportOpenFailure() {
     fail(
-      "Unable to open the source. Choose an editor from the Open menu, or copy its path.",
+      "Unable to open the file. Choose another application with the arrow next to the button, or copy its path.",
       code: "settings_open_failed")
   }
 

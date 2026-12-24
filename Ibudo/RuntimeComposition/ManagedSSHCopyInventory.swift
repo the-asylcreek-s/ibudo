@@ -67,7 +67,7 @@ struct ManagedSSHCopyInventory {
   ) async throws -> ServerSSHConnectionSnapshot {
     onReconnect()
     // The upload picker reports the reconnection result inline.
-    let started = await GestureFailurePresenter.$isSuppressed.withValue(true) {
+    let started = await GestureFailurePresenter.$silence.withValue(.all) {
       await reconnect?(paneID) ?? false
     }
     var snapshot = try await liveSnapshot(paneID)

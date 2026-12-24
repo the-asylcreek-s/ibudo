@@ -696,7 +696,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       mutateFile: { _, _, _ in throw GitRemoteTransportError.unavailable }
     )
     .bindingExecution(for: "changes", context: context)
-    let initiallyValid = await dependencies.validateCapturedContext(context)
+    let initiallyValid = try await dependencies.validateCapturedContext(context)
     XCTAssertTrue(initiallyValid)
     let operationID = GitOperationID("in-flight")
     executions.bindOperation(operationID, bundle: bundle)
@@ -717,7 +717,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     } catch { XCTAssertEqual(error as? GitRemoteTransportError, .staleContext) }
     let afterRejectedReadback = await transport.count
     XCTAssertEqual(beforeReconnect, afterRejectedReadback)
-    let valid = await dependencies.validateCapturedContext(context)
+    let valid = try await dependencies.validateCapturedContext(context)
     XCTAssertTrue(valid)
     let renewed = try XCTUnwrap(executions.capturedBundle(for: "changes"))
     XCTAssertFalse(renewed === bundle)
@@ -743,7 +743,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     liveContext.remoteCWD = RemoteLocation(
       authority: "same.invalid", path: "/elsewhere", trust: .reported)
     await transport.setRoots(["/elsewhere/repo"])
-    let outsideAuthority = await dependencies.validateCapturedContext(context)
+    let outsideAuthority = try await dependencies.validateCapturedContext(context)
     XCTAssertFalse(outsideAuthority)
     XCTAssertEqual(executions.capturedBundle(for: "changes")?.repositoryID, bundle.repositoryID)
     liveContext.remoteCWD = original.0.remoteCWD
@@ -751,11 +751,11 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     liveContext.remoteConnectionGeneration = .init()
     let otherHost = try remoteContext(host: "different.invalid", pane: "source")
     liveEndpoint = otherHost.1.endpoint
-    let changedEndpoint = await dependencies.validateCapturedContext(context)
+    let changedEndpoint = try await dependencies.validateCapturedContext(context)
     XCTAssertFalse(changedEndpoint)
     executions.currentRemoteContext = { _ in nil }
     liveContext.remoteConnectionGeneration = .init()
-    let unavailable = await dependencies.validateCapturedContext(context)
+    let unavailable = try await dependencies.validateCapturedContext(context)
     XCTAssertFalse(unavailable)
   }
 

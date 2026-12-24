@@ -73,13 +73,30 @@ struct GitRemoteSyncActivityRecorder: Sendable {
 
   func finish(
     operationID: GitOperationID, action: GitRemoteSyncAction,
-    outcome: GitRemoteSyncOutcome, diagnosticCode: String,
+    outcome: GitRemoteSyncOutcome, diagnosticCode: String, diagnosticMessage: String,
     refreshReconciliationFailed: Bool,
     commandStartDisposition: GitRemoteSyncCommandStartDisposition,
     startedAt: Date
   ) {
     let presentation = Self.presentation(
       outcome, refreshReconciliationFailed: refreshReconciliationFailed)
+    var summary = "Git \(Self.actionName(action)): \(presentation.summary)"
+    var message: String?
+    let saysWhy =
+      switch outcome {
+      case .notApplied, .authenticationRequired: true
+      default: false
+      }
+    if saysWhy {
+      let reason = [
+        GitRemoteSyncNotice.outcomeTitle(outcome, diagnosticCode: diagnosticCode),
+        GitRemoteSyncNotice.outcomeDetail(
+          outcome: outcome, diagnosticCode: diagnosticCode, diagnosticMessage: diagnosticMessage),
+      ].compactMap(\.self).joined(separator: " ")
+      summary = "Git \(Self.actionName(action)): \(reason)"
+      // A summary keeps 200 characters.
+      if summary.count > 200 { message = reason }
+    }
     var metadata = Self.metadata(
       operationID: operationID, action: action, outcome: Self.outcomeName(outcome))
     metadata["command_started"] = .bool(commandStartDisposition == .started)
@@ -91,8 +108,8 @@ struct GitRemoteSyncActivityRecorder: Sendable {
           ? "git.remote.refresh_reconciliation_failed"
           : "git.remote.\(Self.outcomeName(outcome))",
         severity: presentation.severity, status: presentation.status,
-        summary: "Git \(Self.actionName(action)): \(presentation.summary)", diagnosticCode: diagnosticCode,
-        metadata: metadata))
+        summary: summary, diagnosticCode: diagnosticCode,
+        metadata: metadata, message: message))
   }
 
   static func actionID(_ action: GitRemoteSyncAction) -> ActionID {
@@ -160,11 +177,10 @@ struct GitRemoteSyncActivityRecorder: Sendable {
     refreshReconciliationFailed: Bool
   ) -> (status: ActivityEventStatus, severity: ActivityEventSeverity, summary: String) {
     if refreshReconciliationFailed {
-      let summary =
-        outcome == .succeeded
-        ? "Remote operation succeeded, but refreshed local truth requires attention."
-        : "The remote outcome was recorded, but refreshed local truth requires attention."
-      return (.blocked, .warning, summary)
+      return (
+        .blocked, .warning,
+        "Remote operation succeeded, but the repository could not be refreshed afterwards."
+      )
     }
     switch outcome {
     case .succeeded:

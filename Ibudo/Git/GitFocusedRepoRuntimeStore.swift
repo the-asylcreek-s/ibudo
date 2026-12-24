@@ -829,13 +829,14 @@ final class GitFocusedRepoRuntimeStore {
             operationFamily: .stash,
             diagnosticCode: refreshAcceptance.diagnosticCode ?? "git_refresh_not_accepted",
             retrySuitability: .retryAfterUserAction,
-            message: "Git refresh was not accepted."
+            message: "ibùdó could not refresh the repository afterwards."
           )
           publishStashFailure(
             model: model,
             operationID: operationID,
             actionID: actionID,
-            error: error
+            error: error,
+            finished: true
           )
           recordStashTrace(
             actionID: actionID,
@@ -849,8 +850,8 @@ final class GitFocusedRepoRuntimeStore {
           )
           recordStashActivity(
             actionID: actionID, operationID: operationID, evidence: evidence, succeeded: false,
-            error: error, context: resolved)
-          return .failed(stashFailure(actionID: actionID, error: error))
+            error: error, finished: true, context: resolved)
+          return .failed(stashFailure(actionID: actionID, error: error, finished: true))
         }
         recordStashTrace(
           actionID: actionID,

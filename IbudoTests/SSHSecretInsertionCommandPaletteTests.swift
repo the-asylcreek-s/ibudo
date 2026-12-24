@@ -93,6 +93,7 @@ final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
           ActionDispatchReceipt(actionID: SSHSecretInsertionActionID.loginPassword))
       })
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
     controller.updateQuery("password")
     controller.runSelected()
@@ -101,7 +102,7 @@ final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.query, "password")
     XCTAssertEqual(
-      controller.feedback,
+      refusals.last,
       "SSH secret insertion is unavailable in the current context. Nothing was delivered.")
     XCTAssertEqual(controller.flatRows.map(\.actionID), [SSHSecretInsertionActionID.loginPassword])
   }
@@ -141,6 +142,7 @@ final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
       kind: .sshTerminal,
       title: "SSH")
 
+    let refusals = PaletteRefusals(controller)
     controller.open(
       context: ActionContextSnapshot(
         focusedWindowID: "window-1",
@@ -154,7 +156,7 @@ final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
     XCTAssertEqual(retrievalCount, 0)
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(
-      controller.feedback,
+      refusals.last,
       "SSH secret insertion is unavailable in the current context. Nothing was delivered.")
   }
 
@@ -201,6 +203,7 @@ final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
       deliveryTargetPane: pane,
       lastTerminalLikePane: TerminalLikeActionContext(id: pane.id))
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: context)
     controller.runSelected()
     await gate.waitUntilEntered()
@@ -212,7 +215,7 @@ final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
 
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.query, "new session")
-    XCTAssertNil(controller.feedback)
+    XCTAssertNil(refusals.last)
     XCTAssertEqual(coordinator.activeRestorationCountForTesting, 1)
 
     controller.close()

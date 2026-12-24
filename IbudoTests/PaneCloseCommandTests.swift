@@ -104,8 +104,11 @@ final class PaneCloseCommandTests: XCTestCase {
     recorder.replies = [remote("requires_confirmation")]
     let closer = recorder.closer()
 
-    guard case .requiresConfirmation = await closer.close(pane: "p1", in: "t1", confirmation: .none)
+    guard
+      case .requiresConfirmation(let prompt) = await closer.close(
+        pane: "p1", in: "t1", confirmation: .none)
     else { return XCTFail("Expected a confirmation prompt") }
+    XCTAssertEqual(prompt.title, "Close Pane?")
     XCTAssertEqual(recorder.sent.count, 1)
 
     let confirmed = await closer.close(pane: "p1", in: "t1", confirmation: .confirmed("c"))

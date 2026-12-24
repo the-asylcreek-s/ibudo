@@ -147,7 +147,7 @@ extension GitPanelViewTests {
       isAttached: true)
     let rows = Dictionary(uniqueKeysWithValues: model.rows.map { ($0.id.number, $0) })
 
-    XCTAssertEqual(rows[1]?.mergeabilityTitle, "Mergeable")
+    XCTAssertEqual(rows[1]?.mergeabilityTitle, "No conflicts")
     XCTAssertEqual(rows[1]?.checkStatusTitle, "Passing")
     XCTAssertNil(rows[2]?.mergeabilityTitle)
     XCTAssertNil(rows[2]?.checkStatusTitle)
@@ -297,6 +297,8 @@ extension GitPanelViewTests {
       (.loading, "Loading pull requests…"),
       (.executableMissing, "GitHub CLI was not found in the repository environment."),
       (.repositoryUnresolved, "GitHub repository could not be resolved."),
+      (.unreachable, "Could not reach GitHub. Sync to retry."),
+      (.requestFailed, "GitHub could not complete the request. Sync to retry."),
       (.repositoryAmbiguous, "Choose a default repository with gh repo set-default."),
       (.authenticationRequired, "GitHub authentication is required."),
       (.remoteUnavailable, "Can't reach this repository's Git session. Reconnect to load pull requests."),

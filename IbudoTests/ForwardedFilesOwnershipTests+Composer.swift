@@ -329,7 +329,8 @@ extension ForwardedFilesOwnershipTests {
     ])
     let (viewer, graph) = try await makeRuntime(
       owner: owner, methods: ServerComposerService.methods)
-    graph.notifyComposerFailure = { _ in }
+    var notices: [String] = []
+    graph.notifyComposerFailure = { notices.append($0) }
     graph.notifyCommentRemovalFailure = { _ in }
     let store = graph.workspaceStore.selectedTabStore
     let tabID = store.selectedTabID
@@ -369,6 +370,7 @@ extension ForwardedFilesOwnershipTests {
         postDispatchObserver: { _, dispatched in result = dispatched }),
       .dispatch(request, context))
     try await waitForFiles { result == .unavailable(reason) }
+    XCTAssertEqual(notices, ["Composer comments are still loading."])
     XCTAssertEqual(composerDraft(graph.workspaceStore).bodyText, "unsent")
 
     await owner.resumeRequests()
@@ -466,6 +468,20 @@ extension ForwardedFilesOwnershipTests {
     let before = adapter.focusedPaneContentIDs
     graph.restoreComposerFocus(in: tabID)
     XCTAssertEqual(adapter.focusedPaneContentIDs, before)
+  }
+
+  func testCommentsThatCannotBeListedAreNotShownAsLoading() async throws {
+    let rows = try Self.workspaceRows()
+    let owner = FilesOwnerFixture(replies: [.layout("remote", .init(rows: rows))])
+    await owner.setUnreachable()
+    let store = try composerStore(rows)
+    let observer = ComposerCommentObserver(
+      service: composerService(owner), workspaceStore: store, didChange: {})
+    let projection = try XCTUnwrap(store.selectedTabStore.selectedTabComposerProjection)
+    XCTAssertFalse(observer.updatingCommentReadiness(projection).commentsFailed)
+    observer.observe([projection.workspaceTabID])
+    defer { observer.observe([]) }
+    try await waitForFiles { observer.updatingCommentReadiness(projection).commentsFailed }
   }
 
   func testComposerRemovalWithEqualIDsIsScopedToOneOwner() async throws {
