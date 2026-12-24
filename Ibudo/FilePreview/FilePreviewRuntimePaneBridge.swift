@@ -145,6 +145,8 @@ struct FilePreviewRuntimePaneBridge: View {
     let model = runtimeStore.model(for: request.paneContentID)
     let location = request.paneContent.filePreviewContext?.location
     LinkTiming.paneBody(path: location?.local?.path ?? location?.remote?.path)
+    let presentation = runtimeStore.textPresentation(
+      for: request.paneContentID, path: location?.path ?? "")
     return FilePreviewPaneView(
       request: request,
       allowsViewerPaths: allowsViewerPaths,
@@ -164,8 +166,8 @@ struct FilePreviewRuntimePaneBridge: View {
       },
       previewContentID: model?.contentID,
       revealRequest: runtimeStore.reveals[request.paneContentID],
-      textPresentationMode: model?.textPresentationMode ?? .source,
-      wrapsTextLines: model?.wrapsTextLines ?? false,
+      textPresentationMode: presentation.mode,
+      wrapsTextLines: presentation.wrapsLines,
       syntaxHighlight: { source, language in
         try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
       },

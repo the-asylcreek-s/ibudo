@@ -100,6 +100,8 @@ final class IbudoAppLaunch {
             uiFamily: appearance.uiFont, uiStyle: appearance.uiFontStyle,
             uiSize: appearance.uiFontSize),
           ghostty: nil))
+      GitAuthorPhotosPreference.shared.apply(
+        showsAuthorPhotos: configurationBootstrap.result?.config.git.showAuthorPhotos ?? true)
     }
     let localServer = suppliedServer ?? LocalTerminalServer.makeLocalService()
     self.localServer = localServer

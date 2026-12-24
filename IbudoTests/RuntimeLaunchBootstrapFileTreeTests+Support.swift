@@ -307,3 +307,15 @@ func waitForFileSearchQuerySnapshot(
   }
   return runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
 }
+
+func filesConfiguration(_ files: IbudoConfig.Files) -> ConfigurationBootstrapResult {
+  var config = IbudoConfig.defaults
+  config.files = files
+  let directory = URL.temporaryDirectory.appendingPathComponent("unused-config")
+  return ConfigurationBootstrapResult(
+    config: config, keymap: .defaults,
+    paths: ConfigurationPaths(
+      configURL: directory.appendingPathComponent("config.toml"),
+      keymapURL: directory.appendingPathComponent("keymap.toml")),
+    createdFiles: [], configState: .loaded, keymapState: .loaded, diagnostics: [])
+}

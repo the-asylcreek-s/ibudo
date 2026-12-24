@@ -5,6 +5,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoStorage
 import Observation
 
 struct FilePreviewRuntimeWorkspaceSnapshot: Sendable {
@@ -32,6 +33,10 @@ final class FilePreviewRuntimeStore {
   @ObservationIgnored var openCapturedCommentAsync:
     (@MainActor @Sendable (FilePreviewLocation, ActionContextSnapshot) async -> FilePreviewActionResult)?
   @ObservationIgnored var remoteRuntime: RemoteFilePreviewRuntime?
+  /// The viewing Mac's `files.*` settings, where a new preview starts from.
+  @ObservationIgnored var filesSettings: @MainActor () -> IbudoConfig.Files = {
+    IbudoConfig.Files()
+  }
   @ObservationIgnored var recoveryContextUpdateHandler:
     @MainActor (FilePreviewRuntimeContextUpdate, FilePreviewLocation) -> Bool = { _, _ in false }
   @ObservationIgnored private let loader: FilePreviewRuntimeLoader
@@ -53,7 +58,23 @@ final class FilePreviewRuntimeStore {
     models[paneID]
   }
 
+  /// The pane view can appear before its model does and keeps what it first got, so a pane without a
+  /// model answers with the settings.
+  func textPresentation(
+    for paneID: PaneContentID, path: String
+  ) -> (mode: FilePreviewTextPresentationMode, wrapsLines: Bool) {
+    if let model = models[paneID] { return (model.textPresentationMode, model.wrapsTextLines) }
+    let settings = filesSettings()
+    // A revealed line exists only in the source.
+    let renders =
+      settings.previewMarkdown == .rendered && reveals[paneID] == nil
+      && path.markdownPathExtension != nil
+    return (renders ? .renderedMarkdown : .source, settings.previewWrapLines)
+  }
+
   func requestReveal(line: Int, in paneID: PaneContentID) {
+    // A view rebuilt after this sees no change in the reveal, so the model must say source too.
+    models[paneID]?.textPresentationMode = .source
     revealNonce &+= 1
     reveals[paneID] = FilePreviewRevealRequest(line: line, nonce: revealNonce)
   }
@@ -134,6 +155,9 @@ final class FilePreviewRuntimeStore {
               },
               traceRecorder: traceRecorder
             )
+            let presentation = textPresentation(for: pane.id, path: context.location.path)
+            model.textPresentationMode = presentation.mode
+            model.wrapsTextLines = presentation.wrapsLines
             models[pane.id] = model
             modelsToLoad.append(model)
           }

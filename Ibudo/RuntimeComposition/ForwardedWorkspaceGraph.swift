@@ -92,6 +92,11 @@ final class ForwardedWorkspaceGraph {
   var browserSettings: IbudoConfig.Browser {
     configurationProvider?()?.config.browser ?? launchBrowserSettings
   }
+  private let launchFilesSettings: IbudoConfig.Files
+  /// The viewer's own file settings, read per use like `browserSettings`.
+  var filesSettings: IbudoConfig.Files {
+    configurationProvider?()?.config.files ?? launchFilesSettings
+  }
   private let focus = PaneKeyboardFocusState()
   private(set) var focusRevision: UInt64 = 0
   let trace: RuntimeTraceRecorder
@@ -264,6 +269,7 @@ final class ForwardedWorkspaceGraph {
     self.onReconnect = onReconnect
     self.browserWebViewFactory = browserWebViewFactory
     launchBrowserSettings = (configuration?.config ?? .defaults).browser
+    launchFilesSettings = (configuration?.config ?? .defaults).files
     ownerLastPaneExit = handshake.info.whenLastPaneExits ?? .default
     self.configurationProvider = configurationProvider
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)

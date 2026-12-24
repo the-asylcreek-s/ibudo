@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoDiagnostics
 import IbudoServices
+import IbudoStorage
 import XCTest
 @testable import IbudoCore
 @testable import IbudoAppShell
@@ -232,6 +233,21 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     let json = String(decoding: try JSONEncoder().encode(result.diagnostics), as: UTF8.self)
     XCTAssertFalse(json.contains("remote-only"))
     XCTAssertFalse(json.contains("source" + "\""))
+  }
+
+  func testAFirstRemoteRootKeepsTheConfiguredFilters() async throws {
+    let store = FileTreeRuntimeStore(
+      loader: { _ in fatalError("Local loader") }, traceRecorder: nil)
+    store.filesSettings = { IbudoConfig.Files(showDotfiles: true, showNoise: true) }
+    store.configureRemote(
+      loader: { target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in .list([]) }
+      }, launchIdentity: { _ in SSHPaneLaunchIdentity.testProfile(address: "example.invalid") })
+    await store.reconcileSelectedTab(context: actionContext(), liveTabIDs: ["tab"])
+    XCTAssertEqual(store.model(for: "tab")?.state.rootContext?.isRemote, true)
+    XCTAssertEqual(
+      store.model(for: "tab")?.state.filters,
+      FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true))
   }
 
   func testRemoteStoreActionsUseCapturedLocationAndRefuseLocalOpeners() async throws {

@@ -112,6 +112,17 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(preference.unfocusedDimming, 0.3)
   }
 
+  func testAuthorPhotosSaveAppliesLive() async throws {
+    let preference = GitAuthorPhotosPreference.shared
+    let original = preference.showsAuthorPhotos
+    defer { preference.apply(showsAuthorPhotos: original) }
+
+    let source = try owner.source()
+    try await assertAsync(
+      true, await owner.save(.showAuthorPhotos, value: "false", expected: source))
+    XCTAssertFalse(preference.showsAuthorPhotos)
+  }
+
   func testNewItemPositionsApplyLiveWithoutReloadingTerminals() async throws {
     var terminalReloads = 0
     var reloadedPane: NewItemPosition?

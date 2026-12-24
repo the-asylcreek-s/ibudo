@@ -498,6 +498,41 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(rootPaths, [directory.path, directory.path, directory.path])
   }
 
+  func testNewTabTreesStartWithTheConfiguredFiltersAndKeepToggledOnes() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: filesConfiguration(.init(showDotfiles: true, showNoise: true)),
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    let configured = FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true)
+    func filters(_ tabID: WorkspaceTabID) -> FileTreeFilters? {
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.filters
+    }
+    _ = runtime.workspaceTabStore.showSidebarMode(PanelModeID.files, for: "tab-1")
+    await runtime.reconcileFileTreeRuntimes()
+    XCTAssertEqual(filters("tab-1"), configured)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.toggle_dotfiles"), context: runtime.currentActionContext())
+
+    guard case .created("tab-2") = runtime.workspaceTabStore.createTab() else {
+      return XCTFail("Expected tab-2 creation")
+    }
+    await runtime.reconcileFileTreeRuntimes()
+    XCTAssertEqual(filters("tab-2"), configured)
+
+    _ = runtime.workspaceTabStore.selectTab("tab-1")
+    await runtime.reconcileFileTreeRuntimes()
+    XCTAssertEqual(filters("tab-1"), FileTreeFilters(showStaticNoise: true))
+  }
+
   func testFileTreeToggleActionsAreUnavailableWhenFilesPanelIsInactiveAndDoNotMutateOrReload()
     async throws
   {
