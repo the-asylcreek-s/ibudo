@@ -112,4 +112,29 @@ struct DefaultThemeResolverSwiftPMTests {
     #expect(
       DefaultThemeResolver.summary(for: try await resolve(picked: "ghostty:gruvbox")) == "gruvbox")
   }
+
+  @Test func preloadAndFinalizeMatchesResolveAcrossOrigins() async throws {
+    let fixture = try ThemeSourcesSwiftPMTests.Fixture()
+    let cat = try catalog(fixture)
+    var custom = defaults
+    custom.background = color("#123456")
+
+    let cases: [(String?, ResolvedTerminalColors?, ThemeDefinition.Appearance)] = [
+      ("ghostty:gruvbox", defaults, .dark),
+      (nil, custom, .dark),
+      (nil, defaults, .light),
+      ("ghostty:missing", nil, .dark),
+      ("ghostty:missing", custom, .dark),
+    ]
+    for (picked, ghostty, system) in cases {
+      let direct = await DefaultThemeResolver.resolve(
+        picked: picked, catalog: cat, ghostty: { ghostty },
+        ghosttyDefaults: { defaults }, system: system)
+      let preloaded = await DefaultThemeResolver.preload(
+        picked: picked, catalog: cat, system: system)
+      let finalized = DefaultThemeResolver.finalize(
+        preloaded, ghostty: { ghostty }, ghosttyDefaults: { defaults })
+      #expect(finalized == direct)
+    }
+  }
 }

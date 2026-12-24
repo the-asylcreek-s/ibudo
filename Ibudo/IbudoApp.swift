@@ -543,12 +543,7 @@ struct IbudoApp: App {
           }
         }
       }
-      LocalServerStartupView(
-        startup: launch.localServerStartup,
-        prepareWorkspace: {
-          try await launch.loadWorkspace(appDelegate: appDelegate)
-        }
-      ) {
+      LocalServerStartupView(startup: launch.localServerStartup) {
         MainWindowView(
           commandPaletteController: runtime?.commandPaletteController,
           paneAttention: remoteWorkspaceUnavailable

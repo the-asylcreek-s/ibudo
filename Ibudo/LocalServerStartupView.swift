@@ -13,6 +13,7 @@ final class LocalServerStartup {
   /// Shown in the bottom-right corner only after the background check confirms the server is outdated.
   private(set) var outdatedNotice: LocalServerOutdatedNotice?
   private var begun = false
+  private var runGeneration = 0
   private var task: Task<Void, Never>?
   private var backgroundCheckTask: Task<Void, Never>?
   private var outdatedRestartTask: Task<Void, Never>?
@@ -116,19 +117,66 @@ final class LocalServerStartup {
     }
   }
 
+  /// Completes startup synchronously when a warm preflight already finished before the first
+  /// window is created, avoiding any blank startup frame on warm relaunch.
+  func completeWarmStartSynchronously() {
+    guard phase == .starting else { return }
+    runGeneration += 1
+    task?.cancel()
+    task = nil
+    prepareWorkspace = nil
+    didBecomeReady?()
+    phase = nil
+    scheduleBackgroundOutdatedCheck()
+  }
+
+  /// Finishes a warm start whose workspace is already composed and only awaits policy publication.
+  func completeWarmStart(after pendingPolicy: Task<Void, Never>) {
+    guard phase == .starting else { return }
+    runGeneration += 1
+    let myGeneration = runGeneration
+    task?.cancel()
+    prepareWorkspace = nil
+    task = Task {
+      defer {
+        if self.runGeneration == myGeneration { self.task = nil }
+      }
+      await pendingPolicy.value
+      guard self.runGeneration == myGeneration, !Task.isCancelled else { return }
+      self.didBecomeReady?()
+      self.phase = nil
+      self.scheduleBackgroundOutdatedCheck()
+    }
+  }
+
+  func failWarmStartSynchronously(_ error: Error) {
+    guard phase == .starting else { return }
+    runGeneration += 1
+    task?.cancel()
+    task = nil
+    applyFailure(error, afterOwnerRestart: false)
+  }
+
   private func run(
     afterOwnerRestart: Bool = false,
     _ reach: @escaping () async throws -> ReachOutcome
   ) {
     guard task == nil else { return }
+    runGeneration += 1
+    let myGeneration = runGeneration
     phase = .starting
     task = Task {
-      defer { task = nil }
+      defer {
+        if self.runGeneration == myGeneration { self.task = nil }
+      }
+      guard !Task.isCancelled else { return }
       do {
         var outcome = try await reach()
+        guard self.runGeneration == myGeneration, !Task.isCancelled else { return }
         do {
           try await finishWorkspacePreparation()
         } catch where Self.isTransientDisconnect(error) && outcome.isProbed {
+          guard self.runGeneration == myGeneration, !Task.isCancelled else { return }
           // The probed server exited between hello and workspace load; start a fresh one once.
           let outdated = try await self.ensureRunning()
           if outdated {
@@ -137,6 +185,7 @@ final class LocalServerStartup {
           outcome = .ensured(outdated: outdated)
           try await finishWorkspacePreparation()
         }
+        guard self.runGeneration == myGeneration, !Task.isCancelled else { return }
         didBecomeReady?()
         phase = nil
         switch outcome {
@@ -145,16 +194,24 @@ final class LocalServerStartup {
         case .ensured(let outdated):
           if outdated { outdatedNotice = .available }
         }
-      } catch is ManagedSSHServerBootstrap.SessionMethodsMissing {
-        phase = .sessionRestartRequired
-      } catch is LocalServerService.IncompatibleServer {
-        phase = .incompatible
-      } catch ServerServiceError.remote(let code, let message) {
-        phase = code == "local_owner_required" && !afterOwnerRestart
-          ? .ownedByAnotherCopy : .failed(message)
       } catch {
-        phase = .failed(Self.failureMessage(for: error))
+        guard self.runGeneration == myGeneration, !Task.isCancelled else { return }
+        applyFailure(error, afterOwnerRestart: afterOwnerRestart)
       }
+    }
+  }
+
+  private func applyFailure(_ error: Error, afterOwnerRestart: Bool) {
+    switch error {
+    case is ManagedSSHServerBootstrap.SessionMethodsMissing:
+      phase = .sessionRestartRequired
+    case is LocalServerService.IncompatibleServer:
+      phase = .incompatible
+    case ServerServiceError.remote(let code, let message):
+      phase = code == "local_owner_required" && !afterOwnerRestart
+        ? .ownedByAnotherCopy : .failed(message)
+    default:
+      phase = .failed(Self.failureMessage(for: error))
     }
   }
 
@@ -210,7 +267,6 @@ final class LocalServerStartup {
 /// Keep terminal surfaces out of the window until the local service is ready.
 struct LocalServerStartupView<Content: View>: View {
   let startup: LocalServerStartup?
-  let prepareWorkspace: @MainActor () async throws -> Void
   @ViewBuilder let content: () -> Content
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -234,7 +290,6 @@ struct LocalServerStartupView<Content: View>: View {
             retry: startup.start,
             restart: startup.restart
           )
-          .task { startup.begin(prepareWorkspace: prepareWorkspace) }
           .task(id: phase) {
             if phase != .starting {
               hadVisibleStartupScreen = true

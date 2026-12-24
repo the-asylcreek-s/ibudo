@@ -15,6 +15,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   public var onOpenFiles: (([URL]) -> Void)? {
     didSet { deliverPendingFiles() }
   }
+  public var onApplicationWillFinishLaunching: (() -> Void)?
   public var onApplicationDidFinishLaunching: (() -> Void)?
   public var onApplicationShouldTerminate: (() -> Task<Bool, Never>)?
   public var onMainWindowMetadataChanged: ((NSWindow) -> Void)?
@@ -51,6 +52,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     else { return }
     let urls = (1...files.numberOfItems).compactMap { files.atIndex($0)?.fileURLValue }
     application(NSApp, open: urls)
+  }
+
+  public func applicationWillFinishLaunching(_ notification: Notification) {
+    onApplicationWillFinishLaunching?()
   }
 
   public func applicationDidFinishLaunching(_ notification: Notification) {
