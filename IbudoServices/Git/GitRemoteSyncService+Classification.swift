@@ -262,7 +262,7 @@ extension GitRemoteSyncService {
   ) -> GitRemoteSyncServiceResult {
     GitRemoteSyncServiceResult(
       commandStartDisposition: commandStartDisposition, outcome: outcome,
-      diagnosticCode: code, diagnosticMessage: String(message.prefix(512)),
+      diagnosticCode: code, diagnosticMessage: String(message.prefix(GitRemoteSyncParser.maximumReasonLength)),
       localRefreshEffect: GitRemoteSyncPolicy.localRefreshEffect(afterStarting: action),
       gitHubRefreshEffect: GitRemoteSyncPolicy.gitHubRefreshEffect(for: action, outcome: outcome),
       reconciliationEvidence: reconciliationEvidence)
@@ -275,7 +275,7 @@ extension GitRemoteSyncService {
   ) -> GitRemoteSyncServiceResult {
     GitRemoteSyncServiceResult(
       commandStartDisposition: .notStarted, outcome: outcome,
-      diagnosticCode: code, diagnosticMessage: String(message.prefix(512)),
+      diagnosticCode: code, diagnosticMessage: String(message.prefix(GitRemoteSyncParser.maximumReasonLength)),
       localRefreshEffect: nil)
   }
 

@@ -20,7 +20,7 @@ final class ForwardedWorkspaceGraph {
     reason: "Not available in a remote workspace yet",
     diagnosticCode: "remote_workspace_unsupported")
   static let offlineAction = ActionUnavailable(
-    reason: "Remote server offline. Reconnect to change its layout.",
+    reason: "Remote server offline. Reconnect, then try again.",
     diagnosticCode: "remote_workspace_offline")
 
   static let gitUnavailable = ActionUnavailable(

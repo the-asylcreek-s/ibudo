@@ -85,13 +85,13 @@ struct GitRemoteSyncNoticeSwiftPMTests {
   }
 
   @Test(arguments: [
-    (GitRemoteSyncOutcome.notApplied(.rejected), "Repository not found."),
-    (.authenticationRequired, "Some remotes could not be fetched. Check the configured Git credential helper or askpass integration."),
+    (GitRemoteSyncOutcome.notApplied(.rejected), "Failed: fork. Authentication failed"),
+    (.authenticationRequired, "Some remotes could not be fetched. Failed: fork. Authentication failed. Check the configured Git credential helper or askpass integration."),
   ])
   func partialFetchAllSaysSomeRemotesFailed(outcome: GitRemoteSyncOutcome, body: String) {
     let notice = GitRemoteSyncNotice.make(
       action: .fetchAll, outcome: outcome, diagnosticCode: "git_remote_fetch_all_partial",
-      diagnosticMessage: "Repository not found.", snapshot: nil)
+      diagnosticMessage: "Failed: fork. Authentication failed", snapshot: nil)
 
     #expect(notice?.body == body)
     #expect(
@@ -181,7 +181,7 @@ struct GitRemoteSyncNoticeSwiftPMTests {
       diagnosticCode: "git_remote_refresh_reconciliation_failed", snapshot: nil)
 
     #expect(notice?.title == "Push failed")
-    #expect(notice?.body == "The remote operation finished, but Ibudo could not refresh the repository afterwards.")
+    #expect(notice?.body == "The remote operation finished, but ibùdó could not refresh the repository afterwards.")
     #expect(notice?.isFailure == true)
   }
 
@@ -213,7 +213,7 @@ struct GitRemoteSyncNoticeSwiftPMTests {
     (.unresolved, "git_remote_push_unresolved",
       "Fetch from the remote to see whether it went through."),
     (.needsUserAction, "git_remote_refresh_reconciliation_failed",
-      "The remote operation finished, but Ibudo could not refresh the repository afterwards."),
+      "The remote operation finished, but ibùdó could not refresh the repository afterwards."),
   ])
   func failureBodyIsTheOperationSpecificDetail(
     outcome: GitRemoteSyncOutcome, code: String, detail: String

@@ -81,13 +81,21 @@ struct GitRemoteSyncActivityRecorder: Sendable {
     let presentation = Self.presentation(
       outcome, refreshReconciliationFailed: refreshReconciliationFailed)
     var summary = "Git \(Self.actionName(action)): \(presentation.summary)"
-    if case .notApplied = outcome {
+    var message: String?
+    let saysWhy =
+      switch outcome {
+      case .notApplied, .authenticationRequired: true
+      default: false
+      }
+    if saysWhy {
       let reason = [
         GitRemoteSyncNotice.outcomeTitle(outcome, diagnosticCode: diagnosticCode),
         GitRemoteSyncNotice.outcomeDetail(
           outcome: outcome, diagnosticCode: diagnosticCode, diagnosticMessage: diagnosticMessage),
       ].compactMap(\.self).joined(separator: " ")
       summary = "Git \(Self.actionName(action)): \(reason)"
+      // A summary keeps 200 characters.
+      if summary.count > 200 { message = reason }
     }
     var metadata = Self.metadata(
       operationID: operationID, action: action, outcome: Self.outcomeName(outcome))
@@ -101,7 +109,7 @@ struct GitRemoteSyncActivityRecorder: Sendable {
           : "git.remote.\(Self.outcomeName(outcome))",
         severity: presentation.severity, status: presentation.status,
         summary: summary, diagnosticCode: diagnosticCode,
-        metadata: metadata))
+        metadata: metadata, message: message))
   }
 
   static func actionID(_ action: GitRemoteSyncAction) -> ActionID {

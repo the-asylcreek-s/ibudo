@@ -43,6 +43,8 @@ public enum GitRemoteSyncParser {
   public static let maximumRecordCount = 1_000
   public static let maximumNameLength = 256
   public static let maximumRefLength = 1_024
+  /// Activity keeps this much; the notice is shorter.
+  static let maximumReasonLength = 2_000
 
   public static func isAuthenticationFailure(_ result: GitCommandResult) -> Bool {
     let text = String(data: result.stderr, encoding: .utf8)?.lowercased() ?? ""
@@ -92,10 +94,43 @@ public enum GitRemoteSyncParser {
         .map { $0.hasPrefix("error: ") ? String($0.dropFirst("error: ".count)) : $0 }
         .filter { !$0.isEmpty && !$0.hasPrefix("failed to push some refs") }
     }
-    let reasons = [texts(after: "remote:"), texts(after: "fatal:"), texts(after: "error:")]
+    let reasons = [
+      texts(after: "remote:"), texts(after: "fatal:"),
+      blockedFiles(lines) ?? texts(after: "error:"),
+    ]
     let reason = reasons.first { !$0.isEmpty }?.joined(separator: " ")
       ?? refusedRefReason(result) ?? lastPlainLine(lines) ?? lastHookOutput(result)
-    return reason.map { SensitiveDataRedaction().sanitizeActivityContext($0) }
+    return reason.map {
+      SensitiveDataRedaction().sanitizeActivityContext($0, maxLength: maximumReasonLength)
+    }
+  }
+
+  /// The remotes a `fetch --all` could not fetch.
+  static func unfetchedRemotes(_ result: GitCommandResult) -> [String] {
+    // A parallel fetch prints the line without "error: ".
+    String(decoding: result.stderr, as: UTF8.self).split(whereSeparator: \.isNewline)
+      .map { $0.hasPrefix("error: ") ? $0.dropFirst("error: ".count) : $0 }
+      .filter { $0.hasPrefix("could not fetch ") }
+      .compactMap { $0.dropFirst("could not fetch ".count).split(separator: " ").first }
+      .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'")) }
+  }
+
+  /// A pull that would overwrite local files names them, and says what to do, below its error.
+  private static func blockedFiles(_ lines: [Substring]) -> [String]? {
+    var reasons: [String] = []
+    // "would be overwritten" or "would lose": a hook's own errors can end in a colon too.
+    for (index, line) in lines.enumerated()
+    where line.hasPrefix("error: ") && line.contains(" would ") && line.hasSuffix(":") {
+      let below = lines[(index + 1)...].prefix { line in
+        !["error:", "Aborting", "Merge with strategy"].contains { line.hasPrefix($0) }
+      }
+      let isFile = { (line: Substring) in line.first?.isWhitespace == true }
+      let files = below.filter(isFile).map { $0.trimmingCharacters(in: .whitespaces) }
+      guard !files.isEmpty else { continue }
+      let named = "\(line.dropFirst("error: ".count)) \(files.joined(separator: ", "))."
+      reasons.append(([named] + below.filter { !isFile($0) }.map(String.init)).joined(separator: " "))
+    }
+    return reasons.isEmpty ? nil : reasons
   }
 
   /// What a local hook or SSH printed without a prefix.

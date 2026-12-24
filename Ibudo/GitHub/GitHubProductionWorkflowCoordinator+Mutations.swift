@@ -898,6 +898,12 @@ extension GitHubProductionWorkflowCoordinator {
         "GitHub refused the \(action)", reason: refusal,
         diagnosticCode: "github_\(action)_not_applied")
     }
+    if let reason = result.serverRefusal, result.outcome == .notApplied {
+      let code = "github_\(action)_not_applied"
+      return .init(
+        dispatchResult: .unavailable(ActionUnavailable(reason: reason, diagnosticCode: code)),
+        outcome: .notApplied, diagnosticCode: code)
+    }
     return Self.mutationDispatchResult(
       outcome: result.outcome, failurePresent: result.failure != nil,
       cleanup: result.cleanup, cleanupSteps: result.cleanupSteps, action: action,

@@ -451,12 +451,12 @@ extension GitHubProductionWorkflowCoordinator {
     case .detachedHead: "HEAD is detached. Switch to a branch first."
     case .existingPullRequest: "This branch already has an open pull request."
     case .unsupportedHeadOwner:
-      "Ibudo cannot create a pull request from this fork. Create it on GitHub."
+      "ibùdó cannot create a pull request from this fork. Create it on GitHub."
     case .headIdentityMismatch: "The branch and its remote do not match. Check the branch's upstream."
     case .behindUpstream: "The branch is behind its upstream. Pull first."
     case .invalidUpstream: "The branch's upstream could not be read. Fetch and try again."
     case .remoteSelectionRequired: "Select the remote to push this branch to."
-    case .liveTrackingMismatch: "The branch on GitHub changed since the last fetch. Fetch and try again."
+    case .liveTrackingMismatch: "The branch was changed or deleted on GitHub. Fetch and prune, then try again."
     }
   }
 

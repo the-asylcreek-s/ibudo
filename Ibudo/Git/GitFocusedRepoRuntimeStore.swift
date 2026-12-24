@@ -829,7 +829,7 @@ final class GitFocusedRepoRuntimeStore {
             operationFamily: .stash,
             diagnosticCode: refreshAcceptance.diagnosticCode ?? "git_refresh_not_accepted",
             retrySuitability: .retryAfterUserAction,
-            message: "Ibudo could not refresh the repository afterwards."
+            message: "ibùdó could not refresh the repository afterwards."
           )
           publishStashFailure(
             model: model,

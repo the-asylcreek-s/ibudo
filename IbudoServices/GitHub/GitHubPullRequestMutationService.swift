@@ -30,6 +30,8 @@ public struct GitHubPullRequestMutationResult: Equatable, Sendable {
   public let ownerCleanupPending: Bool
   /// GitHub's own reason for refusing.
   public let refusal: String?
+  /// Why the server stopped before asking GitHub.
+  public let serverRefusal: String?
 
   init(
     outcome: GitHubMutationOutcome? = nil,
@@ -38,7 +40,7 @@ public struct GitHubPullRequestMutationResult: Equatable, Sendable {
     cleanup: GitHubMergeCleanupProgress? = nil,
     cleanupSteps: [GitHubMergeCleanupStepResult] = [],
     terminationBlocked: Bool = false, ownerCleanupPending: Bool = false,
-    refusal: String? = nil
+    refusal: String? = nil, serverRefusal: String? = nil
   ) {
     self.outcome = outcome
     self.appliedKind = appliedKind
@@ -48,6 +50,7 @@ public struct GitHubPullRequestMutationResult: Equatable, Sendable {
     self.terminationBlocked = terminationBlocked
     self.ownerCleanupPending = ownerCleanupPending
     self.refusal = refusal
+    self.serverRefusal = serverRefusal
   }
 }
 
@@ -397,7 +400,8 @@ public actor GitHubPullRequestMutationService {
       outcome: outcome,
       appliedKind: outcome == .applied
         ? (receipt.result?.outcome == .queued ? .scheduled : .immediate) : nil,
-      cleanup: report?.progress, cleanupSteps: report?.steps ?? [], refusal: receipt.gitHubRefusal)
+      cleanup: report?.progress, cleanupSteps: report?.steps ?? [], refusal: receipt.gitHubRefusal,
+      serverRefusal: receipt.serverRefusal)
   }
 
   private struct GitHubUnreadable: Error {}

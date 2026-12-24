@@ -135,7 +135,7 @@ extension ForwardedWorkspaceGraph {
         default: return
         }
       } catch {
-        message = "The close could not be confirmed. Try again."
+        message = ImagePasteNotificationService.closeUnconfirmed
       }
       guard isStillShown() else { return }
       await showCloseFailure(message, isStillShown)

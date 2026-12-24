@@ -26,13 +26,29 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       GestureFailurePresenter.report("timeout")
     }
     XCTAssertEqual(
-      titles, ["Action not confirmed", "Action failed", "Action failed", "Action not confirmed"])
+      titles,
+      [
+        "Action not confirmed", "Action failed", "Action not confirmed", "Action failed",
+        "Action not confirmed",
+      ])
     XCTAssertEqual(messages, [
       "The server did not confirm the action in time. It may still finish.",
       "The workspace connection is unavailable.",
+      "The connection dropped before the server confirmed the action. Check before you repeat it.",
       "The action could not be completed.",
       "The server did not confirm the action in time. It may still finish.",
     ])
+  }
+
+  func testCancellingFromThePaletteIsNotReported() {
+    var reports: [String] = []
+    let presenter = GestureFailurePresenter { title, message in reports.append("\(title): \(message)") }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      GestureFailurePresenter.reportPaletteRefusal("Cancelled.", "ssh_secret_insertion_cancelled")
+      GestureFailurePresenter.reportPaletteRefusal("Check the branch.", "github_checkout_cancelled")
+      GestureFailurePresenter.reportPaletteRefusal("Still open?", "close_not_applied")
+    }
+    XCTAssertEqual(reports, ["Action failed: Check the branch.", "Action not confirmed: Still open?"])
   }
 
   func testUnwaitedWorkSaysWhatFailedUnlessOnlyTheReplyWasLost() async {

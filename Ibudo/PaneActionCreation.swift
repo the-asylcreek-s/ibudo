@@ -133,7 +133,8 @@ extension PaneActionHandlers {
   private static func unavailable(_ code: String) -> ActionUnavailable {
     ActionUnavailable(
       reason: code == "folder_missing"
-        ? GestureFailurePresenter.folderMissing : "The pane could not be created.",
+        ? GestureFailurePresenter.folderMissing
+        : GestureFailurePresenter.unconfirmed(code) ?? "The pane could not be created.",
       diagnosticCode: code)
   }
 }

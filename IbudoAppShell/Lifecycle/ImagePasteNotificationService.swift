@@ -42,6 +42,13 @@ public struct ImagePasteNotificationClient {
   }
 }
 
+/// A modal alert opened from a main-actor task holds up every other one, such as the rest of an
+/// upload, until it is dismissed. Opened from the run loop, it does not.
+@MainActor
+public func whenRunLoopIsIdle(_ body: @escaping @MainActor @Sendable () -> Void) {
+  RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated(body) }
+}
+
 /// Retained by AppDelegate because UNUserNotificationCenter keeps its delegate weakly.
 @MainActor
 public final class ImagePasteNotificationService: NSObject, UNUserNotificationCenterDelegate {
@@ -68,7 +75,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       alert.informativeText = message
       alert.alertStyle = .warning
       alert.addButton(withTitle: "OK")
-      alert.runModal()
+      whenRunLoopIsIdle { alert.runModal() }
     }
   ) {
     self.client = client
@@ -183,13 +190,18 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       message: message, fallback: fallback)
   }
 
+  /// The server may have closed it, so this is not called a failure.
+  public static let closeUnconfirmed =
+    "The server did not confirm it. Check whether it is still open before you try again."
+
   public func notifyCloseFailure(
     message: String,
     isStillShown: @MainActor () -> Bool = { true },
     fallback: (@MainActor (String) -> Void)? = nil
   ) async {
     await notifyWorkspaceActionFailure(
-      title: "Could not close", category: "close-action-failure", message: message,
+      title: message == Self.closeUnconfirmed ? "Close not confirmed" : "Could not close",
+      category: "close-action-failure", message: message,
       isStillShown: isStillShown, fallback: fallback)
   }
 

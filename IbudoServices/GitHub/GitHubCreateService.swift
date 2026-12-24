@@ -292,7 +292,9 @@ public final class GitHubCreateService: @unchecked Sendable {
       }
       if status.published, !Task.isCancelled { await refreshLocalTruth(authorization) }
       return .init(
-        outcome: outcome, failure: status.gitHubRefusal.map { .ownerRefused($0) },
+        outcome: outcome,
+        failure: status.gitHubRefusal.map { .ownerRefused($0) }
+          ?? status.serverRefusal.map { .rejected($0) },
         pushSucceeded: status.published)
     } catch is GitHubCreateStateUnreadable {
       return .init(failure: .stateUnreadable)

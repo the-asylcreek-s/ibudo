@@ -48,6 +48,7 @@ extension GitRemoteSyncLocalRepositorySwiftPMTests {
 
     #expect(result.outcome == .notApplied(.rejected))
     #expect(result.diagnosticCode == "git_remote_fetch_all_partial")
+    #expect(result.diagnosticMessage.hasPrefix("Failed: broken. "))
     #expect(result.localRefreshEffect != nil)
     #expect(try repository.gitOutput(["rev-parse", "refs/remotes/upstream/review"]) == remoteHead)
     #expect(await harness.runner.networkArguments() == [["fetch", "--all"]])
@@ -262,6 +263,68 @@ extension GitRemoteSyncLocalRepositorySwiftPMTests {
     #expect(
       GitRemoteSyncParser.failureReason(
         .failed(exitCode: 128, stdout: Data(), stderr: Data(stderr.utf8))) == reason)
+  }
+
+  @Test
+  func aBlockedPullKeepsTheFileNamesAndTheAdvice() {
+    let stderr = """
+      From github.com:owner/repo
+         fc74b21..c098f7d  main       -> origin/main
+      error: Your local changes to the following files would be overwritten by merge:
+      \tone.txt
+      \ttwo.txt
+      Please commit your changes or stash them before you merge.
+      error: The following untracked working tree files would be overwritten by merge:
+      \tnew.txt
+      Please move or remove them before you merge.
+      Aborting
+      """
+    #expect(
+      GitRemoteSyncParser.failureReason(
+        .failed(exitCode: 1, stdout: Data(), stderr: Data(stderr.utf8)))
+        == "Your local changes to the following files would be overwritten by merge: one.txt, two.txt. "
+        + "Please commit your changes or stash them before you merge. "
+        + "The following untracked working tree files would be overwritten by merge: new.txt. "
+        + "Please move or remove them before you merge.")
+  }
+
+  @Test
+  func aPullBlockedByStagedChangesKeepsTheFileNames() {
+    let stderr = """
+      error: Your local changes to the following files would be overwritten by merge:
+        one.txt
+      Merge with strategy ort failed.
+      """
+    #expect(
+      GitRemoteSyncParser.failureReason(
+        .failed(exitCode: 2, stdout: Data(), stderr: Data(stderr.utf8)))
+        == "Your local changes to the following files would be overwritten by merge: one.txt.")
+  }
+
+  @Test
+  func aHooksOwnErrorsAreKeptWhole() {
+    let stderr = """
+      error: lint problems:
+        a.js: missing semicolon
+      error: 1 test failed
+      error: failed to push some refs to 'origin'
+      """
+    #expect(
+      GitRemoteSyncParser.failureReason(
+        .failed(exitCode: 1, stdout: Data(), stderr: Data(stderr.utf8)))
+        == "lint problems: 1 test failed")
+  }
+
+  @Test
+  func aParallelFetchNamesTheRemotesItMissed() {
+    let stderr = """
+      fatal: '/gone.git' does not appear to be a git repository
+      could not fetch 'broken' (exit code: 128)
+      error: could not fetch fork
+      """
+    #expect(
+      GitRemoteSyncParser.unfetchedRemotes(
+        .failed(exitCode: 1, stdout: Data(), stderr: Data(stderr.utf8))) == ["broken", "fork"])
   }
 
   @Test

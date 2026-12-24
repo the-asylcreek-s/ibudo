@@ -162,6 +162,8 @@ extension PaneActionHandlers {
   }
 
   private static func arrangementUnavailable(_ code: String) -> ActionUnavailable {
-    ActionUnavailable(reason: "The pane could not be moved.", diagnosticCode: code)
+    ActionUnavailable(
+      reason: GestureFailurePresenter.unconfirmed(code) ?? "The pane could not be moved.",
+      diagnosticCode: code)
   }
 }

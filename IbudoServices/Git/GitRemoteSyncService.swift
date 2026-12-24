@@ -255,9 +255,11 @@ public actor GitRemoteSyncService {
     guard case .fetchAll = action, classified.commandStartDisposition == .started,
       classified.outcome == .notApplied(.rejected) || classified.outcome == .authenticationRequired
     else { return classified }
+    let reason = GitRemoteSyncParser.failureReason(result) ?? "Git gave no reason."
+    let remotes = GitRemoteSyncParser.unfetchedRemotes(result).joined(separator: ", ")
     return Self.started(
       action: action, outcome: classified.outcome, code: "git_remote_fetch_all_partial",
-      message: GitRemoteSyncParser.failureReason(result) ?? "Git gave no reason.")
+      message: remotes.isEmpty ? reason : "Failed: \(remotes). \(reason)")
   }
 
   private func executePull(

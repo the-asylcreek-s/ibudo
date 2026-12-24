@@ -142,7 +142,9 @@ struct SessionCreator {
 
   private static func unavailable(_ code: String, _ subject: String) -> ActionDispatchResult {
     .unavailable(
-      ActionUnavailable(reason: "The \(subject) could not be created.", diagnosticCode: code))
+      ActionUnavailable(
+        reason: GestureFailurePresenter.unconfirmed(code) ?? "The \(subject) could not be created.",
+        diagnosticCode: code))
   }
 
   /// The sender of a stream's command channel.

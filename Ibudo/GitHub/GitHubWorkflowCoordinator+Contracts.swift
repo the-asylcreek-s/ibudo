@@ -283,9 +283,12 @@ extension GitHubWorkflowCoordinator {
     /// GitHub refused the request, so nothing was applied.
     static func refused(_ subject: String, reason: String, diagnosticCode: String) -> Self {
       let reason = SensitiveDataRedaction().sanitizeNotificationText(reason)
+      let isCut = reason.count > 200
+      // Another sentence can follow this one.
+      let end = isCut ? "…" : reason.last.map { ".!?".contains($0) } == true ? "" : "."
       return .init(
         dispatchResult: .unavailable(
-          ActionUnavailable(reason: "\(subject): \(reason.prefix(200))", diagnosticCode: diagnosticCode)),
+          ActionUnavailable(reason: "\(subject): \(reason.prefix(200))\(end)", diagnosticCode: diagnosticCode)),
         outcome: .notApplied, diagnosticCode: diagnosticCode,
         activityMessage: "\(subject): \(reason)")
     }

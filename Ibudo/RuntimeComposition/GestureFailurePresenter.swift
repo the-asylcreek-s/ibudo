@@ -133,22 +133,34 @@ final class GestureFailurePresenter {
   static func report(_ code: String, _ sentence: String) {
     guard silence == .none, !Task.isCancelled else { return }
     switch code {
-    case "cancelled", "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
+    case _ where isCancellation(code): return
+    case "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
     default: (override ?? shared).show(sentence, title: title(for: code))
     }
   }
 
   /// The palette always says why: the user picked the action by name, and a repeat is a new attempt.
   static func reportPaletteRefusal(_ message: String, _ code: String) {
+    guard !isCancellation(code) else { return }
     (override ?? shared).deliver(title(for: code), message)
   }
 
+  /// The user stopped it, such as by closing a password prompt. A stopped checkout may already have
+  /// changed the branch, so that one is still reported.
+  private static func isCancellation(_ code: String) -> Bool {
+    code == "cancelled" || code.hasSuffix("_cancelled") && code != "github_checkout_cancelled"
+  }
+
   private static func title(for code: String) -> String {
+    unconfirmed(code) == nil && code != "close_not_applied" ? "Action failed" : "Action not confirmed"
+  }
+
+  /// The server may still have done these, so they are not called failures.
+  static func unconfirmed(_ code: String) -> String? {
     switch code {
-    // The server may still have done these, so they are not called failures.
     case "timeout", "disconnected", "stale_identity", "pane_not_arrived", "tab_not_arrived":
-      "Action not confirmed"
-    default: "Action failed"
+      sentence(for: code)
+    default: nil
     }
   }
 
@@ -161,8 +173,10 @@ final class GestureFailurePresenter {
 
   private static func sentence(for code: String) -> String? {
     switch code {
-    case "session_unavailable", "disconnected", "remote_workspace_offline":
+    case "session_unavailable", "remote_workspace_offline":
       "The workspace connection is unavailable."
+    case "disconnected", "stale_identity":
+      "The connection dropped before the server confirmed the action. Check before you repeat it."
     case "timeout":
       "The server did not confirm the action in time. It may still finish."
     case "pane_not_arrived", "tab_not_arrived":
@@ -197,7 +211,7 @@ final class GestureFailurePresenter {
       "The SSH pane this address came from is closed, so its host cannot be reached."
     case "ssh_unavailable", "helper_unavailable":
       "The required connection service is unavailable."
-    case "stale_context", "stale_identity":
+    case "stale_context":
       "The workspace connection or source has changed."
     case "storage_unavailable", "storage_busy", "storage_schema_too_old", "storage_schema_too_new",
       "storage_invalid_ledger", "storage_filename_conflict":

@@ -63,7 +63,7 @@ private struct UnavailableSSHPaneView: View {
         Task { @MainActor in
           if !(await reconnect()) {
             GestureFailurePresenter.report(
-              "timeout", "Reconnecting to \(label) was not confirmed. It may still finish.")
+              "timeout", "Could not confirm a reconnection to \(label). Check the connection and try again.")
           }
           isReconnecting = false
         }

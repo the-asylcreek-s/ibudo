@@ -158,7 +158,9 @@ struct BrowserRuntimePaneBridge: View {
         if firstLoadFailed {
           BrowserEmptyStateView(
             title: "Couldn't open this page",
-            detail: "The reason is shown above. Press Return in the address bar to try again.")
+            detail: viewModel.context.lastError?.code == "ssh_pane_closed"
+              ? "The reason is shown above."
+              : "The reason is shown above. Press Return in the address bar to try again.")
         }
       }
     } else {

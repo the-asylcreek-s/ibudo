@@ -70,7 +70,7 @@ func dispatchCloseActionIfAsync(
       } catch {
         result = .unavailable(
           ActionUnavailable(
-            reason: "The close could not be confirmed. Try again.",
+            reason: ImagePasteNotificationService.closeUnconfirmed,
             diagnosticCode: "managed_close_unconfirmed"))
       }
       observeRuntimePostDispatch(runtime: runtime, request: request, result: result)

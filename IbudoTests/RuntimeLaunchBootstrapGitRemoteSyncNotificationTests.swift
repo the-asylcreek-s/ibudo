@@ -60,7 +60,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncNotificationTests: XCTestCase {
     XCTAssertEqual(notice.title, "Pulled")
     XCTAssertEqual(notice.subtitle, "The operation needs your attention.")
     XCTAssertEqual(
-      notice.body, "The remote operation finished, but Ibudo could not refresh the repository afterwards.")
+      notice.body, "The remote operation finished, but ibùdó could not refresh the repository afterwards.")
   }
 
   func testAnUnconfirmedPushKeepsItsOwnMessageWhenTheRefreshFailsToo() async throws {

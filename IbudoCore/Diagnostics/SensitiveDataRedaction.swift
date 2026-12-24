@@ -32,7 +32,7 @@ public struct SensitiveDataRedaction: Sendable {
   }
 
   /// Bounded human target labels for Activity history, not a diagnostic export policy.
-  public func sanitizeActivityContext(_ value: String) -> String {
+  public func sanitizeActivityContext(_ value: String, maxLength: Int = 512) -> String {
     guard !value.contains("-----BEGIN ") else { return replacement }
     var text = value.replacingOccurrences(
       of: #"://[^/\s@]+@"#, with: "://\(replacement)@", options: .regularExpression)
@@ -43,7 +43,7 @@ public struct SensitiveDataRedaction: Sendable {
       CharacterSet.controlCharacters.contains($0) || $0.properties.generalCategory == .format
         ? " " : String($0)
     }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
-    return sanitizeNotificationText(text, maxLength: 512)
+    return sanitizeNotificationText(text, maxLength: maxLength)
   }
 
   public static func normalize(_ key: String) -> String {

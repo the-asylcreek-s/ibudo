@@ -5,9 +5,10 @@ import Testing
 
 @Suite("GitHubCreateServiceSwiftPMTests")
 struct GitHubCreateServiceSwiftPMTests {
-  @Test func localCreateSendsFormToOwnerAndPreservesMetadataPartialSuccess() async throws {
+  @Test(arguments: [nil, "behind_upstream"])
+  func localCreateSendsFormToOwnerAndKeepsItsAnswer(refusal: String?) async throws {
     let fixture = try CreateFixture()
-    let transport = GitHubOwnerStub(dropBegin: false)
+    let transport = GitHubOwnerStub(dropBegin: false, refusal: refusal)
     let owner = try await makeGitHubOwnerService(transport)
     let runner = RecordingGitHubRunner([])
     let gitRunner = RecordingGitCommandRunner([])
@@ -29,9 +30,14 @@ struct GitHubCreateServiceSwiftPMTests {
       authorization, title: "Title", body: Data("Body".utf8), draft: true,
       metadata: GitHubCreatePullRequestMetadata(labelNames: ["ready"]),
       operationID: "create")
-    #expect(result.outcome == .applied)
-    #expect(result.formDisposition == .clear)
-    #expect(result.failure == .ownerMetadataIncomplete(nil))
+    if refusal == nil {
+      #expect(result.outcome == .applied)
+      #expect(result.formDisposition == .clear)
+      #expect(result.failure == .ownerMetadataIncomplete(nil))
+    } else {
+      #expect(result.outcome == .notApplied)
+      #expect(result.failure == .rejected("The branch is behind its upstream. Pull first."))
+    }
     #expect(await transport.operations == ["github.mutation.begin:create"])
     #expect(await gitRunner.requests.isEmpty)
     #expect(await runner.requests.isEmpty)

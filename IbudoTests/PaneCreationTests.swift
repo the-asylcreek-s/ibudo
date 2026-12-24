@@ -141,7 +141,12 @@ final class PaneCreationTests: XCTestCase {
     device.deliversPane = false
     let result = try await device.dispatcher.dispatchAsync(
       ActionRequest(id: "pane.split_down"), context: ActionContextSnapshot())
-    XCTAssertEqual(Self.code(of: result), "pane_not_arrived")
+    XCTAssertEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "The new item has not appeared yet. It may still arrive.",
+          diagnosticCode: "pane_not_arrived")))
     XCTAssertTrue(device.claims.isEmpty)
   }
 

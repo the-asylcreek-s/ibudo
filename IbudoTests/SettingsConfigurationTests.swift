@@ -223,6 +223,22 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(owner.current.config.keymap.paletteNumberHintDelayMilliseconds, 0)
   }
 
+  func testAMissingThemeAndAKeymapWarningDoNotFailAnotherSetting() async throws {
+    try "[bindings]\n\"cmd+t\" = \"no.such.action\"\n".write(
+      to: owner.current.paths.keymapURL, atomically: true, encoding: .utf8)
+    owner.resolveTheme = { _ in ThemeOutcome(diagnostic: "Theme 'x' could not be loaded.", changed: false) }
+    let saved = try await owner.save(
+      .paletteNumberHintDelay, value: "0", expected: try owner.source())
+    XCTAssertTrue(owner.current.diagnostics.contains { $0.domain == .keymap })
+    XCTAssertTrue(owner.current.diagnostics.contains { $0.domain == .config })
+    XCTAssertTrue(saved)
+    XCTAssertNil(owner.operationError)
+
+    let picked = try await owner.saveTheme(.qualified("bundled:x"), expected: try owner.source())
+    XCTAssertFalse(picked)
+    XCTAssertEqual(owner.operationError, "Saved, not applied. Theme 'x' could not be loaded.")
+  }
+
   func testPreviewCancelAndRejectedValueDoNotWrite() async throws {
     let source = try owner.source()
     owner.previewOpacity(0.1)

@@ -85,6 +85,9 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 			if done.Result == nil || done.Result.Outcome != "not_applied" || done.Published || calls.Load() != 3 {
 				t.Fatalf("rejected push: %+v published=%t, GitHub calls=%d", done.Result, done.Published, calls.Load())
 			}
+			if done.Result.Failure != "push_failed" || done.Result.Message != "pre-receive hook declined" {
+				t.Fatalf("rejected push lost Git's reason: %+v", done.Result)
+			}
 			input.Create.HeadRepository = "fixture/other"
 			retry := fixtureMutationRPC(t, h, context.Background(), "begin", scope, input)
 			if retry.Error == nil || retry.Error.Code != "operation_exists" {

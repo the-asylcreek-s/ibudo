@@ -103,21 +103,24 @@ final class AppConfigurationOwner {
   /// Saves a theme pick; the reload applies it.
   @discardableResult
   func saveTheme(_ pick: ThemePick, expected: ConfigurationSourceSnapshot) async -> Bool {
-    await saveAndReload { _ = try editor.setTheme(pick, expected: expected) }
+    guard await saveAndReload({ _ = try editor.setTheme(pick, expected: expected) }) else { return false }
+    // For the theme itself, a theme that cannot load is a failure.
+    guard let warning = current.diagnostics.first(where: { $0.domain == .config }) else { return true }
+    operationError = "Saved, not applied. \(warning.summary)"
+    return false
   }
 
   private func saveAndReload(_ write: () throws -> Void) async -> Bool {
     do {
       try write()
       let reloaded = await reloadFiles(retryPendingTerminals: false)
-      // A keymap problem shows in the diagnostics but is independent of the saved setting.
+      // Keymap problems and a missing theme show in the diagnostics but are independent of the
+      // saved setting.
+      let configError = current.diagnostics.first { $0.domain == .config && $0.severity == .error }
       let accepted =
-        reloaded
-        || (operationError == nil && !terminalApplicationPending
-          && !current.diagnostics.contains { $0.domain == .config })
+        reloaded || (operationError == nil && !terminalApplicationPending && configError == nil)
       // A failed terminal reload has its own message in terminalApplicationError.
-      let reason =
-        operationError ?? current.diagnostics.first(where: { $0.domain == .config })?.summary
+      let reason = operationError ?? configError?.summary
       if !accepted, let reason { operationError = "Saved, not applied. \(reason)" }
       return accepted
     } catch {

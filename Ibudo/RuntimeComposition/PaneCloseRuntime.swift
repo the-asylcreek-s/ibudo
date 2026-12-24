@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
@@ -75,7 +76,7 @@ struct PaneCloser {
     }
     guard await layoutChanges.wait(timeout: presenceWait, until: { !isPresent(target) }) else {
       if let notFound { return result(for: notFound, target: target) }
-      return unavailable("The close did not arrive.", code: "close_not_applied")
+      return unavailable(ImagePasteNotificationService.closeUnconfirmed, code: "close_not_applied")
     }
     return .succeeded(ActionDispatchReceipt(actionID: actionID))
   }
@@ -136,7 +137,7 @@ struct PaneCloser {
     case "workspace_not_found": reason = "Workspace was not found."
     case "protected_default_workspace": reason = "The default workspace cannot be deleted."
     case "timeout", "disconnected", "stale_identity":
-      reason = "The close could not be confirmed. Try again."
+      reason = ImagePasteNotificationService.closeUnconfirmed
     default: reason = "The close was refused."
     }
     return .unavailable(ActionUnavailable(reason: reason, diagnosticCode: code))

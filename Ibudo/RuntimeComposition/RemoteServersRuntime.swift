@@ -509,7 +509,7 @@ final class RemoteServersRuntime {
         await reportFailure(failure.message)
         return
       case nil:
-        await reportFailure("The delete was not confirmed. Check the workspace before you try again.")
+        await reportFailure(ImagePasteNotificationService.closeUnconfirmed)
         return
       }
     }

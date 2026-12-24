@@ -379,8 +379,9 @@ func (w *githubMutationWorker) create(ctx context.Context, input CreateInput) {
 		output, result := c.Git(ctx, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+i.Head.FullRef+":"+head.OID, "--",
 			remote, i.Head.ObjectID+":"+i.Head.FullRef)
 		if !gitHubGitSucceeded(result) {
-			if !result.DidStart || githubPushRejected(output, i.Head.FullRef) {
-				w.refuse(ctx, "push_failed")
+			reason, rejected := githubPushRejection(output, i.Head.FullRef)
+			if !result.DidStart || rejected {
+				w.finish(ctx, githubMutationResult{Outcome: "not_applied", Failure: "push_failed", Message: reason})
 			} else {
 				w.reconcile(ctx)
 			}
@@ -443,9 +444,10 @@ func gitHubGitSucceeded(result gitrepository.Result) bool {
 	return result.DidStart && result.ExitCode == 0 && result.Code == "" && !result.Cancelled && !result.TimedOut && !result.StdoutTruncated
 }
 
+// githubPushRejection returns why the ref was refused, such as "pre-receive hook declined".
 // Porcelain reports a definitive rejection per ref on stdout. Other failures
 // can happen after the remote has accepted the ref and need read reconciliation.
-func githubPushRejected(output, expectedRef string) bool {
+func githubPushRejection(output, expectedRef string) (string, bool) {
 	for line := range strings.SplitSeq(output, "\n") {
 		fields := strings.SplitN(line, "\t", 3)
 		if len(fields) != 3 || fields[0] != "!" {
@@ -454,8 +456,9 @@ func githubPushRejected(output, expectedRef string) bool {
 		_, ref, found := strings.Cut(fields[1], ":")
 		if found && ref == expectedRef && (strings.HasPrefix(fields[2], "[rejected]") ||
 			strings.HasPrefix(fields[2], "[remote rejected]")) {
-			return true
+			_, reason, _ := strings.Cut(fields[2], "] (")
+			return strings.TrimSuffix(strings.TrimSpace(reason), ")"), true
 		}
 	}
-	return false
+	return "", false
 }

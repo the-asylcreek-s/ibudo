@@ -38,12 +38,13 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
         body: body,
         isFailure: false)
     case .notApplied, .authenticationRequired, .needsUserAction, .timedOut, .unresolved:
+      let detail = outcomeDetail(
+        outcome: outcome, diagnosticCode: diagnosticCode, diagnosticMessage: diagnosticMessage) ?? ""
       return Self(
         title: commandSucceeded
           ? successTitle(action: action, snapshot: snapshot) : failureTitle(action),
         subtitle: outcomeTitle(outcome, diagnosticCode: diagnosticCode) ?? "",
-        body: outcomeDetail(
-          outcome: outcome, diagnosticCode: diagnosticCode, diagnosticMessage: diagnosticMessage) ?? "",
+        body: detail.count > 512 ? "\(detail.prefix(512))… Open Activity for the rest." : detail,
         isFailure: true)
     }
   }
@@ -164,13 +165,17 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     case (.notApplied, _):
       "Inspect the remote or hook output before taking another action."
     case (.authenticationRequired, "git_remote_fetch_all_partial"):
-      "Some remotes could not be fetched. Check the configured Git credential helper or askpass integration."
+      [
+        "Some remotes could not be fetched.",
+        diagnosticMessage.map { ".!?".contains($0.suffix(1)) ? $0 : "\($0)." },
+        "Check the configured Git credential helper or askpass integration.",
+      ].compactMap(\.self).joined(separator: " ")
     case (.authenticationRequired, _):
       "Check the configured Git credential helper or askpass integration."
     case (.needsUserAction, "git_remote_pull_needs_user_action"):
       "Complete or abort the current merge or rebase in Git."
     case (.needsUserAction, "git_remote_refresh_reconciliation_failed"):
-      "The remote operation finished, but Ibudo could not refresh the repository afterwards."
+      "The remote operation finished, but ibùdó could not refresh the repository afterwards."
     case (.needsUserAction, _):
       "Inspect the Git operation state before taking another action."
     case (.unresolved, _):

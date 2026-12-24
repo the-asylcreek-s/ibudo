@@ -459,7 +459,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       createTab, context: context, runtime: viewer.commandRoutingRuntime, source: "menu",
       showRemoteRefusal: { messages.append($0) })
     XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.offlineAction))
-    XCTAssertEqual(messages, ["Remote server offline. Reconnect to change its layout."])
+    XCTAssertEqual(messages, ["Remote server offline. Reconnect, then try again."])
     XCTAssertEqual(viewer.selectedWorkspaceTabStore.tabs.count, localTabCount)
     XCTAssertEqual(graph.workspaceStore.selectedTabStore.tabs.count, remoteTabCount)
   }
