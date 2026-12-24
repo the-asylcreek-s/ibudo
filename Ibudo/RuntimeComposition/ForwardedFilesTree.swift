@@ -404,6 +404,7 @@ final class ForwardedFilesTree {
       if remoteRoot.searchIdentity == identity { store.sshSearch.update(query, identity: identity) }
       return
     }
+    store.sshSearch.end()
     updateSearch(query, identity: identity, preservingResults: false)
   }
 

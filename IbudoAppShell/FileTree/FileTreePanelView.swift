@@ -198,8 +198,9 @@ struct FileTreePanelView: View {
     }
     .onChange(of: state.searchQuery) { _, _ in
       state.reconcileSearchSelection(model: model)
-      // An SSH search follows its folder while it lasts, so it has to hear of its end.
-      if model.isRemote, !state.hasActiveSearch, let identity = model.searchSnapshot?.identity {
+      // An SSH search follows its folder while it lasts, so it has to hear of its end, even when
+      // the panel has moved to a local folder since.
+      if !state.hasActiveSearch, let identity = model.searchSnapshot?.identity {
         updateSearchQuery(identity, state.searchQueryRequest(model: model))
       }
     }

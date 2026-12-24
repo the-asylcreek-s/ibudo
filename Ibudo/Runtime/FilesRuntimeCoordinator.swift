@@ -270,6 +270,7 @@ final class FilesRuntimeCoordinator {
       fileTreeRuntimeStore.sshSearch.update(query, identity: expectedIdentity)
       return
     }
+    fileTreeRuntimeStore.sshSearch.end()
     if !query.normalizedText.isEmpty {
       fileSearchRuntimeStore.requestIndex(tabID: expectedIdentity.workspaceTabID)
     }

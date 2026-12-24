@@ -257,6 +257,34 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { search.snapshot(for: identity).results.count == 2 }
   }
 
+  func testViewerPanelSearchClearedOverALocalPaneStaysEnded() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, otherSplit: true)
+    let (viewer, graph) = try await makeRuntime(
+      viewer: FilesOwnerFixture(
+        replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run")),
+      owner: owner,
+      methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods.union(Self.fileMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    await ssh.setIndexWatching(true)
+    await ssh.reportFileSearchCWD("/repo")
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    try await showFiles(viewer, graph)
+    try await search("notes", in: viewer, finds: ["/repo/notes.txt"])
+    let identity = try XCTUnwrap(panel(viewer).searchSnapshot?.identity)
+
+    _ = graph.claimFocus("other-terminal", in: tabID)
+    try await waitForFiles {
+      self.panel(viewer).state.rootContext.map { !$0.isRemote } == true
+        && self.panel(viewer).searchSnapshot?.identity != nil
+    }
+    try type("", in: viewer)
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    try await waitForSSHRoot("/repo", in: viewer)
+
+    XCTAssertEqual(
+      graph.files.tree.store.sshSearch.snapshot(for: identity).query.normalizedText, "")
+  }
+
   func testViewerPanelDropsResultsAndSearchBoxOnAnSSHDisconnect() async throws {
     let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
     try await showFiles(viewer, graph)
