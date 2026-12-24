@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoDiagnostics
 import IbudoServices
+import IbudoStorage
 import XCTest
 @testable import IbudoCore
 @testable import IbudoAppShell
@@ -232,6 +233,29 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     let json = String(decoding: try JSONEncoder().encode(result.diagnostics), as: UTF8.self)
     XCTAssertFalse(json.contains("remote-only"))
     XCTAssertFalse(json.contains("source" + "\""))
+  }
+
+  func testRemoteRootsStartFromTheConfiguredFiltersAndKeepTheTabsChoice() async throws {
+    let store = FileTreeRuntimeStore(
+      loader: { _ in fatalError("Local loader") }, traceRecorder: nil)
+    store.filesSettings = { IbudoConfig.Files(showDotfiles: true, showNoise: true) }
+    store.configureRemote(
+      loader: { target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in .list([]) }
+      }, launchIdentity: { _ in SSHPaneLaunchIdentity.testProfile(address: "example.invalid") })
+    await store.reconcileSelectedTab(context: actionContext(), liveTabIDs: ["tab"])
+    XCTAssertEqual(store.model(for: "tab")?.state.rootContext?.isRemote, true)
+    XCTAssertEqual(
+      store.model(for: "tab")?.state.filters,
+      FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true))
+
+    store.model(for: "tab")?.toggleDotfiles()
+    await store.reconcileSelectedTab(
+      context: actionContext(path: "/remote-only/sub"), liveTabIDs: ["tab"])
+    XCTAssertEqual(store.model(for: "tab")?.state.rootContext?.rootPath, "/remote-only/sub")
+    XCTAssertEqual(
+      store.model(for: "tab")?.state.filters,
+      FileTreeFilters(showHiddenDotfiles: false, showStaticNoise: true))
   }
 
   func testRemoteStoreActionsUseCapturedLocationAndRefuseLocalOpeners() async throws {
@@ -484,13 +508,13 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertEqual(model.state.expandedEntryIDs, ["folder"])
   }
 
-  private func actionContext() -> ActionContextSnapshot {
+  private func actionContext(path: String = "/remote-only") -> ActionContextSnapshot {
     let resolved = ResolvedTerminalContextSnapshot(
       workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "source",
       paneKind: .sshTerminal, resolvedAt: Date(),
       remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
       remoteCapabilitySessionID: "helper",
-      remoteCWD: RemoteLocation(authority: "example.invalid", path: "/remote-only", trust: .reported),
+      remoteCWD: RemoteLocation(authority: "example.invalid", path: path, trust: .reported),
       cwdSource: .sshRemote)
     return ActionContextSnapshot(
       workspace: .init(id: "workspace", index: 0, name: "Test"),

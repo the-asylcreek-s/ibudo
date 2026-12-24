@@ -12,9 +12,6 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
   let symbolName: String
   let unavailableTitle: String
   let unavailableDetail: String
-  let minimumWidth: CGFloat
-  let defaultWidth: CGFloat
-  let maximumWidth: CGFloat
 
   var closesWhenReselected: Bool {
     switch id {
@@ -29,60 +26,42 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       label: "Files",
       symbolName: "folder",
       unavailableTitle: "No terminal context",
-      unavailableDetail: "Focus a terminal or SSH pane to browse files.",
-      minimumWidth: 240,
-      defaultWidth: 300,
-      maximumWidth: 380
+      unavailableDetail: "Focus a terminal or SSH pane to browse files."
     ),
     RightSidebarModeDescriptor(
       id: .git,
       label: "Git",
       symbolName: "plusminus",
       unavailableTitle: "No repo context",
-      unavailableDetail: "Focus a terminal pane inside a Git repository.",
-      minimumWidth: 260,
-      defaultWidth: 320,
-      maximumWidth: 420
+      unavailableDetail: "Focus a terminal pane inside a Git repository."
     ),
     RightSidebarModeDescriptor(
       id: .snippets,
       label: "Snippets",
       symbolName: "ellipsis.curlybraces",
       unavailableTitle: "No snippets",
-      unavailableDetail: "Create a snippet to paste or copy it from here.",
-      minimumWidth: 240,
-      defaultWidth: 300,
-      maximumWidth: 380
+      unavailableDetail: "Create a snippet to paste or copy it from here."
     ),
     RightSidebarModeDescriptor(
       id: .ports,
       label: "Ports",
       symbolName: "powerplug.portrait",
       unavailableTitle: "Port detection pending",
-      unavailableDetail: "Local port scanning is implemented in a later task.",
-      minimumWidth: 240,
-      defaultWidth: 300,
-      maximumWidth: 380
+      unavailableDetail: "Local port scanning is implemented in a later task."
     ),
     RightSidebarModeDescriptor(
       id: .activity,
       label: "Activity",
       symbolName: "waveform.path.ecg",
       unavailableTitle: "Activity diagnostics",
-      unavailableDetail: "Read app-wide diagnostic state.",
-      minimumWidth: 260,
-      defaultWidth: 320,
-      maximumWidth: 420
+      unavailableDetail: "Read app-wide diagnostic state."
     ),
     RightSidebarModeDescriptor(
       id: .ssh,
       label: "SSH",
       symbolName: "lock.rectangle.stack",
       unavailableTitle: "SSH profiles unavailable",
-      unavailableDetail: "Profile data could not be loaded.",
-      minimumWidth: 240,
-      defaultWidth: 300,
-      maximumWidth: 380
+      unavailableDetail: "Profile data could not be loaded."
     ),
   ]
 

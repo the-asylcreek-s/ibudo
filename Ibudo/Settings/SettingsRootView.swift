@@ -121,8 +121,23 @@ struct SettingsRootView: View {
           "Changes reload open terminals, including SSH and forwarded ones. Shell integration cannot rerun shell startup scripts."
       )
       settingsSection("Behavior", settings: [.lastPaneExit, .newPanePosition, .newTabPosition])
+      settingsSection(
+        "Tool detection", settings: [.nvimDiscovery, .tmuxDiscovery],
+        footer: "Changes apply to terminals you open afterwards.")
     case ConfigurationSettingCategory.browser.rawValue:
-      settingsSection("Browser", settings: [.searchEngine, .pullRequestDestination])
+      settingsSection(
+        "Browser", settings: [.searchEngine, .pullRequestDestination, .terminalLinkDestination])
+    case ConfigurationSettingCategory.filesAndGit.rawValue:
+      settingsSection(
+        "Files panel", settings: [.showDotfiles, .showNoise],
+        footer:
+          "Changes apply to workspace tabs you open afterwards. The buttons in the panel still switch these for the current tab."
+      )
+      settingsSection("File preview", settings: [.previewWrapLines, .previewMarkdown])
+      settingsSection("Git panel", settings: [.showAuthorPhotos])
+    case ConfigurationSettingCategory.notifications.rawValue:
+      settingsSection(
+        "Notifications", settings: [.notificationsEnabled, .notificationSound, .dockBadge])
     case ConfigurationSettingCategory.shortcuts.rawValue:
       settingsSection("Leader shortcut", settings: [.leader, .leaderTimeout])
       settingsSection("Command palette", settings: [.paletteNumberHintDelay])
@@ -182,6 +197,18 @@ private struct SettingsFilesView: View {
             )
             .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
           }.textSelection(.enabled)
+        }
+      }
+      if !configuration.current.unknownKeys.isEmpty {
+        Section {
+          ForEach(Array(configuration.current.unknownKeys.enumerated()), id: \.offset) { _, key in
+            Text(key).textSelection(.enabled)
+          }
+        } header: {
+          Text("Unknown keys")
+        } footer: {
+          Text(
+            "ibùdó doesn't use these keys in config.toml. Check the spelling, or remove them.")
         }
       }
       if let summary = configuration.terminalSummary {
@@ -252,7 +279,7 @@ struct SettingsSourceFileView: View {
       Text(
         file == .config
           ? "Create only if missing; existing files are never replaced."
-          : "Bindings take effect after restarting ibùdó. Create only if missing; existing files are never replaced."
+          : "Bindings apply when you save the file. Create only if missing; existing files are never replaced."
       )
     }
   }

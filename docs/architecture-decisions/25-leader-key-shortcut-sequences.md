@@ -32,7 +32,7 @@ Configuration shape:
   {
     "context": "Workspace",
     "bindings": {
-      "cmd-p": "command_palette.open",
+      "cmd-k": "command_palette.open",
       "<leader> c": "workspace_tab.create",
       "<leader> w": "workspace_tab.close",
       "<leader> w c": "pane.close"

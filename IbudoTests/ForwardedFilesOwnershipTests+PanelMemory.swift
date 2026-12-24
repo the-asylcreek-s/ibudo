@@ -133,6 +133,34 @@ extension ForwardedFilesOwnershipTests {
     }
   }
 
+  func testForwardedTreesStartFromTheViewersFiltersAndKeepToggledOnes() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", try Self.twoFolderRows())], files: Self.folderFiles)
+    await owner.addDirectory("/repo/sub")
+    var files = IbudoConfig.Files(showDotfiles: true, showNoise: true)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, configurationProvider: { filesConfiguration(files) })
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { self.names("/repo", in: graph).contains(".hidden") }
+    XCTAssertEqual(
+      graph.files.tree.presentation().state.filters,
+      FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true))
+    run("file_tree.toggle_dotfiles", in: graph)
+
+    // A change reaches trees made after it.
+    files = IbudoConfig.Files(showDotfiles: true)
+    run("workspace_tab.select", tab: "other-tab", in: graph)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { self.names("/other", in: graph) == ["b.txt"] }
+    XCTAssertEqual(
+      graph.files.tree.presentation().state.filters, FileTreeFilters(showHiddenDotfiles: true))
+
+    run("workspace_tab.select", tab: "files-tab", in: graph)
+    try await waitForFiles { self.names("/repo", in: graph).contains("sub") }
+    XCTAssertEqual(
+      graph.files.tree.presentation().state.filters, FileTreeFilters(showStaticNoise: true))
+  }
+
   func testAClosedTabIsForgotten() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", try Self.twoFolderRows())], files: Self.folderFiles)

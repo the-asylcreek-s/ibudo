@@ -18,6 +18,21 @@ public struct GitAuthorAvatarProvider: Sendable {
   public static let unavailable = Self { _, _ in .empty }
 }
 
+/// `git.show_author_photos`, read by every open Git panel.
+@MainActor
+@Observable
+public final class GitAuthorPhotosPreference {
+  public static let shared = GitAuthorPhotosPreference()
+  public private(set) var showsAuthorPhotos = true
+
+  private init() {}
+
+  public func apply(showsAuthorPhotos: Bool) {
+    guard self.showsAuthorPhotos != showsAuthorPhotos else { return }
+    self.showsAuthorPhotos = showsAuthorPhotos
+  }
+}
+
 private struct GitAuthorAvatarProviderKey: EnvironmentKey {
   static let defaultValue = GitAuthorAvatarProvider.unavailable
 }

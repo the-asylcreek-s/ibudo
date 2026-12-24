@@ -14,16 +14,16 @@ struct EffectiveShortcutMapSwiftPMTests {
 
     expectEqual(result.diagnostics, [])
     expectEqual(
-      result.map.binding(for: Shortcut("cmd-p"), in: .workspace),
+      result.map.binding(for: Shortcut("cmd-k"), in: .workspace),
       ResolvedShortcut(
         context: .workspace,
-        shortcut: Shortcut("cmd-p"),
+        shortcut: Shortcut("cmd-k"),
         actionID: "command_palette.open",
         payload: [:]
       )
     )
     expectEqual(
-      result.map.binding(for: Shortcut("cmd-p"), in: .workspace)?.request,
+      result.map.binding(for: Shortcut("cmd-k"), in: .workspace)?.request,
       ActionRequest(id: "command_palette.open")
     )
   }

@@ -685,7 +685,7 @@ extension FilePreviewTextContent {
 }
 
 extension String {
-  fileprivate var markdownPathExtension: String? {
+  public var markdownPathExtension: String? {
     let pathExtension = (self as NSString).pathExtension.lowercased()
     return ["md", "markdown"].contains(pathExtension) ? pathExtension : nil
   }

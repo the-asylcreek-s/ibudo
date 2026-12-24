@@ -279,6 +279,7 @@ enum RuntimeLaunchComposition {
     try gitHubWorkflowExecutorReference.requireBound()
     runtime.settingsConfiguration = terminal.configurationOwner
     if let owner = terminal.configurationOwner { runtime.installLiveSettingsHook(on: owner) }
+    runtime.bindFilesSettings()
     foundation.runtimeReference.runtime = runtime
     scheduleInitialRuntimeWork(runtime, persistence: persistence)
     return runtime

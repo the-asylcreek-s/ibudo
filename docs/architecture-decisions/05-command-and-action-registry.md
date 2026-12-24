@@ -238,7 +238,7 @@ Example:
   {
     "context": "Workspace",
     "bindings": {
-      "cmd-p": "command_palette.open"
+      "cmd-k": "command_palette.open"
     }
   },
   {

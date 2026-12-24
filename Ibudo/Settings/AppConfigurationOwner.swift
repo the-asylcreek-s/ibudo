@@ -301,6 +301,8 @@ final class AppConfigurationOwner {
     PaneTabsPreference.shared.apply(
       glass: current.config.appearance.paneTabs == .glass,
       unfocusedDimming: current.config.appearance.unfocusedSplitDimming)
+    SidebarPreference.shared.apply(width: current.config.appearance.sidebarWidth)
+    GitAuthorPhotosPreference.shared.apply(showsAuthorPhotos: current.config.git.showAuthorPhotos)
   }
 
   /// Ghostty is re-read only at launch, on a forced reload, or when `ghostty.*` changed.

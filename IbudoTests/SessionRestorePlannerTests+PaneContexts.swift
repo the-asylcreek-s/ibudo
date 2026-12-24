@@ -472,7 +472,9 @@ extension SessionRestorePlannerTests {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let tabID = WorkspaceTabID("tab-a")
     let paneID = PaneContentID("pane-browser")
-    let overlongURL = "https://example.com/" + String(repeating: "a", count: 2_100)
+    let overlongURL =
+      "https://example.com/"
+      + String(repeating: "a", count: SessionBrowserPaneContextPayloadV1.maximumURLLength)
     var rows = try SessionRestoreFixture.rows(
       tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: paneID)],
       panes: [],
@@ -511,7 +513,9 @@ extension SessionRestorePlannerTests {
     var payload = try browserPanePayload(
       id: paneID, tabID: tabID, browserContext: ["profileID": "default"])
     let overlongURL = try XCTUnwrap(
-      URL(string: "https://example.com/" + String(repeating: "a", count: 2_048)))
+      URL(
+        string: "https://example.com/"
+          + String(repeating: "a", count: SessionBrowserPaneContextPayloadV1.maximumURLLength)))
     payload.browserContext = SessionBrowserPaneContextPayloadV1(
       currentURL: overlongURL, profileID: "default")
     XCTAssertEqual(payload.browserContext?.droppedCurrentURL, true)

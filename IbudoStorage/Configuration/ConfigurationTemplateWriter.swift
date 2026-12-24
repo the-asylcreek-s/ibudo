@@ -115,6 +115,7 @@ public struct ConfigurationTemplateWriter {
     theme_source = \(tomlString(config.appearance.themeSource.rawValue))\(themeLine)
     background_opacity = \(number(config.appearance.backgroundOpacity))
     background_glass = \(tomlString(config.appearance.backgroundGlass.rawValue))
+    sidebar_width = \(config.appearance.sidebarWidth)
     bottom_bar = \(tomlString(config.appearance.bottomBar.rawValue))
     pane_tabs = \(tomlString(config.appearance.paneTabs.rawValue))
     unfocused_split_dimming = \(number(config.appearance.unfocusedSplitDimming))
@@ -124,6 +125,16 @@ public struct ConfigurationTemplateWriter {
     [browser]
     default_search_engine = \(tomlString(config.browser.defaultSearchEngine.rawValue))
     pull_request_open_destination = \(tomlString(config.browser.pullRequestOpenDestination.rawValue))
+    terminal_link_destination = \(tomlString(config.browser.terminalLinkDestination.rawValue))
+
+    [files]
+    preview_wrap_lines = \(config.files.previewWrapLines)
+    preview_markdown = \(tomlString(config.files.previewMarkdown.rawValue))
+    show_dotfiles = \(config.files.showDotfiles)
+    show_noise = \(config.files.showNoise)
+
+    [git]
+    show_author_photos = \(config.git.showAuthorPhotos)
 
     [ghostty]
     config_path = \(tomlString(config.ghostty.configPath))

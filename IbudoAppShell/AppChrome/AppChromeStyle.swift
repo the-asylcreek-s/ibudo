@@ -1,5 +1,6 @@
 import AppKit
 import IbudoCore
+import Observation
 import SwiftUI
 
 enum AppChromeStyle {
@@ -8,7 +9,6 @@ enum AppChromeStyle {
   static let composerCompactHeight: CGFloat = composerHeight
   static let composerExpandedHeight: CGFloat = 240
   @MainActor static var statusBarHeight: CGFloat { IbudoTheme.scaled(28) }
-  static let inspectorWidth: CGFloat = 292
   static let resizeHandleWidth: CGFloat = 1
   static let resizeHandleHeight: CGFloat = 1
   static let regionCornerRadius: CGFloat = 5
@@ -33,7 +33,7 @@ enum AppChromeStyle {
   @MainActor static var workspaceSwitcherRowHeight: CGFloat { IbudoTheme.scaled(28) }
   static let workspaceTabActiveHairlineHeight: CGFloat = 2
   static let interactiveControlsUsePointingHandCursor = true
-  static let rightSidebarMinimumWidth: CGFloat = 400
+  static let rightSidebarMinimumWidth: CGFloat = 320
   static let rightSidebarIdealWidth: CGFloat = 400
   static let rightSidebarMaximumWidthWindowRatio: CGFloat = 0.60
 
@@ -146,14 +146,29 @@ enum AppChromeStyle {
   }
 }
 
+/// Live copy of `appearance.sidebar_width`. Dragged widths stay in each window's split view.
+@MainActor
+@Observable
+public final class SidebarPreference {
+  public static let shared = SidebarPreference()
+  public private(set) var width = AppChromeStyle.rightSidebarIdealWidth
+
+  private init() {}
+
+  public func apply(width: Int) {
+    if self.width != CGFloat(width) { self.width = CGFloat(width) }
+  }
+}
+
 struct AppShellRightSidebarSizing: Equatable {
   let minimumWidth: CGFloat
   let idealWidth: CGFloat
   let maximumWidth: CGFloat
 
+  @MainActor
   init(maximumBudget: CGFloat?) {
     minimumWidth = AppChromeStyle.rightSidebarMinimumWidth
-    idealWidth = AppChromeStyle.rightSidebarIdealWidth
+    idealWidth = SidebarPreference.shared.width
     maximumWidth = AppChromeStyle.rightSidebarMaximumWidth(maximumBudget: maximumBudget)
   }
 }

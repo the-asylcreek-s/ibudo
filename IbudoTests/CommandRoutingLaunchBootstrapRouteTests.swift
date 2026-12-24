@@ -130,8 +130,8 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     )
 
     let decision = createdMonitor?.route(
-      event: keyEvent(characters: "p", modifierFlags: [.command], keyCode: 35),
-      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false)
+      event: keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false)
     )
 
     XCTAssertEqual(
@@ -172,8 +172,8 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
 
     XCTAssertEqual(
       createdMonitor?.route(
-        event: keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40),
-        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false)
+        event: keyEvent(characters: "d", modifierFlags: [.command], keyCode: 2),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-d"), isTextInput: false)
       ),
       .appKitPassthrough
     )
@@ -247,12 +247,12 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     XCTAssertEqual(
       createdMonitor?.route(
         event: keyEvent(
-          characters: "p",
+          characters: "k",
           modifierFlags: [.command],
-          keyCode: 35,
+          keyCode: 40,
           windowNumber: replacementWindowNumber
         ),
-        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false)
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false)
       ),
       .dispatch(
         ActionRequest(id: "command_palette.open"),

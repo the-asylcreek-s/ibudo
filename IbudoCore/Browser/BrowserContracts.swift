@@ -1,5 +1,11 @@
 import Foundation
 
+/// The browser a web link opens in.
+public enum WebLinkDestination: String, Codable, CaseIterable, Sendable {
+  case systemBrowser = "system_browser"
+  case embeddedBrowser = "embedded_browser"
+}
+
 public enum BrowserProfileIDValidationError: Error, Equatable, Sendable {
   case empty
   case tooLong
