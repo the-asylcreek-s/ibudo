@@ -287,6 +287,34 @@ struct ConfigurationSourceEditorSwiftPMTests {
     }
   }
 
+  @Test func noiseNamesWithQuotesAndCommentSignsSurviveASaveAndResetRemovesTheKey() throws {
+    let names = [#"a "b" \c"#, "#d", "e'f]", ".git"]
+    try withFile("[files]\nshow_noise = true\n") { url in
+      let editor = ConfigurationSourceEditor()
+      var saved = try editor.set(
+        .noise, value: ConfigurationSetting.namesText(names), expected: editor.read(from: url))
+      #expect(saved.loadResult.config.files.noise == names)
+      #expect(ConfigurationSetting.names(in: ConfigurationSetting.noise.value(in: saved.loadResult.config)) == names)
+      saved = try editor.set(.noise, value: ConfigurationSetting.namesText([]), expected: saved)
+      #expect(saved.source == "[files]\nshow_noise = true\nnoise = []\n")
+      #expect(saved.loadResult.config.files.noise == [])
+      saved = try editor.remove(.noise, expected: saved)
+      #expect(saved.source == "[files]\nshow_noise = true\n")
+      #expect(saved.loadResult.config.files.noise == IbudoConfig.defaults.files.noise)
+    }
+  }
+
+  @Test func aNoisePathIsRefusedWithAReason() throws {
+    try withFile("") { url in
+      let editor = ConfigurationSourceEditor()
+      let snapshot = try editor.read(from: url)
+      #expect(throws: ConfigurationSourceEditError.invalidValueMessage("Use a name, not a path.")) {
+        try editor.set(.noise, value: #"["a/b"]"#, expected: snapshot)
+      }
+      #expect(try editor.read(from: url) == snapshot)
+    }
+  }
+
   @Test(arguments: ["\"z\"", nil])
   func aCommentInsideAnArrayRefusesItsEdit(replacement: String?) {
     #expect(throws: ConfigurationSourceEditError.ambiguousAssignment) {
@@ -375,7 +403,7 @@ struct ConfigurationSourceEditorSwiftPMTests {
   }
 
   @Test func inventoryDefaultsValidateThroughLoader() {
-    #expect(ConfigurationSetting.allCases.count == 41)
+    #expect(ConfigurationSetting.allCases.count == 42)
     // Settings whose default is "absent" have no value to write back.
     for setting in ConfigurationSetting.allCases {
       let value = setting.value(in: .defaults)

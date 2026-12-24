@@ -129,9 +129,9 @@ struct SettingsRootView: View {
         "Browser", settings: [.searchEngine, .pullRequestDestination, .terminalLinkDestination])
     case ConfigurationSettingCategory.filesAndGit.rawValue:
       settingsSection(
-        "Files panel", settings: [.showDotfiles, .showNoise],
+        "Files panel", settings: [.showDotfiles, .showNoise, .noise],
         footer:
-          "Changes apply to workspace tabs you open afterwards. The buttons in the panel still switch these for the current tab."
+          "Show dotfiles and Show noise apply to workspace tabs you open afterwards; the buttons in the panel still switch them for the current tab. Noise names apply right away."
       )
       settingsSection("File preview", settings: [.previewWrapLines, .previewMarkdown])
       settingsSection("Git panel", settings: [.showAuthorPhotos])

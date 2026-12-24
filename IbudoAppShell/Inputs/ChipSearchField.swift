@@ -90,27 +90,11 @@ where Item.ID: Sendable {
   }
 
   private func chip(_ item: Item) -> some View {
-    let title = displayName(item)
-    return Button {
+    RemovableChip(title: displayName(item)) {
       selection.removeAll { $0.id == item.id }
       isFocused = true
       onSelectionChange(selection)
-    } label: {
-      HStack(spacing: 5) {
-        Text(title)
-          .lineLimit(1)
-        Image(systemName: "xmark")
-          .font(IbudoTheme.iconFont(size: 8, weight: .bold))
-      }
-      .font(AppChromeStyle.bodyFont(size: 10))
-      .padding(.leading, 8)
-      .padding(.trailing, 6)
-      .padding(.vertical, 4)
-      .background(AppChromeStyle.chipFill, in: Capsule())
-      .contentShape(Capsule())
     }
-    .buttonStyle(.plain)
-    .accessibilityLabel("Remove \(title)")
   }
 
   @ViewBuilder
@@ -256,16 +240,46 @@ where Item.ID: Sendable {
   }
 }
 
-struct ChipFlowLayout: Layout {
+/// A capsule with a name; the whole chip removes it.
+public struct RemovableChip: View {
+  private let title: String
+  private let remove: () -> Void
+
+  public init(title: String, remove: @escaping () -> Void) {
+    self.title = title
+    self.remove = remove
+  }
+
+  public var body: some View {
+    Button(action: remove) {
+      HStack(spacing: 5) {
+        Text(title)
+          .lineLimit(1)
+        Image(systemName: "xmark")
+          .font(IbudoTheme.iconFont(size: 8, weight: .bold))
+      }
+      .font(AppChromeStyle.bodyFont(size: 10))
+      .padding(.leading, 8)
+      .padding(.trailing, 6)
+      .padding(.vertical, 4)
+      .background(AppChromeStyle.chipFill, in: Capsule())
+      .contentShape(Capsule())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Remove \(title)")
+  }
+}
+
+public struct ChipFlowLayout: Layout {
   let horizontalSpacing: CGFloat
   let verticalSpacing: CGFloat
 
-  init(horizontalSpacing: CGFloat = 5, verticalSpacing: CGFloat = 5) {
+  public init(horizontalSpacing: CGFloat = 5, verticalSpacing: CGFloat = 5) {
     self.horizontalSpacing = horizontalSpacing
     self.verticalSpacing = verticalSpacing
   }
 
-  func sizeThatFits(
+  public func sizeThatFits(
     proposal: ProposedViewSize,
     subviews: Subviews,
     cache: inout ()
@@ -276,7 +290,7 @@ struct ChipFlowLayout: Layout {
     return CGSize(width: availableWidth ?? result.width, height: result.height)
   }
 
-  func placeSubviews(
+  public func placeSubviews(
     in bounds: CGRect,
     proposal: ProposedViewSize,
     subviews: Subviews,

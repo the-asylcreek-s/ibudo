@@ -180,6 +180,7 @@ final class AppConfigurationOwner {
     case .toggle: value = .bool(raw == "true")
     case .number, .opacity: value = Double(raw).map(LocalControlJSONValue.number) ?? .null
     case .text, .choice, .folder: value = .string(raw)
+    case .names: value = .array(ConfigurationSetting.names(in: raw).map { .string($0) })
     }
     return [
       "setting": .string(setting.rawValue), "value": value,

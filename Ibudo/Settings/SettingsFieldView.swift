@@ -38,6 +38,35 @@ struct SettingsFieldView: View {
   @FocusState private var focused: Bool
 
   var body: some View {
+    row
+      // The grouped form's row padding is fixed, so larger text gets the difference here.
+      .padding(.vertical, IbudoTheme.scaledExtra(4))
+      .help(setting.help)
+      .disabled(
+        setting == .notificationSound && !configuration.current.config.notifications.macosEnabled
+      )
+      .onAppear { if !field.dirty { reset() } }
+      .onChange(of: focused) { _, focused in
+        if focused { beginEditing() } else if field.dirty { commit() }
+      }
+      .onChange(of: configuration.revision) { _, _ in if !field.dirty { reset() } }
+      .onExitCommand {
+        reset()
+        configuration.cancelPreview()
+      }
+  }
+
+  @ViewBuilder private var row: some View {
+    if setting.controlKind == .names {
+      SettingsNamesRow(
+        setting: setting, names: ConfigurationSetting.names(in: field.text), error: field.error,
+        edit: editNames, resetToDefault: resetNames, retry: reloadAndRetry)
+    } else {
+      labeledRow
+    }
+  }
+
+  private var labeledRow: some View {
     LabeledContent {
       VStack(alignment: .trailing, spacing: IbudoTheme.scaled(6)) {
         control
@@ -48,15 +77,7 @@ struct SettingsFieldView: View {
           }
         }
         if field.error != nil {
-          Button {
-            Task {
-              await configuration.reloadFiles()
-              do {
-                field.expected = try configuration.source()
-                commit()
-              } catch { field.error = error.localizedDescription }
-            }
-          } label: {
+          Button(action: reloadAndRetry) {
             Text("Reload and retry").font(IbudoTheme.swiftUIFont(size: 11))
           }
         }
@@ -94,21 +115,6 @@ struct SettingsFieldView: View {
         }
       }
     }
-    // The grouped form's row padding is fixed, so larger text gets the difference here.
-    .padding(.vertical, IbudoTheme.scaledExtra(4))
-    .help(setting.help)
-    .disabled(
-      setting == .notificationSound && !configuration.current.config.notifications.macosEnabled
-    )
-    .onAppear { if !field.dirty { reset() } }
-    .onChange(of: focused) { _, focused in
-      if focused { beginEditing() } else if field.dirty { commit() }
-    }
-    .onChange(of: configuration.revision) { _, _ in if !field.dirty { reset() } }
-    .onExitCommand {
-      reset()
-      configuration.cancelPreview()
-    }
   }
 
   private var unsetCaption: String { "Ghostty/default; shown value is the ibùdó fallback" }
@@ -132,6 +138,8 @@ struct SettingsFieldView: View {
 
   @ViewBuilder private var standardControl: some View {
     switch setting.controlKind {
+    case .names:
+      EmptyView()  // Drawn by `SettingsNamesRow`, across the whole row.
     case .text, .number:
       TextField(
         setting.label,
@@ -314,6 +322,27 @@ struct SettingsFieldView: View {
     field.removesOverride = false
     field.dirty = true
     commit()
+  }
+
+  /// Edits the draft as it is now, so a second edit made while the first saves keeps both.
+  private func editNames(_ edit: ([String]) -> [String]) {
+    choose(ConfigurationSetting.namesText(edit(ConfigurationSetting.names(in: field.text))))
+  }
+
+  private func resetNames() {
+    // Shown before the save lands, so an edit made meanwhile starts from the default list.
+    field.text = setting.value(in: .defaults)
+    remove()
+  }
+
+  private func reloadAndRetry() {
+    Task {
+      await configuration.reloadFiles()
+      do {
+        field.expected = try configuration.source()
+        commit()
+      } catch { field.error = error.localizedDescription }
+    }
   }
 
   private func beginEditing() {
