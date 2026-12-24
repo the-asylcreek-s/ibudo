@@ -321,8 +321,8 @@ extension TerminalResolvedCommand {
 }
 
 /// The owner app's effective launch settings, published to its server as `terminal.policy.set`.
-public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
-  public let version = 1
+public struct TerminalOwnerLaunchPolicy: Codable, Sendable {
+  public let version: Int
   public let controlSocketPath: String?
   public let shell: String
   public let command: TerminalResolvedCommand?
@@ -354,6 +354,7 @@ extension GhosttyTerminalRuntimeAdapter {
     let finalizedValue = snapshot.shellIntegrationDisabled
     let shell = resolved.environment["SHELL"] ?? ProcessInfo.processInfo.environment["SHELL"] ?? ""
     return TerminalOwnerLaunchPolicy(
+      version: 1,
       controlSocketPath: controlSocketPath,
       shell: shell.isEmpty ? "/bin/sh" : shell,
       command: resolved.command,

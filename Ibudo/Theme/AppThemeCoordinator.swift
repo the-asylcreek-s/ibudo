@@ -73,6 +73,21 @@ final class AppThemeCoordinator {
     return ThemeOutcome(diagnostic: resolved.diagnostic, changed: apply(resolved))
   }
 
+  /// Finalizes and applies theme files pre-loaded off the main actor without suspending.
+  @discardableResult
+  func applyPreloaded(
+    _ preloaded: DefaultThemeResolver.PreloadedTheme,
+    for configuration: ConfigurationBootstrapResult
+  ) -> ThemeOutcome {
+    self.configuration = configuration
+    generation += 1
+    let resolved = DefaultThemeResolver.finalize(
+      preloaded,
+      ghostty: { self.ghosttyColors(configuration) },
+      ghosttyDefaults: { self.ghosttyDefaults() })
+    return ThemeOutcome(diagnostic: resolved.diagnostic, changed: apply(resolved))
+  }
+
   /// Applies a theme. Returns whether what the terminals would render changed.
   @discardableResult
   func apply(_ resolution: ThemeResolution) -> Bool {

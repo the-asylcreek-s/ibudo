@@ -34,6 +34,25 @@ struct TerminalFocusBindingSyncTests {
         let focusedAfterUpdates = host.window.firstResponder === view
         #expect(focusedAfterUpdates)
     }
+
+    @Test
+    @MainActor
+    func `newly built unfocused surface starts unfocused in libghostty`() async throws {
+        let harness = await GhosttySurfaceHarness.make()
+        defer { harness.tearDown() }
+        let coordinator = harness.coordinator
+        _ = try #require(harness.surface)
+
+        harness.receive("\u{1B}[?1004h")
+        _ = await harness.takeOutbound()
+
+        // If libghostty had kept its default focused=true state, clearing focus now would emit CSI O.
+        coordinator.setFocus(false)
+        #expect(await harness.takeOutbound().isEmpty)
+
+        coordinator.setFocus(true)
+        #expect(await harness.takeOutbound() == Data("\u{1B}[I".utf8))
+    }
 }
 
 private struct FocusedPane: View {

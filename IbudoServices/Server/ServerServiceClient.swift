@@ -96,7 +96,7 @@ public struct ServerServiceClient: Sendable {
     return localOwner.identity
   }
 
-  func executeForLocalOwner<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
+  public func executeForLocalOwner<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
     method: String, payload: Payload, identity: ServerIdentity,
     returning: Value.Type = Value.self
   ) async throws -> ServerServiceResult<Value> {

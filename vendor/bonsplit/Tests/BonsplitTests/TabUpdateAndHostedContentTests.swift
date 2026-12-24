@@ -81,4 +81,22 @@ final class TabUpdateAndHostedContentTests: XCTestCase {
         XCTAssertTrue(
             Container.shouldReplaceRootView(previous: key(nodeID: id), next: key(nodeID: id), isDragging: false))
     }
+
+    func testSplitPaneAnimatedFalseOmitsEntryAnimationOrigin() throws {
+        let restored = BonsplitController()
+        let restoredRootPane = try XCTUnwrap(restored.focusedPaneId)
+        _ = restored.splitPane(restoredRootPane, orientation: .horizontal, animated: false)
+        guard case .split(let restoredSplit) = restored.internalController.rootNode else {
+            return XCTFail("Expected split root node")
+        }
+        XCTAssertNil(restoredSplit.animationOrigin)
+
+        let interactive = BonsplitController()
+        let interactiveRootPane = try XCTUnwrap(interactive.focusedPaneId)
+        _ = interactive.splitPane(interactiveRootPane, orientation: .horizontal)
+        guard case .split(let interactiveSplit) = interactive.internalController.rootNode else {
+            return XCTFail("Expected split root node")
+        }
+        XCTAssertEqual(interactiveSplit.animationOrigin, .fromSecond)
+    }
 }

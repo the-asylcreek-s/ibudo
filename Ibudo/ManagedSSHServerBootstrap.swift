@@ -24,11 +24,13 @@ final class ManagedSSHServerBootstrap {
   struct SessionMethodsMissing: Error {}
 
   func checkCapabilities() async throws {
-    _ = try await sessionHandshake()
+    _ = try await Self.verifiedHandshake(client: localServer.client)
   }
 
-  private func sessionHandshake() async throws -> ServerHandshake {
-    let handshake = try await localServer.client.handshake()
+  nonisolated static func verifiedHandshake(
+    client: ServerServiceClient
+  ) async throws -> ServerHandshake {
+    let handshake = try await client.handshake()
     let methods = ServerSessionService.methods.union(ServerActivityWriter.methods)
       .union([ServerStorageStatus.method]).union(ServerSSHCredentialService.methods)
     guard handshake.info.serverOwnedStorage == true, handshake.info.directOwnerGUI == true,
@@ -41,11 +43,21 @@ final class ManagedSSHServerBootstrap {
     return handshake
   }
 
-  func sessionService() async throws -> ServerSessionService {
-    let handshake = try await sessionHandshake()
-    let client = try localServer.client.pinLocalOwner(handshake)
-    let identity = handshake.cursor.identity
+  nonisolated static func verifiedSessionService(
+    client: ServerServiceClient
+  ) async throws -> ServerSessionService {
+    let handshake = try await verifiedHandshake(client: client)
+    let pinned = try client.pinLocalOwner(handshake)
+    return ServerSessionService(client: pinned, identity: handshake.cursor.identity)
+  }
+
+  func adoptOwnerClient(_ client: ServerServiceClient) {
     ownerClient = client
-    return ServerSessionService(client: client, identity: identity)
+  }
+
+  func sessionService() async throws -> ServerSessionService {
+    let service = try await Self.verifiedSessionService(client: localServer.client)
+    ownerClient = service.client
+    return service
   }
 }

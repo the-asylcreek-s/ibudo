@@ -74,16 +74,26 @@ struct TerminalConfigRuntimeBridge {
     let policy = try ownerPolicy(configuration: configuration, controlSocketPath: controlSocketPath)
     let encoded = try Self.encode(policy)
     guard encoded != last else { return encoded }
-    let _: ServerServiceResult<PolicyReceipt> = try await service.client.execute(
+    let _: ServerServiceResult<PolicyReceipt> = try await service.client.executeForLocalOwner(
       method: "terminal.policy.set", payload: policy, identity: service.identity)
     return encoded
   }
 
   /// Stable bytes, so equal policies compare equal.
-  static func encode(_ policy: TerminalOwnerLaunchPolicy) throws -> Data {
+  nonisolated static func encode(_ policy: TerminalOwnerLaunchPolicy) throws -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     return try encoder.encode(policy)
+  }
+
+  /// Canonical bytes of the server's persisted `terminal-policy.json`, or nil if absent,
+  /// unreadable, or incompatible with the current policy schema.
+  nonisolated static func readPersistedPolicy(at url: URL) -> Data? {
+    guard let data = try? Data(contentsOf: url),
+      let decoded = try? JSONDecoder().decode(TerminalOwnerLaunchPolicy.self, from: data),
+      decoded.version == 1
+    else { return nil }
+    return try? encode(decoded)
   }
 
   private struct PolicyReceipt: Decodable, Sendable {}

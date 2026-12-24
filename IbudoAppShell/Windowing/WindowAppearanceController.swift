@@ -428,6 +428,34 @@ extension WindowAppearanceController {
     }
   }
 
+  /// Applies full-size transparent titlebar geometry synchronously when a window attaches,
+  /// so pane headers render inside the titlebar row on Frame 1 instead of jumping upward.
+  @MainActor
+  public static func prepareAppManagedTitlebar(for window: NSWindow) {
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.contentView?.wantsLayer = true
+    window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
+    guard window.styleMask.contains(.titled) else { return }
+    applyAppManagedTitlebarProperties(to: window)
+    hideTitlebarDecoration(in: window)
+    window.contentView?.superview?.layoutSubtreeIfNeeded()
+    neutralizeTitlebarSafeArea(in: window)
+  }
+
+  @MainActor
+  static func applyAppManagedTitlebarProperties(to window: NSWindow) {
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.styleMask.insert(.fullSizeContentView)
+    window.titlebarSeparatorStyle = .none
+    window.tabbingMode = .disallowed
+    if window.toolbar?.identifier == nativeTitlebarToolbarIdentifier {
+      window.toolbar = nil
+    }
+    window.toolbarStyle = .automatic
+  }
+
   @MainActor
   static func neutralizeTitlebarSafeArea(in window: NSWindow) {
     guard let contentView = window.contentView else { return }
