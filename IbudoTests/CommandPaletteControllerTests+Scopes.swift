@@ -73,11 +73,12 @@ extension CommandPaletteControllerTests {
     )
     controller.scopeChanged = { changes.append($0?.id) }
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot(), scope: PaletteScopes.scope(id: "branches"))
     controller.runSelected()
 
     XCTAssertTrue(controller.isOpen)
-    XCTAssertEqual(controller.feedback, "Busy")
+    XCTAssertEqual(refusals.last, "Busy")
     XCTAssertEqual(controller.activeScope?.id, "branches")
     // Returning loads the scope again, so a refresh that depends on it still runs.
     XCTAssertEqual(changes, ["branches", "branches"])

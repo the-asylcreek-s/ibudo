@@ -72,13 +72,19 @@ struct GitSidebarFileHeader: View {
   let provider: GitSidebarDiffProvider
   @State private var actionFailure: String?
 
+  private var conflictHelp: String {
+    // Without a loaded conflict the file may be binary, which has no markers to resolve.
+    guard let conflict else { return "Expand the file to resolve its conflicts" }
+    return conflict.canStage ? "Stage resolved file" : "Resolve all conflict markers before staging"
+  }
+
   var body: some View {
     HStack(spacing: 5) {
       if row.status == .conflicted {
         GitPanelCheckbox(title: row.path, state: .unchecked,
           action: conflict?.canStage == true ? { performConflict(.stage) } : nil)
           .disabled(!isEnabled || isConflictBusy)
-          .help(conflict?.canStage == true ? "Stage resolved file" : "Resolve all conflict markers before staging")
+          .help(conflictHelp)
       } else if row.checkboxState != .unavailable {
         GitPanelCheckbox(title: row.path, state: row.checkboxState,
           action: checkboxAction)

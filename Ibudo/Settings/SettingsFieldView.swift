@@ -24,7 +24,7 @@ final class SettingsFieldDraft {
     let saved = await configuration.save(
       setting, value: removesOverride ? nil : text, expected: expected)
     if !saved {
-      error = configuration.operationError ?? "Saved, not applied. Review Config & Diagnostics."
+      error = configuration.saveFailureMessage
     }
     return saved
   }
@@ -354,8 +354,7 @@ struct SettingsFieldView: View {
         }
       } else {
         field.commitPending = false  // "Reload and retry" commits the latest text.
-        field.error =
-          configuration.operationError ?? "Saved, not applied. Review Config & Diagnostics."
+        field.error = configuration.saveFailureMessage
       }
     }
   }

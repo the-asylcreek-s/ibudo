@@ -91,7 +91,7 @@ private struct ActivityHistoryRow: View {
         if let message = event.message, !message.isEmpty { Text(message) }
         if let path = event.retainedRemotePath {
           detail(
-            event.eventType == "ssh.file_upload" ? "Copied file path" : "Uploaded image path", path)
+            event.eventType == "ssh.file_upload" ? "Copied file path" : "Uploaded to", path)
           Button(action: copyRemotePath) {
             Label(
               event.retainedPathIsDirectory

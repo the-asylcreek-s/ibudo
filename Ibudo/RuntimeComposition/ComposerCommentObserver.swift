@@ -24,6 +24,7 @@ final class ComposerCommentObserver {
   private(set) var removalQueue: ComposerCommentRemovalQueue
   private var targets: [Target] = []
   private var listedTargets: [Target] = []
+  private var listingFailed = false
   private var generation = 0
   private var observation: Task<Void, Never>?
 
@@ -31,7 +32,7 @@ final class ComposerCommentObserver {
     service: ServerComposerService, workspaceStore: WorkspaceStore,
     removalQueue: ComposerCommentRemovalQueue? = nil,
     didChange: @escaping @MainActor () -> Void,
-    report: @escaping @MainActor (String) -> Void = ComposerActionHandlers.presentSendFailure
+    report: @escaping @MainActor (String) -> Void = ComposerActionHandlers.presentCommentRemovalFailure
   ) {
     self.service = service
     self.workspaceStore = workspaceStore
@@ -94,10 +95,12 @@ final class ComposerCommentObserver {
             }
             return
           } catch {
+            self?.noteListingFailure(generation: captured)
             // A local restart can also interrupt the handshake. Retry from the list.
             do { try await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1)) } catch { return }
           }
         } catch {
+          self?.noteListingFailure(generation: captured)
           // Reconnect by listing again. The old cursor belongs to the previous connection.
           do { try await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1)) } catch { return }
         }
@@ -121,11 +124,19 @@ final class ComposerCommentObserver {
       result.cursor.identity == service.identity, self.target(for: target.tabID) == target
     else { return false }
     let comments = result.value.comments.compactMap { try? $0.sourceComment() }
+    listingFailed = false
     let firstList = !listedTargets.contains(target)
     if firstList { listedTargets.append(target) }
     let changed = target.store.projectComposerSourceComments(comments, for: target.tabID)
     if firstList || changed { didChange() }
     return true
+  }
+
+  /// Retries go on; until one works, the composer says so instead of "Loading comments…".
+  private func noteListingFailure(generation: Int) {
+    guard !Task.isCancelled, self.generation == generation, !listingFailed else { return }
+    listingFailed = true
+    didChange()
   }
 
   private func invalidate(generation: Int) {
@@ -155,6 +166,7 @@ final class ComposerCommentObserver {
   ) -> WorkspaceTabComposerProjection {
     var projection = projection
     projection.commentsReady = hasListedComments(for: projection.workspaceTabID)
+    projection.commentsFailed = !projection.commentsReady && listingFailed
     return projection
   }
 

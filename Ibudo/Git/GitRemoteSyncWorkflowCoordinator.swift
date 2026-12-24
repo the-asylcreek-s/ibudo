@@ -262,6 +262,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     guard projections[repositoryID]?.pending?.operationID == operationID else { return }
     let outcome = result.outcome
     var presentationOutcome = outcome
+    var refreshFailedAfterSuccess = false
     var refreshAcceptance: GitRemoteSyncRefreshAcceptance?
     var diagnosticCode = result.diagnosticCode
     var diagnosticMessage = result.diagnosticMessage
@@ -273,13 +274,12 @@ final class GitRemoteSyncWorkflowCoordinator {
         commandStartDisposition: result.commandStartDisposition)
       if let refreshWithOperation { refreshAcceptance = await refreshWithOperation(repositoryID, effect, operationID) }
       else { refreshAcceptance = await refresh(repositoryID, effect) }
-      if refreshAcceptance?.accepted != true {
+      // Any other outcome matters more than the refresh, so it keeps its own message.
+      if refreshAcceptance?.accepted != true, outcome == .succeeded {
+        refreshFailedAfterSuccess = true
         presentationOutcome = .needsUserAction
         diagnosticCode = "git_remote_refresh_reconciliation_failed"
-        diagnosticMessage =
-          outcome == .succeeded
-          ? "Remote operation succeeded, but refreshed local truth was not accepted."
-          : "The remote outcome was recorded, but refreshed local truth was not accepted."
+        diagnosticMessage = "Remote operation succeeded, but refreshed local truth was not accepted."
       }
     }
     let gitHubEffect = GitRemoteSyncPolicy.gitHubRefreshEffect(
@@ -293,8 +293,8 @@ final class GitRemoteSyncWorkflowCoordinator {
       if let startedAt {
         activityRecorder?.finish(
           operationID: operationID, action: request.action, outcome: outcome,
-          diagnosticCode: diagnosticCode,
-          refreshReconciliationFailed: refreshAcceptance?.accepted == false,
+          diagnosticCode: diagnosticCode, diagnosticMessage: result.diagnosticMessage,
+          refreshReconciliationFailed: refreshFailedAfterSuccess,
           commandStartDisposition: result.commandStartDisposition,
           startedAt: startedAt)
       }
@@ -327,8 +327,8 @@ final class GitRemoteSyncWorkflowCoordinator {
     if let startedAt {
       activityRecorder?.finish(
         operationID: operationID, action: request.action, outcome: outcome,
-        diagnosticCode: diagnosticCode,
-        refreshReconciliationFailed: refreshAcceptance?.accepted == false,
+        diagnosticCode: diagnosticCode, diagnosticMessage: result.diagnosticMessage,
+        refreshReconciliationFailed: refreshFailedAfterSuccess,
         commandStartDisposition: result.commandStartDisposition,
         startedAt: startedAt)
     }
@@ -336,7 +336,8 @@ final class GitRemoteSyncWorkflowCoordinator {
       let notice = GitRemoteSyncNotice.make(
         action: request.action, outcome: presentationOutcome,
         commandSucceeded: outcome == .succeeded,
-        diagnosticCode: diagnosticCode, snapshot: refreshAcceptance?.snapshot)
+        diagnosticCode: diagnosticCode, diagnosticMessage: diagnosticMessage,
+        snapshot: refreshAcceptance?.snapshot)
     {
       // Unawaited: a first-run permission prompt must not hold the operation or app quit.
       Task { await notifier.notify(notice, repositoryID: repositoryID, operationID: operationID) }

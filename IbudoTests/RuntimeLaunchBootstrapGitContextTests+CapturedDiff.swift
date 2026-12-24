@@ -162,6 +162,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       }
       XCTAssertEqual(failure.diagnostic.diagnosticCode, "git_refresh_not_accepted")
       XCTAssertEqual(model.lastInlineFailure?.diagnosticCode, "git_refresh_not_accepted")
+      XCTAssertEqual(model.lastInlineFailure?.message.hasPrefix("Stash was not"), false)
       XCTAssertFalse(model.nativeStashTargets.isEmpty)
       XCTAssertFalse(model.mutationCoordinator.isStashMutationPending)
       let commandCount = await commandRunner.count

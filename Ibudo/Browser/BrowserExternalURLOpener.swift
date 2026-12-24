@@ -33,11 +33,12 @@ final class BrowserExternalURLOpener {
 
   func open(_ request: BrowserExternalOpenRequest) -> BrowserExternalOpenResult {
     let url: URL?
-    switch localURL(request.url, request.source) {
+    let local = localURL(request.url, request.source)
+    switch local {
     case .notNeeded: url = request.url
     case .relayed(let relayed): url = relayed
     case .failed, .sshPaneClosed:
-      GestureFailurePresenter.report("relay_unavailable")
+      GestureFailurePresenter.report(relay: local)
       url = nil
     }
     let result: BrowserExternalOpenResult = url.map(openURL) == true ? .accepted : .declined

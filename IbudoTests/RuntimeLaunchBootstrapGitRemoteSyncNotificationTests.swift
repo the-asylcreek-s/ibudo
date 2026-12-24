@@ -60,7 +60,22 @@ final class RuntimeLaunchBootstrapGitRemoteSyncNotificationTests: XCTestCase {
     XCTAssertEqual(notice.title, "Pulled")
     XCTAssertEqual(notice.subtitle, "The operation needs your attention.")
     XCTAssertEqual(
-      notice.body, "The remote outcome was recorded, but refreshed local truth requires attention.")
+      notice.body, "The remote operation finished, but ibùdó could not refresh the repository afterwards.")
+  }
+
+  func testAnUnconfirmedPushKeepsItsOwnMessageWhenTheRefreshFailsToo() async throws {
+    let notifier = RecordingNotifier()
+    let coordinator = makeCoordinator(
+      notifier: notifier, outcome: .unresolved, code: "git_remote_push_unresolved",
+      refresh: { _, _ in GitRemoteSyncRefreshAcceptance(accepted: false, localHeadChanged: false) })
+
+    _ = coordinator.start(Self.request(root: "/tmp/notify-unconfirmed", action: .push))
+    await coordinator.waitForIdle()
+    try await waitForGitTest("notification") { !notifier.calls.isEmpty }
+
+    let notice = try XCTUnwrap(notifier.calls.first?.notice)
+    XCTAssertEqual(notice.subtitle, "The remote result could not be confirmed.")
+    XCTAssertEqual(notice.body, "Fetch from the remote to see whether it went through.")
   }
 
   func testCancelledAndRejectedOperationsDoNotNotify() async throws {

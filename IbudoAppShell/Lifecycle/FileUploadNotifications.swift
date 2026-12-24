@@ -21,13 +21,11 @@ extension ImagePasteNotificationService {
     }
   }
 
-  public func notifyUpload(eventID: String, outcome: String, basename: String? = nil) async {
+  public func notifyUpload(
+    eventID: String, outcome: String, basename: String? = nil, alertsIfBannersAreOff: Bool = false
+  ) async {
     prepareUploadPermission(eventID: eventID)
     _ = await permission?.value
-    guard [.authorized, .provisional].contains(await client.authorization()) else {
-      recordUploadOutcome("notification_denied", eventID)
-      return
-    }
     let content = UNMutableNotificationContent()
     content.categoryIdentifier = "file-upload"
     switch outcome {
@@ -50,6 +48,13 @@ extension ImagePasteNotificationService {
       if !name.isEmpty { content.body = "\(name)\n\(content.body)" }
     }
     content.userInfo = ["file_upload_event_id": eventID]
+    if alertsIfBannersAreOff {
+      await alertIfBannersAreOff(title: content.title, message: content.body)
+    }
+    guard [.authorized, .provisional].contains(await client.authorization()) else {
+      recordUploadOutcome("notification_denied", eventID)
+      return
+    }
     do {
       try await client.add(UNNotificationRequest(identifier: "file-upload-\(eventID)", content: content, trigger: nil))
       recordUploadOutcome("notification_sent", eventID)

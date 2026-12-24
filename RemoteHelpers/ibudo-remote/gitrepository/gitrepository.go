@@ -71,6 +71,7 @@ func (s *Service) ReadGitHub(ctx context.Context, method string, payload json.Ra
 
 type GitHubMutationCheckout = remotegithub.MutationCheckout
 type GitHubMutationPR = remotegithub.MutationPR
+type GitHubMutationRefusal = remotegithub.MutationRefusal
 type GitHubMutationMergeSnapshot = remotegithub.MutationMergeSnapshot
 type GitHubMutationMergeAuthority = remotegithub.MutationMergeAuthority
 

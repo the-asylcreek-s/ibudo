@@ -16,16 +16,22 @@ struct ThemePickerOpenVSXList: View {
       case .searching where previousResults.isEmpty: note("Searching…")
       case .searching: results(previousResults, isStale: true)
       case .failed(let message): note(message, color: IbudoTheme.error)
-      case .results(let extensions):
-        if extensions.isEmpty { note("No themes found.") }
-        results(extensions, isStale: false)
+      case .results(let found):
+        if found.extensions.isEmpty, found.failedCount == 0 { note("No themes found.") }
+        results(found.extensions, isStale: false)
+        if found.failedCount > 0 {
+          note(
+            found.failedCount == 1
+              ? "1 matching extension could not be loaded."
+              : "\(found.failedCount) matching extensions could not be loaded.")
+        }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .themeListScroll()
     .onChange(of: model.searchState) { _, state in
       switch state {
-      case .results(let extensions): previousResults = extensions
+      case .results(let found): previousResults = found.extensions
       case .idle, .failed: previousResults = []
       case .searching: break
       }

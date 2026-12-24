@@ -203,6 +203,7 @@ extension CommandPaletteControllerTests {
       recordUsage: { _ in }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot())
     controller.updateQuery("connect")
     let searchStarted = await search.waitUntilRequested("connect")
@@ -212,11 +213,10 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(resultsPublished)
     controller.moveSelection(1)
     controller.runSelected()
-    XCTAssertEqual(controller.feedback, "Action unavailable.")
+    XCTAssertEqual(refusals.last, "Action unavailable.")
 
     controller.updateQuery("connect ")
 
-    XCTAssertNil(controller.feedback)
     XCTAssertEqual(controller.flatRows.map(\.id), [first.id, second.id])
     XCTAssertEqual(controller.selectedRow?.id, second.id)
     let redundantRequestCount = await search.requestCount(for: "connect ")

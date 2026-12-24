@@ -618,10 +618,12 @@ struct GitStashMutationServiceSwiftPMTests {
         operationID: GitOperationID("conflict-pop")
       ))
 
-    guard case .commandStarted(.failed, let domains) = result else {
+    guard case .commandStarted(.failed(let error), let domains) = result else {
       Issue.record("Expected command-started conflict")
       return
     }
+    #expect(error.diagnosticCode == "git_stash_conflicts")
+    #expect(error.message == "Applied with conflicts. The stash was kept.")
     #expect(domains == [.branch, .status, .stash])
     #expect(try repo.stashCount() == 1)
     #expect(try repo.statusPorcelain().contains("UU tracked.txt"))

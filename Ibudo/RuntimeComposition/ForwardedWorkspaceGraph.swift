@@ -20,7 +20,7 @@ final class ForwardedWorkspaceGraph {
     reason: "Not available in a remote workspace yet",
     diagnosticCode: "remote_workspace_unsupported")
   static let offlineAction = ActionUnavailable(
-    reason: "Remote server offline. Reconnect to change its layout.",
+    reason: "Remote server offline. Reconnect, then try again.",
     diagnosticCode: "remote_workspace_offline")
 
   static let gitUnavailable = ActionUnavailable(
@@ -49,6 +49,8 @@ final class ForwardedWorkspaceGraph {
   var githubDidChange: @MainActor () -> Void = {}
   var composerDidChange: @MainActor () -> Void = {}
   var notifyComposerFailure: @MainActor (String) -> Void = ComposerActionHandlers.presentSendFailure
+  var notifyCommentRemovalFailure: @MainActor (String) -> Void =
+    ComposerActionHandlers.presentCommentRemovalFailure
   var composerFocus: (tabID: WorkspaceTabID, paneID: PaneContentID)?
   private let composerRemovalQueue: ComposerCommentRemovalQueue?
   /// Where copy actions and terminal paste read and write; tests pass a private board.
@@ -60,7 +62,7 @@ final class ForwardedWorkspaceGraph {
         didChange: { [weak self] in
         self?.refreshProjection()
         self?.composerDidChange()
-      }, report: { [weak self] message in self?.notifyComposerFailure(message) }) : nil
+      }, report: { [weak self] message in self?.notifyCommentRemovalFailure(message) }) : nil
   lazy var panels = ForwardedWorkspacePanels(graph: self)
   lazy var files = ForwardedFilesRuntime(graph: self)
   var toolsDidChange: @MainActor () -> Void = {}
@@ -570,7 +572,7 @@ final class ForwardedWorkspaceGraph {
                 .font(IbudoTheme.swiftUIFont(size: 12))
                 .frame(maxWidth: .infinity, maxHeight: .infinity))
         },
-        reconnect: onReconnect, offlineReason: Self.gitUnavailable.reason))
+        reconnect: onReconnect))
     }
     let renderBrowser = CommandRoutingLaunchBootstrap.forwardedBrowserMethods.isSubset(
       of: handshake.info.methods) ? browserRenderer() : placeholder
@@ -761,14 +763,13 @@ private struct ForwardedPane: View {
   let writer: ServerSessionPersistence
   let content: () -> AnyView
   let reconnect: () -> Void
-  var offlineReason = "Remote server offline."
 
   var body: some View {
     if writer.acceptsStructuralActions {
       content()
     } else {
       VStack {
-        Text(offlineReason)
+        Text("Remote server offline.")
         Button(action: reconnect) { Text("Reconnect").font(IbudoTheme.swiftUIFont(size: 12)) }
       }
       .font(IbudoTheme.swiftUIFont(size: 12))

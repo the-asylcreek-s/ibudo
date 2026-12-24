@@ -244,10 +244,19 @@ final class LocalControlSocketServer: @unchecked Sendable {
   }
 
   private func dispatchWithDeadline(_ request: Data) async throws -> Data {
-    let result = try await LocalControlDeadlineRace.run(
-      timeout: dispatchDeadline,
-      operation: { [handler] in try await handler(request) }
-    )
+    let result: Data
+    do {
+      result = try await LocalControlDeadlineRace.run(
+        timeout: dispatchDeadline,
+        operation: { [handler] in try await handler(request) }
+      )
+    } catch ServerError.timeout {
+      return await socketFailure(
+        code: .timeout,
+        requestID: LocalControlRequest.safeRequestID(from: request),
+        detail: "ibùdó did not reply in time. The action may still finish, so check before repeating it."
+      )
+    }
     guard result.count <= Self.maxResponseBytes else {
       return await socketFailure(
         code: .responseTooLarge,

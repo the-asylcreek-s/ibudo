@@ -223,6 +223,7 @@ final class PaneArrangementTests: XCTestCase {
     channel.refusal = "slot_not_found"
     _ = try XCTUnwrap(harness.projection.bonsplitSurface(for: "tab-a"))
     let palette = harness.viewer.commandPaletteController
+    let refusals = PaletteRefusals(palette)
     palette.open(context: harness.viewer.currentActionContext())
     palette.updateQuery("pane.move_right")
     await palette.waitForPendingSearchForTesting()
@@ -232,10 +233,10 @@ final class PaneArrangementTests: XCTestCase {
     palette.runSelected()
     try await eventually { channel.sent.count == 1 }
     for _ in 0..<20 { await Task.yield() }
-    XCTAssertNil(palette.feedback, "The palette must not finish before the server answered")
+    XCTAssertNil(refusals.last, "The palette must not finish before the server answered")
 
     channel.release()
-    try await eventually { palette.feedback != nil }
+    try await eventually { refusals.last != nil }
     XCTAssertEqual(channel.sent.map(\.operation), ["pane.move_to_slot"])
     try await harness.stop()
   }

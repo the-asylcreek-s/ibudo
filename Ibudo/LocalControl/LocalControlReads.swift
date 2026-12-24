@@ -18,6 +18,15 @@ enum LocalControlForwardedSearchOutcome {
   case unavailable(ActionUnavailable)
 }
 
+/// Thrown by a local search that could not run, for the same reason.
+struct LocalControlSearchRefusal: Error {
+  let unavailable: ActionUnavailable
+
+  static let indexFailed = Self(
+    unavailable: ActionUnavailable(
+      reason: "This folder could not be searched.", diagnosticCode: "search_index_failed"))
+}
+
 @MainActor
 final class LocalControlReads {
   weak var gitStore: GitFocusedRepoRuntimeStore?
@@ -178,6 +187,11 @@ extension LocalControlEndpoint {
         }
       }
       return (.success(requestID: request.requestID, data: body, target: handles), handles)
+    } catch let refusal as LocalControlSearchRefusal {
+      return (
+        .localControlDispatchResponse(
+          requestID: request.requestID, result: .unavailable(refusal.unavailable)), handles
+      )
     } catch let error as GitContractError {
       return (
         .failure(

@@ -14,6 +14,7 @@ final class UploadActivityOwner {
     let span: RuntimeTraceSpan
     var failed = false
     var cancelled = false
+    var alerted = false
   }
   private let store: any ActivityEventSink
   private let trace: RuntimeTraceRecorder
@@ -83,7 +84,8 @@ final class UploadActivityOwner {
     }
     let outcome = event.error.map(errorCode) ?? event.result?.outcome.rawValue
     let finished = event.phase == .outcome
-    let cancelled = event.error == .cancelled
+    let notStarted = event.error == .notStarted
+    let cancelled = event.error == .cancelled || notStarted
     let unconfirmed = event.error == .unconfirmed
     let failed = event.error != nil && !cancelled && !unconfirmed
     var metadata = metadata(event)
@@ -91,7 +93,7 @@ final class UploadActivityOwner {
     if let result = event.result, result.outcome == .uploaded {
       metadata.merge(UploadedFileRetainedPath.metadata(path: result.path, destinationIsLocal: event.destinationEndpoint.endpoint == .local)) { existing, _ in existing }
     }
-    let summary = unconfirmed ? "Copy confirmation unavailable" : cancelled ? "File copy cancelled"
+    let summary = unconfirmed ? "Copy confirmation unavailable" : notStarted ? "File not copied" : cancelled ? "File copy cancelled"
       : failed ? "File copy failed" : outcome == "uploaded" ? "File copied"
       : outcome == "skipped" ? "File skipped" : event.phase == .finalizing ? "Finalizing copy" : "Copying file"
     do {
@@ -113,8 +115,16 @@ final class UploadActivityOwner {
       attempt.span.finish(status: failed || unconfirmed ? .failed : .succeeded, attributes: attributes)
       if failed || unconfirmed { batches[event.batchID]?.failed = true }
     }
-    if !cancelled && (failed || unconfirmed || !resultIsVisible(event.pickerID, event.batchID)) {
-      Task { [notifications] in await notifications.notifyUpload(eventID: id.uuidString, outcome: outcome ?? "failed", basename: event.basename) }
+    let isVisible = resultIsVisible(event.pickerID, event.batchID)
+    if !cancelled && (failed || unconfirmed || !isVisible) {
+      // Alerts block, so a hidden batch gets one, not one per file.
+      let alerts = (failed || unconfirmed) && !isVisible && batches[event.batchID]?.alerted != true
+      if alerts { batches[event.batchID]?.alerted = true }
+      Task { [notifications] in
+        await notifications.notifyUpload(
+          eventID: id.uuidString, outcome: outcome ?? "failed", basename: event.basename,
+          alertsIfBannersAreOff: alerts)
+      }
     }
   }
 

@@ -299,6 +299,8 @@ final class GitFocusedRepoMutationCoordinator {
     pendingBulk != nil
   }
 
+  var isCommitPending: Bool { pendingCommit != nil }
+
   func reset() {
     pendingRows = [:]
     pendingCommit = nil
@@ -764,6 +766,8 @@ extension GitFocusedRepoRuntimeModel {
   var isBulkOperationPending: Bool {
     mutationCoordinator.isBulkOperationPending
   }
+
+  var isCommitPending: Bool { mutationCoordinator.isCommitPending }
 
   func stageFileFromUserAction(path: String) -> GitActionResult {
     fileMutationFromUserAction(path: path, operation: .stage)

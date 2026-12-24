@@ -846,9 +846,10 @@ extension IbudoRuntime {
 extension ForwardedFilesRuntime {
   static var unavailablePresentation: FileTreePanelPresentation {
     var presentation = FileTreePanelPresentation(
-      state: FileTreePanelState(directoryState: .unavailable(.remoteUnavailable)),
+      state: FileTreePanelState(directoryState: .unavailable(.serverOffline)),
       searchSnapshot: nil, isRefreshing: false, compactFailure: nil)
     presentation.allowsViewerPaths = false
+    presentation.allowsSearch = false
     return presentation
   }
 }

@@ -86,13 +86,14 @@ extension ForwardedFilesOwnershipTests {
     graph.focusSelectedPane()
     try await waitForFiles { viewer.snippets.map(\.title) == ["Owner snippet"] }
     let palette = await openForwardedPalette(viewer, query: "Owner snippet")
+    let refusals = PaletteRefusals(palette)
     let row = try XCTUnwrap(palette.selectedRow)
     XCTAssertEqual(row.kind, .snippet)
     XCTAssertEqual(row.primaryAction.actionID, "snippet.paste")
     XCTAssertEqual(row.secondaryActions.filter(\.enabled).compactMap(\.actionID), ["snippet.copy"])
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
-    guard palette.feedback == nil else { return XCTFail(palette.feedback ?? "") }
+    guard refusals.last == nil else { return XCTFail(refusals.last ?? "") }
     XCTAssertFalse(palette.isOpen)
     XCTAssertEqual(adapter.pastes.map(\.pane), ["files-terminal"])
     XCTAssertEqual(adapter.pastes.map(\.text), ["body"])
@@ -321,13 +322,14 @@ extension ForwardedFilesOwnershipTests {
 
     for (title, id) in [("Copy", ActionID("snippet.copy")), ("Edit", "snippet.edit")] {
       let palette = await openForwardedPalette(viewer, query: "Owner snippet")
+      let refusals = PaletteRefusals(palette)
       XCTAssertTrue(
         palette.selectedRow?.secondaryActions.contains { $0.actionID == id && $0.enabled } == true)
       palette.openActionList()
       palette.updateActionListQuery(title)
       palette.runActionListSelected()
       await palette.waitForPendingDispatchForTesting()
-      if let feedback = palette.feedback { return XCTFail(feedback) }
+      if let feedback = refusals.last { return XCTFail(feedback) }
       XCTAssertFalse(palette.isOpen)
     }
     XCTAssertEqual(pasteboard.string(forType: .string), "body")
@@ -365,12 +367,13 @@ extension ForwardedFilesOwnershipTests {
     ] {
       if copied == nil { await owner.addFile(path) }
       let palette = await openForwardedPalette(viewer, query: "")
+      let refusals = PaletteRefusals(palette)
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
       let row = palette.flatRows[index]
       XCTAssertEqual(row.primaryAction.payload ?? [:], [:])
       palette.runRow(at: index, renderedRowID: row.id)
       await palette.waitForPendingDispatchForTesting()
-      if let feedback = palette.feedback {
+      if let feedback = refusals.last {
         XCTFail("\(id): \(feedback)")
         palette.close()
         continue
@@ -486,10 +489,11 @@ extension ForwardedFilesOwnershipTests {
       "file_tree.toggle_dotfiles", "file_tree.toggle_noise", "file_tree.refresh",
     ] {
       let palette = await openForwardedPalette(viewer, query: "")
+      let refusals = PaletteRefusals(palette)
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
       palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
       await palette.waitForPendingDispatchForTesting()
-      if let feedback = palette.feedback {
+      if let feedback = refusals.last {
         XCTFail("\(id): \(feedback)")
         palette.close()
         continue
@@ -641,16 +645,17 @@ extension ForwardedFilesOwnershipTests {
       XCTAssertEqual(
         graph.claimFocus(pane, in: tab), .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
       let palette = await openForwardedPalette(viewer, query: "")
+      let refusals = PaletteRefusals(palette)
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
       palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
       await palette.waitForPendingDispatchForTesting()
       if id == "pane.clear_title" {
         XCTAssertTrue(palette.isOpen)
-        XCTAssertEqual(palette.feedback, "The server refused the change: pane_not_found.")
+        XCTAssertEqual(refusals.last, "The server refused the change: pane_not_found.")
         palette.close()
         continue
       }
-      if let feedback = palette.feedback {
+      if let feedback = refusals.last {
         XCTFail("\(id.rawValue): \(feedback)")
         palette.close()
         continue
@@ -774,9 +779,10 @@ extension ForwardedFilesOwnershipTests {
       .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
 
     let palette = await openForwardedPalette(viewer, query: "")
+    let refusals = PaletteRefusals(palette)
     let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == "browser.copy_url" })
     palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
-    if let feedback = palette.feedback { return XCTFail(feedback) }
+    if let feedback = refusals.last { return XCTFail(feedback) }
     XCTAssertFalse(palette.isOpen)
     XCTAssertEqual(pasteboard.string(forType: .string), url.absoluteString)
   }
@@ -833,7 +839,7 @@ extension ForwardedFilesOwnershipTests {
   }
 
   /// `browser.open_url` without a pane from the palette must reach the async handler: it waits for
-  /// the server's pane, so a refusal shows in the palette. The sync handler could only log it.
+  /// the server's pane, so a refusal reaches the user. The sync handler could only log it.
   func testRemotePaletteOpensABrowserPaneThroughTheOwnersServer() async throws {
     let owner = FilesOwnerFixture(replies: [
       .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),
@@ -850,18 +856,20 @@ extension ForwardedFilesOwnershipTests {
 
     server.refusal = "invalid_profile"
     let refused = await openForwardedPalette(viewer, query: "New Browser Pane")
+    let refusedReasons = PaletteRefusals(refused)
     try runBrowserRow(in: refused)
     await refused.waitForPendingDispatchForTesting()
-    XCTAssertNotNil(refused.feedback)
+    XCTAssertNotNil(refusedReasons.last)
     XCTAssertTrue(refused.isOpen)
     refused.close()
 
     server.refusal = nil
     let palette = await openForwardedPalette(viewer, query: "New Browser Pane")
+    let refusals = PaletteRefusals(palette)
     try runBrowserRow(in: palette)
     await palette.waitForPendingDispatchForTesting()
 
-    XCTAssertNil(palette.feedback)
+    XCTAssertNil(refusals.last)
     XCTAssertEqual(server.browserReceived.map(\.sourcePaneID), [source.rawValue, source.rawValue])
     let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .browser })
     XCTAssertEqual(store.selectedTab?.focusState.selectedPaneContentID, pane.id)
@@ -876,17 +884,26 @@ extension ForwardedFilesOwnershipTests {
 
     server.refusal = "invalid_profile"
     let refused = await openLocalPalette(viewer, query: "New Browser Pane")
-    try runBrowserRow(in: refused)
-    await refused.waitForPendingDispatchForTesting()
-    XCTAssertNotNil(refused.feedback)
+    var notified: [String] = []
+    try await GestureFailurePresenter.$override.withValue(
+      GestureFailurePresenter { _, message in notified.append(message) }
+    ) {
+      try runBrowserRow(in: refused)
+      await refused.waitForPendingDispatchForTesting()
+    }
+    XCTAssertEqual(notified.count, 1)
+    XCTAssertTrue(refused.isOpen)
+    XCTAssertEqual(refused.query, "New Browser Pane")
+    XCTAssertNil(refused.feedback)
     refused.close()
 
     server.refusal = nil
     let palette = await openLocalPalette(viewer, query: "New Browser Pane")
+    let refusals = PaletteRefusals(palette)
     try runBrowserRow(in: palette)
     await palette.waitForPendingDispatchForTesting()
 
-    XCTAssertNil(palette.feedback)
+    XCTAssertNil(refusals.last)
     XCTAssertEqual(server.browserReceived.map(\.sourcePaneID), [source.rawValue, source.rawValue])
     let pane = try XCTUnwrap(viewer.browserPanes().first)
     XCTAssertEqual(viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, pane.id)

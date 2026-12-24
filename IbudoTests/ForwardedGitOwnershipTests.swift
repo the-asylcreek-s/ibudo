@@ -121,6 +121,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
     try await waitUntil { graph.actionContext().repo?.root == "/repo" }
     let palette = viewer.commandPaletteController
+    let refusals = PaletteRefusals(palette)
     defer { if palette.isOpen { palette.close() } }
 
     for id: ActionID in ["git.refresh", "git.open_diff_pane"] {
@@ -136,7 +137,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
       }
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
       palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
-      if let feedback = palette.feedback {
+      if let feedback = refusals.last {
         XCTFail("\(id.rawValue): \(feedback)")
         palette.close()
         continue

@@ -189,7 +189,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
         return .message(
           title: "No results",
           detail: "Searched \(summary.indexedCount.formatted()) items, nearest folders first. "
-            + "Open a project folder to search everything.")
+            + "Open a smaller folder to search everything.")
       }
       return .results(limited: true, totalResultCount: rows.count)
     case .failed(let reason, _):
@@ -474,6 +474,8 @@ public struct FileTreePanelModel: Equatable, Sendable {
       "No terminal context"
     case .noFolder:
       "No folder for this pane"
+    case .serverOffline:
+      "Remote server offline"
     case .remoteUnavailable:
       "Remote unavailable"
     case .invalidPath:
@@ -518,6 +520,8 @@ public struct FileTreePanelModel: Equatable, Sendable {
       "Focus a terminal pane to browse files."
     case .noFolder:
       "Focus a terminal, file preview or diff pane to browse files."
+    case .serverOffline:
+      "Reconnect to the other Mac to browse its files."
     case .remoteUnavailable:
       "Connect the source SSH pane, then press Return there to report its current folder."
     case .invalidPath:

@@ -35,9 +35,8 @@ extension IbudoRuntime {
   func relayedPortURL(_ url: URL, target: PortScanTarget?) -> RelayedURL {
     guard let target else { return .notNeeded }
     let result =
-      target.isCurrent(in: workspaceStore)
-      ? relayedHostURL(url, sshPaneID: target.paneID) : .failed
-    if result == .failed { GestureFailurePresenter.report("relay_unavailable") }
+      target.failure(in: workspaceStore) ?? relayedHostURL(url, sshPaneID: target.paneID)
+    GestureFailurePresenter.report(relay: result)
     return result
   }
 

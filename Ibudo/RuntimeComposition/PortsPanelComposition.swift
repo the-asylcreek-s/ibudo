@@ -44,6 +44,13 @@ extension PortScanTarget {
     else { return false }
     return context.serverResource == resource && context.connection?.state == .connected
   }
+
+  /// Why a listed port can no longer open, or nil while its connection is the one that was scanned.
+  @MainActor
+  func failure(in workspaces: WorkspaceStore) -> RelayedURL? {
+    if isCurrent(in: workspaces) { return nil }
+    return workspaces.workspace(containingPaneContentID: paneID) == nil ? .sshPaneClosed : .failed
+  }
 }
 
 extension IbudoRuntime {

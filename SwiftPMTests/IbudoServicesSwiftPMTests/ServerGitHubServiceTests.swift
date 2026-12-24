@@ -5,6 +5,34 @@ import Testing
 @testable import IbudoServices
 
 struct ServerGitHubServiceTests {
+  @Test(arguments: [
+    ("push_failed", "pre-receive hook declined", "The branch could not be pushed: pre-receive hook declined."),
+    ("push_failed", nil, "The branch could not be pushed."),
+    ("behind_upstream", nil, "The branch is behind its upstream. Pull first."),
+    ("transport", nil, "Could not read the latest state from GitHub, so nothing was changed."),
+    ("github_rejected", "Validation failed", nil),
+  ] as [(String, String?, String?)])
+  func aRefusalBeforeGitHubIsAskedSaysWhy(failure: String, message: String?, expected: String?) throws {
+    #expect(try refusal(failure, message, published: false) == expected)
+  }
+
+  @Test
+  func aPushedBranchIsReportedInsteadOfTheRefusal() throws {
+    #expect(try refusal("stale_context", nil, published: true) == nil)
+  }
+
+  private func refusal(_ failure: String, _ message: String?, published: Bool) throws -> String? {
+    var result: [String: Any] = ["outcome": "not_applied", "failure": failure]
+    result["message"] = message
+    let status = try JSONDecoder().decode(
+      ServerGitHubMutationStatus.self,
+      from: JSONSerialization.data(withJSONObject: [
+        "operationID": "create", "kind": "create", "phase": "finished", "revision": 2,
+        "running": false, "published": published, "cleanupCompleted": 0, "result": result,
+      ]))
+    return status.serverRefusal
+  }
+
   @Test
   func aReplacedOwnerRefusesAForwardedBindingBeforeRunningTheRead() async throws {
     let transport = GitHubOwnerStub(journal: false)
@@ -185,6 +213,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
   let loseFirstReceipt: Bool
   let runningBegin: Bool
   let pendingMergeCleanup: Bool
+  let refusal: String?
   let unknownOperationAfterReceiptFailures: Int?
   private var receiptLookups = 0
   private var lastAdmittedOperationID: String?
@@ -217,8 +246,9 @@ actor GitHubOwnerStub: ServerServiceTransport {
     loseFirstReceipt: Bool = false, runningBegin: Bool = false,
     unknownOperationAfterReceiptFailures: Int? = nil, supportsList: Bool = false,
     supportsChecks: Bool = false, supportsChecksBatch: Bool = false,
-    pendingMergeCleanup: Bool = false
+    pendingMergeCleanup: Bool = false, refusal: String? = nil
   ) {
+    self.refusal = refusal
     self.journal = journal
     self.supportsList = supportsList
     self.supportsChecks = supportsChecks
@@ -343,6 +373,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
           #expect(payload["number"] as? Int == 7)
           if operation == "deleted-head" { #expect(input["headRepository"] == nil) }
         }
+        if let refusal { receipt = ["outcome": "not_applied", "failure": refusal] }
         if kind == "merge", pendingMergeCleanup {
           mergeReceipt = receipt
           result = [
@@ -353,7 +384,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
         }
         result = [
           "operationID": operation, "kind": kind, "phase": "finished", "revision": 2,
-          "running": runningBegin, "published": kind == "create", "cleanupCompleted": 0,
+          "running": runningBegin, "published": kind == "create" && refusal == nil, "cleanupCompleted": 0,
           "result": runningBegin ? NSNull() : receipt as Any,
         ]
       case "github.mutation.listUnfinished":

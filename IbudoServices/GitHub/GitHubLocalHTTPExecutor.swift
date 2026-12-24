@@ -173,7 +173,8 @@ extension GitHubHTTPResult {
     case .timeout: throw GitHubServiceError.timeout
     case .responseTooLarge, .invalidRequest: throw GitHubServiceError.malformedOutput
     case .unsupportedNetworkConfiguration: throw GitHubServiceError.unsupportedNetworkConfiguration
-    case .transport, .redirectRefused: throw GitHubServiceError.commandFailed
+    case .transport: throw GitHubServiceError.unreachable
+    case .redirectRefused: throw GitHubServiceError.commandFailed
     case nil: break
     }
     if statusCode == 401 { throw GitHubServiceError.authenticationRequired(candidateHost: host) }

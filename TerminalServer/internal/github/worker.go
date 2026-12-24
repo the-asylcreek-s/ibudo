@@ -103,8 +103,8 @@ func (w *githubMutationWorker) advance(ctx context.Context, phase Phase, complet
 
 func (w *githubMutationWorker) finish(ctx context.Context, result githubMutationResult) {
 	if result.MetadataIncomplete {
-		result.Message = "The pull request was created, but some metadata could not be applied."
-	} else if w.record.Published && result.Outcome == "not_applied" {
+		result.Message = "The pull request was created, but some of its details could not be confirmed. Check it on GitHub."
+	} else if w.record.Published && result.Outcome == "not_applied" && result.Failure != "github_rejected" {
 		result.Message = "The branch was pushed, but the pull request was not created."
 	}
 	// Once the result is known, a spent worker deadline must not strand it.
@@ -117,6 +117,10 @@ func (w *githubMutationWorker) finish(ctx context.Context, result githubMutation
 
 func (w *githubMutationWorker) refuse(ctx context.Context, code string) {
 	w.finish(ctx, githubMutationResult{Outcome: "not_applied", Failure: code})
+}
+
+func (w *githubMutationWorker) refuseMutation(ctx context.Context, refusal gitrepository.GitHubMutationRefusal) {
+	w.finish(ctx, githubMutationResult{Outcome: "not_applied", Failure: refusal.Code, Message: refusal.Message})
 }
 
 func (s *Service) applyGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, record githubMutationRecord, input Input) {
@@ -195,8 +199,8 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *Clo
 	if w.record.Kind == "close" {
 		ok, refusal := w.checkout.Close(ctx, pr.Number)
 		switch {
-		case refusal != "":
-			w.refuse(ctx, refusal)
+		case refusal.Code != "":
+			w.refuseMutation(ctx, refusal)
 		case !ok:
 			w.reconcile(ctx)
 		default:
@@ -205,8 +209,8 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *Clo
 		return
 	}
 	confirmation, refusal := w.checkout.Merge(ctx, pr.ID, pr.HeadRefOid, i.MergeMethod, i.MergeMode == "deferred")
-	if refusal != "" {
-		w.refuse(ctx, refusal)
+	if refusal.Code != "" {
+		w.refuseMutation(ctx, refusal)
 		return
 	}
 	if confirmation.ID == "" || i.MergeMode == "deferred" {
@@ -375,8 +379,9 @@ func (w *githubMutationWorker) create(ctx context.Context, input CreateInput) {
 		output, result := c.Git(ctx, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+i.Head.FullRef+":"+head.OID, "--",
 			remote, i.Head.ObjectID+":"+i.Head.FullRef)
 		if !gitHubGitSucceeded(result) {
-			if !result.DidStart || githubPushRejected(output, i.Head.FullRef) {
-				w.refuse(ctx, "push_failed")
+			reason, rejected := githubPushRejection(output, i.Head.FullRef)
+			if !result.DidStart || rejected {
+				w.finish(ctx, githubMutationResult{Outcome: "not_applied", Failure: "push_failed", Message: reason})
 			} else {
 				w.reconcile(ctx)
 			}
@@ -401,8 +406,8 @@ func (w *githubMutationWorker) create(ctx context.Context, input CreateInput) {
 	}
 	number, refusal := c.Create(ctx, shortGitHubRef(i.BaseRef), shortGitHubRef(i.Head.FullRef),
 		i.HeadRepository, input.Title, input.Body, input.Draft)
-	if refusal != "" {
-		w.refuse(ctx, refusal)
+	if refusal.Code != "" {
+		w.refuseMutation(ctx, refusal)
 		return
 	}
 	if number <= 0 || number > math.MaxInt32 {
@@ -439,9 +444,10 @@ func gitHubGitSucceeded(result gitrepository.Result) bool {
 	return result.DidStart && result.ExitCode == 0 && result.Code == "" && !result.Cancelled && !result.TimedOut && !result.StdoutTruncated
 }
 
+// githubPushRejection returns why the ref was refused, such as "pre-receive hook declined".
 // Porcelain reports a definitive rejection per ref on stdout. Other failures
 // can happen after the remote has accepted the ref and need read reconciliation.
-func githubPushRejected(output, expectedRef string) bool {
+func githubPushRejection(output, expectedRef string) (string, bool) {
 	for line := range strings.SplitSeq(output, "\n") {
 		fields := strings.SplitN(line, "\t", 3)
 		if len(fields) != 3 || fields[0] != "!" {
@@ -450,8 +456,9 @@ func githubPushRejected(output, expectedRef string) bool {
 		_, ref, found := strings.Cut(fields[1], ":")
 		if found && ref == expectedRef && (strings.HasPrefix(fields[2], "[rejected]") ||
 			strings.HasPrefix(fields[2], "[remote rejected]")) {
-			return true
+			_, reason, _ := strings.Cut(fields[2], "] (")
+			return strings.TrimSuffix(strings.TrimSpace(reason), ")"), true
 		}
 	}
-	return false
+	return "", false
 }

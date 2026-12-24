@@ -1183,6 +1183,8 @@ def cmd_send(args: argparse.Namespace) -> None:
             print(d["context"].get("text", ""))
 
     emit(args, out, show)
+    if out.get("timedOut"):
+        sys.exit(124)
 
 
 def cmd_spawn(args: argparse.Namespace) -> None:
@@ -1221,6 +1223,8 @@ def cmd_terminate(args: argparse.Namespace) -> None:
         ev = conn.recv()
     if ev.get("type") == "error":
         raise IbudoError(f"terminate failed: {ev.get('message')}", payload=ev)
+    if ev.get("type") == "missing":
+        raise IbudoError(f"nothing terminated: no ordinary terminal {tid} (close an SSH pane instead)", payload=ev)
     emit(args, ev, lambda d: print(f"{d.get('type')}: {d.get('terminalID', tid)}"))
 
 
@@ -1754,7 +1758,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--wait-prompt",
         action="store_true",
-        help="Wait until prompt returns (or quiet idle if shell lacks OSC 133), bounded by --wait or --timeout",
+        help="Wait until prompt returns (or quiet idle if shell lacks OSC 133), bounded by --wait or --timeout; exits 124 if it times out",
     )
     p.add_argument(
         "--quiet",

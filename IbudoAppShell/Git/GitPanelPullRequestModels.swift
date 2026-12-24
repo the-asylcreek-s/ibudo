@@ -12,6 +12,8 @@ public enum GitPanelPullRequestAccess: Equatable, Sendable {
   case repositoryAmbiguous
   case authenticationRequired
   case remoteUnavailable
+  case unreachable
+  case requestFailed
 }
 
 public enum GitPanelPullRequestSlice<Value: Equatable & Sendable>: Equatable, Sendable {
@@ -181,8 +183,13 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
     return "\(repository):\(summary.headRefName)"
   }
   var mergeabilityTitle: String? {
-    guard summary.state == .open, summary.mergeability != .unknown else { return nil }
-    return summary.mergeability.rawValue.capitalized
+    guard summary.state == .open else { return nil }
+    return switch summary.mergeability {
+    // GitHub's value covers conflicts only, not reviews or required checks.
+    case .mergeable: "No conflicts"
+    case .conflicting: "Conflicts"
+    case .unknown: nil
+    }
   }
   var hasUnsettledChecks: Bool {
     guard summary.state == .open else { return false }
@@ -456,6 +463,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     case .repositoryAmbiguous: "Choose a default repository with gh repo set-default."
     case .authenticationRequired: "GitHub authentication is required."
     case .remoteUnavailable: "Can't reach this repository's Git session. Reconnect to load pull requests."
+    case .unreachable: "Could not reach GitHub. Sync to retry."
+    case .requestFailed: "GitHub could not complete the request. Sync to retry."
     }
   }
 

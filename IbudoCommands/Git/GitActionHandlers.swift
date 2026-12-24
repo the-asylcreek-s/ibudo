@@ -115,7 +115,7 @@ public struct GitActionHandlers: Sendable {
       ) async -> ActionDispatchResult = { _, _, _, _, _ in
         .unavailable(unavailableRuntime())
       },
-    revertAllAvailability: @escaping ActionAvailabilityEvaluator = Self.stageAllAvailability,
+    revertAllAvailability: @escaping ActionAvailabilityEvaluator = Self.revertAllAvailability,
     revertAll:
       @escaping @MainActor @Sendable (
         RepoActionContext, ActionContextSnapshot, ActionDispatchConfirmation
@@ -395,7 +395,7 @@ public struct GitActionHandlers: Sendable {
     stageFolderAvailability: unavailableRuntimeAvailability(Self.folderPayloadAvailability),
     unstageFolderAvailability: unavailableRuntimeAvailability(Self.folderPayloadAvailability),
     commitAvailability: unavailableRuntimeAvailability(Self.commitPayloadAvailability),
-    revertAllAvailability: unavailableRuntimeAvailability(Self.stageAllAvailability)
+    revertAllAvailability: unavailableRuntimeAvailability(Self.revertAllAvailability)
   )
 
   public static let resolvedRepoAvailability: ActionAvailabilityEvaluator = { _, context in
@@ -434,6 +434,19 @@ public struct GitActionHandlers: Sendable {
     }
     guard repo.hasUnstagedChanges else {
       return .unavailable(missingUnstagedChanges())
+    }
+    return .available
+  }
+
+  public static let revertAllAvailability: ActionAvailabilityEvaluator = { _, context in
+    guard let repo = context.repo else {
+      return .unavailable(missingResolvedRepo())
+    }
+    guard repo.hasUnstagedChanges else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No unstaged changes are available to revert.",
+          diagnosticCode: "missing_unstaged_changes"))
     }
     return .available
   }

@@ -49,6 +49,12 @@ extension ForwardedFilesOwnershipTests {
     }
   }
 
+  func testAnOfflineServersPanelSaysSoAndOffersNoSearch() {
+    let model = FileTreePanelModel(presentation: ForwardedFilesRuntime.unavailablePresentation)
+    XCTAssertEqual(model.state.directoryState, .unavailable(.serverOffline))
+    XCTAssertFalse(model.showsSearchField)
+  }
+
   func testForwardedFilesPanelIsRememberedAcrossLeavingAndReturning() async throws {
     let layout = try Self.twoFolderRows()
     let owner = FilesOwnerFixture(replies: [.layout("remote", layout)], files: Self.folderFiles)

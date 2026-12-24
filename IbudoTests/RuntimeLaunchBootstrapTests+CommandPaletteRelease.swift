@@ -193,7 +193,7 @@ extension RuntimeLaunchBootstrapTests {
     palette.refreshResultsIfOpen()
     await palette.waitForPendingSearchForTesting()
     let note = "Searched 1 items in \((rootURL.path as NSString).abbreviatingWithTildeInPath), "
-      + "nearest folders first. Open a project folder to search everything."
+      + "nearest folders first. Open a smaller folder to search everything."
     XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
     XCTAssertEqual(palette.renderModel.feedback, note)
     XCTAssertEqual(
@@ -322,6 +322,16 @@ extension RuntimeLaunchBootstrapTests {
       try await Task.sleep(for: .milliseconds(10))
     }
     XCTAssertEqual(palette.renderModel.emptyResultsMessage, "No matching files")
+
+    // The palette asks a failed index to scan again, so the folder has to be gone.
+    try FileManager.default.removeItem(at: rootURL)
+    let unsearched = "This folder could not be searched."
+    model.publishStored(root: identity, status: .failed(.failedIndexing, nil), records: [])
+    for _ in 0..<100 {
+      if palette.renderModel.emptyResultsMessage == unsearched { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, unsearched)
   }
 
   func testFileIndexTickKeepsActionRowsWhileADraftChangeRebuildsThem() async throws {

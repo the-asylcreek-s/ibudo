@@ -52,6 +52,14 @@ struct GitHubAPICheckSwiftPMTests {
   }
 
   @Test
+  func aCheckThatCouldNotStartHasFailed() async throws {
+    let executor = ReadGitHubHTTPExecutor([
+      .success(page([check("STARTUP_FAILURE", started: "2026-01-01T00:00:00Z")]))
+    ])
+    #expect(try await GitHubService(executor: executor).checks(id()).overallStatus == .failing)
+  }
+
+  @Test
   func repeatingCursorFailsInsteadOfLooping() async throws {
     let executor = ReadGitHubHTTPExecutor([
       .success(page([], next: "same")), .success(page([], next: "same")),

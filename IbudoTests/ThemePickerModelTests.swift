@@ -57,7 +57,7 @@ final class ThemePickerModelTests: XCTestCase {
         }, activeID: { activeID },
         pickedID: { owner.current.config.appearance.pickedThemeID },
         save: { await owner.saveTheme($0, expected: try owner.source()) },
-        search: { _ in [] }, install: { _ in "" }, update: { _ in "" }, reapply: { _ in },
+        search: { _ in OpenVSXSearchResults() }, install: { _ in "" }, update: { _ in "" }, reapply: { _ in },
         delete: { try source.remove(localID: $0) }))
     return model
   }
@@ -181,7 +181,7 @@ final class ThemePickerModelTests: XCTestCase {
         activeID: { nil },
         pickedID: { owner.current.config.appearance.pickedThemeID },
         save: save ?? { await owner.saveTheme($0, expected: try owner.source()) },
-        search: { try await fake.search($0) },
+        search: { try await OpenVSXSearchResults(extensions: fake.search($0)) },
         install: { variant in
           try await fake.install(variant)
           return try source.install(
@@ -215,7 +215,7 @@ final class ThemePickerModelTests: XCTestCase {
     try await waitUntil { await fake.queries == ["gruv"] }
     await fake.release("gruv")
     try await waitUntil { model.searchState != .searching }
-    XCTAssertEqual(model.searchState, .results([extensionNamed("gruv")]))
+    XCTAssertEqual(model.searchState, .results(OpenVSXSearchResults(extensions: [extensionNamed("gruv")])))
 
     model.query = ""
     XCTAssertEqual(model.searchState, .idle)
@@ -234,7 +234,7 @@ final class ThemePickerModelTests: XCTestCase {
     await fake.release("a")
     await fake.finished("a")
     for _ in 0..<20 { await Task.yield() }
-    XCTAssertEqual(model.searchState, .results([extensionNamed("ab")]))
+    XCTAssertEqual(model.searchState, .results(OpenVSXSearchResults(extensions: [extensionNamed("ab")])))
   }
 
   func testASearchErrorShowsFailedAndTheNextQueryClearsIt() async throws {
@@ -250,7 +250,7 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertEqual(model.searchState, .searching)
     await fake.release("good")
     try await waitUntil { model.searchState != .searching }
-    XCTAssertEqual(model.searchState, .results([extensionNamed("good")]))
+    XCTAssertEqual(model.searchState, .results(OpenVSXSearchResults(extensions: [extensionNamed("good")])))
   }
 
   func testChoosingAVariantInstallsSavesRefreshesInstalledAndClearsFetching() async throws {

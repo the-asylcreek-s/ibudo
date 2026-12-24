@@ -878,6 +878,12 @@ extension GitHubProductionWorkflowCoordinator {
   ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
     if result.failure == .ownerUpgradeRequired { return Self.ownerUpgradeRequired() }
     if result.failure == .ownerOperationExcluded { return Self.mutationExcluded() }
+    if result.failure == .gitHubUnreadable {
+      let reason = GitHubWorkflowCoordinator.gitHubUnreadableReason()
+      return .init(
+        dispatchResult: .unavailable(reason), outcome: .notApplied,
+        diagnosticCode: reason.diagnosticCode)
+    }
     if action == "merge", result.failure == .stalePresentation {
       let code = "github_merge_stale"
       return .init(
@@ -885,6 +891,17 @@ extension GitHubProductionWorkflowCoordinator {
           ActionUnavailable(
             reason: "The pull request changed on GitHub after this dialog opened.",
             diagnosticCode: code)),
+        outcome: .notApplied, diagnosticCode: code)
+    }
+    if let refusal = result.refusal, result.outcome == .notApplied {
+      return .refused(
+        "GitHub refused the \(action)", reason: refusal,
+        diagnosticCode: "github_\(action)_not_applied")
+    }
+    if let reason = result.serverRefusal, result.outcome == .notApplied {
+      let code = "github_\(action)_not_applied"
+      return .init(
+        dispatchResult: .unavailable(ActionUnavailable(reason: reason, diagnosticCode: code)),
         outcome: .notApplied, diagnosticCode: code)
     }
     return Self.mutationDispatchResult(

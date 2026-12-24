@@ -11,6 +11,9 @@ import XCTest
 
 @MainActor
 final class TerminalMetadataCoordinatorTests: XCTestCase {
+  /// `NSApp` is nil until something asks for the shared application, which an app does at launch.
+  override func setUp() async throws { _ = NSApplication.shared }
+
   func testAcceptedCWDUpdatesStoreRegistryAndTrace() throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -356,7 +359,6 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
   }
 
   func testCommandFinishedTracesDiagnosticsWithoutCommandText() throws {
-    _ = NSApplication.shared
     let harness = try TerminalMetadataCoordinatorHarness.make()
 
     harness.coordinator.handle(

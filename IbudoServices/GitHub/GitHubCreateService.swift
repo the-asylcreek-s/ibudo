@@ -27,10 +27,14 @@ public enum GitHubCreateExecutionFailure: Equatable, Sendable {
   case staleContext
   case pushFailed
   case createNotStarted
+  /// The check before anything is sent could not read GitHub or the repository.
+  case stateUnreadable
   case rejected(String)
   case metadataUpdateFailed(String)
   case persistenceFailed
   case ownerMetadataIncomplete(String?)
+  /// GitHub's own reason for refusing.
+  case ownerRefused(String)
   case ownerUpgradeRequired
   case ownerOperationExcluded
 }
@@ -54,6 +58,8 @@ public struct GitHubCreateExecutionResult: Equatable, Sendable {
     self.terminationBlocked = terminationBlocked
   }
 }
+
+private struct GitHubCreateStateUnreadable: Error {}
 
 public final class GitHubCreateService: @unchecked Sendable {
   public typealias ObserveLocal = @Sendable () async throws -> GitHubCreatePolicyInput
@@ -148,9 +154,16 @@ public final class GitHubCreateService: @unchecked Sendable {
 
     var pushed = false
     do {
-      let duplicate = GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub == nil
-        ? try await consequenceExists(authorization) : false
-      guard !duplicate, try await revalidate(authorization) else {
+      let isCurrent: Bool
+      do {
+        let duplicate = GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub == nil
+          ? try await consequenceExists(authorization) : false
+        isCurrent = duplicate ? false : try await revalidate(authorization)
+      } catch {
+        try await operationCoordinator.completeActive(record, outcome: .notApplied)
+        return GitHubCreateExecutionResult(failure: .stateUnreadable)
+      }
+      guard isCurrent else {
         try await operationCoordinator.completeActive(record, outcome: .notApplied)
         return GitHubCreateExecutionResult(failure: .staleContext)
       }
@@ -192,7 +205,7 @@ public final class GitHubCreateService: @unchecked Sendable {
       }
       let rejection =
         creation.created && !creation.metadataComplete
-        ? "The pull request was created, but some metadata could not be applied."
+        ? "The pull request was created, but some of its details could not be confirmed. Check it on GitHub."
         : (creation.response.succeeded ? nil : "GitHub could not confirm pull request creation.")
       let outcome: GitHubMutationOutcome
       do {
@@ -218,7 +231,9 @@ public final class GitHubCreateService: @unchecked Sendable {
       if pushed && outcome != .applied { await refreshLocalTruth(authorization) }
       return GitHubCreateExecutionResult(
         outcome: outcome,
-        failure: executionFailure(outcome: outcome, rejection: rejection, metadata: metadata),
+        failure: outcome == .notApplied && creation.response.refusal != nil
+          ? creation.response.refusal.map { .ownerRefused($0) }
+          : executionFailure(outcome: outcome, rejection: rejection, metadata: metadata),
         pushSucceeded: pushed,
         formDisposition: outcome == .applied ? .clear : .retain)
     } catch {
@@ -261,7 +276,11 @@ public final class GitHubCreateService: @unchecked Sendable {
           sourceRef: localRef, title: title, body: body, draft: draft, metadata: metadata,
           publish: .init(plan: plan, expectedRemoteHead: authorization.liveHead.objectID))),
         repository: input.baseRepositoryID, checkout: input.localRepositoryID,
-        operationID: operationID, validate: { try await self.revalidate(authorization) })
+        operationID: operationID, validate: {
+          do { return try await self.revalidate(authorization) } catch {
+            throw GitHubCreateStateUnreadable()
+          }
+        })
       let outcome = status.mutationOutcome
       if outcome == .applied {
         await refreshApplied(authorization)
@@ -272,7 +291,13 @@ public final class GitHubCreateService: @unchecked Sendable {
           pushSucceeded: status.published, formDisposition: .clear)
       }
       if status.published, !Task.isCancelled { await refreshLocalTruth(authorization) }
-      return .init(outcome: outcome, pushSucceeded: status.published)
+      return .init(
+        outcome: outcome,
+        failure: status.gitHubRefusal.map { .ownerRefused($0) }
+          ?? status.serverRefusal.map { .rejected($0) },
+        pushSucceeded: status.published)
+    } catch is GitHubCreateStateUnreadable {
+      return .init(failure: .stateUnreadable)
     } catch ServerGitHubService.Failure.upgradeRequired {
       return .init(failure: .ownerUpgradeRequired)
     } catch GitHubOwnerMutationWorkflow.Failure.staleContext {
@@ -291,7 +316,10 @@ public final class GitHubCreateService: @unchecked Sendable {
   }
 
   private func revalidate(_ authorization: GitHubCreateAuthorization) async throws -> Bool {
-    let local = try await observeLocal()
+    let local: GitHubCreatePolicyInput
+    do { local = try await observeLocal() } catch GitHubCreateLocalObservationError.remoteIdentityMismatch {
+      return false
+    }
     let live = try await observeHead(
       authorization.input.headRepositoryID, authorization.input.headFullRef)
     return immutableLocalMatches(local, authorization.input)

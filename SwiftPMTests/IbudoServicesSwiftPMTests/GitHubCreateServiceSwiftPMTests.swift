@@ -5,9 +5,10 @@ import Testing
 
 @Suite("GitHubCreateServiceSwiftPMTests")
 struct GitHubCreateServiceSwiftPMTests {
-  @Test func localCreateSendsFormToOwnerAndPreservesMetadataPartialSuccess() async throws {
+  @Test(arguments: [nil, "behind_upstream"])
+  func localCreateSendsFormToOwnerAndKeepsItsAnswer(refusal: String?) async throws {
     let fixture = try CreateFixture()
-    let transport = GitHubOwnerStub(dropBegin: false)
+    let transport = GitHubOwnerStub(dropBegin: false, refusal: refusal)
     let owner = try await makeGitHubOwnerService(transport)
     let runner = RecordingGitHubRunner([])
     let gitRunner = RecordingGitCommandRunner([])
@@ -29,9 +30,14 @@ struct GitHubCreateServiceSwiftPMTests {
       authorization, title: "Title", body: Data("Body".utf8), draft: true,
       metadata: GitHubCreatePullRequestMetadata(labelNames: ["ready"]),
       operationID: "create")
-    #expect(result.outcome == .applied)
-    #expect(result.formDisposition == .clear)
-    #expect(result.failure == .ownerMetadataIncomplete(nil))
+    if refusal == nil {
+      #expect(result.outcome == .applied)
+      #expect(result.formDisposition == .clear)
+      #expect(result.failure == .ownerMetadataIncomplete(nil))
+    } else {
+      #expect(result.outcome == .notApplied)
+      #expect(result.failure == .rejected("The branch is behind its upstream. Pull first."))
+    }
     #expect(await transport.operations == ["github.mutation.begin:create"])
     #expect(await gitRunner.requests.isEmpty)
     #expect(await runner.requests.isEmpty)
@@ -240,7 +246,7 @@ struct GitHubCreateServiceSwiftPMTests {
     #expect(
       result.failure
         == .metadataUpdateFailed(
-          "The pull request was created, but some metadata could not be applied."))
+          "The pull request was created, but some of its details could not be confirmed. Check it on GitHub."))
     #expect(result.formDisposition == .clear)
   }
 
@@ -259,6 +265,33 @@ struct GitHubCreateServiceSwiftPMTests {
 
     #expect(value.ownerKind == .organization)
     #expect(value.objectID == nil)
+  }
+
+  @Test(arguments: [false, true])
+  func aFailedReadBeforeAnythingIsSentIsNotCalledStale(remoteChanged: Bool) async throws {
+    let oid = Self.objectID("a")
+    let fixture = try CreateFixture(localOID: oid, trackingOID: Self.objectID("b"), ahead: 1)
+    let git = RecordingGitCommandRunner([])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let service = GitHubCreateService(
+      executor: RecordingGitHubRunner([]), gitRunner: git, operationQueue: GitOperationQueue(),
+      operationCoordinator: coordinator,
+      observeLocal: {
+        if remoteChanged { throw GitHubCreateLocalObservationError.remoteIdentityMismatch }
+        return fixture.policyInput
+      },
+      observeHead: { _, _ in throw GitHubServiceError.unreachable },
+      readConsequence: { _ in false }, refreshLocalTruth: { _ in }, refreshApplied: { _ in })
+    let authorization = try #require(
+      service.authorize(fixture.policyInput, liveHead: try fixture.live(Self.objectID("b"))).authorization)
+
+    let result = await service.submit(
+      authorization, title: "Title", body: Data(), draft: false, operationID: "unread")
+
+    #expect(result.failure == (remoteChanged ? .staleContext : .stateUnreadable))
+    #expect(await git.requests.isEmpty)
   }
 
   @Test func pushUsesExactFullRefsThenRequiresCapturedHeadOnServer() async throws {

@@ -51,7 +51,9 @@ struct PortsPanelView: View {
             Text("Not checked yet")
           }
           Spacer(minLength: 4)
-          Text("\(controller.snapshot.listeners.count) ports")
+          if controller.snapshot.scannedAt != nil {
+            Text("\(controller.snapshot.listeners.count) ports")
+          }
         }
         .font(AppChromeStyle.bodyFont(size: 11))
         .foregroundStyle(AppChromeStyle.secondaryText)

@@ -29,6 +29,7 @@ enum SSHImportBoundedErrorCode: String, CaseIterable, Equatable, Sendable {
   case unreadableRoot = "unreadable_root"
   case invalidRoot = "invalid_root"
   case resourceLimitExceeded = "resource_limit_exceeded"
+  case previewUnavailable = "preview_unavailable"
   case confirmationFailed = "confirmation_failed"
 }
 
@@ -76,7 +77,7 @@ final class SSHImportCoordinator {
       state: state,
       loadPreview: {
         do { return try await serverSession.load() } catch {
-          return SSHImportPreview(rootFailure: .unreadableRoot)
+          return SSHImportPreview(rootFailure: .previewUnavailable)
         }
       },
       confirmAliases: { aliases in await Self.apply(session: serverSession, aliases: aliases) },
@@ -151,7 +152,11 @@ final class SSHImportCoordinator {
       case .failure(.outcomeLost):
         headlessPreview = nil
         refreshProfiles()
-        return Self.importUnavailable()
+        return Self.importUnavailable(
+          "The import could not be confirmed. Check your SSH profiles before importing again.")
+      case .failure(.unconfirmed):
+        return Self.importUnavailable(
+          "The import is unconfirmed. Run it again with the same preview token to check its original result.")
       case .failure:
         return Self.importUnavailable()
       case .cancelled:
@@ -168,9 +173,11 @@ final class SSHImportCoordinator {
     ])
   }
 
-  private static func importUnavailable() -> ActionDispatchResult {
+  private static func importUnavailable(
+    _ reason: String = "OpenSSH import could not be completed."
+  ) -> ActionDispatchResult {
     .unavailable(ActionUnavailable(
-      reason: "OpenSSH import could not be completed.", diagnosticCode: "ssh_import_unavailable"))
+      reason: reason, diagnosticCode: "ssh_import_unavailable"))
   }
 
   private static func apply(
@@ -276,6 +283,7 @@ final class SSHImportCoordinator {
         case .unreadableRoot: .unreadableRoot
         case .invalidRoot: .invalidRoot
         case .resourceLimitExceeded: .resourceLimitExceeded
+        case .previewUnavailable: .previewUnavailable
         }
       })
   }

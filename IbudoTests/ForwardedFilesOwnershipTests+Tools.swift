@@ -373,7 +373,7 @@ extension ForwardedFilesOwnershipTests {
     guard case .failed(let failure) = result else {
       return XCTFail("Expected failed Neovim action, got \(result)")
     }
-    XCTAssertEqual(failure.message, "Neovim didn't open the file.")
+    XCTAssertEqual(failure.message, "Neovim did not confirm that it opened the file.")
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "tool_action_failed")
     let requests = await owner.toolRequests
     XCTAssertEqual(requests.filter { $0 == "tools.action" }.count, 3)

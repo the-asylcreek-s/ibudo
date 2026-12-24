@@ -535,8 +535,19 @@ struct IbudoApp: App {
           postDispatchObserver: runtime?.postDispatchObserver
         )
         if let runtime {
+          appDelegate.onUnreadableFiles = { urls in
+            GestureFailurePresenter.report(
+              "external_file_unreadable",
+              urls.count == 1
+                ? "“\(urls[0].lastPathComponent)” is not a readable file."
+                : "\(urls.count) of the items are not readable files.")
+          }
           appDelegate.onOpenFiles = { [weak window] urls in
-            guard runtime.workspaceServices.isLocal else { return }
+            guard runtime.workspaceServices.isLocal else {
+              return GestureFailurePresenter.report(
+                "external_open_remote_workspace",
+                "Switch to a workspace on this Mac, then open the file again.")
+            }
             runtime.openExternalFiles(urls, fallbackWindow: window)
           }
         }

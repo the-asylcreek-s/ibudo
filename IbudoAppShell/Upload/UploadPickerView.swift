@@ -344,9 +344,12 @@ public struct UploadPickerView: View {
     let skipped = model.results.filter { $0.result?.outcome == .skipped }.count
     let failures = model.results.filter { $0.error != nil }
     let cancelled = failures.filter { $0.error == .cancelled }.count
+    let notStarted = failures.filter { $0.error == .notStarted }.count
+    let failed = failures.count - cancelled - notStarted
     return VStack(alignment: .leading, spacing: 6) {
       Text(
-        "\(uploaded) copied · \(skipped) skipped · \(failures.count - cancelled) failed · \(cancelled) cancelled"
+        "\(uploaded) copied · \(skipped) skipped · \(failed) failed · \(cancelled) cancelled"
+          + (notStarted > 0 ? " · \(notStarted) not copied" : "")
       )
       .foregroundStyle(IbudoTheme.secondaryText)
       if !failures.isEmpty {

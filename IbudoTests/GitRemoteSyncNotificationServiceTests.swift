@@ -11,11 +11,14 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
     isFailure: false)
 
   private func service(
-    status: UNAuthorizationStatus = .authorized, requests: @escaping @MainActor (UNNotificationRequest) -> Void
+    status: UNAuthorizationStatus = .authorized, canPresentBanner: Bool = true,
+    alerts: @escaping @MainActor (String, String) -> Void = { _, _ in }, requests: @escaping @MainActor (UNNotificationRequest) -> Void
   ) -> ImagePasteNotificationService {
     ImagePasteNotificationService(
       client: .init(
-        authorization: { status }, requestAuthorization: { false }, add: { requests($0) }))
+        authorization: { status }, requestAuthorization: { false }, add: { requests($0) },
+        canPresentBanner: { canPresentBanner }),
+      presentAlert: alerts)
   }
 
   func testBannerIsKeyedByOperationAndGroupedByRepository() async throws {
@@ -36,12 +39,32 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
     XCTAssertNil(request.trigger)
   }
 
-  func testNothingIsPostedWithoutPermission() async {
+  func testAFailureAlertsOnlyWhenBannersAreOff() async {
+    let failure = GitRemoteSyncNotice(
+      title: "Push failed", subtitle: "Remote operation was rejected.", body: "Pull first.",
+      isFailure: true)
+    for (status, banners, expected) in [
+      (UNAuthorizationStatus.denied, true, 1), (.authorized, false, 1), (.authorized, true, 0),
+    ] {
+      var alerts: [String] = []
+      let service = service(
+        status: status, canPresentBanner: banners, alerts: { alerts.append("\($0): \($1)") }) { _ in }
+      await service.notify(
+        failure, repositoryID: GitRepositoryID(root: "/repo"), operationID: GitOperationID("op1"))
+      XCTAssertEqual(
+        alerts,
+        Array(repeating: "Push failed: Remote operation was rejected.\nPull first.", count: expected))
+    }
+  }
+
+  func testASuccessWithoutPermissionStaysSilent() async {
     var requests: [UNNotificationRequest] = []
-    let service = service(status: .denied) { requests.append($0) }
+    var alerts = 0
+    let service = service(status: .denied, alerts: { _, _ in alerts += 1 }) { requests.append($0) }
 
     await service.notify(notice, repositoryID: GitRepositoryID(root: "/repo"), operationID: GitOperationID("op1"))
 
     XCTAssertTrue(requests.isEmpty)
+    XCTAssertEqual(alerts, 0)
   }
 }

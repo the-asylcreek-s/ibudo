@@ -24,14 +24,9 @@ func terminalHostView(
           && registry.sshProcessSnapshot(for: paneContentID) == nil)
     {
       // Owner lookup can fail before a viewer exists, leaving no adapter host to show recovery.
-      LocalServerPaneStatusView(
-        message: allowsSSHReplacement
-          ? "This SSH connection is unavailable. Reconnect to \(sshContext.resolvedDisplayLabel)."
-          : "This SSH connection is unavailable on the workspace server.",
-        actionTitle: allowsSSHReplacement ? "Reconnect" : nil,
-        action: {
-          Task { @MainActor in _ = await reconnectSSHPane(paneContentID) }
-        })
+      UnavailableSSHPaneView(
+        label: sshContext.resolvedDisplayLabel,
+        reconnect: allowsSSHReplacement ? { await reconnectSSHPane(paneContentID) } : nil)
     } else {
       TerminalHostView(
         registry: registry,
@@ -48,6 +43,31 @@ func terminalHostView(
             reconnect: { await reconnectSSHPane(paneContentID) },
             retryHelper: helperRetry(registry, paneContentID))))
     }
+  }
+}
+
+private struct UnavailableSSHPaneView: View {
+  let label: String
+  let reconnect: (@MainActor () async -> Bool)?
+  @State private var isReconnecting = false
+
+  var body: some View {
+    LocalServerPaneStatusView(
+      message: reconnect == nil
+        ? "This SSH connection is unavailable on the workspace server."
+        : "This SSH connection is unavailable. Reconnect to \(label).",
+      actionTitle: reconnect == nil ? nil : isReconnecting ? "Reconnecting…" : "Reconnect",
+      action: {
+        guard let reconnect, !isReconnecting else { return }
+        isReconnecting = true
+        Task { @MainActor in
+          if !(await reconnect()) {
+            GestureFailurePresenter.report(
+              "timeout", "Could not confirm a reconnection to \(label). Check the connection and try again.")
+          }
+          isReconnecting = false
+        }
+      })
   }
 }
 

@@ -9,8 +9,12 @@ import XCTest
 final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
   func testGestureFailureUsesSafeCopyAndCoalescesRepeats() {
     var instant = ContinuousClock.now
+    var titles: [String] = []
     var messages: [String] = []
-    let presenter = GestureFailurePresenter(now: { instant }) { messages.append($0) }
+    let presenter = GestureFailurePresenter(now: { instant }) { title, message in
+      titles.append(title)
+      messages.append(message)
+    }
     GestureFailurePresenter.$override.withValue(presenter) {
       let refusal = ServerServiceError.remote(code: "timeout", message: "/private/secret")
       GestureFailurePresenter.report(TerminalLinkOpener.reason(refusal))
@@ -21,17 +25,92 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       instant += .seconds(3)
       GestureFailurePresenter.report("timeout")
     }
+    XCTAssertEqual(
+      titles,
+      [
+        "Action not confirmed", "Action failed", "Action not confirmed", "Action failed",
+        "Action not confirmed",
+      ])
     XCTAssertEqual(messages, [
-      "The server did not confirm the action in time.",
+      "The server did not confirm the action in time. It may still finish.",
       "The workspace connection is unavailable.",
+      "The connection dropped before the server confirmed the action. Check before you repeat it.",
       "The action could not be completed.",
-      "The server did not confirm the action in time.",
+      "The server did not confirm the action in time. It may still finish.",
     ])
+  }
+
+  func testCancellingFromThePaletteIsNotReported() {
+    var reports: [String] = []
+    let presenter = GestureFailurePresenter { title, message in reports.append("\(title): \(message)") }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      GestureFailurePresenter.reportPaletteRefusal("Cancelled.", "ssh_secret_insertion_cancelled")
+      GestureFailurePresenter.reportPaletteRefusal("Check the branch.", "github_checkout_cancelled")
+      GestureFailurePresenter.reportPaletteRefusal("Still open?", "close_not_applied")
+    }
+    XCTAssertEqual(reports, ["Action failed: Check the branch.", "Action not confirmed: Still open?"])
+  }
+
+  func testUnwaitedWorkSaysWhatFailedUnlessOnlyTheReplyWasLost() async {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    await GestureFailurePresenter.$override.withValue(presenter) {
+      let sentence = "The remote helper could not be restarted."
+      await GestureFailurePresenter.reporting(sentence) {}
+      await GestureFailurePresenter.reporting(sentence) {
+        throw ServerServiceError.remote(code: "ssh_failed", message: "/private/secret")
+      }
+      await GestureFailurePresenter.reporting(sentence) { throw ServerServiceError.timeout }
+    }
+    XCTAssertEqual(messages, [
+      "The remote helper could not be restarted.",
+      "The server did not confirm the action in time. It may still finish.",
+    ])
+  }
+
+  /// The palette reports what its dispatch returned, so only a later failure is left to report.
+  func testWorkStartedFromThePaletteStillReportsItsLaterFailure() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let runtime = harness.viewer
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    await GestureFailurePresenter.$override.withValue(presenter) {
+      for source in ["command_palette", "local_control"] {
+        var work: Task<Void, Never>?
+        _ = RuntimeLaunchBootstrap.dispatchWithTrace(
+          ActionRequest(id: "ssh.retry_remote_helper"), context: runtime.currentActionContext(),
+          runtime: runtime.commandRoutingRuntime, source: source,
+          perform: {
+            GestureFailurePresenter.report("internal_error")
+            work = Task {
+              await GestureFailurePresenter.reporting("Later, from \(source).") {
+                throw ServerServiceError.remote(code: "ssh_failed", message: "")
+              }
+            }
+            return .succeeded(ActionDispatchReceipt(actionID: "ssh.retry_remote_helper"))
+          })
+        await work?.value
+      }
+    }
+    XCTAssertEqual(messages, ["Later, from command_palette."])
+  }
+
+  func testARefusalTheWorkspaceReportsIsNotReportedAgain() {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    let refusal = ForwardedWorkspaceGraph.gitUnavailable
+    XCTAssertTrue(refusal.isRemoteWorkspaceRefusal)
+    GestureFailurePresenter.$override.withValue(presenter) {
+      GestureFailurePresenter.reportDispatch(
+        .unavailable(refusal), action: "git.commit", source: "shortcut", reportsRemoteRefusal: true)
+    }
+    XCTAssertEqual(messages, [])
   }
 
   func testLocalPreconditionFromADispatchStaysSilent() {
     var messages: [String] = []
-    let presenter = GestureFailurePresenter { messages.append($0) }
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
     GestureFailurePresenter.$override.withValue(presenter) {
       for code in ["pane_adjacent_target_missing", "session_unavailable", "internal_error"] {
         GestureFailurePresenter.reportDispatch(
@@ -41,6 +120,18 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
     }
     XCTAssertEqual(
       messages, ["The workspace connection is unavailable.", "The action could not be completed."])
+  }
+
+  func testARefusedCommitShowsItsReason() {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      GestureFailurePresenter.reportDispatch(
+        .unavailable(ActionUnavailable(
+          reason: "A Git file operation is pending.", diagnosticCode: "git_file_operation_pending")),
+        action: "git.commit", source: "git_panel", reportsRemoteRefusal: false)
+    }
+    XCTAssertEqual(messages, ["A Git file operation is pending."])
   }
 
   func testGestureCompletionReportsOnceOnOwnerAndViewer() async throws {
@@ -58,7 +149,7 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       // Count every delivery attempt, including repeats a production presenter would coalesce.
       instant += .seconds(3)
       return instant
-    }) { messages.append($0) }
+    }) { _, message in messages.append(message) }
     try await GestureFailurePresenter.$override.withValue(presenter) {
       harness.writer.sessionCommands = nil
       let unsent = RuntimeLaunchBootstrap.dispatchWithTrace(
@@ -102,7 +193,7 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
         "The workspace connection is unavailable.",
         "The folder or file location is unavailable.",
         "The diff could not be opened.",
-        "The server replied, but the new item did not appear.",
+        "The new item has not appeared yet. It may still arrive.",
       ])
     }
     try await harness.stop()
@@ -116,7 +207,7 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
     let refusal = ActionDispatchResult.unavailable(
       ActionUnavailable(reason: "/private/path", diagnosticCode: "timeout"))
     var messages: [String] = []
-    let presenter = GestureFailurePresenter { messages.append($0) }
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
     try await GestureFailurePresenter.$override.withValue(presenter) {
       let exclusions: [(String, ActionID)] = [
         ("command_palette", "workspace_tab.create"), ("local_control", "workspace_tab.create"),

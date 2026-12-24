@@ -99,12 +99,8 @@ func dispatchGitPanelActionIfAsync(
       }
       guard isCurrent() else { return }
       if let result {
-        switch request.id.rawValue {
-        case "git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff",
-          "ssh.connect_profile":
-          GestureFailurePresenter.report(result)
-        default: break
-        }
+        GestureFailurePresenter.reportDispatch(
+          result, action: request.id, source: "git_panel", reportsRemoteRefusal: false)
         if runtime.workspaceServices.isLocal {
           runtime.postDispatchObserver?(request, result)
         }

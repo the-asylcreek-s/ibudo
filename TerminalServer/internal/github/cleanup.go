@@ -73,7 +73,7 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 		{DeletedLocal, "delete_local_head", localDeletePending, func() error {
 			if cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&SwitchedBranch == 0 {
 				return &CleanupIssue{Status: "skipped", Code: "github_cleanup_local_delete_skipped",
-					Message: "Local deletion was skipped because the branch switch failed."}
+					Message: "Local deletion was skipped because the branch was not switched and updated."}
 			}
 			if local == nil {
 				return localUnavailable()
@@ -122,8 +122,12 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepositor
 	target := binding.SwitchTarget
 	guardFailed := failedGitHubCleanup("github_cleanup_switch_target_changed", "The selected switch target or worktree changed before cleanup.")
 	effectFailed := failedGitHubCleanup("github_cleanup_switch_failed", "The branch switch and fast-forward could not be confirmed.")
+	unreadable := failedGitHubCleanup("github_cleanup_switch_unreadable", "The branch was not switched because the repository could not be read.")
 	oid, worktree, ok := githubReadRef(ctx, c, target.FullRef)
-	if !ok || worktree != "" && worktree != w.record.CheckoutRoot {
+	if !ok {
+		return unreadable
+	}
+	if worktree != "" && worktree != w.record.CheckoutRoot {
 		return guardFailed
 	}
 	current, ok := c.ReadGit(ctx, false, "symbolic-ref", "-q", "HEAD")
@@ -132,7 +136,7 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepositor
 	}
 	dirty, ok := c.ReadGit(ctx, false, "status", "--porcelain=v1", "--untracked-files=no")
 	if !ok {
-		return guardFailed
+		return unreadable
 	}
 	if dirty != "" {
 		return failedGitHubCleanup("github_cleanup_worktree_dirty", "The branch could not be switched because the worktree has uncommitted changes.")
@@ -142,7 +146,10 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepositor
 		return guardFailed
 	}
 	live, code := c.Branch(ctx, remote.NameWithOwner, binding.SwitchRemoteRef)
-	if code != "" || !githubJournalObjectID(live.OID) ||
+	if code != "" {
+		return failedGitHubCleanup("github_cleanup_switch_unreadable", "The branch was not switched because GitHub could not be read.")
+	}
+	if !githubJournalObjectID(live.OID) ||
 		binding.SwitchRemoteObjectID != "" && !strings.EqualFold(live.OID, binding.SwitchRemoteObjectID) {
 		return guardFailed
 	}
@@ -169,7 +176,7 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepositor
 	}
 	_, fetched := c.Git(ctx, "fetch", "--no-tags", "--no-recurse-submodules", "--", binding.SwitchRemote, binding.SwitchRemoteRef)
 	if !gitHubGitSucceeded(fetched) {
-		return effectFailed
+		return failedGitHubCleanup("github_cleanup_switch_fetch_failed", "The branch was not switched because it could not be fetched.")
 	}
 	fetchedOID, ok := c.ReadGit(ctx, false, "rev-parse", "--verify", "FETCH_HEAD")
 	if !ok || !strings.EqualFold(fetchedOID, live.OID) {
@@ -199,7 +206,7 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepositor
 		}
 		_, merged := c.Git(ctx, "merge", "--ff-only", "--", live.OID)
 		if !gitHubGitSucceeded(merged) {
-			return effectFailed
+			return failedGitHubCleanup("github_cleanup_fast_forward_failed", "The target branch is checked out, but it could not be brought up to date.")
 		}
 	}
 	oid, worktree, ok = githubReadRef(ctx, c, target.FullRef)
@@ -217,7 +224,10 @@ func (w *githubMutationWorker) deleteLocalBranch(ctx context.Context, c *gitrepo
 		return guardFailed
 	}
 	oid, worktree, ok := githubReadRef(ctx, c, target.FullRef)
-	if !ok || worktree != "" {
+	if !ok {
+		return failedGitHubCleanup("github_cleanup_local_head_unreadable", "The local branch was not deleted because the repository could not be read.")
+	}
+	if worktree != "" {
 		return guardFailed
 	}
 	if oid == "" {
@@ -238,13 +248,13 @@ func (w *githubMutationWorker) deleteLocalBranch(ctx context.Context, c *gitrepo
 
 func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 	i := w.record.Intent
-	guardFailed := failedGitHubCleanup("github_cleanup_remote_head_changed", "The remote branch changed before deletion.")
+	protected := failedGitHubCleanup("github_cleanup_remote_head_protected", "The remote branch was not deleted because it is a base or default branch.")
 	// Never delete the PR's own base or a repository's default branch.
 	if i.HeadRepository == w.record.Repository && i.Head.FullRef == i.BaseRef {
-		return guardFailed
+		return protected
 	}
-	headChanged := *guardFailed
-	headChanged.Status = "skipped"
+	headChanged := CleanupIssue{Status: "skipped", Code: "github_cleanup_remote_head_changed",
+		Message: "The remote branch changed before deletion."}
 	if w.recovering {
 		head, code := w.checkout.Branch(ctx, i.HeadRepository, i.Head.FullRef)
 		if code != "" {
@@ -264,11 +274,11 @@ func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 		var code string
 		repositoryID, defaultRef, code = w.checkout.RemoteBranchDeletionTarget(ctx, i.HeadRepository)
 		if code != "" {
-			return guardFailed
+			return failedGitHubCleanup("github_cleanup_remote_head_unreadable", "The remote branch was not deleted because GitHub could not be read.")
 		}
 	}
 	if defaultRef == i.Head.FullRef {
-		return guardFailed
+		return protected
 	}
 	if !w.checkpoint(ctx, CleanupPending, "delete_remote_head") {
 		return errGitHubCleanupCheckpoint

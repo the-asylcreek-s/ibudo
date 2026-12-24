@@ -15,6 +15,7 @@ extension IbudoRuntime {
         let request = ActionRequest(id: "file_preview.open", payload: ["path": .string(url.path)])
         let result = actionDispatcher.dispatch(request, context: context)
         observeRuntimePostDispatch(runtime: self, request: request, result: result)
+        GestureFailurePresenter.report(result)
       }
       return
     }

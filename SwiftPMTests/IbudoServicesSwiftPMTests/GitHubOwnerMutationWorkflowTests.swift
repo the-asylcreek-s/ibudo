@@ -265,10 +265,12 @@ struct GitHubOwnerMutationWorkflowTests {
     #expect(await runner.requests.isEmpty)
   }
 
-  @Test(arguments: [true, false])
-  func localCloseRequiresConfirmationAndNeverFallsBackToRawWrites(journal: Bool) async throws {
+  @Test(arguments: [(true, nil), (true, "stale_context"), (false, nil)] as [(Bool, String?)])
+  func localCloseRequiresConfirmationAndNeverFallsBackToRawWrites(
+    journal: Bool, refusal: String?
+  ) async throws {
     let fixture = try GitHubMutationFixture()
-    let transport = GitHubOwnerStub(journal: journal, dropBegin: false)
+    let transport = GitHubOwnerStub(journal: journal, dropBegin: false, refusal: refusal)
     let owner = try await makeGitHubOwnerService(transport)
     let coordinator = emptyCoordinator()
     let runner = RecordingGitHubRunner([])
@@ -288,7 +290,8 @@ struct GitHubOwnerMutationWorkflowTests {
     let result = await service.close(
       binding, confirmationID: token, localRepositoryRoot: "/repo", operationID: "close")
     if journal {
-      #expect(result.outcome == .applied)
+      #expect(result.outcome == (refusal == nil ? .applied : .notApplied))
+      #expect((result.serverRefusal != nil) == (refusal != nil))
       #expect(await transport.operations == ["github.mutation.begin:close"])
     } else {
       #expect(result.failure == .ownerUpgradeRequired)
@@ -443,7 +446,7 @@ struct GitHubOwnerMutationWorkflowTests {
     }
     #expect(await reads.overlapped)
     if let failingRead {
-      #expect(result.failure == .stalePresentation)
+      #expect(result.failure == .gitHubUnreadable)
       #expect(await transport.operations.isEmpty)
       #expect(await reads.cancelled == (failingRead == .detail ? .authority : .detail))
     } else {

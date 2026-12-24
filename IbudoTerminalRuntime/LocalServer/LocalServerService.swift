@@ -89,7 +89,7 @@ public actor LocalServerService {
   private static func runHelper(_ mode: String, socketPath: String, namespace: String) throws -> Reached {
     let executable = helperExecutable
     guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-      throw ServiceError("The bundled terminal server is missing. Rebuild ibùdó.")
+      throw ServiceError("The bundled terminal server is missing. Reinstall ibùdó.")
     }
     let process = Process()
     process.executableURL = executable

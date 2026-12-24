@@ -100,6 +100,8 @@ final class RemoteServersRuntime {
         guard self.canRoute(request.id, on: graph) else { return .unavailable(offline) }
         let result = try await graph.dispatchAsync(
           request, context: context, confirmation: confirmation)
+        // A finished action keeps its own result even if the link dropped since.
+        guard case .requiresConfirmation = result else { return result }
         return self.canRoute(request.id, on: graph) ? result : .unavailable(offline)
       },
       availability: {
@@ -398,7 +400,11 @@ final class RemoteServersRuntime {
       guard workspaceSections.contains(where: { $0.id == id }) else {
         return .unavailable(ForwardedWorkspaceGraph.offlineAction)
       }
-      Task { try? await retry(serverID: id) }
+      Task {
+        await GestureFailurePresenter.reporting("That server could not be contacted.") {
+          try await retry(serverID: id)
+        }
+      }
       return .succeeded(ActionDispatchReceipt(actionID: "servers.retry"))
     case .select(let target):
       expectedGraphID = nil
@@ -489,11 +495,11 @@ final class RemoteServersRuntime {
           throw error
         }
       }
-      guard isCurrent(graph) else { break }
       switch result {
       case .succeeded:
         return
       case .requiresConfirmation(let prompt):
+        guard isCurrent(graph) else { continue }
         guard confirm(prompt) else { return }
         confirmation = .confirmed(prompt.id)
       case .unavailable(let reason):
@@ -503,7 +509,7 @@ final class RemoteServersRuntime {
         await reportFailure(failure.message)
         return
       case nil:
-        await reportFailure("The close could not be confirmed. Try again.")
+        await reportFailure(ImagePasteNotificationService.closeUnconfirmed)
         return
       }
     }

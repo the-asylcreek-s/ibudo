@@ -31,14 +31,27 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
 
   func testMetadataPartialSuccessUsesOneMessage() throws {
     for (message, expected) in [
-      ("The pull request was created, but some metadata could not be applied.",
-       "The pull request was created, but some metadata could not be applied."),
+      ("The pull request was created, but some of its details could not be confirmed. Check it on GitHub.",
+       "The pull request was created, but some of its details could not be confirmed. Check it on GitHub."),
       ("", "The pull request was created, but GitHub did not apply all metadata."),
     ] {
       let result = GitHubProductionWorkflowCoordinator.createDispatchResult(
         outcome: .applied, failure: .ownerMetadataIncomplete(message), formDisposition: .clear)
       XCTAssertEqual(result.dispatchResult, .unavailable(
         ActionUnavailable(reason: expected, diagnosticCode: "github_create_metadata_incomplete")))
+    }
+  }
+
+  func testGitHubsReasonEndsBeforeAnotherSentenceFollows() {
+    for (reason, expected) in [
+      ("Validation failed", "GitHub refused the merge: Validation failed."),
+      ("Validation failed.", "GitHub refused the merge: Validation failed."),
+      (String(repeating: "a", count: 201), "GitHub refused the merge: \(String(repeating: "a", count: 200))…"),
+    ] {
+      let result = GitHubWorkflowCoordinator.WorkflowMutationResult.refused(
+        "GitHub refused the merge", reason: reason, diagnosticCode: "code")
+      XCTAssertEqual(
+        result.dispatchResult, .unavailable(ActionUnavailable(reason: expected, diagnosticCode: "code")))
     }
   }
 

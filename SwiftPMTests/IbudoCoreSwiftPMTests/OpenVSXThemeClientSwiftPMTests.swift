@@ -77,7 +77,7 @@ struct OpenVSXThemeClientSwiftPMTests {
     let fake = FakeOpenVSX()
     await serveGruvbox(fake)
 
-    let results = try await fake.client.search("gruvbox", limit: 5)
+    let results = try await fake.client.search("gruvbox", limit: 5).extensions
 
     // The icon pack contributes no theme, so it is gone.
     #expect(results.map(\.id) == ["jdinhlife/gruvbox", "CGoodwin90/github-purple-cursor"])
@@ -135,8 +135,11 @@ struct OpenVSXThemeClientSwiftPMTests {
       ]))
     await fake.serve(Fixtures.manifestURL("a", "no-themes", "1.0.0"), Fixtures.iconsManifest)
 
-    let results = try await fake.client.search("x")
+    let found = try await fake.client.search("x")
+    let results = found.extensions
 
+    // Only the one whose manifest could not be fetched.
+    #expect(found.failedCount == 1)
     #expect(results.map(\.id) == ["a/good", "a/paths"])
     #expect(results[1].variants.map(\.label) == ["Ok"])
     let urls = await fake.urls
@@ -164,7 +167,7 @@ struct OpenVSXThemeClientSwiftPMTests {
   @Test
   func emptyQueryMakesNoRequest() async throws {
     let fake = FakeOpenVSX()
-    #expect(try await fake.client.search("  \n") == [])
+    #expect(try await fake.client.search("  \n") == OpenVSXSearchResults())
     #expect(await fake.urls.isEmpty)
   }
 

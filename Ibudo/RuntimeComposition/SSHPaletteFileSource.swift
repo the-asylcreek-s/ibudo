@@ -183,7 +183,7 @@ enum SSHPaletteFileSource {
     guard !rows.isEmpty || limited else { return nil }
     return RootSearchSection(
       title: "Files", rows: Array(rows.prefix(50)),
-      note: limited ? "Search stopped early in \(root). Open a project folder to search everything." : nil)
+      note: limited ? "Search stopped early in \(root). Open a smaller folder to search everything." : nil)
   }
 
   private static func localRegistration(

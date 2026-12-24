@@ -11,14 +11,21 @@ extension ImagePasteNotificationService: GitRemoteSyncNotifying {
   ) async {
     preparePermission(eventID: nil, record: { _, _ in })
     _ = await permission?.value
-    guard [.authorized, .provisional].contains(await client.authorization()) else { return }
     let redaction = SensitiveDataRedaction()
+    let title = redaction.sanitizeNotificationText(notice.title)
+    let subtitle = redaction.sanitizeNotificationText(notice.subtitle)
+    let body = redaction.sanitizeNotificationText(notice.body)
+    if notice.isFailure {
+      await alertIfBannersAreOff(
+        title: title, message: [subtitle, body].filter { !$0.isEmpty }.joined(separator: "\n"))
+    }
+    guard [.authorized, .provisional].contains(await client.authorization()) else { return }
     let content = UNMutableNotificationContent()
     content.categoryIdentifier = Self.gitRemoteSyncCategory
     content.threadIdentifier = "\(Self.gitRemoteSyncCategory)-\(repositoryID.root)"
-    content.title = redaction.sanitizeNotificationText(notice.title)
-    content.subtitle = redaction.sanitizeNotificationText(notice.subtitle)
-    content.body = redaction.sanitizeNotificationText(notice.body)
+    content.title = title
+    content.subtitle = subtitle
+    content.body = body
     try? await client.add(
       UNNotificationRequest(
         identifier: "git-remote-\(operationID.rawValue)", content: content, trigger: nil))

@@ -25,7 +25,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     // Indexed files only exist in the Files scope, so other searches never build the index.
     let files =
       scope?.kinds.contains(.file) == true
-      ? await addressedFileSnapshot(captured, query: query) : nil
+      ? try await addressedFileSnapshot(captured, query: query) : nil
     var snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: [], usage: usage,
       fileRoot: files?.root, fileMirror: files?.mirror)
@@ -46,7 +46,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   private func addressedFileSnapshot(
     _ context: ActionContextSnapshot, query: RootSearchQuery
-  ) async -> (root: FileSearchRootIdentity, mirror: FileSearchMirror)? {
+  ) async throws -> (root: FileSearchRootIdentity, mirror: FileSearchMirror)? {
     guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id
     else { return nil }
     _ = await inputs.fileSearchRuntimeStore.model(for: tabID)?.settledMirror()
@@ -57,7 +57,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     case .none:
       return nil
     case .focusedPanel:
-      return cached.flatMap { $0.recordCount == 0 ? nil : ($0.root, $0.mirror) }
+      guard let cached else { return nil }
+      if cached.recordCount > 0 { return (cached.root, cached.mirror) }
+      if cached.status.isSearchFailure { throw LocalControlSearchRefusal.indexFailed }
+      return nil
     case .terminal(let id, let folder):
       pane = id
       cwd = folder
@@ -75,6 +78,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         sourcePaneContentID: pane, noise: inputs.fileSearchRuntimeStore.noiseNames(),
         budget: FileSearchScannerBudget(maxRecordCount: 5_000, maxElapsedMilliseconds: 750)
       ))
+    if index.records.isEmpty, index.status.isSearchFailure {
+      throw LocalControlSearchRefusal.indexFailed
+    }
     return index.rootIdentity.map { ($0, FileSearchMirror(records: index.records)) }
   }
 

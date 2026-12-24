@@ -68,6 +68,8 @@ public enum FileTreeUnavailableReason: String, Sendable, Codable, Equatable {
   case noTerminalContext
   /// The focused pane, such as a browser, has no folder to show.
   case noFolder
+  /// The other Mac that owns the workspace is not connected.
+  case serverOffline
   case remoteUnavailable
   case invalidPath
   case missing

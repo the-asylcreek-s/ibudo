@@ -554,6 +554,7 @@ public enum GitHubFailureClass: String, Codable, CaseIterable, Sendable {
   case unsupportedRepository = "unsupported_repository"
   case malformedOutput = "malformed_output"
   case timeout
+  case unreachable
   case cancelled
   case lostMutationResponse = "lost_mutation_response"
   case staleContext = "stale_context"

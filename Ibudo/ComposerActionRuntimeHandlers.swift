@@ -322,6 +322,13 @@ extension ComposerActionHandlers {
     }
   }
 
+  static func presentCommentRemovalFailure(_ message: String) {
+    Task { @MainActor in
+      await ImagePasteNotificationService.shared.notifyComposerFailure(
+        title: "Composer comments not removed yet", message: message)
+    }
+  }
+
   private static func selectedState(
     in store: WorkspaceTabStore?,
     context: ActionContextSnapshot

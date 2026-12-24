@@ -102,7 +102,7 @@ extension GitFocusedRepoRuntimeStore {
         case .outcomeUncertain:
           conflictSession.history[key] = nil
           conflictSession.blocked.insert(key)
-          conflictSession.notices[key] = "The connection did not confirm the result. Review and finish this file externally. Conflict actions and Undo are disabled for this file for this app session."
+          conflictSession.notices[key] = "The result could not be confirmed. Review and finish this file externally. Conflict actions and Undo are disabled for this file for this app session."
         case .staleSnapshot:
           conflictSession.history[key] = nil
           conflictSession.notices[key] = nil

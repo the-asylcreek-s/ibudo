@@ -53,7 +53,11 @@ private func commandPaletteSelectionIndex(
 @MainActor
 @Observable
 public final class CommandPaletteController {
-  public private(set) var isOpen = false
+  public private(set) var isOpen = false {
+    // With several views reading this, SwiftUI can redraw one before the new value is stored. That view
+    // draws the old value and is not told again, so announce the change once more (IBD-840).
+    didSet { withMutation(keyPath: \.isOpen) {} }
+  }
   public var query = "" {
     didSet {
       if RootSearchQuery(query).normalized != RootSearchQuery(oldValue).normalized {
@@ -109,6 +113,9 @@ public final class CommandPaletteController {
   @ObservationIgnored public var scopeChanged: @MainActor (PaletteScope?) -> Void = { _ in }
   @ObservationIgnored public var prepareDispatchRequest:
     @MainActor (ActionRequest) -> ActionRequest = { $0 }
+  /// Tells the user why an action was refused, once the palette is open again with its search.
+  @ObservationIgnored public var presentRefusal:
+    @MainActor (_ message: String, _ diagnosticCode: String) -> Void = { _, _ in }
   /// Called once the palette has opened, with the opening context already captured.
   @ObservationIgnored public var didOpen: @MainActor () -> Void = {}
   @ObservationIgnored private let dispatch:
@@ -347,7 +354,7 @@ public final class CommandPaletteController {
     }
   }
 
-  /// The closed palette's field stays in the window while it animates out. If it kept the
+  /// The closed palette's field stays in the window until the next render. If it kept the
   /// keyboard, a pane focused by the dispatched action would yield to it as a text field the
   /// user moved to (IBD-704), and typing would go into the closed palette.
   private func releaseSearchFieldKeyboard() {
@@ -657,7 +664,7 @@ public final class CommandPaletteController {
           context: context,
           previousHandle: focusRestorationHandle,
           focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
-      feedback = unavailable.reason
+      reportRefusal(of: request, unavailable.reason, unavailable.diagnosticCode)
     case .requiresConfirmation(let prompt):
       let generation = paletteSessionGeneration
       let confirmed = confirmAction(prompt, request, context)
@@ -713,8 +720,17 @@ public final class CommandPaletteController {
           context: context,
           previousHandle: focusRestorationHandle,
           focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
-      feedback = failure.message
+      reportRefusal(of: request, failure.message, failure.diagnostic.diagnosticCode)
     }
+  }
+
+  /// Send Composer reports its own failures, except that the last send is still going or that the
+  /// remote workspace refused before the composer was asked.
+  private func reportRefusal(of request: ActionRequest, _ message: String, _ code: String) {
+    guard request.id != "composer.send" || code == ComposerSendDiagnosticCode.sendPending.rawValue
+      || ActionUnavailable(reason: message, diagnosticCode: code).isRemoteWorkspaceRefusal
+    else { return }
+    presentRefusal(message, code)
   }
 
   func cancelPreservedFocusRestoration(_ handle: FocusRestorationHandle?) {
@@ -910,6 +926,7 @@ public final class CommandPaletteController {
     parentSearchFocusRequestToken += 1
     self.query = query
     self.selectedIndex = selectedIndex
+    feedback = nil
     self.results = results
     resumeSearchAfterFailedDispatch()
   }

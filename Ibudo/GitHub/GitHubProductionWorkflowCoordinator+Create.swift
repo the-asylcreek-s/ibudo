@@ -420,13 +420,13 @@ extension GitHubProductionWorkflowCoordinator {
         operationQueue: operationQueue, operationCoordinator: operationCoordinator,
         observeLocal: { input }, observeHead: { _, _ in liveHead },
         refreshLocalTruth: { _ in }, refreshApplied: { _ in })
-      guard
-        case .authorized(let authorization) = create.authorize(
-          input, liveHead: liveHead)
-      else {
+      let authorization: GitHubCreateAuthorization
+      switch create.authorize(input, liveHead: liveHead) {
+      case .authorized(let authorized): authorization = authorized
+      case .unavailable(let reason):
         return .init(
           consequenceTitle: "Create PR", selectionIsValid: false,
-          feedback: "The selected Head branch is not ready to create a pull request.")
+          feedback: Self.createUnavailableMessage(reason))
       }
       guard var session = createSessions[formID], session.targetID == targetID,
         session.authority == authority,
@@ -443,6 +443,20 @@ extension GitHubProductionWorkflowCoordinator {
       return .init(
         consequenceTitle: "Create PR", selectionIsValid: false,
         feedback: "The selected Head branch could not be validated with GitHub.")
+    }
+  }
+
+  static func createUnavailableMessage(_ reason: GitHubCreateUnavailableReason) -> String {
+    switch reason {
+    case .detachedHead: "HEAD is detached. Switch to a branch first."
+    case .existingPullRequest: "This branch already has an open pull request."
+    case .unsupportedHeadOwner:
+      "ibùdó cannot create a pull request from this fork. Create it on GitHub."
+    case .headIdentityMismatch: "The branch and its remote do not match. Check the branch's upstream."
+    case .behindUpstream: "The branch is behind its upstream. Pull first."
+    case .invalidUpstream: "The branch's upstream could not be read. Fetch and try again."
+    case .remoteSelectionRequired: "Select the remote to push this branch to."
+    case .liveTrackingMismatch: "The branch was changed or deleted on GitHub. Fetch and prune, then try again."
     }
   }
 
@@ -495,11 +509,25 @@ extension GitHubProductionWorkflowCoordinator {
   ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
     if failure == .ownerUpgradeRequired { return ownerUpgradeRequired() }
     if failure == .ownerOperationExcluded { return mutationExcluded() }
+    if failure == .stateUnreadable {
+      return .init(
+        dispatchResult: .unavailable(ActionUnavailable(
+          reason: "The latest state could not be read, so the pull request was not created. Try again.",
+          diagnosticCode: "github_unreadable")),
+        outcome: .notApplied, diagnosticCode: "github_unreadable")
+    }
     let classified = outcome ?? (terminationBlocked ? .unresolved : .notApplied)
     if failure == nil, !terminationBlocked, classified == .applied,
       formDisposition == .clear
     {
       return .init(dispatchResult: .succeeded, outcome: classified)
+    }
+    if case .ownerRefused(let reason) = failure, classified == .notApplied {
+      return .refused(
+        pushSucceeded
+          ? "The branch was pushed, but GitHub refused the pull request"
+          : "GitHub refused the pull request",
+        reason: reason, diagnosticCode: "github_create_rejected")
     }
     if case .rejected(let message) = failure, classified == .notApplied {
       let reason = pushSucceeded ? "The branch was pushed. \(message)" : message
@@ -517,13 +545,12 @@ extension GitHubProductionWorkflowCoordinator {
           diagnosticCode: "github_create_metadata_incomplete")),
         outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
     }
-    if case .metadataUpdateFailed(let message) = failure, classified == .applied {
+    if case .metadataUpdateFailed = failure, classified == .applied {
       return .init(
         dispatchResult: .unavailable(
           ActionUnavailable(
             reason:
-              ["The pull request was created, but GitHub did not apply all metadata.", message]
-                .filter { !$0.isEmpty }.joined(separator: " "),
+              "The pull request was created, but some of its details could not be confirmed. Check it on GitHub.",
             diagnosticCode: "github_create_metadata_incomplete")),
         outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
     }

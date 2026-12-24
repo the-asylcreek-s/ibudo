@@ -35,9 +35,8 @@ extension ForwardedWorkspaceGraph {
   /// The URL to use on this Mac for a port the Ports panel listed.
   func relayedPortURL(_ url: URL, target: PortScanTarget?) -> RelayedURL {
     let result =
-      target?.isCurrent(in: workspaceStore) == false
-      ? .failed : relayedHostURL(url, sshPaneID: target?.paneID)
-    if result == .failed { GestureFailurePresenter.report("relay_unavailable") }
+      target?.failure(in: workspaceStore) ?? relayedHostURL(url, sshPaneID: target?.paneID)
+    GestureFailurePresenter.report(relay: result)
     return result
   }
 
