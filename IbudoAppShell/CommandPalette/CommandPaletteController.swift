@@ -53,7 +53,11 @@ private func commandPaletteSelectionIndex(
 @MainActor
 @Observable
 public final class CommandPaletteController {
-  public private(set) var isOpen = false
+  public private(set) var isOpen = false {
+    // With several views reading this, SwiftUI can redraw one before the new value is stored. That view
+    // draws the old value and is not told again, so announce the change once more (IBD-840).
+    didSet { withMutation(keyPath: \.isOpen) {} }
+  }
   public var query = "" {
     didSet {
       if RootSearchQuery(query).normalized != RootSearchQuery(oldValue).normalized {

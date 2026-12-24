@@ -161,6 +161,38 @@ final class CommandPaletteRowWindowTests: XCTestCase {
       XCTAssertNil(h.field.window, "still on screen after: \(route.name)")
     }
   }
+
+  /// IBD-840: SwiftUI can redraw a view while `isOpen` is being set. That view reads the old value, so
+  /// it has to hear about the change again or the palette stays closed, or on screen.
+  func testAViewRedrawnWhileThePaletteOpensOrClosesHearsAboutItAgain() {
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      recordUsage: { _ in })
+    let view = RedrawnWhileSet(controller)
+    view.draw()
+    controller.open(context: ActionContextSnapshot())
+    XCTAssertEqual(view.drawn, true)
+    controller.close()
+    XCTAssertEqual(view.drawn, false)
+  }
+}
+
+/// Reads `isOpen` again as soon as it hears of a change, which is before the new value is stored.
+@MainActor
+private final class RedrawnWhileSet {
+  private(set) var drawn: Bool?
+  private let controller: CommandPaletteController
+
+  init(_ controller: CommandPaletteController) { self.controller = controller }
+
+  func draw() {
+    withObservationTracking {
+      drawn = controller.isOpen
+    } onChange: { [weak self] in
+      MainActor.assumeIsolated { self?.draw() }
+    }
+  }
 }
 
 @MainActor
