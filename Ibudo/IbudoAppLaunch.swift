@@ -94,6 +94,7 @@ final class IbudoAppLaunch {
         fadedOpacity: appearance.bottomBarFadedOpacity)
       PaneTabsPreference.shared.apply(
         glass: appearance.paneTabs == .glass, unfocusedDimming: appearance.unfocusedSplitDimming)
+      SidebarPreference.shared.apply(width: appearance.sidebarWidth)
       FontState.shared.apply(
         FontResolver.resolve(
           FontPreferences(

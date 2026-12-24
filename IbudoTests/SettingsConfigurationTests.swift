@@ -123,6 +123,16 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertFalse(preference.showsAuthorPhotos)
   }
 
+  func testSidebarWidthSaveAppliesLive() async throws {
+    let preference = SidebarPreference.shared
+    let original = Int(preference.width)
+    defer { preference.apply(width: original) }
+
+    let source = try owner.source()
+    try await assertAsync(true, await owner.save(.sidebarWidth, value: "480", expected: source))
+    XCTAssertEqual(preference.width, 480)
+  }
+
   func testNewItemPositionsApplyLiveWithoutReloadingTerminals() async throws {
     var terminalReloads = 0
     var reloadedPane: NewItemPosition?

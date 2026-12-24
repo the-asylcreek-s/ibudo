@@ -233,6 +233,15 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
         || self.idealSidebarWidth != idealSidebarWidth
         || self.maximumSidebarWidth != maximumSidebarWidth
         || isImmediatelyCollapsed == isSidebarPresented
+      // A changed setting replaces any width the user dragged to.
+      if self.idealSidebarWidth != idealSidebarWidth {
+        lastSidebarWidth = nil
+        didApplyInitialDivider = false
+        if dividerAnimator.isRunning, !isSlidingOut {
+          dividerAnimator.stop()
+          sidebarClip.contentWidth = nil
+        }
+      }
       self.minimumSidebarWidth = minimumSidebarWidth
       self.idealSidebarWidth = idealSidebarWidth
       self.maximumSidebarWidth = maximumSidebarWidth
@@ -291,7 +300,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
         slideSidebarIn(fromCurrentPosition: wasSliding)
       } else {
         // Tab switches hide and re-show the sidebar; keep the user's width for the re-show.
-        if !wasSliding, sidebarClip.frame.width > 0 {
+        if !wasSliding, didApplyInitialDivider, sidebarClip.frame.width > 0 {
           lastSidebarWidth = sidebarClip.frame.width
         }
         guard animates, sidebarClip.frame.width > 0 else {

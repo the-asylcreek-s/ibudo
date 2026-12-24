@@ -290,7 +290,7 @@ final class AppShellSnippetsPanelTests: XCTestCase {
   }
 
   func testRightSidebarContainerSizingHonorsWindowBudget() {
-    XCTAssertEqual(AppChromeStyle.rightSidebarMinimumWidth, 400)
+    XCTAssertEqual(AppChromeStyle.rightSidebarMinimumWidth, 320)
     XCTAssertEqual(AppChromeStyle.rightSidebarIdealWidth, 400)
     XCTAssertEqual(AppChromeStyle.rightSidebarMaximumWidthBudget(windowWidth: 500), 300)
     XCTAssertEqual(
