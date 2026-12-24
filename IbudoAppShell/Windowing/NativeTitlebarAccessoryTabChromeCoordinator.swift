@@ -44,16 +44,7 @@ final class AppManagedTitlebarChromeCoordinator {
     }
 
     window.title = title
-    window.titlebarAppearsTransparent = true
-    window.titleVisibility = .hidden
-    window.styleMask.insert(.fullSizeContentView)
-    window.titlebarSeparatorStyle = .none
-    window.tabbingMode = .disallowed
-
-    if window.toolbar?.identifier == nativeTitlebarToolbarIdentifier {
-      window.toolbar = nil
-    }
-    window.toolbarStyle = .automatic
+    WindowAppearanceController.applyAppManagedTitlebarProperties(to: window)
 
     _ = WindowAppearanceController.applyNativeTitlebarDecorations(
       to: window,

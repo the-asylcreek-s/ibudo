@@ -3,36 +3,63 @@ import IbudoCommands
 import SwiftUI
 
 struct WindowAccessor: NSViewRepresentable {
+  let onAttach: ((NSWindow) -> Void)?
   let onResolve: (NSWindow) -> Void
+
+  init(
+    onAttach: ((NSWindow) -> Void)? = nil,
+    onResolve: @escaping (NSWindow) -> Void
+  ) {
+    self.onAttach = onAttach
+    self.onResolve = onResolve
+  }
 
   func makeNSView(context: Context) -> WindowResolvingView {
     let view = WindowResolvingView(frame: .zero)
+    view.onAttach = onAttach
     view.onResolve = onResolve
     return view
   }
 
   func updateNSView(_ nsView: WindowResolvingView, context: Context) {
+    nsView.onAttach = onAttach
     nsView.onResolve = onResolve
     nsView.resolveWindow()
   }
 }
 
 final class WindowResolvingView: NSView {
+  var onAttach: ((NSWindow) -> Void)?
   var onResolve: ((NSWindow) -> Void)?
+  private var attachedWindowIdentifier: ObjectIdentifier?
   private var pendingWindowIdentifier: ObjectIdentifier?
   private var resolvedWindowIdentifier: ObjectIdentifier?
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    attachWindowIfNeeded()
     resolveWindow()
+  }
+
+  private func attachWindowIfNeeded() {
+    guard let window else {
+      attachedWindowIdentifier = nil
+      return
+    }
+    let windowIdentifier = ObjectIdentifier(window)
+    guard attachedWindowIdentifier != windowIdentifier else { return }
+    attachedWindowIdentifier = windowIdentifier
+    onAttach?(window)
   }
 
   func resolveWindow() {
     guard let window else {
+      attachedWindowIdentifier = nil
       pendingWindowIdentifier = nil
       resolvedWindowIdentifier = nil
       return
     }
+    attachWindowIfNeeded()
     let windowIdentifier = ObjectIdentifier(window)
     guard resolvedWindowIdentifier != windowIdentifier else { return }
     guard pendingWindowIdentifier != windowIdentifier else { return }
