@@ -38,16 +38,20 @@ extension ForwardedFilesOwnershipTests {
   /// has moved to `/srv/next`, so only the diff pane names `/repo`.
   func viewerWithFocusedSSHDiff(
     localControlEndpointFactory: LocalControlEndpointFactory? = nil,
-    sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] })
+    sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] }),
+    viewerService: FilesOwnerFixture = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run")),
+    omitting: Set<String> = []
   ) async throws -> (
     FilesOwnerFixture, OwnerPaneService, IbudoRuntime, ForwardedWorkspaceGraph
   ) {
     let (owner, ssh) = try sshGitOwner()
     await ssh.reportFileSearchCWD("/repo")
     let (viewer, graph) = try await makeRuntime(
-      owner: owner,
+      viewer: viewerService, owner: owner,
       methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
-        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods),
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods)
+        .subtracting(omitting),
       localControlEndpointFactory: localControlEndpointFactory,
       sshProfiles: sshProfiles)
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
@@ -80,7 +84,7 @@ extension ForwardedFilesOwnershipTests {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
       filesServices: .localFixture, configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
+      database: StorageTestFixture.migratedDatabase(), pasteboard: pasteboard,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(

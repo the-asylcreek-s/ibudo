@@ -112,6 +112,17 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   }
 
   @Test
+  func anUnreachableHelperReportsRemoteUnavailable() async throws {
+    let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
+    remote.openError = .unavailable
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+
+    #expect(host.status == .unavailable(.remoteUnavailable))
+  }
+
+  @Test
   func theHelpersLimitsShowAsALimitedIndex() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.limited = [.recordCount]
@@ -235,6 +246,31 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   }
 
   @Test
+  func aPollRefusedAfterANewerRequestKeepsFollowing() async throws {
+    SSHFileSearchIndexHost.feedRetryDelayForTesting = .milliseconds(3)
+    defer { SSHFileSearchIndexHost.feedRetryDelayForTesting = nil }
+    let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
+    remote.watching = true
+    remote.holdsNextPoll = true
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+    try await eventually("the poll to wait") { remote.heldPoll != nil }
+
+    // Focus moved: the newer request has its own authorization, and the old poll is refused.
+    host.requestIndex(paletteSessionID: 1, transport: remote.transport)
+    remote.heldPoll?.resume()
+    remote.queuedChanges = [
+      .init(generation: remote.generation, cursor: 2, upserts: [.init(p: "created.txt", k: "file")])
+    ]
+
+    try await eventually("the created file in results") {
+      try await paths(host, "created") == ["created.txt"]
+    }
+    #expect(host.reportsChanges)
+    #expect(!remote.log.contains { $0.hasPrefix("refresh") })
+  }
+
+  @Test
   func aFollowedDeltaTellsTheListenerWithoutAKeystroke() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.watching = true
@@ -320,6 +356,10 @@ private final class FakeIndexRemote {
   var limited: [FileSearchLimitReason] = []
   var failOpen = false
   var failRefresh = false
+  var openError: SSHRemoteFilesError?
+  /// The next `changes` call waits for `heldPoll`, then is refused as stale.
+  var holdsNextPoll = false
+  var heldPoll: CheckedContinuation<Void, Never>?
   /// What the open reply says: the helper watches the folder.
   var watching = false
   /// Deltas the next `changes` calls answer, oldest first; an empty queue ends the wait empty after ~20 ms,
@@ -344,6 +384,7 @@ private final class FakeIndexRemote {
     case .open:
       log.append("open")
       if failOpen { throw SSHRemoteFilesError.helperFailure }
+      if let openError { throw openError }
       openCount += 1
       return .opened(
         .init(
@@ -359,6 +400,11 @@ private final class FakeIndexRemote {
     case .changes(_, let indexGeneration, let cursor):
       log.append("changes \(indexGeneration) \(cursor)")
       if let pollError { throw pollError }
+      if holdsNextPoll {
+        holdsNextPoll = false
+        await withCheckedContinuation { heldPoll = $0 }
+        throw SSHRemoteFilesError.staleContext
+      }
       for _ in 0..<10 {
         if !queuedChanges.isEmpty { return .refreshed(queuedChanges.removeFirst()) }
         try await Task.sleep(for: .milliseconds(2))

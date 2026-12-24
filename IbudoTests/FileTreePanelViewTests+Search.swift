@@ -181,6 +181,49 @@ extension FileTreePanelViewTests {
     XCTAssertEqual(model.primaryOpenRequest(for: row), model.openPreviewRequest(for: row))
   }
 
+  func testRemoteSearchRowPreviewsThroughTheTreeAndKeepsNvimPrimary() throws {
+    let result = try searchResult(rootPath: "/repo", absolutePath: "/repo/File.swift")
+    var tree = try panelState(rootPath: "/repo")
+    tree.rootContext?.isRemote = true
+    tree.rootContext?.remoteRootID = "remote-root"
+    var presentation = FileTreePanelPresentation(
+      state: tree,
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "file"),
+        results: [result]
+      ),
+      isRefreshing: false, compactFailure: nil)
+    let model = FileTreePanelModel(presentation: presentation)
+    let state = FileTreePanelViewState(searchQuery: "file")
+    let row = try XCTUnwrap(model.visibleSearchRows(for: state).first)
+
+    XCTAssertTrue(model.showsSearchField)
+    XCTAssertEqual(
+      model.primaryOpenRequest(for: row),
+      ActionRequest(
+        id: "file_tree.open_preview",
+        payload: [
+          "path": .string("/repo/File.swift"), "root_path": .string("/repo"),
+          "remote_root_id": .string("remote-root"),
+        ]
+      )
+    )
+    presentation.nvimOpenPayload = ["registration_id": .string("reg-1")]
+    let withNvim = FileTreePanelModel(presentation: presentation)
+    XCTAssertEqual(withNvim.primaryOpenRequest(for: row).id, "tool.remote.nvim.open")
+    XCTAssertEqual(withNvim.openPreviewRequest(for: row).id, "file_tree.open_preview")
+  }
+
+  func testRemoteTreeWithoutARootKeepsItsMessageInsteadOfASearchField() {
+    let model = FileTreePanelModel(
+      state: FileTreePanelState(directoryState: .unavailable(.remoteUnavailable)))
+
+    XCTAssertTrue(model.allowsSearch)
+    XCTAssertFalse(model.showsSearchField)
+  }
+
   func testSearchSelectionMovesUpFromNoSelectionToLastResult() throws {
     let first = try searchResult(rootPath: "/repo", absolutePath: "/repo/First.swift")
     let second = try searchResult(rootPath: "/repo", absolutePath: "/repo/Second.swift")

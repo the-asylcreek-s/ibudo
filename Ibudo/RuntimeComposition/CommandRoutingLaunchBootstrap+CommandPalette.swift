@@ -72,6 +72,7 @@ extension CommandRoutingLaunchBootstrap {
       await builder.addressedForwardedSearch($0, graph: $1, addressed: $2, limit: $3, scope: $4)
     }
     let controller = builder.makeController()
+    builder.connectPanelSearch(dependencies.filesRuntime.previewTree.treeStore.sshSearch)
     CommandPaletteNumberHints.configureShared(
       delayMilliseconds: (dependencies.inputs.core.configuration?.config ?? .defaults).keymap
         .paletteNumberHintDelayMilliseconds)
@@ -304,11 +305,6 @@ extension CommandRoutingLaunchBootstrap {
             request, context: context)
         }
       )
-      // A followed SSH folder changed: the open palette ranks again, with no keystroke.
-      let reference = inputs.controllerReference
-      sshIndexes.onIndexChanged = { [weak reference] in
-        reference?.controller?.refreshResultsIfOpenKeepingRows()
-      }
     }
 
     func makeController() -> CommandPaletteController {
