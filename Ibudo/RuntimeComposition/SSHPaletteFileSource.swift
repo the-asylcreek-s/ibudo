@@ -271,42 +271,20 @@ extension SSHFileSearchIndexStore {
   }
 }
 
-@MainActor
-extension CommandRoutingLaunchBootstrap.ControllerBuilder {
-  func searchSSHFiles(
-    _ query: RootSearchQuery, context: ActionContextSnapshot, paletteSessionID: Int?
-  ) async -> RootSearchSection? {
-    let builder = self
-    return await SSHPaletteFileSource.search(
-      query, folder: sshPaletteFolder(in: context),
-      nvimPayload: SSHPaletteFileSource.localNvimPayload(in: context),
-      warmsBeforeTyping: paletteSessionID != nil
-    ) { folder in
-      guard let runtime = inputs.runtimeReference.runtime else { return nil }
-      return sshIndexes.request(
-        folder, paletteSessionID: paletteSessionID, registry: runtime.terminalRuntimeRegistry
-      ) { [weak runtime, builder] in
-        guard let runtime, runtime.workspaceServices.isLocal else { return nil }
-        let current = runtime.currentActionContextSnapshot(focusedWindowID: context.focusedWindowID)
-        guard current.workspace?.id == context.workspace?.id,
-          current.workspaceTab?.id == context.workspaceTab?.id,
-          builder.sshPaletteFolder(in: current) == folder
-        else { return nil }
-        return runtime.focusTransitionCoordinator.transitionRevision
-      }
-    }
-  }
-
+extension SSHPaletteFileSource {
   /// The remote folder the focused pane searches: an SSH terminal's own, or the root of the
   /// focused SSH diff or preview through its source pane. Only the focused pane decides.
-  func sshPaletteFolder(in context: ActionContextSnapshot) -> SSHPaletteFolder? {
-    if let folder = SSHPaletteFileSource.folder(in: context) { return folder }
-    guard let runtime = inputs.runtimeReference.runtime, runtime.workspaceServices.isLocal,
-      let record = selectedPaneRecord(in: context)
+  @MainActor
+  static func folder(
+    in context: ActionContextSnapshot, runtime: IbudoRuntime?
+  ) -> SSHPaletteFolder? {
+    if let folder = folder(in: context) { return folder }
+    guard let runtime, runtime.workspaceServices.isLocal,
+      let record = selectedPaneRecord(in: context, runtime: runtime)
     else { return nil }
     let store = runtime.workspaceStore
     let registry = runtime.terminalRuntimeRegistry
-    return SSHPaletteFileSource.folder(of: record) { location in
+    return folder(of: record) { location in
       // Every SSH pane the app runs is managed; the target's path is the pane's own root, so a
       // `cd` in the source terminal cannot move it. The source may be in any tab or workspace:
       // a preview recovered to another SSH pane keeps reading through it.
@@ -326,9 +304,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   }
 
   /// The selected pane's record, only while its tab is the selected one.
-  func selectedPaneRecord(in context: ActionContextSnapshot) -> PaneContentRecord? {
+  @MainActor
+  static func selectedPaneRecord(
+    in context: ActionContextSnapshot, runtime: IbudoRuntime?
+  ) -> PaneContentRecord? {
     guard let paneID = context.selectedPane?.id,
-      let store = inputs.runtimeReference.runtime?.workspaceStore,
+      let store = runtime?.workspaceStore,
       let owner = store.workspace(containingPaneContentID: paneID),
       owner.workspaceID == store.selectedWorkspaceID,
       owner.workspaceTabID == store.selectedTabStore.selectedTabID,
@@ -336,6 +317,75 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return nil }
     return owner.tabStore.tabs.first(where: { $0.id == owner.workspaceTabID })?.paneContents
       .first(where: { $0.id == paneID })
+  }
+
+  /// The owner's index request, for palette and panel alike: its reads stay authorised only while
+  /// `context`'s workspace and tab still focus this folder.
+  @MainActor
+  static func requestOwnerIndex(
+    _ folder: SSHPaletteFolder, paletteSessionID: Int?, context: ActionContextSnapshot,
+    indexes: SSHFileSearchIndexStore, runtimeReference: RuntimeReference
+  ) -> IndexRequest? {
+    guard let runtime = runtimeReference.runtime else { return nil }
+    return indexes.request(
+      folder, paletteSessionID: paletteSessionID, registry: runtime.terminalRuntimeRegistry
+    ) { [weak runtime] in
+      guard let runtime, runtime.workspaceServices.isLocal else { return nil }
+      let current = runtime.currentActionContextSnapshot(focusedWindowID: context.focusedWindowID)
+      guard current.workspace?.id == context.workspace?.id,
+        current.workspaceTab?.id == context.workspaceTab?.id,
+        self.folder(in: current, runtime: runtime) == folder
+      else { return nil }
+      return runtime.focusTransitionCoordinator.transitionRevision
+    }
+  }
+}
+
+@MainActor
+extension CommandRoutingLaunchBootstrap.ControllerBuilder {
+  func searchSSHFiles(
+    _ query: RootSearchQuery, context: ActionContextSnapshot, paletteSessionID: Int?
+  ) async -> RootSearchSection? {
+    await SSHPaletteFileSource.search(
+      query, folder: sshPaletteFolder(in: context),
+      nvimPayload: SSHPaletteFileSource.localNvimPayload(in: context),
+      warmsBeforeTyping: paletteSessionID != nil
+    ) { folder in
+      SSHPaletteFileSource.requestOwnerIndex(
+        folder, paletteSessionID: paletteSessionID, context: context, indexes: sshIndexes,
+        runtimeReference: inputs.runtimeReference)
+    }
+  }
+
+  func sshPaletteFolder(in context: ActionContextSnapshot) -> SSHPaletteFolder? {
+    SSHPaletteFileSource.folder(in: context, runtime: inputs.runtimeReference.runtime)
+  }
+
+  func selectedPaneRecord(in context: ActionContextSnapshot) -> PaneContentRecord? {
+    SSHPaletteFileSource.selectedPaneRecord(in: context, runtime: inputs.runtimeReference.runtime)
+  }
+
+  /// The Files panel searches SSH folders through the palette's indexes, so each folder has one.
+  func connectPanelSearch(_ panel: SSHPanelSearch) {
+    let reference = inputs.runtimeReference
+    let indexes = sshIndexes
+    panel.folder = {
+      guard let runtime = reference.runtime, runtime.workspaceServices.isLocal else { return nil }
+      return SSHPaletteFileSource.folder(
+        in: runtime.currentActionContextSnapshot(), runtime: runtime)
+    }
+    panel.requestIndex = { folder, sessionID in
+      guard let runtime = reference.runtime else { return nil }
+      return SSHPaletteFileSource.requestOwnerIndex(
+        folder, paletteSessionID: sessionID, context: runtime.currentActionContextSnapshot(),
+        indexes: indexes, runtimeReference: reference)
+    }
+    // A followed SSH folder changed: both rank again, with no keystroke.
+    let palette = inputs.controllerReference
+    indexes.onIndexChanged = { [weak palette, weak panel] in
+      palette?.controller?.refreshResultsIfOpenKeepingRows()
+      panel?.indexDidChange()
+    }
   }
 
   func openSSHSearchPreview(

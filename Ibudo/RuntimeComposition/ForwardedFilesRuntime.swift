@@ -113,8 +113,20 @@ final class ForwardedFilesRuntime {
           })
       },
       restoredShellTarget: { [weak self] location in self?.sshPreviewTarget(location) })
-    // A followed SSH folder changed: the open palette ranks again (the same refresh as a context change).
-    sshIndexes.onIndexChanged = { [weak self] in self?.onSSHSearchContextChanged?() }
+    tree.store.sshSearch.folder = { [weak self, weak graph] in
+      guard let self, let graph else { return nil }
+      return sshPaletteFolder(in: graph.actionContext())
+    }
+    tree.store.sshSearch.requestIndex = { [weak self, weak graph] folder, sessionID in
+      guard let self, let graph else { return nil }
+      return requestSSHIndex(folder, paletteSessionID: sessionID, context: graph.actionContext())
+    }
+    // A followed SSH folder changed: the open palette ranks again (the same refresh as a context
+    // change), and so does the panel's search.
+    sshIndexes.onIndexChanged = { [weak self] in
+      self?.onSSHSearchContextChanged?()
+      self?.tree.store.sshSearch.indexDidChange()
+    }
   }
 
   func supports(_ methods: Set<String>) -> Bool {
@@ -376,19 +388,27 @@ final class ForwardedFilesRuntime {
       nvimPayload: graph?.tools.nvimFilePayload(in: context, paneKind: .sshTerminal),
       warmsBeforeTyping: paletteSessionID != nil
     ) { folder in
-      guard let graph, supports(Self.sshSearchMethods) else { return nil }
-      let presentation = presentationGeneration
-      return sshIndexes.request(
-        folder, paletteSessionID: paletteSessionID, registry: graph.terminalRuntimeRegistry
-      ) { [weak self, weak graph] in
-        guard let self, let graph, self.presentationGeneration == presentation else { return nil }
-        let current = graph.actionContext(focusedWindowID: context.focusedWindowID)
-        guard current.workspace?.id == context.workspace?.id,
-          current.workspaceTab?.id == context.workspaceTab?.id,
-          self.sshPaletteFolder(in: current) == folder
-        else { return nil }
-        return graph.focusRevision
-      }
+      requestSSHIndex(folder, paletteSessionID: paletteSessionID, context: context)
+    }
+  }
+
+  /// The viewer's index request, for palette and panel alike: the owner reads the folder, only
+  /// while `context`'s workspace and tab still focus it here.
+  private func requestSSHIndex(
+    _ folder: SSHPaletteFolder, paletteSessionID: Int?, context: ActionContextSnapshot
+  ) -> SSHPaletteFileSource.IndexRequest? {
+    guard let graph, supports(Self.sshSearchMethods) else { return nil }
+    let presentation = presentationGeneration
+    return sshIndexes.request(
+      folder, paletteSessionID: paletteSessionID, registry: graph.terminalRuntimeRegistry
+    ) { [weak self, weak graph] in
+      guard let self, let graph, self.presentationGeneration == presentation else { return nil }
+      let current = graph.actionContext(focusedWindowID: context.focusedWindowID)
+      guard current.workspace?.id == context.workspace?.id,
+        current.workspaceTab?.id == context.workspaceTab?.id,
+        self.sshPaletteFolder(in: current) == folder
+      else { return nil }
+      return graph.focusRevision
     }
   }
 

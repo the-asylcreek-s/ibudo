@@ -20,6 +20,8 @@ final class FileTreeRuntimeStore {
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
   @ObservationIgnored var panelMemory = FileTreePanelMemory()
+  /// The panel's search of an SSH root.
+  let sshSearch = SSHPanelSearch()
   @ObservationIgnored var latestRevealID: UUID?
   @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
   /// Polls a remote tree root's changes through its SSH helper, as authorised as a listing of it; nil
@@ -591,15 +593,17 @@ final class FileTreeRuntimeStore {
       guard case .loaded(let listing, _) = state else { return nil }
       return listing.entries.first { SSHRemoteFilesRequest.pathsEqual($0.absolutePath, path) }
     }.first
+    // A search result can sit in a folder the tree never listed.
+    let kind = entry?.kind ?? sshSearch.resultKind(path: path, root: rootContext)
     let isRoot = SSHRemoteFilesRequest.pathsEqual(path, rootContext.rootPath)
-    guard isRoot || entry != nil else {
+    guard isRoot || kind != nil else {
       return .failure(.unavailable(unavailableRuntimeState()))
     }
     return .success(
       ValidatedTarget(
         model: model, rootPath: rootContext.rootPath, path: path,
         entryID: entry?.id ?? FileTreeEntryID(""),
-        isDirectory: isRoot || entry?.kind == .directory, isSymlink: entry?.kind == .symlink))
+        isDirectory: isRoot || kind == .directory, isSymlink: kind == .symlink))
   }
 
   private func resolvedTargetPath(

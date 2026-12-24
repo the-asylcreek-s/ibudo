@@ -128,7 +128,9 @@ actor OwnerPaneService: ServerServiceTransport {
   /// What the helper's file index saw, as `open:/root`, `page:/root` and `refresh:/root`.
   private(set) var indexRequests: [String] = []
   /// The files the helper index holds below any root.
-  var indexedFiles = ["notes.txt", "other.txt"]
+  private var indexedFiles = ["notes.txt", "other.txt"]
+  /// The kinds of the indexed files that are not plain files.
+  private var indexedKinds: [String: String] = [:]
   private var indexOpens = 0
   /// The open reply says the helper watches the folder, and `ssh.files.index.changes` answers `indexChanges`.
   private var indexWatching = false
@@ -177,6 +179,11 @@ actor OwnerPaneService: ServerServiceTransport {
   func failResolve(_ path: String, code: String) { resolveErrors[path] = code }
 
   func setIndexWatching(_ watching: Bool) { indexWatching = watching }
+
+  func setIndexedFiles(_ files: [String], kinds: [String: String] = [:]) {
+    indexedFiles = files
+    indexedKinds = kinds
+  }
 
   /// The next `ssh.files.watch` poll answers that these folders (tree view) or these paths (paths view),
   /// relative to the root, changed.
@@ -756,16 +763,20 @@ actor OwnerPaneService: ServerServiceTransport {
     case "ssh.files.index.page":
       XCTAssertEqual(payload["token"] as? String, "token-\(indexOpens)")
       XCTAssertEqual(payload["page"] as? Int, 0)
-      return indexedFiles.map { ["p": $0, "k": "file", "s": 1, "m": 1.0] as [String: Any] }
+      return indexedFiles.map {
+        ["p": $0, "k": indexedKinds[$0] ?? "file", "s": 1, "m": 1.0] as [String: Any]
+      }
     case "ssh.files.index.changes":
       XCTAssertEqual(payload["indexGeneration"] as? String, "index-generation")
-      // The helper's wait: a change ends it, otherwise it answers empty after a moment.
-      for _ in 0..<10 where indexChanges.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
-      return indexChanges.isEmpty
-        ? [
+      // The helper's wait: a change ends it, otherwise it answers empty after a moment. Like the
+      // helper, it answers from the caller's cursor, so a reply the caller refused comes again.
+      let after = try XCTUnwrap(payload["cursor"] as? NSNumber).uint64Value
+      for _ in 0..<10 where indexCursor <= after { try await Task.sleep(for: .milliseconds(5)) }
+      return indexChanges.first { ($0["cursor"] as? UInt64 ?? 0) > after }
+        ?? [
           "generation": "index-generation", "cursor": indexCursor, "reset": false,
           "upserts": [String](), "removes": [String](), "limited": [String](),
-        ] as [String: Any] : indexChanges.removeFirst()
+        ] as [String: Any]
     default:
       XCTAssertEqual(method, "ssh.files.index.refresh")
       XCTAssertEqual(payload["indexGeneration"] as? String, "index-generation")

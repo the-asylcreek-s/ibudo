@@ -16,6 +16,7 @@ import IbudoCore
 public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   /// Sends one index request under the caller's current authorization.
   public typealias Transport = @MainActor @Sendable (SSHFileIndexRequest) async throws -> SSHFileIndexResponse
+  public static var feedRetryDelayForTesting: Duration?
 
   public let root: String
   public let mirror = FileSearchMirror()
@@ -28,6 +29,8 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   public private(set) var status: FileSearchIndexStatus = .idle
 
   private var transport: Transport?
+  /// Counts the requests, each of which brings its own authorization.
+  private var transportRevision = 0
   /// Where the held index stands with the helper: its generation and the cursor the mirror has read to.
   private var feed: FileSearchIndexFeedToken?
   private var task: Task<Void, Never>?
@@ -59,6 +62,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   @discardableResult
   public func requestIndex(paletteSessionID: Int?, transport: @escaping Transport) -> Task<Void, Never>? {
     self.transport = transport
+    transportRevision += 1
     lastDemand = .now
     let index = rootIndex ?? FileSearchRootIndex(host: self)
     rootIndex = index
@@ -106,7 +110,17 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
       if refreshing, await refresh(transport) { return }
       try await open(transport)
     } catch {
-      if !Task.isCancelled { status = .failed(.failedIndexing, nil) }
+      if !Task.isCancelled { status = Self.status(of: error) }
+    }
+  }
+
+  private static func status(of error: any Error) -> FileSearchIndexStatus {
+    switch error as? SSHRemoteFilesError {
+    case .unavailable, .staleContext: .unavailable(.remoteUnavailable)
+    case .readFailure(.notFound): .unavailable(.missing)
+    case .readFailure(.permissionDenied): .unavailable(.unreadable)
+    case .readFailure(.notDirectory): .unavailable(.notDirectory)
+    default: .failed(.failedIndexing, nil)
     }
   }
 
@@ -167,7 +181,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
     needsCatchUp = false
     guard isWatched, let token = feed else { return }
     following = FileSearchIndexFeed(
-      token: token, limited: limited,
+      token: token, limited: limited, retryDelay: Self.feedRetryDelayForTesting ?? .seconds(2),
       fetch: { [weak self] token in
         guard let self else { return .reset }
         return try await poll(token)
@@ -188,9 +202,11 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   }
 
   /// One long poll. An answer of reset, or an authorization or helper that cannot serve it any more, ends
-  /// the feed; a failed or timed out call is retried by the feed after a pause.
+  /// the feed; a failed or timed out call is retried by the feed after a pause, as is one refused
+  /// after a newer request brought an authorization of its own.
   private func poll(_ token: FileSearchIndexFeedToken) async throws -> FileSearchIndexChange {
     guard let transport, lastDemand.duration(to: .now) < followIdle else { return .reset }
+    let sent = transportRevision
     do {
       guard
         case .refreshed(let changes) = try await transport(
@@ -203,7 +219,8 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
       try Task.checkCancellation()
       pendingCursor = changes.cursor
       return .delta(delta, limited: Set(changes.limited), cursor: changes.cursor)
-    } catch SSHRemoteFilesError.staleContext, SSHRemoteFilesError.unavailable {
+    } catch let error as SSHRemoteFilesError where error == .staleContext || error == .unavailable {
+      if transportRevision != sent { throw error }
       return .reset
     }
   }

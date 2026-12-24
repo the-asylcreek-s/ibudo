@@ -171,10 +171,14 @@ extension CommandRoutingLaunchBootstrap {
       if case .succeeded = result,
         let tabID = context.workspaceTab?.id,
         let treeState = runtimeStore.model(for: tabID)?.state,
-        let rootContext = treeState.rootContext, !rootContext.isRemote,
+        let rootContext = treeState.rootContext,
         target.path == nil || target.path == rootContext.rootPath
       {
-        searchRuntimeStore.retryFailedActiveRoot(rootContext: rootContext)
+        if rootContext.isRemote {
+          runtimeStore.sshSearch.refresh()
+        } else {
+          searchRuntimeStore.retryFailedActiveRoot(rootContext: rootContext)
+        }
       }
       return recordResult(result, target, context)
     }

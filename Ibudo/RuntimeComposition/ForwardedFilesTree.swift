@@ -202,7 +202,10 @@ final class ForwardedFilesTree {
     let context = graph.actionContext()
     let next = Self.rootTarget(graph: graph, context: context)
     let rootChanged = !Self.sameRoot(target, next)
-    defer { if rootChanged { onRootChanged?() } }
+    defer {
+      store.sshSearch.revalidate()
+      if rootChanged { onRootChanged?() }
+    }
     if rootChanged {
       target = next
       clearSearch()
@@ -299,6 +302,7 @@ final class ForwardedFilesTree {
     stopWatch()
     store.removeAll()
     clearSearch()
+    store.sshSearch.end()
   }
 
   private func stopWatch() {
@@ -347,12 +351,13 @@ final class ForwardedFilesTree {
     var result = makeFileTreePanelPresentation(
       treeState: model?.state
         ?? FileTreePanelState(directoryState: .unavailable(visibleReason ?? .remoteUnavailable)),
-      searchSnapshot: searchIdentity.map {
-        querySnapshot
-          ?? FileTreePanelSearchSnapshot(
-            identity: $0, status: searchStatus, query: FileSearchQuery(rawText: ""),
-            results: [])
-      },
+      searchSnapshot: remoteRoot.map { store.sshSearch.snapshot(for: $0.searchIdentity) }
+        ?? searchIdentity.map {
+          querySnapshot
+            ?? FileTreePanelSearchSnapshot(
+              identity: $0, status: searchStatus, query: FileSearchQuery(rawText: ""),
+              results: [])
+        },
       searchWorkIdentities: [])
     if let graph {
       result.remoteHelperRetryAvailable = graph.remoteHelperRetryTarget(graph.actionContext()) != nil
@@ -366,8 +371,10 @@ final class ForwardedFilesTree {
     result.revealRequest = model?.revealRequest
     result.allowsViewerPaths = false
     result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
-    result.allowsSearch = target?.remoteContext == nil
-      && graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true
+    result.allowsSearch =
+      graph?.files.supports(
+        target?.remoteContext == nil
+          ? ForwardedFilesRuntime.searchMethods : ForwardedFilesRuntime.sshSearchMethods) == true
     if let graph, let root = result.state.rootContext, root.isRemote,
       let resource = graph.terminalRuntimeRegistry.managedSSHResource(for: root.sourcePaneContentID),
       resource.owner == graph.handshake.cursor.identity,
@@ -381,16 +388,22 @@ final class ForwardedFilesTree {
 
   func select(_ id: FileTreeEntryID?) { model?.select(id) }
 
+  private var remoteRoot: FileTreeRootContext? {
+    model?.state.rootContext.flatMap { $0.isRemote ? $0 : nil }
+  }
+
   private var searchIdentity: FileTreePanelSearchIdentity? {
     guard graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
       let root = model?.state.rootContext, !root.isRemote
     else { return nil }
-    return FileTreePanelSearchIdentity(
-      workspaceID: root.workspaceID, workspaceTabID: root.workspaceTabID, rootPath: root.rootPath,
-      sourcePaneContentID: root.sourcePaneContentID, rootGeneration: root.contextGeneration)
+    return root.searchIdentity
   }
 
   func updateSearch(_ query: FileSearchQuery, identity: FileTreePanelSearchIdentity) {
+    if let remoteRoot {
+      if remoteRoot.searchIdentity == identity { store.sshSearch.update(query, identity: identity) }
+      return
+    }
     updateSearch(query, identity: identity, preservingResults: false)
   }
 
@@ -573,6 +586,7 @@ final class ForwardedFilesTree {
         guard let self else { return .unavailable(ForwardedFilesRuntime.unavailable) }
         if target.path == nil || target.path == model?.state.rootContext?.rootPath {
           invalidateSearchResults()
+          if remoteRoot != nil { store.sshSearch.refresh() }
         }
         return store.refresh(target, context: context)
       },

@@ -198,6 +198,10 @@ struct FileTreePanelView: View {
     }
     .onChange(of: state.searchQuery) { _, _ in
       state.reconcileSearchSelection(model: model)
+      // An SSH search follows its folder while it lasts, so it has to hear of its end.
+      if model.isRemote, !state.hasActiveSearch, let identity = model.searchSnapshot?.identity {
+        updateSearchQuery(identity, state.searchQueryRequest(model: model))
+      }
     }
     .task(id: searchReissueToken) {
       guard
@@ -215,7 +219,7 @@ struct FileTreePanelView: View {
   }
 
   private var isShowingSearch: Bool {
-    model.allowsSearch && state.hasActiveSearch && !model.isRemote
+    model.showsSearchField && state.hasActiveSearch
   }
 
   private func moveSearchSelection(_ offset: Int) {
@@ -230,7 +234,8 @@ struct FileTreePanelView: View {
   }
 
   private func dispatchSearchOpen(_ request: ActionRequest) {
-    guard request.id != "file_preview.open" || model.allowsPreview else { return }
+    let isPreview = request.id == "file_preview.open" || request.id == "file_tree.open_preview"
+    guard !isPreview || model.allowsPreview else { return }
     let result = dispatch(request)
     if FileTreePanelSearchActivation.shouldReleaseFocus(after: result) {
       searchBlurRequestToken += 1
@@ -312,7 +317,7 @@ private struct FileTreePanelToolbar: View {
       }
 
       HStack(spacing: 6) {
-        if model.allowsSearch && !model.isRemote {
+        if model.showsSearchField {
           HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
               .font(IbudoTheme.iconFont(size: 10, weight: .medium))
