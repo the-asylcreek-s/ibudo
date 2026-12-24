@@ -77,6 +77,11 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     config.browser.defaultSearchEngine = .google
     config.browser.pullRequestOpenDestination = .embeddedBrowser
     config.terminal.newPanePosition = .afterCurrent
+    config.appearance.sidebarWidth = 480
+    config.browser.terminalLinkDestination = .embeddedBrowser
+    config.files = IbudoConfig.Files(
+      previewWrapLines: true, previewMarkdown: .rendered, showDotfiles: true, showNoise: true)
+    config.git.showAuthorPhotos = false
 
     let template = ConfigurationTemplateWriter.configTemplate(for: config)
 
@@ -104,6 +109,20 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(template.contains("new_tab_position = \"end\""))
     #expect(template.contains("nvim_discovery = true"))
     #expect(template.contains("tmux_discovery = true"))
+    #expect(template.contains("sidebar_width = 480"))
+    #expect(template.contains("terminal_link_destination = \"embedded_browser\""))
+    #expect(
+      template.contains(
+        """
+        [files]
+        preview_wrap_lines = true
+        preview_markdown = "rendered"
+        show_dotfiles = true
+        show_noise = true
+
+        [git]
+        show_author_photos = false
+        """))
   }
 
   @Test

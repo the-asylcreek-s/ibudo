@@ -5,6 +5,8 @@ public enum ConfigurationSettingCategory: String, CaseIterable, Sendable {
   case appearance = "Appearance"
   case terminal = "Terminal"
   case browser = "Browser"
+  case filesAndGit = "Files & Git"
+  case notifications = "Notifications"
   case shortcuts = "Shortcuts"
   case startupAndStorage = "Startup & Storage"
 }
@@ -12,6 +14,8 @@ public enum ConfigurationSettingCategory: String, CaseIterable, Sendable {
 public enum ConfigurationSettingApplyTiming: String, Sendable {
   case live = "Applies immediately"
   case terminalReload = "Reloads supported local terminals"
+  /// The server reads these when a terminal or SSH helper starts; open ones keep the old value.
+  case newTerminals = "Applies to new terminals"
   case restart = "Requires restart"
   case nextLaunch = "Applies on next app launch"
 }
@@ -35,6 +39,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case bottomBarFadedOpacity = "appearance.bottom_bar_faded_opacity"
   case paneTabs = "appearance.pane_tabs"
   case unfocusedSplitDimming = "appearance.unfocused_split_dimming"
+  case sidebarWidth = "appearance.sidebar_width"
   case uiFont = "appearance.ui_font"
   case uiFontStyle = "appearance.ui_font_style"
   case uiFontSize = "appearance.ui_font_size"
@@ -48,8 +53,19 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case lastPaneExit = "terminal.when_last_pane_exits"
   case newPanePosition = "terminal.new_pane_position"
   case newTabPosition = "terminal.new_tab_position"
+  case nvimDiscovery = "terminal.nvim_discovery"
+  case tmuxDiscovery = "terminal.tmux_discovery"
   case searchEngine = "browser.default_search_engine"
   case pullRequestDestination = "browser.pull_request_open_destination"
+  case terminalLinkDestination = "browser.terminal_link_destination"
+  case showDotfiles = "files.show_dotfiles"
+  case showNoise = "files.show_noise"
+  case previewWrapLines = "files.preview_wrap_lines"
+  case previewMarkdown = "files.preview_markdown"
+  case showAuthorPhotos = "git.show_author_photos"
+  case notificationsEnabled = "notifications.macos_enabled"
+  case notificationSound = "notifications.sound_enabled"
+  case dockBadge = "notifications.dock_badge_enabled"
   case leader = "keymap.leader"
   case leaderTimeout = "keymap.leader_timeout_ms"
   case paletteNumberHintDelay = "keymap.palette_number_hint_delay_ms"
@@ -64,12 +80,15 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
       .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .uiFont, .uiFontStyle,
-      .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight:
+      .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight, .sidebarWidth:
       .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit,
-      .newPanePosition, .newTabPosition:
+      .newPanePosition, .newTabPosition, .nvimDiscovery, .tmuxDiscovery:
       .terminal
-    case .searchEngine, .pullRequestDestination: .browser
+    case .searchEngine, .pullRequestDestination, .terminalLinkDestination: .browser
+    case .showDotfiles, .showNoise, .previewWrapLines, .previewMarkdown, .showAuthorPhotos:
+      .filesAndGit
+    case .notificationsEnabled, .notificationSound, .dockBadge: .notifications
     case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts
     case .restoreOnStartup, .githubCacheTTL, .runtimeLogRetention, .downloadsDirectory:
       .startupAndStorage
@@ -107,6 +126,18 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .githubCacheTTL: "GitHub cache lifetime (minutes)"
     case .runtimeLogRetention: "Runtime log retention (days)"
     case .downloadsDirectory: "Downloads folder"
+    case .sidebarWidth: "Sidebar width"
+    case .showDotfiles: "Show dotfiles"
+    case .showNoise: "Show noise"
+    case .previewWrapLines: "Wrap lines"
+    case .previewMarkdown: "Open Markdown as"
+    case .showAuthorPhotos: "Show author photos"
+    case .terminalLinkDestination: "Open terminal links in"
+    case .notificationsEnabled: "Show notifications"
+    case .notificationSound: "Play a sound"
+    case .dockBadge: "Count on the Dock icon"
+    case .nvimDiscovery: "Detect Neovim"
+    case .tmuxDiscovery: "Detect tmux"
     }
   }
 
@@ -152,6 +183,19 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .runtimeLogRetention: "How long runtime logs are retained."
     case .downloadsDirectory:
       "Where downloads from remote file previews are saved."
+    case .sidebarWidth:
+      "Width in points when the app opens. Dragging the edge changes it until you quit."
+    case .showDotfiles: "Start with names that begin with a dot visible."
+    case .showNoise: "Start with build and dependency folders visible."
+    case .previewWrapLines: "Wrap long lines in new previews."
+    case .previewMarkdown: "How Markdown files look when a preview opens."
+    case .showAuthorPhotos: "Show GitHub photos beside commits."
+    case .terminalLinkDestination: "Where web links clicked in a terminal open."
+    case .notificationsEnabled: "Tell you when a pane you can't see needs attention or finishes."
+    case .notificationSound: "Play a sound with each pane notification."
+    case .dockBadge: "Show how many panes need attention or have finished."
+    case .nvimDiscovery: "Find Neovim running in a pane without any setup."
+    case .tmuxDiscovery: "Find tmux running in a pane. Also needed for Neovim inside tmux."
     }
   }
 
@@ -161,11 +205,14 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .downloadsDirectory,
       .uiFont, .uiFontStyle, .uiFontSize, .newPanePosition, .newTabPosition,
       .leader, .leaderTimeout, .paletteNumberHintDelay, .searchEngine, .pullRequestDestination,
-      .lastPaneExit:
+      .lastPaneExit, .sidebarWidth, .terminalLinkDestination, .showDotfiles, .showNoise,
+      .previewWrapLines, .previewMarkdown, .showAuthorPhotos, .notificationsEnabled,
+      .notificationSound, .dockBadge:
       .live
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .monoFont, .monoFontStyle, .monoFontSize,
       .monoFontWeight, .shellIntegration:
       .terminalReload
+    case .nvimDiscovery, .tmuxDiscovery: .newTerminals
     case .restoreOnStartup, .runtimeLogRetention: .nextLaunch
     default: .restart
     }
@@ -220,16 +267,22 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .paneTabs: .choice([IbudoConfig.PaneTabs.classic, .glass].map(\.rawValue))
     case .bottomBarPinnedSidebar:
       .choice(PanelModeID.allCases.map(\.rawValue) + [IbudoConfig.bottomBarPinnedSidebarNone])
-    case .ghosttyReadUserConfig, .shellIntegration: .toggle
+    case .ghosttyReadUserConfig, .shellIntegration, .nvimDiscovery, .tmuxDiscovery, .showDotfiles,
+      .showNoise, .previewWrapLines, .showAuthorPhotos, .notificationsEnabled, .notificationSound,
+      .dockBadge:
+      .toggle
     case .uiFontSize, .monoFontSize, .monoFontWeight, .leaderTimeout, .paletteNumberHintDelay,
-      .githubCacheTTL, .runtimeLogRetention:
+      .githubCacheTTL, .runtimeLogRetention, .sidebarWidth:
       .number
     case .lastPaneExit:
       .choice([TerminalLastPaneExitPolicy.newTerminal, .closeWorkspaceTab].map(\.rawValue))
     case .newPanePosition, .newTabPosition:
       .choice([NewItemPosition.end, .afterCurrent].map(\.rawValue))
     case .searchEngine: .choice(BrowserSearchEngine.allCases.map(\.rawValue))
-    case .pullRequestDestination: .choice(GitHubPullRequestOpenDestination.allCases.map(\.rawValue))
+    case .pullRequestDestination, .terminalLinkDestination:
+      .choice(WebLinkDestination.allCases.map(\.rawValue))
+    case .previewMarkdown:
+      .choice([IbudoConfig.MarkdownPreview.source, .rendered].map(\.rawValue))
     case .restoreOnStartup:
       .choice([IbudoConfig.RestoreOnStartup.lastSession, .empty].map(\.rawValue))
     case .downloadsDirectory: .folder
@@ -270,6 +323,18 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .githubCacheTTL: String(config.storage.githubCacheTTLMinutes)
     case .runtimeLogRetention: String(config.storage.runtimeLogRetentionDays)
     case .downloadsDirectory: config.downloads.directory ?? ""
+    case .sidebarWidth: String(config.appearance.sidebarWidth)
+    case .showDotfiles: String(config.files.showDotfiles)
+    case .showNoise: String(config.files.showNoise)
+    case .previewWrapLines: String(config.files.previewWrapLines)
+    case .previewMarkdown: config.files.previewMarkdown.rawValue
+    case .showAuthorPhotos: String(config.git.showAuthorPhotos)
+    case .terminalLinkDestination: config.browser.terminalLinkDestination.rawValue
+    case .notificationsEnabled: String(config.notifications.macosEnabled)
+    case .notificationSound: String(config.notifications.soundEnabled)
+    case .dockBadge: String(config.notifications.dockBadgeEnabled)
+    case .nvimDiscovery: String(config.terminal.nvimDiscovery)
+    case .tmuxDiscovery: String(config.terminal.tmuxDiscovery)
     }
   }
 

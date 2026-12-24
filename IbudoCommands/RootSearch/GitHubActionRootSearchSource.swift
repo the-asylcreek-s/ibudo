@@ -108,10 +108,10 @@ public struct GitHubActionRootSearchSource: Sendable {
     return [
       action(
         "Open in Browser Pane", "github.open_pull_request",
-        extra: ["destination": .string(GitHubPullRequestOpenDestination.embeddedBrowser.rawValue)]),
+        extra: ["destination": .string(WebLinkDestination.embeddedBrowser.rawValue)]),
       action(
         "Open in Default Browser", "github.open_pull_request",
-        extra: ["destination": .string(GitHubPullRequestOpenDestination.systemBrowser.rawValue)]),
+        extra: ["destination": .string(WebLinkDestination.systemBrowser.rawValue)]),
       action("Checkout", "github.checkout_pull_request"),
       action("Close Pull Request", "github.close_pull_request"),
       action("Merge…", "github.open_merge_pull_request_modal"),

@@ -6,7 +6,7 @@ public struct GitHubActionHandlers: Sendable {
     @MainActor @Sendable (String, ActionContextSnapshot) -> GitActionResult
   public typealias OpenPullRequest =
     @MainActor @Sendable (
-      String, GitHubPullRequestOpenDestination?, ActionContextSnapshot
+      String, WebLinkDestination?, ActionContextSnapshot
     ) -> GitActionResult
   public typealias AsyncPresentation =
     @MainActor @Sendable (String, ActionContextSnapshot) async -> GitActionResult
@@ -180,10 +180,10 @@ public struct GitHubActionHandlers: Sendable {
       guard let targetID = stringPayload("target_id", request) else {
         return .unavailable(missingTarget())
       }
-      let destination: GitHubPullRequestOpenDestination?
+      let destination: WebLinkDestination?
       if let payload = request.payload["destination"] {
         guard case .string(let value) = payload,
-          let parsed = GitHubPullRequestOpenDestination(rawValue: value)
+          let parsed = WebLinkDestination(rawValue: value)
         else {
           return .unavailable(invalidDestination())
         }

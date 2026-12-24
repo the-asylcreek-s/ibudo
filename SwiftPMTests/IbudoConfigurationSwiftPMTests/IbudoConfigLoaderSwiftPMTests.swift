@@ -210,6 +210,63 @@ struct IbudoConfigLoaderSwiftPMTests {
   }
 
   @Test
+  func loadsGuiDefaultKeys() throws {
+    let url = try writeConfig(
+      """
+      [appearance]
+      sidebar_width = 1200
+
+      [browser]
+      terminal_link_destination = "embedded_browser"
+
+      [files]
+      preview_wrap_lines = true
+      preview_markdown = "rendered"
+      show_dotfiles = true
+      show_noise = true
+
+      [git]
+      show_author_photos = false
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.unknownKeys.isEmpty)
+    #expect(result.config.appearance.sidebarWidth == 1200)
+    #expect(result.config.browser.terminalLinkDestination == .embeddedBrowser)
+    #expect(
+      result.config.files
+        == IbudoConfig.Files(
+          previewWrapLines: true, previewMarkdown: .rendered, showDotfiles: true, showNoise: true))
+    #expect(result.config.git.showAuthorPhotos == false)
+  }
+
+  @Test
+  func reportsUnknownKeysInFileOrderButNotLegacyAliases() throws {
+    let url = try writeConfig(
+      """
+      future_flag = true
+
+      [terminal.profile.global]
+      font_family = "Maple Mono"
+      font_size = 13
+
+      [files]
+      noise = ["target"]
+      show_noise = true
+
+      [appearance]
+      unknown = 1
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.unknownKeys == ["future_flag", "files.noise", "appearance.unknown"])
+  }
+
+  @Test
   func loadsPaletteNumberHintDelay() throws {
     let url = try writeConfig(
       """
@@ -399,6 +456,39 @@ private let invalidConfigCases = [
       """,
     expectedDomain: .config,
     expectedLocation: "appearance.unfocused_split_dimming",
+    expectedSeverity: nil,
+    preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "sidebar width below its range",
+    source: """
+      [appearance]
+      sidebar_width = 319
+      """,
+    expectedDomain: .config,
+    expectedLocation: "appearance.sidebar_width",
+    expectedSeverity: nil,
+    preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "non-boolean files toggle",
+    source: """
+      [files]
+      show_dotfiles = "yes"
+      """,
+    expectedDomain: .config,
+    expectedLocation: "files.show_dotfiles",
+    expectedSeverity: nil,
+    preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "unknown Markdown preview mode",
+    source: """
+      [files]
+      preview_markdown = "html"
+      """,
+    expectedDomain: .config,
+    expectedLocation: "files.preview_markdown",
     expectedSeverity: nil,
     preservesSource: true
   ),

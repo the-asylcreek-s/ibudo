@@ -4,6 +4,7 @@ import IbudoCore
 public struct ConfigurationBootstrapResult: Equatable, Sendable {
   public let config: IbudoConfig
   public let configSourcePresence: ConfigurationSourcePresence
+  public let unknownKeys: [String]
   public let keymap: IbudoKeymap
   public let paths: ConfigurationPaths
   public let createdFiles: Set<ConfigurationTemplateFile>
@@ -14,6 +15,7 @@ public struct ConfigurationBootstrapResult: Equatable, Sendable {
   public init(
     config: IbudoConfig,
     configSourcePresence: ConfigurationSourcePresence = .init(),
+    unknownKeys: [String] = [],
     keymap: IbudoKeymap,
     paths: ConfigurationPaths,
     createdFiles: Set<ConfigurationTemplateFile>,
@@ -23,6 +25,7 @@ public struct ConfigurationBootstrapResult: Equatable, Sendable {
   ) {
     self.config = config
     self.configSourcePresence = configSourcePresence
+    self.unknownKeys = unknownKeys
     self.keymap = keymap
     self.paths = paths
     self.createdFiles = createdFiles
@@ -33,9 +36,9 @@ public struct ConfigurationBootstrapResult: Equatable, Sendable {
 
   public func replacingDiagnostics(_ diagnostics: [ConfigurationDiagnostic]) -> Self {
     Self(
-      config: config, configSourcePresence: configSourcePresence, keymap: keymap, paths: paths,
-      createdFiles: createdFiles, configState: configState, keymapState: keymapState,
-      diagnostics: diagnostics)
+      config: config, configSourcePresence: configSourcePresence, unknownKeys: unknownKeys,
+      keymap: keymap, paths: paths, createdFiles: createdFiles, configState: configState,
+      keymapState: keymapState, diagnostics: diagnostics)
   }
 }
 
@@ -81,6 +84,7 @@ public struct ConfigurationBootstrapper {
     return ConfigurationBootstrapResult(
       config: configResult.config,
       configSourcePresence: configResult.sourcePresence,
+      unknownKeys: configResult.unknownKeys,
       keymap: keymapResult.keymap,
       paths: paths,
       createdFiles: templateResult.createdFiles,
@@ -107,6 +111,12 @@ public struct ConfigurationBootstrapper {
       configSourcePresence: reloadValue(
         current: configResult.sourcePresence,
         previous: previousValid.configSourcePresence,
+        state: configResult.state,
+        diagnostics: configResult.diagnostics
+      ),
+      unknownKeys: reloadValue(
+        current: configResult.unknownKeys,
+        previous: previousValid.unknownKeys,
         state: configResult.state,
         diagnostics: configResult.diagnostics
       ),

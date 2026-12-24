@@ -11,6 +11,8 @@ public struct IbudoConfig: Equatable, Sendable {
   public var storage: Storage
   public var notifications: Notifications
   public var downloads: Downloads
+  public var files: Files
+  public var git: Git
 
   public init(
     appearance: Appearance,
@@ -21,9 +23,13 @@ public struct IbudoConfig: Equatable, Sendable {
     session: Session,
     storage: Storage,
     notifications: Notifications,
-    downloads: Downloads = Downloads()
+    downloads: Downloads = Downloads(),
+    files: Files = Files(),
+    git: Git = Git()
   ) {
     self.downloads = downloads
+    self.files = files
+    self.git = git
     self.appearance = appearance
     self.browser = browser
     self.ghostty = ghostty
@@ -67,6 +73,8 @@ public struct IbudoConfig: Equatable, Sendable {
     public var paneTabs: PaneTabs = .glass
     /// How much splits without focus fade; 0 is off.
     public var unfocusedSplitDimming: Double = 0.6
+    /// In points.
+    public var sidebarWidth: Int = 400
     public var uiFont: String?
     /// A face name of `uiFont` (or of the system font), like "Light".
     public var uiFontStyle: String?
@@ -127,10 +135,13 @@ public struct IbudoConfig: Equatable, Sendable {
   public static let bottomBarFadedOpacityRange: ClosedRange<Double> = 0...0.4
   /// Above this the text of an unfocused split is too faint to follow.
   public static let unfocusedSplitDimmingRange: ClosedRange<Double> = 0...0.8
+  public static let sidebarWidthRange: ClosedRange<Int> = 320...1200
 
   public struct Browser: Equatable, Sendable {
     public var defaultSearchEngine: BrowserSearchEngine
-    public var pullRequestOpenDestination: GitHubPullRequestOpenDestination
+    public var pullRequestOpenDestination: WebLinkDestination
+    /// For web links clicked in a terminal.
+    public var terminalLinkDestination: WebLinkDestination = .systemBrowser
   }
 
   public struct Ghostty: Equatable, Sendable {
@@ -187,6 +198,35 @@ public struct IbudoConfig: Equatable, Sendable {
       guard directory == "~" || directory.hasPrefix("~/") else { return directory }
       return NSString(string: directory).expandingTildeInPath
     }
+  }
+
+  public enum MarkdownPreview: String, Sendable {
+    case source
+    case rendered
+  }
+
+  public struct Files: Equatable, Sendable {
+    public var previewWrapLines: Bool
+    public var previewMarkdown: MarkdownPreview
+    public var showDotfiles: Bool
+    /// Build and dependency folders.
+    public var showNoise: Bool
+
+    public init(
+      previewWrapLines: Bool = false, previewMarkdown: MarkdownPreview = .source,
+      showDotfiles: Bool = false, showNoise: Bool = false
+    ) {
+      self.previewWrapLines = previewWrapLines
+      self.previewMarkdown = previewMarkdown
+      self.showDotfiles = showDotfiles
+      self.showNoise = showNoise
+    }
+  }
+
+  public struct Git: Equatable, Sendable {
+    public var showAuthorPhotos: Bool
+
+    public init(showAuthorPhotos: Bool = true) { self.showAuthorPhotos = showAuthorPhotos }
   }
 
   public struct Notifications: Equatable, Sendable {

@@ -11,8 +11,8 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
   private let navigation: SettingsNavigationModel
   private var insetConstraints: [(NSLayoutConstraint, CGFloat)] = []
   private let symbols = [
-    "paintbrush", "terminal", "globe", "keyboard", "externaldrive", "server.rack",
-    "doc.text.magnifyingglass",
+    "paintbrush", "terminal", "globe", "folder", "bell", "keyboard", "externaldrive",
+    "server.rack", "doc.text.magnifyingglass",
   ]
 
   init(navigation: SettingsNavigationModel) {
