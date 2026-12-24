@@ -2,17 +2,20 @@ import AppKit
 import Bonsplit
 import IbudoCore
 
-/// `appearance.pane_tabs`, read by every workspace tab surface when it applies its theme.
+/// `appearance.pane_tabs` and `appearance.unfocused_split_dimming`, read by every workspace tab
+/// surface when it applies its theme.
 @MainActor
 public final class PaneTabsPreference {
   public static let shared = PaneTabsPreference()
   public private(set) var isGlass = true
+  public private(set) var unfocusedDimming = 0.6
 
   private init() {}
 
-  public func apply(glass: Bool) {
-    guard isGlass != glass else { return }
+  public func apply(glass: Bool, unfocusedDimming: Double) {
+    guard isGlass != glass || self.unfocusedDimming != unfocusedDimming else { return }
     isGlass = glass
+    self.unfocusedDimming = unfocusedDimming
     AppAppearanceState.refreshNativeAppearance()
   }
 
@@ -40,15 +43,17 @@ extension BonsplitWorkspaceTabSurface {
     var appearance = controller.configuration.appearance
     appearance.chromeColors = Self.chromeColors()
     appearance.tabStyle = PaneTabsPreference.shared.tabStyle
+    appearance.unfocusedPaneDimming = PaneTabsPreference.shared.unfocusedDimming
     Self.applyFonts(to: &appearance)
     controller.configuration.appearance = appearance
   }
 
-  /// The tab title font follows the interface font and size. Icons and their slots scale with it.
+  /// The tab title font follows the interface font, style and size. Icons and their slots scale with it.
   @MainActor
   private static func applyFonts(to appearance: inout BonsplitConfiguration.Appearance) {
     let fonts = FontState.shared.fonts
     appearance.tabTitleFontName = if case .named(let name) = fonts.ui { name } else { nil }
+    appearance.tabTitleFontStyle = fonts.uiStyle
     appearance.tabTitleFontSize = fonts.scaledUI(11)
     appearance.iconScale = fonts.uiScale
   }
@@ -66,6 +71,7 @@ extension BonsplitWorkspaceTabSurface {
     )
     applyFonts(to: &appearance)
     appearance.showSplitButtons = false
+    appearance.unfocusedPaneDimming = PaneTabsPreference.shared.unfocusedDimming
     appearance.tabStyle = PaneTabsPreference.shared.tabStyle
     // The top-left pane's tab bar shares the titlebar row with the window controls.
     appearance.tabBarLeadingInset = AppChromeStyle.windowControlsReservedWidth

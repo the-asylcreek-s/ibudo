@@ -82,9 +82,10 @@ final class IbudoFontTokenTests: XCTestCase {
     let appearance = { surface.controller.configuration.appearance }
     XCTAssertNil(appearance().tabTitleFontName)
 
-    apply(FontPreferences(uiFamily: "Menlo", uiSize: 20))
+    apply(FontPreferences(uiFamily: "Menlo", uiStyle: "Italic", uiSize: 20))
 
     XCTAssertEqual(appearance().tabTitleFontName, "Menlo")
+    XCTAssertEqual(appearance().tabTitleFontStyle, "Italic")
     XCTAssertEqual(appearance().tabTitleFontSize, 11 * 20 / 13, accuracy: 0.01)
     XCTAssertEqual(appearance().iconScale, 20 / 13, accuracy: 0.01)
 

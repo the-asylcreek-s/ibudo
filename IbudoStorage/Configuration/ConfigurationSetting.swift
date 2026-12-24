@@ -34,6 +34,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case bottomBarPinnedSidebar = "appearance.bottom_bar_pinned_sidebar"
   case bottomBarFadedOpacity = "appearance.bottom_bar_faded_opacity"
   case paneTabs = "appearance.pane_tabs"
+  case unfocusedSplitDimming = "appearance.unfocused_split_dimming"
   case uiFont = "appearance.ui_font"
   case uiFontStyle = "appearance.ui_font_style"
   case uiFontSize = "appearance.ui_font_size"
@@ -62,7 +63,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   public var category: ConfigurationSettingCategory {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
-      .bottomBarFadedOpacity, .paneTabs, .uiFont, .uiFontStyle,
+      .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .uiFont, .uiFontStyle,
       .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight:
       .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit,
@@ -83,6 +84,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .bottomBarPinnedSidebar: "Pinned sidebar"
     case .bottomBarFadedOpacity: "Faded bar opacity"
     case .paneTabs: "Pane tabs"
+    case .unfocusedSplitDimming: "Dim unfocused splits"
     case .ghosttyConfigPath: "Ghostty config path"
     case .ghosttyReadUserConfig: "Read Ghostty user config"
     case .uiFont: "Interface font"
@@ -119,6 +121,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       "How visible the floating bar's side groups stay while the pointer is away. 0 hides them."
     case .paneTabs:
       "Classic underlines the selected tab. Glass fits the tabs to the pane header and marks the focused pane's tab with glass."
+    case .unfocusedSplitDimming:
+      "How much every split except the focused one fades. 0 turns dimming off."
     case .ghosttyConfigPath: "The user-authored Ghostty configuration file."
     case .ghosttyReadUserConfig: "Inherit terminal appearance from Ghostty configuration."
     case .uiFont: "Font for the app interface. Unset uses the system font."
@@ -154,7 +158,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   public var applyTiming: ConfigurationSettingApplyTiming {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
-      .bottomBarFadedOpacity, .paneTabs, .downloadsDirectory,
+      .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .downloadsDirectory,
       .uiFont, .uiFontStyle, .uiFontSize, .newPanePosition, .newTabPosition,
       .leader, .leaderTimeout, .paletteNumberHintDelay, .searchEngine, .pullRequestDestination,
       .lastPaneExit:
@@ -209,6 +213,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .backgroundOpacity: .opacity(0...1)
     case .bottomBarFadedOpacity: .opacity(IbudoConfig.bottomBarFadedOpacityRange)
+    case .unfocusedSplitDimming: .opacity(IbudoConfig.unfocusedSplitDimmingRange)
     case .backgroundGlass:
       .choice([IbudoConfig.BackgroundGlass.off, .regular, .clear].map(\.rawValue))
     case .bottomBar: .choice([IbudoConfig.BottomBar.docked, .floating].map(\.rawValue))
@@ -239,6 +244,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundGlass: config.appearance.backgroundGlass.rawValue
     case .bottomBar: config.appearance.bottomBar.rawValue
     case .paneTabs: config.appearance.paneTabs.rawValue
+    case .unfocusedSplitDimming: String(config.appearance.unfocusedSplitDimming)
     case .bottomBarPinnedSidebar:
       config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone
     case .bottomBarFadedOpacity: String(config.appearance.bottomBarFadedOpacity)

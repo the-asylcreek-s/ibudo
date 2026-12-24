@@ -70,6 +70,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     config.appearance.backgroundOpacity = 0.42
     config.appearance.backgroundGlass = .clear
     config.appearance.bottomBarFadedOpacity = 0.1
+    config.appearance.unfocusedSplitDimming = 0.3
     config.keymap.leader = Shortcut("ctrl-space")
     config.keymap.leaderTimeoutMilliseconds = 750
     config.keymap.paletteNumberHintDelayMilliseconds = 120
@@ -84,6 +85,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(template.contains("background_opacity = 0.42"))
     #expect(template.contains("background_glass = \"clear\""))
     #expect(template.contains("bottom_bar_faded_opacity = 0.1"))
+    #expect(template.contains("unfocused_split_dimming = 0.3"))
     #expect(template.contains("leader = \"ctrl-space\""))
     #expect(template.contains("leader_timeout_ms = 750"))
     #expect(template.contains("palette_number_hint_delay_ms = 120"))

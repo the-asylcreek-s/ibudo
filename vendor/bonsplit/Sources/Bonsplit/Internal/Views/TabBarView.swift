@@ -21,18 +21,12 @@ enum TabBarStyling {
     return 0
   }
 
-  /// Whether a grouped (glass) bar sits flush with its content: the layout is one pane holding
-  /// one tab. Classic bars never blend. Reads the real root, so a zoomed pane inside a split keeps
-  /// its normal bar.
-  static func blendsWithContent(
-    appearance: BonsplitConfiguration.Appearance, rootNode: SplitNode
-  ) -> Bool {
-    guard appearance.soloPaneBlendsWithContent, appearance.tabStyle == .grouped,
-      case .pane(let pane) = rootNode
-    else {
-      return false
-    }
-    return pane.tabs.count == 1
+  /// Whether the pane sits above or below another one. Only those bars need a line under them; a
+  /// full-height pane is already separated by the dividers beside it.
+  static func isStacked(_ paneID: PaneID, in node: SplitNode) -> Bool {
+    guard case .split(let split) = node else { return false }
+    if split.orientation == .vertical { return true }
+    return isStacked(paneID, in: split.first.findPane(paneID) != nil ? split.first : split.second)
   }
 
   static func separatorSegments(
@@ -104,9 +98,14 @@ struct TabBarView: View {
 
   private var isGrouped: Bool { appearance.tabStyle == .grouped }
 
-  /// One pane with one tab: the bar blends with the content (see `TabBarStyling`).
+  /// This pane's only tab: drawn without a pill.
   private var isSolo: Bool {
-    TabBarStyling.blendsWithContent(appearance: appearance, rootNode: splitViewController.rootNode)
+    isGrouped && appearance.soloPaneBlendsWithContent && pane.tabs.count == 1
+  }
+
+  private var showsBottomLine: Bool {
+    splitViewController.zoomedPaneId == nil
+      && TabBarStyling.isStacked(pane.id, in: splitViewController.rootNode)
   }
 
   private var tabRowHeight: CGFloat {
@@ -217,7 +216,7 @@ struct TabBarView: View {
             HStack(spacing: appearance.scaled(TabBarMetrics.tabSpacing)) {
               if isSolo { emptySpaceZone(dropIndex: 0).frame(maxWidth: .infinity) }
               ForEach(Array(pane.tabs.enumerated()), id: \.element.id) { index, tab in
-                tabItem(for: tab, at: index, width: tabWidth)
+                tabItem(for: tab, at: index, width: tabWidth, rowWidth: rowWidth)
                   .id(tab.id)
               }
 
@@ -229,7 +228,7 @@ struct TabBarView: View {
               }
             }
             .overlay(alignment: .trailing) {
-              if isGrouped && !isSolo && splitViewController.draggingTab != nil {
+              if isGrouped && splitViewController.draggingTab != nil {
                 groupedEndDropTarget
               }
             }
@@ -354,7 +353,9 @@ struct TabBarView: View {
   // MARK: - Tab Item
 
   @ViewBuilder
-  private func tabItem(for tab: TabItem, at index: Int, width: CGFloat?) -> some View {
+  private func tabItem(for tab: TabItem, at index: Int, width: CGFloat?, rowWidth: CGFloat)
+    -> some View
+  {
     let showsZoomIndicator =
       splitViewController.zoomedPaneId == pane.id && pane.selectedTabId == tab.id
     TabItemView(
@@ -409,7 +410,7 @@ struct TabBarView: View {
       badgePopover: { controller.leadingBadgePopover?(TabID(id: tab.id)) },
       width: width,
       isPaneFocused: isFocused,
-      isFlush: isSolo,
+      flushMaxWidth: isSolo ? rowWidth : nil,
       selectionNamespace: selectionNamespace
     )
     .offset(x: partingOffset(at: index, width: width))
@@ -713,6 +714,10 @@ struct TabBarView: View {
             }
           }
           .frame(height: 1)
+        } else if showsBottomLine {
+          Rectangle()
+            .fill(TabBarColors.separator(for: appearance))
+            .frame(height: 1)
         }
       }
   }

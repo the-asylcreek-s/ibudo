@@ -20,10 +20,13 @@ enum TabBarMetrics {
     static let groupedTabHeight: CGFloat = 22
     static let groupPadding: CGFloat = 2
     static let groupInset: CGFloat = 6
-    /// Leaves about 88pt of title beside the icon.
-    static let groupedTabMinWidth: CGFloat = 120
+    /// Keeps the icon and badge clear of the capsule's curved ends.
+    static let groupedTabHorizontalPadding: CGFloat = 14
+    /// Leaves about 84pt of title beside the icon.
+    static let groupedTabMinWidth: CGFloat = 132
     /// Narrowest a grouped tab's badge gets: its dot and a few characters.
     static let groupedBadgeMinWidth: CGFloat = 48
+    static let groupedBadgeMaxWidth: CGFloat = 160
     /// Trailing strip of the last grouped tab that drops a dragged tab at the end of the row.
     static let groupEndDropWidth: CGFloat = 24
 
@@ -31,6 +34,8 @@ enum TabBarMetrics {
 
     static let iconSize: CGFloat = 14
     static let titleFontSize: CGFloat = 11
+    /// Badge text size relative to the tab title.
+    static let badgeFontRatio: CGFloat = 10.0 / 11
     static let closeButtonSize: CGFloat = 16
     static let closeIconSize: CGFloat = 9
     static let dirtyIndicatorSize: CGFloat = 8

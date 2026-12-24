@@ -196,6 +196,20 @@ struct IbudoConfigLoaderSwiftPMTests {
   }
 
   @Test
+  func loadsUnfocusedSplitDimming() throws {
+    let url = try writeConfig(
+      """
+      [appearance]
+      unfocused_split_dimming = 0
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.config.appearance.unfocusedSplitDimming == 0)
+  }
+
+  @Test
   func loadsPaletteNumberHintDelay() throws {
     let url = try writeConfig(
       """
@@ -374,6 +388,17 @@ private let invalidConfigCases = [
       """,
     expectedDomain: .config,
     expectedLocation: "appearance.bottom_bar_faded_opacity",
+    expectedSeverity: nil,
+    preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "unfocused split dimming above its range",
+    source: """
+      [appearance]
+      unfocused_split_dimming = 0.9
+      """,
+    expectedDomain: .config,
+    expectedLocation: "appearance.unfocused_split_dimming",
     expectedSeverity: nil,
     preservesSource: true
   ),

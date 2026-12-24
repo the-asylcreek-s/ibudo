@@ -65,6 +65,8 @@ public struct IbudoConfig: Equatable, Sendable {
     /// How visible the floating bar's side groups stay while the pointer is away from them.
     public var bottomBarFadedOpacity: Double = 0.2
     public var paneTabs: PaneTabs = .glass
+    /// How much splits without focus fade; 0 is off.
+    public var unfocusedSplitDimming: Double = 0.6
     public var uiFont: String?
     /// A face name of `uiFont` (or of the system font), like "Light".
     public var uiFontStyle: String?
@@ -123,6 +125,8 @@ public struct IbudoConfig: Equatable, Sendable {
   public static let bottomBarPinnedSidebarNone = "none"
   /// Above this the faded groups read as a second, dimmed bar rather than faded chrome.
   public static let bottomBarFadedOpacityRange: ClosedRange<Double> = 0...0.4
+  /// Above this the text of an unfocused split is too faint to follow.
+  public static let unfocusedSplitDimmingRange: ClosedRange<Double> = 0...0.8
 
   public struct Browser: Equatable, Sendable {
     public var defaultSearchEngine: BrowserSearchEngine

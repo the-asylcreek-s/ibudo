@@ -110,6 +110,25 @@ final class IbudoThemeStoreTests: XCTestCase {
     XCTAssertEqual(colors().highlightHex, IbudoTheme.accentHex)
   }
 
+  func testLiveBonsplitSurfaceFollowsPaneTabsPreference() {
+    let preference = PaneTabsPreference.shared
+    let original = (preference.isGlass, preference.unfocusedDimming)
+    defer { preference.apply(glass: original.0, unfocusedDimming: original.1) }
+    let surface = BonsplitWorkspaceTabSurface(
+      workspaceTabID: "tab-1",
+      layoutState: WorkspaceTabLayoutState.initial(
+        slotID: "slot-1", paneContentID: "pane-1", now: Date(timeIntervalSince1970: 1)),
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-1", displayIndex: 1, kind: .terminal, fallbackTitle: "Terminal 1")
+      ],
+      applySnapshot: { _ in .applied("tab-1") })
+
+    preference.apply(glass: original.0, unfocusedDimming: 0.3)
+
+    XCTAssertEqual(surface.controller.configuration.appearance.unfocusedPaneDimming, 0.3)
+  }
+
   func testThemeTintedControlsAreRefreshedOnThemeChange() {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],

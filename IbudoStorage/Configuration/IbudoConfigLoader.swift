@@ -140,6 +140,11 @@ public struct IbudoConfigLoader {
       config.appearance.paneTabs = try enumValue(
         value, key: "appearance.pane_tabs", type: IbudoConfig.PaneTabs.self)
     },
+    "appearance.unfocused_split_dimming": { value, config in
+      config.appearance.unfocusedSplitDimming = try double(
+        value, key: "appearance.unfocused_split_dimming",
+        range: IbudoConfig.unfocusedSplitDimmingRange)
+    },
     "appearance.bottom_bar_pinned_sidebar": { value, config in
       let raw = try nonEmptyString(value, key: "appearance.bottom_bar_pinned_sidebar")
       config.appearance.bottomBarPinnedSidebar =

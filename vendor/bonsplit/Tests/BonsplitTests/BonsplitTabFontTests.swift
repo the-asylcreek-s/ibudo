@@ -23,6 +23,17 @@ final class BonsplitTabFontTests: XCTestCase {
         XCTAssertEqual(appearance.tabNSFont(size: 11).familyName, "Menlo")
     }
 
+    func testItalicFaceAppliesToEveryWeight() {
+        var appearance = BonsplitConfiguration.Appearance(tabTitleFontName: "Menlo")
+        appearance.tabTitleFontStyle = "Italic"
+
+        for weight in [NSFont.Weight.regular, .semibold] {
+            let traits = appearance.tabNSFont(size: 11, weight: weight).fontDescriptor.symbolicTraits
+            XCTAssertTrue(traits.contains(.italic))
+            XCTAssertEqual(traits.contains(.bold), weight == .semibold)
+        }
+    }
+
     func testTabBarMetricsAreUnchangedAtScaleOneAndFollowIconScale() {
         var appearance = BonsplitConfiguration.Appearance()
         XCTAssertEqual(appearance.scaled(TabBarMetrics.tabHeight), 30)
