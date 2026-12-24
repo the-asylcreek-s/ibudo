@@ -41,8 +41,8 @@ struct SettingsNamesRow: View {
             edit { $0.filter { $0 != name } }
             adding = true
           }
-            // The flow aligns tops; this centres a chip on the taller text field.
-            .padding(.vertical, 2)
+          // The flow aligns tops; this centres a chip on the taller text field.
+          .padding(.vertical, 2)
         }
         TextField(setting.label, text: typedName, prompt: Text("Add name"))
           .labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.leading)
