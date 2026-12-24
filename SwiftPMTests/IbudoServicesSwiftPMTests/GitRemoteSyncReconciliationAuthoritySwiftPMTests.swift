@@ -5,6 +5,24 @@ import Testing
 
 @Suite("GitRemoteSyncReconciliationAuthoritySwiftPMTests")
 struct GitRemoteSyncReconciliationAuthoritySwiftPMTests {
+  /// Reported, unlike a repository that merely changed: nothing else would tell the user.
+  @Test(arguments: [1, 2])
+  func unreadableRepositoryFailsThePushWithoutSendingIt(acquisition: Int) async throws {
+    let fixture = try RemoteSyncServiceFixture()
+    await fixture.authorities.failAcquisition(acquisition)
+    await fixture.runner.setResults([remote("1111111111111111111111111111111111111111")])
+
+    let result = await fixture.service.execute(
+      action: .push, capturedAuthority: fixture.authority,
+      operationID: GitOperationID("unreadable"), requestID: GitRequestID("unreadable"))
+
+    #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticCode == "git_remote_sync_repository_unreadable")
+    // A refresh that fails for the same reason would replace the message.
+    #expect(result.localRefreshEffect == nil)
+    #expect(await !fixture.runner.requests.contains { $0.arguments.contains("push") })
+  }
+
   @Test(arguments: ["protected branch", "pre-receive hook declined"])
   func exactRejectionIsNotAppliedWithoutReadback(_ stderr: String) async throws {
     let fixture = try RemoteSyncServiceFixture()

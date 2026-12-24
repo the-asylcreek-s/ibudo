@@ -183,6 +183,7 @@ extension CommandPaletteController {
     searchState.task = Task { @MainActor [weak self] in
       guard !Task.isCancelled, self?.searchState.workspaceIsCurrent == true else { return }
       var asyncPublished = false
+      var latest = ready
       await searchRowsAsync(query, trigger) { [weak self] sections, phase in
         guard let self else { return false }
         guard !Task.isCancelled, isOpen, searchState.generation == generation,
@@ -194,6 +195,7 @@ extension CommandPaletteController {
           return false
         }
         asyncPublished = true
+        latest = sections
         publishSearchSections(
           sections, preservingSelection: true, pending: !query.normalized.isEmpty)
         searchState.trace(trigger, phase, "published", flatRows.count, searchMilliseconds(start))
@@ -211,7 +213,9 @@ extension CommandPaletteController {
       } else if !query.normalized.isEmpty, flatRows.isEmpty,
         results.sections.allSatisfy({ $0.note == nil })
       {
-        publishSearchSections([], preservingSelection: true)
+        // A source's own reason for being empty outlives the search; the rest falls back to the scope's.
+        publishSearchSections(
+          latest.filter { $0.emptyMessage != nil }, preservingSelection: true)
       } else {
         syncRenderModel()
       }

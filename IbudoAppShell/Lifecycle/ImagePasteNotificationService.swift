@@ -57,7 +57,34 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   private var responseHandler: ((ImagePasteNotificationResponse) -> Void)?
   private var pendingResponses: [ImagePasteNotificationResponse] = []
 
-  public init(client: ImagePasteNotificationClient) { self.client = client }
+  /// Tells the user about a failure when no banner can.
+  let presentAlert: @MainActor (_ title: String, _ message: String) -> Void
+
+  public init(
+    client: ImagePasteNotificationClient,
+    presentAlert: @escaping @MainActor (_ title: String, _ message: String) -> Void = { title, message in
+      let alert = NSAlert()
+      alert.messageText = title
+      alert.informativeText = message
+      alert.alertStyle = .warning
+      alert.addButton(withTitle: "OK")
+      alert.runModal()
+    }
+  ) {
+    self.client = client
+    self.presentAlert = presentAlert
+  }
+
+  /// For notices that also cover successes: only a failure is worth an alert when banners are off.
+  func alertIfBannersAreOff(title: String, message: String) async {
+    guard !(await canShowBanner()) else { return }
+    presentAlert(title, message)
+  }
+
+  private func canShowBanner() async -> Bool {
+    guard [.authorized, .provisional].contains(await client.authorization()) else { return false }
+    return await client.canPresentBanner()
+  }
 
   public func install() {
     UNUserNotificationCenter.current().delegate = self
@@ -115,14 +142,12 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     }
   }
 
-  public func notify(eventID: String, failed: Bool, uploaded: Bool, fileCount: Int? = nil) async {
+  public func notify(
+    eventID: String, failed: Bool, uploaded: Bool, fileCount: Int? = nil,
+    alertsIfBannersAreOff: Bool = true
+  ) async {
     preparePermission(eventID: eventID)
     _ = await permission?.value
-    let authorization = await client.authorization()
-    guard [.authorized, .provisional].contains(authorization) else {
-      recordOutcome("notification_denied", eventID)
-      return
-    }
     let content = UNMutableNotificationContent()
     let noun = fileCount.map { $0 == 1 ? "File" : "Files" } ?? "Image"
     content.title = failed ? "\(noun) paste failed" : "\(noun) pasted"
@@ -134,6 +159,11 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
         : "\(noun) could not be pasted. Open Activity for details.")
       : "\(noun) paths were pasted into their terminal."
     content.userInfo = ["image_paste_event_id": eventID, "image_paste_failed": failed]
+    if failed, alertsIfBannersAreOff { await alertIfBannersAreOff(title: content.title, message: content.body) }
+    guard [.authorized, .provisional].contains(await client.authorization()) else {
+      recordOutcome("notification_denied", eventID)
+      return
+    }
     do {
       try await client.add(UNNotificationRequest(identifier: "image-paste-\(eventID)", content: content, trigger: nil))
       recordOutcome("notification_sent", eventID)
@@ -216,12 +246,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
         fallback(message)
         return
       }
-      let alert = NSAlert()
-      alert.messageText = title
-      alert.informativeText = message
-      alert.alertStyle = .warning
-      alert.addButton(withTitle: "OK")
-      alert.runModal()
+      presentAlert(title, message)
     }
     guard canPresentBanner, [.authorized, .provisional].contains(await client.authorization()) else {
       showAlert()

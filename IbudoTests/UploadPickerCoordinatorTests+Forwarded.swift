@@ -362,6 +362,18 @@ extension UploadPickerCoordinatorTests {
     await coordinator.shutdown()
   }
 
+  func testSSHSessionsThatCannotBeListedLeaveARowThatSaysSo() async throws {
+    let (mac, _, _) = try await makeSSHOwner("mac")
+    let inventory = ManagedSSHCopyInventory(
+      service: ServerSSHService(client: mac.serviceClient), workspaceStore: mac.workspaceStore,
+      isCurrent: { false })
+    let (coordinator, parent, model) = try await presentHosts([], localSSH: inventory)
+    XCTAssertNotNil(model.endpoints.disabledReason(for: .ssh(.local, "unlisted-ssh"), asSource: false))
+    parent.orderOut(nil)
+    mac.retire()
+    await coordinator.shutdown()
+  }
+
   func testRetryingAManagedSSHPaneRestartsAnUnavailableHelper() async throws {
     let (mac, _, ssh) = try await makeSSHOwner("mac")
     defer { mac.retire() }

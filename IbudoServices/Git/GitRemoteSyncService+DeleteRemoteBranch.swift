@@ -64,10 +64,15 @@ extension GitRemoteSyncService {
       break
     }
 
-    guard
-      let live = await liveAuthority(
-        captured: captured, executionContext: executionContext,
-        repoRoot: repoRoot, requestID: requestID),
+    let observed = await liveAuthority(
+      captured: captured, executionContext: executionContext,
+      repoRoot: repoRoot, requestID: requestID)
+    if case .unreadable = observed {
+      return Self.notStarted(
+        outcome: .notApplied(.rejected), code: Self.unreadableCode,
+        message: Self.unreadableMessage)
+    }
+    guard case .read(let live) = observed,
       Self.matchesPostObservationAuthority(
         captured: captured, live: live, action: action, remote: operands.remote)
     else {

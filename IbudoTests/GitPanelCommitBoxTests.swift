@@ -51,5 +51,13 @@ final class GitPanelCommitBoxTests: XCTestCase {
     XCTAssertEqual(
       model.liveCommitRequest(for: "git.amend"),
       ActionRequest(id: "git.amend", payload: ["message": .string("Ship it")]))
+
+    // A running commit must also make the models unequal, or the panel keeps the enabled button.
+    let committing = GitPanelModel(
+      state: .resolved(context),
+      transient: GitPanelTransientState(
+        commitDraftProvider: GitCommitDraftProvider(owner: box) { box.text }, isCommitPending: true))
+    XCTAssertFalse(committing.isLiveCommitEnabled)
+    XCTAssertNotEqual(committing, model)
   }
 }

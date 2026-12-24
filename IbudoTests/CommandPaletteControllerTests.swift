@@ -723,13 +723,14 @@ final class CommandPaletteControllerTests: XCTestCase {
       recordUsage: { _ in XCTFail("Unavailable child action should not record usage.") }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
     controller.openActionList()
     controller.runActionListSelected()
 
     XCTAssertTrue(controller.isOpen)
     XCTAssertFalse(controller.isActionListOpen)
-    XCTAssertEqual(controller.feedback, "Snippet copy is unavailable.")
+    XCTAssertEqual(refusals.last, "Snippet copy is unavailable.")
     XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-1")
   }
 
@@ -754,13 +755,14 @@ final class CommandPaletteControllerTests: XCTestCase {
       recordUsage: { _ in XCTFail("Failed child action should not record usage.") }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
     controller.openActionList()
     controller.runActionListSelected()
 
     XCTAssertTrue(controller.isOpen)
     XCTAssertFalse(controller.isActionListOpen)
-    XCTAssertEqual(controller.feedback, "Edit failed.")
+    XCTAssertEqual(refusals.last, "Edit failed.")
     XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-1")
   }
 

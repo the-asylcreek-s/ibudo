@@ -102,6 +102,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.refreshStateTitle == rhs.refreshStateTitle
       && lhs.cleanStateTitle == rhs.cleanStateTitle
       && lhs.cleanStateDetail == rhs.cleanStateDetail
+      && lhs.canCommitStagedChanges == rhs.canCommitStagedChanges
       && lhs.isCommitEnabled == rhs.isCommitEnabled
       && lhs.stashRows == rhs.stashRows
       && lhs.createStashOptions == rhs.createStashOptions
@@ -560,6 +561,7 @@ struct GitPanelModel: Equatable, Sendable {
     let hasPendingRowOperations = !transient.pendingRowOperations.isEmpty
     let canCommitStagedChanges =
       workingTree?.hasStagedChanges == true && !hasPendingRowOperations
+      && !transient.isCommitPending
     let isCommitEnabled =
       canCommitStagedChanges
       && !transient.commitDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

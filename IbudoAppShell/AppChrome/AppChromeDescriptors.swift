@@ -142,7 +142,11 @@ struct AppShellComposerModel: Equatable {
         self.targetDetail = "Sending…"
         self.canSend = false
       } else {
-        self.targetDetail = projection.commentsReady ? "Ready" : "Loading comments…"
+        self.targetDetail =
+          projection.commentsReady
+          ? "Ready"
+          : projection.commentsFailed
+            ? "Comments could not be loaded. Retrying…" : "Loading comments…"
         self.canSend = projection.commentsReady && projection.composerDraft.hasAuthorContent
       }
     case .unavailable(let reason):

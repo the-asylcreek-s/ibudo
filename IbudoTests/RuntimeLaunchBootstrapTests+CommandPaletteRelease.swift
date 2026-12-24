@@ -322,6 +322,16 @@ extension RuntimeLaunchBootstrapTests {
       try await Task.sleep(for: .milliseconds(10))
     }
     XCTAssertEqual(palette.renderModel.emptyResultsMessage, "No matching files")
+
+    // The palette asks a failed index to scan again, so the folder has to be gone.
+    try FileManager.default.removeItem(at: rootURL)
+    let unsearched = "This folder could not be searched."
+    model.publishStored(root: identity, status: .failed(.failedIndexing, nil), records: [])
+    for _ in 0..<100 {
+      if palette.renderModel.emptyResultsMessage == unsearched { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, unsearched)
   }
 
   func testFileIndexTickKeepsActionRowsWhileADraftChangeRebuildsThem() async throws {

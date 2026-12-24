@@ -50,6 +50,8 @@ extension FileTreeRuntimeStore {
         _ = action()
       } catch {
         guard self.model(for: tabID) === model, model.state.rootContext == root else { return }
+        GestureFailurePresenter.report(
+          error, "“\((path as NSString).lastPathComponent)” is not available.")
         await model.refresh(path: root.rootPath)
       }
     }

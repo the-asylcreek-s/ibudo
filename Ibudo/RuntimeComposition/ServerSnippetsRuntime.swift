@@ -196,9 +196,11 @@ final class ServerSnippetsRuntime {
       // A recovery failure still belongs to the original request, even if the draft changed.
       if pending == nil { pending = (operation, request) }
       return failure(
-        request, "The snippet change is unconfirmed. Retry checks its original receipt.")
+        request, "The snippet change was not confirmed. Try again to check it.")
     } catch {
-      return failure(request, "The snippet server is unavailable. Your draft has been kept.")
+      let hasDraft = request.id == "snippet.create" || request.id == "snippet.update"
+      return failure(
+        request, "The snippet server is unavailable." + (hasDraft ? " Your draft has been kept." : ""))
     }
   }
 

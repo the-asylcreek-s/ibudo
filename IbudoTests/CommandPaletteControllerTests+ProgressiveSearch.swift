@@ -215,6 +215,7 @@ extension CommandPaletteControllerTests {
       dispatch: { _, _ in
         .unavailable(ActionUnavailable(reason: "Unavailable", diagnosticCode: "unavailable"))
       }, recordUsage: { _ in })
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot())
     let started = await search.waitForRequests(1)
     XCTAssertTrue(started)
@@ -224,7 +225,7 @@ extension CommandPaletteControllerTests {
     let refreshed = await search.waitForRequests(2)
     XCTAssertTrue(refreshed)
     XCTAssertTrue(controller.isOpen)
-    XCTAssertEqual(controller.feedback, "Unavailable")
+    XCTAssertEqual(refusals.last, "Unavailable")
     XCTAssertTrue(search.publish(1, rows: [readyRow, enriched], phase: "files"))
     XCTAssertEqual(controller.flatRows.map(\.id), [readyRow.id, enriched.id])
     search.finishAll()

@@ -532,6 +532,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       "profile_id": .string(OwnerPaneService.profileID.uuidString),
     ])
     let palette = local.commandPaletteController
+    let refusals = PaletteRefusals(palette)
     defer { if palette.isOpen { palette.close() } }
     let result = try await local.actionDispatcher.dispatchAsync(
       request, context: oldGraph.actionContext())
@@ -565,7 +566,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     graph.standInSSHServer(owner)
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
-    if let feedback = palette.feedback { return XCTFail(feedback) }
+    if let feedback = refusals.last { return XCTFail(feedback) }
     try await wait("managed pane on owner") {
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains {
         $0.sshTerminalContext?.serverResource?.owner == owner.identity

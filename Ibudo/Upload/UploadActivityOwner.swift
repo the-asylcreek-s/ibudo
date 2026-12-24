@@ -14,6 +14,7 @@ final class UploadActivityOwner {
     let span: RuntimeTraceSpan
     var failed = false
     var cancelled = false
+    var alerted = false
   }
   private let store: any ActivityEventSink
   private let trace: RuntimeTraceRecorder
@@ -113,8 +114,16 @@ final class UploadActivityOwner {
       attempt.span.finish(status: failed || unconfirmed ? .failed : .succeeded, attributes: attributes)
       if failed || unconfirmed { batches[event.batchID]?.failed = true }
     }
-    if !cancelled && (failed || unconfirmed || !resultIsVisible(event.pickerID, event.batchID)) {
-      Task { [notifications] in await notifications.notifyUpload(eventID: id.uuidString, outcome: outcome ?? "failed", basename: event.basename) }
+    let isVisible = resultIsVisible(event.pickerID, event.batchID)
+    if !cancelled && (failed || unconfirmed || !isVisible) {
+      // Alerts block, so a hidden batch gets one, not one per file.
+      let alerts = (failed || unconfirmed) && !isVisible && batches[event.batchID]?.alerted != true
+      if alerts { batches[event.batchID]?.alerted = true }
+      Task { [notifications] in
+        await notifications.notifyUpload(
+          eventID: id.uuidString, outcome: outcome ?? "failed", basename: event.basename,
+          alertsIfBannersAreOff: alerts)
+      }
     }
   }
 

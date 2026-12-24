@@ -40,7 +40,7 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
       return Self(
         title: commandSucceeded
           ? successTitle(action: action, snapshot: snapshot) : failureTitle(action),
-        subtitle: outcomeTitle(outcome) ?? "",
+        subtitle: outcomeTitle(outcome, diagnosticCode: diagnosticCode) ?? "",
         body: outcomeDetail(outcome: outcome, diagnosticCode: diagnosticCode) ?? "",
         isFailure: true)
     }
@@ -105,8 +105,11 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     }
   }
 
-  static func outcomeTitle(_ outcome: GitRemoteSyncOutcome) -> String? {
-    switch outcome {
+  private static let unreadableCode = "git_remote_sync_repository_unreadable"
+
+  static func outcomeTitle(_ outcome: GitRemoteSyncOutcome, diagnosticCode: String?) -> String? {
+    if diagnosticCode == unreadableCode { return "The repository could not be read." }
+    return switch outcome {
     case .succeeded: nil
     case .notApplied: "Remote operation was rejected."
     case .authenticationRequired: "Authentication is required."
@@ -135,6 +138,8 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
       "The remote branch moved after you confirmed. Fetch and review it before deleting."
     case (.notApplied, "git_remote_fetch_all_partial"):
       "Some remotes could not be fetched."
+    case (.notApplied, unreadableCode):
+      "It may have changed while Git was reading it. Nothing was sent."
     case (.notApplied, _):
       "Inspect the remote or hook output before taking another action."
     case (.authenticationRequired, "git_remote_fetch_all_partial"):

@@ -581,8 +581,8 @@ extension RuntimeLaunchBootstrap {
         attributes: dispatchSpanAttributes(request: request, source: source, context: context)
           .merging(tracing.attributes, uniquingKeysWith: { _, new in new }))
       : nil
-    let result = GestureFailurePresenter.$isSuppressed.withValue(
-      GestureFailurePresenter.isSuppressed || source == "command_palette" || source == "local_control"
+    let result = GestureFailurePresenter.$silence.withValue(
+      GestureFailurePresenter.silence(for: source)
     ) {
       perform?() ?? runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
     }
@@ -633,8 +633,8 @@ extension RuntimeLaunchBootstrap {
       : nil
 
     do {
-      let result = try await GestureFailurePresenter.$isSuppressed.withValue(
-        GestureFailurePresenter.isSuppressed || source == "command_palette" || source == "local_control"
+      let result = try await GestureFailurePresenter.$silence.withValue(
+        GestureFailurePresenter.silence(for: source)
       ) {
         try await runtime.dispatcher.dispatchAsync(
           request,

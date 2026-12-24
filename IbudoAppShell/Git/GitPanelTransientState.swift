@@ -94,6 +94,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let commitDraftProvider: GitCommitDraftProvider?
   public let pendingRowOperations: [String: GitPanelPendingRowOperation]
   public let isBulkOperationPending: Bool
+  public let isCommitPending: Bool
   public let inlineFailure: GitPanelInlineFailure?
   public let stashInlineNotification: GitPanelInlineFailure?
   public let ownerRepositoryKey: GitRepositoryKey?
@@ -129,6 +130,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     commitDraftProvider: GitCommitDraftProvider? = nil,
     pendingRowOperations: [String: GitPanelPendingRowOperation] = [:],
     isBulkOperationPending: Bool = false,
+    isCommitPending: Bool = false,
     inlineFailure: GitPanelInlineFailure? = nil,
     stashInlineNotification: GitPanelInlineFailure? = nil,
     ownerRepositoryKey: GitRepositoryKey? = nil,
@@ -163,6 +165,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.commitDraftProvider = commitDraftProvider
     self.pendingRowOperations = pendingRowOperations
     self.isBulkOperationPending = isBulkOperationPending
+    self.isCommitPending = isCommitPending
     self.inlineFailure = inlineFailure
     self.stashInlineNotification = stashInlineNotification
     self.ownerRepositoryKey = ownerRepositoryKey

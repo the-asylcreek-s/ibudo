@@ -160,8 +160,17 @@ extension GitHubWorkflowCoordinator {
     guard await waitUntilTargetReady(targetID), let target = targets[targetID],
       let binding = target.binding
     else { return }
-    if let upstream = target.publishedUpstream,
-      let head = try? await resolvePublishedHead(target.localRepositoryID, upstream),
+    let head: GitHubHeadRefIdentity?
+    do {
+      head =
+        if let upstream = target.publishedUpstream {
+          try await resolvePublishedHead(target.localRepositoryID, upstream)
+        } else { nil }
+    } catch {
+      await repositoryStore.failCurrent(error, binding: binding)
+      return await reproject(targetID: targetID)
+    }
+    if let upstream = target.publishedUpstream, let head,
       let query = try? currentQuery(
         for: target, repositoryID: binding.repositoryID, head: head)
     {

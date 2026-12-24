@@ -400,7 +400,11 @@ final class RemoteServersRuntime {
       guard workspaceSections.contains(where: { $0.id == id }) else {
         return .unavailable(ForwardedWorkspaceGraph.offlineAction)
       }
-      Task { try? await retry(serverID: id) }
+      Task {
+        await GestureFailurePresenter.reporting("That server could not be contacted.") {
+          try await retry(serverID: id)
+        }
+      }
       return .succeeded(ActionDispatchReceipt(actionID: "servers.retry"))
     case .select(let target):
       expectedGraphID = nil

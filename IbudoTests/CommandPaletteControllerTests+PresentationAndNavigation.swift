@@ -181,6 +181,7 @@ extension CommandPaletteControllerTests {
       recordUsage: { _ in }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
     controller.query = "topic"
     controller.runSelected()
@@ -189,7 +190,7 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(confirmations, [.none, .confirmed("delete-branch-1")])
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.query, "topic")
-    XCTAssertEqual(controller.feedback, "Delete failed.")
+    XCTAssertEqual(refusals.last, "Delete failed.")
   }
 
   func testSuspendedAsyncConfirmationCannotMutateNewPaletteSession() async {
@@ -213,6 +214,7 @@ extension CommandPaletteControllerTests {
       recordUsage: { _ in }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
     controller.query = "old"
     controller.runSelected()
@@ -226,7 +228,7 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-2")
     XCTAssertEqual(controller.query, "new")
-    XCTAssertNil(controller.feedback)
+    XCTAssertNil(refusals.last)
   }
 
   func testSuspendedAsyncConfirmationCannotOverwriteLaterDispatch() async {
@@ -256,6 +258,7 @@ extension CommandPaletteControllerTests {
       recordUsage: { recordedActionIDs.append($0) }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
     controller.query = "old"
     controller.runSelected()
@@ -269,7 +272,7 @@ extension CommandPaletteControllerTests {
 
     XCTAssertFalse(controller.isOpen)
     XCTAssertEqual(recordedActionIDs, ["git.delete_branch"])
-    XCTAssertNil(controller.feedback)
+    XCTAssertNil(refusals.last)
   }
 
   func testOpenCapturesContextAndResetsQuery() {
@@ -666,6 +669,27 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(window.firstResponder === targetResponder)
   }
 
+  func testSendComposerReportsItsOwnFailures() {
+    for (code, reported) in [
+      ("terminal_paste_not_running", false), ("remote_workspace_offline", true),
+      (ComposerSendDiagnosticCode.sendPending.rawValue, true),
+    ] {
+      let controller = CommandPaletteController(
+        searchRows: { _ in
+          [RootSearchSection(title: "Results", rows: [Self.row(actionID: "composer.send")])]
+        },
+        dispatch: { _, _ in
+          .unavailable(ActionUnavailable(reason: "Not sent.", diagnosticCode: code))
+        },
+        recordUsage: { _ in })
+      let refusals = PaletteRefusals(controller)
+      controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+      controller.runSelected()
+      XCTAssertTrue(controller.isOpen)
+      XCTAssertEqual(refusals.messages.count, reported ? 1 : 0, code)
+    }
+  }
+
   func testUnavailableSelectedActionDoesNotRestoreFocusWhilePaletteReopens() {
     var restoredContexts: [ActionContextSnapshot] = []
     let controller = CommandPaletteController(
@@ -681,11 +705,12 @@ extension CommandPaletteControllerTests {
       recordUsage: { _ in XCTFail("Unavailable action should not record usage.") }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
     controller.runSelected()
 
     XCTAssertTrue(controller.isOpen)
-    XCTAssertEqual(controller.feedback, "Action context copying is not available yet.")
+    XCTAssertEqual(refusals.last, "Action context copying is not available yet.")
     XCTAssertTrue(restoredContexts.isEmpty)
   }
 
@@ -711,11 +736,12 @@ extension CommandPaletteControllerTests {
       recordUsage: { _ in XCTFail("Failed action should not record usage.") }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
     controller.runSelected()
 
     XCTAssertTrue(controller.isOpen)
-    XCTAssertEqual(controller.feedback, "Copy failed.")
+    XCTAssertEqual(refusals.last, "Copy failed.")
     XCTAssertTrue(restoredContexts.isEmpty)
   }
 

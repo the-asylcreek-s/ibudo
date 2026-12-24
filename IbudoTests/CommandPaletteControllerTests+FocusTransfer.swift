@@ -81,6 +81,7 @@ extension CommandPaletteControllerTests {
       }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: branchModalContext())
     let results = controller.results
     controller.openActionList()
@@ -89,7 +90,7 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(controller.isOpen)
     XCTAssertFalse(controller.isActionListOpen)
     XCTAssertEqual(controller.results, results)
-    XCTAssertEqual(controller.feedback, "A branch operation is already in progress.")
+    XCTAssertEqual(refusals.last, "A branch operation is already in progress.")
     XCTAssertNil(controller.claimTransferredFocus())
     XCTAssertTrue(restoreReasons.isEmpty)
     XCTAssertEqual(coordinator.activeRestorationCountForTesting, 1)
@@ -127,6 +128,7 @@ extension CommandPaletteControllerTests {
       }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: branchModalContext())
     let results = controller.results
     controller.openActionList()
@@ -135,7 +137,7 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(controller.isOpen)
     XCTAssertFalse(controller.isActionListOpen)
     XCTAssertEqual(controller.results, results)
-    XCTAssertEqual(controller.feedback, "Could not present branch modal.")
+    XCTAssertEqual(refusals.last, "Could not present branch modal.")
     XCTAssertNil(controller.claimTransferredFocus())
     XCTAssertTrue(restoreReasons.isEmpty)
     XCTAssertEqual(coordinator.activeRestorationCountForTesting, 1)
@@ -151,12 +153,13 @@ extension CommandPaletteControllerTests {
       }
     )
 
+    let refusals = PaletteRefusals(controller)
     controller.open(context: branchModalContext())
     controller.openActionList()
     controller.runActionListSelected()
 
     XCTAssertTrue(controller.isOpen)
-    XCTAssertEqual(controller.feedback, "Remote server offline.")
+    XCTAssertEqual(refusals.last, "Remote server offline.")
     XCTAssertNil(controller.claimTransferredFocus())
   }
 

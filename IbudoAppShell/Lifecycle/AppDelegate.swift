@@ -12,6 +12,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   private var mainWindowObservationTokens: [NSObjectProtocol] = []
   private var terminationWaitTask: Task<Void, Never>?
   private var pendingFileURLs: [URL] = []
+  /// Set before `onOpenFiles`, which delivers what is already waiting.
+  public var onUnreadableFiles: (([URL]) -> Void)?
   public var onOpenFiles: (([URL]) -> Void)? {
     didSet { deliverPendingFiles() }
   }
@@ -96,6 +98,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     if !files.isEmpty {
       onOpenFiles(files)
     }
+    let unreadable = urls.filter { $0.isFileURL && !files.contains($0.resolvingSymlinksInPath()) }
+    if !unreadable.isEmpty { onUnreadableFiles?(unreadable) }
   }
 
   public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

@@ -54,6 +54,16 @@ struct GitRemoteSyncNoticeSwiftPMTests {
     #expect(notice?.isFailure == false)
   }
 
+  @Test
+  func unreadableRepositoryIsNotBlamedOnTheRemote() {
+    let notice = GitRemoteSyncNotice.make(
+      action: .push, outcome: .notApplied(.rejected),
+      diagnosticCode: "git_remote_sync_repository_unreadable", snapshot: nil)
+    #expect(notice?.title == "Push failed")
+    #expect(notice?.subtitle == "The repository could not be read.")
+    #expect(notice?.body == "It may have changed while Git was reading it. Nothing was sent.")
+  }
+
   @Test(arguments: [
     (GitRemoteSyncAction.fetchPrune(origin), "Fetched origin (pruned)", "Fetch failed"),
     (.fetchAll, "Fetched all remotes", "Fetch failed"),

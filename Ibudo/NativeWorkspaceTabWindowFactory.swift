@@ -104,6 +104,7 @@ func nativeWorkspaceTabGitPanelTransientState(
       GitPanelPendingRowOperation(rawValue: $0.rawValue) ?? .stage
     },
     isBulkOperationPending: model.isBulkOperationPending,
+    isCommitPending: model.isCommitPending,
     inlineFailure: model.lastInlineFailure.map {
       GitPanelInlineFailure(
         actionID: $0.actionID,

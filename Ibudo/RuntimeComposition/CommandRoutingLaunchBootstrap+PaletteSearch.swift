@@ -69,6 +69,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   ) -> [RootSearchSection] {
     guard !query.normalized.isEmpty, searchesFiles else { return sections }
     let rows = sections.flatMap(\.rows)
+    if rows.isEmpty, status?.isSearchFailure == true {
+      return sections + [
+        RootSearchSection(
+          title: "Files", rows: [], emptyMessage: "This folder could not be searched.")
+      ]
+    }
     guard case .limited(let summary) = status,
       rows.isEmpty || rows.contains(where: { $0.kind == .file })
     else { return sections }

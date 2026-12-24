@@ -233,11 +233,15 @@ actor GitHubCancellationReturningHeadReadProbe {
   private var cancelled = false
   private var releaseContinuation: CheckedContinuation<Void, Never>?
 
+  private var failure: (any Error)?
+
   func arm() { armed = true }
+  func fail(_ error: any Error) { failure = error }
 
   func read(
     repositoryID: GitHubRepositoryID, upstream: GitHubPublishedUpstream
   ) async throws -> GitHubHeadRefIdentity {
+    if let failure { throw failure }
     guard armed else { return try identity(repositoryID: repositoryID, upstream: upstream) }
     started = true
     await withTaskCancellationHandler {

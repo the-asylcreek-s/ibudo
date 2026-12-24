@@ -75,6 +75,7 @@ extension RuntimeLaunchBootstrapTests {
       gitRepositoryRefresh: { request in Self.gitScopeOutcome(request, box.current()) })
     await runtime.reconcileGitFocusedRepoRuntime()
     let palette = runtime.commandPaletteController
+    let refusals = PaletteRefusals(palette)
     let context = runtime.currentActionContext()
     let model = try focusedGitModel(in: runtime)
     XCTAssertNotEqual(model.selectedPanelTab, .history)
@@ -83,7 +84,7 @@ extension RuntimeLaunchBootstrapTests {
     try await waitUntilRows(palette) { $0.contains { $0.kind == .gitStash } }
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
-    XCTAssertNil(palette.feedback)
+    XCTAssertNil(refusals.last)
     XCTAssertFalse(palette.isOpen)
 
     palette.open(context: context, scope: try XCTUnwrap(PaletteScopes.scope(id: "stash")))
@@ -94,8 +95,9 @@ extension RuntimeLaunchBootstrapTests {
     palette.selectActionListRow(apply)
     palette.runActionListSelected()
     await palette.waitForPendingDispatchForTesting()
-    XCTAssertNotEqual(palette.feedback, Self.staleTargetMessage)
+    XCTAssertNotEqual(refusals.last, Self.staleTargetMessage)
     palette.close()
+    let historyRefusals = PaletteRefusals(palette)
 
     // Opening the stash diff focused its pane; the palette is reopened from the terminal.
     let tabID = runtime.workspaceTabStore.selectedTabID
@@ -115,7 +117,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(palette.selectedRow?.title, "Older change")
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
-    XCTAssertNil(palette.feedback)
+    XCTAssertNil(historyRefusals.last)
     XCTAssertFalse(palette.isOpen)
 
     // The claim is released once the dispatch has finished.

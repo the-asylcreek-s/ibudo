@@ -745,6 +745,7 @@ actor RemoteSyncAuthorityFixture: GitRemoteSyncAuthorityAcquiring,
   private var postPublishUpstream: GitRemoteSyncUpstream?
   private var acquisitionCount = 0
   private var authoritiesByAcquisition: [Int: GitRemoteSyncAuthority] = [:]
+  private var failingAcquisition: Int?
   private var acquisitionGate: (gate: RemoteSyncQueueStartGate, count: Int)?
   private var continuationError: (any Error)?
   private var continuationObservation = GitPullContinuationObservation(
@@ -760,6 +761,8 @@ actor RemoteSyncAuthorityFixture: GitRemoteSyncAuthorityAcquiring,
   func setPostPublishUpstream(_ upstream: GitRemoteSyncUpstream) {
     postPublishUpstream = upstream
   }
+
+  func failAcquisition(_ count: Int) { failingAcquisition = count }
 
   func setAuthority(_ authority: GitRemoteSyncAuthority, atAcquisition count: Int) {
     authoritiesByAcquisition[count] = authority
@@ -797,6 +800,7 @@ actor RemoteSyncAuthorityFixture: GitRemoteSyncAuthorityAcquiring,
       self.acquisitionGate = nil
     }
     acquisitionCount += 1
+    if acquisitionCount == failingAcquisition { throw RemoteSyncTestError.unreadable }
     if let authority = authoritiesByAcquisition[acquisitionCount] { return authority }
     guard acquisitionCount >= 3, let postPublishUpstream else { return authority }
     return GitRemoteSyncAuthority(

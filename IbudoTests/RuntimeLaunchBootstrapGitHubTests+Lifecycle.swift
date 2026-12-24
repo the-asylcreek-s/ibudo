@@ -710,23 +710,57 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertTrue(completedAfterRelease)
   }
 
+  func testFailedHeadLookupAfterACheckoutIsNotReportedAsNoPullRequest() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let headProbe = GitHubCancellationReturningHeadReadProbe()
+    let fixture = try await makeGitRemoteRefreshLifecycleFixture(
+      directory: directory, headProbe: headProbe, focusedRepoIsPublished: true)
+    await headProbe.fail(GitHubServiceError.timeout)
+
+    await fixture.coordinator.refreshCurrentAfterLocalMutation(
+      workspaceTabID: fixture.context.workspaceTabID)
+
+    let current = await fixture.store.model(for: fixture.context.repositoryID)?.current
+    XCTAssertEqual(current?.refreshState, .failedRetainingData)
+    XCTAssertEqual(current?.lastError, .timeout)
+  }
+
+  private static func publishedModel(_ repositoryID: GitRepositoryID) -> GitRepositoryStoreModel {
+    let snapshot = gitContext(localRepositoryID: repositoryID, tabID: "tab", generation: 1).snapshot!
+    return GitRepositoryStoreModel(
+      repoRoot: repositoryID.root, currentSnapshot: snapshot, lastKnownGoodSnapshot: snapshot)
+  }
+
   private func makeGitRemoteRefreshLifecycleFixture(
     directory: URL, listSuspends: Bool = false, listResult: [GitHubPullRequestSummary] = [],
     checkProbe: GitHubCheckReadProbe? = nil,
     executor: any GitHubWorkflowExecuting = GitHubWorkflowExecutorTestDouble(),
     headProbe: GitHubCancellationReturningHeadReadProbe? = nil,
-    initialUpstreamRemoteName: String? = "team"
+    initialUpstreamRemoteName: String? = "team", focusedRepoIsPublished: Bool = false
   ) async throws -> (
     runtime: IbudoRuntime, coordinator: GitHubWorkflowCoordinator,
     context: GitFocusedRepoContext,
     currentProbe: GitHubCurrentQueryProbe, listProbe: GitHubListQueryProbe,
     store: GitHubRepositoryStore
   ) {
+    let publishedRefresh: GitFocusedRepoRuntimeRefresher = { request in
+      let model = await Self.publishedModel(GitRepositoryID(root: request.repoRoot))
+      return GitRepositoryRefreshOutcome(
+        request: GitRefreshRequest(
+          repoRoot: request.repoRoot, requestID: GitRequestID("published"), refreshGeneration: 1,
+          operationID: request.operationID, workspaceID: request.workspaceID,
+          workspaceTabID: request.workspaceTabID, paneContentID: request.sourcePaneContentID,
+          panelMode: request.panelMode.rawValue, diffSource: request.diffSource),
+        snapshot: model.currentSnapshot, model: model, error: nil)
+    }
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      })
+      },
+      gitRepositoryCacheLookup: { focusedRepoIsPublished ? await Self.publishedModel($0) : nil },
+      gitRepositoryRefresh: focusedRepoIsPublished ? publishedRefresh : nil)
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let attached = Self.gitContext(

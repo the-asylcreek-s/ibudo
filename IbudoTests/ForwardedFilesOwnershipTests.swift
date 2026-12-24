@@ -238,8 +238,9 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       Set(row.secondaryActions.compactMap(\.actionID)),
       ["file_tree.copy_path", "file_tree.copy_relative_path"])
     let palette = local.commandPaletteController
+    let refusals = PaletteRefusals(palette)
     palette.runSelected()
-    guard palette.feedback == nil else { return XCTFail(palette.feedback ?? "") }
+    guard refusals.last == nil else { return XCTFail(refusals.last ?? "") }
     XCTAssertFalse(palette.isOpen)
     // The owner opens the file asynchronously, and usage is recorded once that succeeds.
     let thisMacID = FileSearchRootSearchSource.usageID(
@@ -274,6 +275,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       files: ["/repo/nested/owner-needle.txt": "owner bytes"])
     let (local, _) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
     let palette = local.commandPaletteController
+    let refusals = PaletteRefusals(palette)
     for (action, path) in [
       ("Copy Path", "/repo/nested/owner-needle.txt"),
       ("Copy Relative Path", "nested/owner-needle.txt"),
@@ -283,7 +285,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       XCTAssertTrue(palette.isActionListOpen)
       palette.updateActionListQuery(action)
       palette.runActionListSelected()
-      if let feedback = palette.feedback {
+      if let feedback = refusals.last {
         XCTFail("\(action) refused: \(feedback)")
         palette.close()
         continue
