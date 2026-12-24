@@ -109,7 +109,7 @@ enum GitHubRuntimePersistenceComposition {
       resolvedLiveRemoteHead = liveRemoteHead
     } else {
       resolvedLiveRemoteHead = { head in
-        try await service.liveHead(
+        try await service.liveHeadIfPresent(
           repository: head.repositoryID, fullRef: head.fullRef)
       }
     }

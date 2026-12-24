@@ -85,15 +85,19 @@ struct GitRemoteSyncNoticeSwiftPMTests {
   }
 
   @Test(arguments: [
-    (GitRemoteSyncOutcome.notApplied(.rejected), "Some remotes could not be fetched."),
+    (GitRemoteSyncOutcome.notApplied(.rejected), "Repository not found."),
     (.authenticationRequired, "Some remotes could not be fetched. Check the configured Git credential helper or askpass integration."),
   ])
   func partialFetchAllSaysSomeRemotesFailed(outcome: GitRemoteSyncOutcome, body: String) {
     let notice = GitRemoteSyncNotice.make(
       action: .fetchAll, outcome: outcome, diagnosticCode: "git_remote_fetch_all_partial",
-      snapshot: nil)
+      diagnosticMessage: "Repository not found.", snapshot: nil)
 
     #expect(notice?.body == body)
+    #expect(
+      notice?.subtitle
+        == (outcome == .authenticationRequired
+          ? "Authentication is required." : "Not every remote could be fetched."))
   }
 
   @Test
@@ -177,31 +181,39 @@ struct GitRemoteSyncNoticeSwiftPMTests {
       diagnosticCode: "git_remote_refresh_reconciliation_failed", snapshot: nil)
 
     #expect(notice?.title == "Push failed")
-    #expect(notice?.body == "The remote outcome was recorded, but refreshed local truth requires attention.")
+    #expect(notice?.body == "The remote operation finished, but Ibudo could not refresh the repository afterwards.")
     #expect(notice?.isFailure == true)
   }
 
   @Test(arguments: [
-    (GitRemoteSyncOutcome.notApplied(.rejected), "git_remote_sync_failed",
-      "Inspect the remote or hook output before taking another action."),
+    "git_remote_push_rejected", "git_remote_push_not_applied", "git_remote_publish_not_applied",
+    "git_remote_delete_rejected", "git_remote_sync_failed",
+  ])
+  func refusalShowsTheReasonGitGave(code: String) {
+    let notice = GitRemoteSyncNotice.make(
+      action: .push, outcome: .notApplied(.rejected), diagnosticCode: code,
+      diagnosticMessage: "Changes must be made through a pull request.", snapshot: nil)
+
+    #expect(notice?.body == "Changes must be made through a pull request.")
+  }
+
+  @Test(arguments: [
+    (GitRemoteSyncOutcome.notApplied(.rejected), "git_remote_unreachable",
+      "Nothing was sent. Check your connection and the remote's address."),
     (.needsUserAction, "git_remote_pull_needs_user_action",
       "Complete or abort the current merge or rebase in Git."),
     (.needsUserAction, "other",
       "Inspect the Git operation state before taking another action."),
     (.notApplied(.rejected), "git_remote_push_destination_absent",
-      "Inspect the intended remote branch and upstream, then restore them explicitly outside this action."),
+      "The upstream branch no longer exists on the remote. Nothing was pushed."),
     (.notApplied(.rejected), "git_remote_push_non_fast_forward",
       "Fetch the remote changes and integrate them into the local branch before pushing again."),
-    (.notApplied(.rejected), "git_remote_push_rejected",
-      "Inspect remote protection or hook output before taking another action."),
-    (.notApplied(.rejected), "git_remote_push_not_applied",
-      "Inspect remote protection or hook output before taking another action."),
     (.authenticationRequired, "git_remote_authentication_required",
       "Check the configured Git credential helper or askpass integration."),
     (.unresolved, "git_remote_push_unresolved",
-      "Fetch the affected exact remote to establish remote truth."),
+      "Fetch from the remote to see whether it went through."),
     (.needsUserAction, "git_remote_refresh_reconciliation_failed",
-      "The remote outcome was recorded, but refreshed local truth requires attention."),
+      "The remote operation finished, but Ibudo could not refresh the repository afterwards."),
   ])
   func failureBodyIsTheOperationSpecificDetail(
     outcome: GitRemoteSyncOutcome, code: String, detail: String

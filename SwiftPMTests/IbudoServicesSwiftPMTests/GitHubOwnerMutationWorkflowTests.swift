@@ -443,7 +443,7 @@ struct GitHubOwnerMutationWorkflowTests {
     }
     #expect(await reads.overlapped)
     if let failingRead {
-      #expect(result.failure == .stalePresentation)
+      #expect(result.failure == .gitHubUnreadable)
       #expect(await transport.operations.isEmpty)
       #expect(await reads.cancelled == (failingRead == .detail ? .authority : .detail))
     } else {

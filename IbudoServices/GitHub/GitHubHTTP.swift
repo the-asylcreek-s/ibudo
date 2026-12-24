@@ -104,6 +104,21 @@ public struct GitHubHTTPResult: Sendable, Equatable {
       && statusCode.map { (200..<300).contains($0) } == true
   }
   public var didDispatch: Bool { outcome != .notDispatched }
+
+  /// GitHub's own reason for refusing. GraphQL refusals arrive with status 200 and an `errors` list.
+  var refusal: String? {
+    struct Reply: Decodable {
+      struct Problem: Decodable { let message: String? }
+      let message: String?
+      let errors: [Problem]?
+    }
+    guard failure == nil, outcome == .responseReceived,
+      let reply = try? JSONDecoder().decode(Reply.self, from: body)
+    else { return nil }
+    let problems = (reply.errors ?? []).compactMap(\.message)
+    let reason = problems.isEmpty ? (succeeded ? nil : reply.message) : problems.joined(separator: " ")
+    return reason.map { SensitiveDataRedaction().sanitizeActivityContext($0) }
+  }
 }
 
 public protocol GitHubHTTPExecuting: Sendable {

@@ -12,6 +12,8 @@ public enum GitHubServiceError: Error, Equatable, Sendable {
   case timeout
   case cancelled
   case commandFailed
+  /// The request got no answer from GitHub.
+  case unreachable
   case mergeQueueAuthorityUnavailable
 }
 
@@ -296,11 +298,20 @@ public struct GitHubService: Sendable {
   public func liveHead(repository: GitHubRepositoryID, fullRef: String) async throws
     -> GitHubHeadRefIdentity
   {
+    guard let head = try await liveHeadIfPresent(repository: repository, fullRef: fullRef)
+    else { throw GitHubServiceError.commandFailed }
+    return head
+  }
+
+  /// Nil when GitHub has no such branch.
+  public func liveHeadIfPresent(repository: GitHubRepositoryID, fullRef: String) async throws
+    -> GitHubHeadRefIdentity?
+  {
     let path = endpoint(repository: repository, prefix: "git/ref", ref: try shortGitRef(fullRef))
-    let body = try await executor.execute(
-      GitHubHTTPRequest(host: repository.host, path: path, timeout: timeout)
-    )
-    .requireBody(host: repository.host)
+    let response = try await executor.execute(
+      GitHubHTTPRequest(host: repository.host, path: path, timeout: timeout))
+    if response.statusCode == 404 { return nil }
+    let body = try response.requireBody(host: repository.host)
     do { return try GitHubParsers.liveHead(body, repository: repository, fullRef: fullRef) } catch {
       throw GitHubServiceError.malformedOutput
     }

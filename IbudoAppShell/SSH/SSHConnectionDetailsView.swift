@@ -51,7 +51,7 @@ struct SSHConnectionDetailsView: View {
       }
       if reconnectFailed {
         Text(
-          "A new connection couldn’t be opened. Check that this saved profile still exists and is valid."
+          "Could not reconnect. The saved profile may be missing or invalid, or the workspace server may be offline."
         )
         .fixedSize(horizontal: false, vertical: true)
       }
@@ -122,8 +122,8 @@ struct SSHConnectionDetailsView: View {
     case .ready: "Directory tracking is active."
     case .stopped(.connectionFailed):
       progress?.serverError == "authentication_timeout"
-        ? "Timed out waiting for authentication. Reconnect and try again."
-        : "SSH could not start. Review the connection settings and terminal output."
+        ? "Timed out before SSH finished connecting. Reconnect and try again."
+        : "SSH could not connect. Check the terminal output and the connection settings."
     case .stopped(.connectionLost):
       "The ibùdó server restarted and this SSH session ended."
     case .stopped(.connectionEnded):
@@ -144,7 +144,7 @@ extension SSHStartupStage {
   fileprivate var title: String {
     switch self {
     case .connecting: "Connecting…"
-    case .authenticating: "Authenticating SSH…"
+    case .authenticating: "Connecting and authenticating…"
     case .connected: "SSH connected"
     case .startingServices: "Starting remote services…"
     case .helperReady: "Remote helper ready"
@@ -153,7 +153,7 @@ extension SSHStartupStage {
 
   fileprivate var completedTitle: String {
     switch self {
-    case .connecting: "Remote connection established"
+    case .connecting: "SSH started"
     case .authenticating: "SSH authenticated"
     case .connected: "SSH connected"
     case .startingServices: "Remote services started"

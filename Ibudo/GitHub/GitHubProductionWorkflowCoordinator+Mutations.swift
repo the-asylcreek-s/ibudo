@@ -878,6 +878,12 @@ extension GitHubProductionWorkflowCoordinator {
   ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
     if result.failure == .ownerUpgradeRequired { return Self.ownerUpgradeRequired() }
     if result.failure == .ownerOperationExcluded { return Self.mutationExcluded() }
+    if result.failure == .gitHubUnreadable {
+      let reason = GitHubWorkflowCoordinator.gitHubUnreadableReason()
+      return .init(
+        dispatchResult: .unavailable(reason), outcome: .notApplied,
+        diagnosticCode: reason.diagnosticCode)
+    }
     if action == "merge", result.failure == .stalePresentation {
       let code = "github_merge_stale"
       return .init(

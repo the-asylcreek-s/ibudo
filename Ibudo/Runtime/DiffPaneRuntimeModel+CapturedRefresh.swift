@@ -121,7 +121,7 @@ extension DiffPaneRuntimeModel {
     refreshTask = Task { @MainActor [weak self] in
       guard let self else { return }
       do {
-        guard await dependencies.validateCapturedContext(context) else {
+        guard try await dependencies.validateCapturedContext(context) else {
           throw GitCapturedDiffError.objectUnavailable
         }
         try Task.checkCancellation()

@@ -160,9 +160,13 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
     let localCleanup = RecordingCleanupLocalAdapter(results: [true])
     let remoteRunner = RecordingGitHubRunner([.success()])
     let expectedRemote = try #require(bindings.remoteHead)
+    let movedRemote = try GitHubHeadRefIdentity(
+      repositoryID: expectedRemote.repositoryID, fullRef: expectedRemote.fullRef,
+      objectID: GitObjectID(String(repeating: "c", count: 40)))
+    #expect(movedRemote != expectedRemote)
     let cleanup = GitHubMergeCleanupService(
       executor: remoteRunner, localAdapter: localCleanup,
-      liveRemoteHead: { _ in bindingsStillValid ? expectedRemote : nil })
+      liveRemoteHead: { _ in bindingsStillValid ? expectedRemote : movedRemote })
     let service = GitHubPullRequestMutationService(
       executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in try fixture.presentation() },

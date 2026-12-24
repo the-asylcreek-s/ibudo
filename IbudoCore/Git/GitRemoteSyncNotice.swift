@@ -22,6 +22,7 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     outcome: GitRemoteSyncOutcome,
     commandSucceeded: Bool = false,
     diagnosticCode: String?,
+    diagnosticMessage: String? = nil,
     snapshot: GitRepositorySnapshot?
   ) -> Self? {
     switch outcome {
@@ -41,7 +42,8 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
         title: commandSucceeded
           ? successTitle(action: action, snapshot: snapshot) : failureTitle(action),
         subtitle: outcomeTitle(outcome, diagnosticCode: diagnosticCode) ?? "",
-        body: outcomeDetail(outcome: outcome, diagnosticCode: diagnosticCode) ?? "",
+        body: outcomeDetail(
+          outcome: outcome, diagnosticCode: diagnosticCode, diagnosticMessage: diagnosticMessage) ?? "",
         isFailure: true)
     }
   }
@@ -106,9 +108,19 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
   }
 
   private static let unreadableCode = "git_remote_sync_repository_unreadable"
+  private static let unreachableCode = "git_remote_unreachable"
 
-  static func outcomeTitle(_ outcome: GitRemoteSyncOutcome, diagnosticCode: String?) -> String? {
-    if diagnosticCode == unreadableCode { return "The repository could not be read." }
+  public static func outcomeTitle(_ outcome: GitRemoteSyncOutcome, diagnosticCode: String?) -> String? {
+    switch diagnosticCode {
+    case unreadableCode: return "The repository could not be read."
+    case unreachableCode: return "Could not reach the remote."
+    case "git_remote_readback_unavailable" where outcome == .notApplied(.rejected):
+      return "The remote could not be read."
+    case "git_remote_sync_failed": return "Git reported an error."
+    case "git_remote_fetch_all_partial" where outcome == .notApplied(.rejected):
+      return "Not every remote could be fetched."
+    default: break
+    }
     return switch outcome {
     case .succeeded: nil
     case .notApplied: "Remote operation was rejected."
@@ -121,23 +133,32 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     }
   }
 
-  static func outcomeDetail(outcome: GitRemoteSyncOutcome, diagnosticCode: String?) -> String? {
+  /// `diagnosticMessage` is shown only for the codes that carry Git's own reason.
+  public static func outcomeDetail(
+    outcome: GitRemoteSyncOutcome, diagnosticCode: String?, diagnosticMessage: String? = nil
+  ) -> String? {
     switch (outcome, diagnosticCode) {
     case (.notApplied, "git_remote_push_non_fast_forward"):
       "Fetch the remote changes and integrate them into the local branch before pushing again."
     case (.notApplied, "git_remote_push_destination_absent"):
-      "Inspect the intended remote branch and upstream, then restore them explicitly outside this action."
+      "The upstream branch no longer exists on the remote. Nothing was pushed."
+    case (.notApplied, unreachableCode):
+      "Nothing was sent. Check your connection and the remote's address."
+    case (.notApplied, "git_remote_readback_unavailable"):
+      ["Nothing was sent.", diagnosticMessage].compactMap(\.self).joined(separator: " ")
     case (.notApplied, "git_remote_push_not_applied"),
-      (.notApplied, "git_remote_push_rejected"):
-      "Inspect remote protection or hook output before taking another action."
+      (.notApplied, "git_remote_push_rejected"),
+      (.notApplied, "git_remote_publish_not_applied"),
+      (.notApplied, "git_remote_delete_rejected"),
+      (.notApplied, "git_remote_sync_failed"),
+      (.notApplied, "git_remote_fetch_all_partial"):
+      diagnosticMessage
     case (.notApplied, "git_remote_delete_default_branch"):
       "The remote's default branch cannot be deleted from here."
     case (.notApplied, "git_remote_delete_absent"):
       "The branch is already gone from the remote. Fetch to refresh remote branches."
     case (.notApplied, "git_remote_delete_oid_changed"):
       "The remote branch moved after you confirmed. Fetch and review it before deleting."
-    case (.notApplied, "git_remote_fetch_all_partial"):
-      "Some remotes could not be fetched."
     case (.notApplied, unreadableCode):
       "It may have changed while Git was reading it. Nothing was sent."
     case (.notApplied, _):
@@ -149,11 +170,11 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     case (.needsUserAction, "git_remote_pull_needs_user_action"):
       "Complete or abort the current merge or rebase in Git."
     case (.needsUserAction, "git_remote_refresh_reconciliation_failed"):
-      "The remote outcome was recorded, but refreshed local truth requires attention."
+      "The remote operation finished, but Ibudo could not refresh the repository afterwards."
     case (.needsUserAction, _):
       "Inspect the Git operation state before taking another action."
     case (.unresolved, _):
-      "Fetch the affected exact remote to establish remote truth."
+      "Fetch from the remote to see whether it went through."
     default:
       nil
     }

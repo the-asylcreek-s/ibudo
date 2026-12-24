@@ -423,6 +423,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 						status, wantOID = "skipped", newerOID
 					case "default_remote_head":
 						wantDeletes = 0
+						code, message = "github_cleanup_remote_head_protected", "The remote branch was not deleted because it is a base or default branch."
 						if deletionTargets.Load() != 0 {
 							t.Fatal("default branch guard did not use the merge snapshot")
 						}

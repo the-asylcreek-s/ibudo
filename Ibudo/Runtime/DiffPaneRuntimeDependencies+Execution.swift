@@ -94,8 +94,9 @@ extension DiffPaneRuntimeDependencies {
       },
       validateCapturedContext: { request in
         guard let bundle = await resolve(), executionIsCurrent(bundle), request.repositoryID == bundle.repositoryID else { return false }
-        do { _ = try await bundle.files.markerExists(repositoryID: bundle.repositoryID, marker: .mergeHead, requestID: GitRequestID(UUID().uuidString)); return executionIsCurrent(bundle) }
-        catch { return false }
+        // A failed read says nothing about the source, so it throws instead of refusing.
+        _ = try await bundle.files.markerExists(repositoryID: bundle.repositoryID, marker: .mergeHead, requestID: GitRequestID(UUID().uuidString))
+        return executionIsCurrent(bundle)
       },
       resolveCurrentStashEntry: { root, objectID, requestID in
         guard let bundle = await resolve(), await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }

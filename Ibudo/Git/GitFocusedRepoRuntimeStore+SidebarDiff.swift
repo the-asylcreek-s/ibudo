@@ -122,7 +122,7 @@ extension GitFocusedRepoRuntimeStore {
     }
     guard (try? sidebarBundle(context)) != nil,
       let relativePath = RepositoryRelativePath(rawValue: path)
-    else { return "The repository changed. Retry from the current file list." }
+    else { return sidebarRefusal(context, next: "Retry from the current file list.") }
     let fullPath = (context.repoRoot == "/" ? "" : context.repoRoot) + "/" + relativePath.rawValue
     if action == .openPreview {
       guard let openSidebarFilePreview else { return "File preview is unavailable." }
@@ -148,6 +148,19 @@ extension GitFocusedRepoRuntimeStore {
     case .unavailable(let error): return error.reason
     case .failed(let error): return error.message
     }
+  }
+
+  /// Why `sidebarBundle` refused. It also refuses while the repository's pane or server is down.
+  func sidebarRefusal(_ context: GitFocusedRepoContext, next: String) -> String {
+    let isCurrent = model(for: context.workspaceTabID)?.executionBundle
+      .map { executionRuntime?.isCurrent($0) != false }
+    if context.repositoryID.endpoint != .local, isCurrent != true {
+      return "Can't reach this repository's Git session. Reconnect and try again."
+    }
+    if isCurrent == false {
+      return "Can't reach this repository's server. Try again once it is connected."
+    }
+    return "The repository changed. \(next)"
   }
 
   func sidebarBundle(_ context: GitFocusedRepoContext) throws -> GitRepositoryServiceBundle {

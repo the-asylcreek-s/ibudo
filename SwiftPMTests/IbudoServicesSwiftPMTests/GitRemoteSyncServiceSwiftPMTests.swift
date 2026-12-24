@@ -297,7 +297,7 @@ struct GitRemoteSyncReconciliationSwiftPMTests {
   }
 
   @Test
-  func unreadableInitialExactObservationIsUnresolvedWithoutPush() async throws {
+  func unreadableInitialExactObservationIsNotAppliedWithoutPush() async throws {
     let fixture = try RemoteSyncServiceFixture()
     await fixture.runner.setResults([
       .failed(exitCode: 128, stdout: Data(), stderr: Data("connection lost".utf8))
@@ -308,7 +308,8 @@ struct GitRemoteSyncReconciliationSwiftPMTests {
       operationID: GitOperationID("observe-failed"),
       requestID: GitRequestID("observe-failed"))
 
-    #expect(result.outcome == .unresolved)
+    #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticCode == "git_remote_readback_unavailable")
     #expect(await fixture.runner.requests.count == 1)
   }
 
@@ -584,7 +585,7 @@ struct GitRemoteSyncReconciliationSwiftPMTests {
     let expected: GitRemoteSyncOutcome
     switch readback {
     case .matching: expected = .succeeded
-    case .unchanged: expected = .notApplied(.rejected)
+    case .unchanged: expected = .cancelled
     case .unreadable: expected = .unresolved
     }
     #expect(result.outcome == expected)
@@ -897,6 +898,9 @@ final class DisposableRemoteSyncRepository {
         _ = try Self.run(["-C", tLocal, "config", "user.name", "Ibudo Test"])
         _ = try Self.run(["-C", tLocal, "config", "user.email", "ibudo@example.invalid"])
         _ = try Self.run(["-C", tLocal, "remote", "add", "--", "upstream", tBare])
+        // Tests install hooks here, whatever this Mac's own Git settings say.
+        _ = try Self.run(["-C", tLocal, "config", "core.hooksPath", ".git/hooks"])
+        _ = try Self.run(["-C", tBare, "config", "core.hooksPath", "hooks"])
         try Data("base\n".utf8).write(to: URL(fileURLWithPath: "\(tLocal)/shared.txt"))
         try Data("local\n".utf8).write(to: URL(fileURLWithPath: "\(tLocal)/local.txt"))
         _ = try Self.run(["-C", tLocal, "add", "shared.txt", "local.txt"])

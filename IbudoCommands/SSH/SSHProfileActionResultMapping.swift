@@ -26,7 +26,9 @@ extension SSHProfileActionHandlers {
       return failure(actionID, "The Keychain is unavailable.", "credential_keychain_locked")
     case .itemMissing:
       return failure(actionID, "The saved credential is missing.", "credential_item_missing")
-    case .profileSaveFailed, .failed:
+    case .profileSaveFailed:
+      return failure(actionID, "The SSH profile could not be changed.", "ssh_profile_change_failed")
+    case .failed:
       return failure(actionID, "SSH credential operation failed.", "ssh_credential_failed")
     }
   }

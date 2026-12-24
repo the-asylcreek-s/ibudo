@@ -195,9 +195,87 @@ extension GitRemoteSyncLocalRepositorySwiftPMTests {
       action: fixture.action, capturedAuthority: fixture.authority,
       operationID: GitOperationID("delete-race"), requestID: GitRequestID("delete-race"))
 
-    #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticCode == "git_remote_delete_oid_changed")
     #expect(try repository.bareRef("refs/heads/feature") != fixture.objectID.rawValue)
     #expect(try repository.bareRefIfPresent("refs/heads/feature") != nil)
+  }
+
+  @Test
+  func anUnreachableRemoteIsNamedAndNothingIsLeftUnconfirmed() async throws {
+    let repository = try DisposableRemoteSyncRepository()
+    defer { repository.remove() }
+    // Port 9 on this Mac: refused at once, without any network.
+    try repository.git(["remote", "set-url", "upstream", "https://127.0.0.1:9/repo.git"])
+    try repository.git(["config", "http.proxy", ""])
+    let harness = RemoteSyncLocalHarness(repository: repository)
+    let authority = try await harness.authority("offline")
+
+    for action in [GitRemoteSyncAction.fetch(try GitRemoteName("upstream")), .pull, .push] {
+      let result = await harness.service.execute(
+        action: action, capturedAuthority: authority,
+        operationID: GitOperationID("offline"), requestID: GitRequestID("offline"))
+
+      #expect(result.outcome == .notApplied(.rejected))
+      #expect(result.diagnosticCode == "git_remote_unreachable")
+    }
+  }
+
+  @Test(arguments: [
+    ("echo 'Lint found 3 problems' >&2", "Lint found 3 problems"),
+    ("echo 'Lint found 3 problems'", "Lint found 3 problems"),
+    ("echo 'lint.sh: Permission denied' >&2", "lint.sh: Permission denied"),
+    ("echo 'ci.internal: Permission denied (publickey).' >&2", "ci.internal: Permission denied (publickey)."),
+  ])
+  func aLocalPrePushHooksOwnWordsAreTheReason(line: String, reason: String) async throws {
+    let repository = try DisposableRemoteSyncRepository()
+    defer { repository.remove() }
+    let harness = RemoteSyncLocalHarness(repository: repository)
+    try repository.git(["commit", "--allow-empty", "-m", "to push"])
+    let authority = try await harness.authority("hook")
+    let hooks = "\(repository.local)/.git/hooks"
+    try FileManager.default.createDirectory(atPath: hooks, withIntermediateDirectories: true)
+    let hook = "\(hooks)/pre-push"
+    try Data("#!/bin/sh\n\(line)\nexit 1\n".utf8)
+      .write(to: URL(fileURLWithPath: hook))
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)
+
+    let result = await harness.service.execute(
+      action: .push, capturedAuthority: authority,
+      operationID: GitOperationID("hook"), requestID: GitRequestID("hook"))
+
+    #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticMessage == reason)
+  }
+
+  @Test(arguments: [
+    ("ERROR: Repository not found.", "Repository not found."),
+    ("Host key verification failed.", "Host key verification failed."),
+  ])
+  func sshRemotesKeepTheReasonBeforeGitsGenericLine(printed: String, reason: String) {
+    let stderr = """
+      \(printed)
+      fatal: Could not read from remote repository.
+
+      Please make sure you have the correct access rights
+      and the repository exists.
+      """
+    #expect(
+      GitRemoteSyncParser.failureReason(
+        .failed(exitCode: 128, stdout: Data(), stderr: Data(stderr.utf8))) == reason)
+  }
+
+  @Test
+  func aHooksNetworkErrorIsNotTakenForAnUnreachableRemote() async throws {
+    let fixture = try await DeleteFixture.make()
+    defer { fixture.repository.remove() }
+    let hook = "\(fixture.repository.bare)/hooks/pre-receive"
+    try Data("#!/bin/sh\necho 'curl: (6) Could not resolve host: ci.internal' >&2\nexit 1\n".utf8)
+      .write(to: URL(fileURLWithPath: hook))
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)
+
+    let result = await fixture.run()
+
+    #expect(result.diagnosticCode == "git_remote_delete_rejected")
   }
 
   @Test
@@ -205,13 +283,15 @@ extension GitRemoteSyncLocalRepositorySwiftPMTests {
     let fixture = try await DeleteFixture.make()
     defer { fixture.repository.remove() }
     let hook = "\(fixture.repository.bare)/hooks/pre-receive"
-    try Data("#!/bin/sh\nexit 1\n".utf8).write(to: URL(fileURLWithPath: hook))
+    try Data("#!/bin/sh\necho 'error: Deletions are frozen.' >&2\nexit 1\n".utf8)
+      .write(to: URL(fileURLWithPath: hook))
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)
 
     let result = await fixture.run()
 
     #expect(result.outcome == .notApplied(.rejected))
     #expect(result.diagnosticCode == "git_remote_delete_rejected")
+    #expect(result.diagnosticMessage == "Deletions are frozen.")
     #expect(try fixture.repository.bareRef("refs/heads/feature") == fixture.objectID.rawValue)
   }
 

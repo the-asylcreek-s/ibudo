@@ -115,7 +115,7 @@ struct DiffPaneRuntimeDependencies: Sendable {
   typealias CapturedDiffAcquisition =
     @Sendable (GitCapturedDiffRequest) async throws -> GitCapturedDiffSnapshot
   typealias CapturedContextValidation =
-    @MainActor @Sendable (DiffPaneContext) async -> Bool
+    @MainActor @Sendable (DiffPaneContext) async throws -> Bool
   typealias CurrentStashEntryResolution =
     @Sendable (String, GitObjectID, GitRequestID) async throws -> GitStashEntry?
   /// Every uncommitted lane of one path, staged first.

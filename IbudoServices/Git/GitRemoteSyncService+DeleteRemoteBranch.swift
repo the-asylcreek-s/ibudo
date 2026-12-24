@@ -23,7 +23,7 @@ extension GitRemoteSyncService {
       repoRoot: repoRoot, requestID: requestID,
       arguments: ["ls-remote", "--symref", "--", operands.remote.rawValue, "HEAD"],
       command: .observation, lifecycle: lifecycle)
-    guard headResult.didStart else {
+    guard headResult.didStart || headResult.outcomeUncertain else {
       return Self.classifySimple(
         headResult, action: action, successCode: "git_remote_observation_succeeded")
     }
@@ -43,7 +43,7 @@ extension GitRemoteSyncService {
       repoRoot: repoRoot, requestID: requestID,
       arguments: Self.readbackArguments(remote: operands.remote, destination: destination),
       command: .observation, lifecycle: lifecycle)
-    guard beforeResult.didStart else {
+    guard beforeResult.didStart || beforeResult.outcomeUncertain else {
       return Self.classifySimple(
         beforeResult, action: action, successCode: "git_remote_observation_succeeded")
     }
@@ -126,16 +126,15 @@ extension GitRemoteSyncService {
         action: action, outcome: .succeeded, code: "git_remote_delete_applied",
         message: "The remote branch is gone.",
         commandStartDisposition: process.outcomeUncertain && !process.didStart ? .possiblyDispatched : .started)
-    case .present:
-      if process.outcomeUncertain || process.cancelled || process.timedOut
-        || GitRemoteSyncParser.isAuthenticationFailure(process)
-      {
-        return startedFromFailure(process, action: action, defaultCode: "git_remote_delete_rejected")
-      }
+    case .present(.deleteRemoteBranch(_, _, let confirmedObjectID), let objectID)
+      where objectID != confirmedObjectID && !process.outcomeUncertain:
       return started(
-        action: action, outcome: .notApplied(.rejected), code: "git_remote_delete_rejected",
-        message:
-          "The remote branch is still there. Inspect the remote's protection or hook output; this action will not force.")
+        action: action, outcome: .notApplied(.rejected), code: "git_remote_delete_oid_changed",
+        message: "The remote branch moved after it was confirmed. Fetch and review it first.")
+    case .present:
+      return startedFromFailure(process, action: action, defaultCode: "git_remote_delete_rejected")
+    case .unreadable where !process.outcomeUncertain && GitRemoteSyncParser.isUnreachable(process):
+      return startedFromFailure(process, action: action, defaultCode: "git_remote_delete_unresolved")
     case .unreadable:
       return started(
         action: action, outcome: .unresolved, code: "git_remote_delete_unresolved",

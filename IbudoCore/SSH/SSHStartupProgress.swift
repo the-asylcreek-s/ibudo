@@ -61,7 +61,10 @@ public struct SSHStartupProgress: Sendable, Equatable {
       case nil, "bootstrapping": phase = .running(.startingServices)
       default: phase = .stopped(.remoteServicesDegraded)
       }
-    case .failed: phase = .stopped(.connectionFailed)
+    case .failed:
+      // The helper only starts once SSH is connected, so this connection dropped later.
+      let hadConnected = managedMilestones.contains(.helperStarting)
+      phase = .stopped(hadConnected ? .connectionEnded : .connectionFailed)
     case .lost: phase = .stopped(.connectionLost)
     case .disconnecting, .disconnected: phase = .stopped(.connectionEnded)
     }

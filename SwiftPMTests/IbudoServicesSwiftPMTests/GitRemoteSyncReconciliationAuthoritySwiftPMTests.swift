@@ -90,7 +90,7 @@ struct GitRemoteSyncReconciliationAuthoritySwiftPMTests {
   }
 
   @Test
-  func authenticationLikeFailureWithUnchangedTruthIsNotApplied() async throws {
+  func authenticationFailureWithUnchangedTruthAsksForAuthentication() async throws {
     let fixture = try RemoteSyncServiceFixture()
     let unchanged = remote("1111111111111111111111111111111111111111")
     let authentication = GitCommandResult.failed(
@@ -102,8 +102,7 @@ struct GitRemoteSyncReconciliationAuthoritySwiftPMTests {
       operationID: GitOperationID("auth-unchanged"),
       requestID: GitRequestID("auth-unchanged"))
 
-    #expect(result.outcome == .notApplied(.rejected))
-    #expect(result.diagnosticCode == "git_remote_push_not_applied")
+    #expect(result.outcome == .authenticationRequired)
     #expect(await fixture.runner.requests.count == 3)
   }
 

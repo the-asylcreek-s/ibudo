@@ -39,7 +39,7 @@ extension GitFocusedRepoRuntimeStore {
 
   func revertSidebarFiles(_ context: GitFocusedRepoContext, files: [GitChangedFile]) -> String? {
     guard (try? sidebarBundle(context)) != nil, let model = model(for: context.workspaceTabID) else {
-      return "The repository changed. Open Revert again from the current file list."
+      return sidebarRefusal(context, next: "Open Revert again from the current file list.")
     }
     let result = model.startMutation(model.mutationCoordinator.prepareRevert(
       context: model.state.resolvedContext, files: files))

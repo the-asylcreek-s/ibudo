@@ -233,7 +233,7 @@ final class GitHubWorkflowCoordinator {
   func createPullRequest(targetID: String, formID: String) async -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let authority = await createMutationAuthority(targetID: targetID, formID: formID)
-    else { return .unavailable(Self.staleAuthorityReason()) }
+    else { return .unavailable(await createAuthorityRefusal(targetID: targetID)) }
     let result = await runMutation(
       actionID: "github.create_pull_request", targetID: targetID, formID: formID,
       confirmationID: nil, authority: authority,
@@ -599,6 +599,13 @@ final class GitHubWorkflowCoordinator {
       target: target, repository: repository, binding: binding,
       currentQuery: target.currentQuery, pullRequest: live,
       createCapability: nil)
+  }
+
+  private func createAuthorityRefusal(targetID: String) async -> ActionUnavailable {
+    guard let target = targets[targetID],
+      await repositoryStore.model(for: target.localRepositoryID)?.current.lastError != nil
+    else { return Self.staleAuthorityReason() }
+    return Self.gitHubUnreadableReason()
   }
 
   private func createMutationAuthority(targetID: String, formID: String) async

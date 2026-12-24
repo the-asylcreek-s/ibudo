@@ -7,6 +7,8 @@ public enum GitHubPullRequestMutationFailure: Equatable, Sendable {
   case confirmationInvalid(GitHubConfirmationDecision)
   case operationExcluded
   case stalePresentation
+  /// The last check before sending could not be read, so nothing was sent.
+  case gitHubUnreadable
   case commandNotStarted
   case persistenceFailed
   case ownerUpgradeRequired
@@ -145,14 +147,14 @@ public actor GitHubPullRequestMutationService {
       return await submitToOwner(
         ownerMutation, intent: .close(number: id.number, pullRequest),
         id: id, checkout: workingRepositoryID, operationID: operationID,
-        validate: { await self.closeFactsMatch(binding.presentation) })
+        validate: { try await self.closeFactsMatch(binding.presentation) })
     }
-    guard (try? await readPresentation(id)) == binding.presentation else {
-      return .init(failure: .stalePresentation)
+    guard let live = try? await readPresentation(id) else {
+      return .init(failure: .gitHubUnreadable)
     }
-    guard let detail = try? await readDetail(id),
-      Self.matches(detail.summary, binding.presentation), detail.summary.state == .open
-    else {
+    guard live == binding.presentation else { return .init(failure: .stalePresentation) }
+    guard let detail = try? await readDetail(id) else { return .init(failure: .gitHubUnreadable) }
+    guard Self.matches(detail.summary, binding.presentation), detail.summary.state == .open else {
       return .init(failure: .unavailable)
     }
     guard
@@ -168,7 +170,7 @@ public actor GitHubPullRequestMutationService {
       return .init(failure: .commandNotStarted)
     }
     let outcome = await classifyClose(id)
-    let finalized = await finalize(record, outcome: outcome)
+    let finalized = await finalize(record, outcome: outcome, refusal: result.refusal)
     if outcome != .unresolved { await refresh(id) }
     return finalized
   }
@@ -218,12 +220,16 @@ public actor GitHubPullRequestMutationService {
       return await submitToOwner(
         ownerMutation, intent: intent, id: id, checkout: workingRepositoryID,
         operationID: operationID, cleanup: cleanup, onCleanup: onCleanup,
-        validate: { await self.finalMergeFactsMatch(binding, confirmedSummary: confirmedSummary) })
+        validate: { try await self.finalMergeFactsMatch(binding, confirmedSummary: confirmedSummary) })
     }
-    guard (try? await readPresentation(id)) == binding.presentation,
-      await finalMergeFactsMatch(binding)
-    else {
-      return .init(failure: .stalePresentation)
+    do {
+      guard try await readPresentation(id) == binding.presentation,
+        try await finalMergeFactsMatch(binding)
+      else {
+        return .init(failure: .stalePresentation)
+      }
+    } catch {
+      return .init(failure: .gitHubUnreadable)
     }
     guard
       let record = try? GitHubDurableUnresolvedMutation(
@@ -270,7 +276,7 @@ public actor GitHubPullRequestMutationService {
     }
     return .init(
       outcome: classification.outcome, appliedKind: classification.kind,
-      cleanup: cleanupProgress, cleanupSteps: cleanupSteps)
+      cleanup: cleanupProgress, cleanupSteps: cleanupSteps, refusal: result.refusal)
   }
 
   public func reconcile(_ record: GitHubDurableUnresolvedMutation) async
@@ -343,7 +349,7 @@ public actor GitHubPullRequestMutationService {
     id: GitHubPullRequestID, checkout: GitRepositoryID, operationID: String,
     cleanup: GitHubMergeCleanupProgress? = nil,
     onCleanup: (@Sendable (GitHubPullRequestMutationResult) async -> Void)? = nil,
-    validate: @Sendable () async -> Bool
+    validate: @Sendable () async throws -> Bool
   ) async -> GitHubPullRequestMutationResult {
     let followCleanup: (@Sendable (ServerGitHubMutationStatus) async -> Void)?
     if let cleanup, let onCleanup {
@@ -367,6 +373,8 @@ public actor GitHubPullRequestMutationService {
       return .init(failure: .ownerUpgradeRequired)
     } catch GitHubOwnerMutationWorkflow.Failure.staleContext {
       return .init(failure: .stalePresentation)
+    } catch is GitHubUnreadable {
+      return .init(failure: .gitHubUnreadable)
     } catch GitHubOwnerMutationWorkflow.Failure.legacyExcluded,
       GitHubOwnerMutationWorkflow.Failure.pendingReceipt
     {
@@ -392,11 +400,15 @@ public actor GitHubPullRequestMutationService {
       cleanup: report?.progress, cleanupSteps: report?.steps ?? [], refusal: receipt.gitHubRefusal)
   }
 
-  private func closeFactsMatch(_ presentation: GitHubPullRequestPresentationIdentity) async -> Bool {
-    guard let summary = try? await readSummary(presentation.pullRequestID),
-      summary.state == .open
-    else { return false }
-    return Self.matches(summary, presentation)
+  private struct GitHubUnreadable: Error {}
+
+  private func closeFactsMatch(
+    _ presentation: GitHubPullRequestPresentationIdentity
+  ) async throws -> Bool {
+    guard let summary = try? await readSummary(presentation.pullRequestID) else {
+      throw GitHubUnreadable()
+    }
+    return summary.state == .open && Self.matches(summary, presentation)
   }
 
   private enum MergeFact: Sendable {
@@ -406,7 +418,7 @@ public actor GitHubPullRequestMutationService {
 
   private func finalMergeFactsMatch(
     _ binding: GitHubMergeConfirmationBinding, confirmedSummary: GitHubPullRequestSummary? = nil
-  ) async -> Bool {
+  ) async throws -> Bool {
     let id = binding.presentation.pullRequestID
     do {
       return try await withThrowingTaskGroup(of: MergeFact.self) { group in
@@ -439,7 +451,7 @@ public actor GitHubPullRequestMutationService {
           consequence: binding.consequence) == binding.authorization
       }
     } catch {
-      return false
+      throw GitHubUnreadable()
     }
   }
 
@@ -556,7 +568,8 @@ public actor GitHubPullRequestMutationService {
   }
 
   private func finalize(
-    _ record: GitHubDurableUnresolvedMutation, outcome: GitHubMutationOutcome
+    _ record: GitHubDurableUnresolvedMutation, outcome: GitHubMutationOutcome,
+    refusal: String? = nil
   ) async -> GitHubPullRequestMutationResult {
     do {
       if outcome == .unresolved {
@@ -564,7 +577,8 @@ public actor GitHubPullRequestMutationService {
       } else {
         try await coordinator.completeActive(record, outcome: outcome)
       }
-      return .init(outcome: outcome, terminationBlocked: outcome == .unresolved)
+      return .init(
+        outcome: outcome, terminationBlocked: outcome == .unresolved, refusal: refusal)
     } catch {
       return .init(failure: .persistenceFailed, terminationBlocked: true)
     }

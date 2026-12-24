@@ -166,15 +166,32 @@ extension GitFocusedRepoRuntimeStore {
     model: GitFocusedRepoRuntimeModel,
     operationID: GitOperationID,
     actionID: ActionID,
-    error: GitContractError
+    error: GitContractError,
+    finished: Bool = false
   ) {
+    let hasConflicts = error.diagnosticCode == "git_stash_conflicts"
     model.publishStashFailure(
       operationID: operationID,
       actionID: actionID,
       diagnosticCode: error.diagnosticCode,
-      title: stashFailureTitle(actionID),
-      message: "Review the current repository state and try again."
+      title: finished
+        ? stashFinishedTitle(actionID)
+        : hasConflicts ? error.message : stashFailureTitle(actionID),
+      message: finished
+        ? error.message
+        : hasConflicts
+          ? "Resolve the conflicts in the Diff tab."
+          : "Review the current repository state and try again."
     )
+  }
+
+  func stashFinishedTitle(_ actionID: ActionID) -> String {
+    switch actionID.rawValue {
+    case "git.apply_stash": "Stash was applied"
+    case "git.pop_stash": "Stash was popped"
+    case "git.drop_stash": "Stash was dropped"
+    default: "Stash was created"
+    }
   }
 
   func stashFailureTitle(_ actionID: ActionID) -> String {
@@ -192,6 +209,7 @@ extension GitFocusedRepoRuntimeStore {
     evidence: GitStashMutationEvidence,
     succeeded: Bool,
     error: GitContractError?,
+    finished: Bool = false,
     context: GitFocusedRepoContext
   ) {
     let operation: String = switch actionID.rawValue {
@@ -206,7 +224,11 @@ extension GitFocusedRepoRuntimeStore {
         eventType: "\(actionID.rawValue).\(succeeded ? "succeeded" : "failed")",
         severity: succeeded ? .info : .error,
         status: succeeded ? .succeeded : .failed,
-        summary: "\(operation): \(succeeded ? "completed" : "failed").",
+        summary: error?.diagnosticCode == "git_stash_conflicts"
+          ? "\(operation): applied with conflicts. The stash was kept."
+          : finished
+            ? "\(operation): completed, but the repository could not be refreshed afterwards."
+            : "\(operation): \(succeeded ? "completed" : "failed").",
         actionID: actionID,
         diagnosticCode: error?.diagnosticCode,
         recovery: succeeded ? nil : .retryable,
@@ -295,23 +317,30 @@ extension GitFocusedRepoRuntimeStore {
 
   func stashFailure(
     actionID: ActionID,
-    error: GitContractError
+    error: GitContractError,
+    finished: Bool = false
   ) -> ActionDispatchFailure {
-    stashFailure(actionID: actionID, diagnosticCode: error.diagnosticCode)
+    let message = finished
+      ? "\(stashFinishedTitle(actionID)). \(error.message)"
+      : error.diagnosticCode == "git_stash_conflicts" ? error.message : nil
+    return stashFailure(
+      actionID: actionID, diagnosticCode: error.diagnosticCode, message: message)
   }
 
   func stashFailure(
     actionID: ActionID,
-    diagnosticCode: String
+    diagnosticCode: String,
+    message: String? = nil
   ) -> ActionDispatchFailure {
-    ActionDispatchFailure(
-      message: "Git stash operation failed.",
+    let message = message ?? "Git stash operation failed."
+    return ActionDispatchFailure(
+      message: message,
       diagnostic: ActionDispatchDiagnostic(
         actionID: actionID,
         domain: .git,
         severity: .error,
         recovery: .retryable,
-        message: "Git stash operation failed.",
+        message: message,
         diagnosticCode: diagnosticCode
       )
     )

@@ -261,6 +261,33 @@ struct GitHubCreateServiceSwiftPMTests {
     #expect(value.objectID == nil)
   }
 
+  @Test(arguments: [false, true])
+  func aFailedReadBeforeAnythingIsSentIsNotCalledStale(remoteChanged: Bool) async throws {
+    let oid = Self.objectID("a")
+    let fixture = try CreateFixture(localOID: oid, trackingOID: Self.objectID("b"), ahead: 1)
+    let git = RecordingGitCommandRunner([])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let service = GitHubCreateService(
+      executor: RecordingGitHubRunner([]), gitRunner: git, operationQueue: GitOperationQueue(),
+      operationCoordinator: coordinator,
+      observeLocal: {
+        if remoteChanged { throw GitHubCreateLocalObservationError.remoteIdentityMismatch }
+        return fixture.policyInput
+      },
+      observeHead: { _, _ in throw GitHubServiceError.unreachable },
+      readConsequence: { _ in false }, refreshLocalTruth: { _ in }, refreshApplied: { _ in })
+    let authorization = try #require(
+      service.authorize(fixture.policyInput, liveHead: try fixture.live(Self.objectID("b"))).authorization)
+
+    let result = await service.submit(
+      authorization, title: "Title", body: Data(), draft: false, operationID: "unread")
+
+    #expect(result.failure == (remoteChanged ? .staleContext : .stateUnreadable))
+    #expect(await git.requests.isEmpty)
+  }
+
   @Test func pushUsesExactFullRefsThenRequiresCapturedHeadOnServer() async throws {
     let oid = try GitObjectID(String(repeating: "a", count: 40))
     let upstreamOID = try GitObjectID(String(repeating: "b", count: 40))

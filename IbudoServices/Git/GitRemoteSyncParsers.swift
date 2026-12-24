@@ -47,9 +47,78 @@ public enum GitRemoteSyncParser {
   public static func isAuthenticationFailure(_ result: GitCommandResult) -> Bool {
     let text = String(data: result.stderr, encoding: .utf8)?.lowercased() ?? ""
     return [
-      "authentication failed", "could not read username", "permission denied",
-      "terminal prompts disabled", "authentication required",
+      "authentication failed", "could not read username", "permission denied (",
+      "terminal prompts disabled", "authentication required", "too many authentication failures",
     ].contains(where: text.contains)
+  }
+
+  /// Git signed in and then gave up on the push, so any sign-in error above is a hook's own.
+  static func gaveUpAfterSigningIn(_ result: GitCommandResult) -> Bool {
+    String(decoding: result.stderr, as: UTF8.self).split(whereSeparator: \.isNewline)
+      .contains { $0.hasPrefix("error: failed to push some refs") }
+  }
+
+  /// Git never connected, so nothing was sent. Only the last error counts: a hook can print the
+  /// same words about a server of its own before Git goes on.
+  static func isUnreachable(_ result: GitCommandResult) -> Bool {
+    let last = String(decoding: result.stderr, as: UTF8.self).lowercased()
+      .split(whereSeparator: \.isNewline)
+      .last {
+        ["fatal:", "error:", "ssh:"].contains(where: $0.hasPrefix)
+          && !$0.hasPrefix("fatal: could not read from remote repository")
+      }
+    guard let last else { return false }
+    if last.hasPrefix("ssh: connect to host") || last.hasPrefix("ssh: could not resolve hostname") {
+      return true
+    }
+    return last.hasPrefix("fatal: unable to access")
+      && ["could not resolve host", "failed to connect to", "couldn't connect to server"]
+        .contains(where: last.contains)
+  }
+
+  /// Why Git or the remote refused, in their own words.
+  static func failureReason(_ result: GitCommandResult) -> String? {
+    var lines = String(decoding: result.stderr, as: UTF8.self).split(whereSeparator: \.isNewline)
+      .filter { !$0.allSatisfy(\.isWhitespace) }
+    // Over SSH this line only follows the real reason, which has no prefix of its own.
+    if let generic = lines.firstIndex(where: { $0.hasPrefix("fatal: Could not read from remote repository") }),
+      generic > 0
+    {
+      lines = Array(lines[..<generic])
+    }
+    func texts(after prefix: String) -> [String] {
+      lines.filter { $0.hasPrefix(prefix) }
+        .map { $0.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces) }
+        .map { $0.hasPrefix("error: ") ? String($0.dropFirst("error: ".count)) : $0 }
+        .filter { !$0.isEmpty && !$0.hasPrefix("failed to push some refs") }
+    }
+    let reasons = [texts(after: "remote:"), texts(after: "fatal:"), texts(after: "error:")]
+    let reason = reasons.first { !$0.isEmpty }?.joined(separator: " ")
+      ?? refusedRefReason(result) ?? lastPlainLine(lines) ?? lastHookOutput(result)
+    return reason.map { SensitiveDataRedaction().sanitizeActivityContext($0) }
+  }
+
+  /// What a local hook or SSH printed without a prefix.
+  private static func lastPlainLine(_ lines: [Substring]) -> String? {
+    lines.last { !$0.hasPrefix("error: failed to push some refs") && !$0.hasPrefix("hint:") }
+      .map { $0.hasPrefix("ERROR: ") ? String($0.dropFirst("ERROR: ".count)) : String($0) }
+  }
+
+  /// Git passes a hook's standard output through beside its own porcelain lines.
+  private static func lastHookOutput(_ result: GitCommandResult) -> String? {
+    String(decoding: result.stdout, as: UTF8.self).split(whereSeparator: \.isNewline)
+      .last {
+        !$0.allSatisfy(\.isWhitespace) && !$0.contains("\t") && !$0.hasPrefix("To ") && $0 != "Done"
+      }
+      .map(String.init)
+  }
+
+  /// The text in brackets on a refused ref, such as `pre-receive hook declined`.
+  private static func refusedRefReason(_ result: GitCommandResult) -> String? {
+    let refused = String(decoding: result.stdout, as: UTF8.self)
+      .split(whereSeparator: \.isNewline).first { $0.hasPrefix("!\t") }
+    guard let refused, refused.hasSuffix(")"), let open = refused.lastIndex(of: "(") else { return nil }
+    return String(refused[refused.index(after: open)...].dropLast())
   }
 
   public static func remoteRefObservation(

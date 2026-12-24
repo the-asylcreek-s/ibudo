@@ -67,6 +67,7 @@ public final class SSHImportPreviewState {
     case .unreadableRoot: "Your ~/.ssh/config could not be read."
     case .invalidRoot: "Your ~/.ssh/config is invalid."
     case .resourceLimitExceeded: "Your ~/.ssh/config exceeded the import limits."
+    case .previewUnavailable: "The import preview could not be loaded. Try again."
     }
   }
 

@@ -845,6 +845,7 @@ public actor GitHubRepositoryStore {
     case .repositoryAmbiguous: return .repositoryAmbiguous
     case .authenticationRequired: return .authenticationRequired
     case .timeout: return .timeout
+    case .unreachable: return .unreachable
     case .cancelled: return .cancelled
     default: return .malformedOutput
     }

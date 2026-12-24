@@ -336,7 +336,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       blockedDispatch,
       .unavailable(
         ActionUnavailable(
-          reason: "The captured GitHub authority is stale.",
+          reason: "This GitHub information is out of date. Sync and try again.",
           diagnosticCode: "stale_github_authority")))
     let blockedReadCount = await network.readCount()
     XCTAssertEqual(blockedReadCount, 0)

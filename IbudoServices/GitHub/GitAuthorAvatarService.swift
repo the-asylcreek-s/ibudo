@@ -136,7 +136,7 @@ public actor GitAuthorAvatarService {
   private static func isTransient(_ error: Error) -> Bool {
     guard let error = error as? GitHubServiceError else { return !(error is CancellationError) }
     switch error {
-    case .timeout, .commandFailed, .authenticationRequired, .environmentUnavailable: return true
+    case .timeout, .commandFailed, .unreachable, .authenticationRequired, .environmentUnavailable: return true
     default: return false
     }
   }

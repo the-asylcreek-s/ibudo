@@ -27,6 +27,36 @@ struct GitHubMergeCleanupSwiftPMTestsAdditional {
   }
 
   @Test
+  func aRemoteBranchGitHubAlreadyDeletedCountsAsDone() async throws {
+    let record = try cleanupRecord(fixture: try GitHubMutationFixture())
+    let runner = RecordingGitHubRunner([GitHubHTTPResult(statusCode: 404)])
+    let service = GitHubMergeCleanupService(
+      executor: runner, localAdapter: RecordingCleanupLocalAdapter(results: [true, true]),
+      liveRemoteHead: {
+        try await GitHubService(executor: runner).liveHeadIfPresent(
+          repository: $0.repositoryID, fullRef: $0.fullRef)
+      })
+
+    let result = await service.run(record)
+
+    #expect(result.progress.remaining.isEmpty)
+    #expect(await runner.requests.count == 1)
+  }
+
+  @Test
+  func aFailedReadOfTheRemoteBranchIsNotCalledAChange() async throws {
+    let record = try cleanupRecord(fixture: try GitHubMutationFixture())
+    let service = GitHubMergeCleanupService(
+      executor: RecordingGitHubRunner([]),
+      localAdapter: RecordingCleanupLocalAdapter(results: [true, true]),
+      liveRemoteHead: { _ in throw GitHubServiceError.unreachable })
+
+    let result = await service.run(record)
+
+    #expect(result.steps.last?.diagnosticCode == "github_cleanup_remote_head_unreadable")
+  }
+
+  @Test
   func concreteAdapterRefusesStaleSwitchTargetOIDInsideQueue() async throws {
     let repo = try BranchMutationRepository()
     defer { repo.remove() }

@@ -199,7 +199,7 @@ enum RemoteSyncIncompleteProcessEvidence: String, CaseIterable, Sendable {
   var expectedOutcome: GitRemoteSyncOutcome {
     switch self {
     case .appliedAfterCancelledPorcelain: .succeeded
-    case .notAppliedAfterTimedOutPorcelain: .notApplied(.rejected)
+    case .notAppliedAfterTimedOutPorcelain: .timedOut
     case .unresolvedAfterTruncatedPorcelain: .unresolved
     }
   }

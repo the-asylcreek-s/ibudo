@@ -14,7 +14,7 @@ struct GitFocusedRepoHunkMutation {
 extension GitFocusedRepoRuntimeStore {
   func applySidebarHunk(_ context: GitFocusedRepoContext, file: DiffFile, hunk: DiffHunk, anchorLine: DiffLine? = nil) -> String? {
     guard (try? sidebarBundle(context)) != nil, let model = model(for: context.workspaceTabID) else {
-      return "The repository changed. Retry from the current diff."
+      return sidebarRefusal(context, next: "Retry from the current diff.")
     }
     let result = model.startMutation(model.mutationCoordinator.prepareHunk(
       context: model.state.resolvedContext, file: file, hunk: hunk, anchorLine: anchorLine))

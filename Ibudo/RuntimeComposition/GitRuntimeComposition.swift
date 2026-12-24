@@ -359,6 +359,12 @@ enum GitRuntimeComposition {
           resolution = await capturedContextResolver.resolve(
             path: context.repoRoot, requestID: GitRequestID(UUID().uuidString))
         }
+        // These say Git could not answer, not that the source is gone.
+        if let error = resolution.error,
+          [.remoteGitUnavailable, .gitUnavailable, .operationBusy, .timeout].contains(error.code)
+        {
+          throw error
+        }
         return resolution.availability.state == .available
           && resolution.repositoryID == context.repositoryID
           && resolution.repoRoot == context.repoRoot

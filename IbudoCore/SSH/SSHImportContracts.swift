@@ -4,6 +4,8 @@ public enum SSHImportRootFailure: String, Sendable, Codable, Equatable {
   case unreadableRoot = "unreadable_root"
   case invalidRoot = "invalid_root"
   case resourceLimitExceeded = "resource_limit_exceeded"
+  /// The server gave no preview, which says nothing about the config file.
+  case previewUnavailable = "preview_unavailable"
 }
 
 /// A `Host` alias from the owner's `~/.ssh/config`. Importing creates a row whose address is the alias.

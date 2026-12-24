@@ -408,10 +408,11 @@ extension GitHubWorkflowCoordinator {
       title = "Confirm Merge"
       messageLead = "\(title) for"
       let cleanup = merge.binding.cleanup.requested.map(\.rawValue).joined(separator: ", ")
+      let merges =
+        merge.binding.consequence == .deferred
+        ? "Add this pull request to the merge queue" : "Merge this pull request"
       consequenceDescription =
-        cleanup.isEmpty
-        ? "Merge this pull request."
-        : "Merge this pull request, then perform cleanup: \(cleanup)."
+        cleanup.isEmpty ? "\(merges)." : "\(merges), then perform cleanup: \(cleanup)."
     case .checkout:
       preconditionFailure("Unexpected checkout confirmation")
     }
@@ -464,8 +465,14 @@ extension GitHubWorkflowCoordinator {
 
   static func staleAuthorityReason() -> ActionUnavailable {
     ActionUnavailable(
-      reason: "The captured GitHub authority is stale.",
+      reason: "This GitHub information is out of date. Sync and try again.",
       diagnosticCode: "stale_github_authority")
+  }
+
+  static func gitHubUnreadableReason() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Could not read the latest state from GitHub, so nothing was changed. Try again.",
+      diagnosticCode: "github_unreadable")
   }
 
   static func currentBranchUnavailableReason() -> ActionUnavailable {
@@ -576,6 +583,7 @@ extension GitHubWorkflowCoordinator {
     case .authenticationRequired: return .authenticationRequired
     case .malformedOutput: return .malformedOutput
     case .timeout: return .timeout
+    case .unreachable: return .unreachable
     case .cancelled: return .cancelled
     case .commandFailed: return .pullRequestUnavailable
     case .mergeQueueAuthorityUnavailable: return .mergeQueueAuthorityUnavailable

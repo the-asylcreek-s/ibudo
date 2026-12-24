@@ -148,24 +148,27 @@ extension GitRemoteSyncService {
           "Git authentication is required. Check the configured credential helper or askpass integration."
       )
     }
+    if GitRemoteSyncParser.isUnreachable(result) {
+      return started(
+        action: action, outcome: .notApplied(.rejected), code: "git_remote_unreachable",
+        message: "The remote could not be reached, so nothing was sent.")
+    }
     return started(
       action: action, outcome: .notApplied(.rejected), code: defaultCode,
-      message:
-        "Git rejected the network operation. Inspect the remote policy or hook output before retrying manually."
-    )
+      message: GitRemoteSyncParser.failureReason(result) ?? "Git gave no reason.")
   }
 
   static func classifyObservationFailure(
     _ result: GitCommandResult,
     action: GitRemoteSyncAction
   ) -> GitRemoteSyncServiceResult {
-    if result.cancelled || result.timedOut || GitRemoteSyncParser.isAuthenticationFailure(result) {
-      return startedFromFailure(
-        result, action: action, defaultCode: "git_remote_readback_unavailable")
+    // This read comes before the push, so whatever went wrong, nothing was sent.
+    if result.outcomeUncertain || result.succeeded {
+      return started(
+        action: action, outcome: .notApplied(.rejected), code: "git_remote_readback_unavailable",
+        message: "Git gave no usable answer.")
     }
-    return started(
-      action: action, outcome: .unresolved, code: "git_remote_readback_unavailable",
-      message: "The exact remote branch could not be read, so no push was attempted.")
+    return startedFromFailure(result, action: action, defaultCode: "git_remote_readback_unavailable")
   }
 
   static func reconcilePushLike(
@@ -182,21 +185,26 @@ extension GitRemoteSyncService {
         message: "The exact remote branch now matches the captured local object.",
         commandStartDisposition: process.outcomeUncertain && !process.didStart ? .possiblyDispatched : .started)
     }
-    if process.outcomeUncertain {
+    if process.outcomeUncertain || GitRemoteSyncParser.isUnreachable(process) {
       return startedFromFailure(process, action: action, defaultCode: "git_remote_push_unresolved")
+    }
+    if unchanged(before: before, after: after),
+      process.cancelled || process.timedOut
+        || GitRemoteSyncParser.isAuthenticationFailure(process)
+          && !GitRemoteSyncParser.gaveUpAfterSigningIn(process)
+    {
+      return startedFromFailure(process, action: action, defaultCode: "git_remote_push_not_applied")
     }
     if action.isPublish, case .absent = before, case .absent = after {
       return started(
         action: action, outcome: .notApplied(.rejected),
         code: "git_remote_publish_not_applied",
-        message: "The requested remote branch was not created.")
+        message: GitRemoteSyncParser.failureReason(process) ?? "Git gave no reason.")
     }
     if unchanged(before: before, after: after) {
       return started(
         action: action, outcome: .notApplied(.rejected), code: "git_remote_push_not_applied",
-        message:
-          "The exact remote branch was unchanged. Inspect the rejection, protection, or hook result; this action will not force or retry."
-      )
+        message: GitRemoteSyncParser.failureReason(process) ?? "Git gave no reason.")
     }
     return started(
       action: action, outcome: .unresolved, code: "git_remote_push_unresolved",
@@ -207,7 +215,8 @@ extension GitRemoteSyncService {
 
   static func classifyDefinitivePushPorcelain(
     action: GitRemoteSyncAction,
-    porcelain: GitPushPorcelainOutcome
+    porcelain: GitPushPorcelainOutcome,
+    process: GitCommandResult
   ) -> GitRemoteSyncServiceResult? {
     switch porcelain {
     case .updated, .upToDate:
@@ -224,9 +233,7 @@ extension GitRemoteSyncService {
     case .rejected:
       return started(
         action: action, outcome: .notApplied(.rejected), code: "git_remote_push_rejected",
-        message:
-          "Git rejected the exact requested remote branch. Inspect the remote policy or hook output before retrying manually."
-      )
+        message: GitRemoteSyncParser.failureReason(process) ?? "Git gave no reason.")
     case .malformed:
       return nil
     }

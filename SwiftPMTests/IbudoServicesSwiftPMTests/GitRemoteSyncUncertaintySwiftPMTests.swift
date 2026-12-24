@@ -44,4 +44,45 @@ import Testing
       #expect(await fixture.runner.requests.filter { $0.arguments.first == "push" }.count == 1)
     }
   }
+
+  @Test(arguments: [
+    "curl: (6) Could not resolve host: ci.internal",
+    "fatal: unable to access 'https://ci.internal/': Could not resolve host: ci.internal",
+    "ssh: connect to host ci.internal port 22: Connection refused",
+  ])
+  func aHooksNetworkErrorDoesNotHideALostPush(printed: String) async throws {
+    let fixture = try RemoteSyncServiceFixture()
+    await fixture.runner.setResults([
+      .succeeded(
+        stdout: Data("1111111111111111111111111111111111111111\trefs/heads/review\n".utf8), stderr: Data()),
+      .failed(
+        exitCode: 128, stdout: Data(),
+        stderr: Data("\(printed)\nfatal: the remote end hung up unexpectedly\n".utf8)),
+      .failed(exitCode: 128, stdout: Data(), stderr: Data("connection lost".utf8)),
+    ])
+
+    let result = await fixture.service.execute(
+      action: .push, capturedAuthority: fixture.authority,
+      operationID: GitOperationID("hook-lost"), requestID: GitRequestID("hook-lost"))
+
+    #expect(result.outcome == .unresolved)
+  }
+
+  @Test
+  func losingTheFirstReadIsNotAnUnconfirmedPush() async throws {
+    let fixture = try RemoteSyncServiceFixture()
+    await fixture.runner.setResults([
+      GitCommandResult(
+        stdout: Data(), stderr: Data(), exitCode: 126, commandSummary: "remote git",
+        didStart: false, outcomeUncertain: true)
+    ])
+
+    let result = await fixture.service.execute(
+      action: .push, capturedAuthority: fixture.authority,
+      operationID: GitOperationID("read-lost"), requestID: GitRequestID("read-lost"))
+
+    #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticCode == "git_remote_readback_unavailable")
+    #expect(await fixture.runner.requests.count == 1)
+  }
 }

@@ -29,6 +29,7 @@ enum SSHImportBoundedErrorCode: String, CaseIterable, Equatable, Sendable {
   case unreadableRoot = "unreadable_root"
   case invalidRoot = "invalid_root"
   case resourceLimitExceeded = "resource_limit_exceeded"
+  case previewUnavailable = "preview_unavailable"
   case confirmationFailed = "confirmation_failed"
 }
 
@@ -76,7 +77,7 @@ final class SSHImportCoordinator {
       state: state,
       loadPreview: {
         do { return try await serverSession.load() } catch {
-          return SSHImportPreview(rootFailure: .unreadableRoot)
+          return SSHImportPreview(rootFailure: .previewUnavailable)
         }
       },
       confirmAliases: { aliases in await Self.apply(session: serverSession, aliases: aliases) },
@@ -282,6 +283,7 @@ final class SSHImportCoordinator {
         case .unreadableRoot: .unreadableRoot
         case .invalidRoot: .invalidRoot
         case .resourceLimitExceeded: .resourceLimitExceeded
+        case .previewUnavailable: .previewUnavailable
         }
       })
   }

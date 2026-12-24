@@ -257,7 +257,7 @@ public actor GitRemoteSyncService {
     else { return classified }
     return Self.started(
       action: action, outcome: classified.outcome, code: "git_remote_fetch_all_partial",
-      message: "Some remotes could not be fetched.")
+      message: GitRemoteSyncParser.failureReason(result) ?? "Git gave no reason.")
   }
 
   private func executePull(
@@ -332,7 +332,7 @@ public actor GitRemoteSyncService {
       repoRoot: repoRoot, requestID: requestID,
       arguments: Self.readbackArguments(remote: operands.remote, destination: destination),
       command: .observation, lifecycle: lifecycle)
-    guard beforeResult.didStart else {
+    guard beforeResult.didStart || beforeResult.outcomeUncertain else {
       return Self.classifySimple(
         beforeResult, action: action, successCode: "git_remote_observation_succeeded")
     }
@@ -399,7 +399,7 @@ public actor GitRemoteSyncService {
     let reconciled: GitRemoteSyncServiceResult
     if !pushResult.outcomeUncertain, !pushResult.cancelled, !pushResult.timedOut, !pushResult.stdoutTruncated,
       let definitive = Self.classifyDefinitivePushPorcelain(
-        action: action, porcelain: porcelain)
+        action: action, porcelain: porcelain, process: pushResult)
     {
       reconciled = definitive
     } else {

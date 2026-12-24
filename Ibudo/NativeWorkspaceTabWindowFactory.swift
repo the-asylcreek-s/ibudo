@@ -247,7 +247,9 @@ private func gitHubPullRequestAccess(_ failure: GitHubFailureClass)
   case .executableMissing: .executableMissing
   case .repositoryAmbiguous: .repositoryAmbiguous
   case .authenticationRequired: .authenticationRequired
-  default: .repositoryUnresolved
+  case .unreachable, .timeout: .unreachable
+  case .repositoryUnresolved, .unsupportedRepository: .repositoryUnresolved
+  default: .requestFailed
   }
 }
 
