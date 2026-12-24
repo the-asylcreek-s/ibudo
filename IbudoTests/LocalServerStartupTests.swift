@@ -116,19 +116,110 @@ final class LocalServerStartupTests: XCTestCase {
     XCTAssertEqual(attempts, 2)
   }
 
-  func testKeepingCompatibleOutdatedServerStillBindsStorage() async {
+  func testOutdatedServerOpensWorkspaceAndShowsNonBlockingNotice() async {
     var bindings = 0
+    var restarts = 0
+    var invalidations = 0
     let startup = LocalServerStartup(
-      ensureRunning: { true }, restartServer: {},
+      ensureRunning: { true },
+      restartServer: { restarts += 1 },
       prepareStorage: { bindings += 1 })
+    startup.didRestart.append { invalidations += 1 }
 
     startup.begin()
-    await settle { startup.phase == .outdated }
-    XCTAssertEqual(startup.phase, .outdated)
-    startup.keepRunning()
     await settle { startup.phase == nil }
     XCTAssertNil(startup.phase)
     XCTAssertEqual(bindings, 1)
+    XCTAssertEqual(startup.outdatedNotice, .available)
+
+    startup.restartFromOutdatedNotice()
+    await settle { startup.outdatedNotice == nil }
+    XCTAssertNil(startup.outdatedNotice)
+    XCTAssertNil(startup.phase)
+    XCTAssertEqual(restarts, 1)
+    XCTAssertEqual(invalidations, 1)
+  }
+
+  func testWarmProbeOpensWorkspaceBeforeBackgroundOutdatedCheckCompletes() async {
+    let checkStarted = expectation(description: "background outdated check started")
+    var finishEnsure: CheckedContinuation<Bool, Never>?
+    var bindings = 0
+    let startup = LocalServerStartup(
+      probeRunning: { true },
+      ensureRunning: {
+        await withCheckedContinuation { continuation in
+          finishEnsure = continuation
+          checkStarted.fulfill()
+        }
+      },
+      restartServer: {},
+      prepareStorage: { bindings += 1 })
+
+    startup.begin()
+    await fulfillment(of: [checkStarted], timeout: 1)
+    XCTAssertNil(startup.phase)
+    XCTAssertNil(startup.outdatedNotice)
+    XCTAssertEqual(bindings, 1)
+
+    finishEnsure?.resume(returning: true)
+    await settle { startup.outdatedNotice == .available }
+    XCTAssertEqual(startup.outdatedNotice, .available)
+
+    startup.dismissOutdatedNotice()
+    XCTAssertNil(startup.outdatedNotice)
+  }
+
+  func testWarmProbeTransientDisconnectFallsBackToEnsureRunning() async {
+    var calls: [String] = []
+    let startup = LocalServerStartup(
+      probeRunning: {
+        calls.append("probe")
+        return true
+      },
+      ensureRunning: {
+        calls.append("ensure")
+        return false
+      },
+      restartServer: {},
+      prepareStorage: {
+        calls.append("bind")
+        if calls == ["probe", "bind"] {
+          throw ServerServiceError.disconnected
+        }
+      })
+
+    startup.begin()
+    await settle { startup.phase == nil }
+    XCTAssertNil(startup.phase)
+    XCTAssertNil(startup.outdatedNotice)
+    XCTAssertEqual(calls, ["probe", "bind", "ensure", "bind"])
+  }
+
+  func testOutdatedNoticeRestartFailureShowsErrorAndAllowsRetry() async {
+    var attempts = 0
+    let startup = LocalServerStartup(
+      ensureRunning: { true },
+      restartServer: {
+        attempts += 1
+        if attempts == 1 { throw ServerServiceError.timeout }
+      },
+      prepareStorage: {})
+
+    startup.begin()
+    await settle { startup.outdatedNotice == .available }
+
+    startup.restartFromOutdatedNotice()
+    await settle {
+      if case .failed = startup.outdatedNotice { return true }
+      return false
+    }
+    XCTAssertEqual(startup.outdatedNotice, .failed("The local server did not respond in time."))
+    XCTAssertNil(startup.phase)
+
+    startup.restartFromOutdatedNotice()
+    await settle { startup.outdatedNotice == nil }
+    XCTAssertNil(startup.outdatedNotice)
+    XCTAssertEqual(attempts, 2)
   }
 
   func testOutdatedServerWithoutSessionMethodsRequiresExplicitRestart() async {
@@ -142,13 +233,13 @@ final class LocalServerStartupTests: XCTestCase {
     startup.begin()
     await settle { startup.phase != .starting }
     XCTAssertEqual(startup.phase, .sessionRestartRequired)
-    startup.keepRunning()
+    XCTAssertNil(startup.outdatedNotice)
     XCTAssertEqual(calls, [])
-    XCTAssertEqual(startup.phase, .sessionRestartRequired)
 
     startup.restart()
     await settle { startup.phase == nil }
     XCTAssertEqual(calls, ["restart", "bind"])
+    XCTAssertNil(startup.outdatedNotice)
   }
 
   private func settle(_ condition: () -> Bool) async {

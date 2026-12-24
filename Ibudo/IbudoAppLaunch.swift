@@ -37,12 +37,31 @@ final class IbudoAppLaunch {
   private(set) var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
 
   let isRunningUnderXCTest: Bool
-  let localServerStartup: LocalServerStartup?
+  private(set) var localServerStartup: LocalServerStartup?
   private let localServer: LocalServerService
   private let diagnosticsRuntime: AppDiagnosticsBootstrap.AppDiagnosticsRuntime
   private let configurationBootstrap: AppDiagnosticsBootstrap.TracedConfigurationBootstrap
   private let localOwner: ManagedSSHServerBootstrap
   private var didResetAtStartup = false
+  /// Runs off-MainActor during AppKit startup so socket probe, handshake, storage, and session
+  /// read complete before SwiftUI mounts the first window frame.
+  private var startupPreflightTask: Task<StartupPreflight, Error>?
+  private var consumedPreflightData: PreflightWorkspaceData?
+  private var warmProbedServer = false
+
+  private struct PreflightWorkspaceData: Sendable {
+    let service: ServerSessionService
+    let status: ServerStorageStatus
+    let clientDatabase: AppDatabase
+    let loaded: ServerServiceResult<ServerSessionService.ReadResult>
+    let didReset: Bool
+  }
+
+  private struct StartupPreflight: Sendable {
+    let probedServerID: String?
+    let outdated: Bool
+    let workspace: PreflightWorkspaceData?
+  }
 
   init(localServer suppliedServer: LocalServerService? = nil) {
     diagnosticsRuntime = AppDiagnosticsBootstrap.runtime()
@@ -105,13 +124,120 @@ final class IbudoAppLaunch {
     self.localServer = localServer
     let localOwner = ManagedSSHServerBootstrap(localServer: localServer)
     self.localOwner = localOwner
-    localServerStartup =
-      isRunningUnderXCTest
-      ? nil
-      : LocalServerStartup(
-        ensureRunning: localServer.ensureRunning,
+    localServerStartup = nil
+    if !isRunningUnderXCTest {
+      localServerStartup = LocalServerStartup(
+        probeRunning: { [weak self] in
+          guard let self else { return false }
+          return try await self.consumePreflightProbe()
+        },
+        ensureRunning: { [weak self] in
+          guard let self else { return false }
+          return try await self.consumePreflightEnsure()
+        },
         restartServer: localServer.restart,
         checkOutdatedServer: localOwner.checkCapabilities)
+    }
+  }
+
+  func start(appDelegate: AppDelegate) {
+    guard !isRunningUnderXCTest else { return }
+    if startupPreflightTask == nil {
+      let localServer = self.localServer
+      let hostDBURL = self.hostDatabaseURL
+      let storageRoot = self.storageRoot
+      let recorder = self.lifecycleRecorder
+      let startingFresh =
+        !didResetAtStartup
+        && configurationBootstrap.result?.config.session.restoreOnStartup == .empty
+      startupPreflightTask = Task.detached(priority: .userInitiated) {
+        if let serverID = try await localServer.probeRunningServerID() {
+          let workspace = try? await Self.loadPreflightWorkspace(
+            localServer: localServer, hostDBURL: hostDBURL, storageRoot: storageRoot,
+            recorder: recorder, startingFresh: startingFresh)
+          return StartupPreflight(probedServerID: serverID, outdated: false, workspace: workspace)
+        }
+        let outdated = try await localServer.ensureRunning()
+        let workspace: PreflightWorkspaceData?
+        if outdated {
+          workspace = nil
+        } else {
+          workspace = try? await Self.loadPreflightWorkspace(
+            localServer: localServer, hostDBURL: hostDBURL, storageRoot: storageRoot,
+            recorder: recorder, startingFresh: startingFresh)
+        }
+        return StartupPreflight(probedServerID: nil, outdated: outdated, workspace: workspace)
+      }
+    }
+    localServerStartup?.begin(prepareWorkspace: { [weak self] in
+      try await self?.loadWorkspace(appDelegate: appDelegate)
+    })
+  }
+
+  private nonisolated static func loadPreflightWorkspace(
+    localServer: LocalServerService,
+    hostDBURL: URL,
+    storageRoot: URL,
+    recorder: DiagnosticLifecycleRecorder,
+    startingFresh: Bool
+  ) async throws -> PreflightWorkspaceData {
+    let service = try await ManagedSSHServerBootstrap.verifiedSessionService(
+      client: localServer.client)
+    guard FileManager.default.fileExists(atPath: hostDBURL.path) else {
+      throw ManagedSSHServerBootstrap.SessionMethodsMissing()
+    }
+    async let status = ServerStorageStatus.read(client: service.client, owner: service.identity)
+    async let clientDatabase = StorageLaunchBootstrap.openClient(
+      beside: hostDBURL, recorder: recorder)
+    async let session = LocalTerminalServer.readSession(
+      afterCleaningUp: service, on: localServer, startingFresh: startingFresh,
+      onReset: { @MainActor in
+        SessionViewStateStore(root: storageRoot, serverID: service.serverID).clearAfterReset()
+      })
+    let (resolvedStatus, resolvedDB, (loaded, didReset)) = try await (status, clientDatabase, session)
+    return PreflightWorkspaceData(
+      service: service, status: resolvedStatus, clientDatabase: resolvedDB,
+      loaded: loaded, didReset: didReset)
+  }
+
+  private func consumePreflightProbe() async throws -> Bool {
+    guard let task = startupPreflightTask else {
+      let probed = try await localServer.probeRunning()
+      warmProbedServer = probed
+      return probed
+    }
+    do {
+      let preflight = try await task.value
+      if let serverID = preflight.probedServerID {
+        startupPreflightTask = nil
+        warmProbedServer = true
+        localServer.recordReachedServerID(serverID)
+        consumedPreflightData = preflight.workspace
+        return true
+      }
+      warmProbedServer = false
+      return false
+    } catch {
+      startupPreflightTask = nil
+      consumedPreflightData = nil
+      warmProbedServer = false
+      throw error
+    }
+  }
+
+  private func consumePreflightEnsure() async throws -> Bool {
+    guard let task = startupPreflightTask else {
+      return try await localServer.ensureRunning()
+    }
+    startupPreflightTask = nil
+    do {
+      let preflight = try await task.value
+      consumedPreflightData = preflight.workspace
+      return preflight.outdated
+    } catch {
+      consumedPreflightData = nil
+      throw error
+    }
   }
 
   private var storageRoot: URL {
@@ -140,57 +266,123 @@ final class IbudoAppLaunch {
   }
 
   func loadWorkspace(appDelegate: AppDelegate) async throws {
-    let service = try await localOwner.sessionService()
-    let status = try await ServerStorageStatus.read(client: service.client, owner: service.identity)
-    // An older running owner can report ready while still using the legacy name.
-    guard FileManager.default.fileExists(atPath: hostDatabaseURL.path) else {
-      throw ManagedSSHServerBootstrap.SessionMethodsMissing()
-    }
-    let credentialService = ServerSSHCredentialService(
-      client: service.client, owner: service.identity)
-    // Open client.sqlite off @MainActor while theme resolution and owner policy publish run.
-    let hostDBURL = hostDatabaseURL
-    let recorder = lifecycleRecorder
-    let clientDatabaseTask = Task.detached(priority: .userInitiated) {
-      try StorageLaunchBootstrap.openClient(beside: hostDBURL, recorder: recorder)
-    }
-    let trace = diagnosticsRuntime.traceRecorder
-    let activityStore = ServerActivityWriter(
-      service: ServerActivityService(client: service.client, owner: service.identity),
-      onFailure: { method in
-        trace.startSpan(
-          name: "storage.activity_event.write_failed", category: .storage,
-          attributes: ["method": .string(method)]
-        ).finish(status: .failed)
-      })
-    do {
-      // The theme must be in place before the first terminal is composed.
-      var themeDiagnostic: String?
-      if let configuration = configurationBootstrap.result {
+    let preflight = consumedPreflightData
+    consumedPreflightData = nil
+    let service: ServerSessionService
+    let status: ServerStorageStatus
+    let clientDatabase: AppDatabase
+    let loaded: ServerServiceResult<ServerSessionService.ReadResult>
+    let viewState: SessionViewStateStore
+    let localServer = self.localServer
+    var themeDiagnostic: String?
+    var lastPublished: Data?
+    let initialConfiguration = configurationBootstrap.result
+    let credentialService: ServerSSHCredentialService
+    let activityStore: ServerActivityWriter
+
+    if let preflight {
+      service = preflight.service
+      localOwner.adoptOwnerClient(service.client)
+      status = preflight.status
+      clientDatabase = preflight.clientDatabase
+      loaded = preflight.loaded
+      if preflight.didReset { didResetAtStartup = true }
+      viewState = SessionViewStateStore(root: storageRoot, serverID: service.serverID)
+      credentialService = ServerSSHCredentialService(
+        client: service.client, owner: service.identity)
+      let trace = diagnosticsRuntime.traceRecorder
+      activityStore = ServerActivityWriter(
+        service: ServerActivityService(client: service.client, owner: service.identity),
+        onFailure: { method in
+          trace.startSpan(
+            name: "storage.activity_event.write_failed", category: .storage,
+            attributes: ["method": .string(method)]
+          ).finish(status: .failed)
+        })
+      if let configuration = initialConfiguration {
         themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)?.diagnostic
       }
-      var lastPublished: Data?
-      do {
-        lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
-          configuration: configurationBootstrap.result, to: service)
-      } catch {
-        lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
-      }
-      let clientDatabase = try await clientDatabaseTask.value
       StorageLaunchBootstrap.recordOwnerSummary(
         status: status, clientDatabase: clientDatabase, recorder: lifecycleRecorder)
-      let viewState = SessionViewStateStore(root: storageRoot, serverID: service.serverID)
-      let localServer = self.localServer
+    } else {
+      service = try await localOwner.sessionService()
+      // An older running owner can report ready while still using the legacy name.
+      guard FileManager.default.fileExists(atPath: hostDatabaseURL.path) else {
+        throw ManagedSSHServerBootstrap.SessionMethodsMissing()
+      }
+      credentialService = ServerSSHCredentialService(
+        client: service.client, owner: service.identity)
+      let hostDBURL = hostDatabaseURL
+      let recorder = lifecycleRecorder
+      let clientDatabaseTask = Task.detached(priority: .userInitiated) {
+        try StorageLaunchBootstrap.openClient(beside: hostDBURL, recorder: recorder)
+      }
+      let statusTask = Task {
+        try await ServerStorageStatus.read(client: service.client, owner: service.identity)
+      }
+      viewState = SessionViewStateStore(root: storageRoot, serverID: service.serverID)
       let startingFresh =
         !didResetAtStartup
-        && configurationBootstrap.result?.config.session.restoreOnStartup == .empty
-      let (loaded, _) = try await LocalTerminalServer.readSession(
-        afterCleaningUp: service, on: localServer, startingFresh: startingFresh,
-        onReset: {
-          // A startup retry should resume cleanup even if the reset receipt already arrived.
-          didResetAtStartup = true
-          viewState.clearAfterReset()
+        && initialConfiguration?.config.session.restoreOnStartup == .empty
+      let sessionTask = Task { @MainActor in
+        try await LocalTerminalServer.readSession(
+          afterCleaningUp: service, on: localServer, startingFresh: startingFresh,
+          onReset: { @MainActor in
+            // A startup retry should resume cleanup even if the reset receipt already arrived.
+            self.didResetAtStartup = true
+            viewState.clearAfterReset()
+          })
+      }
+      let trace = diagnosticsRuntime.traceRecorder
+      activityStore = ServerActivityWriter(
+        service: ServerActivityService(client: service.client, owner: service.identity),
+        onFailure: { method in
+          trace.startSpan(
+            name: "storage.activity_event.write_failed", category: .storage,
+            attributes: ["method": .string(method)]
+          ).finish(status: .failed)
         })
+      do {
+        if let configuration = initialConfiguration {
+          themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)?.diagnostic
+        }
+        let policyTask: Task<Data?, Never>? =
+          warmProbedServer
+          ? nil
+          : Task { @MainActor () -> Data? in
+            do {
+              return try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+                configuration: initialConfiguration, to: service)
+            } catch {
+              lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
+              return nil
+            }
+          }
+        status = try await statusTask.value
+        clientDatabase = try await clientDatabaseTask.value
+        StorageLaunchBootstrap.recordOwnerSummary(
+          status: status, clientDatabase: clientDatabase, recorder: lifecycleRecorder)
+        (loaded, _) = try await sessionTask.value
+        lastPublished = await policyTask?.value
+      } catch {
+        statusTask.cancel()
+        sessionTask.cancel()
+        clientDatabaseTask.cancel()
+        recordLaunchFailure(error)
+        throw error
+      }
+    }
+
+    do {
+      // Cold starts publish policy before compose so newly spawned shells see the configured policy.
+      if preflight != nil, !warmProbedServer {
+        do {
+          lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+            configuration: initialConfiguration, to: service)
+        } catch {
+          lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
+        }
+      }
       let committedRows = loaded.value.snapshot.storageRows
       let sessionPersistence = ServerSessionPersistence(
         service: service, revision: loaded.value.sessionRevision,
@@ -215,35 +407,35 @@ final class IbudoAppLaunch {
       runtime?.settingsConfiguration?.setThemeDiagnostic(themeDiagnostic)
       if themeDiagnostic != nil { lifecycleRecorder.record(.warning("theme.pick_unavailable")) }
       let controlSocketPath = runtime?.localControlSocketPath
-      if let controlSocketPath {
-        do {
-          lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
-            configuration: configurationBootstrap.result, controlSocketPath: controlSocketPath,
-            to: service)
-        } catch {
-          lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
-        }
-      }
-      if let owner = runtime?.settingsConfiguration {
-        var pendingPublication: Task<Void, Never>?
-        // One serialized chain, so a later publication never lands before an earlier one.
-        let publish: (ConfigurationBootstrapResult) -> Void = { [lifecycleRecorder] configuration in
-          let previous = pendingPublication
-          pendingPublication = Task {
-            await previous?.value
-            do {
-              lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
-                configuration: configuration,
-                controlSocketPath: controlSocketPath, unlessEqualTo: lastPublished, to: service)
-            } catch {
-              lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
-            }
+      var latestConfiguration = initialConfiguration
+      var pendingPublication: Task<Void, Never>?
+      // One serialized chain, so a later publication never lands before an earlier one.
+      let publish: (ConfigurationBootstrapResult?, Bool) -> Void = {
+        [lifecycleRecorder] configuration, force in
+        latestConfiguration = configuration
+        let previous = pendingPublication
+        pendingPublication = Task {
+          await previous?.value
+          do {
+            lastPublished = try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+              configuration: configuration,
+              controlSocketPath: controlSocketPath,
+              unlessEqualTo: force ? nil : lastPublished,
+              to: service)
+          } catch {
+            lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
           }
         }
+      }
+      publish(latestConfiguration, false)
+      localServerStartup?.didRestart.append {
+        publish(latestConfiguration, true)
+      }
+      if let owner = runtime?.settingsConfiguration {
         let alsoOnReload = owner.didReload
         owner.didReload = { configuration in
           alsoOnReload?(configuration)
-          publish(configuration)
+          publish(configuration, false)
         }
       }
       if let owner = runtime?.settingsConfiguration { startConfigurationWatch(owner) }

@@ -77,6 +77,8 @@ struct IbudoApp: App {
     _launch = State(initialValue: launch)
     if launch.isRunningUnderXCTest {
       launch.loadFixture(appDelegate: appDelegate)
+    } else {
+      launch.start(appDelegate: appDelegate)
     }
   }
 

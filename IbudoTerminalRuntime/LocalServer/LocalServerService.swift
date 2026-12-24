@@ -9,26 +9,35 @@ public actor LocalServerService {
   nonisolated let terminalList = DetachedTerminalList()
   private let namespace: String
   private let start: @Sendable () throws -> Reached
+  private let probe: (@Sendable () async throws -> String?)?
   public nonisolated var protectedSocketPath: String { socketPath + ".protected" }
 
   public init(
     socketPath: String, namespace: String = AppStorageNamespace.defaultValue,
     client: ServerServiceClient? = nil
   ) {
-    self.init(socketPath: socketPath, namespace: namespace, client: client, start: {
-      try Self.runHelper("--ensure", socketPath: socketPath, namespace: namespace)
-    })
+    self.init(
+      socketPath: socketPath, namespace: namespace, client: client,
+      start: {
+        try Self.runHelper("--ensure", socketPath: socketPath, namespace: namespace)
+      },
+      probe: {
+        try await Self.probeSocket(at: socketPath)
+      })
   }
 
   init(
     socketPath: String, namespace: String = AppStorageNamespace.defaultValue,
-    client: ServerServiceClient? = nil, start: @escaping @Sendable () throws -> (id: String, outdated: Bool)
+    client: ServerServiceClient? = nil,
+    start: @escaping @Sendable () throws -> (id: String, outdated: Bool),
+    probe: (@Sendable () async throws -> String?)? = nil
   ) {
     self.socketPath = socketPath
     self.namespace = namespace
     self.client =
       client ?? ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
     self.start = start
+    self.probe = probe
   }
 
   /// Receives the most recently reached server ID on assignment and future IDs before
@@ -56,6 +65,28 @@ public actor LocalServerService {
   /// The running server speaks another protocol than the bundled one; only `restart` replaces it.
   public struct IncompatibleServer: Error {}
   private typealias Reached = (id: String, outdated: Bool)
+
+  /// Fast-path probe for an already-running compatible local server, avoiding spawning the helper.
+  /// Returns `false` when no server is listening; throws `IncompatibleServer` when one answers
+  /// with another terminal protocol.
+  public func probeRunning() async throws -> Bool {
+    guard let serverID = try await probeRunningServerID() else { return false }
+    await report((id: serverID, outdated: false))
+    return true
+  }
+
+  /// Non-MainActor probe that returns the live server ID without waiting on MainActor. Call
+  /// `recordReachedServerID(_:)` on MainActor before composing panes.
+  public func probeRunningServerID() async throws -> String? {
+    guard let probe else { return nil }
+    return try await probe()
+  }
+
+  @MainActor
+  public func recordReachedServerID(_ id: String) {
+    lastReachedServerID = id
+    serverReady?(id)
+  }
 
   /// Returns whether the server it reached was built from other sources than the bundled one,
   /// or its executable has been replaced since it started.
@@ -140,6 +171,46 @@ public actor LocalServerService {
     guard process.terminationStatus == 0 else {
       throw ServiceError("Session reset cleanup failed: " + String(decoding: detail, as: UTF8.self))
     }
+  }
+
+  private static func probeSocket(at socketPath: String) async throws -> String? {
+    let connection: LocalServerConnection
+    do {
+      connection = try await Task.detached(priority: .userInitiated) {
+        try LocalServerConnection(path: socketPath, nonblockingConnect: true)
+      }.value
+    } catch {
+      return nil
+    }
+    defer { connection.stop() }
+    let frame: Data
+    do {
+      frame = try await connection.readHello()
+    } catch {
+      return nil
+    }
+    guard let hello = try? JSONDecoder().decode(ProbeHello.self, from: frame),
+      hello.type == "hello",
+      (hello.serverPID ?? 0) > 1
+    else {
+      return nil
+    }
+    guard let remoteRange = ServerProtocol.peerTerminalRange(
+      minimum: hello.minimumProtocolVersion, current: hello.protocolVersion),
+      ServerWireVersionMismatch(viewer: ServerProtocol.terminalRange, remote: remoteRange) == nil,
+      let serverID = hello.serverID, !serverID.isEmpty
+    else {
+      throw IncompatibleServer()
+    }
+    return serverID
+  }
+
+  private struct ProbeHello: Decodable {
+    let type: String
+    let protocolVersion: Int
+    let minimumProtocolVersion: Int?
+    let serverID: String?
+    let serverPID: Int?
   }
 
   private struct ServiceError: LocalizedError {

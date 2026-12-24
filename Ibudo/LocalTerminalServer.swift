@@ -25,10 +25,10 @@ enum LocalTerminalServer {
   }
 
   /// Run before constructing terminal runtimes, which can start new panes.
-  static func readSession(
+  nonisolated static func readSession(
     afterCleaningUp service: ServerSessionService, on localServer: LocalServerService,
-    startingFresh: Bool = false, onReset: () -> Void = {},
-    close: (([String]) async throws -> Void)? = nil
+    startingFresh: Bool = false, onReset: @MainActor @Sendable () -> Void = {},
+    close: (@Sendable ([String]) async throws -> Void)? = nil
   ) async throws -> (layout: ServerServiceResult<ServerSessionService.ReadResult>, didReset: Bool) {
     let close = close ?? { ids in
       try await Task.detached { try localServer.closeResetTerminals(ids) }.value
@@ -46,7 +46,7 @@ enum LocalTerminalServer {
       }
       didReset = !loaded.value.snapshot.isEmpty
       if didReset {
-        onReset()
+        await onReset()
         loaded = try await finishResetCleanup(try await service.read(), service: service, close: close)
       }
     }
@@ -56,16 +56,16 @@ enum LocalTerminalServer {
     return (loaded, didReset)
   }
 
-  static func resetSession(
+  nonisolated static func resetSession(
     _ service: ServerSessionService, current: ServerSessionService.ReadResult
   ) async throws -> ServerSessionService.MutationResult {
     let keys = try SessionResetTerminalIntent.keys(for: current.snapshot.storageRows.paneTabs)
     return try await service.reset(expectedRevision: current.sessionRevision, resetTerminals: keys)
   }
 
-  private static func finishResetCleanup(
+  private nonisolated static func finishResetCleanup(
     _ loaded: ServerServiceResult<ServerSessionService.ReadResult>, service: ServerSessionService,
-    close: ([String]) async throws -> Void
+    close: @Sendable ([String]) async throws -> Void
   ) async throws -> ServerServiceResult<ServerSessionService.ReadResult> {
     let keys = loaded.value.resetTerminals
     guard !keys.isEmpty else { return loaded }

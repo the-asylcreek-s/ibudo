@@ -74,7 +74,7 @@ struct TerminalConfigRuntimeBridge {
     let policy = try ownerPolicy(configuration: configuration, controlSocketPath: controlSocketPath)
     let encoded = try Self.encode(policy)
     guard encoded != last else { return encoded }
-    let _: ServerServiceResult<PolicyReceipt> = try await service.client.execute(
+    let _: ServerServiceResult<PolicyReceipt> = try await service.client.executeForLocalOwner(
       method: "terminal.policy.set", payload: policy, identity: service.identity)
     return encoded
   }
