@@ -209,17 +209,20 @@ public struct IbudoConfig: Equatable, Sendable {
     public var previewWrapLines: Bool
     public var previewMarkdown: MarkdownPreview
     public var showDotfiles: Bool
-    /// Build and dependency folders.
     public var showNoise: Bool
+    /// The exact file and folder names that count as noise, in config order.
+    public var noise: [String]
 
     public init(
       previewWrapLines: Bool = false, previewMarkdown: MarkdownPreview = .source,
-      showDotfiles: Bool = false, showNoise: Bool = false
+      showDotfiles: Bool = false, showNoise: Bool = false,
+      noise: [String] = FileTreePolicy.defaultNoiseNames
     ) {
       self.previewWrapLines = previewWrapLines
       self.previewMarkdown = previewMarkdown
       self.showDotfiles = showDotfiles
       self.showNoise = showNoise
+      self.noise = noise
     }
   }
 

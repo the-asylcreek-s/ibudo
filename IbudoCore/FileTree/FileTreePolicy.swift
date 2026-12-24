@@ -103,7 +103,7 @@ public enum FileTreePolicy {
   }
 
   public static func isStaticNoiseName(_ name: String) -> Bool {
-    staticNoiseNames.contains(name)
+    defaultNoiseNames.contains(name)
   }
 
   public static func visibleEntries(
@@ -167,7 +167,8 @@ public enum FileTreePolicy {
     !current.accepts(resultFor: identity)
   }
 
-  private static let staticNoiseNames: Set<String> = [
+  /// What `files.noise` holds until the config sets it.
+  public static let defaultNoiseNames = [
     ".DS_Store",
     ".build",
     ".cache",
