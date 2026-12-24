@@ -5,6 +5,7 @@ import IbudoCore
 import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -447,4 +448,96 @@ final class SettingsConfigurationTests: XCTestCase {
     controller.close()
   }
 
+  func testEveryCategoryPageShowsItsSettings() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    let all = Set(ConfigurationSetting.allCases.map(\.rawValue))
+    for category in ConfigurationSettingCategory.allCases {
+      let page = try await settingsPage(category)
+      defer { page.window.close() }
+      XCTAssertEqual(
+        Set(page.elements().keys).intersection(all),
+        Set(ConfigurationSetting.allCases.filter { $0.category == category }.map(\.rawValue)),
+        category.rawValue)
+    }
+  }
+
+  func testChoiceRowsShowReadableTitles() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    func titles(_ setting: ConfigurationSetting) async throws -> [String] {
+      let page = try await settingsPage(setting.category)
+      defer { page.window.close() }
+      let popUp = try XCTUnwrap(page.elements()[setting.rawValue] as? NSPopUpButton)
+      return popUp.itemTitles
+    }
+    let markdown = try await titles(.previewMarkdown)
+    XCTAssertEqual(markdown, ["Source", "Rendered"])
+    let terminalLinks = try await titles(.terminalLinkDestination)
+    let pullRequests = try await titles(.pullRequestDestination)
+    XCTAssertEqual(terminalLinks, pullRequests)
+  }
+
+  func testSoundRowIsDisabledWhileNotificationsAreOff() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    func soundIsEnabled() async throws -> Bool {
+      let page = try await settingsPage(.notifications)
+      defer { page.window.close() }
+      let element = try XCTUnwrap(
+        page.elements()[ConfigurationSetting.notificationSound.rawValue] as AnyObject?)
+      return try XCTUnwrap(element.isAccessibilityEnabled?())
+    }
+    try await assertAsync(true, await soundIsEnabled())
+    try await assertAsync(
+      true,
+      await owner.save(.notificationsEnabled, value: "false", expected: try owner.source()))
+    try await assertAsync(false, await soundIsEnabled())
+  }
+
+  /// SwiftUI only publishes its accessibility tree while an assistive client is present.
+  private func enableAccessibility() -> () -> Void {
+    let attribute = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+    let previous = NSApplication.shared.accessibilityAttributeValue(attribute)
+    NSApp.accessibilitySetValue(true, forAttribute: attribute)
+    return { NSApp.accessibilitySetValue(previous ?? false, forAttribute: attribute) }
+  }
+
+  /// The window is tall enough that the form creates every row.
+  private func settingsPage(_ category: ConfigurationSettingCategory) async throws -> (
+    window: NSWindow, elements: () -> [String: Any]
+  ) {
+    let navigation = SettingsNavigationModel()
+    navigation.select(category.rawValue)
+    let view = NSHostingView(
+      rootView: SettingsRootView(configuration: owner, navigation: navigation, remoteServers: nil))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 700, height: 4000), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    window.layoutIfNeeded()
+    try await Task.sleep(for: .milliseconds(5))
+    window.layoutIfNeeded()
+
+    func collect(_ element: Any, depth: Int, into found: inout [String: Any]) {
+      guard depth < 25 else { return }
+      let object = element as AnyObject
+      if let identifier = object.accessibilityIdentifier?(), !identifier.isEmpty,
+        !(found[identifier] is NSPopUpButton)
+      {
+        found[identifier] = element
+      }
+      let subviews = (element as? NSView)?.subviews ?? []
+      for child in (object.accessibilityChildren?() ?? []) + subviews {
+        collect(child, depth: depth + 1, into: &found)
+      }
+    }
+    let elements: () -> [String: Any] = {
+      var found: [String: Any] = [:]
+      collect(view, depth: 0, into: &found)
+      return found
+    }
+    return (window, elements)
+  }
 }

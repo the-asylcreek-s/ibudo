@@ -59,7 +59,7 @@ struct AppearanceSettingsView: View {
       title: "Window",
       settings: [
         .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
-        .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming,
+        .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .sidebarWidth,
       ],
       footer: "Window changes apply immediately.",
       configuration: configuration, navigation: navigation)

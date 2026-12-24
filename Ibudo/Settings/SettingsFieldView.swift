@@ -24,7 +24,7 @@ final class SettingsFieldDraft {
     let saved = await configuration.save(
       setting, value: removesOverride ? nil : text, expected: expected)
     if !saved {
-      error = configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
+      error = configuration.operationError ?? "Saved, not applied. Review Config & Diagnostics."
     }
     return saved
   }
@@ -97,6 +97,9 @@ struct SettingsFieldView: View {
     // The grouped form's row padding is fixed, so larger text gets the difference here.
     .padding(.vertical, IbudoTheme.scaledExtra(4))
     .help(setting.help)
+    .disabled(
+      setting == .notificationSound && !configuration.current.config.notifications.macosEnabled
+    )
     .onAppear { if !field.dirty { reset() } }
     .onChange(of: focused) { _, focused in
       if focused { beginEditing() } else if field.dirty { commit() }
@@ -352,7 +355,7 @@ struct SettingsFieldView: View {
       } else {
         field.commitPending = false  // "Reload and retry" commits the latest text.
         field.error =
-          configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
+          configuration.operationError ?? "Saved, not applied. Review Config & Diagnostics."
       }
     }
   }
