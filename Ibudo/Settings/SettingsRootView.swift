@@ -130,7 +130,9 @@ struct SettingsRootView: View {
     case ConfigurationSettingCategory.filesAndGit.rawValue:
       settingsSection(
         "Files panel", settings: [.showDotfiles, .showNoise],
-        footer: "The buttons in the panel still switch these for the current tab.")
+        footer:
+          "Changes apply to workspace tabs you open afterwards. The buttons in the panel still switch these for the current tab."
+      )
       settingsSection("File preview", settings: [.previewWrapLines, .previewMarkdown])
       settingsSection("Git panel", settings: [.showAuthorPhotos])
     case ConfigurationSettingCategory.notifications.rawValue:
