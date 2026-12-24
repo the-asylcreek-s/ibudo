@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- **Faster startup:** warm launches open straight into your workspace without flashing a blank screen, and server update notices appear in the background.
+- **SSH file search:** you can now search folders on SSH hosts directly from the Files panel.
+- **Cleaner splits:** pane headers are tidier, and unfocused splits dim so the active pane stands out.
+- **New Settings defaults:** set the default sidebar width, where terminal links open, Files preview and visibility options, and Git author photos.
+- **Updated shortcuts:** `⌘K` now opens the Command Palette and `⌘P` opens file search.
+- **Clearer error messages:** Git, GitHub, SSH, Files, and upload errors now say what went wrong instead of failing silently, and browser panes support longer URLs.
+
 ## 0.3.0
 
 - **SSH ports and browser forwarding:** the Ports panel now lists listening ports on SSH hosts so you can open them directly. Browser tabs opened from an SSH host show the host's badge, stay tied to that host, and forward extra localhost ports the page calls.
