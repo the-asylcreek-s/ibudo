@@ -66,6 +66,8 @@ extension ForwardedFilesOwnershipTests {
     for _ in 0..<200 where await ssh.watchedRoots.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
     let watched = await ssh.watchedRoots
     XCTAssertEqual(Set(watched), [root], "The helper follows the preview's folder.")
+    let noise = await ssh.watchedNoise
+    XCTAssertEqual(Set(noise), [FileTreePolicy.defaultNoiseNames], "The viewer's list is sent.")
 
     let readsBefore = await ssh.fileRequests.filter { $0.hasPrefix("fs.read") }.count
     await ssh.publishWatchChange(paths: ["sub/notes.txt", "notes.txt.swp"])

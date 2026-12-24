@@ -471,6 +471,9 @@ final class FileSearchRuntimeStore {
     retained.removeAll()
     guard let tabID = selectedWorkspaceTabID, let root = models[tabID]?.rootIdentity else { return }
     if isIndexWanted(root) {
+      // With its feed the old index would count as current, and a failed scan would not be retried.
+      feeds[tabID]?.cancel()
+      feeds[tabID] = nil
       _ = indexHost(for: tabID).rebuildStale(reason: "noise_changed")
     } else {
       // Reconcile can have loaded a snapshot nobody searched yet; it must not stay current.

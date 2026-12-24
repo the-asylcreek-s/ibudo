@@ -240,8 +240,8 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
     status = status.updated(recordCount: update.recordCount, limited: limited)
   }
 
-  /// Converting a page costs hidden and noise checks per record: up to 50k on a first open, so it
-  /// runs off the main actor, which only does the bookkeeping.
+  /// A first open can convert up to 50k records, so it runs off the main actor, which only does the
+  /// bookkeeping.
   private func records(_ wire: [SSHFileIndexRecord]) async throws -> [FileSearchRecord] {
     let root = root
     return try await Task.detached(priority: .userInitiated) {
