@@ -165,7 +165,8 @@ final class ForwardedFilesTree {
     }
     guard let resolved = graph.liveSSHContext(paneID: sourceID, tabID: tabID),
       let target = FileTreeRuntimeTarget.ssh(
-        resolved, launchIdentity: launch, sourcePaneIndex: source?.displayIndex, preview: nil)
+        resolved, workspaceID: workspaceID, workspaceTabID: tabID, launchIdentity: launch,
+        sourcePaneIndex: source?.displayIndex, preview: nil)
     else { return .unavailable(.remoteUnavailable) }
     return .target(target)
   }

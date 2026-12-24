@@ -809,14 +809,18 @@ final class FileTreeRuntimeStore {
       guard let pane = remoteSourceContext(preview.sourcePaneContentID) else {
         return .unavailable(.remoteUnavailable)
       }
-      return sshResolution(pane, preview: preview)
+      return sshResolution(
+        pane, preview: preview, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
     }
     switch selected.kind {
     case .terminal, .sshTerminal:
       guard let pane = context.lastTerminalLikePane, pane.id == selected.id,
         let resolved = pane.resolvedTerminalContext
       else { return .unavailable(.noTerminalContext) }
-      if resolved.paneKind == .sshTerminal { return sshResolution(pane, preview: nil) }
+      if resolved.paneKind == .sshTerminal {
+        return sshResolution(
+          pane, preview: nil, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
+      }
       guard resolved.remoteCWD == nil else { return .unavailable(.remoteUnavailable) }
       guard let localCWD = resolved.localCWD else { return .unavailable(.noTerminalContext) }
       return .target(
@@ -841,7 +845,8 @@ final class FileTreeRuntimeStore {
         guard let pane = remoteSourceContext(location.sourcePaneContentID) else {
           return .unavailable(.remoteUnavailable)
         }
-        return sshResolution(pane, preview: location)
+        return sshResolution(
+          pane, preview: location, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
       case .remotePreview:
         return .unavailable(.remoteUnavailable)
       case .terminal, .sshTerminal, .none:
@@ -852,14 +857,17 @@ final class FileTreeRuntimeStore {
     }
   }
 
-  private func sshResolution(_ pane: TerminalLikeActionContext, preview: RemoteFileLocation?)
-    -> Resolution
-  {
+  /// The tree belongs to the tab that shows it: a preview's SSH pane may be in another one.
+  private func sshResolution(
+    _ pane: TerminalLikeActionContext, preview: RemoteFileLocation?, workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID
+  ) -> Resolution {
     guard let resolved = pane.resolvedTerminalContext, resolved.paneKind == .sshTerminal,
       let launch = remoteLaunchIdentity(pane.id),
       preview == nil || preview?.launchIdentity == launch,
       let target = FileTreeRuntimeTarget.ssh(
-        resolved, launchIdentity: launch, sourcePaneIndex: pane.sourcePaneIndex, preview: preview)
+        resolved, workspaceID: workspaceID, workspaceTabID: workspaceTabID, launchIdentity: launch,
+        sourcePaneIndex: pane.sourcePaneIndex, preview: preview)
     else { return .unavailable(.remoteUnavailable) }
     return .target(target)
   }

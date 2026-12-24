@@ -19,7 +19,8 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
   var launchIdentity: SSHPaneLaunchIdentity?
 
   static func ssh(
-    _ resolved: ResolvedTerminalContextSnapshot, launchIdentity: SSHPaneLaunchIdentity,
+    _ resolved: ResolvedTerminalContextSnapshot, workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID, launchIdentity: SSHPaneLaunchIdentity,
     sourcePaneIndex: Int?, preview: RemoteFileLocation?
   ) -> Self? {
     let remote = resolved.contextTarget
@@ -28,7 +29,7 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
       remote.remoteTool != nil || resolved.remoteCWD?.trust == .reported
     else { return nil }
     return Self(
-      workspaceID: resolved.workspaceID, workspaceTabID: resolved.workspaceTabID,
+      workspaceID: workspaceID, workspaceTabID: workspaceTabID,
       sourcePaneContentID: resolved.paneContentID, sourcePaneTitle: "SSH",
       sourcePaneIndex: sourcePaneIndex, rootPath: root,
       providerGeneration: preview == nil ? resolved.resourceGeneration : nil,
