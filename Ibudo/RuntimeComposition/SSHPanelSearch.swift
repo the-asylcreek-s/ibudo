@@ -9,7 +9,7 @@ import Observation
 /// palette searches too.
 @MainActor @Observable
 final class SSHPanelSearch {
-  /// The focused remote folder; nil when it cannot be read now.
+  /// The focused remote folder; nil when it cannot be read now or the panel is hidden.
   @ObservationIgnored var folder: @MainActor () -> SSHPaletteFolder? = { nil }
   @ObservationIgnored var requestIndex:
     @MainActor (SSHPaletteFolder, Int) -> SSHPaletteFileSource.IndexRequest? = { _, _ in nil }
@@ -49,6 +49,12 @@ final class SSHPanelSearch {
 
   func indexDidChange() {
     rank()
+  }
+
+  /// The panel shows its results until the query is cleared, so unlike the palette it asks again
+  /// with no keystroke: the feed ends when it idles, and when a click moves the focus revision.
+  func followingDidEnd(_ ended: SSHFileSearchIndexHost) {
+    if ended === host { ask() }
   }
 
   func refresh() {

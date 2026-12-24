@@ -371,8 +371,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let indexes = sshIndexes
     panel.folder = {
       guard let runtime = reference.runtime, runtime.workspaceServices.isLocal else { return nil }
-      return SSHPaletteFileSource.folder(
-        in: runtime.currentActionContextSnapshot(), runtime: runtime)
+      let context = runtime.currentActionContextSnapshot()
+      guard context.activePanelMode == .files else { return nil }
+      return SSHPaletteFileSource.folder(in: context, runtime: runtime)
     }
     panel.requestIndex = { folder, sessionID in
       guard let runtime = reference.runtime else { return nil }
@@ -386,6 +387,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       palette?.controller?.refreshResultsIfOpenKeepingRows()
       panel?.indexDidChange()
     }
+    indexes.onFollowingEnded = { [weak panel] in panel?.followingDidEnd($0) }
   }
 
   func openSSHSearchPreview(

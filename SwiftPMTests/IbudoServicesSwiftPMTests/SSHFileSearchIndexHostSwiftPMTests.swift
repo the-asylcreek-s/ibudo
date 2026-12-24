@@ -221,9 +221,12 @@ struct SSHFileSearchIndexHostSwiftPMTests {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.watching = true
     let host = try #require(SSHFileSearchIndexHost(root: Self.root, followIdle: .milliseconds(30)))
+    var ends = 0
+    host.onFollowingEnded = { ends += 1 }
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
 
     try await eventually("the idle feed to stop") { !host.reportsChanges }
+    #expect(ends == 1)
     remote.log.removeAll()
     remote.changes = .init(generation: remote.generation, cursor: 1)
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value

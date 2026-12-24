@@ -115,7 +115,8 @@ final class ForwardedFilesRuntime {
       restoredShellTarget: { [weak self] location in self?.sshPreviewTarget(location) })
     tree.store.sshSearch.folder = { [weak self, weak graph] in
       guard let self, let graph else { return nil }
-      return sshPaletteFolder(in: graph.actionContext())
+      let context = graph.actionContext()
+      return context.activePanelMode == .files ? sshPaletteFolder(in: context) : nil
     }
     tree.store.sshSearch.requestIndex = { [weak self, weak graph] folder, sessionID in
       guard let self, let graph else { return nil }
@@ -126,6 +127,9 @@ final class ForwardedFilesRuntime {
     sshIndexes.onIndexChanged = { [weak self] in
       self?.onSSHSearchContextChanged?()
       self?.tree.store.sshSearch.indexDidChange()
+    }
+    sshIndexes.onFollowingEnded = { [weak self] in
+      self?.tree.store.sshSearch.followingDidEnd($0)
     }
   }
 

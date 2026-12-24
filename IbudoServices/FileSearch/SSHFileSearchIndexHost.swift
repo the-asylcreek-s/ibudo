@@ -26,6 +26,8 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
     didSet { if oldValue != 0, revision != oldValue { onChange?() } }
   }
   public var onChange: (@MainActor () -> Void)?
+  /// The feed ended, so nothing reports changes until the next request.
+  public var onFollowingEnded: (@MainActor () -> Void)?
   public private(set) var status: FileSearchIndexStatus = .idle
 
   private var transport: Transport?
@@ -199,6 +201,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   private func endFollowing() {
     following = nil
     needsCatchUp = true
+    onFollowingEnded?()
   }
 
   /// One long poll. An answer of reset, or an authorization or helper that cannot serve it any more, ends
@@ -272,6 +275,8 @@ public final class SSHFileSearchIndexStore {
 
   /// Called when any held host's index changes after its first snapshot.
   public var onIndexChanged: (@MainActor () -> Void)?
+  /// Called when a held host stops following its folder.
+  public var onFollowingEnded: (@MainActor (SSHFileSearchIndexHost) -> Void)?
 
   public init() {}
 
@@ -283,6 +288,9 @@ public final class SSHFileSearchIndexStore {
     }
     guard let host = SSHFileSearchIndexHost(root: key.root) else { return nil }
     host.onChange = { [weak self] in self?.onIndexChanged?() }
+    host.onFollowingEnded = { [weak self, weak host] in
+      if let host { self?.onFollowingEnded?(host) }
+    }
     hosts.append((key, host))
     if hosts.count > Self.capacity { hosts.removeFirst() }
     return host

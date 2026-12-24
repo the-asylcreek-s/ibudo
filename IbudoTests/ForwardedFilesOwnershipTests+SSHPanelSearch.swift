@@ -67,6 +67,14 @@ extension ForwardedFilesOwnershipTests {
     XCTFail("The index open never reached the helper")
   }
 
+  private func waitForPoll(_ ssh: OwnerPaneService) async throws {
+    for _ in 0..<400 {
+      if await ssh.indexRequests.contains("changes:/repo") { return }
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    XCTFail("The index was never followed")
+  }
+
   private func openFirstResult(
     _ query: String, in viewer: IbudoRuntime, _ graph: ForwardedWorkspaceGraph
   ) throws {
@@ -205,6 +213,48 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { self.rows("notes", in: viewer) == ["/repo/notes.txt"] }
     let opens = await indexOpens(ssh)
     XCTAssertEqual(opens, ["open:/repo", "open:/repo"])
+  }
+
+  func testViewerPanelKeepsFollowingAfterItsOwnPaneIsClickedAgain() async throws {
+    let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
+    await ssh.setIndexWatching(true)
+    try await showFiles(viewer, graph)
+    try await search("notes", in: viewer, finds: ["/repo/notes.txt"])
+    try await waitForPoll(ssh)
+
+    // The folder is the same, but the poll the helper holds now is refused.
+    let diffID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
+    _ = graph.claimFocus(diffID, in: graph.workspaceStore.selectedTabStore.selectedTabID)
+    await ssh.publishIndexChange(adding: ["notes2.txt"])
+
+    try await waitForFiles {
+      self.rows("notes", in: viewer).sorted() == ["/repo/notes.txt", "/repo/notes2.txt"]
+    }
+  }
+
+  func testHiddenViewerPanelStopsFollowingAndCatchesUpWhenShown() async throws {
+    let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
+    await ssh.setIndexWatching(true)
+    try await showFiles(viewer, graph)
+    try await search("notes", in: viewer, finds: ["/repo/notes.txt"])
+    try await waitForPoll(ssh)
+    let search = graph.files.tree.store.sshSearch
+    let identity = try XCTUnwrap(panel(viewer).searchSnapshot?.identity)
+
+    assertSSHDiffAction(graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")))
+    let diffID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
+    _ = graph.claimFocus(diffID, in: graph.workspaceStore.selectedTabStore.selectedTabID)
+    // The poll in flight is refused, and nobody asks for the next one.
+    try await Task.sleep(for: .milliseconds(80))
+    let hidden = await ssh.indexRequests
+    try await Task.sleep(for: .milliseconds(80))
+    let later = await ssh.indexRequests
+    XCTAssertEqual(later, hidden)
+    XCTAssertEqual(search.snapshot(for: identity).results, [])
+
+    await ssh.publishIndexChange(adding: ["notes2.txt"])
+    try await showFiles(viewer, graph)
+    try await waitForFiles { search.snapshot(for: identity).results.count == 2 }
   }
 
   func testViewerPanelDropsResultsAndSearchBoxOnAnSSHDisconnect() async throws {
