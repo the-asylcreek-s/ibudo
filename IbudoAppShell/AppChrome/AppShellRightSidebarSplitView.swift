@@ -148,6 +148,16 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       return max(0, min(proposedMaximumPosition, maximumPosition))
     }
 
+    /// Called for divider moves, never for window resizes.
+    func splitView(
+      _ splitView: NSSplitView,
+      constrainSplitPosition proposedPosition: CGFloat,
+      ofSubviewAt dividerIndex: Int
+    ) -> CGFloat {
+      container?.dividerMoved(to: proposedPosition)
+      return proposedPosition
+    }
+
     func splitView(_ splitView: NSSplitView, shouldAdjustSizeOfSubview view: NSView) -> Bool {
       view == splitView.arrangedSubviews.first
     }
@@ -162,7 +172,9 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
     private let sidebarClip = SidebarClipView()
     private let dividerAnimator = SidebarDividerAnimator()
     private var didApplyInitialDivider = false
-    private var lastSidebarWidth: CGFloat?
+    /// The width the user dragged to. A narrow window may show less of it.
+    private var draggedSidebarWidth: CGFloat?
+    private var isPlacingDivider = false
     private(set) var isImmediatelyCollapsed = false
     private var presentationScope: AnyHashable?
     /// While sliding out, the panel keeps its last visible content; the hidden-state content
@@ -228,14 +240,14 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       leadingHost.rootView = leading
       // Only a change of the sizes or presentation needs a layout pass; content updates reach the
       // hosting views through their root views above and below.
-      let layoutInputsChanged =
+      let sizesChanged =
         self.minimumSidebarWidth != minimumSidebarWidth
         || self.idealSidebarWidth != idealSidebarWidth
         || self.maximumSidebarWidth != maximumSidebarWidth
-        || isImmediatelyCollapsed == isSidebarPresented
+      let layoutInputsChanged = sizesChanged || isImmediatelyCollapsed == isSidebarPresented
       // A changed setting replaces any width the user dragged to.
-      if self.idealSidebarWidth != idealSidebarWidth {
-        lastSidebarWidth = nil
+      if self.idealSidebarWidth != idealSidebarWidth { draggedSidebarWidth = nil }
+      if sizesChanged {
         didApplyInitialDivider = false
         if dividerAnimator.isRunning, !isSlidingOut {
           dividerAnimator.stop()
@@ -245,13 +257,6 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       self.minimumSidebarWidth = minimumSidebarWidth
       self.idealSidebarWidth = idealSidebarWidth
       self.maximumSidebarWidth = maximumSidebarWidth
-      // NSSplitView takes a shrinking window's width from the terminal alone, down to nothing.
-      if didApplyInitialDivider, !isImmediatelyCollapsed, !isAnimatingDivider,
-        sidebarClip.frame.width > maximumSidebarWidth
-      {
-        lastSidebarWidth = maximumSidebarWidth
-        didApplyInitialDivider = false
-      }
       let animated = presentationScope == self.presentationScope
       self.presentationScope = presentationScope
       setSidebarPresented(isSidebarPresented, animated: animated)
@@ -306,10 +311,6 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
         }
         slideSidebarIn(fromCurrentPosition: wasSliding)
       } else {
-        // Tab switches hide and re-show the sidebar; keep the user's width for the re-show.
-        if !wasSliding, didApplyInitialDivider, sidebarClip.frame.width > 0 {
-          lastSidebarWidth = sidebarClip.frame.width
-        }
         guard animates, sidebarClip.frame.width > 0 else {
           detachSidebar()
           return
@@ -323,7 +324,9 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
     }
 
     private var targetSidebarWidth: CGFloat {
-      min(max(0, bounds.width - splitView.dividerThickness), clampedInitialSidebarWidth)
+      min(
+        max(0, bounds.width - splitView.dividerThickness),
+        clampedSidebarWidth(draggedSidebarWidth ?? idealSidebarWidth))
     }
 
     private func slideSidebarIn(fromCurrentPosition: Bool) {
@@ -332,7 +335,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       let start = fromCurrentPosition ? leadingHost.frame.width : collapsedDividerPosition
       if !fromCurrentPosition {
         splitView.adjustSubviews()
-        splitView.setPosition(start, ofDividerAt: 0)
+        placeDivider(at: start)
       }
       didApplyInitialDivider = true
       animateDivider(from: start, to: collapsedDividerPosition - width) { [weak self] in
@@ -342,7 +345,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
 
     private func slideSidebarOut() {
       isSlidingOut = true
-      sidebarClip.contentWidth = lastSidebarWidth ?? sidebarClip.frame.width
+      sidebarClip.contentWidth = targetSidebarWidth
       animateDivider(from: leadingHost.frame.width, to: collapsedDividerPosition) {
         [weak self] in
         self?.detachSidebar()
@@ -356,7 +359,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
         [weak self] progress in
         guard let self else { return }
         let eased = 1 - pow(1 - progress, 3)
-        self.splitView.setPosition(start + (end - start) * eased, ofDividerAt: 0)
+        self.placeDivider(at: start + (end - start) * eased)
         if progress >= 1 { completion() }
       }
     }
@@ -401,12 +404,23 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
         return
       }
 
-      splitView.setPosition(collapsedDividerPosition - targetSidebarWidth, ofDividerAt: 0)
+      placeDivider(at: collapsedDividerPosition - targetSidebarWidth)
       didApplyInitialDivider = true
     }
 
-    private var clampedInitialSidebarWidth: CGFloat {
-      min(maximumSidebarWidth, max(minimumSidebarWidth, lastSidebarWidth ?? idealSidebarWidth))
+    private func placeDivider(at position: CGFloat) {
+      isPlacingDivider = true
+      splitView.setPosition(position, ofDividerAt: 0)
+      isPlacingDivider = false
+    }
+
+    fileprivate func dividerMoved(to position: CGFloat) {
+      guard !isPlacingDivider else { return }
+      draggedSidebarWidth = clampedSidebarWidth(collapsedDividerPosition - position)
+    }
+
+    private func clampedSidebarWidth(_ width: CGFloat) -> CGFloat {
+      min(maximumSidebarWidth, max(minimumSidebarWidth, width))
     }
   }
 }

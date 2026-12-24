@@ -116,19 +116,22 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
     XCTAssertEqual(sidebar.width, 450, accuracy: 1)
   }
 
-  func testNarrowerWindowShrinksASidebarWiderThanItsMaximum() {
+  func testANarrowWindowLimitsTheSidebarOnlyWhileItIsNarrow() {
     let sidebar = SidebarFixture()
-    sidebar.configure(ideal: 1200)
-    XCTAssertEqual(sidebar.width, 600, accuracy: 1)
-
+    sidebar.configure(ideal: 580)
     sidebar.resizeWindow(to: 700)
-    sidebar.configure(ideal: 1200)
     XCTAssertEqual(sidebar.width, 420, accuracy: 1)
+    sidebar.resizeWindow(to: 1000)
+    XCTAssertEqual(sidebar.width, 580, accuracy: 1)
 
-    sidebar.drag(to: 350)
-    sidebar.resizeWindow(to: 650)
-    sidebar.configure(ideal: 1200)
-    XCTAssertEqual(sidebar.width, 350, accuracy: 1)
+    sidebar.drag(to: 500)
+    sidebar.resizeWindow(to: 450)
+    XCTAssertEqual(sidebar.width, 320, accuracy: 1)
+    sidebar.configure(ideal: 580, isPresented: false)
+    sidebar.configure(ideal: 580)
+    XCTAssertEqual(sidebar.width, 320, accuracy: 1)
+    sidebar.resizeWindow(to: 1000)
+    XCTAssertEqual(sidebar.width, 500, accuracy: 1)
   }
 
   func testConfiguredWidthIsClampedToTheWindowMaximum() {
@@ -158,7 +161,7 @@ private final class SidebarFixture {
     container.configure(
       leading: .clear, sidebar: .clear,
       minimumSidebarWidth: 320, idealSidebarWidth: ideal,
-      maximumSidebarWidth: container.frame.width * 0.6,
+      maximumSidebarWidth: max(320, container.frame.width * 0.6),
       isSidebarPresented: isPresented)
     container.layoutSubtreeIfNeeded()
   }
@@ -166,6 +169,7 @@ private final class SidebarFixture {
   func resizeWindow(to width: CGFloat) {
     container.frame.size.width = width
     container.layoutSubtreeIfNeeded()
+    configure(ideal: container.idealSidebarWidth)
   }
 
   func drag(to width: CGFloat) {
