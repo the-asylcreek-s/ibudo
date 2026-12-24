@@ -21,13 +21,15 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
 
   public init(
     service: ServerSSHService, connection: ServerSSHGitConnection,
-    receipt: GitRemoteExecutionReceipt, validationFreshness: Duration = .seconds(2)
+    receipt: GitRemoteExecutionReceipt, validationFreshness: Duration = .seconds(2),
+    watchNoise: @escaping @Sendable () async -> [String]
   ) {
     self.validationFreshness = validationFreshness
     self.service = service
     self.connection = connection
     self.receipt = receipt
-    git = ServerGitService(client: service.client, sshConnection: connection)
+    git = ServerGitService(
+      client: service.client, sshConnection: connection, watchNoise: watchNoise)
   }
 
   public func performGit(

@@ -56,7 +56,7 @@ open, watcher refresh, session restore, snippets, activity events, command
 usage, or user-authored config.
 
 `.05` indexes local path metadata only: basename, relative path, kind, size,
-modification date, hidden/static-noise flags, and search-normalized path text.
+modification date, hidden flag, and search-normalized path text.
 It does not read file contents, build symbols, compute Git status, index ignored
 Git truth, or persist preview contents.
 
@@ -171,7 +171,6 @@ FileSearchRecord
   byteSize
   modificationDate
   isHidden
-  isStaticNoise
   normalizedName
   normalizedRelativePath
   generation
@@ -179,7 +178,6 @@ FileSearchRecord
 FileSearchQuery
   rawText
   includeHidden
-  includeStaticNoise
   limit
 
 FileSearchResult
@@ -268,11 +266,10 @@ Scan behavior:
   external `rg` dependency in `.05`.
 - Validate containment for every returned path and prevent symlink escape from
   adding out-of-root records.
-- Skip static-noise subtrees by default:
-  `.git`, `node_modules`, `vendor`, `dist`, `build`, `target`, `.next`,
-  `.svelte-kit`, `.cache`, and `.DS_Store`.
+- Skip static-noise subtrees: the names in `files.noise` (`config.toml`); ADR 09
+  lists the defaults.
 - Index hidden dotfile records with `isHidden = true` unless they are under a
-  skipped static-noise subtree. Result visibility follows query/filter flags.
+  skipped static-noise subtree. Result visibility follows the query's hidden flag.
 - Cap the initial implementation at 50,000 records per root and 200 returned
   rows per query. Hitting a cap produces `limited` status with counts.
 - Treat unreadable directories as skipped diagnostics, not a root-wide failure,
@@ -393,7 +390,7 @@ SwiftPM / pure tests:
 - path validation and containment for index records
 - root identity and generation stale-result decisions
 - query normalization and ranking inputs
-- result filtering for hidden/static-noise flags
+- result filtering for the hidden flag
 - diagnostics payload redaction/truncation
 - action descriptors and availability for rebuild/reset
 - Root Search file row construction from supplied snapshots

@@ -185,7 +185,7 @@ extension FileSearchRuntimeTests {
     let firstRoot = try fileTreeRootContext(rootPath: "/workspace/one")
     let secondRoot = try fileTreeRootContext(rootPath: "/workspace/two")
     let firstQuery = FileSearchQuery(rawText: "first", includeHidden: true)
-    let secondQuery = FileSearchQuery(rawText: "second", includeStaticNoise: true)
+    let secondQuery = FileSearchQuery(rawText: "second")
     let firstRecord = try searchRecord(
       rootPath: firstRoot.rootPath, path: firstRoot.rootPath + "/First.swift")
     harness.storedSnapshots[firstRoot.rootPath] = try storedSnapshot(

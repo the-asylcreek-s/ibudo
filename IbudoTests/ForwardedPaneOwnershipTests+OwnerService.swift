@@ -138,6 +138,9 @@ actor OwnerPaneService: ServerServiceTransport {
   private var indexCursor: UInt64 = 1
   /// The roots the helper was asked to watch, in order.
   private(set) var watchedRoots: [String] = []
+  /// The `noise` of each `ssh.files.watch` poll.
+  private(set) var watchedNoise: [[String]] = []
+  private var indexNoise: [String] = []
   private var watchPosition: UInt64 = 1
   private var watchChangedDirectories: [String] = []
   private var watchChangedPaths: [String] = []
@@ -721,6 +724,7 @@ actor OwnerPaneService: ServerServiceTransport {
     XCTAssertEqual(payload["generation"] as? String, connection?.generation)
     XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
     watchedRoots.append(try XCTUnwrap(payload["root"] as? String))
+    watchedNoise.append(try XCTUnwrap(payload["noise"] as? [String]))
     let after = (payload["after"] as? NSNumber)?.uint64Value ?? 0
     for _ in 0..<10 where after != 0 && watchPosition <= after {
       try await Task.sleep(for: .milliseconds(5))
@@ -753,6 +757,7 @@ actor OwnerPaneService: ServerServiceTransport {
     indexRequests.append(String(method.dropFirst("ssh.files.index.".count)) + ":" + root)
     switch method {
     case "ssh.files.index.open":
+      indexNoise = try XCTUnwrap(payload["noise"] as? [String])
       if heldIndexRoot == root { await withCheckedContinuation { pausedFileSearches.append($0) } }
       indexOpens += 1
       return [
@@ -763,7 +768,11 @@ actor OwnerPaneService: ServerServiceTransport {
     case "ssh.files.index.page":
       XCTAssertEqual(payload["token"] as? String, "token-\(indexOpens)")
       XCTAssertEqual(payload["page"] as? Int, 0)
-      return indexedFiles.map {
+      XCTAssertNil(payload["noise"], "the owner refuses a list on a page")
+      let kept = indexedFiles.filter {
+        Set(indexNoise).isDisjoint(with: $0.split(separator: "/").map(String.init))
+      }
+      return kept.map {
         ["p": $0, "k": indexedKinds[$0] ?? "file", "s": 1, "m": 1.0] as [String: Any]
       }
     case "ssh.files.index.changes":

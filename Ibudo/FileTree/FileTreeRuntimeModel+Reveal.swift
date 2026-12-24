@@ -64,7 +64,7 @@ extension FileTreeRuntimeModel {
     if FileTreePolicy.isHiddenDotfile(name), !state.filters.showHiddenDotfiles {
       changed = toggleDotfiles()
     }
-    if FileTreePolicy.isStaticNoiseName(name), !state.filters.showStaticNoise {
+    if state.filters.noise.contains(name), !state.filters.showStaticNoise {
       changed = toggleStaticNoise()
     }
     return changed

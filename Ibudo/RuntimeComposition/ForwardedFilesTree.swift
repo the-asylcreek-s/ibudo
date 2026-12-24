@@ -312,7 +312,7 @@ final class ForwardedFilesTree {
     watchSubscription = nil
   }
 
-  private func invalidateSearchResults() {
+  func invalidateSearchResults() {
     let previousQuery = querySnapshot
     clearSearch()
     if let previousQuery { updateSearch(previousQuery.query, identity: previousQuery.identity) }
@@ -481,12 +481,12 @@ final class ForwardedFilesTree {
   }
 
   private func startOwnerScan(markingStale: Bool) -> Task<Void, Never>? {
-    guard indexTask == nil, let target else { return indexTask }
+    guard indexTask == nil, let target, let graph else { return indexTask }
     let generation = searchGeneration
     let request = LocalFileSearchIndexRequest(
       workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID,
       rootPath: target.rootPath, sourcePaneContentID: target.sourcePaneContentID,
-      budget: Self.scanBudget)
+      noise: graph.filesSettings.noise, budget: Self.scanBudget)
     // The mirror keeps serving the last snapshot until the new one lands.
     if markingStale, let summary = searchStatus.completedSummary {
       searchStatus = .stale(summary)

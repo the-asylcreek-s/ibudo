@@ -148,7 +148,7 @@ private enum DiskFixtureReaders {
     while let relativePath = enumerator?.nextObject() as? String {
       // The scanner never indexes hidden or noise entries, nor anything below them.
       let name = (relativePath as NSString).lastPathComponent
-      if FileTreePolicy.isHiddenDotfile(name) || FileTreePolicy.isStaticNoiseName(name) {
+      if FileTreePolicy.isHiddenDotfile(name) || request.noise.contains(name) {
         enumerator?.skipDescendants()
         continue
       }
@@ -163,7 +163,7 @@ private enum DiskFixtureReaders {
           basename: (relativePath as NSString).lastPathComponent, kind: kind,
           byteSize: kind == .file ? values?.fileSize : nil,
           modificationDate: values?.contentModificationDate,
-          isHidden: false, isStaticNoise: false,
+          isHidden: false,
           generation: request.indexGeneration))
     }
     return indexResult(

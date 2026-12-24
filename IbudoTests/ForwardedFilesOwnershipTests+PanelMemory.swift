@@ -161,6 +161,22 @@ extension ForwardedFilesOwnershipTests {
       graph.files.tree.presentation().state.filters, FileTreeFilters(showStaticNoise: true))
   }
 
+  func testForwardedTreesFollowTheViewersNoiseNames() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", try Self.twoFolderRows())],
+      files: ["/repo/kept.txt": "owner", "/repo/node_modules": "owner", "/repo/secret": "owner"])
+    var files = IbudoConfig.Files(noise: ["secret"])
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, configurationProvider: { filesConfiguration(files) })
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { self.names("/repo", in: graph) == ["kept.txt", "node_modules"] }
+
+    files = IbudoConfig.Files(noise: ["kept.txt"])
+    local.applyNoiseNames()
+
+    try await waitForFiles { self.names("/repo", in: graph) == ["node_modules", "secret"] }
+  }
+
   func testAClosedTabIsForgotten() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", try Self.twoFolderRows())], files: Self.folderFiles)

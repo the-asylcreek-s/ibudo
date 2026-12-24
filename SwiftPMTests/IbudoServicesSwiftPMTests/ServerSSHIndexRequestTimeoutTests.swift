@@ -12,10 +12,10 @@ struct ServerSSHIndexRequestTimeoutTests {
     let transport = IndexTimeoutRecorder()
     let service = ServerSSHService(client: ServerServiceClient(transport: transport))
     let requests: [SSHFileIndexRequest] = [
-      .open(root: "/repo"), .page(root: "/repo", token: "t", page: 0),
+      .open(root: "/repo", noise: []), .page(root: "/repo", token: "t", page: 0),
       .refresh(root: "/repo", indexGeneration: "g", cursor: 1),
-      .changes(root: "/repo", indexGeneration: "g", cursor: 1), .watch(root: "/repo", after: 1),
-      .watchPaths(root: "/repo", after: 1),
+      .changes(root: "/repo", indexGeneration: "g", cursor: 1),
+      .watch(root: "/repo", after: 1, noise: []), .watchPaths(root: "/repo", after: 1, noise: []),
     ]
     for request in requests {
       _ = try? await service.indexRequest(
@@ -38,11 +38,33 @@ struct ServerSSHIndexRequestTimeoutTests {
   func aPreviewWatchAsksForThePathsView() async throws {
     let transport = IndexTimeoutRecorder()
     let service = ServerSSHService(client: ServerServiceClient(transport: transport))
-    for request in [SSHFileIndexRequest.watch(root: "/repo", after: 1), .watchPaths(root: "/repo", after: 1)] {
+    for request in [
+      SSHFileIndexRequest.watch(root: "/repo", after: 1, noise: []),
+      .watchPaths(root: "/repo", after: 1, noise: []),
+    ] {
       _ = try? await service.indexRequest(
         request, resource: ServerSSHConnectionServiceTests.resource, sessionID: "session")
     }
     #expect(await transport.watchViews == [nil, "paths"])
+  }
+
+  /// The owner refuses a `noise` field on the calls that read an index already opened.
+  @Test
+  func onlyOpenAndWatchCarryTheNoiseNames() async throws {
+    let transport = IndexTimeoutRecorder()
+    let service = ServerSSHService(client: ServerServiceClient(transport: transport))
+    for request in [
+      SSHFileIndexRequest.open(root: "/repo", noise: ["Pods"]),
+      .page(root: "/repo", token: "t", page: 0),
+      .refresh(root: "/repo", indexGeneration: "g", cursor: 1),
+      .changes(root: "/repo", indexGeneration: "g", cursor: 1),
+      .watch(root: "/repo", after: 1, noise: ["Pods"]),
+      .watchPaths(root: "/repo", after: 1, noise: []),
+    ] {
+      _ = try? await service.indexRequest(
+        request, resource: ServerSSHConnectionServiceTests.resource, sessionID: "session")
+    }
+    #expect(await transport.noise == [["Pods"], nil, nil, nil, ["Pods"], []])
   }
 
   /// The local index long poll goes over the same transport, and must outlast the server's 24 s wait.
@@ -62,6 +84,8 @@ private actor IndexTimeoutRecorder: ServerServiceTransport {
   var timeouts: [String: TimeInterval] = [:]
   /// The `view` each watch call named, in call order; nil when it named none.
   var watchViews: [String?] = []
+  /// The `noise` each call sent, in call order; nil when it had no such key.
+  var noise: [[String]?] = []
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let envelope = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
@@ -75,6 +99,7 @@ private actor IndexTimeoutRecorder: ServerServiceTransport {
       reply["result"] = ["hostname": "owner", "home": "/home/owner", "os": "darwin", "methods": []]
     } else {
       timeouts[method] = timeout
+      noise.append((service["payload"] as? [String: Any])?["noise"] as? [String])
       if method == "ssh.files.watch" {
         watchViews.append((service["payload"] as? [String: Any])?["view"] as? String)
       }

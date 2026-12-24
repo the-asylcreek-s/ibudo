@@ -76,7 +76,8 @@ enum RemoteFilesRuntimeComposition {
       let remote = target.remoteContext, target.rootPath == scope.rootPath,
       target.sourcePaneContentID == scope.sourcePaneContentID
     else { throw SSHRemoteFilesError.staleContext }
-    let request = SSHFileIndexRequest.watch(root: scope.rootPath, after: after)
+    let request = SSHFileIndexRequest.watch(
+      root: scope.rootPath, after: after, noise: files.treeStore.filesSettings().noise)
     let response: SSHFileIndexResponse
     switch try authorize(remote) {
     case .selected(let authorization):
@@ -278,7 +279,10 @@ enum RemoteFilesRuntimeComposition {
             }
             guard current(scope.paneID) != nil else { throw SSHRemoteFilesError.staleContext }
             let response = try await registry.readRemoteIndex(
-              target: target, request: .watchPaths(root: scope.recoveryRootPath, after: after),
+              target: target,
+              request: .watchPaths(
+                root: scope.recoveryRootPath, after: after,
+                noise: previewStore.filesSettings().noise),
               captured: SSHCapturedPreviewReadAuthorization(
                 previewPaneContentID: scope.paneID, sourceLaunchIdentity: location.launchIdentity,
                 sourceIdentity: try registry.captureRemoteResourceSource(

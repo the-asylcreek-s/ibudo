@@ -93,7 +93,11 @@ extension TerminalRuntimeBootstrap {
         ServerSSHGitTransport(
           service: service,
           connection: ServerSSHGitConnection(resource: resource, sessionID: sessionID),
-          receipt: receipt)
+          receipt: receipt,
+          watchNoise: { @MainActor in
+            foundation.runtimeReference.runtime?.filesSettings.noise
+              ?? FileTreePolicy.defaultNoiseNames
+          })
       }
       launchAssembly.registryAssembly.registry.bindManagedSSHTools(managedSSHTools(service))
       launchAssembly.bootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(

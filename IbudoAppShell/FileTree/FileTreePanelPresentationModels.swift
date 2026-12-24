@@ -182,14 +182,15 @@ public struct FileTreePanelRow: Equatable, Identifiable, Sendable {
   public init(
     entry: FileTreeEntry,
     depth: Int = 0,
-    childState: FileTreePanelRowChildState = .none
+    childState: FileTreePanelRowChildState = .none,
+    isNoise: Bool = false
   ) {
     self.id = entry.id
     self.entry = entry
     self.depth = depth
     self.isContainer = FileTreePolicy.isContainerKind(entry.kind)
     self.symbolName = Self.symbolName(for: entry)
-    self.metadata = Self.metadata(for: entry, childState: childState)
+    self.metadata = Self.metadata(for: entry, childState: childState, isNoise: isNoise)
     self.childState = childState
   }
 
@@ -208,9 +209,9 @@ public struct FileTreePanelRow: Equatable, Identifiable, Sendable {
     }
   }
 
-  private static func metadata(for entry: FileTreeEntry, childState: FileTreePanelRowChildState)
-    -> String?
-  {
+  private static func metadata(
+    for entry: FileTreeEntry, childState: FileTreePanelRowChildState, isNoise: Bool
+  ) -> String? {
     switch childState {
     case .loading:
       return "loading"
@@ -223,7 +224,7 @@ public struct FileTreePanelRow: Equatable, Identifiable, Sendable {
     case .none, .unloaded, .loaded:
       break
     }
-    if entry.isStaticNoise {
+    if isNoise {
       return "noise"
     }
     guard let byteSize = entry.byteSize, !FileTreePolicy.isContainerKind(entry.kind) else {
@@ -273,9 +274,6 @@ public struct FileTreePanelSearchRow: Equatable, Identifiable, Sendable {
   }
 
   private static func metadata(for record: FileSearchRecord) -> String? {
-    if record.isStaticNoise {
-      return "noise"
-    }
     guard let byteSize = record.byteSize, !FileTreePolicy.isContainerKind(record.kind) else {
       return nil
     }

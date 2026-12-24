@@ -102,17 +102,13 @@ public enum FileTreePolicy {
     name.hasPrefix(".") && name != "." && name != ".."
   }
 
-  public static func isStaticNoiseName(_ name: String) -> Bool {
-    defaultNoiseNames.contains(name)
-  }
-
   public static func visibleEntries(
     _ entries: [FileTreeEntry],
     filters: FileTreeFilters
   ) -> [FileTreeEntry] {
     entries.filter { entry in
       (filters.showHiddenDotfiles || !entry.isHidden)
-        && (filters.showStaticNoise || !entry.isStaticNoise)
+        && (filters.showStaticNoise || !filters.noise.contains(entry.name))
     }
   }
 

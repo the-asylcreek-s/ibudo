@@ -20,6 +20,8 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
   private var closing = false
   private var finishFocus: (@MainActor () -> Void)?
   var observation: (@MainActor (UploadPickerObservation) -> Void)?
+  /// This Mac's noise names, read when a sheet opens.
+  var noiseNames: @MainActor () -> [String] = { FileTreePolicy.defaultNoiseNames }
   var beginSheetForTesting: (@MainActor (NSWindow, NSPanel, @escaping @MainActor () -> Void) -> Void)?
   var endSheetForTesting: (@MainActor (NSWindow, NSPanel) -> Void)?
   var isVisible: Bool {
@@ -157,6 +159,9 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     showProgress = { [weak model] side, message in
       (side == .source ? model?.source : model?.target)?.showProgress(message)
     }
+    let noise = noiseNames()
+    model.source.filters.noise = noise
+    model.target.filters.noise = noise
     model.observation = { [weak self] in self?.observation?($0) }
     return model
   }

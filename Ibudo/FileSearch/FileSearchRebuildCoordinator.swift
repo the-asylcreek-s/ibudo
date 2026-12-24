@@ -6,6 +6,7 @@ import IbudoServices
 
 struct FileSearchRebuildOperation: Sendable {
   let root: FileSearchRootIdentity
+  let noise: [String]
   let token: Int
   let actionID: ActionID?
   let actionContext: ActionContextSnapshot?
@@ -54,7 +55,7 @@ struct FileSearchRebuildCoordinator: Sendable {
     }
 
     let result = await dependencies.rebuildIndex(
-      LocalFileSearchIndexRequest(rootIdentity: operation.root)
+      LocalFileSearchIndexRequest(rootIdentity: operation.root, noise: operation.noise)
     )
     guard await validate(result) else {
       return
@@ -99,11 +100,14 @@ struct FileSearchRebuildCoordinator: Sendable {
   }
 
   private func publish(_ result: LocalFileSearchIndexResult) async {
-    guard !Task.isCancelled else {
-      await rejectCanceled(message: "File search rebuild was canceled.")
-      return
-    }
     await MainActor.run {
+      // Checked here: a newer scan of this same root may have replaced this one during the hop.
+      guard !Task.isCancelled else {
+        traceStaleDiscard()
+        state.recordFailure(
+          operation, "File search rebuild was canceled.", "file_search_rebuild_canceled")
+        return
+      }
       guard
         let appliedState = state.applyIndexResult(
           operation.root,

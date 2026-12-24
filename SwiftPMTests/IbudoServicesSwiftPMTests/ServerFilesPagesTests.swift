@@ -182,6 +182,6 @@ final class ServerFilesPagesTests: XCTestCase {
   private func searchRequest() -> LocalFileSearchIndexRequest {
     LocalFileSearchIndexRequest(
       workspaceID: WorkspaceID("w"), workspaceTabID: WorkspaceTabID("t"), rootPath: "/root",
-      sourcePaneContentID: PaneContentID("p"))
+      sourcePaneContentID: PaneContentID("p"), noise: [])
   }
 }

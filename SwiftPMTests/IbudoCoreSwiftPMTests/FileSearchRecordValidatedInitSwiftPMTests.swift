@@ -23,7 +23,6 @@ struct FileSearchRecordValidatedInitSwiftPMTests {
       basename: String(relativePath.split(separator: "/").last ?? ""), kind: .file, byteSize: 7,
       modificationDate: Date(timeIntervalSince1970: 1),
       isHidden: FileSearchPolicy.isHiddenRelativePath(relativePath),
-      isStaticNoise: FileSearchPolicy.isStaticNoiseRelativePath(relativePath),
       generation: FileSearchIndexGeneration(3))
 
     #expect(validated == standard)

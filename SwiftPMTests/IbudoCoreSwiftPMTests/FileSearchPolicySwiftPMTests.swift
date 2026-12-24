@@ -5,30 +5,16 @@ import Testing
 @Suite("FileSearchPolicySwiftPMTests")
 struct FileSearchPolicySwiftPMTests {
   @Test
-  func hiddenAndStaticNoiseFlagsReuseFileTreePolicyNames() throws {
+  func hiddenFlagReusesTheFileTreePolicy() throws {
     let records = try [
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.env", kind: .file),
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.config/settings.json", kind: .file),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.git", kind: .directory),
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/node_modules", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/node_modules/package/index.js", kind: .file),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/vendor", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/dist", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/build", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/target", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.next", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.svelte-kit", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.cache", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.build", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.swiftpm", kind: .directory),
-      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.DS_Store", kind: .file),
     ]
 
     #expect(records[0].isHidden)
     #expect(records[1].isHidden)
-    #expect(!records[0].isStaticNoise)
-    #expect(!records[1].isStaticNoise)
-    #expect(records.dropFirst(2).allSatisfy { $0.isStaticNoise })
+    #expect(!records[2].isHidden)
   }
 
   @Test
@@ -113,7 +99,7 @@ struct FileSearchPolicySwiftPMTests {
   }
 
   @Test
-  func visibleRecordsFollowHiddenAndStaticNoiseQueryFlags() throws {
+  func visibleRecordsFollowTheHiddenQueryFlag() throws {
     let records = try [
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/README.md", kind: .file),
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.env", kind: .file),
@@ -121,18 +107,14 @@ struct FileSearchPolicySwiftPMTests {
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/node_modules", kind: .directory),
     ]
 
-    #expect(FileSearchPolicy.visibleRecords(records, query: FileSearchQuery(rawText: "read")).map(\.basename) == ["README.md"])
+    #expect(
+      FileSearchPolicy.visibleRecords(records, query: FileSearchQuery(rawText: "read")).map(\.basename)
+        == ["README.md", "node_modules"])
     #expect(
       FileSearchPolicy.visibleRecords(
         records,
         query: FileSearchQuery(rawText: "read", includeHidden: true)
-      ).map(\.relativePath) == ["README.md", ".env", ".config/settings.json"]
-    )
-    #expect(
-      FileSearchPolicy.visibleRecords(
-        records,
-        query: FileSearchQuery(rawText: "read", includeStaticNoise: true)
-      ).map(\.basename) == ["README.md", "node_modules"]
+      ).map(\.relativePath) == ["README.md", ".env", ".config/settings.json", "node_modules"]
     )
   }
 

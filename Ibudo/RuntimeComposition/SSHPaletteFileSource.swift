@@ -162,8 +162,7 @@ enum SSHPaletteFileSource {
     case .failed, .unavailable: return unavailable
     default: break
     }
-    let fileQuery = FileSearchQuery(
-      rawText: query.rawValue, includeHidden: false, includeStaticNoise: false)
+    let fileQuery = FileSearchQuery(rawText: query.rawValue, includeHidden: false)
     guard
       let ranked = try? await host.mirror.query(
         fileQuery, limit: FileSearchPolicy.defaultQueryLimit, filesOnly: true),
@@ -254,14 +253,14 @@ extension SSHFileSearchIndexStore {
   @MainActor
   func request(
     _ folder: SSHPaletteFolder, paletteSessionID: Int?, registry: TerminalRuntimeRegistry,
-    currentRevision: @escaping @MainActor @Sendable () -> UInt64?
+    noise: [String], currentRevision: @escaping @MainActor @Sendable () -> UInt64?
   ) -> SSHPaletteFileSource.IndexRequest? {
     guard let resource = registry.managedSSHResource(for: folder.target.paneContentID),
       let sessionID = folder.target.remoteCapabilitySessionID,
       let host = host(
         for: Key(
           connectionID: resource.connectionID, generation: resource.generation,
-          sessionID: sessionID, root: folder.root))
+          sessionID: sessionID, root: folder.root, noise: noise))
     else { return nil }
     let rebuild = host.requestIndex(paletteSessionID: paletteSessionID) { request in
       try await SSHPaletteFileSource.readIndex(
@@ -328,7 +327,8 @@ extension SSHPaletteFileSource {
   ) -> IndexRequest? {
     guard let runtime = runtimeReference.runtime else { return nil }
     return indexes.request(
-      folder, paletteSessionID: paletteSessionID, registry: runtime.terminalRuntimeRegistry
+      folder, paletteSessionID: paletteSessionID, registry: runtime.terminalRuntimeRegistry,
+      noise: runtime.filesSettings.noise
     ) { [weak runtime] in
       guard let runtime, runtime.workspaceServices.isLocal else { return nil }
       let current = runtime.currentActionContextSnapshot(focusedWindowID: context.focusedWindowID)

@@ -157,7 +157,6 @@ FileTreeEntry
   byteSize
   modificationDate
   isHidden
-  isStaticNoise
   childState
 
 FileTreeDirectoryState
@@ -222,9 +221,8 @@ Directory loading rules:
   resolution where a root boundary matters for actions.
 - Sort directories before files, then by localized standard name comparison.
 - Hide dotfiles and static-noise entries by default, with toggles to show them.
-- Static-noise entries are the existing ADR list:
-  `.git`, `node_modules`, `vendor`, `dist`, `build`, `target`, `.next`,
-  `.svelte-kit`, `.cache`, and `.DS_Store`.
+- Static-noise entries are the names in `files.noise` (`config.toml`); ADR 09
+  lists the defaults.
 - Cap each directory listing at 2,000 returned rows. If the directory contains
   more entries, show a limited state instead of blocking the UI or trying to
   render everything.

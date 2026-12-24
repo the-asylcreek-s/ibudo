@@ -62,7 +62,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let identity = try XCTUnwrap(runtime.fileTreePanelPresentation().searchSnapshot?.identity)
 
     runtime.updateFileTreePanelSearchQuery(
-      FileSearchQuery(rawText: "read", includeHidden: false, includeStaticNoise: false),
+      FileSearchQuery(rawText: "read", includeHidden: false),
       expectedIdentity: identity
     )
     var snapshot = await waitForFileSearchQuerySnapshot(
@@ -81,7 +81,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, false)
 
     runtime.updateFileTreePanelSearchQuery(
-      FileSearchQuery(rawText: "secret", includeHidden: false, includeStaticNoise: false),
+      FileSearchQuery(rawText: "secret", includeHidden: false),
       expectedIdentity: identity
     )
     snapshot = await waitForFileSearchQuerySnapshot(
@@ -89,7 +89,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [])
 
     runtime.updateFileTreePanelSearchQuery(
-      FileSearchQuery(rawText: "secret", includeHidden: true, includeStaticNoise: false),
+      FileSearchQuery(rawText: "secret", includeHidden: true),
       expectedIdentity: identity
     )
     snapshot = await waitForFileSearchQuerySnapshot(

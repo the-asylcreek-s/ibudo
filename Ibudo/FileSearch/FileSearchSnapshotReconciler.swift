@@ -72,6 +72,7 @@ struct FileSearchPresentationWorkIdentity: Hashable, Sendable {
 final class FileSearchSnapshotReconciler {
   struct PreparedRebuild: Sendable {
     let root: FileSearchRootIdentity
+    let noise: [String]
     let token: Int
     let actionID: ActionID?
     let actionContext: ActionContextSnapshot?
@@ -310,11 +311,13 @@ final class FileSearchSnapshotReconciler {
 
   func prepareRebuild(
     root: FileSearchRootIdentity,
+    noise: [String],
     actionID: ActionID?,
     actionContext: ActionContextSnapshot?
   ) -> PreparedRebuild {
     let rebuild = PreparedRebuild(
       root: root,
+      noise: noise,
       token: nextRebuildToken,
       actionID: actionID,
       actionContext: actionContext
@@ -331,6 +334,7 @@ final class FileSearchSnapshotReconciler {
   ) {
     let operation = FileSearchRebuildOperation(
       root: rebuild.root,
+      noise: rebuild.noise,
       token: rebuild.token,
       actionID: rebuild.actionID,
       actionContext: rebuild.actionContext

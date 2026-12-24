@@ -15,7 +15,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
       [.init(p: "README.md", k: "file", s: 4), .init(p: "src", k: "directory")],
       [.init(p: "src/main.swift", k: "file", s: 9)],
     ])
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
 
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
 
@@ -33,9 +33,19 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   }
 
   @Test
+  func theOpenCarriesTheHostsNoiseNames() async throws {
+    let remote = FakeIndexRemote(pages: [])
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: ["Pods"]))
+
+    await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
+
+    #expect(remote.openedNoise == [["Pods"]])
+  }
+
+  @Test
   func typingAndTheSameSessionSendNothing() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
     remote.log.removeAll()
 
@@ -51,7 +61,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   @Test
   func aNewPaletteSessionRefreshesOnceAndAppliesTheDelta() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "old.txt", k: "file"), .init(p: "keep.txt", k: "file")]])
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
     remote.log.removeAll()
     remote.changes = .init(
@@ -79,7 +89,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   @Test
   func aResetOrAFailedRefreshOpensTheIndexAgain() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
 
     remote.log.removeAll()
@@ -101,7 +111,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   func aFailedOpenFailsTheIndexAndTheNextSessionTriesAgain() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.failOpen = true
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
 
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
     #expect(host.status == .failed(.failedIndexing, nil))
@@ -115,7 +125,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   func anUnreachableHelperReportsRemoteUnavailable() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.openError = .unavailable
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
 
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
 
@@ -126,7 +136,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   func theHelpersLimitsShowAsALimitedIndex() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.limited = [.recordCount]
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
 
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
 
@@ -140,7 +150,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   @Test
   func aCallerWithoutAPaletteSessionRefreshesEveryTime() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     await host.requestIndex(paletteSessionID: nil, transport: remote.transport)?.value
     remote.log.removeAll()
     remote.changes = .init(generation: remote.generation, cursor: 1)
@@ -157,7 +167,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   func aWatchedFolderIsFollowedByDeltasWithoutRefreshing() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.watching = true
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
     #expect(host.reportsChanges)
 
@@ -183,7 +193,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   @Test
   func aFolderTheHelperCannotWatchIsNeverPolledAndRefreshesPerSession() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
     #expect(!host.reportsChanges)
     try await Task.sleep(for: .milliseconds(30))
@@ -198,7 +208,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   func aResetFromTheHelperEndsTheFeedAndTheNextRequestCatchesUp() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.watching = true
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
 
     remote.queuedChanges = [.init(generation: remote.generation, cursor: 0, reset: true)]
@@ -220,7 +230,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   func theFeedStopsWhenNobodyAsksAndTheNextRequestResumesIt() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.watching = true
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root, followIdle: .milliseconds(30)))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: [], followIdle: .milliseconds(30)))
     var ends = 0
     host.onFollowingEnded = { ends += 1 }
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
@@ -240,7 +250,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.watching = true
     remote.pollError = .staleContext
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
 
     try await eventually("the feed to end") { !host.reportsChanges }
@@ -255,7 +265,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.watching = true
     remote.holdsNextPoll = true
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
     try await eventually("the poll to wait") { remote.heldPoll != nil }
 
@@ -277,7 +287,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   func aFollowedDeltaTellsTheListenerWithoutAKeystroke() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
     remote.watching = true
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     var heard = 0
     host.onChange = { heard += 1 }
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
@@ -296,7 +306,7 @@ struct SSHFileSearchIndexHostSwiftPMTests {
   @Test
   func aCatchUpRefreshTellsTheListenerToo() async throws {
     let remote = FakeIndexRemote(pages: [[.init(p: "a.txt", k: "file")]])
-    let host = try #require(SSHFileSearchIndexHost(root: Self.root))
+    let host = try #require(SSHFileSearchIndexHost(root: Self.root, noise: []))
     var heard = 0
     host.onChange = { heard += 1 }
     await host.requestIndex(paletteSessionID: 1, transport: remote.transport)?.value
@@ -308,26 +318,32 @@ struct SSHFileSearchIndexHostSwiftPMTests {
 
   @Test
   func aRootThatIsNotACleanAbsolutePathHasNoHost() {
-    #expect(SSHFileSearchIndexHost(root: "relative") == nil)
-    #expect(SSHFileSearchIndexHost(root: "/a/../b") == nil)
+    #expect(SSHFileSearchIndexHost(root: "relative", noise: []) == nil)
+    #expect(SSHFileSearchIndexHost(root: "/a/../b", noise: []) == nil)
   }
 
   @Test
-  func theStoreKeysHostsByConnectionGenerationSessionAndFolderAndKeepsFour() throws {
+  func theStoreKeysHostsByConnectionGenerationSessionFolderAndNoiseAndKeepsFour() throws {
     let store = SSHFileSearchIndexStore()
     func key(
-      connection: String = "c", generation: String = "g", session: String = "s", root: String = "/r"
+      connection: String = "c", generation: String = "g", session: String = "s", root: String = "/r",
+      noise: [String] = []
     ) -> SSHFileSearchIndexStore.Key {
-      .init(connectionID: connection, generation: generation, sessionID: session, root: root)
+      .init(
+        connectionID: connection, generation: generation, sessionID: session, root: root,
+        noise: noise)
     }
     let first = try #require(store.host(for: key()))
     #expect(store.host(for: key()) === first)
-    for changed in [key(connection: "c2"), key(generation: "g2"), key(session: "s2"), key(root: "/other")] {
+    for changed in [
+      key(connection: "c2"), key(generation: "g2"), key(session: "s2"), key(root: "/other"),
+      key(noise: ["Pods"]),
+    ] {
       #expect(store.host(for: changed) !== first)
     }
-    // Five keys went in; the least recently used one is gone.
+    // More than four keys went in; the least recently used one is gone.
     #expect(store.host(for: key()) !== first)
-    #expect(store.host(for: SSHFileSearchIndexStore.Key(connectionID: "c", generation: "g", sessionID: "s", root: "relative")) == nil)
+    #expect(store.host(for: SSHFileSearchIndexStore.Key(connectionID: "c", generation: "g", sessionID: "s", root: "relative", noise: [])) == nil)
   }
 
   /// Polls a condition every few milliseconds for up to five seconds.
@@ -370,6 +386,7 @@ private final class FakeIndexRemote {
   var queuedChanges: [SSHFileIndexChanges] = []
   var pollError: SSHRemoteFilesError?
   var log: [String] = []
+  var openedNoise: [[String]] = []
   let generation = "gen-1"
   var token: String { "token-\(openCount)" }
   private var openCount = 0
@@ -384,8 +401,9 @@ private final class FakeIndexRemote {
 
   private func handle(_ request: SSHFileIndexRequest) async throws -> SSHFileIndexResponse {
     switch request {
-    case .open:
+    case .open(_, let noise):
       log.append("open")
+      openedNoise.append(noise)
       if failOpen { throw SSHRemoteFilesError.helperFailure }
       if let openError { throw openError }
       openCount += 1

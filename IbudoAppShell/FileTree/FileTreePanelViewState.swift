@@ -66,8 +66,7 @@ public struct FileTreePanelViewState: Equatable, Sendable {
   public func searchQueryRequest(model: FileTreePanelModel) -> FileSearchQuery {
     FileSearchQuery(
       rawText: searchQuery,
-      includeHidden: model.state.filters.showHiddenDotfiles,
-      includeStaticNoise: model.state.filters.showStaticNoise
+      includeHidden: model.state.filters.showHiddenDotfiles
     )
   }
 

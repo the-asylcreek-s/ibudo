@@ -145,7 +145,7 @@ public final class UploadPickerBrowser {
   public func visible(_ path: String) -> [UploadPickerEntry] {
     (children[path] ?? []).filter {
       (filters.showHiddenDotfiles || !FileTreePolicy.isHiddenDotfile($0.name))
-        && (filters.showStaticNoise || !FileTreePolicy.isStaticNoiseName($0.name))
+        && (filters.showStaticNoise || !filters.noise.contains($0.name))
     }
   }
   public func flattened(_ path: String) -> [UploadPickerEntry] {

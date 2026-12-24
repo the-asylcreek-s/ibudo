@@ -19,6 +19,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   public static var feedRetryDelayForTesting: Duration?
 
   public let root: String
+  private let noise: [String]
   public let mirror = FileSearchMirror()
   /// Bumps when the mirror's records change. A change after the first snapshot (a followed delta, a
   /// catch-up refresh) is announced to `onChange`: an open palette ranks again without a keystroke.
@@ -50,9 +51,10 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   private var nextSessionlessID = -1
 
   /// Nil unless `root` is a clean absolute path, which record paths are built under.
-  public init?(root: String, followIdle: Duration = .seconds(60)) {
+  public init?(root: String, noise: [String], followIdle: Duration = .seconds(60)) {
     guard SSHRemoteFilesRequest.isValidPath(root) else { return nil }
     self.root = root
+    self.noise = noise
     self.followIdle = followIdle
   }
 
@@ -151,7 +153,7 @@ public final class SSHFileSearchIndexHost: FileSearchIndexHost {
   }
 
   private func open(_ transport: Transport) async throws {
-    guard case .opened(let opened) = try await transport(.open(root: root)),
+    guard case .opened(let opened) = try await transport(.open(root: root, noise: noise)),
       (0...196).contains(opened.pages)
     else { throw SSHRemoteFilesError.protocolFailure }
     var records: [FileSearchRecord] = []
@@ -261,12 +263,16 @@ public final class SSHFileSearchIndexStore {
     public let generation: String
     public let sessionID: String
     public let root: String
+    public let noise: [String]
 
-    public init(connectionID: String, generation: String, sessionID: String, root: String) {
+    public init(
+      connectionID: String, generation: String, sessionID: String, root: String, noise: [String]
+    ) {
       self.connectionID = connectionID
       self.generation = generation
       self.sessionID = sessionID
       self.root = root
+      self.noise = noise
     }
   }
 
@@ -286,7 +292,7 @@ public final class SSHFileSearchIndexStore {
       hosts.append(entry)
       return entry.host
     }
-    guard let host = SSHFileSearchIndexHost(root: key.root) else { return nil }
+    guard let host = SSHFileSearchIndexHost(root: key.root, noise: key.noise) else { return nil }
     host.onChange = { [weak self] in self?.onIndexChanged?() }
     host.onFollowingEnded = { [weak self, weak host] in
       if let host { self?.onFollowingEnded?(host) }

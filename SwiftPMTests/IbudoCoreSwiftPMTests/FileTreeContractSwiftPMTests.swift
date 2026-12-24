@@ -54,7 +54,6 @@ struct FileTreeContractSwiftPMTests {
     #expect(entry.kind == .file)
     #expect(entry.byteSize == 128)
     #expect(!entry.isHidden)
-    #expect(!entry.isStaticNoise)
     #expect(entry.childState == .none)
     #expect(directory.childState == .unloaded)
   }
@@ -196,7 +195,6 @@ struct FileTreeContractSwiftPMTests {
         "kind": "file",
         "byteSize": -12,
         "isHidden": false,
-        "isStaticNoise": false,
         "childState": { "none": {} }
       }
       """.data(using: .utf8)!
@@ -209,7 +207,6 @@ struct FileTreeContractSwiftPMTests {
     #expect(entry.relativePath == ".env")
     #expect(entry.byteSize == 0)
     #expect(entry.isHidden)
-    #expect(!entry.isStaticNoise)
   }
 
   @Test
@@ -222,7 +219,6 @@ struct FileTreeContractSwiftPMTests {
         "relativePath": "README.md",
         "kind": "file",
         "isHidden": false,
-        "isStaticNoise": false,
         "childState": { "none": {} }
       }
       """.data(using: .utf8)!
@@ -242,7 +238,6 @@ struct FileTreeContractSwiftPMTests {
         "relativePath": ".env",
         "kind": "file",
         "isHidden": true,
-        "isStaticNoise": false,
         "childState": { "none": {} }
       }
       """.data(using: .utf8)!
@@ -264,7 +259,6 @@ struct FileTreeContractSwiftPMTests {
             "relativePath": "file-1.txt",
             "kind": "file",
             "isHidden": false,
-            "isStaticNoise": false,
             "childState": { "none": {} }
           },
           {
@@ -274,7 +268,6 @@ struct FileTreeContractSwiftPMTests {
             "relativePath": "file-2.txt",
             "kind": "file",
             "isHidden": false,
-            "isStaticNoise": false,
             "childState": { "none": {} }
           }
         ],

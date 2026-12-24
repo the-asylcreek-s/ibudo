@@ -373,7 +373,7 @@ extension ForwardedFilesOwnershipTests {
     addTeardownBlock { await ssh.resumeFileSearch() }
     let read = Task { @MainActor in
       try await SSHPaletteFileSource.readIndex(
-        folder, .open(root: "/repo"), registry: graph.terminalRuntimeRegistry
+        folder, .open(root: "/repo", noise: []), registry: graph.terminalRuntimeRegistry
       ) { graph.actionContext().selectedPane?.id == diffID ? graph.focusRevision : nil }
     }
     for _ in 0..<200 {

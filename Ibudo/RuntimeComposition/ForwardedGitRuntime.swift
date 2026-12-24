@@ -176,10 +176,11 @@ final class ForwardedGitRuntime {
     store.panelMemory = graph.gitPanelMemory
     if graph.handshake.info.methods.contains("ssh.git.capabilities") {
       let ssh = graph.managedSSHService
-      terminalRegistry.bindManagedSSHGitTransport { resource, sessionID, receipt in
+      terminalRegistry.bindManagedSSHGitTransport { [weak graph] resource, sessionID, receipt in
         ServerSSHGitTransport(
           service: ssh, connection: ServerSSHGitConnection(resource: resource, sessionID: sessionID),
-          receipt: receipt)
+          receipt: receipt,
+          watchNoise: { @MainActor [weak graph] in graph?.filesSettings.noise ?? [] })
       }
     }
     if ForwardedGitHubRuntime.supportsReads(graph.handshake) {

@@ -9,6 +9,7 @@ final class ServerFilesServiceTests: XCTestCase {
     var installation = "owner"
     var epoch = "epoch"
     var methods: [String] = []
+    var listNoise: [[String]?] = []
     let unavailable: Bool
     let watchedDirectories: [String]?
     let watchesOneWrite: Bool
@@ -33,6 +34,7 @@ final class ServerFilesServiceTests: XCTestCase {
         value =
           ["hostname": "host", "home": "/owner", "os": "darwin", "methods": []] as [String: Any]
       case "files.list":
+        listNoise.append((service["payload"] as! [String: Any])["noise"] as? [String])
         value =
           [
             "entries": [
@@ -72,6 +74,21 @@ final class ServerFilesServiceTests: XCTestCase {
         ],
       ])
     }
+  }
+
+  func testListingSendsTheNoiseNamesAndNoneWithNoiseShown() async throws {
+    let transport = Transport()
+    let service = ServerFilesService(client: ServerServiceClient(transport: transport))
+    let owner = try await service.identity()
+
+    for showNoise in [false, true] {
+      _ = try await service.list(
+        root: "/root", path: "/root",
+        filters: FileTreeFilters(showStaticNoise: showNoise, noise: ["Pods"]), owner: owner)
+    }
+
+    let sent = await transport.listNoise
+    XCTAssertEqual(sent, [["Pods"], []])
   }
 
   func testServerListingUsesClientFilteringAndNaturalSort() async throws {

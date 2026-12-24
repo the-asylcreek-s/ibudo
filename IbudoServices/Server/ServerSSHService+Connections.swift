@@ -209,6 +209,7 @@ private struct SSHFileIndexRoute: Encodable, Sendable {
   var cursor: UInt64?
   var after: UInt64?
   var view: String?
+  var noise: [String]?
 
   init(connectionID: String, generation: String, sessionID: String, request: SSHFileIndexRequest) {
     self.connectionID = connectionID
@@ -216,18 +217,21 @@ private struct SSHFileIndexRoute: Encodable, Sendable {
     self.sessionID = sessionID
     root = request.root
     switch request {
-    case .open: break
+    case .open(_, let noise):
+      self.noise = noise
     case .page(_, let token, let page):
       self.token = token
       self.page = page
     case .refresh(_, let indexGeneration, let cursor), .changes(_, let indexGeneration, let cursor):
       self.indexGeneration = indexGeneration
       self.cursor = cursor
-    case .watch(_, let after):
+    case .watch(_, let after, let noise):
       self.after = after
-    case .watchPaths(_, let after):
+      self.noise = noise
+    case .watchPaths(_, let after, let noise):
       self.after = after
       view = "paths"
+      self.noise = noise
     }
   }
 }
