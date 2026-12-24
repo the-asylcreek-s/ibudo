@@ -30,8 +30,11 @@ extension IbudoKeymap {
 
   private static let regularDefaults = IbudoKeymap(bindings: [
     KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-p"),
+      context: .workspace, shortcut: Shortcut("cmd-k"),
       value: .action("command_palette.open", payload: [:])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-p"),
+      value: .action("palette.scope.files", payload: [:])),
     KeymapBinding(
       context: .workspace, shortcut: Shortcut("cmd-t"),
       value: .action("workspace_tab.create", payload: [:])),

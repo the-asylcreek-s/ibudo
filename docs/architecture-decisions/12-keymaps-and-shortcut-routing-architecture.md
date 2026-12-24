@@ -129,6 +129,7 @@ Shortcut configuration:
   {
     "context": "Workspace",
     "bindings": {
+      // The default palette key is cmd-k. The TerminalPane binding below removes it, so give it another.
       "cmd-p": "command_palette.open",
       "cmd-,": "settings.open"
     }

@@ -727,7 +727,7 @@ extension CommandRoutingLaunchBootstrapTests {
         for: "command_palette.open",
         shortcutMap: runtime.shortcutMap
       ),
-      "⌘P"
+      "⌘K"
     )
   }
 

@@ -2,7 +2,13 @@
 
 Edit `~/.config/ibudo/keymap.jsonc` in your editor. The file supports comments and holds only your changes: it layers over Ibudo's built-in defaults, so new defaults reach you without editing it. New files contain a top-level `$schema` reference and a `keymap` array. Existing array-root files remain supported and are never rewritten automatically.
 
-Save the file, then restart Ibudo to apply the bindings. Keymap hot reload is not part of this change.
+Save the file and the bindings apply at once; there is no need to restart Ibudo.
+
+By default `cmd-k` opens the command palette and `cmd-p` opens file search. Inside Ibudo, `cmd-k` therefore no longer reaches Ghostty's own "clear screen" default. Press `ctrl-l` instead, or bind it in your file. That binding also removes the default palette key, so give `command_palette.open` another one if you want it:
+
+```jsonc
+{ "context": "TerminalPane", "bindings": { "cmd-k": ["input.send_key", { "key": "ctrl-l" }] } }
+```
 
 Ibudo bundles an offline JSON Schema at:
 
@@ -23,7 +29,7 @@ The schema checks the static file contract. Ibudo still checks shortcut syntax, 
     {
       "context": "Workspace",
       "bindings": {
-        "cmd-p": "command_palette.open",
+        "cmd-k": "command_palette.open",
         "cmd-1": ["workspace_tab.goto", { "index": 1 }],
         "cmd-t": null,
         "<leader> w c": "workspace_tab.create"
