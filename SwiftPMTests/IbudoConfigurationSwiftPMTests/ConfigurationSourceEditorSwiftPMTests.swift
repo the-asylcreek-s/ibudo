@@ -269,6 +269,44 @@ struct ConfigurationSourceEditorSwiftPMTests {
     }
   }
 
+  @Test func multilineArraysAreReplacedAndRemovedWhole() throws {
+    let source =
+      "[files]\r\n  noise = [\r\n    \"a]#\",\r\n    \"b\",\r\n"
+      + "]\r\nshow_noise = true\r\n"
+    let fixtures: [(replacement: String?, source: String, expected: String)] = [
+      (#"["c"]"#, source, "[files]\r\n  noise = [\"c\"]\r\nshow_noise = true\r\n"),
+      (nil, source, "[files]\r\nshow_noise = true\r\n"),
+      (#"["c"]"#, "files.noise = [\n  \"a\",\n] # mine\n", "files.noise = [\"c\"] # mine\n"),
+      (nil, "[files]\n  noise = [\n    \"a\",\n  ] # mine\n", "[files]\n  # mine\n"),
+      (#"["c"]"#, "files.noise = ['#', ']'] # mine", "files.noise = [\"c\"] # mine"),
+    ]
+    for fixture in fixtures {
+      let result = try ConfigurationSourceMutation.replace(
+        settingKey: "files.noise", replacement: fixture.replacement, source: fixture.source)
+      #expect(result == fixture.expected)
+    }
+  }
+
+  @Test(arguments: ["\"z\"", nil])
+  func aCommentInsideAnArrayRefusesItsEdit(replacement: String?) {
+    #expect(throws: ConfigurationSourceEditError.ambiguousAssignment) {
+      try ConfigurationSourceMutation.replace(
+        settingKey: "files.noise", replacement: replacement,
+        source: "files.noise = [\n  \"a\", # why\n]\n")
+    }
+  }
+
+  @Test func arrayLinesAreNeverSectionsAssignmentsOrInsertionPoints() throws {
+    let array = "[files]\nunknown = [\n  [1],\n  \"show_noise = false\"\n]\n"
+    let next = "[git]\nshow_author_photos = true\n"
+    let inserted = try ConfigurationSourceMutation.replace(
+      settingKey: "files.show_noise", replacement: "true", source: array + next)
+    #expect(inserted == array + "show_noise = true\n" + next)
+    let replaced = try ConfigurationSourceMutation.replace(
+      settingKey: "files.show_noise", replacement: "false", source: inserted)
+    #expect(replaced == array + "show_noise = false\n" + next)
+  }
+
   @Test func missingKeyUsesExistingTable() throws {
     try withFile("# comment\n[appearance]\nbackground_glass = \"regular\"\n") { url in
       let editor = ConfigurationSourceEditor()

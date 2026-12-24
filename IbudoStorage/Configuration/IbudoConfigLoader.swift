@@ -215,6 +215,9 @@ public struct IbudoConfigLoader {
     "files.show_noise": { value, config in
       config.files.showNoise = try bool(value, key: "files.show_noise")
     },
+    "files.noise": { value, config in
+      config.files.noise = try noiseNames(value, key: "files.noise")
+    },
     "git.show_author_photos": { value, config in
       config.git.showAuthorPhotos = try bool(value, key: "git.show_author_photos")
     },
@@ -304,6 +307,20 @@ public struct IbudoConfigLoader {
       throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
     }
     return string
+  }
+
+  private static func noiseNames(_ value: SimpleTomlValue, key: String) throws -> [String] {
+    guard case .strings(let names) = value else {
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+    guard !names.contains("") else {
+      throw ConfigValidationError(location: key, summary: "\(key) cannot contain an empty name")
+    }
+    guard !names.contains(where: { $0.contains("/") }) else {
+      throw ConfigValidationError(location: key, summary: "\(key) takes names, not paths with /")
+    }
+    var seen: Set<String> = []
+    return names.filter { seen.insert($0).inserted }
   }
 
   private static func bool(_ value: SimpleTomlValue, key: String) throws -> Bool {
