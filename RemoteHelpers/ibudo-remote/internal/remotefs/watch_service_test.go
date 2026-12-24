@@ -556,7 +556,20 @@ func TestWatchOfAChangedNoiseListAnswersRescan(t *testing.T) {
 	if same := watch(baseline.After, "b", "a", "b"); same.Rescan || same.After != baseline.After {
 		t.Fatalf("the same names: %+v", same)
 	}
+	// Another view still waiting on the old watcher must not keep it: together with the new list's it
+	// could exceed the watch budget.
+	f.service.changesWait = 30 * time.Second
+	waiting := make(chan treeWatchReply, 1)
+	go func() { waiting <- watch(baseline.After, "a", "b") }()
+	eventually(t, "the poll to wait", func() bool {
+		f.service.mu.Lock()
+		defer f.service.mu.Unlock()
+		return f.service.watches[rootKey{root, NoiseKey([]string{"a", "b"})}].polling == 1
+	})
 	if changed := watch(baseline.After, "a"); !changed.Rescan || changed.After != 0 {
 		t.Fatalf("another list: %+v", changed)
+	}
+	if other := <-waiting; !other.Rescan || f.fake.stopped() != 1 {
+		t.Fatalf("the old watcher goes on: %+v, %d stopped", other, f.fake.stopped())
 	}
 }

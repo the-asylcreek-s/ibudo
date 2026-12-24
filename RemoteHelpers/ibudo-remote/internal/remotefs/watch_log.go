@@ -191,16 +191,21 @@ func parentDirectory(rel string) string {
 }
 
 // skippedWatchPath reports whether a watch leaves out what is at rel below root: the noise names the
-// client sent, though never .git, and git's object store and LFS cache, where one fetch would
-// log thousands of changes nothing reads. A root that is itself a git directory is read as one.
+// client sent, though never .git or what is in it (a branch may be called build/x), and git's object
+// store and LFS cache, where one fetch would log thousands of changes nothing reads. A root that is
+// itself a git directory is read as one.
 func skippedWatchPath(root, rel string, noise []string) bool {
-	components := strings.Split(rel, "/")
-	for _, name := range components {
-		if name != ".git" && slices.Contains(noise, name) {
-			return true
+	full := strings.Split(path.Join(root, rel), "/")
+	if !slices.Contains(strings.Split(root, "/"), ".git") {
+		for _, name := range strings.Split(rel, "/") {
+			if name == ".git" {
+				break
+			}
+			if slices.Contains(noise, name) {
+				return true
+			}
 		}
 	}
-	full := strings.Split(path.Join(root, rel), "/")
 	for i := 0; i+1 < len(full); i++ {
 		if full[i] == ".git" && (full[i+1] == "objects" || full[i+1] == "lfs") {
 			return true

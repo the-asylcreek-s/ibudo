@@ -157,6 +157,9 @@ func TestSkippedWatchPaths(t *testing.T) {
 		{"/home/u/repo", "pkg/target/debug", true},
 		{"/home/u/repo/.git", "objects/ab", true},
 		{"/home/u/repo/.git", "refs/heads/main", false},
+		{"/home/u/repo", ".git/refs/heads/target/x", false}, // a branch may be named like noise
+		{"/home/u/repo/.git", "refs/heads/target/x", false},
+		{"/home/u/repo", "vendor/lib/.git/HEAD", true},
 		{"/home/u/build/repo", "src/a.go", false}, // only the part below the root counts as noise
 		{"/home/u/repo", "objects/a", false},      // an ordinary directory that happens to be called objects
 	}

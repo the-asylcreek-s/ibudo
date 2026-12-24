@@ -126,7 +126,8 @@ func (s *Service) watch(ctx context.Context, request watchRequest) (any, string)
 		}
 		return watchAnswer(request.View, watchCursor(entry.epoch, entry.log.position()), false, false, true, nil), ""
 	}
-	entry := s.beginWatchPoll(key)
+	epoch, position := splitWatchCursor(*request.After)
+	entry := s.beginWatchPoll(key, epoch)
 	if entry == nil {
 		return watchAnswer(request.View, 0, true, true, true, nil), ""
 	}
@@ -136,7 +137,6 @@ func (s *Service) watch(ctx context.Context, request watchRequest) (any, string)
 	default:
 		return watchAnswer(request.View, 0, true, true, true, nil), ""
 	}
-	epoch, position := splitWatchCursor(*request.After)
 	if entry.unwatched || epoch != entry.epoch {
 		return watchAnswer(request.View, 0, true, true, true, nil), ""
 	}
@@ -292,10 +292,18 @@ func (s *Service) superviseWatch(key rootKey, entry *watchEntry) {
 	}
 }
 
-func (s *Service) beginWatchPoll(key rootKey) *watchEntry {
+// beginWatchPoll returns the key's watcher with a poll counted, or nil. epoch is the client's cursor's: a
+// client whose noise names changed ends the watcher it used, so the next one finds the budget free. Any
+// other poll on that watcher rescans.
+func (s *Service) beginWatchPoll(key rootKey, epoch uint64) *watchEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireWatchesLocked()
+	for other, entry := range s.watches {
+		if entry.epoch == epoch && other != key {
+			s.removeWatchLocked(other)
+		}
+	}
 	entry := s.watches[key]
 	if entry != nil {
 		entry.lastUsed = s.now()
