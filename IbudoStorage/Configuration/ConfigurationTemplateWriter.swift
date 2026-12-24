@@ -111,59 +111,59 @@ public struct ConfigurationTemplateWriter {
     // Nothing is picked by default, so a new file carries no theme.
     let themeLine = config.appearance.theme.map { "\ntheme = \(tomlString($0))" } ?? ""
     return """
-      [appearance]
-      theme_source = \(tomlString(config.appearance.themeSource.rawValue))\(themeLine)
-      background_opacity = \(number(config.appearance.backgroundOpacity))
-      background_glass = \(tomlString(config.appearance.backgroundGlass.rawValue))
-      sidebar_width = \(config.appearance.sidebarWidth)
-      bottom_bar = \(tomlString(config.appearance.bottomBar.rawValue))
-      pane_tabs = \(tomlString(config.appearance.paneTabs.rawValue))
-      unfocused_split_dimming = \(number(config.appearance.unfocusedSplitDimming))
-      bottom_bar_pinned_sidebar = \(tomlString(config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone))
-      bottom_bar_faded_opacity = \(number(config.appearance.bottomBarFadedOpacity))
+    [appearance]
+    theme_source = \(tomlString(config.appearance.themeSource.rawValue))\(themeLine)
+    background_opacity = \(number(config.appearance.backgroundOpacity))
+    background_glass = \(tomlString(config.appearance.backgroundGlass.rawValue))
+    sidebar_width = \(config.appearance.sidebarWidth)
+    bottom_bar = \(tomlString(config.appearance.bottomBar.rawValue))
+    pane_tabs = \(tomlString(config.appearance.paneTabs.rawValue))
+    unfocused_split_dimming = \(number(config.appearance.unfocusedSplitDimming))
+    bottom_bar_pinned_sidebar = \(tomlString(config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone))
+    bottom_bar_faded_opacity = \(number(config.appearance.bottomBarFadedOpacity))
 
-      [browser]
-      default_search_engine = \(tomlString(config.browser.defaultSearchEngine.rawValue))
-      pull_request_open_destination = \(tomlString(config.browser.pullRequestOpenDestination.rawValue))
-      terminal_link_destination = \(tomlString(config.browser.terminalLinkDestination.rawValue))
+    [browser]
+    default_search_engine = \(tomlString(config.browser.defaultSearchEngine.rawValue))
+    pull_request_open_destination = \(tomlString(config.browser.pullRequestOpenDestination.rawValue))
+    terminal_link_destination = \(tomlString(config.browser.terminalLinkDestination.rawValue))
 
-      [files]
-      preview_wrap_lines = \(config.files.previewWrapLines)
-      preview_markdown = \(tomlString(config.files.previewMarkdown.rawValue))
-      show_dotfiles = \(config.files.showDotfiles)
-      show_noise = \(config.files.showNoise)
+    [files]
+    preview_wrap_lines = \(config.files.previewWrapLines)
+    preview_markdown = \(tomlString(config.files.previewMarkdown.rawValue))
+    show_dotfiles = \(config.files.showDotfiles)
+    show_noise = \(config.files.showNoise)
 
-      [git]
-      show_author_photos = \(config.git.showAuthorPhotos)
+    [git]
+    show_author_photos = \(config.git.showAuthorPhotos)
 
-      [ghostty]
-      config_path = \(tomlString(config.ghostty.configPath))
-      read_user_config = \(config.ghostty.readUserConfig)
+    [ghostty]
+    config_path = \(tomlString(config.ghostty.configPath))
+    read_user_config = \(config.ghostty.readUserConfig)
 
-      [terminal]
-      when_last_pane_exits = \(tomlString(config.terminal.whenLastPaneExits.rawValue))
-      new_pane_position = \(tomlString(config.terminal.newPanePosition.rawValue))
-      new_tab_position = \(tomlString(config.terminal.newTabPosition.rawValue))
-      nvim_discovery = \(config.terminal.nvimDiscovery)
-      tmux_discovery = \(config.terminal.tmuxDiscovery)
+    [terminal]
+    when_last_pane_exits = \(tomlString(config.terminal.whenLastPaneExits.rawValue))
+    new_pane_position = \(tomlString(config.terminal.newPanePosition.rawValue))
+    new_tab_position = \(tomlString(config.terminal.newTabPosition.rawValue))
+    nvim_discovery = \(config.terminal.nvimDiscovery)
+    tmux_discovery = \(config.terminal.tmuxDiscovery)
 
-      [keymap]
-      leader = \(tomlString(config.keymap.leader.normalized))
-      leader_timeout_ms = \(config.keymap.leaderTimeoutMilliseconds)
-      palette_number_hint_delay_ms = \(config.keymap.paletteNumberHintDelayMilliseconds)
+    [keymap]
+    leader = \(tomlString(config.keymap.leader.normalized))
+    leader_timeout_ms = \(config.keymap.leaderTimeoutMilliseconds)
+    palette_number_hint_delay_ms = \(config.keymap.paletteNumberHintDelayMilliseconds)
 
-      [session]
-      restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
+    [session]
+    restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
 
-      [storage]
-      github_cache_ttl_minutes = \(config.storage.githubCacheTTLMinutes)
-      runtime_log_retention_days = \(config.storage.runtimeLogRetentionDays)
+    [storage]
+    github_cache_ttl_minutes = \(config.storage.githubCacheTTLMinutes)
+    runtime_log_retention_days = \(config.storage.runtimeLogRetentionDays)
 
-      [notifications]
-      macos_enabled = \(config.notifications.macosEnabled)
-      sound_enabled = \(config.notifications.soundEnabled)
-      dock_badge_enabled = \(config.notifications.dockBadgeEnabled)
-      """
+    [notifications]
+    macos_enabled = \(config.notifications.macosEnabled)
+    sound_enabled = \(config.notifications.soundEnabled)
+    dock_badge_enabled = \(config.notifications.dockBadgeEnabled)
+    """
   }
 
   static func keymapTemplate(for keymap: IbudoKeymap, schemaURL: URL? = nil) -> String {
