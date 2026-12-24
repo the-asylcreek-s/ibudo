@@ -28,11 +28,12 @@ type fakeRemoteWatch struct {
 type remoteCall struct {
 	root  string
 	after uint64
+	noise []string
 }
 
-func (f *fakeRemoteWatch) watch(ctx context.Context, root string, after uint64) (RemoteChanges, string) {
+func (f *fakeRemoteWatch) watch(ctx context.Context, root string, after uint64, noise []string) (RemoteChanges, string) {
 	f.mu.Lock()
-	f.calls = append(f.calls, remoteCall{root, after})
+	f.calls = append(f.calls, remoteCall{root, after, noise})
 	code, hold := f.code, f.hold
 	var answer RemoteChanges
 	quiet := false
@@ -122,12 +123,16 @@ func TestRemoteGitWatchBaselineAsksTheHelperForACursorAndSignalsNothing(t *testi
 	t.Parallel()
 	g, repo, fake, _ := remoteFixture(t)
 	fake.answers[repo.Root] = []RemoteChanges{{After: 1<<40 + 3, Watching: true}}
-	result := watchOnce(t, g, repo, nil)
+	reply, code := g.watch(context.Background(), Request{Repository: repo.Token, Root: repo.Root, Noise: []string{"skip"}})
+	if code != "" {
+		t.Fatalf("watch: %s", code)
+	}
+	result := reply.(hostGitWatchResult)
 	if result.Changed || result.DroppedDetail || len(result.Roles) != 0 || !slices.Equal(result.After, []uint64{1<<40 + 3}) || result.Watching != nil {
 		t.Fatalf("result %+v", result)
 	}
-	if calls := fake.callsFor(repo.Root); len(calls) != 1 || calls[0].after != 0 {
-		t.Fatalf("the baseline asks with cursor 0: %+v", calls)
+	if calls := fake.callsFor(repo.Root); len(calls) != 1 || calls[0].after != 0 || !slices.Equal(calls[0].noise, []string{"skip"}) {
+		t.Fatalf("the baseline asks with cursor 0 and the request's noise: %+v", calls)
 	}
 }
 

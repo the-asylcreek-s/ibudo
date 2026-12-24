@@ -161,7 +161,7 @@ func TestSkippedWatchPaths(t *testing.T) {
 		{"/home/u/repo", "objects/a", false},      // an ordinary directory that happens to be called objects
 	}
 	for _, tc := range cases {
-		if got := skippedWatchPath(tc.root, tc.rel); got != tc.skipped {
+		if got := skippedWatchPath(tc.root, tc.rel, testNoise); got != tc.skipped {
 			t.Errorf("%s + %s: %v, want %v", tc.root, tc.rel, got, tc.skipped)
 		}
 	}

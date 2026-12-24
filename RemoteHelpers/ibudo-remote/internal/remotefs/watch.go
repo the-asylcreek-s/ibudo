@@ -78,6 +78,7 @@ type batcher struct {
 	failure   error
 	signal    chan struct{} // holds one token while a batch or a failure is waiting
 	max       int
+	noise     []string // the index's, for a notifier that maps events itself
 }
 
 func newBatcher() *batcher {
@@ -193,6 +194,7 @@ type indexWatch struct {
 // goes on, unwatched. The caller builds the index, then calls run if the watch still holds.
 func newIndexWatch(index *Index, budget *watchBudget, start startNotifier) (*indexWatch, error) {
 	w := &indexWatch{index: index, batches: newBatcher(), stopped: make(chan struct{})}
+	w.batches.noise = index.noise
 	n, err := start(index.Root(), budget, w.batches)
 	if err != nil {
 		return nil, err

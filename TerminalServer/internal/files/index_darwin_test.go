@@ -48,6 +48,7 @@ type replica struct {
 	t          *testing.T
 	registry   *IndexRegistry
 	root       string
+	noise      []string
 	generation string
 	cursor     uint64
 	records    map[string]filesystem.IndexRecord
@@ -62,7 +63,7 @@ func newReplica(t *testing.T, r *IndexRegistry, root string) *replica {
 
 func (r *replica) open() {
 	r.t.Helper()
-	opening, code := r.registry.Open(context.Background(), r.root, nil)
+	opening, code := r.registry.Open(context.Background(), r.root, r.noise, nil)
 	if code != "" {
 		r.t.Fatalf("open %s: %s", r.root, code)
 	}
@@ -113,7 +114,9 @@ func (r *replica) converge() {
 }
 
 func (r *replica) difference() string {
-	index, code := filesystem.NewIndex(r.root, r.registry.options)
+	options := r.registry.options
+	options.Noise = r.noise
+	index, code := filesystem.NewIndex(r.root, options)
 	if code != "" {
 		r.t.Fatal(code)
 	}
@@ -313,7 +316,7 @@ func TestIndexRegistryRebuildsAfterOverflow(t *testing.T) {
 	watcher.Apply(nil, true) // the C callback's overflow report
 
 	// During the backoff the last good snapshot still serves.
-	opening, code := r.Open(context.Background(), root, nil)
+	opening, code := r.Open(context.Background(), root, nil, nil)
 	if code != "" || opening.Snapshot.Generation != rep.generation || len(opening.Snapshot.Records) != 1 {
 		t.Fatalf("during the backoff: %+v %q", opening, code)
 	}
@@ -356,7 +359,7 @@ func TestIndexRegistryIgnoresExcludedDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, "a.txt", "x")
-	opening, code := r.Open(context.Background(), root, []string{state})
+	opening, code := r.Open(context.Background(), root, nil, []string{state})
 	if code != "" {
 		t.Fatal(code)
 	}
@@ -405,7 +408,7 @@ func TestIndexRegistryRestartAndUnknownCursorsReset(t *testing.T) {
 	}
 	// A restarted server builds a new generation.
 	restarted := newTestRegistry(t)
-	opening, code := restarted.Open(context.Background(), root, nil)
+	opening, code := restarted.Open(context.Background(), root, nil, nil)
 	if code != "" || opening.Snapshot.Generation == rep.generation {
 		t.Fatalf("restarted generation %q vs %q (%s)", opening.Snapshot.Generation, rep.generation, code)
 	}
@@ -414,15 +417,15 @@ func TestIndexRegistryRestartAndUnknownCursorsReset(t *testing.T) {
 func TestIndexRegistryRefusesBroadRoots(t *testing.T) {
 	t.Parallel()
 	r := newTestRegistry(t)
-	if _, code := r.Open(context.Background(), "/", nil); code != "too_broad" {
+	if _, code := r.Open(context.Background(), "/", nil, nil); code != "too_broad" {
 		t.Fatalf("/ gave %q", code)
 	}
-	if _, code := r.Open(context.Background(), filepath.Join(t.TempDir(), "missing"), nil); code == "" {
+	if _, code := r.Open(context.Background(), filepath.Join(t.TempDir(), "missing"), nil, nil); code == "" {
 		t.Fatal("a missing root should fail")
 	}
 	// The home folder is scanned once: no index kept, no stream, and the client is told.
 	write(t, r.home, "doc.txt", "x")
-	opening, code := r.Open(context.Background(), r.home, nil)
+	opening, code := r.Open(context.Background(), r.home, nil, nil)
 	if code != "" || opening.Watching || len(opening.Snapshot.Records) != 1 {
 		t.Fatalf("home: %+v %q", opening, code)
 	}
@@ -448,8 +451,8 @@ func TestIndexRegistryEvictsLeastRecentlyUsedRoot(t *testing.T) {
 		}
 	}
 	r.mu.Lock()
-	_, firstKept := r.entries[roots[0]]
-	_, secondKept := r.entries[roots[1]]
+	_, firstKept := r.entries[indexKey{roots[0], filesystem.NoiseKey(nil)}]
+	_, secondKept := r.entries[indexKey{roots[1], filesystem.NoiseKey(nil)}]
 	count := len(r.entries)
 	r.mu.Unlock()
 	if count != 2 || !firstKept || secondKept {
@@ -540,7 +543,7 @@ func TestIndexRegistryOpensOneBuildForConcurrentRequests(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			opening, code := r.Open(context.Background(), root, nil)
+			opening, code := r.Open(context.Background(), root, nil, nil)
 			if code != "" {
 				t.Error(code)
 				return
@@ -559,6 +562,31 @@ func TestIndexRegistryOpensOneBuildForConcurrentRequests(t *testing.T) {
 	}
 }
 
+func TestIndexRegistryKeepsOneIndexPerNoiseList(t *testing.T) {
+	t.Parallel()
+	r := newTestRegistry(t)
+	root := watchRoot(t)
+	write(t, root, "src/a.go", "x")
+	all := newReplica(t, r, root)
+	some := &replica{t: t, registry: r, root: root, noise: []string{"src", "x"}}
+	some.open()
+	if len(all.records) != 2 || len(some.records) != 0 || all.generation == some.generation {
+		t.Fatalf("all %v, some %v", all.records, some.records)
+	}
+	again, code := r.Open(context.Background(), root, []string{"x", "src", "x"}, nil)
+	if code != "" || again.Snapshot.Generation != some.generation {
+		t.Fatalf("the same names made another index: %q", code)
+	}
+
+	write(t, root, "src/new.go", "x")
+	write(t, root, "new.txt", "x")
+	all.converge()
+	some.converge()
+	if all.opens != 1 || some.opens != 1 {
+		t.Fatalf("changes reset: %d and %d opens", all.opens, some.opens)
+	}
+}
+
 func TestIndexRegistryClosePendingPollsReset(t *testing.T) {
 	t.Parallel()
 	r := newTestRegistry(t)
@@ -572,7 +600,8 @@ func TestIndexRegistryClosePendingPollsReset(t *testing.T) {
 	waitForPool(t, "the poll to hold the index", func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return r.entries[root] != nil && r.entries[root].refs == 1
+		entry := r.entries[indexKey{root, filesystem.NoiseKey(nil)}]
+		return entry != nil && entry.refs == 1
 	})
 	r.Close()
 	select {
@@ -597,14 +626,15 @@ func TestIndexRegistryOpenReturnsWhenStoppedBeforeTheFirstScan(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	entry := &indexEntry{root: root, diskRoot: root, index: index, ready: make(chan struct{}), cancel: cancel, done: make(chan struct{})}
+	key := indexKey{root, filesystem.NoiseKey(nil)}
+	entry := &indexEntry{key: key, diskRoot: root, index: index, ready: make(chan struct{}), cancel: cancel, done: make(chan struct{})}
 	r.mu.Lock()
-	r.entries[root] = entry
+	r.entries[key] = entry
 	r.mu.Unlock()
 	go r.run(ctx, entry)
 	answered := make(chan string, 1)
 	go func() {
-		_, code := r.Open(context.Background(), root, nil)
+		_, code := r.Open(context.Background(), root, nil, nil)
 		answered <- code
 	}()
 	select {

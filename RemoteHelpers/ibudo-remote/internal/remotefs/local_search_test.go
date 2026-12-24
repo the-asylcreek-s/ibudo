@@ -5,9 +5,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
+
+// testNoise is a noise list as the app sends one.
+var testNoise = []string{".git", "node_modules", "vendor", "target"}
 
 type LocalSearchResult struct {
 	Records []searchRecord `json:"records"`
@@ -80,7 +84,7 @@ func localSearch(ctx context.Context, path string, count, depth, milliseconds in
 					stopped = true
 					return nil
 				}
-				if strings.HasPrefix(child.Name(), ".") || LocalNoiseName(child.Name()) {
+				if strings.HasPrefix(child.Name(), ".") || slices.Contains(testNoise, child.Name()) {
 					result.Skipped++
 					continue
 				}

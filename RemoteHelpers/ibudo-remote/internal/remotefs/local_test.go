@@ -93,9 +93,9 @@ func TestLocalListDropsUnwantedHiddenAndNoiseNames(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(directory, "node_modules"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	names := func(showHidden, showNoise bool) map[string]bool {
+	names := func(showHidden bool, noise ...string) map[string]bool {
 		t.Helper()
-		entries, limited, code := LocalList(directory, directory, showHidden, showNoise)
+		entries, limited, code := LocalList(directory, directory, showHidden, noise)
 		if code != "" || limited {
 			t.Fatalf("list: %s limited=%v", code, limited)
 		}
@@ -105,16 +105,16 @@ func TestLocalListDropsUnwantedHiddenAndNoiseNames(t *testing.T) {
 		}
 		return found
 	}
-	if got := names(false, false); len(got) != 1 || !got["visible.txt"] {
+	if got := names(false, ".DS_Store", "node_modules"); len(got) != 1 || !got["visible.txt"] {
 		t.Fatalf("filtered listing = %v", got)
 	}
-	if got := names(true, false); len(got) != 2 || !got[".hidden"] || got[".DS_Store"] || got["node_modules"] {
+	if got := names(true, ".DS_Store", "node_modules"); len(got) != 2 || !got[".hidden"] || got[".DS_Store"] || got["node_modules"] {
 		t.Fatalf("hidden only = %v", got)
 	}
-	if got := names(false, true); len(got) != 2 || !got["node_modules"] || got[".hidden"] {
+	if got := names(false); len(got) != 2 || !got["node_modules"] || got[".hidden"] {
 		t.Fatalf("noise only = %v", got)
 	}
-	if got := names(true, true); len(got) != 4 {
+	if got := names(true); len(got) != 4 {
 		t.Fatalf("everything = %v", got)
 	}
 }

@@ -3,6 +3,7 @@ package remotefs
 import (
 	"math/rand/v2"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -189,13 +190,13 @@ func parentDirectory(rel string) string {
 	return "."
 }
 
-// skippedWatchPath reports whether a watch leaves out what is at rel below root: the static noise
-// directories (build output, dependencies), and git's object store and LFS cache, where one fetch would
+// skippedWatchPath reports whether a watch leaves out what is at rel below root: the noise names the
+// client sent, though never .git, and git's object store and LFS cache, where one fetch would
 // log thousands of changes nothing reads. A root that is itself a git directory is read as one.
-func skippedWatchPath(root, rel string) bool {
+func skippedWatchPath(root, rel string, noise []string) bool {
 	components := strings.Split(rel, "/")
 	for _, name := range components {
-		if name != ".git" && LocalNoiseName(name) {
+		if name != ".git" && slices.Contains(noise, name) {
 			return true
 		}
 	}

@@ -16,7 +16,7 @@ import (
 //
 // The events are only hints about where to look. The index decides from the disk, so an event that
 // says too much, arrives twice, or arrives after the scan already saw its file does no harm.
-func MapFSEvents(events []fsevents.WatchEvent, diskRoot string, exclusions []string) (changes IndexChanges, rebuild bool) {
+func MapFSEvents(events []fsevents.WatchEvent, diskRoot string, exclusions, noise []string) (changes IndexChanges, rebuild bool) {
 	prefix := strings.TrimSuffix(diskRoot, "/") + "/"
 	for _, event := range events {
 		if event.Flags&fsevents.PoisonFlags != 0 {
@@ -36,7 +36,7 @@ func MapFSEvents(events []fsevents.WatchEvent, diskRoot string, exclusions []str
 		// Git's own files are hidden from the search, but they decide what it shows.
 		if git := slices.Index(components, ".git"); git >= 0 {
 			switch {
-			case !searchable(components[:git]):
+			case !searchable(components[:git], noise):
 			case len(components) == git+1 && entryChanged:
 				// A repository appeared, went or moved: its folder's rules change with it.
 				changes.Rescan = append(changes.Rescan, parent)
@@ -46,11 +46,11 @@ func MapFSEvents(events []fsevents.WatchEvent, diskRoot string, exclusions []str
 			continue
 		}
 		last := len(components) - 1
-		if components[last] == ".gitignore" && searchable(components[:last]) {
+		if components[last] == ".gitignore" && searchable(components[:last], noise) {
 			changes.Rescan = append(changes.Rescan, parent)
 			continue
 		}
-		if !searchable(components) {
+		if !searchable(components, noise) {
 			continue
 		}
 		if event.Flags&fsevents.FlagItemIsDir != 0 && entryChanged {
@@ -66,10 +66,10 @@ func MapFSEvents(events []fsevents.WatchEvent, diskRoot string, exclusions []str
 }
 
 // searchable reports whether the search can list entries with these path components: none is
-// hidden or static noise.
-func searchable(components []string) bool {
+// hidden or noise.
+func searchable(components, noise []string) bool {
 	for _, name := range components {
-		if strings.HasPrefix(name, ".") || LocalNoiseName(name) {
+		if strings.HasPrefix(name, ".") || slices.Contains(noise, name) {
 			return false
 		}
 	}

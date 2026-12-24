@@ -31,7 +31,7 @@ func TestHostFilesIndexOpenAndChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	data, code := filesCall(t, "files.index.open", map[string]any{"root": root})
+	data, code := filesCall(t, "files.index.open", map[string]any{"root": root, "noise": []string{"node_modules"}})
 	if code != "" {
 		t.Fatal(code)
 	}

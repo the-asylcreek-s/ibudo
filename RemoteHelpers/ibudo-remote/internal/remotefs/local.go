@@ -3,9 +3,11 @@ package remotefs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -55,9 +57,9 @@ type LocalEntry struct {
 	Modified float64 `json:"modified"`
 }
 
-// LocalList lists one directory. Hidden and noise names the caller does not want are dropped by
+// LocalList lists one directory. Noise names, and hidden ones the caller does not want, are dropped by
 // name, before the per-entry lstat that a large directory would otherwise pay for each of them.
-func LocalList(rootPath, path string, showHidden, showNoise bool) ([]LocalEntry, bool, string) {
+func LocalList(rootPath, path string, showHidden bool, noise []string) ([]LocalEntry, bool, string) {
 	canonicalRoot, canonicalPath, err := LocalPath(rootPath, path)
 	if err != nil {
 		return nil, false, errorCode(err)
@@ -80,7 +82,7 @@ func LocalList(rootPath, path string, showHidden, showNoise bool) ([]LocalEntry,
 	entries := make([]LocalEntry, 0, len(children))
 	for _, child := range children {
 		name := child.Name()
-		if !showHidden && strings.HasPrefix(name, ".") || !showNoise && LocalNoiseName(name) {
+		if !showHidden && strings.HasPrefix(name, ".") || slices.Contains(noise, name) {
 			continue
 		}
 		if !validPath(filepath.Join(path, name)) {
@@ -127,12 +129,12 @@ func searchEntry(base, relative string, isDir bool, stat func() (os.FileInfo, er
 	return searchRecord{absolute, metadata(info).Kind, info.Size(), float64(info.ModTime().UnixNano()) / 1e9}, true
 }
 
-func LocalNoiseName(name string) bool {
-	switch name {
-	case ".DS_Store", ".build", ".cache", ".git", ".next", ".svelte-kit", ".swiftpm", "build", "dist", "node_modules", "target", "vendor":
-		return true
-	}
-	return false
+// NoiseKey is the same for two lists of the same names, whatever their order and repeats. Indexes and
+// watchers of one folder are shared by it.
+func NoiseKey(noise []string) string {
+	names := slices.Clone(noise)
+	slices.Sort(names)
+	return fmt.Sprintf("%q", slices.Compact(names))
 }
 
 // Directory names may be replaced between enumeration and open. Nonblocking

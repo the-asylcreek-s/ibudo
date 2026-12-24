@@ -12,13 +12,13 @@ import (
 
 // platformTreeWatch follows root with one FSEvents stream, which covers the whole tree: it costs no
 // descriptor per directory, and takes none of the budget.
-func platformTreeWatch(_ context.Context, root string, _ *watchBudget, log *changeLog) (func(), error) {
+func platformTreeWatch(_ context.Context, root string, noise []string, _ *watchBudget, log *changeLog) (func(), error) {
 	stream, code := fsevents.StartStream(root, fsevents.LogMaxEntries, fsevents.LogMaxBytes)
 	if code != "" {
 		return nil, errWatchLimit
 	}
 	w := &fseventsTree{
-		stream: stream, root: root, diskRoot: fsevents.DiskPath(root), log: log,
+		stream: stream, root: root, noise: noise, diskRoot: fsevents.DiskPath(root), log: log,
 		stop: make(chan struct{}), done: make(chan struct{}),
 	}
 	go w.follow(stream.FollowPosition())
@@ -28,6 +28,7 @@ func platformTreeWatch(_ context.Context, root string, _ *watchBudget, log *chan
 type fseventsTree struct {
 	stream   *fsevents.Stream
 	root     string
+	noise    []string
 	diskRoot string
 	log      *changeLog
 	stop     chan struct{}
@@ -52,7 +53,7 @@ func (w *fseventsTree) follow(position uint64) {
 			return
 		}
 		position = head
-		changes, ok := treeChangesFromFSEvents(events, w.diskRoot, w.root)
+		changes, ok := treeChangesFromFSEvents(events, w.diskRoot, w.root, w.noise)
 		if !ok {
 			w.log.fail(errWatchOverflow)
 			return
@@ -70,7 +71,7 @@ func (w *fseventsTree) follow(position uint64) {
 
 // treeChangesFromFSEvents reads FSEvents entries as changes below the root, spelled as the stream
 // spells them (diskRoot). ok is false when the events cannot be trusted: dropped, merged, or the root moved.
-func treeChangesFromFSEvents(events []fsevents.WatchEvent, diskRoot, root string) (changes []watchChange, ok bool) {
+func treeChangesFromFSEvents(events []fsevents.WatchEvent, diskRoot, root string, noise []string) (changes []watchChange, ok bool) {
 	prefix := strings.TrimSuffix(diskRoot, "/") + "/"
 	for _, event := range events {
 		if event.Flags&fsevents.PoisonFlags != 0 {
@@ -84,7 +85,7 @@ func treeChangesFromFSEvents(events []fsevents.WatchEvent, diskRoot, root string
 		default:
 			continue
 		}
-		if insideSkipped(root, rel) {
+		if insideSkipped(root, rel, noise) {
 			continue
 		}
 		flags := event.Flags

@@ -29,6 +29,7 @@ type Index struct {
 	root       string // canonical
 	limits     IndexLimits
 	globalPath string
+	noise      []string
 	generation string
 
 	writer sync.Mutex // serializes Build, Rebuild and Apply
@@ -66,6 +67,8 @@ type IndexOptions struct {
 	Limits IndexLimits
 	// GlobalExcludes is the git global excludes file; empty means git's default location.
 	GlobalExcludes string
+	// Noise names the files and folders the index leaves out wherever they are.
+	Noise []string
 }
 
 // IndexRecord is one entry. Path is relative to the root.
@@ -184,13 +187,14 @@ func NewIndex(root string, options IndexOptions) (*Index, string) {
 		global = globalIgnoreFile()
 	}
 	return &Index{
-		root: canonical, limits: limits, globalPath: global, generation: hex.EncodeToString(token[:]),
+		root: canonical, limits: limits, noise: options.Noise, globalPath: global, generation: hex.EncodeToString(token[:]),
 		top: &node{isDir: true, children: map[string]*node{}}, limited: map[string]bool{},
 		wake: make(chan struct{}),
 	}, ""
 }
 
 func (ix *Index) Root() string       { return ix.root }
+func (ix *Index) Noise() []string    { return ix.noise }
 func (ix *Index) Generation() string { return ix.generation }
 
 // SetDirectoryHook makes every scan, the first one and each later read of a subtree, call hook with
@@ -328,7 +332,7 @@ func (ix *Index) listingDifferences(directories []string) []string {
 		onDisk := make(map[string]struct{}, len(names))
 		for _, name := range names {
 			onDisk[name] = struct{}{}
-			if n.children[name] == nil && !strings.HasPrefix(name, ".") && !LocalNoiseName(name) {
+			if n.children[name] == nil && !strings.HasPrefix(name, ".") && !slices.Contains(ix.noise, name) {
 				paths = append(paths, joinRelative(rel, name))
 			}
 		}
@@ -536,7 +540,7 @@ func (ix *Index) scan(ctx context.Context, rel string, budget int, global *ignor
 					return nil
 				}
 				childName := child.Name()
-				if strings.HasPrefix(childName, ".") || LocalNoiseName(childName) {
+				if strings.HasPrefix(childName, ".") || slices.Contains(ix.noise, childName) {
 					out.skipped++
 					continue
 				}
@@ -730,7 +734,7 @@ func flipCase(name string) string {
 
 // entryRecord is the record the disk gives rel, if a scan would keep it.
 func (ix *Index) entryRecord(rel, parentRel string, parent *node, cache *applyCache) (IndexRecord, bool) {
-	if name := rel[len(parentRel):]; strings.HasPrefix(strings.TrimPrefix(name, "/"), ".") || LocalNoiseName(strings.TrimPrefix(name, "/")) {
+	if name := rel[len(parentRel):]; strings.HasPrefix(strings.TrimPrefix(name, "/"), ".") || slices.Contains(ix.noise, strings.TrimPrefix(name, "/")) {
 		return IndexRecord{}, false
 	}
 	if relativeDepth(rel) > ix.limits.Depth {

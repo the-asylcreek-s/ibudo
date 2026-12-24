@@ -33,18 +33,18 @@ func nonNil(values []string) []string {
 
 func (h *hostServices) executeFiles(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	var req struct {
-		Root         string  `json:"root"`
-		Path         string  `json:"path"`
-		ShowHidden   bool    `json:"showHidden"`
-		ShowNoise    bool    `json:"showNoise"`
-		Count        int     `json:"count"`
-		Depth        int     `json:"depth"`
-		Milliseconds int     `json:"milliseconds"`
-		Token        string  `json:"token"`
-		Page         int     `json:"page"`
-		After        *uint64 `json:"after"`
-		Generation   string  `json:"generation"`
-		Cursor       *uint64 `json:"cursor"`
+		Root         string   `json:"root"`
+		Path         string   `json:"path"`
+		ShowHidden   bool     `json:"showHidden"`
+		Noise        []string `json:"noise"`
+		Count        int      `json:"count"`
+		Depth        int      `json:"depth"`
+		Milliseconds int      `json:"milliseconds"`
+		Token        string   `json:"token"`
+		Page         int      `json:"page"`
+		After        *uint64  `json:"after"`
+		Generation   string   `json:"generation"`
+		Cursor       *uint64  `json:"cursor"`
 	}
 	if json.Unmarshal(payload, &req) != nil {
 		return nil, "invalid_request"
@@ -84,7 +84,7 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 	case "files.list":
 		// The raw scan bound matches the local one. The client sorts the rows naturally and
 		// caps them, so the server sends every visible entry it scanned, in as few pages as fit.
-		visible, limited, code := filesystem.List(req.Root, req.Path, req.ShowHidden, req.ShowNoise)
+		visible, limited, code := filesystem.List(req.Root, req.Path, req.ShowHidden, req.Noise)
 		if code != "" {
 			return nil, code
 		}
@@ -107,7 +107,7 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 		if h.trace != nil {
 			exclusions = files.TreeWatchExclusions(path, filepath.Dir(h.trace.Path()))
 		}
-		opening, code := files.OpenIndex(ctx, req.Root, exclusions)
+		opening, code := files.OpenIndex(ctx, req.Root, req.Noise, exclusions)
 		if code != "" {
 			return nil, code
 		}

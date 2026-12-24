@@ -175,7 +175,7 @@ func paths(index *Index) []string {
 
 func TestIndexMatchesLocalSearch(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write(".gitignore", "*.log\n/build-out\n!keep.log\n")
 	f.mkdir(".git")
 	f.write("a.go", "x")
@@ -224,7 +224,7 @@ func TestIndexMatchesLocalSearch(t *testing.T) {
 
 func TestIndexSingleFileChangesReachAReplicaAsDeltas(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("a/one.txt", "1")
 	f.write("b/two.txt", "2")
 	f.build()
@@ -267,7 +267,7 @@ func TestIndexSingleFileChangesReachAReplicaAsDeltas(t *testing.T) {
 
 func TestIndexFolderRename(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	for i := 0; i < 1000; i++ {
 		f.write(fmt.Sprintf("old/d%d/f%d.txt", i%10, i), "x")
 	}
@@ -302,7 +302,7 @@ func TestIndexFolderRename(t *testing.T) {
 
 func TestIndexGitignoreEdits(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.mkdir(".git")
 	for _, rel := range []string{"a.log", "a.txt", "pkg/b.log", "pkg/b.txt", "pkg/inner/c.log", "pkg/inner/c.txt"} {
 		f.write(rel, "x")
@@ -343,7 +343,7 @@ func TestIndexGitignoreEdits(t *testing.T) {
 
 func TestIndexNestedRepositoryStartsItsOwnRules(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.mkdir(".git")
 	f.write(".gitignore", "*.tmp\n")
 	f.write("tool/a.tmp", "x")
@@ -446,7 +446,7 @@ func TestIndexLinkedWorktree(t *testing.T) {
 
 func TestIndexCheckoutStormResetsReplicas(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("keep.txt", "x")
 	f.build()
 	replica := &indexReplica{}
@@ -474,7 +474,7 @@ func TestIndexCheckoutStormResetsReplicas(t *testing.T) {
 
 func TestIndexCursorsOutsideTheHistoryReset(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.build()
 	snapshot := f.index.Snapshot()
 	if delta, _ := f.index.Since(snapshot.Cursor + 5); !delta.Reset {
@@ -501,7 +501,7 @@ func TestIndexCursorsOutsideTheHistoryReset(t *testing.T) {
 
 func TestIndexSinceWakesOnPublish(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.build()
 	delta, wake := f.index.Since(f.index.Snapshot().Cursor)
 	if delta.Reset {
@@ -523,7 +523,7 @@ func TestIndexSinceWakesOnPublish(t *testing.T) {
 
 func TestIndexRebuildPublishesTheDifference(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("a/one.txt", "1")
 	f.write("b/two.txt", "2")
 	f.build()
@@ -639,7 +639,7 @@ func TestIndexCapsReportLimitedCoverage(t *testing.T) {
 
 func TestIndexGlobalExcludesChangeIsDetectedAndRebuilt(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.mkdir(".git")
 	f.write("a.tmp", "x")
 	f.write("a.txt", "x")
@@ -669,7 +669,7 @@ func TestIndexGlobalExcludesChangeIsDetectedAndRebuilt(t *testing.T) {
 
 func TestIndexIgnoresHiddenAndNoisePaths(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("a.txt", "x")
 	f.build()
 	before := f.index.Snapshot().Cursor
@@ -685,9 +685,23 @@ func TestIndexIgnoresHiddenAndNoisePaths(t *testing.T) {
 	_ = before
 }
 
+func TestIndexLeavesOutOnlyTheNamesOnItsList(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t, IndexOptions{Noise: []string{"skip"}})
+	f.write("node_modules/a.js", "x")
+	f.write("skip/b", "x")
+	f.build()
+	f.write("vendor/c.go", "x")
+	f.write("skip/d", "x")
+	f.apply(IndexChanges{Reconcile: []string{"skip", "skip/d"}, Rescan: []string{"vendor"}})
+	if got := paths(f.index); !slices.Equal(got, []string{"node_modules", "node_modules/a.js", "vendor", "vendor/c.go"}) {
+		t.Fatalf("paths %v", got)
+	}
+}
+
 func TestIndexKindChangeAtOnePath(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("thing/inside.txt", "x")
 	f.build()
 	replica := &indexReplica{}
@@ -704,7 +718,7 @@ func TestIndexKindChangeAtOnePath(t *testing.T) {
 
 func TestIndexSymlinkContainment(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("real.txt", "x")
 	f.build()
 	outside := t.TempDir()
@@ -723,7 +737,7 @@ func TestIndexSymlinkContainment(t *testing.T) {
 
 func TestNewIndexRefusesAMissingRoot(t *testing.T) {
 	t.Parallel()
-	if _, code := NewIndex(filepath.Join(t.TempDir(), "missing"), IndexOptions{}); code == "" {
+	if _, code := NewIndex(filepath.Join(t.TempDir(), "missing"), IndexOptions{Noise: testNoise}); code == "" {
 		t.Fatal("a missing root should be refused")
 	}
 }
@@ -901,7 +915,7 @@ func TestIndexPartlyListedDirectoryStillTakesRemovalsAndUpdates(t *testing.T) {
 
 func TestIndexCaseOnlyRename(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("a.txt", "x")
 	f.write("Foo/inside.txt", "x")
 	f.build()
@@ -941,7 +955,7 @@ func TestIndexDirectoryUnreadableWhenCreated(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every directory")
 	}
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("keep.txt", "x")
 	f.build()
 	replica := &indexReplica{}
@@ -999,7 +1013,7 @@ func TestIndexRecordCapReasonClearsOnceARebuildFillsTheRoom(t *testing.T) {
 // A directory listing cached earlier in a batch must not hide a file created after it was read.
 func TestIndexCaseCheckReadsAgainBeforeDenyingAFile(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("d/a.txt", "x")
 	f.build()
 	if _, err := os.Lstat(filepath.Join(f.root, "d", "A.TXT")); err != nil {
@@ -1021,7 +1035,7 @@ func TestIndexCaseCheckReadsAgainBeforeDenyingAFile(t *testing.T) {
 // The directory listing is only worth reading when a differently cased sibling is known.
 func TestIndexCaseCheckSkipsTheListingWithoutACasedSibling(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("d/a.txt", "x")
 	f.build()
 	f.write("d/b.txt", "x")
@@ -1039,7 +1053,7 @@ func TestIndexCaseCheckSkipsTheListingWithoutACasedSibling(t *testing.T) {
 // directory's names: what is new on the disk, and what is gone, with nothing below it read again.
 func TestIndexRelistReconcilesTheNamesOfAChangedDirectory(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("src/keep.go", "x")
 	f.write("src/gone.go", "x")
 	f.write("src/deep/inner.go", "x")
@@ -1072,7 +1086,7 @@ func TestIndexRelistReconcilesTheNamesOfAChangedDirectory(t *testing.T) {
 // never for a directory the index does not cover.
 func TestIndexDirectoryHookRunsBeforeEachListing(t *testing.T) {
 	t.Parallel()
-	f := newIndexFixture(t, IndexOptions{})
+	f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 	f.write("a/b/file.txt", "x")
 	f.write("node_modules/p/x.js", "x")
 	f.write(".hidden/y/z.txt", "x")
@@ -1165,7 +1179,7 @@ func TestIndexIgnoresABrokenDotGitFile(t *testing.T) {
 		"huge":              "gitdir: " + strings.Repeat("a/", 1<<20),
 		"nul":               "gitdir: \x00\n",
 	} {
-		f := newIndexFixture(t, IndexOptions{})
+		f := newIndexFixture(t, IndexOptions{Noise: testNoise})
 		f.write(".git", content)
 		f.write("info/exclude", "kept.txt\n")
 		f.write("kept.txt", "x")
