@@ -73,7 +73,7 @@ public enum RemoteToolActions {
     case .invalidToolTarget:
       message = "Neovim in this pane is no longer reachable."
     case .toolActionFailed:
-      message = "Neovim didn't open the file."
+      message = "Neovim did not confirm that it opened the file."
     default:
       return .unavailable(unavailable)
     }

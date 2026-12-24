@@ -83,7 +83,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       RootSearchSection(
         title: "Files", rows: [],
         note: "Searched \(summary.indexedCount.formatted()) items\(folder), nearest folders first. "
-          + "Open a project folder to search everything.")
+          + "Open a smaller folder to search everything.")
     ]
   }
 

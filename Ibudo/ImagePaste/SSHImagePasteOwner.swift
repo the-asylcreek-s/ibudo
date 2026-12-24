@@ -147,7 +147,7 @@ final class SSHImagePasteOwner {
     if failed || !isOriginSelected(operation.origin) {
       Task { [notifications] in
         await notifications.notify(eventID: id.uuidString, failed: failed, uploaded: uploaded, fileCount: event.isFilePaste ? event.fileCount : nil,
-          alertsIfBannersAreOff: event.phase != .cancelled)
+          cancelled: event.phase == .cancelled)
       }
     }
   }

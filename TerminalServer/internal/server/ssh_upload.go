@@ -57,7 +57,6 @@ func (j *sshUploadJob) failLocked(err error) {
 	} else {
 		j.status.State = "failed"
 	}
-	j.activityCancelled = errors.Is(err, context.Canceled)
 	j.recordOwnerOutcomeLocked()
 	j.lastData = nil
 	if j.idle != nil {
@@ -221,6 +220,8 @@ func (h *hostServices) executeSSHUpload(method string, payload json.RawMessage) 
 		s.mu.Unlock()
 	case "ssh.upload.cancel":
 		if !j.terminal() {
+			// The app asked for it. An idle upload or a lost connection only ends the context.
+			j.activityCancelled = true
 			j.failLocked(context.Canceled)
 		}
 	case "ssh.upload.append":

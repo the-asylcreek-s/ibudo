@@ -471,7 +471,7 @@ final class LocalServerTerminalSession {
       }
       guard let hostConfiguration = controller?.resolvedHostConfiguration else {
         client.stop()
-        onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild ibùdó.")
+        onConnectionStatus?("Resolved Ghostty configuration is unavailable. Reinstall ibùdó.")
         return
       }
       detachedProbe?.cancel()

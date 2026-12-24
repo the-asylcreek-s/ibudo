@@ -144,13 +144,14 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
 
   public func notify(
     eventID: String, failed: Bool, uploaded: Bool, fileCount: Int? = nil,
-    alertsIfBannersAreOff: Bool = true
+    cancelled: Bool = false
   ) async {
     preparePermission(eventID: eventID)
     _ = await permission?.value
     let content = UNMutableNotificationContent()
     let noun = fileCount.map { $0 == 1 ? "File" : "Files" } ?? "Image"
-    content.title = failed ? "\(noun) paste failed" : "\(noun) pasted"
+    content.title =
+      cancelled ? "\(noun) paste cancelled" : failed ? "\(noun) paste failed" : "\(noun) pasted"
     content.body = fileCount == nil ? (failed
       ? (uploaded ? "Image uploaded; path could not be pasted. Open Activity to copy the path."
         : "The image could not be pasted. Open Activity for details.")
@@ -159,7 +160,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
         : "\(noun) could not be pasted. Open Activity for details.")
       : "\(noun) paths were pasted into their terminal."
     content.userInfo = ["image_paste_event_id": eventID, "image_paste_failed": failed]
-    if failed, alertsIfBannersAreOff { await alertIfBannersAreOff(title: content.title, message: content.body) }
+    if failed, !cancelled { await alertIfBannersAreOff(title: content.title, message: content.body) }
     guard [.authorized, .provisional].contains(await client.authorization()) else {
       recordOutcome("notification_denied", eventID)
       return

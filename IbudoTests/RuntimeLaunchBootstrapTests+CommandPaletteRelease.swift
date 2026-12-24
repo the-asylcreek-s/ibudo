@@ -193,7 +193,7 @@ extension RuntimeLaunchBootstrapTests {
     palette.refreshResultsIfOpen()
     await palette.waitForPendingSearchForTesting()
     let note = "Searched 1 items in \((rootURL.path as NSString).abbreviatingWithTildeInPath), "
-      + "nearest folders first. Open a project folder to search everything."
+      + "nearest folders first. Open a smaller folder to search everything."
     XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
     XCTAssertEqual(palette.renderModel.feedback, note)
     XCTAssertEqual(

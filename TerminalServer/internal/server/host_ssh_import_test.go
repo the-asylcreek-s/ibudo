@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"ibudo-terminal-server/internal/activity"
@@ -211,9 +212,14 @@ func TestSSHImportCommitSkipsAliasCreatedAfterPreview(t *testing.T) {
 	h, _ := importHost(t, "Host racy\nHost other\n")
 	previewID, _ := importPreview(t, h)
 	insertProfile(t, h, manualProfile(t, "RACY"))
-	_, result := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", importCommitPayload(t, previewID, "racy", "other"))
+	commitID, result := importExchange[sshImportCommitResult](t, h, "ssh.import.commit", importCommitPayload(t, previewID, "racy", "other"))
 	if len(result.Profiles) != 1 || result.Profiles[0].Address != "other" {
 		t.Fatalf("%+v", result)
+	}
+	for _, row := range activityRead(t, h.activity, "activity.history", `{"limit":100}`).(activity.Page).Events {
+		if row.Metadata["operation_id"] == commitID && !strings.Contains(row.Summary, "(1 of 2 SSH profiles)") {
+			t.Fatal("receipt counts the skipped alias", row.Summary)
+		}
 	}
 	var count int
 	if err := h.storage.WithReadDatabase(context.Background(), func(db *sql.DB) error {

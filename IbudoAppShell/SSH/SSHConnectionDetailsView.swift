@@ -40,9 +40,6 @@ struct SSHConnectionDetailsView: View {
           .transition(.opacity)
         }
         Text(guidance).fixedSize(horizontal: false, vertical: true)
-        if let error = progress?.serverError {
-          Text(error).foregroundStyle(IbudoTheme.secondaryText)
-        }
         if progress?.attention == .helperDown, let retryHelper {
           action(
             retryHelperButton(retryHelper),

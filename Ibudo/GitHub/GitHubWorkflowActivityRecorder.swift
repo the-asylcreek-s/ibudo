@@ -74,7 +74,7 @@ struct GitHubWorkflowActivityRecorder {
     case .applied:
       return (.succeeded, .success, "completed.")
     case .notApplied:
-      return (.failed, .error, "was not applied.")
+      return (.failed, .error, "failed.")
     case .unresolved:
       return (.blocked, .warning, "requires reconciliation.")
     }

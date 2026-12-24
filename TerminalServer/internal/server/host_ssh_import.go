@@ -125,7 +125,9 @@ func sshImportActivity(operationID string, selected []sshprofile.ImportAlias, im
 	if len(selected) > 3 {
 		label += fmt.Sprintf(", +%d more", len(selected)-3)
 	}
-	if len(selected) == 1 {
+	if err == nil && imported < len(selected) {
+		label += fmt.Sprintf(" (%d of %d SSH profiles)", imported, len(selected))
+	} else if len(selected) == 1 {
 		label += " (1 SSH profile)"
 	} else {
 		label += fmt.Sprintf(" (%d SSH profiles)", len(selected))

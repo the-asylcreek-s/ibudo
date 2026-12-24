@@ -84,7 +84,8 @@ final class UploadActivityOwner {
     }
     let outcome = event.error.map(errorCode) ?? event.result?.outcome.rawValue
     let finished = event.phase == .outcome
-    let cancelled = event.error == .cancelled
+    let notStarted = event.error == .notStarted
+    let cancelled = event.error == .cancelled || notStarted
     let unconfirmed = event.error == .unconfirmed
     let failed = event.error != nil && !cancelled && !unconfirmed
     var metadata = metadata(event)
@@ -92,7 +93,7 @@ final class UploadActivityOwner {
     if let result = event.result, result.outcome == .uploaded {
       metadata.merge(UploadedFileRetainedPath.metadata(path: result.path, destinationIsLocal: event.destinationEndpoint.endpoint == .local)) { existing, _ in existing }
     }
-    let summary = unconfirmed ? "Copy confirmation unavailable" : cancelled ? "File copy cancelled"
+    let summary = unconfirmed ? "Copy confirmation unavailable" : notStarted ? "File not copied" : cancelled ? "File copy cancelled"
       : failed ? "File copy failed" : outcome == "uploaded" ? "File copied"
       : outcome == "skipped" ? "File skipped" : event.phase == .finalizing ? "Finalizing copy" : "Copying file"
     do {

@@ -252,7 +252,7 @@ struct SettingsSourceFileView: View {
       Text(
         file == .config
           ? "Create only if missing; existing files are never replaced."
-          : "Bindings take effect after restarting ibùdó. Create only if missing; existing files are never replaced."
+          : "Changes apply when you save the file. Create only if missing; existing files are never replaced."
       )
     }
   }

@@ -169,7 +169,7 @@ struct TerminalLinkOpener {
     case .notNeeded: return text
     case .relayed(let url): return url.absoluteString
     case .failed, .sshPaneClosed:
-      GestureFailurePresenter.report("relay_unavailable")
+      GestureFailurePresenter.report(relay: relayed)
       return nil
     }
   }

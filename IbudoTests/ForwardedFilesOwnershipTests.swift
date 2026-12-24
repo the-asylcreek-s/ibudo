@@ -446,6 +446,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     await coordinator.shutdown()
 
     graph.suspend()
+    XCTAssertEqual(
+      graph.actionRefusal("workspace_tab.toggle_git_sidebar"), ForwardedWorkspaceGraph.offlineAction)
     let createTab = ActionRequest(id: "workspace_tab.create")
     let localTabCount = viewer.selectedWorkspaceTabStore.tabs.count
     let remoteTabCount = graph.workspaceStore.selectedTabStore.tabs.count

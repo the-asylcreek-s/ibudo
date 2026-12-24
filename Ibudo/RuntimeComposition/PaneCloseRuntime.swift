@@ -146,16 +146,20 @@ struct PaneCloser {
   private func prompt(for target: Target) -> ActionConfirmationPrompt {
     let subject: String
     var title = "Close Tab?"
+    var message = "This ends a running command or SSH session."
     switch target {
-    case .pane(let paneID, _): subject = paneID.rawValue
+    case .pane(let paneID, _):
+      subject = paneID.rawValue
+      title = "Close Pane?"
     case .tab(let tabID): subject = tabID.rawValue
     case .workspace(let workspaceID):
       subject = workspaceID.rawValue
       title = "Delete Workspace?"
+      message = "This closes all its tabs and panes, and ends their running commands and SSH sessions."
     }
     return ActionConfirmationPrompt(
       id: "terminal-close-\(subject)", title: title,
-      message: "This ends a running command or SSH session.", destructive: true)
+      message: message, destructive: true)
   }
 
   /// The sender of a stream's command channel.

@@ -103,6 +103,11 @@ final class GestureFailurePresenter {
     report(code, sentence(for: code) ?? fallback)
   }
 
+  /// Says why a port on another machine cannot open. Silent when it can.
+  static func report(relay: RelayedURL) {
+    if let code = relay.failureCode { report(code) }
+  }
+
   /// Runs work its dispatch does not wait for, and reports what it throws.
   static func reporting(_ sentence: String, _ work: () async throws -> Void) async {
     do { try await work() } catch { report(error, sentence) }
@@ -166,7 +171,7 @@ final class GestureFailurePresenter {
       "workspace_not_found", "window_not_found", "slot_not_found", "branch_not_found":
       "The item you acted on is no longer available."
     case "protected_default_workspace":
-      "The default workspace is protected."
+      "The default workspace cannot be renamed or deleted."
     case "invalid_tab_title", "invalid_workspace_name", "invalid_pane_title":
       "Enter a valid title or name."
     case "cwd_unavailable", "invalid_location":
@@ -188,6 +193,8 @@ final class GestureFailurePresenter {
       "The profile is unavailable or has changed."
     case "relay_unavailable":
       "This page's port could not be reached from this Mac."
+    case "ssh_pane_closed":
+      "The SSH pane this address came from is closed, so its host cannot be reached."
     case "ssh_unavailable", "helper_unavailable":
       "The required connection service is unavailable."
     case "stale_context", "stale_identity":

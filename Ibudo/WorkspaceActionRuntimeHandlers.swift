@@ -198,7 +198,7 @@ extension WorkspaceActionHandlers {
       }
       guard let workspace = runtime.workspaceStore.workspaces.first(where: { $0.id == workspaceID })
       else { return .refused(workspaceNotFound()) }
-      guard !workspace.isDefault else { return .refused(.unavailable(protectedDefault())) }
+      guard !workspace.isDefault else { return .refused(.unavailable(protectedDefault("renamed"))) }
       return .send(.renameWorkspace(workspaceID, name: name))
     }
   }
@@ -339,7 +339,7 @@ extension WorkspaceActionHandlers {
         switch workspace(workspaceID, request: request, runtime: runtime) {
         case .refused(let reason): return .unavailable(reason)
         case .found(let workspace, _):
-          return workspace.isDefault ? .unavailable(protectedDefault()) : .available
+          return workspace.isDefault ? .unavailable(protectedDefault("renamed")) : .available
         }
       }
     }
@@ -358,7 +358,7 @@ extension WorkspaceActionHandlers {
         switch workspace(workspaceID, request: request, runtime: runtime) {
         case .refused(let reason): return .unavailable(reason)
         case .found(let workspace, let serverID):
-          if workspace.isDefault { return .unavailable(protectedDefault()) }
+          if workspace.isDefault { return .unavailable(protectedDefault("renamed")) }
           runtime.workspaceRenameIntent.request(
             ServerResourceReference(serverID: serverID, resourceID: workspaceID.rawValue))
           return succeeded("workspace.open_rename_modal")
@@ -407,7 +407,7 @@ extension WorkspaceActionHandlers {
         switch workspace(workspaceID, request: request, runtime: runtime) {
         case .refused(let reason): return .unavailable(reason)
         case .found(let workspace, _):
-          return workspace.isDefault ? .unavailable(protectedDefault()) : .available
+          return workspace.isDefault ? .unavailable(protectedDefault("renamed")) : .available
         }
       }
     }
@@ -427,7 +427,7 @@ extension WorkspaceActionHandlers {
         switch workspace(workspaceID, request: request, runtime: runtime) {
         case .refused(let reason): return .unavailable(reason)
         case .found(let workspace, _):
-          return workspace.isDefault ? .unavailable(protectedDefault()) : .available
+          return workspace.isDefault ? .unavailable(protectedDefault("deleted")) : .available
         }
       }
     }
@@ -551,9 +551,9 @@ extension WorkspaceActionHandlers {
     )
   }
 
-  private static func protectedDefault() -> ActionUnavailable {
+  private static func protectedDefault(_ change: String) -> ActionUnavailable {
     ActionUnavailable(
-      reason: "The default workspace cannot be changed.",
+      reason: "The default workspace cannot be \(change).",
       diagnosticCode: "protected_default_workspace"
     )
   }

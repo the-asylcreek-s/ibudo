@@ -72,25 +72,29 @@ func (e *ownerGitExecutor) Execute(ctx context.Context, r gitrepository.Request,
 
 func TestOwnerTransferCancellationAndUnconfirmedCommit(t *testing.T) {
 	t.Parallel()
-	for _, state := range []string{"receiving", "finalizing"} {
-		t.Run(state, func(t *testing.T) {
+	for name, test := range map[string]struct {
+		state        string
+		byUser       bool
+		status, code string
+	}{
+		"user cancel":     {"receiving", true, "blocked", "cancelled"},
+		"idle or lost":    {"receiving", false, "failed", "transfer_failed"},
+		"while finishing": {"finalizing", true, "blocked", "unconfirmed"},
+	} {
+		t.Run(name, func(t *testing.T) {
 			h := ownerActivityHost(t)
 			event := activity.OwnerEvent("transfer", "transfer", "ssh", "ssh.transfer", "started", map[string]any{"operation": "copy", "display_name": "archive.zip", "source_name": "Staging:/home/source/archive.zip", "destination_name": "/srv/uploads"})
 			event.Context = activity.Context{HostAlias: activity.Text("Production"), CWD: activity.Text("/srv/uploads")}
 			h.recordOwnerEvent(event)
-			j := &sshUploadJob{status: sshUploadStatus{ID: "transfer", State: state, Received: 42}, cancel: func() {}, activity: &event, activityStarted: time.Now(), recordOwnerEvent: h.recordOwnerEvent}
+			j := &sshUploadJob{status: sshUploadStatus{ID: "transfer", State: test.state, Received: 42}, activityCancelled: test.byUser, cancel: func() {}, activity: &event, activityStarted: time.Now(), recordOwnerEvent: h.recordOwnerEvent}
 			j.failLocked(context.Canceled)
 			j.failLocked(errors.New(ownerSecret))
 			j.recordOwnerOutcomeLocked()
 			rows := ownerActivityRows(t, h)
-			if len(rows) != 1 || rows[0].Status != "blocked" || rows[0].Metadata["bytes"] != float64(42) || rows[0].Metadata["destination_name"] != "/srv/uploads" || !strings.Contains(rows[0].Summary, "Copy file: archive.zip") || rows[0].Metadata["source_name"] != "Staging:/home/source/archive.zip" || rows[0].Context.HostAlias == nil || *rows[0].Context.HostAlias != "Production" {
+			if len(rows) != 1 || rows[0].Status != test.status || rows[0].Metadata["bytes"] != float64(42) || rows[0].Metadata["destination_name"] != "/srv/uploads" || !strings.Contains(rows[0].Summary, "Copy file: archive.zip") || rows[0].Metadata["source_name"] != "Staging:/home/source/archive.zip" || rows[0].Context.HostAlias == nil || *rows[0].Context.HostAlias != "Production" {
 				t.Fatal(rows)
 			}
-			expected := "cancelled"
-			if state == "finalizing" {
-				expected = "unconfirmed"
-			}
-			if rows[0].DiagnosticCode == nil || *rows[0].DiagnosticCode != expected {
+			if rows[0].DiagnosticCode == nil || *rows[0].DiagnosticCode != test.code {
 				t.Fatal(rows)
 			}
 		})

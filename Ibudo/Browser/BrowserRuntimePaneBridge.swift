@@ -158,7 +158,7 @@ struct BrowserRuntimePaneBridge: View {
         if firstLoadFailed {
           BrowserEmptyStateView(
             title: "Couldn't open this page",
-            detail: "Check the address, then press Return to try again.")
+            detail: "The reason is shown above. Press Return in the address bar to try again.")
         }
       }
     } else {

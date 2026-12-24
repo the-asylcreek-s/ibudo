@@ -93,7 +93,7 @@ extension ForwardedWorkspaceGraph {
     if id.rawValue.hasPrefix("git.") || id == "workspace_tab.toggle_git_sidebar",
       git == nil || !ownsDisplayedGit()
     {
-      return Self.gitUnavailable
+      return servicesAvailable ? Self.gitUnavailable : Self.offlineAction
     }
     guard servicesAvailable || allowsOfflineNavigation(id) else { return Self.offlineAction }
     if id.rawValue.hasPrefix("composer."), !isDisplayed { return Self.offlineAction }

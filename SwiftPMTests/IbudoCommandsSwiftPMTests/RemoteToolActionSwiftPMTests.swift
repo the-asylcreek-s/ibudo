@@ -29,7 +29,7 @@ struct RemoteToolActionSwiftPMTests {
   @Test(arguments: [
     (RemoteToolHelperFailureCode.staleToolIdentity, "Neovim in this pane changed or exited. Try again."),
     (.invalidToolTarget, "Neovim in this pane is no longer reachable."),
-    (.toolActionFailed, "Neovim didn't open the file."),
+    (.toolActionFailed, "Neovim did not confirm that it opened the file."),
   ])
   @MainActor
   func nvimActionReportsServerAndHelperFailures(code: RemoteToolHelperFailureCode, message: String)

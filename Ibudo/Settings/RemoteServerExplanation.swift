@@ -82,7 +82,7 @@ struct RemoteServerExplanation: Error {
         )
       case "duplicate_server":
         (
-          "This Mac is already in the server list.",
+          "The profile leads to this Mac, or to a Mac that is already in the server list.",
           "Use the existing entry or choose the SSH profile for a different Mac."
         )
       case "connection_lost":

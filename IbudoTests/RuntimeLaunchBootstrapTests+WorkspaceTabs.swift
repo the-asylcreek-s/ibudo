@@ -311,7 +311,7 @@ extension RuntimeLaunchBootstrapTests {
       ),
       .unavailable(
         ActionUnavailable(
-          reason: "The default workspace cannot be changed.",
+          reason: "The default workspace cannot be renamed.",
           diagnosticCode: "protected_default_workspace"
         ))
     )
@@ -322,7 +322,7 @@ extension RuntimeLaunchBootstrapTests {
       ),
       .unavailable(
         ActionUnavailable(
-          reason: "The default workspace cannot be changed.",
+          reason: "The default workspace cannot be deleted.",
           diagnosticCode: "protected_default_workspace"
         ))
     )
