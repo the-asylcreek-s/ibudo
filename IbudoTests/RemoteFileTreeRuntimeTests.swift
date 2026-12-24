@@ -235,7 +235,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertFalse(json.contains("source" + "\""))
   }
 
-  func testAFirstRemoteRootKeepsTheConfiguredFilters() async throws {
+  func testRemoteRootsStartFromTheConfiguredFiltersAndKeepTheTabsChoice() async throws {
     let store = FileTreeRuntimeStore(
       loader: { _ in fatalError("Local loader") }, traceRecorder: nil)
     store.filesSettings = { IbudoConfig.Files(showDotfiles: true, showNoise: true) }
@@ -248,6 +248,14 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertEqual(
       store.model(for: "tab")?.state.filters,
       FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true))
+
+    store.model(for: "tab")?.toggleDotfiles()
+    await store.reconcileSelectedTab(
+      context: actionContext(path: "/remote-only/sub"), liveTabIDs: ["tab"])
+    XCTAssertEqual(store.model(for: "tab")?.state.rootContext?.rootPath, "/remote-only/sub")
+    XCTAssertEqual(
+      store.model(for: "tab")?.state.filters,
+      FileTreeFilters(showHiddenDotfiles: false, showStaticNoise: true))
   }
 
   func testRemoteStoreActionsUseCapturedLocationAndRefuseLocalOpeners() async throws {
@@ -500,13 +508,13 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertEqual(model.state.expandedEntryIDs, ["folder"])
   }
 
-  private func actionContext() -> ActionContextSnapshot {
+  private func actionContext(path: String = "/remote-only") -> ActionContextSnapshot {
     let resolved = ResolvedTerminalContextSnapshot(
       workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "source",
       paneKind: .sshTerminal, resolvedAt: Date(),
       remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
       remoteCapabilitySessionID: "helper",
-      remoteCWD: RemoteLocation(authority: "example.invalid", path: "/remote-only", trust: .reported),
+      remoteCWD: RemoteLocation(authority: "example.invalid", path: path, trust: .reported),
       cwdSource: .sshRemote)
     return ActionContextSnapshot(
       workspace: .init(id: "workspace", index: 0, name: "Test"),

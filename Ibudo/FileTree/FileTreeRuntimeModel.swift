@@ -27,7 +27,6 @@ final class FileTreeRuntimeModel {
   @ObservationIgnored private var currentRequestIdentities: [String: FileTreeRequestIdentity] = [:]
   @ObservationIgnored private var lastVisibleListingFailureKey: VisibleListingFailureKey?
   @ObservationIgnored private let presentationRetention: FileTreePresentationRetention
-  @ObservationIgnored private let startingFilters: FileTreeFilters
 
   init(
     workspaceID: WorkspaceID,
@@ -44,7 +43,6 @@ final class FileTreeRuntimeModel {
     self.traceRecorder = traceRecorder
     self.listingFailureObserver = listingFailureObserver
     self.presentationRetention = presentationRetention
-    self.startingFilters = startingFilters
     state.filters = startingFilters
   }
 
@@ -66,7 +64,7 @@ final class FileTreeRuntimeModel {
       // Without a snapshot, a remote `/work` must not inherit a local `/work`'s expansion,
       // nor the reverse.
       state = FileTreePanelState(
-        filters: startingFilters, requestGeneration: state.requestGeneration)
+        filters: state.filters, requestGeneration: state.requestGeneration)
     }
     let normalizedRootPath = try? FileTreePolicy.validateLocalAbsolutePath(target.rootPath)
     let rootChanged = state.rootContext?.rootPath != normalizedRootPath
