@@ -93,7 +93,7 @@ func TestPaneCreateBrowserRefusesBadURL(t *testing.T) {
 		{"whitespace", "https://example.com/a b"},
 		{"control character", "https://example.com/\\u0001"},
 		{"port too large", "https://example.com:65536/"},
-		{"too long", "https://example.com/" + strings.Repeat("a", 2048)},
+		{"too long", "https://example.com/" + strings.Repeat("a", browserURLMaximumBytes)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := paneCreateHost(t, false)
@@ -103,6 +103,10 @@ func TestPaneCreateBrowserRefusesBadURL(t *testing.T) {
 	h := paneCreateHost(t, false)
 	if _, code := runCommand(h, "ok", "pane.create", browserCreateArguments("t1", `{"url":"http://localhost:65535/"}`)); code != "" {
 		t.Fatal("the largest port is refused", code)
+	}
+	signedLink := "https://example.com/?token=" + strings.Repeat("a", 16_000)
+	if _, code := runCommand(h, "long", "pane.create", browserCreateArguments("t1", `{"url":"`+signedLink+`"}`)); code != "" {
+		t.Fatal("a long signed link is refused", code)
 	}
 }
 
