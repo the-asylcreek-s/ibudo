@@ -500,7 +500,7 @@ extension CommandRoutingLaunchBootstrapTests {
     )
   }
 
-  func testNativeMenuShortcutDescriptorForCommandPUsesCommandModifier() throws {
+  func testNativeMenuShortcutDescriptorForCommandKUsesCommandModifier() throws {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults)
     )
@@ -510,7 +510,7 @@ extension CommandRoutingLaunchBootstrapTests {
         for: "command_palette.open",
         shortcutMap: runtime.shortcutMap
       ),
-      IbudoApp.NativeMenuShortcutDescriptor(key: .character("p"), modifiers: .command)
+      IbudoApp.NativeMenuShortcutDescriptor(key: .character("k"), modifiers: .command)
     )
   }
 
