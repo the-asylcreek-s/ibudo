@@ -7,13 +7,13 @@ import IbudoCore
 struct GitHubBrowserHandoff {
   typealias EmbeddedOpen = @MainActor (URL, WorkspaceTabID) -> Bool
 
-  let destination: GitHubPullRequestOpenDestination
+  let destination: WebLinkDestination
   let externalOpen: @MainActor (BrowserExternalOpenRequest) -> BrowserExternalOpenResult
   let embeddedOpen: EmbeddedOpen
 
   func open(
     url: URL, repositoryID: GitHubRepositoryID, workspaceTabID: WorkspaceTabID,
-    destination explicitDestination: GitHubPullRequestOpenDestination? = nil
+    destination explicitDestination: WebLinkDestination? = nil
   ) -> GitActionResult {
     guard Self.isValid(url, repositoryID: repositoryID) else {
       return .unavailable(Self.invalidURL())

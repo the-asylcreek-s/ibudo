@@ -573,6 +573,52 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       "pane-1")
   }
 
+  func testNewPreviewsStartFromTheConfiguredWrapAndMarkdownMode() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let markdown = directory.appendingPathComponent("README.md")
+    let text = directory.appendingPathComponent("notes.txt")
+    try "# Title".write(to: markdown, atomically: true, encoding: .utf8)
+    try "Notes".write(to: text, atomically: true, encoding: .utf8)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: filesConfiguration(.init(previewWrapLines: true, previewMarkdown: .rendered)),
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in }
+    )
+    let previews = runtime.filePreviewRuntimeStore
+    func open(_ file: URL) async throws -> PaneContentID {
+      _ = try await runtime.dispatchPreviewOpen(
+        ActionRequest(id: "file_preview.open", payload: ["path": .string(file.path)]),
+        context: runtime.currentActionContext())
+      await previews.reconcile(workspaceStore: runtime.workspaceStore)
+      return try XCTUnwrap(
+        runtime.workspaceTabStore.selectedTab?.paneContents.first {
+          $0.filePreviewContext?.location.path == file.path
+        }?.id)
+    }
+
+    let textPane = try await open(text)
+    XCTAssertEqual(previews.model(for: textPane)?.textPresentationMode, .source)
+    XCTAssertEqual(previews.model(for: textPane)?.wrapsTextLines, true)
+    let pane = try await open(markdown)
+    XCTAssertEqual(previews.model(for: pane)?.textPresentationMode, .renderedMarkdown)
+    XCTAssertEqual(previews.model(for: pane)?.wrapsTextLines, true)
+
+    previews.requestReveal(line: 1, in: pane)
+    XCTAssertEqual(previews.model(for: pane)?.textPresentationMode, .source)
+
+    // A link can reveal its line before the pane's model exists.
+    previews.removeAll()
+    let rendered = previews.textPresentation(for: pane, path: markdown.path)
+    XCTAssertEqual(rendered.mode, .renderedMarkdown)
+    previews.requestReveal(line: 1, in: pane)
+    XCTAssertEqual(previews.textPresentation(for: pane, path: markdown.path).mode, .source)
+    await previews.reconcile(workspaceStore: runtime.workspaceStore)
+    XCTAssertEqual(previews.model(for: pane)?.textPresentationMode, .source)
+  }
+
   private static func configuration(
     lastPaneExitPolicy: TerminalLastPaneExitPolicy
   ) -> ConfigurationBootstrapResult {

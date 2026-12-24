@@ -295,4 +295,37 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { graph.files.previews.model(for: pane.id) == nil }
     XCTAssertTrue(model.isClosed)
   }
+
+  func testForwardedPreviewsStartFromTheViewersFilesSettings() async throws {
+    let path = "/repo/README.md"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("open"),
+      ],
+      files: [path: "# Title"])
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods,
+      configurationProvider: {
+        filesConfiguration(.init(previewWrapLines: true, previewMarkdown: .rendered))
+      })
+    let open = ActionRequest(
+      id: "file_preview.open", payload: ["path": .string(path), "root_path": .string("/repo")])
+    guard case .succeeded = graph.dispatch(open) else {
+      return XCTFail("Owner preview did not open")
+    }
+    let pane = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+    let previews = graph.files.previews
+    try await waitForFiles { previews.model(for: pane.id) != nil }
+    XCTAssertEqual(previews.model(for: pane.id)?.textPresentationMode, .renderedMarkdown)
+    XCTAssertEqual(previews.model(for: pane.id)?.wrapsTextLines, true)
+
+    previews.requestReveal(line: 1, in: pane.id)
+    XCTAssertEqual(previews.model(for: pane.id)?.textPresentationMode, .source)
+
+    previews.removeAll()
+    previews.requestReveal(line: 1, in: pane.id)
+    XCTAssertEqual(previews.textPresentation(for: pane.id, path: path).mode, .source)
+    await previews.reconcile(workspaceStore: graph.workspaceStore)
+    XCTAssertEqual(previews.model(for: pane.id)?.textPresentationMode, .source)
+  }
 }

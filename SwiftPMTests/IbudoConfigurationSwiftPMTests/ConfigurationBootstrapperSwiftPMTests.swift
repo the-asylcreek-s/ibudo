@@ -114,6 +114,7 @@ struct ConfigurationBootstrapperSwiftPMTests {
     leader = "option-space"
     leader_timeout_ms = 1250
     palette_number_hint_delay_ms = 450
+    future_key = 1
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     try """
     [
@@ -138,6 +139,7 @@ struct ConfigurationBootstrapperSwiftPMTests {
     ])
     #expect(first.keymap != IbudoKeymap.defaults)
     #expect(first.diagnostics.isEmpty)
+    #expect(first.unknownKeys == ["keymap.future_key"])
 
     try """
     [keymap]
@@ -153,6 +155,7 @@ struct ConfigurationBootstrapperSwiftPMTests {
 
     #expect(reloaded.config == first.config)
     #expect(reloaded.configSourcePresence == first.configSourcePresence)
+    #expect(reloaded.unknownKeys == first.unknownKeys)
     #expect(reloaded.keymap == first.keymap)
     #expect(reloaded.diagnostics.map(\.domain) == [.config, .keymap])
     #expect(reloaded.diagnostics.map(\.location) == ["keymap.leader", "<leader> cmd-p"])

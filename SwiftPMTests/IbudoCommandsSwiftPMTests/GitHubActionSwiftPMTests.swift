@@ -513,7 +513,7 @@ private final class GitHubActionProbe {
   var calls = 0
   var presentationTarget: String?
   var copyTarget: String?
-  var destination: GitHubPullRequestOpenDestination?
+  var destination: WebLinkDestination?
 
   func mark() {
     calls += 1

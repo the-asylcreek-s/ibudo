@@ -738,7 +738,8 @@ private struct EmptyCheckCodingKey: CodingKey {
 }
 
 struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
-  static let maximumURLLength = 2_048
+  /// The server's `browserURLMaximumBytes`.
+  static let maximumURLLength = 32 * 1_024
 
   /// The page the pane was last pointed at, shared. Each Mac keeps its own live page, title and
   /// history, so none of those are in the row.

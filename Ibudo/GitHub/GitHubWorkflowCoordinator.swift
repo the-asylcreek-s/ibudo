@@ -203,7 +203,7 @@ final class GitHubWorkflowCoordinator {
   }
 
   func openPullRequest(
-    targetID: String, destination: GitHubPullRequestOpenDestination? = nil
+    targetID: String, destination: WebLinkDestination? = nil
   ) -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID],

@@ -202,7 +202,7 @@ final class GestureFailurePresenter {
     case "git_timeout", "git_unavailable", "invalid_diff":
       "The diff could not be opened."
     case "invalid_url", "browser_url_malformed":
-      "The browser address is invalid."
+      "The browser address is invalid or too long."
     case "profile_not_found", "invalid_profile", "stale_revision":
       "The profile is unavailable or has changed."
     case "relay_unavailable":

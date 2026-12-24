@@ -12,7 +12,7 @@ Status: agreed.
 - Users edit `keymap.jsonc` in an IDE with a bundled, registry-generated JSON Schema.
 - New files use an object with `$schema` and a `keymap` array; existing array-root files remain supported.
 - The keymap editor and shortcut recorder GUI are deferred; see [editor setup](../keymaps.md).
-- Shortcut changes currently require restarting Ibudo. Keymap hot reload is deferred.
+- Shortcut changes apply when `keymap.jsonc` is saved.
 - `null` disables a default binding.
 - Disabled and unbound shortcuts pass through to the focused surface.
 - Ibudo app actions win only when a matching keymap binding claims the key in the focused context.
@@ -129,6 +129,7 @@ Shortcut configuration:
   {
     "context": "Workspace",
     "bindings": {
+      // The default palette key is cmd-k. The TerminalPane binding below removes it, so give it another.
       "cmd-p": "command_palette.open",
       "cmd-,": "settings.open"
     }

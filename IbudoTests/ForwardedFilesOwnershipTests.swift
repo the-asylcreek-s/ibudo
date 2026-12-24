@@ -693,7 +693,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     localControlEndpointFactory: LocalControlEndpointFactory? = nil,
     sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] }),
     usesSystemPasteboard: Bool = false,
-    changeDomains requestedDomains: [String] = []
+    changeDomains requestedDomains: [String] = [],
+    configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
     // A tools-capable owner advertises the tools domain, so the runtime waits for changes as a real one does.
     let changeDomains = requestedDomains.isEmpty && methods.contains("tools.read")
@@ -749,6 +750,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
         try FileManager.default.removeItem(at: viewStateRoot)
       }
     }
+    runtime.configurationProvider = configurationProvider
     runtime.configureWorkspaceLoading(
       viewStateRoot: viewStateRoot, configuration: nil,
       trace: RuntimeTraceRecorder(lineSink: { _ in }),

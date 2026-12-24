@@ -75,6 +75,27 @@ struct IbudoKeymapLoaderSwiftPMTests {
   }
 
   @Test
+  func userTerminalCmdKDropsTheDefaultPaletteKeyAndAnExplicitCmdPBindingWins() throws {
+    let result = IbudoKeymapLoader().loadKeymap(
+      from: try writeKeymap(
+        """
+        [
+          { "context": "TerminalPane",
+            "bindings": { "cmd-k": ["input.send_key", { "key": "ctrl-l" }] } },
+          { "context": "Workspace", "bindings": { "cmd-p": "command_palette.open" } }
+        ]
+        """))
+    func actions(_ key: String) -> [ActionID?] {
+      result.keymap.bindings.filter { $0.context == .workspace && $0.shortcut == Shortcut(key) }
+        .map(\.value.actionID)
+    }
+
+    #expect(result.diagnostics.isEmpty)
+    #expect(actions("cmd-k").isEmpty)
+    #expect(actions("cmd-p") == [ActionID("command_palette.open")])
+  }
+
+  @Test
   func userEntriesFollowTheSurvivingDefaultsInFileOrder() throws {
     let result = IbudoKeymapLoader().loadKeymap(
       from: try writeKeymap(

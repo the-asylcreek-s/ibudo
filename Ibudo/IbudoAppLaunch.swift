@@ -94,12 +94,15 @@ final class IbudoAppLaunch {
         fadedOpacity: appearance.bottomBarFadedOpacity)
       PaneTabsPreference.shared.apply(
         glass: appearance.paneTabs == .glass, unfocusedDimming: appearance.unfocusedSplitDimming)
+      SidebarPreference.shared.apply(width: appearance.sidebarWidth)
       FontState.shared.apply(
         FontResolver.resolve(
           FontPreferences(
             uiFamily: appearance.uiFont, uiStyle: appearance.uiFontStyle,
             uiSize: appearance.uiFontSize),
           ghostty: nil))
+      GitAuthorPhotosPreference.shared.apply(
+        showsAuthorPhotos: configurationBootstrap.result?.config.git.showAuthorPhotos ?? true)
     }
     let localServer = suppliedServer ?? LocalTerminalServer.makeLocalService()
     self.localServer = localServer

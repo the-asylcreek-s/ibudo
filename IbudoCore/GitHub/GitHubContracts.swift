@@ -385,11 +385,6 @@ public enum GitHubPullRequestFilter: String, Codable, CaseIterable, Sendable {
   public static let initial: Self = .open
 }
 
-public enum GitHubPullRequestOpenDestination: String, Codable, CaseIterable, Sendable {
-  case systemBrowser = "system_browser"
-  case embeddedBrowser = "embedded_browser"
-}
-
 public enum GitHubRefreshState: String, Codable, CaseIterable, Sendable {
   case idle
   case pending

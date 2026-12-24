@@ -15,9 +15,11 @@ enum SimpleTomlParserError: Error, Equatable {
 }
 
 struct SimpleTomlParser {
-  func parse(_ source: String, including includedKeys: Set<String>? = nil) throws -> [String:
-    SimpleTomlValue]
-  {
+  /// Keys outside `includedKeys` go to `onExcludedKey`; their values are never parsed.
+  func parse(
+    _ source: String, including includedKeys: Set<String>? = nil,
+    onExcludedKey: (String) -> Void = { _ in }
+  ) throws -> [String: SimpleTomlValue] {
     var section: [String] = []
     var values: [String: SimpleTomlValue] = [:]
 
@@ -51,12 +53,11 @@ struct SimpleTomlParser {
       }
 
       let fullKey = (section + [key]).joined(separator: ".")
-      guard !section.isEmpty || (includedKeys?.contains(fullKey) ?? true) else {
+      guard includedKeys?.contains(fullKey) ?? true else {
+        onExcludedKey(fullKey)
         continue
       }
-      if includedKeys?.contains(fullKey) ?? true {
-        values[fullKey] = try parseValue(valueSource)
-      }
+      values[fullKey] = try parseValue(valueSource)
     }
 
     return values

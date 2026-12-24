@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import IbudoTerminalRuntime
 import Observation
 import SwiftUI
@@ -66,6 +67,7 @@ final class ForwardedFilesRuntime {
     let service = ServerFilePreviewService(service: files)
     previews = FilePreviewRuntimeStore(
       loader: { await service.load($0) }, traceRecorder: nil)
+    previews.filesSettings = { [weak graph] in graph?.filesSettings ?? IbudoConfig.Files() }
     FilesRuntimeComposition.bindPreviewSharedFields(
       previews, workspaceStore: { [weak graph] in graph?.workspaceStore },
       sender: SharedPaneFieldSender { [weak graph] in graph?.sessionWriter.sessionCommands })

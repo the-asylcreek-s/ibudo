@@ -24,6 +24,42 @@ extension GitPanelViewTests {
     XCTAssertNotEqual(request, GitPanelAvatarRequest(context: original, sources: []))
   }
 
+  func testAuthorPhotosPreferenceAppliesToAnOpenPanel() async throws {
+    let preference = GitAuthorPhotosPreference.shared
+    let original = preference.showsAuthorPhotos
+    defer { preference.apply(showsAuthorPhotos: original) }
+    preference.apply(showsAuthorPhotos: false)
+    let context = historyStashContext(
+      latestCommit: GitHistoryEntry(
+        objectID: try GitObjectID(String(repeating: "a", count: 40)),
+        authorName: "Author", subject: "Latest commit"))
+    var loads = 0
+    let view = GitPanelView(
+      model: GitPanelModel(state: .resolved(context)),
+      dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) },
+      diffContext: context
+    )
+    .environment(
+      \.gitAuthorAvatarProvider,
+      GitAuthorAvatarProvider { _, _ in
+        loads += 1
+        return .empty
+      })
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 480), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: view)
+    defer { window.close() }
+    window.contentView?.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(loads, 0)
+
+    preference.apply(showsAuthorPhotos: true)
+    for _ in 0..<400 where loads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertEqual(loads, 1)
+  }
+
   func testLatestCommitRequestUsesCapturedTargetWithoutLoadingHistory() throws {
     let commit = GitHistoryEntry(objectID: try GitObjectID(String(repeating: "a", count: 40)),
       authorName: "Author", subject: "Latest commit")

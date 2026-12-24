@@ -27,6 +27,8 @@ public struct IbudoConfigLoadResult: Equatable, Sendable {
   public let state: ConfigurationLoadState
   public let diagnostics: [ConfigurationDiagnostic]
   public let sourcePresence: ConfigurationSourcePresence
+  /// Full dotted names of keys the loader ignored, in file order.
+  public let unknownKeys: [String]
 }
 
 public struct IbudoConfigLoader {
@@ -43,7 +45,8 @@ public struct IbudoConfigLoader {
         config: .defaults,
         state: .defaulted,
         diagnostics: [],
-        sourcePresence: .init()
+        sourcePresence: .init(),
+        unknownKeys: []
       )
     }
 
@@ -57,13 +60,16 @@ public struct IbudoConfigLoader {
 
   public func loadConfig(source: String, sourceURL url: URL) -> IbudoConfigLoadResult {
     do {
-      let values = try SimpleTomlParser().parse(source, including: Self.knownKeys)
+      var unknownKeys: [String] = []
+      let values = try SimpleTomlParser().parse(source, including: Self.knownKeys) {
+        unknownKeys.append($0)
+      }
       var config = IbudoConfig.defaults
       try apply(values: values, to: &config)
       let presence = Set(values.keys).union(values.keys.compactMap { Self.legacyAliases[$0] })
       return IbudoConfigLoadResult(
         config: config, state: .loaded, diagnostics: [],
-        sourcePresence: ConfigurationSourcePresence(presence))
+        sourcePresence: ConfigurationSourcePresence(presence), unknownKeys: unknownKeys)
     } catch let error as ConfigValidationError {
       return failure(url: url, location: error.location, summary: error.summary)
     } catch {
@@ -85,7 +91,8 @@ public struct IbudoConfigLoader {
           summary: summary
         )
       ],
-      sourcePresence: .init()
+      sourcePresence: .init(),
+      unknownKeys: []
     )
   }
 
@@ -145,6 +152,10 @@ public struct IbudoConfigLoader {
         value, key: "appearance.unfocused_split_dimming",
         range: IbudoConfig.unfocusedSplitDimmingRange)
     },
+    "appearance.sidebar_width": { value, config in
+      config.appearance.sidebarWidth = try int(
+        value, key: "appearance.sidebar_width", range: IbudoConfig.sidebarWidthRange)
+    },
     "appearance.bottom_bar_pinned_sidebar": { value, config in
       let raw = try nonEmptyString(value, key: "appearance.bottom_bar_pinned_sidebar")
       config.appearance.bottomBarPinnedSidebar =
@@ -184,8 +195,28 @@ public struct IbudoConfigLoader {
       config.browser.pullRequestOpenDestination = try enumValue(
         value,
         key: "browser.pull_request_open_destination",
-        type: GitHubPullRequestOpenDestination.self
+        type: WebLinkDestination.self
       )
+    },
+    "browser.terminal_link_destination": { value, config in
+      config.browser.terminalLinkDestination = try enumValue(
+        value, key: "browser.terminal_link_destination", type: WebLinkDestination.self)
+    },
+    "files.preview_wrap_lines": { value, config in
+      config.files.previewWrapLines = try bool(value, key: "files.preview_wrap_lines")
+    },
+    "files.preview_markdown": { value, config in
+      config.files.previewMarkdown = try enumValue(
+        value, key: "files.preview_markdown", type: IbudoConfig.MarkdownPreview.self)
+    },
+    "files.show_dotfiles": { value, config in
+      config.files.showDotfiles = try bool(value, key: "files.show_dotfiles")
+    },
+    "files.show_noise": { value, config in
+      config.files.showNoise = try bool(value, key: "files.show_noise")
+    },
+    "git.show_author_photos": { value, config in
+      config.git.showAuthorPhotos = try bool(value, key: "git.show_author_photos")
     },
     "ghostty.config_path": { value, config in
       config.ghostty.configPath = try nonEmptyString(value, key: "ghostty.config_path")

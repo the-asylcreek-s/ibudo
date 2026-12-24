@@ -97,6 +97,9 @@ struct SettingsFieldView: View {
     // The grouped form's row padding is fixed, so larger text gets the difference here.
     .padding(.vertical, IbudoTheme.scaledExtra(4))
     .help(setting.help)
+    .disabled(
+      setting == .notificationSound && !configuration.current.config.notifications.macosEnabled
+    )
     .onAppear { if !field.dirty { reset() } }
     .onChange(of: focused) { _, focused in
       if focused { beginEditing() } else if field.dirty { commit() }

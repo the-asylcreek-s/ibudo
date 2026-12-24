@@ -227,7 +227,7 @@ struct GitSidebarDiffToolbar: View {
   }
 
   private var bar: some View {
-    HStack(spacing: 8) {
+    HStack(spacing: 4) {
       IbudoMenuButton(fontSize: 12, items: { scope.items }) {
         HStack(spacing: 4) {
           Text(scope.title)
@@ -238,8 +238,8 @@ struct GitSidebarDiffToolbar: View {
         }
       }
       .modifier(GitPanelActionCursor())
-      .fixedSize()
-      .padding(.horizontal, 10).frame(height: IbudoTheme.scaled(28))
+      .lineLimit(1)
+      .padding(.horizontal, 6).frame(height: IbudoTheme.scaled(28))
       .background(AppChromeStyle.selectedTabFill,
         in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
       .accessibilityLabel("Diff scope")

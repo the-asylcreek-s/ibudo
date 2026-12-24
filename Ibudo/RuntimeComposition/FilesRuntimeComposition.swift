@@ -5,6 +5,7 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 
 @MainActor
 struct FilesPreviewTreeAssembly {
@@ -264,5 +265,17 @@ enum FilesRuntimeComposition {
           "context_generation": .number(Double(result.diagnostics.contextGeneration)),
         ]
       ))
+  }
+}
+
+extension IbudoRuntime {
+  /// Previews and trees start from the `files.*` settings current when they are made.
+  func bindFilesSettings() {
+    let settings: @MainActor () -> IbudoConfig.Files = { [weak self] in
+      (self?.settingsConfiguration?.current ?? self?.configuration)?.config.files
+        ?? IbudoConfig.Files()
+    }
+    filePreviewRuntimeStore.filesSettings = settings
+    fileTreeRuntimeStore.filesSettings = settings
   }
 }

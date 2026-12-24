@@ -20,7 +20,9 @@ import (
 // history, so the server never stores them.
 
 const (
-	browserURLMaximumBytes  = 2048 // SessionBrowserPaneContextPayloadV1.maximumURLLength
+	// SessionBrowserPaneContextPayloadV1.maximumURLLength. Room for signed and login links, within
+	// the 64 KB a session command may take.
+	browserURLMaximumBytes  = 32 * 1024
 	browserProfileMaximum   = 128
 	browserDefaultProfileID = "default"
 )

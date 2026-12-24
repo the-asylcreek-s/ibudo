@@ -7,7 +7,7 @@ import SwiftUI
 struct GitPanelView: View {
   private static let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "GitPanel")
   @Environment(\.gitAuthorAvatarProvider) private var avatarProvider
-  @AppStorage("git.showAuthorPhotos") private var showsAuthorPhotos = true
+  private var showsAuthorPhotos: Bool { GitAuthorPhotosPreference.shared.showsAuthorPhotos }
   @State private var avatarImages: [GitAuthorAvatarSource: NSImage] = [:]
   @State private var avatarContext: GitPanelAvatarIdentity?
   @State private var resolvedAvatarSources: Set<GitAuthorAvatarSource> = []
@@ -80,13 +80,6 @@ struct GitPanelView: View {
             "TabSelectionToAppearance", id: Self.signposter.makeSignpostID(),
             "tab=\(tab.rawValue, privacy: .public)")
           updateInteraction(.selectTab(tab))
-        }
-        .ibudoContextMenu {
-          [
-            .action(title: "Show Author Photos", isSelected: showsAuthorPhotos) {
-              showsAuthorPhotos.toggle()
-            }
-          ]
         }
       }
 

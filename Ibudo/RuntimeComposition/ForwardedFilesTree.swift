@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import Observation
 
 @MainActor @Observable
@@ -42,6 +43,7 @@ final class ForwardedFilesTree {
     let owner = graph.handshake.cursor.identity
     store = FileTreeRuntimeStore(loader: { await service.list($0, owner: owner) }, traceRecorder: nil)
     store.serverFiles = service
+    store.filesSettings = { [weak graph] in graph?.filesSettings ?? IbudoConfig.Files() }
     store.panelMemory = graph.fileTreePanelMemory
     store.configureRemote(
       loader: { [weak graph] target, request in

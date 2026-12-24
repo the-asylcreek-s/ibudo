@@ -4,6 +4,7 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import Observation
 
 @MainActor
@@ -14,6 +15,10 @@ final class FileTreeRuntimeStore {
   @ObservationIgnored
   var unavailableReasonOverride: ((ActionContextSnapshot) -> FileTreeUnavailableReason)?
   @ObservationIgnored var serverFiles: ServerFilesService?
+  /// The viewing Mac's `files.*` settings, where a new tab's filters start from.
+  @ObservationIgnored var filesSettings: @MainActor () -> IbudoConfig.Files = {
+    IbudoConfig.Files()
+  }
   /// A forwarded workspace's tree lists the owner's disk, not this Mac's.
   /// The target the owner resolved for the link row an open is validating: its file and folder.
   @ObservationIgnored var serverActionLinkTarget: (path: String, root: String)?
@@ -328,13 +333,16 @@ final class FileTreeRuntimeStore {
     if let model = models[workspaceTabID] {
       return model
     }
+    let settings = filesSettings()
     let model = FileTreeRuntimeModel(
       workspaceID: workspaceID,
       workspaceTabID: workspaceTabID,
       loader: loader,
       traceRecorder: traceRecorder,
       listingFailureObserver: listingFailureObserver,
-      presentationRetention: panelMemory.tab(workspaceTabID)
+      presentationRetention: panelMemory.tab(workspaceTabID),
+      startingFilters: FileTreeFilters(
+        showHiddenDotfiles: settings.showDotfiles, showStaticNoise: settings.showNoise)
     )
     model.remoteLoader = remoteLoader
     models[workspaceTabID] = model

@@ -62,15 +62,19 @@ struct ShortcutRouterSwiftPMTests {
 
   @Test
   func workspaceShortcutCanClaimFromTerminalFocus() throws {
-    let decision = try defaultRouter().route(
-      ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false),
-      context: .terminalFocused
-    )
+    for (shortcut, actionID) in [
+      ("cmd-k", "command_palette.open"), ("cmd-p", "palette.scope.files"),
+    ] {
+      let decision = try defaultRouter().route(
+        ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
+        context: .terminalFocused
+      )
 
-    expectEqual(
-      decision,
-      .dispatch(ActionRequest(id: "command_palette.open"), ActionContextSnapshot())
-    )
+      expectEqual(
+        decision,
+        .dispatch(ActionRequest(id: ActionID(actionID)), ActionContextSnapshot())
+      )
+    }
   }
 
   @Test
@@ -439,7 +443,7 @@ struct ShortcutRouterSwiftPMTests {
   func nativeInputStillAllowsMappedNonNativeOwnedShortcutToDispatch() throws {
     expectEqual(
       try defaultRouter().route(
-        ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false),
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false),
         context: .nativeInputFocused
       ),
       .dispatch(ActionRequest(id: "command_palette.open"), ActionContextSnapshot())
@@ -450,7 +454,7 @@ struct ShortcutRouterSwiftPMTests {
   func nativeInputDoesNotRouteSelectedTerminalPaneShortcut() throws {
     expectEqual(
       try defaultRouter().route(
-        ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false),
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-d"), isTextInput: false),
         context: .nativeInputFocusedWithSelectedTerminalPane
       ),
       .appKitPassthrough

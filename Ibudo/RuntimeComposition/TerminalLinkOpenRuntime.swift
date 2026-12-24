@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import IbudoTerminalRuntime
 import os
 
@@ -218,6 +219,30 @@ extension TerminalLinkOpener {
   }
 }
 
+extension BrowserPaneOpener {
+  /// Opens a clicked web link in a browser pane beside its terminal, when the setting asks for that.
+  /// False leaves the link to the external opener. The pane gets the link as written: each Mac
+  /// rewrites a loopback one only when it loads it.
+  func openTerminalLink(
+    _ text: String, in paneID: PaneContentID, destination: WebLinkDestination?,
+    workspaceStore: WorkspaceStore
+  ) -> Bool {
+    guard destination == .embeddedBrowser, let url = URL(string: text),
+      ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false,
+      let source = TerminalLinkOpener.store(workspaceStore).pane(paneID)
+    else { return false }
+    let onSSHHost = source.kind == .sshTerminal && BrowserURLPolicy.isLoopbackWebURL(url)
+    if let code = start(
+      url: url, profileID: .default, in: source.tabID, from: paneID,
+      sshPaneID: onSSHHost ? paneID : nil)
+    {
+      failed(paneID, code)
+      GestureFailurePresenter.report(code)
+    }
+    return true
+  }
+}
+
 extension IbudoRuntime {
   func makeTerminalLinkOpener() -> TerminalLinkOpener {
     let lookup = TerminalLinkOpener.store(workspaceStore)
@@ -256,7 +281,17 @@ extension IbudoRuntime {
       await opener.open(text, in: pane)
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
-      TerminalLinkOpener.openableLink(text, self?.relayedTerminalLink(text, in: pane) ?? .failed)
+      if let self,
+        browserPaneOpener().openTerminalLink(
+          text, in: pane,
+          destination: (settingsConfiguration?.current ?? configuration)?.config.browser
+            .terminalLinkDestination,
+          workspaceStore: workspaceStore)
+      {
+        return nil
+      }
+      return TerminalLinkOpener.openableLink(
+        text, self?.relayedTerminalLink(text, in: pane) ?? .failed)
     }
   }
 
@@ -321,7 +356,15 @@ extension ForwardedWorkspaceGraph {
       await opener.open(text, in: pane)
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
-      TerminalLinkOpener.openableLink(text, self?.relayedTerminalLink(text, in: pane) ?? .failed)
+      if let self,
+        browserPaneOpener().openTerminalLink(
+          text, in: pane, destination: browserSettings.terminalLinkDestination,
+          workspaceStore: workspaceStore)
+      {
+        return nil
+      }
+      return TerminalLinkOpener.openableLink(
+        text, self?.relayedTerminalLink(text, in: pane) ?? .failed)
     }
   }
 

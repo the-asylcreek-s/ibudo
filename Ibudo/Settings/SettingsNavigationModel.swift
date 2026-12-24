@@ -3,7 +3,7 @@ import Observation
 
 @MainActor @Observable
 final class SettingsNavigationModel {
-  static let filesCategory = "Files & Diagnostics"
+  static let filesCategory = "Config & Diagnostics"
   static let serversCategory = "Servers"
   static let categories = ConfigurationSettingCategory.allCases.map(\.rawValue)
     + [serversCategory, filesCategory]
