@@ -770,48 +770,38 @@ final class BonsplitTests: XCTestCase {
         XCTAssertEqual(segments.right, 0, accuracy: 0.0001)
     }
 
-    func testSoloPaneBlendsOnlyForOnePaneHoldingOneTab() throws {
-        var appearance = BonsplitConfiguration.Appearance(soloPaneBlendsWithContent: true)
-        appearance.tabStyle = .grouped
-        let pane = PaneState(tabs: [TabItem(title: "one")])
-        func blends(_ root: SplitNode) -> Bool {
-            TabBarStyling.blendsWithContent(appearance: appearance, rootNode: root)
-        }
+    func testOnlyStackedPanesAreMarkedAsStacked() {
+        let top = PaneState(tabs: [TabItem(title: "top")])
+        let bottom = PaneState(tabs: [TabItem(title: "bottom")])
+        let right = PaneState(tabs: [TabItem(title: "right"), TabItem(title: "second")])
+        let stack = SplitNode.split(
+            SplitState(orientation: .vertical, first: .pane(top), second: .pane(bottom)))
+        let root = SplitNode.split(
+            SplitState(orientation: .horizontal, first: stack, second: .pane(right)))
 
-        XCTAssertTrue(blends(.pane(pane)))
-
-        pane.tabs.append(TabItem(title: "two"))
-        XCTAssertFalse(blends(.pane(pane)), "a second tab restores the bar")
-
-        pane.tabs.removeLast()
-        appearance.tabStyle = .classic
-        XCTAssertFalse(blends(.pane(pane)), "classic bars never blend")
-
-        appearance.tabStyle = .grouped
-        appearance.soloPaneBlendsWithContent = false
-        XCTAssertFalse(blends(.pane(pane)), "the flag gates the blend")
+        XCTAssertTrue(TabBarStyling.isStacked(top.id, in: root))
+        XCTAssertTrue(TabBarStyling.isStacked(bottom.id, in: root))
+        XCTAssertFalse(TabBarStyling.isStacked(right.id, in: root), "full height beside a stack")
+        XCTAssertFalse(TabBarStyling.isStacked(right.id, in: .pane(right)))
     }
 
     @MainActor
-    func testSoloPaneBlendFollowsSplitsAndClosedPanes() throws {
-        var config = BonsplitConfiguration()
-        config.appearance.soloPaneBlendsWithContent = true
-        config.appearance.tabStyle = .grouped
-        let controller = BonsplitController(configuration: config)
-        func blends() -> Bool {
-            TabBarStyling.blendsWithContent(
-                appearance: controller.configuration.appearance,
-                rootNode: controller.internalController.rootNode)
-        }
-        let paneId = try XCTUnwrap(controller.focusedPaneId)
-        XCTAssertEqual(controller.internalController.rootNode.allPanes.first?.tabs.count, 1)
-        XCTAssertTrue(blends())
+    func testOnlySplitsWithoutFocusAreUnfocused() {
+        let left = PaneState(tabs: [TabItem(title: "left")])
+        let right = PaneState(tabs: [TabItem(title: "right")])
+        let controller = SplitViewController(
+            rootNode: .split(
+                SplitState(orientation: .horizontal, first: .pane(left), second: .pane(right))))
+        controller.focusPane(left.id)
+        XCTAssertFalse(controller.isUnfocusedSplit(left.id))
+        XCTAssertTrue(controller.isUnfocusedSplit(right.id))
 
-        let secondPane = try XCTUnwrap(controller.splitPane(paneId, orientation: .horizontal))
-        XCTAssertFalse(blends())
+        controller.keyboardFocusedPaneId = nil
+        XCTAssertFalse(controller.isUnfocusedSplit(left.id), "the keyboard is in a sidebar")
 
-        XCTAssertTrue(controller.closePane(secondPane))
-        XCTAssertTrue(blends())
+        controller.togglePaneZoom(left.id)
+        controller.focusPane(right.id)
+        XCTAssertFalse(controller.isUnfocusedSplit(left.id), "focus moved behind the zoomed pane")
     }
 
     func testGroupedTabsPartToShowWhereAReorderedTabWouldLand() {

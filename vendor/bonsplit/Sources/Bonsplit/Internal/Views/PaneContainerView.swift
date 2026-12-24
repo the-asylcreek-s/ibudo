@@ -158,11 +158,17 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
   var showSplitButtons: Bool = true
   var contentViewLifecycle: ContentViewLifecycle = .recreateOnSwitch
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var activeDropZone: DropZone?
   @State private var dropLifecycle: PaneDropLifecycle = .idle
 
   private var isFocused: Bool {
     controller.keyboardFocusedPaneId == pane.id
+  }
+
+  /// A tab drag lifts the dimming to keep drop targets clear.
+  private var isDimmed: Bool {
+    controller.isUnfocusedSplit(pane.id) && !isTabDragActive
   }
 
   private var isTabDragActive: Bool {
@@ -190,6 +196,8 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
       contentAreaWithDropZones
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .opacity(isDimmed ? 1 - bonsplitController.configuration.appearance.unfocusedPaneDimming : 1)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isDimmed)
     // Clear drop state when drag ends elsewhere (cancelled, dropped in another pane, etc.)
     .onChange(of: controller.draggingTab) { _, newValue in
       #if DEBUG

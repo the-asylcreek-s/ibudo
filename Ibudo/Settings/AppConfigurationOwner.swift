@@ -298,7 +298,9 @@ final class AppConfigurationOwner {
       floating: current.config.appearance.bottomBar == .floating,
       pinnedSidebar: current.config.appearance.bottomBarPinnedSidebar,
       fadedOpacity: current.config.appearance.bottomBarFadedOpacity)
-    PaneTabsPreference.shared.apply(glass: current.config.appearance.paneTabs == .glass)
+    PaneTabsPreference.shared.apply(
+      glass: current.config.appearance.paneTabs == .glass,
+      unfocusedDimming: current.config.appearance.unfocusedSplitDimming)
   }
 
   /// Ghostty is re-read only at launch, on a forced reload, or when `ghostty.*` changed.

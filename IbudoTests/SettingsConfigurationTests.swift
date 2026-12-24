@@ -102,6 +102,15 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(owner.current.config.appearance.bottomBarFadedOpacity, 0.4)
   }
 
+  func testUnfocusedSplitDimmingSaveAppliesLive() async throws {
+    let preference = PaneTabsPreference.shared
+    let original = (preference.isGlass, preference.unfocusedDimming)
+    defer { preference.apply(glass: original.0, unfocusedDimming: original.1) }
+
+    try await assertAsync(true, await owner.save(.unfocusedSplitDimming, value: "0.3", expected: try owner.source()))
+    XCTAssertEqual(preference.unfocusedDimming, 0.3)
+  }
+
   func testNewItemPositionsApplyLiveWithoutReloadingTerminals() async throws {
     var terminalReloads = 0
     var reloadedPane: NewItemPosition?

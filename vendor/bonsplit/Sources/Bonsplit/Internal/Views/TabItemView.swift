@@ -58,14 +58,15 @@ struct TabItemView: View {
   /// The grouped style's equal share of the row; nil sizes the tab to its title.
   var width: CGFloat? = nil
   var isPaneFocused = true
-  /// The grouped bar's only tab: drawn without a pill, sized to its title.
-  var isFlush = false
+  /// Set for the grouped bar's only tab, which has no pill and sizes to its title up to this width.
+  var flushMaxWidth: CGFloat? = nil
   /// Shared by the tabs of one bar so the selection indicator slides between them.
   var selectionNamespace: Namespace.ID? = nil
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var isGrouped: Bool { appearance.tabStyle == .grouped }
+  private var isFlush: Bool { flushMaxWidth != nil }
 
   @State private var isBadgePopoverPresented = false
   @State private var badgeHoverExit: Task<Void, Never>?
@@ -199,12 +200,16 @@ struct TabItemView: View {
               statusDot(tone)
             }
             Text(badge)
-              .font(appearance.tabFont(size: appearance.tabTitleFontSize, weight: .semibold))
+              .font(
+                appearance.tabFont(
+                  size: appearance.tabTitleFontSize * TabBarMetrics.badgeFontRatio,
+                  weight: .semibold)
+              )
               .lineLimit(1)
               .foregroundStyle(TabBarColors.accent(for: appearance))
           }
-          .padding(.leading, appearance.scaled(tab.leadingBadgeTone == nil ? 5 : 2))
-          .padding(.trailing, appearance.scaled(5))
+          .padding(.leading, appearance.scaled(tab.leadingBadgeTone == nil ? 4 : 2))
+          .padding(.trailing, appearance.scaled(4))
           .padding(.vertical, appearance.scaled(2))
           .background(
             TabBarColors.activeText(for: appearance).opacity(0.08),
@@ -248,9 +253,14 @@ struct TabItemView: View {
       Spacer(minLength: 0)
       if !isGrouped { trailingAccessory }
     }
-    .padding(.horizontal, appearance.scaled(TabBarMetrics.tabHorizontalPadding))
+    .padding(
+      .horizontal,
+      appearance.scaled(
+        isGrouped
+          ? TabBarMetrics.groupedTabHorizontalPadding : TabBarMetrics.tabHorizontalPadding)
+    )
     .modifier(
-      TabItemFrame(appearance: appearance, width: width, isSelected: isSelected, isFlush: isFlush)
+      TabItemFrame(appearance: appearance, width: width, isSelected: isSelected, flushMaxWidth: flushMaxWidth)
     )
     .background(
       tabBackground.saturation(saturation)
@@ -306,9 +316,9 @@ struct TabItemView: View {
   }
 
   private func glyphSize(for iconName: String) -> CGFloat {
-    // `terminal.fill` reads visually heavier than most symbols at the same point size.
-    // Hardcode sizes to avoid cross-glyph layout shifts.
-    if iconName == "terminal.fill" || iconName == "terminal" || iconName == "globe" {
+    // These read heavier or wider than most symbols at the same point size; at full size
+    // `desktopcomputer` spills out of its slot. Hardcode sizes to avoid cross-glyph layout shifts.
+    if ["terminal.fill", "terminal", "globe", "desktopcomputer"].contains(iconName) {
       return max(10, TabBarMetrics.iconSize - 2.5)
     }
     return TabBarMetrics.iconSize
@@ -894,16 +904,16 @@ private struct TabItemFrame: ViewModifier {
   let appearance: BonsplitConfiguration.Appearance
   let width: CGFloat?
   let isSelected: Bool
-  let isFlush: Bool
+  let flushMaxWidth: CGFloat?
 
   func body(content: Content) -> some View {
-    if isFlush {
+    if let flushMaxWidth {
       // Its centring spacers would otherwise share the row with the drag zones beside it.
       let height = appearance.scaled(TabBarMetrics.groupedTabHeight)
       content
         .frame(
           minWidth: appearance.scaled(TabBarMetrics.tabMinWidth),
-          maxWidth: appearance.scaled(TabBarMetrics.tabMaxWidth),
+          maxWidth: max(appearance.scaled(TabBarMetrics.tabMinWidth), flushMaxWidth),
           minHeight: height,
           maxHeight: height
         )
@@ -932,7 +942,7 @@ private struct TabBadgeFrame: ViewModifier {
 
   func body(content: Content) -> some View {
     if appearance.tabStyle == .grouped {
-      WidthCap(maxWidth: appearance.scaled(96)) { content }
+      WidthCap(maxWidth: appearance.scaled(TabBarMetrics.groupedBadgeMaxWidth)) { content }
         .frame(minWidth: appearance.scaled(TabBarMetrics.groupedBadgeMinWidth), alignment: .leading)
     } else {
       content

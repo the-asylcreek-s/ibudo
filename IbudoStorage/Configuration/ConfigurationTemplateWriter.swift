@@ -117,6 +117,7 @@ public struct ConfigurationTemplateWriter {
     background_glass = \(tomlString(config.appearance.backgroundGlass.rawValue))
     bottom_bar = \(tomlString(config.appearance.bottomBar.rawValue))
     pane_tabs = \(tomlString(config.appearance.paneTabs.rawValue))
+    unfocused_split_dimming = \(number(config.appearance.unfocusedSplitDimming))
     bottom_bar_pinned_sidebar = \(tomlString(config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone))
     bottom_bar_faded_opacity = \(number(config.appearance.bottomBarFadedOpacity))
 

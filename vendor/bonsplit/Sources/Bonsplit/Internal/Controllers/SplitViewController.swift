@@ -93,6 +93,12 @@ final class SplitViewController {
         return rootNode.findPane(focusedPaneId)
     }
 
+    /// Follows the last focused pane, so moving the keyboard to a sidebar leaves one split focused.
+    /// Focus can move behind a zoomed pane; the zoomed pane is then the only one on screen.
+    func isUnfocusedSplit(_ paneId: PaneID) -> Bool {
+        zoomedPaneId == nil && rootNode.allPaneIds.count > 1 && focusedPaneId != paneId
+    }
+
     var zoomedNode: SplitNode? {
         guard let zoomedPaneId else { return nil }
         return rootNode.findNode(containing: zoomedPaneId)

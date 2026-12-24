@@ -190,6 +190,9 @@ extension BonsplitConfiguration {
     /// Optional font family name for tab titles and tab chrome text. Nil means the system font.
     public var tabTitleFontName: String?
 
+    /// Optional face name of the tab title font's family, like "Italic".
+    public var tabTitleFontStyle: String?
+
     /// Multiplies the tab bar's fixed sizes (icon glyphs and slots, tab and bar height, tab widths,
     /// padding), so the chrome follows a larger tab title font. 1 keeps the designed sizes.
     public var iconScale: CGFloat = 1
@@ -243,9 +246,12 @@ extension BonsplitConfiguration {
     public var chromeColors: ChromeColors
     public var usesSharedBackdrop: Bool
 
-    /// Draws a grouped (glass) tab bar flush with its content while the layout is a single pane
-    /// holding a single tab: no pill, and the tab is centred in the row. Classic bars ignore it.
+    /// Draws a grouped (glass) pane's only tab without a pill, centred in the row. Classic bars
+    /// ignore it.
     public var soloPaneBlendsWithContent: Bool
+
+    /// How much the panes without focus fade while the layout is split: 0 is off, 1 hides them.
+    public var unfocusedPaneDimming: Double = 0
 
     // MARK: - Presets
 
@@ -330,11 +336,29 @@ extension BonsplitConfiguration {
 
     /// The configured family, or nil when none is set or it is not installed.
     private func namedTabNSFont(size: CGFloat, weight: NSFont.Weight) -> NSFont? {
-      guard let fontName = tabTitleFontName else { return nil }
+      guard let fontName = tabTitleFontName else {
+        return tabTitleFontStyle == nil
+          ? nil
+          : styled(.systemFont(ofSize: size, weight: weight), family: ".AppleSystemUIFont", weight: weight)
+      }
       return NSFont(
         descriptor: NSFontDescriptor(fontAttributes: [
           .family: fontName, .traits: [NSFontDescriptor.TraitKey.weight: weight],
-        ]), size: size)
+        ]), size: size
+      ).map { styled($0, family: fontName, weight: weight) }
+    }
+
+    /// The chosen face replaces regular text. Heavier text keeps its weight and only follows the
+    /// face's italic.
+    private func styled(_ plain: NSFont, family: String, weight: NSFont.Weight) -> NSFont {
+      guard let tabTitleFontStyle,
+        let face = NSFont(
+          descriptor: NSFontDescriptor(fontAttributes: [.family: family, .face: tabTitleFontStyle]),
+          size: plain.pointSize)
+      else { return plain }
+      if weight == .regular { return face }
+      return face.fontDescriptor.symbolicTraits.contains(.italic)
+        ? NSFontManager.shared.convert(plain, toHaveTrait: .italicFontMask) : plain
     }
 
     private static func nsWeight(_ weight: Font.Weight) -> NSFont.Weight {
