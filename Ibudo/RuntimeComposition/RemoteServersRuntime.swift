@@ -100,6 +100,8 @@ final class RemoteServersRuntime {
         guard self.canRoute(request.id, on: graph) else { return .unavailable(offline) }
         let result = try await graph.dispatchAsync(
           request, context: context, confirmation: confirmation)
+        // A finished action keeps its own result even if the link dropped since.
+        guard case .requiresConfirmation = result else { return result }
         return self.canRoute(request.id, on: graph) ? result : .unavailable(offline)
       },
       availability: {
@@ -489,11 +491,11 @@ final class RemoteServersRuntime {
           throw error
         }
       }
-      guard isCurrent(graph) else { break }
       switch result {
       case .succeeded:
         return
       case .requiresConfirmation(let prompt):
+        guard isCurrent(graph) else { continue }
         guard confirm(prompt) else { return }
         confirmation = .confirmed(prompt.id)
       case .unavailable(let reason):
@@ -503,7 +505,7 @@ final class RemoteServersRuntime {
         await reportFailure(failure.message)
         return
       case nil:
-        await reportFailure("The close could not be confirmed. Try again.")
+        await reportFailure("The delete was not confirmed. Check the workspace before you try again.")
         return
       }
     }

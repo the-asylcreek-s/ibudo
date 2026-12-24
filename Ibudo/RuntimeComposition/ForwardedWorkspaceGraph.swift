@@ -49,6 +49,8 @@ final class ForwardedWorkspaceGraph {
   var githubDidChange: @MainActor () -> Void = {}
   var composerDidChange: @MainActor () -> Void = {}
   var notifyComposerFailure: @MainActor (String) -> Void = ComposerActionHandlers.presentSendFailure
+  var notifyCommentRemovalFailure: @MainActor (String) -> Void =
+    ComposerActionHandlers.presentCommentRemovalFailure
   var composerFocus: (tabID: WorkspaceTabID, paneID: PaneContentID)?
   private let composerRemovalQueue: ComposerCommentRemovalQueue?
   /// Where copy actions and terminal paste read and write; tests pass a private board.
@@ -60,7 +62,7 @@ final class ForwardedWorkspaceGraph {
         didChange: { [weak self] in
         self?.refreshProjection()
         self?.composerDidChange()
-      }, report: { [weak self] message in self?.notifyComposerFailure(message) }) : nil
+      }, report: { [weak self] message in self?.notifyCommentRemovalFailure(message) }) : nil
   lazy var panels = ForwardedWorkspacePanels(graph: self)
   lazy var files = ForwardedFilesRuntime(graph: self)
   var toolsDidChange: @MainActor () -> Void = {}

@@ -86,7 +86,13 @@ extension TitleOrderCommand {
         guard let send = sender() else { return unavailable(code: "session_unavailable") }
         do { try await send(command) } catch {
           let code = TerminalLinkOpener.reason(error)
-          return unavailable(code: code, reason: "The server refused the change: \(code).")
+          switch error {
+          case ServerServiceError.remote, ServerServiceError.remoteWithPhase:
+            return unavailable(code: code, reason: "The server refused the change: \(code).")
+          default:
+            return unavailable(
+              code: code, reason: "The server did not confirm the change: \(code). It may still apply.")
+          }
         }
         sent?()
         return .succeeded(ActionDispatchReceipt(actionID: request.id))

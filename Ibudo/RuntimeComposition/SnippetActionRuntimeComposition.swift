@@ -137,12 +137,11 @@ extension CommandRoutingLaunchBootstrap {
     from result: TerminalPasteDeliveryResult
   ) -> SnippetPasteResult {
     switch result {
-    case .delivered:
+    case .delivered, .deliveredWithPasteboardRestoreFailure:
       return .succeeded
     case .unavailable(_, let reason, let code):
       return .unavailable(ActionUnavailable(reason: reason, diagnosticCode: code))
-    case .failed(_, let message, let code),
-      .deliveredWithPasteboardRestoreFailure(_, let message, let code):
+    case .failed(_, let message, let code):
       return .failed(
         ActionDispatchFailure(
           message: message,

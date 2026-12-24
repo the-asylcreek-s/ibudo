@@ -325,7 +325,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
       PortScanTarget.lastUsed(in: store, registry: runtime.terminalRuntimeRegistry))
     let url = try XCTUnwrap(URL(string: "http://127.0.0.1:3000"))
     var reported: [String] = []
-    let presenter = GestureFailurePresenter { reported.append($0) }
+    let presenter = GestureFailurePresenter { _, message in reported.append(message) }
 
     try GestureFailurePresenter.$override.withValue(presenter) {
       try Self.setConnection(.disconnected, of: sshPane, in: store)
@@ -702,7 +702,7 @@ final class SSHLoopbackRelayTests: XCTestCase {
     let listed = try XCTUnwrap(
       PortScanTarget.lastUsed(in: store, registry: graph.terminalRuntimeRegistry))
     try Self.setConnection(.disconnected, of: "pane-ssh", in: store)
-    GestureFailurePresenter.$override.withValue(GestureFailurePresenter { _ in }) {
+    GestureFailurePresenter.$override.withValue(GestureFailurePresenter { _, _ in }) {
       XCTAssertEqual(graph.relayedPortURL(url, target: listed), .failed)
     }
     // Nothing listens on the port, so another relay can still take it.

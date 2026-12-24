@@ -105,7 +105,7 @@ func TestTypedGitHubUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
 	if code != "" {
 		t.Fatal(code)
 	}
-	if ok, refusal := checkout.Close(ctx, 12); !ok || refusal != "" || calls != 2 {
+	if ok, refusal := checkout.Close(ctx, 12); !ok || refusal.Code != "" || calls != 2 {
 		t.Fatalf("close: ok=%t refusal=%q calls=%d", ok, refusal, calls)
 	}
 }

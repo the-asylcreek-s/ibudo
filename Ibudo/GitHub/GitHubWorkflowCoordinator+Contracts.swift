@@ -267,14 +267,27 @@ extension GitHubWorkflowCoordinator {
     let dispatchResult: GitActionResult
     let outcome: GitHubMutationOutcome
     let diagnosticCode: String?
+    /// The full reason for Activity, when the dialog shows a shortened one.
+    let activityMessage: String?
 
     init(
       dispatchResult: GitActionResult, outcome: GitHubMutationOutcome,
-      diagnosticCode: String? = nil
+      diagnosticCode: String? = nil, activityMessage: String? = nil
     ) {
       self.dispatchResult = dispatchResult
       self.outcome = outcome
       self.diagnosticCode = diagnosticCode
+      self.activityMessage = activityMessage
+    }
+
+    /// GitHub refused the request, so nothing was applied.
+    static func refused(_ subject: String, reason: String, diagnosticCode: String) -> Self {
+      let reason = SensitiveDataRedaction().sanitizeNotificationText(reason)
+      return .init(
+        dispatchResult: .unavailable(
+          ActionUnavailable(reason: "\(subject): \(reason.prefix(200))", diagnosticCode: diagnosticCode)),
+        outcome: .notApplied, diagnosticCode: diagnosticCode,
+        activityMessage: "\(subject): \(reason)")
     }
   }
 

@@ -26,6 +26,8 @@ public struct GitHubPullRequestMutationResult: Equatable, Sendable {
   public let cleanupSteps: [GitHubMergeCleanupStepResult]
   public let terminationBlocked: Bool
   public let ownerCleanupPending: Bool
+  /// GitHub's own reason for refusing.
+  public let refusal: String?
 
   init(
     outcome: GitHubMutationOutcome? = nil,
@@ -33,7 +35,8 @@ public struct GitHubPullRequestMutationResult: Equatable, Sendable {
     failure: GitHubPullRequestMutationFailure? = nil,
     cleanup: GitHubMergeCleanupProgress? = nil,
     cleanupSteps: [GitHubMergeCleanupStepResult] = [],
-    terminationBlocked: Bool = false, ownerCleanupPending: Bool = false
+    terminationBlocked: Bool = false, ownerCleanupPending: Bool = false,
+    refusal: String? = nil
   ) {
     self.outcome = outcome
     self.appliedKind = appliedKind
@@ -42,6 +45,7 @@ public struct GitHubPullRequestMutationResult: Equatable, Sendable {
     self.cleanupSteps = cleanupSteps
     self.terminationBlocked = terminationBlocked
     self.ownerCleanupPending = ownerCleanupPending
+    self.refusal = refusal
   }
 }
 
@@ -385,7 +389,7 @@ public actor GitHubPullRequestMutationService {
       outcome: outcome,
       appliedKind: outcome == .applied
         ? (receipt.result?.outcome == .queued ? .scheduled : .immediate) : nil,
-      cleanup: report?.progress, cleanupSteps: report?.steps ?? [])
+      cleanup: report?.progress, cleanupSteps: report?.steps ?? [], refusal: receipt.gitHubRefusal)
   }
 
   private func closeFactsMatch(_ presentation: GitHubPullRequestPresentationIdentity) async -> Bool {

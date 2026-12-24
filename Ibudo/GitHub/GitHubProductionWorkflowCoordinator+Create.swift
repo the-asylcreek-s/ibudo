@@ -501,6 +501,13 @@ extension GitHubProductionWorkflowCoordinator {
     {
       return .init(dispatchResult: .succeeded, outcome: classified)
     }
+    if case .ownerRefused(let reason) = failure, classified == .notApplied {
+      return .refused(
+        pushSucceeded
+          ? "The branch was pushed, but GitHub refused the pull request"
+          : "GitHub refused the pull request",
+        reason: reason, diagnosticCode: "github_create_rejected")
+    }
     if case .rejected(let message) = failure, classified == .notApplied {
       let reason = pushSucceeded ? "The branch was pushed. \(message)" : message
       return .init(
@@ -517,13 +524,12 @@ extension GitHubProductionWorkflowCoordinator {
           diagnosticCode: "github_create_metadata_incomplete")),
         outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
     }
-    if case .metadataUpdateFailed(let message) = failure, classified == .applied {
+    if case .metadataUpdateFailed = failure, classified == .applied {
       return .init(
         dispatchResult: .unavailable(
           ActionUnavailable(
             reason:
-              ["The pull request was created, but GitHub did not apply all metadata.", message]
-                .filter { !$0.isEmpty }.joined(separator: " "),
+              "The pull request was created, but some of its details could not be confirmed. Check it on GitHub.",
             diagnosticCode: "github_create_metadata_incomplete")),
         outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
     }

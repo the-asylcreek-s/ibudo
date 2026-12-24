@@ -141,13 +141,14 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   }
 
   public func notifyComposerFailure(
+    title: String = "Send Composer failed",
     message: String,
     fallback: (@MainActor (String) -> Void)? = nil
   ) async {
     preparePermission(eventID: nil, record: { _, _ in })
     _ = await permission?.value
     await notifyActionFailure(
-      title: "Send Composer failed", category: "composer-send-failure",
+      title: title, category: "composer-send-failure",
       message: message, fallback: fallback)
   }
 
@@ -180,9 +181,9 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       isStillShown: isStillShown)
   }
 
-  public func notifyGestureFailure(message: String) async {
+  public func notifyGestureFailure(title: String, message: String) async {
     await notifyWorkspaceActionFailure(
-      title: "Action failed", category: "gesture-action-failure", message: message,
+      title: title, category: "gesture-action-failure", message: message,
       isStillShown: { true })
   }
 

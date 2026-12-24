@@ -155,6 +155,13 @@ public struct ServerGitHubMutationStatus: Decodable, Sendable {
   public let cleanupCompleted: UInt8
   public let result: Result?
 
+  /// GitHub's own reason, only when GitHub refused the request.
+  var gitHubRefusal: String? {
+    guard result?.failure == "github_rejected", let message = result?.message, !message.isEmpty
+    else { return nil }
+    return message
+  }
+
   func validating(_ operationID: String) throws -> Self {
     guard self.operationID == operationID else { throw ServerServiceError.requestMismatch }
     return self

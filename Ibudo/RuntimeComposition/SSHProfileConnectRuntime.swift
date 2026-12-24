@@ -49,7 +49,7 @@ struct SSHProfileConnector {
     let pane = PaneContentID(paneID)
     guard
       await layoutChanges.wait(timeout: paneWait, until: { isPresent(pane, target.tabID) })
-    else { return Self.unavailable("SSH pane is unavailable.", code: "pane_not_arrived") }
+    else { return Self.unavailable("The SSH pane has not appeared yet. It may still arrive.", code: "pane_not_arrived") }
     if mayFocus() { focus(pane, target.tabID, context.focusedWindowID) }
     return .succeeded(
       ActionDispatchReceipt(actionID: Self.actionID, details: ["pane_id": .string(paneID)]))
@@ -62,7 +62,7 @@ struct SSHProfileConnector {
       return unavailable("The SSH connection was refused.", code: code)
     default:
       let code = TerminalLinkOpener.reason(error)
-      let message = "The SSH connection could not be started."
+      let message = "The server did not confirm the connection. Check for a new pane before you retry."
       return .failed(
         ActionDispatchFailure(
           message: message,

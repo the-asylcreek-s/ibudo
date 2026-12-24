@@ -103,8 +103,8 @@ func (w *githubMutationWorker) advance(ctx context.Context, phase Phase, complet
 
 func (w *githubMutationWorker) finish(ctx context.Context, result githubMutationResult) {
 	if result.MetadataIncomplete {
-		result.Message = "The pull request was created, but some metadata could not be applied."
-	} else if w.record.Published && result.Outcome == "not_applied" {
+		result.Message = "The pull request was created, but some of its details could not be confirmed. Check it on GitHub."
+	} else if w.record.Published && result.Outcome == "not_applied" && result.Failure != "github_rejected" {
 		result.Message = "The branch was pushed, but the pull request was not created."
 	}
 	// Once the result is known, a spent worker deadline must not strand it.
@@ -117,6 +117,10 @@ func (w *githubMutationWorker) finish(ctx context.Context, result githubMutation
 
 func (w *githubMutationWorker) refuse(ctx context.Context, code string) {
 	w.finish(ctx, githubMutationResult{Outcome: "not_applied", Failure: code})
+}
+
+func (w *githubMutationWorker) refuseMutation(ctx context.Context, refusal gitrepository.GitHubMutationRefusal) {
+	w.finish(ctx, githubMutationResult{Outcome: "not_applied", Failure: refusal.Code, Message: refusal.Message})
 }
 
 func (s *Service) applyGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, record githubMutationRecord, input Input) {
@@ -195,8 +199,8 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *Clo
 	if w.record.Kind == "close" {
 		ok, refusal := w.checkout.Close(ctx, pr.Number)
 		switch {
-		case refusal != "":
-			w.refuse(ctx, refusal)
+		case refusal.Code != "":
+			w.refuseMutation(ctx, refusal)
 		case !ok:
 			w.reconcile(ctx)
 		default:
@@ -205,8 +209,8 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *Clo
 		return
 	}
 	confirmation, refusal := w.checkout.Merge(ctx, pr.ID, pr.HeadRefOid, i.MergeMethod, i.MergeMode == "deferred")
-	if refusal != "" {
-		w.refuse(ctx, refusal)
+	if refusal.Code != "" {
+		w.refuseMutation(ctx, refusal)
 		return
 	}
 	if confirmation.ID == "" || i.MergeMode == "deferred" {
@@ -401,8 +405,8 @@ func (w *githubMutationWorker) create(ctx context.Context, input CreateInput) {
 	}
 	number, refusal := c.Create(ctx, shortGitHubRef(i.BaseRef), shortGitHubRef(i.Head.FullRef),
 		i.HeadRepository, input.Title, input.Body, input.Draft)
-	if refusal != "" {
-		w.refuse(ctx, refusal)
+	if refusal.Code != "" {
+		w.refuseMutation(ctx, refusal)
 		return
 	}
 	if number <= 0 || number > math.MaxInt32 {

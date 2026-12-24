@@ -189,7 +189,7 @@ final class PaneCreationTests: XCTestCase {
 
     var messages: [String] = []
     try await GestureFailurePresenter.$override.withValue(
-      GestureFailurePresenter { messages.append($0) }
+      GestureFailurePresenter { _, message in messages.append(message) }
     ) {
       _ = device.dispatcher.dispatch(request, context: ActionContextSnapshot())
       try await eventually { !messages.isEmpty }

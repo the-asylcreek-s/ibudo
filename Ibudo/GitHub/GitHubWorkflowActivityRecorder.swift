@@ -25,7 +25,7 @@ struct GitHubWorkflowActivityRecorder {
 
   func finish(
     operationID: String, actionID: ActionID, outcome: GitHubMutationOutcome,
-    diagnosticCode: String? = nil
+    diagnosticCode: String? = nil, message: String? = nil
   ) {
     let presentation = Self.presentation(for: outcome)
     try? store?.submitReclassification(
@@ -35,7 +35,7 @@ struct GitHubWorkflowActivityRecorder {
         summary: "\(Self.actionName(actionID)): \(presentation.summary)", diagnosticCode: diagnosticCode,
         metadata: [
           "operation_id": .string(operationID), "result": .string(outcome.rawValue),
-        ]
+        ], message: message
       ), keepingDisplayName: true)
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "action.id": .string(actionID.rawValue), "operation.id": .string(operationID),
@@ -94,10 +94,10 @@ extension GitHubWorkflowCoordinator {
 
   func finishActivity(
     operationID: String, actionID: ActionID, outcome: GitHubMutationOutcome,
-    diagnosticCode: String? = nil
+    diagnosticCode: String? = nil, message: String? = nil
   ) {
     activityRecorder.finish(
       operationID: operationID, actionID: actionID, outcome: outcome,
-      diagnosticCode: diagnosticCode)
+      diagnosticCode: diagnosticCode, message: message)
   }
 }

@@ -240,7 +240,7 @@ struct GitHubCreateServiceSwiftPMTests {
     #expect(
       result.failure
         == .metadataUpdateFailed(
-          "The pull request was created, but some metadata could not be applied."))
+          "The pull request was created, but some of its details could not be confirmed. Check it on GitHub."))
     #expect(result.formDisposition == .clear)
   }
 
