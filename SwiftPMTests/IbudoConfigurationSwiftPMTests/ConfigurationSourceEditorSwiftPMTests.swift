@@ -317,7 +317,7 @@ struct ConfigurationSourceEditorSwiftPMTests {
 
   @Test(arguments: ["\"z\"", nil])
   func aCommentInsideAnArrayRefusesItsEdit(replacement: String?) {
-    #expect(throws: ConfigurationSourceEditError.ambiguousAssignment) {
+    #expect(throws: ConfigurationSourceEditError.commentInArray) {
       try ConfigurationSourceMutation.replace(
         settingKey: "files.noise", replacement: replacement,
         source: "files.noise = [\n  \"a\", # why\n]\n")

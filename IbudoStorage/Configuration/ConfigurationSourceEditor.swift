@@ -25,6 +25,7 @@ public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
   case invalidValue
   case invalidValueMessage(String)
   case ambiguousAssignment
+  case commentInArray
   case revisionChanged
   case removalNotSupported
   case notWritable(URL)
@@ -37,6 +38,7 @@ public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
     case .invalidValue: "The value is invalid for this setting."
     case .invalidValueMessage(let message): message
     case .ambiguousAssignment: "The assignment is ambiguous or duplicated. Edit it with Open Config."
+    case .commentInArray: "Saving would drop a comment inside this list. Edit it with Open Config."
     case .revisionChanged: "The source changed since this edit began. Reload and retry your edit."
     case .removalNotSupported: "Only terminal overrides can be removed with this control."
     case .notWritable(let target):

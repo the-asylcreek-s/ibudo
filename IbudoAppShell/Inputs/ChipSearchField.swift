@@ -284,8 +284,8 @@ public struct ChipFlowLayout: Layout {
     subviews: Subviews,
     cache: inout ()
   ) -> CGSize {
-    let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
     let availableWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+    let sizes = sizes(of: subviews, availableWidth: availableWidth)
     let result = arrangement(for: sizes, availableWidth: availableWidth)
     return CGSize(width: availableWidth ?? result.width, height: result.height)
   }
@@ -296,13 +296,21 @@ public struct ChipFlowLayout: Layout {
     subviews: Subviews,
     cache: inout ()
   ) {
-    let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    let sizes = sizes(of: subviews, availableWidth: bounds.width)
     let result = arrangement(for: sizes, availableWidth: bounds.width)
     for (index, point) in result.origins.enumerated() {
       subviews[index].place(
         at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
         anchor: .topLeading,
         proposal: ProposedViewSize(sizes[index]))
+    }
+  }
+
+  /// A chip wider than the row gets the row's width, so its title truncates and its x stays in view.
+  private func sizes(of subviews: Subviews, availableWidth: CGFloat?) -> [CGSize] {
+    subviews.map {
+      let size = $0.sizeThatFits(.unspecified)
+      return CGSize(width: min(size.width, availableWidth ?? size.width), height: size.height)
     }
   }
 

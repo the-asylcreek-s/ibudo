@@ -60,7 +60,7 @@ struct SettingsFieldView: View {
     if setting.controlKind == .names {
       SettingsNamesRow(
         setting: setting, names: ConfigurationSetting.names(in: field.text), error: field.error,
-        edit: editNames, resetToDefault: resetNames, retry: reloadAndRetry)
+        edit: editNames, resetToDefault: resetNames, retry: reloadAndRetry, discard: reset)
     } else {
       labeledRow
     }

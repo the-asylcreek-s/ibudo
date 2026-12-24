@@ -55,7 +55,8 @@ enum ConfigurationSourceMutation {
       }
       guard fullKey == settingKey else { continue }
       // A comment between the brackets would be lost with the old value.
-      guard array?.hasComment != true, !value.isEmpty,
+      guard array?.hasComment != true else { throw ConfigurationSourceEditError.commentInArray }
+      guard !value.isEmpty,
         let range = raw.range(of: value, range: raw.index(after: equals)..<raw.endIndex)
       else {
         throw ConfigurationSourceEditError.ambiguousAssignment

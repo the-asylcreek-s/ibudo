@@ -21,7 +21,7 @@ final class SettingsNoiseNamesTests: SettingsViewTestCase {
     let footer = "Show dotfiles and Show noise apply"
     let oneLineGap = try frame("Remove a").minY - frame(footer).maxY
 
-    let names = (0..<30).map { "generated-folder-\($0)" }
+    let names = (0..<29).map { "generated-folder-\($0)" } + [String(repeating: "long", count: 60)]
     let text = ConfigurationSetting.namesText(names)
     try await assertAsync(true, await owner.save(.noise, value: text, expected: try owner.source()))
     try await waitUntil {
@@ -71,20 +71,46 @@ final class SettingsNoiseNamesTests: SettingsViewTestCase {
     try await waitUntil { self.owner.current.config.files.noise == ["first", "second"] }
     try type("first", then: returnKey)
     try await waitUntil { field.stringValue.isEmpty }
-    func showsPathMessage() -> Bool {
-      accessibilityElement(named: "Use a name, not a path.", in: page.window) != nil
+    for (name, message) in [
+      ("*.log", "Names match exactly."), ("\u{301}x", "This name can't be saved."),
+      ("a/b", "Use a name, not a path."),
+    ] {
+      func showsMessage() -> Bool { accessibilityElement(named: message, in: page.window) != nil }
+      try type(name, then: returnKey)
+      try await waitUntil { showsMessage() }
+      XCTAssertEqual(field.stringValue, name)
+      XCTAssertEqual(owner.current.config.files.noise, ["first", "second"])
+      try type("", then: (characters: "\u{1b}", code: 53))
+      try await waitUntil { field.stringValue.isEmpty && !showsMessage() }
     }
-    try type("a/b", then: returnKey)
-    try await waitUntil { showsPathMessage() }
-    XCTAssertEqual(field.stringValue, "a/b")
-    XCTAssertEqual(owner.current.config.files.noise, ["first", "second"])
-
-    try type("", then: (characters: "\u{1b}", code: 53))
-    try await waitUntil { field.stringValue.isEmpty && !showsPathMessage() }
     XCTAssertTrue(page.window.isVisible)
     try type("typed", then: (characters: "\t", code: 48))
     try await Task.sleep(for: .milliseconds(20))
     XCTAssertEqual(owner.current.config.files.noise, ["first", "second"])
+  }
+
+  func testDiscardBringsBackTheSavedNamesAfterAFailedRemoval() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    let source = "[files]\nnoise = [\n  \"a\",  # kept for a reason\n  \"b\",\n]\n"
+    let file = root.appendingPathComponent("config.toml")
+    try source.write(to: file, atomically: true, encoding: .utf8)
+    await owner.reloadFiles()
+    XCTAssertEqual(owner.current.config.files.noise, ["a", "b"])
+    let page = try await settingsPage(.filesAndGit)
+    defer { page.window.close() }
+    func showsChip() -> Bool { accessibilityElement(named: "Remove a", in: page.window) != nil }
+    func showsDiscard() -> Bool { accessibilityElement(named: "Discard", in: page.window) != nil }
+    func press(_ name: String) throws {
+      let element = try XCTUnwrap(accessibilityElement(named: name, in: page.window))
+      XCTAssertEqual(element.accessibilityPerformPress?(), true)
+    }
+
+    try press("Remove a")
+    try await waitUntil { showsDiscard() && !showsChip() }
+    try press("Discard")
+    try await waitUntil { showsChip() && !showsDiscard() }
+    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), source)
   }
 
   func testQuickNoiseNameChangesAllSaveAndResetRemovesTheKey() async throws {

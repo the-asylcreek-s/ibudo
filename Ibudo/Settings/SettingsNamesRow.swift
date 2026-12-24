@@ -10,6 +10,7 @@ struct SettingsNamesRow: View {
   let edit: (([String]) -> [String]) -> Void
   let resetToDefault: () -> Void
   let retry: () -> Void
+  let discard: () -> Void
 
   @State private var newName = ""
   @State private var message: String?
@@ -36,7 +37,10 @@ struct SettingsNamesRow: View {
       }
       ChipFlowLayout {
         ForEach(names, id: \.self) { name in
-          RemovableChip(title: name) { edit { $0.filter { $0 != name } } }
+          RemovableChip(title: name) {
+            edit { $0.filter { $0 != name } }
+            adding = true
+          }
             // The flow aligns tops; this centres a chip on the taller text field.
             .padding(.vertical, 2)
         }
@@ -54,8 +58,13 @@ struct SettingsNamesRow: View {
       if let message { errorText(message) }
       if let error {
         errorText(error)
-        Button(action: retry) {
-          Text("Reload and retry").font(IbudoTheme.swiftUIFont(size: 11))
+        HStack(spacing: IbudoTheme.scaled(8)) {
+          Button(action: retry) {
+            Text("Reload and retry").font(IbudoTheme.swiftUIFont(size: 11))
+          }
+          Button(action: discard) {
+            Text("Discard").font(IbudoTheme.swiftUIFont(size: 11))
+          }
         }
       }
     }
@@ -81,9 +90,17 @@ struct SettingsNamesRow: View {
     let name = newName.components(separatedBy: .newlines).joined()
       .trimmingCharacters(in: .whitespaces)
     guard !name.isEmpty else { return }
-    message = setting.validationMessage(ConfigurationSetting.namesText([name]))
+    message = refusal(of: name)
     guard message == nil else { return }
     newName = ""
     if !names.contains(name) { edit { $0 + [name] } }
+  }
+
+  private func refusal(of name: String) -> String? {
+    if name.contains("*") { return "Names match exactly. Wildcards don't work here." }
+    let text = ConfigurationSetting.namesText([name])
+    // A leading combining character merges with the opening quote, and the list can't be read back.
+    guard ConfigurationSetting.names(in: text) == [name] else { return "This name can't be saved." }
+    return setting.validationMessage(text)
   }
 }
