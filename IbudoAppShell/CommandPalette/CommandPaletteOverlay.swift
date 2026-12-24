@@ -301,6 +301,9 @@ public struct CommandPaletteOverlay: View {
     // Faster than `ChromeMotion.quick`: the palette is summoned from the keyboard and typed into at once.
     ZStack { paletteContent }
       .chromeAnimation(.easeOut(duration: 0.1), value: controller.isOpen)
+      // Any animation that starts as the palette closes keeps all of it in the window until it ends,
+      // and one that never ran left the closed palette on screen (IBD-840).
+      .environment(\.chromeAnimates, controller.isOpen)
       .background(CommandPaletteKeyboardHost(controller: controller, hints: hints))
       .onChange(of: controller.isOpen) { hints.reset() }
       .onChange(of: controller.isActionListOpen) { hints.reset() }

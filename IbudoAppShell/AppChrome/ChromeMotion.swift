@@ -32,13 +32,19 @@ public enum ChromeMotion {
   }
 }
 
+extension EnvironmentValues {
+  /// False turns off `chromeAnimation` and `chromeOpacity` animations below this view.
+  @Entry var chromeAnimates = true
+}
+
 private struct ChromeAnimationModifier<Value: Equatable>: ViewModifier {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.chromeAnimates) private var animates
   let animation: Animation
   let value: Value
 
   func body(content: Content) -> some View {
-    content.animation(reduceMotion ? nil : animation, value: value)
+    content.animation(reduceMotion || !animates ? nil : animation, value: value)
       // Bonsplit disables animations across pane content; chrome inside panes opts back in. Only
       // this subtree is affected, and Bonsplit's own disable sits closer to the terminal surfaces,
       // so Metal-backed views still never animate.
@@ -48,10 +54,11 @@ private struct ChromeAnimationModifier<Value: Equatable>: ViewModifier {
 
 private struct ChromeOpacityModifier: ViewModifier {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.chromeAnimates) private var animates
   let opacity: Double
 
   func body(content: Content) -> some View {
-    content.animation(reduceMotion ? nil : ChromeMotion.quick) { $0.opacity(opacity) }
+    content.animation(reduceMotion || !animates ? nil : ChromeMotion.quick) { $0.opacity(opacity) }
       .transaction { $0.disablesAnimations = false }
   }
 }

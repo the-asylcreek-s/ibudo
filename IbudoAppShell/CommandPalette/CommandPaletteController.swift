@@ -347,7 +347,7 @@ public final class CommandPaletteController {
     }
   }
 
-  /// The closed palette's field stays in the window while it animates out. If it kept the
+  /// The closed palette's field stays in the window until the next render. If it kept the
   /// keyboard, a pane focused by the dispatched action would yield to it as a text field the
   /// user moved to (IBD-704), and typing would go into the closed palette.
   private func releaseSearchFieldKeyboard() {
