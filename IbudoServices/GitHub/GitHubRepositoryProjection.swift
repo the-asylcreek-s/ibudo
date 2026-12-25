@@ -82,6 +82,19 @@ public struct GitHubProjection<Value: Sendable>: Sendable {
       value: value, generation: generation, freshness: .stale,
       refreshState: .failedRetainingData, lastError: error, source: source)
   }
+
+  /// Drops the answer of a read in flight and keeps the value.
+  func interrupted() -> Self {
+    Self(
+      value: value, generation: generation + 1, freshness: freshness,
+      refreshState: refreshState == .pending ? .idle : refreshState, lastError: lastError,
+      source: source)
+  }
+
+  /// Keeps the value on screen but lets nothing treat it as read: it needs a new read.
+  func outdated() -> Self {
+    Self(value: value, generation: generation + 1, source: source)
+  }
 }
 
 public struct GitHubRepositoryModel: Sendable {
@@ -94,14 +107,17 @@ public struct GitHubRepositoryModel: Sendable {
   /// When each held head was first seen on a pull request that was already known, or on one that
   /// appeared in a projection that had loaded before.
   public private(set) var headsSeenAt: [GitObjectID: Date] = [:]
+  /// When GitHub first reported each pull request's merge state as unknown. Reading the same
+  /// state again keeps the time, so it cannot keep a pull request unsettled forever.
+  private(set) var mergeStateUnknownSince: [GitHubPullRequestID: Date] = [:]
 
   public var selectedFilter: GitHubPullRequestFilter { selectedList.filter }
 
-  /// How long a freshly pushed head without checks keeps being re-read: GitHub may not have
-  /// registered its check runs yet.
+  /// How long a freshly pushed head without checks, or an unknown merge state, keeps being
+  /// re-read: GitHub may not have registered the check runs or worked out the state yet.
   public static let freshHeadWindow: TimeInterval = 120
 
-  private var heldHeads: [GitHubPullRequestID: Set<GitObjectID>] {
+  var heldHeads: [GitHubPullRequestID: Set<GitObjectID>] {
     var heads: [GitHubPullRequestID: Set<GitObjectID>] = [:]
     let summaries = (current.value.flatMap { $0 }.map { [$0] } ?? [])
       + lists.values.flatMap { $0.value ?? [] }
@@ -125,9 +141,46 @@ public struct GitHubRepositoryModel: Sendable {
     return appeared
   }
 
+  /// The current branch's pull request and the selected list; the list wins where both hold one.
+  var shownPullRequests: [GitHubPullRequestSummary] {
+    let summaries = (current.value.flatMap { $0 }.map { [$0] } ?? [])
+      + (lists[selectedList]?.value ?? [])
+    return Array(summaries.reduce(into: [:]) { $0[$1.id] = $1 }.values)
+  }
+
+  func ofHeldHeads(
+    _ checks: [GitHubPullRequestID: GitHubCheckSummary]
+  ) -> [GitHubPullRequestID: GitHubCheckSummary] {
+    let held = heldHeads
+    return checks.filter { id, value in
+      value.headObjectID.map { held[id]?.contains($0) == true } ?? false
+    }
+  }
+
+  /// The checks of the summary's own head; lists read at different times can hold other heads.
+  public func checks(for summary: GitHubPullRequestSummary) -> GitHubCheckSummary? {
+    checks[summary.id]?.value.flatMap { $0.headObjectID == summary.headObjectID ? $0 : nil }
+  }
+
+  /// The same repository under a new binding: what is held stays, and reads in flight are dropped.
+  /// `nil` for another repository, which must not see any of it.
+  func rebound(to binding: GitHubRepositoryBinding) -> Self? {
+    guard binding.repositoryID == self.binding.repositoryID else { return nil }
+    // A look reads the list and then its checks; cut off in either, the next look reads both.
+    let interruptsChecks = checks.values.contains { $0.refreshState == .pending }
+    return Self(
+      binding: binding, selectedList: selectedList,
+      // Shown until it is read again, but it authorises nothing under the new binding.
+      metadata: GitHubProjection(value: metadata.value, source: .cache(.stale)),
+      current: GitHubProjection(),
+      lists: lists.mapValues { interruptsChecks ? $0.outdated() : $0.interrupted() },
+      checks: checks.mapValues { $0.interrupted() }, headsSeenAt: headsSeenAt,
+      mergeStateUnknownSince: mergeStateUnknownSince)
+  }
+
   /// Notes heads that are new to a pull request, or new with a pull request that appeared after a
-  /// projection's first load (its checks register moments later), and resets the checks of a pull
-  /// request that gained a head so they are never shown against the new commit.
+  /// projection's first load (its checks register moments later), and drops checks whose head no
+  /// projection holds any more so they are never shown against another commit.
   func reconcilingChecks(after previous: GitHubRepositoryModel, now: Date) -> Self {
     let held = heldHeads
     let before = previous.heldHeads
@@ -144,21 +197,33 @@ public struct GitHubRepositoryModel: Sendable {
       guard let heads = held[id] else { continue }
       let headChanged = before[id].map { !heads.subtracting($0).isEmpty } ?? false
       let mismatched = check.value?.headObjectID.map { !heads.contains($0) } ?? false
-      guard headChanged || mismatched else { continue }
-      reconciled.checks[id] = GitHubProjection(generation: check.generation + 1)
+      if mismatched {
+        reconciled.checks[id] = GitHubProjection(generation: check.generation + 1)
+      } else if headChanged, check.refreshState == .failedRetainingData {
+        // The failure was the old head's; the new head still needs its first read.
+        reconciled.checks[id] = check.outdated()
+      }
     }
+    reconciled.mergeStateUnknownSince = reconciled.checks
+      .filter { $0.value.value?.mergeState == .unknown }
+      .reduce(into: [:]) { $0[$1.key] = mergeStateUnknownSince[$1.key] ?? now }
     return reconciled
   }
 
-  /// Open pull requests whose newest head has no checks yet but was pushed moments ago.
-  public func awaitingCheckIDs(now: Date) -> Set<GitHubPullRequestID> {
-    Set(
-      checks.compactMap { id, check in
-        guard let value = check.value, value.overallStatus == .noChecks,
-          let head = value.headObjectID, let seen = headsSeenAt[head],
-          now.timeIntervalSince(seen) < Self.freshHeadWindow
-        else { return nil }
-        return id
-      })
+  /// Shown open pull requests whose checks or merge state can still change by themselves.
+  public func unsettledPullRequestIDs(now: Date) -> Set<GitHubPullRequestID> {
+    func isRecent(_ since: Date?) -> Bool {
+      since.map { now.timeIntervalSince($0) < Self.freshHeadWindow } ?? false
+    }
+    return Set(
+      shownPullRequests.filter { summary in
+        guard summary.state == .open else { return false }
+        guard let value = checks(for: summary) else {
+          return checks[summary.id]?.lastError == nil
+        }
+        return value.hasPending
+          || value.overallStatus == .noChecks && isRecent(headsSeenAt[summary.headObjectID])
+          || isRecent(mergeStateUnknownSince[summary.id])
+      }.map(\.id))
   }
 }

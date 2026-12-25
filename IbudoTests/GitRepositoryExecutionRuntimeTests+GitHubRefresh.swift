@@ -43,18 +43,20 @@ extension GitRepositoryExecutionRuntimeTests {
       current: { _ in nil }, list: { await probe.read($0) }), persistence: persistence)
     await store.bind(binding)
     let beforeClose = await store.projectListCache(binding: binding, query: openQuery)
-    XCTAssertEqual(beforeClose, .fresh)
+    guard case .started = beforeClose else {
+      return XCTFail("A saved list must still be re-read, got \(beforeClose)")
+    }
 
     await store.invalidateMutationProjections(binding: binding, pullRequestID: open.id)
     _ = await store.selectList(allQuery.selection, for: checkout)
-    let cacheDecision = await store.projectListCache(binding: binding, query: allQuery)
+    let allStart = await store.projectListCache(binding: binding, query: allQuery)
     let beforeRefresh = await store.model(for: checkout)
     XCTAssertNil(beforeRefresh?.lists[allQuery.selection]?.value)
-    if case .refresh(let token) = cacheDecision {
+    if case .started(let token) = allStart {
       let accepted = await store.refreshList(binding: binding, query: allQuery, token: token)
       XCTAssertTrue(accepted)
     } else {
-      XCTFail("All must refresh after a close receipt, got \(cacheDecision)")
+      XCTFail("All must refresh after a close receipt, got \(allStart)")
     }
     let afterRefresh = await store.model(for: checkout)
     XCTAssertEqual(afterRefresh?.lists[allQuery.selection]?.value, [closed])
@@ -106,10 +108,10 @@ extension GitRepositoryExecutionRuntimeTests {
       list: { query in query.selection.filter == .all ? await probe.read(query) : [] }),
       persistence: persistence)
     await store.bind(binding)
-    let cachedAll = await store.projectListCache(binding: binding, query: allQuery)
-    let cachedOpen = await store.projectListCache(binding: binding, query: openQuery)
-    XCTAssertEqual(cachedAll, .fresh)
-    XCTAssertEqual(cachedOpen, .fresh)
+    _ = await store.projectListCache(binding: binding, query: allQuery)
+    _ = await store.projectListCache(binding: binding, query: openQuery)
+    let held = await store.model(for: checkout)?.lists[allQuery.selection]?.value
+    XCTAssertEqual(held, [open])
 
     let operations = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
@@ -150,14 +152,15 @@ extension GitRepositoryExecutionRuntimeTests {
     let recoveryCalls = await transport.recoveryCalls
     XCTAssertEqual(recoveryCalls, watcher ? 0 : 1)
 
+    // A watched operation ends without naming its pull request, so its row is only old, not wrong.
+    let beforeReread = await store.model(for: checkout)?.lists[allQuery.selection]?.value
+    XCTAssertEqual(beforeReread, watcher ? [open] : [])
+
     let selection = await workflow.selectPullRequestList(
       targetID: targetID, filter: .all, showsCurrentBranch: false)
     XCTAssertEqual(selection, .succeeded)
     let deadline = ContinuousClock.now + .seconds(2)
-    let immediate = await store.model(for: checkout)?.lists[allQuery.selection]?.value
-    let restoredOpen = immediate?.contains { $0.state == .open } == true
-    XCTAssertFalse(restoredOpen)
-    while !restoredOpen, ContinuousClock.now < deadline {
+    while ContinuousClock.now < deadline {
       let rows = await store.model(for: checkout)?.lists[allQuery.selection]?.value
       if rows == [closed] { break }
       try await Task.sleep(for: .milliseconds(10))

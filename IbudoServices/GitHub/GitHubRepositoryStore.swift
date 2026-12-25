@@ -14,13 +14,6 @@ public struct GitHubRepositoryReadToken: Equatable, Sendable {
   fileprivate let query: Query
 }
 
-public enum GitHubListCacheDecision: Equatable, Sendable {
-  case fresh
-  case inFlight
-  case refresh(GitHubRepositoryReadToken)
-  case rejected
-}
-
 public enum GitHubListRefreshStart: Equatable, Sendable {
   case started(GitHubRepositoryReadToken)
   case inFlight
@@ -58,10 +51,10 @@ public actor GitHubRepositoryStore {
   private var activeAcquisitions: [Int: Int] = [:]
   private var nextBindingEpoch = 0
   private var persistenceTail: Task<Void, Never>?
-  private var cacheExpirations: [GitHubRepositoryID: UUID] = [:]
+  var cacheExpirations: [GitHubRepositoryID: UUID] = [:]
   let readers: GitHubRepositoryReaders?
   let now: @Sendable () -> Date
-  private let persistence: GitHubPersistenceAdapter?
+  let persistence: GitHubPersistenceAdapter?
 
   public init(
     readers: GitHubRepositoryReaders? = nil,
@@ -108,12 +101,14 @@ public actor GitHubRepositoryStore {
   }
 
   public func bind(_ binding: GitHubRepositoryBinding) {
-    if let state = states[binding.localRepositoryID], state.model.binding == binding { return }
+    let held = states[binding.localRepositoryID]?.model
+    if held?.binding == binding { return }
     nextBindingEpoch += 1
     states[binding.localRepositoryID] = State(
-      model: GitHubRepositoryModel(
-        binding: binding, selectedList: .initial, metadata: GitHubProjection(),
-        current: GitHubProjection(), lists: [:], checks: [:]),
+      model: held?.rebound(to: binding)
+        ?? GitHubRepositoryModel(
+          binding: binding, selectedList: .initial, metadata: GitHubProjection(),
+          current: GitHubProjection(), lists: [:], checks: [:]),
       bindingEpoch: nextBindingEpoch)
   }
 
@@ -277,6 +272,7 @@ public actor GitHubRepositoryStore {
     }
     if let listToken {
       list = await projectCachedList(binding: binding, query: listQuery, token: listToken)
+      await restoreCachedChecks(binding: binding)
     }
     if let currentQuery, let currentToken {
       current = await projectCachedCurrent(
@@ -500,20 +496,17 @@ public actor GitHubRepositoryStore {
     return await acquireList(binding: binding, query: query, token: token)
   }
 
+  /// Begins a list refresh and shows the saved copy meanwhile, however old it is.
   public func projectListCache(
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery
-  ) async -> GitHubListCacheDecision {
-    if acceptedState(binding)?.model.lists[query.selection]?.refreshState == .pending {
-      return .inFlight
-    }
-    guard let token = beginListRead(binding: binding, query: query) else { return .rejected }
-    switch await projectCachedList(binding: binding, query: query, token: token) {
-    case .fresh: return .fresh
-    case .refresh:
-      guard markListPending(for: token) else { return .rejected }
-      return .refresh(token)
-    case .rejected: return .rejected
-    }
+  ) async -> GitHubListRefreshStart {
+    let start = beginListRefresh(binding: binding, query: query)
+    guard case .started(let token) = start else { return start }
+    guard await projectCachedList(binding: binding, query: query, token: token) != .rejected,
+      markListPending(for: token)
+    else { return .rejected }
+    await restoreCachedChecks(binding: binding)
+    return start
   }
 
   public func beginListRefresh(
@@ -677,14 +670,17 @@ public actor GitHubRepositoryStore {
     states[token.binding.localRepositoryID] = state
   }
 
+  /// A mutation on a known pull request removes its row, which is now wrong. Without one, nothing
+  /// held is known to be wrong: the rows stay until the re-read answers.
   public func invalidateMutationProjections(
     binding: GitHubRepositoryBinding, pullRequestID: GitHubPullRequestID?
   ) async {
     let repositoryID = binding.repositoryID
     for (checkout, var state) in states where state.model.binding.repositoryID == repositoryID {
       let lists = state.model.lists.mapValues { list in
-        GitHubProjection(
-          value: pullRequestID.flatMap { id in list.value?.filter { $0.id != id } },
+        guard let pullRequestID else { return list.outdated() }
+        return GitHubProjection(
+          value: list.value?.filter { $0.id != pullRequestID },
           generation: list.generation + 1, source: list.source)
       }
       var checks = state.model.checks
@@ -699,7 +695,7 @@ public actor GitHubRepositoryStore {
       states[checkout] = state
     }
 
-    guard let persistence else { return }
+    guard let persistence, pullRequestID != nil else { return }
     let expiration = UUID()
     cacheExpirations[repositoryID] = expiration
     let previous = persistenceTail
@@ -821,7 +817,10 @@ public actor GitHubRepositoryStore {
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery,
     token: GitHubRepositoryReadToken
   ) async -> CacheDecision {
-    guard let persistence, cacheExpirations[binding.repositoryID] == nil else { return .refresh }
+    // Held rows are at least as new as the saved copy.
+    guard let persistence, cacheExpirations[binding.repositoryID] == nil,
+      acceptedState(binding)?.model.lists[query.selection]?.value == nil
+    else { return .refresh }
     let cached: GitHubCachedProjection<[GitHubPullRequestSummary]>?
     do {
       cached = try await persistence.loadList(binding.localRepositoryID, query)
@@ -867,6 +866,10 @@ public actor GitHubRepositoryStore {
     operation: @escaping @Sendable () async throws -> Void
   ) async {
     guard isAcceptedRuntimeToken(token) else { return }
+    await persist(operation)
+  }
+
+  func persist(_ operation: @escaping @Sendable () async throws -> Void) async {
     let previous = persistenceTail
     let task = Task {
       await previous?.value
@@ -913,15 +916,13 @@ public actor GitHubRepositoryStore {
       binding: existing.binding, selectedList: selectedList ?? existing.selectedList,
       metadata: metadata ?? existing.metadata,
       current: current ?? existing.current, lists: lists ?? existing.lists,
-      checks: checks ?? existing.checks, headsSeenAt: existing.headsSeenAt
+      checks: checks ?? existing.checks, headsSeenAt: existing.headsSeenAt,
+      mergeStateUnknownSince: existing.mergeStateUnknownSince
     ).reconcilingChecks(after: existing, now: now())
   }
 
   func acceptedSummaries(binding: GitHubRepositoryBinding) -> [GitHubPullRequestSummary] {
-    guard let model = acceptedState(binding)?.model else { return [] }
-    var values = model.current.value.flatMap { $0 }.map { [$0] } ?? []
-    values.append(contentsOf: model.lists[model.selectedList]?.value ?? [])
-    return Array(values.reduce(into: [:]) { $0[$1.id] = $1 }.values)
+    acceptedState(binding)?.model.shownPullRequests ?? []
   }
 
   func openPullRequestIDs(binding: GitHubRepositoryBinding) -> [GitHubPullRequestID] {

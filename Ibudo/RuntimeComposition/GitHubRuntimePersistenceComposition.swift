@@ -63,6 +63,15 @@ enum GitHubRuntimePersistenceComposition {
             localRepositoryID: localRepositoryID, repositoryID: query.repositoryID,
             selection: query.selection))
       },
+      loadChecks: { localRepositoryID, repositoryID in
+        try cache.loadQuery(
+          [GitHubPullRequestID: GitHubCheckSummary].self,
+          for: .checks(localRepositoryID: localRepositoryID, repositoryID: repositoryID))?.value
+      },
+      saveChecks: { localRepositoryID, repositoryID, checks in
+        try cache.saveQuery(
+          checks, for: .checks(localRepositoryID: localRepositoryID, repositoryID: repositoryID))
+      },
       expirePullRequests: { try cache.expirePullRequests(repositoryID: $0) },
       loadUnresolved: { usesLegacyJournal ? try cache.loadUnresolved() : [] },
       saveUnresolved: { if usesLegacyJournal { try cache.saveUnresolved($0) } },

@@ -2,22 +2,44 @@ import Foundation
 import IbudoCore
 
 extension GitHubRepositoryStore {
-  /// Re-reads the checks that can still change: never read, still pending, or a fresh head with
-  /// none yet. Settled checks stay as they are.
+  /// Re-reads only the checks and merge states that can still change.
   public func refreshUnsettledChecks(
     binding: GitHubRepositoryBinding, selection: GitHubPullRequestListSelection
   ) async -> Bool {
     guard let model = acceptedState(binding)?.model, model.selectedList == selection else {
       return false
     }
-    let awaiting = model.awaitingCheckIDs(now: now())
-    let ids = openPullRequestIDs(binding: binding).filter { id in
-      let check = model.checks[id]
-      guard check?.refreshState != .pending else { return false }
-      guard let value = check?.value else { return check?.lastError == nil }
-      return value.hasPending || awaiting.contains(id)
+    let ids = model.unsettledPullRequestIDs(now: now()).filter {
+      model.checks[$0]?.refreshState != .pending
     }
-    return await acquireChecks(binding: binding, ids: ids)
+    return await acquireChecks(binding: binding, ids: Array(ids))
+  }
+
+  /// Shows saved checks for the held pull requests that have none, each only for its own head.
+  /// The generation stays, so a read in flight still wins.
+  func restoreCachedChecks(binding: GitHubRepositoryBinding) async {
+    guard let persistence, cacheExpirations[binding.repositoryID] == nil,
+      let held = acceptedState(binding)?.model,
+      held.shownPullRequests.contains(where: { held.checks[$0.id]?.value == nil }),
+      let cached = try? await persistence.loadChecks(
+        binding.localRepositoryID, binding.repositoryID),
+      cacheExpirations[binding.repositoryID] == nil, var state = acceptedState(binding)
+    else { return }
+    var checks = state.model.checks
+    for (id, value) in state.model.ofHeldHeads(cached) where checks[id]?.value == nil {
+      checks[id] = (checks[id] ?? GitHubProjection()).replacingValue(value)
+    }
+    state.model = model(state.model, checks: checks)
+    states[binding.localRepositoryID] = state
+  }
+
+  private func persistChecks(binding: GitHubRepositoryBinding) async {
+    guard let persistence, let model = acceptedState(binding)?.model else { return }
+    let held = model.ofHeldHeads(model.checks.compactMapValues(\.value))
+    guard !held.isEmpty else { return }
+    await persist {
+      try await persistence.saveChecks(binding.localRepositoryID, binding.repositoryID, held)
+    }
   }
 
   func acquireChecks(
@@ -28,6 +50,15 @@ extension GitHubRepositoryStore {
         await self.acquireChecks(binding: binding, ids: ids)
       }
     }
+    guard !ids.isEmpty else { return true }
+    let accepted = await readChecksAdoptingMovedHeads(binding: binding, ids: ids)
+    await persistChecks(binding: binding)
+    return accepted
+  }
+
+  private func readChecksAdoptingMovedHeads(
+    binding: GitHubRepositoryBinding, ids: [GitHubPullRequestID]
+  ) async -> Bool {
     let accepted = await readChecks(binding: binding, ids: ids)
     // A checks read that reports another head than the held one means the pull request moved,
     // e.g. a push from outside the app. Adopt the new head from the list and the current branch,

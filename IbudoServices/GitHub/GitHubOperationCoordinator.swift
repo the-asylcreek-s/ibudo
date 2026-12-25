@@ -30,6 +30,12 @@ public struct GitHubPersistenceAdapter: Sendable {
   public let saveList:
     @Sendable (GitRepositoryID, GitHubPullRequestListQuery, [GitHubPullRequestSummary]) async throws
       -> Void
+  public let loadChecks:
+    @Sendable (GitRepositoryID, GitHubRepositoryID) async throws ->
+      [GitHubPullRequestID: GitHubCheckSummary]?
+  public let saveChecks:
+    @Sendable (GitRepositoryID, GitHubRepositoryID, [GitHubPullRequestID: GitHubCheckSummary])
+      async throws -> Void
   public let expirePullRequests: @Sendable (GitHubRepositoryID) async throws -> Void
   public let loadUnresolved: GitHubOperationCoordinator.LoadUnresolved
   public let saveUnresolved: GitHubOperationCoordinator.SaveUnresolved
@@ -61,6 +67,13 @@ public struct GitHubPersistenceAdapter: Sendable {
     saveList:
       @escaping @Sendable (GitRepositoryID, GitHubPullRequestListQuery, [GitHubPullRequestSummary])
       async throws -> Void,
+    loadChecks:
+      @escaping @Sendable (GitRepositoryID, GitHubRepositoryID) async throws ->
+      [GitHubPullRequestID: GitHubCheckSummary]? = { _, _ in nil },
+    saveChecks:
+      @escaping @Sendable (
+        GitRepositoryID, GitHubRepositoryID, [GitHubPullRequestID: GitHubCheckSummary]
+      ) async throws -> Void = { _, _, _ in },
     expirePullRequests: @escaping @Sendable (GitHubRepositoryID) async throws -> Void = { _ in },
     loadUnresolved: @escaping GitHubOperationCoordinator.LoadUnresolved,
     saveUnresolved: @escaping GitHubOperationCoordinator.SaveUnresolved,
@@ -87,6 +100,8 @@ public struct GitHubPersistenceAdapter: Sendable {
     self.saveCurrent = saveCurrent
     self.loadList = loadList
     self.saveList = saveList
+    self.loadChecks = loadChecks
+    self.saveChecks = saveChecks
     self.expirePullRequests = expirePullRequests
     self.loadUnresolved = loadUnresolved
     self.saveUnresolved = saveUnresolved

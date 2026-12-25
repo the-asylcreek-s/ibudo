@@ -170,22 +170,11 @@ extension GitHubWorkflowCoordinator {
     let cache = await repositoryStore.projectListCache(binding: binding, query: query)
     await reproject(targetID: targetID)
     switch cache {
-    case .fresh:
-      if selectionChanged {
-        refreshChecksInBackground(targetID: targetID, binding: binding) {
-          await self.repositoryStore.refreshOpenChecks(binding: binding, selection: selection)
-        }
-      } else {
-        refreshChecksInBackground(targetID: targetID, binding: binding) {
-          await self.repositoryStore.refreshUnsettledChecks(binding: binding, selection: selection)
-        }
-      }
-      return .succeeded
     case .inFlight:
       return .succeeded
     case .rejected:
       return .unavailable(Self.readUnavailable())
-    case .refresh(let token):
+    case .started(let token):
       refreshPullRequestListInBackground(
         targetID: targetID, binding: binding, query: query, token: token)
     }

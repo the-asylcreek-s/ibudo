@@ -260,6 +260,71 @@ struct GitHubRepositoryStoreSwiftPMTests {
   }
 
   @Test
+  func rebindingTheSameRepositoryKeepsHeldDataAndAcceptsANewRead() async throws {
+    let first = try binding(generation: 1)
+    let held = try summary(1, repository: first.repositoryID)
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in [held] },
+        checks: { _ in
+          GitHubCheckSummary(
+            counts: try GitHubCheckCounts(pass: 1), headObjectID: held.headObjectID)
+        }))
+    await store.bind(first)
+    try await acceptRuntimeMetadata(store: store, binding: first)
+    await store.selectFilter(.all, for: first.localRepositoryID)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: first.repositoryID, filter: .all, generation: 1)
+    #expect(await store.refreshList(binding: first, query: query))
+    #expect(await store.refreshOpenChecks(binding: first, selection: query.selection))
+    let interrupted = try #require(await store.beginListRead(binding: first, query: query))
+
+    let second = try binding(generation: 2)
+    await store.bind(second)
+
+    let model = try #require(await store.model(for: first.localRepositoryID))
+    #expect(model.selectedFilter == .all)
+    #expect(model.lists[query.selection]?.value == [held])
+    #expect(model.checks[held.id]?.value?.overallStatus == .passing)
+    // Shown, but not as a runtime answer that could authorise a mutation.
+    #expect(model.metadata.value?.defaultBranch == "main")
+    #expect(model.metadata.source == .cache(.stale))
+    #expect(model.current.value == nil)
+    #expect(await store.acceptList([], for: interrupted, source: .runtime) == false)
+    #expect(await store.refreshList(binding: second, query: query))
+    #expect(
+      await store.model(for: first.localRepositoryID)?.lists[query.selection]?.refreshState
+        == .accepted)
+
+    await store.bind(try binding(repository: "base/other", generation: 3))
+    let other = try #require(await store.model(for: first.localRepositoryID))
+    #expect(other.lists.isEmpty)
+    #expect(other.checks.isEmpty)
+    #expect(other.metadata.value == nil)
+  }
+
+  @Test
+  func createKeepsRowsAndDropsTheOlderListAnswer() async throws {
+    let store = GitHubRepositoryStore()
+    let binding = try binding(generation: 1)
+    await store.bind(binding)
+    let held = try summary(1, repository: binding.repositoryID)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .open, generation: 1)
+    let initial = try #require(await store.beginListRead(binding: binding, query: query))
+    #expect(await store.acceptList([held], for: initial, source: .runtime))
+    let older = try #require(await store.beginListRead(binding: binding, query: query))
+
+    await store.invalidateMutationProjections(binding: binding, pullRequestID: nil)
+
+    #expect(await store.acceptList([], for: older, source: .runtime) == false)
+    let list = await store.model(for: binding.localRepositoryID)?.lists[query.selection]
+    #expect(list?.value == [held])
+    #expect(list?.refreshState == .idle)
+  }
+
+  @Test
   func repeatedRefreshesCoalesceOnlyWithinTheSameBucket() async throws {
     let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)
@@ -303,7 +368,7 @@ struct GitHubRepositoryStoreSwiftPMTests {
       repositoryID: binding.repositoryID, filter: .open, generation: 1)
 
     guard
-      case .refresh(let token) = await store.projectListCache(
+      case .started(let token) = await store.projectListCache(
         binding: binding, query: query)
     else {
       Issue.record("Expected stale cache to require a refresh")
