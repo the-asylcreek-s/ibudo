@@ -200,6 +200,10 @@ func nativeGitHubPullRequestsProjection(
   }
   let selectedList = repository?.selectedList ?? .initial
   let selectedFilter = selectedList.filter
+  // A branch made from another one tracks it, so the held pull request can be the other branch's.
+  let current = (repository?.current.value ?? nil).flatMap {
+    $0.headRefName == model.state.resolvedContext?.snapshot?.branch.currentName ? $0 : nil
+  }
   let list =
     repository.flatMap { $0.lists[selectedList] }.map(gitHubListSlice)
     ?? (projection.repositoryTargetID == nil ? .loading(nil) : .notLoaded)
@@ -223,7 +227,7 @@ func nativeGitHubPullRequestsProjection(
     defaultBaseRefName: repository?.metadata.value?.defaultBranch,
     selectedFilter: selectedFilter, showsCurrentBranch: selectedList.showsCurrentBranch,
     supportsCurrentBranchFilter: projection.supportsCurrentBranchFilter,
-    current: .accepted(repository?.current.value ?? nil), list: list,
+    current: .accepted(current), list: list,
     checks: checks, unsettledIDs: repository?.unsettledPullRequestIDs(now: Date()) ?? [],
     mergeBlockers: mergeBlockers, openCount: openCount,
     createEligible: createEligible,

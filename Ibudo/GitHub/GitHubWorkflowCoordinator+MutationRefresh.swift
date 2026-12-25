@@ -19,14 +19,17 @@ extension GitHubWorkflowCoordinator {
       if appliedCreateHead != nil {
         await rebindAppliedCreate(authority, currentQuery: currentQuery)
       }
-      _ = await repositoryStore.syncCurrentAndList(
-        binding: binding, currentQuery: currentQuery)
+      if await repositoryStore.syncCurrentAndList(binding: binding, currentQuery: currentQuery) {
+        await clearReadFailures(binding: binding)
+      }
     } else if let model = await repositoryStore.model(for: binding.localRepositoryID),
       let listQuery = try? GitHubPullRequestListQuery(
         repositoryID: binding.repositoryID, selection: model.selectedList,
         generation: binding.contextGeneration)
     {
-      _ = await repositoryStore.refreshList(binding: binding, query: listQuery)
+      if await repositoryStore.refreshList(binding: binding, query: listQuery) {
+        await clearReadFailures(binding: binding)
+      }
       _ = await repositoryStore.refreshOpenChecks(
         binding: binding, selection: listQuery.selection)
     }
@@ -66,6 +69,7 @@ extension GitHubWorkflowCoordinator {
         generation: binding.contextGeneration)
     else { return }
     let listAccepted = await repositoryStore.refreshList(binding: binding, query: query)
+    if listAccepted { await clearReadFailures(binding: binding) }
     await reprojectRepository(binding.repositoryID)
     guard !Task.isCancelled else { return }
 

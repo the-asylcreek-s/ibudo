@@ -6,6 +6,8 @@ import IbudoServices
 import IbudoStorage
 
 extension GitHubWorkflowCoordinator {
+  /// `recoverUnfinished` is off for refreshes nobody asked for, which follow a merge, a close or a
+  /// server restart. Those stay quiet when GitHub cannot be reached.
   func refresh(targetID: String, recoverUnfinished: Bool = true) async -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID] else {
@@ -27,7 +29,7 @@ extension GitHubWorkflowCoordinator {
     let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests", targetID: targetID)
     do {
       let (preparedTarget, binding) = try await preparePullRequestListTarget(
-        targetID: targetID, target: target, isRequested: true)
+        targetID: targetID, target: target, isRequested: recoverUnfinished)
       if recoverUnfinished {
         guard await prepareForSync(repositoryID: binding.repositoryID),
           try await trackedRead({
@@ -82,8 +84,7 @@ extension GitHubWorkflowCoordinator {
         await self.repositoryStore.refreshList(
           binding: binding, query: listQuery, token: token)
       }
-      // Rows on screen hide a failure that can pass, and this read was asked for.
-      if !accepted,
+      if !accepted, recoverUnfinished,
         let list = await repositoryStore.model(for: target.localRepositoryID)?.lists[selection],
         list.value != nil, let failure = list.lastError, failure.canPassByItself
       {
@@ -220,7 +221,7 @@ extension GitHubWorkflowCoordinator {
   }
 
   /// GitHub answered, so failures that only said it could not be reached no longer hold.
-  private func clearReadFailures(binding: GitHubRepositoryBinding) async {
+  func clearReadFailures(binding: GitHubRepositoryBinding) async {
     let checkout = binding.localRepositoryID
     if accessFailures[checkout]?.canPassByItself == true {
       accessFailures.removeValue(forKey: checkout)

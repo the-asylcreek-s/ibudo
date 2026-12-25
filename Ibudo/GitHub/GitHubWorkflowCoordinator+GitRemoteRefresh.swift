@@ -45,9 +45,10 @@ extension GitHubWorkflowCoordinator {
           generation: binding.contextGeneration)
       {
         guard !isTerminating else { return }
-        _ = try? await trackedRead {
+        let accepted = try? await trackedRead {
           await self.repositoryStore.refreshList(binding: binding, query: query)
         }
+        if accepted == true { await clearReadFailures(binding: binding) }
         guard !isTerminating else { return }
         _ = try? await trackedRead {
           await self.repositoryStore.refreshUnsettledChecks(
