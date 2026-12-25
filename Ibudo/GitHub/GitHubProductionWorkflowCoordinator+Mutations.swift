@@ -603,6 +603,8 @@ extension GitHubProductionWorkflowCoordinator {
       selected = defaultMethod ?? methods.first
       queueTitle = nil
       blockers = GitHubPullRequestMergePolicy.blockers(summary: summary, checks: checks)
+      // The click compares this summary with a fresh one, so wait for mergeability to settle.
+      if blockers.isEmpty, summary.mergeability == .unknown { blockers = [.checkingMergeability] }
       isSubmissionEnabled = selected != nil && blockers.isEmpty
     case .queueRequired(let method, let capability, let entry, _):
       methods = []

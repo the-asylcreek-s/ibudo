@@ -133,13 +133,18 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   func testARestoredRepositoryReadsItsDefaultBranchOnceBesideTheList() async throws {
-    let fixture = try await makeLoadOnOpenFixture(savedBinding: true, cached: nil, freshList: [])
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      checkProbe: GitHubCheckReadProbe())
 
     _ = await fixture.open()
-    try await fixture.waitForAcceptedList()
+    try await fixture.waitForCheckReads(1)
     try await fixture.waitForDefaultBranch("main")
     fixture.rewindLastLook()
     _ = await fixture.open()
+    // The repository is read beside the checks, so the second look has got that far.
+    try await fixture.waitForCheckReads(2)
     for _ in 0..<50 { await Task.yield() }
 
     let resolveReads = await fixture.resolveProbe.readCount()

@@ -66,7 +66,16 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let state = try XCTUnwrap(production.modalCoordinator.mergeStateForTesting)
     XCTAssertFalse(state.canSubmit)
 
-    // The user picks a method, then the approval lands on GitHub and they come back.
+    // GitHub can call the merge state clean before the pull request itself reads mergeable, and
+    // the click would refuse the difference.
+    await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED", mergeable: "UNKNOWN")
+    state.refreshRequested = true
+    try await waitForMergeSheet(production) {
+      $0.presentation.blockers == [.checkingMergeability] && !$0.isRefreshing
+    }
+    XCTAssertFalse(state.canSubmit)
+
+    // The user picks a method, then GitHub settles and they come back.
     state.selectedMethod = .squash
     await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
     state.refreshRequested = true
@@ -96,10 +105,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
 actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   private var mergeState = "BLOCKED"
   private var reviewDecision = "REVIEW_REQUIRED"
+  private var mergeable = "MERGEABLE"
 
-  func setFacts(mergeState: String, reviewDecision: String) {
+  func setFacts(mergeState: String, reviewDecision: String, mergeable: String = "MERGEABLE") {
     self.mergeState = mergeState
     self.reviewDecision = reviewDecision
+    self.mergeable = mergeable
   }
 
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
@@ -145,7 +156,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     {"number":12,"title":"Pull request","state":"OPEN","isDraft":false,
     "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
     "headRepository":{"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository"},
-    "isCrossRepository":false,"mergeable":"MERGEABLE",
+    "isCrossRepository":false,"mergeable":"\(mergeable)",
     "reviewDecision":"\(reviewDecision)",
     "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
     """
