@@ -51,7 +51,7 @@ struct ThemePickerView: View {
           fontSize: 12, accessibilityLabel: "Theme source",
           accessibilityIdentifier: "settings.theme.source"
         ) { model.tab = $0 }
-        .frame(width: IbudoTheme.scaled(250))
+        .frame(minWidth: IbudoTheme.scaled(250)).fixedSize()
         // A grouped Form shows a TextField's title as a row label and right-aligns its text.
         TextField("Search themes", text: $model.query, prompt: Text("Search themes"))
           .labelsHidden().multilineTextAlignment(.leading).textFieldStyle(.roundedBorder)

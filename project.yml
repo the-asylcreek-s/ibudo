@@ -816,6 +816,7 @@ targets:
           - AppThemeCoordinatorTests.swift
           - SettingsConfigurationTests.swift
           - SettingsNoiseNamesTests.swift
+          - SettingsPageRowsTests.swift
           - SettingsViewTestCase.swift
           - ConfigurationReloadPassTests.swift
           - SettingsSidebarSelectionTests.swift
@@ -1239,6 +1240,7 @@ targets:
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsNoiseNamesTests.swift
+      - IbudoTests/SettingsPageRowsTests.swift
       - IbudoTests/SettingsViewTestCase.swift
       - IbudoTests/ConfigurationReloadPassTests.swift
       - IbudoTests/SettingsSidebarSelectionTests.swift
