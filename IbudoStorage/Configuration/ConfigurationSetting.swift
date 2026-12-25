@@ -183,7 +183,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .paletteNumberHintDelay:
       "How long to hold ⌘ in the command palette before row numbers appear. 0 shows them immediately."
     case .restoreOnStartup: "Choose whether the next launch restores the last session."
-    case .githubCacheTTL: "How long GitHub cached results remain fresh."
+    case .githubCacheTTL: "How long saved GitHub results count as fresh. The pull request list always reads again."
     case .runtimeLogRetention: "How long runtime logs are retained."
     case .downloadsDirectory:
       "Where downloads from remote file previews are saved."

@@ -834,8 +834,16 @@ final class GitHubWorkflowCoordinator {
       supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
       supportsOwnerRecovery: supportsOwnerRecovery,
       accessFailure: accessFailures[target.localRepositoryID],
-      remoteAvailable: remoteAvailableRepositories.contains(target.localRepositoryID))
+      remoteUnavailable: isRemoteUnavailable(target.localRepositoryID))
     projectionDidChange()
+  }
+
+  /// A check still running in any tab leaves the answer open.
+  private func isRemoteUnavailable(_ repositoryID: GitRepositoryID) -> Bool {
+    repositoryID.endpoint != .local && !remoteAvailableRepositories.contains(repositoryID)
+      && !localTargets.values.contains {
+        targets[$0]?.localRepositoryID == repositoryID && !readyTargetIDs.contains($0)
+      }
   }
 
   private func runMutation(

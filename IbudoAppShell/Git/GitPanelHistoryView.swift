@@ -224,8 +224,13 @@ struct GitPanelHistory: View {
         .accessibilityLabel("Pull request list")
       }
     }
-    .onChange(of: loadOnOpenRequest, initial: true) { _, request in
-      if let request { _ = dispatch(request) }
+    .onChange(of: pullRequestLook, initial: true) { previous, look in
+      if let request = look.request(after: previous) { _ = dispatch(request) }
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+    ) { _ in
+      if let request = pullRequestLook.request { _ = dispatch(request) }
     }
     .task(id: pollChecksRequest) {
       guard let request = pollChecksRequest else { return }
@@ -237,9 +242,12 @@ struct GitPanelHistory: View {
 
   static let checksPollInterval = Duration.seconds(30)
 
-  private var loadOnOpenRequest: ActionRequest? {
-    guard model.selectedTab == .history, showsPullRequests else { return nil }
-    return model.pullRequests?.loadOnOpenRequest
+  /// Has no request while the section is out of sight.
+  private var pullRequestLook: GitPanelPullRequestLook {
+    let isVisible = model.selectedTab == .history && showsPullRequests
+    return GitPanelPullRequestLook(
+      repositoryID: model.pullRequests?.repositoryID,
+      request: isVisible ? model.pullRequests?.loadOnOpenRequest : nil)
   }
 
   /// Polls only while the pull request list is on screen and some of its checks can still change.

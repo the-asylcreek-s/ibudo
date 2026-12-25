@@ -350,7 +350,10 @@ extension GitPanelViewTests {
           access: access, repositoryTargetID: "repo", selectedFilter: .merged),
         isAttached: true, hasNoRemotes: hasNoRemotes)
     }
-    for access in [GitPanelPullRequestAccess.notLoaded, .ready] {
+    let loadable: [GitPanelPullRequestAccess] = [
+      .notLoaded, .ready, .environmentUnavailable, .unreachable, .requestFailed,
+    ]
+    for access in loadable {
       let current = model(access)
       XCTAssertEqual(current.loadOnOpenRequest, current.filterRequest(.merged))
     }
@@ -375,33 +378,61 @@ extension GitPanelViewTests {
 
   func testPullRequestChecksPollOnlyWhileSomeCheckCanStillChange() throws {
     func model(
-      checks: [GitHubCheckSummary?], failed: Bool = false, awaiting: Bool = false,
-      state: GitHubPullRequestState = .open
+      unsettled: Bool, access: GitPanelPullRequestAccess = .ready
     ) throws -> GitPanelPullRequestModel {
-      let rows = try checks.indices.map { try gitHubSummary(number: $0 + 1, title: "PR", state: state) }
-      var summaries: [GitHubPullRequestID: GitHubCheckSummary] = [:]
-      for (row, check) in zip(rows, checks) { summaries[row.id] = check }
+      let rows = try (1...2).map { try gitHubSummary(number: $0, title: "PR") }
       return GitPanelPullRequestModel(
         projection: GitPanelPullRequestsProjection(
-          access: .ready, repositoryTargetID: "repo", selectedFilter: .open,
-          list: .accepted(rows), checks: summaries,
-          failedCheckIDs: failed ? Set(rows.map(\.id)) : [],
-          awaitingCheckIDs: awaiting ? Set(rows.map(\.id)) : []),
+          access: access, repositoryTargetID: "repo", selectedFilter: .open,
+          list: .accepted(rows), unsettledIDs: unsettled ? [rows[1].id] : []),
         isAttached: true)
     }
-    let pending = try gitHubChecks(.pending)
-    let failing = try gitHubChecks(.failing)
-    let passing = try gitHubChecks(.passing)
-    let noChecks = try gitHubChecks(.noChecks)
-    let polling = try model(checks: [passing, pending])
-    XCTAssertEqual(polling.pollChecksRequest, polling.loadOnOpenRequest)
-    XCTAssertNotNil(polling.pollChecksRequest)
-    XCTAssertNotNil(try model(checks: [failing, nil]).pollChecksRequest)
-    XCTAssertNotNil(try model(checks: [failing, pending]).pollChecksRequest)
-    XCTAssertNotNil(try model(checks: [noChecks], awaiting: true).pollChecksRequest)
-    XCTAssertNil(try model(checks: [passing, failing, noChecks]).pollChecksRequest)
-    XCTAssertNil(try model(checks: [nil], failed: true).pollChecksRequest)
-    XCTAssertNil(try model(checks: [nil, pending], state: .merged).pollChecksRequest)
+    let poll = try XCTUnwrap(model(unsettled: true).pollChecksRequest)
+    XCTAssertEqual(poll.id, "github.select_pull_request_list")
+    XCTAssertEqual(
+      poll.payload,
+      [
+        "target_id": .string("repo"), "filter": .string("open"),
+        "current_branch": .string("false"), "only_unsettled": .string("true"),
+      ])
+    XCTAssertNil(try model(unsettled: false).pollChecksRequest)
+    XCTAssertNil(try model(unsettled: true, access: .remoteUnavailable).pollChecksRequest)
+  }
+
+  func testOnlyAReplacedTargetSkipsReadingTheShownListAgain() throws {
+    func look(
+      _ target: String?, root: String = "/repo", filter: GitHubPullRequestFilter = .open
+    ) -> GitPanelPullRequestLook {
+      let model = GitPanelPullRequestModel(
+        projection: GitPanelPullRequestsProjection(
+          access: .ready, repositoryTargetID: target, selectedFilter: filter),
+        isAttached: true)
+      return GitPanelPullRequestLook(
+        repositoryID: GitRepositoryID(serverCanonicalRoot: root), request: model.loadOnOpenRequest)
+    }
+    let shown = look("new")
+
+    XCTAssertEqual(
+      shown.request(after: look("old"))?.payload["only_unsettled"], .string("true"))
+    for previous in [shown, look(nil), look("old", root: "/other"), look("old", filter: .closed)] {
+      XCTAssertEqual(shown.request(after: previous), shown.request)
+    }
+    XCTAssertNotNil(shown.request)
+    XCTAssertNil(look(nil).request(after: shown))
+  }
+
+  func testUnreachableRepositoryKeepsItsRowsAndChecks() throws {
+    let summary = try gitHubSummary(number: 12, title: "Held")
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .remoteUnavailable, repositoryTargetID: "repo", list: .stale([summary]),
+        checks: [summary.id: try gitHubChecks(.failing)]),
+      isAttached: true)
+
+    XCTAssertEqual(model.rows.map(\.title), ["Held"])
+    XCTAssertEqual(model.rows.first?.checkStatusTitle, "Failing")
+    XCTAssertNotNil(model.statusMessage)
+    XCTAssertFalse(model.showsCreate)
   }
 
   func testPullRequestRefreshRetainsEmptyState() {
@@ -413,7 +444,7 @@ extension GitPanelViewTests {
     XCTAssertTrue(model.isRefreshing)
   }
 
-  func testStaleAuthorityKeepsStateValidRowActionsWithoutShowingPassingChecks() throws {
+  func testStaleAuthorityKeepsStateValidRowActionsAndHeldChecks() throws {
     let summary = try gitHubSummary(number: 12, title: "Retained", checks: .passing)
     let checks = try gitHubChecks(.passing)
     let model = GitPanelPullRequestModel(
@@ -421,13 +452,12 @@ extension GitPanelViewTests {
         access: .ready, repositoryTargetID: "repo", currentTargetID: "current",
         rowTargetIDs: [summary.id: "row"], selectedFilter: .open,
         current: .stale(summary), list: .failedRetaining([summary]),
-        checks: [summary.id: checks], staleCheckIDs: [summary.id]),
+        checks: [summary.id: checks]),
       isAttached: true)
 
     XCTAssertEqual(model.currentMessage, "Showing cached current pull request data.")
     XCTAssertEqual(model.listMessage, "Pull request refresh failed. Showing retained data.")
-    XCTAssertEqual(model.current?.checkStatus, .unknown)
-    XCTAssertNil(model.current?.checkStatusTitle)
+    XCTAssertEqual(model.current?.checkStatusTitle, "Passing")
     XCTAssertEqual(
       model.current?.actionIDs,
       [

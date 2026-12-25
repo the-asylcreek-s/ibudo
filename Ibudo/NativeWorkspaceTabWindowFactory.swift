@@ -178,17 +178,16 @@ func nativeGitHubPullRequestsProjection(
   _ model: GitFocusedRepoRuntimeModel, forwardedActions: Set<ActionID>? = nil
 ) -> GitPanelPullRequestsProjection {
   let projection = model.gitHubProjection
-  if case .ssh = model.executionBundle?.repositoryID.endpoint
-    ?? model.state.resolvedContext?.repositoryID.endpoint,
-    !projection.remoteAvailable
-  {
-    return GitPanelPullRequestsProjection(
-      access: .remoteUnavailable, current: .accepted(nil), list: .notLoaded,
-      createEligible: false)
-  }
+  // After a move to another repository, the last one's projection stays until the new one's is in.
+  guard
+    projection.localRepositoryID
+      == (model.state.resolvedContext?.repositoryID ?? model.executionBundle?.repositoryID)
+  else { return GitPanelPullRequestsProjection(access: .loading, createEligible: false) }
   let repository = projection.repository
   let access: GitPanelPullRequestAccess
-  if case .unavailable(let unavailable) = model.state,
+  if projection.remoteUnavailable {
+    access = .remoteUnavailable
+  } else if case .unavailable(let unavailable) = model.state,
     unavailable.reason == .remoteGitUnavailable
   {
     access = .remoteUnavailable
@@ -206,31 +205,22 @@ func nativeGitHubPullRequestsProjection(
     repository.flatMap { $0.lists[selectedList] }.map(gitHubListSlice)
     ?? (projection.repositoryTargetID == nil ? .loading(nil) : .notLoaded)
   let checks = Dictionary(
-    uniqueKeysWithValues: (repository?.checks ?? [:]).compactMap {
-      id, projection in projection.value.map { (id, $0) }
-    })
-  let staleCheckIDs = Set(
-    (repository?.checks ?? [:]).compactMap { id, value in
-      value.freshness == .stale || value.source != .runtime ? id : nil
-    })
-  let failedCheckIDs = Set(
-    (repository?.checks ?? [:]).compactMap { id, value in
-      value.lastError != nil || value.refreshState == .failedRetainingData ? id : nil
-    })
-  let awaitingCheckIDs = repository?.unsettledPullRequestIDs(now: Date()) ?? []
+    (repository?.lists[selectedList]?.value ?? []).compactMap { summary in
+      repository?.checks(for: summary).map { (summary.id, $0) }
+    }, uniquingKeysWith: { $1 })
   let mutationsBlocked = projection.operationOwnership?.excludesMutations == true
   // The Create sheet refreshes stale metadata and current-PR state while it loads.
-  let createEligible = repository != nil && !mutationsBlocked
+  let createEligible = repository != nil && !mutationsBlocked && !projection.remoteUnavailable
   return GitPanelPullRequestsProjection(
-    access: access, repositoryTargetID: projection.repositoryTargetID,
+    access: access, repositoryID: projection.localRepositoryID,
+    repositoryTargetID: projection.repositoryTargetID,
     currentTargetID: nil,
     rowTargetIDs: projection.pullRequestTargetIDs,
     defaultBaseRefName: repository?.metadata.value?.defaultBranch,
     selectedFilter: selectedFilter, showsCurrentBranch: selectedList.showsCurrentBranch,
     supportsCurrentBranchFilter: projection.supportsCurrentBranchFilter,
     current: current, list: list,
-    checks: checks, staleCheckIDs: staleCheckIDs, failedCheckIDs: failedCheckIDs,
-    awaitingCheckIDs: awaitingCheckIDs,
+    checks: checks, unsettledIDs: repository?.unsettledPullRequestIDs(now: Date()) ?? [],
     createEligible: createEligible,
     requiresRemoteSelection: projection.requiresRemoteSelection,
     operationOwnership: projection.operationOwnership, checkoutProgress: projection.checkoutProgress,
@@ -250,24 +240,6 @@ private func gitHubPullRequestAccess(_ failure: GitHubFailureClass)
   case .unreachable, .timeout: .unreachable
   case .repositoryUnresolved, .unsupportedRepository: .repositoryUnresolved
   default: .requestFailed
-  }
-}
-
-private func gitHubCurrentSlice(
-  _ projection: GitHubProjection<GitHubPullRequestSummary?>
-) -> GitPanelPullRequestSlice<GitHubPullRequestSummary?> {
-  switch projection.refreshState {
-  case .accepted:
-    projection.freshness == .stale
-      ? .stale(projection.value ?? nil) : .accepted(projection.value ?? nil)
-  case .failedRetainingData:
-    if let value = projection.value, let summary = value {
-      .failedRetaining(.some(summary))
-    } else {
-      .failed
-    }
-  case .pending: .loading(projection.value ?? nil)
-  case .idle: .accepted(projection.value ?? nil)
   }
 }
 

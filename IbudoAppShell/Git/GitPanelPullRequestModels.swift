@@ -43,6 +43,7 @@ public enum GitPanelPullRequestSlice<Value: Equatable & Sendable>: Equatable, Se
 
 public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let access: GitPanelPullRequestAccess
+  public let repositoryID: GitRepositoryID?
   public let repositoryTargetID: String?
   public let currentTargetID: String?
   public let rowTargetIDs: [GitHubPullRequestID: String]
@@ -53,9 +54,8 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let current: GitPanelPullRequestSlice<GitHubPullRequestSummary?>
   public let list: GitPanelPullRequestSlice<[GitHubPullRequestSummary]>
   public let checks: [GitHubPullRequestID: GitHubCheckSummary]
-  public let staleCheckIDs: Set<GitHubPullRequestID>
-  public let failedCheckIDs: Set<GitHubPullRequestID>
-  public let awaitingCheckIDs: Set<GitHubPullRequestID>
+  /// Open pull requests whose checks or merge state can still change by themselves.
+  public let unsettledIDs: Set<GitHubPullRequestID>
   public let createEligible: Bool
   public let requiresRemoteSelection: Bool
   public let operationOwnership: GitHubOperationOwnership?
@@ -65,6 +65,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
 
   public init(
     access: GitPanelPullRequestAccess,
+    repositoryID: GitRepositoryID? = nil,
     repositoryTargetID: String? = nil,
     currentTargetID: String? = nil,
     rowTargetIDs: [GitHubPullRequestID: String] = [:],
@@ -75,9 +76,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     current: GitPanelPullRequestSlice<GitHubPullRequestSummary?> = .loading(nil),
     list: GitPanelPullRequestSlice<[GitHubPullRequestSummary]> = .loading(nil),
     checks: [GitHubPullRequestID: GitHubCheckSummary] = [:],
-    staleCheckIDs: Set<GitHubPullRequestID> = [],
-    failedCheckIDs: Set<GitHubPullRequestID> = [],
-    awaitingCheckIDs: Set<GitHubPullRequestID> = [],
+    unsettledIDs: Set<GitHubPullRequestID> = [],
     createEligible: Bool? = nil,
     requiresRemoteSelection: Bool = false,
     operationOwnership: GitHubOperationOwnership? = nil,
@@ -85,6 +84,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     forwardedActions: Set<ActionID>? = nil, supportsOwnerRecovery: Bool = true
   ) {
     self.access = access
+    self.repositoryID = repositoryID
     self.repositoryTargetID = repositoryTargetID
     self.currentTargetID = currentTargetID
     self.rowTargetIDs = rowTargetIDs
@@ -95,9 +95,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     self.current = current
     self.list = list
     self.checks = checks
-    self.staleCheckIDs = staleCheckIDs
-    self.failedCheckIDs = failedCheckIDs
-    self.awaitingCheckIDs = awaitingCheckIDs
+    self.unsettledIDs = unsettledIDs
     self.createEligible = createEligible ?? current.isAcceptedNoCurrent
     self.requiresRemoteSelection = requiresRemoteSelection
     self.operationOwnership = operationOwnership
@@ -164,11 +162,8 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
   let targetID: String?
   let checks: GitHubCheckSummary?
   let isCurrent: Bool
-  let checksAreStale: Bool
-  let checksFailed: Bool
+  let isUnsettled: Bool
   var forwardedActions: Set<ActionID>? = nil
-  /// A freshly pushed head that GitHub has not registered any checks for yet.
-  var awaitsChecks = false
 
   var id: GitHubPullRequestID { summary.id }
   var numberTitle: String { "#\(summary.id.number)" }
@@ -191,18 +186,9 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
     case .unknown: nil
     }
   }
-  var hasUnsettledChecks: Bool {
-    guard summary.state == .open else { return false }
-    guard let checks else { return !checksFailed }
-    return checks.hasPending || awaitsChecks
-  }
-  var checkStatus: GitHubCheckOverallStatus {
-    checksAreStale || checksFailed ? .unknown : checks?.overallStatus ?? .unknown
-  }
+  var checkStatus: GitHubCheckOverallStatus { checks?.overallStatus ?? .unknown }
   var checkStatusTitle: String? {
-    guard summary.state == .open, checks != nil, !checksFailed, !checksAreStale else {
-      return nil
-    }
+    guard summary.state == .open, checks != nil else { return nil }
     return switch checkStatus {
     case .noChecks: "No checks"
     case .failing: "Failing"
@@ -291,6 +277,7 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
 
 struct GitPanelPullRequestModel: Equatable, Sendable {
   let access: GitPanelPullRequestAccess
+  let repositoryID: GitRepositoryID?
   let repositoryTargetID: String?
   let selectedFilter: GitHubPullRequestFilter
   let showsCurrentBranch: Bool
@@ -313,6 +300,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     projection: GitPanelPullRequestsProjection, isAttached: Bool, hasNoRemotes: Bool = false
   ) {
     access = projection.access
+    repositoryID = projection.repositoryID
     repositoryTargetID = projection.repositoryTargetID
     selectedFilter = projection.selectedFilter
     showsCurrentBranch = projection.showsCurrentBranch
@@ -321,20 +309,16 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       GitPanelPullRequestRow(
         summary: $0, targetID: projection.currentTargetID,
         checks: projection.checks[$0.id], isCurrent: true,
-        checksAreStale: projection.staleCheckIDs.contains($0.id),
-        checksFailed: projection.failedCheckIDs.contains($0.id),
-        forwardedActions: projection.forwardedActions,
-        awaitsChecks: projection.awaitingCheckIDs.contains($0.id))
+        isUnsettled: projection.unsettledIDs.contains($0.id),
+        forwardedActions: projection.forwardedActions)
     }
     let currentID = projection.current.value.flatMap { $0 }?.id
     rows = Array((projection.list.value ?? []).prefix(30)).map {
       GitPanelPullRequestRow(
         summary: $0, targetID: projection.rowTargetIDs[$0.id],
         checks: projection.checks[$0.id], isCurrent: $0.id == currentID,
-        checksAreStale: projection.staleCheckIDs.contains($0.id),
-        checksFailed: projection.failedCheckIDs.contains($0.id),
-        forwardedActions: projection.forwardedActions,
-        awaitsChecks: projection.awaitingCheckIDs.contains($0.id))
+        isUnsettled: projection.unsettledIDs.contains($0.id),
+        forwardedActions: projection.forwardedActions)
     }
     statusMessage =
       hasNoRemotes && projection.access == .notLoaded
@@ -374,10 +358,14 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       && projection.checkoutProgress == nil
     createButtonTitle = projection.requiresRemoteSelection ? "Select Remote" : "Create PR"
     canLoadAutomatically =
-      !hasNoRemotes && (projection.access == .notLoaded || projection.access == .ready)
+      switch projection.access {
+      case .notLoaded, .ready, .environmentUnavailable, .unreachable, .requestFailed:
+        !hasNoRemotes
+      default: false
+      }
   }
 
-  /// Loads the shown list when the section opens; the coordinator limits it to once per cache TTL.
+  /// Re-reads the shown list and its checks each time the section comes into view.
   /// A branch without an upstream falls back to the repository-wide list.
   var loadOnOpenRequest: ActionRequest? {
     guard canLoadAutomatically else { return nil }
@@ -385,13 +373,10 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       selectedFilter, showsCurrentBranch: showsCurrentBranch && showsCurrentBranchFilter)
   }
 
-  /// Re-selecting the shown list re-reads the checks that can still change.
+  /// Re-reads only the checks that can still change.
   var pollChecksRequest: ActionRequest? {
-    hasUnsettledChecks ? loadOnOpenRequest : nil
-  }
-
-  var hasUnsettledChecks: Bool {
-    ([current].compactMap { $0 } + rows).contains { $0.hasUnsettledChecks }
+    guard ([current].compactMap { $0 } + rows).contains(where: \.isUnsettled) else { return nil }
+    return loadOnOpenRequest?.onlyUnsettled
   }
 
   var createRequest: ActionRequest? {
@@ -496,11 +481,33 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     case .loading(let rows):
       guard let rows else { return "Loading pull requests…" }
       return rows.isEmpty ? "No pull requests." : nil
-    case .accepted(let rows): return rows.isEmpty ? "No pull requests." : nil
-    case .stale: return nil
+    case .accepted(let rows), .stale(let rows): return rows.isEmpty ? "No pull requests." : nil
     case .failed: return "Pull request refresh failed."
     case .failedRetaining: return "Pull request refresh failed. Showing retained data."
     }
+  }
+}
+
+/// What the pull request section shows; a change is a new look at it.
+struct GitPanelPullRequestLook: Equatable {
+  let repositoryID: GitRepositoryID?
+  let request: ActionRequest?
+
+  /// A commit or an edit only replaces the target, so the same list is not read again for it.
+  func request(after previous: Self) -> ActionRequest? {
+    guard self != previous, repositoryID == previous.repositoryID,
+      let request, let previousRequest = previous.request,
+      request.payload.filter({ $0.key != "target_id" })
+        == previousRequest.payload.filter({ $0.key != "target_id" })
+    else { return request }
+    return request.onlyUnsettled
+  }
+}
+
+extension ActionRequest {
+  fileprivate var onlyUnsettled: ActionRequest {
+    ActionRequest(
+      id: id, payload: payload.merging(["only_unsettled": .string("true")]) { $1 })
   }
 }
 

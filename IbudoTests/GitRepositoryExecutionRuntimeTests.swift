@@ -649,15 +649,20 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let runtime = try makeRuntime(defaultTerminalCWD: "/work")
     await runtime.reconcileGitFocusedRepoRuntime()
     let model = try focusedGitModel(in: runtime)
-    model.executionBundle = try XCTUnwrap(execution.bundle)
+    let bundle = try XCTUnwrap(execution.bundle)
+    model.executionBundle = bundle
+    model.projectGitHub(
+      localRepositoryID: model.state.resolvedContext?.repositoryID ?? bundle.repositoryID,
+      repository: nil, repositoryTargetID: "target", currentPullRequestTargetID: nil,
+      pullRequestTargetIDs: [:], operationOwnership: nil, remoteUnavailable: true)
     let projection = nativeGitHubPullRequestsProjection(model)
     XCTAssertEqual(projection.access, .remoteUnavailable)
     XCTAssertEqual(projection.list, .notLoaded)
     XCTAssertFalse(projection.createEligible)
-    XCTAssertNil(projection.repositoryTargetID)
     let presentation = GitPanelPullRequestModel(projection: projection, isAttached: true)
     XCTAssertEqual(
       presentation.statusMessage, "Can't reach this repository's Git session. Reconnect to load pull requests.")
+    XCTAssertNil(presentation.loadOnOpenRequest)
   }
 
   func testCapturedDependenciesRenewSameSourceGenerationWithoutFollowingFocus() async throws {

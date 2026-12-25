@@ -111,7 +111,7 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
       XCTAssertTrue(ready)
       XCTAssertEqual(
         runtime.gitHubWorkflowCoordinator.targets[targetID]?.localRepositoryID, repository)
-      XCTAssertEqual(model.gitHubProjection.remoteAvailable, supported)
+      XCTAssertEqual(model.gitHubProjection.remoteUnavailable, !supported)
       XCTAssertEqual(
         nativeGitHubPullRequestsProjection(model).access == .remoteUnavailable, !supported)
       let probes = await fixture.transport.capabilityProbeCount
