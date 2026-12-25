@@ -16,6 +16,7 @@ private final class MainWindowReference {
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let paneAttention: PaneAttentionInputs?
+  private let serverNotice: () -> LocalServerOutdatedToastOverlay?
   private let imagePastePresentation: ImagePastePresentation?
   private let leaderKey: (String?) -> LeaderKeyPresentation?
   let sidebarActionContext: () -> ActionContextSnapshot
@@ -99,6 +100,7 @@ public struct MainWindowView: View {
   public init(
     commandPaletteController: CommandPaletteController? = nil,
     paneAttention: PaneAttentionInputs? = nil,
+    serverNotice: @escaping () -> LocalServerOutdatedToastOverlay? = { nil },
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
     imagePastePresentation: ImagePastePresentation? = nil,
@@ -244,6 +246,7 @@ public struct MainWindowView: View {
   ) {
     self.commandPaletteController = commandPaletteController
     self.paneAttention = paneAttention
+    self.serverNotice = serverNotice
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
     self.imagePastePresentation = imagePastePresentation
@@ -396,7 +399,8 @@ public struct MainWindowView: View {
         rightSidebarMaximumWidthBudget: rightSidebarMaximumWidth,
         composerFocusRequests: composerFocusRequests,
         commandPaletteController: commandPaletteController,
-        paneAttention: paneAttention
+        paneAttention: paneAttention,
+        serverNotice: serverNotice
       )
     }
     .onGeometryChange(for: CGFloat.self) {
