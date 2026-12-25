@@ -117,5 +117,7 @@ private struct VariantRow: View {
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(isActive ? .isSelected : [])
+    // Without a swatch the row already says it in text.
+    .accessibilityValue(swatch == nil ? "" : variant.appearance?.rawValue ?? "")
   }
 }

@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
-  private let model: SettingsNavigationModel
+  let model: SettingsNavigationModel
   private let configuration: AppConfigurationOwner
   private let remoteServers: RemoteServersRuntime?
   private weak var previousWindow: NSWindow?
@@ -64,6 +64,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
 
   func present(addServer: Bool = false) {
     if !Self.owns(NSApp.keyWindow) { previousWindow = NSApp.keyWindow }
+    if window?.isVisible == false { model.reopenThemePicker() }
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)

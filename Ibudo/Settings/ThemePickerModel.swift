@@ -58,6 +58,8 @@ final class ThemePickerModel {
   private(set) var isLoaded = false
   private(set) var current: ThemeResolution?
   private(set) var error: String?
+  /// Counts finished `open()` calls, so the view can go to the current theme after each.
+  private(set) var openCount = 0
   private(set) var searchState = SearchState.idle
   /// Open VSX variant ids being installed, and installed row ids being updated.
   private(set) var fetching: Set<String> = []
@@ -71,6 +73,8 @@ final class ThemePickerModel {
   /// The row clicked or stepped to last.
   @ObservationIgnored private var pickTarget: Row?
   @ObservationIgnored private var isPicking = false
+  /// Bumped on every pick, so an install that finishes late can tell a newer one was made.
+  @ObservationIgnored private var pickCount = 0
 
   init(services: ThemePickerServices, debounce: Duration = .milliseconds(350)) {
     self.services = services
@@ -85,6 +89,7 @@ final class ThemePickerModel {
     let isGhostty = activeID?.hasPrefix(ThemeSourceID.ghostty.qualify("")) == true
     tab = isGhostty ? .ghostty : .installed
     await load()
+    openCount += 1
   }
 
   func load() async {
@@ -224,6 +229,7 @@ final class ThemePickerModel {
   /// held arrow key skips the themes in between.
   func pick(_ row: Row) {
     pickTarget = row
+    pickCount += 1
     guard !isPicking else { return }
     isPicking = true
     Task {
@@ -322,8 +328,8 @@ final class ThemePickerModel {
   }
 
   /// Picks the variant's installed copy, or installs the theme first, and reloads so it shows under
-  /// Installed. One install or update runs at a time, so the theme saved last is the one clicked
-  /// last.
+  /// Installed. One install or update runs at a time, and a row picked meanwhile keeps its place, so
+  /// the theme saved last is the one clicked last.
   func choose(_ variant: OpenVSXVariant) async {
     guard fetching.isEmpty else { return }
     variantErrors[variant.id] = nil
@@ -333,6 +339,7 @@ final class ThemePickerModel {
     }
     fetching.insert(variant.id)
     defer { fetching.remove(variant.id) }
+    let picksBefore = pickCount
     let id: String
     do {
       id = try await services.install(variant)
@@ -340,7 +347,9 @@ final class ThemePickerModel {
       variantErrors[variant.id] = (error as? OpenVSXError)?.errorDescription ?? Self.applyFailure
       return
     }
-    await save(.qualified(ThemeSourceID.installed.qualify(id)), errorKey: variant.id)
+    if pickCount == picksBefore {
+      await save(.qualified(ThemeSourceID.installed.qualify(id)), errorKey: variant.id)
+    }
     // The file is installed even when the save failed, so it is listed either way.
     await load()
   }

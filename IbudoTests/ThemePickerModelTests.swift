@@ -419,6 +419,22 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertEqual(saves.count, 1)
   }
 
+  func testARowPickedDuringAnInstallKeepsItsPlace() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake)
+    await model.load()
+
+    let install = Task { await model.choose(extensionNamed("ext").variants[0]) }
+    try await waitUntil { await fake.installs == 1 }
+    model.pick(ThemePickerModel.Row(id: "ghostty:Nord", title: "Nord", pick: .ghostty("Nord")))
+    try await waitUntil { owner.current.config.appearance.pickedThemeID == "ghostty:Nord" }
+    await fake.releaseInstall()
+    await install.value
+
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "ghostty:Nord")
+    XCTAssertEqual(model.listing.installed.map(\.origin?.extensionID), ["ns/ext"])
+  }
+
   func testSearchShowsSearchingThenResultsAndNoQueryIsIdle() async throws {
     let fake = FakeOpenVSX()
     let model = openVSXModel(fake: fake)

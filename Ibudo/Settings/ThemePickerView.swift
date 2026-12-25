@@ -73,10 +73,8 @@ struct ThemePickerView: View {
       }
     }
     .padding(.vertical, IbudoTheme.scaledExtra(4))
-    .task {
-      await model.open()
-      reveals += 1
-    }
+    .task { await model.open() }
+    .onChange(of: model.openCount) { reveals += 1 }
     .onChange(of: model.tab) { reveals += 1 }
     .onChange(of: model.query) { reveals += 1 }
     .onChange(of: model.appearance) { reveals += 1 }
@@ -106,7 +104,7 @@ struct ThemePickerView: View {
         fontSize: 12, accessibilityLabel: "Theme appearance",
         accessibilityIdentifier: "settings.theme.appearance"
       ) { model.appearance = $0 }
-      .frame(width: IbudoTheme.scaled(170))
+      .fixedSize()
     }
   }
 
@@ -154,9 +152,16 @@ private struct CurrentThemeBlock: View {
     let facts = [row.subtitle, row.appearance?.rawValue].compactMap { $0 }
     HStack(spacing: IbudoTheme.scaled(12)) {
       VStack(alignment: .leading, spacing: IbudoTheme.scaled(2)) {
-        Text(row.title).font(IbudoTheme.swiftUIFont(size: 20, weight: .bold)).lineLimit(1)
+        // The blank text keeps the height when a long name shrinks to fit the width.
+        ZStack(alignment: .leading) {
+          Text(" ")
+          Text(row.title).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .font(IbudoTheme.swiftUIFont(size: 20, weight: .bold))
+        .fixedSize(horizontal: false, vertical: true)
         Text((["Current theme"] + facts).joined(separator: " · "))
-          .font(IbudoTheme.swiftUIFont(size: 11)).opacity(0.65).lineLimit(1)
+          .font(IbudoTheme.swiftUIFont(size: 11)).opacity(0.65)
+          .lineLimit(1).truncationMode(.middle)
       }
       Spacer(minLength: IbudoTheme.scaled(8))
       ThemeDots(colors: paint.dots, size: 18)
@@ -164,6 +169,7 @@ private struct CurrentThemeBlock: View {
     .padding(IbudoTheme.scaled(14))
     .themePainted(paint)
     .accessibilityElement(children: .ignore)
+    .accessibilityAddTraits(.isStaticText)
     .accessibilityLabel((["Current theme", row.title] + facts).joined(separator: ", "))
     .accessibilityIdentifier("settings.theme.current")
   }
@@ -226,6 +232,7 @@ struct ThemeRowView: View {
       }
     }
     .accessibilityAddTraits(isActive ? .isSelected : [])
+    .accessibilityValue(row.appearance?.rawValue ?? "")
   }
 
   private func update() { Task { await model.update(row) } }
