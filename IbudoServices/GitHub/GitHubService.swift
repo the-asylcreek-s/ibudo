@@ -167,7 +167,10 @@ public struct GitHubService: Sendable {
       if let current = query.currentBranch, result.headRef != current.headFullRef {
         throw GitHubServiceError.repositoryUnresolved
       }
-      return try listRows(body: result.data.graphQLBody(), repositoryID: query.repositoryID)
+      let rows = try listRows(body: result.data.graphQLBody(), repositoryID: query.repositoryID)
+      guard query.currentBranch != nil else { return rows }
+      let head = try result.headRepository?.validatedID() ?? query.repositoryID
+      return rows.filter { $0.headRepositoryID == head }
     }
     let states: [String]
     switch query.filter {
@@ -187,8 +190,30 @@ public struct GitHubService: Sendable {
           nodes { \(Self.pullRequestSelection) }
         }
         """, definitions: ",$states:[PullRequestState!],$head:String", variables: variables)
+    guard let current = query.currentBranch else {
+      let body = try await graphQLTransport(host: query.repositoryID.host, input: input)
+      return try listRows(body: body, repositoryID: query.repositoryID)
+    }
+    async let head = headRepository(remote: current.remoteName, base: query.repositoryID)
     let body = try await graphQLTransport(host: query.repositoryID.host, input: input)
-    return try listRows(body: body, repositoryID: query.repositoryID)
+    let rows = try listRows(body: body, repositoryID: query.repositoryID)
+    // GitHub matches the branch by name alone, so other people's forks answer too.
+    let pushedTo = try await head
+    return rows.filter { $0.headRepositoryID == pushedTo }
+  }
+
+  /// The repository a remote pushes to, or `base` when the remote is not on the same GitHub host.
+  private func headRepository(remote: String, base: GitHubRepositoryID) async throws
+    -> GitHubRepositoryID
+  {
+    guard let checkout = GitHubEnvironmentScope.current?.repositoryID else {
+      throw GitHubServiceError.repositoryUnresolved
+    }
+    let remoteURL = try await GitHubRemoteURLResolver.remoteURL(
+      remote, in: checkout, runner: gitRunner, timeout: 5)
+    guard (try? GitHubPublishedHeadResolver.repositoryID(remoteURL)) != nil else { return base }
+    let head = try await GitHubRemoteURLResolver().resolve(remoteURL, root: checkout.root)
+    return head.host == base.host ? head : base
   }
 
   private func listRows(body: Data, repositoryID: GitHubRepositoryID) throws

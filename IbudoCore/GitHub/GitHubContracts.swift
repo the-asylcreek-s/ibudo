@@ -475,10 +475,12 @@ public struct GitHubCurrentBranchQueryIdentity: Codable, Equatable, Hashable, Se
 
 public struct GitHubPullRequestCurrentBranchScope: Codable, Equatable, Hashable, Sendable {
   public let localFullRef: String
+  public let remoteName: String
   public let headFullRef: String
 
-  public init(localFullRef: String, headFullRef: String) throws {
+  public init(localFullRef: String, remoteName: String, headFullRef: String) throws {
     self.localFullRef = try GitHubContractBounds.ref(localFullRef, field: "localFullRef")
+    self.remoteName = remoteName
     self.headFullRef = try GitHubContractBounds.ref(headFullRef, field: "headFullRef")
   }
 
@@ -486,6 +488,7 @@ public struct GitHubPullRequestCurrentBranchScope: Codable, Equatable, Hashable,
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
       localFullRef: container.decode(String.self, forKey: .localFullRef),
+      remoteName: container.decode(String.self, forKey: .remoteName),
       headFullRef: container.decode(String.self, forKey: .headFullRef))
   }
 }

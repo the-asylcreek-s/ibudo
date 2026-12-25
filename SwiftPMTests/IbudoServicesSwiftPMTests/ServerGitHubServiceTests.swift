@@ -103,6 +103,13 @@ struct ServerGitHubServiceTests {
       #expect(rows.map(\.url.absoluteString) == ["https://github.com/owner/repo/pull/7"])
       #expect(
         rows.first?.author?.avatarURL?.absoluteString == "https://avatars.githubusercontent.com/u/1")
+      let branch = GitHubPullRequestListSelection(
+        filter: .open,
+        currentBranch: try GitHubPullRequestCurrentBranchScope(
+          localFullRef: "refs/heads/topic", remoteName: "origin", headFullRef: "refs/heads/topic"))
+      let branchRows = try await service.pullRequests(
+        GitHubPullRequestListQuery(repositoryID: repository.id, selection: branch, generation: 0))
+      #expect(branchRows.map(\.id.number) == [7])
     }
     let avatarService = GitAuthorAvatarService(executor: RejectUnexpectedGitHubHTTP())
     let commitOID = String(repeating: "b", count: 40)
@@ -123,7 +130,7 @@ struct ServerGitHubServiceTests {
       operationID: "forwarded-close")
     #expect(receipt.result?.outcome == .applied)
     #expect(await transport.operations == [
-      "github.pr.repository:", "github.pr.list:",
+      "github.pr.repository:", "github.pr.list:", "github.pr.list:",
       "github.pr.repository:", "github.pr.commitAvatars:", "github.pr.avatar:",
       "github.pr.current:", "github.mutation.begin:forwarded-close",
     ])
@@ -447,17 +454,25 @@ actor GitHubOwnerStub: ServerServiceTransport {
           ]],
         ]
       case "github.pr.list":
+        // Two pull requests from branches of the same name, one of them in somebody else's fork.
         result = [
           "repository": ["host": "github.com", "nameWithOwner": "owner/repo"],
-          "data": ["repository": ["pullRequests": ["nodes": [[
-            "number": 7, "title": "Forwarded PR", "state": "OPEN", "isDraft": false,
-            "baseRefName": "main", "headRefName": "topic",
-            "headRefOid": String(repeating: "a", count: 40),
-            "headRepository": ["nameWithOwner": "owner/repo"], "isCrossRepository": false,
-            "mergeable": "MERGEABLE",
-            "url": "https://github.com/owner/repo/pull/7", "updatedAt": "2026-11-25T08:00:00Z",
-            "author": ["login": "owner", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
-          ]]]]],
+          "headRef": "refs/heads/topic",
+          "headRepository": ["host": "github.com", "nameWithOwner": "owner/repo"],
+          "data": ["repository": ["pullRequests": ["nodes":
+            (payload["selection"] as? String == "currentBranch"
+              ? [(7, "owner/repo"), (8, "stranger/repo")] : [(7, "owner/repo")]).map { number, head in
+              [
+                "number": number, "title": "Forwarded PR", "state": "OPEN", "isDraft": false,
+                "baseRefName": "main", "headRefName": "topic",
+                "headRefOid": String(repeating: "a", count: 40),
+                "headRepository": ["nameWithOwner": head], "isCrossRepository": head != "owner/repo",
+                "mergeable": "MERGEABLE",
+                "url": "https://github.com/owner/repo/pull/\(number)",
+                "updatedAt": "2026-11-25T08:00:00Z",
+                "author": ["login": "owner", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
+              ] as [String: Any]
+            }]]],
         ]
       case "github.pr.checks":
         let number = try #require(payload["number"] as? Int)

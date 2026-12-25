@@ -238,7 +238,7 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let currentBranch = GitHubPullRequestListSelection(
       filter: .open,
       currentBranch: try GitHubPullRequestCurrentBranchScope(
-        localFullRef: "refs/heads/topic", headFullRef: "refs/heads/topic"))
+        localFullRef: "refs/heads/topic", remoteName: "origin", headFullRef: "refs/heads/topic"))
     let allQuery = try GitHubPullRequestListQuery(
       repositoryID: binding.repositoryID, selection: allBranches, generation: 1)
     let currentQuery = try GitHubPullRequestListQuery(

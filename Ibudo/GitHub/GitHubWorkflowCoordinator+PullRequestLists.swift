@@ -273,7 +273,8 @@ extension GitHubWorkflowCoordinator {
     return GitHubPullRequestListSelection(
       filter: filter,
       currentBranch: try GitHubPullRequestCurrentBranchScope(
-        localFullRef: localFullRef, headFullRef: upstream.headFullRef))
+        localFullRef: localFullRef, remoteName: upstream.remoteName,
+        headFullRef: upstream.headFullRef))
   }
 
   func refreshCapturedCurrentPullRequest(targetID: String) async -> Bool {

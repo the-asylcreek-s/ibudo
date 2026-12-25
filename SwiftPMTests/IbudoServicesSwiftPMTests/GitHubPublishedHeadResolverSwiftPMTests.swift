@@ -69,7 +69,7 @@ struct GitHubPublishedHeadResolverSwiftPMTests {
     "{\"hosts\":{\"github.com\":[{\"active\":true,\"state\":\"success\"}]}}"
 }
 
-private actor PublishedHeadGitRunner: GitCommandRunning {
+actor PublishedHeadGitRunner: GitCommandRunning {
   private(set) var requests: [GitCommandRequest] = []
   private let remoteURL: String
 

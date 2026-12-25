@@ -50,18 +50,32 @@ struct GitHubServiceSwiftPMTests {
     }
   }
 
-  @Test
-  func currentBranchListUsesPublishedName() async throws {
+  @Test(arguments: [
+    ("https://github.com/fork/r.git", [2]),
+    ("/srv/mirror.git", [1]),
+  ])
+  func currentBranchListKeepsOnlyTheRepositoryTheBranchWasPushedTo(
+    remoteURL: String, expected: [Int]
+  ) async throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
+    let oid = String(repeating: "a", count: 40)
+    let nodes = [(1, "o/r"), (2, "fork/r"), (3, "stranger/r")].map {
+      Self.graphQLPullRequest(number: $0.0, base: "o/r", head: $0.1, oid: oid)
+    }
     let selection = GitHubPullRequestListSelection(
       filter: .merged,
       currentBranch: try GitHubPullRequestCurrentBranchScope(
-        localFullRef: "refs/heads/local", headFullRef: "refs/heads/published"))
+        localFullRef: "refs/heads/local", remoteName: "team", headFullRef: "refs/heads/published"))
     let executor = ReadGitHubHTTPExecutor([
-      .success("{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[]}}}}")
+      .success(
+        "{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[\(nodes.joined(separator: ","))]}}}}")
     ])
-    _ = try await GitHubService(executor: executor).pullRequests(
-      GitHubPullRequestListQuery(repositoryID: repository, selection: selection, generation: 1))
+    let git = PublishedHeadGitRunner(remoteURL: remoteURL)
+    let rows = try await GitHubEnvironmentScope.withRepository(GitRepositoryID(root: "/repo")) {
+      try await GitHubService(executor: executor, gitRunner: git).pullRequests(
+        GitHubPullRequestListQuery(repositoryID: repository, selection: selection, generation: 1))
+    }
+    #expect(rows.map(\.id.number) == expected)
     let request = try #require(await executor.requests.first)
     let body = try #require(request.body)
     let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])

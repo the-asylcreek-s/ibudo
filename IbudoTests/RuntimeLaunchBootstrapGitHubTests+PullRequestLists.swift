@@ -180,7 +180,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let oldSelection = try GitHubPullRequestListSelection(
       filter: .open,
       currentBranch: GitHubPullRequestCurrentBranchScope(
-        localFullRef: localFullRef, headFullRef: localFullRef))
+        localFullRef: localFullRef, remoteName: "team", headFullRef: localFullRef))
     let selected = await store.selectList(
       oldSelection, for: context.repositoryID)
     XCTAssertTrue(selected)
