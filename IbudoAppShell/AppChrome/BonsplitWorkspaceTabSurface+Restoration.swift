@@ -233,7 +233,8 @@ extension BonsplitWorkspaceTabSurface {
         let secondPaneID = controller.splitPane(
           paneID,
           orientation: branch.axis == .horizontal ? .horizontal : .vertical,
-          withTab: tab
+          withTab: tab,
+          animated: false
         )
       else {
         tabIDMap[tab.id] = nil

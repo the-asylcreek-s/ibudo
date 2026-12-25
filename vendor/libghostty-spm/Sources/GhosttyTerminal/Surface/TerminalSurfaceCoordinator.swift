@@ -47,7 +47,7 @@ final class TerminalSurfaceCoordinator {
     let bridge = TerminalCallbackBridge()
     /// A host-released surface stays down through layout, resize, and config changes until restored.
     private(set) var isSurfaceReleased = false
-    /// Replayed onto a rebuilt surface, which starts unfocused.
+    /// Applied onto every built surface; libghostty starts new surfaces focused.
     private var isSurfaceFocused = false
     /// Brings a viewport that smooth scrolling left between rows back to a
     /// row (Patches/ghostty/0022); the views hold it during their gestures.
@@ -285,6 +285,11 @@ final class TerminalSurfaceCoordinator {
         surface = newSurface
         surfaceSession = configuration.inMemorySession
         newSurface.setOcclusion(effectiveSurfaceVisible)
+        if !isSurfaceFocused {
+            // libghostty initializes newly created surfaces as focused; clear focus immediately so
+            // unfocused split panes do not render a blinking focused cursor until window key changes.
+            newSurface.setFocus(false)
+        }
         // Wakeups must keep draining while the surface is merely occluded:
         // the app mailbox (titles, pwd, bell, child-exit) only empties in
         // ghostty_app_tick, and a full mailbox blocks the session's write

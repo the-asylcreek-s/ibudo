@@ -87,7 +87,7 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(paths, ["rebuilt.swift"])
   }
 
-  func testNoiseNameChangeDropsTheOldFeedSoAFailedRescanIsRetried() async throws {
+  func testNoiseNameChangeNeverShowsTheOldIndexAsCurrentAndRetriesAFailedRescan() async throws {
     let harness = FileSearchRuntimeHarness()
     harness.rebuiltBasename = { $0.joined() + ".swift" }
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
@@ -107,13 +107,16 @@ extension FileSearchRuntimeTests {
     await harness.waitForScanCount(1)
     await harness.settle(store)
 
-    harness.rebuildResults["/workspace"] = try indexResult(
-      root: rootContext, status: .failed(.failedIndexing, nil), records: [])
+    let ready = harness.rebuildStatus
+    harness.rebuildStatus = .failed(.failedIndexing, nil)
     noise = ["after"]
     store.noiseNamesDidChange()
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .queued)
     await harness.waitForScanCount(2)
     await harness.settle(store)
-    harness.rebuildResults["/workspace"] = nil
+    XCTAssertEqual(
+      store.currentRootSnapshot(for: "tab-1")?.status, .failed(.failedIndexing, nil))
+    harness.rebuildStatus = ready
     store.requestIndex(tabID: "tab-1", paletteSessionID: 2)
     await harness.settle(store)
 

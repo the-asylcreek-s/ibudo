@@ -139,6 +139,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   /// what each poll of the feed answers.
   var rebuildFeed: FileSearchIndexFeedToken?
   var feedChanges: FileSearchRuntimeFeedFetcher?
+  var rebuildStatus = FileSearchIndexStatus.ready(FileSearchIndexSummary(indexedCount: 1))
   /// Names the rebuilt record after the noise list its scan was given.
   var rebuiltBasename: @Sendable ([String]) -> String = { _ in "rebuilt.swift" }
   private let scanDelayNanoseconds: UInt64
@@ -198,11 +199,11 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         return LocalFileSearchIndexResult(
           rootIdentity: request.rootIdentity,
           records: [record],
-          status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+          status: rebuildStatus,
           summary: FileSearchIndexSummary(indexedCount: 1),
           diagnostics: FileSearchDiagnostics(
             rootIdentity: request.rootIdentity!,
-            status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+            status: rebuildStatus,
             summary: FileSearchIndexSummary(indexedCount: 1),
             resultState: .ready,
             executedOnMainThread: false

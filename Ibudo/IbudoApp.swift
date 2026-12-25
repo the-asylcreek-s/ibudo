@@ -77,6 +77,8 @@ struct IbudoApp: App {
     _launch = State(initialValue: launch)
     if launch.isRunningUnderXCTest {
       launch.loadFixture(appDelegate: appDelegate)
+    } else {
+      launch.start(appDelegate: appDelegate)
     }
   }
 
@@ -552,12 +554,7 @@ struct IbudoApp: App {
           }
         }
       }
-      LocalServerStartupView(
-        startup: launch.localServerStartup,
-        prepareWorkspace: {
-          try await launch.loadWorkspace(appDelegate: appDelegate)
-        }
-      ) {
+      LocalServerStartupView(startup: launch.localServerStartup) {
         MainWindowView(
           commandPaletteController: runtime?.commandPaletteController,
           paneAttention: remoteWorkspaceUnavailable

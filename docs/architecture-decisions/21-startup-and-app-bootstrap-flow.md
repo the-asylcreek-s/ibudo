@@ -115,7 +115,7 @@ Startup warning surfaces:
 | Status bar warning indicator | Compact visible signal after launch. |
 | Diagnostics detail/export | Phase timings, redacted metadata, recovery details, and subsystem logs. |
 
-The local-server startup screen is an explicit gate before workspace content. It offers retry on failure, a required restart for an incompatible protocol, and Restart Server or Not Now for an outdated compatible build. Restarting ends the server's shells. Other startup warnings remain non-blocking unless the app cannot create a usable window.
+The local-server startup screen is an explicit gate before workspace content. It offers retry on failure and a required restart for an incompatible protocol, missing session methods, or a server owned by another copy. Outdated compatible builds are checked in the background after the workspace opens and surfaced via a non-blocking bottom-right prompt with Later or Restart. Restarting ends the server's shells. Other startup warnings remain non-blocking unless the app cannot create a usable window.
 
 Component boundaries:
 

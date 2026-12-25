@@ -411,7 +411,9 @@ public struct MainWindowView: View {
     .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     .containerBackground(.clear, for: .window)
     .background {
-      WindowAccessor { window in
+      WindowAccessor(onAttach: { window in
+        WindowAppearanceController.prepareAppManagedTitlebar(for: window)
+      }) { window in
         resolvedWindow = MainWindowReference(window)
         workspaceTabLeadingInset = AppChromeStyle.workspaceTabLeadingInset(for: window)
         onWindowResolved(window)

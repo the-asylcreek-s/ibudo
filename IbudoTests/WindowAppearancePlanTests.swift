@@ -317,6 +317,122 @@ final class WindowAppearancePlanTests: XCTestCase {
     wait(for: [duplicateExpectation], timeout: 0.1)
   }
 
+  func testPrepareAppManagedTitlebarConfiguresWindowSynchronously() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    WindowAppearanceController.prepareAppManagedTitlebar(for: window)
+
+    XCTAssertFalse(window.isOpaque)
+    XCTAssertEqual(window.backgroundColor, .clear)
+    XCTAssertTrue(window.titlebarAppearsTransparent)
+    XCTAssertEqual(window.titleVisibility, .hidden)
+    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertEqual(window.titlebarSeparatorStyle, .none)
+    XCTAssertEqual(window.tabbingMode, .disallowed)
+    XCTAssertLessThan(window.contentView?.additionalSafeAreaInsets.top ?? 0, 0)
+    XCTAssertEqual(window.contentView?.safeAreaInsets.top ?? -1, 0, accuracy: 0.5)
+  }
+
+  func testWindowAccessorOnAttachRunsSynchronouslyOncePerWindow() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    let view = WindowResolvingView(frame: .zero)
+    var attachCount = 0
+    var attachedWindow: NSWindow?
+    view.onAttach = {
+      attachCount += 1
+      attachedWindow = $0
+    }
+
+    window.contentView?.addSubview(view)
+    view.resolveWindow()
+
+    XCTAssertEqual(attachCount, 1)
+    XCTAssertTrue(attachedWindow === window)
+  }
+
+  func testWindowAccessorTrailingClosureBindsToDeferredOnResolve() async {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    var resolvedWindow: NSWindow?
+    let accessor = WindowAccessor { resolvedWindow = $0 }
+    XCTAssertNil(accessor.onAttach)
+
+    let host = NSHostingView(rootView: Color.clear.background(accessor))
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+
+    // Unlabelled trailing closure must bind to deferred onResolve, not synchronous onAttach.
+    XCTAssertNil(resolvedWindow)
+    for _ in 0..<10 where resolvedWindow == nil {
+      await Task.yield()
+    }
+    XCTAssertTrue(resolvedWindow === window)
+  }
+
+  func testOutdatedToastOverlayAttachesNonActivatingChildPanelAboveBottomBarAndDetachesOnViewRemoval() {
+    let savedFloating = BottomBarPreferences.shared.isFloating
+    let savedPinned = BottomBarPreferences.shared.pinnedSidebar
+    let savedOpacity = BottomBarPreferences.shared.fadedOpacity
+    defer {
+      BottomBarPreferences.shared.apply(
+        floating: savedFloating, pinnedSidebar: savedPinned, fadedOpacity: savedOpacity)
+    }
+
+    BottomBarPreferences.shared.apply(
+      floating: false, pinnedSidebar: savedPinned, fadedOpacity: savedOpacity)
+
+    let window = NSWindow(
+      contentRect: NSRect(x: 100, y: 120, width: 900, height: 640),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(
+      rootView: LocalServerOutdatedToastOverlay(notice: .available, restart: {}, dismiss: {}))
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+
+    let childPanel = window.childWindows?.first
+    XCTAssertNotNil(childPanel)
+    XCTAssertEqual(childPanel?.canBecomeKey, false)
+    XCTAssertEqual(childPanel?.canBecomeMain, false)
+    XCTAssertEqual(childPanel?.frame.maxX ?? -1, window.frame.maxX, accuracy: 0.5)
+    XCTAssertEqual(
+      childPanel?.frame.minY ?? -1,
+      window.frame.minY + AppChromeStyle.statusBarHeight,
+      accuracy: 0.5)
+
+    // Switching to floating bottom bar lifts the panel above the floating bottom-right cluster.
+    BottomBarPreferences.shared.apply(
+      floating: true, pinnedSidebar: savedPinned, fadedOpacity: savedOpacity)
+    host.rootView = LocalServerOutdatedToastOverlay(notice: .available, restart: {}, dismiss: {})
+    host.layoutSubtreeIfNeeded()
+    XCTAssertEqual(
+      childPanel?.frame.minY ?? -1,
+      window.frame.minY + IbudoTheme.scaled(52),
+      accuracy: 0.5)
+
+    // Removing the host view tears down the child panel immediately.
+    window.contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
+    XCTAssertTrue(window.childWindows?.isEmpty ?? true)
+  }
+
 }
 
 @MainActor

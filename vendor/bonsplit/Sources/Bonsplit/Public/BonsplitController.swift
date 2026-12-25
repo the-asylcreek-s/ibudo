@@ -424,7 +424,8 @@ public final class BonsplitController {
   public func splitPane(
     _ paneId: PaneID? = nil,
     orientation: SplitOrientation,
-    withTab tab: Tab? = nil
+    withTab tab: Tab? = nil,
+    animated: Bool = true
   ) -> PaneID? {
     guard configuration.allowSplits else { return nil }
 
@@ -463,7 +464,8 @@ public final class BonsplitController {
     internalController.splitPane(
       PaneID(id: targetPaneId.id),
       orientation: orientation,
-      with: internalTab
+      with: internalTab,
+      animated: animated
     )
 
     // Find new pane (will be focused after split)

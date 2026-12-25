@@ -110,6 +110,36 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     XCTAssertEqual(effective.diagnostics.map(\.diagnosticCode), ["terminal_config_import_missing"])
   }
 
+  func testReadPersistedPolicyCanonicalizesKeyOrderAndRejectsIncompatibleVersions() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("tp-read-\(UUID().uuidString.prefix(8))", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let bridge = TerminalConfigRuntimeBridge()
+    let policy = try bridge.ownerPolicy(
+      configuration: configurationResult(config: .defaults),
+      controlSocketPath: "/tmp/test-control.sock")
+    let expectedCanonical = try TerminalConfigRuntimeBridge.encode(policy)
+
+    // Write with unsorted keys (simulating Go's JSON serialization order).
+    let unsortedData = try JSONEncoder().encode(policy)
+    let fileURL = root.appendingPathComponent("terminal-policy.json")
+    try unsortedData.write(to: fileURL)
+    XCTAssertEqual(TerminalConfigRuntimeBridge.readPersistedPolicy(at: fileURL), expectedCanonical)
+
+    // Reject an incompatible version number.
+    var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: unsortedData) as? [String: Any])
+    raw["version"] = 2
+    try JSONSerialization.data(withJSONObject: raw).write(to: fileURL)
+    XCTAssertNil(TerminalConfigRuntimeBridge.readPersistedPolicy(at: fileURL))
+
+    // Missing file returns nil.
+    XCTAssertNil(
+      TerminalConfigRuntimeBridge.readPersistedPolicy(
+        at: root.appendingPathComponent("missing.json")))
+  }
+
   func testReloadAppliesConfigToLiveTerminalPanes() throws {
     let harness = try TerminalConfigReloadHarness.make()
 
