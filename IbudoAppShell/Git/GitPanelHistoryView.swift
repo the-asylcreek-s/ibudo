@@ -25,6 +25,7 @@ struct GitPanelHistory: View {
   let selectPullRequestFilter: (GitHubPullRequestFilter) -> Void
   @State private var presentsStashPicker = false
   @State private var createFailure: String?
+  @State private var lastLook = Date.distantPast
   @Binding var showsHistory: Bool
   @Binding var showsStashes: Bool
   @Binding var showsPullRequests: Bool
@@ -225,11 +226,14 @@ struct GitPanelHistory: View {
       }
     }
     .onChange(of: pullRequestLook, initial: true) { previous, look in
-      if let request = look.request(after: previous) { _ = dispatch(request) }
+      let request = look.request(after: previous, sinceLastLook: Date().timeIntervalSince(lastLook))
+      if !look.onlyReplacesTarget(of: previous) { lastLook = Date() }
+      if let request { _ = dispatch(request) }
     }
     .onReceive(
       NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
     ) { _ in
+      lastLook = Date()
       if let request = pullRequestLook.request { _ = dispatch(request) }
     }
     .task(id: pollChecksRequest) {

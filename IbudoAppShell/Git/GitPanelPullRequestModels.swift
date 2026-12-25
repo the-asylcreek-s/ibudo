@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCommands
 import IbudoCore
 
@@ -42,6 +43,9 @@ public enum GitPanelPullRequestSlice<Value: Equatable & Sendable>: Equatable, Se
 }
 
 public struct GitPanelPullRequestsProjection: Equatable, Sendable {
+  /// Looks this close together, such as a click and the panel's own request, share one read.
+  public static let sharedLookInterval: TimeInterval = 5
+
   public let access: GitPanelPullRequestAccess
   public let repositoryID: GitRepositoryID?
   public let repositoryTargetID: String?
@@ -494,13 +498,20 @@ struct GitPanelPullRequestLook: Equatable {
   let request: ActionRequest?
 
   /// A commit or an edit only replaces the target, so the same list is not read again for it.
-  func request(after previous: Self) -> ActionRequest? {
-    guard self != previous, repositoryID == previous.repositoryID,
-      let request, let previousRequest = previous.request,
-      request.payload.filter({ $0.key != "target_id" })
-        == previousRequest.payload.filter({ $0.key != "target_id" })
+  /// Right after a look it is: the look was refused if the old target was already gone.
+  func request(after previous: Self, sinceLastLook: TimeInterval) -> ActionRequest? {
+    guard onlyReplacesTarget(of: previous),
+      sinceLastLook >= GitPanelPullRequestsProjection.sharedLookInterval
     else { return request }
-    return request.onlyUnsettled
+    return request?.onlyUnsettled
+  }
+
+  func onlyReplacesTarget(of previous: Self) -> Bool {
+    guard self != previous, repositoryID == previous.repositoryID,
+      let request, let previousRequest = previous.request
+    else { return false }
+    return request.payload.filter { $0.key != "target_id" }
+      == previousRequest.payload.filter { $0.key != "target_id" }
   }
 }
 

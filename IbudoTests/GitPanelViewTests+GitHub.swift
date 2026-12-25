@@ -413,12 +413,15 @@ extension GitPanelViewTests {
     let shown = look("new")
 
     XCTAssertEqual(
-      shown.request(after: look("old"))?.payload["only_unsettled"], .string("true"))
+      shown.request(after: look("old"), sinceLastLook: 60)?.payload["only_unsettled"],
+      .string("true"))
+    // The look just before the replacement may have been refused, so it is repeated.
+    XCTAssertEqual(shown.request(after: look("old"), sinceLastLook: 1), shown.request)
     for previous in [shown, look(nil), look("old", root: "/other"), look("old", filter: .closed)] {
-      XCTAssertEqual(shown.request(after: previous), shown.request)
+      XCTAssertEqual(shown.request(after: previous, sinceLastLook: 60), shown.request)
     }
     XCTAssertNotNil(shown.request)
-    XCTAssertNil(look(nil).request(after: shown))
+    XCTAssertNil(look(nil).request(after: shown, sinceLastLook: 60))
   }
 
   func testUnreachableRepositoryKeepsItsRowsAndChecks() throws {

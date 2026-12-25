@@ -1,13 +1,11 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoServices
 import IbudoStorage
 
 extension GitHubWorkflowCoordinator {
-  /// Looks this close together, such as a click and the panel's own request, share one read.
-  private static let sharedLookInterval: TimeInterval = 5
-
   func refresh(targetID: String, recoverUnfinished: Bool = true) async -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID] else {
@@ -156,7 +154,7 @@ extension GitHubWorkflowCoordinator {
     // An idle list was never read or its read was interrupted, however recently that started.
     let sharesLastRead = list.map { $0.refreshState != .idle } == true
       && listLoadStarts[target.localRepositoryID]?[selection].map {
-        Date().timeIntervalSince($0) < Self.sharedLookInterval
+        Date().timeIntervalSince($0) < GitPanelPullRequestsProjection.sharedLookInterval
       } == true
     // A read that ended while another list was selected left this list's checks out.
     if list?.hasEndedRead == true, selectionChanged ? sharesLastRead : onlyUnsettled {
