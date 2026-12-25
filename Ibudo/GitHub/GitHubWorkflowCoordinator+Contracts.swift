@@ -116,7 +116,6 @@ extension GitHubWorkflowCoordinator {
     let workingTreeDirty: Bool
     let publishedUpstream: GitHubPublishedUpstream?
     let mergeAuthority: GitHubPullRequestMergeAuthority?
-    let checks: GitHubCheckSummary?
 
     init(
       binding: GitHubRepositoryBinding,
@@ -129,8 +128,7 @@ extension GitHubWorkflowCoordinator {
       localHeadObjectID: GitObjectID? = nil,
       workingTreeDirty: Bool = false,
       publishedUpstream: GitHubPublishedUpstream? = nil,
-      mergeAuthority: GitHubPullRequestMergeAuthority? = nil,
-      checks: GitHubCheckSummary? = nil
+      mergeAuthority: GitHubPullRequestMergeAuthority? = nil
     ) {
       self.binding = binding
       self.currentQuery = currentQuery
@@ -143,7 +141,6 @@ extension GitHubWorkflowCoordinator {
       self.workingTreeDirty = workingTreeDirty
       self.publishedUpstream = publishedUpstream
       self.mergeAuthority = mergeAuthority
-      self.checks = checks
     }
   }
 

@@ -52,6 +52,11 @@ public struct GitHubProjection<Value: Sendable>: Sendable {
     self.source = source
   }
 
+  /// The last read got an answer or failed, as opposed to never started, interrupted or cached.
+  public var hasEndedRead: Bool {
+    refreshState == .failedRetainingData || refreshState == .accepted && source == .runtime
+  }
+
   func beginning(refreshing: Bool = true) -> Self {
     Self(
       value: value, generation: generation + 1, freshness: freshness,

@@ -3406,6 +3406,9 @@
                               "filter" : {
                                 "type" : "string"
                               },
+                              "only_unsettled" : {
+                                "type" : "string"
+                              },
                               "target_id" : {
                                 "type" : "string"
                               }

@@ -9,8 +9,8 @@ extension BuiltInActions {
         handler: actions.refreshPullRequests),
       mutationDescriptor(
         id: "github.select_pull_request_list", title: "Select Pull Request List",
-        fields: ["target_id", "filter", "current_branch"], external: false,
-        recordsActivity: false,
+        fields: ["target_id", "filter", "current_branch"], optionalFields: ["only_unsettled"],
+        external: false, recordsActivity: false,
         actions: actions, handler: actions.selectPullRequestList),
       presentationDescriptor(
         id: "github.open_create_pull_request_modal", title: "Create Pull Request",

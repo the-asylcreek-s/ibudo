@@ -49,8 +49,8 @@ final class GitHubWorkflowCoordinator {
   var mutationCompletionWaiters: [CheckedContinuation<Void, Never>] = []
   var terminationTask: Task<Bool, Never>?
   var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
-  var listLoadStarts: [GitRepositoryID: [ListLoadKey: Date]] = [:]
-  /// Targets whose Sync or workspace refresh already loads the shown list.
+  var listLoadStarts: [GitRepositoryID: [GitHubPullRequestListSelection: Date]] = [:]
+  /// Targets whose Sync already loads the shown list.
   var refreshingTargetIDs: Set<String> = []
   var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] =
     [:]
@@ -677,7 +677,7 @@ final class GitHubWorkflowCoordinator {
           head: liveHead.identity)
       else { return nil }
       let currentAccepted = try await trackedRead {
-        await self.repositoryStore.acquireCurrent(binding: authority.binding, query: query)
+        await self.repositoryStore.refreshCurrent(binding: authority.binding, query: query)
       }
       guard currentAccepted,
         isCurrentRepositoryTarget(targetID, target: target)

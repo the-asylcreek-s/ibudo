@@ -91,8 +91,36 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     _ = await fixture.open()
     try await fixture.waitForCheckReads(1)
+    // Past the shared look, so only the payload keeps the poll off the list.
+    fixture.rewindLastLook()
+    _ = await fixture.open(onlyUnsettled: true)
+    try await fixture.waitForCheckReads(2)
+
+    let listReads = await fixture.listProbe.readCount()
+    XCTAssertEqual(listReads, 1)
+  }
+
+  func testReopeningAfterTheSharedLookReadsTheListAndSettledChecksAgain() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      checkProbe: GitHubCheckReadProbe())
+
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(1)
+    fixture.rewindLastLook()
     _ = await fixture.open()
     try await fixture.waitForCheckReads(2)
+
+    let listReads = await fixture.listProbe.readCount()
+    XCTAssertEqual(listReads, 2)
+  }
+
+  func testPollReadsAListThatWasNeverRead() async throws {
+    let fixture = try await makeLoadOnOpenFixture(savedBinding: true, cached: nil, freshList: [])
+
+    _ = await fixture.open(onlyUnsettled: true)
+    try await fixture.waitForAcceptedList()
 
     let listReads = await fixture.listProbe.readCount()
     XCTAssertEqual(listReads, 1)
@@ -107,7 +135,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     _ = await fixture.open()
     try await fixture.waitForCheckReads(1)
-    _ = await fixture.open()
+    fixture.rewindLastLook()
+    _ = await fixture.open(onlyUnsettled: true)
     for _ in 0..<50 { await Task.yield() }
 
     let reads = await checkProbe.snapshot().count
@@ -205,10 +234,14 @@ struct LoadOnOpenFixture {
   let checkProbe: GitHubCheckReadProbe?
 
   /// The panel's load-on-open request: re-select the list that is already shown.
-  func open() async -> GitActionResult {
+  func open(onlyUnsettled: Bool = false) async -> GitActionResult {
     await coordinator.selectPullRequestList(
       targetID: targetID, filter: GitHubPullRequestListSelection.initial.filter,
-      showsCurrentBranch: false)
+      showsCurrentBranch: false, onlyUnsettled: onlyUnsettled)
+  }
+
+  func rewindLastLook() {
+    coordinator.listLoadStarts[localRepositoryID]?[.initial] = .distantPast
   }
 
   func waitForCheckReads(

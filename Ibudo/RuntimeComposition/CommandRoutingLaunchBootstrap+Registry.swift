@@ -501,12 +501,13 @@ extension CommandRoutingLaunchBootstrap {
         }
         return await workflow.refresh(targetID: targetID)
       },
-      selectPullRequestList: { targetID, filter, currentBranch, context in
+      selectPullRequestList: { targetID, filter, currentBranch, onlyUnsettled, context in
         guard let workflow = coordinator("github.select_pull_request_list", context) else {
           return .unavailable(GitHubActionHandlers.unavailableRuntime())
         }
         return await workflow.selectPullRequestList(
-          targetID: targetID, filter: filter, showsCurrentBranch: currentBranch)
+          targetID: targetID, filter: filter, showsCurrentBranch: currentBranch,
+          onlyUnsettled: onlyUnsettled)
       },
       openCreatePullRequestModal: { targetID, context in
         coordinator("github.open_create_pull_request_modal", context)?.openCreatePullRequest(

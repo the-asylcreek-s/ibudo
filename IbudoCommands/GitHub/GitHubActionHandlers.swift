@@ -14,7 +14,8 @@ public struct GitHubActionHandlers: Sendable {
     @MainActor @Sendable (String, ActionContextSnapshot) async -> GitActionResult
   public typealias SelectList =
     @MainActor @Sendable (
-      String, GitHubPullRequestFilter, Bool, ActionContextSnapshot
+      _ targetID: String, GitHubPullRequestFilter, _ currentBranch: Bool,
+      _ onlyUnsettled: Bool, ActionContextSnapshot
     ) async -> GitActionResult
   public typealias FormMutation =
     @MainActor @Sendable (String, String, ActionContextSnapshot) async -> GitActionResult
@@ -44,7 +45,7 @@ public struct GitHubActionHandlers: Sendable {
     availability: @escaping ActionAvailabilityEvaluator = Self.baseAvailability,
     refreshPullRequests: @escaping Refresh = { _, _ in .unavailable(unavailableRuntime()) },
     selectPullRequestList: @escaping SelectList = {
-      _, _, _, _ in .unavailable(unavailableRuntime())
+      _, _, _, _, _ in .unavailable(unavailableRuntime())
     },
     openCreatePullRequestModal: @escaping Presentation = {
       _, _ in .unavailable(unavailableRuntime())
@@ -236,7 +237,9 @@ public struct GitHubActionHandlers: Sendable {
       else { return .unavailable(missingTarget()) }
       return dispatch(
         request.id,
-        await operation(targetID, filter, currentBranch, context))
+        await operation(
+          targetID, filter, currentBranch, stringPayload("only_unsettled", request) == "true",
+          context))
     }
   }
 

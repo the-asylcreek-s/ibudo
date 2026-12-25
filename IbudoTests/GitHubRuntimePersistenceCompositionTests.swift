@@ -104,7 +104,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
     let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
       binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
-      mergeAuthority: mergeAuthority, checks: pending)
+      mergeAuthority: mergeAuthority)
     let sheetChecks = await production.mergeSheetChecks(authority)
     XCTAssertEqual(sheetChecks, passing)
     let detail = try GitHubPullRequestDetail(summary: summary, checks: XCTUnwrap(sheetChecks))

@@ -40,7 +40,8 @@ struct GitHubActionSwiftPMTests {
 
     expectEqual(fields["github.refresh_pull_requests"], ["target_id"])
     expectEqual(
-      fields["github.select_pull_request_list"], ["target_id", "filter", "current_branch"])
+      fields["github.select_pull_request_list"],
+      ["target_id", "filter", "current_branch", "only_unsettled"])
     expectEqual(fields["github.open_create_pull_request_modal"], ["target_id"])
     expectEqual(fields["github.create_pull_request"], ["target_id", "form_id"])
     expectEqual(fields["github.open_pull_request"], ["target_id", "destination"])

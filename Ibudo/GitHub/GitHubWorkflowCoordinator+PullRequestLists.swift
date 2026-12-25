@@ -5,16 +5,8 @@ import IbudoServices
 import IbudoStorage
 
 extension GitHubWorkflowCoordinator {
-  /// Branch head object IDs stay out of the key so it does not grow with every commit.
-  struct ListLoadKey: Hashable {
-    let filter: GitHubPullRequestFilter
-    let currentBranch: Bool
-
-    init(_ selection: GitHubPullRequestListSelection) {
-      filter = selection.filter
-      currentBranch = selection.currentBranch != nil
-    }
-  }
+  /// Looks this close together, such as a click and the panel's own request, share one read.
+  private static let sharedLookInterval: TimeInterval = 5
 
   func refresh(targetID: String, recoverUnfinished: Bool = true) async -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
@@ -72,7 +64,7 @@ extension GitHubWorkflowCoordinator {
       let listQuery = try GitHubPullRequestListQuery(
         repositoryID: binding.repositoryID, selection: selection,
         generation: refreshedTarget.contextGeneration)
-      listLoadStarts[refreshedTarget.localRepositoryID, default: [:]][ListLoadKey(selection)] = Date()
+      listLoadStarts[refreshedTarget.localRepositoryID, default: [:]][selection] = Date()
       let refresh = await repositoryStore.beginListRefresh(
         binding: binding, query: listQuery)
       let token: GitHubRepositoryReadToken
@@ -124,8 +116,11 @@ extension GitHubWorkflowCoordinator {
     }
   }
 
+  /// Shows the list that is held and re-reads it with its checks in the background.
+  /// `onlyUnsettled` re-reads just the checks that can still change, once the list was read.
   func selectPullRequestList(
-    targetID: String, filter: GitHubPullRequestFilter, showsCurrentBranch: Bool
+    targetID: String, filter: GitHubPullRequestFilter, showsCurrentBranch: Bool,
+    onlyUnsettled: Bool = false
   ) async -> GitActionResult {
     guard !isTerminating, readyTargetIDs.contains(targetID), var target = targets[targetID]
     else { return .unavailable(Self.staleAuthorityReason()) }
@@ -133,7 +128,7 @@ extension GitHubWorkflowCoordinator {
       return .unavailable(Self.currentBranchUnavailableReason())
     }
     if target.binding == nil {
-      guard accessFailures[target.localRepositoryID] == nil,
+      guard accessFailures[target.localRepositoryID].map(Self.canPassByItself) ?? true,
         let (prepared, _) = try? await preparePullRequestListTarget(
           targetID: targetID, target: target)
       else {
@@ -142,102 +137,100 @@ extension GitHubWorkflowCoordinator {
       }
       target = prepared
     }
-    guard let binding = target.binding,
+    guard let captured = target.binding,
       let selection = try? pullRequestListSelection(
-        target: target, filter: filter, showsCurrentBranch: showsCurrentBranch),
-      let query = try? GitHubPullRequestListQuery(
-        repositoryID: binding.repositoryID, selection: selection,
-        generation: target.contextGeneration)
+        target: target, filter: filter, showsCurrentBranch: showsCurrentBranch)
     else { return .unavailable(Self.readUnavailable()) }
     let selectionChanged = await repositoryStore.selectList(
       selection, for: target.localRepositoryID)
     await reproject(targetID: targetID)
-    // Re-selecting the shown list is the panel's load-on-open request. A list that loaded or failed
-    // reloads at most once per cache TTL; Sync retries at any time.
-    if !selectionChanged {
-      if refreshingTargetIDs.contains(targetID) { return .succeeded }
-      let list = await repositoryStore.model(for: target.localRepositoryID)?.lists[selection]
-      if list?.value != nil || list?.lastError != nil,
-        await listWasStartedWithinCacheTTL(selection, in: target.localRepositoryID)
-      {
-        refreshChecksInBackground(targetID: targetID, binding: binding) {
-          await self.repositoryStore.refreshUnsettledChecks(binding: binding, selection: selection)
-        }
-        return .succeeded
-      }
+    if !selectionChanged, refreshingTargetIDs.contains(targetID) { return .succeeded }
+    // Another tab on this checkout can rebind the store; the reprojection adopts its binding.
+    let binding = targets[targetID]?.binding ?? captured
+    guard
+      let query = try? GitHubPullRequestListQuery(
+        repositoryID: binding.repositoryID, selection: selection,
+        generation: target.contextGeneration)
+    else { return .unavailable(Self.readUnavailable()) }
+    let list = await repositoryStore.model(for: target.localRepositoryID)?.lists[selection]
+    // An idle list was never read or its read was interrupted, however recently that started.
+    let sharesLastRead = list.map { $0.refreshState != .idle } == true
+      && listLoadStarts[target.localRepositoryID]?[selection].map {
+        Date().timeIntervalSince($0) < Self.sharedLookInterval
+      } == true
+    // A read that ended while another list was selected left this list's checks out.
+    if list?.hasEndedRead == true, selectionChanged ? sharesLastRead : onlyUnsettled {
+      refreshUnsettledChecksInBackground(binding: binding, selection: selection)
+      return .succeeded
     }
-    listLoadStarts[target.localRepositoryID, default: [:]][ListLoadKey(selection)] = Date()
-    let cache = await repositoryStore.projectListCache(binding: binding, query: query)
+    if sharesLastRead { return .succeeded }
+    listLoadStarts[target.localRepositoryID, default: [:]][selection] = Date()
+    let start = await repositoryStore.projectListCache(binding: binding, query: query)
     await reproject(targetID: targetID)
-    switch cache {
+    switch start {
     case .inFlight:
       return .succeeded
     case .rejected:
       return .unavailable(Self.readUnavailable())
     case .started(let token):
-      refreshPullRequestListInBackground(
-        targetID: targetID, binding: binding, query: query, token: token)
+      refreshPullRequestListInBackground(binding: binding, query: query, token: token)
     }
     return .succeeded
   }
 
-  private func listWasStartedWithinCacheTTL(
-    _ selection: GitHubPullRequestListSelection, in repository: GitRepositoryID
-  ) async -> Bool {
-    guard let started = listLoadStarts[repository]?[ListLoadKey(selection)] else { return false }
-    let ttl =
-      await repositoryStore.configuredCacheTTL
-      ?? TimeInterval(IbudoConfig.defaults.storage.githubCacheTTLMinutes * 60)
-    return Date().timeIntervalSince(started) < ttl
+  /// The other failures need the user to change something, so they wait for Sync.
+  private static func canPassByItself(_ failure: GitHubFailureClass) -> Bool {
+    switch failure {
+    case .unsupportedNetworkConfiguration, .executableMissing, .repositoryUnresolved,
+      .repositoryAmbiguous, .authenticationRequired, .unsupportedRepository:
+      false
+    default: true
+    }
   }
 
-  func refreshPullRequestListInBackground(
-    targetID: String, binding: GitHubRepositoryBinding,
-    query: GitHubPullRequestListQuery,
-    token: GitHubRepositoryReadToken? = nil,
-    replacingPendingRead: Bool = false
+  /// Projects by repository, because a commit replaces the target while the read is running.
+  private func refreshPullRequestListInBackground(
+    binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery,
+    token: GitHubRepositoryReadToken
   ) {
     Task { @MainActor [weak self] in
       guard let self else { return }
       await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
-        let refreshToken: GitHubRepositoryReadToken
-        if let token {
-          refreshToken = token
-        } else if replacingPendingRead,
-          let token = await self.repositoryStore.beginListRead(binding: binding, query: query)
-        {
-          refreshToken = token
-        } else {
-          switch await self.repositoryStore.beginListRefresh(binding: binding, query: query) {
-          case .started(let token): refreshToken = token
-          case .inFlight, .rejected: return
-          }
-        }
-        await self.reproject(targetID: targetID)
         let accepted = try? await self.trackedRead {
-          await self.repositoryStore.refreshList(
-            binding: binding, query: query, token: refreshToken)
+          await self.repositoryStore.refreshList(binding: binding, query: query, token: token)
         }
-        await self.reproject(targetID: targetID)
+        if accepted == true { await self.clearReadFailures(binding: binding) }
+        await self.reprojectRepository(binding.repositoryID)
         guard accepted == true else { return }
         _ = try? await self.trackedRead {
           await self.repositoryStore.refreshOpenChecks(
             binding: binding, selection: query.selection)
         }
-        await self.reproject(targetID: targetID)
+        await self.reprojectRepository(binding.repositoryID)
       }
     }
   }
 
-  private func refreshChecksInBackground(
-    targetID: String, binding: GitHubRepositoryBinding,
-    read: @escaping @MainActor @Sendable () async -> Bool
+  /// GitHub answered, so failures that only said it could not be reached no longer hold.
+  private func clearReadFailures(binding: GitHubRepositoryBinding) async {
+    let checkout = binding.localRepositoryID
+    if accessFailures[checkout].map(Self.canPassByItself) == true {
+      accessFailures.removeValue(forKey: checkout)
+    }
+    guard await repositoryStore.model(for: checkout)?.metadata.lastError != nil else { return }
+    _ = try? await trackedRead { await self.repositoryStore.refreshMetadata(binding: binding) }
+  }
+
+  private func refreshUnsettledChecksInBackground(
+    binding: GitHubRepositoryBinding, selection: GitHubPullRequestListSelection
   ) {
     Task { @MainActor [weak self] in
       guard let self else { return }
       await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
-        _ = try? await self.trackedRead(read)
-        await self.reproject(targetID: targetID)
+        _ = try? await self.trackedRead {
+          await self.repositoryStore.refreshUnsettledChecks(binding: binding, selection: selection)
+        }
+        await self.reprojectRepository(binding.repositoryID)
       }
     }
   }

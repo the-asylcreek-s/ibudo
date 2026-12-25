@@ -249,7 +249,7 @@ extension GitRepositoryExecutionRuntimeTests {
       mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
     let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
       binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
-      workspaceTabID: "tab", mergeAuthority: mergeAuthority, checks: checks)
+      workspaceTabID: "tab", mergeAuthority: mergeAuthority)
     let presentation = try GitHubPullRequestPresentationIdentity(
       summary: summary, acceptedTargetID: "target", contextGeneration: binding.contextGeneration)
     let detail = GitHubPullRequestDetail(summary: summary, checks: checks)
