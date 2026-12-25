@@ -328,15 +328,17 @@ final class ThemePickerModel {
   }
 
   /// Picks the variant's installed copy, or installs the theme first, and reloads so it shows under
-  /// Installed. One install or update runs at a time, and a row picked meanwhile keeps its place, so
-  /// the theme saved last is the one clicked last.
+  /// Installed. One install or update runs at a time, and a theme picked meanwhile keeps its place,
+  /// so the theme saved last is the one clicked last.
   func choose(_ variant: OpenVSXVariant) async {
-    guard fetching.isEmpty else { return }
-    variantErrors[variant.id] = nil
     if let installed = installedCopy(of: variant) {
+      variantErrors[variant.id] = nil
+      pickCount += 1
       await save(.qualified(installed.summary.id), errorKey: variant.id)
       return
     }
+    guard fetching.isEmpty else { return }
+    variantErrors[variant.id] = nil
     fetching.insert(variant.id)
     defer { fetching.remove(variant.id) }
     let picksBefore = pickCount
