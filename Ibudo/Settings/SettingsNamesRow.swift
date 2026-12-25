@@ -22,19 +22,14 @@ struct SettingsNamesRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: IbudoTheme.scaled(8)) {
-      HStack(alignment: .top, spacing: IbudoTheme.scaled(12)) {
-        VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
+      VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
+        HStack(spacing: IbudoTheme.scaled(4)) {
           Text(setting.label)
-          Text(setting.help).font(IbudoTheme.swiftUIFont(size: 11))
-            .foregroundStyle(IbudoTheme.secondaryText)
+          if !isDefault { SettingsResetButton(setting: setting, action: resetToDefault) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        if !isDefault {
-          Button(action: resetToDefault) {
-            Text("Reset to Default").font(IbudoTheme.swiftUIFont(size: 11))
-          }
-        }
+        SettingsHelpText(setting.help)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
       ChipFlowLayout {
         ForEach(names, id: \.self) { name in
           RemovableChip(title: name) {
@@ -81,8 +76,7 @@ struct SettingsNamesRow: View {
   }
 
   private func errorText(_ text: String) -> some View {
-    Text(text).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.error)
-      .textSelection(.enabled)
+    SettingsHelpText(text, color: IbudoTheme.error).textSelection(.enabled)
   }
 
   private func add() {

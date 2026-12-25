@@ -63,6 +63,14 @@ final class AppConfigurationOwner {
     try editor.read(from: current.paths.configURL)
   }
 
+  /// Whether a reset would change anything. A setting that can be unset has no value that means the
+  /// same as unset, so any value counts; the others compare with the default.
+  func isChanged(_ setting: ConfigurationSetting) -> Bool {
+    current.configSourcePresence.contains(setting.rawValue)
+      && (setting.allowsRemoval
+        || setting.value(in: current.config) != setting.value(in: .defaults))
+  }
+
   func isPendingRestart(_ setting: ConfigurationSetting) -> Bool {
     (setting.applyTiming == .restart || setting.applyTiming == .nextLaunch)
       && setting.value(in: current.config) != setting.value(in: startup.config)

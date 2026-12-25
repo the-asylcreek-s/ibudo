@@ -14,7 +14,7 @@ struct ServersSettingsView: View {
   @State private var loginStartup: ServerLoginStartup?
 
   var body: some View {
-    Section("This Mac") {
+    Section {
       if let local = runtime.snapshot?.local {
         HStack(spacing: 10) {
           serverDeviceTile(reportedKind: local.deviceKind)
@@ -34,6 +34,8 @@ struct ServersSettingsView: View {
       if let loginStartup {
         loginControl(loginStartup)
       }
+    } header: {
+      SettingsSectionHeader("This Mac")
     }
     .onAppear {
       if loginStartup == nil {
@@ -47,7 +49,7 @@ struct ServersSettingsView: View {
       loginStartup?.refresh()
     }
 
-    Section("Remote servers") {
+    Section {
       let servers = runtime.snapshot?.servers ?? []
       let palette = runtime.snapshot?.colorPalette?.compactMap(RemoteServerColor.init(hex:)) ?? []
       if servers.isEmpty {
@@ -77,6 +79,8 @@ struct ServersSettingsView: View {
           .font(IbudoTheme.swiftUIFont(size: 13))
       }
       .frame(maxWidth: .infinity, alignment: .leading)
+    } header: {
+      SettingsSectionHeader("Remote servers")
     }
     .sheet(item: $details) { row in
       RemoteServerDetailsSheet(runtime: runtime, initialRow: row)
@@ -121,13 +125,12 @@ struct ServersSettingsView: View {
     ) {
       VStack(alignment: .leading, spacing: 3) {
         Text("Start ibùdó server at login")
-        Text("Other Macs can connect after you log in, even when ibùdó is closed.")
-          .foregroundStyle(IbudoTheme.secondaryText)
+        SettingsHelpText("Other Macs can connect after you log in, even when ibùdó is closed.")
       }
     }
     .disabled(unavailableReason != nil)
     if let unavailableReason {
-      Text(unavailableReason).foregroundStyle(IbudoTheme.secondaryText)
+      SettingsHelpText(unavailableReason)
     }
     if case .requiresApproval = startup.status {
       LabeledContent {
@@ -139,11 +142,9 @@ struct ServersSettingsView: View {
       } label: {
         VStack(alignment: .leading, spacing: 3) {
           Text("Waiting for approval").foregroundStyle(IbudoTheme.warning)
-          Text(
+          SettingsHelpText(
             "macOS needs your approval before ibùdó can run in the background. "
-              + "Turn on ibùdó in System Settings → General → Login Items & Extensions."
-          )
-          .foregroundStyle(IbudoTheme.secondaryText)
+              + "Turn on ibùdó in System Settings → General → Login Items & Extensions.")
         }
       }
     }
