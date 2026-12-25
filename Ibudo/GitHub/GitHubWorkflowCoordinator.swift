@@ -431,19 +431,39 @@ final class GitHubWorkflowCoordinator {
     targetRestorations[targetID] = Task {
       if let pendingRestoration { await pendingRestoration.value }
       guard targetReadinessTokens[targetID] == token, targets[targetID] != nil else { return }
-      if let repositoryID = targets[targetID]?.localRepositoryID, repositoryID.endpoint != .local {
-        remoteAvailableRepositories.remove(repositoryID)
-        if let backend = await backendProvider(repositoryID), await backend.isAvailable(),
+      let remoteID = targets[targetID].map(\.localRepositoryID).flatMap { $0.endpoint == .local ? nil : $0 }
+      if let remoteID { remoteAvailableRepositories.remove(remoteID) }
+      await operation()
+      if let remoteID {
+        await projectHeldRepository(targetID: targetID)
+        if let backend = await backendProvider(remoteID), await backend.isAvailable(),
           targetReadinessTokens[targetID] == token, targets[targetID] != nil
         {
-          remoteAvailableRepositories.insert(repositoryID)
+          remoteAvailableRepositories.insert(remoteID)
         }
       }
-      await operation()
       guard targetReadinessTokens[targetID] == token, targets[targetID] != nil else { return }
       readyTargetIDs.insert(targetID)
       await reproject(targetID: targetID, readinessToken: token)
     }
+  }
+
+  /// Shows a newly focused repository's held rows while its connection check runs.
+  /// Without target IDs, they offer no actions and do not count as a look.
+  private func projectHeldRepository(targetID: String) async {
+    guard let target = targets[targetID],
+      focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection.localRepositoryID
+        != target.localRepositoryID,
+      let repository = await repositoryStore.model(for: target.localRepositoryID),
+      !isTerminating, isCurrentRepositoryTarget(targetID, target: target)
+    else { return }
+    focusedRepoStore.projectGitHub(
+      workspaceTabID: target.workspaceTabID, localRepositoryID: target.localRepositoryID,
+      contextGeneration: target.contextGeneration, repository: repository,
+      repositoryTargetID: nil, currentPullRequestTargetID: nil, pullRequestTargetIDs: [:],
+      operationOwnership: nil, supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
+      supportsOwnerRecovery: supportsOwnerRecovery)
+    projectionDidChange()
   }
 
   func restoreTarget(targetID: String) async {

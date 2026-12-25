@@ -119,6 +119,58 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
     }
   }
 
+  func testSavedRowsShowWhileTheConnectionCheckRuns() async throws {
+    let repository = try GitHubBackendFixture().repository
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let saved = try RuntimeLaunchBootstrapGitHubTests.pullRequest(repositoryID: repositoryID)
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: "/work/repo",
+      gitFocusedRepoResolver: { path, _ in
+        .resolved(
+          root: repository.root, originalPath: path, pathKind: nil, endpoint: repository.endpoint)
+      })
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let focusedRepoStore = runtime.gitFocusedRepoRuntimeStore
+    var duringCheck: GitFocusedRepoGitHubProjection?
+    runtime.gitHubWorkflowCoordinator = GitHubWorkflowCoordinator(
+      repositoryStore: GitHubRepositoryStore(
+        readers: GitHubRepositoryReaders(
+          metadata: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+          current: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+          list: { _ in throw GitHubRuntimeTestError.unexpectedRead }),
+        persistence: GitHubPersistenceAdapter(
+          loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
+          loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
+          loadList: { _, _ in GitHubCachedProjection(value: [saved], freshness: .stale) },
+          saveList: { _, _, _ in },
+          loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in },
+          loadBinding: { _ in repositoryID }, saveBinding: { _, _ in })),
+      focusedRepoStore: focusedRepoStore,
+      operationCoordinator: runtime.gitHubOperationCoordinator,
+      restoration: runtime.gitHubRestoration,
+      activityEventStore: runtime.activityEventStore, traceRecorder: runtime.runtimeTraceRecorder,
+      backendProvider: { @MainActor _ in
+        duringCheck = focusedRepoStore.model(for: tabID)?.gitHubProjection
+        return nil
+      },
+      executorReference: runtime.gitHubWorkflowExecutorReference,
+      browserHandoff: {
+        GitHubBrowserHandoff(
+          destination: .systemBrowser,
+          externalOpen: { _ in .accepted }, embeddedOpen: { _, _ in false })
+      })
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let targetID = try XCTUnwrap(runtime.gitHubWorkflowCoordinator.localTargets[tabID])
+    let ready = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(targetID)
+
+    XCTAssertTrue(ready)
+    let shown = try XCTUnwrap(duringCheck)
+    XCTAssertEqual(shown.repository?.lists[.initial]?.value, [saved])
+    XCTAssertNil(shown.repositoryTargetID)
+    XCTAssertFalse(shown.remoteUnavailable)
+  }
+
   func testBackendIsReusedWhileItsSourceIsCurrentAndRediscoveredAfterItLapses() async throws {
     let fixture = try GitHubBackendFixture()
     let first = await fixture.runtime.githubBackend(for: fixture.repository)
