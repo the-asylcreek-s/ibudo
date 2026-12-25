@@ -109,9 +109,9 @@ public struct LocalServerStartupScreen: View {
   }
 }
 
-/// Compact non-blocking toast anchored to the bottom-right corner above the status bar.
-/// Hosted in a borderless non-activating child panel so WindowServer occludes hover, tooltips,
-/// and cursor changes on any controls sitting underneath it in the z-axis.
+/// Compact non-blocking toast in the bottom-right corner of the view it overlays, covering any
+/// controls there. Hosted in a borderless non-activating child panel so WindowServer occludes
+/// hover, tooltips, and cursor changes on the controls underneath it.
 public struct LocalServerOutdatedToastOverlay: View {
   private let notice: LocalServerOutdatedNotice?
   private let restart: () -> Void
@@ -128,16 +128,9 @@ public struct LocalServerOutdatedToastOverlay: View {
   }
 
   public var body: some View {
-    // Sit above the docked status bar (28pt) or floating bottom-right cluster (40pt FAB + 12pt inset).
-    let bottomClearance =
-      BottomBarPreferences.shared.isFloating
-      ? IbudoTheme.scaled(52)
-      : AppChromeStyle.statusBarHeight
-    LocalServerOutdatedToastWindowHost(
-      notice: notice, bottomClearance: bottomClearance, restart: restart, dismiss: dismiss
-    )
-    .frame(width: 0, height: 0)
-    .allowsHitTesting(false)
+    LocalServerOutdatedToastWindowHost(notice: notice, restart: restart, dismiss: dismiss)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .allowsHitTesting(false)
   }
 }
 
@@ -176,7 +169,7 @@ private struct LocalServerOutdatedToastWindowContent: View {
         .transition(cardTransition)
       }
     }
-    .padding(.trailing, cornerInset)
+    .padding(.horizontal, cornerInset)
     .padding(.bottom, cornerInset)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
     .chromeAnimation(.spring(duration: 0.30, bounce: 0.06), value: model.notice)
@@ -211,7 +204,6 @@ private final class FirstMouseToastHostingView<Content: View>: NSHostingView<Con
 
 private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
   let notice: LocalServerOutdatedNotice?
-  let bottomClearance: CGFloat
   let restart: () -> Void
   let dismiss: () -> Void
 
@@ -219,29 +211,38 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
 
   func makeNSView(context: Context) -> AnchorView {
     let view = AnchorView(frame: .zero)
+    context.coordinator.anchor = view
     view.onWindowChange = { [weak coordinator = context.coordinator] window in
       coordinator?.attach(to: window)
     }
-    context.coordinator.update(
-      notice: notice, bottomClearance: bottomClearance, restart: restart, dismiss: dismiss)
+    view.onLayout = { [weak coordinator = context.coordinator] in
+      coordinator?.syncPanelFrame()
+    }
+    context.coordinator.update(notice: notice, restart: restart, dismiss: dismiss)
     return view
   }
 
   func updateNSView(_ nsView: AnchorView, context: Context) {
     context.coordinator.attach(to: nsView.window)
-    context.coordinator.update(
-      notice: notice, bottomClearance: bottomClearance, restart: restart, dismiss: dismiss)
+    context.coordinator.update(notice: notice, restart: restart, dismiss: dismiss)
   }
 
   static func dismantleNSView(_ nsView: AnchorView, coordinator: Coordinator) {
     nsView.onWindowChange = nil
+    nsView.onLayout = nil
     coordinator.teardown()
   }
 
   final class AnchorView: NSView {
     var onWindowChange: ((NSWindow?) -> Void)?
+    var onLayout: (() -> Void)?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+      super.layout()
+      onLayout?()
+    }
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
@@ -252,12 +253,12 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
   @MainActor
   final class Coordinator {
     private let model = LocalServerOutdatedToastModel()
+    weak var anchor: NSView?
     private weak var parentWindow: NSWindow?
     private var panel: NonActivatingToastPanel?
-    private var observers: [NSObjectProtocol] = []
+    private var closeObserver: NSObjectProtocol?
     private var detachTask: Task<Void, Never>?
     private var desiredNotice: LocalServerOutdatedNotice?
-    private var bottomClearance: CGFloat = 0
 
     func attach(to window: NSWindow?) {
       guard parentWindow !== window else {
@@ -273,14 +274,12 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
 
     func update(
       notice: LocalServerOutdatedNotice?,
-      bottomClearance: CGFloat,
       restart: @escaping () -> Void,
       dismiss: @escaping () -> Void
     ) {
       model.restart = restart
       model.dismiss = dismiss
       desiredNotice = notice
-      self.bottomClearance = bottomClearance
 
       if let notice {
         detachTask?.cancel()
@@ -317,6 +316,8 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
         let created = NonActivatingToastPanel()
         let hostingView = FirstMouseToastHostingView(
           rootView: LocalServerOutdatedToastWindowContent(model: model))
+        // `syncPanelFrame` owns the size; the card's own minimum is measured at its narrowest.
+        hostingView.sizingOptions = []
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         created.contentView = hostingView
@@ -324,52 +325,39 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
         panel = created
       }
 
-      syncPanelFrame(panel: panel, parentWindow: parentWindow)
+      syncPanelFrame()
       if panel.parent !== parentWindow {
         parentWindow.addChildWindow(panel, ordered: .above)
-        installObservers(for: parentWindow)
+        observeClose(of: parentWindow)
       }
     }
 
-    private func syncPanelFrame(panel: NonActivatingToastPanel, parentWindow: NSWindow) {
-      let parentFrame = parentWindow.frame
-      let width = min(IbudoTheme.scaled(440), parentFrame.width)
-      let height = min(IbudoTheme.scaled(220), parentFrame.height)
-      let clearance = min(bottomClearance, max(0, parentFrame.height - height))
+    func syncPanelFrame() {
+      guard let panel, let anchor, let window = anchor.window else { return }
+      let region = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+      let size = NSSize(
+        width: min(IbudoTheme.scaled(440), region.width), height: IbudoTheme.scaled(220))
       let frame = NSRect(
-        x: parentFrame.maxX - width,
-        y: parentFrame.minY + clearance,
-        width: width,
-        height: height
-      )
+        origin: NSPoint(x: region.maxX - size.width, y: region.minY), size: size)
       if panel.frame != frame {
         panel.setFrame(frame, display: true)
       }
     }
 
-    private func installObservers(for parentWindow: NSWindow) {
-      clearObservers()
-      let resizeObserver = NotificationCenter.default.addObserver(
-        forName: NSWindow.didResizeNotification, object: parentWindow, queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated {
-          guard let self, let panel = self.panel, let parent = self.parentWindow else { return }
-          self.syncPanelFrame(panel: panel, parentWindow: parent)
-        }
-      }
-      let closeObserver = NotificationCenter.default.addObserver(
+    private func observeClose(of parentWindow: NSWindow) {
+      clearCloseObserver()
+      closeObserver = NotificationCenter.default.addObserver(
         forName: NSWindow.willCloseNotification, object: parentWindow, queue: .main
       ) { [weak self] _ in
         MainActor.assumeIsolated {
           self?.detachPanelImmediately()
         }
       }
-      observers = [resizeObserver, closeObserver]
     }
 
-    private func clearObservers() {
-      observers.forEach(NotificationCenter.default.removeObserver)
-      observers.removeAll()
+    private func clearCloseObserver() {
+      if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+      closeObserver = nil
     }
 
     private func scheduleDetach() {
@@ -387,7 +375,7 @@ private struct LocalServerOutdatedToastWindowHost: NSViewRepresentable {
     }
 
     private func detachPanelImmediately() {
-      clearObservers()
+      clearCloseObserver()
       guard let panel else { return }
       if let parent = panel.parent {
         parent.removeChildWindow(panel)
@@ -458,7 +446,7 @@ private struct LocalServerOutdatedToastCard: View {
     .padding(.horizontal, 13)
     .padding(.top, 11)
     .padding(.bottom, 10)
-    .fixedSize(horizontal: true, vertical: true)
+    .fixedSize(horizontal: false, vertical: true)
     .background(IbudoTheme.foreground.opacity(0.06), in: cardShape)
     .background(IbudoTheme.background.opacity(0.84), in: cardShape)
     .background(ToastBackdropBlurView().clipShape(cardShape))
@@ -479,7 +467,6 @@ private struct LocalServerOutdatedToastCard: View {
       .foregroundStyle(AppChromeStyle.secondaryText)
       .lineSpacing(2)
       .fixedSize(horizontal: false, vertical: true)
-      .frame(idealWidth: IbudoTheme.scaled(336), maxWidth: IbudoTheme.scaled(336), alignment: .leading)
       .padding(.top, 4)
       .padding(.bottom, 10)
       footer(
@@ -488,6 +475,7 @@ private struct LocalServerOutdatedToastCard: View {
         primaryTitle: "Restart"
       )
     }
+    .frame(maxWidth: IbudoTheme.scaled(336))
   }
 
   private var restartingContent: some View {
@@ -519,7 +507,6 @@ private struct LocalServerOutdatedToastCard: View {
         .lineLimit(6)
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
-        .frame(idealWidth: IbudoTheme.scaled(336), maxWidth: IbudoTheme.scaled(336), alignment: .leading)
         .padding(.top, 4)
         .padding(.bottom, 10)
       footer(
@@ -528,6 +515,7 @@ private struct LocalServerOutdatedToastCard: View {
         primaryTitle: "Retry"
       )
     }
+    .frame(maxWidth: IbudoTheme.scaled(336))
   }
 
   private func header(title: String, titleColor: Color) -> some View {
@@ -563,8 +551,7 @@ private struct LocalServerOutdatedToastCard: View {
         Text(note)
           .font(IbudoTheme.swiftUIFont(size: 10.5))
           .foregroundStyle(AppChromeStyle.tertiaryText)
-          .lineLimit(1)
-          .fixedSize(horizontal: true, vertical: false)
+          .lineLimit(2)
       }
       Spacer(minLength: 0)
       HStack(spacing: 6) {

@@ -128,7 +128,7 @@ final class SettingsNoiseNamesTests: SettingsViewTestCase {
       }
       for element in elements { XCTAssertEqual(element.accessibilityPerformPress?(), true) }
     }
-    XCTAssertNil(accessibilityElement(named: "Reset to Default", in: page.window))
+    XCTAssertNil(accessibilityElement(named: "files.noise.reset", in: page.window))
     let get = ActionRequest(
       id: "settings.get", payload: ["setting": .string(ConfigurationSetting.noise.rawValue)])
     guard
@@ -142,7 +142,7 @@ final class SettingsNoiseNamesTests: SettingsViewTestCase {
       self.owner.current.config.files.noise == defaults.filter { !["build", "dist"].contains($0) }
     }
 
-    try await press("Reset to Default")
+    try await press("files.noise.reset")
     try await waitUntil {
       !self.owner.current.configSourcePresence.contains(ConfigurationSetting.noise.rawValue)
     }
@@ -155,13 +155,6 @@ final class SettingsNoiseNamesTests: SettingsViewTestCase {
       element.accessibilityIdentifier?() == name || element.accessibilityLabel?() == name
         || (element as? NSObject).flatMap(accessibilityText)?.hasPrefix(name) == true
     }
-  }
-
-  /// A static text's string. `accessibilityValue()` is ambiguous on `AnyObject`.
-  private func accessibilityText(_ element: NSObject) -> String? {
-    let selector = NSSelectorFromString("accessibilityValue")
-    guard element.responds(to: selector) else { return nil }
-    return element.perform(selector)?.takeUnretainedValue() as? String
   }
 
   private func accessibilityFrame(named name: String, in window: NSWindow) -> NSRect? {

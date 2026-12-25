@@ -88,6 +88,7 @@ struct AppShellView: View {
   @State private var rightSidebarSplitController = AppShellRightSidebarSplitController()
   private let commandPaletteController: CommandPaletteController?
   private let paneAttention: PaneAttentionInputs?
+  private let serverNotice: () -> LocalServerOutdatedToastOverlay?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
     self.composerProjection = { nil }
@@ -199,6 +200,7 @@ struct AppShellView: View {
     self.composerFocusRequests = ComposerFocusRequestTracker()
     self.commandPaletteController = commandPaletteController
     self.paneAttention = nil
+    self.serverNotice = { nil }
   }
 
   init(
@@ -345,7 +347,8 @@ struct AppShellView: View {
     rightSidebarMaximumWidthBudget: CGFloat? = nil,
     composerFocusRequests: ComposerFocusRequestTracker = ComposerFocusRequestTracker(),
     commandPaletteController: CommandPaletteController? = nil,
-    paneAttention: PaneAttentionInputs? = nil
+    paneAttention: PaneAttentionInputs? = nil,
+    serverNotice: @escaping () -> LocalServerOutdatedToastOverlay? = { nil }
   ) {
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
@@ -412,6 +415,7 @@ struct AppShellView: View {
     self.composerFocusRequests = composerFocusRequests
     self.commandPaletteController = commandPaletteController
     self.paneAttention = paneAttention
+    self.serverNotice = serverNotice
     sshProfilesPanelState.configureCredentialSaveAuthorizationInvalidation(
       cancelSSHCredentialSaveAuthorization)
   }
@@ -574,16 +578,19 @@ struct AppShellView: View {
         .overlay(alignment: .bottom) {
           // Only the floating bar fades; the docked bar's height changes the panes, so it stays instant.
           ZStack(alignment: .bottom) {
+            // The notice draws in its own window above the bar; its anchor stays below the bar so
+            // the buttons keep their clicks.
+            ObservingRegion { serverNotice() }
             if BottomBarPreferences.shared.isFloating {
               FloatingBottomBar(content: bottomBarContent)
-                .padding(.bottom, model?.isVisible == true ? model?.drawerHeight ?? 0 : 0)
-                .chromeAnimation(
-                  .easeOut(duration: 0.2),
-                  value: model?.isVisible == true ? model?.drawerHeight : nil
-                )
                 .transition(.opacity)
             }
           }
+          .padding(.bottom, model?.isVisible == true ? model?.drawerHeight ?? 0 : 0)
+          .chromeAnimation(
+            .easeOut(duration: 0.2),
+            value: model?.isVisible == true ? model?.drawerHeight : nil
+          )
           .chromeAnimation(.easeOut(duration: 0.3), value: BottomBarPreferences.shared.isFloating)
         }
         .overlay(alignment: .bottom) {
