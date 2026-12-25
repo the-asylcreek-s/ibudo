@@ -97,6 +97,42 @@ extension RuntimeLaunchBootstrapGitHubTests {
     for task in production.presentationTasks.values { await task.value }
   }
 
+  /// The branch can get another pull request while the sheet for its first one is open.
+  func testMergeSheetStaysOnThePullRequestItOpenedFor() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let executor = GitHubMergePresentationCapture()
+    let runtime = try makeProductionReconciliationRuntime(
+      database: StorageTestFixture.migratedDatabase(), directory: directory,
+      runner: GitHubMergeBlockersRunner(), localBinding: try await Self.verifiedGitHubCacheOwner(),
+      executorFactory: { _, _ in executor })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let opened = try Self.pullRequest(repositoryID: repositoryID)
+    let prepared = try await prepareAuthority(
+      runtime: runtime, context: try resolvedContext(in: runtime), repositoryID: repositoryID,
+      current: opened)
+    let coordinator = runtime.gitHubWorkflowCoordinator
+    let targetID = try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)?
+        .gitHubProjection.currentPullRequestTargetID)
+    let result = await coordinator.openMergePullRequest(targetID: targetID)
+    XCTAssertEqual(result, .succeeded)
+    let invocation = try XCTUnwrap(executor.invocation)
+
+    let store = runtime.gitHubRepositoryStore
+    let token = await store.beginCurrentRead(binding: prepared.binding, query: prepared.query)
+    let accepted = await store.acceptCurrent(
+      try Self.pullRequest(repositoryID: repositoryID, number: 13), for: try XCTUnwrap(token),
+      source: .runtime)
+    XCTAssertTrue(accepted)
+    await coordinator.reproject(targetID: prepared.targetID)
+    let refreshed = await invocation.prepare()
+
+    XCTAssertNil(refreshed)
+    XCTAssertEqual(coordinator.targets[targetID]?.pullRequest?.id, opened.id)
+  }
+
   private func waitForMergeSheet(
     _ production: GitHubProductionWorkflowCoordinator,
     file: StaticString = #filePath, line: UInt = #line,

@@ -114,7 +114,8 @@ extension GitHubWorkflowCoordinator {
     guard let target = targets[targetID],
       let repository = focusedRepoStore.model(for: target.workspaceTabID)?
         .gitHubProjection.repository,
-      let shown = Self.projectedPullRequest(target: target, repository: repository)
+      let shown = Self.projectedPullRequest(target: target, repository: repository),
+      shown.id == target.pullRequest?.id
     else { return }
     targets[targetID]?.pullRequest = shown
   }

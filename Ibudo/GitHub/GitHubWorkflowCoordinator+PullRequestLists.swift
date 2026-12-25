@@ -126,7 +126,7 @@ extension GitHubWorkflowCoordinator {
       return .unavailable(Self.currentBranchUnavailableReason())
     }
     if target.binding == nil {
-      guard accessFailures[target.localRepositoryID].map(Self.canPassByItself) ?? true,
+      guard accessFailures[target.localRepositoryID]?.canPassByItself ?? true,
         let (prepared, _) = try? await preparePullRequestListTarget(
           targetID: targetID, target: target)
       else {
@@ -176,16 +176,6 @@ extension GitHubWorkflowCoordinator {
     return .succeeded
   }
 
-  /// The other failures need the user to change something, so they wait for Sync.
-  private static func canPassByItself(_ failure: GitHubFailureClass) -> Bool {
-    switch failure {
-    case .unsupportedNetworkConfiguration, .executableMissing, .repositoryUnresolved,
-      .repositoryAmbiguous, .authenticationRequired, .unsupportedRepository:
-      false
-    default: true
-    }
-  }
-
   /// Projects by repository, because a commit replaces the target while the read is running.
   private func refreshPullRequestListInBackground(
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery,
@@ -225,7 +215,7 @@ extension GitHubWorkflowCoordinator {
   /// GitHub answered, so failures that only said it could not be reached no longer hold.
   private func clearReadFailures(binding: GitHubRepositoryBinding) async {
     let checkout = binding.localRepositoryID
-    if accessFailures[checkout].map(Self.canPassByItself) == true {
+    if accessFailures[checkout]?.canPassByItself == true {
       accessFailures.removeValue(forKey: checkout)
     }
     guard await repositoryStore.model(for: checkout)?.metadata.lastError != nil else { return }

@@ -592,4 +592,14 @@ public enum GitHubFailureClass: String, Codable, CaseIterable, Sendable {
   case browserHandoffDeclined = "browser_handoff_declined"
   case partialOutcome = "partial_outcome"
   case unresolvedMutation = "unresolved_mutation"
+
+  /// The other failures need the user to change something, so a read waits for the next look.
+  public var canPassByItself: Bool {
+    switch self {
+    case .unsupportedNetworkConfiguration, .executableMissing, .repositoryUnresolved,
+      .repositoryAmbiguous, .authenticationRequired, .unsupportedRepository:
+      false
+    default: true
+    }
+  }
 }

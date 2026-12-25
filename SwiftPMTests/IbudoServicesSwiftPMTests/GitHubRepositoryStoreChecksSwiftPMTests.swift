@@ -409,10 +409,12 @@ import Testing
   @Test(
     "a row without checks is read again only after a failure that can pass by itself",
     arguments: [
-      (GitHubServiceError.unreachable, true), (.timeout, true),
-      (.authenticationRequired(candidateHost: "github.com"), false),
+      (GitHubServiceError.unreachable as any Error, true),
+      // A forwarded workspace loses its server.
+      (ServerServiceError.disconnected, true),
+      (GitHubServiceError.authenticationRequired(candidateHost: "github.com"), false),
     ])
-  func failedFirstRead(failure: GitHubServiceError, isReadAgain: Bool) async throws {
+  func failedFirstRead(failure: any Error, isReadAgain: Bool) async throws {
     let binding = try binding(generation: 1)
     let pull = try summary(1, repository: binding.repositoryID)
     let store = GitHubRepositoryStore(

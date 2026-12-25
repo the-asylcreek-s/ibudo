@@ -213,15 +213,19 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
 extension GitPanelPullRequestRow {
   /// Whether `answer` shows that GitHub has moved on from what the row holds.
   func isOutOfDate(comparedWith answer: GitHubPullRequestStatusDetail) -> Bool {
-    func verdicts(_ reviews: [GitHubReview]) -> [String] {
-      reviews.map { "\($0.author?.login ?? "") \($0.outcome.rawValue)" }.sorted()
-    }
     let head = answer.checks.headObjectID
     let mergeState = answer.checks.mergeState
     return checks?.counts != answer.checks.counts
       || (head != nil && head != summary.headObjectID)
       // GitHub works the merge state out late, so an unknown one says nothing.
       || (mergeState != nil && mergeState != .unknown && mergeState != checks?.mergeState)
-      || verdicts(summary.reviews) != verdicts(answer.reviews)
+      || summary.reviews.verdicts != answer.reviews.verdicts
+  }
+}
+
+extension [GitHubReview] {
+  /// Who decided what, without the times and texts that only the status detail has.
+  var verdicts: [String] {
+    map { "\($0.author?.login ?? "") \($0.outcome.rawValue)" }.sorted()
   }
 }

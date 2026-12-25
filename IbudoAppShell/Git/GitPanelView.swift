@@ -272,7 +272,7 @@ struct GitPanelView: View {
       }
       if showsPullRequests {
         sources += (model.pullRequests?.rows ?? []).flatMap { row in
-          let answer = pullRequestPopovers.details.answer(for: row.id)
+          let answer = pullRequestPopovers.details.answer(for: row)
           let reviewers = (answer?.reviews ?? row.summary.reviews).compactMap(\.author)
           let requested: [GitHubAuthor] = (answer?.requestedReviewers ?? []).compactMap {
             if case .user(let user) = $0 { user } else { nil }

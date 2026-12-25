@@ -14,6 +14,8 @@ final class GitPanelPullRequestDetails {
 
   private struct Entry {
     var answer: GitHubPullRequestStatusDetail?
+    /// The row's reviews when the answer was asked for.
+    var reviews: [GitHubReview] = []
     var checks: GitHubCheckSummary?
     var readAt = Date.distantPast
     var readNumber = 0
@@ -22,8 +24,16 @@ final class GitPanelPullRequestDetails {
 
   private var entries: [GitHubPullRequestID: Entry] = [:]
 
-  func answer(for id: GitHubPullRequestID) -> GitHubPullRequestStatusDetail? {
-    entries[id]?.answer
+  /// Reviews that reached the row after the answer was read replace the answer's.
+  func answer(for row: GitPanelPullRequestRow) -> GitHubPullRequestStatusDetail? {
+    guard let entry = entries[row.id], let answer = entry.answer else { return nil }
+    let reviews = row.summary.reviews
+    guard reviews != entry.reviews, reviews.verdicts != answer.reviews.verdicts else {
+      return answer
+    }
+    return GitHubPullRequestStatusDetail(
+      checks: answer.checks, reviews: reviews, requestedReviewers: [],
+      commentCount: answer.commentCount)
   }
 
   /// True when this read brought an answer. A failed one keeps what is held.
@@ -47,6 +57,7 @@ final class GitPanelPullRequestDetails {
       return false
     }
     entries[row.id]?.answer = answer
+    entries[row.id]?.reviews = row.summary.reviews
     return true
   }
 

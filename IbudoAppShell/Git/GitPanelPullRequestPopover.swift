@@ -91,7 +91,7 @@ struct GitPanelPullRequestCard: View {
   var body: some View {
     let isPinned = popovers.selection?.isPinned == true
     let tab = popovers.selection?.tab ?? .checks
-    let answer = popovers.details.answer(for: row.id)
+    let answer = popovers.details.answer(for: row)
     let page = GitPanelPullRequestPage(tab, row: row, answer: answer)
     VStack(alignment: .leading, spacing: 0) {
       tabs(selected: tab)

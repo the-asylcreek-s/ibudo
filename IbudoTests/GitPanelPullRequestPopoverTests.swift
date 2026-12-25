@@ -234,12 +234,31 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
 
     let changed = await read(try row(checks: checks(pass: 1)), after: 4.9, comments: 3)
     XCTAssertTrue(changed)
-    XCTAssertEqual(details.answer(for: first.id)?.commentCount, 3)
+    XCTAssertEqual(details.answer(for: first)?.commentCount, 3)
 
     let failed = await read(try row(checks: checks(pass: 1)), after: 10, comments: nil)
     XCTAssertFalse(failed)
     XCTAssertEqual(reads, 3)
-    XCTAssertEqual(details.answer(for: first.id)?.commentCount, 3)
+    XCTAssertEqual(details.answer(for: first)?.commentCount, 3)
+  }
+
+  func testReviewsThatReachTheRowAfterTheAnswerWin() async throws {
+    func review(_ outcome: GitHubReviewOutcome, body: String? = nil) -> GitHubReview {
+      GitHubReview(author: .init(login: "sam"), outcome: outcome, body: body)
+    }
+    let details = GitPanelPullRequestDetails()
+    let held = try row(reviews: [])
+    _ = await details.read(held, now: now) {
+      try? self.answer(reviews: [review(.changesRequested, body: "Not yet.")])
+    }
+    XCTAssertEqual(details.answer(for: held)?.reviews.first?.body, "Not yet.")
+
+    // The row catches up with the answer, which still knows the text.
+    let caughtUp = try row(reviews: [review(.changesRequested)])
+    XCTAssertEqual(details.answer(for: caughtUp)?.reviews.first?.body, "Not yet.")
+
+    let approved = try row(reviews: [review(.approved)])
+    XCTAssertEqual(details.answer(for: approved)?.reviews, approved.summary.reviews)
   }
 
   func testRowCatchesUpOncePerVersion() async throws {
