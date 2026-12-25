@@ -146,6 +146,25 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertTrue(try fixture.panel().showsCreate)
   }
 
+  /// Reading the checks of a long list takes seconds, and the rows are already up to date by then.
+  func testARefreshThatReachesGitHubClearsTheMessageBeforeReadingChecks() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let checkProbe = GitHubCheckReadProbe()
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      checkProbe: checkProbe, currentProbe: GitHubCurrentQueryProbe())
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(1)
+    await fixture.listProbe.failing(.unreachable)
+    _ = await fixture.coordinator.refresh(targetID: fixture.targetID)
+    XCTAssertNotNil(try fixture.panel().statusMessage)
+
+    await fixture.listProbe.failing(nil)
+    await checkProbe.duringRead { XCTAssertNil(try? fixture.panel().statusMessage) }
+    _ = await fixture.coordinator.refresh(targetID: fixture.targetID)
+    try await fixture.waitForCheckReads(2)
+  }
+
   /// A branch made from another one tracks it, and so finds the other one's pull request.
   func testOnlyTheCheckedOutBranchOffersNoCheckout() async throws {
     let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")

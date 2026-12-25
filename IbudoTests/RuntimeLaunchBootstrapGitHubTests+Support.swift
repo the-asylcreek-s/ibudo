@@ -171,6 +171,7 @@ actor GitHubCheckReadProbe {
   private var ids: [GitHubPullRequestID] = []
   private var head: GitObjectID
   private var counts: GitHubCheckCounts
+  private var duringRead: (@MainActor @Sendable () -> Void)?
 
   init(
     head: GitObjectID = try! GitObjectID(String(repeating: "a", count: 40)),
@@ -182,6 +183,8 @@ actor GitHubCheckReadProbe {
 
   func returning(head: GitObjectID) { self.head = head }
 
+  func duringRead(_ look: @escaping @MainActor @Sendable () -> Void) { duringRead = look }
+
   nonisolated static func reader(
     _ probe: GitHubCheckReadProbe?
   ) -> (@Sendable (GitHubPullRequestID) async throws -> GitHubCheckSummary)? {
@@ -189,8 +192,9 @@ actor GitHubCheckReadProbe {
     return { id in try await probe.read(id) }
   }
 
-  func read(_ id: GitHubPullRequestID) throws -> GitHubCheckSummary {
+  func read(_ id: GitHubPullRequestID) async throws -> GitHubCheckSummary {
     ids.append(id)
+    await duringRead?()
     return GitHubCheckSummary(counts: counts, headObjectID: head)
   }
 

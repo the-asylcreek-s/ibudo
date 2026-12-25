@@ -90,6 +90,10 @@ extension GitHubWorkflowCoordinator {
       {
         accessFailures[target.localRepositoryID] = failure
       }
+      if accepted {
+        accessFailures.removeValue(forKey: target.localRepositoryID)
+        await clearReadFailures(binding: binding)
+      }
       await reproject(targetID: targetID)
       guard accepted else {
         finishActivity(
@@ -101,8 +105,6 @@ extension GitHubWorkflowCoordinator {
         await self.repositoryStore.refreshOpenChecks(
           binding: binding, selection: selection)
       }
-      accessFailures.removeValue(forKey: target.localRepositoryID)
-      await clearReadFailures(binding: binding)
       await reproject(targetID: targetID)
       guard isCurrentRepositoryTarget(targetID, target: refreshedTarget) else {
         finishActivity(
