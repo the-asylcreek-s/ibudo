@@ -186,7 +186,7 @@ struct ThemeRowView: View {
     let showsActions = isHovered && canEdit
     Button {
       clicked()
-      Task { await model.choose(row) }
+      model.pick(row)
     } label: {
       HStack(spacing: IbudoTheme.scaled(8)) {
         if isActive { Image(systemName: "checkmark") }

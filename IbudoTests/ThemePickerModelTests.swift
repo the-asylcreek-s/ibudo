@@ -258,6 +258,29 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertEqual(model.step(by: -1)?.title, "Gruvbox Dark Hard")
   }
 
+  func testAClickDuringAStepsSaveWinsAndTheNextStepStartsFromIt() async throws {
+    var applied: String?
+    var release: CheckedContinuation<Void, Never>?
+    let model = try model(
+      current: { applied.map { self.resolution($0) } },
+      save: { pick in
+        if release == nil { await withCheckedContinuation { release = $0 } }
+        if case .qualified(let id) = pick { applied = id }
+        return true
+      })
+    await model.load()
+
+    model.step(by: 1)
+    try await waitUntil { release != nil }
+    model.step(by: 1)
+    model.pick(try XCTUnwrap(model.rows.last))
+    XCTAssertEqual(model.step(by: -1)?.title, "Gruvbox Dark Hard")
+    model.pick(try XCTUnwrap(model.rows.last))
+    release?.resume()
+
+    try await waitUntil { model.activeID == "bundled:Gruvbox Light Hard" }
+  }
+
   // MARK: - Delete
 
   func testOnlyOpenVSXInstalledThemesAreDeletable() async throws {

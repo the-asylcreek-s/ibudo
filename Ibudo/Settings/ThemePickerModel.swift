@@ -68,9 +68,9 @@ final class ThemePickerModel {
   @ObservationIgnored private var searchTask: Task<Void, Never>?
   /// Bumped on every restart, so a search that finishes late can tell it was replaced.
   @ObservationIgnored private var searchGeneration = 0
-  /// The row the arrow keys moved to last.
-  @ObservationIgnored private var stepTarget: Row?
-  @ObservationIgnored private var isStepping = false
+  /// The row clicked or stepped to last.
+  @ObservationIgnored private var pickTarget: Row?
+  @ObservationIgnored private var isPicking = false
 
   init(services: ThemePickerServices, debounce: Duration = .milliseconds(350)) {
     self.services = services
@@ -214,26 +214,26 @@ final class ThemePickerModel {
         searchState == .idle ? installedExtensions.flatMap(\.rows) : []
       }
     guard !rows.isEmpty else { return nil }
-    let from = rows.firstIndex { isStepping ? $0.id == stepTarget?.id : isActive($0) }
+    let from = rows.firstIndex { isPicking ? $0.id == pickTarget?.id : isActive($0) }
     let index = from.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0
-    if index != from { apply(step: rows[index]) }
+    if index != from { pick(rows[index]) }
     return rows[index]
   }
 
-  /// One save runs at a time. Steps made meanwhile only move the target, so a held arrow key skips
-  /// the themes in between.
-  private func apply(step row: Row) {
-    stepTarget = row
-    guard !isStepping else { return }
-    isStepping = true
+  /// One save runs at a time. Picks made meanwhile only move the target, so the newest one wins and a
+  /// held arrow key skips the themes in between.
+  func pick(_ row: Row) {
+    pickTarget = row
+    guard !isPicking else { return }
+    isPicking = true
     Task {
       var applied: String?
-      while let target = stepTarget, target.id != applied {
+      while let target = pickTarget, target.id != applied {
         await choose(target)
         refreshActive()
         applied = target.id
       }
-      isStepping = false
+      isPicking = false
     }
   }
 

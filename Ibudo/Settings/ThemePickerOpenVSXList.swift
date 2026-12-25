@@ -107,6 +107,8 @@ private struct VariantRow: View {
         Spacer(minLength: IbudoTheme.scaled(8))
         if isFetching {
           Text("fetching…").font(IbudoTheme.swiftUIFont(size: 11)).opacity(0.6)
+        } else if swatch == nil, let appearance = variant.appearance {
+          Text(appearance.rawValue).font(IbudoTheme.swiftUIFont(size: 11)).opacity(0.6)
         } else {
           ThemeDots(colors: paint.dots)
         }
