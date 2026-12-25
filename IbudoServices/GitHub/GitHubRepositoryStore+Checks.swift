@@ -161,8 +161,10 @@ extension GitHubRepositoryStore {
       state.model.checks[id]?.generation == generation
     else { return false }
     var checks = state.model.checks
-    // Another list may be selected by now, so any list that holds the pull request counts.
-    if let heads = state.model.heldHeads[id] {
+    // The shown copy decides, so a row behind the answer is read again. Another list may be
+    // selected by now; then any list that holds the pull request counts.
+    let shown = state.model.shownPullRequests.first { $0.id == id }
+    if let heads = shown.map({ [$0.headObjectID] }) ?? state.model.heldHeads[id] {
       guard let head = value.headObjectID, heads.contains(head) else {
         // Checks of another commit never show; the failure keeps the row from waiting forever.
         return failChecks(.staleContext, id: id, generation: generation, binding: binding)

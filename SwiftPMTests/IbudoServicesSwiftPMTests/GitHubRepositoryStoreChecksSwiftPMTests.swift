@@ -113,6 +113,34 @@ import Testing
     #expect(check.value?.headObjectID == pushed.headObjectID)
   }
 
+  /// After a push the current branch can be read again before the list the row comes from.
+  @Test
+  func checksOfANewerHeadAdoptTheMovedPullRequestWhenOnlyCurrentHasMoved() async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let pushed = try summary(1, repository: binding.repositoryID, head: "c")
+    let github = ListBox([pull])
+    let checked = PullRequestCheckRecorder(counts: try GitHubCheckCounts(pending: 1))
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout },
+        current: { _ in await github.rows.first }, list: { _ in await github.rows },
+        checks: { try await checked.read($0) }))
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    await github.set([pushed])
+    await checked.push(head: "c", counts: try GitHubCheckCounts(pass: 1))
+    #expect(await store.refreshCurrent(binding: binding, query: query))
+    #expect(await store.refreshUnsettledChecks(binding: binding, selection: .initial))
+
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    let row = try #require(model.lists[.initial]?.value?.first)
+    #expect(row == pushed)
+    #expect(model.checks(for: row)?.overallStatus == .passing)
+  }
+
   @Test
   func headChangeDropsHeldChecksAndBumpsGeneration() async throws {
     let binding = try binding(generation: 1)
