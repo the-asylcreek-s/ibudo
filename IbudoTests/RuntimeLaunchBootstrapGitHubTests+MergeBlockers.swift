@@ -37,7 +37,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       baseRefName: "main", headRefName: "feature",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repositoryID, crossRepository: .no,
-      mergeability: .mergeable, mergeState: .blocked, reviewDecision: .reviewRequired,
+      mergeability: .mergeable, reviewDecision: .reviewRequired,
       url: URL(string: "https://github.com/owner/repository/pull/12")!,
       updatedAt: ISO8601DateFormatter().date(from: "2026-08-01T00:00:00Z")!)
     let prepared = try await prepareAuthority(
@@ -105,7 +105,10 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
     if request.method == .get { return success("[]") }
-    if query.contains("statusCheckRollup") { return success(GitHubHTTPTestPayload.emptyChecks) }
+    if query.contains("statusCheckRollup") {
+      return success(
+        GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(of: "CLEAN", with: mergeState))
+    }
     if query.contains("pullRequests(first:30") {
       return success("{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[\(row)]}}}}")
     }
@@ -142,7 +145,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     {"number":12,"title":"Pull request","state":"OPEN","isDraft":false,
     "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
     "headRepository":{"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository"},
-    "isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"\(mergeState)",
+    "isCrossRepository":false,"mergeable":"MERGEABLE",
     "reviewDecision":"\(reviewDecision)",
     "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
     """

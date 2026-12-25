@@ -41,7 +41,8 @@ public struct GitHubResolvedRepository: Equatable, Sendable {
 public struct GitHubService: Sendable {
   static let pullRequestSelection = """
     number title state isDraft baseRefName headRefName headRefOid author { login avatarUrl(size:64) }
-    headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt
+    headRepository { nameWithOwner url } isCrossRepository mergeable reviewDecision url updatedAt
+    latestOpinionatedReviews(first:10) { nodes { state author { login } } }
     """
 
   let executor: any GitHubHTTPExecuting
@@ -267,6 +268,14 @@ public struct GitHubService: Sendable {
   /// Reads the checks of many pull requests in a few aliased requests. Each outcome stands alone.
   public func checksBatch(_ ids: [GitHubPullRequestID]) async -> GitHubCheckBatchResults {
     await GitHubCheckReader(executor: executor, timeout: timeout).readMany(ids)
+  }
+
+  /// Everything the status of one pull request is made of, in one request unless its checks
+  /// need more pages.
+  public func pullRequestStatusDetail(_ id: GitHubPullRequestID) async throws
+    -> GitHubPullRequestStatusDetail
+  {
+    try await GitHubCheckReader(executor: executor, timeout: timeout).statusDetail(id)
   }
 
   private enum DetailRead: Sendable {
@@ -526,7 +535,7 @@ public struct GitHubService: Sendable {
   private func currentPullRequestInput(_ head: GitHubHeadRefIdentity) throws -> Data {
     let names = head.repositoryID.nameWithOwner.split(separator: "/")
     let query = """
-      query($owner:String!,$name:String!,$qualifiedName:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$qualifiedName){target{oid} associatedPullRequests(first:30,states:OPEN){nodes{author{login avatarUrl(size:64)} number title state isDraft baseRefName headRefName headRefOid repository{nameWithOwner url} headRepository{nameWithOwner url} isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt}}}}}
+      query($owner:String!,$name:String!,$qualifiedName:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$qualifiedName){target{oid} associatedPullRequests(first:30,states:OPEN){nodes{repository{nameWithOwner url} \(Self.pullRequestSelection)}}}}}
       """
     return try JSONSerialization.data(withJSONObject: [
       "query": query,

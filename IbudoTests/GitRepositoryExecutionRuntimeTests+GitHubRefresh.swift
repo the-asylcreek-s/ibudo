@@ -183,7 +183,7 @@ extension GitRepositoryExecutionRuntimeTests {
     let remaining = try RuntimeLaunchBootstrapGitHubTests.pullRequest(
       repositoryID: repository, number: 13)
     let checks = try GitHubCheckSummary(
-      counts: GitHubCheckCounts(), headObjectID: summary.headObjectID)
+      counts: GitHubCheckCounts(), headObjectID: summary.headObjectID, mergeState: .clean)
     let checkGate = GitHubRefreshGate()
     let localGate = GitHubRefreshGate()
     let repositoryStore = GitHubRepositoryStore(readers: .init(

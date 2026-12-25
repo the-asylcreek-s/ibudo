@@ -269,7 +269,7 @@ struct GitHubRepositoryCacheSwiftPMTests {
       state: .open,
       isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)), headRepositoryID: repository,
-      crossRepository: .no, mergeability: .mergeable, mergeState: .clean,
+      crossRepository: .no, mergeability: .mergeable,
       url: URL(string: "https://\(repository.host)/\(repository.nameWithOwner)/pull/\(number)")!,
       updatedAt: Date())
   }

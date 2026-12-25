@@ -230,7 +230,7 @@ struct GitHubOwnerMutationWorkflowTests {
       id: live.id, title: live.title, state: .open, isDraft: false,
       baseRefName: live.baseRefName, headRefName: live.headRefName,
       headObjectID: live.headObjectID, headRepositoryID: nil, crossRepository: .yes,
-      mergeability: live.mergeability, mergeState: live.mergeState, url: live.url,
+      mergeability: live.mergeability, url: live.url,
       updatedAt: live.updatedAt)
     let presentation = try GitHubPullRequestPresentationIdentity(
       summary: summary, acceptedTargetID: "deleted", contextGeneration: 4)
@@ -352,8 +352,7 @@ struct GitHubOwnerMutationWorkflowTests {
       id: detail.summary.id, title: detail.summary.title, state: .open, isDraft: false,
       baseRefName: detail.summary.baseRefName, headRefName: detail.summary.headRefName,
       headObjectID: detail.summary.headObjectID, headRepositoryID: detail.summary.headRepositoryID,
-      crossRepository: detail.summary.crossRepository, mergeability: detail.summary.mergeability,
-      mergeState: detail.summary.mergeState, url: detail.summary.url,
+      crossRepository: detail.summary.crossRepository, mergeability: detail.summary.mergeability, url: detail.summary.url,
       updatedAt: detail.summary.updatedAt.addingTimeInterval(-1))
     let staleToken = await service.confirmMerge(binding)
     let stale = await service.merge(

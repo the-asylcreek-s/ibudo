@@ -31,6 +31,9 @@ struct GitHubServiceSwiftPMTests {
     }
     #expect(variables["states"] as? [String] == expectedStates)
     #expect((json["query"] as? String)?.contains("pullRequests(first:30") == true)
+    // Rows never show the merge state and it doubles the cost of the list; checks carry it.
+    #expect((json["query"] as? String)?.contains("mergeStateStatus") == false)
+    #expect((json["query"] as? String)?.contains("latestOpinionatedReviews(first:10)") == true)
   }
 
   @Test
@@ -128,7 +131,7 @@ struct GitHubServiceSwiftPMTests {
       number: 11, base: "base/repo", head: "fork/repo", oid: objectID, state: "MERGED")
     let exact = Self.graphQLPullRequest(
       number: 9, base: "base/repo", head: "fork/repo", oid: objectID,
-      mergeable: "MERGEABLE", mergeState: "CLEAN")
+      mergeable: "MERGEABLE")
     let runner = ReadGitHubHTTPExecutor([
       .success(
         Self.currentGraphQL(nodes: [unrelated, closed, merged, exact], targetOID: objectID))
@@ -138,7 +141,6 @@ struct GitHubServiceSwiftPMTests {
 
     #expect(result?.id.number == 9)
     #expect(result?.mergeability == .mergeable)
-    #expect(result?.mergeState == .clean)
   }
 
   @Test(arguments: [String(repeating: "b", count: 40), String(repeating: "c", count: 40)])
@@ -248,14 +250,14 @@ struct GitHubServiceSwiftPMTests {
 
   private static func graphQLPullRequest(
     number: Int, base: String, head: String, oid: String,
-    mergeable: String = "UNKNOWN", mergeState: String = "UNKNOWN", state: String = "OPEN"
+    mergeable: String = "UNKNOWN", state: String = "OPEN"
   ) -> String {
     """
     {"number":\(number),"title":"Topic","state":"\(state)","isDraft":false,
     "baseRefName":"main","headRefName":"topic","headRefOid":"\(oid)",
     "repository":{"nameWithOwner":"\(base)","url":"https://github.com/\(base)"},
     "headRepository":{"nameWithOwner":"\(head)","url":"https://github.com/\(head)"},
-    "isCrossRepository":true,"mergeable":"\(mergeable)","mergeStateStatus":"\(mergeState)",
+    "isCrossRepository":true,"mergeable":"\(mergeable)",
     "url":"https://github.com/\(base)/pull/\(number)","updatedAt":"2026-07-30T12:34:56Z"}
     """
   }

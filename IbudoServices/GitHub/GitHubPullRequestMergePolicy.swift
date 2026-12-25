@@ -15,7 +15,7 @@ public enum GitHubPullRequestMergePolicy {
     switch authority.mode {
     case .ordinary:
       guard consequence == .immediate, summary.mergeability == .mergeable,
-        summary.mergeState == .clean,
+        detail.checks.mergeState == .clean,
         detail.checks.overallStatus == .passing || detail.checks.overallStatus == .noChecks
       else { return nil }
     case .queueRequired:
@@ -26,19 +26,20 @@ public enum GitHubPullRequestMergePolicy {
   }
 
   /// Why an ordinary merge would be refused. Empty exactly when `authorize` would pass on
-  /// these facts; without checks, only GitHub's merge state speaks for them.
+  /// these facts; without checks, or their merge state, mergeability is still being checked.
   public static func blockers(
     summary: GitHubPullRequestSummary, checks: GitHubCheckSummary?
   ) -> [GitHubMergeBlocker] {
+    let mergeState = checks?.mergeState ?? .unknown
     var blockers: [GitHubMergeBlocker] = []
-    if summary.isDraft || summary.mergeState == .draft { blockers.append(.draft) }
-    if summary.mergeability == .conflicting || summary.mergeState == .dirty {
+    if summary.isDraft || mergeState == .draft { blockers.append(.draft) }
+    if summary.mergeability == .conflicting || mergeState == .dirty {
       blockers.append(.conflicts)
-    } else if summary.mergeability == .unknown || summary.mergeState == .unknown {
+    } else if summary.mergeability == .unknown || mergeState == .unknown {
       blockers.append(.checkingMergeability)
     }
     // A review decision blocks only when GitHub's merge state says something does.
-    switch summary.mergeState == .clean ? nil : summary.reviewDecision {
+    switch mergeState == .clean ? nil : summary.reviewDecision {
     case .reviewRequired: blockers.append(.reviewRequired)
     case .changesRequested: blockers.append(.changesRequested)
     case .approved, nil: break
@@ -56,8 +57,8 @@ public enum GitHubPullRequestMergePolicy {
         blockers.append(.checksFailing(failed: counts.fail + counts.cancelled, total: total))
       }
     }
-    if summary.mergeState == .behind { blockers.append(.behind) }
-    if blockers.isEmpty, summary.state != .open || summary.mergeState != .clean {
+    if mergeState == .behind { blockers.append(.behind) }
+    if blockers.isEmpty, summary.state != .open || mergeState != .clean {
       blockers.append(.blockedByRules)
     }
     return blockers

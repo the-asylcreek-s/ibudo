@@ -21,7 +21,8 @@ struct GitHubParserSwiftPMTests {
     #expect(rows[0].headRepositoryID?.nameWithOwner == "fork/repo")
     #expect(rows[0].crossRepository == .yes)
     #expect(rows[0].mergeability == .unknown)
-    #expect(rows[0].mergeState == .unknown)
+    #expect(rows[0].reviews == [GitHubReview(author: GitHubAuthor(login: "ann"), outcome: .dismissed)])
+    #expect(rows[1].reviews.isEmpty)
     #expect(rows[0].url.absoluteString == "https://github.com/Base/Repo/pull/19")
     #expect(rows[1].headRepositoryID == nil)
     #expect(rows[1].crossRepository == .unknown)
@@ -242,7 +243,7 @@ struct GitHubParserSwiftPMTests {
     "headRefOid":"b486d011752e54d620105533b7b677efbeda4a14",
     "headRepository":{"id":"R_REPOSITORY","name":"ememo-application",
     "nameWithOwner":"briskman-ng/ememo-application"},"isCrossRepository":false,
-    "isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","number":218,
+    "isDraft":false,"mergeable":"MERGEABLE","number":218,
     "state":"OPEN","title":"Validate a project list parameter",
     "updatedAt":"2026-07-31T08:35:39Z",
     "url":"https://github.com/briskman-ng/ememo-application/pull/218"},
@@ -250,7 +251,7 @@ struct GitHubParserSwiftPMTests {
     "headRefOid":"641062f06555776d9835ed27d6f501113e330531",
     "headRepository":{"id":"R_REPOSITORY","name":"ememo-application",
     "nameWithOwner":"briskman-ng/ememo-application"},"isCrossRepository":false,
-    "isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","number":211,
+    "isDraft":false,"mergeable":"MERGEABLE","number":211,
     "state":"OPEN","title":"Enforce payment route permissions",
     "updatedAt":"2026-07-29T12:38:02Z",
     "url":"https://github.com/briskman-ng/ememo-application/pull/211"}]
@@ -262,7 +263,8 @@ struct GitHubParserSwiftPMTests {
     "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
     "headRepository":\(deleted ? "null" : "{\"nameWithOwner\":\"Fork/Repo\",\"url\":\"https://github.com/Fork/Repo\"}"),
     "isCrossRepository":\(deleted ? "null" : "true"),"mergeable":"FUTURE_VALUE",
-    "mergeStateStatus":"FUTURE_VALUE","url":"https://github.com/Base/Repo/pull/19",
+    "latestOpinionatedReviews":\(deleted ? "null" : "{\"nodes\":[null,{\"state\":\"COMMENTED\",\"author\":null},{\"state\":\"DISMISSED\",\"author\":{\"login\":\"ann\"}}]}"),
+    "url":"https://github.com/Base/Repo/pull/19",
     "updatedAt":"2026-07-30T12:34:56Z"}
     """
   }
@@ -290,7 +292,7 @@ struct GitHubParserSwiftPMTests {
     "baseRefName":"main","headRefName":"topic","headRefOid":"\(headObjectID)",
     "repository":{"nameWithOwner":"base/repo","url":"https://github.com/base/repo"},
     "headRepository":{"nameWithOwner":"fork/repo","url":"https://github.com/fork/repo"},
-    "isCrossRepository":true,"mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN",
+    "isCrossRepository":true,"mergeable":"UNKNOWN",
     "url":"https://github.com/base/repo/pull/1","updatedAt":"2026-07-30T12:34:56Z"}
     """
   }

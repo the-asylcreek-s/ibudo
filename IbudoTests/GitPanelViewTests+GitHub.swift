@@ -489,7 +489,7 @@ extension GitPanelViewTests {
       headObjectID: GitObjectID("0123456789012345678901234567890123456789"),
       headRepositoryID: headRepositoryAvailable ? repository : nil,
       crossRepository: headRepositoryAvailable ? .no : .unknown,
-      mergeability: mergeability, mergeState: .clean,
+      mergeability: mergeability,
       url: URL(string: "https://github.com/acme/widgets/pull/\(number)")!,
       updatedAt: Date(timeIntervalSince1970: TimeInterval(number)))
   }

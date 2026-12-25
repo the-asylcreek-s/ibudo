@@ -762,7 +762,7 @@ actor GitHubProductionReconciliationRunner: GitHubHTTPExecuting {
         {"number":12,"title":"Pull request","state":"CLOSED","isDraft":false,
         "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
         "headRepository":{"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository"},
-        "isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
+        "isCrossRepository":false,"mergeable":"MERGEABLE",
         "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
         """
     case .checks:
@@ -885,7 +885,7 @@ enum GitHubHTTPTestPayload {
     return template
   }
   static let emptyChecks =
-    "{\"data\":{\"repository\":{\"pullRequest\":{\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"statusCheckRollup\":null}}}}"
+    "{\"data\":{\"repository\":{\"pullRequest\":{\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"mergeStateStatus\":\"CLEAN\",\"statusCheckRollup\":null}}}}"
   static func wrap(_ json: String, kind: GitHubProductionReconciliationRunner.Kind) -> String {
     switch kind {
     case .repository: return "{\"data\":{\"viewer\":{\"login\":\"viewer\"},\"repository\":\(json)}}"

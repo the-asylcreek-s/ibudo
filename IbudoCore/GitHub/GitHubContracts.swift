@@ -208,8 +208,9 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
   public let headRepositoryID: GitHubRepositoryID?
   public let crossRepository: GitHubCrossRepositoryClassification
   public let mergeability: GitHubPullRequestMergeability
-  public let mergeState: GitHubPullRequestMergeState
   public let reviewDecision: GitHubReviewDecision?
+  /// Reported whether or not the repository requires reviews, unlike `reviewDecision`.
+  public let reviews: [GitHubReview]
   public let url: URL
   public let updatedAt: Date
   public let author: GitHubAuthor?
@@ -219,8 +220,8 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
     baseRefName: String, headRefName: String, headObjectID: GitObjectID,
     headRepositoryID: GitHubRepositoryID?,
     crossRepository: GitHubCrossRepositoryClassification,
-    mergeability: GitHubPullRequestMergeability, mergeState: GitHubPullRequestMergeState,
-    reviewDecision: GitHubReviewDecision? = nil,
+    mergeability: GitHubPullRequestMergeability,
+    reviewDecision: GitHubReviewDecision? = nil, reviews: [GitHubReview] = [],
     url: URL, updatedAt: Date, author: GitHubAuthor? = nil
   ) throws {
     self.id = id
@@ -234,8 +235,8 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
     self.headRepositoryID = headRepositoryID
     self.crossRepository = crossRepository
     self.mergeability = mergeability
-    self.mergeState = mergeState
     self.reviewDecision = reviewDecision
+    self.reviews = reviews
     self.url = try GitHubMetadataValidator.webURL(url, field: "url")
     self.updatedAt = updatedAt
     self.author = author
@@ -256,9 +257,9 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
       crossRepository: container.decode(
         GitHubCrossRepositoryClassification.self, forKey: .crossRepository),
       mergeability: container.decode(GitHubPullRequestMergeability.self, forKey: .mergeability),
-      mergeState: container.decode(GitHubPullRequestMergeState.self, forKey: .mergeState),
       reviewDecision: container.decodeIfPresent(
         GitHubReviewDecision.self, forKey: .reviewDecision),
+      reviews: container.decodeIfPresent([GitHubReview].self, forKey: .reviews) ?? [],
       url: container.decode(URL.self, forKey: .url),
       updatedAt: container.decode(Date.self, forKey: .updatedAt),
       author: container.decodeIfPresent(GitHubAuthor.self, forKey: .author))
@@ -316,16 +317,41 @@ public struct GitHubCheckSummary: Codable, Equatable, Hashable, Sendable {
   public let counts: GitHubCheckCounts
   /// The commit these checks belong to; `nil` only when the source does not report it.
   public let headObjectID: GitObjectID?
+  /// GitHub's merge state for that commit; `nil` only when the source does not report it.
+  public let mergeState: GitHubPullRequestMergeState?
+  /// Failed, cancelled and unfinished checks, in that order and by name within each.
+  public let attentionChecks: [GitHubCheck]
   public var overallStatus: GitHubCheckOverallStatus { Self.overallStatus(for: counts) }
   public var hasPending: Bool { counts.pending > 0 }
 
-  public init(counts: GitHubCheckCounts, headObjectID: GitObjectID? = nil) {
+  public init(
+    counts: GitHubCheckCounts, headObjectID: GitObjectID? = nil,
+    mergeState: GitHubPullRequestMergeState? = nil, attentionChecks: [GitHubCheck] = []
+  ) {
     self.counts = counts
     self.headObjectID = headObjectID
+    self.mergeState = mergeState
+    self.attentionChecks = attentionChecks
   }
 
-  public init(wireBuckets: [String], headObjectID: GitObjectID? = nil) throws {
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    try self.init(
+      counts: container.decode(GitHubCheckCounts.self, forKey: .counts),
+      headObjectID: container.decodeIfPresent(GitObjectID.self, forKey: .headObjectID),
+      mergeState: container.decodeIfPresent(
+        GitHubPullRequestMergeState.self, forKey: .mergeState),
+      attentionChecks: container.decodeIfPresent([GitHubCheck].self, forKey: .attentionChecks)
+        ?? [])
+  }
+
+  public init(
+    wireBuckets: [String], headObjectID: GitObjectID? = nil,
+    mergeState: GitHubPullRequestMergeState? = nil, attentionChecks: [GitHubCheck] = []
+  ) throws {
     self.headObjectID = headObjectID
+    self.mergeState = mergeState
+    self.attentionChecks = attentionChecks
     guard wireBuckets.count <= GitHubCheckCounts.maximumCount else {
       throw GitHubContractValidationError.exceedsLimit(
         "checkBuckets", GitHubCheckCounts.maximumCount)

@@ -11,6 +11,13 @@ struct ForwardedGitHubChecksBatchSwiftPMTests {
   private func checks(
     _ numbers: ClosedRange<Int>, owner transport: GitHubOwnerStub
   ) async throws -> GitHubCheckBatchResults {
+    let ids = numbers.map { try! GitHubPullRequestID(repositoryID: repository, number: $0) }
+    return try await asking(transport) { await $0.checksBatch(ids) }
+  }
+
+  private func asking<Value: Sendable>(
+    _ transport: GitHubOwnerStub, _ read: @Sendable (GitHubService) async throws -> Value
+  ) async throws -> Value {
     let client = ServerServiceClient(transport: transport)
     let handshake = try await client.handshake()
     let binding = ServerGitRepositoryBinding(
@@ -19,10 +26,19 @@ struct ForwardedGitHubChecksBatchSwiftPMTests {
       client: client, handshake: handshake, binding: binding)
     let backend = GitHubRemoteBackend(
       server: ServerGitService(client: client), binding: binding, forwardedGitHub: owner)
-    let ids = numbers.map { try! GitHubPullRequestID(repositoryID: repository, number: $0) }
-    return await GitHubEnvironmentScope.withRepository(binding.repositoryID, backend: backend) {
-      await GitHubService(executor: RejectingGitHubHTTP()).checksBatch(ids)
+    return try await GitHubEnvironmentScope.withRepository(binding.repositoryID, backend: backend) {
+      try await read(GitHubService(executor: RejectingGitHubHTTP()))
     }
+  }
+
+  @Test func anOwnerWithoutStatusDetailReportsItAsUnsupported() async throws {
+    let transport = GitHubOwnerStub(supportsChecks: true)
+    let id = try GitHubPullRequestID(repositoryID: repository, number: 1)
+
+    await #expect(throws: ServerServiceError.unsupported) {
+      try await asking(transport) { try await $0.pullRequestStatusDetail(id) }
+    }
+    #expect(await transport.operations == [])
   }
 
   @Test func oneOwnerRequestReadsEveryPullRequestAndPagesOnlyTheOneThatReportsAnotherPage() async throws {

@@ -454,7 +454,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
             "baseRefName": "main", "headRefName": "topic",
             "headRefOid": String(repeating: "a", count: 40),
             "headRepository": ["nameWithOwner": "owner/repo"], "isCrossRepository": false,
-            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "mergeable": "MERGEABLE",
             "url": "https://github.com/owner/repo/pull/7", "updatedAt": "2026-11-25T08:00:00Z",
             "author": ["login": "owner", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
           ]]]]],

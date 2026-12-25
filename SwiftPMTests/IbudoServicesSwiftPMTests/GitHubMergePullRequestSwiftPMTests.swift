@@ -87,6 +87,12 @@ struct GitHubMergePullRequestSwiftPMTests {
     #expect(blockers(try fixture.detail(mergeState: .blocked)) == [.blockedByRules])
     #expect(
       blockers(try fixture.detail(checkStatus: .failing)) == [.checksFailing(failed: 1, total: 1)])
+    // A source that does not report the merge state cannot clear an ordinary merge.
+    #expect(blockers(try fixture.detail(mergeState: nil)) == [.checkingMergeability])
+    #expect(
+      GitHubPullRequestMergePolicy.authorize(
+        detail: try fixture.detail(mergeState: nil), authority: try fixture.ordinaryAuthority(),
+        selectedMethod: .squash, consequence: .immediate) == nil)
     // GitHub reports clean, so a stale review decision does not block.
     #expect(blockers(try fixture.detail(reviewDecision: .reviewRequired)) == [])
   }
@@ -168,7 +174,7 @@ struct GitHubMutationFixture {
       id: GitHubPullRequestID(repositoryID: repository, number: 7), title: "Exact title",
       state: state, isDraft: draft, baseRefName: "main", headRefName: "feature",
       headObjectID: headOID, headRepositoryID: headRepository, crossRepository: .yes,
-      mergeability: .mergeable, mergeState: .clean,
+      mergeability: .mergeable,
       url: URL(string: "https://github.com/acme/widgets/pull/7")!,
       updatedAt: Date(timeIntervalSince1970: 1))
   }
@@ -181,7 +187,8 @@ struct GitHubMutationFixture {
   func mergeBinding() throws -> GitHubMergeConfirmationBinding {
     let authority = try ordinaryAuthority()
     return try GitHubMergeConfirmationBinding(
-      presentation: presentation(), checks: GitHubCheckSummary(counts: GitHubCheckCounts()),
+      presentation: presentation(),
+      checks: GitHubCheckSummary(counts: GitHubCheckCounts(), mergeState: .clean),
       authorization: GitHubMergeAuthorizationBinding(
         authority: authority, selectedMethod: .squash), consequence: .immediate,
       cleanup: GitHubMergeCleanupProgress(requested: [], completed: []),
@@ -197,7 +204,7 @@ struct GitHubMutationFixture {
   func detail(
     state: GitHubPullRequestState = .open, draft: Bool = false,
     mergeability: GitHubPullRequestMergeability = .mergeable,
-    mergeState: GitHubPullRequestMergeState = .clean,
+    mergeState: GitHubPullRequestMergeState? = .clean,
     reviewDecision: GitHubReviewDecision? = nil,
     checkStatus: GitHubCheckOverallStatus = .passing
   ) throws -> GitHubPullRequestDetail {
@@ -216,10 +223,9 @@ struct GitHubMutationFixture {
       id: value.id, title: value.title, state: value.state, isDraft: value.isDraft,
       baseRefName: value.baseRefName, headRefName: value.headRefName,
       headObjectID: value.headObjectID, headRepositoryID: value.headRepositoryID,
-      crossRepository: value.crossRepository, mergeability: mergeability,
-      mergeState: mergeState, reviewDecision: reviewDecision, url: value.url,
+      crossRepository: value.crossRepository, mergeability: mergeability, reviewDecision: reviewDecision, url: value.url,
       updatedAt: value.updatedAt)
     return GitHubPullRequestDetail(
-      summary: adjusted, checks: GitHubCheckSummary(counts: counts))
+      summary: adjusted, checks: GitHubCheckSummary(counts: counts, mergeState: mergeState))
   }
 }

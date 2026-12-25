@@ -79,6 +79,10 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 		if request.Cursor != "" {
 			variables["cursor"] = request.Cursor
 		}
+	case "github.pr.statusDetail":
+		definitions = ",$number:Int!,$cursor:String"
+		selection = "pullRequest(number:$number) { " + checkContexts(true) + statusDetailFields + "}"
+		variables = map[string]any{"number": request.Number}
 	case "github.pr.head":
 		if request.Remote != "" {
 			repo = remotes[request.Remote]

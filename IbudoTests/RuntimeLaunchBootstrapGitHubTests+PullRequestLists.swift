@@ -405,8 +405,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       id: approved.id, title: approved.title, state: .open, isDraft: false,
       baseRefName: approved.baseRefName, headRefName: approved.headRefName,
       headObjectID: approved.headObjectID, headRepositoryID: approved.headRepositoryID,
-      crossRepository: approved.crossRepository, mergeability: .mergeable,
-      mergeState: .blocked, url: approved.url, updatedAt: approved.updatedAt)
+      crossRepository: approved.crossRepository, mergeability: .mergeable, url: approved.url, updatedAt: approved.updatedAt)
     let list = GitHubMergeListBox(stale)
     let authorityBaseRefs = GitHubMergeAuthorityBaseRefs()
     let persistence = GitHubPersistenceAdapter(

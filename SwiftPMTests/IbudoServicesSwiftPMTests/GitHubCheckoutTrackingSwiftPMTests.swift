@@ -36,7 +36,7 @@ struct GitHubCheckoutTrackingSwiftPMTests {
       id: fixture.summary().id, title: "Checkout fixture",
       state: .open, isDraft: false, baseRefName: "main", headRefName: "feature", headObjectID: oid,
       headRepositoryID: headRepository, crossRepository: forked ? .yes : .no,
-      mergeability: .mergeable, mergeState: .clean,
+      mergeability: .mergeable,
       url: URL(string: "https://github.com/acme/widgets/pull/7")!, updatedAt: Date())
     let context = GitHubCheckoutLiveContext(
       presentation: try GitHubPullRequestPresentationIdentity(

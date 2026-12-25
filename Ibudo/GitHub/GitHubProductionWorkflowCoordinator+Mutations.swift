@@ -231,7 +231,7 @@ extension GitHubProductionWorkflowCoordinator {
   ) async -> (session: MergeSession, presentation: GitHubMergePullRequestFormPresentation)? {
     let repositoryID = invocation.authority.binding.localRepositoryID
     let usesOwner = ownerMutation != nil && repositoryID.endpoint == .local
-    async let liveChecks = usesOwner ? mergeSheetChecks(invocation.authority) : nil
+    async let liveChecks = mergeSheetChecks(invocation.authority)
     guard let authority = await invocation.prepare() else {
       guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
       modalCoordinator.failMergeLoading(
@@ -249,20 +249,17 @@ extension GitHubProductionWorkflowCoordinator {
       let presentation = presentationIdentity(prepared)
     else { return nil }
     async let cleanupContext = mergeCleanupContext(summary: summary, invocation: prepared)
-    let sheetDetail: GitHubPullRequestDetail?
-    if usesOwner {
-      guard let checks = await liveChecks else {
-        guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
-        modalCoordinator.failMergeLoading(
-          formID: formID,
-          message:
-            "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
-        return nil
-      }
-      sheetDetail = GitHubPullRequestDetail(summary: summary, checks: checks)
-    } else {
-      sheetDetail = nil
+    guard let checks = await liveChecks else {
+      guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
+      modalCoordinator.failMergeLoading(
+        formID: formID,
+        message:
+          "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
+      return nil
     }
+    // Only the owner path confirms and merges against what the sheet showed.
+    let sheetDetail =
+      usesOwner ? GitHubPullRequestDetail(summary: summary, checks: checks) : nil
     let cleanup = await cleanupContext
     guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
     let mutation = pullRequestMutationService(
@@ -273,7 +270,7 @@ extension GitHubProductionWorkflowCoordinator {
         authority: mergeAuthority, cleanup: cleanup, sheetDetail: sheetDetail),
       presentation: Self.mergePresentation(
         summary: summary, authority: mergeAuthority, cleanup: cleanup,
-        checks: sheetDetail?.checks)
+        checks: checks)
     )
   }
 

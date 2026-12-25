@@ -71,7 +71,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let pending = try GitHubCheckSummary(counts: GitHubCheckCounts(pending: 1))
     let passing = try GitHubCheckSummary(
       counts: GitHubCheckCounts(pass: 1),
-      headObjectID: GitObjectID(String(repeating: "a", count: 40)))
+      headObjectID: GitObjectID(String(repeating: "a", count: 40)), mergeState: .clean)
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     let runner = GitHubProductionMergeRunner(
@@ -578,7 +578,6 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       state: .open, isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean,
       url: URL(string: "https://github.com/base/repo/pull/\(number)")!, updatedAt: Date())
   }
 
@@ -744,7 +743,7 @@ private actor GitHubProductionMergeRunner: GitHubHTTPExecuting {
       {"number":7,"title":"Merged","state":"\(wireState)","isDraft":false,
       "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
       "headRepository":{"nameWithOwner":"fork/widgets","url":"https://github.com/fork/widgets"},
-      "isCrossRepository":true,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
+      "isCrossRepository":true,"mergeable":"MERGEABLE",
       "url":"https://github.com/base/widgets/pull/7","updatedAt":"2026-08-01T00:00:00Z"}
       """
   }

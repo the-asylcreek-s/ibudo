@@ -110,7 +110,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       baseRefName: "main", headRefName: "feature",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repositoryID, crossRepository: .no,
-      mergeability: .mergeable, mergeState: .clean,
+      mergeability: .mergeable,
       url: URL(string: "https://github.com/owner/repository/pull/12")!,
       updatedAt: ISO8601DateFormatter().date(from: "2026-08-01T00:00:00Z")!)
     let prepared = try await prepareAuthority(
@@ -769,7 +769,7 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
         {"number":12,"title":"Pull request","state":"OPEN","isDraft":false,
         "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
         "headRepository":{"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository"},
-        "isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
+        "isCrossRepository":false,"mergeable":"MERGEABLE",
         "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
         """
       return success(GitHubHTTPTestPayload.wrap(output, kind: .pullRequestDetail))

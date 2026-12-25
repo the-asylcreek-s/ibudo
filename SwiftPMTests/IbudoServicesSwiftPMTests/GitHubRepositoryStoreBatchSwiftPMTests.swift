@@ -87,7 +87,6 @@ struct GitHubRepositoryStoreBatchSwiftPMTests {
       title: title ?? "PR \(number)", state: .open, isDraft: false, baseRefName: "main",
       headRefName: "topic", headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean,
       url: URL(string: "https://github.com/base/repo/pull/\(number)")!,
       updatedAt: Date(timeIntervalSince1970: 0))
   }

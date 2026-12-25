@@ -592,7 +592,7 @@ struct GitHubRepositoryStoreSwiftPMTests {
       state: .open,
       isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)), headRepositoryID: repository,
-      crossRepository: .no, mergeability: .mergeable, mergeState: .clean,
+      crossRepository: .no, mergeability: .mergeable,
       url: URL(string: "https://\(repository.host)/\(repository.nameWithOwner)/pull/\(number)")!,
       updatedAt: Date())
   }
@@ -799,7 +799,6 @@ private actor SuspendedRepositoryCache {
       state: .open, isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean,
       url: URL(string: "https://github.com/base/repo/pull/\(number)")!, updatedAt: Date())
   }
 }
@@ -875,7 +874,6 @@ private actor MetadataFailureRecorder {
       state: .open, isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean,
       url: URL(string: "https://github.com/base/repo/pull/\(number)")!, updatedAt: Date())
   }
 }
