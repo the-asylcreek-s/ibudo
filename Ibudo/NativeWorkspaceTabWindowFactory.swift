@@ -200,7 +200,6 @@ func nativeGitHubPullRequestsProjection(
   }
   let selectedList = repository?.selectedList ?? .initial
   let selectedFilter = selectedList.filter
-  let current = GitPanelPullRequestSlice<GitHubPullRequestSummary?>.accepted(nil)
   let list =
     repository.flatMap { $0.lists[selectedList] }.map(gitHubListSlice)
     ?? (projection.repositoryTargetID == nil ? .loading(nil) : .notLoaded)
@@ -224,7 +223,7 @@ func nativeGitHubPullRequestsProjection(
     defaultBaseRefName: repository?.metadata.value?.defaultBranch,
     selectedFilter: selectedFilter, showsCurrentBranch: selectedList.showsCurrentBranch,
     supportsCurrentBranchFilter: projection.supportsCurrentBranchFilter,
-    current: current, list: list,
+    current: .accepted(repository?.current.value ?? nil), list: list,
     checks: checks, unsettledIDs: repository?.unsettledPullRequestIDs(now: Date()) ?? [],
     mergeBlockers: mergeBlockers, openCount: openCount,
     createEligible: createEligible,
@@ -257,7 +256,12 @@ private func gitHubListSlice(
     projection.freshness == .stale
       ? .stale(projection.value ?? []) : .accepted(projection.value ?? [])
   case .failedRetainingData:
-    if let value = projection.value { .failedRetaining(value) } else { .failed }
+    if let value = projection.value {
+      // Rows stay without a word while the next look can still succeed.
+      projection.lastError?.canPassByItself == false ? .failedRetaining(value) : .stale(value)
+    } else {
+      .failed
+    }
   case .pending: .loading(projection.value)
   case .idle: projection.value.map { .stale($0) } ?? .notLoaded
   }

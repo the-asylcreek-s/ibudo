@@ -12,28 +12,33 @@ final class GitPanelPullRequestDetails {
     let reviews: [GitHubReview]
   }
 
-  private struct Entry {
-    var answer: GitHubPullRequestStatusDetail?
+  private struct Answer: Equatable {
+    let detail: GitHubPullRequestStatusDetail
     /// The row's reviews when the answer was asked for.
-    var reviews: [GitHubReview] = []
+    let reviews: [GitHubReview]
+  }
+
+  private struct Read {
     var checks: GitHubCheckSummary?
-    var readAt = Date.distantPast
-    var readNumber = 0
+    var startedAt = Date.distantPast
+    var number = 0
     var caughtUp: RowVersion?
   }
 
-  private var entries: [GitHubPullRequestID: Entry] = [:]
+  private var answers: [GitHubPullRequestID: Answer] = [:]
+  @ObservationIgnored private var reads: [GitHubPullRequestID: Read] = [:]
 
   /// Reviews that reached the row after the answer was read replace the answer's.
   func answer(for row: GitPanelPullRequestRow) -> GitHubPullRequestStatusDetail? {
-    guard let entry = entries[row.id], let answer = entry.answer else { return nil }
+    guard let answer = answers[row.id] else { return nil }
+    let detail = answer.detail
     let reviews = row.summary.reviews
-    guard reviews != entry.reviews, reviews.verdicts != answer.reviews.verdicts else {
-      return answer
+    guard reviews != answer.reviews, reviews.verdicts != detail.reviews.verdicts else {
+      return detail
     }
     return GitHubPullRequestStatusDetail(
-      checks: answer.checks, reviews: reviews, requestedReviewers: [],
-      commentCount: answer.commentCount)
+      checks: detail.checks, reviews: reviews, requestedReviewers: [],
+      commentCount: detail.commentCount)
   }
 
   /// True when this read brought an answer. A failed one keeps what is held.
@@ -41,35 +46,35 @@ final class GitPanelPullRequestDetails {
     _ row: GitPanelPullRequestRow, now: Date = .now,
     load: @escaping @MainActor () async -> GitHubPullRequestStatusDetail?
   ) async -> Bool {
-    var entry = entries[row.id] ?? Entry()
+    var read = reads[row.id] ?? Read()
     guard
-      entry.checks != row.checks
-        || now.timeIntervalSince(entry.readAt) >= GitPanelPullRequestsProjection.sharedLookInterval
+      read.checks != row.checks
+        || now.timeIntervalSince(read.startedAt)
+          >= GitPanelPullRequestsProjection.sharedLookInterval
     else { return false }
-    entry.checks = row.checks
-    entry.readAt = now
-    entry.readNumber += 1
-    entries[row.id] = entry
-    let number = entry.readNumber
+    read.checks = row.checks
+    read.startedAt = now
+    read.number += 1
+    reads[row.id] = read
+    let number = read.number
     // Not a child of the caller: closing the popover must not cancel the read.
-    let read = Task { await load() }
-    guard let answer = await read.value, entries[row.id]?.readNumber == number else {
-      return false
-    }
-    entries[row.id]?.answer = answer
-    entries[row.id]?.reviews = row.summary.reviews
+    let load = Task { await load() }
+    guard let detail = await load.value, reads[row.id]?.number == number else { return false }
+    let answer = Answer(detail: detail, reviews: row.summary.reviews)
+    // The whole panel reads the answers for its photos, so only a new one redraws it.
+    if answers[row.id] != answer { answers[row.id] = answer }
     return true
   }
 
   /// True the first time this version of the row is found to be out of date.
   func shouldCatchUp(_ row: GitPanelPullRequestRow) -> Bool {
-    guard let answer = entries[row.id]?.answer, row.isOutOfDate(comparedWith: answer) else {
+    guard let detail = answers[row.id]?.detail, row.isOutOfDate(comparedWith: detail) else {
       return false
     }
     let version = RowVersion(
       head: row.summary.headObjectID, checks: row.checks, reviews: row.summary.reviews)
-    guard entries[row.id]?.caughtUp != version else { return false }
-    entries[row.id]?.caughtUp = version
+    guard reads[row.id]?.caughtUp != version else { return false }
+    reads[row.id]?.caughtUp = version
     return true
   }
 }
@@ -151,7 +156,7 @@ final class GitPanelPullRequestPopovers {
     selection = new
   }
 
-  /// The pointer is on the bar that opens the popover.
+  /// The pointer stands in for the bar, which it is on unless the keyboard opened the popover.
   private static func edgeWithRoom() -> Edge {
     let pointer = NSEvent.mouseLocation
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) else {

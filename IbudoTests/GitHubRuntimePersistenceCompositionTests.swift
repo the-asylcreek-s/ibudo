@@ -117,7 +117,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       cleanup: .init(
         localRepositoryID: checkout, bindingLocalHead: nil, pullRequestLocalHead: nil,
         pullRequestLocalHeadIsCurrent: false, switchTargets: [:], remoteHead: nil),
-      sheetDetail: detail)
+      summary: summary, sheetDetail: detail)
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: false, deleteRemoteHead: false, switchTarget: nil)
     let beforeClick = await runner.requestCount

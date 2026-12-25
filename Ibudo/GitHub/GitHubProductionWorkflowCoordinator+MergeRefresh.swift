@@ -15,8 +15,9 @@ extension GitHubProductionWorkflowCoordinator {
   static var mergeRefreshTimingForTesting: MergeRefreshTiming?
 
   /// Re-reads GitHub while the merge sheet is open and idle: when the app becomes active, on ↻,
-  /// and on a timer while something blocks the merge. A ready sheet is not polled, since the
-  /// click re-checks everything anyway.
+  /// when the list behind it finds a newer version of the pull request, which the click would
+  /// refuse, and on a timer while something blocks the merge. A ready sheet is not polled, since
+  /// the click re-checks everything anyway.
   func keepMergeSheetFresh(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation,
     formID: String, context: ActionContextSnapshot
@@ -33,12 +34,21 @@ extension GitHubProductionWorkflowCoordinator {
     }
     defer { NotificationCenter.default.removeObserver(activation) }
     var waited = Duration.zero
+    var followed: GitHubPullRequestSummary?
     while !Task.isCancelled {
       do { try await Task.sleep(for: timing.tick) } catch { return }
       waited += timing.tick
       guard let state = modalCoordinator.openMergeState(formID: formID) else { return }
       guard !state.isLoading, !state.isPending, state.steps.isEmpty, state.resultDetails == nil
       else { continue }
+      if let loaded = mergeSessions[formID]?.summary,
+        let shown = workflowProvider()?.shownPullRequest(targetID: invocation.targetID),
+        shown != loaded, shown != followed
+      {
+        // Once per version, so a read that fails is not repeated on every tick.
+        followed = shown
+        state.refreshRequested = true
+      }
       let blockers = state.presentation.blockers
       let interval: Duration? =
         if state.isTerminal || blockers.isEmpty {

@@ -82,6 +82,68 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(listReads, 1)
   }
 
+  func testAFailedBackgroundReadLeavesTheShownRowsAlone() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      checkProbe: GitHubCheckReadProbe(), currentProbe: GitHubCurrentQueryProbe())
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(1)
+
+    await fixture.listProbe.failing(.unreachable)
+    fixture.rewindLastLook()
+    _ = await fixture.open()
+    try await fixture.waitForList { $0?.lastError == .unreachable }
+    await fixture.coordinator.reproject(targetID: fixture.targetID)
+    var panel = try fixture.panel()
+    XCTAssertEqual(panel.rows.count, 1)
+    XCTAssertNil(panel.listMessage)
+    XCTAssertNil(panel.statusMessage)
+
+    // Only the user can sign in again, so this one is not kept quiet.
+    await fixture.listProbe.failing(.authenticationRequired(candidateHost: nil))
+    fixture.rewindLastLook()
+    _ = await fixture.open()
+    try await fixture.waitForList { $0?.lastError == .authenticationRequired }
+    await fixture.coordinator.reproject(targetID: fixture.targetID)
+    XCTAssertNotNil(try fixture.panel().listMessage)
+
+    // Refresh was asked for, so it says why nothing changed.
+    await fixture.listProbe.failing(.unreachable)
+    _ = await fixture.coordinator.refresh(targetID: fixture.targetID)
+    panel = try fixture.panel()
+    XCTAssertEqual(panel.rows.count, 1)
+    XCTAssertEqual(panel.statusMessage, "Could not reach GitHub. Sync to retry.")
+
+    await fixture.listProbe.failing(nil)
+    fixture.rewindLastLook()
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(2)
+    panel = try fixture.panel()
+    XCTAssertNil(panel.statusMessage)
+  }
+
+  /// The owner of a forwarded checkout resolves its repository again for every read of the branch.
+  func testAForwardedRepositoryThatFailsToResolveAgainStaysOnScreen() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      checkProbe: GitHubCheckReadProbe(), forwardedMethods: ServerGitHubService.listMethods)
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(1)
+
+    await fixture.resolveProbe.failing(.unreachable)
+    let refreshed = await fixture.coordinator.refreshCapturedCurrentPullRequest(
+      targetID: fixture.targetID)
+    XCTAssertFalse(refreshed)
+    await fixture.coordinator.reproject(targetID: fixture.targetID)
+    XCTAssertNil(try fixture.panel().statusMessage)
+
+    _ = await fixture.coordinator.refresh(targetID: fixture.targetID)
+    XCTAssertEqual(
+      try fixture.panel().statusMessage, "Could not reach GitHub. Sync to retry.")
+  }
+
   func testReopeningAListWithPendingChecksRereadsThemOnce() async throws {
     let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
     let checkProbe = GitHubCheckReadProbe(counts: try GitHubCheckCounts(pending: 1))
@@ -170,6 +232,10 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     let rows = await fixture.store.model(for: fixture.localRepositoryID)?.lists[.initial]?.value
     XCTAssertEqual(rows, [pushed])
+    // The branch is checked out already, so its row offers no Checkout.
+    let row = try XCTUnwrap(fixture.panel().rows.first)
+    XCTAssertTrue(row.isCurrent)
+    XCTAssertFalse(row.actionIDs.contains("github.checkout_pull_request"))
     let listReads = await fixture.listProbe.readCount()
     XCTAssertEqual(listReads, 1)
   }
@@ -205,7 +271,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     savedBinding: Bool, cached: GitHubCachedProjection<[GitHubPullRequestSummary]>?,
     freshList: [GitHubPullRequestSummary], suspendsList: Bool = false,
     resolveError: GitHubServiceError? = nil, listError: GitHubServiceError? = nil,
-    checkProbe: GitHubCheckReadProbe? = nil, currentProbe: GitHubCurrentQueryProbe? = nil
+    checkProbe: GitHubCheckReadProbe? = nil, currentProbe: GitHubCurrentQueryProbe? = nil,
+    forwardedMethods: Set<String>? = nil
   ) async throws -> LoadOnOpenFixture {
     let directory = try runtimeTemporaryDirectory()
     addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -219,6 +286,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
     let listProbe = GitHubListQueryProbe(result: freshList, suspends: suspendsList)
+    await listProbe.failing(listError)
     let persistence = GitHubPersistenceAdapter(
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
@@ -238,7 +306,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
         },
         list: { query in
           let rows = await listProbe.read(query)
-          if let listError { throw listError }
+          if let error = await listProbe.error { throw error }
           return rows
         },
         checks: GitHubCheckReadProbe.reader(checkProbe)),
@@ -247,6 +315,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       loadUnresolved: persistence.loadUnresolved, saveUnresolved: persistence.saveUnresolved,
       deleteUnresolved: persistence.deleteUnresolved)
     let resolveProbe = GitHubNetworkReadProbe()
+    await resolveProbe.failing(resolveError)
     let coordinator = GitHubWorkflowCoordinator(
       repositoryStore: store, focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
       operationCoordinator: operations,
@@ -255,7 +324,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       traceRecorder: runtime.runtimeTraceRecorder,
       resolveRepository: { _ in
         await resolveProbe.record()
-        if let resolveError { throw resolveError }
+        if let error = await resolveProbe.error { throw error }
         return try GitHubResolvedRepository(
           id: repositoryID, url: URL(string: "https://github.com/owner/repository")!,
           defaultBranch: "main", allowedMergeMethods: [.mergeCommit],
@@ -266,6 +335,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
           repositoryID: repositoryID, fullRef: upstream.headFullRef,
           objectID: upstream.remoteTrackingObjectID)
       },
+      forwardedMethods: forwardedMethods,
       executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
         GitHubBrowserHandoff(
@@ -283,7 +353,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     return LoadOnOpenFixture(
       coordinator: coordinator, store: store, listProbe: listProbe, targetID: targetID,
       localRepositoryID: context.repositoryID, repositoryID: repositoryID,
-      resolveProbe: resolveProbe, checkProbe: checkProbe)
+      resolveProbe: resolveProbe, checkProbe: checkProbe,
+      focused: try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)))
   }
 }
 
@@ -297,6 +368,12 @@ struct LoadOnOpenFixture {
   let repositoryID: GitHubRepositoryID
   let resolveProbe: GitHubNetworkReadProbe
   let checkProbe: GitHubCheckReadProbe?
+  let focused: GitFocusedRepoRuntimeModel
+
+  func panel() throws -> GitPanelPullRequestModel {
+    GitPanelPullRequestModel(
+      projection: nativeGitHubPullRequestsProjection(focused), isAttached: true)
+  }
 
   /// The panel's load-on-open request: re-select the list that is already shown.
   func open(onlyUnsettled: Bool = false) async -> GitActionResult {

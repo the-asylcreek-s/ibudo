@@ -111,13 +111,19 @@ extension GitHubWorkflowCoordinator {
   /// A read behind the open sheet can find newer facts first and give the row a new target, so
   /// the sheet's own target follows what the list shows.
   private func followShownPullRequest(targetID: String) {
+    guard let shown = shownPullRequest(targetID: targetID) else { return }
+    targets[targetID]?.pullRequest = shown
+  }
+
+  /// The newest version on screen of the pull request `targetID` was made for.
+  func shownPullRequest(targetID: String) -> GitHubPullRequestSummary? {
     guard let target = targets[targetID],
       let repository = focusedRepoStore.model(for: target.workspaceTabID)?
         .gitHubProjection.repository,
       let shown = Self.projectedPullRequest(target: target, repository: repository),
       shown.id == target.pullRequest?.id
-    else { return }
-    targets[targetID]?.pullRequest = shown
+    else { return nil }
+    return shown
   }
 
   private func refreshProjectionsInBackground(_ authority: WorkflowAuthority) {

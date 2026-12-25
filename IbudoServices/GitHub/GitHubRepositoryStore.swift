@@ -671,8 +671,8 @@ public actor GitHubRepositoryStore {
     states[token.binding.localRepositoryID] = state
   }
 
-  /// A mutation on a known pull request removes its row, which is now wrong. Without one, nothing
-  /// held is known to be wrong: the rows stay until the re-read answers.
+  /// A mutation on a known pull request removes its row, which is now wrong. When it is not known
+  /// which one changed, the rows stay until the re-read answers.
   public func invalidateMutationProjections(
     binding: GitHubRepositoryBinding, pullRequestID: GitHubPullRequestID?
   ) async {

@@ -31,10 +31,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
     defer { originWindow.close() }
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
-    func pullRequest(_ decision: GitHubReviewDecision) throws -> GitHubPullRequestSummary {
+    func pullRequest(
+      _ decision: GitHubReviewDecision, title: String = "Pull request"
+    ) throws -> GitHubPullRequestSummary {
       try GitHubPullRequestSummary(
         id: GitHubPullRequestID(repositoryID: repositoryID, number: 12),
-        title: "Pull request", state: .open, isDraft: false,
+        title: title, state: .open, isDraft: false,
         baseRefName: "main", headRefName: "feature",
         headObjectID: GitObjectID(String(repeating: "a", count: 40)),
         headRepositoryID: repositoryID, crossRepository: .no,
@@ -91,6 +93,20 @@ extension RuntimeLaunchBootstrapGitHubTests {
     try await waitForMergeSheet(production) { $0.presentation.blockers.isEmpty && $0.canSubmit }
     XCTAssertEqual(state.selectedMethod, .squash)
     XCTAssertFalse(state.isRefreshing)
+
+    // The click refuses a pull request that differs from the one the sheet loaded, so a ready
+    // sheet follows what the list reads behind it.
+    await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED", title: "Renamed")
+    let renamedToken = await runtime.gitHubRepositoryStore.beginListRead(
+      binding: prepared.binding, query: listQuery)
+    let renamedAccepted = await runtime.gitHubRepositoryStore.acceptList(
+      [try pullRequest(.approved, title: "Renamed")], for: try XCTUnwrap(renamedToken),
+      source: .runtime)
+    XCTAssertTrue(renamedAccepted)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
+    try await waitForMergeSheet(production) {
+      $0.presentation.targetTitle.contains("Renamed") && $0.canSubmit
+    }
 
     let shouldTerminate = await runtime.applicationWillTerminate().value
     XCTAssertTrue(shouldTerminate)
@@ -151,8 +167,13 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   private var mergeState = "BLOCKED"
   private var reviewDecision = "REVIEW_REQUIRED"
   private var mergeable = "MERGEABLE"
+  private var title = "Pull request"
 
-  func setFacts(mergeState: String, reviewDecision: String, mergeable: String = "MERGEABLE") {
+  func setFacts(
+    mergeState: String, reviewDecision: String, mergeable: String = "MERGEABLE",
+    title: String = "Pull request"
+  ) {
+    self.title = title
     self.mergeState = mergeState
     self.reviewDecision = reviewDecision
     self.mergeable = mergeable
@@ -198,7 +219,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
 
   private var row: String {
     """
-    {"number":12,"title":"Pull request","state":"OPEN","isDraft":false,
+    {"number":12,"title":"\(title)","state":"OPEN","isDraft":false,
     "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
     "headRepository":{"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository"},
     "isCrossRepository":false,"mergeable":"\(mergeable)",

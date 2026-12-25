@@ -27,7 +27,7 @@ extension GitHubWorkflowCoordinator {
     let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests", targetID: targetID)
     do {
       let (preparedTarget, binding) = try await preparePullRequestListTarget(
-        targetID: targetID, target: target)
+        targetID: targetID, target: target, isRequested: true)
       if recoverUnfinished {
         guard await prepareForSync(repositoryID: binding.repositoryID),
           try await trackedRead({
@@ -81,6 +81,13 @@ extension GitHubWorkflowCoordinator {
       let accepted = try await trackedRead {
         await self.repositoryStore.refreshList(
           binding: binding, query: listQuery, token: token)
+      }
+      // Rows on screen hide a failure that can pass, and this read was asked for.
+      if !accepted,
+        let list = await repositoryStore.model(for: target.localRepositoryID)?.lists[selection],
+        list.value != nil, let failure = list.lastError, failure.canPassByItself
+      {
+        accessFailures[target.localRepositoryID] = failure
       }
       await reproject(targetID: targetID)
       guard accepted else {
@@ -308,12 +315,15 @@ extension GitHubWorkflowCoordinator {
     refreshUnsettledChecksInBackground(binding: binding, selection: model.selectedList)
   }
 
+  /// `isRequested` is for a read the user asked for, which says so when GitHub cannot be reached.
+  /// A background one leaves a repository that is on screen as it is.
   func preparePullRequestListTarget(
-    targetID: String, target: Target
+    targetID: String, target: Target, isRequested: Bool = false
   ) async throws -> (Target, GitHubRepositoryBinding) {
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
       return try await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
-        try await self.preparePullRequestListTarget(targetID: targetID, target: target)
+        try await self.preparePullRequestListTarget(
+          targetID: targetID, target: target, isRequested: isRequested)
       }
     }
     if !usesForwardedOwner(target.localRepositoryID), let binding = target.binding,
@@ -327,8 +337,12 @@ extension GitHubWorkflowCoordinator {
         try await self.resolveRepository(target.localRepositoryID.root)
       }
     } catch {
-      if isCurrentRepositoryTarget(targetID, target: target) {
-        accessFailures[target.localRepositoryID] = Self.failureClass(error)
+      let failure = Self.failureClass(error)
+      let isOnScreen = await repositoryStore.model(for: target.localRepositoryID) != nil
+      if isRequested || !isOnScreen || !failure.canPassByItself,
+        isCurrentRepositoryTarget(targetID, target: target)
+      {
+        accessFailures[target.localRepositoryID] = failure
       }
       throw error
     }

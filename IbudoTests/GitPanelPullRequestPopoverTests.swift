@@ -162,7 +162,7 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
       ])
     XCTAssertEqual(
       try line([.conflicts], isCurrent: true),
-      [.message("Conflicts with dev", detail: "Check it out here to fix them")])
+      [.message("Conflicts with dev", detail: "Fix them in this checkout")])
     for (blockers, waiting) in [
       ([GitHubMergeBlocker.checksRunning(done: 1, total: 2)], "checks"),
       ([.checksFailing(failed: 1, total: 2)], "checks"),
@@ -236,9 +236,21 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     XCTAssertTrue(changed)
     XCTAssertEqual(details.answer(for: first)?.commentCount, 3)
 
-    let failed = await read(try row(checks: checks(pass: 1)), after: 10, comments: nil)
-    XCTAssertFalse(failed)
+    // The whole panel reads the answers for its photos, so a look that brings nothing new must
+    // not redraw it.
+    let redraws = OSAllocatedUnfairLock(initialState: 0)
+    withObservationTracking {
+      _ = details.answer(for: first)
+    } onChange: {
+      redraws.withLock { $0 += 1 }
+    }
+    _ = await read(try row(checks: checks(pass: 1)), after: 9.9, comments: 3)
     XCTAssertEqual(reads, 3)
+    XCTAssertEqual(redraws.withLock { $0 }, 0)
+
+    let failed = await read(try row(checks: checks(pass: 1)), after: 15, comments: nil)
+    XCTAssertFalse(failed)
+    XCTAssertEqual(reads, 4)
     XCTAssertEqual(details.answer(for: first)?.commentCount, 3)
   }
 

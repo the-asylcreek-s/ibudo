@@ -43,6 +43,9 @@ struct GitHubPreparedAuthority {
 
 actor GitHubNetworkReadProbe {
   private var count = 0
+  private(set) var error: GitHubServiceError?
+
+  func failing(_ error: GitHubServiceError?) { self.error = error }
 
   func record() {
     count += 1
@@ -114,6 +117,7 @@ actor GitHubListQueryProbe {
   private var reads = 0
   private var cancelled = false
   private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+  private(set) var error: GitHubServiceError?
 
   init(result: [GitHubPullRequestSummary], suspends: Bool = false) {
     self.result = result
@@ -121,6 +125,8 @@ actor GitHubListQueryProbe {
   }
 
   func returning(_ result: [GitHubPullRequestSummary]) { self.result = result }
+
+  func failing(_ error: GitHubServiceError?) { self.error = error }
 
   func read(_ query: GitHubPullRequestListQuery) async -> [GitHubPullRequestSummary] {
     captured = query

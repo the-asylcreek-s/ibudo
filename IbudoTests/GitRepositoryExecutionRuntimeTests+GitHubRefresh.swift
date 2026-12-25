@@ -265,7 +265,7 @@ extension GitRepositoryExecutionRuntimeTests {
         pullRequestLocalHeadIsCurrent: false, switchTargets: [:],
         remoteHead: try GitHubHeadRefIdentity(
           repositoryID: repository, fullRef: "refs/heads/feature", objectID: summary.headObjectID)),
-      sheetDetail: detail)
+      summary: summary, sheetDetail: detail)
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: localCleanup, deleteRemoteHead: !localCleanup,
       switchTarget: nil)

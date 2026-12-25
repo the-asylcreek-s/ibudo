@@ -527,6 +527,15 @@ extension GitPanelViewTests {
       ])
     XCTAssertNil(try model(unsettled: false).pollChecksRequest)
     XCTAssertNil(try model(unsettled: true, access: .remoteUnavailable).pollChecksRequest)
+
+    let current = try gitHubSummary(number: 3, title: "Not in the list")
+    XCTAssertNil(
+      GitPanelPullRequestModel(
+        projection: GitPanelPullRequestsProjection(
+          access: .ready, repositoryTargetID: "repo", selectedFilter: .closed,
+          current: .accepted(current), list: .accepted([]), unsettledIDs: [current.id]),
+        isAttached: true
+      ).pollChecksRequest)
   }
 
   func testOnlyAReplacedTargetSkipsReadingTheShownListAgain() throws {

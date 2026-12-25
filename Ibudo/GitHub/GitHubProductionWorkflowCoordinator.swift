@@ -98,6 +98,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     let presentation: GitHubPullRequestPresentationIdentity
     let authority: GitHubPullRequestMergeAuthority
     let cleanup: MergeCleanupContext
+    let summary: GitHubPullRequestSummary
     let sheetDetail: GitHubPullRequestDetail?
     var ownerRetry: (authority: GitHubWorkflowCoordinator.WorkflowAuthority, binding: GitHubMergeConfirmationBinding)?
   }

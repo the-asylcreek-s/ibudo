@@ -267,7 +267,7 @@ extension GitHubProductionWorkflowCoordinator {
     return (
       session: MergeSession(
         service: mutation, presentation: presentation,
-        authority: mergeAuthority, cleanup: cleanup, sheetDetail: sheetDetail),
+        authority: mergeAuthority, cleanup: cleanup, summary: summary, sheetDetail: sheetDetail),
       presentation: Self.mergePresentation(
         summary: summary, authority: mergeAuthority, cleanup: cleanup,
         checks: checks)

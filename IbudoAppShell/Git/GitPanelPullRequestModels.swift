@@ -487,7 +487,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
 
   /// Re-reads only the checks that can still change.
   var pollChecksRequest: ActionRequest? {
-    guard ([current].compactMap { $0 } + rows).contains(where: \.isUnsettled) else { return nil }
+    guard rows.contains(where: \.isUnsettled) else { return nil }
     return loadOnOpenRequest?.onlyUnsettled
   }
 

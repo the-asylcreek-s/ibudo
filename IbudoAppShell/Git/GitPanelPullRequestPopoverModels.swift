@@ -184,7 +184,8 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
     }
     if blockers.contains(.conflicts) {
       return .message(
-        "Conflicts with \(base)", detail: "Check it out here to fix them",
+        "Conflicts with \(base)",
+        detail: row.isCurrent ? "Fix them in this checkout" : "Check it out here to fix them",
         action: offered("github.checkout_pull_request"))
     }
     if blockers.contains(.checkingMergeability) {
