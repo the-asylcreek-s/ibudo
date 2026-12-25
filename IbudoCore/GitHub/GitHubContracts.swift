@@ -475,27 +475,18 @@ public struct GitHubCurrentBranchQueryIdentity: Codable, Equatable, Hashable, Se
 
 public struct GitHubPullRequestCurrentBranchScope: Codable, Equatable, Hashable, Sendable {
   public let localFullRef: String
-  public let localHeadObjectID: GitObjectID
   public let headFullRef: String
-  public let headObjectID: GitObjectID
 
-  public init(
-    localFullRef: String, localHeadObjectID: GitObjectID, headFullRef: String,
-    headObjectID: GitObjectID
-  ) throws {
+  public init(localFullRef: String, headFullRef: String) throws {
     self.localFullRef = try GitHubContractBounds.ref(localFullRef, field: "localFullRef")
-    self.localHeadObjectID = localHeadObjectID
     self.headFullRef = try GitHubContractBounds.ref(headFullRef, field: "headFullRef")
-    self.headObjectID = headObjectID
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
       localFullRef: container.decode(String.self, forKey: .localFullRef),
-      localHeadObjectID: container.decode(GitObjectID.self, forKey: .localHeadObjectID),
-      headFullRef: container.decode(String.self, forKey: .headFullRef),
-      headObjectID: container.decode(GitObjectID.self, forKey: .headObjectID))
+      headFullRef: container.decode(String.self, forKey: .headFullRef))
   }
 }
 

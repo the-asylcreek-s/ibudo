@@ -182,8 +182,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let oldSelection = try GitHubPullRequestListSelection(
       filter: .open,
       currentBranch: GitHubPullRequestCurrentBranchScope(
-        localFullRef: localFullRef, localHeadObjectID: localHead,
-        headFullRef: localFullRef, headObjectID: oldHead))
+        localFullRef: localFullRef, headFullRef: localFullRef))
     let selected = await store.selectList(
       oldSelection, for: context.repositoryID)
     XCTAssertTrue(selected)
@@ -216,8 +215,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let capturedListQuery = await listProbe.query()
     let refreshed = await store.model(for: context.repositoryID)
     XCTAssertEqual(capturedQuery?.head.objectID, localHead)
-    XCTAssertEqual(capturedListQuery?.selection.currentBranch?.headObjectID, localHead)
-    XCTAssertEqual(refreshed?.selectedList.currentBranch?.headObjectID, localHead)
+    XCTAssertEqual(capturedListQuery?.selection, oldSelection)
+    XCTAssertEqual(refreshed?.selectedList, oldSelection)
     XCTAssertEqual(refreshed?.current.value, summary)
   }
 

@@ -134,18 +134,6 @@ extension GitHubWorkflowCoordinator {
     await repositoryStore.persistCurrentQuery(
       GitHubPersistedCurrentQuery(query: currentQuery, upstream: upstream),
       localRepositoryID: target.localRepositoryID)
-    guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target),
-      let model = await repositoryStore.model(for: target.localRepositoryID),
-      model.binding == authority.binding, model.selectedList.currentBranch != nil,
-      let selection = try? GitHubPullRequestListSelection(
-        filter: model.selectedList.filter,
-        currentBranch: GitHubPullRequestCurrentBranchScope(
-          localFullRef: currentQuery.localFullRef,
-          localHeadObjectID: currentQuery.localHeadObjectID,
-          headFullRef: upstream.headFullRef,
-          headObjectID: upstream.remoteTrackingObjectID))
-    else { return }
-    _ = await repositoryStore.selectList(selection, for: target.localRepositoryID)
   }
 
   func refreshCurrentAfterLocalMutation(workspaceTabID: WorkspaceTabID) async {

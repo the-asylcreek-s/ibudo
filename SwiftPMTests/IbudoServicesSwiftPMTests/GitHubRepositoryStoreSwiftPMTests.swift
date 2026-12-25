@@ -234,13 +234,11 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)
     await store.bind(binding)
-    let objectID = try GitObjectID(String(repeating: "a", count: 40))
     let allBranches = GitHubPullRequestListSelection(filter: .open)
     let currentBranch = GitHubPullRequestListSelection(
       filter: .open,
       currentBranch: try GitHubPullRequestCurrentBranchScope(
-        localFullRef: "refs/heads/topic", localHeadObjectID: objectID,
-        headFullRef: "refs/heads/topic", headObjectID: objectID))
+        localFullRef: "refs/heads/topic", headFullRef: "refs/heads/topic"))
     let allQuery = try GitHubPullRequestListQuery(
       repositoryID: binding.repositoryID, selection: allBranches, generation: 1)
     let currentQuery = try GitHubPullRequestListQuery(

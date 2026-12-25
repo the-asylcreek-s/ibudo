@@ -257,16 +257,12 @@ extension GitHubWorkflowCoordinator {
     target: Target, filter: GitHubPullRequestFilter, showsCurrentBranch: Bool
   ) throws -> GitHubPullRequestListSelection {
     guard showsCurrentBranch else { return GitHubPullRequestListSelection(filter: filter) }
-    guard let localFullRef = target.localFullRef,
-      let localHeadObjectID = target.localHeadObjectID,
-      let upstream = target.publishedUpstream
+    guard let localFullRef = target.localFullRef, let upstream = target.publishedUpstream
     else { throw GitHubServiceError.repositoryUnresolved }
     return GitHubPullRequestListSelection(
       filter: filter,
       currentBranch: try GitHubPullRequestCurrentBranchScope(
-        localFullRef: localFullRef, localHeadObjectID: localHeadObjectID,
-        headFullRef: upstream.headFullRef,
-        headObjectID: upstream.remoteTrackingObjectID))
+        localFullRef: localFullRef, headFullRef: upstream.headFullRef))
   }
 
   func refreshCapturedCurrentPullRequest(targetID: String) async -> Bool {

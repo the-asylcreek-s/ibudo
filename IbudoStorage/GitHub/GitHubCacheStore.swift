@@ -79,9 +79,7 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
       ]
       if let currentBranch = selection.currentBranch {
         components += [
-          "current-branch", currentBranch.localFullRef,
-          currentBranch.localHeadObjectID.rawValue, currentBranch.headFullRef,
-          currentBranch.headObjectID.rawValue,
+          "current-branch", currentBranch.localFullRef, currentBranch.headFullRef,
         ]
       }
       return join("list", components)

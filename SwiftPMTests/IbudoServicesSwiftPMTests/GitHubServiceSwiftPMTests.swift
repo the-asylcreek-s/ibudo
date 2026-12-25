@@ -53,12 +53,10 @@ struct GitHubServiceSwiftPMTests {
   @Test
   func currentBranchListUsesPublishedName() async throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
-    let oid = try GitObjectID(String(repeating: "a", count: 40))
     let selection = GitHubPullRequestListSelection(
       filter: .merged,
       currentBranch: try GitHubPullRequestCurrentBranchScope(
-        localFullRef: "refs/heads/local",
-        localHeadObjectID: oid, headFullRef: "refs/heads/published", headObjectID: oid))
+        localFullRef: "refs/heads/local", headFullRef: "refs/heads/published"))
     let executor = ReadGitHubHTTPExecutor([
       .success("{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[]}}}}")
     ])
