@@ -146,6 +146,29 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(resolveReads, 1)
   }
 
+  func testAPushFromATerminalMovesTheRowWithoutReadingTheListAgain() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let pushed = try Self.pullRequest(
+      repositoryID: repositoryID, headObjectID: GitObjectID(String(repeating: "c", count: 40)))
+    let currentProbe = GitHubCurrentQueryProbe()
+    let checkProbe = GitHubCheckReadProbe()
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      checkProbe: checkProbe, currentProbe: currentProbe)
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(1)
+
+    await currentProbe.setResult(pushed)
+    await checkProbe.returning(head: pushed.headObjectID)
+    _ = await fixture.coordinator.refreshCapturedCurrentPullRequest(targetID: fixture.targetID)
+    try await fixture.waitForCheckReads(2)
+
+    let rows = await fixture.store.model(for: fixture.localRepositoryID)?.lists[.initial]?.value
+    XCTAssertEqual(rows, [pushed])
+    let listReads = await fixture.listProbe.readCount()
+    XCTAssertEqual(listReads, 1)
+  }
+
   func testPollReadsAListThatWasNeverRead() async throws {
     let fixture = try await makeLoadOnOpenFixture(savedBinding: true, cached: nil, freshList: [])
 
@@ -177,7 +200,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     savedBinding: Bool, cached: GitHubCachedProjection<[GitHubPullRequestSummary]>?,
     freshList: [GitHubPullRequestSummary], suspendsList: Bool = false,
     resolveError: GitHubServiceError? = nil, listError: GitHubServiceError? = nil,
-    checkProbe: GitHubCheckReadProbe? = nil
+    checkProbe: GitHubCheckReadProbe? = nil, currentProbe: GitHubCurrentQueryProbe? = nil
   ) async throws -> LoadOnOpenFixture {
     let directory = try runtimeTemporaryDirectory()
     addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -204,7 +227,10 @@ extension RuntimeLaunchBootstrapGitHubTests {
             repositoryID: binding.repositoryID,
             url: URL(string: "https://github.com/owner/repository")!, defaultBranch: "main")
         },
-        current: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+        current: { query in
+          guard let currentProbe else { throw GitHubRuntimeTestError.unexpectedRead }
+          return await currentProbe.read(query)
+        },
         list: { query in
           let rows = await listProbe.read(query)
           if let listError { throw listError }
@@ -229,6 +255,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
           id: repositoryID, url: URL(string: "https://github.com/owner/repository")!,
           defaultBranch: "main", allowedMergeMethods: [.mergeCommit],
           defaultMergeMethod: .mergeCommit)
+      },
+      resolvePublishedHead: { _, upstream in
+        try GitHubHeadRefIdentity(
+          repositoryID: repositoryID, fullRef: upstream.headFullRef,
+          objectID: upstream.remoteTrackingObjectID)
       },
       executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {

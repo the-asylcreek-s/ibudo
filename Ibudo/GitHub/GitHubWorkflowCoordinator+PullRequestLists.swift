@@ -285,8 +285,27 @@ extension GitHubWorkflowCoordinator {
         targetID: targetID, target: target),
       !Task.isCancelled
     else { return false }
-    return await refreshCurrentAuthority(
-      targetID: targetID, target: prepared, binding: binding, skipIfPending: true) != nil
+    guard
+      await refreshCurrentAuthority(
+        targetID: targetID, target: prepared, binding: binding, skipIfPending: true) != nil
+    else { return false }
+    await showMovedCurrentPullRequest(binding: binding)
+    return true
+  }
+
+  /// After a push the current branch is read but no list is, so the pull request's rows take over
+  /// what was read and only its checks are read again.
+  private func showMovedCurrentPullRequest(binding: GitHubRepositoryBinding) async {
+    guard let model = await repositoryStore.model(for: binding.localRepositoryID),
+      let current = model.current.value.flatMap({ $0 }),
+      model.lists.values.contains(where: { list in
+        list.value?.contains {
+          $0.id == current.id && $0.headObjectID != current.headObjectID
+        } == true
+      }), await repositoryStore.replacePullRequest(current, binding: binding)
+    else { return }
+    await reprojectRepository(binding.repositoryID)
+    refreshUnsettledChecksInBackground(binding: binding, selection: model.selectedList)
   }
 
   func preparePullRequestListTarget(
