@@ -79,9 +79,12 @@ public actor GitHubRepositoryStore {
     return binding
   }
 
+  /// Saves which repository the checkout belongs to, with the details held for it.
   public func persistBinding(_ binding: GitHubRepositoryBinding) async {
     guard let persistence else { return }
     try? await persistence.saveBinding(binding.localRepositoryID, binding.repositoryID)
+    guard let metadata = acceptedState(binding)?.model.metadata.value else { return }
+    try? await persistence.saveRepository(binding.localRepositoryID, metadata)
   }
 
   public func restoreCurrentQuery(

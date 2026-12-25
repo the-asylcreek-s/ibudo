@@ -200,10 +200,12 @@ extension GitHubWorkflowCoordinator {
         if accepted == true { await self.clearReadFailures(binding: binding) }
         await self.reprojectRepository(binding.repositoryID)
         guard accepted == true else { return }
+        async let repositoryRead: Void = self.readRestoredRepository(binding: binding)
         _ = try? await self.trackedRead {
           await self.repositoryStore.refreshOpenChecks(
             binding: binding, selection: query.selection)
         }
+        await repositoryRead
         await self.reprojectRepository(binding.repositoryID)
       }
     }
@@ -217,6 +219,36 @@ extension GitHubWorkflowCoordinator {
     }
     guard await repositoryStore.model(for: checkout)?.metadata.lastError != nil else { return }
     _ = try? await trackedRead { await self.repositoryStore.refreshMetadata(binding: binding) }
+  }
+
+  /// A restored repository shows its saved details until they are read once, which also notices a
+  /// renamed default branch. A failure leaves what is shown alone.
+  private func readRestoredRepository(binding: GitHubRepositoryBinding) async {
+    guard await needsRepositoryRead(binding),
+      let repository = try? await trackedRead({
+        try await self.resolveRepository(binding.localRepositoryID.root)
+      }),
+      repository.id == binding.repositoryID, await needsRepositoryRead(binding)
+    else { return }
+    try? await acceptResolved(repository, binding: binding)
+  }
+
+  private func needsRepositoryRead(_ binding: GitHubRepositoryBinding) async -> Bool {
+    let metadata = await repositoryStore.model(for: binding.localRepositoryID)?.metadata
+    return metadata?.source != .runtime && metadata?.refreshState != .pending
+  }
+
+  private func acceptResolved(
+    _ repository: GitHubResolvedRepository, binding: GitHubRepositoryBinding
+  ) async throws {
+    guard let token = await repositoryStore.beginMetadataRead(binding: binding),
+      await repositoryStore.acceptMetadata(
+        try GitHubRepositoryMetadata(
+          repositoryID: repository.id, url: repository.url,
+          defaultBranch: repository.defaultBranch),
+        for: token, source: .runtime)
+    else { throw GitHubServiceError.malformedOutput }
+    await repositoryStore.persistBinding(binding)
   }
 
   private func refreshUnsettledChecksInBackground(
@@ -288,14 +320,7 @@ extension GitHubWorkflowCoordinator {
       localRepositoryID: target.localRepositoryID, repositoryID: repository.id,
       contextGeneration: target.contextGeneration)
     await repositoryStore.bind(binding)
-    guard let token = await repositoryStore.beginMetadataRead(binding: binding),
-      await repositoryStore.acceptMetadata(
-        try GitHubRepositoryMetadata(
-          repositoryID: repository.id, url: repository.url,
-          defaultBranch: repository.defaultBranch),
-        for: token, source: .runtime)
-    else { throw GitHubServiceError.malformedOutput }
-    await repositoryStore.persistBinding(binding)
+    try await acceptResolved(repository, binding: binding)
     guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target) else {
       throw GitHubServiceError.cancelled
     }

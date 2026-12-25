@@ -191,6 +191,31 @@ struct GitHubRepositoryCacheSwiftPMTests {
     #expect(await log.saves == ["metadata", "current", "list"])
   }
 
+  /// Without them a relaunch would not know the default branch, nor save the lists it reads.
+  @Test
+  func savingABindingSavesTheRepositoryDetailsHeldForIt() async throws {
+    let binding = try binding(generation: 1)
+    let metadata = try GitHubRepositoryMetadata(
+      repositoryID: binding.repositoryID,
+      url: URL(string: "https://github.com/base/repo")!, defaultBranch: "dev")
+    let log = SaveLog()
+    let store = GitHubRepositoryStore(
+      persistence: GitHubPersistenceAdapter(
+        loadRepository: { _, _ in nil },
+        saveRepository: { _, metadata in await log.record(metadata.defaultBranch) },
+        loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
+        loadList: { _, _ in nil }, saveList: { _, _, _ in },
+        loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in },
+        loadBinding: { _ in nil }, saveBinding: { _, _ in await log.record("binding") }))
+    await store.bind(binding)
+    let token = try #require(await store.beginMetadataRead(binding: binding))
+    #expect(await store.acceptMetadata(metadata, for: token, source: .runtime))
+
+    await store.persistBinding(binding)
+
+    #expect(await log.saves == ["binding", "dev"])
+  }
+
   @Test(arguments: [GitHubDataFreshness.fresh, .stale])
   func loneReadsPersistWhenMetadataCameOnlyFromTheCache(freshness: GitHubDataFreshness)
     async throws

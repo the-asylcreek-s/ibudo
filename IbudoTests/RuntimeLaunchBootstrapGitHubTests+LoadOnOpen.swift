@@ -132,6 +132,20 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(Set(fixture.coordinator.targets.keys), targetIDs)
   }
 
+  func testARestoredRepositoryReadsItsDefaultBranchOnceBesideTheList() async throws {
+    let fixture = try await makeLoadOnOpenFixture(savedBinding: true, cached: nil, freshList: [])
+
+    _ = await fixture.open()
+    try await fixture.waitForAcceptedList()
+    try await fixture.waitForDefaultBranch("main")
+    fixture.rewindLastLook()
+    _ = await fixture.open()
+    for _ in 0..<50 { await Task.yield() }
+
+    let resolveReads = await fixture.resolveProbe.readCount()
+    XCTAssertEqual(resolveReads, 1)
+  }
+
   func testPollReadsAListThatWasNeverRead() async throws {
     let fixture = try await makeLoadOnOpenFixture(savedBinding: true, cached: nil, freshList: [])
 
@@ -267,6 +281,19 @@ struct LoadOnOpenFixture {
       guard ContinuousClock.now < deadline else {
         XCTFail("Timed out waiting for \(count) check reads", file: file, line: line)
         throw GitTestWaitTimeout(description: "Timed out waiting for check reads")
+      }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+  }
+
+  func waitForDefaultBranch(
+    _ name: String, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while await store.model(for: localRepositoryID)?.metadata.value?.defaultBranch != name {
+      guard ContinuousClock.now < deadline else {
+        XCTFail("Timed out waiting for the default branch", file: file, line: line)
+        throw GitTestWaitTimeout(description: "Timed out waiting for the default branch")
       }
       try await Task.sleep(for: .milliseconds(5))
     }
