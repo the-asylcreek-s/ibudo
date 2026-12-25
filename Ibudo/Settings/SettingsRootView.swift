@@ -1,5 +1,6 @@
 import AppKit
 import IbudoAppShell
+import IbudoCore
 import IbudoStorage
 import Observation
 import SwiftUI
@@ -19,13 +20,15 @@ struct SettingsRootView: View {
     ScrollViewReader { proxy in
       Form {
         if configuration.operationError != nil || configuration.terminalApplicationError != nil {
-          Section("Needs attention") {
+          Section {
             if let error = configuration.operationError {
               Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
             }
             if let error = configuration.terminalApplicationError {
               Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
             }
+          } header: {
+            SettingsSectionHeader("Needs attention")
           }
         }
         if !navigation.search.isEmpty {
@@ -71,7 +74,7 @@ struct SettingsRootView: View {
       let settings = matches.filter { $0.category == category }
       let showsTheme = category == .appearance && matchesTheme
       if !settings.isEmpty || showsTheme {
-        Section(category.rawValue) {
+        Section {
           if showsTheme {
             Button {
               navigation.revealThemes()
@@ -104,6 +107,8 @@ struct SettingsRootView: View {
                 .padding(.vertical, IbudoTheme.scaledExtra(4))
             }.buttonStyle(.plain)
           }
+        } header: {
+          SettingsSectionHeader(category.rawValue)
         }
       }
     }
@@ -118,7 +123,7 @@ struct SettingsRootView: View {
       settingsSection(
         "Terminal overrides", settings: [.shellIntegration],
         footer:
-          "Changes reload open terminals, including SSH and forwarded ones. Shell integration cannot rerun shell startup scripts."
+          "Changes reload open terminals, including SSH and forwarded ones."
       )
       settingsSection("Behavior", settings: [.lastPaneExit, .newPanePosition, .newTabPosition])
       settingsSection(
@@ -126,7 +131,7 @@ struct SettingsRootView: View {
         footer: "Changes apply to terminals you open afterwards.")
     case ConfigurationSettingCategory.browser.rawValue:
       settingsSection(
-        "Browser", settings: [.searchEngine, .pullRequestDestination, .terminalLinkDestination])
+        nil, settings: [.searchEngine, .pullRequestDestination, .terminalLinkDestination])
     case ConfigurationSettingCategory.filesAndGit.rawValue:
       settingsSection(
         "Files panel", settings: [.showDotfiles, .showNoise, .noise],
@@ -137,11 +142,17 @@ struct SettingsRootView: View {
       settingsSection("Git panel", settings: [.showAuthorPhotos])
     case ConfigurationSettingCategory.notifications.rawValue:
       settingsSection(
-        "Notifications", settings: [.notificationsEnabled, .notificationSound, .dockBadge])
+        nil, settings: [.notificationsEnabled, .notificationSound, .dockBadge])
     case ConfigurationSettingCategory.shortcuts.rawValue:
-      settingsSection("Leader shortcut", settings: [.leader, .leaderTimeout])
+      settingsSection("Leader", settings: [.leader, .leaderTimeout])
       settingsSection("Command palette", settings: [.paletteNumberHintDelay])
-      SettingsSourceFileView(configuration: configuration, file: .keymap)
+      Section {
+        SettingsSourceFileRow(configuration: configuration, file: .keymap)
+      } header: {
+        SettingsSectionHeader("Keymap file")
+      } footer: {
+        SettingsHelpText("Bindings apply when you save the file.")
+      }
     case ConfigurationSettingCategory.startupAndStorage.rawValue:
       settingsSection("Startup", settings: [.restoreOnStartup])
       if let updater = AppUpdater.shared { UpdatesSettingsView(updater: updater) }
@@ -153,7 +164,7 @@ struct SettingsRootView: View {
   }
 
   private func settingsSection(
-    _ title: String, settings: [ConfigurationSetting], footer: String? = nil
+    _ title: String?, settings: [ConfigurationSetting], footer: String? = nil
   )
     -> some View
   {
@@ -167,37 +178,27 @@ private struct SettingsFilesView: View {
   let configuration: AppConfigurationOwner
   var body: some View {
     Group {
-      SettingsSourceFileView(configuration: configuration, file: .config)
-      SettingsSourceFileView(configuration: configuration, file: .keymap)
       Section {
-        LabeledContent("Config", value: configuration.current.configState.rawValue)
-        LabeledContent("Keymap", value: configuration.current.keymapState.rawValue)
+        SettingsSourceFileRow(configuration: configuration, file: .config)
+        SettingsSourceFileRow(configuration: configuration, file: .keymap)
       } header: {
-        Text("Current load status")
-      } footer: {
-        Text(
-          "Missing sources use defaults. Invalid sources retain the previous valid values, or startup defaults."
-        )
+        SettingsSectionHeader("Files")
       }
-      Section("Diagnostics") {
+      Section {
         if configuration.current.diagnostics.isEmpty {
           Text("No current source diagnostics.").foregroundStyle(IbudoTheme.secondaryText)
-        }
-        ForEach(Array(configuration.current.diagnostics.prefix(100).enumerated()), id: \.offset) {
-          _, diagnostic in
-          VStack(alignment: .leading, spacing: 3) {
-            Text("\(diagnostic.domain.rawValue) · \(diagnostic.severity.rawValue)").font(
-              IbudoTheme.swiftUIFont(size: 11, weight: .bold))
-            Text(String(diagnostic.summary.prefix(2000)))
-            if let location = diagnostic.location {
-              Text(location).font(IbudoTheme.swiftUIFont(size: 11))
+        } else {
+          // One form row: as separate rows, the form draws them without their card.
+          VStack(alignment: .leading, spacing: IbudoTheme.scaled(10)) {
+            ForEach(
+              Array(configuration.current.diagnostics.prefix(100).enumerated()), id: \.offset
+            ) { _, diagnostic in
+              diagnosticRow(diagnostic)
             }
-            Text(
-              "Recovery: \(diagnostic.recovery.rawValue). Open the source, correct it, then Reload Files."
-            )
-            .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
-          }.textSelection(.enabled)
+          }
         }
+      } header: {
+        SettingsSectionHeader("Diagnostics")
       }
       if !configuration.current.unknownKeys.isEmpty {
         Section {
@@ -205,25 +206,47 @@ private struct SettingsFilesView: View {
             Text(key).textSelection(.enabled)
           }
         } header: {
-          Text("Unknown keys")
+          SettingsSectionHeader("Unknown keys", warns: true)
         } footer: {
-          Text(
+          SettingsHelpText(
             "ibùdó doesn't use these keys in config.toml. Check the spelling, or remove them.")
         }
       }
       if let summary = configuration.terminalSummary {
-        Section("Last terminal reload") {
+        Section {
           LabeledContent("Applied", value: String(summary.appliedCount))
           LabeledContent("Unchanged", value: String(summary.unchangedCount))
           LabeledContent("Skipped", value: String(summary.skippedCount))
-          LabeledContent("Failed", value: String(summary.failedCount))
+          LabeledContent("Failed") {
+            Text(String(summary.failedCount))
+              .foregroundStyle(summary.failedCount > 0 ? IbudoTheme.error : IbudoTheme.foreground)
+          }
+        } header: {
+          SettingsSectionHeader("Last terminal reload")
         }
       }
     }
   }
+
+  private func diagnosticRow(_ diagnostic: ConfigurationDiagnostic) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: IbudoTheme.scaled(6)) {
+      SettingsProblemIcon(
+        color: diagnostic.severity == .warning ? IbudoTheme.warning : IbudoTheme.error)
+      VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
+        Text(String(diagnostic.summary.prefix(2000)))
+        SettingsHelpText(
+          [diagnostic.domain.rawValue, diagnostic.severity.rawValue, diagnostic.location]
+            .compactMap { $0 }.joined(separator: " · "))
+        SettingsHelpText(
+          "Recovery: \(diagnostic.recovery.rawValue). Open the source, correct it, then Reload Files."
+        )
+      }.textSelection(.enabled)
+    }
+  }
 }
 
-struct SettingsSourceFileView: View {
+/// A config source with its path, its load problem if any, and the button that opens it.
+struct SettingsSourceFileRow: View {
   let configuration: AppConfigurationOwner
   let file: ConfigurationTemplateFile
   private var url: URL {
@@ -237,51 +260,67 @@ struct SettingsSourceFileView: View {
   private var installedEditors: [URL] {
     Self.editorBundleIDs.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
   }
-  var body: some View {
-    Section {
-      LabeledContent {
-        HStack(spacing: 4) {
-          Button {
-            if !NSWorkspace.shared.open(url) { configuration.reportOpenFailure() }
-          } label: {
-            Text(file == .config ? "Open Config" : "Open Keymap")
-              .font(IbudoTheme.swiftUIFont(size: 13))
-          }
-          IbudoMenuButton(items: {
-            installedEditors.map { app in
-              .action(title: FileManager.default.displayName(atPath: app.path)) {
-                open(with: app)
-              }
-            }
-              + [.separator, .action(title: "Choose Application…", action: chooseApplication)]
-          }) {
-            Image(systemName: "chevron.down")
-              .font(IbudoTheme.iconFont(size: 10, weight: .semibold))
-              .frame(width: 22, height: 22)
-          }
-          .accessibilityLabel("Open with another application")
-        }
-        .fixedSize()
-      } label: {
-        Text(url.path).font(IbudoTheme.swiftUIFont(size: 12)).textSelection(.enabled)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      LabeledContent("Default template") {
-        Button {
-          Task { await configuration.createDefault(file) }
-        } label: {
-          Text("Create Default File").font(IbudoTheme.swiftUIFont(size: 13))
-        }
-      }
-    } header: {
-      Text(file == .config ? "Config source" : "Keymap source")
-    } footer: {
-      Text(
-        file == .config
-          ? "Create only if missing; existing files are never replaced."
-          : "Bindings apply when you save the file. Create only if missing; existing files are never replaced."
+  private var isMissing: Bool { !FileManager.default.fileExists(atPath: url.path) }
+
+  private var problem: (text: String, color: Color)? {
+    if isMissing { return ("Missing. ibùdó uses the defaults.", IbudoTheme.warning) }
+    let domain: DiagnosticDomain = file == .config ? .config : .keymap
+    let diagnostics = configuration.current.diagnostics.filter { $0.domain == domain }
+    if diagnostics.contains(where: { $0.severity != .warning }) {
+      return (
+        "Not loaded. ibùdó uses the last valid values, or the defaults.", IbudoTheme.error
       )
     }
+    return diagnostics.isEmpty ? nil : ("Loaded with problems.", IbudoTheme.warning)
+  }
+
+  var body: some View {
+    LabeledContent {
+      HStack(spacing: 4) {
+        if isMissing {
+          Button {
+            Task { await configuration.createDefault(file) }
+          } label: {
+            Text("Create Default File").font(IbudoTheme.swiftUIFont(size: 13))
+          }
+        } else {
+          openControls
+        }
+      }
+      .fixedSize()
+    } label: {
+      VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
+        Text(file == .config ? "Config" : "Keymap")
+        HStack(alignment: .firstTextBaseline, spacing: IbudoTheme.scaled(4)) {
+          SettingsHelpText(NSString(string: url.path).abbreviatingWithTildeInPath)
+            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+          if problem == nil { SettingsHelpText("· loaded") }
+        }
+        if let problem { SettingsHelpText(problem.text, color: problem.color) }
+      }
+    }
+  }
+
+  @ViewBuilder private var openControls: some View {
+    Button {
+      if !NSWorkspace.shared.open(url) { configuration.reportOpenFailure() }
+    } label: {
+      Text(file == .config ? "Open Config" : "Open Keymap")
+        .font(IbudoTheme.swiftUIFont(size: 13))
+    }
+    IbudoMenuButton(items: {
+      installedEditors.map { app in
+        .action(title: FileManager.default.displayName(atPath: app.path)) {
+          open(with: app)
+        }
+      }
+        + [.separator, .action(title: "Choose Application…", action: chooseApplication)]
+    }) {
+      Image(systemName: "chevron.down")
+        .font(IbudoTheme.iconFont(size: 10, weight: .semibold))
+        .frame(width: 22, height: 22)
+    }
+    .accessibilityLabel("Open with another application")
   }
 
   private func open(with app: URL) {

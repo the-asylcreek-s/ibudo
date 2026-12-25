@@ -4,7 +4,9 @@ import SwiftUI
 
 /// One titled group of setting rows, shared by every settings page.
 struct SettingsSection: View {
-  let title: String
+  /// Nil when it would only repeat the page title.
+  let title: String?
+  var preview: SettingsFontPreview?
   let settings: [ConfigurationSetting]
   var footer: String?
   let configuration: AppConfigurationOwner
@@ -12,6 +14,7 @@ struct SettingsSection: View {
 
   var body: some View {
     Section {
+      if let preview { preview }
       ForEach(settings) { setting in
         SettingsFieldView(
           setting: setting, configuration: configuration,
@@ -21,9 +24,9 @@ struct SettingsSection: View {
         .id(setting)
       }
     } header: {
-      Text(title).padding(.top, IbudoTheme.scaledExtra(6)).id(title)
+      if let title { SettingsSectionHeader(title) }
     } footer: {
-      if let footer { Text(footer) }
+      if let footer { SettingsHelpText(footer) }
     }
   }
 }
@@ -39,29 +42,32 @@ struct AppearanceSettingsView: View {
         model: navigation.themePicker(configuration: configuration), configuration: configuration)
     } header: {
       // On the header, so revealing the themes shows the section title too.
-      Text("Theme").padding(.top, IbudoTheme.scaledExtra(6))
-        .id(SettingsNavigationModel.themesAnchor)
-    } footer: {
-      Text("Theme changes apply immediately to the app and to local terminals.")
+      SettingsSectionHeader("Theme").id(SettingsNavigationModel.themesAnchor)
     }
+    // The previews use the live fonts, so family, style, size and weight changes show at once.
     SettingsSection(
-      title: "Fonts",
-      settings: [
-        .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
-        .monoFontWeight,
-      ],
-      footer:
-        "Interface font changes apply immediately. Monospace changes reload supported local terminals.",
+      title: "Interface font",
+      preview: SettingsFontPreview(
+        sample: "The quick brown fox jumps over the lazy dog 0123456789",
+        font: IbudoTheme.swiftUIFont(size: 13)),
+      settings: [.uiFont, .uiFontStyle, .uiFontSize],
       configuration: configuration, navigation: navigation
     )
     .task { await navigation.fontFamilies.refresh() }
+    SettingsSection(
+      title: "Monospace font",
+      preview: SettingsFontPreview(
+        sample: #"0O 1lI {} => let value = "ibudo""#, font: IbudoTheme.swiftUICodeFont()),
+      settings: [.monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight],
+      footer: "Changes reload open terminals, including SSH and forwarded ones.",
+      configuration: configuration, navigation: navigation
+    )
     SettingsSection(
       title: "Window",
       settings: [
         .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
         .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .sidebarWidth,
       ],
-      footer: "Window changes apply immediately.",
       configuration: configuration, navigation: navigation)
   }
 }

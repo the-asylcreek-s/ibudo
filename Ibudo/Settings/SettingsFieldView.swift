@@ -42,9 +42,6 @@ struct SettingsFieldView: View {
       // The grouped form's row padding is fixed, so larger text gets the difference here.
       .padding(.vertical, IbudoTheme.scaledExtra(4))
       .help(setting.help)
-      .disabled(
-        setting == .notificationSound && !configuration.current.config.notifications.macosEnabled
-      )
       .onAppear { if !field.dirty { reset() } }
       .onChange(of: focused) { _, focused in
         if focused { beginEditing() } else if field.dirty { commit() }
@@ -70,12 +67,9 @@ struct SettingsFieldView: View {
     LabeledContent {
       VStack(alignment: .trailing, spacing: IbudoTheme.scaled(6)) {
         control
-        // The folder and typography pop-ups offer the unset default as an item.
-        if setting.allowsRemoval && setting.controlKind != .folder && !setting.isTypography {
-          Button(action: remove) {
-            Text("Use Ghostty/default").font(IbudoTheme.swiftUIFont(size: 11))
-          }
-        }
+          .disabled(
+            setting == .notificationSound
+              && !configuration.current.config.notifications.macosEnabled)
         if field.error != nil {
           Button(action: reloadAndRetry) {
             Text("Reload and retry").font(IbudoTheme.swiftUIFont(size: 11))
@@ -84,46 +78,44 @@ struct SettingsFieldView: View {
       }
     } label: {
       VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
-        Text(setting.label)
-        Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
-        // Drawn with the live fonts, so family, style, size and weight changes show at once.
-        if setting == .uiFont {
-          Text("The quick brown fox jumps over the lazy dog 0123456789")
-            .font(IbudoTheme.swiftUIFont(size: 13)).lineLimit(1)
-        } else if setting == .monoFont {
-          Text(#"0O 1lI {} => let value = "ibudo""#).font(IbudoTheme.swiftUICodeFont()).lineLimit(1)
+        HStack(spacing: IbudoTheme.scaled(4)) {
+          Text(rowLabel)
+          if configuration.isChanged(setting) {
+            SettingsResetButton(setting: setting, action: remove)
+          }
         }
-        // The folder and typography rows' values already say when they are unset.
-        if setting.allowsRemoval && setting.controlKind != .folder && !setting.isTypography {
-          Text(
-            configuration.current.configSourcePresence.contains(setting.rawValue)
-              ? "Explicit override" : unsetCaption
-          )
-          .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
-        }
-        if setting.applyTiming == .restart || setting.applyTiming == .nextLaunch {
-          Text(
-            configuration.isPendingRestart(setting)
-              ? "Pending restart" : setting.applyTiming.rawValue
-          )
-          .font(IbudoTheme.swiftUIFont(size: 11))
-          .foregroundStyle(configuration.isPendingRestart(setting) ? IbudoTheme.warning : IbudoTheme.secondaryText)
+        SettingsHelpText(rowHelp)
+        if configuration.isPendingRestart(setting) {
+          SettingsHelpText("Pending restart", color: IbudoTheme.warning)
         }
         if let error = field.error {
-          Text(error).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.error).textSelection(
-            .enabled)
+          SettingsHelpText(error, color: IbudoTheme.error).textSelection(.enabled)
         }
       }
     }
   }
 
-  private var unsetCaption: String { "Ghostty/default; shown value is the ibùdó fallback" }
+  /// The font sections name the font, so their rows only name the part they change.
+  private var rowLabel: String {
+    switch setting {
+    case .uiFont, .monoFont: "Family"
+    case .uiFontStyle, .monoFontStyle: "Style"
+    case .uiFontSize, .monoFontSize: "Size"
+    case .monoFontWeight: "Weight"
+    default: setting.label
+    }
+  }
 
   private var rowHelp: String {
     switch setting {
-    case .monoFont: "Override the font supplied by Ghostty."
-    case .monoFontSize: "Override the font size in points for terminals and code."
-    case .shellIntegration: "Existing shells keep their startup behavior."
+    case .uiFont: "Unset uses the system font."
+    case .uiFontStyle: "Heavier text, like titles, keeps its weight and only follows italic."
+    case .uiFontSize: "In points. The interface scales with it."
+    case .monoFont: "Unset follows Ghostty, then the system monospaced font."
+    case .monoFontStyle: "On variable fonts the weight setting overrides the weight of the face."
+    case .monoFontSize: "In points, for terminals and code."
+    case .shellIntegration:
+      "Follows Ghostty until you change it. Existing shells keep their startup behavior."
     default: setting.help
     }
   }
@@ -186,7 +178,10 @@ struct SettingsFieldView: View {
     case .choice(let values):
       IbudoPopUpButton(
         selection: field.text,
-        options: values.map { ($0, $0.replacingOccurrences(of: "_", with: " ").capitalized) },
+        options: values.map {
+          .option($0, title: $0.replacingOccurrences(of: "_", with: " ").capitalized)
+        },
+        sizesToSelection: true,
         accessibilityLabel: setting.label,
         accessibilityIdentifier: setting.rawValue
       ) { value in

@@ -139,7 +139,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   }
 
   private func applyTitleFont() {
-    titleField.font = IbudoTheme.uiFont(size: 14, weight: .semibold)
+    titleField.font = IbudoTheme.uiFont(size: 17, weight: .semibold)
     titleField.sizeToFit()
   }
 

@@ -89,4 +89,11 @@ class SettingsViewTestCase: XCTestCase {
     collect(root, depth: 0)
     return found
   }
+
+  /// A static text's string. `accessibilityValue()` is ambiguous on `AnyObject`.
+  func accessibilityText(_ element: NSObject) -> String? {
+    let selector = NSSelectorFromString("accessibilityValue")
+    guard element.responds(to: selector) else { return nil }
+    return element.perform(selector)?.takeUnretainedValue() as? String
+  }
 }
