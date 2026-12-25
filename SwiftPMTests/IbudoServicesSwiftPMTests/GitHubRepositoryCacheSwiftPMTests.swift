@@ -35,7 +35,6 @@ struct GitHubRepositoryCacheSwiftPMTests {
     let runtime = try summary(2, repository: binding.repositoryID)
     let cached = try summary(1, repository: binding.repositoryID)
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in GitHubCachedProjection(value: metadata, freshness: .stale) },
       saveRepository: { _, _ in },
       loadCurrent: { _, _ in GitHubCachedProjection(value: cached, freshness: .stale) },
@@ -119,7 +118,6 @@ struct GitHubRepositoryCacheSwiftPMTests {
       release.continuation.finish()
     }
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in
         entered.continuation.yield(())
         for await _ in release.stream { break }
@@ -162,7 +160,6 @@ struct GitHubRepositoryCacheSwiftPMTests {
     let release = AsyncStream<Void>.makeStream()
     defer { release.continuation.finish() }
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in nil },
       saveRepository: { _, _ in await log.record("metadata") },
       loadCurrent: { _, _ in nil },
@@ -222,7 +219,6 @@ struct GitHubRepositoryCacheSwiftPMTests {
     let runtime = try summary(2, repository: binding.repositoryID)
     let log = SaveLog()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in GitHubCachedProjection(value: metadata, freshness: freshness) },
       saveRepository: { _, _ in await log.record("metadata") },
       loadCurrent: { _, _ in nil },

@@ -494,7 +494,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
       localRepositoryID: context.repositoryID, tabID: context.workspaceTabID,
       generation: context.contextGeneration)
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in nil }, saveList: { _, _, _ in },
@@ -772,7 +771,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let currentProbe = GitHubCurrentQueryProbe()
     let listProbe = GitHubListQueryProbe(result: listResult, suspends: listSuspends)
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in GitHubCachedProjection(value: [], freshness: .fresh) },

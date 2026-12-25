@@ -180,7 +180,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let metadataGate = GitHubReadGate(armed: true)
     let currentGate = GitHubReadGate(armed: false)
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in GitHubCachedProjection(value: metadata, freshness: .fresh) },
       saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil },

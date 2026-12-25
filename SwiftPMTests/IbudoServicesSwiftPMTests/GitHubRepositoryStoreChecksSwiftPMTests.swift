@@ -270,7 +270,6 @@ import Testing
         counts: try! GitHubCheckCounts(pass: 1), headObjectID: matching.headObjectID)
     }
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in GitHubCachedProjection(value: [matching, moved], freshness: .stale) },

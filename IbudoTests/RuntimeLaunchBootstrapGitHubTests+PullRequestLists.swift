@@ -38,7 +38,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     await currentProbe.setResult(summary)
     let listProbe = GitHubListQueryProbe(result: [summary])
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in GitHubCachedProjection(value: nil, freshness: .fresh) },
       saveCurrent: { _, _, _ in },
@@ -140,7 +139,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
       url: URL(string: "https://github.com/owner/repository")!,
       defaultBranch: "main")
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in GitHubCachedProjection(value: metadata, freshness: .fresh) },
       saveRepository: { _, _ in },
       loadCurrent: { _, _ in GitHubCachedProjection(value: nil, freshness: .fresh) },
@@ -287,7 +285,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let currentProbe = GitHubCurrentQueryProbe()
     let checkProbe = GitHubCheckReadProbe()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in GitHubCachedProjection(value: [], freshness: .fresh) },
@@ -409,7 +406,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let list = GitHubMergeListBox(stale)
     let authorityBaseRefs = GitHubMergeAuthorityBaseRefs()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in nil }, saveList: { _, _, _ in },

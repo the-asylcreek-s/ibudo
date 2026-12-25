@@ -12,7 +12,6 @@ public struct GitHubCachedProjection<Value: Sendable>: Sendable {
 }
 
 public struct GitHubPersistenceAdapter: Sendable {
-  public let cacheTTL: TimeInterval
   public let loadRepository:
     @Sendable (GitRepositoryID, GitHubRepositoryID) async throws ->
       GitHubCachedProjection<GitHubRepositoryMetadata>?
@@ -48,7 +47,6 @@ public struct GitHubPersistenceAdapter: Sendable {
     @Sendable (GitRepositoryID, GitHubPersistedCurrentQuery) async throws -> Void
 
   public init(
-    cacheTTL: TimeInterval,
     loadRepository:
       @escaping @Sendable (GitRepositoryID, GitHubRepositoryID) async throws ->
       GitHubCachedProjection<GitHubRepositoryMetadata>?,
@@ -93,7 +91,6 @@ public struct GitHubPersistenceAdapter: Sendable {
         _, _ in
       }
   ) {
-    self.cacheTTL = cacheTTL
     self.loadRepository = loadRepository
     self.saveRepository = saveRepository
     self.loadCurrent = loadCurrent

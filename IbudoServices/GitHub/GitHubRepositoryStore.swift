@@ -66,8 +66,6 @@ public actor GitHubRepositoryStore {
     self.now = now
   }
 
-  public var configuredCacheTTL: TimeInterval? { persistence?.cacheTTL }
-
   public func restoreBinding(
     localRepositoryID: GitRepositoryID, contextGeneration: Int
   ) async -> GitHubRepositoryBinding? {

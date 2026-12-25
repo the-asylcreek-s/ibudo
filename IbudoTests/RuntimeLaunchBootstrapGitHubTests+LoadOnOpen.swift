@@ -162,7 +162,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
       host: "github.com", nameWithOwner: "owner/repository")
     let listProbe = GitHubListQueryProbe(result: freshList, suspends: suspendsList)
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in cached }, saveList: { _, _, _ in },

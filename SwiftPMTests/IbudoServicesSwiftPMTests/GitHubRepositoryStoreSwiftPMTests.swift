@@ -351,7 +351,6 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let cached = try summary(1, repository: binding.repositoryID)
     let runtime = try summary(2, repository: binding.repositoryID)
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in GitHubCachedProjection(value: [cached], freshness: .stale) },
@@ -470,7 +469,6 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let cachedCurrent = try summary(1, repository: binding.repositoryID)
     let reads = ReaderCounter()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in GitHubCachedProjection(value: metadata, freshness: .fresh) },
       saveRepository: { _, _ in },
       loadCurrent: { _, _ in GitHubCachedProjection(value: cachedCurrent, freshness: .stale) },
@@ -662,7 +660,6 @@ struct GitHubRepositoryStoreSwiftPMTests {
 
   private func persistence(_ calls: RepositoryAcquisitionRecorder) -> GitHubPersistenceAdapter {
     GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { local, repository in
         await calls.loadMetadata(local: local, repository: repository)
       },
@@ -789,7 +786,6 @@ private actor SuspendedRepositoryCache {
 
   nonisolated func persistence() -> GitHubPersistenceAdapter {
     GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in await self.loadMetadata() },
       saveRepository: { _, _ in await self.recordSave("metadata") },
       loadCurrent: { _, query in try await self.loadCurrent(query) },
@@ -890,7 +886,6 @@ private actor MetadataFailureRecorder {
 
   nonisolated func persistence() -> GitHubPersistenceAdapter {
     GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in await self.loadMetadata() },
       saveRepository: { _, _ in await self.recordSave("metadata") },
       loadCurrent: { _, _ in await self.loadCurrent() },
