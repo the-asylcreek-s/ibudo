@@ -291,13 +291,13 @@ extension GitHubWorkflowCoordinator {
     }
   }
 
-  enum TargetSlice: Sendable {
+  enum TargetSlice: Equatable, Sendable {
     case repository
     case current
     case list(GitHubPullRequestListSelection)
   }
 
-  struct Target: Sendable {
+  struct Target: Equatable, Sendable {
     let id: String
     let localRepositoryID: GitRepositoryID
     let contextGeneration: Int

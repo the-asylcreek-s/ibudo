@@ -116,6 +116,22 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(listReads, 2)
   }
 
+  func testRereadingAnUnchangedListKeepsTheSameRowTargets() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      checkProbe: GitHubCheckReadProbe())
+    _ = await fixture.open()
+    try await fixture.waitForCheckReads(1)
+    await fixture.coordinator.reproject(targetID: fixture.targetID)
+    let targetIDs = Set(fixture.coordinator.targets.keys)
+
+    await fixture.coordinator.reproject(targetID: fixture.targetID)
+
+    XCTAssertGreaterThan(targetIDs.count, 1)
+    XCTAssertEqual(Set(fixture.coordinator.targets.keys), targetIDs)
+  }
+
   func testPollReadsAListThatWasNeverRead() async throws {
     let fixture = try await makeLoadOnOpenFixture(savedBinding: true, cached: nil, freshList: [])
 

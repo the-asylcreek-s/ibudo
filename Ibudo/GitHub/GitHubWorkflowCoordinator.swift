@@ -490,22 +490,27 @@ final class GitHubWorkflowCoordinator {
     _ = await repositoryStore.projectCache(binding: binding, currentQuery: query)
   }
 
+  /// Keeps `heldID` while the row it stands for is unchanged, so repeated reads do not pile up targets.
   func captureTarget(
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity?,
     pullRequest: GitHubPullRequestSummary, workspaceTabID: WorkspaceTabID,
     localFullRef: String?, localHeadObjectID: GitObjectID?,
     workingTreeDirty: Bool, publishedUpstream: GitHubPublishedUpstream?,
-    slice: TargetSlice
+    slice: TargetSlice, reusing heldID: String?
   ) -> String {
+    func target(_ id: String) -> Target {
+      Target(
+        id: id, localRepositoryID: binding.localRepositoryID,
+        contextGeneration: binding.contextGeneration, workspaceTabID: workspaceTabID,
+        binding: binding, currentQuery: currentQuery, pullRequest: pullRequest,
+        localFullRef: localFullRef,
+        localHeadObjectID: localHeadObjectID,
+        workingTreeDirty: workingTreeDirty,
+        publishedUpstream: publishedUpstream, slice: slice)
+    }
+    if let heldID, readyTargetIDs.contains(heldID), targets[heldID] == target(heldID) { return heldID }
     let id = UUID().uuidString
-    targets[id] = Target(
-      id: id, localRepositoryID: binding.localRepositoryID,
-      contextGeneration: binding.contextGeneration, workspaceTabID: workspaceTabID,
-      binding: binding, currentQuery: currentQuery, pullRequest: pullRequest,
-      localFullRef: localFullRef,
-      localHeadObjectID: localHeadObjectID,
-      workingTreeDirty: workingTreeDirty,
-      publishedUpstream: publishedUpstream, slice: slice)
+    targets[id] = target(id)
     readyTargetIDs.insert(id)
     return id
   }
@@ -820,6 +825,7 @@ final class GitHubWorkflowCoordinator {
     let selectedList = repository?.selectedList ?? .initial
     let listProjection = repository?.lists[selectedList]
     let list = listProjection?.value ?? []
+    let held = focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection
     var pullRequestTargetIDs: [GitHubPullRequestID: String] = [:]
     for summary in list {
       guard let binding,
@@ -831,7 +837,7 @@ final class GitHubWorkflowCoordinator {
         localFullRef: target.localFullRef, localHeadObjectID: target.localHeadObjectID,
         workingTreeDirty: target.workingTreeDirty,
         publishedUpstream: target.publishedUpstream,
-        slice: .list(selectedList))
+        slice: .list(selectedList), reusing: held?.pullRequestTargetIDs[summary.id])
       pullRequestTargetIDs[summary.id] = id
     }
     let ownership: GitHubOperationOwnership?

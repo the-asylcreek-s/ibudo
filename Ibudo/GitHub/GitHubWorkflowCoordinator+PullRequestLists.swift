@@ -371,7 +371,9 @@ extension GitHubWorkflowCoordinator {
       binding: repository.binding, currentQuery: query, pullRequest: summary,
       workspaceTabID: target.workspaceTabID, localFullRef: target.localFullRef,
       localHeadObjectID: target.localHeadObjectID, workingTreeDirty: target.workingTreeDirty,
-      publishedUpstream: target.publishedUpstream, slice: .current)
+      publishedUpstream: target.publishedUpstream, slice: .current,
+      reusing: focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection
+        .currentPullRequestTargetID)
   }
 
 }
