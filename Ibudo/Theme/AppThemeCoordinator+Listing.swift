@@ -6,17 +6,11 @@ struct ThemeListing: Equatable, Sendable {
   var installed: [InstalledTheme] = []
   var bundled: [ThemeSummary] = []
   var ghostty: [ThemeSummary] = []
-  /// Under the Default row: what the default chain resolves to now.
-  var defaultSummary = ""
+  /// What the default chain resolves to now, shown on the Default row.
+  var defaultTheme: ThemeResolution?
 }
 
 extension AppThemeCoordinator {
-  /// The qualified id of the picked theme, or nil while the default chain is in use.
-  var activeThemeID: String? {
-    guard let resolution, resolution.origin == .picked else { return nil }
-    return resolution.qualifiedID
-  }
-
   /// Lists every theme off the main actor. The built-ins (about 900 from Ghostty) are parsed once
   /// per process; the user's theme files are read on each call.
   func listThemes() async -> ThemeListing {
@@ -42,21 +36,20 @@ extension AppThemeCoordinator {
       }
       return listing
     }.value
-    listing.defaultSummary = await defaultSummary(configuration, catalog: catalog)
+    listing.defaultTheme = await defaultTheme(configuration, catalog: catalog)
     return listing
   }
 
   /// The same chain `resolveAndApply` runs, with nothing picked.
-  private func defaultSummary(
+  private func defaultTheme(
     _ configuration: ConfigurationBootstrapResult, catalog: ThemeCatalog
-  ) async -> String {
+  ) async -> ThemeResolution {
     let ghosttyColors = ghosttyColors
     let ghosttyDefaults = ghosttyDefaults
-    let resolved = await DefaultThemeResolver.resolve(
+    return await DefaultThemeResolver.resolve(
       picked: nil, catalog: catalog,
       ghostty: { await ghosttyColors(configuration) },
       ghosttyDefaults: { await ghosttyDefaults() },
       system: systemAppearance())
-    return DefaultThemeResolver.summary(for: resolved)
   }
 }

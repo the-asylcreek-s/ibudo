@@ -24,10 +24,24 @@ final class ThemePickerModelTests: XCTestCase {
     FontState.shared.apply(originalFonts)
   }
 
-  private func summary(_ source: ThemeSourceID, _ name: String) -> ThemeSummary {
+  private func summary(
+    _ source: ThemeSourceID, _ name: String, _ appearance: ThemeDefinition.Appearance = .dark
+  ) -> ThemeSummary {
     ThemeSummary(
-      id: source.qualify(name), name: name, appearance: .dark, source: source,
+      id: source.qualify(name), name: name, appearance: appearance, source: source,
       swatch: [ThemeColor(hex: "#000000")!])
+  }
+
+  /// An applied theme; `id` is picked unless `origin` says the default chain is in use.
+  private func resolution(
+    _ id: String, origin: ThemeResolution.Origin = .picked,
+    _ appearance: ThemeDefinition.Appearance = .dark
+  ) -> ThemeResolution {
+    var theme = ThemeDefinition.gruvboxDark
+    theme.name = String(id.drop { $0 != ":" }.dropFirst())
+    theme.appearance = appearance
+    return ThemeResolution(
+      theme: theme, qualifiedID: id, origin: origin, writesTerminalOverrides: true)
   }
 
   private func listing() throws -> ThemeListing {
@@ -39,12 +53,17 @@ final class ThemePickerModelTests: XCTestCase {
         kind: "openvsx", extensionID: "ns/ext", version: "1", label: "Mine", license: "MIT"))
     return ThemeListing(
       installed: try source.installed(),
-      bundled: [summary(.bundled, "Gruvbox Dark Hard"), summary(.bundled, "Gruvbox Light Hard")],
+      bundled: [
+        summary(.bundled, "Gruvbox Dark Hard"), summary(.bundled, "Gruvbox Light Hard", .light),
+      ],
       ghostty: [summary(.ghostty, "Dracula"), summary(.ghostty, "Nord"), summary(.ghostty, "Gruvbox")],
-      defaultSummary: "Your Ghostty colours")
+      defaultTheme: resolution("ghostty-config:config", origin: .ghosttyConfig))
   }
 
-  private func model(activeID: String? = nil) throws -> ThemePickerModel {
+  private func model(
+    activeID: String? = nil, current: (() -> ThemeResolution?)? = nil,
+    save: ((ThemePick) async throws -> Bool)? = nil
+  ) throws -> ThemePickerModel {
     let listing = try listing()
     let owner = owner!
     let source = InstalledThemeSource(directory: root.appendingPathComponent("themes"))
@@ -54,9 +73,9 @@ final class ThemePickerModelTests: XCTestCase {
           var live = listing
           live.installed = (try? source.installed()) ?? []
           return live
-        }, activeID: { activeID },
+        }, current: current ?? { activeID.map { self.resolution($0) } },
         pickedID: { owner.current.config.appearance.pickedThemeID },
-        save: { await owner.saveTheme($0, expected: try owner.source()) },
+        save: save ?? { await owner.saveTheme($0, expected: try owner.source()) },
         search: { _ in OpenVSXSearchResults() }, install: { _ in "" }, update: { _ in "" }, reapply: { _ in },
         delete: { try source.remove(localID: $0) }))
     return model
@@ -104,6 +123,139 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertNil(owner.current.config.appearance.pickedThemeID)
     XCTAssertNil(owner.current.config.appearance.theme)
     XCTAssertNil(model.error)
+  }
+
+  // MARK: - Current theme
+
+  func testCurrentRowNamesTheAppliedThemeAndItsSourceWhateverTheListShows() async throws {
+    var applied = resolution("ghostty:Dracula")
+    let model = try model(current: { applied })
+    try JSONEncoder().encode(ThemeDefinition.gruvboxDark)
+      .write(to: root.appendingPathComponent("themes/hand.json"))
+    await model.load()
+    model.query = "no such theme"
+
+    XCTAssertEqual(model.tab, .installed)
+    XCTAssertTrue(model.rows.isEmpty)
+    XCTAssertEqual(model.currentRow?.title, "Dracula")
+    XCTAssertEqual(model.currentRow?.subtitle, "Ghostty")
+
+    for (id, source) in [
+      ("bundled:Gruvbox Dark Hard", "Built in"), ("installed:ns.ext.mine", "ns/ext"),
+      ("installed:hand", "Installed"),
+    ] {
+      applied = resolution(id)
+      model.refreshActive()
+      XCTAssertEqual(model.currentRow?.subtitle, source, id)
+    }
+
+    // The applied default wins over the one resolved when the list was loaded.
+    applied = resolution("bundled:Gruvbox Light Hard", origin: .bundledDefault, .light)
+    model.refreshActive()
+    XCTAssertEqual(model.currentRow?.title, "Default")
+    XCTAssertEqual(model.currentRow?.subtitle, "Gruvbox Light Hard (follows macOS)")
+    XCTAssertEqual(model.currentRow?.appearance, .light)
+  }
+
+  func testOpeningSelectsTheCurrentThemesScopeAndLaterReloadsKeepTheScope() async throws {
+    var applied = resolution("ghostty:Dracula")
+    let model = try model(current: { applied })
+    model.query = "nord"
+    model.appearance = .light
+
+    await model.open()
+
+    XCTAssertEqual(model.tab, .ghostty)
+    XCTAssertEqual(model.query, "")
+    XCTAssertNil(model.appearance)
+
+    model.tab = .installed
+    await model.delete(try XCTUnwrap(model.rows.first(where: model.canDelete)))
+    XCTAssertTrue(model.listing.installed.isEmpty)
+    XCTAssertEqual(model.tab, .installed)
+
+    applied = resolution("bundled:Gruvbox Dark Hard")
+    model.tab = .openVSX
+    await model.open()
+    XCTAssertEqual(model.tab, .installed)
+  }
+
+  func testTheAppearanceFilterAppliesToEveryRowIncludingDefault() async throws {
+    var applied: ThemeResolution?
+    let model = try model(current: { applied })
+    await model.load()
+
+    model.appearance = .light
+    XCTAssertEqual(model.rows.map(\.title), ["Gruvbox Light Hard"])
+    model.appearance = .dark
+    XCTAssertEqual(model.rows.map(\.title), ["Default", "Gruvbox Dark", "Gruvbox Dark Hard"])
+
+    applied = resolution("bundled:Gruvbox Light Hard", origin: .bundledDefault, .light)
+    model.refreshActive()
+    model.appearance = .light
+    XCTAssertEqual(model.rows.map(\.title), ["Default", "Gruvbox Light Hard"])
+
+    var light = extensionNamed("light")
+    light.variants[0].appearance = .light
+    XCTAssertEqual(model.filtered([extensionNamed("dark"), light]).map(\.name), ["light"])
+  }
+
+  // MARK: - Arrow keys
+
+  func testSteppingMovesThePickAndStopsAtBothEnds() async throws {
+    var applied: String?
+    var saves: [ThemePick] = []
+    let model = try model(
+      current: { applied.map { self.resolution($0) } },
+      save: { pick in
+        saves.append(pick)
+        if case .qualified(let id) = pick { applied = id }
+        return true
+      })
+    await model.load()
+
+    XCTAssertEqual(model.step(by: -1)?.title, "Default")
+    XCTAssertEqual(model.step(by: 1)?.title, "Gruvbox Dark")
+    try await waitUntil { model.activeID == "installed:ns.ext.mine" }
+
+    applied = "bundled:Gruvbox Light Hard"
+    model.refreshActive()
+    XCTAssertEqual(model.step(by: 1)?.title, "Gruvbox Light Hard")
+    XCTAssertEqual(saves, [.qualified("installed:ns.ext.mine")])
+
+    // The current theme is not in this list, so either arrow starts at the top.
+    applied = "ghostty:Dracula"
+    model.refreshActive()
+    XCTAssertEqual(model.step(by: -1)?.title, "Default")
+    try await waitUntil { saves.last == .default }
+  }
+
+  func testStepsMadeWhileASaveRunsEndOnTheNewestThemeAndSkipTheRest() async throws {
+    var applied: String?
+    var saves: [ThemePick] = []
+    var release: CheckedContinuation<Void, Never>?
+    let model = try model(
+      current: { applied.map { self.resolution($0) } },
+      save: { pick in
+        saves.append(pick)
+        if saves.count == 1 { await withCheckedContinuation { release = $0 } }
+        if case .qualified(let id) = pick { applied = id }
+        return true
+      })
+    await model.load()
+
+    model.step(by: 1)
+    try await waitUntil { release != nil }
+    model.step(by: 1)
+    XCTAssertEqual(model.step(by: 1)?.title, "Gruvbox Light Hard")
+    XCTAssertEqual(saves.count, 1)
+    release?.resume()
+    try await waitUntil { model.activeID == "bundled:Gruvbox Light Hard" }
+
+    XCTAssertEqual(
+      saves, [.qualified("installed:ns.ext.mine"), .qualified("bundled:Gruvbox Light Hard")])
+    // The next press starts from the theme that was applied last.
+    XCTAssertEqual(model.step(by: -1)?.title, "Gruvbox Dark Hard")
   }
 
   // MARK: - Delete
@@ -178,7 +330,7 @@ final class ThemePickerModelTests: XCTestCase {
     let model = ThemePickerModel(
       services: ThemePickerServices(
         list: { ThemeListing(installed: (try? source.installed()) ?? []) },
-        activeID: { nil },
+        current: { nil },
         pickedID: { owner.current.config.appearance.pickedThemeID },
         save: save ?? { await owner.saveTheme($0, expected: try owner.source()) },
         search: { try await OpenVSXSearchResults(extensions: fake.search($0)) },
@@ -203,6 +355,45 @@ final class ThemePickerModelTests: XCTestCase {
       try await Task.sleep(for: .milliseconds(2))
     }
     XCTFail("Condition not met")
+  }
+
+  func testBeforeTypingTheInstalledThemesAreGroupedByExtensionAndSteppable() async throws {
+    let source = InstalledThemeSource(directory: root.appendingPathComponent("themes"))
+    var light = ThemeDefinition.gruvboxDark
+    light.name = "Zed Light"
+    light.appearance = .light
+    _ = try source.install(
+      light,
+      origin: InstalledThemeOrigin(
+        kind: "openvsx", extensionID: "ns/zed", version: "1", label: "Light", license: nil))
+    _ = try installMine(version: "1")
+    try JSONEncoder().encode(ThemeDefinition.gruvboxDark)
+      .write(to: root.appendingPathComponent("themes/hand.json"))
+    var saves: [ThemePick] = []
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(
+      fake: fake,
+      save: { pick in
+        saves.append(pick)
+        return true
+      })
+    await model.load()
+
+    XCTAssertEqual(model.installedExtensions.map(\.id), ["ns/ext", "ns/zed"])
+    XCTAssertEqual(
+      model.installedExtensions.flatMap(\.rows).map(\.title), ["Gruvbox Dark", "Zed Light"])
+    model.appearance = .light
+    XCTAssertEqual(model.installedExtensions.map(\.id), ["ns/zed"])
+
+    XCTAssertEqual(model.step(by: 1)?.title, "Zed Light")
+    try await waitUntil { saves == [.qualified("installed:ns.zed.light")] }
+
+    // Choosing a search result downloads it, so the arrows leave results alone.
+    model.query = "gruv"
+    await fake.release("gruv")
+    try await waitUntil { model.searchState != .searching }
+    XCTAssertNil(model.step(by: 1))
+    XCTAssertEqual(saves.count, 1)
   }
 
   func testSearchShowsSearchingThenResultsAndNoQueryIsIdle() async throws {
@@ -289,6 +480,11 @@ final class ThemePickerModelTests: XCTestCase {
 
     let installs = await fake.installs
     XCTAssertEqual(installs, 0)
+    // Its result row is painted with the installed copy's colours.
+    XCTAssertEqual(
+      model.swatch(of: extensionNamed("ext").variants[0]),
+      ThemeSummary.swatch(of: .gruvboxDark))
+    XCTAssertNil(model.swatch(of: extensionNamed("other").variants[0]))
     XCTAssertTrue(model.fetching.isEmpty)
     XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "installed:ns.ext.mine")
   }
