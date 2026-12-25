@@ -304,7 +304,7 @@ extension GitHubWorkflowCoordinator {
     let workspaceTabID: WorkspaceTabID
     let binding: GitHubRepositoryBinding?
     let currentQuery: GitHubCurrentBranchQueryIdentity?
-    let pullRequest: GitHubPullRequestSummary?
+    var pullRequest: GitHubPullRequestSummary?
     let localFullRef: String?
     let localHeadObjectID: GitObjectID?
     let workingTreeDirty: Bool

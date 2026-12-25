@@ -31,15 +31,18 @@ extension RuntimeLaunchBootstrapGitHubTests {
     defer { originWindow.close() }
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
-    let summary = try GitHubPullRequestSummary(
-      id: GitHubPullRequestID(repositoryID: repositoryID, number: 12),
-      title: "Pull request", state: .open, isDraft: false,
-      baseRefName: "main", headRefName: "feature",
-      headObjectID: GitObjectID(String(repeating: "a", count: 40)),
-      headRepositoryID: repositoryID, crossRepository: .no,
-      mergeability: .mergeable, reviewDecision: .reviewRequired,
-      url: URL(string: "https://github.com/owner/repository/pull/12")!,
-      updatedAt: ISO8601DateFormatter().date(from: "2026-08-01T00:00:00Z")!)
+    func pullRequest(_ decision: GitHubReviewDecision) throws -> GitHubPullRequestSummary {
+      try GitHubPullRequestSummary(
+        id: GitHubPullRequestID(repositoryID: repositoryID, number: 12),
+        title: "Pull request", state: .open, isDraft: false,
+        baseRefName: "main", headRefName: "feature",
+        headObjectID: GitObjectID(String(repeating: "a", count: 40)),
+        headRepositoryID: repositoryID, crossRepository: .no,
+        mergeability: .mergeable, reviewDecision: decision,
+        url: URL(string: "https://github.com/owner/repository/pull/12")!,
+        updatedAt: ISO8601DateFormatter().date(from: "2026-08-01T00:00:00Z")!)
+    }
+    let summary = try pullRequest(.reviewRequired)
     let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID, current: summary)
     let repository = await runtime.gitHubRepositoryStore.model(
@@ -75,9 +78,15 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
     XCTAssertFalse(state.canSubmit)
 
-    // The user picks a method, then GitHub settles and they come back.
+    // The user picks a method, then GitHub settles and the list behind the sheet reads it first.
     state.selectedMethod = .squash
     await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
+    let settledToken = await runtime.gitHubRepositoryStore.beginListRead(
+      binding: prepared.binding, query: listQuery)
+    let settledAccepted = await runtime.gitHubRepositoryStore.acceptList(
+      [try pullRequest(.approved)], for: try XCTUnwrap(settledToken), source: .runtime)
+    XCTAssertTrue(settledAccepted)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
     state.refreshRequested = true
     try await waitForMergeSheet(production) { $0.presentation.blockers.isEmpty && $0.canSubmit }
     XCTAssertEqual(state.selectedMethod, .squash)
