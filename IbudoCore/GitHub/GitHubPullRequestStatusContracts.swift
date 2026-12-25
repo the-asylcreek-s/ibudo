@@ -63,7 +63,7 @@ public struct GitHubCheck: Codable, Equatable, Hashable, Sendable {
 public enum GitHubRequestedReviewer: Equatable, Sendable {
   case user(GitHubAuthor)
   case team(String)
-  /// GitHub withholds who was asked, for example from a fine-grained token.
+  /// GitHub did not name who was asked, for example to a fine-grained token.
   case unnamed
 }
 

@@ -919,12 +919,8 @@ public actor GitHubRepositoryStore {
     ).reconcilingChecks(after: existing, now: now())
   }
 
-  func acceptedSummaries(binding: GitHubRepositoryBinding) -> [GitHubPullRequestSummary] {
-    acceptedState(binding)?.model.shownPullRequests ?? []
-  }
-
   func openPullRequestIDs(binding: GitHubRepositoryBinding) -> [GitHubPullRequestID] {
-    acceptedSummaries(binding: binding)
+    (acceptedState(binding)?.model.shownPullRequests ?? [])
       .filter { $0.state == .open }
       .map(\.id)
   }

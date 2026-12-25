@@ -160,14 +160,17 @@ extension GitHubRepositoryStore {
     guard var state = acceptedState(binding),
       state.model.checks[id]?.generation == generation
     else { return false }
-    let held = acceptedSummaries(binding: binding).filter { $0.id == id }
-    guard !held.isEmpty else { return false }
-    guard held.contains(where: { $0.headObjectID == value.headObjectID }) else {
-      // Checks of another commit never show; the failure keeps the row from waiting forever.
-      return failChecks(.staleContext, id: id, generation: generation, binding: binding)
-    }
     var checks = state.model.checks
-    checks[id] = checks[id]?.accepting(value, source: .runtime)
+    // Another list may be selected by now, so any list that holds the pull request counts.
+    if let heads = state.model.heldHeads[id] {
+      guard let head = value.headObjectID, heads.contains(head) else {
+        // Checks of another commit never show; the failure keeps the row from waiting forever.
+        return failChecks(.staleContext, id: id, generation: generation, binding: binding)
+      }
+      checks[id] = checks[id]?.accepting(value, source: .runtime)
+    } else {
+      checks[id] = checks[id]?.interrupted()
+    }
     state.model = model(state.model, checks: checks)
     states[binding.localRepositoryID] = state
     return true

@@ -175,6 +175,69 @@ import Testing
   }
 
   @Test
+  func checksThatArriveWhileAnotherListIsSelectedAreKept() async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let gate = ReadGate()
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { $0.selection == .initial ? [pull] : [] },
+        checks: { _ in
+          await gate.pass()
+          return GitHubCheckSummary(
+            counts: try GitHubCheckCounts(pass: 1), headObjectID: pull.headObjectID)
+        }))
+    await store.bind(binding)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .open, generation: 1)
+    #expect(await store.refreshList(binding: binding, query: query))
+    async let read = store.refreshOpenChecks(binding: binding, selection: .initial)
+    await gate.waitUntilReached()
+
+    await store.selectFilter(.closed, for: binding.localRepositoryID)
+    gate.open()
+    #expect(await read)
+    await store.selectFilter(.open, for: binding.localRepositoryID)
+
+    let check = await store.model(for: binding.localRepositoryID)?.checks[pull.id]
+    #expect(check?.refreshState == .accepted)
+    #expect(check?.value?.overallStatus == .passing)
+  }
+
+  @Test
+  func aRebindDuringAChecksReadLeavesTheListToBeReadAgain() async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let gate = ReadGate()
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in [pull] },
+        checks: { _ in
+          await gate.pass()
+          return GitHubCheckSummary(
+            counts: try GitHubCheckCounts(pass: 1), headObjectID: pull.headObjectID)
+        }))
+    await store.bind(binding)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .open, generation: 1)
+    #expect(await store.refreshList(binding: binding, query: query))
+    #expect(
+      await store.model(for: binding.localRepositoryID)?.lists[.initial]?.hasEndedRead == true)
+    async let read = store.refreshOpenChecks(binding: binding, selection: .initial)
+    await gate.waitUntilReached()
+
+    await store.bind(try self.binding(generation: 2))
+    gate.open()
+    #expect(await read == false)
+
+    let list = await store.model(for: binding.localRepositoryID)?.lists[.initial]
+    #expect(list?.value == [pull])
+    #expect(list?.hasEndedRead == false)
+  }
+
+  @Test
   func freshHeadWithoutChecksIsUnsettledOnlyInsideTheGraceWindow() async throws {
     let binding = try binding(generation: 1)
     let pull = try summary(1, repository: binding.repositoryID)
@@ -459,6 +522,23 @@ private actor PullRequestCheckRecorder {
     if id == failingID { throw GitHubServiceError.timeout }
     return GitHubCheckSummary(counts: counts, headObjectID: head)
   }
+}
+
+/// Holds one read until the test lets it finish.
+private struct ReadGate: Sendable {
+  private let reached = AsyncStream.makeStream(of: Void.self)
+  private let released = AsyncStream.makeStream(of: Void.self)
+
+  func pass() async {
+    reached.continuation.yield()
+    for await _ in released.stream { break }
+  }
+
+  func waitUntilReached() async {
+    for await _ in reached.stream { break }
+  }
+
+  func open() { released.continuation.yield() }
 }
 
 private final class TestClock: @unchecked Sendable {
