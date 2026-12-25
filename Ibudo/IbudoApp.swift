@@ -756,23 +756,6 @@ struct IbudoApp: App {
                 anchor,
                 context: context
               )
-            case .selectPullRequestFilter(let filter):
-              guard
-                let targetID = store
-                  .currentActionGitHubProjection(context: context)?.repositoryTargetID
-              else { break }
-              _ = dispatchWorkspaceTabAction(
-                ActionRequest(
-                  id: "github.select_pull_request_list",
-                  payload: [
-                    "target_id": .string(targetID),
-                    "filter": .string(filter.rawValue),
-                    "current_branch": .string(
-                      String(
-                        store
-                          .currentActionGitHubProjection(context: context)?
-                          .repository?.selectedList.showsCurrentBranch ?? false)),
-                  ]))
             }
           },
           selectFileTreeEntry: { entryID in

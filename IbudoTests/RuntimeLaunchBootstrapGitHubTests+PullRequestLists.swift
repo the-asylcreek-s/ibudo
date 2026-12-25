@@ -371,6 +371,19 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(checkedIDs, [summary.id])
     XCTAssertEqual(model?.checks[summary.id]?.value?.overallStatus, .passing)
     XCTAssertNil(model?.checks[merged.id])
+
+    // The open count comes from the held Open list, whichever list is shown.
+    _ = await store.selectList(.init(filter: .closed), for: context.repositoryID)
+    for filter in [GitHubPullRequestFilter.closed, .open] {
+      _ = await store.selectList(.init(filter: filter), for: context.repositoryID)
+      await coordinator.reproject(targetID: targetID)
+      let panel = nativeGitHubPullRequestsProjection(
+        try XCTUnwrap(
+          runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)))
+      XCTAssertEqual(panel.selectedFilter, filter)
+      XCTAssertEqual(panel.openCount, 1)
+      XCTAssertEqual(Array(panel.mergeBlockers.keys), filter == .open ? [summary.id] : [])
+    }
   }
 
   func testMergeSheetRefreshesAListOlderThanGitHub() async throws {

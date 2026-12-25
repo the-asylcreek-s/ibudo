@@ -208,6 +208,11 @@ func nativeGitHubPullRequestsProjection(
     (repository?.lists[selectedList]?.value ?? []).compactMap { summary in
       repository?.checks(for: summary).map { (summary.id, $0) }
     }, uniquingKeysWith: { $1 })
+  let mergeBlockers = Dictionary(
+    (repository?.lists[selectedList]?.value ?? []).filter { $0.state == .open }.map {
+      ($0.id, GitHubPullRequestMergePolicy.blockers(summary: $0, checks: checks[$0.id]))
+    }, uniquingKeysWith: { $1 })
+  let openCount = repository?.lists[.initial]?.value?.count { $0.state == .open }
   let mutationsBlocked = projection.operationOwnership?.excludesMutations == true
   // The Create sheet refreshes stale metadata and current-PR state while it loads.
   let createEligible = repository != nil && !mutationsBlocked && !projection.remoteUnavailable
@@ -221,6 +226,7 @@ func nativeGitHubPullRequestsProjection(
     supportsCurrentBranchFilter: projection.supportsCurrentBranchFilter,
     current: current, list: list,
     checks: checks, unsettledIDs: repository?.unsettledPullRequestIDs(now: Date()) ?? [],
+    mergeBlockers: mergeBlockers, openCount: openCount,
     createEligible: createEligible,
     requiresRemoteSelection: projection.requiresRemoteSelection,
     operationOwnership: projection.operationOwnership, checkoutProgress: projection.checkoutProgress,

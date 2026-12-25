@@ -118,10 +118,7 @@ struct GitPanelView: View {
                         / CGFloat(max(1, expandedSectionCount))),
                     showsHistory: $showsHistory, showsStashes: $showsStashes,
                     showsPullRequests: $showsPullRequests,
-                    dispatch: dispatch,
-                    selectPullRequestFilter: {
-                      updateInteraction(.selectPullRequestFilter($0))
-                    }
+                    dispatch: dispatch
                   )
                 }
                 .padding(AppChromeStyle.innerPadding)

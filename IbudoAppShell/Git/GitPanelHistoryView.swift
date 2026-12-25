@@ -22,7 +22,6 @@ struct GitPanelHistory: View {
   let model: GitPanelModel
   let sectionHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
-  let selectPullRequestFilter: (GitHubPullRequestFilter) -> Void
   @State private var presentsStashPicker = false
   @State private var createFailure: String?
   @State private var lastLook = Date.distantPast
@@ -36,8 +35,7 @@ struct GitPanelHistory: View {
     showsHistory: Binding<Bool> = .constant(true),
     showsStashes: Binding<Bool> = .constant(true),
     showsPullRequests: Binding<Bool> = .constant(true),
-    dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
-    selectPullRequestFilter: @escaping (GitHubPullRequestFilter) -> Void = { _ in }
+    dispatch: @escaping (ActionRequest) -> ActionDispatchResult
   ) {
     self._showsHistory = showsHistory
     self._showsStashes = showsStashes
@@ -45,7 +43,6 @@ struct GitPanelHistory: View {
     self.model = model
     self.sectionHeight = sectionHeight
     self.dispatch = dispatch
-    self.selectPullRequestFilter = selectPullRequestFilter
   }
 
   var body: some View {
@@ -205,8 +202,14 @@ struct GitPanelHistory: View {
   private var prSection: some View {
     VStack(alignment: .leading, spacing: 7) {
       HStack(spacing: 7) {
+        let picks = showsPullRequests && model.pullRequests != nil
         sectionHeading(
-          "Pull Requests", count: model.pullRequests?.rows.count ?? 0, expanded: $showsPullRequests)
+          "Pull Requests", count: model.pullRequests?.rows.count ?? 0, showsCount: !picks,
+          expanded: $showsPullRequests)
+        if picks, let pullRequests = model.pullRequests {
+          GitPanelPullRequestScopeMenu(model: pullRequests, dispatch: dispatch)
+          Spacer(minLength: 0)
+        }
         if let pullRequests = model.pullRequests {
           GitPanelPullRequestActions(
             model: pullRequests, dispatch: dispatch, createFailure: $createFailure)
@@ -260,7 +263,10 @@ struct GitPanelHistory: View {
     return model.pullRequests?.pollChecksRequest
   }
 
-  private func sectionHeading(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {
+  /// Without its count the heading hugs its title, so a control can follow it.
+  private func sectionHeading(
+    _ title: String, count: Int, showsCount: Bool = true, expanded: Binding<Bool>
+  ) -> some View {
     Button {
       ChromeMotion.animate(ChromeMotion.standard) { expanded.wrappedValue.toggle() }
     } label: {
@@ -269,9 +275,11 @@ struct GitPanelHistory: View {
           .disclosureRotation(expanded.wrappedValue)
           .frame(width: 10)
         Text(title)
-        Text("\(count)")
-          .foregroundStyle(AppChromeStyle.tertiaryText)
-        Spacer(minLength: 0)
+        if showsCount {
+          Text("\(count)")
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+          Spacer(minLength: 0)
+        }
       }
       .frame(height: 20)
       .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))

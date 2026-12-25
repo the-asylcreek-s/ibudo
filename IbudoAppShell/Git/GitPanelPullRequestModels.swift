@@ -60,6 +60,10 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let checks: [GitHubPullRequestID: GitHubCheckSummary]
   /// Open pull requests whose checks or merge state can still change by themselves.
   public let unsettledIDs: Set<GitHubPullRequestID>
+  /// Why each open pull request cannot merge now; empty means ready.
+  public let mergeBlockers: [GitHubPullRequestID: [GitHubMergeBlocker]]
+  /// Open pull requests in the held repository-wide list; `nil` until it was read.
+  public let openCount: Int?
   public let createEligible: Bool
   public let requiresRemoteSelection: Bool
   public let operationOwnership: GitHubOperationOwnership?
@@ -81,6 +85,8 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     list: GitPanelPullRequestSlice<[GitHubPullRequestSummary]> = .loading(nil),
     checks: [GitHubPullRequestID: GitHubCheckSummary] = [:],
     unsettledIDs: Set<GitHubPullRequestID> = [],
+    mergeBlockers: [GitHubPullRequestID: [GitHubMergeBlocker]] = [:],
+    openCount: Int? = nil,
     createEligible: Bool? = nil,
     requiresRemoteSelection: Bool = false,
     operationOwnership: GitHubOperationOwnership? = nil,
@@ -100,6 +106,8 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     self.list = list
     self.checks = checks
     self.unsettledIDs = unsettledIDs
+    self.mergeBlockers = mergeBlockers
+    self.openCount = openCount
     self.createEligible = createEligible ?? current.isAcceptedNoCurrent
     self.requiresRemoteSelection = requiresRemoteSelection
     self.operationOwnership = operationOwnership
@@ -161,6 +169,88 @@ struct GitPanelPullRequestContextMenuItem: Equatable, Identifiable, Sendable {
   ]
 }
 
+/// What the section lists, as its heading offers it.
+enum GitPanelPullRequestScope: CaseIterable, Sendable {
+  case open
+  case currentBranch
+  case finished
+
+  var filter: GitHubPullRequestFilter {
+    switch self {
+    case .open: .open
+    case .currentBranch: .all
+    // GitHub's closed pull requests include the merged ones.
+    case .finished: .closed
+    }
+  }
+}
+
+/// One of the three bars of an open pull request: checks, review and merge.
+struct GitPanelPullRequestBar: Equatable, Sendable {
+  enum Tone: Equatable, Sendable {
+    case idle
+    case ok
+    case go
+    case bad
+    case running
+    case draft
+  }
+
+  var tone: Tone
+  var label: String
+
+  static func bars(
+    summary: GitHubPullRequestSummary, checks: GitHubCheckSummary?,
+    blockers: [GitHubMergeBlocker]?
+  ) -> [Self] {
+    var bars = [Self.checks(checks), review(summary), merge(blockers)]
+    if summary.isDraft {
+      bars[1].label = "Review: draft"
+      bars[2].label = "Merge: draft"
+      for index in bars.indices { bars[index].tone = .draft }
+    } else if blockers?.isEmpty == true {
+      for index in bars.indices { bars[index].tone = .go }
+    }
+    return bars
+  }
+
+  private static func checks(_ checks: GitHubCheckSummary?) -> Self {
+    guard let counts = checks?.counts else {
+      return Self(tone: .idle, label: "Checks: not loaded yet")
+    }
+    let failed = counts.fail + counts.cancelled
+    let unfinished = counts.pending + counts.unknown
+    let passed = counts.pass + counts.skipping
+    if failed > 0 { return Self(tone: .bad, label: "Checks: \(failed) failed") }
+    if unfinished > 0 {
+      return Self(tone: .running, label: "Checks: \(passed) of \(passed + unfinished) done")
+    }
+    if passed > 0 { return Self(tone: .ok, label: "Checks: \(passed) passed") }
+    return Self(tone: .idle, label: "Checks: none")
+  }
+
+  private static func review(_ summary: GitHubPullRequestSummary) -> Self {
+    let decision =
+      summary.reviewDecision
+      ?? (summary.reviews.contains { $0.outcome == .changesRequested }
+        ? .changesRequested
+        : summary.reviews.contains { $0.outcome == .approved } ? .approved : nil)
+    return switch decision {
+    case .approved: Self(tone: .ok, label: "Review: approved")
+    case .changesRequested: Self(tone: .bad, label: "Review: changes requested")
+    case .reviewRequired: Self(tone: .idle, label: "Review: needs a review")
+    case nil: Self(tone: .idle, label: "Review: none yet")
+    }
+  }
+
+  private static func merge(_ blockers: [GitHubMergeBlocker]?) -> Self {
+    if blockers?.contains(.conflicts) == true {
+      return Self(tone: .bad, label: "Merge: conflicts")
+    }
+    return Self(tone: .idle, label: blockers?.isEmpty == true ? "Merge: ready" : "Merge: waiting")
+  }
+}
+
 struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
   let summary: GitHubPullRequestSummary
   let targetID: String?
@@ -168,52 +258,32 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
   let isCurrent: Bool
   let isUnsettled: Bool
   var forwardedActions: Set<ActionID>? = nil
+  var blockers: [GitHubMergeBlocker]?
+  var defaultBaseRefName: String?
+  let age: String
 
   var id: GitHubPullRequestID { summary.id }
   var numberTitle: String { "#\(summary.id.number)" }
   var title: String { summary.title }
-  var stateTitle: String {
-    if summary.isDraft { return "Draft" }
-    return summary.state.rawValue.capitalized
+  var branchTitle: String { summary.headRefName }
+  /// Only a base other than the default branch is worth naming.
+  var baseTitle: String? {
+    summary.baseRefName == defaultBaseRefName ? nil : summary.baseRefName
   }
-  var baseTitle: String { summary.baseRefName }
-  var headTitle: String {
-    let repository = summary.headRepositoryID?.nameWithOwner ?? "deleted fork"
-    return "\(repository):\(summary.headRefName)"
+  /// Empty once the pull request is finished.
+  var bars: [GitPanelPullRequestBar] {
+    guard summary.state == .open else { return [] }
+    return GitPanelPullRequestBar.bars(summary: summary, checks: checks, blockers: blockers)
   }
-  var mergeabilityTitle: String? {
-    guard summary.state == .open else { return nil }
-    return switch summary.mergeability {
-    // GitHub's value covers conflicts only, not reviews or required checks.
-    case .mergeable: "No conflicts"
-    case .conflicting: "Conflicts"
-    case .unknown: nil
-    }
+  var progressLabels: [String] {
+    summary.state == .open ? bars.map(\.label) : [summary.state.rawValue.capitalized]
   }
-  var checkStatus: GitHubCheckOverallStatus { checks?.overallStatus ?? .unknown }
-  var checkStatusTitle: String? {
-    guard summary.state == .open, checks != nil else { return nil }
-    return switch checkStatus {
-    case .noChecks: "No checks"
-    case .failing: "Failing"
-    case .pending: "Pending"
-    case .unknown: nil
-    case .cancelled: "Cancelled"
-    case .skipping: "Skipping"
-    case .passing: "Passing"
-    }
-  }
-  var checkCountsTitle: String? {
-    guard checkStatusTitle != nil, let counts = checks?.counts else { return nil }
-    let parts = [
-      (counts.pass, "passed"),
-      (counts.fail, "failed"),
-      (counts.pending, "pending"),
-      (counts.skipping, "skipped"),
-      (counts.cancelled, "cancelled"),
-      (counts.unknown, "unknown"),
-    ].compactMap { count, label in count == 0 ? nil : "\(count) \(label)" }
-    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  var spokenSummary: String {
+    [
+      numberTitle, title, "branch \(branchTitle)", baseTitle.map { "into \($0)" },
+      summary.author.map { "by \($0.login)" },
+      "updated \(summary.updatedAt.formatted(date: .long, time: .shortened))",
+    ].compactMap { $0 }.joined(separator: ", ")
   }
   var unavailableReason: String? {
     summary.headRepositoryID == nil
@@ -286,6 +356,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   let selectedFilter: GitHubPullRequestFilter
   let showsCurrentBranch: Bool
   let showsCurrentBranchFilter: Bool
+  let scope: GitPanelPullRequestScope
+  let openCount: Int?
   let current: GitPanelPullRequestRow?
   let rows: [GitPanelPullRequestRow]
   let statusMessage: String?
@@ -301,7 +373,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   private let canLoadAutomatically: Bool
 
   init(
-    projection: GitPanelPullRequestsProjection, isAttached: Bool, hasNoRemotes: Bool = false
+    projection: GitPanelPullRequestsProjection, isAttached: Bool, hasNoRemotes: Bool = false,
+    now: Date = .now
   ) {
     access = projection.access
     repositoryID = projection.repositoryID
@@ -309,20 +382,36 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     selectedFilter = projection.selectedFilter
     showsCurrentBranch = projection.showsCurrentBranch
     showsCurrentBranchFilter = projection.supportsCurrentBranchFilter
-    current = projection.current.value.flatMap { $0 }.map {
+    scope =
+      if projection.showsCurrentBranch {
+        projection.supportsCurrentBranchFilter ? .currentBranch : .open
+      } else {
+        projection.selectedFilter == .closed || projection.selectedFilter == .merged
+          ? .finished : .open
+      }
+    openCount = projection.openCount
+    func row(
+      _ summary: GitHubPullRequestSummary, targetID: String?, isCurrent: Bool
+    ) -> GitPanelPullRequestRow {
       GitPanelPullRequestRow(
-        summary: $0, targetID: projection.currentTargetID,
-        checks: projection.checks[$0.id], isCurrent: true,
-        isUnsettled: projection.unsettledIDs.contains($0.id),
-        forwardedActions: projection.forwardedActions)
+        summary: summary, targetID: targetID,
+        checks: projection.checks[summary.id], isCurrent: isCurrent,
+        isUnsettled: projection.unsettledIDs.contains(summary.id),
+        forwardedActions: projection.forwardedActions,
+        blockers: projection.mergeBlockers[summary.id],
+        defaultBaseRefName: projection.defaultBaseRefName,
+        age: GitDiffScope.age(summary.updatedAt, now: now))
     }
-    let currentID = projection.current.value.flatMap { $0 }?.id
-    rows = Array((projection.list.value ?? []).prefix(30)).map {
-      GitPanelPullRequestRow(
-        summary: $0, targetID: projection.rowTargetIDs[$0.id],
-        checks: projection.checks[$0.id], isCurrent: $0.id == currentID,
-        isUnsettled: projection.unsettledIDs.contains($0.id),
-        forwardedActions: projection.forwardedActions)
+    let currentSummary = projection.current.value.flatMap { $0 }
+    current = currentSummary.map {
+      row($0, targetID: projection.currentTargetID, isCurrent: true)
+    }
+    var listed = Array((projection.list.value ?? []).prefix(30))
+    if projection.showsCurrentBranch {
+      listed = listed.filter { $0.state == .open } + listed.filter { $0.state != .open }
+    }
+    rows = listed.map {
+      row($0, targetID: projection.rowTargetIDs[$0.id], isCurrent: $0.id == currentSummary?.id)
     }
     statusMessage =
       hasNoRemotes && projection.access == .notLoaded
@@ -369,12 +458,31 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       }
   }
 
+  var offeredScopes: [GitPanelPullRequestScope] {
+    GitPanelPullRequestScope.allCases.filter { $0 != .currentBranch || showsCurrentBranchFilter }
+  }
+
+  func title(of scope: GitPanelPullRequestScope) -> String {
+    switch scope {
+    case .open:
+      guard let openCount else { return "Open" }
+      let limit = GitHubPullRequestListQuery.maximumCount
+      return openCount >= limit ? "Open (\(limit)+)" : "Open (\(openCount))"
+    case .currentBranch: return "Current Branch"
+    case .finished: return "Finished"
+    }
+  }
+
+  func request(for scope: GitPanelPullRequestScope) -> ActionRequest? {
+    filterRequest(scope.filter, showsCurrentBranch: scope == .currentBranch)
+  }
+
   /// Re-reads the shown list and its checks each time the section comes into view.
-  /// A branch without an upstream falls back to the repository-wide list.
+  /// A branch without an upstream falls back to Open.
   var loadOnOpenRequest: ActionRequest? {
     guard canLoadAutomatically else { return nil }
-    return filterRequest(
-      selectedFilter, showsCurrentBranch: showsCurrentBranch && showsCurrentBranchFilter)
+    if showsCurrentBranch, !showsCurrentBranchFilter { return request(for: .open) }
+    return filterRequest(selectedFilter)
   }
 
   /// Re-reads only the checks that can still change.

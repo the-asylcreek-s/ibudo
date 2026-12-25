@@ -43,7 +43,6 @@ public enum GitPanelInteraction: Sendable, Equatable {
   case setExpandedNodeIDs(Set<String>)
   case toggleExpandedNodeID(String, defaultNodeIDs: Set<String>)
   case setScrollAnchor(String?)
-  case selectPullRequestFilter(GitHubPullRequestFilter)
   case selectDiffScope(CapturedDiffSource)
 }
 

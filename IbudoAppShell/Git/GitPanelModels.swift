@@ -248,7 +248,8 @@ struct GitPanelModel: Equatable, Sendable {
         GitPanelPullRequestModel(
           projection: $0,
           isAttached: context.snapshot?.branch.isDetached != true,
-          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes))
+          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes),
+          now: now)
       }
       showsCommitControls = true
       let snapshot = context.snapshot
@@ -295,7 +296,8 @@ struct GitPanelModel: Equatable, Sendable {
         GitPanelPullRequestModel(
           projection: $0,
           isAttached: context.snapshot?.branch.isDetached != true,
-          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes))
+          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes),
+          now: now)
       }
       showsCommitControls = true
       let snapshot = context.snapshot
@@ -380,10 +382,8 @@ struct GitPanelModel: Equatable, Sendable {
         ].compactMap { $0 })
       text.append(
         contentsOf: pullRequests.rows.flatMap {
-          [
-            $0.numberTitle, $0.title, $0.stateTitle, $0.baseTitle, $0.headTitle,
-            $0.mergeabilityTitle, $0.checkStatusTitle, $0.checkCountsTitle,
-          ].compactMap { $0 }
+          [$0.numberTitle, $0.title, $0.age, $0.branchTitle, $0.baseTitle, $0.summary.author?.login]
+            .compactMap { $0 }
         })
     }
     if let inlineFailure {
