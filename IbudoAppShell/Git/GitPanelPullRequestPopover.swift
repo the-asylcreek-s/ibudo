@@ -84,8 +84,10 @@ struct GitPanelPullRequestCard: View {
   let workspaceTabID: WorkspaceTabID?
   let dispatch: (ActionRequest) -> ActionDispatchResult
   @Environment(\.gitPullRequestDetailProvider) private var provider
+  @FocusState private var isFocused: Bool
 
   var body: some View {
+    let isPinned = popovers.selection?.isPinned == true
     let tab = popovers.selection?.tab ?? .checks
     let answer = popovers.details.answer(for: row.id)
     let page = GitPanelPullRequestPage(tab, row: row, answer: answer)
@@ -114,6 +116,15 @@ struct GitPanelPullRequestCard: View {
     .frame(width: IbudoTheme.scaled(258), alignment: .leading)
     .chromeAnimation(value: answer)
     .contentShape(Rectangle())
+    // A clicked popover takes the keyboard so Escape closes it. A hovered one leaves it alone.
+    .focusable(isPinned)
+    .focusEffectDisabled()
+    .focused($isFocused)
+    .onKeyPress(.escape) {
+      popovers.close(row.id)
+      return .handled
+    }
+    .onChange(of: isPinned, initial: true) { isFocused = isPinned }
     .onHover { popovers.hoverCard($0) }
     .onDisappear { popovers.cardDisappeared() }
     // Runs on every open, and again when the row's checks change.
