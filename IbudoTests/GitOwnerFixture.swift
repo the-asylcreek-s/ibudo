@@ -300,6 +300,11 @@ actor GitOwnerFixture: ServerServiceTransport {
           ]
         ]
       ]
+    case "github.pr.statusDetail":
+      data = ["repository": ["pullRequest": [
+        "headRefOid": oid, "mergeStateStatus": "CLEAN", "statusCheckRollup": NSNull(),
+        "comments": ["totalCount": 2],
+      ]]]
     case "github.pr.current":
       if hasPublishedBranch {
         return [

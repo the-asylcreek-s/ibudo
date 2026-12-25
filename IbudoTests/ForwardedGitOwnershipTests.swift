@@ -247,7 +247,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     try await waitForPullRequestTarget(in: graph)
     let repositoryID = try XCTUnwrap(graph.actionContext().repo?.repositoryID)
 
-    guard case .forwarded(let backend, let service) = await fixture.runtime.gitAuthorAvatarRoute(for: repositoryID)
+    guard case .forwarded(let backend, let service) = await fixture.runtime.gitHubReadRoute(for: repositoryID)
     else { return XCTFail("Forwarded workspaces must fetch avatars through the owner") }
     XCTAssertNotNil(backend.server)
     XCTAssertNotNil(backend.forwardedGitHub, "Forwarded avatars route through typed owner RPCs")
@@ -256,7 +256,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
       "Forwarded workspaces must use an isolated avatar service so same-path repos never mix caches")
 
     fixture.servers.activateLocal()
-    if case .forwarded = await fixture.runtime.gitAuthorAvatarRoute(for: repositoryID) {
+    if case .forwarded = await fixture.runtime.gitHubReadRoute(for: repositoryID) {
       XCTFail("A stale owner must not serve avatars after switching back to local")
     }
   }

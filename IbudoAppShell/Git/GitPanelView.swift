@@ -18,6 +18,7 @@ struct GitPanelView: View {
   @State private var showsHistory = true
   @State private var showsStashes = true
   @State private var showsPullRequests = true
+  @State private var pullRequestPopovers = GitPanelPullRequestPopovers()
   @State private var selectionInterval: OSSignpostIntervalState?
 
   private func tabAppeared(_ tab: GitPanelTab) {
@@ -118,6 +119,8 @@ struct GitPanelView: View {
                         / CGFloat(max(1, expandedSectionCount))),
                     showsHistory: $showsHistory, showsStashes: $showsStashes,
                     showsPullRequests: $showsPullRequests,
+                    popovers: pullRequestPopovers,
+                    workspaceTabID: diffContext?.workspaceTabID,
                     dispatch: dispatch
                   )
                 }
@@ -211,6 +214,8 @@ struct GitPanelView: View {
     .task(id: avatarRequest) {
       await loadAvatars(for: avatarRequest)
     }
+    // The other tab only hides the rows, which would leave their popover open.
+    .onChange(of: model.selectedTab) { pullRequestPopovers.close() }
     .onDisappear {
       diffPreview.stop()
       if let interval = selectionInterval {
@@ -266,8 +271,17 @@ struct GitPanelView: View {
         }
       }
       if showsPullRequests {
-        sources += (model.pullRequests?.rows ?? []).compactMap { row in
-          row.summary.author?.avatarURL.map { .image(host: row.summary.id.repositoryID.host, url: $0) }
+        sources += (model.pullRequests?.rows ?? []).flatMap { row in
+          let answer = pullRequestPopovers.details.answer(for: row.id)
+          let reviewers = (answer?.reviews ?? row.summary.reviews).compactMap(\.author)
+          let requested: [GitHubAuthor] = (answer?.requestedReviewers ?? []).compactMap {
+            if case .user(let user) = $0 { user } else { nil }
+          }
+          return ([row.summary.author].compactMap { $0 } + reviewers + requested).compactMap {
+            $0.avatarURL.map {
+              GitAuthorAvatarSource.image(host: row.summary.id.repositoryID.host, url: $0)
+            }
+          }
         }
       }
     }

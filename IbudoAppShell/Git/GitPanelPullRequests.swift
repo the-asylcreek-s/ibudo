@@ -5,6 +5,8 @@ import SwiftUI
 struct GitPanelPullRequests: View {
   let model: GitPanelPullRequestModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let popovers: GitPanelPullRequestPopovers
+  var workspaceTabID: WorkspaceTabID?
   var createFailure: String?
 
   var body: some View {
@@ -51,13 +53,28 @@ struct GitPanelPullRequests: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(GitPanelButtonStyle())
-    // A button reads as one element, so the bars are listed beside it.
+    // A button reads as one element, so a finished row's state is listed beside it.
     .accessibilityRepresentation {
       VStack {
         Button(row.spokenSummary) { dispatch(row, actionID: "github.open_pull_request") }
           .accessibilityIdentifier(
             row.accessibilityIdentifier(for: "github.open_pull_request"))
-        ForEach(row.progressLabels, id: \.self) { Text($0) }
+        if row.bars.isEmpty {
+          ForEach(row.progressLabels, id: \.self) { Text($0) }
+        }
+      }
+    }
+    .overlayPreferenceValue(GitPanelPullRequestBarsAnchor.self) { anchor in
+      if let anchor {
+        GeometryReader { geometry in
+          let space = geometry[anchor]
+          GitPanelPullRequestBarGroup(
+            row: row, model: model, popovers: popovers, workspaceTabID: workspaceTabID,
+            dispatch: dispatch
+          )
+          .frame(width: space.width, height: space.height)
+          .offset(x: space.minX, y: space.minY)
+        }
       }
     }
     .ibudoContextMenu {

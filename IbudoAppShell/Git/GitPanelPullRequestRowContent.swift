@@ -63,13 +63,12 @@ struct GitPanelPullRequestRowContent: View {
   private var progress: some View {
     switch row.summary.state {
     case .open:
-      HStack(spacing: 0) {
-        ForEach(Array(row.bars.enumerated()), id: \.offset) { _, bar in
-          GitPanelPullRequestBarSlot(tone: bar.tone)
-        }
-      }
-      // The slots are wider than their bars; the outer bar lines up with the number above.
-      .padding(.horizontal, -IbudoTheme.scaled(1.5))
+      // The row is one button and cannot hold the bars' own buttons, so they are laid over this.
+      Color.clear
+        .frame(width: IbudoTheme.scaled(69), height: IbudoTheme.scaled(18))
+        .anchorPreference(key: GitPanelPullRequestBarsAnchor.self, value: .bounds) { $0 }
+        // The slots are wider than their bars; the outer bar lines up with the number above.
+        .padding(.horizontal, -IbudoTheme.scaled(1.5))
     case .merged, .closed:
       GitPanelPullRequestBarShape(tone: row.summary.state == .merged ? .ok : .draft)
         .frame(width: IbudoTheme.scaled(66), height: IbudoTheme.scaled(4))
@@ -78,8 +77,9 @@ struct GitPanelPullRequestRowContent: View {
   }
 }
 
-private struct GitPanelPullRequestBarSlot: View {
+struct GitPanelPullRequestBarSlot: View {
   let tone: GitPanelPullRequestBar.Tone
+  let isRinged: Bool
 
   var body: some View {
     ZStack {
@@ -88,12 +88,19 @@ private struct GitPanelPullRequestBarSlot: View {
         .transition(.opacity)
     }
     .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(4))
+    .overlay {
+      if isRinged {
+        RoundedRectangle(cornerRadius: 5)
+          .strokeBorder(IbudoTheme.foreground.opacity(0.13), lineWidth: 3)
+          .padding(-3)
+      }
+    }
     .frame(width: IbudoTheme.scaled(23), height: IbudoTheme.scaled(18))
     .chromeAnimation(value: tone)
   }
 }
 
-private struct GitPanelPullRequestBarShape: View {
+struct GitPanelPullRequestBarShape: View {
   let tone: GitPanelPullRequestBar.Tone
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

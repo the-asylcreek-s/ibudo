@@ -22,6 +22,8 @@ struct GitPanelHistory: View {
   let model: GitPanelModel
   let sectionHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let popovers: GitPanelPullRequestPopovers
+  let workspaceTabID: WorkspaceTabID?
   @State private var presentsStashPicker = false
   @State private var createFailure: String?
   @State private var lastLook = Date.distantPast
@@ -35,6 +37,8 @@ struct GitPanelHistory: View {
     showsHistory: Binding<Bool> = .constant(true),
     showsStashes: Binding<Bool> = .constant(true),
     showsPullRequests: Binding<Bool> = .constant(true),
+    popovers: GitPanelPullRequestPopovers,
+    workspaceTabID: WorkspaceTabID? = nil,
     dispatch: @escaping (ActionRequest) -> ActionDispatchResult
   ) {
     self._showsHistory = showsHistory
@@ -42,6 +46,8 @@ struct GitPanelHistory: View {
     self._showsPullRequests = showsPullRequests
     self.model = model
     self.sectionHeight = sectionHeight
+    self.popovers = popovers
+    self.workspaceTabID = workspaceTabID
     self.dispatch = dispatch
   }
 
@@ -219,7 +225,8 @@ struct GitPanelHistory: View {
         ScrollView {
           if let pullRequests = model.pullRequests {
             GitPanelPullRequests(
-              model: pullRequests, dispatch: dispatch, createFailure: createFailure)
+              model: pullRequests, dispatch: dispatch, popovers: popovers,
+              workspaceTabID: workspaceTabID, createFailure: createFailure)
           } else {
             GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
           }

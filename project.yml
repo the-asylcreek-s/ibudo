@@ -635,6 +635,7 @@ targets:
           - GitHubPullRequestModalMergeProgressHostedAppTests.swift
           - GitPanelViewTests+HistoryStash.swift
           - GitPanelViewTests+GitHub.swift
+          - GitPanelPullRequestPopoverTests.swift
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
@@ -1009,6 +1010,7 @@ targets:
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitPanelViewTests+GitHub.swift
+      - IbudoTests/GitPanelPullRequestPopoverTests.swift
       - IbudoTests/GitFoundationProcessExecutorEnvironmentTests.swift
       - IbudoTests/LocalControlSSHProfileDispatchTests.swift
       - IbudoTests/LocalControlTransferApprovalTests.swift

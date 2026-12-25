@@ -217,6 +217,11 @@ final class GitHubWorkflowCoordinator {
       workspaceTabID: target.workspaceTabID, destination: destination)
   }
 
+  func openCheckLink(_ url: URL, workspaceTabID: WorkspaceTabID) -> GitActionResult {
+    guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
+    return browserHandoff().openCheckLink(url, workspaceTabID: workspaceTabID)
+  }
+
   func copyPullRequestURL(targetID: String) -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID],

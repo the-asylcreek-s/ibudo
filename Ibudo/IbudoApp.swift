@@ -880,6 +880,8 @@ struct IbudoApp: App {
           runtime.focusActiveWorkspace(in: launch.workspaceWindow)
         }
         .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
+        .environment(
+          \.gitPullRequestDetailProvider, runtime?.gitPullRequestDetailProvider ?? .unavailable)
       }
     }
     .defaultSize(width: 1200, height: 800)
