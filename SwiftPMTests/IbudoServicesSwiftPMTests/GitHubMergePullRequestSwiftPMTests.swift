@@ -108,6 +108,8 @@ struct GitHubMergePullRequestSwiftPMTests {
         selectedMethod: .squash, consequence: .immediate) == nil)
     // GitHub reports clean, so a stale review decision does not block.
     #expect(blockers(try fixture.detail(reviewDecision: .reviewRequired)) == [])
+    // A row read right after a push says unknown until its list is read again; clean settles it.
+    #expect(blockers(try fixture.detail(mergeability: .unknown)) == [])
   }
 
   @Test

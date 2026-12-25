@@ -14,7 +14,8 @@ public enum GitHubPullRequestMergePolicy {
 
     switch authority.mode {
     case .ordinary:
-      guard consequence == .immediate, summary.mergeability == .mergeable,
+      // GitHub calls only a mergeable pull request clean, so an unknown read earlier does not count.
+      guard consequence == .immediate, summary.mergeability != .conflicting,
         detail.checks.mergeState == .clean,
         [.passing, .skipping, .noChecks].contains(detail.checks.overallStatus)
       else { return nil }
@@ -35,7 +36,7 @@ public enum GitHubPullRequestMergePolicy {
     if summary.isDraft || mergeState == .draft { blockers.append(.draft) }
     if summary.mergeability == .conflicting || mergeState == .dirty {
       blockers.append(.conflicts)
-    } else if summary.mergeability == .unknown || mergeState == .unknown {
+    } else if mergeState == .unknown {
       blockers.append(.checkingMergeability)
     }
     // A review decision blocks only when GitHub's merge state says something does.
