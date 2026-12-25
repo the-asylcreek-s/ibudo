@@ -815,6 +815,8 @@ targets:
           - TerminalConfigReloadCoordinatorTests.swift
           - AppThemeCoordinatorTests.swift
           - SettingsConfigurationTests.swift
+          - SettingsNoiseNamesTests.swift
+          - SettingsViewTestCase.swift
           - ConfigurationReloadPassTests.swift
           - SettingsSidebarSelectionTests.swift
           - ThemePickerModelTests.swift
@@ -1236,6 +1238,8 @@ targets:
       - IbudoTests/SSHLoopbackRelayTests.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
+      - IbudoTests/SettingsNoiseNamesTests.swift
+      - IbudoTests/SettingsViewTestCase.swift
       - IbudoTests/ConfigurationReloadPassTests.swift
       - IbudoTests/SettingsSidebarSelectionTests.swift
       - IbudoTests/ThemePickerModelTests.swift

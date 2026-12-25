@@ -29,6 +29,8 @@ public enum ConfigurationSettingControlKind: Equatable, Sendable {
   case choice([String])
   /// A folder path, chosen with a folder panel and shown read-only.
   case folder
+  /// A list of names, drafted as the TOML array text the file holds.
+  case names
 }
 
 public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
@@ -60,6 +62,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case terminalLinkDestination = "browser.terminal_link_destination"
   case showDotfiles = "files.show_dotfiles"
   case showNoise = "files.show_noise"
+  case noise = "files.noise"
   case previewWrapLines = "files.preview_wrap_lines"
   case previewMarkdown = "files.preview_markdown"
   case showAuthorPhotos = "git.show_author_photos"
@@ -86,7 +89,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       .newPanePosition, .newTabPosition, .nvimDiscovery, .tmuxDiscovery:
       .terminal
     case .searchEngine, .pullRequestDestination, .terminalLinkDestination: .browser
-    case .showDotfiles, .showNoise, .previewWrapLines, .previewMarkdown, .showAuthorPhotos:
+    case .showDotfiles, .showNoise, .noise, .previewWrapLines, .previewMarkdown, .showAuthorPhotos:
       .filesAndGit
     case .notificationsEnabled, .notificationSound, .dockBadge: .notifications
     case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts
@@ -129,6 +132,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .sidebarWidth: "Sidebar width"
     case .showDotfiles: "Show dotfiles"
     case .showNoise: "Show noise"
+    case .noise: "Noise names"
     case .previewWrapLines: "Wrap lines"
     case .previewMarkdown: "Open Markdown as"
     case .showAuthorPhotos: "Show author photos"
@@ -186,7 +190,9 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .sidebarWidth:
       "Width in points when the app opens. Dragging the edge changes it until you quit."
     case .showDotfiles: "Start with names that begin with a dot visible."
-    case .showNoise: "Start with build and dependency folders visible."
+    case .showNoise: "Start with the names below visible."
+    case .noise:
+      "Files and folders with these exact names are left out of the Files panel and file search."
     case .previewWrapLines: "Wrap long lines in new previews."
     case .previewMarkdown: "How Markdown files look when a preview opens."
     case .showAuthorPhotos: "Show GitHub photos beside commits."
@@ -205,7 +211,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       .bottomBarFadedOpacity, .paneTabs, .unfocusedSplitDimming, .downloadsDirectory,
       .uiFont, .uiFontStyle, .uiFontSize, .newPanePosition, .newTabPosition,
       .leader, .leaderTimeout, .paletteNumberHintDelay, .searchEngine, .pullRequestDestination,
-      .lastPaneExit, .sidebarWidth, .terminalLinkDestination, .showDotfiles, .showNoise,
+      .lastPaneExit, .sidebarWidth, .terminalLinkDestination, .showDotfiles, .showNoise, .noise,
       .previewWrapLines, .previewMarkdown, .showAuthorPhotos, .notificationsEnabled,
       .notificationSound, .dockBadge:
       .live
@@ -221,7 +227,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   public var allowsRemoval: Bool {
     switch self {
     case .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
-      .monoFontWeight, .shellIntegration, .downloadsDirectory:
+      .monoFontWeight, .shellIntegration, .downloadsDirectory, .noise:
       true
     default: false
     }
@@ -286,6 +292,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .restoreOnStartup:
       .choice([IbudoConfig.RestoreOnStartup.lastSession, .empty].map(\.rawValue))
     case .downloadsDirectory: .folder
+    case .noise: .names
     default: .text
     }
   }
@@ -326,6 +333,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .sidebarWidth: String(config.appearance.sidebarWidth)
     case .showDotfiles: String(config.files.showDotfiles)
     case .showNoise: String(config.files.showNoise)
+    case .noise: Self.namesText(config.files.noise)
     case .previewWrapLines: String(config.files.previewWrapLines)
     case .previewMarkdown: config.files.previewMarkdown.rawValue
     case .showAuthorPhotos: String(config.git.showAuthorPhotos)
@@ -353,14 +361,29 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       .replacingOccurrences(of: "\t", with: "\\t") + "\""
   }
 
-  /// Why `value` can't be saved, or nil. A relative folder would resolve against the process's cwd.
+  public static func namesText(_ names: [String]) -> String {
+    "[" + names.map(tomlString).joined(separator: ", ") + "]"
+  }
+
+  /// The names in a `.names` draft.
+  public static func names(in text: String) -> [String] {
+    let values = try? SimpleTomlParser().parse("names = \(text)")
+    guard case .strings(let names)? = values?["names"] else { return [] }
+    return names
+  }
+
+  /// Why `value` can't be saved, or nil.
   public func validationMessage(_ value: String) -> String? {
-    guard self == .downloadsDirectory else { return nil }
-    // Checked untrimmed: the value is stored as given, so " /tmp" must fail here, not at download.
-    guard value == "~" || value.hasPrefix("~/") || value.hasPrefix("/") else {
-      return "Use a full path, like ~/Downloads."
+    switch self {
+    case .downloadsDirectory:
+      // A relative folder would resolve against the process's cwd. Checked untrimmed: the value is
+      // stored as given, so " /tmp" must fail here, not at download.
+      value == "~" || value.hasPrefix("~/") || value.hasPrefix("/")
+        ? nil : "Use a full path, like ~/Downloads."
+    case .noise:
+      Self.names(in: value).contains { $0.contains("/") } ? "Use a name, not a path." : nil
+    default: nil
     }
-    return nil
   }
 
   /// A chosen folder as stored: `~/…` under the home folder, otherwise the absolute path.

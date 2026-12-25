@@ -9,35 +9,7 @@ import SwiftUI
 import XCTest
 
 @MainActor
-final class SettingsConfigurationTests: XCTestCase {
-  private var root: URL!
-  private var owner: AppConfigurationOwner!
-  private var originalFonts: ResolvedFonts!
-
-  override func setUpWithError() throws {
-    // The owner applies its fonts to the shared `FontState`; restore them for later tests.
-    originalFonts = FontState.shared.fonts
-    root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let configuration = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
-      .bootstrap()
-    owner = AppConfigurationOwner(configuration: configuration)
-  }
-
-  override func tearDownWithError() throws {
-    try FileManager.default.removeItem(at: root)
-    AppAppearanceState.shared.apply(opacity: 0.5, glass: "regular")
-    owner = nil
-    FontState.shared.apply(originalFonts)
-  }
-
-  private func assertAsync(
-    _ expected: Bool, _ expression: @autoclosure () async throws -> Bool,
-    file: StaticString = #filePath, line: UInt = #line
-  ) async throws {
-    let actual = try await expression()
-    XCTAssertEqual(actual, expected, file: file, line: line)
-  }
-
+final class SettingsConfigurationTests: SettingsViewTestCase {
   func testSettingActionsShareEditorAndRejectStaleSource() async throws {
     let action = owner.settingsAction
     func perform(_ id: ActionID, _ fields: [String: ActionPayload] = [:]) async throws -> ActionDispatchResult {
@@ -530,51 +502,5 @@ final class SettingsConfigurationTests: XCTestCase {
       true,
       await owner.save(.notificationsEnabled, value: "false", expected: try owner.source()))
     try await assertAsync(false, await soundIsEnabled())
-  }
-
-  /// SwiftUI only publishes its accessibility tree while an assistive client is present.
-  private func enableAccessibility() -> () -> Void {
-    let attribute = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
-    let previous = NSApplication.shared.accessibilityAttributeValue(attribute)
-    NSApp.accessibilitySetValue(true, forAttribute: attribute)
-    return { NSApp.accessibilitySetValue(previous ?? false, forAttribute: attribute) }
-  }
-
-  /// The window is tall enough that the form creates every row.
-  private func settingsPage(_ category: ConfigurationSettingCategory) async throws -> (
-    window: NSWindow, elements: () -> [String: Any]
-  ) {
-    let navigation = SettingsNavigationModel()
-    navigation.select(category.rawValue)
-    let view = NSHostingView(
-      rootView: SettingsRootView(configuration: owner, navigation: navigation, remoteServers: nil))
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 700, height: 4000), styleMask: [.titled],
-      backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = view
-    window.layoutIfNeeded()
-    try await Task.sleep(for: .milliseconds(5))
-    window.layoutIfNeeded()
-
-    func collect(_ element: Any, depth: Int, into found: inout [String: Any]) {
-      guard depth < 25 else { return }
-      let object = element as AnyObject
-      if let identifier = object.accessibilityIdentifier?(), !identifier.isEmpty,
-        !(found[identifier] is NSPopUpButton)
-      {
-        found[identifier] = element
-      }
-      let subviews = (element as? NSView)?.subviews ?? []
-      for child in (object.accessibilityChildren?() ?? []) + subviews {
-        collect(child, depth: depth + 1, into: &found)
-      }
-    }
-    let elements: () -> [String: Any] = {
-      var found: [String: Any] = [:]
-      collect(view, depth: 0, into: &found)
-      return found
-    }
-    return (window, elements)
   }
 }
