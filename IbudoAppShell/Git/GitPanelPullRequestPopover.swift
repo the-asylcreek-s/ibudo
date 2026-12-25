@@ -31,15 +31,26 @@ struct GitPanelPullRequestBarGroup: View {
         .accessibilityIdentifier("github-pull-request-row-\(row.id.number)-bar-\(tab.title)")
       }
     }
-    .popover(
-      isPresented: Binding(
-        get: { popovers.selection?.id == row.id },
-        set: { if !$0 { popovers.close(row.id) } }),
-      arrowEdge: .bottom
-    ) {
-      GitPanelPullRequestCard(
-        row: row, model: model, popovers: popovers, workspaceTabID: workspaceTabID,
-        dispatch: dispatch)
+    // AppKit swallows a click on a popover's anchor, so the anchor is a strip under the bars.
+    .overlay(alignment: .bottom) {
+      Color.clear
+        .frame(height: 1)
+        .allowsHitTesting(false)
+        .popover(
+          isPresented: Binding(
+            get: { popovers.selection?.id == row.id },
+            set: { if !$0 { popovers.close(row.id) } }),
+          arrowEdge: .bottom
+        ) {
+          GitPanelPullRequestCard(
+            row: row, model: model, popovers: popovers, workspaceTabID: workspaceTabID,
+            dispatch: dispatch
+          )
+          // A hover popover closes when the pointer leaves. Dismissing it on the click that
+          // pins it would close and reopen it.
+          .interactiveDismissDisabled(popovers.selection?.isPinned == false)
+        }
+        .alignmentGuide(.bottom) { _ in 0 }
     }
     .onDisappear { popovers.close(row.id) }
   }
@@ -266,7 +277,8 @@ private struct GitPanelPullRequestCheckMark: View {
         Circle()
           .trim(from: 0, to: 0.75)
           .stroke(
-            AppChromeStyle.secondaryText, style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+            AppChromeStyle.secondaryText, style: StrokeStyle(lineWidth: 1.25, lineCap: .round)
+          )
           .rotationEffect(.degrees(-90))
           .padding(1.5)
       }
