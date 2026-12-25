@@ -443,8 +443,13 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
 
   func testReopeningSettingsShowsTheScopeOfAThemeAppliedWhileItWasClosed() async throws {
     let coordinator = AppThemeCoordinator.shared
-    let original = (ThemeState.shared.theme, ThemeState.shared.writesTerminalOverrides)
-    defer { ThemeState.shared.apply(original.0, writesTerminalOverrides: original.1) }
+    // Without an earlier theme, leaves the default in use, which the picker shows the same way.
+    let original =
+      coordinator.resolution
+      ?? ThemeResolution(
+        theme: ThemeState.shared.theme, qualifiedID: "bundled:gruvbox-dark-hard",
+        origin: .bundledDefault, writesTerminalOverrides: ThemeState.shared.writesTerminalOverrides)
+    defer { coordinator.apply(original) }
     func apply(_ id: String) {
       coordinator.apply(
         ThemeResolution(

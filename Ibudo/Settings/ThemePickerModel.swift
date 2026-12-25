@@ -70,11 +70,12 @@ final class ThemePickerModel {
   @ObservationIgnored private var searchTask: Task<Void, Never>?
   /// Bumped on every restart, so a search that finishes late can tell it was replaced.
   @ObservationIgnored private var searchGeneration = 0
-  /// The row clicked or stepped to last.
+  /// The row to save once the running save ends.
   @ObservationIgnored private var pickTarget: Row?
-  @ObservationIgnored private var isPicking = false
-  /// Bumped on every pick, so an install that finishes late can tell a newer one was made.
-  @ObservationIgnored private var pickCount = 0
+  @ObservationIgnored private(set) var isPicking = false
+  /// The row or variant id clicked or stepped to last, so an install that finishes late can tell a
+  /// newer pick was made.
+  @ObservationIgnored private var latestPick: String?
 
   init(services: ThemePickerServices, debounce: Duration = .milliseconds(350)) {
     self.services = services
@@ -219,7 +220,7 @@ final class ThemePickerModel {
         searchState == .idle ? installedExtensions.flatMap(\.rows) : []
       }
     guard !rows.isEmpty else { return nil }
-    let from = rows.firstIndex { isPicking ? $0.id == pickTarget?.id : isActive($0) }
+    let from = rows.firstIndex { isPicking ? $0.id == latestPick : isActive($0) }
     let index = from.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0
     if index != from { pick(rows[index]) }
     return rows[index]
@@ -228,16 +229,15 @@ final class ThemePickerModel {
   /// One save runs at a time. Picks made meanwhile only move the target, so the newest one wins and a
   /// held arrow key skips the themes in between.
   func pick(_ row: Row) {
+    latestPick = row.id
     pickTarget = row
-    pickCount += 1
     guard !isPicking else { return }
     isPicking = true
     Task {
-      var applied: String?
-      while let target = pickTarget, target.id != applied {
+      while let target = pickTarget {
+        pickTarget = nil
         await choose(target)
         refreshActive()
-        applied = target.id
       }
       isPicking = false
     }
@@ -328,20 +328,18 @@ final class ThemePickerModel {
   }
 
   /// Picks the variant's installed copy, or installs the theme first, and reloads so it shows under
-  /// Installed. One install or update runs at a time, and a theme picked meanwhile keeps its place,
-  /// so the theme saved last is the one clicked last.
+  /// Installed. Installs can overlap; only the theme clicked last is saved.
   func choose(_ variant: OpenVSXVariant) async {
+    latestPick = variant.id
+    pickTarget = nil
+    guard !fetching.contains(variant.id) else { return }
+    variantErrors[variant.id] = nil
     if let installed = installedCopy(of: variant) {
-      variantErrors[variant.id] = nil
-      pickCount += 1
       await save(.qualified(installed.summary.id), errorKey: variant.id)
       return
     }
-    guard fetching.isEmpty else { return }
-    variantErrors[variant.id] = nil
     fetching.insert(variant.id)
     defer { fetching.remove(variant.id) }
-    let picksBefore = pickCount
     let id: String
     do {
       id = try await services.install(variant)
@@ -349,11 +347,11 @@ final class ThemePickerModel {
       variantErrors[variant.id] = (error as? OpenVSXError)?.errorDescription ?? Self.applyFailure
       return
     }
-    if pickCount == picksBefore {
+    // Listed first: the file is installed whether or not it ends up picked.
+    await load()
+    if latestPick == variant.id {
       await save(.qualified(ThemeSourceID.installed.qualify(id)), errorKey: variant.id)
     }
-    // The file is installed even when the save failed, so it is listed either way.
-    await load()
   }
 
   private func save(_ pick: ThemePick, errorKey: String) async {
@@ -368,7 +366,7 @@ final class ThemePickerModel {
   /// Re-fetches an installed Open VSX theme from the latest version of its extension, then
   /// re-applies it if it is the picked theme. The config does not change.
   func update(_ row: Row) async {
-    guard canDelete(row), fetching.isEmpty,
+    guard canDelete(row), !isUpdating(row),
       let theme = listing.installed.first(where: { $0.summary.id == row.id })
     else { return }
     fetching.insert(row.id)

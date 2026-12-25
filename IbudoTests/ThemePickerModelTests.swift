@@ -452,6 +452,57 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertEqual(model.listing.installed.count, 2)
   }
 
+  func testTheResultClickedLastWinsWhenDownloadsOverlap() async throws {
+    for clicks in [["a", "b"], ["c", "d", "c"]] {
+      let fake = FakeOpenVSX()
+      let model = openVSXModel(fake: fake)
+      let tasks = clicks.map { name in
+        Task { await model.choose(extensionNamed(name).variants[0]) }
+      }
+      try await waitUntil { await fake.installs == 2 }
+      await fake.releaseInstall()
+      for task in tasks { await task.value }
+
+      XCTAssertEqual(
+        owner.current.config.appearance.pickedThemeID, "installed:ns.\(clicks.last!).mine")
+      XCTAssertTrue(
+        Set(clicks.map { "ns/\($0)" }).isSubset(of: model.listing.installed.map(\.origin?.extensionID)))
+    }
+  }
+
+  func testRowsAndInstalledResultsClickedDuringASaveEndOnTheLastClick() async throws {
+    _ = try installMine(version: "1")
+    for (clicks, last) in [
+      (["Nord", "Dracula", "ext"], ThemePick.qualified("installed:ns.ext.mine")),
+      (["Nord", "ext", "Nord"], .ghostty("Nord")),
+    ] {
+      var saves: [ThemePick] = []
+      var release: CheckedContinuation<Void, Never>?
+      let model = openVSXModel(
+        fake: FakeOpenVSX(),
+        save: { pick in
+          saves.append(pick)
+          if saves.count == 1 { await withCheckedContinuation { release = $0 } }
+          return true
+        })
+      await model.load()
+
+      for click in clicks {
+        if click == "ext" {
+          await model.choose(extensionNamed(click).variants[0])
+        } else {
+          model.pick(
+            ThemePickerModel.Row(id: "ghostty:\(click)", title: click, pick: .ghostty(click)))
+        }
+        try await waitUntil { release != nil }
+      }
+      release?.resume()
+      try await waitUntil { !model.isPicking }
+
+      XCTAssertEqual(saves.last, last)
+    }
+  }
+
   func testSearchShowsSearchingThenResultsAndNoQueryIsIdle() async throws {
     let fake = FakeOpenVSX()
     let model = openVSXModel(fake: fake)
@@ -626,7 +677,7 @@ private actor FakeOpenVSX {
   private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
   private var failing: Set<String> = []
   private var installReleased = false
-  private var installWaiter: CheckedContinuation<Void, Never>?
+  private var installWaiters: [CheckedContinuation<Void, Never>] = []
   private var installFails = false
   private var completed: [String: CheckedContinuation<Void, Never>] = [:]
   private var completedQueries: Set<String> = []
@@ -669,14 +720,14 @@ private actor FakeOpenVSX {
 
   func install(_ variant: OpenVSXVariant) async throws {
     installs += 1
-    if !installReleased { await withCheckedContinuation { installWaiter = $0 } }
+    if !installReleased { await withCheckedContinuation { installWaiters.append($0) } }
     if installFails { throw OpenVSXError.badStatus(404) }
   }
 
   func releaseInstall() {
     installReleased = true
-    installWaiter?.resume()
-    installWaiter = nil
+    installWaiters.forEach { $0.resume() }
+    installWaiters = []
   }
 
   func failInstall() { installFails = true }
