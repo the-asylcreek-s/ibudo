@@ -10,7 +10,7 @@ import SwiftUI
 final class LocalServerStartup {
   /// Nil once the workspace may appear.
   private(set) var phase: LocalServerStartupPhase? = .starting
-  /// Shown in the bottom-right corner only after the background check confirms the server is outdated.
+  /// Shown over the terminals only after the background check confirms the server is outdated.
   private(set) var outdatedNotice: LocalServerOutdatedNotice?
   private var begun = false
   private var runGeneration = 0
@@ -308,15 +308,6 @@ struct LocalServerStartupView<Content: View>: View {
         hadVisibleStartupScreen && !reduceMotion ? .easeOut(duration: 0.25) : nil,
         value: startup?.phase == nil
       )
-    }
-    .overlay(alignment: .bottomTrailing) {
-      if let startup, startup.phase == nil {
-        LocalServerOutdatedToastOverlay(
-          notice: startup.outdatedNotice,
-          restart: startup.restartFromOutdatedNotice,
-          dismiss: startup.dismissOutdatedNotice
-        )
-      }
     }
   }
 }

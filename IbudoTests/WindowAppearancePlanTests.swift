@@ -384,17 +384,12 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertTrue(resolvedWindow === window)
   }
 
-  func testOutdatedToastOverlayAttachesNonActivatingChildPanelAboveBottomBarAndDetachesOnViewRemoval() {
-    let savedFloating = BottomBarPreferences.shared.isFloating
-    let savedPinned = BottomBarPreferences.shared.pinnedSidebar
-    let savedOpacity = BottomBarPreferences.shared.fadedOpacity
-    defer {
-      BottomBarPreferences.shared.apply(
-        floating: savedFloating, pinnedSidebar: savedPinned, fadedOpacity: savedOpacity)
+  func testOutdatedToastPanelFollowsTheRegionItOverlaysAndDetachesOnViewRemoval() {
+    func region(sidebar: CGFloat, below: CGFloat) -> some View {
+      LocalServerOutdatedToastOverlay(notice: .available, restart: {}, dismiss: {})
+        .padding(.trailing, sidebar)
+        .padding(.bottom, below)
     }
-
-    BottomBarPreferences.shared.apply(
-      floating: false, pinnedSidebar: savedPinned, fadedOpacity: savedOpacity)
 
     let window = NSWindow(
       contentRect: NSRect(x: 100, y: 120, width: 900, height: 640),
@@ -403,8 +398,7 @@ final class WindowAppearancePlanTests: XCTestCase {
       defer: false
     )
     window.isReleasedWhenClosed = false
-    let host = NSHostingView(
-      rootView: LocalServerOutdatedToastOverlay(notice: .available, restart: {}, dismiss: {}))
+    let host = NSHostingView(rootView: region(sidebar: 0, below: 0))
     window.contentView = host
     host.layoutSubtreeIfNeeded()
 
@@ -413,20 +407,24 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertEqual(childPanel?.canBecomeKey, false)
     XCTAssertEqual(childPanel?.canBecomeMain, false)
     XCTAssertEqual(childPanel?.frame.maxX ?? -1, window.frame.maxX, accuracy: 0.5)
-    XCTAssertEqual(
-      childPanel?.frame.minY ?? -1,
-      window.frame.minY + AppChromeStyle.statusBarHeight,
-      accuracy: 0.5)
+    XCTAssertEqual(childPanel?.frame.minY ?? -1, window.frame.minY, accuracy: 0.5)
 
-    // Switching to floating bottom bar lifts the panel above the floating bottom-right cluster.
-    BottomBarPreferences.shared.apply(
-      floating: true, pinnedSidebar: savedPinned, fadedOpacity: savedOpacity)
-    host.rootView = LocalServerOutdatedToastOverlay(notice: .available, restart: {}, dismiss: {})
+    // An opening sidebar and composer shrink the region; the panel stays in its corner.
+    host.rootView = region(sidebar: 300, below: 80)
     host.layoutSubtreeIfNeeded()
-    XCTAssertEqual(
-      childPanel?.frame.minY ?? -1,
-      window.frame.minY + IbudoTheme.scaled(52),
-      accuracy: 0.5)
+    XCTAssertEqual(childPanel?.frame.maxX ?? -1, window.frame.maxX - 300, accuracy: 0.5)
+    XCTAssertEqual(childPanel?.frame.minY ?? -1, window.frame.minY + 80, accuracy: 0.5)
+
+    window.setFrame(NSRect(x: 60, y: 90, width: 1000, height: 700), display: false)
+    host.layoutSubtreeIfNeeded()
+    XCTAssertEqual(childPanel?.frame.maxX ?? -1, window.frame.maxX - 300, accuracy: 0.5)
+    XCTAssertEqual(childPanel?.frame.minY ?? -1, window.frame.minY + 80, accuracy: 0.5)
+
+    // A region narrower than the card keeps the panel inside it.
+    host.rootView = region(sidebar: 700, below: 0)
+    host.layoutSubtreeIfNeeded()
+    XCTAssertEqual(childPanel?.frame.minX ?? -1, window.frame.minX, accuracy: 0.5)
+    XCTAssertEqual(childPanel?.frame.maxX ?? -1, window.frame.maxX - 700, accuracy: 0.5)
 
     // Removing the host view tears down the child panel immediately.
     window.contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))

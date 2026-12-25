@@ -564,6 +564,14 @@ struct IbudoApp: App {
                 runtime?.paneAttentionInbox() ?? PaneAttentionInbox(items: [], locate: { _ in nil })
               },
               reveal: { _ = runtime?.revealPane($0) }),
+          serverNotice: {
+            launch.localServerStartup.map {
+              LocalServerOutdatedToastOverlay(
+                notice: $0.outdatedNotice,
+                restart: $0.restartFromOutdatedNotice,
+                dismiss: $0.dismissOutdatedNotice)
+            }
+          },
           currentActionContext: currentActionContext,
           sidebarActionContext: {
             if runtime?.workspaceServices.isLocal == false { return currentActionContext() }
