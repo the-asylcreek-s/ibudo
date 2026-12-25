@@ -352,7 +352,8 @@ struct GitHubOwnerMutationWorkflowTests {
       id: detail.summary.id, title: detail.summary.title, state: .open, isDraft: false,
       baseRefName: detail.summary.baseRefName, headRefName: detail.summary.headRefName,
       headObjectID: detail.summary.headObjectID, headRepositoryID: detail.summary.headRepositoryID,
-      crossRepository: detail.summary.crossRepository, mergeability: detail.summary.mergeability, url: detail.summary.url,
+      crossRepository: detail.summary.crossRepository, mergeability: detail.summary.mergeability,
+      url: detail.summary.url,
       updatedAt: detail.summary.updatedAt.addingTimeInterval(-1))
     let staleToken = await service.confirmMerge(binding)
     let stale = await service.merge(

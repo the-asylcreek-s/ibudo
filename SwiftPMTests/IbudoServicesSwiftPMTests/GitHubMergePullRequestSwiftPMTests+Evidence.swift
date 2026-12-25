@@ -375,7 +375,8 @@ extension GitHubMutationFixture {
       headRefName: drift == "ref" ? "other-feature" : original.headRefName,
       headObjectID: drift == "oid" ? otherOID : original.headObjectID,
       headRepositoryID: drift == "repository" ? otherRepository : original.headRepositoryID,
-      crossRepository: original.crossRepository, mergeability: original.mergeability, url: original.url, updatedAt: original.updatedAt)
+      crossRepository: original.crossRepository, mergeability: original.mergeability,
+      url: original.url, updatedAt: original.updatedAt)
     return GitHubPullRequestDetail(
       summary: summary, checks: GitHubCheckSummary(counts: try GitHubCheckCounts()))
   }

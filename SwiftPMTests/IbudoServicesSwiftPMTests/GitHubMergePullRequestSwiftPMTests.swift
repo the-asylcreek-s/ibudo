@@ -223,7 +223,8 @@ struct GitHubMutationFixture {
       id: value.id, title: value.title, state: value.state, isDraft: value.isDraft,
       baseRefName: value.baseRefName, headRefName: value.headRefName,
       headObjectID: value.headObjectID, headRepositoryID: value.headRepositoryID,
-      crossRepository: value.crossRepository, mergeability: mergeability, reviewDecision: reviewDecision, url: value.url,
+      crossRepository: value.crossRepository, mergeability: mergeability,
+      reviewDecision: reviewDecision, url: value.url,
       updatedAt: value.updatedAt)
     return GitHubPullRequestDetail(
       summary: adjusted, checks: GitHubCheckSummary(counts: counts, mergeState: mergeState))
