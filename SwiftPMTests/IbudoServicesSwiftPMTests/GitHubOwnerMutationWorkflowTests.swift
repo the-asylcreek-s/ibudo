@@ -401,6 +401,35 @@ struct GitHubOwnerMutationWorkflowTests {
     #expect(await coordinator.ownership(for: fixture.repository) == nil)
   }
 
+  @Test
+  func ownerQueueMergeIgnoresMergeStateAndCheckListChanges() async throws {
+    let fixture = try GitHubMutationFixture()
+    let authority = try fixture.queueAuthority(capability: .canEnqueue, entry: nil)
+    let binding = try fixture.queueBinding(authority: authority)
+    let summary = try fixture.detail().summary
+    let live = GitHubPullRequestDetail(
+      summary: summary,
+      checks: GitHubCheckSummary(
+        counts: binding.checks.counts, headObjectID: binding.checks.headObjectID,
+        mergeState: .blocked, attentionChecks: [GitHubCheck(name: "tests", outcome: .running)]))
+    let transport = GitHubOwnerStub()
+    let owner = try await makeGitHubOwnerService(transport)
+    let coordinator = emptyCoordinator()
+    let service = GitHubPullRequestMutationService(
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
+      readPresentation: { _ in binding.presentation }, readDetail: { _ in live },
+      readAuthority: { _ in authority },
+      ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
+    let confirmation = await service.confirmMerge(binding)
+
+    let result = await service.merge(
+      binding, confirmationID: confirmation, workingRepositoryID: GitRepositoryID(root: "/repo"),
+      operationID: "merge", confirmedSummary: summary)
+
+    #expect(result.failure != .stalePresentation)
+    #expect(await transport.operations.first == "github.mutation.begin:merge")
+  }
+
   enum MergeRead: Sendable, Hashable {
     case detail
     case authority
