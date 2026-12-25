@@ -191,22 +191,33 @@ extension GitHubWorkflowCoordinator {
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery,
     token: GitHubRepositoryReadToken
   ) {
-    Task { @MainActor [weak self] in
+    readInBackground(binding.localRepositoryID) { [weak self] in
       guard let self else { return }
-      await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
-        let accepted = try? await self.trackedRead {
-          await self.repositoryStore.refreshList(binding: binding, query: query, token: token)
-        }
-        if accepted == true { await self.clearReadFailures(binding: binding) }
-        await self.reprojectRepository(binding.repositoryID)
-        guard accepted == true else { return }
-        async let repositoryRead: Void = self.readRestoredRepository(binding: binding)
-        _ = try? await self.trackedRead {
-          await self.repositoryStore.refreshOpenChecks(
-            binding: binding, selection: query.selection)
-        }
-        await repositoryRead
-        await self.reprojectRepository(binding.repositoryID)
+      let accepted = try? await self.trackedRead {
+        await self.repositoryStore.refreshList(binding: binding, query: query, token: token)
+      }
+      if accepted == true { await self.clearReadFailures(binding: binding) }
+      await self.reprojectRepository(binding.repositoryID)
+      guard accepted == true else { return }
+      async let repositoryRead: Void = self.readRestoredRepository(binding: binding)
+      _ = try? await self.trackedRead {
+        await self.repositoryStore.refreshOpenChecks(
+          binding: binding, selection: query.selection)
+      }
+      await repositoryRead
+      await self.reprojectRepository(binding.repositoryID)
+    }
+  }
+
+  /// Opens a scope and lease of its own, because the caller's can end while the read is running.
+  func readInBackground(
+    _ checkout: GitRepositoryID, _ read: @escaping @MainActor () async -> Void
+  ) {
+    Task { @MainActor [weak self] in
+      await ServerGitOperationScope.$current.withValue(nil) {
+        guard let self else { return }
+        await GitHubEnvironmentScope.withRepository(
+          checkout, backend: await self.backendProvider(checkout), fresh: true, operation: read)
       }
     }
   }
@@ -254,14 +265,12 @@ extension GitHubWorkflowCoordinator {
   private func refreshUnsettledChecksInBackground(
     binding: GitHubRepositoryBinding, selection: GitHubPullRequestListSelection
   ) {
-    Task { @MainActor [weak self] in
+    readInBackground(binding.localRepositoryID) { [weak self] in
       guard let self else { return }
-      await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
-        _ = try? await self.trackedRead {
-          await self.repositoryStore.refreshUnsettledChecks(binding: binding, selection: selection)
-        }
-        await self.reprojectRepository(binding.repositoryID)
+      _ = try? await self.trackedRead {
+        await self.repositoryStore.refreshUnsettledChecks(binding: binding, selection: selection)
       }
+      await self.reprojectRepository(binding.repositoryID)
     }
   }
 

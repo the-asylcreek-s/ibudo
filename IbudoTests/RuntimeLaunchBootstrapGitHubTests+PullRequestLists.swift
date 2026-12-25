@@ -397,10 +397,13 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   private func openMergeSheetOnAListOlderThanGitHub(holdingListReads: Bool) async throws {
-    let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let transport = GitOwnerFixture(
+      identity: .init(serverID: "fixture", epoch: "epoch"), file: "file")
+    let server = ServerGitService(client: ServerServiceClient(transport: transport))
+    let serverBindings = try await server.discover(path: "/repo")
+    let backend = GitHubRemoteBackend(server: server, binding: try XCTUnwrap(serverBindings.first))
     let runtime = try makeRuntime(
-      defaultTerminalCWD: directory.path,
+      defaultTerminalCWD: "/repo",
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
       })
@@ -415,7 +418,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       baseRefName: approved.baseRefName, headRefName: approved.headRefName,
       headObjectID: approved.headObjectID, headRepositoryID: approved.headRepositoryID,
       crossRepository: approved.crossRepository, mergeability: .mergeable,
-      url: approved.url, updatedAt: approved.updatedAt)
+      reviewDecision: .reviewRequired, url: approved.url, updatedAt: approved.updatedAt)
     let list = GitHubMergeListBox(stale)
     let authorityBaseRefs = GitHubMergeAuthorityBaseRefs()
     let persistence = GitHubPersistenceAdapter(
@@ -431,7 +434,14 @@ extension RuntimeLaunchBootstrapGitHubTests {
             repositoryID: binding.repositoryID,
             url: URL(string: "https://github.com/owner/repository")!,
             defaultBranch: "main")
-        }, current: { _ in nil }, list: { _ in [await list.read()] }),
+        }, current: { _ in nil },
+        list: { _ in
+          let summary = await list.read()
+          let response = await GitHubRoutingHTTPExecutor().execute(
+            GitHubHTTPRequest(host: repositoryID.host, path: "repos/owner/repository"))
+          await list.record(response.statusCode)
+          return [summary]
+        }),
       persistence: persistence)
     let operations = GitHubOperationCoordinator(
       loadUnresolved: persistence.loadUnresolved,
@@ -444,6 +454,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       restoration: Task { try await operations.restoreUnresolved() },
       activityEventStore: runtime.activityEventStore,
       traceRecorder: runtime.runtimeTraceRecorder,
+      backendProvider: { _ in backend },
       resolveRepository: { _ in
         try GitHubResolvedRepository(
           id: repositoryID, url: URL(string: "https://github.com/owner/repository")!,
@@ -506,9 +517,16 @@ extension RuntimeLaunchBootstrapGitHubTests {
       let model = await store.model(for: context.repositoryID)
       XCTAssertEqual(model?.lists[.initial]?.value, [approved])
       await list.release()
+      // The sheet's hold on the repository ended when it was ready, so the read needs its own.
+      for _ in 0..<1_000 where await list.statusCodes.isEmpty {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      let statusCodes = await list.statusCodes
+      XCTAssertEqual(statusCodes, [200])
     }
     let readsAfter = await list.reads
     XCTAssertLessThanOrEqual(readsAfter - readsBefore, 1)
+    withExtendedLifetime(coordinator) {}
   }
 }
 
@@ -532,10 +550,13 @@ actor GitHubMergeAuthorityBaseRefs {
 actor GitHubMergeListBox {
   private(set) var value: GitHubPullRequestSummary
   private(set) var reads = 0
+  private(set) var statusCodes: [Int?] = []
   private var held = false
   private var waiters: [CheckedContinuation<Void, Never>] = []
 
   init(_ value: GitHubPullRequestSummary) { self.value = value }
+
+  func record(_ statusCode: Int?) { statusCodes.append(statusCode) }
 
   func set(_ value: GitHubPullRequestSummary) { self.value = value }
 

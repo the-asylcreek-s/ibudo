@@ -119,18 +119,9 @@ extension GitHubWorkflowCoordinator {
     targets[targetID]?.pullRequest = shown
   }
 
-  /// The presentation's scope ends when it returns, so the refresh opens its own.
   private func refreshProjectionsInBackground(_ authority: WorkflowAuthority) {
-    let repositoryID = authority.binding.localRepositoryID
-    Task { @MainActor [weak self] in
-      _ = try? await self?.trackedRead {
-        guard let self, !self.isTerminating else { return }
-        await GitHubEnvironmentScope.withRepository(
-          repositoryID, backend: await self.backendProvider(repositoryID), fresh: true
-        ) {
-          await self.refreshMutationProjections(authority)
-        }
-      }
+    readInBackground(authority.binding.localRepositoryID) { [weak self] in
+      _ = try? await self?.trackedRead { await self?.refreshMutationProjections(authority) }
     }
   }
 }

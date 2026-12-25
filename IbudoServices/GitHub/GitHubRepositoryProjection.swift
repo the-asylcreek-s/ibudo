@@ -224,7 +224,11 @@ public struct GitHubRepositoryModel: Sendable {
       shownPullRequests.filter { summary in
         guard summary.state == .open else { return false }
         guard let value = checks(for: summary) else {
-          return checks[summary.id]?.lastError == nil
+          // Tried again only when the failure can pass by itself.
+          return switch checks[summary.id]?.lastError {
+          case nil, .unreachable, .timeout, .cancelled, .staleContext: true
+          default: false
+          }
         }
         return value.hasPending
           || value.overallStatus == .noChecks && isRecent(headsSeenAt[summary.headObjectID])

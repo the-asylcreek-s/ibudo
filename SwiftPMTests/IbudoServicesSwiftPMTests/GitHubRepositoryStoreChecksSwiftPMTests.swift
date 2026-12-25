@@ -406,6 +406,27 @@ import Testing
     #expect(model.unsettledPullRequestIDs(now: clock.now).isEmpty)
   }
 
+  @Test(
+    "a row without checks is read again only after a failure that can pass by itself",
+    arguments: [
+      (GitHubServiceError.unreachable, true), (.timeout, true),
+      (.authenticationRequired(candidateHost: "github.com"), false),
+    ])
+  func failedFirstRead(failure: GitHubServiceError, isReadAgain: Bool) async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in [pull] }, checks: { _ in throw failure }))
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.unsettledPullRequestIDs(now: Date()) == (isReadAgain ? [pull.id] : []))
+  }
+
   @Test
   func onlyAPullRequestCreatedAfterTheFirstLoadAwaitsChecks() async throws {
     let binding = try binding(generation: 1)
