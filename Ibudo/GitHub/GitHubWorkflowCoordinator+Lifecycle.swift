@@ -18,13 +18,6 @@ extension GitHubWorkflowCoordinator {
       return existingID
     }
     if let oldID = localTargets[context.workspaceTabID], let oldTarget = targets[oldID] {
-      if forwardedMethods != nil {
-        pendingConfirmations = pendingConfirmations.filter {
-          targets[$0.value.targetID]?.workspaceTabID != context.workspaceTabID
-        }
-        targets = targets.filter { $0.value.workspaceTabID != context.workspaceTabID || $0.key == oldID }
-        readyTargetIDs.formIntersection(targets.keys)
-      }
       targets.removeValue(forKey: oldID)
       targetRestorations.removeValue(forKey: oldID)?.cancel()
       targetReadinessTokens.removeValue(forKey: oldID)

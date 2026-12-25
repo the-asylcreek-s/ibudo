@@ -962,7 +962,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     return fixture
   }
 
-  fileprivate func waitForPullRequestTarget(in graph: ForwardedWorkspaceGraph) async throws {
+  func waitForPullRequestTarget(in graph: ForwardedWorkspaceGraph) async throws {
     try await waitUntil {
       let context = graph.actionContext()
       guard context.repo?.hasUnstagedChanges == true,

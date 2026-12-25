@@ -151,6 +151,34 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     try await waitUntil { model()?.state.resolvedContext == nil }
   }
 
+  func testForwardedPullRequestActionOutlivesAChangeInTheCheckout() async throws {
+    let fixture = try await makeLocalGitFixture(
+      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods))
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForPullRequestTarget(in: graph)
+    let context = graph.actionContext()
+    let store = try XCTUnwrap(graph.git?.store)
+    let projection = try XCTUnwrap(store.currentActionGitHubProjection(context: context))
+    let target = try XCTUnwrap(projection.pullRequestTargetIDs.values.first)
+    let close = ActionRequest(id: "github.close_pull_request", payload: ["target_id": .string(target)])
+    let workflow = try XCTUnwrap(graph.git?.github?.coordinator(for: close.id))
+    guard case .requiresConfirmation(let prompt) = await workflow.closePullRequest(
+      targetID: target, confirmation: .none)
+    else { return XCTFail("Expected a close confirmation") }
+
+    let repo = try XCTUnwrap(store.currentActionModel(context: context)?.state.resolvedContext)
+    let changed = RuntimeLaunchBootstrapGitHubTests.gitContext(
+      localRepositoryID: repo.repositoryID, tabID: repo.workspaceTabID,
+      generation: repo.contextGeneration)
+    XCTAssertNotEqual(workflow.captureLocalContext(changed), projection.repositoryTargetID)
+
+    assertSuccess(
+      try await graph.dispatchAsync(close, context: context, confirmation: .confirmed(prompt.id)))
+    let closes = await fixture.remote.githubCloseOperations
+    XCTAssertEqual(closes.count, 1)
+  }
+
   func testForwardedGitDiffCommentFromADiffSourcePaneStillReopens() async throws {
     let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
     let tabID = WorkspaceTabID("tab-a")
