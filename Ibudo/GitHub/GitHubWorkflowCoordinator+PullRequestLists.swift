@@ -43,7 +43,7 @@ extension GitHubWorkflowCoordinator {
           return .unavailable(Self.syncUnavailable())
         }
       }
-      if !usesForwardedOwner(target.localRepositoryID), target.binding != nil {
+      if recoverUnfinished, !usesForwardedOwner(target.localRepositoryID), target.binding != nil {
         guard
           try await trackedRead({
             await self.repositoryStore.refreshMetadata(binding: binding)
@@ -102,6 +102,7 @@ extension GitHubWorkflowCoordinator {
           binding: binding, selection: selection)
       }
       accessFailures.removeValue(forKey: target.localRepositoryID)
+      await clearReadFailures(binding: binding)
       await reproject(targetID: targetID)
       guard isCurrentRepositoryTarget(targetID, target: refreshedTarget) else {
         finishActivity(

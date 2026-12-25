@@ -110,6 +110,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     // The refresh after a merge or close is a background read too.
     await fixture.listProbe.failing(.unreachable)
+    await fixture.metadataProbe.failing(.unreachable)
     _ = await fixture.coordinator.refresh(targetID: fixture.targetID, recoverUnfinished: false)
     XCTAssertNil(try fixture.panel().statusMessage)
 
@@ -120,9 +121,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(panel.statusMessage, "Could not reach GitHub. Sync to retry.")
 
     await fixture.listProbe.failing(nil)
-    fixture.rewindLastLook()
-    _ = await fixture.open()
-    try await fixture.waitForCheckReads(2)
+    await fixture.metadataProbe.failing(nil)
+    _ = await fixture.coordinator.refresh(targetID: fixture.targetID, recoverUnfinished: false)
     XCTAssertNil(try fixture.panel().statusMessage)
   }
 
@@ -336,10 +336,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
       loadList: { _, _ in cached }, saveList: { _, _, _ in },
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in },
       loadBinding: { _ in savedBinding ? repositoryID : nil }, saveBinding: { _, _ in })
+    let metadataProbe = GitHubNetworkReadProbe()
     let store = GitHubRepositoryStore(
       readers: GitHubRepositoryReaders(
         metadata: { binding in
-          try GitHubRepositoryMetadata(
+          if let error = await metadataProbe.error { throw error }
+          return try GitHubRepositoryMetadata(
             repositoryID: binding.repositoryID,
             url: URL(string: "https://github.com/owner/repository")!, defaultBranch: "main")
         },
@@ -394,7 +396,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let ready = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(ready)
     return LoadOnOpenFixture(
-      coordinator: coordinator, store: store, listProbe: listProbe, targetID: targetID,
+      coordinator: coordinator, store: store, listProbe: listProbe,
+      metadataProbe: metadataProbe, targetID: targetID,
       localRepositoryID: context.repositoryID, repositoryID: repositoryID,
       resolveProbe: resolveProbe, checkProbe: checkProbe, context: captured,
       focused: try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)))
@@ -406,6 +409,7 @@ struct LoadOnOpenFixture {
   let coordinator: GitHubWorkflowCoordinator
   let store: GitHubRepositoryStore
   let listProbe: GitHubListQueryProbe
+  let metadataProbe: GitHubNetworkReadProbe
   let targetID: String
   let localRepositoryID: GitRepositoryID
   let repositoryID: GitHubRepositoryID
