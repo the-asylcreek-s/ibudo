@@ -21,6 +21,7 @@ struct GitPanelPullRequestBarGroup: View {
 
   var body: some View {
     let openTab = popovers.selection.flatMap { $0.id == row.id ? $0.tab : nil }
+    let arrowEdge = popovers.arrowEdge
     HStack(spacing: 0) {
       ForEach(Array(zip(GitPanelPullRequestTab.allCases, row.bars)), id: \.0) { tab, bar in
         GitPanelPullRequestBarButton(
@@ -31,8 +32,8 @@ struct GitPanelPullRequestBarGroup: View {
         .accessibilityIdentifier("github-pull-request-row-\(row.id.number)-bar-\(tab.title)")
       }
     }
-    // AppKit swallows a click on a popover's anchor, so the anchor is a strip under the bars.
-    .overlay(alignment: .bottom) {
+    // AppKit swallows a click on a popover's anchor, so the anchor is a strip beside the bars.
+    .overlay(alignment: arrowEdge == .top ? .top : .bottom) {
       Color.clear
         .frame(height: 1)
         .allowsHitTesting(false)
@@ -40,7 +41,7 @@ struct GitPanelPullRequestBarGroup: View {
           isPresented: Binding(
             get: { popovers.selection?.id == row.id },
             set: { if !$0 { popovers.close(row.id) } }),
-          arrowEdge: .bottom
+          arrowEdge: arrowEdge
         ) {
           GitPanelPullRequestCard(
             row: row, model: model, popovers: popovers, workspaceTabID: workspaceTabID,
@@ -50,6 +51,7 @@ struct GitPanelPullRequestBarGroup: View {
           // pins it would close and reopen it.
           .interactiveDismissDisabled(popovers.selection?.isPinned == false)
         }
+        .alignmentGuide(.top) { $0.height }
         .alignmentGuide(.bottom) { _ in 0 }
     }
     .onDisappear { popovers.close(row.id) }
@@ -206,6 +208,7 @@ struct GitPanelPullRequestCard: View {
         Image(systemName: "checkmark")
           .frame(width: IbudoTheme.scaled(12))
           .foregroundStyle(AppChromeStyle.tertiaryText)
+          .accessibilityHidden(true)
         Text(text)
           .foregroundStyle(
             isEverything ? AppChromeStyle.primaryText : AppChromeStyle.tertiaryText)

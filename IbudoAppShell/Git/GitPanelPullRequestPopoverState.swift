@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import IbudoCore
+import SwiftUI
 
 /// The status details a panel holds, shown at once and read again on every look.
 @MainActor
@@ -82,13 +83,15 @@ final class GitPanelPullRequestPopovers {
     // Every row reads this, and SwiftUI can redraw one before the new value is stored.
     didSet { withMutation(keyPath: \.selection) {} }
   }
+  /// Stays the same while a popover is open, so a longer tab never moves it from under the pointer.
+  @ObservationIgnored private(set) var arrowEdge = Edge.bottom
   @ObservationIgnored private var hoveredBar: Bar?
   @ObservationIgnored private var isCardHovered = false
   @ObservationIgnored private var pending: Task<Void, Never>?
 
   func pin(_ tab: GitPanelPullRequestTab, of id: GitHubPullRequestID) {
     pending?.cancel()
-    selection = Selection(id: id, tab: tab, isPinned: true)
+    open(Selection(id: id, tab: tab, isPinned: true))
   }
 
   func select(_ tab: GitPanelPullRequestTab) {
@@ -132,12 +135,28 @@ final class GitPanelPullRequestPopovers {
     selection = nil
   }
 
+  private func open(_ new: Selection) {
+    if new.id != selection?.id { arrowEdge = Self.edgeWithRoom() }
+    selection = new
+  }
+
+  /// The pointer is on the bar that opens the popover.
+  private static func edgeWithRoom() -> Edge {
+    let pointer = NSEvent.mouseLocation
+    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) else {
+      return .bottom
+    }
+    let below = pointer.y - screen.visibleFrame.minY
+    let above = screen.visibleFrame.maxY - pointer.y
+    return below < IbudoTheme.scaled(340) && above > below ? .top : .bottom
+  }
+
   private func settle() {
     pending?.cancel()
     if let hoveredBar {
       if selection?.id == hoveredBar.id { return select(hoveredBar.tab) }
       after(.milliseconds(180)) {
-        $0.selection = Selection(id: hoveredBar.id, tab: hoveredBar.tab, isPinned: false)
+        $0.open(Selection(id: hoveredBar.id, tab: hoveredBar.tab, isPinned: false))
       }
     } else if !isCardHovered, selection?.isPinned == false {
       after(.milliseconds(260)) { $0.selection = nil }
