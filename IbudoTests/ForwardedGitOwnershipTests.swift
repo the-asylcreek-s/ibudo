@@ -963,15 +963,18 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
   }
 
   fileprivate func waitForPullRequestTarget(in graph: ForwardedWorkspaceGraph) async throws {
-    let dispatcher = ActionDispatcher(registry: graph.actionRegistry)
     try await waitUntil {
       let context = graph.actionContext()
       guard context.repo?.hasUnstagedChanges == true,
-        let id = graph.git?.store.currentActionGitHubProjection(context: context)?.pullRequestTargetIDs.values.first
+        let model = graph.git?.store.currentActionModel(context: context)
       else { return false }
-      return dispatcher.availability(
-        ActionRequest(id: "github.open_pull_request", payload: ["target_id": .string(id)]),
-        context: context) == .available
+      // No panel is on screen here to ask for the list.
+      let panel = GitPanelPullRequestModel(
+        projection: nativeGitHubPullRequestsProjection(model), isAttached: true)
+      if let look = panel.loadOnOpenRequest { _ = try? await graph.dispatchAsync(look) }
+      guard let id = panel.rows.first?.targetID else { return false }
+      let open = ActionRequest(id: "github.open_pull_request", payload: ["target_id": .string(id)])
+      return ActionDispatcher(registry: graph.actionRegistry).availability(open, context: context) == .available
     }
   }
 
