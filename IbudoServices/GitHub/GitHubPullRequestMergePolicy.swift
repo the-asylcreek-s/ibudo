@@ -16,7 +16,7 @@ public enum GitHubPullRequestMergePolicy {
     case .ordinary:
       guard consequence == .immediate, summary.mergeability == .mergeable,
         detail.checks.mergeState == .clean,
-        detail.checks.overallStatus == .passing || detail.checks.overallStatus == .noChecks
+        [.passing, .skipping, .noChecks].contains(detail.checks.overallStatus)
       else { return nil }
     case .queueRequired:
       guard consequence == .deferred else { return nil }
@@ -50,10 +50,10 @@ public enum GitHubPullRequestMergePolicy {
         counts.pass + counts.fail + counts.pending + counts.skipping + counts.cancelled
         + counts.unknown
       switch checks.overallStatus {
-      case .passing, .noChecks: break
+      case .passing, .skipping, .noChecks: break
       case .pending, .unknown:
         blockers.append(.checksRunning(done: total - counts.pending - counts.unknown, total: total))
-      case .failing, .cancelled, .skipping:
+      case .failing, .cancelled:
         blockers.append(.checksFailing(failed: counts.fail + counts.cancelled, total: total))
       }
     }

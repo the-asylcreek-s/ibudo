@@ -31,7 +31,7 @@ struct GitHubMergePullRequestSwiftPMTests {
   }
 
   @Test(arguments: [
-    GitHubCheckOverallStatus.failing, .pending, .unknown, .cancelled, .skipping,
+    GitHubCheckOverallStatus.failing, .pending, .unknown, .cancelled,
   ])
   func ordinaryImmediatePolicyRejectsNonconclusiveChecks(_ status: GitHubCheckOverallStatus)
     throws
@@ -65,6 +65,19 @@ struct GitHubMergePullRequestSwiftPMTests {
       GitHubPullRequestMergePolicy.authorize(
         detail: try fixture.detail(draft: true), authority: authority,
         selectedMethod: .squash, consequence: .immediate) == nil)
+  }
+
+  /// GitHub reports a pull request with skipped checks as clean.
+  @Test
+  func skippedChecksDoNotStopTheMerge() throws {
+    let fixture = try GitHubMutationFixture()
+    let detail = try fixture.detail(checkStatus: .skipping)
+    #expect(
+      GitHubPullRequestMergePolicy.blockers(summary: detail.summary, checks: detail.checks) == [])
+    #expect(
+      GitHubPullRequestMergePolicy.authorize(
+        detail: detail, authority: try fixture.ordinaryAuthority(), selectedMethod: .squash,
+        consequence: .immediate) != nil)
   }
 
   @Test
