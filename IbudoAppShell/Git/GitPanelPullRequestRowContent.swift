@@ -65,7 +65,7 @@ struct GitPanelPullRequestRowContent: View {
     case .open:
       // The row is one button and cannot hold the bars' own buttons, so they are laid over this.
       Color.clear
-        .frame(width: IbudoTheme.scaled(69), height: IbudoTheme.scaled(18))
+        .frame(width: 3 * IbudoTheme.scaled(23), height: IbudoTheme.scaled(18))
         .anchorPreference(key: GitPanelPullRequestBarsAnchor.self, value: .bounds) { $0 }
         // The slots are wider than their bars; the outer bar lines up with the number above.
         .padding(.horizontal, -IbudoTheme.scaled(1.5))
