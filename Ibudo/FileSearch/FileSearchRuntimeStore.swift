@@ -469,12 +469,16 @@ final class FileSearchRuntimeStore {
   /// Every held index was scanned with the old noise names.
   func noiseNamesDidChange() {
     retained.removeAll()
-    guard let tabID = selectedWorkspaceTabID, let root = models[tabID]?.rootIdentity else { return }
+    guard let tabID = selectedWorkspaceTabID, let model = models[tabID],
+      let root = model.rootIdentity
+    else { return }
     if isIndexWanted(root) {
-      // With its feed the old index would count as current, and a failed scan would not be retried.
+      // The old index must not count as current, even when the new scan fails.
       feeds[tabID]?.cancel()
       feeds[tabID] = nil
-      _ = indexHost(for: tabID).rebuildStale(reason: "noise_changed")
+      guard let nextRoot = model.nextIndexRoot() else { return }
+      snapshotReconciler.clearLoadingState(for: tabID)
+      enqueueRebuild(root: nextRoot, reason: "noise_changed")
     } else {
       // Reconcile can have loaded a snapshot nobody searched yet; it must not stay current.
       rootIndex(for: root).noteChange()
