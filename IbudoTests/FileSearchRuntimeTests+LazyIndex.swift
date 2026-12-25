@@ -113,6 +113,63 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(scans, ["/workspace/one", "/workspace/one"])
   }
 
+  func testScanStartedBeforeANoiseNameChangeDoesNotPublish() async throws {
+    let harness = FileSearchRuntimeHarness()
+    harness.rebuiltBasename = { $0.joined() + ".swift" }
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    let store = harness.store()
+    var noise = ["before"]
+    store.noiseNames = { noise }
+    await harness.suspendRebuild(rootPath: "/workspace")
+    await store.reconcileAndRequestIndex(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+    await harness.waitForScanStartCount(1)
+
+    noise = ["after"]
+    store.noiseNamesDidChange()
+    await harness.waitForScanStartCount(2)
+    await harness.releaseRebuild(rootPath: "/workspace")
+    await harness.waitForScanCount(2)
+    await harness.settle(store)
+
+    let records = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(records.map(\.relativePath), ["after.swift"])
+    let publications = await harness.traceNames().filter { $0 == "file.search.index_completed" }
+    XCTAssertEqual(publications.count, 1)
+  }
+
+  func testNoiseNameChangeRescansALoadedIndexOnTheFirstSearch() async throws {
+    let harness = FileSearchRuntimeHarness()
+    harness.rebuiltBasename = { $0.joined() + ".swift" }
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/Old.swift")])
+    let store = harness.store()
+    var noise = ["before"]
+    store.noiseNames = { noise }
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+    await harness.settle(store)
+
+    noise = ["after"]
+    store.noiseNamesDidChange()
+    await harness.settle(store)
+    let scansBeforeSearch = await harness.scanStartRootPaths()
+    XCTAssertEqual(scansBeforeSearch, [])
+    store.requestIndex(tabID: "tab-1")
+    await harness.waitForScanCount(1)
+    await harness.settle(store)
+
+    let records = await store.recordsForTesting("tab-1")
+    XCTAssertEqual(records.map(\.relativePath), ["after.swift"])
+  }
+
   func testFileChangeOnAnUnrequestedRootMarksTheLoadedIndexStaleWithoutScanning() async throws {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")

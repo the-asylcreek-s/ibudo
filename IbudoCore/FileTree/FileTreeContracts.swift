@@ -107,10 +107,16 @@ public enum FileTreeEntryChildState: Sendable, Codable, Equatable {
 public struct FileTreeFilters: Sendable, Codable, Equatable {
   public var showHiddenDotfiles: Bool
   public var showStaticNoise: Bool
+  /// The exact names that count as noise: the viewing Mac's `files.noise`.
+  public var noise: [String]
 
-  public init(showHiddenDotfiles: Bool = false, showStaticNoise: Bool = false) {
+  public init(
+    showHiddenDotfiles: Bool = false, showStaticNoise: Bool = false,
+    noise: [String] = FileTreePolicy.defaultNoiseNames
+  ) {
     self.showHiddenDotfiles = showHiddenDotfiles
     self.showStaticNoise = showStaticNoise
+    self.noise = noise
   }
 }
 
@@ -199,7 +205,6 @@ public struct FileTreeEntry: Sendable, Codable, Equatable, Identifiable {
   public var byteSize: Int?
   public var modificationDate: Date?
   public var isHidden: Bool
-  public var isStaticNoise: Bool
   public var childState: FileTreeEntryChildState
 
   public init(
@@ -223,7 +228,6 @@ public struct FileTreeEntry: Sendable, Codable, Equatable, Identifiable {
     self.byteSize = byteSize.map { max(0, $0) }
     self.modificationDate = modificationDate
     self.isHidden = FileTreePolicy.isHiddenDotfile(name)
-    self.isStaticNoise = FileTreePolicy.isStaticNoiseName(name)
     self.childState = childState ?? (FileTreePolicy.isContainerKind(kind) ? .unloaded : .none)
   }
 
@@ -236,7 +240,6 @@ public struct FileTreeEntry: Sendable, Codable, Equatable, Identifiable {
     case byteSize
     case modificationDate
     case isHidden
-    case isStaticNoise
     case childState
   }
 
@@ -262,7 +265,6 @@ public struct FileTreeEntry: Sendable, Codable, Equatable, Identifiable {
     self.byteSize = try container.decodeIfPresent(Int.self, forKey: .byteSize).map { max(0, $0) }
     self.modificationDate = try container.decodeIfPresent(Date.self, forKey: .modificationDate)
     self.isHidden = FileTreePolicy.isHiddenDotfile(name)
-    self.isStaticNoise = FileTreePolicy.isStaticNoiseName(name)
     self.childState =
       try container.decodeIfPresent(FileTreeEntryChildState.self, forKey: .childState)
       ?? (FileTreePolicy.isContainerKind(kind) ? .unloaded : .none)

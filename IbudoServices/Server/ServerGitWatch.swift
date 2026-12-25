@@ -8,6 +8,7 @@ extension ServerGitService {
     let after: [UInt64]
     /// Absent means `all`, which servers without scopes already do.
     let scope: String?
+    let noise: [String]?
   }
   struct WatchReply: Decodable, Sendable {
     let after: [UInt64]?
@@ -171,11 +172,12 @@ extension ServerGitService {
     _ binding: ServerGitRepositoryBinding, after: [UInt64], scope: GitRepositoryWatchScope
   ) async throws -> WatchReply {
     guard isCurrent(binding) else { throw GitRemoteTransportError.staleContext }
+    let noise = await sshWatchNoise?()
     let reply = try await execute(
       method: "git.watch",
       payload: WatchRequest(
         repository: binding.repository.token, root: binding.repository.root, after: after,
-        scope: scope == .all ? nil : scope.rawValue),
+        scope: scope == .all ? nil : scope.rawValue, noise: noise),
       identity: binding.identity, timeout: UnixServerServiceTransport.maxTimeout,
       returning: WatchReply.self
     ).value

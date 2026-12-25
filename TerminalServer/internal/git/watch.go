@@ -307,8 +307,8 @@ func (o *rootOutcome) addPath(root, eventPath string) {
 // waitRoot reads events from the cursor until one has a role a client refreshes
 // for, or until ctx ends, so noise never answers a poll. It returns the cursor it
 // reached either way.
-func (g *Service) waitRoot(ctx context.Context, root string, after uint64, classifier watchClassifier) rootOutcome {
-	wait := g.eventWaiter()
+func (g *Service) waitRoot(ctx context.Context, root string, after uint64, classifier watchClassifier, noise []string) rootOutcome {
+	wait := g.eventWaiter(noise)
 	outcome := rootOutcome{after: after, roles: map[watchRole]bool{}, paths: map[string]struct{}{}}
 	for {
 		value, code := wait(ctx, root, outcome.after)
@@ -344,18 +344,20 @@ func (g *Service) waitRoot(ctx context.Context, root string, after uint64, class
 
 // eventWaiter is how a root's events are waited for: the local disk's watch, or the helper's for a
 // remote repository.
-func (g *Service) eventWaiter() func(context.Context, string, uint64) (files.WatchResult, string) {
+func (g *Service) eventWaiter(noise []string) func(context.Context, string, uint64) (files.WatchResult, string) {
 	switch {
 	case g.RemoteWatch != nil:
-		return g.waitRemoteEvents
+		return func(ctx context.Context, root string, after uint64) (files.WatchResult, string) {
+			return g.waitRemoteEvents(ctx, root, after, noise)
+		}
 	case g.waitEvents != nil:
 		return g.waitEvents
 	}
 	return files.WaitEvents
 }
 
-func (g *Service) waitRemoteEvents(ctx context.Context, root string, after uint64) (files.WatchResult, string) {
-	changes, code := g.RemoteWatch(ctx, root, after)
+func (g *Service) waitRemoteEvents(ctx context.Context, root string, after uint64, noise []string) (files.WatchResult, string) {
+	changes, code := g.RemoteWatch(ctx, root, after, noise)
 	switch {
 	case code == "unsupported_method":
 		return files.WatchResult{}, codeUnwatchable // a helper that predates the watch
@@ -404,8 +406,14 @@ func (g *Service) watch(ctx context.Context, r Request) (any, string) {
 	waitCtx, cancel := context.WithCancel(boundedCtx)
 	defer cancel()
 	for index, root := range roots {
+		// Noise names files of the working tree; in a git directory, build may be part of a branch name.
+		// A bare repository can hold the working tree, and then needs the list too.
+		var noise []string
+		if root == r.Root || isWithin(root, r.Root) {
+			noise = r.Noise
+		}
 		go func(cursor uint64) {
-			responses <- response{index, g.waitRoot(waitCtx, root, cursor, layout.classifier)}
+			responses <- response{index, g.waitRoot(waitCtx, root, cursor, layout.classifier, noise)}
 		}(cursors[index])
 	}
 	roles := map[watchRole]bool{}

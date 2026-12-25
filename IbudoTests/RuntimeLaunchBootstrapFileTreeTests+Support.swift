@@ -291,14 +291,12 @@ func waitForFileSearchQuerySnapshot(
   runtime: IbudoRuntime,
   tabID: WorkspaceTabID,
   query: String,
-  includeHidden: Bool = false,
-  includeStaticNoise: Bool = false
+  includeHidden: Bool = false
 ) async -> FileSearchRuntimeSnapshot? {
   for _ in 0..<100 {
     if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
       snapshot.query.rawText == query,
       snapshot.query.includeHidden == includeHidden,
-      snapshot.query.includeStaticNoise == includeStaticNoise,
       !runtime.fileSearchRuntimeStore.hasActivePresentationWork(for: tabID)
     {
       return snapshot

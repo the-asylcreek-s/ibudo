@@ -130,18 +130,11 @@ public enum FileSearchPolicy {
     _ records: [FileSearchRecord],
     query: FileSearchQuery
   ) -> [FileSearchRecord] {
-    records.filter { record in
-      (query.includeHidden || !record.isHidden)
-        && (query.includeStaticNoise || !record.isStaticNoise)
-    }
+    records.filter { query.includeHidden || !$0.isHidden }
   }
 
   public static func isHiddenRelativePath(_ relativePath: String) -> Bool {
     pathComponents(in: relativePath).contains { FileTreePolicy.isHiddenDotfile($0) }
-  }
-
-  public static func isStaticNoiseRelativePath(_ relativePath: String) -> Bool {
-    pathComponents(in: relativePath).contains { FileTreePolicy.isStaticNoiseName($0) }
   }
 
   public static func rankSignals(

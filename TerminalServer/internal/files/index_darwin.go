@@ -23,8 +23,8 @@ const (
 	indexCheckEvery = 30 * time.Second
 )
 
-// IndexRegistry holds the search index of each root a client asked for, up to indexMaxRoots,
-// least recently used out first. Each index holds one reference on the root's pooled watch stream
+// IndexRegistry holds the search index of each root and noise list a client asked for, up to
+// indexMaxRoots, least recently used out first. Each index holds one reference on the root's pooled watch stream
 // for as long as it lives, and gives it back when it is evicted.
 //
 // The pool may stop idle streams to make room, but never one the index holds, so a few
@@ -42,7 +42,7 @@ type IndexRegistry struct {
 	home string
 
 	mu      sync.Mutex
-	entries map[string]*indexEntry
+	entries map[indexKey]*indexEntry
 	closed  bool
 }
 
@@ -52,13 +52,13 @@ func NewIndexRegistry(pool *watchPool) *IndexRegistry {
 	return &IndexRegistry{
 		pool: pool, maxRoots: indexMaxRoots, idleTTL: indexIdleTTL,
 		backoffMin: indexBackoffMin, backoffMax: indexBackoffMax, checkEvery: indexCheckEvery,
-		entries: map[string]*indexEntry{},
+		entries: map[indexKey]*indexEntry{},
 	}
 }
 
 // OpenIndex and IndexChanges serve the default registry; CloseIndexes stops it.
-func OpenIndex(ctx context.Context, root string, exclusions []string) (IndexOpening, string) {
-	return defaultIndexRegistry.Open(ctx, root, exclusions)
+func OpenIndex(ctx context.Context, root string, noise, exclusions []string) (IndexOpening, string) {
+	return defaultIndexRegistry.Open(ctx, root, noise, exclusions)
 }
 
 func IndexChanges(ctx context.Context, root, generation string, cursor uint64) (filesystem.IndexDelta, string) {
@@ -67,8 +67,14 @@ func IndexChanges(ctx context.Context, root, generation string, cursor uint64) (
 
 func CloseIndexes() { defaultIndexRegistry.Close() }
 
+// indexKey is what an index is shared by.
+type indexKey struct {
+	root  string
+	noise string // filesystem.NoiseKey of the names left out
+}
+
 type indexEntry struct {
-	root       string
+	key        indexKey
 	diskRoot   string
 	exclusions []string
 	index      *filesystem.Index
@@ -92,11 +98,11 @@ type IndexOpening struct {
 }
 
 // Open returns the root's index, building it first if no client has asked for it lately.
-// exclusions are directories whose events the index ignores (Ibudo's own state).
+// noise names what it leaves out; exclusions are directories whose events it ignores (Ibudo's own state).
 //
 // The root is refused when it is the whole disk. The home folder is scanned once, within the
 // usual caps, and not kept or watched: its churn is not worth a stream.
-func (r *IndexRegistry) Open(ctx context.Context, root string, exclusions []string) (IndexOpening, string) {
+func (r *IndexRegistry) Open(ctx context.Context, root string, noise, exclusions []string) (IndexOpening, string) {
 	if code := contextCode(ctx); code != "" {
 		return IndexOpening{}, code
 	}
@@ -108,7 +114,7 @@ func (r *IndexRegistry) Open(ctx context.Context, root string, exclusions []stri
 		return IndexOpening{}, "too_broad"
 	}
 	if r.isHome(path) {
-		index, code := filesystem.NewIndex(path, r.options)
+		index, code := r.newIndex(path, noise)
 		if code != "" {
 			return IndexOpening{}, code
 		}
@@ -120,7 +126,7 @@ func (r *IndexRegistry) Open(ctx context.Context, root string, exclusions []stri
 		}
 		return IndexOpening{Snapshot: index.Snapshot()}, ""
 	}
-	entry, code := r.acquire(path, exclusions)
+	entry, code := r.acquire(path, noise, exclusions)
 	if code != "" {
 		return IndexOpening{}, code
 	}
@@ -156,7 +162,7 @@ func (r *IndexRegistry) Changes(ctx context.Context, root, generation string, cu
 	if err != nil {
 		return reset, ResolveCode(err)
 	}
-	entry := r.hold(path)
+	entry := r.hold(path, generation)
 	if entry == nil {
 		return reset, ""
 	}
@@ -166,7 +172,7 @@ func (r *IndexRegistry) Changes(ctx context.Context, root, generation string, cu
 	default:
 		return reset, ""
 	}
-	if entry.failure != "" || entry.index.Generation() != generation {
+	if entry.failure != "" {
 		return reset, ""
 	}
 	budget := time.NewTimer(watchWaitBudget)
@@ -210,18 +216,26 @@ func (r *IndexRegistry) isHome(path string) bool {
 	return err == nil && resolved == path
 }
 
-// acquire returns the root's entry with a reference held, starting one if there is none.
-func (r *IndexRegistry) acquire(path string, exclusions []string) (*indexEntry, string) {
+func (r *IndexRegistry) newIndex(path string, noise []string) (*filesystem.Index, string) {
+	options := r.options
+	options.Noise = noise
+	return filesystem.NewIndex(path, options)
+}
+
+// acquire returns the entry of the root and noise names with a reference held, starting one if there
+// is none.
+func (r *IndexRegistry) acquire(path string, noise, exclusions []string) (*indexEntry, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
 		return nil, "unavailable"
 	}
-	if entry := r.entries[path]; entry != nil {
+	key := indexKey{path, filesystem.NoiseKey(noise)}
+	if entry := r.entries[key]; entry != nil {
 		r.holdLocked(entry)
 		return entry, ""
 	}
-	index, code := filesystem.NewIndex(path, r.options)
+	index, code := r.newIndex(path, noise)
 	if code != "" {
 		return nil, code
 	}
@@ -230,27 +244,29 @@ func (r *IndexRegistry) acquire(path string, exclusions []string) (*indexEntry, 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	entry := &indexEntry{
-		root: path, diskRoot: fsevents.DiskPath(path), index: index, ready: make(chan struct{}),
+		key: key, diskRoot: fsevents.DiskPath(path), index: index, ready: make(chan struct{}),
 		cancel: cancel, done: make(chan struct{}),
 	}
 	for _, exclusion := range exclusions {
 		entry.exclusions = append(entry.exclusions, fsevents.DiskPath(exclusion))
 	}
-	r.entries[path] = entry
+	r.entries[key] = entry
 	r.holdLocked(entry)
 	go r.run(ctx, entry)
 	return entry, ""
 }
 
-// hold returns the root's entry with a reference held, or nil.
-func (r *IndexRegistry) hold(path string) *indexEntry {
+// hold returns the root's entry of that index generation with a reference held, or nil.
+func (r *IndexRegistry) hold(path, generation string) *indexEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	entry := r.entries[path]
-	if entry != nil {
-		r.holdLocked(entry)
+	for key, entry := range r.entries {
+		if key.root == path && entry.index.Generation() == generation {
+			r.holdLocked(entry)
+			return entry
+		}
 	}
-	return entry
+	return nil
 }
 
 func (r *IndexRegistry) holdLocked(entry *indexEntry) {
@@ -266,7 +282,7 @@ func (r *IndexRegistry) release(entry *indexEntry) {
 	defer r.mu.Unlock()
 	entry.refs--
 	entry.lastUsed = time.Now()
-	if entry.refs > 0 || r.entries[entry.root] != entry {
+	if entry.refs > 0 || r.entries[entry.key] != entry {
 		return
 	}
 	entry.timerGen++
@@ -274,7 +290,7 @@ func (r *IndexRegistry) release(entry *indexEntry) {
 	entry.timer = time.AfterFunc(r.idleTTL, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if entry.timerGen == generation && entry.refs == 0 && r.entries[entry.root] == entry {
+		if entry.timerGen == generation && entry.refs == 0 && r.entries[entry.key] == entry {
 			r.evictLocked(entry)
 		}
 	})
@@ -299,7 +315,7 @@ func (r *IndexRegistry) leastRecentLocked() *indexEntry {
 }
 
 func (r *IndexRegistry) evictLocked(entry *indexEntry) {
-	delete(r.entries, entry.root)
+	delete(r.entries, entry.key)
 	if entry.timer != nil {
 		entry.timer.Stop()
 	}
@@ -322,7 +338,7 @@ func (r *IndexRegistry) run(ctx context.Context, entry *indexEntry) {
 	var lastRebuild time.Time
 	delay := r.backoffMin
 	for first := true; ctx.Err() == nil; first = false {
-		stream, code := r.pool.openStream(entry.root)
+		stream, code := r.pool.openStream(entry.key.root)
 		if code != "" {
 			if first {
 				r.fail(entry, code)
@@ -381,7 +397,7 @@ func (r *IndexRegistry) fail(entry *indexEntry, code string) {
 	close(entry.ready)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.entries[entry.root] == entry {
+	if r.entries[entry.key] == entry {
 		r.evictLocked(entry)
 	}
 }
@@ -397,7 +413,7 @@ func (r *IndexRegistry) follow(ctx context.Context, entry *indexEntry, stream *i
 			return
 		}
 		if len(events) > 0 {
-			changes, rebuild := filesystem.MapFSEvents(events, entry.diskRoot, entry.exclusions)
+			changes, rebuild := filesystem.MapFSEvents(events, entry.diskRoot, entry.exclusions, entry.index.Noise())
 			if rebuild {
 				return
 			}

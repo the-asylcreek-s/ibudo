@@ -60,6 +60,7 @@ preview_wrap_lines = false
 preview_markdown = "source"    # or "rendered"
 show_dotfiles = false
 show_noise = false             # build and dependency folders
+noise = ["node_modules", "vendor"]  # replaces the default noise names; exact names, not globs
 
 [git]
 show_author_photos = true

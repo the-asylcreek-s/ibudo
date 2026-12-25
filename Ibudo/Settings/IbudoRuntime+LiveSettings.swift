@@ -3,10 +3,11 @@ import IbudoAppShell
 import IbudoStorage
 
 extension IbudoRuntime {
-  /// Applies keymap, leader and palette hint settings after each config reload. Chains the
-  /// owner's existing `didReload` hooks; never replaces them.
+  /// Applies keymap, leader, palette hint and noise name settings after each config reload. Chains
+  /// the owner's existing `didReload` hooks; never replaces them.
   func installLiveSettingsHook(on owner: AppConfigurationOwner) {
     var appliedHintDelay = owner.current.config.keymap.paletteNumberHintDelayMilliseconds
+    var appliedNoise = owner.current.config.files.noise
     let previous = owner.didReload
     owner.didReload = { [weak self] configuration in
       previous?(configuration)
@@ -18,6 +19,21 @@ extension IbudoRuntime {
         appliedHintDelay = delay
         CommandPaletteNumberHints.configureShared(delayMilliseconds: delay)
       }
+      let noise = configuration.config.files.noise
+      if noise != appliedNoise {
+        appliedNoise = noise
+        applyNoiseNames()
+      }
     }
+  }
+
+  func applyNoiseNames() {
+    fileTreeRuntimeStore.noiseNamesDidChange()
+    fileSearchRuntimeStore.noiseNamesDidChange()
+    for graph in remoteServers.liveGraphs {
+      graph.files.tree.store.noiseNamesDidChange()
+      graph.files.tree.invalidateSearchResults()
+    }
+    commandPaletteController.refreshResultsIfOpenKeepingRows()
   }
 }

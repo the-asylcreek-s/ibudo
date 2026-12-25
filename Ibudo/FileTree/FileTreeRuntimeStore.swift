@@ -293,6 +293,13 @@ final class FileTreeRuntimeStore {
 
   func removeAll() { closeRemovedModels(liveTabIDs: []) }
 
+  /// Every tab's tree follows the config's noise names, shown or not.
+  func noiseNamesDidChange() {
+    let noise = filesSettings().noise
+    for model in models.values { model.noiseNamesDidChange(noise) }
+    sshSearch.refresh()
+  }
+
   func reconcileSelectedTab(
     context: ActionContextSnapshot,
     liveTabIDs: Set<WorkspaceTabID>
@@ -342,7 +349,8 @@ final class FileTreeRuntimeStore {
       listingFailureObserver: listingFailureObserver,
       presentationRetention: panelMemory.tab(workspaceTabID),
       startingFilters: FileTreeFilters(
-        showHiddenDotfiles: settings.showDotfiles, showStaticNoise: settings.showNoise)
+        showHiddenDotfiles: settings.showDotfiles, showStaticNoise: settings.showNoise,
+        noise: settings.noise)
     )
     model.remoteLoader = remoteLoader
     models[workspaceTabID] = model

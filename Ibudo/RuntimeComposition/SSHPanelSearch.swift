@@ -101,6 +101,12 @@ final class SSHPanelSearch {
     }
     let host = request.host
     self.host = host
+    if host.revision == 0, let search = current {
+      // Results still shown are another index's, such as the one before the noise names changed.
+      current = FileTreePanelSearchSnapshot(
+        identity: search.identity, status: .queued, query: search.query, results: search.results,
+        hasAcceptedQueryPresentation: search.hasAcceptedQueryPresentation, isSearching: true)
+    }
     asking = Task { [weak self] in
       if let rebuild = request.rebuild {
         // A refresh ranks the index it holds meanwhile.

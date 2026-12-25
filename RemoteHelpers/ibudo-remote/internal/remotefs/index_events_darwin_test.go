@@ -39,7 +39,8 @@ func TestMapIndexEvents(t *testing.T) {
 		{name: "a nested repository's info/exclude", event: fsevents.WatchEvent{Flags: file, Path: root + "/tool/.git/info/exclude"}, rebuild: true},
 		{name: "a hidden file", event: fsevents.WatchEvent{Flags: file, Path: root + "/.env"}},
 		{name: "inside a hidden folder", event: fsevents.WatchEvent{Flags: file, Path: root + "/src/.hidden/x"}},
-		{name: "static noise", event: fsevents.WatchEvent{Flags: file, Path: root + "/node_modules/p/index.js"}},
+		{name: "a name off the list", event: fsevents.WatchEvent{Flags: file, Path: root + "/dist/a.js"}, want: IndexChanges{Reconcile: []string{"dist/a.js"}}},
+		{name: "noise", event: fsevents.WatchEvent{Flags: file, Path: root + "/node_modules/p/index.js"}},
 		{name: "the root itself", event: fsevents.WatchEvent{Flags: fsevents.FlagItemInodeMeta | fsevents.FlagItemIsDir, Path: root}},
 		{name: "outside the root", event: fsevents.WatchEvent{Flags: file, Path: "/work/project-other/a"}},
 		{name: "an excluded directory", event: fsevents.WatchEvent{Flags: file, Path: root + "/state/trace.ndjson"}, exclusions: []string{root + "/state"}},
@@ -48,7 +49,7 @@ func TestMapIndexEvents(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, rebuild := MapFSEvents([]fsevents.WatchEvent{c.event}, root, c.exclusions)
+			got, rebuild := MapFSEvents([]fsevents.WatchEvent{c.event}, root, c.exclusions, testNoise)
 			if rebuild != c.rebuild || !slices.Equal(got.Reconcile, c.want.Reconcile) || !slices.Equal(got.Rescan, c.want.Rescan) || !slices.Equal(got.Reread, c.want.Reread) {
 				t.Fatalf("got %+v rebuild=%v, want %+v rebuild=%v", got, rebuild, c.want, c.rebuild)
 			}
@@ -58,7 +59,7 @@ func TestMapIndexEvents(t *testing.T) {
 
 func TestMapIndexEventsAtTheFilesystemRoot(t *testing.T) {
 	t.Parallel()
-	got, _ := MapFSEvents([]fsevents.WatchEvent{{Flags: fsevents.FlagItemModified, Path: "/a.txt"}}, "/", nil)
+	got, _ := MapFSEvents([]fsevents.WatchEvent{{Flags: fsevents.FlagItemModified, Path: "/a.txt"}}, "/", nil, nil)
 	if !slices.Equal(got.Reconcile, []string{"a.txt"}) {
 		t.Fatalf("got %+v", got)
 	}

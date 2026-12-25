@@ -199,19 +199,21 @@ Filtering and search:
 - Search results are capped.
 - Selected path and ancestors stay visible even if filters would hide them.
 
-Default pruned/noise entries:
+Default pruned/noise entries (`files.noise` in `config.toml` replaces this list):
 
 ```text
+.DS_Store
+.build
+.cache
 .git
-node_modules
-vendor
-dist
-build
-target
 .next
 .svelte-kit
-.cache
-.DS_Store
+.swiftpm
+build
+dist
+node_modules
+target
+vendor
 ```
 
 Context menu and command palette actions:

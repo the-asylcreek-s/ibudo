@@ -406,7 +406,8 @@ final class ForwardedFilesRuntime {
     guard let graph, supports(Self.sshSearchMethods) else { return nil }
     let presentation = presentationGeneration
     return sshIndexes.request(
-      folder, paletteSessionID: paletteSessionID, registry: graph.terminalRuntimeRegistry
+      folder, paletteSessionID: paletteSessionID, registry: graph.terminalRuntimeRegistry,
+      noise: graph.filesSettings.noise
     ) { [weak self, weak graph] in
       guard let self, let graph, self.presentationGeneration == presentation else { return nil }
       let current = graph.actionContext(focusedWindowID: context.focusedWindowID)
@@ -506,7 +507,8 @@ final class ForwardedFilesRuntime {
       return graph.focusRevision
     }
     let response = try await registry.readRemoteIndex(
-      target: target, request: .watch(root: scope.rootPath, after: after),
+      target: target,
+      request: .watch(root: scope.rootPath, after: after, noise: graph.filesSettings.noise),
       selected: SSHSelectedRemoteFilesAuthorization(
         sourceIdentity: try registry.captureRemotePreviewSource(target: target),
         selectionRevision: graph.focusRevision, currentSelectionRevision: currentRevision))
@@ -537,7 +539,9 @@ final class ForwardedFilesRuntime {
     }
     guard currentRevision(scope.paneID) != nil else { throw SSHRemoteFilesError.staleContext }
     let response = try await registry.readRemoteIndex(
-      target: target, request: .watchPaths(root: scope.recoveryRootPath, after: after),
+      target: target,
+      request: .watchPaths(
+        root: scope.recoveryRootPath, after: after, noise: graph.filesSettings.noise),
       captured: SSHCapturedPreviewReadAuthorization(
         previewPaneContentID: scope.paneID, sourceLaunchIdentity: location.launchIdentity,
         sourceIdentity: try registry.captureRemoteResourceSource(

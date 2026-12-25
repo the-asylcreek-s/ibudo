@@ -113,6 +113,9 @@ extension IbudoRuntime {
     if let uploadPickerCoordinator { return uploadPickerCoordinator }
     let coordinator = UploadPickerCoordinator(registry: terminalRuntimeRegistry)
     coordinator.observation = { [weak self] in self?.uploadActivityOwner?.receive($0) }
+    coordinator.noiseNames = { [weak self] in
+      self?.filesSettings.noise ?? FileTreePolicy.defaultNoiseNames
+    }
     uploadPickerCoordinator = coordinator
     return coordinator
   }

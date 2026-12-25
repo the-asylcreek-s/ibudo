@@ -412,7 +412,9 @@ public struct FileTreePanelModel: Equatable, Sendable {
   ) {
     for entry in FileTreePolicy.visibleEntries(entries, filters: state.filters) {
       let childState = rowChildState(for: entry, state: state)
-      let row = FileTreePanelRow(entry: entry, depth: depth, childState: childState)
+      let row = FileTreePanelRow(
+        entry: entry, depth: depth, childState: childState,
+        isNoise: state.filters.noise.contains(entry.name))
       rows.append(row)
       guard
         row.isContainer,

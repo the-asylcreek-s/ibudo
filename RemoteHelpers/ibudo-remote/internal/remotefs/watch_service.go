@@ -23,7 +23,7 @@ const (
 	watchViewPaths = "paths"
 )
 
-// A watcher is what fs.watch follows: one root, the log of what changed in it, and the platform watch
+// A watcher is what fs.watch follows: one root less its noise names, the log of what changed in it, and the platform watch
 // that fills the log. Watchers share the Service's watch budget with the indexes' watches.
 type watchEntry struct {
 	epoch uint64
@@ -55,6 +55,8 @@ type watchRequest struct {
 	Root   string  `json:"root"`
 	After  *uint64 `json:"after"`
 	View   string  `json:"view"`
+	// Noise names what the watch leaves out. It comes with every poll: a changed list misses its watcher.
+	Noise []string `json:"noise"`
 }
 
 // treeWatchReply is fs.watch's answer for the tree view, in the shape of the server's files.watch.
@@ -92,8 +94,8 @@ func decodeWatchRequest(payload []byte) (watchRequest, bool) {
 }
 
 // watch answers fs.watch: the baseline cursor for after 0, else what changed after the cursor, waiting up to
-// changesWait for something. A cursor that is not the live watcher's (it was evicted, failed, or the helper
-// restarted) answers rescan with cursor 0, so the client refreshes everything and asks for a baseline.
+// changesWait for something. A cursor that is not the live watcher's (it was evicted, failed, the helper
+// restarted, or the noise names changed) answers rescan with cursor 0, so the client refreshes everything and asks for a baseline.
 func (s *Service) watch(ctx context.Context, request watchRequest) (any, string) {
 	if code := contextCode(ctx); code != "" {
 		return nil, code
@@ -110,11 +112,12 @@ func (s *Service) watch(ctx context.Context, request watchRequest) (any, string)
 	} else if !info.IsDir() {
 		return nil, "not_directory"
 	}
+	key := rootKey{path, NoiseKey(request.Noise)}
 	if *request.After == 0 {
 		if s.isHome(path) {
 			return watchAnswer(request.View, 0, false, false, false, nil), ""
 		}
-		entry, code := s.watcher(ctx, path)
+		entry, code := s.watcher(ctx, key, request.Noise)
 		if code != "" {
 			return nil, code
 		}
@@ -123,7 +126,8 @@ func (s *Service) watch(ctx context.Context, request watchRequest) (any, string)
 		}
 		return watchAnswer(request.View, watchCursor(entry.epoch, entry.log.position()), false, false, true, nil), ""
 	}
-	entry := s.beginWatchPoll(path)
+	epoch, position := splitWatchCursor(*request.After)
+	entry := s.beginWatchPoll(key, epoch)
 	if entry == nil {
 		return watchAnswer(request.View, 0, true, true, true, nil), ""
 	}
@@ -133,7 +137,6 @@ func (s *Service) watch(ctx context.Context, request watchRequest) (any, string)
 	default:
 		return watchAnswer(request.View, 0, true, true, true, nil), ""
 	}
-	epoch, position := splitWatchCursor(*request.After)
 	if entry.unwatched || epoch != entry.epoch {
 		return watchAnswer(request.View, 0, true, true, true, nil), ""
 	}
@@ -191,10 +194,10 @@ func watchAnswer(view string, after uint64, changed, rescan, watching bool, chan
 
 // watcher returns the root's live watcher, starting one if there is none, or nil when the root cannot be
 // watched. A start that fails leaves nothing behind.
-func (s *Service) watcher(ctx context.Context, path string) (*watchEntry, string) {
+func (s *Service) watcher(ctx context.Context, key rootKey, noise []string) (*watchEntry, string) {
 	s.mu.Lock()
 	s.expireWatchesLocked()
-	if entry := s.watches[path]; entry != nil {
+	if entry := s.watches[key]; entry != nil {
 		entry.lastUsed = s.now()
 		s.mu.Unlock()
 		select {
@@ -211,7 +214,7 @@ func (s *Service) watcher(ctx context.Context, path string) (*watchEntry, string
 		// A watcher with a poll in flight is in use: evicting it would send the poller a rescan, whose
 		// baseline would evict the next one, and so on.
 		idle := s.leastRecentIdleWatchLocked()
-		if idle == "" {
+		if idle == (rootKey{}) {
 			s.mu.Unlock()
 			return nil, ""
 		}
@@ -222,14 +225,14 @@ func (s *Service) watcher(ctx context.Context, path string) (*watchEntry, string
 		epoch: s.watchEpoch, log: newChangeLog(changeLogMaxEntries, changeLogMaxBytes),
 		ready: make(chan struct{}), gone: make(chan struct{}), lastUsed: s.now(),
 	}
-	s.watches[path] = entry
+	s.watches[key] = entry
 	start := s.startWatch
 	s.mu.Unlock()
 
 	var stop func()
 	err := errors.New("watching is not supported on this platform")
 	if start != nil {
-		stop, err = start(ctx, path, s.budget, entry.log)
+		stop, err = start(ctx, key.path, noise, s.budget, entry.log)
 	}
 	s.mu.Lock()
 	evicted := false
@@ -241,8 +244,8 @@ func (s *Service) watcher(ctx context.Context, path string) (*watchEntry, string
 	switch {
 	case err != nil || evicted:
 		entry.unwatched = true
-		if s.watches[path] == entry {
-			delete(s.watches, path)
+		if s.watches[key] == entry {
+			delete(s.watches, key)
 		}
 	default:
 		entry.stop = stop
@@ -259,13 +262,13 @@ func (s *Service) watcher(ctx context.Context, path string) (*watchEntry, string
 		}
 		return nil, ""
 	}
-	go s.superviseWatch(path, entry)
+	go s.superviseWatch(key, entry)
 	return entry, ""
 }
 
 // superviseWatch ends a watcher that failed or sat idle. Lazy expiry on the next request alone would leave
 // the watch, and its descriptors, running for a root nobody asks for.
-func (s *Service) superviseWatch(path string, entry *watchEntry) {
+func (s *Service) superviseWatch(key rootKey, entry *watchEntry) {
 	ticker := time.NewTicker(s.sweepEvery)
 	defer ticker.Stop()
 	for {
@@ -274,26 +277,34 @@ func (s *Service) superviseWatch(path string, entry *watchEntry) {
 			return
 		case <-entry.log.failed:
 			s.mu.Lock()
-			if s.watches[path] == entry {
-				s.removeWatchLocked(path)
+			if s.watches[key] == entry {
+				s.removeWatchLocked(key)
 			}
 			s.mu.Unlock()
 			return
 		case <-ticker.C:
 			s.mu.Lock()
-			if entry.polling == 0 && s.now().Sub(entry.lastUsed) > s.watchTTL && s.watches[path] == entry {
-				s.removeWatchLocked(path)
+			if entry.polling == 0 && s.now().Sub(entry.lastUsed) > s.watchTTL && s.watches[key] == entry {
+				s.removeWatchLocked(key)
 			}
 			s.mu.Unlock()
 		}
 	}
 }
 
-func (s *Service) beginWatchPoll(path string) *watchEntry {
+// beginWatchPoll returns the key's watcher with a poll counted, or nil. epoch is the client's cursor's: a
+// client whose noise names changed ends the watcher it used, so the next one finds the budget free. Any
+// other poll on that watcher rescans.
+func (s *Service) beginWatchPoll(key rootKey, epoch uint64) *watchEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireWatchesLocked()
-	entry := s.watches[path]
+	for other, entry := range s.watches {
+		if entry.epoch == epoch && other != key {
+			s.removeWatchLocked(other)
+		}
+	}
+	entry := s.watches[key]
 	if entry != nil {
 		entry.lastUsed = s.now()
 		entry.polling++
@@ -310,31 +321,32 @@ func (s *Service) endWatchPoll(entry *watchEntry) {
 
 func (s *Service) expireWatchesLocked() {
 	now := s.now()
-	for path, entry := range s.watches {
+	for key, entry := range s.watches {
 		if entry.polling == 0 && now.Sub(entry.lastUsed) > s.watchTTL {
-			s.removeWatchLocked(path)
+			s.removeWatchLocked(key)
 		}
 	}
 }
 
-// leastRecentIdleWatchLocked is the least recently used watcher no poll is waiting on, or "" if every one is polled.
-func (s *Service) leastRecentIdleWatchLocked() string {
-	oldest := ""
-	for path, entry := range s.watches {
+// leastRecentIdleWatchLocked is the least recently used watcher no poll is waiting on, or the zero key if
+// every one is polled.
+func (s *Service) leastRecentIdleWatchLocked() rootKey {
+	oldest := rootKey{}
+	for key, entry := range s.watches {
 		if entry.polling > 0 {
 			continue
 		}
-		if oldest == "" || entry.lastUsed.Before(s.watches[oldest].lastUsed) {
-			oldest = path
+		if oldest == (rootKey{}) || entry.lastUsed.Before(s.watches[oldest].lastUsed) {
+			oldest = key
 		}
 	}
 	return oldest
 }
 
 // removeWatchLocked forgets the watcher and stops its watch, which gives the budget back.
-func (s *Service) removeWatchLocked(path string) {
-	entry := s.watches[path]
-	delete(s.watches, path)
+func (s *Service) removeWatchLocked(key rootKey) {
+	entry := s.watches[key]
+	delete(s.watches, key)
 	if entry != nil {
 		entry.closeLocked()
 	}

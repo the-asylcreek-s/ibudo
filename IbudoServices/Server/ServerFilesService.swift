@@ -142,7 +142,7 @@ public actor ServerFilesService {
       let root: String
       let path: String
       let showHidden: Bool
-      let showNoise: Bool
+      let noise: [String]
     }
     struct Entry: Decodable, Sendable {
       let name: String
@@ -165,7 +165,8 @@ public actor ServerFilesService {
       method: "files.list",
       payload: Payload(
         root: root, path: path,
-        showHidden: filters.showHiddenDotfiles, showNoise: filters.showStaticNoise
+        showHidden: filters.showHiddenDotfiles,
+        noise: filters.showStaticNoise ? [] : filters.noise
       ),
       identity: owner, returning: Listing.self
     ).value

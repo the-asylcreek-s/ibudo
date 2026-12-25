@@ -332,6 +332,14 @@ final class FileTreeRuntimeModel {
     return true
   }
 
+  /// The loaded listings were filtered with the old names, so expanded folders are read again.
+  func noiseNamesDidChange(_ noise: [String]) {
+    state.filters.noise = noise
+    invalidateLoadedChildDirectoryStates()
+    cacheCurrentPresentation()
+    Task { await revalidateRootAndExpandedDirectories() }
+  }
+
   @discardableResult
   func apply(_ result: LocalFileTreeListResult, forFileWatch: Bool = false) -> Bool {
     guard let identity = result.identity, accepts(identity) else {
@@ -392,7 +400,10 @@ final class FileTreeRuntimeModel {
     state.directoryState = state.directoryStates[rootContext.rootPath] ?? .idle
     state.expandedEntryIDs = reconciliation.expandedEntryIDs
     state.selectedEntryID = reconciliation.selectedEntryID
-    state.filters = reconciliation.filters
+    // The names follow the config, not the snapshot.
+    var filters = reconciliation.filters
+    filters.noise = state.filters.noise
+    state.filters = filters
     state.refreshFailures = reconciliation.refreshFailures
   }
 

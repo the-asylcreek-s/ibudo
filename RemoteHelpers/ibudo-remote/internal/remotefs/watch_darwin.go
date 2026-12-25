@@ -58,7 +58,7 @@ func (n *fseventsNotifier) follow(position uint64) {
 		}
 		position = head
 		if len(events) > 0 {
-			changes, rebuild := MapFSEvents(events, n.diskRoot, nil)
+			changes, rebuild := MapFSEvents(events, n.diskRoot, nil, n.out.noise)
 			if rebuild {
 				n.out.requestRebuild()
 			}

@@ -600,16 +600,20 @@ func (s *server) sshFilesChannel(ctx context.Context, connectionID, generation, 
 // client sends fields, never helper JSON; the reply is the helper's reply.
 func (h *hostServices) executeSSHFilesIndex(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	var request struct {
-		ConnectionID    string  `json:"connectionID"`
-		Generation      string  `json:"generation"`
-		SessionID       string  `json:"sessionID"`
-		Root            string  `json:"root"`
-		Token           string  `json:"token,omitempty"`
-		Page            *int    `json:"page,omitempty"`
-		IndexGeneration string  `json:"indexGeneration,omitempty"`
-		Cursor          *uint64 `json:"cursor,omitempty"`
+		ConnectionID    string   `json:"connectionID"`
+		Generation      string   `json:"generation"`
+		SessionID       string   `json:"sessionID"`
+		Root            string   `json:"root"`
+		Token           string   `json:"token,omitempty"`
+		Page            *int     `json:"page,omitempty"`
+		IndexGeneration string   `json:"indexGeneration,omitempty"`
+		Cursor          *uint64  `json:"cursor,omitempty"`
+		Noise           []string `json:"noise,omitempty"`
 	}
 	if hostapi.Decode(payload, &request) != nil || request.SessionID == "" || request.Root == "" {
+		return nil, "invalid_request"
+	}
+	if request.Noise != nil && method != "ssh.files.index.open" {
 		return nil, "invalid_request"
 	}
 	var helperRequest map[string]any
@@ -618,7 +622,7 @@ func (h *hostServices) executeSSHFilesIndex(ctx context.Context, method string, 
 		if request.Token != "" || request.Page != nil || request.IndexGeneration != "" || request.Cursor != nil {
 			return nil, "invalid_request"
 		}
-		helperRequest = map[string]any{"method": "fs.index.open", "root": request.Root}
+		helperRequest = map[string]any{"method": "fs.index.open", "root": request.Root, "noise": request.Noise}
 	case "ssh.files.index.page":
 		if request.Token == "" || request.Page == nil || request.IndexGeneration != "" || request.Cursor != nil {
 			return nil, "invalid_request"
@@ -690,12 +694,13 @@ func sshFilesReply(frame sshclient.Frame) (any, string) {
 // and the reply is the helper's.
 func (h *hostServices) executeSSHFilesWatch(ctx context.Context, payload json.RawMessage) (any, string) {
 	var request struct {
-		ConnectionID string  `json:"connectionID"`
-		Generation   string  `json:"generation"`
-		SessionID    string  `json:"sessionID"`
-		Root         string  `json:"root"`
-		After        *uint64 `json:"after"`
-		View         string  `json:"view"`
+		ConnectionID string   `json:"connectionID"`
+		Generation   string   `json:"generation"`
+		SessionID    string   `json:"sessionID"`
+		Root         string   `json:"root"`
+		After        *uint64  `json:"after"`
+		View         string   `json:"view"`
+		Noise        []string `json:"noise"`
 	}
 	if hostapi.Decode(payload, &request) != nil || request.SessionID == "" || request.Root == "" || request.After == nil {
 		return nil, "invalid_request"
@@ -707,7 +712,7 @@ func (h *hostServices) executeSSHFilesWatch(ctx context.Context, payload json.Ra
 	default:
 		return nil, "invalid_request"
 	}
-	encoded, _ := json.Marshal(map[string]any{"method": "fs.watch", "root": request.Root, "after": *request.After, "view": request.View})
+	encoded, _ := json.Marshal(map[string]any{"method": "fs.watch", "root": request.Root, "after": *request.After, "view": request.View, "noise": request.Noise})
 	frame, code := h.sshFilesChannel(ctx, request.ConnectionID, request.Generation, request.SessionID, encoded)
 	if code != "" {
 		return nil, code
@@ -717,9 +722,9 @@ func (h *hostServices) executeSSHFilesWatch(ctx context.Context, payload json.Ra
 
 // sshGitRemoteWatch is what a connection's git service asks of its helper: the changes under a root
 // (fs.watch's paths view), through the same connection and session checks as every filesystem request.
-func (s *server) sshGitRemoteWatch(connectionID, generation, sessionID string) func(context.Context, string, uint64) (git.RemoteChanges, string) {
-	return func(ctx context.Context, root string, after uint64) (git.RemoteChanges, string) {
-		encoded, _ := json.Marshal(map[string]any{"method": "fs.watch", "root": root, "after": after, "view": "paths"})
+func (s *server) sshGitRemoteWatch(connectionID, generation, sessionID string) func(context.Context, string, uint64, []string) (git.RemoteChanges, string) {
+	return func(ctx context.Context, root string, after uint64, noise []string) (git.RemoteChanges, string) {
+		encoded, _ := json.Marshal(map[string]any{"method": "fs.watch", "root": root, "after": after, "view": "paths", "noise": noise})
 		frame, code := s.sshFilesChannel(ctx, connectionID, generation, sessionID, encoded)
 		if code != "" {
 			return git.RemoteChanges{}, code

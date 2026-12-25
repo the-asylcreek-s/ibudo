@@ -498,6 +498,58 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(rootPaths, [directory.path, directory.path, directory.path])
   }
 
+  func testReloadedNoiseNamesRelistTheShownTreeAndAHiddenTabsTree() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let configRoot = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.removeItem(at: configRoot)
+    }
+    for name in ["kept.txt", "node_modules", "secret"] {
+      try name.write(
+        to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    let configuration = try ConfigurationBootstrapper(
+      pathResolver: .testing(configRootURL: configRoot)
+    ).bootstrap()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: configuration,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: directory.path
+    )
+    func names(_ tabID: WorkspaceTabID) -> [String]? {
+      loadedEntryNames(
+        in: runtime.fileTreeRuntimeStore.model(for: tabID)?.state.directoryState)
+    }
+    func wait(for expected: [String]) async throws {
+      for _ in 0..<600 where names("tab-1") != expected || names("tab-2") != expected {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      XCTAssertEqual(names("tab-1"), expected)
+      XCTAssertEqual(names("tab-2"), expected)
+    }
+    _ = runtime.workspaceTabStore.showSidebarMode(PanelModeID.files, for: "tab-1")
+    await runtime.reconcileFileTreeRuntimes()
+    guard case .created("tab-2") = runtime.workspaceTabStore.createTab() else {
+      return XCTFail("Expected tab-2 creation")
+    }
+    _ = runtime.workspaceTabStore.showSidebarMode(PanelModeID.files, for: "tab-2")
+    await runtime.reconcileFileTreeRuntimes()
+    try await wait(for: ["kept.txt", "secret"])
+
+    try "[files]\nnoise = [\"secret\"]\n".write(
+      to: configuration.paths.configURL, atomically: true, encoding: .utf8)
+    let owner = try XCTUnwrap(runtime.settingsConfiguration)
+    let reloaded = await owner.reloadFiles()
+    XCTAssertTrue(reloaded)
+
+    try await wait(for: ["kept.txt", "node_modules"])
+  }
+
   func testNewTabTreesStartWithTheConfiguredFiltersAndKeepToggledOnes() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

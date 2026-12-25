@@ -56,6 +56,7 @@ final class ServerSSHGitTransportTests: XCTestCase {
     XCTAssertEqual(watches.first?.repository, "repository")
     XCTAssertEqual(watches.first?.after, [])
     XCTAssertEqual(watches[1].after, [1])
+    XCTAssertEqual(watches.prefix(2).map(\.noise), [["read-1"], ["read-2"]])
     // The long poll must fit the transport's deadline and outlast the helper's 20 s wait.
     for watch in watches {
       XCTAssertLessThanOrEqual(watch.timeout, UnixServerServiceTransport.maxTimeout)
@@ -611,6 +612,7 @@ final class ServerSSHGitTransportTests: XCTestCase {
 
   private struct Fixture {
     let wire = ManagedGitWire()
+    let noise = NoiseNames()
     let transport: ServerSSHGitTransport
     let receipt: GitRemoteExecutionReceipt
     /// Legacy cases check the connection before every command; pass a window to test caching.
@@ -630,7 +632,7 @@ final class ServerSSHGitTransportTests: XCTestCase {
       transport = ServerSSHGitTransport(
         service: ServerSSHService(client: ServerServiceClient(transport: wire)),
         connection: .init(resource: resource, sessionID: "session"), receipt: receipt,
-        validationFreshness: freshness)
+        validationFreshness: freshness, watchNoise: { [noise] in await noise.next() })
     }
     func discover() async throws -> GitRemoteRepositoryBinding {
       var request = GitRemoteRequest(method: .discover)
@@ -651,6 +653,15 @@ final class ServerSSHGitTransportTests: XCTestCase {
   }
 }
 
+/// A list that differs every time it is read.
+private actor NoiseNames {
+  private var reads = 0
+  func next() -> [String] {
+    reads += 1
+    return ["read-\(reads)"]
+  }
+}
+
 private actor ManagedGitWire: ServerServiceTransport {
   enum Mode {
     case normal, lostReply, unknown, newEpoch, newHelper, connectionTimeout, connectionDisconnected
@@ -668,7 +679,9 @@ private actor ManagedGitWire: ServerServiceTransport {
     var chunks: [Int] = []
     var leases: [String] = []
     var maxEnvelope = 0
-    var watches: [(root: String, repository: String, after: [UInt64], timeout: TimeInterval)] = []
+    var watches:
+      [(root: String, repository: String, after: [UInt64], timeout: TimeInterval, noise: [String]?)] =
+        []
   }
   private var mode = Mode.normal
   private var count = Counts()
@@ -820,7 +833,7 @@ private actor ManagedGitWire: ServerServiceTransport {
         count.watches.append(
           (
             operation["root"] as! String, operation["repository"] as! String,
-            operation["after"] as! [UInt64], timeout
+            operation["after"] as! [UInt64], timeout, operation["noise"] as? [String]
           ))
         if mode == .ownerWithoutWatch { failure = ["code": "unsupported_method", "message": "no"] }
         result = [

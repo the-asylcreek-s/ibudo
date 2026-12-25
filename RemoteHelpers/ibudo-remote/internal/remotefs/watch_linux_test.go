@@ -331,7 +331,7 @@ func TestTreeWatchOverTheBudgetFailsTheStartAndGivesTheWatchesBack(t *testing.T)
 		}
 	}
 	budget := &watchBudget{max: 3}
-	if _, err := platformTreeWatch(context.Background(), root, budget, newChangeLog(10, 1024)); !errors.Is(err, errWatchLimit) {
+	if _, err := platformTreeWatch(context.Background(), root, testNoise, budget, newChangeLog(10, 1024)); !errors.Is(err, errWatchLimit) {
 		t.Fatalf("a tree of five directories against a budget of three: %v", err)
 	}
 	if budget.inUse() != 0 {
@@ -344,7 +344,7 @@ func TestTreeWatchFailsTheLogWhenNewDirectoriesExceedTheBudget(t *testing.T) {
 	root := t.TempDir()
 	budget := &watchBudget{max: 3}
 	log := newChangeLog(100, 4096)
-	stop, err := platformTreeWatch(context.Background(), root, budget, log)
+	stop, err := platformTreeWatch(context.Background(), root, testNoise, budget, log)
 	if err != nil {
 		t.Skipf("inotify is not available here: %v", err)
 	}

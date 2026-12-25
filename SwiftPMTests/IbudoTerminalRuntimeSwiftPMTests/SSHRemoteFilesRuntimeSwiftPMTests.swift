@@ -55,7 +55,7 @@ import Testing
       .init(generation: "g", cursor: 1, token: "", pages: 0, total: 0))
     fixture.registry.bindManagedSSHIndexRequest { actual, session, request in
       #expect(actual == resource && session == "session")
-      #expect(request == .open(root: "/project"))
+      #expect(request == .open(root: "/project", noise: []))
       await MainActor.run {
         if change == "session" {
           fixture.registry.sshRemoteCapabilityGenerations[pane]?.markEnded()
@@ -69,11 +69,11 @@ import Testing
     if change == "stable" {
       #expect(
         try await fixture.registry.readRemoteIndex(
-          target: fixture.target, request: .open(root: "/project")) == opened)
+          target: fixture.target, request: .open(root: "/project", noise: [])) == opened)
     } else {
       await #expect(throws: SSHRemoteFilesError.staleContext) {
         try await fixture.registry.readRemoteIndex(
-          target: fixture.target, request: .open(root: "/project"))
+          target: fixture.target, request: .open(root: "/project", noise: []))
       }
     }
   }
@@ -83,7 +83,7 @@ import Testing
     let fixture = try Fixture()
     await #expect(throws: SSHRemoteFilesError.unavailable) {
       try await fixture.registry.readRemoteIndex(
-        target: fixture.target, request: .open(root: "/project"))
+        target: fixture.target, request: .open(root: "/project", noise: []))
     }
   }
 

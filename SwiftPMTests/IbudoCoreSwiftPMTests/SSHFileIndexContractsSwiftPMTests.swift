@@ -46,12 +46,12 @@ struct SSHFileIndexContractsSwiftPMTests {
 
   @Test
   func everyRequestNamesItsRoot() {
-    #expect(SSHFileIndexRequest.open(root: "/a").root == "/a")
+    #expect(SSHFileIndexRequest.open(root: "/a", noise: []).root == "/a")
     #expect(SSHFileIndexRequest.page(root: "/b", token: "t", page: 0).root == "/b")
     #expect(SSHFileIndexRequest.refresh(root: "/c", indexGeneration: "g", cursor: 1).root == "/c")
     #expect(SSHFileIndexRequest.changes(root: "/d", indexGeneration: "g", cursor: 1).root == "/d")
-    #expect(SSHFileIndexRequest.watch(root: "/e", after: 1).root == "/e")
-    #expect(SSHFileIndexRequest.watchPaths(root: "/f", after: 1).root == "/f")
+    #expect(SSHFileIndexRequest.watch(root: "/e", after: 1, noise: []).root == "/e")
+    #expect(SSHFileIndexRequest.watchPaths(root: "/f", after: 1, noise: []).root == "/f")
   }
 
   @Test

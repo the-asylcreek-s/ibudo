@@ -6,19 +6,20 @@ import Foundation
 /// open reply's `watching`). A folder the helper cannot watch is refreshed when the client wants it
 /// current. `watch` is the Files tree's long poll of a folder, which the helper answers when something under it
 /// changed (or after about 20 s with nothing). `watchPaths` is the same poll answered with the changed paths
-/// below the folder, for a preview that follows one file in it.
+/// below the folder, for a preview that follows one file in it. `noise` names what the snapshot and the
+/// watch leave out.
 public enum SSHFileIndexRequest: Sendable, Equatable {
-  case open(root: String)
+  case open(root: String, noise: [String])
   case page(root: String, token: String, page: Int)
   case refresh(root: String, indexGeneration: String, cursor: UInt64)
   case changes(root: String, indexGeneration: String, cursor: UInt64)
-  case watch(root: String, after: UInt64)
-  case watchPaths(root: String, after: UInt64)
+  case watch(root: String, after: UInt64, noise: [String])
+  case watchPaths(root: String, after: UInt64, noise: [String])
 
   public var root: String {
     switch self {
-    case .open(let root), .page(let root, _, _), .refresh(let root, _, _), .changes(let root, _, _),
-      .watch(let root, _), .watchPaths(let root, _):
+    case .open(let root, _), .page(let root, _, _), .refresh(let root, _, _),
+      .changes(let root, _, _), .watch(let root, _, _), .watchPaths(let root, _, _):
       root
     }
   }

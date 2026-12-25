@@ -93,6 +93,20 @@ struct FileTreePolicySwiftPMTests {
   }
 
   @Test
+  func theFiltersNamesDecideWhatIsNoise() throws {
+    let entries = try ["node_modules", "Pods"].map {
+      try FileTreeEntry(
+        rootPath: "/tmp/project", absolutePath: "/tmp/project/\($0)", kind: .directory)
+    }
+    func visible(_ noise: [String]) -> [String] {
+      FileTreePolicy.visibleEntries(entries, filters: FileTreeFilters(noise: noise)).map(\.name)
+    }
+
+    #expect(visible(["Pods"]) == ["node_modules"])
+    #expect(visible([]) == ["node_modules", "Pods"])
+  }
+
+  @Test
   func sortedEntriesPlaceDirectoriesFirstThenUseStandardNameOrder() throws {
     let entries = try [
       FileTreeEntry(rootPath: "/tmp/project", absolutePath: "/tmp/project/file-10.txt", kind: .file),

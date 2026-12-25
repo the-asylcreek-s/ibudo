@@ -75,7 +75,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let index = await inputs.fileSearchIndexer(
       LocalFileSearchIndexRequest(
         workspaceID: workspaceID, workspaceTabID: tabID, rootPath: cwd,
-        sourcePaneContentID: pane,
+        sourcePaneContentID: pane, noise: inputs.fileSearchRuntimeStore.noiseNames(),
         budget: FileSearchScannerBudget(maxRecordCount: 5_000, maxElapsedMilliseconds: 750)
       ))
     if index.records.isEmpty, index.status.isSearchFailure {

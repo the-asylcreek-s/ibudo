@@ -15,6 +15,6 @@ func platformNotifier(string, *watchBudget, *batcher) (notifier, error) {
 }
 
 // Nor is a root followed by fs.watch: it answers watching:false.
-func platformTreeWatch(context.Context, string, *watchBudget, *changeLog) (func(), error) {
+func platformTreeWatch(context.Context, string, []string, *watchBudget, *changeLog) (func(), error) {
 	return nil, errors.New("watching is not supported on this platform")
 }

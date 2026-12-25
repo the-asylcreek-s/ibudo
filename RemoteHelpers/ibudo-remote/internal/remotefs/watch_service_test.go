@@ -23,7 +23,7 @@ type fakeTreeWatch struct {
 	err   error
 }
 
-func (f *fakeTreeWatch) start(_ context.Context, root string, _ *watchBudget, log *changeLog) (func(), error) {
+func (f *fakeTreeWatch) start(_ context.Context, root string, _ []string, _ *watchBudget, log *changeLog) (func(), error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -325,7 +325,7 @@ func TestWatchPollInFlightKeepsTheWatcherPastTheTTL(t *testing.T) {
 	eventually(t, "the poll to be waiting", func() bool {
 		f.service.mu.Lock()
 		defer f.service.mu.Unlock()
-		return f.service.watches[root].polling == 1
+		return f.service.watches[rootKey{root, NoiseKey(nil)}].polling == 1
 	})
 	f.advance(2 * watchIdleTTL)
 	// Each watcher sweeps on its own ticker: the idle one's stop shows the clock moved, and the
@@ -536,5 +536,40 @@ func TestWatchSaysNotWatchingForTheHomeFolder(t *testing.T) {
 	}
 	if reply := f.tree(f.root(), 0); !reply.Watching {
 		t.Fatalf("another root is: %+v", reply)
+	}
+}
+
+func TestWatchOfAChangedNoiseListAnswersRescan(t *testing.T) {
+	t.Parallel()
+	f := newFSWatchFixture(t)
+	root := f.root()
+	watch := func(after uint64, noise ...string) (reply treeWatchReply) {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]any{"method": "fs.watch", "root": root, "after": after, "view": watchViewTree, "noise": noise})
+		data, code := f.service.Execute(context.Background(), payload)
+		if code != "" || json.Unmarshal(data, &reply) != nil {
+			t.Fatalf("watch: %s %s", code, data)
+		}
+		return reply
+	}
+	baseline := watch(0, "a", "b")
+	if same := watch(baseline.After, "b", "a", "b"); same.Rescan || same.After != baseline.After {
+		t.Fatalf("the same names: %+v", same)
+	}
+	// Another view still waiting on the old watcher must not keep it: together with the new list's it
+	// could exceed the watch budget.
+	f.service.changesWait = 30 * time.Second
+	waiting := make(chan treeWatchReply, 1)
+	go func() { waiting <- watch(baseline.After, "a", "b") }()
+	eventually(t, "the poll to wait", func() bool {
+		f.service.mu.Lock()
+		defer f.service.mu.Unlock()
+		return f.service.watches[rootKey{root, NoiseKey([]string{"a", "b"})}].polling == 1
+	})
+	if changed := watch(baseline.After, "a"); !changed.Rescan || changed.After != 0 {
+		t.Fatalf("another list: %+v", changed)
+	}
+	if other := <-waiting; !other.Rescan || f.fake.stopped() != 1 {
+		t.Fatalf("the old watcher goes on: %+v, %d stopped", other, f.fake.stopped())
 	}
 }

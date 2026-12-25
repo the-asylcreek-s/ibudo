@@ -87,6 +87,43 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(paths, ["rebuilt.swift"])
   }
 
+  func testNoiseNameChangeNeverShowsTheOldIndexAsCurrentAndRetriesAFailedRescan() async throws {
+    let harness = FileSearchRuntimeHarness()
+    harness.rebuiltBasename = { $0.joined() + ".swift" }
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.rebuildFeed = FileSearchIndexFeedToken(generation: "g", cursor: 1)
+    harness.feedChanges = { _, _ in
+      try await Task.sleep(for: .seconds(60))
+      throw CancellationError()
+    }
+    let store = harness.store()
+    defer { store.stop() }
+    var noise = ["before"]
+    store.noiseNames = { noise }
+    await store.reconcileSelectedTab(
+      context: actionContext(), fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+    store.requestIndex(tabID: "tab-1", paletteSessionID: 1)
+    await harness.waitForScanCount(1)
+    await harness.settle(store)
+
+    let ready = harness.rebuildStatus
+    harness.rebuildStatus = .failed(.failedIndexing, nil)
+    noise = ["after"]
+    store.noiseNamesDidChange()
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .queued)
+    await harness.waitForScanCount(2)
+    await harness.settle(store)
+    XCTAssertEqual(
+      store.currentRootSnapshot(for: "tab-1")?.status, .failed(.failedIndexing, nil))
+    harness.rebuildStatus = ready
+    store.requestIndex(tabID: "tab-1", paletteSessionID: 2)
+    await harness.settle(store)
+
+    let paths = await store.recordsForTesting("tab-1").map(\.relativePath)
+    XCTAssertEqual(paths, ["after.swift"])
+  }
+
   /// The palette ranks in the mirror and refreshes on its revision; only a showing Files panel
   /// needs its own query run again.
   func testFeedDeltasRunThePanelQueryOnlyWhileThePanelShows() async throws {

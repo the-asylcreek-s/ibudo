@@ -308,7 +308,7 @@ extension FileTreePanelViewTests {
     XCTAssertEqual(state.selectedEntryID, treeFile.id)
   }
 
-  func testSearchQueryHonorsCurrentTreeFilterFlags() throws {
+  func testSearchQueryHonorsCurrentTreeHiddenFlag() throws {
     let state = FileTreePanelViewState(searchQuery: "read")
     let model = FileTreePanelModel(
       state: try panelState(
@@ -319,7 +319,7 @@ extension FileTreePanelViewTests {
 
     XCTAssertEqual(
       state.searchQueryRequest(model: model),
-      FileSearchQuery(rawText: "read", includeHidden: false, includeStaticNoise: true)
+      FileSearchQuery(rawText: "read", includeHidden: false)
     )
 
     let hiddenModel = FileTreePanelModel(
@@ -331,7 +331,7 @@ extension FileTreePanelViewTests {
 
     XCTAssertEqual(
       state.searchQueryRequest(model: hiddenModel),
-      FileSearchQuery(rawText: "read", includeHidden: true, includeStaticNoise: false)
+      FileSearchQuery(rawText: "read", includeHidden: true)
     )
   }
 
@@ -598,7 +598,7 @@ extension FileTreePanelViewTests {
       searchSnapshot: try searchSnapshot(
         rootPath: "/repo",
         status: .ready(.init(indexedCount: 1)),
-        query: FileSearchQuery(rawText: "read", includeHidden: false, includeStaticNoise: false),
+        query: FileSearchQuery(rawText: "read", includeHidden: false),
         results: [oldResult]
       )
     )

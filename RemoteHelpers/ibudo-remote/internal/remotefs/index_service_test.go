@@ -50,7 +50,7 @@ func (f *serviceFixture) call(request map[string]any) ([]byte, string) {
 
 func (f *serviceFixture) open(root string) indexOpened {
 	f.t.Helper()
-	data, code := f.call(map[string]any{"method": "fs.index.open", "root": root})
+	data, code := f.call(map[string]any{"method": "fs.index.open", "root": root, "noise": testNoise})
 	if code != "" {
 		f.t.Fatalf("open %s: %s", root, code)
 	}
@@ -282,6 +282,7 @@ func TestServiceDecodesStrictly(t *testing.T) {
 		"refresh no generation": {"method": "fs.index.refresh", "root": root, "cursor": 0},
 		"refresh no cursor":     {"method": "fs.index.refresh", "root": root, "generation": opened.Generation},
 		"relative root":         {"method": "fs.index.open", "root": "relative"},
+		"refresh with noise":    {"method": "fs.index.refresh", "root": root, "generation": opened.Generation, "cursor": 0, "noise": []string{}},
 	}
 	for name, request := range cases {
 		if _, code := f.call(request); code != "invalid_path" {

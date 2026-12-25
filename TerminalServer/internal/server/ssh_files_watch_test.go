@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/git"
 )
 
 type filesWatchReply struct {
@@ -130,14 +132,23 @@ func TestSSHGitRemoteWatchReportsPathsThroughTheHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, directory := range []string{".git", "skip"} {
+		if err := os.MkdirAll(filepath.Join(root, directory), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	watch := h.owner.sshGitRemoteWatch(linkSSHConnectionID, linkSSHGeneration, "session-1")
+	remote := h.owner.sshGitRemoteWatch(linkSSHConnectionID, linkSSHGeneration, "session-1")
+	watch := func(ctx context.Context, root string, after uint64) (git.RemoteChanges, string) {
+		return remote(ctx, root, after, []string{"skip"})
+	}
 
 	baseline, code := watch(context.Background(), root, 0)
 	if code != "" || !baseline.Watching || baseline.After == 0 {
 		t.Fatalf("baseline %+v %q", baseline, code)
+	}
+	// Written first, so it has been reported or left out by the time the HEAD write arrives.
+	if err := os.WriteFile(filepath.Join(root, "skip", "out"), nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -148,6 +159,9 @@ func TestSSHGitRemoteWatchReportsPathsThroughTheHelper(t *testing.T) {
 		if code != "" {
 			t.Fatalf("watch: %q", code)
 		}
+		if slices.Contains(changes.Paths, "skip/out") {
+			t.Fatalf("a noise folder was followed: %v", changes.Paths)
+		}
 		cursor = changes.After
 		found = slices.Contains(changes.Paths, ".git/HEAD")
 	}
@@ -156,7 +170,7 @@ func TestSSHGitRemoteWatchReportsPathsThroughTheHelper(t *testing.T) {
 	}
 
 	stale := h.owner.sshGitRemoteWatch(linkSSHConnectionID, "B0000000-0000-4000-8000-000000000002", "session-1")
-	if _, code := stale(context.Background(), root, 0); code != "stale_generation" {
+	if _, code := stale(context.Background(), root, 0, nil); code != "stale_generation" {
 		t.Errorf("another generation: %q", code)
 	}
 }
@@ -170,7 +184,10 @@ func TestSSHGitRemoteWatchReportsAPollTheCallerEndedAsCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	watch := h.owner.sshGitRemoteWatch(linkSSHConnectionID, linkSSHGeneration, "session-1")
+	remote := h.owner.sshGitRemoteWatch(linkSSHConnectionID, linkSSHGeneration, "session-1")
+	watch := func(ctx context.Context, root string, after uint64) (git.RemoteChanges, string) {
+		return remote(ctx, root, after, nil)
+	}
 	baseline, code := watch(context.Background(), root, 0)
 	if code != "" || baseline.After == 0 {
 		t.Fatalf("baseline %+v %q", baseline, code)

@@ -269,13 +269,18 @@ enum FilesRuntimeComposition {
 }
 
 extension IbudoRuntime {
-  /// Previews and trees start from the `files.*` settings current when they are made.
+  /// This Mac's `files.*` settings as they are now.
+  var filesSettings: IbudoConfig.Files {
+    (settingsConfiguration?.current ?? configuration)?.config.files ?? IbudoConfig.Files()
+  }
+
+  /// Previews, trees and scans read the settings current when they are made.
   func bindFilesSettings() {
     let settings: @MainActor () -> IbudoConfig.Files = { [weak self] in
-      (self?.settingsConfiguration?.current ?? self?.configuration)?.config.files
-        ?? IbudoConfig.Files()
+      self?.filesSettings ?? IbudoConfig.Files()
     }
     filePreviewRuntimeStore.filesSettings = settings
     fileTreeRuntimeStore.filesSettings = settings
+    fileSearchRuntimeStore.noiseNames = { settings().noise }
   }
 }

@@ -43,7 +43,7 @@ func TestSSHFilesIndexOpensPagesAndRefreshesThroughTheHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"a.txt", "src/b.go"} {
+	for _, name := range []string{"a.txt", "src/b.go", "skip/c"} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ func TestSSHFilesIndexOpensPagesAndRefreshesThroughTheHelper(t *testing.T) {
 		}
 	}
 
-	opened := sshIndexCall(t, h, "ssh.files.index.open", map[string]any{"root": root})
+	opened := sshIndexCall(t, h, "ssh.files.index.open", map[string]any{"root": root, "noise": []string{"skip"}})
 	if opened.Error != nil {
 		t.Fatalf("open: %+v", opened.Error)
 	}
@@ -164,6 +164,7 @@ func TestSSHFilesIndexChecksTheConnectionBeforeTheHelper(t *testing.T) {
 		"page with a cursor":       {"ssh.files.index.page", map[string]any{"root": root, "token": "1", "page": 0, "cursor": 1}},
 		"refresh without a cursor": {"ssh.files.index.refresh", map[string]any{"root": root, "indexGeneration": "g"}},
 		"refresh with a token":     {"ssh.files.index.refresh", map[string]any{"root": root, "indexGeneration": "g", "cursor": 0, "token": "1"}},
+		"page with noise":          {"ssh.files.index.page", map[string]any{"root": root, "token": "1", "page": 0, "noise": []string{}}},
 		"an extra field":           {"ssh.files.index.open", map[string]any{"root": root, "path": root}},
 	} {
 		if got := sshIndexCode(sshIndexCall(t, h, tc.method, tc.fields)); got != "invalid_request" {

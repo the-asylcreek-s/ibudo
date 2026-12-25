@@ -270,14 +270,20 @@ actor FilesOwnerFixture: ServerServiceTransport {
     switch method {
     case "files.list":
       let path = try XCTUnwrap(payload["path"] as? String)
+      let noise = Set(try XCTUnwrap(payload["noise"] as? [String]))
       let entries: [[String: Any]] = files.sorted { $0.key < $1.key }.compactMap { file, body in
-        guard (file as NSString).deletingLastPathComponent == path else { return nil }
+        guard (file as NSString).deletingLastPathComponent == path,
+          !noise.contains((file as NSString).lastPathComponent)
+        else { return nil }
         return [
           "name": (file as NSString).lastPathComponent, "kind": "file", "size": body.utf8.count,
         ]
       }
       let folders: [[String: Any]] = directories.sorted()
-        .filter { ($0 as NSString).deletingLastPathComponent == path }
+        .filter {
+          ($0 as NSString).deletingLastPathComponent == path
+            && !noise.contains(($0 as NSString).lastPathComponent)
+        }
         .map { ["name": ($0 as NSString).lastPathComponent, "kind": "directory", "size": 0] }
       result = ["entries": folders + entries, "limited": false, "token": "", "pages": 0]
     case "files.index.open":
@@ -287,8 +293,10 @@ actor FilesOwnerFixture: ServerServiceTransport {
       }
       indexRoot = root
       indexChangeQueue.removeAll()
+      let noise = Set(try XCTUnwrap(payload["noise"] as? [String]))
       searchPage = files.sorted { $0.key < $1.key }.compactMap { file, body in
-        guard file.hasPrefix(root + "/") else { return nil }
+        guard file.hasPrefix(root + "/"), noise.isDisjoint(with: (file as NSString).pathComponents)
+        else { return nil }
         return indexRecord(file, body: body)
       }
       result = [

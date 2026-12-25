@@ -69,6 +69,62 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.diagnostics.isEmpty)
   }
 
+  @Test(arguments: [
+    (#"["node_modules", "vendor"]"#, ["node_modules", "vendor"]),
+    ("[]", []),
+    ("[\n\n  \"a\", # why ]\n  # \"skipped\"\n  \"b\",\n\n] # after", ["a", "b"]),
+    ("[\r\n  \"a\"\r\n]", ["a"]),
+    (##"["#", "]", ",", "=", "[", "a\"b"]"##, ["#", "]", ",", "=", "[", "a\"b"]),
+    (#"["b", "a", "b", "B", " a ", "*.o"]"#, ["b", "a", "B", " a ", "*.o"]),
+  ])
+  func readsNoiseNames(value: String, expected: [String]) {
+    let result = IbudoConfigLoader().loadConfig(
+      source: "[files]\nnoise = \(value)\nshow_noise = true\n",
+      sourceURL: URL(fileURLWithPath: "/unused/config.toml"))
+
+    #expect(result.state == .loaded)
+    #expect(result.config.files.noise == expected)
+    #expect(result.config.files.showNoise)
+  }
+
+  @Test(arguments: [
+    (#"["a", ""]"#, "files.noise cannot contain an empty name"),
+    (#"["a/b"]"#, "files.noise takes names, not paths with /"),
+    (#""vendor""#, "Invalid value for files.noise"),
+    ("[1]", "Invalid TOML config"),
+    (#"[["a"]]"#, "Invalid TOML config"),
+    (#"["a" "b"]"#, "Invalid TOML config"),
+    ("[,]", "Invalid TOML config"),
+    (#"["a"] "b""#, "Invalid TOML config"),
+    ("[\n\"a\",", "Invalid TOML config"),
+    ("[\"a\n\"]", "Invalid TOML config"),
+  ])
+  func rejectsBadNoiseValues(value: String, summary: String) {
+    let result = IbudoConfigLoader().loadConfig(
+      source: "files.noise = \(value)", sourceURL: URL(fileURLWithPath: "/unused/config.toml"))
+
+    #expect(result.config == .defaults)
+    #expect(result.diagnostics.map(\.summary) == [summary])
+  }
+
+  @Test
+  func unknownMultilineArraysAreSkippedWhole() {
+    let result = IbudoConfigLoader().loadConfig(
+      source: """
+        [files]
+        unknown = [
+          [1, ']'],
+          "show_noise = false",
+        ]
+        show_noise = true
+        """,
+      sourceURL: URL(fileURLWithPath: "/unused/config.toml"))
+
+    #expect(result.state == .loaded)
+    #expect(result.config.files.showNoise)
+    #expect(result.unknownKeys == ["files.unknown"])
+  }
+
   @Test
   func downloadsDirectoryIsAbsentByDefault() throws {
     let url = try writeConfig(ConfigurationTemplateWriter.configTemplate)
@@ -253,7 +309,7 @@ struct IbudoConfigLoaderSwiftPMTests {
       font_size = 13
 
       [files]
-      noise = ["target"]
+      future_list = ["target"]
       show_noise = true
 
       [appearance]
@@ -263,7 +319,7 @@ struct IbudoConfigLoaderSwiftPMTests {
     let result = IbudoConfigLoader().loadConfig(from: url)
 
     #expect(result.state == .loaded)
-    #expect(result.unknownKeys == ["future_flag", "files.noise", "appearance.unknown"])
+    #expect(result.unknownKeys == ["future_flag", "files.future_list", "appearance.unknown"])
   }
 
   @Test

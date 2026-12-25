@@ -35,8 +35,8 @@ const (
 )
 
 // Service executes the filesystem channel's requests: the index methods itself, and every other
-// method as ExecuteContext does. It holds one Index per root a client asked for, least recently used
-// out first. A root is watched where the platform allows it and the watch budget has room: the
+// method as ExecuteContext does. It holds one Index per root and noise list a client asked for, least
+// recently used out first. A root is watched where the platform allows it and the watch budget has room: the
 // client then follows its changes (fs.index.changes). A root that cannot be watched is scanned and
 // refreshed on request.
 type Service struct {
@@ -54,16 +54,22 @@ type Service struct {
 	home        string        // the canonical home folder, which is never watched
 
 	mu         sync.Mutex
-	entries    map[string]*serviceEntry
+	entries    map[rootKey]*serviceEntry
 	pages      map[string]*pageSet
 	next       uint64
-	watches    map[string]*watchEntry // fs.watch's watchers, by root
+	watches    map[rootKey]*watchEntry // fs.watch's watchers
 	watchEpoch uint64
 }
 
 // isHome says whether the path is the home folder. Nothing in it is watched: on Linux it would spend the shared
 // inotify budget, and on macOS ~/Library changes all the time. It is indexed on request, as locally.
 func (s *Service) isHome(path string) bool { return s.home != "" && path == s.home }
+
+// rootKey is what an index or a watcher is shared by.
+type rootKey struct {
+	path  string
+	noise string // NoiseKey of the names left out
+}
 
 type serviceEntry struct {
 	index    *Index
@@ -98,7 +104,7 @@ func NewService(options IndexOptions) *Service {
 		newNotifier: platformNotifier, budget: &watchBudget{max: defaultWatchBudget()},
 		changesWait: serviceChangesWait, coalesce: watchCoalesce, sweepEvery: serviceSweepEvery,
 		startWatch: platformTreeWatch, watchTTL: watchIdleTTL,
-		entries: map[string]*serviceEntry{}, pages: map[string]*pageSet{}, watches: map[string]*watchEntry{},
+		entries: map[rootKey]*serviceEntry{}, pages: map[string]*pageSet{}, watches: map[rootKey]*watchEntry{},
 		// The first epoch is random: a cursor from a helper process that was replaced must not match a new
 		// watcher of the same root. Index generations are random for the same reason.
 		watchEpoch: randomWatchEpoch(),
@@ -120,11 +126,11 @@ func canonicalHome() string {
 func (s *Service) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for path, entry := range s.entries {
-		s.removeLocked(path, entry)
+	for key, entry := range s.entries {
+		s.removeLocked(key, entry)
 	}
-	for path := range s.watches {
-		s.removeWatchLocked(path)
+	for key := range s.watches {
+		s.removeWatchLocked(key)
 	}
 }
 
@@ -135,6 +141,8 @@ type indexRequest struct {
 	Page       *int    `json:"page"`
 	Generation string  `json:"generation"`
 	Cursor     *uint64 `json:"cursor"`
+	// Noise is fs.index.open's alone: the index keeps it.
+	Noise []string `json:"noise"`
 }
 
 type indexOpened struct {
@@ -191,7 +199,7 @@ func (s *Service) Execute(ctx context.Context, payload []byte) ([]byte, string) 
 	var code string
 	switch request.Method {
 	case "fs.index.open":
-		value, code = s.open(ctx, request.Root)
+		value, code = s.open(ctx, request.Root, request.Noise)
 	case "fs.index.page":
 		return s.page(request)
 	case "fs.index.refresh":
@@ -223,6 +231,9 @@ func decodeIndexRequest(payload []byte) (indexRequest, bool) {
 	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(&struct{}{}), io.EOF) || !validPath(request.Root) {
 		return request, false
 	}
+	if request.Noise != nil && request.Method != "fs.index.open" {
+		return request, false
+	}
 	switch request.Method {
 	case "fs.index.open":
 		return request, request.Token == "" && request.Page == nil && request.Generation == "" && request.Cursor == nil
@@ -235,7 +246,7 @@ func decodeIndexRequest(payload []byte) (indexRequest, bool) {
 	return request, true // reported as unsupported
 }
 
-func (s *Service) open(ctx context.Context, root string) (any, string) {
+func (s *Service) open(ctx context.Context, root string, noise []string) (any, string) {
 	if code := contextCode(ctx); code != "" {
 		return nil, code
 	}
@@ -251,7 +262,8 @@ func (s *Service) open(ctx context.Context, root string) (any, string) {
 	} else if !info.IsDir() {
 		return nil, "not_directory"
 	}
-	entry, created, code := s.acquire(path)
+	key := rootKey{path, NoiseKey(noise)}
+	entry, created, code := s.acquire(key, noise)
 	if code != "" {
 		return nil, code
 	}
@@ -259,12 +271,12 @@ func (s *Service) open(ctx context.Context, root string) (any, string) {
 		err := entry.index.Build(ctx)
 		if err != nil {
 			entry.failure = scanCode(ctx, err)
-			s.drop(path, entry)
+			s.drop(key, entry)
 		} else if w := entry.watch.Load(); w != nil {
 			// A scan that ran out of time never listed (so never watched) some directories: the watch
 			// cannot vouch for them, and the root is refreshed on request instead.
 			if w.holds() && !entry.index.LimitedBy("elapsedTime") {
-				go w.run(s.coalesce, s.sweepEvery, s.sweep, func() { s.drop(path, entry) })
+				go w.run(s.coalesce, s.sweepEvery, s.sweep, func() { s.drop(key, entry) })
 			} else {
 				// The scan could not watch everything: the root is kept, unwatched.
 				entry.watch.Store(nil)
@@ -316,7 +328,7 @@ func (s *Service) refresh(ctx context.Context, request indexRequest) (any, strin
 	if err != nil {
 		return nil, errorCode(err)
 	}
-	entry := s.hold(path)
+	entry := s.hold(path, request.Generation)
 	if entry == nil {
 		return reset, ""
 	}
@@ -325,7 +337,7 @@ func (s *Service) refresh(ctx context.Context, request indexRequest) (any, strin
 	default:
 		return reset, ""
 	}
-	if entry.failure != "" || entry.index.Generation() != request.Generation {
+	if entry.failure != "" {
 		return reset, ""
 	}
 	// A watched root is current already (the watch feeds the index, and a client that lets go of
@@ -374,7 +386,7 @@ func (s *Service) changes(ctx context.Context, request indexRequest) (any, strin
 	if err != nil {
 		return nil, errorCode(err)
 	}
-	entry := s.beginPoll(path)
+	entry := s.beginPoll(path, request.Generation)
 	if entry == nil {
 		return reset, ""
 	}
@@ -384,7 +396,7 @@ func (s *Service) changes(ctx context.Context, request indexRequest) (any, strin
 	default:
 		return reset, ""
 	}
-	if w := entry.watch.Load(); entry.failure != "" || w == nil || !w.holds() || entry.index.Generation() != request.Generation {
+	if w := entry.watch.Load(); entry.failure != "" || w == nil || !w.holds() {
 		return reset, ""
 	}
 	wait := time.NewTimer(s.changesWait)
@@ -465,17 +477,19 @@ func (s *Service) storePages(root string, records []IndexRecord) (string, int, s
 	return token, len(pages), ""
 }
 
-// acquire returns the root's entry, starting one if there is none. The caller that gets created
+// acquire returns the key's entry, starting one if there is none. The caller that gets created
 // builds the index and closes ready.
-func (s *Service) acquire(path string) (entry *serviceEntry, created bool, code string) {
+func (s *Service) acquire(key rootKey, noise []string) (entry *serviceEntry, created bool, code string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireLocked()
-	if entry := s.entries[path]; entry != nil {
+	if entry := s.entries[key]; entry != nil {
 		entry.lastUsed = s.now()
 		return entry, false, ""
 	}
-	index, code := NewIndex(path, s.options)
+	options := s.options
+	options.Noise = noise
+	index, code := NewIndex(key.path, options)
 	if code != "" {
 		return nil, false, code
 	}
@@ -483,22 +497,32 @@ func (s *Service) acquire(path string) (entry *serviceEntry, created bool, code 
 		s.evictLocked(s.leastRecentLocked())
 	}
 	entry = &serviceEntry{index: index, ready: make(chan struct{}), gone: make(chan struct{}), lastUsed: s.now()}
-	if s.newNotifier != nil && !s.isHome(path) {
+	if s.newNotifier != nil && !s.isHome(key.path) {
 		// A root that cannot be watched is scanned and refreshed on request instead.
 		if w, err := newIndexWatch(index, s.budget, s.newNotifier); err == nil {
 			entry.watch.Store(w)
 		}
 	}
-	s.entries[path] = entry
+	s.entries[key] = entry
 	return entry, true, ""
 }
 
-// hold returns the root's entry if it is kept, and counts the request as use.
-func (s *Service) hold(path string) *serviceEntry {
+// findLocked returns the root's entry of that index generation, whatever its noise names.
+func (s *Service) findLocked(path, generation string) *serviceEntry {
+	for key, entry := range s.entries {
+		if key.path == path && entry.index.Generation() == generation {
+			return entry
+		}
+	}
+	return nil
+}
+
+// hold returns the root's entry of that generation if it is kept, and counts the request as use.
+func (s *Service) hold(path, generation string) *serviceEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireLocked()
-	entry := s.entries[path]
+	entry := s.findLocked(path, generation)
 	if entry != nil {
 		entry.lastUsed = s.now()
 	}
@@ -506,11 +530,11 @@ func (s *Service) hold(path string) *serviceEntry {
 }
 
 // beginPoll is hold for a long poll, which keeps the root from expiring while it waits.
-func (s *Service) beginPoll(path string) *serviceEntry {
+func (s *Service) beginPoll(path, generation string) *serviceEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireLocked()
-	entry := s.entries[path]
+	entry := s.findLocked(path, generation)
 	if entry != nil {
 		entry.lastUsed = s.now()
 		entry.polling++
@@ -527,10 +551,10 @@ func (s *Service) endPoll(entry *serviceEntry) {
 
 // drop removes a root: its failed first scan, or its failed watch. The next open scans it afresh, and
 // watches it again if it can.
-func (s *Service) drop(path string, entry *serviceEntry) {
+func (s *Service) drop(key rootKey, entry *serviceEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.removeLocked(path, entry)
+	s.removeLocked(key, entry)
 }
 
 // sweep expires idle roots; a watched root calls it on a timer, because lazy expiry on the next request
@@ -542,33 +566,33 @@ func (s *Service) sweep() {
 }
 
 // removeLocked forgets the entry and stops its watch, which releases its descriptors.
-func (s *Service) removeLocked(path string, entry *serviceEntry) {
-	if s.entries[path] == entry {
-		delete(s.entries, path)
+func (s *Service) removeLocked(key rootKey, entry *serviceEntry) {
+	if s.entries[key] == entry {
+		delete(s.entries, key)
 	}
 	entry.stop()
 }
 
 func (s *Service) expireLocked() {
 	now := s.now()
-	for path, entry := range s.entries {
+	for key, entry := range s.entries {
 		if entry.polling == 0 && now.Sub(entry.lastUsed) > s.idleTTL {
-			s.removeLocked(path, entry)
+			s.removeLocked(key, entry)
 		}
 	}
 }
 
-func (s *Service) leastRecentLocked() string {
-	oldest := ""
-	for path, entry := range s.entries {
-		if oldest == "" || entry.lastUsed.Before(s.entries[oldest].lastUsed) {
-			oldest = path
+func (s *Service) leastRecentLocked() rootKey {
+	oldest := rootKey{}
+	for key, entry := range s.entries {
+		if oldest == (rootKey{}) || entry.lastUsed.Before(s.entries[oldest].lastUsed) {
+			oldest = key
 		}
 	}
 	return oldest
 }
 
-func (s *Service) evictLocked(path string) { s.removeLocked(path, s.entries[path]) }
+func (s *Service) evictLocked(key rootKey) { s.removeLocked(key, s.entries[key]) }
 
 // contextCode is the error code of a request whose context ended, or "" while it is live.
 func contextCode(ctx context.Context) string {

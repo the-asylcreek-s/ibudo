@@ -349,7 +349,7 @@ func TestAnIdleRootIsKeptWhileAFollowerWaits(t *testing.T) {
 	eventually(t, "the follower to be waiting", func() bool {
 		f.service.mu.Lock()
 		defer f.service.mu.Unlock()
-		return f.service.entries[root].polling == 1
+		return f.service.entries[rootKey{root, NoiseKey(testNoise)}].polling == 1
 	})
 	f.advance(serviceIdleTTL + time.Second)
 	// The idle root expires in the same sweep, so by then the sweep has seen the advanced clock.
@@ -418,7 +418,7 @@ func TestWatchedRootWhoseFirstScanRanOutOfTimeIsNotTrustedAsComplete(t *testing.
 	}
 
 	f.service.mu.Lock()
-	f.service.entries[root].index.limits.Scan = time.Minute
+	f.service.entries[rootKey{root, NoiseKey(testNoise)}].index.limits.Scan = time.Minute
 	f.service.mu.Unlock()
 	// The directories the first scan never listed carry no watch, so the watch cannot vouch for them:
 	// the refresh scans again, and the root is not reported as watched.
@@ -460,5 +460,45 @@ func TestTheHomeFolderIsIndexedOnRequestAndNeverWatched(t *testing.T) {
 	}
 	if other := f.open(f.root("a.txt")); !other.Watching {
 		t.Fatalf("another root is watched: %+v", other)
+	}
+}
+
+func TestServiceKeepsOneIndexPerNoiseList(t *testing.T) {
+	t.Parallel()
+	f := newWatchedFixture(t)
+	f.service.changesWait = 5 * time.Second // returns when the watch reports, however loaded the machine
+	root := f.root("a.txt", "src/b.go")
+	open := func(noise ...string) (opened indexOpened) {
+		t.Helper()
+		data, code := f.call(map[string]any{"method": "fs.index.open", "root": root, "noise": noise})
+		if code != "" || json.Unmarshal(data, &opened) != nil {
+			t.Fatalf("open: %s %s", code, data)
+		}
+		return opened
+	}
+	all, some := open(), open("src", "x")
+	if all.Total != 3 || some.Total != 1 || all.Generation == some.Generation {
+		t.Fatalf("all %+v some %+v", all, some)
+	}
+	if again := open("x", "src", "x"); again.Generation != some.Generation {
+		t.Fatalf("the same names made another index: %+v", again)
+	}
+
+	writeSearchFile(t, filepath.Join(root, "src", "new.go"))
+	writeSearchFile(t, filepath.Join(root, "new.txt"))
+	for i := range 2 {
+		f.notifier(i).out.addChanges(IndexChanges{Reconcile: []string{"new.txt", "src/new.go"}})
+	}
+	for _, tc := range []struct {
+		opened indexOpened
+		want   []string
+	}{{all, []string{"new.txt", "src/new.go"}}, {some, []string{"new.txt"}}} {
+		changed, code := f.changes(root, tc.opened.Generation, tc.opened.Cursor)
+		if code != "" || changed.Reset || !slices.Equal(recordPaths(changed.Upserts), tc.want) {
+			t.Fatalf("changes %q %+v, want %v", code, changed, tc.want)
+		}
+		if refreshed := f.refresh(root, tc.opened); refreshed.Reset || !slices.Equal(recordPaths(refreshed.Upserts), tc.want) {
+			t.Fatalf("refresh %+v, want %v", refreshed, tc.want)
+		}
 	}
 }

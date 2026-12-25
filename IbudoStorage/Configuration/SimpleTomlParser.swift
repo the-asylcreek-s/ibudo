@@ -5,6 +5,7 @@ enum SimpleTomlValue: Equatable {
   case bool(Bool)
   case int(Int)
   case double(Double)
+  case strings([String])
 }
 
 enum SimpleTomlParserError: Error, Equatable {
@@ -12,6 +13,63 @@ enum SimpleTomlParserError: Error, Equatable {
   case keyValueOutsideSection(Int)
   case invalidAssignment(Int)
   case invalidValue(String)
+}
+
+/// The extent of an array value. The loader and the source editor share it, so both agree on which
+/// lines belong to the value.
+struct SimpleTomlArray {
+  /// From `[` to `]` with comments removed and lines joined by spaces.
+  let text: String
+  let hasComment: Bool
+  let lastLine: Int
+  /// Just past the closing bracket in `lines[lastLine]`.
+  let end: String.Index
+
+  /// Reads the value assigned on `lines[first]`, which the caller has seen starts with `[`.
+  /// Nil when the array, or a string in it, is not closed.
+  init?(lines: [String], assignedOn first: Int) {
+    guard let equals = lines[first].firstIndex(of: "="),
+      let opening = lines[first][equals...].firstIndex(of: "[")
+    else { return nil }
+    var text = ""
+    var hasComment = false
+    var depth = 0
+    for index in first..<lines.count {
+      let line = lines[index]
+      var quote: Character?
+      var escaped = false
+      for position in line[(index == first ? opening : line.startIndex)...].indices {
+        let character = line[position]
+        if escaped {
+          escaped = false
+        } else if let open = quote {
+          // Literal (single-quoted) strings have no escapes.
+          escaped = character == "\\" && open == "\""
+          if character == open { quote = nil }
+        } else if character == "#" {
+          hasComment = true
+          break
+        } else if character == "\"" || character == "'" {
+          quote = character
+        } else if character == "[" {
+          depth += 1
+        } else if character == "]" {
+          depth -= 1
+        }
+        text.append(character)
+        if depth == 0 {
+          self.text = text
+          self.hasComment = hasComment
+          self.lastLine = index
+          self.end = line.index(after: position)
+          return
+        }
+      }
+      guard quote == nil else { return nil }
+      text.append(" ")
+    }
+    return nil
+  }
 }
 
 struct SimpleTomlParser {
@@ -22,8 +80,10 @@ struct SimpleTomlParser {
   ) throws -> [String: SimpleTomlValue] {
     var section: [String] = []
     var values: [String: SimpleTomlValue] = [:]
+    let lines = source.components(separatedBy: .newlines)
+    var arrayEnd = -1
 
-    for (lineIndex, rawLine) in source.components(separatedBy: .newlines).enumerated() {
+    for (lineIndex, rawLine) in lines.enumerated() where lineIndex > arrayEnd {
       let line = stripComment(from: rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
       if line.isEmpty {
         continue
@@ -52,12 +112,29 @@ struct SimpleTomlParser {
         throw SimpleTomlParserError.invalidAssignment(lineIndex + 1)
       }
 
+      var array: SimpleTomlArray?
+      if valueSource.hasPrefix("[") {
+        array = SimpleTomlArray(lines: lines, assignedOn: lineIndex)
+        guard let array else {
+          throw SimpleTomlParserError.invalidValue(valueSource)
+        }
+        arrayEnd = array.lastLine
+      }
+
       let fullKey = (section + [key]).joined(separator: ".")
       guard includedKeys?.contains(fullKey) ?? true else {
         onExcludedKey(fullKey)
         continue
       }
-      values[fullKey] = try parseValue(valueSource)
+      if let array {
+        let rest = stripComment(from: String(lines[array.lastLine][array.end...]))
+        guard rest.trimmingCharacters(in: .whitespaces).isEmpty else {
+          throw SimpleTomlParserError.invalidValue(valueSource)
+        }
+        values[fullKey] = .strings(try parseStrings(array.text))
+      } else {
+        values[fullKey] = try parseValue(valueSource)
+      }
     }
 
     return values
@@ -110,6 +187,22 @@ struct SimpleTomlParser {
       return .double(double)
     }
     throw SimpleTomlParserError.invalidValue(source)
+  }
+
+  private func parseStrings(_ source: String) throws -> [String] {
+    var rest = source.dropFirst().dropLast().drop(while: \.isWhitespace)
+    var strings: [String] = []
+
+    while !rest.isEmpty {
+      // One quoted string, then a comma or the end of the array.
+      guard let item = rest.prefixMatch(of: #/("(?:\\.|[^"\\])*")\s*(?:,\s*|$)/#) else {
+        throw SimpleTomlParserError.invalidValue(source)
+      }
+      strings.append(try parseString(String(item.1)))
+      rest = rest[item.range.upperBound...]
+    }
+
+    return strings
   }
 
   private func parseString(_ source: String) throws -> String {

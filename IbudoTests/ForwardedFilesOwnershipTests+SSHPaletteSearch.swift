@@ -41,7 +41,8 @@ extension ForwardedFilesOwnershipTests {
     sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] }),
     viewerService: FilesOwnerFixture = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run")),
-    omitting: Set<String> = []
+    omitting: Set<String> = [],
+    configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil
   ) async throws -> (
     FilesOwnerFixture, OwnerPaneService, IbudoRuntime, ForwardedWorkspaceGraph
   ) {
@@ -53,7 +54,7 @@ extension ForwardedFilesOwnershipTests {
         .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods)
         .subtracting(omitting),
       localControlEndpointFactory: localControlEndpointFactory,
-      sshProfiles: sshProfiles)
+      sshProfiles: sshProfiles, configurationProvider: configurationProvider)
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
     let git = try XCTUnwrap(graph.git)
     assertSSHDiffAction(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
@@ -373,7 +374,7 @@ extension ForwardedFilesOwnershipTests {
     addTeardownBlock { await ssh.resumeFileSearch() }
     let read = Task { @MainActor in
       try await SSHPaletteFileSource.readIndex(
-        folder, .open(root: "/repo"), registry: graph.terminalRuntimeRegistry
+        folder, .open(root: "/repo", noise: []), registry: graph.terminalRuntimeRegistry
       ) { graph.actionContext().selectedPane?.id == diffID ? graph.focusRevision : nil }
     }
     for _ in 0..<200 {

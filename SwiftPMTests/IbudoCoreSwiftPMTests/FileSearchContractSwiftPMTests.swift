@@ -45,7 +45,6 @@ struct FileSearchContractSwiftPMTests {
     #expect(record.byteSize == 128)
     #expect(record.modificationDate == Date(timeIntervalSince1970: 10))
     #expect(!record.isHidden)
-    #expect(!record.isStaticNoise)
     #expect(record.normalizedName == "appview.swift")
     #expect(record.normalizedRelativePath == "sources/appview.swift")
     #expect(record.generation == FileSearchIndexGeneration(1))

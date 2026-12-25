@@ -116,8 +116,7 @@ public actor FileSearchMirror {
       }
       guard
         !filesOnly || record.kind == .file,
-        query.includeHidden || !record.isHidden,
-        query.includeStaticNoise || !record.isStaticNoise
+        query.includeHidden || !record.isHidden
       else {
         continue
       }
@@ -134,15 +133,13 @@ public actor FileSearchMirror {
     return FileSearchMirrorResult(revision: revision, query: query, results: best.elements)
   }
 
-  /// The searchable files (not hidden, not static noise) at these relative paths.
+  /// The searchable files (not hidden) at these relative paths.
   public func searchableFiles(atRelativePaths paths: Set<String>) throws -> [FileSearchRecord] {
     guard !paths.isEmpty else { return [] }
     var found: [FileSearchRecord] = []
     for (index, record) in records.enumerated() {
       if index & Self.cancellationCheckMask == 0 { try Task.checkCancellation() }
-      if record.kind == .file, !record.isHidden, !record.isStaticNoise,
-        paths.contains(record.relativePath)
-      {
+      if record.kind == .file, !record.isHidden, paths.contains(record.relativePath) {
         found.append(record)
       }
     }

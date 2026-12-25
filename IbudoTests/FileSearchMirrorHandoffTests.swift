@@ -149,7 +149,7 @@ final class FileSearchMirrorHandoffTests: XCTestCase {
       return FileSearchRecord(
         validatedRootPath: "/workspace", absolutePath: "/workspace/\(relative)",
         relativePath: relative, basename: "File\(index).swift", kind: .file,
-        isHidden: false, isStaticNoise: false)
+        isHidden: false)
     }
   }
 }

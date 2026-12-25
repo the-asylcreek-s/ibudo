@@ -5,6 +5,8 @@ public final class ServerGitService: @unchecked Sendable {
   let client: ServerServiceClient
   let owner = UUID().uuidString
   let sshConnection: ServerSSHGitConnection?
+  /// What an SSH repository's watch leaves out, read for every poll; nil for a local repository.
+  let sshWatchNoise: (@Sendable () async -> [String])?
   private let lock = NSLock()
   private var identity: ServerIdentity?
   private let maximumBindings = 4096
@@ -13,11 +15,16 @@ public final class ServerGitService: @unchecked Sendable {
   public init(client: ServerServiceClient) {
     self.client = client
     sshConnection = nil
+    sshWatchNoise = nil
   }
 
-  init(client: ServerServiceClient, sshConnection: ServerSSHGitConnection) {
+  init(
+    client: ServerServiceClient, sshConnection: ServerSSHGitConnection,
+    watchNoise: @escaping @Sendable () async -> [String]
+  ) {
     self.client = client
     self.sshConnection = sshConnection
+    sshWatchNoise = watchNoise
   }
 
   func execute<Payload: Encodable & Sendable, Value: Decodable & Sendable>(

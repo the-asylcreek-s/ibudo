@@ -8,6 +8,10 @@ import Observation
 @MainActor
 @Observable
 final class FileSearchRuntimeStore {
+  /// The config's noise names, read for each scan.
+  @ObservationIgnored var noiseNames: @MainActor () -> [String] = {
+    FileTreePolicy.defaultNoiseNames
+  }
   private var models: [WorkspaceTabID: FileSearchRuntimeModel] = [:]
   @ObservationIgnored private let snapshotReconciler: FileSearchSnapshotReconciler
   @ObservationIgnored private let retained = FileSearchRetainedIndexes()
@@ -462,6 +466,25 @@ final class FileSearchRuntimeStore {
     return .succeeded
   }
 
+  /// Every held index was scanned with the old noise names.
+  func noiseNamesDidChange() {
+    retained.removeAll()
+    guard let tabID = selectedWorkspaceTabID, let model = models[tabID],
+      let root = model.rootIdentity
+    else { return }
+    if isIndexWanted(root) {
+      // The old index must not count as current, even when the new scan fails.
+      feeds[tabID]?.cancel()
+      feeds[tabID] = nil
+      guard let nextRoot = model.nextIndexRoot() else { return }
+      snapshotReconciler.clearLoadingState(for: tabID)
+      enqueueRebuild(root: nextRoot, reason: "noise_changed")
+    } else {
+      // Reconcile can have loaded a snapshot nobody searched yet; it must not stay current.
+      rootIndex(for: root).noteChange()
+    }
+  }
+
   /// A file under the tab's root changed. A root with an index hears of it from the feed; one with
   /// only a loaded snapshot must stop counting it as current.
   func noteActiveRootChange(scope: LocalFileWatchScope) {
@@ -569,6 +592,7 @@ final class FileSearchRuntimeStore {
     }
     let rebuild = snapshotReconciler.prepareRebuild(
       root: root,
+      noise: noiseNames(),
       actionID: userActionID,
       actionContext: userActionContext
     )

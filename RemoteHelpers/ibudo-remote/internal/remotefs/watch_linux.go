@@ -230,9 +230,9 @@ func (n *inotifier) forgetLocked(wd int, rel string, remove bool) {
 // platformTreeWatch watches every directory of root that fs.watch covers, with one inotify watch each.
 // The watch lives until stop: ctx, the request that started it, only cuts the first walk short, because
 // that request ends as soon as its reply is sent.
-func platformTreeWatch(ctx context.Context, root string, budget *watchBudget, log *changeLog) (func(), error) {
+func platformTreeWatch(ctx context.Context, root string, noise []string, budget *watchBudget, log *changeLog) (func(), error) {
 	life, cancel := context.WithCancel(context.Background())
-	sink := &treeSink{ctx: life, root: root, log: log}
+	sink := &treeSink{ctx: life, root: root, noise: noise, log: log}
 	n, err := newInotifier(root, budget, sink, true)
 	if err != nil {
 		cancel()
@@ -241,7 +241,7 @@ func platformTreeWatch(ctx context.Context, root string, budget *watchBudget, lo
 	sink.notifier = n
 	walkCtx, cancelWalk := context.WithCancel(life)
 	endWalk := context.AfterFunc(ctx, cancelWalk)
-	err = walkWatch(walkCtx, root, n, log, "", false)
+	err = walkWatch(walkCtx, root, noise, n, log, "", false)
 	endWalk()
 	cancelWalk()
 	if err != nil {

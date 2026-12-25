@@ -23,11 +23,10 @@ struct FileSearchMirrorSwiftPMTests {
   }
 
   @Test
-  func filtersHiddenAndStaticNoiseRecordsDefensively() async throws {
+  func filtersHiddenRecordsDefensively() async throws {
     let mirror = FileSearchMirror(records: try [
       Self.record("Sources/Visible.swift"),
       Self.record(".private/Visible.swift"),
-      Self.record("node_modules/Visible.swift"),
     ])
 
     let result = try await mirror.query(FileSearchQuery(rawText: "Visible"), limit: 20)
@@ -67,7 +66,7 @@ struct FileSearchMirrorSwiftPMTests {
     let mirror = FileSearchMirror(records: try (0..<250).map { try Self.record("File-\($0).swift") })
 
     let result = try await mirror.query(
-      FileSearchQuery(rawText: "", includeHidden: true, includeStaticNoise: true), limit: 10_000)
+      FileSearchQuery(rawText: "", includeHidden: true), limit: 10_000)
 
     #expect(result.results.count == FileSearchPolicy.defaultQueryLimit)
   }

@@ -259,7 +259,7 @@ func TestHostFilesListingBounds(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "node_modules"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	data, code := filesCall(t, "files.list", map[string]any{"root": root, "path": root})
+	data, code := filesCall(t, "files.list", map[string]any{"root": root, "path": root, "noise": []string{"node_modules"}})
 	if code != "" {
 		t.Fatal(code)
 	}
@@ -294,9 +294,9 @@ func TestHostFilesListHonoursTheHiddenAndNoiseFilters(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "node_modules"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	count := func(showHidden, showNoise bool) int {
+	count := func(showHidden bool, noise ...string) int {
 		t.Helper()
-		data, code := filesCall(t, "files.list", map[string]any{"root": root, "path": root, "showHidden": showHidden, "showNoise": showNoise})
+		data, code := filesCall(t, "files.list", map[string]any{"root": root, "path": root, "showHidden": showHidden, "noise": noise})
 		if code != "" {
 			t.Fatal(code)
 		}
@@ -310,10 +310,10 @@ func TestHostFilesListHonoursTheHiddenAndNoiseFilters(t *testing.T) {
 		}
 		return len(listing.Entries)
 	}
-	if got := count(false, false); got != 1 {
+	if got := count(false, "node_modules"); got != 1 {
 		t.Fatalf("filtered: %d", got)
 	}
-	if got := count(true, true); got != 3 {
+	if got := count(true); got != 3 {
 		t.Fatalf("unfiltered: %d", got)
 	}
 }

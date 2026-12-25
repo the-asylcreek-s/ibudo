@@ -3,13 +3,17 @@ import IbudoCore
 
 public struct LocalFileSearchIndexRequest: Sendable, Equatable {
   private let payload: Payload
+  /// The exact names the scan leaves out.
+  public var noise: [String]
   public var budget: FileSearchScannerBudget
 
   public init(
     rootIdentity: FileSearchRootIdentity,
+    noise: [String],
     budget: FileSearchScannerBudget = FileSearchScannerBudget()
   ) {
     self.payload = .validated(rootIdentity)
+    self.noise = noise
     self.budget = budget
   }
 
@@ -21,6 +25,7 @@ public struct LocalFileSearchIndexRequest: Sendable, Equatable {
     rootGeneration: FileTreeContextGeneration = .initial,
     indexGeneration: FileSearchIndexGeneration = .initial,
     contentRevision: FileSearchContentRevision = .initial,
+    noise: [String],
     budget: FileSearchScannerBudget = FileSearchScannerBudget()
   ) {
     self.payload = .raw(
@@ -34,6 +39,7 @@ public struct LocalFileSearchIndexRequest: Sendable, Equatable {
         contentRevision: contentRevision
       )
     )
+    self.noise = noise
     self.budget = budget
   }
 

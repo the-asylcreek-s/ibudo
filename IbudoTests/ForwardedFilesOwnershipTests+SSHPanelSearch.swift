@@ -2,6 +2,7 @@ import AppKit
 import IbudoCommands
 import IbudoCore
 import IbudoServices
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
@@ -215,6 +216,28 @@ extension ForwardedFilesOwnershipTests {
 
     let opens = await indexOpens(ssh)
     XCTAssertEqual(opens, ["open:/srv/next"])
+  }
+
+  func testNoiseNameChangeShowsTheOldResultsAsIndexingUntilTheNewScanLands() async throws {
+    var files = IbudoConfig.Files(noise: ["before"])
+    let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff(
+      configurationProvider: { filesConfiguration(files) })
+    try await showFiles(viewer, graph)
+    try await search("notes", in: viewer, finds: ["/repo/notes.txt"])
+    await ssh.holdFileSearch(root: "/repo")
+    addTeardownBlock { await ssh.resumeFileSearch() }
+
+    files = IbudoConfig.Files(noise: ["after"])
+    viewer.applyNoiseNames()
+    try await waitForHeldIndex(ssh)
+    XCTAssertEqual(
+      panel(viewer).searchStatusLabel(for: .init(searchQuery: "notes")), "Indexing")
+    XCTAssertEqual(rows("notes", in: viewer), ["/repo/notes.txt"])
+
+    await ssh.setIndexedFiles(["notes2.txt"])
+    await ssh.resumeFileSearch()
+    try await waitForFiles { self.rows("notes", in: viewer) == ["/repo/notes2.txt"] }
+    XCTAssertEqual(panel(viewer).searchStatusLabel(for: .init(searchQuery: "notes")), nil)
   }
 
   func testViewerPanelRetriesAReadRefusedByAFocusMove() async throws {

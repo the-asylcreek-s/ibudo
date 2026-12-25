@@ -81,6 +81,29 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(loadedEntryNames(in: model.state.directoryStates[child]), ["new.txt"])
   }
 
+  func testRestoredRootKeepsTheCurrentNoiseNames() async throws {
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: "/project", loader: loader)
+    let load = Task { @MainActor in await model.loadRoot() }
+    let pending = await loader.waitForRequest(rootPath: "/project")
+    let request = try XCTUnwrap(pending)
+    await loader.finish(request, state: loadedState(for: request, childName: "a.txt"))
+    _ = await load.value
+
+    _ = model.retarget(fileTreeTarget(rootPath: "/other"))
+    model.noiseNamesDidChange(["out"])
+    _ = model.retarget(fileTreeTarget(rootPath: "/project"))
+
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["a.txt"])
+    XCTAssertEqual(model.state.filters.noise, ["out"])
+    // The change's own revalidation runs after the return.
+    if let again = await loader.waitForRequest(
+      directoryPath: "/project", excluding: request.requestID)
+    {
+      await loader.finish(again, state: loadedState(for: again, childName: "a.txt"))
+    }
+  }
+
   func testReturningToVisitedRootRestoresAcceptedRowsBeforeReloadCompletes() async throws {
     let firstDirectory = try runtimeTemporaryDirectory()
     let secondDirectory = try runtimeTemporaryDirectory()
