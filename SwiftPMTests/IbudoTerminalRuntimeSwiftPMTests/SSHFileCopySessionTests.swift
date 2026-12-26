@@ -106,6 +106,11 @@ import Testing
     }
   }
 
+  @Test func copiedNamesMayJoinEmojiButNotHoldControlCharacters() {
+    #expect(SSHFileUploadTransfer.validBasename("👨\u{200D}👩\u{200D}👧.png"))
+    #expect(!SSHFileUploadTransfer.validBasename("Icon\r"))
+  }
+
   @Test(arguments: [true, false])
   func captureAsksForTheExecutableBitOnlyWhenTheOwnerAcceptsIt(supported: Bool) async throws {
     let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())

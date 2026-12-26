@@ -40,7 +40,7 @@ public enum SSHFileUploadTransfer {
   static func validBasename(_ name: String) -> Bool {
     !name.isEmpty && name.utf8.count <= 255 && name != "." && name != ".."
       && !name.contains("/")
-      && !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+      && SSHRemoteFilesRequest.isValidPath("/" + name)
   }
 }
 

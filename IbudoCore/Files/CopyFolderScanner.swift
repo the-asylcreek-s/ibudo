@@ -1,10 +1,13 @@
+import Foundation
+
 public struct CopyFolderContents: Sendable {
   /// Source paths, the ticked folder first and every parent before its children.
   public let folders: [String]
   public let files: [UploadPickerEntry]
   public let bytes: Int64
   public let links: Int
-  /// Names of the files and folders the filters left out.
+  /// Names of the files and folders left out by the filters, or because of a control character,
+  /// such as Finder's custom icon file `Icon\r`.
   public let hidden: Set<String>
 }
 
@@ -56,7 +59,9 @@ public final class CopyFolderScanner {
       }
       links += listing.links.filter { !filters.hides($0) }.count
       for entry in listing.entries where !excluded.contains(entry.path) {
-        if filters.hides(entry.name) {
+        if !SSHRemoteFilesRequest.isValidPath("/" + entry.name) {
+          hidden.insert(entry.name.components(separatedBy: .controlCharacters).joined())
+        } else if filters.hides(entry.name) {
           hidden.insert(entry.name)
         } else if entry.isDirectory {
           folders.append(entry.path)

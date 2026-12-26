@@ -76,6 +76,16 @@ struct CopyFolderScannerTests {
     #expect(unfiltered.hidden.isEmpty)
   }
 
+  @Test func leavesOutNamesWithControlCharacters() async throws {
+    let source = Source()
+    let family = "👨\u{200D}👩\u{200D}👧"
+    source.listings = ["/s": .init([file("/s/Icon\r"), folder("/s/a\nb"), file("/s/\(family)")])]
+    let contents = try await source.scan()
+    #expect(contents.folders == ["/s"])
+    #expect(contents.files.map(\.name) == [family])
+    #expect(contents.hidden == ["Icon", "ab"])
+  }
+
   @Test func listsAgainOnlyWhatIsNewOrForgotten() async throws {
     let source = Source()
     source.listings = [

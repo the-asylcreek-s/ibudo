@@ -259,7 +259,8 @@ public struct HostFileUpload: Sendable {
   }
 
   private static func validPath(_ path: String) -> Bool {
-    path.hasPrefix("/") && !path.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+    path.hasPrefix("/")
+      && !path.unicodeScalars.contains { $0.properties.generalCategory == .control }
   }
 
   private static func mayHaveLostReply(_ error: Error) -> Bool {
