@@ -8,6 +8,17 @@ public struct CopyFolderContents: Sendable {
   public let hidden: Set<String>
 }
 
+/// One ticked file or folder. `contents` is nil for a file.
+public struct CopyItem: Sendable {
+  public let entry: UploadPickerEntry
+  public let contents: CopyFolderContents?
+
+  public init(entry: UploadPickerEntry, contents: CopyFolderContents? = nil) {
+    self.entry = entry
+    self.contents = contents
+  }
+}
+
 public enum CopyFolderScanError: Error {
   case tooManyFiles
   case incomplete(path: String, total: Int)

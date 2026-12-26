@@ -5,6 +5,8 @@ import Observation
 public struct UploadPickerResult: Identifiable, Sendable {
   public let id: UUID
   public let source: UploadPickerEntry
+  /// The path from the ticked folder, such as `docs/sub/a.txt`, or the plain name of a ticked file.
+  public let name: String
   public let attemptID: UUID
   public let result: SSHFileUploadResult?
   public let error: SSHFileUploadError?
@@ -17,6 +19,35 @@ public struct UploadPickerResult: Identifiable, Sendable {
     default:
       return true
     }
+  }
+}
+
+/// What one attempt at a ticked folder did.
+public struct UploadPickerFolderCounts: Sendable, Equatable {
+  public var copied = 0
+  public var skipped = 0
+  /// Every file and folder with an error.
+  public var failed = 0
+  public var links = 0
+
+  public init(copied: Int = 0, skipped: Int = 0, failed: Int = 0, links: Int = 0) {
+    self.copied = copied
+    self.skipped = skipped
+    self.failed = failed
+    self.links = links
+  }
+
+  public var summary: String {
+    [
+      copied > 0 ? "\(copied) copied" : nil,
+      skipped > 0 ? "\(skipped) skipped" : nil,
+      failed > 0 ? "\(failed) failed" : nil,
+      links > 0 ? Self.skippedLinks(links) : nil,
+    ].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  static func skippedLinks(_ count: Int) -> String {
+    "\(count) \(count == 1 ? "link" : "links") skipped"
   }
 }
 
@@ -45,6 +76,8 @@ public struct UploadPickerObservation: Sendable {
   public let result: SSHFileUploadResult?
   public let error: SSHFileUploadError?
   public let duration: TimeInterval
+  /// Nil for a ticked file.
+  public let folder: UploadPickerFolderCounts?
 
   public init(
     phase: Phase,
@@ -67,8 +100,10 @@ public struct UploadPickerObservation: Sendable {
     error: SSHFileUploadError?,
     duration: TimeInterval,
     sourceEndpoint: UploadPickerProvenance? = nil,
-    destinationEndpoint: UploadPickerProvenance? = nil
+    destinationEndpoint: UploadPickerProvenance? = nil,
+    folder: UploadPickerFolderCounts? = nil
   ) {
+    self.folder = folder
     self.sourceEndpoint =
       sourceEndpoint ?? UploadPickerProvenance(endpoint: .local, label: "This Mac", path: "")
     self.destinationEndpoint =

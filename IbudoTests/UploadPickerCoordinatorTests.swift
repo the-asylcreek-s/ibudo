@@ -57,8 +57,8 @@ final class UploadPickerCoordinatorTests: XCTestCase {
       source: .local, destination: .local, path: folder.path, entries: entries)
     XCTAssertTrue(failures.isEmpty)
     let result = try await transport.copy(
-      try XCTUnwrap(entries.first), policy: .keepBoth, progress: { _ in },
-      finalizing: {})
+      try XCTUnwrap(entries.first), to: folder.path, inFolder: false, policy: .keepBoth,
+      progress: { _ in }, finalizing: {})
     XCTAssertEqual(copied, expected)
     XCTAssertEqual(result.bytes, Int64(expected.count))
   }

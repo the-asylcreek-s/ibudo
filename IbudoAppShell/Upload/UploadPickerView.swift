@@ -359,30 +359,39 @@ public struct UploadPickerView: View {
     }
   }
 
+  private var countLine: String {
+    let files = model.results.filter { !$0.source.isDirectory }
+    let uploaded = files.filter { $0.result?.outcome == .uploaded }.count
+    let skipped = files.filter { $0.result?.outcome == .skipped }.count
+    let cancelled = files.filter { $0.error == .cancelled }.count
+    let notStarted = files.filter { $0.error == .notStarted }.count
+    let failed = files.filter { $0.error != nil }.count - cancelled - notStarted
+    var line = "\(uploaded) copied · \(skipped) skipped · \(failed) failed · \(cancelled) cancelled"
+    if notStarted > 0 { line += " · \(notStarted) not copied" }
+    if !model.createdFolders.isEmpty {
+      line += " · created " + model.createdFolders.joined(separator: ", ")
+    }
+    if model.skippedLinks > 0 {
+      line += " · " + UploadPickerFolderCounts.skippedLinks(model.skippedLinks)
+    }
+    return line
+  }
+
   private var results: some View {
-    let uploaded = model.results.filter { $0.result?.outcome == .uploaded }.count
-    let skipped = model.results.filter { $0.result?.outcome == .skipped }.count
     let failures = model.results.filter { $0.error != nil }
-    let cancelled = failures.filter { $0.error == .cancelled }.count
-    let notStarted = failures.filter { $0.error == .notStarted }.count
-    let failed = failures.count - cancelled - notStarted
     return VStack(alignment: .leading, spacing: 6) {
-      Text(
-        "\(uploaded) copied · \(skipped) skipped · \(failed) failed · \(cancelled) cancelled"
-          + (notStarted > 0 ? " · \(notStarted) not copied" : "")
-      )
-      .foregroundStyle(IbudoTheme.secondaryText)
+      Text(countLine).foregroundStyle(IbudoTheme.secondaryText)
       if !failures.isEmpty {
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(alignment: .leading, spacing: 5) {
               ForEach(failures) { result in
                 HStack(alignment: .top) {
-                  Text(result.source.name).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
+                  Text(result.name).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
                   Text(result.error?.uploadPickerMessage ?? "Copy failed")
                     .foregroundStyle(IbudoTheme.warning).textSelection(.enabled)
                   Spacer(minLength: 0)
-                }.id(result.attemptID).padding(3)
+                }.id(result.id).padding(3)
                   .background(
                     model.revealedAttemptID == result.attemptID
                       ? IbudoTheme.accent.opacity(0.25) : .clear)
@@ -390,8 +399,10 @@ public struct UploadPickerView: View {
             }
           }.frame(maxHeight: 110)
             .onChange(of: model.revealedAttemptID, initial: true) { _, id in
-              guard let id else { return }
-              ChromeMotion.animate(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+              guard let row = failures.first(where: { $0.attemptID == id }) else { return }
+              ChromeMotion.animate(.easeOut(duration: 0.2)) {
+                proxy.scrollTo(row.id, anchor: .center)
+              }
             }
         }
       }

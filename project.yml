@@ -463,6 +463,7 @@ targets:
           - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
           - UploadPickerCoordinatorTests+Forwarded.swift
+          - UploadPickerFolderCopyTests.swift
           - UploadPickerModelTests.swift
           - UploadPickerNewFolderTests.swift
           - ActivityLaunchRecorderTests.swift
@@ -914,6 +915,7 @@ targets:
       - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift
       - IbudoTests/UploadPickerCoordinatorTests+Forwarded.swift
+      - IbudoTests/UploadPickerFolderCopyTests.swift
       - IbudoTests/UploadPickerModelTests.swift
       - IbudoTests/UploadPickerNewFolderTests.swift
       - IbudoTests/FilePreviewTextScrollTests.swift

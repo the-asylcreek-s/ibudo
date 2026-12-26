@@ -108,7 +108,7 @@ final class UploadPickerModelTests: XCTestCase {
     home: @escaping @MainActor (PaneContentID) async throws -> String = { _ in "/remote" },
     transfer:
       @escaping @MainActor (
-        UploadPickerEntry, String, UUID, SSHFileUploadCollisionPolicy,
+        UploadPickerEntry, String, Bool, SSHFileUploadCollisionPolicy,
         @escaping @Sendable (Int64) async -> Void, @escaping @Sendable () async -> Void
       ) async throws -> SSHFileUploadResult = { file, destination, _, _, _, _ in
         SSHFileUploadResult(
@@ -380,7 +380,8 @@ final class UploadPickerModelTests: XCTestCase {
     XCTAssertEqual(model.retryable.map(\.source.name), ["b"])
     for error in [SSHFileUploadError.sourceUnavailable, .sourceChanged, .sourceNotRegular] {
       let failure = UploadPickerResult(
-        id: UUID(), source: entry("/source"), attemptID: UUID(), result: nil, error: error)
+        id: UUID(), source: entry("/source"), name: "source", attemptID: UUID(), result: nil,
+        error: error)
       XCTAssertFalse(failure.canRetry)
       XCTAssertTrue(error.uploadPickerMessage.contains("Reopen the picker"))
     }

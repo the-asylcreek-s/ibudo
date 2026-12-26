@@ -62,7 +62,7 @@ extension SSHFileUploadError {
     case .protocolFailure: "The remote helper returned an invalid response."
     case .idleTimeout: "Copy stopped responding."
     case .cancelled: "Cancelled"
-    case .notStarted: "Not copied. The copy stopped before this file."
+    case .notStarted: "Not copied. The copy stopped or its folder was not created."
     case .unconfirmed: "Copy status unconfirmed. Check the destination folder before copying again."
     case .remote(let code): Self.uploadProtocolMessages[code] ?? "The copy could not be completed."
     }

@@ -69,8 +69,8 @@ final class UploadPickerTransport {
 
   private enum Destination {
     case localOrSSH(SSHFileCopyDestination)
-    case server(UploadPickerServer.Writer, directory: String)
-    case managed(SSHManagedCopyEndpoint, directory: String)
+    case server(UploadPickerServer.Writer)
+    case managed(SSHManagedCopyEndpoint)
   }
 
   private let registry: TerminalRuntimeRegistry
@@ -79,11 +79,13 @@ final class UploadPickerTransport {
   private var managedCaptures: [UploadPickerSide: (CopyPickerEndpoint, SSHManagedCopyEndpoint)] = [:]
   private var homeRequests: [UploadPickerSide: UUID] = [:]
   private var lookedAt: Set<CopyPickerEndpoint> = []
-  private var serverDirectoryIdentity: HostFileUpload.DestinationIdentity?
+  private var serverDirectoryIdentities: [String: HostFileUpload.DestinationIdentity] = [:]
   private let copyFile: CopyFile
   private let files = UploadPickerLocalFiles()
   private var sessions: [UploadPickerSide: SSHCapturedUploadSession] = [:]
   private var sources: [String: Source] = [:]
+  /// Captures one file of a ticked folder from the batch's source.
+  private var captureFolderFile: (@MainActor (String) async throws -> Source)?
   private var destination: Destination?
   init(
     registry: TerminalRuntimeRegistry, copyFile: CopyFile? = nil,
@@ -111,8 +113,9 @@ final class UploadPickerTransport {
 
   func reset() async {
     sources = [:]
+    captureFolderFile = nil
     destination = nil
-    serverDirectoryIdentity = nil
+    serverDirectoryIdentities = [:]
     await files.reset()
   }
   func home(
@@ -229,9 +232,15 @@ final class UploadPickerTransport {
   ) async -> [String: SSHFileUploadError] {
     sources = [:]
     destination = nil
-    serverDirectoryIdentity = nil
+    serverDirectoryIdentities = [:]
     let sourceSession = sessions[.source]
     let managedSource = managedCapture(.source, endpoint: source)
+    captureFolderFile = { [weak self, files] path in
+      guard let self else { throw SSHFileUploadError.staleSession }
+      if source == .local { return .localOrSSH(.local(try await files.current(path))) }
+      return try await self.captureSource(
+        source, path: path, session: sourceSession, managed: managedSource)
+    }
     do {
       destination = try await captureDestination(endpoint, path: path)
     } catch { return Dictionary(uniqueKeysWithValues: entries.map { ($0.path, normalize(error)) }) }
@@ -258,12 +267,12 @@ final class UploadPickerTransport {
       else { throw SSHFileUploadError.staleSession }
       guard let writer = server.writer else { throw SSHFileUploadError.destinationUnavailable }
       guard writer.isCurrent() else { throw SSHFileUploadError.staleSession }
-      return .server(writer, directory: path)
+      return .server(writer)
     case .ssh where managed[endpoint] != nil:
       guard let capture = managedCapture(.destination, endpoint: endpoint)
       else { throw SSHFileUploadError.staleSession }
       try await capture.validate()
-      return .managed(capture, directory: path)
+      return .managed(capture)
     case .ssh(.server, _):
       throw SSHFileUploadError.staleSession
     case .local:
@@ -296,23 +305,38 @@ final class UploadPickerTransport {
     }
   }
   func copy(
-    _ entry: UploadPickerEntry, policy: SSHFileUploadCollisionPolicy,
+    _ entry: UploadPickerEntry, to directory: String, inFolder: Bool,
+    policy: SSHFileUploadCollisionPolicy,
     progress: @escaping @Sendable (Int64) async -> Void,
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
-    guard let source = sources[entry.path] else { throw SSHFileUploadError.sourceUnavailable }
-    guard let destination else { throw SSHFileUploadError.destinationUnavailable }
+    // Unlike ticked files, a folder's files are captured only now, so they are copied as they are.
+    let source: Source
+    if inFolder {
+      guard let captureFolderFile else { throw SSHFileUploadError.sourceUnavailable }
+      do { source = try await captureFolderFile(entry.path) } catch { throw normalize(error) }
+    } else {
+      guard let captured = sources[entry.path] else { throw SSHFileUploadError.sourceUnavailable }
+      source = captured
+    }
+    guard var destination else { throw SSHFileUploadError.destinationUnavailable }
+    if inFolder, case .localOrSSH(.local) = destination {
+      destination = .localOrSSH(
+        .local(try SSHLocalCopyFolder.capture(URL(fileURLWithPath: directory))))
+    }
     let gate = UploadPickerProgressGate(deliver: progress)
     let report: @Sendable (Int64) async -> Void = { await gate.update($0) }
     switch (source, destination) {
     case (.localOrSSH(let source), .localOrSSH(let destination)):
       return try await copyFile(source, destination, policy, report, finalizing)
-    case (.managed(let file), .managed(let endpoint, let path)):
+    case (.managed(let file), .managed(let endpoint)):
       return try await endpoint.copy(
-        file, to: path, policy: policy, progress: report, finalizing: finalizing)
-    case (_, .managed(let endpoint, let path)):
+        file, to: directory, policy: policy, quiet: inFolder, progress: report,
+        finalizing: finalizing)
+    case (_, .managed(let endpoint)):
       return try await endpoint.upload(
-        reader(for: source), to: path, policy: policy, progress: report, finalizing: finalizing)
+        reader(for: source), to: directory, policy: policy, quiet: inFolder, progress: report,
+        finalizing: finalizing)
     case (_, .localOrSSH(.local(let folder))):
       return try await SSHFileDownloadTransfer.copy(
         reader(for: source), to: folder, collisionPolicy: policy,
@@ -321,8 +345,8 @@ final class UploadPickerTransport {
       return try await registry.uploadCopyReader(
         reader(for: source), to: path, session: session, collisionPolicy: policy,
         progress: report, finalizing: finalizing)
-    case (_, .server(let writer, let path)):
-      return try await upload(reader(for: source), to: path, writer: writer, policy: policy,
+    case (_, .server(let writer)):
+      return try await upload(reader(for: source), to: directory, writer: writer, policy: policy,
         progress: report, finalizing: finalizing)
     }
   }
@@ -341,9 +365,12 @@ final class UploadPickerTransport {
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
     try await writer.upload.upload(
-      reader, to: directory, policy: policy, destinationIdentity: serverDirectoryIdentity,
+      reader, to: directory, policy: policy,
+      destinationIdentity: serverDirectoryIdentities[directory],
       onBegin: { identity in
-        if self.serverDirectoryIdentity == nil { self.serverDirectoryIdentity = identity }
+        if self.serverDirectoryIdentities[directory] == nil {
+          self.serverDirectoryIdentities[directory] = identity
+        }
       }, isCurrent: writer.isCurrent, progress: progress, finalizing: finalizing)
   }
 
@@ -355,6 +382,10 @@ final class UploadPickerTransport {
 actor UploadPickerLocalFiles {
   private var captured: [String: SSHLocalUploadFile] = [:]
   func reset() { captured = [:] }
+  /// The file as it is now, whatever a listing saw.
+  func current(_ path: String) throws -> SSHLocalUploadFile {
+    try SSHLocalUploadFile.capture(URL(fileURLWithPath: path))
+  }
   func createFolder(_ path: String) throws {
     try SSHLocalCopyFolder.create(URL(fileURLWithPath: path))
   }
