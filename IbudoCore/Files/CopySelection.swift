@@ -12,8 +12,7 @@ public struct CopySelection: Sendable {
   public init() {}
 
   public func state(of path: String) -> State {
-    guard ticked.keys.contains(where: { Self.contains($0, path) }),
-      !excluded.contains(where: { Self.contains($0, path) })
+    guard Self.isInside(path, { ticked[$0] != nil }), !Self.isInside(path, excluded.contains)
     else { return .off }
     return excluded.contains { Self.contains(path, $0) } ? .mixed : .on
   }
@@ -28,10 +27,9 @@ public struct CopySelection: Sendable {
     _ entry: UploadPickerEntry, children: (String) -> [UploadPickerEntry]
   ) {
     let path = entry.path
-    let isOwned = ticked.keys.contains { Self.contains($0, path) }
     excluded = excluded.filter { !Self.contains(path, $0) }
-    guard isOwned else {
-      ticked = ticked.filter { !Self.contains(path, $0.key) }
+    guard Self.isInside(path, { ticked[$0] != nil }) else {
+      if entry.isDirectory { ticked = ticked.filter { !Self.contains(path, $0.key) } }
       ticked[path] = entry
       return
     }
@@ -49,6 +47,18 @@ public struct CopySelection: Sendable {
     guard state(of: path) != .off else { return }
     excluded = excluded.filter { !Self.contains(path, $0) }
     if ticked.removeValue(forKey: path) == nil { excluded.insert(path) }
+  }
+
+  /// Whether `path` or a folder above it is listed. Every visible row asks this on each redraw, so
+  /// it must not depend on how much is ticked.
+  private static func isInside(_ path: String, _ isListed: (String) -> Bool) -> Bool {
+    var path = path
+    while !isListed(path) {
+      let parent = (path as NSString).deletingLastPathComponent
+      guard parent != path, !parent.isEmpty else { return false }
+      path = parent
+    }
+    return true
   }
 
   static func contains(_ ancestor: String, _ path: String) -> Bool {

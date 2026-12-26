@@ -71,7 +71,6 @@ public final class CopyFolderScanner {
       var next = 0
       var running = 0
       while true {
-        try Task.checkCancellation()
         while next < folders.count, running < Self.maximumListings {
           let path = folders[next]
           next += 1
@@ -90,6 +89,7 @@ public final class CopyFolderScanner {
           }
         }
         guard let (path, listing) = try await group.next() else { break }
+        try Task.checkCancellation()
         running -= 1
         listings[path] = listing
         try add(listing, of: path)
