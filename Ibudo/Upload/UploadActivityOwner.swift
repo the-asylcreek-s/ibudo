@@ -72,7 +72,8 @@ final class UploadActivityOwner {
       notifications.prepareUploadPermission(eventID: id.uuidString)
       do {
         try store.submit(ActivityEventDraft(id: id.uuidString, category: .ssh,
-          eventType: "ssh.file_upload", severity: .info, status: .started, summary: "Copying file",
+          eventType: "ssh.file_upload", severity: .info, status: .started,
+          summary: event.folder == nil ? "Copying file" : "Copying folder",
           context: activityContext(event),
           traceID: span.context.traceID, spanID: span.context.spanID))
       } catch { persistenceFailed(id) }
@@ -93,18 +94,26 @@ final class UploadActivityOwner {
     if let result = event.result, result.outcome == .uploaded {
       metadata.merge(UploadedFileRetainedPath.metadata(path: result.path, destinationIsLocal: event.destinationEndpoint.endpoint == .local)) { existing, _ in existing }
     }
-    let summary = unconfirmed ? "Copy confirmation unavailable" : notStarted ? "File not copied" : cancelled ? "File copy cancelled"
+    let fileSummary = unconfirmed ? "Copy confirmation unavailable" : notStarted ? "File not copied" : cancelled ? "File copy cancelled"
       : failed ? "File copy failed" : outcome == "uploaded" ? "File copied"
       : outcome == "skipped" ? "File skipped" : event.phase == .finalizing ? "Finalizing copy" : "Copying file"
+    let folderSummary = unconfirmed ? "Copy confirmation unavailable"
+      : failed || notStarted ? "Folder copy incomplete" : cancelled ? "Folder copy cancelled"
+      : finished ? "Folder copied" : "Copying folder"
+    let summary = event.folder == nil ? fileSummary : folderSummary
+    var message = unconfirmed ? "The file may have been published. Check the destination before retrying."
+      : event.error?.uploadPickerMessage
+    if let folder = event.folder {
+      let reason = failed || unconfirmed ? message.map { ". \($0)" } : nil
+      message = finished ? folder.summary + (reason ?? "") : nil
+    }
     do {
       try store.submitReclassification(ActivityEventReclassification(eventID: id.uuidString,
         expectedCategory: .ssh, eventType: "ssh.file_upload",
         severity: failed ? .error : unconfirmed ? .warning : .info,
         status: unconfirmed || cancelled ? .blocked : failed ? .failed : finished ? .succeeded : .started,
         summary: event.basename.map { "\(summary): \($0)" } ?? summary, diagnosticCode: event.error.map { "file_upload_\(errorCode($0))" },
-        metadata: metadata,
-        message: unconfirmed ? "The file may have been published. Check the destination before retrying."
-          : event.error?.uploadPickerMessage, durationMS: Int(max(0, event.duration) * 1_000)))
+        metadata: metadata, message: message, durationMS: Int(max(0, event.duration) * 1_000)))
     } catch { persistenceFailed(id) }
     trace.startSpan(name: "ssh.file_upload.\(phase(event))", category: .externalOperation,
       attributes: attributes, parent: attempt.span.context).finish(status: failed ? .failed : .succeeded)
@@ -123,7 +132,7 @@ final class UploadActivityOwner {
       Task { [notifications] in
         await notifications.notifyUpload(
           eventID: id.uuidString, outcome: outcome ?? "failed", basename: event.basename,
-          alertsIfBannersAreOff: alerts)
+          folder: event.folder, alertsIfBannersAreOff: alerts)
       }
     }
   }

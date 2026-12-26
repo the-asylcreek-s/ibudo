@@ -31,6 +31,25 @@ public final class SSHLocalCopyFolder: @unchecked Sendable {
     return SSHLocalCopyFolder(url: url, descriptor: descriptor, value: value)
   }
 
+  /// One level only, with the same outcomes as the servers' `mkdir`.
+  public static func create(_ url: URL) throws {
+    guard url.isFileURL, SSHFileUploadTransfer.validBasename(url.lastPathComponent) else {
+      throw SSHFileUploadError.invalidDestination
+    }
+    guard mkdir(url.path, 0o777) != 0 else { return }
+    switch errno {
+    case EEXIST:
+      var value = stat()
+      guard lstat(url.path, &value) == 0 else { throw SSHFileUploadError.destinationUnavailable }
+      throw value.st_mode & S_IFMT == S_IFDIR
+        ? SSHFileUploadError.folderExists : SSHFileUploadError.nameTaken
+    case ENOTDIR: throw SSHFileUploadError.nameTaken
+    case EACCES, EPERM: throw SSHFileUploadError.permissionDenied
+    case ENOSPC, EDQUOT, EROFS: throw SSHFileUploadError.writeFailed
+    default: throw SSHFileUploadError.destinationUnavailable
+    }
+  }
+
   func validate() throws {
     var value = stat()
     guard lstat(url.path, &value) == 0, value.st_dev == device, value.st_ino == inode,
@@ -45,22 +64,14 @@ final class SSHLocalCopyWriter {
   private let partial = ".ibudo-copy-\(UUID().uuidString).partial"
   private let descriptor: Int32
   private var bytes: Int64 = 0
-  private let inode: UInt64
-  private let device: Int32
 
-  init(folder: SSHLocalCopyFolder) throws {
+  init(folder: SSHLocalCopyFolder, executable: Bool = false) throws {
     try folder.validate()
     self.folder = folder
-    descriptor = openat(folder.descriptor, partial, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    descriptor = openat(
+      folder.descriptor, partial, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+      executable ? 0o700 : 0o600)
     guard descriptor >= 0 else { throw SSHFileUploadError.writeFailed }
-    var value = stat()
-    guard fstat(descriptor, &value) == 0 else {
-      close(descriptor)
-      unlinkat(folder.descriptor, partial, 0)
-      throw SSHFileUploadError.writeFailed
-    }
-    inode = value.st_ino
-    device = value.st_dev
   }
 
   deinit {
@@ -69,9 +80,12 @@ final class SSHLocalCopyWriter {
   }
 
   private func ownsPartial() -> Bool {
+    // exFAT gives a file another inode at its first write, so this asks for the current one.
+    var own = stat()
     var value = stat()
-    return fstatat(folder.descriptor, partial, &value, AT_SYMLINK_NOFOLLOW) == 0
-      && value.st_ino == inode && value.st_dev == device
+    return fstat(descriptor, &own) == 0
+      && fstatat(folder.descriptor, partial, &value, AT_SYMLINK_NOFOLLOW) == 0
+      && value.st_ino == own.st_ino && value.st_dev == own.st_dev
   }
 
   func write(_ data: Data) throws {
@@ -96,13 +110,16 @@ final class SSHLocalCopyWriter {
     else { throw SSHFileUploadError.writeFailed }
   }
 
-  func publish(name: String, policy: SSHFileUploadCollisionPolicy) throws -> SSHFileUploadResult {
+  /// `original` is the source of a copy within this Mac.
+  func publish(
+    name: String, policy: SSHFileUploadCollisionPolicy, attributesOf original: SSHLocalUploadFile? = nil
+  ) throws -> SSHFileUploadResult {
     try folder.validate()
     try Task.checkCancellation()
     guard ownsPartial(), SSHFileUploadTransfer.validBasename(name) else {
       throw SSHFileUploadError.invalidDestination
     }
-    try applyQuarantine()
+    if let original { try copyAttributes(of: original) } else { try applyQuarantine() }
     if policy == .replace {
       var value = stat()
       let status = fstatat(folder.descriptor, name, &value, AT_SYMLINK_NOFOLLOW)
@@ -116,14 +133,46 @@ final class SSHLocalCopyWriter {
     }
     for attempt in 0..<10_000 {
       let candidate = attempt == 0 ? name : Self.numberedName(name, number: attempt)
-      if linkat(folder.descriptor, partial, folder.descriptor, candidate, 0) == 0 {
-        unlinkat(folder.descriptor, partial, 0)
-        return result(name: candidate, outcome: .uploaded)
-      }
-      guard errno == EEXIST else { throw SSHFileUploadError.writeFailed }
+      if try publish(asFree: candidate) { return result(name: candidate, outcome: .uploaded) }
       if policy == .skip { return result(name: name, outcome: .skipped) }
     }
     throw SSHFileUploadError.remote("collision_limit")
+  }
+
+  /// False when `name` is taken.
+  private func publish(asFree name: String) throws -> Bool {
+    if linkat(folder.descriptor, partial, folder.descriptor, name, 0) == 0 {
+      unlinkat(folder.descriptor, partial, 0)
+      return true
+    }
+    if errno != EEXIST {
+      // exFAT has no hard links: an empty file claims the name, and the partial replaces it.
+      let claim = openat(folder.descriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+      if claim >= 0 {
+        close(claim)
+        if renameat(folder.descriptor, partial, folder.descriptor, name) == 0 { return true }
+        unlinkat(folder.descriptor, name, 0)
+        throw SSHFileUploadError.writeFailed
+      }
+    }
+    guard errno == EEXIST else { throw SSHFileUploadError.writeFailed }
+    return false
+  }
+
+  /// Goes on when the volume cannot hold an attribute, as exFAT refuses a resource fork, unless that
+  /// loses the quarantine.
+  private func copyAttributes(of original: SSHLocalUploadFile) throws {
+    let source = try original.openValidated()
+    defer { close(source) }
+    let status = fcopyfile(source, descriptor, nil, copyfile_flags_t(COPYFILE_XATTR))
+    guard status == 0 || errno == EINVAL || errno == ENOTSUP else {
+      throw SSHFileUploadError.writeFailed
+    }
+    let quarantine = "com.apple.quarantine"
+    let expected = fgetxattr(source, quarantine, nil, 0, 0, 0) >= 0
+    guard !expected || fgetxattr(descriptor, quarantine, nil, 0, 0, 0) >= 0 else {
+      throw SSHFileUploadError.writeFailed
+    }
   }
 
   private func applyQuarantine() throws {

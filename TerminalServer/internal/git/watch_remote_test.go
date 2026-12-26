@@ -226,8 +226,13 @@ func TestRemoteGitWatchCanBeCancelled(t *testing.T) {
 	t.Parallel()
 	g, repo, fake, _ := remoteFixture(t)
 	fake.hold = make(chan struct{})
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		defer cancel()
+		for deadline := time.Now().Add(10 * time.Second); len(fake.callsFor(repo.Root)) == 0 && time.Now().Before(deadline); {
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
 	if _, code := g.watch(ctx, Request{Repository: repo.Token, Root: repo.Root}); code != "cancelled" {
 		t.Fatalf("code %q", code)
 	}

@@ -30,7 +30,7 @@ func executeForTest(payload []byte) ([]byte, string) {
 
 func TestListStatAndRead(t *testing.T) {
 	root := t.TempDir()
-	for name, text := range map[string]string{"z": "last", "a": "hello 世界", "B": "first", "binary": "a\x00b"} {
+	for name, text := range map[string]string{"z": "last", "a": "hello 世界", "B": "first", "binary": "a\x00b", "Icon\r": ""} {
 		if err := os.WriteFile(root+"/"+name, []byte(text), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -46,10 +46,14 @@ func TestListStatAndRead(t *testing.T) {
 		t.Fatal(code)
 	}
 	var list struct {
-		Entries []Entry `json:"entries"`
+		Entries []Entry  `json:"entries"`
+		Omitted []string `json:"omitted"`
 	}
 	if err := json.Unmarshal(data, &list); err != nil {
 		t.Fatal(err)
+	}
+	if len(list.Omitted) != 1 || list.Omitted[0] != "Icon\r" {
+		t.Fatalf("omitted: %q", list.Omitted)
 	}
 	names := []string{}
 	for _, entry := range list.Entries {

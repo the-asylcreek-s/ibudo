@@ -18,6 +18,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"ibudo-remote/internal/remotefs"
 )
 
 const MaxFrameBytes = 8192
@@ -32,6 +34,7 @@ type Header struct {
 	Basename        string `json:"basename"`
 	ExpectedSize    *int64 `json:"expectedSize"`
 	CollisionPolicy string `json:"collisionPolicy"`
+	Executable      bool   `json:"executable,omitempty"`
 }
 
 type Commit struct {
@@ -126,7 +129,11 @@ func Run(ctx context.Context, input io.Reader, output io.Writer) error {
 	}
 	defer root.Close()
 	partial := ".ibudo-upload-" + rand.Text() + ".partial"
-	file, err := root.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	mode := os.FileMode(0600)
+	if header.Executable {
+		mode = 0700
+	}
+	file, err := root.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return fail("create_failed")
 	}
@@ -191,7 +198,7 @@ func publish(root *os.Root, partial, name, policy string) (string, string, strin
 		if attempt > 0 {
 			candidate = numberedName(name, attempt)
 		}
-		err := root.Link(partial, candidate)
+		err := remotefs.PublishFree(root, partial, candidate)
 		if err == nil {
 			return candidate, "uploaded", ""
 		}

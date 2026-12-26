@@ -6,6 +6,7 @@ public struct SSHRemoteCopyFile: Sendable {
   public let path: String
   public let size: Int64
   public let revision: String
+  public let isExecutable: Bool
   public let session: SSHCapturedUploadSession
   public var basename: String { (path as NSString).lastPathComponent }
 }
@@ -35,20 +36,24 @@ public enum SSHFileCopyDestination: Sendable {
 
 /// Readers retain metadata and request at most one bounded chunk at a time.
 public struct SSHFileCopyReader: Sendable {
-  static let maximumChunkSize = 1 << 20
+  public static let maximumChunkSize = 1 << 20
   public let basename: String
   public let size: Int64
+  public let isExecutable: Bool
   let chunkSize: Int
+  /// The most to copy at once, asked before each chunk because files copied together share a link.
+  public var share: @MainActor @Sendable () -> Int = { Self.maximumChunkSize }
   public let validate: @Sendable () async throws -> Void
   public let readChunk: @Sendable (Int64, Int) async throws -> Data
 
   public init(
-    basename: String, size: Int64, chunkSize: Int = 65_536,
+    basename: String, size: Int64, chunkSize: Int = 65_536, isExecutable: Bool = false,
     validate: @escaping @Sendable () async throws -> Void,
     readChunk: @escaping @Sendable (Int64, Int) async throws -> Data
   ) {
     self.basename = basename
     self.size = size
+    self.isExecutable = isExecutable
     self.chunkSize = min(max(1, chunkSize), Self.maximumChunkSize)
     self.validate = validate
     self.readChunk = readChunk
@@ -64,11 +69,11 @@ public struct SSHFileCopyReader: Sendable {
   }
 
   static func remote(
-    basename: String, size: Int64,
+    basename: String, size: Int64, isExecutable: Bool,
     read: @escaping @Sendable (Int64, Int) async throws -> SSHRemoteFileRead
   ) -> Self {
     Self(
-      basename: basename, size: size,
+      basename: basename, size: size, isExecutable: isExecutable,
       validate: {
         let probe = try await read(0, 1)
         guard probe.size == size else { throw SSHFileUploadError.sourceChanged }
@@ -85,6 +90,7 @@ public struct SSHFileCopyReader: Sendable {
   public static func local(_ file: SSHLocalUploadFile) -> Self {
     Self(
       basename: file.basename, size: file.size, chunkSize: Self.maximumChunkSize,
+      isExecutable: file.isExecutable,
       validate: { try file.validateIdentity() },
       readChunk: { offset, count in
         let descriptor = try file.openValidated()

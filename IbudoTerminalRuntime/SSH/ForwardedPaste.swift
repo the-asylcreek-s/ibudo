@@ -124,7 +124,9 @@ extension TerminalRuntimeRegistry {
       guard servesShells, let attachment = adapter.forwardedUploadAttachment(pane, requireInput: true)
       else { return false }
       let route = ForwardedPaste(
-        upload: HostFileUpload(client: client, identity: identity, terminalID: pane.rawValue),
+        upload: HostFileUpload(
+          client: client, identity: identity, terminalID: pane.rawValue,
+          supportsFolders: methods.contains("files.mkdir")),
         coordinator: imagePasteCoordinator)
       let startedOn = connection()
       return route.enqueue(

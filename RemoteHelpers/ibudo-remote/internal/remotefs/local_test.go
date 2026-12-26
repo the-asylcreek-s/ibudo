@@ -95,7 +95,7 @@ func TestLocalListDropsUnwantedHiddenAndNoiseNames(t *testing.T) {
 	}
 	names := func(showHidden bool, noise ...string) map[string]bool {
 		t.Helper()
-		entries, limited, code := LocalList(directory, directory, showHidden, noise)
+		entries, _, limited, code := LocalList(directory, directory, showHidden, noise)
 		if code != "" || limited {
 			t.Fatalf("list: %s limited=%v", code, limited)
 		}

@@ -30,11 +30,13 @@ extension TerminalRuntimeRegistry {
   }
 
   public func bindManagedSSHTransferRequest(
+    supportsFolders: @escaping @Sendable () async -> Bool = { false },
     _ request:
       @escaping @Sendable (
         ServerSSHConnectionResource, String, String, Data, (@Sendable () async throws -> Void)?
       ) async throws -> Data
   ) {
+    managedSSHSupportsFolders = supportsFolders
     managedSSHTransferRequest = request
   }
 

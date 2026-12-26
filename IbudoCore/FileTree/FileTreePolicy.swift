@@ -106,10 +106,7 @@ public enum FileTreePolicy {
     _ entries: [FileTreeEntry],
     filters: FileTreeFilters
   ) -> [FileTreeEntry] {
-    entries.filter { entry in
-      (filters.showHiddenDotfiles || !entry.isHidden)
-        && (filters.showStaticNoise || !filters.noise.contains(entry.name))
-    }
+    entries.filter { !filters.hides($0.name) }
   }
 
   public static func sortedEntries(_ entries: [FileTreeEntry]) -> [FileTreeEntry] {
