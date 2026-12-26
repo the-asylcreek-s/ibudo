@@ -397,21 +397,25 @@ extension RuntimeLaunchBootstrapGitHubTests {
     coordinator.configReads[checkout]?.cancel()
   }
 
-  /// Nothing else looks it up while the checkout has no repository yet.
-  func testAFirstLookupIsRepeatedWhenTheConfigIsWrittenMeanwhile() async throws {
+  func testAConfigWriteDuringTheFirstLookupIsReadAfterIt() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
     let fixture = try await makeLoadOnOpenFixture(
       savedBinding: false, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
     let coordinator = fixture.coordinator
     let checkout = fixture.localRepositoryID
     await fixture.resolveProbe.duringRead {
-      if coordinator.configWrites[checkout] == nil { coordinator.gitConfigChanged(in: checkout) }
+      guard coordinator.configWrites[checkout] == nil else { return }
+      coordinator.gitConfigChanged(in: checkout)
+      // Its own read does nothing while the checkout has no repository.
+      coordinator.configReads[checkout]?.cancel()
     }
 
     _ = await fixture.open()
+    await coordinator.configReads[checkout]?.value
 
     let lookups = await fixture.resolveProbe.readCount()
     XCTAssertEqual(lookups, 2)
-    coordinator.configReads[checkout]?.cancel()
   }
 
   func testARemoteThatStartsToNameARepositoryIsReadWithoutRefresh() async throws {

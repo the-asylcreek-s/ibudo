@@ -249,6 +249,10 @@ extension GitHubWorkflowCoordinator {
   func gitConfigChanged(in checkout: GitRepositoryID) {
     guard !isTerminating else { return }
     configWrites[checkout, default: 0] += 1
+    readRepositoryOnceSettled(checkout)
+  }
+
+  private func readRepositoryOnceSettled(_ checkout: GitRepositoryID) {
     configReads[checkout]?.cancel()
     configReads[checkout] = Task { @MainActor [weak self] in
       // A rebase in another worktree reports changes in bursts.
@@ -399,15 +403,18 @@ extension GitHubWorkflowCoordinator {
     {
       return (target, binding)
     }
-    var repository: GitHubResolvedRepository
-    var writes: Int?
+    let writes = configWrites[target.localRepositoryID]
+    defer {
+      // The remotes can have changed since they were read.
+      if writes != configWrites[target.localRepositoryID], !isTerminating {
+        readRepositoryOnceSettled(target.localRepositoryID)
+      }
+    }
+    let repository: GitHubResolvedRepository
     do {
-      repeat {
-        writes = configWrites[target.localRepositoryID]
-        repository = try await trackedRead {
-          try await self.resolveRepository(target.localRepositoryID.root)
-        }
-      } while writes != configWrites[target.localRepositoryID]
+      repository = try await trackedRead {
+        try await self.resolveRepository(target.localRepositoryID.root)
+      }
     } catch {
       let failure = Self.failureClass(error)
       let isOnScreen = await repositoryStore.model(for: target.localRepositoryID) != nil
