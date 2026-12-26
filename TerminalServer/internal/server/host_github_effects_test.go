@@ -31,9 +31,10 @@ func (f *githubWorkflowFixture) fixtureBranch(oid string) string {
 
 func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 	t.Parallel()
-	for _, reject := range []bool{false, true} {
-		t.Run(fmt.Sprintf("reject=%t", reject), func(t *testing.T) {
+	for _, mode := range []string{"accepted", "rejected", "renamed_repository"} {
+		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
+			reject := mode == "rejected"
 			f := newGitHubWorkflowFixture(t)
 			var creates, issues, reviews atomic.Int32
 			formBody := "secret-form-body"
@@ -81,6 +82,9 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 					return fixtureHTTP(500, "{}")
 				}
 			}
+			if mode == "renamed_repository" {
+				f.renameRepository()
+			}
 			h, repo := f.host("epoch", false)
 			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "create"}
 			input := github.Input{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
@@ -122,7 +126,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed", "renamed_repository", "resume_renamed_repository"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
@@ -279,6 +283,9 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					return fixtureHTTP(500, "{}")
 				}
 			}
+			if strings.HasSuffix(mode, "renamed_repository") {
+				f.renameRepository()
+			}
 			h, repo := f.host("epoch", false)
 			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "merge"}
 			if resume {
@@ -291,7 +298,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, github.Input{}))
 				done := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 				wantDeletes := int32(0)
-				if mode == "resume_matching_remote_head" {
+				if mode == "resume_matching_remote_head" || mode == "resume_renamed_repository" {
 					wantDeletes = 1
 				}
 				wantHead := newerOID
@@ -376,7 +383,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				t.Fatalf("merge dispatches: %d", merges.Load())
 			}
 			switch mode {
-			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation":
+			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "renamed_repository":
 				wantReadbacks := int32(1)
 				if mode == "immediate" {
 					wantReadbacks = 0

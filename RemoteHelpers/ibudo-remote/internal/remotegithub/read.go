@@ -40,6 +40,7 @@ type ReadResult struct {
 	HeadRef        string                      `json:"headRef,omitempty"`
 	Data           json.RawMessage             `json:"data"`
 	Rules          json.RawMessage             `json:"rules,omitempty"`
+	Renamed        []RenamedRepository         `json:"renamed,omitempty"`
 }
 
 const pullRequestFields = `
@@ -155,6 +156,7 @@ func (s *Service) Read(ctx context.Context, method string, request ReadRequest) 
 		s.evictStale(ctx, request, shared, code)
 		return ReadResult{}, readFailure(ctx, code)
 	}
+	s.useCurrentNames(shared, &result)
 	return result, ""
 }
 
@@ -195,7 +197,7 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 	if json.Unmarshal(envelope.Data, &identity) != nil {
 		return "malformedOutput"
 	}
-	if !strings.EqualFold(identity.Repository.NameWithOwner, repo.NameWithOwner) {
+	if !s.answered(repo, identity.Repository.NameWithOwner) {
 		s.invalidate(w)
 		return "repositoryUnresolved"
 	}

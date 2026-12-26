@@ -47,7 +47,7 @@ public struct GitHubCreateRemoteResolver: Sendable {
           url, root: localRepositoryID.root, headFullRef: headFullRef, remote: name),
         repositoryID.host == host
       else { continue }
-      repositories[name] = repositoryID
+      repositories[name] = GitHubRepositoryNames.current(repositoryID)
     }
     return repositories
   }

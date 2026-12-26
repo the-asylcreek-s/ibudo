@@ -18,10 +18,10 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 		if code != "" {
 			return intent, code
 		}
-		head := checkout.Remote(remote)
-		if !strings.EqualFold(head.NameWithOwner, c.HeadRepository) {
+		if !checkout.RemoteIs(ctx, remote, c.HeadRepository) {
 			return intent, "stale_context"
 		}
+		head := checkout.Remote(remote)
 		intent.Head, intent.HeadRepository = c.Head, head.NameWithOwner
 		intent.BaseRef = c.BaseRef
 		intent.MetadataRequested = len(c.Metadata.Assignees)+len(c.Metadata.Labels)+len(c.Metadata.Reviewers) != 0
@@ -45,11 +45,10 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 			}
 		}
 		if c.SwitchRemote != "" {
-			remote := checkout.Remote(c.SwitchRemote)
-			if remote.Host != checkout.Base.Host || remote.NameWithOwner != checkout.Base.NameWithOwner {
+			if !checkout.RemoteIs(ctx, c.SwitchRemote, checkout.Base.NameWithOwner) {
 				return intent, "stale_context"
 			}
-			c.SwitchRemoteRepository = remote.NameWithOwner
+			c.SwitchRemoteRepository = checkout.Base.NameWithOwner
 		}
 	}
 	if !intent.normalize(checkout.Base.Host, input.Kind) {

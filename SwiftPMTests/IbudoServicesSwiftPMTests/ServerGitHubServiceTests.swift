@@ -248,6 +248,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
   let pendingMergeCleanup: Bool
   let refusal: String?
   let readFailure: String?
+  let formerName: String?
   let unknownOperationAfterReceiptFailures: Int?
   private var receiptLookups = 0
   private var lastAdmittedOperationID: String?
@@ -280,8 +281,10 @@ actor GitHubOwnerStub: ServerServiceTransport {
     loseFirstReceipt: Bool = false, runningBegin: Bool = false,
     unknownOperationAfterReceiptFailures: Int? = nil, supportsList: Bool = false,
     supportsChecks: Bool = false, supportsChecksBatch: Bool = false,
-    pendingMergeCleanup: Bool = false, refusal: String? = nil, readFailure: String? = nil
+    pendingMergeCleanup: Bool = false, refusal: String? = nil, readFailure: String? = nil,
+    formerName: String? = nil
   ) {
+    self.formerName = formerName
     self.refusal = refusal
     self.readFailure = readFailure
     self.journal = journal
@@ -485,6 +488,12 @@ actor GitHubOwnerStub: ServerServiceTransport {
       case "github.pr.repository":
         result = [
           "repository": ["host": "github.com", "nameWithOwner": "owner/repo"],
+          "renamed": formerName.map { former in
+            [[
+              "from": ["host": "github.com", "nameWithOwner": former],
+              "to": ["host": "github.com", "nameWithOwner": "owner/repo"],
+            ]]
+          } ?? [],
           "data": ["viewer": ["login": "owner"], "repository": [
             "url": "https://github.com/owner/repo", "defaultBranchRef": ["name": "main"],
             "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true,

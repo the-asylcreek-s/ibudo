@@ -77,7 +77,7 @@ struct GitHubCheckoutTrackingSwiftPMTests {
 }
 
 /// Identity reads expose fixture GitHub URLs; Git itself fetches local mirrors via insteadOf.
-private struct LocalMirrorCheckoutGitRunner: GitCommandRunning {
+struct LocalMirrorCheckoutGitRunner: GitCommandRunning {
   let base = GitProcessCommandRunner()
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     if request.arguments.prefix(2) == ["remote", "get-url"], let name = request.arguments.last {

@@ -29,11 +29,9 @@ struct GitHubNativePullRequestCheckout: Sendable {
           localRepositoryID: repository, host: id.repositoryID.host,
           headFullRef: "refs/heads/\(presentation.headRefName)")
       let matching = remotes.filter { $0.value == id.repositoryID }.map(\.key).sorted()
-      let source =
-        matching.contains("origin")
-        ? "origin"
-        : matching.first
-          ?? "https://\(id.repositoryID.host)/\(id.repositoryID.nameWithOwner).git"
+      let baseRemote = matching.contains("origin") ? "origin" : matching.first
+      let source = await fetchSource(
+        id.repositoryID, remote: baseRemote, localRepository: repository, runner: runner)
       let fetch = await run(
         ["fetch", "--no-tags", "--", source, "refs/pull/\(id.number)/head"], repository,
         runner: runner)
@@ -72,8 +70,10 @@ struct GitHubNativePullRequestCheckout: Sendable {
           localRepository: repository, runner: runner)
       else { return refusal() }
       let trackingRef = "refs/remotes/\(remote)/\(branch)"
+      let headSource = await fetchSource(
+        headRepository, remote: remote, localRepository: repository, runner: runner)
       let trackFetch = await run(
-        ["fetch", "--no-tags", "--", remote, "refs/heads/\(branch):\(trackingRef)"], repository,
+        ["fetch", "--no-tags", "--", headSource, "refs/heads/\(branch):\(trackingRef)"], repository,
         runner: runner)
       guard trackFetch.succeeded else { return trackFetch }
       let tracked = await run(["rev-parse", "--verify", trackingRef], repository, runner: runner)
@@ -87,6 +87,22 @@ struct GitHubNativePullRequestCheckout: Sendable {
     {
       throw error
     } catch { return refusal(didStart: false) }
+  }
+
+  /// The remote, or the repository's own URL when no remote names it. Fetches over HTTPS follow no
+  /// redirect, so a remote with an HTTPS URL from before a rename is not usable either.
+  private func fetchSource(
+    _ id: GitHubRepositoryID, remote: String?, localRepository: GitRepositoryID,
+    runner: any GitCommandRunning
+  ) async -> String {
+    let current = "https://\(id.host)/\(id.nameWithOwner).git"
+    guard let remote else { return current }
+    guard GitHubRepositoryNames.hasFormerName(id) else { return remote }
+    let read = await run(["remote", "get-url", "--", remote], localRepository, runner: runner)
+    guard read.succeeded, let url = value(read), url.hasPrefix("https://"),
+      let named = try? GitHubPublishedHeadResolver.repositoryID(url), named != id
+    else { return remote }
+    return current
   }
 
   /// Names the worktree behind a refused checkout. Git decides first: a bare repository is listed

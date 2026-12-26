@@ -75,6 +75,10 @@ public struct GitHubService: Sendable {
       guard try repository.map({ try result.repository.validatedID() == $0 }) ?? true else {
         throw GitHubServiceError.repositoryUnresolved
       }
+      for renamed in result.renamed ?? [] {
+        GitHubRepositoryNames.record(
+          try renamed.from.validatedID(), answer: try renamed.to.validatedID())
+      }
       return result
     } catch let error as ServerServiceError {
       guard case .remote(let code, _) = error else { throw error }
@@ -100,8 +104,9 @@ public struct GitHubService: Sendable {
   ) async throws -> GitHubResolvedRepository {
     let result = try await readForwarded(.repository, repository: expected)
     let repositoryID = try result.repository.validatedID()
+    GitHubRepositoryNames.record(repositoryID, answer: repositoryID)
     return try GitHubParsers.resolvedRepository(
-      graphQL: result.data.graphQLBody(), expected: repositoryID, usesOwnerIdentity: true)
+      graphQL: result.data.graphQLBody(), asked: repositoryID, usesOwnerIdentity: true)
   }
 
   public func forwardedHead(
@@ -147,7 +152,7 @@ public struct GitHubService: Sendable {
       let candidate = try await GitHubRepositoryDiscovery(
         runner: gitRunner, environmentResolver: environmentResolver
       ).resolve(root: repository.root, candidateHost: candidateHost)
-      return try await resolveRepository(candidate)
+      return try await currentRepository(candidate)
     }
   }
 
@@ -155,6 +160,13 @@ public struct GitHubService: Sendable {
     -> GitHubResolvedRepository
   {
     if forwardedOwner != nil { return try await forwardedRepository(expected: candidate) }
+    let repository = try await currentRepository(candidate)
+    guard repository.id == candidate else { throw GitHubServiceError.repositoryUnresolved }
+    return repository
+  }
+
+  /// The repository a remote names, under the name it has now.
+  func currentRepository(_ candidate: GitHubRepositoryID) async throws -> GitHubResolvedRepository {
     let input = try graphQLInput(
       repository: candidate,
       selection: """
@@ -164,7 +176,9 @@ public struct GitHubService: Sendable {
     let body = try await GitHubMergeTiming.read("repository") {
       try await graphQLTransport(host: candidate.host, input: input)
     }
-    return try GitHubParsers.resolvedRepository(graphQL: body, expected: candidate)
+    let repository = try GitHubParsers.resolvedRepository(graphQL: body, asked: candidate)
+    GitHubRepositoryNames.record(candidate, answer: repository.id)
+    return repository
   }
 
   public func pullRequests(_ query: GitHubPullRequestListQuery) async throws
@@ -178,9 +192,13 @@ public struct GitHubService: Sendable {
         throw GitHubServiceError.repositoryUnresolved
       }
       let rows = try listRows(body: result.data.graphQLBody(), repositoryID: query.repositoryID)
-      guard query.currentBranch != nil else { return rows }
+      guard let current = query.currentBranch else { return rows }
       let head = try result.headRepository?.validatedID() ?? query.repositoryID
-      return rows.filter { $0.headRepositoryID == head }
+      return await pushedRows(rows, to: head) {
+        let head = try await self.forwardedHead(
+          fullRef: current.headFullRef, remote: current.remoteName)
+        return head.repositoryID
+      }
     }
     let states: [String]
     switch query.filter {
@@ -209,7 +227,23 @@ public struct GitHubService: Sendable {
     let rows = try listRows(body: body, repositoryID: query.repositoryID)
     // GitHub matches the branch by name alone, so other people's forks answer too.
     let pushedTo = try await head
-    return rows.filter { $0.headRepositoryID == pushedTo }
+    return await pushedRows(rows, to: pushedTo) {
+      try await self.currentRepository(pushedTo).id
+    }
+  }
+
+  /// The rows whose head is `head`. When only other people's rows came back, `head` can be a fork's
+  /// name from before a rename, so GitHub is asked once for the name it has now.
+  private func pushedRows(
+    _ rows: [GitHubPullRequestSummary], to head: GitHubRepositoryID,
+    currentName: () async throws -> GitHubRepositoryID
+  ) async -> [GitHubPullRequestSummary] {
+    let pushed = rows.filter { $0.headRepositoryID == head }
+    guard pushed.isEmpty, !rows.isEmpty, !GitHubRepositoryNames.isKnown(head),
+      let current = try? await currentName()
+    else { return pushed }
+    GitHubRepositoryNames.record(head, answer: current)
+    return rows.filter { $0.headRepositoryID == current }
   }
 
   /// The repository a remote pushes to, or `base` when the remote is not on the same GitHub host.
@@ -223,7 +257,7 @@ public struct GitHubService: Sendable {
       remote, in: checkout, runner: gitRunner, timeout: 5)
     guard (try? GitHubPublishedHeadResolver.repositoryID(remoteURL)) != nil else { return base }
     let head = try await GitHubRemoteURLResolver().resolve(remoteURL, root: checkout.root)
-    return head.host == base.host ? head : base
+    return head.host == base.host ? GitHubRepositoryNames.current(head) : base
   }
 
   private func listRows(body: Data, repositoryID: GitHubRepositoryID) throws

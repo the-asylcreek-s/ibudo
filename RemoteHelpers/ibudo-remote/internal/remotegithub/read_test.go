@@ -220,16 +220,9 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 		})
 	}
 
-	t.Run("renamed repository", func(t *testing.T) {
-		exchanges = []exchange{{"/api/graphql", "viewerDefaultMergeMethod", map[string]any{"name": "base"}, 200,
-			`{"data":{"repository":{"nameWithOwner":"team/renamed","defaultBranchRef":{"name":"main"}}}}`}}
-		if result, code := s.Read(ctx, "github.pr.repository", request); code != "repositoryUnresolved" || result.Data != nil || len(exchanges) != 0 {
-			t.Fatalf("renamed repository: %+v %q, remaining calls=%d", result, code, len(exchanges))
-		}
-	})
-
 	t.Run("list uses branch from non-GitHub upstream", func(t *testing.T) {
 		readGit(t, root, "remote", "set-url", "origin", "https://git.example.invalid/team/mirror.git")
+		s.reads.closeAll() // Reads share the remotes for readContextTTL.
 		t.Cleanup(func() {
 			readGit(t, root, "remote", "set-url", "origin", "https://git.example.test/team/fork.git")
 		})

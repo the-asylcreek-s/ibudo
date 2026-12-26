@@ -60,7 +60,13 @@ public struct ServerGitHubReadResult<Value: Decodable & Sendable>: Decodable, Se
     public let parameters: Parameters?
   }
 
+  public struct Renamed: Decodable, Sendable {
+    public let from: Repository
+    public let to: Repository
+  }
+
   public let rules: [Rule]?
+  public let renamed: [Renamed]?
   public let repository: Repository
   public let headRef: String?
   public let headRepository: Repository?

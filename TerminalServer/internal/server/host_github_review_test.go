@@ -52,6 +52,8 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 				calls.Add(1)
 				body := fixtureJSON(r)
 				switch {
+				case wrongHead && r.URL.Path == "/graphql" && strings.Contains(body, `"query":"query(`):
+					return fixtureHTTP(200, f.fixtureBranch("")) // Asks whether the remote was renamed.
 				case r.URL.Path == "/graphql" && strings.Contains(body, "qualifiedName"):
 					if strings.Contains(body, "refs/heads/main") {
 						return fixtureHTTP(200, f.fixtureBranch(f.baseOID))
@@ -75,7 +77,7 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 					Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}, LocalRef: "refs/heads/topic", Title: "Fixture"}}
 			reply := fixtureMutationRPC(t, h, context.Background(), "begin", scope, input)
 			if wrongHead {
-				if reply.Error == nil || reply.Error.Code != "stale_context" || calls.Load() != 0 {
+				if reply.Error == nil || reply.Error.Code != "stale_context" || calls.Load() != 1 {
 					t.Fatalf("wrong head repository: %+v, GitHub calls=%d", reply.Error, calls.Load())
 				}
 				return

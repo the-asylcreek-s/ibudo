@@ -488,7 +488,7 @@ extension GitHubProductionWorkflowCoordinator {
       let url = await gitOutput(
         ["remote", "get-url", "--", name], root: root)
     else { return nil }
-    return try GitHubPublishedHeadResolver.repositoryID(url)
+    return GitHubRepositoryNames.current(try GitHubPublishedHeadResolver.repositoryID(url))
   }
 
   private static func createHeadTitle(_ fullRef: String?) -> String {

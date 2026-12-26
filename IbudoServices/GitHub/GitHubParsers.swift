@@ -24,7 +24,7 @@ public enum GitHubParsers {
 
   /// Decodes a repository query response in one pass.
   static func resolvedRepository(
-    graphQL data: Data, expected: GitHubRepositoryID, usesOwnerIdentity: Bool = false
+    graphQL data: Data, asked: GitHubRepositoryID, usesOwnerIdentity: Bool = false
   ) throws -> GitHubResolvedRepository {
     struct Root: Decodable {
       struct Viewer: Decodable { let login: String? }
@@ -33,13 +33,13 @@ public enum GitHubParsers {
     }
     let root = try graphQLData(Root.self, from: data)
     guard let login = root.viewer?.login, !login.isEmpty else {
-      throw GitHubServiceError.authenticationRequired(candidateHost: expected.host)
+      throw GitHubServiceError.authenticationRequired(candidateHost: asked.host)
     }
     guard var wire = root.repository else { throw GitHubServiceError.repositoryUnresolved }
-    if usesOwnerIdentity { wire.nameWithOwner = expected.nameWithOwner }
+    if usesOwnerIdentity { wire.nameWithOwner = asked.nameWithOwner }
     let repository: GitHubResolvedRepository
     do { repository = try Self.repository(wire) } catch { throw GitHubServiceError.malformedOutput }
-    guard repository.id == expected else { throw GitHubServiceError.repositoryUnresolved }
+    guard repository.id.host == asked.host else { throw GitHubServiceError.repositoryUnresolved }
     return repository
   }
 
