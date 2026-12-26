@@ -219,11 +219,11 @@ final class AppThemeCoordinatorTests: XCTestCase {
     let listing = await coordinator.listThemes()
     XCTAssertEqual(listing.ghostty.map(\.name), ["Dracula", "Shared"])
     XCTAssertEqual(listing.ghostty.last?.swatch?.first, ThemeColor(hex: "#111111"))
-    XCTAssertFalse(listing.defaultSummary.isEmpty)
+    XCTAssertEqual(listing.defaultTheme?.origin, .bundledDefault)
 
-    XCTAssertNil(coordinator.activeThemeID)
+    XCTAssertNil(coordinator.resolution?.pickedID)
     let picked = await coordinator.pick("ghostty:Dracula")
     XCTAssertTrue(picked)
-    XCTAssertEqual(coordinator.activeThemeID, "ghostty:Dracula")
+    XCTAssertEqual(coordinator.resolution?.pickedID, "ghostty:Dracula")
   }
 }
