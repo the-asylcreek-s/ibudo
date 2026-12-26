@@ -2,6 +2,42 @@ import Foundation
 import IbudoCore
 import Observation
 
+/// What one run of the batch does with one ticked item.
+private struct Work {
+  let item: UploadPickerEntry
+  /// Parents come before their subfolders.
+  let folders: [String]
+  let files: [UploadPickerEntry]
+  let bytes: Int64
+  /// Nil for a file.
+  let links: Int?
+}
+
+/// One attempt covers a ticked item, with everything inside a folder.
+@MainActor
+private final class Attempt {
+  let id = UUID()
+  let work: Work
+  let started = Date()
+  var unfinishedFiles: Int
+  /// The bytes of the item's finished files.
+  var completedBytes: Int64 = 0
+  var item: UploadPickerEntry { work.item }
+
+  init(_ work: Work) {
+    self.work = work
+    unfinishedFiles = work.files.count
+  }
+}
+
+private struct Copying {
+  let path: String
+  let name: String
+  let attemptID: UUID
+  var bytes: Int64 = 0
+  var finalizing = false
+}
+
 @MainActor @Observable
 public final class UploadPickerModel {
   public let id = UUID()
@@ -14,12 +50,9 @@ public final class UploadPickerModel {
   public private(set) var running = false
   public private(set) var cancelling = false
   public private(set) var results: [UploadPickerResult] = []
-  public private(set) var currentName = ""
-  public private(set) var transferred: Int64 = 0
   public private(set) var completedCount = 0
   public private(set) var batchCount = 0
   public private(set) var batchBytes: Int64 = 0
-  public private(set) var finalizing = false
   public private(set) var batchID = UUID()
   public private(set) var resetting = false
   /// The names of the ticked folders this batch has created.
@@ -41,7 +74,6 @@ public final class UploadPickerModel {
     ) async throws -> SSHFileUploadResult
   private var batchTask: Task<Void, Never>?
   private var fileIDs: [String: UUID] = [:]
-  private var attemptTransferred: Int64 = 0
   private var frozenDestination = ""
   private var frozenSource: UploadPickerProvenance?
   private var frozenTarget: UploadPickerProvenance?
@@ -51,6 +83,12 @@ public final class UploadPickerModel {
   /// Where each source folder of the batch went. A retry copies into these and creates only the rest.
   private var folders: [String: String] = [:]
   private var completedBytes: Int64 = 0
+  /// The files being copied, the one that started first in front.
+  private var copying: [Copying] = []
+  /// The item or folder started last, shown while no file is being copied.
+  private var startedName = ""
+  /// The owner allows eight transfers on one SSH connection.
+  private static let concurrentCopies = 4
   private var stopped = false
   private var changed = false
 
@@ -88,6 +126,12 @@ public final class UploadPickerModel {
     ticks = UploadPickerTicks(source: source, list: { try await list(.source, $0, $1) })
   }
 
+  public var currentName: String { copying.first?.name ?? startedName }
+  public var finalizing: Bool { copying.first?.finalizing ?? false }
+  public var transferred: Int64 {
+    // A file in a ticked folder may have grown since the folder was scanned.
+    min(completedBytes + copying.reduce(0) { $0 + $1.bytes }, batchBytes)
+  }
   public var skippedLinks: Int { items.reduce(0) { $0 + ($1.contents?.links ?? 0) } }
   public var direction: String { label(source.endpoint) + " → " + label(target.endpoint) }
   public var pairDisabledReason: String? {
@@ -197,13 +241,11 @@ public final class UploadPickerModel {
     results = []
     captureFailures = [:]
     revealedAttemptID = nil
-    currentName = ""
-    transferred = 0
-    attemptTransferred = 0
+    startedName = ""
+    completedBytes = 0
     completedCount = 0
     batchCount = 0
     batchBytes = 0
-    finalizing = false
     cancelling = false
     frozenDestination = ""
     frozenSource = nil
@@ -219,27 +261,6 @@ public final class UploadPickerModel {
   public func shutdown() async {
     cancel()
     await batchTask?.value
-  }
-
-  /// What one run of the batch does with one ticked item.
-  private struct Work {
-    let item: UploadPickerEntry
-    /// Parents come before their subfolders.
-    let folders: [String]
-    let files: [UploadPickerEntry]
-    let bytes: Int64
-    /// Nil for a file.
-    let links: Int?
-  }
-
-  /// One attempt covers a ticked item, with everything inside a folder.
-  private struct Attempt {
-    let id = UUID()
-    let work: Work
-    let started = Date()
-    /// The batch's bytes before this item.
-    let base: Int64
-    var item: UploadPickerEntry { work.item }
   }
 
   /// `only` limits a retry to those source paths, and to the folders they need.
@@ -270,7 +291,6 @@ public final class UploadPickerModel {
     changed = false
     completedCount = 0
     completedBytes = 0
-    transferred = 0
     batchCount = work.reduce(0) { $0 + $1.files.count }
     batchBytes = work.reduce(0) { $0 + $1.bytes }
     let uploadedDestination = frozenDestination
@@ -283,10 +303,9 @@ public final class UploadPickerModel {
           frozenSource.endpoint, frozenTarget.endpoint, frozenDestination,
           items.map(\.entry))
       }
-      for item in work { await copyItem(item, batch: batch) }
+      await copyItems(work, batch: batch)
       running = false
       cancelling = false
-      finalizing = false
       emit(.batchEnded, batch: batch, started: started)
       if changed, target.endpoint == frozenTarget.endpoint {
         // A merged folder changes what the folders below the destination hold.
@@ -297,13 +316,38 @@ public final class UploadPickerModel {
     }
   }
 
-  private func copyItem(_ work: Work, batch: UUID) async {
-    let item = work.item
-    let attempt = Attempt(work: work, base: completedBytes)
-    currentName = item.name
-    emit(.attemptStarted, batch: batch, attempt: attempt, started: attempt.started)
-    await createFolders(work.folders, attempt: attempt)
-    for file in work.files { await copyFile(file, batch: batch, attempt: attempt) }
+  /// Items start in order, each once a copy slot is free.
+  private func copyItems(_ work: [Work], batch: UUID) async {
+    await withTaskGroup(of: Void.self) { group in
+      var usedSlots = 0
+      for item in work {
+        if usedSlots == Self.concurrentCopies {
+          await group.next()
+          usedSlots -= 1
+        }
+        let attempt = Attempt(item)
+        startedName = attempt.item.name
+        emit(.attemptStarted, batch: batch, attempt: attempt, started: attempt.started)
+        await createFolders(item.folders, attempt: attempt)
+        if item.files.isEmpty { finish(attempt, batch: batch) }
+        for file in item.files {
+          if usedSlots == Self.concurrentCopies {
+            await group.next()
+            usedSlots -= 1
+          }
+          usedSlots += 1
+          // On the main actor from the start, so files start in the order they are added.
+          let copy: @MainActor @Sendable () async -> Void = {
+            await self.copyFile(file, batch: batch, attempt: attempt)
+          }
+          group.addTask(operation: copy)
+        }
+      }
+    }
+  }
+
+  private func finish(_ attempt: Attempt, batch: UUID) {
+    let item = attempt.item
     // A retry must not report a folder as copied while something in it still has an older error.
     let rows = results.filter {
       $0.attemptID == attempt.id || $0.error != nil && $0.source.path.hasPrefix(item.path + "/")
@@ -320,7 +364,7 @@ public final class UploadPickerModel {
       }
     }
     emit(
-      .outcome, batch: batch, attempt: attempt, bytes: completedBytes - attempt.base,
+      .outcome, batch: batch, attempt: attempt, bytes: attempt.completedBytes,
       result: result, error: error, rows: rows, started: attempt.started)
   }
 
@@ -331,7 +375,7 @@ public final class UploadPickerModel {
       let ticked = path == attempt.item.path
       let name = (path as NSString).lastPathComponent
       let source = UploadPickerEntry(path: path, name: name, isDirectory: true, size: 0)
-      currentName = displayName(path, in: attempt)
+      startedName = displayName(path, in: attempt)
       do {
         try checkRunning()
         if ticked, let error = captureFailures[path] { throw error }
@@ -389,9 +433,8 @@ public final class UploadPickerModel {
 
   private func copyFile(_ file: UploadPickerEntry, batch: UUID, attempt: Attempt) async {
     let inFolder = attempt.item.isDirectory
-    currentName = displayName(file.path, in: attempt)
-    attemptTransferred = 0
-    finalizing = false
+    copying.append(
+      Copying(path: file.path, name: displayName(file.path, in: attempt), attemptID: attempt.id))
     var result: SSHFileUploadResult?
     var failure: SSHFileUploadError?
     do {
@@ -401,16 +444,21 @@ public final class UploadPickerModel {
       if !inFolder, let error = captureFailures[file.path] { throw error }
       result = try await transfer(
         file, destination, inFolder, frozenPolicy,
-        { [weak self] bytes in await self?.progress(bytes, batch: batch, attempt: attempt) },
+        { [weak self] bytes in
+          await self?.progress(file, bytes: bytes, batch: batch, attempt: attempt)
+        },
         { [weak self] in await self?.markFinalizing(file, batch: batch, attempt: attempt) })
     } catch {
       failure = normalized(error)
     }
+    let bytes = result?.bytes ?? copying.first { $0.path == file.path }?.bytes ?? 0
+    copying.removeAll { $0.path == file.path }
     completedCount += 1
-    completedBytes += result?.bytes ?? attemptTransferred
-    // A file in a ticked folder may have grown since the folder was scanned.
-    transferred = min(completedBytes, batchBytes)
+    completedBytes += bytes
+    attempt.completedBytes += bytes
     record(file, result: result, error: failure, attempt: attempt)
+    attempt.unfinishedFiles -= 1
+    if attempt.unfinishedFiles == 0 { finish(attempt, batch: batch) }
   }
 
   private func record(
@@ -446,19 +494,24 @@ public final class UploadPickerModel {
   private static func parent(_ path: String) -> String {
     (path as NSString).deletingLastPathComponent
   }
-  private func progress(_ bytes: Int64, batch: UUID, attempt: Attempt) {
-    attemptTransferred = bytes
-    transferred = min(completedBytes + bytes, batchBytes)
+  private func progress(
+    _ file: UploadPickerEntry, bytes: Int64, batch: UUID, attempt: Attempt
+  ) {
+    guard let index = copying.firstIndex(where: { $0.path == file.path }) else { return }
+    copying[index].bytes = bytes
     emit(
-      .progress, batch: batch, attempt: attempt, bytes: completedBytes - attempt.base + bytes,
+      .progress, batch: batch, attempt: attempt, bytes: copiedBytes(attempt),
       started: attempt.started)
   }
   private func markFinalizing(_ file: UploadPickerEntry, batch: UUID, attempt: Attempt) {
-    attemptTransferred = file.size
-    transferred = min(completedBytes + file.size, batchBytes)
-    finalizing = true
+    guard let index = copying.firstIndex(where: { $0.path == file.path }) else { return }
+    copying[index].bytes = max(copying[index].bytes, file.size)
+    copying[index].finalizing = true
     guard !attempt.item.isDirectory else { return }
     emit(.finalizing, batch: batch, attempt: attempt, bytes: file.size, started: attempt.started)
+  }
+  private func copiedBytes(_ attempt: Attempt) -> Int64 {
+    copying.reduce(attempt.completedBytes) { $0 + ($1.attemptID == attempt.id ? $1.bytes : 0) }
   }
   private func emit(
     _ phase: UploadPickerObservation.Phase, batch: UUID, attempt: Attempt? = nil,

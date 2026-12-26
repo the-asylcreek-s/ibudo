@@ -148,11 +148,12 @@ final class UploadPickerFolderCopyTests: XCTestCase {
     try await copy(
       [folder("docs", folders: ["sub"], files: ["a", "b", "sub/c"]), loose("z")], in: model)
 
-    XCTAssertEqual(model.results.map(\.name), ["docs", "docs/a", "docs/b", "docs/sub/c", "z"])
-    // The copy of `b` had already finished when the batch was cancelled.
-    XCTAssertEqual(model.results.map(\.error), [nil, nil, nil, .cancelled, .cancelled])
+    // `a` and `b` were already being copied when the batch was cancelled.
+    XCTAssertEqual(
+      Dictionary(uniqueKeysWithValues: model.results.map { ($0.name, $0.error) }),
+      ["docs": nil, "docs/a": nil, "docs/b": nil, "docs/sub/c": .cancelled, "z": .cancelled])
     XCTAssertTrue(model.retryable.isEmpty)
-    let outcome = observations.first { $0.phase == .outcome }
+    let outcome = observations.first { $0.phase == .outcome && $0.folder != nil }
     XCTAssertEqual(outcome?.error, SSHFileUploadError.cancelled)
     XCTAssertEqual(outcome?.folder?.summary, "2 copied · 1 cancelled")
   }
@@ -316,6 +317,15 @@ final class UploadPickerFolderCopyTests: XCTestCase {
 
     let begins = await uploads.begins
     XCTAssertEqual(begins, ["/dest/docs new", "/dest/docs/sub new", "/dest/docs 1"])
+
+    // Files copied at once begin before the folder is known, so the reply is checked too.
+    await uploads.replaceFolders()
+    do {
+      _ = try await transport.copy(entry, to: "/dest/docs", inFolder: true)
+      XCTFail("Copied into a replaced folder")
+    } catch {
+      XCTAssertEqual(error as? SSHFileUploadError, .staleDestination)
+    }
   }
 
   private func folder(
@@ -458,6 +468,8 @@ private actor FolderUploadServer: ServerServiceTransport {
   private var path = ""
   private var size = 0
   private var received = 0
+
+  func replaceFolders() { directories = directories.map { _ in "" } }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])

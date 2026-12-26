@@ -47,7 +47,7 @@ public struct HostFileUpload: Sendable {
     public let source: String
   }
 
-  public struct DestinationIdentity: Codable, Sendable {
+  public struct DestinationIdentity: Codable, Equatable, Sendable {
     let device: UInt64
     let inode: UInt64
   }
@@ -82,7 +82,7 @@ public struct HostFileUpload: Sendable {
   public func upload(
     _ file: SSHLocalUploadFile, to directory: String, policy: SSHFileUploadCollisionPolicy,
     destinationIdentity: DestinationIdentity? = nil,
-    onBegin: @escaping @MainActor @Sendable (DestinationIdentity) -> Void = { _ in },
+    onBegin: @escaping @MainActor @Sendable (DestinationIdentity) throws -> Void = { _ in },
     isCurrent: @escaping @MainActor @Sendable () -> Bool,
     progress: @escaping @Sendable (Int64) async -> Void,
     finalizing: @escaping @Sendable () async -> Void
@@ -96,7 +96,7 @@ public struct HostFileUpload: Sendable {
   public func upload(
     _ reader: SSHFileCopyReader, to directory: String, policy: SSHFileUploadCollisionPolicy,
     destinationIdentity: DestinationIdentity? = nil,
-    onBegin: @MainActor @Sendable (DestinationIdentity) -> Void = { _ in },
+    onBegin: @MainActor @Sendable (DestinationIdentity) throws -> Void = { _ in },
     isCurrent: @MainActor @Sendable () -> Bool,
     progress: @Sendable (Int64) async -> Void = { _ in },
     finalizing: @Sendable () async -> Void = {}
@@ -111,7 +111,7 @@ public struct HostFileUpload: Sendable {
     _ reader: SSHFileCopyReader, directory: String, stageID: String? = nil,
     policy: SSHFileUploadCollisionPolicy,
     destinationIdentity: DestinationIdentity? = nil,
-    onBegin: @MainActor @Sendable (DestinationIdentity) -> Void = { _ in },
+    onBegin: @MainActor @Sendable (DestinationIdentity) throws -> Void = { _ in },
     isCurrent: @MainActor @Sendable () -> Bool,
     progress: @Sendable (Int64) async -> Void,
     finalizing: @Sendable () async -> Void
@@ -136,7 +136,7 @@ public struct HostFileUpload: Sendable {
       do {
         try check(begin, id: begin.id, size: reader.size, state: "staging", received: 0)
         if let identity = begin.destinationIdentity {
-          await onBegin(identity)
+          try await onBegin(identity)
         } else if terminalID == nil {
           throw SSHFileUploadError.protocolFailure
         }

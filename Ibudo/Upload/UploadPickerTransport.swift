@@ -368,9 +368,10 @@ final class UploadPickerTransport {
       reader, to: directory, policy: policy,
       destinationIdentity: serverDirectoryIdentities[directory],
       onBegin: { identity in
-        if self.serverDirectoryIdentities[directory] == nil {
-          self.serverDirectoryIdentities[directory] = identity
-        }
+        // Files copied at once can all begin before the folder's identity is known.
+        guard self.serverDirectoryIdentities[directory, default: identity] == identity
+        else { throw SSHFileUploadError.staleDestination }
+        self.serverDirectoryIdentities[directory] = identity
       }, isCurrent: writer.isCurrent, progress: progress, finalizing: finalizing)
   }
 

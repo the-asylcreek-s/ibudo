@@ -507,24 +507,22 @@ final class UploadPickerModelTests: XCTestCase {
   }
 
   func testCancellationStopsActiveAndPendingAndShutdownWaits() async {
-    var started = false
     var cleaned = false
     var calls = 0
     let model = model(transfer: { _, _, _, _, _, _ in
       calls += 1
-      started = true
       defer { cleaned = true }
       try await Task.sleep(for: .seconds(30))
       throw SSHFileUploadError.protocolFailure
     })
     await ready(model)
-    tick(["/a", "/b"], in: model)
+    tick(["/a", "/b", "/c", "/d", "/e"], in: model)
     model.upload()
-    for _ in 0..<100 where !started { await Task.yield() }
+    for _ in 0..<100 where calls < 4 { await Task.yield() }
     await model.shutdown()
     XCTAssertTrue(cleaned)
-    XCTAssertEqual(calls, 1)
-    XCTAssertEqual(model.results.map(\.error), [.cancelled, .cancelled])
+    XCTAssertEqual(calls, 4)
+    XCTAssertEqual(model.results.map(\.error), Array(repeating: .cancelled, count: 5))
   }
 }
 
