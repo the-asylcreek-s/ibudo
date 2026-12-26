@@ -143,10 +143,7 @@ public final class UploadPickerBrowser {
     errors = failures
   }
   public func visible(_ path: String) -> [UploadPickerEntry] {
-    (children[path] ?? []).filter {
-      (filters.showHiddenDotfiles || !FileTreePolicy.isHiddenDotfile($0.name))
-        && (filters.showStaticNoise || !filters.noise.contains($0.name))
-    }
+    (children[path] ?? []).filter { !filters.hides($0.name) }
   }
   public func flattened(_ path: String) -> [UploadPickerEntry] {
     visible(path).flatMap { entry in

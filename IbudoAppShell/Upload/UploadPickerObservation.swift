@@ -2,30 +2,6 @@ import Foundation
 import IbudoCore
 import Observation
 
-public struct UploadPickerEntry: Identifiable, Sendable {
-  public let path: String
-  public let name: String
-  public let isDirectory: Bool
-  public let size: Int64
-  public var id: String { path }
-  public init(path: String, name: String, isDirectory: Bool, size: Int64) {
-    self.path = path
-    self.name = name
-    self.isDirectory = isDirectory
-    self.size = size
-  }
-}
-
-public struct UploadPickerListing: Sendable {
-  public let entries: [UploadPickerEntry]
-  /// How many entries the folder holds when `entries` is cut short.
-  public let limitedTotal: Int?
-  public init(_ entries: [UploadPickerEntry], limitedTotal: Int? = nil) {
-    self.entries = entries
-    self.limitedTotal = limitedTotal
-  }
-}
-
 public struct UploadPickerResult: Identifiable, Sendable {
   public let id: UUID
   public let source: UploadPickerEntry

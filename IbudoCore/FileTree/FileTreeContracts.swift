@@ -118,6 +118,12 @@ public struct FileTreeFilters: Sendable, Codable, Equatable {
     self.showStaticNoise = showStaticNoise
     self.noise = noise
   }
+
+  /// Whether the Dot or Noise filter leaves this name out.
+  public func hides(_ name: String) -> Bool {
+    !showHiddenDotfiles && FileTreePolicy.isHiddenDotfile(name)
+      || !showStaticNoise && noise.contains(name)
+  }
 }
 
 public struct FileTreeRootContext: Sendable, Codable, Equatable {
