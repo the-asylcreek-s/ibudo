@@ -55,9 +55,8 @@ extension GitHubWorkflowCoordinator {
       }
       let current = await refreshCurrentAuthority(
         targetID: targetID, target: preparedTarget, binding: binding)
-      guard
-        let refreshedTarget = current
-          ?? (usesForwardedOwner(target.localRepositoryID) ? targets[targetID] : nil),
+      // The list does not need the current branch, whose remote can be gone or out of reach.
+      guard let refreshedTarget = current ?? targets[targetID],
         isCurrentRepositoryTarget(targetID, target: refreshedTarget)
       else { throw GitHubServiceError.malformedOutput }
       guard

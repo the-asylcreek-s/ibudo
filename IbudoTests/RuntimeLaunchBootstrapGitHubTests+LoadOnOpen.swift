@@ -70,7 +70,19 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(listReads, 0)
   }
 
-  func testFailedListWithoutRowsDoesNotRetryOnReopen() async throws {
+  func testRefreshReadsTheListWhenTheCurrentBranchCannotBeRead() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [try Self.pullRequest(repositoryID: repositoryID)],
+      headError: .repositoryUnresolved, checkProbe: GitHubCheckReadProbe())
+
+    let refreshed = await fixture.coordinator.refresh(targetID: fixture.targetID)
+
+    XCTAssertEqual(refreshed, .succeeded)
+    XCTAssertEqual(try fixture.panel().rows.count, 1)
+  }
+
+  func testFailedListWithoutRowsIsNotReadAgainWithinTheSameLook() async throws {
     let fixture = try await makeLoadOnOpenFixture(
       savedBinding: true, cached: nil, freshList: [], listError: .malformedOutput)
 
@@ -338,6 +350,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     savedBinding: Bool, cached: GitHubCachedProjection<[GitHubPullRequestSummary]>?,
     freshList: [GitHubPullRequestSummary], suspendsList: Bool = false,
     resolveError: GitHubServiceError? = nil, listError: GitHubServiceError? = nil,
+    headError: GitHubServiceError? = nil,
     checkProbe: GitHubCheckReadProbe? = nil, currentProbe: GitHubCurrentQueryProbe? = nil,
     forwardedMethods: Set<String>? = nil
   ) async throws -> LoadOnOpenFixture {
@@ -401,7 +414,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
           defaultMergeMethod: .mergeCommit)
       },
       resolvePublishedHead: { _, upstream in
-        try GitHubHeadRefIdentity(
+        if let headError { throw headError }
+        return try GitHubHeadRefIdentity(
           repositoryID: repositoryID, fullRef: upstream.headFullRef,
           objectID: upstream.remoteTrackingObjectID)
       },

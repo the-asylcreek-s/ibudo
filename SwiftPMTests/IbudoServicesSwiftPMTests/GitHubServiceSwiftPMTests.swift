@@ -89,7 +89,7 @@ struct GitHubServiceSwiftPMTests {
     let executor = ReadGitHubHTTPExecutor([
       .success("{\"object\":{\"sha\":\"\(String(repeating: "b", count: 40))\"}}")
     ])
-    _ = try await GitHubService(executor: executor).liveHead(
+    _ = try await GitHubService(executor: executor).liveHeadIfPresent(
       repository: repository, fullRef: "refs/heads/topic#1/x")
     let request = try #require(await executor.requests.first)
     #expect(request.path == "repos/owner/repo/git/ref/heads/topic%231%2Fx")

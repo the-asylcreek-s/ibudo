@@ -82,8 +82,11 @@ public struct GitHubPublishedHeadResolver: Sendable {
     else { throw GitHubServiceError.repositoryUnresolved }
     let repository = try await gitHubService.resolveRepository(candidate)
     guard repository.id == candidate else { throw GitHubServiceError.repositoryUnresolved }
-    return try await gitHubService.liveHead(
+    // A branch deleted on GitHub has no head, as after a merge there.
+    return try await gitHubService.liveHeadIfPresent(
       repository: repository.id, fullRef: upstream.headFullRef)
+      ?? GitHubHeadRefIdentity(
+        repositoryID: repository.id, fullRef: upstream.headFullRef, objectID: nil)
   }
 
   public static func repositoryID(_ remoteURL: String) throws -> GitHubRepositoryID {

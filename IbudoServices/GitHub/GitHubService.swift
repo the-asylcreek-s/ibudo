@@ -329,14 +329,6 @@ public struct GitHubService: Sendable {
     }
   }
 
-  public func liveHead(repository: GitHubRepositoryID, fullRef: String) async throws
-    -> GitHubHeadRefIdentity
-  {
-    guard let head = try await liveHeadIfPresent(repository: repository, fullRef: fullRef)
-    else { throw GitHubServiceError.commandFailed }
-    return head
-  }
-
   /// Nil when GitHub has no such branch.
   public func liveHeadIfPresent(repository: GitHubRepositoryID, fullRef: String) async throws
     -> GitHubHeadRefIdentity?
