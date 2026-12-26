@@ -203,7 +203,8 @@ extension GitHubProductionWorkflowCoordinator {
     let terminal = outcome != nil && outcome != .unresolved
     if terminal {
       await workflow.invalidateOwnerMutationProjections(
-        binding: authority.binding, pullRequestID: authority.pullRequest?.id,
+        binding: authority.binding,
+        pullRequestID: outcome == .notApplied ? nil : authority.pullRequest?.id,
         operationID: invocation.operationID)
     }
 

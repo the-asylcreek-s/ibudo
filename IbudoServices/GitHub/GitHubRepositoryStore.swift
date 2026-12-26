@@ -673,7 +673,7 @@ public actor GitHubRepositoryStore {
   }
 
   /// A mutation on a known pull request removes its row, which is now wrong. When it is not known
-  /// which one changed, the rows stay until the re-read answers.
+  /// which one changed, or nothing did, what is held stays until the re-read answers.
   public func invalidateMutationProjections(
     binding: GitHubRepositoryBinding, pullRequestID: GitHubPullRequestID?
   ) async {
@@ -691,8 +691,10 @@ public actor GitHubRepositoryStore {
       }
       state.model = model(
         state.model,
-        current: GitHubProjection(
-          generation: state.model.current.generation + 1, source: state.model.current.source),
+        current: pullRequestID == nil
+          ? state.model.current.outdated()
+          : GitHubProjection(
+            generation: state.model.current.generation + 1, source: state.model.current.source),
         lists: lists, checks: checks)
       states[checkout] = state
     }

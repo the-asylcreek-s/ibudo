@@ -127,6 +127,21 @@ extension GitHubWorkflowCoordinator {
     return shown
   }
 
+  /// Why the pull request can never be merged now, such as someone else having merged it.
+  /// Asks GitHub when the row is gone, since the Open list drops a merged pull request.
+  func mergeRefusal(
+    _ invocation: WorkflowMergePresentationInvocation
+  ) async -> ActionUnavailable? {
+    var pullRequest = shownPullRequest(targetID: invocation.targetID)
+    if pullRequest == nil, let id = invocation.authority.pullRequest?.id {
+      pullRequest = await livePullRequest(id)
+    }
+    return pullRequest.flatMap {
+      Self.pullRequestRefusal(
+        for: "github.merge_pull_request", pullRequest: $0, forwardedWithoutLocalHead: false)
+    }
+  }
+
   private func refreshProjectionsInBackground(_ authority: WorkflowAuthority) {
     readInBackground(authority.binding.localRepositoryID) { [weak self] in
       _ = try? await self?.trackedRead { await self?.refreshMutationProjections(authority) }

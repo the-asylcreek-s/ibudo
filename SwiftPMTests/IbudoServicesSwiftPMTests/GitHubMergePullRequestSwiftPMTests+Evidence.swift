@@ -73,7 +73,7 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
   }
 
   @Test
-  func queuedOpenWithoutAuthoritativeEntryIsNotApplied() async throws {
+  func queuedOpenWithoutAuthoritativeEntryIsUnresolved() async throws {
     let fixture = try GitHubMutationFixture()
     let authority = try fixture.queueAuthority(capability: .canEnqueue, entry: nil)
     let binding = try fixture.queueBinding(authority: authority)
@@ -81,7 +81,7 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
       fixture: fixture, binding: binding,
       postDetail: .detail(try fixture.detail(checkStatus: .pending)),
       authorities: [authority, authority])
-    #expect(run.result.outcome == .notApplied)
+    #expect(run.result.outcome == .unresolved)
     #expect(run.result.appliedKind == nil)
   }
 
@@ -113,11 +113,50 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
     let run = await merge(
       fixture: fixture, binding: binding, postDetail: .detail(postDetail),
       authorities: [binding.authorization.authority], cleanup: cleanup,
-      initialCheckStatus: .passing)
+      initialCheckStatus: .passing, reply: .init(statusCode: 409))
 
     #expect(run.result.outcome == .notApplied)
     #expect(!run.result.terminationBlocked)
     #expect(await cleanup.records.isEmpty)
+  }
+
+  /// GitHub can still show the pull request as open just after it accepted the merge.
+  @Test(arguments: [
+    (GitHubHTTPResult(statusCode: 409), GitHubMutationOutcome.notApplied),
+    (
+      .success(
+        #"{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE","message":"No"}]}"#),
+      .notApplied
+    ),
+    (.success(#"{"data":{"mergePullRequest":{"pullRequest":{"id":"PR_node"}}}}"#), .unresolved),
+    (.success(#"{"data":{"mergePullRequest":null},"errors":[{"message":"Oops"}]}"#), .unresolved),
+    (.init(statusCode: 408), .unresolved),
+  ])
+  func onlyARefusalProvesThatAnOpenPullRequestWasNotMerged(
+    reply: GitHubHTTPResult, outcome: GitHubMutationOutcome
+  ) async throws {
+    let fixture = try GitHubMutationFixture()
+    let binding = try fixture.mergeBinding()
+    let run = await merge(
+      fixture: fixture, binding: binding, postDetail: .detail(try fixture.detail()),
+      authorities: [binding.authorization.authority, binding.authorization.authority],
+      initialCheckStatus: .noChecks, reply: reply)
+    #expect(run.result.outcome == outcome)
+    #expect(run.result.terminationBlocked == (outcome == .unresolved))
+  }
+
+  /// Being rate limited refuses the merge, and the read after it as well.
+  @Test
+  func aRefusedMergeIsNotAppliedEvenWhenGitHubCannotBeReadAfterwards() async throws {
+    let fixture = try GitHubMutationFixture()
+    let binding = try fixture.mergeBinding()
+    let run = await merge(
+      fixture: fixture, binding: binding, postDetail: .unavailable,
+      authorities: [binding.authorization.authority], initialCheckStatus: .noChecks,
+      reply: .init(body: Data(#"{"message":"Rate limited."}"#.utf8), statusCode: 429))
+    #expect(run.result.outcome == .notApplied)
+    #expect(run.result.refusal == "Rate limited.")
+    #expect(!run.result.terminationBlocked)
   }
 
   @Test
@@ -130,7 +169,7 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
     let run = await merge(
       fixture: fixture, binding: try fixture.queueBinding(authority: captured),
       postDetail: .detail(try fixture.detail(checkStatus: .pending)),
-      authorities: [captured, live])
+      authorities: [captured, live], reply: .init(statusCode: 422))
 
     #expect(run.result.outcome == .notApplied)
     #expect(run.result.appliedKind == nil)
@@ -267,13 +306,14 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
     postDetail: GitHubDetailOutcomeSequence.Outcome,
     authorities: [GitHubPullRequestMergeAuthority],
     cleanup: GitHubCleanupRecorder? = nil,
-    initialCheckStatus: GitHubCheckOverallStatus = .pending
+    initialCheckStatus: GitHubCheckOverallStatus = .pending,
+    reply: GitHubHTTPResult = .success()
   ) async -> (result: GitHubPullRequestMutationResult, runner: RecordingGitHubRunner) {
     let details = GitHubDetailOutcomeSequence([
       .detail(try! fixture.detail(checkStatus: initialCheckStatus)), postDetail,
     ])
     let authoritySequence = GitHubAuthorityOutcomeSequence(authorities.map { .authority($0) })
-    let runner = RecordingGitHubRunner([.success(#"{"node_id":"PR_node"}"#), .success()])
+    let runner = RecordingGitHubRunner([.success(#"{"node_id":"PR_node"}"#), reply])
     let runCleanup: GitHubPullRequestMutationService.RunCleanup?
     if let cleanup {
       runCleanup = { record in await cleanup.run(record) }
