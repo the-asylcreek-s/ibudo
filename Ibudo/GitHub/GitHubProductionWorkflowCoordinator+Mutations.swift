@@ -300,7 +300,8 @@ extension GitHubProductionWorkflowCoordinator {
     if !GitHubEnvironmentScope.contains(invocation.authority.binding.localRepositoryID) {
       return try await GitHubEnvironmentScope.withRepository(
         invocation.authority.binding.localRepositoryID,
-        backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)
+        backend: await self.backendProvider(invocation.authority.binding.localRepositoryID),
+        leasePurpose: .read
       ) {
         try await self.prepareMerge(invocation)
       }
