@@ -244,7 +244,7 @@ public actor GitHubRepositoryStore {
       state.model.lists[query.selection]?.generation == token.projectionGeneration
     else { return false }
     var lists = state.model.lists
-    lists[query.selection] = lists[query.selection]?.accepting(value, source: source)
+    lists[query.selection] = lists[query.selection]?.accepting(value.latestFirst, source: source)
     state.model = model(state.model, lists: lists)
     states[token.binding.localRepositoryID] = state
     return true
@@ -579,7 +579,8 @@ public actor GitHubRepositoryStore {
       guard let rows = projection.value, rows.contains(where: { $0.id == summary.id }) else {
         continue
       }
-      lists[selection] = projection.replacingValue(rows.map { $0.id == summary.id ? summary : $0 })
+      lists[selection] = projection.replacingValue(
+        rows.map { $0.id == summary.id ? summary : $0 }.latestFirst)
       replaced = true
     }
     guard replaced else { return false }
@@ -926,5 +927,12 @@ public actor GitHubRepositoryStore {
     (acceptedState(binding)?.model.shownPullRequests ?? [])
       .filter { $0.state == .open }
       .map(\.id)
+  }
+}
+
+extension [GitHubPullRequestSummary] {
+  /// The last updated first, and the higher number first when two were updated together.
+  fileprivate var latestFirst: Self {
+    sorted { ($0.updatedAt, $0.id.number) > ($1.updatedAt, $1.id.number) }
   }
 }

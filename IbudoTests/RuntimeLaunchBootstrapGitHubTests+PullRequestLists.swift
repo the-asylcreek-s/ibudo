@@ -366,7 +366,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(query.generation, context.contextGeneration)
     let model = await store.model(for: context.repositoryID)
     XCTAssertEqual(model?.current.source, .runtime)
-    XCTAssertEqual(model?.lists[.initial]?.value, [summary, merged])
+    XCTAssertEqual(model?.lists[.initial]?.value, [merged, summary])
     let checkedIDs = await checkProbe.snapshot()
     XCTAssertEqual(checkedIDs, [summary.id])
     XCTAssertEqual(model?.checks[summary.id]?.value?.overallStatus, .passing)

@@ -49,13 +49,33 @@ struct GitHubRepositoryStoreBatchSwiftPMTests {
 
     let model = try #require(await store.model(for: binding.localRepositoryID))
     let selection = GitHubPullRequestListSelection(filter: .open)
-    #expect(model.lists[selection]?.value == [live, other])
+    #expect(model.lists[selection]?.value == [other, live])
     #expect(model.current.value == .some(live))
     #expect(model.lists[selection]?.refreshState == before.lists[selection]?.refreshState)
     #expect(model.lists[selection]?.freshness == before.lists[selection]?.freshness)
     #expect(model.current.generation == before.current.generation)
 
     #expect(await store.replacePullRequest(try summary(9), binding: binding) == false)
+  }
+
+  @Test func rowsAreListedByLastUpdateThenNumber() async throws {
+    let binding = try binding()
+    let read = [
+      try summary(1, updated: 20), try summary(2, updated: 10), try summary(3, updated: 20),
+      try summary(4, updated: 30),
+    ]
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in try Self.metadata(binding) }, current: { _ in nil }, list: { _ in read }))
+    await store.bind(binding)
+    #expect(await store.sync(binding: binding, currentQuery: try currentQuery()))
+    func numbers() async -> [Int]? {
+      await store.model(for: binding.localRepositoryID)?.lists[.initial]?.value?.map(\.id.number)
+    }
+    #expect(await numbers() == [4, 3, 1, 2])
+
+    #expect(await store.replacePullRequest(try summary(2, updated: 40), binding: binding))
+    #expect(await numbers() == [2, 4, 3, 1])
   }
 
   private func binding() throws -> GitHubRepositoryBinding {
@@ -81,14 +101,16 @@ struct GitHubRepositoryStoreBatchSwiftPMTests {
       generation: 1)
   }
 
-  private func summary(_ number: Int, title: String? = nil) throws -> GitHubPullRequestSummary {
+  private func summary(
+    _ number: Int, title: String? = nil, updated: TimeInterval = 0
+  ) throws -> GitHubPullRequestSummary {
     try GitHubPullRequestSummary(
       id: GitHubPullRequestID(repositoryID: repository, number: number),
       title: title ?? "PR \(number)", state: .open, isDraft: false, baseRefName: "main",
       headRefName: "topic", headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
       url: URL(string: "https://github.com/base/repo/pull/\(number)")!,
-      updatedAt: Date(timeIntervalSince1970: 0))
+      updatedAt: Date(timeIntervalSince1970: updated))
   }
 }
 

@@ -189,7 +189,7 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 			{"/api/graphql", "viewerDefaultMergeMethod", map[string]any{"owner": "team", "name": "base"}, 200, `{"data":{"viewer":{"login":"owner"},"repository":{"nameWithOwner":"team/base","defaultBranchRef":{"name":"main"}}}}`},
 		}},
 		{"list", "for branch", "pullRequests", ReadRequest{Root: root, Repository: binding.Repository, Filter: "open", Selection: "currentBranch"}, []exchange{
-			{"/api/graphql", "headRefName:$head", map[string]any{"head": "topic", "name": "base"}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","pullRequests":{"nodes":[]}}}}`},
+			{"/api/graphql", "headRefName:$head,orderBy:{field:UPDATED_AT,", map[string]any{"head": "topic", "name": "base"}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","pullRequests":{"nodes":[]}}}}`},
 		}},
 		{"current", "", `"number":7`, request, []exchange{
 			{"/api/graphql", "associatedPullRequests", map[string]any{"name": "fork", "qualifiedName": "refs/heads/topic"}, 200, `{"data":{"repository":{"nameWithOwner":"team/fork","ref":{"target":{"oid":"1234567890123456789012345678901234567890"},"associatedPullRequests":{"nodes":[{"number":2,"repository":{"nameWithOwner":"other/base"}},{"number":3,"repository":{"nameWithOwner":"team/base"},"headRepository":{"nameWithOwner":"other/fork"},"headRefName":"topic","headRefOid":"1234567890123456789012345678901234567890","state":"OPEN"},{"number":7,"repository":{"nameWithOwner":"team/base"},"headRepository":{"nameWithOwner":"team/fork"},"headRefName":"topic","headRefOid":"1234567890123456789012345678901234567890","state":"OPEN"}]}}}}}`},

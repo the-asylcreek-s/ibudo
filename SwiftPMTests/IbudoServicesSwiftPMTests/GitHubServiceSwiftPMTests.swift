@@ -31,6 +31,7 @@ struct GitHubServiceSwiftPMTests {
     }
     #expect(variables["states"] as? [String] == expectedStates)
     #expect((json["query"] as? String)?.contains("pullRequests(first:30") == true)
+    #expect((json["query"] as? String)?.contains("orderBy:{field:UPDATED_AT,") == true)
     // Rows never show the merge state and it doubles the cost of the list; checks carry it.
     #expect((json["query"] as? String)?.contains("mergeStateStatus") == false)
     #expect((json["query"] as? String)?.contains("latestOpinionatedReviews(first:10)") == true)

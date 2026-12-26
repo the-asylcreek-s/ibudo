@@ -27,7 +27,7 @@ import Testing
     #expect(model?.current.value == current)
     #expect(
       model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value
-        == [current, unrelated])
+        == [unrelated, current])
     #expect(await Set(checked.ids) == [current.id, unrelated.id])
     #expect(model?.checks[current.id]?.refreshState == .accepted)
     #expect(model?.checks[unrelated.id]?.refreshState == .failedRetainingData)

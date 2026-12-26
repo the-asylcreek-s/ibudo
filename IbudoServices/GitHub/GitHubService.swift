@@ -186,7 +186,7 @@ public struct GitHubService: Sendable {
     let input = try graphQLInput(
       repository: query.repositoryID,
       selection: """
-        pullRequests(first:30,states:$states,headRefName:$head,orderBy:{field:CREATED_AT,direction:DESC}) {
+        pullRequests(first:30,states:$states,headRefName:$head,orderBy:{field:UPDATED_AT,direction:DESC}) {
           nodes { \(Self.pullRequestSelection) }
         }
         """, definitions: ",$states:[PullRequestState!],$head:String", variables: variables)
