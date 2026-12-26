@@ -159,15 +159,20 @@ final class SSHLocalCopyWriter {
     return false
   }
 
-  /// Copies what the volume takes, as exFAT refuses a resource fork, but never loses a quarantine.
+  /// Goes on when the volume cannot hold an attribute, as exFAT refuses a resource fork, unless that
+  /// loses the quarantine.
   private func copyAttributes(of original: SSHLocalUploadFile) throws {
     let source = try original.openValidated()
     defer { close(source) }
-    fcopyfile(source, descriptor, nil, copyfile_flags_t(COPYFILE_XATTR))
+    let status = fcopyfile(source, descriptor, nil, copyfile_flags_t(COPYFILE_XATTR))
+    guard status == 0 || errno == EINVAL || errno == ENOTSUP else {
+      throw SSHFileUploadError.writeFailed
+    }
     let quarantine = "com.apple.quarantine"
-    guard fgetxattr(source, quarantine, nil, 0, 0, 0) < 0
-      || fgetxattr(descriptor, quarantine, nil, 0, 0, 0) >= 0
-    else { throw SSHFileUploadError.writeFailed }
+    let expected = fgetxattr(source, quarantine, nil, 0, 0, 0) >= 0
+    guard !expected || fgetxattr(descriptor, quarantine, nil, 0, 0, 0) >= 0 else {
+      throw SSHFileUploadError.writeFailed
+    }
   }
 
   private func applyQuarantine() throws {
