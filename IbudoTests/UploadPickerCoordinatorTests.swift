@@ -63,6 +63,27 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     XCTAssertEqual(result.bytes, Int64(expected.count))
   }
 
+  func testLocalListingReportsLinksAndKeepsUnreadableFiles() async throws {
+    let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let locked = folder.appendingPathComponent("locked")
+    try Data("secret".utf8).write(to: locked)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+    try FileManager.default.createSymbolicLink(
+      at: folder.appendingPathComponent("link"), withDestinationURL: locked)
+    let files = UploadPickerLocalFiles()
+    let listing = try await files.list(folder.path)
+    XCTAssertEqual(listing.links, ["link"])
+    XCTAssertEqual(listing.entries.map(\.name), ["locked"])
+    XCTAssertEqual(listing.entries.map(\.size), [6])
+    do {
+      _ = try await files.source(try XCTUnwrap(listing.entries.first).path)
+      XCTFail("An unreadable file must not be captured")
+    } catch SSHFileUploadError.sourceUnavailable {}
+  }
+
   func testNewBatchRecapturesChangedLocalFileThroughModelReset() async throws {
     let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
       .appendingPathComponent(UUID().uuidString)
@@ -72,7 +93,7 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     try Data("old".utf8).write(to: url)
     let files = UploadPickerLocalFiles()
     let first = try await files.list(folder.path)
-    let sourcePath = try XCTUnwrap(first.first).path
+    let sourcePath = try XCTUnwrap(first.entries.first).path
     let oldSource = try await files.source(sourcePath)
     var sizes: [Int64] = []
     let model = UploadPickerModel(
@@ -80,7 +101,7 @@ final class UploadPickerCoordinatorTests: XCTestCase {
         .init(id: .local, label: "This Mac"), .init(id: .remote("managed"), label: "Managed"),
       ]), home: { _, _ in "/remote" },
       list: { _, endpoint, path in
-        .init(endpoint == .local ? try await files.list(path) : [])
+        endpoint == .local ? try await files.list(path) : .init([])
       },
       resetSources: { await files.reset() },
       transfer: { entry, destination, _, _, _, _ in
@@ -93,7 +114,7 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     model.source.root = folder.path
     model.chooseDestination(.remote(PaneContentID("managed")))
     for _ in 0..<100 where model.target.children["/remote"] == nil { await Task.yield() }
-    model.selected = [sourcePath: try XCTUnwrap(first.first)]
+    model.selected = [sourcePath: try XCTUnwrap(first.entries.first)]
     model.upload()
     for _ in 0..<100 where model.running { await Task.yield() }
     try Data("changed contents".utf8).write(to: url)

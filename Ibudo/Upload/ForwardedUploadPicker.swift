@@ -96,7 +96,8 @@ struct UploadPickerServer {
         size: Int64(entry.byteSize ?? 0))
     }
     return UploadPickerListing(
-      entries, limitedTotal: listing.isLimited ? listing.totalEntryCount : nil)
+      entries, links: listing.entries.filter { $0.kind == .symlink }.map(\.name),
+      limitedTotal: listing.isLimited ? listing.totalEntryCount : nil)
   }
 }
 

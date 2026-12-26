@@ -167,7 +167,7 @@ final class UploadPickerTransport {
       else { throw SSHFileUploadError.staleSession }
       return try await server.list(path)
     }
-    if endpoint == .local { return UploadPickerListing(try await files.list(path)) }
+    if endpoint == .local { return try await files.list(path) }
     if managed[endpoint] != nil {
       guard let capture = managedCapture(side, endpoint: endpoint)
       else { throw SSHFileUploadError.staleSession }
@@ -202,7 +202,8 @@ final class UploadPickerTransport {
         path: (path as NSString).appendingPathComponent($0.name),
         name: $0.name, isDirectory: $0.kind == .directory, size: $0.size)
     }
-    return UploadPickerListing(shown, limitedTotal: limitedTotal)
+    return UploadPickerListing(
+      shown, links: entries.filter { $0.kind == .symlink }.map(\.name), limitedTotal: limitedTotal)
   }
   func prepare(
     source: UploadPickerEndpoint, destination endpoint: UploadPickerEndpoint,
@@ -347,33 +348,39 @@ actor UploadPickerLocalFiles {
     }
   }
 
-  func list(_ path: String) throws -> [UploadPickerEntry] {
+  func list(_ path: String) throws -> UploadPickerListing {
     let urls = try FileManager.default.contentsOfDirectory(
       at: URL(fileURLWithPath: path),
       includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey],
       options: [])
-    return urls.compactMap { url in
+    var links: [String] = []
+    let entries: [UploadPickerEntry] = urls.compactMap { url in
       guard
         let values = try? url.resourceValues(forKeys: [
-          .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
-        ]),
-        values.isSymbolicLink != true
+          .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
+        ])
       else { return nil }
+      if values.isSymbolicLink == true {
+        links.append(url.lastPathComponent)
+        return nil
+      }
       if values.isDirectory == true {
         return UploadPickerEntry(
           path: url.path, name: url.lastPathComponent, isDirectory: true, size: 0)
       }
-      guard values.isRegularFile == true, let file = try? SSHLocalUploadFile.capture(url) else {
-        return nil
-      }
+      guard values.isRegularFile == true else { return nil }
+      // A file that cannot be opened stays listed and uncaptured, so that copying it fails.
+      let file = try? SSHLocalUploadFile.capture(url)
       // Preserve metadata already selected/listed so a changed source cannot be silently accepted.
       if captured[url.path] == nil { captured[url.path] = file }
       return UploadPickerEntry(
-        path: url.path, name: file.basename, isDirectory: false, size: file.size)
+        path: url.path, name: url.lastPathComponent, isDirectory: false,
+        size: file?.size ?? Int64(values.fileSize ?? 0))
     }.sorted { lhs, rhs in
       if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
       return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
     }
+    return UploadPickerListing(entries, links: links)
   }
   func validateCapturedSources(_ paths: [String]) throws {
     for path in paths {
