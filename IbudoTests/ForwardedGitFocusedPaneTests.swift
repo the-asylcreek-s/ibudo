@@ -54,12 +54,14 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
   func testImagePreviewsOutliveAWorkspaceSwitch() async throws {
     let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
     let graph = try fixture.activateRemote()
-    let previews = try XCTUnwrap(graph.git).store.imagePreviews
+    let git = try XCTUnwrap(graph.git)
+    let previews = git.store.imagePreviews
 
     fixture.servers.activateLocal()
-    XCTAssertNil(graph.git)
+    XCTAssertTrue(graph.git === git)
     _ = try fixture.activateRemote()
-    XCTAssertTrue(try XCTUnwrap(graph.git).store.imagePreviews === previews)
+    XCTAssertTrue(graph.git === git)
+    XCTAssertTrue(git.store.imagePreviews === previews)
   }
 
   func testThePanelComesBackAsItWasAfterAWorkspaceSwitch() async throws {
@@ -77,19 +79,52 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     before.updateCommitDraft("half a message")
     graph.git?.store.selectSidebarDiffScope(scope, context: graph.actionContext())
     before.selectPanelTab(.history)
+    try await fixture.remote.waitForWatch()
 
     fixture.servers.activateLocal()
-    XCTAssertNil(graph.git)
+    try await fixture.remote.waitForWatchCancellation()
+    try await Task.sleep(for: .milliseconds(50))
+    let requests = await fixture.remote.gitRequests
+    await fixture.remote.changeFile(to: "changed-while-hidden.txt")
+    // What a layout batch or a reported folder asks for while the Mac is hidden.
+    graph.git?.scheduleReconcile()
+    graph.git?.reconcileDiffPanes()
+    try await Task.sleep(for: .milliseconds(100))
+    let hiddenRequests = await fixture.remote.gitRequests
+    XCTAssertEqual(hiddenRequests, requests)
+
     _ = try fixture.activateRemote()
-    try await waitUntil { model()?.state.resolvedContext?.repoRoot == "/repo" }
     let after = try XCTUnwrap(model())
-    XCTAssertFalse(after === before)
+    XCTAssertTrue(after === before)
+    XCTAssertEqual(after.state.resolvedContext?.repoRoot, "/repo", "The kept panel shows at once.")
     XCTAssertEqual(after.expandedPanelNodeIDs, ["owner.txt"])
     XCTAssertEqual(after.selectedPanelPath, "owner.txt")
     XCTAssertEqual(after.panelScrollAnchor, "owner.txt")
     XCTAssertEqual(after.commitDraft, "half a message")
     XCTAssertEqual(after.selectedPanelTab, .history)
     XCTAssertEqual(graph.git?.store.sidebarDiffScope(for: tabID), scope)
+    try await waitUntil {
+      after.state.resolvedContext?.snapshot?.workingTree.changedFiles.map(\.path)
+        == ["changed-while-hidden.txt"]
+    }
+  }
+
+  func testAResolveInterruptedByASwitchResolvesOnReturn() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let tabID = WorkspaceTabID("tab-a")
+    await fixture.remote.pauseNextDiscovery()
+    let graph = try fixture.activateRemote()
+    addTeardownBlock { await fixture.remote.resumeDiscovery() }
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await fixture.remote.waitForPausedDiscovery()
+
+    fixture.servers.activateLocal()
+    _ = try fixture.activateRemote()
+    // The interrupted read is still waiting; the return must not wait for it.
+    try await waitUntil {
+      graph.git?.store.model(for: tabID)?.state.resolvedContext?.repoRoot == "/repo"
+    }
+    await fixture.remote.resumeDiscovery()
   }
 
   func testForwardedSidebarTogglesReachTheObservableProjection() async throws {

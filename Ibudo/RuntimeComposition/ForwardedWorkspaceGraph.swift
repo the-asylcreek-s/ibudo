@@ -37,7 +37,7 @@ final class ForwardedWorkspaceGraph {
   nonisolated let serverName: String
   let handshake: ServerHandshake
   let fileTreePanelMemory: FileTreePanelMemory
-  // These live here because `git` ends whenever another Mac's workspace is shown.
+  // These live here because `git` ends with each disconnect.
   let imagePreviews: GitImagePreviewCache
   let gitPanelMemory: GitPanelMemory
   let serverConnection: ServerConnection?
@@ -441,14 +441,16 @@ final class ForwardedWorkspaceGraph {
       if isDisplayed {
         guard !oldValue else { return }
         focusSelectedPane(realizeFocus: false)
-        if servicesAvailable && Self.supportsGit(handshake) {
+        if let git {
+          git.resume()
+        } else if servicesAvailable && Self.supportsGit(handshake) {
           git = ForwardedGitRuntime(graph: self, trace: trace)
           git?.scheduleReconcile()
         }
         files.resume()
       } else {
         files.pause()
-        invalidateGit()
+        git?.pause()
         browser.pendingWebViewFocusRequests.cancelAll()
         browser.addressFocusRegistry.cancelPendingFocus()
         pendingPreviewFocus = nil

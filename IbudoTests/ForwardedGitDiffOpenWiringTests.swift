@@ -89,6 +89,57 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
     XCTAssertTrue(channel.sent.isEmpty)
   }
 
+  func testALayoutBatchForAHiddenViewerSendsNoGitRequest() async throws {
+    let viewer = try await makeDiffViewer()
+    let graph = viewer.graph
+    let git = try XCTUnwrap(graph.git)
+    assertSucceeded(try await graph.dispatchAsync(ActionRequest(id: "git.open_diff_pane")))
+    let tabID = viewer.tabID
+    var pane = try XCTUnwrap(viewer.diffPanes.first)
+    let render = PaneContentRenderRequest(
+      workspaceTabID: tabID, paneContentID: pane.id, displayIndex: pane.displayIndex,
+      title: pane.effectiveTitle, kind: .diff, paneContent: pane, isKeyboardFocused: true)
+    _ = git.renderDiff(render)
+    let oldRows = try StreamFixtures.rows(of: graph.workspaceStore, now: Date())
+    let peer = try StreamFixtures.peerStore(from: oldRows)
+    let objectID = try GitObjectID(String(repeating: "a", count: 40))
+    let nextSource = CapturedDiffSource.commit(objectID: objectID)
+    pane.diffContext = try XCTUnwrap(pane.diffContext).replacingCapturedSource(nextSource)
+    peer.selectedTabStore.replacePaneContent(pane.id, with: pane, in: tabID)
+    let nextRows = try StreamFixtures.rows(of: peer, now: oldRows.updatedAt)
+    let snapshot = ServerSessionSnapshot(rows: oldRows)
+    let reply = SessionPersistenceTransport.Reply.layout("before", snapshot)
+    let loaded = ServerServiceResult(
+      value: try JSONDecoder().decode(ServerSessionService.ReadResult.self, from: reply.encoded()),
+      cursor: graph.handshake.cursor)
+    let sources = StreamSources()
+    graph.observeLayout(
+      loaded: loaded, isCurrent: { true }, reload: { XCTFail("\($0)") },
+      streamSource: { sources.make() })
+    let binding = try XCTUnwrap(graph.sessionWriter.streamBinding)
+    binding.applier.mirror = SessionRowMirror(
+      snapshot: oldRows, sequence: 1, sessionRevision: "before")
+
+    viewer.fixture.servers.activateLocal()
+    try await Task.sleep(for: .milliseconds(200))
+    let requests = await viewer.fixture.remote.gitRequests
+    let batch = StreamFixtures.batch(2, "source", from: oldRows, to: nextRows)
+    guard case .applied = binding.apply(SessionRowBatch(batch)) else {
+      return XCTFail("Diff source batch did not apply")
+    }
+    try await Task.sleep(for: .milliseconds(100))
+    // Nothing hosts the pane here, so it still counts as visible; a removed neighbour asks this.
+    git.diff.reconcileSharedDiffDemands()
+    try await Task.sleep(for: .milliseconds(100))
+    let hiddenRequests = await viewer.fixture.remote.gitRequests
+    XCTAssertEqual(hiddenRequests, requests)
+    let shown = git.diff.diffContext(for: pane.id)?.capturedSource
+    XCTAssertEqual(shown, .uncommitted, "A hidden pane is not reloaded.")
+
+    _ = try viewer.fixture.activateRemote()
+    try await eventually { git.diff.diffContext(for: pane.id)?.capturedSource == nextSource }
+  }
+
   func testViewerPaletteOpenDiffPaneSendsOneDiffOpenAndFinishesOnlyOnceThePaneIsSelected() async throws {
     let viewer = try await makeDiffViewer()
     let runtime = viewer.fixture.runtime

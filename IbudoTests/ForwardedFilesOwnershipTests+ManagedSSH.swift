@@ -811,7 +811,7 @@ extension ForwardedFilesOwnershipTests {
       confirmation: .none)
     guard case .succeeded = selected else { return XCTFail("Could not show owner's workspace") }
     let git = try XCTUnwrap(graph.git)
-    XCTAssertFalse(initialGit === git)
+    XCTAssertTrue(initialGit === git)
     try await waitForFiles {
       graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == "/srv/next"
         && graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [comment]

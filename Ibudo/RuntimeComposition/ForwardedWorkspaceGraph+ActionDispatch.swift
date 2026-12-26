@@ -74,7 +74,7 @@ extension ForwardedWorkspaceGraph {
     files.reconcile()
     tools.reconcile()
     git?.scheduleReconcile()
-    git?.diff.scheduleReconcile()
+    if isDisplayed { git?.diff.scheduleReconcile() }
     if isDisplayed { projection.refreshViewMenuAvailability() }
     switch request.id {
     case "workspace.select", "workspace.next", "workspace.previous",

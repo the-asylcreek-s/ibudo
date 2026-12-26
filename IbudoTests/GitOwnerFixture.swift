@@ -40,6 +40,8 @@ actor GitOwnerFixture: ServerServiceTransport {
   private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
+  private var pauseDiscovery = false
+  private var suspendedDiscovery: CheckedContinuation<Void, Never>?
   private var suspendedStatus: CheckedContinuation<Void, Never>?
   private var delayedStatusID: String?
   private var acknowledgedStatus = false
@@ -118,6 +120,17 @@ actor GitOwnerFixture: ServerServiceTransport {
   func resumeStatus() {
     suspendedStatus?.resume()
     suspendedStatus = nil
+  }
+
+  func pauseNextDiscovery() { pauseDiscovery = true }
+
+  func waitForPausedDiscovery() async throws {
+    try await wait { suspendedDiscovery != nil }
+  }
+
+  func resumeDiscovery() {
+    suspendedDiscovery?.resume()
+    suspendedDiscovery = nil
   }
 
   func waitForStatusAcknowledgement() async throws {
@@ -391,6 +404,10 @@ actor GitOwnerFixture: ServerServiceTransport {
     case "git.discover":
       let cwd = try XCTUnwrap(request["cwd"] as? String)
       discoveryPaths.append(cwd)
+      if pauseDiscovery {
+        pauseDiscovery = false
+        await withCheckedContinuation { suspendedDiscovery = $0 }
+      }
       result["repositories"] = cwd == root || cwd == root + "/owner-subdir"
         ? [["root": root, "token": identity.serverID + "-repo"]] : []
     default:
