@@ -376,6 +376,9 @@ final class GitFocusedSourceTests: XCTestCase {
       XCTAssertEqual(
         GitPanelModel(state: GitFocusedRepoPanelState(state: model.state)).statusTitle,
         "Remote Git unavailable")
+      XCTAssertEqual(
+        GitFocusedRepoPanelState(state: model.state).diffContext?.repoRoot, content.repoRoot,
+        "The diff list keeps its files")
       XCTAssertTrue(model.isRetargeting)
       XCTAssertNil(model.target)
       XCTAssertFalse(store.sourceActionContext(dropped, matches: model))

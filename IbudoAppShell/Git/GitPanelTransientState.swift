@@ -20,6 +20,14 @@ extension GitFocusedRepoPanelState {
         reason: error.code == .remoteGitUnavailable ? .remoteGitUnavailable : .refreshFailed)
     }
   }
+
+  /// The repository the diff list shows, which stays while its SSH connection is down.
+  var diffContext: GitFocusedRepoContext? {
+    switch self {
+    case .resolved(let context), .refreshFailed(let context, .remoteGitUnavailable): context
+    case .resolving, .refreshFailed, .unavailable: nil
+    }
+  }
 }
 
 public enum GitPanelPendingRowOperation: String, Sendable, Equatable {
