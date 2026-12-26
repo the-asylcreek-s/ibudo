@@ -461,6 +461,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
           defaultBranch: "main", allowedMergeMethods: [.mergeCommit],
           defaultMergeMethod: .mergeCommit)
       },
+      resolvePublishedHead: { _, upstream in
+        try GitHubHeadRefIdentity(
+          repositoryID: repositoryID, fullRef: upstream.headFullRef,
+          objectID: upstream.remoteTrackingObjectID)
+      },
       resolveMergeAuthority: { _, number, baseRef in
         await authorityBaseRefs.record(baseRef)
         return try GitHubPullRequestMergeAuthority(
@@ -526,6 +531,17 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
     let readsAfter = await list.reads
     XCTAssertLessThanOrEqual(readsAfter - readsBefore, 1)
+    if holdingListReads {
+      // A refresh nobody asked for only reads, so it leaves the repository to everyone else.
+      let leases = await transport.leaseAcquires
+      let refreshed = await coordinator.refresh(
+        targetID: repositoryTargetID, recoverUnfinished: false)
+      XCTAssertEqual(refreshed, .succeeded)
+      let statusCodes = await list.statusCodes
+      XCTAssertEqual(statusCodes, [200, 200])
+      let leasesAfter = await transport.leaseAcquires
+      XCTAssertEqual(leasesAfter, leases)
+    }
     withExtendedLifetime(coordinator) {}
   }
 }

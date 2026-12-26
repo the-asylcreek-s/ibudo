@@ -14,7 +14,10 @@ extension GitHubWorkflowCoordinator {
       return .unavailable(GitHubActionHandlers.missingTarget())
     }
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
+      return await GitHubEnvironmentScope.withRepository(
+        target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID),
+        leasePurpose: recoverUnfinished ? .workflow : .read
+      ) {
         await self.refresh(targetID: targetID, recoverUnfinished: recoverUnfinished)
       }
     }
