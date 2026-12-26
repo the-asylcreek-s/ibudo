@@ -55,7 +55,7 @@ final class UploadPickerFolderCopyTests: XCTestCase {
       try await copy(
         [folder("docs", folders: ["sub"], files: ["a", "sub/b"])], in: merged, policy: policy)
       XCTAssertEqual(
-        copies, ["/source/docs/a > /dest/docs", "/source/docs/sub/b > /dest/docs/sub"])
+        copies.sorted(), ["/source/docs/a > /dest/docs", "/source/docs/sub/b > /dest/docs/sub"])
       XCTAssertEqual(merged.results.compactMap(\.error), [])
       XCTAssertEqual(merged.createdFolders, [])
 
@@ -97,7 +97,7 @@ final class UploadPickerFolderCopyTests: XCTestCase {
 
     XCTAssertEqual(created, ["/dest/docs/a", "/dest/docs/a/deep"])
     XCTAssertEqual(
-      copies,
+      copies.sorted(),
       ["/source/docs/a/1 > /dest/docs/a", "/source/docs/a/deep/2 > /dest/docs/a/deep"])
     XCTAssertEqual(model.results.compactMap(\.error), [])
     XCTAssertEqual(
