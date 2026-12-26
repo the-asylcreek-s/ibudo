@@ -33,6 +33,23 @@ struct PaneTitleSwiftPMTests {
     #expect(preview.effectiveTitle == "a@b:~/c")
   }
 
+  @Test(arguments: [
+    ("/Users/someone/Documents/ibudo", "ibudo"),
+    (NSHomeDirectory(), "~"),
+    ("/", "/"),
+  ])
+  func untitledTerminalIsNamedAfterItsFolder(folder: String, shown: String) {
+    var pane = PaneContentRecord(
+      id: "pane-1", displayIndex: 1, kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: "/tmp", reportedCWD: folder),
+      fallbackTitle: "Terminal 1")
+    #expect(pane.effectiveTitle == shown)
+    pane.terminalContext?.titleMetadata = TerminalTitleMetadata(programTitle: "vim")
+    #expect(pane.effectiveTitle == "vim")
+    pane.titleOverride = "server"
+    #expect(pane.effectiveTitle == "server")
+  }
+
   @Test func windowNameFollowsFocusedPaneUntilRenamed() {
     let pane = PaneContentRecord(
       id: "pane-1", displayIndex: 1, kind: .terminal,

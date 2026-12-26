@@ -38,4 +38,17 @@ extension ForwardedPaneOwnershipTests {
     let refused = try await stream.graph.dispatchAsync(TitleOrderCase.all[4].request)
     XCTAssertEqual(TitleOrderCase.diagnostic(of: refused), "workspace_not_found")
   }
+
+  func testUntitledTerminalIsNamedAfterItsFolderOnTheOwner() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let store = stream.graph.workspaceStore.selectedTabStore
+    let paneID = try XCTUnwrap(store.selectedTab?.focusState.selectedPaneContentID)
+
+    for (folder, title) in [("/owner", "~"), ("/owner/repo", "repo")] {
+      stream.graph.terminalMetadata.applyServerMetadata(
+        .init(terminal: [paneID.rawValue: .init(cwd: folder)]))
+      XCTAssertEqual(store.selectedTab?.actionContextTitle, title)
+    }
+  }
 }

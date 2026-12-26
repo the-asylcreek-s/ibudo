@@ -30,6 +30,15 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(metadataChanges.count, 0)
   }
 
+  func testFolderChangeRefreshesTheNameOfAnUntitledTerminal() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.applyServerMetadata(.init(terminal: ["pane-1": .init(cwd: "/usr/local")]))
+
+    XCTAssertEqual(harness.store.tabs.first?.actionContextTitle, "local")
+    XCTAssertEqual(harness.invalidationCount, 1)
+  }
+
   func testSSHTerminalIgnoresWorkingDirectoryMetadata() throws {
     let metadataChanges = TerminalMetadataChangeCollector()
     let harness = try TerminalMetadataCoordinatorHarness.make(

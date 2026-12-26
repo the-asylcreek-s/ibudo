@@ -238,9 +238,19 @@ final class TerminalMetadataCoordinator {
   private func recordAcceptedWorkingDirectory(
     _ cwd: String, for paneContentID: PaneContentID
   ) {
-    _ = store(for: paneContentID).recordTerminalReportedCWD(cwd, for: paneContentID)
+    let ownerStore = store(for: paneContentID)
+    let previousTitle = ownerStore.terminalPaneLocation(for: paneContentID)?.paneTitle
+    _ = ownerStore.recordTerminalReportedCWD(cwd, for: paneContentID)
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.reportedCWD = cwd
+    }
+    // A terminal without a title is named after its folder.
+    if isSelected(ownerStore),
+      let record = terminalPaneRecord(for: paneContentID, in: ownerStore),
+      record.pane.effectiveTitle != previousTitle
+    {
+      syncVisiblePaneContent?(record.tab.id, record.pane)
+      onProjectionInvalidated()
     }
     onTerminalWorkingDirectoryReported(paneContentID, cwd)
     recordTrace("terminal.metadata.cwd_changed", paneContentID: paneContentID)

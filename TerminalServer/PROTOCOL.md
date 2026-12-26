@@ -519,7 +519,7 @@ The payload is the policy object and the result is `{}`. The request requires
 the pinned identity. Forwarded peers receive `local_owner_required`.
 `server.info.methods` includes `terminal.policy.set` and
 `server.info.whenLastPaneExits` reports the exit policy, defaulting to
-`new_terminal`. Launch settings are private to the owner. A published policy
+`close_workspace_tab`. Launch settings are private to the owner. A published policy
 advances the host revision and wakes `changes.wait` on `terminalPolicy`, so
 viewers re-read `server.info` to follow the owner's exit policy.
 
@@ -1258,7 +1258,7 @@ arrive.
   slot and at the same position, keeping the old pane's generated title and
   title override. It starts in the directory the shell reported at exit, else
   the pane's requested directory, else the home directory. A replaced SSH pane
-  becomes a local terminal in home.
+  becomes a local terminal in home with the generated title `Terminal 1`.
 - A workspace is never left without tabs, and no workspace row changes. A
   missing pane row is a no-op. Any other failure is logged and nothing is
   written; the pane keeps its exited terminal and the user can close it.
