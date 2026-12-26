@@ -82,7 +82,7 @@ public struct UploadPickerView: View {
   }
 
   private var destinationSummary: String {
-    if let reason = model.pairDisabledReason { return reason }
+    if let reason = model.pairDisabledReason ?? model.foldersDisabledReason { return reason }
     let folder = model.target.folder
     if folder.isEmpty { return "Choose a destination" }
     if folder == model.launchDestinationFolder { return "To: \(folder) (launch directory)" }
@@ -109,7 +109,8 @@ public struct UploadPickerView: View {
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(IbudoTheme.foreground.opacity(0.025))
-      selectionSummary.frame(height: 28)
+      UploadPickerSelectionSummary(model: model, isListShown: $showSelection)
+        .frame(height: bottomRowHeight, alignment: .top)
     }.disabled(model.running || !model.results.isEmpty)
   }
 
@@ -147,7 +148,7 @@ public struct UploadPickerView: View {
       }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(IbudoTheme.foreground.opacity(0.025))
       HStack(spacing: 8) {
-        Text("If file exists")
+        Text("If it already exists")
         IbudoPopUpButton(
           selection: $model.collisionPolicy,
           options: [
@@ -156,11 +157,14 @@ public struct UploadPickerView: View {
             (.skip, "Skip"),
           ],
           fontSize: 12,
-          accessibilityLabel: "If file exists"
+          accessibilityLabel: "If it already exists"
         )
-      }.frame(height: 28)
+      }.frame(height: bottomRowHeight, alignment: .top)
     }.disabled(model.running || !model.results.isEmpty)
   }
+
+  /// Both panes reserve the selection's two lines, so that the trees do not jump.
+  private var bottomRowHeight: CGFloat { IbudoTheme.scaled(36) }
 
   private func browserControls(_ browser: UploadPickerBrowser, isSource: Bool) -> some View {
     @Bindable var browser = browser
@@ -210,35 +214,45 @@ public struct UploadPickerView: View {
     }
   }
 
-  private var selectionSummary: some View {
-    HStack {
-      Button {
-        showSelection.toggle()
-      } label: {
-        Text("\(model.selected.count) selected · \(size(model.selectedBytes))")
-          .font(IbudoTheme.swiftUIFont(size: 12))
-      }
-      .disabled(model.selected.isEmpty)
-      .popover(isPresented: $showSelection) {
-        ScrollView {
-          VStack(alignment: .leading) {
-            if model.selected.isEmpty {
-              Text("No files selected").foregroundStyle(IbudoTheme.secondaryText)
-            }
-            ForEach(model.selected.values.sorted { $0.path < $1.path }) { file in
-              HStack {
-                Text(file.path).textSelection(.enabled)
-                Button { model.selected[file.path] = nil } label: {
-                  Text("Remove").font(IbudoTheme.swiftUIFont(size: 12))
-                }
-              }
-            }
-          }.padding()
-        }.font(IbudoTheme.swiftUIFont(size: 12)).frame(width: 550, height: 240)
-      }
-      Spacer()
+  private func tick(_ entry: UploadPickerEntry) {
+    model.toggle(
+      entry, visible: model.source.flattened(model.source.root),
+      shift: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+  }
 
-    }
+  private func sourceRow(_ entry: UploadPickerEntry, depth: Int) -> some View {
+    let state = model.ticks.selection.state(of: entry.path)
+    let expanded = model.source.expanded.contains(entry.path)
+    let inside = entry.isDirectory && !expanded && state == .off
+      ? model.ticks.selection.count(inside: entry.path) : 0
+    return HStack(spacing: 6) {
+      UploadPickerCheckbox(name: entry.name, state: state) { tick(entry) }
+      Button {
+        if entry.isDirectory {
+          ChromeMotion.animate { model.source.expand(entry.path) }
+        } else {
+          tick(entry)
+        }
+      } label: {
+        HStack(spacing: 6) {
+          Group {
+            if entry.isDirectory {
+              Image(systemName: "chevron.right").disclosureRotation(expanded)
+            } else {
+              Color.clear.frame(height: 1)
+            }
+          }.frame(width: 14)
+          Image(systemName: entry.isDirectory ? "folder" : "doc")
+          Text(entry.name).lineLimit(1)
+          if inside > 0 {
+            Text("\(inside) selected").lineLimit(1).foregroundStyle(IbudoTheme.secondaryText)
+          }
+          Spacer(minLength: 4)
+          if !entry.isDirectory { Text(size(entry.size)).foregroundStyle(IbudoTheme.secondaryText) }
+        }
+        .frame(height: 26).contentShape(Rectangle())
+      }.buttonStyle(.plain)
+    }.padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6)
   }
 
   private func sourceRows(_ path: String, depth: Int) -> AnyView {
@@ -252,36 +266,7 @@ public struct UploadPickerView: View {
         } else if let children = model.source.children[path] {
           let entries = model.source.visible(path)
           ForEach(entries) { entry in
-            Button {
-              if entry.isDirectory {
-                ChromeMotion.animate { model.source.expand(entry.path) }
-              } else {
-                model.select(
-                  entry, visible: model.source.flattened(model.source.root),
-                  event: NSApp.currentEvent)
-              }
-            } label: {
-              HStack(spacing: 6) {
-                Group {
-                  if entry.isDirectory {
-                    Image(systemName: "chevron.right")
-                      .disclosureRotation(model.source.expanded.contains(entry.path))
-                  } else {
-                    Image(systemName: "doc")
-                  }
-                }
-                .frame(width: 14)
-                Text(entry.name).lineLimit(1)
-                Spacer(minLength: 4)
-                if !entry.isDirectory { Text(size(entry.size)).foregroundStyle(IbudoTheme.secondaryText) }
-              }
-              .padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6).frame(height: 26)
-              .background(
-                model.selected[entry.path] == nil ? Color.clear : IbudoTheme.accent.opacity(0.3)
-              )
-              .contentShape(Rectangle())
-            }.buttonStyle(.plain)
-              .accessibilityAddTraits(model.selected[entry.path] == nil ? [] : .isSelected)
+            sourceRow(entry, depth: depth)
             if entry.isDirectory && model.source.expanded.contains(entry.path) {
               sourceRows(entry.path, depth: depth + 1).transition(ChromeMotion.fade)
             }
@@ -474,10 +459,71 @@ private struct UploadPickerNewFolderRow: View {
   }
 }
 
-extension UploadPickerModel {
-  func select(_ entry: UploadPickerEntry, visible: [UploadPickerEntry], event: NSEvent?) {
-    let flags = event?.modifierFlags ?? []
-    select(
-      entry, visible: visible, command: flags.contains(.command), shift: flags.contains(.shift))
+private struct UploadPickerCheckbox: View {
+  let name: String
+  let state: CopySelection.State
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      ZStack {
+        RoundedRectangle(cornerRadius: 3).fill(state == .off ? .clear : IbudoTheme.accent)
+        RoundedRectangle(cornerRadius: 3)
+          .strokeBorder(state == .off ? IbudoTheme.secondaryText : IbudoTheme.accent)
+        if state != .off {
+          Image(systemName: state == .on ? "checkmark" : "minus")
+            .font(IbudoTheme.swiftUIFont(size: 9, weight: .bold))
+        }
+      }
+      .frame(width: IbudoTheme.scaled(14), height: IbudoTheme.scaled(14))
+      .frame(width: IbudoTheme.scaled(22), height: IbudoTheme.scaled(22))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Copy \(name)")
+    .accessibilityAddTraits(.isToggle)
+    .accessibilityValue(state == .on ? "on" : state == .mixed ? "mixed" : "off")
+  }
+}
+
+/// The ticked total under the source tree, which opens the list of ticked paths.
+private struct UploadPickerSelectionSummary: View {
+  let model: UploadPickerModel
+  @Binding var isListShown: Bool
+
+  var body: some View {
+    let ticks = model.ticks
+    let ticked = ticks.selection.ticked.values.sorted { $0.path < $1.path }
+    VStack(alignment: .leading, spacing: 2) {
+      Button {
+        isListShown.toggle()
+      } label: {
+        Text(ticks.summary).lineLimit(2).multilineTextAlignment(.leading)
+          .foregroundStyle(ticks.isBlocked ? IbudoTheme.warning : IbudoTheme.foreground)
+      }
+      .buttonStyle(.plain).help(ticks.summary)
+      .disabled(ticked.isEmpty)
+      .popover(isPresented: $isListShown) {
+        ScrollView {
+          VStack(alignment: .leading) {
+            if ticked.isEmpty {
+              Text("Nothing selected").foregroundStyle(IbudoTheme.secondaryText)
+            }
+            ForEach(ticked) { entry in
+              HStack {
+                Text(entry.path).textSelection(.enabled)
+                Button { model.untick(entry.path) } label: {
+                  Text("Remove").font(IbudoTheme.swiftUIFont(size: 12))
+                }
+              }
+            }
+          }.padding()
+        }.font(IbudoTheme.swiftUIFont(size: 12)).frame(width: 550, height: 240)
+      }
+      if let omission = ticks.omissionSummary {
+        Text(omission).lineLimit(1).foregroundStyle(IbudoTheme.secondaryText)
+          .help(ticks.hiddenNames.joined(separator: ", "))
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 }

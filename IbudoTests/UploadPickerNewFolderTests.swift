@@ -152,7 +152,7 @@ final class UploadPickerNewFolderTests: XCTestCase {
     let model = makeModel()
     try await open(model.target, at: "/dest")
     model.source.endpoint = remote
-    model.selected = [file.path: file]
+    model.toggle(file)
     XCTAssertTrue(model.canUpload)
     model.target.beginFolder()
     XCTAssertFalse(model.canUpload)
@@ -167,7 +167,7 @@ final class UploadPickerNewFolderTests: XCTestCase {
     model.close = { closes += 1 }
     try await open(model.target, at: "/dest")
     model.source.endpoint = remote
-    model.selected = [file.path: file]
+    model.toggle(file)
     let window = NSPanel(
       contentRect: NSRect(x: -5000, y: -5000, width: 920, height: 620), styleMask: [.titled],
       backing: .buffered, defer: false)

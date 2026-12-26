@@ -466,6 +466,7 @@ targets:
           - UploadPickerFolderCopyTests.swift
           - UploadPickerModelTests.swift
           - UploadPickerNewFolderTests.swift
+          - UploadPickerSelectionTests.swift
           - ActivityLaunchRecorderTests.swift
           - AppBundleExportTests.swift
           - AppShellBonsplitFocusRealizationTests.swift
@@ -918,6 +919,7 @@ targets:
       - IbudoTests/UploadPickerFolderCopyTests.swift
       - IbudoTests/UploadPickerModelTests.swift
       - IbudoTests/UploadPickerNewFolderTests.swift
+      - IbudoTests/UploadPickerSelectionTests.swift
       - IbudoTests/FilePreviewTextScrollTests.swift
       - IbudoTests/FilePreviewSyntaxTests.swift
       - IbudoTests/GitSidebarDiffTextViewTests.swift

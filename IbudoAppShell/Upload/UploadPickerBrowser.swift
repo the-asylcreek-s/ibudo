@@ -41,7 +41,10 @@ public final class UploadPickerBrowser {
   public var newFolder: UploadPickerNewFolder?
   public var children: [String: [UploadPickerEntry]] = [:]
   public var limited: [String: Int] = [:]
-  public var filters = FileTreeFilters()
+  public var filters = FileTreeFilters() {
+    didSet { if filters != oldValue { filtersChanged() } }
+  }
+  @ObservationIgnored var filtersChanged: @MainActor () -> Void = {}
   public var expanded: Set<String> = []
   public var errors: [String: String] = [:]
   public var error: String?
@@ -235,7 +238,7 @@ public final class UploadPickerBrowser {
     if name.contains("/") { return "Use a name without “/”." }
     return ["", ".", ".."].contains(name) ? "Enter a folder name." : nil
   }
-  private static func message(_ error: Error) -> String {
+  static func message(_ error: Error) -> String {
     if let error = error as? SSHRemoteFilesError { return error.uploadPickerMessage }
     return (error as? SSHFileUploadError)?.uploadPickerMessage ?? error.localizedDescription
   }

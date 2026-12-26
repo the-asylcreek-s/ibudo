@@ -283,6 +283,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
       self.parentCloseObserver = nil
     }
     panel?.orderOut(nil)
+    model?.ticks.stopCounting()
     if let finishFocus {
       finishFocus()
     } else if let previousResponder {

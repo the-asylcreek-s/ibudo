@@ -114,7 +114,7 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     model.source.root = folder.path
     model.chooseDestination(.remote(PaneContentID("managed")))
     for _ in 0..<100 where model.target.children["/remote"] == nil { await Task.yield() }
-    model.selected = [sourcePath: try XCTUnwrap(first.entries.first)]
+    model.toggle(try XCTUnwrap(first.entries.first))
     model.upload()
     for _ in 0..<100 where model.running { await Task.yield() }
     try Data("changed contents".utf8).write(to: url)
@@ -127,7 +127,7 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     let newSource = try await files.source(sourcePath)
     XCTAssertNotEqual(oldSource, newSource)
     XCTAssertEqual(refreshed.size, 16)
-    model.select(refreshed, visible: [refreshed], command: false, shift: false)
+    model.toggle(refreshed)
     model.upload()
     for _ in 0..<100 where model.running { await Task.yield() }
     XCTAssertEqual(sizes, [3, 16])

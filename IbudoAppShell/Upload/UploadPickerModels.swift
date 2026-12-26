@@ -9,7 +9,7 @@ public final class UploadPickerModel {
   public var launchDestinationFolder: String?
   public let source: UploadPickerBrowser
   public let target: UploadPickerBrowser
-  public var selected: [String: UploadPickerEntry] = [:]
+  public let ticks: UploadPickerTicks
   public var collisionPolicy: SSHFileUploadCollisionPolicy = .keepBoth
   public private(set) var running = false
   public private(set) var cancelling = false
@@ -39,7 +39,6 @@ public final class UploadPickerModel {
       UploadPickerEntry, String, Bool, SSHFileUploadCollisionPolicy,
       @escaping @Sendable (Int64) async -> Void, @escaping @Sendable () async -> Void
     ) async throws -> SSHFileUploadResult
-  private var anchor: String?
   private var batchTask: Task<Void, Never>?
   private var fileIDs: [String: UUID] = [:]
   private var attemptTransferred: Int64 = 0
@@ -86,17 +85,22 @@ public final class UploadPickerModel {
     self.resetSources = resetSources
     self.prepare = prepare
     self.transfer = transfer
+    ticks = UploadPickerTicks(source: source, list: { try await list(.source, $0, $1) })
   }
 
-  public var selectedBytes: Int64 { selected.values.reduce(0) { $0 + $1.size } }
   public var skippedLinks: Int { items.reduce(0) { $0 + ($1.contents?.links ?? 0) } }
   public var direction: String { label(source.endpoint) + " → " + label(target.endpoint) }
   public var pairDisabledReason: String? {
     endpoints.disabledReason(source: source.endpoint, destination: target.endpoint)
   }
+  public var foldersDisabledReason: String? {
+    guard ticks.selection.ticked.values.contains(where: \.isDirectory) else { return nil }
+    return endpoints[target.endpoint]?.foldersDisabledReason
+  }
   public var canUpload: Bool {
-    !running && !resetting && results.isEmpty && !selected.isEmpty && pairDisabledReason == nil
-      && source.error == nil && target.error == nil && !target.folder.isEmpty
+    !running && !resetting && results.isEmpty && !ticks.items.isEmpty && pairDisabledReason == nil
+      && foldersDisabledReason == nil && source.error == nil && target.error == nil
+      && !target.folder.isEmpty
       && target.children[target.folder] != nil && target.errors[target.folder] == nil
       && target.newFolder == nil
   }
@@ -118,8 +122,7 @@ public final class UploadPickerModel {
   }
   public func chooseSource(_ endpoint: UploadPickerEndpoint) {
     guard !running, !resetting, results.isEmpty else { return }
-    selected = [:]
-    anchor = nil
+    ticks.clear()
     source.choose(endpoint)
     resetting = true
     Task {
@@ -134,35 +137,21 @@ public final class UploadPickerModel {
     if target.endpoint != endpoint { launchDestinationFolder = nil }
     target.choose(endpoint, initialFolder: initialFolder, requiresSelection: requiresSelection)
   }
-  public func select(
-    _ entry: UploadPickerEntry, visible: [UploadPickerEntry], command: Bool, shift: Bool
+  /// A click on a row's checkbox or on a file's row. A shift-click ranges over `visible`.
+  public func toggle(
+    _ entry: UploadPickerEntry, visible: [UploadPickerEntry] = [], shift: Bool = false
   ) {
-    guard !running && !resetting && results.isEmpty && !entry.isDirectory else { return }
-    if shift, let anchor, let start = visible.firstIndex(where: { $0.path == anchor }),
-      let end = visible.firstIndex(where: { $0.path == entry.path })
-    {
-      for item in visible[min(start, end)...max(start, end)] where !item.isDirectory {
-        selected[item.path] = item
-      }
-    } else if command {
-      if selected.removeValue(forKey: entry.path) == nil { selected[entry.path] = entry }
-      anchor = entry.path
-    } else {
-      // Replace this folder's selection while retaining selections in other folders.
-      let folder = (entry.path as NSString).deletingLastPathComponent
-      for item in visible where (item.path as NSString).deletingLastPathComponent == folder {
-        selected[item.path] = nil
-      }
-      selected[entry.path] = entry
-      anchor = entry.path
-    }
+    guard !running && !resetting && results.isEmpty else { return }
+    ticks.toggle(entry, visible: visible, shift: shift)
+  }
+  public func untick(_ path: String) {
+    guard !running && !resetting && results.isEmpty else { return }
+    ticks.untick(path)
   }
 
   public func upload() {
     guard canUpload else { return }
-    _ = startTransfer(
-      files: selected.values.sorted { $0.path < $1.path },
-      destination: target.folder, policy: collisionPolicy)
+    _ = startTransfer(items: ticks.items, destination: target.folder, policy: collisionPolicy)
   }
 
   @discardableResult
@@ -204,11 +193,10 @@ public final class UploadPickerModel {
     items = []
     folders = [:]
     createdFolders = []
-    selected = [:]
+    ticks.clear()
     results = []
     captureFailures = [:]
     revealedAttemptID = nil
-    anchor = nil
     currentName = ""
     transferred = 0
     attemptTransferred = 0
@@ -301,6 +289,9 @@ public final class UploadPickerModel {
       finalizing = false
       emit(.batchEnded, batch: batch, started: started)
       if changed, target.endpoint == frozenTarget.endpoint {
+        // A merged folder changes what the folders below the destination hold.
+        let inside = uploadedDestination == "/" ? "/" : uploadedDestination + "/"
+        for path in target.expanded where path.hasPrefix(inside) { target.load(path) }
         target.load(uploadedDestination)
       }
     }
