@@ -63,11 +63,16 @@ func TestTerminalPolicyOwnerPublication(t *testing.T) {
 	}
 	read("close_workspace_tab")
 	request.Identity = &h.identity
-	request.Payload = json.RawMessage(`{"version":1,"environment":{"POLICY_MARKER":"private"}}`)
+	request.Payload = json.RawMessage(`{"version":1,"whenLastPaneExits":"new_terminal"}`)
 	if response := h.execute(owner, request); response.Error != nil {
 		t.Fatal(response.Error)
 	}
 	read("new_terminal")
+	request.Payload = json.RawMessage(`{"version":1,"environment":{"POLICY_MARKER":"private"}}`)
+	if response := h.execute(owner, request); response.Error != nil {
+		t.Fatal(response.Error)
+	}
+	read("close_workspace_tab")
 	response := h.execute(peer, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
 	if strings.Contains(string(response.Result), "POLICY_MARKER") {
 		t.Fatal("server.info exposed the configured environment")

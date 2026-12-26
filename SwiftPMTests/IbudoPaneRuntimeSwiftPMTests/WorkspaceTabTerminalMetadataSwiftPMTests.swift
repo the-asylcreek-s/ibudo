@@ -38,7 +38,7 @@ struct WorkspaceTabTerminalMetadataSwiftPMTests {
 
     expectEqual(programPane.effectiveTitle, "vim")
     expectEqual(overridePane.effectiveTitle, "server")
-    expectEqual(fallbackPane.effectiveTitle, "Terminal 3")
+    expectEqual(fallbackPane.effectiveTitle, "repo")
   }
 
   @Test func workspaceTabVisibleTitleStaysStableWithoutTabOverride() {

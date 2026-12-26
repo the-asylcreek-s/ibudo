@@ -2,7 +2,7 @@ public enum TerminalLastPaneExitPolicy: String, Sendable, Codable, Equatable {
   case newTerminal = "new_terminal"
   case closeWorkspaceTab = "close_workspace_tab"
 
-  public static let `default`: Self = .newTerminal
+  public static let `default`: Self = .closeWorkspaceTab
 }
 
 /// Where a new pane or workspace tab opens. The owner publishes it; the server places the item.

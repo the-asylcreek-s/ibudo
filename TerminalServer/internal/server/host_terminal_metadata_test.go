@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,12 +19,19 @@ func TestSessionTerminalMetadataIsSharedOutsideLayoutRevision(t *testing.T) {
 	t.Parallel()
 	s := sessionCleanupFixture(t)
 	before := sessionRead(t, s.host)
+	s.mu.Lock()
+	s.terminalMetadata = map[string]terminalMetadata{"kept": {Title: "before the restart"}}
+	s.mu.Unlock()
 	viewer, peer := connectTest(t, s), connectTest(t, s)
 	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "kept", CWD: "/tmp", Command: &launchCommand{
 		Kind: "direct", Arguments: []string{"/bin/sh", "-c", `
-printf '\033]7;file://localhost/tmp\007\033]2;editor\007\nready\n'
+printf '\033]7;file://localhost/tmp\007'
 while read -r command; do
-  printf '\033]7;file://wrong-owner.invalid/var\007\033]2;/tmp\007\nunchanged\n'
+  case $command in
+    editor) printf '\033]2;editor\007' ;;
+    noise) printf '\033]7;file://wrong-owner.invalid/var\007\033]2;\007\033c\033]7;file://localhost/\007' ;;
+    folder) printf '\033]2;/tmp\007' ;;
+  esac
 done
 `},
 	}}
@@ -47,28 +56,90 @@ done
 		}
 		return data.SessionRevision, data.TerminalMetadata
 	}
-	deadline := time.Now().Add(time.Second)
-	for {
-		revision, metadata := readMetadata()
-		if revision != before.SessionRevision {
-			t.Fatal("metadata changed layout revision")
+	waitMetadata := func(cwd, title string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			revision, metadata := readMetadata()
+			if revision != before.SessionRevision {
+				t.Fatal("metadata changed layout revision")
+			}
+			if metadata["kept"]["cwd"] == cwd && metadata["kept"]["title"] == title {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("want directory %q and title %q, got %v", cwd, title, metadata)
+			}
+			time.Sleep(time.Millisecond * 5)
 		}
-		if metadata["kept"]["cwd"] == "/tmp" && metadata["kept"]["title"] == "editor" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("owner metadata missing: %v", metadata)
-		}
-		time.Sleep(time.Millisecond * 10)
 	}
-	viewer.send(t, request{Op: "input", Data: []byte("check\n")})
-	viewer.output(t, "unchanged")
+	// A title from before a server restart stays until this shell sets or ends one.
+	waitMetadata("/tmp", "before the restart")
+	viewer.send(t, request{Op: "input", Data: []byte("editor\n")})
+	waitMetadata("/tmp", "editor")
 	if _, code := runCommand(s.host, "rename-kept", "pane.rename", renameArguments("kept", "user title")); code != "" {
 		t.Fatal(code)
 	}
-	_, metadata := readMetadata()
-	if metadata["kept"]["cwd"] != "/tmp" || metadata["kept"]["title"] != "editor" {
-		t.Fatalf("rejected reports or pane rename overwrote metadata: %v", metadata)
+	before = sessionRead(t, s.host)
+	// Another host's directory, an empty title and a terminal reset (tsc -w clears the screen with
+	// one) change nothing; only the directory that follows them does.
+	viewer.send(t, request{Op: "input", Data: []byte("noise\n")})
+	waitMetadata("/", "editor")
+	// The folder is what an untitled tab shows, so a shell that reports it as a title has none.
+	viewer.send(t, request{Op: "input", Data: []byte("folder\n")})
+	waitMetadata("/", "")
+}
+
+func TestZshTitleEndsWithTheProgramThatSetIt(t *testing.T) {
+	t.Parallel()
+	integration, err := filepath.Abs("../../../Ibudo/shell-integration/zsh/ghostty-integration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ name, hooks, want string }{
+		{"plain shell", "", ""},
+		{"shell with its own titles", `
+precmd() { printf '\e]2;ready\a' }
+preexec() { printf '\e]2;%s\a' "$1" }
+`, "ready"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			rc := test.hooks + "PS1='ready> '\nsource '" + integration + "'\n"
+			if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(rc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s := sessionCleanupFixture(t)
+			viewer := connectTest(t, s)
+			viewer.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "kept", CWD: "/tmp",
+				Command:     &launchCommand{Kind: "direct", Arguments: []string{"/bin/zsh", "-di"}},
+				Environment: map[string]string{"HOME": dir, "ZDOTDIR": dir, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color"}})
+			viewer.output(t, "\x1b[?2004h")
+			waitTitle := func(want string) {
+				t.Helper()
+				deadline := time.Now().Add(5 * time.Second)
+				for {
+					s.mu.Lock()
+					metadata, ok := s.terminalMetadata["kept"]
+					s.mu.Unlock()
+					if ok && metadata.Title == want {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("title = %q, want %q", metadata.Title, want)
+					}
+					time.Sleep(time.Millisecond * 5)
+				}
+			}
+			waitTitle(test.want)
+			for range 2 {
+				viewer.send(t, request{Op: "input", Data: []byte("printf '\\e]2;program\\a'; read -r\r")})
+				waitTitle("program")
+				viewer.send(t, request{Op: "input", Data: []byte("\r")})
+				waitTitle(test.want)
+			}
+		})
 	}
 }
 
@@ -99,12 +170,31 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 	before := sessionRead(t, h)
 	cursor := h.currentRevision()
 
-	cmd := exec.Command("/bin/sh", "-c", `printf '\033]7;file://localhost/tmp\007\033]2;remote editor\007'; exit 1`)
+	cmd := exec.Command("/bin/sh", "-c", `
+printf '\033]133;C\007\033]2;finished editor\007'; read -r next
+printf '\033]133;D\007'; read -r next
+printf '\033]133;C\007\033]7;file://localhost/tmp\007\033]2;remote editor\007'; exit 1`)
 	s.mu.Lock()
 	old, err := s.startTerminalLocked(request{TerminalID: resource.TerminalID}, 80, 24, cmd, &ref, nil)
 	s.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, title := range []string{"finished editor", ""} {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			got, ok := sessionRead(t, h).TerminalMetadata[snapshot.PaneID]
+			if ok && got == (terminalMetadata{Title: title}) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("SSH title = %v, want %q", got, title)
+			}
+			time.Sleep(time.Millisecond * 5)
+		}
+		if _, err := old.master.Write([]byte("\n")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	waitSSHState(t, h, ref, sshFailed)
 	read := sessionRead(t, h)
@@ -126,7 +216,7 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 	if reconnected.TerminalID == resource.TerminalID {
 		t.Fatal("reconnect did not replace the terminal ID")
 	}
-	s.recordTerminalMetadata(old, terminalMetadata{Title: "stale title"})
+	s.recordTerminalMetadata(old, terminalMetadata{Title: "stale title"}, true)
 	if got := sessionRead(t, h).TerminalMetadata[snapshot.PaneID]; got != want {
 		t.Errorf("reconnect lost the SSH title: %v", got)
 	}

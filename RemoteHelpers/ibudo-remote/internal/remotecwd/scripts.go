@@ -194,13 +194,13 @@ func bashPromptEntry(function string) string {
 }
 
 // bashPromptMarks emits OSC 133 prompt marks in the shape Ghostty's own bash
-// integration uses: 133;A before the prompt, P/B around PS1 so readline
-// redraws stay marked, and 133;C from PS0 once a command is accepted (PS0 is
-// not a readline prompt, so it takes no \[ \] wrappers). redraw=last because
-// Bash redraws only the last prompt line after a resize; PS0 sets it back for
-// the command, because fish started from here redraws its whole prompt. PS0 requires Bash
-// 4.4; older shells get no marks rather than a prompt that never leaves the
-// input state.
+// integration uses: 133;A before the prompt, P/B around PS1 so readline redraws
+// stay marked, 133;C from PS0 once a command is accepted (PS0 is not a readline
+// prompt, so it takes no \[ \] wrappers), and 133;D at the next prompt, which
+// ends the title the command set. redraw=last because Bash redraws only the
+// last prompt line after a resize; PS0 sets it back for the command, because
+// fish started from here redraws its whole prompt. PS0 requires Bash 4.4; older
+// shells get no marks rather than a prompt that never leaves the input state.
 //
 // The last PROMPT_COMMAND entry becomes one call that runs the user's text and
 // then adds the marks, so prompts rebuilt there are still wrapped. A command
@@ -231,6 +231,8 @@ const bashPromptMarks = `case $- in *i*)
       # Nothing there sets redraw=last again, so redraw=1 would erase its upper
       # prompt lines on a resize.
       [[ ${PS1@a} != *x* ]] || { PS0=${PS0/'\e]133;A;redraw=1\a'}; builtin export PS0; }
+      [[ -z ${__ibudo_prompt_marked-} ]] || builtin printf '\033]133;D\007'
+      __ibudo_prompt_marked=1
       builtin printf '\033]133;A;redraw=last\007'
       return "$1"
     }
@@ -261,15 +263,15 @@ esac
 // zshPromptMarks mirrors Ibudo's local zsh integration
 // (Ibudo/shell-integration/zsh/ghostty-integration): precmd wraps PS1 and PS2
 // in 133;A/P/B so zle redraws stay marked, preexec restores the unwrapped
-// prompts and sends 133;C. On the first prompt the hooks move to the end of
-// precmd_functions and preexec_functions, so themes that rebuild PROMPT in
-// their own precmd, even ones registered after this script, are still
-// wrapped. A zle line-init repair marks prompts that something replaced after
-// our precmd ran, and moves our precmd back to the end for the next prompt:
-// themes such as powerlevel10k move their own precmd last on every prompt,
-// and line-init is the first point after all precmd hooks have run. Every
-// function runs under emulate -L zsh, so allexport and
-// nounset neither export these globals nor break them.
+// prompts and sends 133;C, and the next precmd sends 133;D. On the first prompt
+// the hooks move to the end of precmd_functions and preexec_functions, so
+// themes that rebuild PROMPT in their own precmd, even ones registered after
+// this script, are still wrapped. A zle line-init repair marks prompts that
+// something replaced after our precmd ran, and moves our precmd back to the end
+// for the next prompt: themes such as powerlevel10k move their own precmd last
+// on every prompt, and line-init is the first point after all precmd hooks have
+// run. Every function runs under emulate -L zsh, so allexport and nounset
+// neither export these globals nor break them.
 const zshPromptMarks = `if [[ -o interactive ]] && (( ! ${+functions[__ibudo_prompt_mark_precmd]} )); then
   __ibudo_prompt_mark_restore() {
     emulate -L zsh -o no_aliases
@@ -279,6 +281,8 @@ const zshPromptMarks = `if [[ -o interactive ]] && (( ! ${+functions[__ibudo_pro
   __ibudo_prompt_mark_precmd() {
     emulate -L zsh -o no_aliases
     __ibudo_prompt_mark_restore
+    [[ -z ${__ibudo_prompt_mark_running-} ]] || print -n $'\e]133;D\a'
+    typeset -g __ibudo_prompt_mark_running=
     if [[ -o prompt_percent ]]; then
       typeset -g __ibudo_prompt_mark_clean_ps1=$PS1 __ibudo_prompt_mark_clean_ps2=$PS2
       local continuation=$'%{\e]133;P;k=s\a%}'
@@ -294,6 +298,7 @@ const zshPromptMarks = `if [[ -o interactive ]] && (( ! ${+functions[__ibudo_pro
     emulate -L zsh -o no_aliases
     __ibudo_prompt_mark_restore
     print -n $'\e]133;C\a'
+    typeset -g __ibudo_prompt_mark_running=1
   }
   __ibudo_prompt_mark_repair() {
     emulate -L zsh -o no_aliases

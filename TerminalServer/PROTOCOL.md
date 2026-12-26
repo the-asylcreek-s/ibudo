@@ -519,7 +519,7 @@ The payload is the policy object and the result is `{}`. The request requires
 the pinned identity. Forwarded peers receive `local_owner_required`.
 `server.info.methods` includes `terminal.policy.set` and
 `server.info.whenLastPaneExits` reports the exit policy, defaulting to
-`new_terminal`. Launch settings are private to the owner. A published policy
+`close_workspace_tab`. Launch settings are private to the owner. A published policy
 advances the host revision and wakes `changes.wait` on `terminalPolicy`, so
 viewers re-read `server.info` to follow the owner's exit policy.
 
@@ -650,15 +650,18 @@ terminals it contains optional `cwd`, `title` and `commandsFinished` fields.
 a shell integration prints it) that tmux panes shown in the terminal finished,
 counted once each for the lifetime of the terminal; a viewer treats a higher
 value than it last saw as "a command finished". It is omitted until the first
-one. Local terminals only. For managed SSH terminals
-it contains only `title`. The last SSH title survives reconnects until a new one
-arrives and is cleared when the pane is removed. Accepted PTY reports live in the
-terminal ledger and are independent of the layout snapshot and revision.
-A changed report wakes `changes.wait` for the session domain. Session reads may
-also include a `programStatus` object keyed by pane ID (omitted when no pane has
-records); see "Program status" below. Clients apply
-these reports locally. Requested cwd and explicit title overrides remain
-layout fields.
+one. Local terminals only. `title` is absent while the terminal has none: after
+a command that set it ends (OSC `133;D`) in a terminal whose shells never set
+titles themselves, or once the shell reports only its directory. An entry
+without `title` replaces the last one. For managed SSH terminals the entry
+contains only `title`, and is empty after the title ends. The last SSH title
+survives reconnects until a new one arrives or ends, and is cleared when the
+pane is removed. Accepted PTY reports live in the terminal ledger and are
+independent of the layout snapshot and revision. A changed report wakes
+`changes.wait` for the session domain. Session reads may also include a
+`programStatus` object keyed by pane ID (omitted when no pane has records); see
+"Program status" below. Clients apply these reports locally. Requested cwd and
+explicit title overrides remain layout fields.
 
 The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
 and returns `{sessionRevision,removedTabs:[{workspaceID,tabID}]}`. It clears
@@ -1258,7 +1261,7 @@ arrive.
   slot and at the same position, keeping the old pane's generated title and
   title override. It starts in the directory the shell reported at exit, else
   the pane's requested directory, else the home directory. A replaced SSH pane
-  becomes a local terminal in home.
+  becomes a local terminal in home with the generated title `Terminal 1`.
 - A workspace is never left without tabs, and no workspace row changes. A
   missing pane row is a no-op. Any other failure is logged and nothing is
   written; the pane keeps its exited terminal and the user can close it.

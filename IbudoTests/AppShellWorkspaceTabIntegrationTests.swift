@@ -72,7 +72,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
 
     let model = store.workspaceTabStripModel()
 
-    XCTAssertEqual(model.tabs.map(\.title), ["Terminal 1", "API"])
+    XCTAssertEqual(model.tabs.map(\.title), ["~", "API"])
     XCTAssertEqual(model.selectedTabID, "tab-2")
   }
 

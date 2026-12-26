@@ -85,6 +85,8 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   public var diffContext: DiffPaneContext?
   public var titleOverride: String?
   public var fallbackTitle: String
+  /// Home on the Mac that runs the pane, which is the owner's in a forwarded workspace.
+  public var homeDirectory = NSHomeDirectory()
 
   public var effectiveTitle: String {
     if kind == .browser, let browserContext {
@@ -100,7 +102,19 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
       ?? (sshTerminalContext?.titleMetadata.programTitle).map(ShellTitleFormatter.displayTitle)
       ?? filePreviewDefaultTitle
       ?? diffDefaultTitle
+      ?? untitledTerminalFolder
       ?? (kind.isTerminalLike ? ShellTitleFormatter.displayTitle(fallbackTitle) : fallbackTitle)
+  }
+
+  /// Names a terminal whose shell sends no title. A restored program title in `fallbackTitle` wins;
+  /// only the numbered default, which starts at 1 in every tab, gives way to the folder.
+  private var untitledTerminalFolder: String? {
+    let numberedDefault = "Terminal "
+    guard kind == .terminal, fallbackTitle.hasPrefix(numberedDefault),
+      Int(fallbackTitle.dropFirst(numberedDefault.count)) != nil,
+      let folder = terminalContext?.effectiveCWD, folder.hasPrefix("/")
+    else { return nil }
+    return folder == homeDirectory ? "~" : (folder as NSString).lastPathComponent
   }
 
   private var filePreviewDefaultTitle: String? {

@@ -56,7 +56,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
 
     XCTAssertEqual(context.focusedWindowID, "window-1")
     XCTAssertEqual(context.workspaceTab?.id, "tab-1")
-    XCTAssertEqual(context.workspaceTab?.title, "Terminal 1")
+    XCTAssertEqual(context.workspaceTab?.title, "~")
     XCTAssertEqual(context.activePanelMode, .git)
     XCTAssertNil(context.keyboardOwnerPane)
     XCTAssertEqual(context.selectedPane?.id, "pane-1")
@@ -91,7 +91,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context.selectedPane?.id, "pane-1")
     XCTAssertEqual(context.selectedPane?.index, 1)
     XCTAssertEqual(context.selectedPane?.kind, .terminal)
-    XCTAssertEqual(context.selectedPane?.title, "Terminal 1")
+    XCTAssertEqual(context.selectedPane?.title, "example")
     XCTAssertEqual(context.selectedPane?.localCWD, "/Users/example")
     XCTAssertNil(context.selectedPane?.remoteCWD)
     XCTAssertEqual(context.deliveryTargetPane?.id, "pane-1")

@@ -5,10 +5,17 @@ package vt
 #include <stdlib.h>
 #include <unistd.h>
 // terminal_ctx is the terminal's userdata: the reply PTY and the Go handle of its Emulator.
-// The dirty flags are set by the title, working directory and reset callbacks, so a flood of
-// output costs no string copies until the program actually changes one of them.
+// The change flags are set by the title, working directory, prompt and reset callbacks, so a flood
+// of output costs no string copies until the program actually changes one of them.
 // dark is the scheme CSI ? 996 n reports, derived from the background colour.
-typedef struct { int fd; uintptr_t handle; int async_replies; int title_dirty; int pwd_dirty; int dark; } terminal_ctx;
+// command_running is true from a command's OSC 133 C mark to its D mark. A title sent outside a
+// command is a shell's own, and sets shell_titles for good. The marks do not say which shell sent
+// them, so a nested shell with titles counts too, and leaving it changes nothing.
+typedef enum { TITLE_UNCHANGED, TITLE_SET, TITLE_CLEARED } title_change;
+typedef struct {
+    int fd; uintptr_t handle; int async_replies; title_change title; int pwd_dirty; int dark;
+    bool command_running; bool shell_titles;
+} terminal_ctx;
 extern void goProgramStatus(uintptr_t handle, GhosttyTerminalProgramStatus *report);
 extern void goPromptStart(uintptr_t handle);
 extern void goReply(uintptr_t handle, uint8_t *data, size_t len);
@@ -37,13 +44,15 @@ static int report_color_scheme(GhosttyTerminal t, terminal_ctx *c) {
     reply(t, c, buf, len);
     return 1;
 }
-static void title_changed(GhosttyTerminal t, void *ctx) { ((terminal_ctx *)ctx)->title_dirty = 1; }
-static void pwd_changed(GhosttyTerminal t, void *ctx) { ((terminal_ctx *)ctx)->pwd_dirty = 1; }
-// A full reset clears both without calling their callbacks.
-static void terminal_reset(GhosttyTerminal t, void *ctx) {
-    ((terminal_ctx *)ctx)->title_dirty = 1;
-    ((terminal_ctx *)ctx)->pwd_dirty = 1;
+static void title_changed(GhosttyTerminal t, void *ctx) {
+    terminal_ctx *c = (terminal_ctx *)ctx;
+    c->title = TITLE_SET;
+    if (!c->command_running) c->shell_titles = true;
 }
+static void pwd_changed(GhosttyTerminal t, void *ctx) { ((terminal_ctx *)ctx)->pwd_dirty = 1; }
+// A full reset clears the directory without calling its callback. It clears the title too, but
+// programs reset just to clear the screen, so the title the user sees stays.
+static void terminal_reset(GhosttyTerminal t, void *ctx) { ((terminal_ctx *)ctx)->pwd_dirty = 1; }
 extern bool goSnapshotWrite(void *userdata, uint8_t *data, size_t len);
 static bool snapshot_write(void *userdata, const uint8_t *data, size_t len) {
     return goSnapshotWrite(userdata, (uint8_t *)data, len);
@@ -75,7 +84,23 @@ static void program_status(GhosttyTerminal t, void *ctx, const GhosttyTerminalPr
     goProgramStatus(((terminal_ctx *)ctx)->handle, (GhosttyTerminalProgramStatus *)report);
 }
 static void semantic_prompt(GhosttyTerminal t, void *ctx, const GhosttyTerminalSemanticPrompt *event) {
-    if (event->kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_START) goPromptStart(((terminal_ctx *)ctx)->handle);
+    terminal_ctx *c = (terminal_ctx *)ctx;
+    switch (event->kind) {
+    case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:
+        c->command_running = true;
+        break;
+    case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END:
+        // Nothing replaces the title of a program that quit in a shell that sets none.
+        if (c->command_running && !c->shell_titles) c->title = TITLE_CLEARED;
+        c->command_running = false;
+        break;
+    case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START:
+        c->command_running = false; // A shell that the command started has no D mark yet.
+        goPromptStart(c->handle);
+        break;
+    default:
+        break;
+    }
 }
 static GhosttyTerminal new_terminal(int cols, int rows, terminal_ctx *ctx, size_t max_scrollback, size_t max_scrollback_lines) {
     GhosttyTerminal t = NULL;
@@ -219,11 +244,22 @@ func (e *Emulator) drainReplies() {
 	}
 }
 
-// TakeMetadataChanges reports whether the title or working directory may have changed since the
-// last call. The caller holds the terminal lock, as for Write.
-func (e *Emulator) TakeMetadataChanges() (title, pwd bool) {
-	title, pwd = e.ctx.title_dirty != 0, e.ctx.pwd_dirty != 0
-	e.ctx.title_dirty, e.ctx.pwd_dirty = 0, 0
+// TitleChange is the last thing that happened to the title.
+type TitleChange int
+
+const (
+	TitleUnchanged TitleChange = C.TITLE_UNCHANGED
+	// TitleSet means TitleReport has a new title.
+	TitleSet TitleChange = C.TITLE_SET
+	// TitleCleared means the program that set the title quit and its shell sets none.
+	TitleCleared TitleChange = C.TITLE_CLEARED
+)
+
+// TakeMetadataChanges reports what happened to the title, and whether the working directory may
+// have changed, since the last call. The caller holds the terminal lock, as for Write.
+func (e *Emulator) TakeMetadataChanges() (title TitleChange, pwd bool) {
+	title, pwd = TitleChange(e.ctx.title), e.ctx.pwd_dirty != 0
+	e.ctx.title, e.ctx.pwd_dirty = C.TITLE_UNCHANGED, 0
 	return title, pwd
 }
 

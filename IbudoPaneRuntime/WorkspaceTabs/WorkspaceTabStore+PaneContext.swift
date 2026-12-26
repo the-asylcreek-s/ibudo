@@ -34,7 +34,7 @@ extension WorkspaceTabStore {
 
   @discardableResult
   public func recordTerminalProgramTitle(
-    _ title: String,
+    _ title: String?,
     for paneContentID: PaneContentID,
     acceptedAt: Date = Date()
   ) -> Bool {
@@ -49,7 +49,7 @@ extension WorkspaceTabStore {
 
   @discardableResult
   public func recordSSHTerminalProgramTitle(
-    _ title: String,
+    _ title: String?,
     for paneContentID: PaneContentID,
     acceptedAt: Date = Date()
   ) -> Bool {

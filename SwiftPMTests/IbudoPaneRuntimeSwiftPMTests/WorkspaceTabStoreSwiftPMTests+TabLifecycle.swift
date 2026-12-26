@@ -44,12 +44,12 @@ extension WorkspaceTabStoreSwiftPMTests {
     let firstTabPlaceholder = store.reservePlaceholderPaneIdentity()
 
     expectEqual(store.tabs[0].paneContents[0].displayIndex, 1)
-    expectEqual(store.tabs[0].paneContents[0].effectiveTitle, "Terminal 1")
+    expectEqual(store.tabs[0].paneContents[0].fallbackTitle, "Terminal 1")
     expectEqual(store.tabs[1].paneContents.map(\.displayIndex), [1, 2])
-    expectEqual(store.tabs[1].paneContents.map(\.effectiveTitle), ["Terminal 1", "Terminal 2"])
+    expectEqual(store.tabs[1].paneContents.map(\.fallbackTitle), ["Terminal 1", "Terminal 2"])
     expectEqual(firstTabPlaceholder.paneContent.id, "pane-4")
     expectEqual(firstTabPlaceholder.paneContent.displayIndex, 2)
-    expectEqual(firstTabPlaceholder.paneContent.effectiveTitle, "Terminal 2")
+    expectEqual(firstTabPlaceholder.paneContent.fallbackTitle, "Terminal 2")
   }
 
   @Test func testSelectTabRestoresIndependentSidebarState() {

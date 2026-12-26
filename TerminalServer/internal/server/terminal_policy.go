@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,7 +14,12 @@ import (
 )
 
 const terminalPolicyLimit = 64 * 1024
-const defaultLastPaneExit = "new_terminal"
+
+// Values of whenLastPaneExits; empty means closeWorkspaceTabPolicy.
+const (
+	closeWorkspaceTabPolicy = "close_workspace_tab"
+	newTerminalPolicy       = "new_terminal"
+)
 
 // Values of newPanePosition and newTabPosition; empty means newPositionEnd.
 const (
@@ -43,6 +49,10 @@ type terminalPolicy struct {
 	TmuxDiscovery *bool `json:"tmuxDiscovery,omitempty"`
 }
 
+func (p terminalPolicy) lastPaneExit() string {
+	return cmp.Or(p.WhenLastPaneExits, closeWorkspaceTabPolicy)
+}
+
 func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
 	var policy terminalPolicy
 	if len(data) > terminalPolicyLimit || json.Unmarshal(data, &policy) != nil || policy.Version != 1 {
@@ -58,8 +68,8 @@ func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
 		return terminalPolicy{}, errInvalidTerminalPolicy
 	}
 	if strings.ContainsRune(policy.Shell, 0) || strings.ContainsRune(policy.Locale, 0) ||
-		(policy.WhenLastPaneExits != "" && policy.WhenLastPaneExits != defaultLastPaneExit &&
-			policy.WhenLastPaneExits != "close_workspace_tab") {
+		(policy.WhenLastPaneExits != "" && policy.WhenLastPaneExits != newTerminalPolicy &&
+			policy.WhenLastPaneExits != closeWorkspaceTabPolicy) {
 		return terminalPolicy{}, errInvalidTerminalPolicy
 	}
 	for _, position := range []string{policy.NewPanePosition, policy.NewTabPosition} {

@@ -275,7 +275,10 @@ type terminal struct {
 	// cwdGeneration counts OSC 7 reports and fallbackCWD is the kernel directory of the shell in
 	// front when that shell reports none; an OSC 7 clears it. Both under mu. publishMu orders
 	// publishes so the latest metadata is always the last one recorded.
-	metadata      terminalMetadata
+	metadata terminalMetadata
+	// titleReported is set once this terminal sets or clears its title. Until then the title kept
+	// from before a reconnect or a server restart stays.
+	titleReported bool
 	fallbackCWD   string
 	cwdGeneration uint64
 	publishMu     sync.Mutex
@@ -631,7 +634,7 @@ func (s *server) read(t *terminal) {
 		t.emu.Write(b)
 		statusEvents := t.emu.TakeStatusEvents() // always taken, so the buffer stays empty
 		// The emulator flags a title or directory change, so a flood of output copies no strings.
-		titleChanged, pwdChanged := t.emu.TakeMetadataChanges()
+		titleChange, pwdChanged := t.emu.TakeMetadataChanges()
 		foregroundMayHaveChanged := false
 		if t.probe != nil {
 			_, altChanged := t.emu.TakeScreenChange()
@@ -639,8 +642,13 @@ func (s *server) read(t *terminal) {
 		}
 		metadata := t.metadata
 		if s.host != nil {
-			if titleChanged {
-				metadata.Title = t.emu.TitleReport()
+			switch titleChange {
+			case vt.TitleSet:
+				if title := t.emu.TitleReport(); title != "" {
+					metadata.Title = title
+				}
+			case vt.TitleCleared:
+				metadata.Title = ""
 			}
 			if pwdChanged && t.managed == nil {
 				// A report is the shell's own word; it replaces the kernel fallback and wins over
@@ -650,7 +658,9 @@ func (s *server) read(t *terminal) {
 				metadata.CWD = t.emu.PWDReport()
 			}
 		}
-		metadataChanged := metadata != t.metadata
+		firstTitleReport := !t.titleReported && (metadata.Title != "" || titleChange == vt.TitleCleared)
+		t.titleReported = t.titleReported || firstTitleReport
+		metadataChanged := firstTitleReport || metadata != t.metadata
 		t.metadata = metadata
 		t.sendOutput(b)
 		t.mu.Unlock()

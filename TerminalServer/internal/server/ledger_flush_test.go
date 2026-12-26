@@ -24,7 +24,7 @@ func metadataServer(t testing.TB) (*server, *terminal) {
 }
 
 func reportTitle(s *server, term *terminal, title string) {
-	s.recordTerminalMetadata(term, terminalMetadata{Title: title})
+	s.recordTerminalMetadata(term, terminalMetadata{Title: title}, true)
 }
 
 func ledgerEntries(t testing.TB, s *server) map[string]ledgerEntry {

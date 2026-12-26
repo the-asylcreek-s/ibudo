@@ -81,10 +81,13 @@ Title model:
 | --- | --- |
 | Program title | Updates pane title when no custom pane title is set. |
 | Custom pane title | Wins over program title. |
+| Folder name | Names a local terminal that has neither title. `~` for home. |
 | Workspace tab title | Uses workspace tab custom title, then workspace tab fallback title. |
 
 - Title updates should be coalesced or debounced.
-- Empty or noisy title reports are ignored.
+- Empty title reports are ignored, and so is the title a terminal reset clears.
+- A program's title ends with its command, as marked by OSC 133 C and D. Once any shell in the terminal sets a title outside a command, titles are the shell's to replace and none is ended for the rest of the terminal's life. That includes a nested shell, because the marks do not say which shell sent them.
+- A title that only repeats the folder's path ends the last title.
 - Pane and workspace tab indexes remain visible enough to disambiguate duplicate titles.
 
 Focus model:
@@ -134,13 +137,13 @@ Last-pane exit setting:
 
 ```toml
 [terminal]
-when_last_pane_exits = "new_terminal"
+when_last_pane_exits = "close_workspace_tab"
 ```
 
 | Value | Result |
 | --- | --- |
 | `new_terminal` | Replace the last exiting pane with a fresh terminal pane in the same workspace tab. |
-| `close_workspace_tab` | Close the workspace tab when its last pane exits. |
+| `close_workspace_tab` (default) | Close the workspace tab when its last pane exits or is closed with `pane.close`. A workspace's only tab stays and gets a fresh terminal on exit. |
 
 Close confirmations:
 

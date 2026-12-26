@@ -98,26 +98,30 @@ func TestPaneCloseBusyNeedsConfirmation(t *testing.T) {
 
 func TestPaneCloseLastPaneClosesTab(t *testing.T) {
 	t.Parallel()
-	s := exitServer(t, "close_workspace_tab", exitSnapshot())
-	startIdleShell(t, s, "p1")
-	if _, code := runCommand(s.host, "c1", "pane.close", closePaneArguments("p1", false)); code != "" {
-		t.Fatal(code)
+	for name, policy := range map[string]string{"close_workspace_tab policy": "close_workspace_tab", "no policy file": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := exitServer(t, policy, exitSnapshot())
+			startIdleShell(t, s, "p1")
+			if _, code := runCommand(s.host, "c1", "pane.close", closePaneArguments("p1", false)); code != "" {
+				t.Fatal(code)
+			}
+			snapshot := sessionRead(t, s.host).Snapshot
+			if exitPane(snapshot, "p1") != nil || exitLayout(t, snapshot, "t1") != nil {
+				t.Fatal("the tab's rows survived")
+			}
+			if got := exitTabPositions(snapshot, "ws"); len(got) != 2 || got["t2"] != 0 || got["t3"] != 1 {
+				t.Fatalf("workspace tabs = %v", got)
+			}
+			waitForShells(t, s)
+		})
 	}
-	snapshot := sessionRead(t, s.host).Snapshot
-	if exitPane(snapshot, "p1") != nil || exitLayout(t, snapshot, "t1") != nil {
-		t.Fatal("the tab's rows survived")
-	}
-	if got := exitTabPositions(snapshot, "ws"); len(got) != 2 || got["t2"] != 0 || got["t3"] != 1 {
-		t.Fatalf("workspace tabs = %v", got)
-	}
-	waitForShells(t, s)
 }
 
 func TestPaneCloseLastPaneRules(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, policy, pane string }{
 		{"new_terminal policy", "new_terminal", "p1"},
-		{"no policy file", "", "p1"},
 		{"the workspace's only tab", "close_workspace_tab", "only"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -131,6 +131,7 @@ server-version-check:
 
 release-notes-check:
     ./scripts/release-notes.sh "$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"$/\1/p' project.yml)"
+    /usr/bin/python3 scripts/update-notes.py > /dev/null
 
 # Run after adding or updating a library, with the app and the server built.
 third-party-notices:
