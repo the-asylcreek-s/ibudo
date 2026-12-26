@@ -180,8 +180,9 @@ enum GitHubRuntimePersistenceComposition {
         guard
           let repositoryID = record.workingRepositoryID ?? record.cleanupBindings?.localRepositoryID
         else { return nil }
+        // Cleanup can follow, so this takes the repository even when a refresh, which only reads, asks.
         return await GitHubEnvironmentScope.withRepository(
-          repositoryID, backend: await backendProvider(repositoryID)
+          repositoryID, backend: await backendProvider(repositoryID), fresh: true
         ) {
           await reconciliationService.reconcile(record)
         }
