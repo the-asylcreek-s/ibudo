@@ -76,6 +76,24 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
       ])
   }
 
+  func testAnAnswerAboutTheCommitBeforeAPushIsNotTakenForTheNewOne() throws {
+    let failed = GitHubCheck(name: "build", outcome: .failed)
+    let old = try answer(
+      checks: checks(
+        fail: 1, head: String(repeating: "b", count: 40),
+        attention: [
+          GitHubCheck(
+            name: "build", outcome: .failed, url: URL(string: "https://ci.example.com/old"))
+        ]))
+    func lines(_ checks: GitHubCheckSummary?) throws -> [GitPanelPullRequestLine] {
+      GitPanelPullRequestPage(.checks, row: try row(checks: checks), answer: old, now: now).lines
+    }
+    XCTAssertEqual(
+      try lines(checks(fail: 1, attention: [failed])),
+      [.check(name: "build", outcome: .failed, note: nil, url: nil)])
+    XCTAssertEqual(try lines(nil), [.message("Checks not loaded yet")])
+  }
+
   func testReviewNamesEachVerdictAndWhoIsStillAsked() throws {
     func page(
       _ row: GitPanelPullRequestRow, _ answer: GitHubPullRequestStatusDetail?
@@ -132,13 +150,16 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
 
   func testMergeSaysWhatIsInTheWayAndOffersOnlyWhatTheRowCan() throws {
     func line(
-      _ blockers: [GitHubMergeBlocker]?, draft: Bool = false,
-      forwarded: Set<ActionID>? = nil, isCurrent: Bool = false
+      _ blockers: [GitHubMergeBlocker]?, hasChecks: Bool = true, draft: Bool = false,
+      forwarded: Set<ActionID>? = nil, isCurrent: Bool = false, isLoading: Bool = false
     ) throws -> [GitPanelPullRequestLine] {
       var row = try row(
-        draft: draft, base: "dev", blockers: blockers, isCurrent: isCurrent)
+        checks: hasChecks ? checks(pass: 1) : nil, draft: draft, base: "dev", blockers: blockers,
+        isCurrent: isCurrent)
       row.forwardedActions = forwarded
-      return GitPanelPullRequestPage(.merge, row: row, answer: nil, now: now).lines
+      return GitPanelPullRequestPage(
+        .merge, row: row, answer: nil, isLoading: isLoading, now: now
+      ).lines
     }
     XCTAssertEqual(
       try line([.draft], draft: true),
@@ -181,7 +202,13 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     XCTAssertEqual(
       try line([.checkingMergeability, .reviewRequired]),
       [.message("GitHub is checking for conflicts")])
-    XCTAssertEqual(try line(nil), [.message("GitHub is checking for conflicts")])
+    // The merge status comes with the checks.
+    for blockers in [nil, [GitHubMergeBlocker.checkingMergeability]] {
+      XCTAssertEqual(
+        try line(blockers, hasChecks: false, isLoading: true), [.loading("Loading merge status…")])
+      XCTAssertEqual(
+        try line(blockers, hasChecks: false), [.message("Merge status not loaded yet")])
+    }
   }
 
   func testAnswerShowsWhenTheRowIsOutOfDate() throws {
@@ -312,16 +339,16 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     XCTAssertEqual(details.answer(for: approved)?.reviews, approved.summary.reviews)
   }
 
-  func testRowCatchesUpOncePerVersion() async throws {
+  func testARowIsOutOfDateUntilItCatchesUp() async throws {
     let details = GitPanelPullRequestDetails()
     let held = try row(checks: checks(pending: 1))
-    XCTAssertFalse(details.shouldCatchUp(held))
+    XCTAssertFalse(details.showsOutOfDate(held))
     let passed = try checks(pass: 1)
     _ = await details.read(held, now: now) { try? self.answer(checks: passed) }
 
-    XCTAssertTrue(details.shouldCatchUp(held))
-    XCTAssertFalse(details.shouldCatchUp(held))
-    XCTAssertFalse(details.shouldCatchUp(try row(checks: passed)))
+    // A catch-up can find that the list was read moments ago, so the next look asks again.
+    for _ in 0..<2 { XCTAssertTrue(details.showsOutOfDate(held)) }
+    XCTAssertFalse(details.showsOutOfDate(try row(checks: passed)))
   }
 
   func testAPinnedPopoverIgnoresOtherRows() throws {
@@ -338,6 +365,20 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     XCTAssertNotNil(popovers.selection)
     popovers.close(first)
     XCTAssertNil(popovers.selection)
+  }
+
+  func testAPinForgetsTheBarThePointerRestsOnInAnotherRow() throws {
+    let popovers = GitPanelPullRequestPopovers()
+    let first = try row(number: 1).id
+    let second = try row(number: 2).id
+
+    // The keyboard opens the second row's popover while the pointer is on the first row.
+    popovers.hover(.checks, of: first, isInside: true)
+    popovers.pin(.merge, of: second)
+    popovers.hover(.checks, of: first, isInside: false)
+    popovers.pin(.review, of: first)
+    popovers.hoverCard(true)
+    XCTAssertEqual(popovers.selection, .init(id: first, tab: .review, isPinned: true))
   }
 
   private func row(

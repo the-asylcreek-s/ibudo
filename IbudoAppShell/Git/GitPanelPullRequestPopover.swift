@@ -140,7 +140,7 @@ struct GitPanelPullRequestCard: View {
     let load = provider.load
     let id = row.id
     guard await popovers.details.read(row, load: { await load(repositoryID, id) }),
-      popovers.details.shouldCatchUp(row),
+      popovers.details.showsOutOfDate(row),
       let request = model.loadOnOpenRequest
     else { return }
     _ = dispatch(request)

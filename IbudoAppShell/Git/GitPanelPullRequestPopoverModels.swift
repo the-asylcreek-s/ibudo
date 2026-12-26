@@ -67,14 +67,18 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
   ) {
     switch tab {
     case .checks:
+      // A push can leave an answer about the commit before it.
+      let answered = answer.flatMap {
+        $0.checks.headObjectID == row.summary.headObjectID ? $0.checks : nil
+      }
       lines = Self.checks(
-        row.checks ?? answer?.checks, answer: answer?.checks, isLoading: isLoading, now: now)
+        row.checks ?? answered, answer: answered, isLoading: isLoading, now: now)
     case .review:
       lines = Self.review(row.summary, answer: answer, isLoading: isLoading, now: now)
       let comments = answer?.commentCount ?? 0
       if comments > 0 { footer = comments == 1 ? "1 comment" : "\(comments) comments" }
     case .merge:
-      lines = [Self.merge(row)]
+      lines = [Self.merge(row, isLoading: isLoading)]
     }
   }
 
@@ -177,7 +181,9 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
     return lines
   }
 
-  private static func merge(_ row: GitPanelPullRequestRow) -> GitPanelPullRequestLine {
+  private static func merge(
+    _ row: GitPanelPullRequestRow, isLoading: Bool
+  ) -> GitPanelPullRequestLine {
     let base = row.summary.baseRefName
     let blockers = row.blockers ?? [.checkingMergeability]
     func offered(_ action: ActionID) -> ActionID? {
@@ -198,6 +204,10 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
         action: offered("github.checkout_pull_request"))
     }
     if blockers.contains(.checkingMergeability) {
+      // The merge status comes with the checks.
+      guard row.checks != nil else {
+        return isLoading ? .loading("Loading merge status…") : .message("Merge status not loaded yet")
+      }
       return .message("GitHub is checking for conflicts")
     }
     if blockers.contains(.behind) {

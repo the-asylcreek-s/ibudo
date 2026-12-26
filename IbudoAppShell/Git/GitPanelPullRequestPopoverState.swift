@@ -6,12 +6,6 @@ import SwiftUI
 @MainActor
 @Observable
 final class GitPanelPullRequestDetails {
-  private struct RowVersion: Equatable {
-    let head: GitObjectID
-    let checks: GitHubCheckSummary?
-    let reviews: [GitHubReview]
-  }
-
   private struct Answer: Equatable {
     let detail: GitHubPullRequestStatusDetail
     /// The row's reviews when the answer was asked for.
@@ -22,7 +16,6 @@ final class GitPanelPullRequestDetails {
     var checks: GitHubCheckSummary?
     var startedAt = Date.distantPast
     var number = 0
-    var caughtUp: RowVersion?
   }
 
   private var answers: [GitHubPullRequestID: Answer] = [:]
@@ -78,16 +71,9 @@ final class GitPanelPullRequestDetails {
     return true
   }
 
-  /// True the first time this version of the row is found to be out of date.
-  func shouldCatchUp(_ row: GitPanelPullRequestRow) -> Bool {
-    guard let detail = answers[row.id]?.detail, row.isOutOfDate(comparedWith: detail) else {
-      return false
-    }
-    let version = RowVersion(
-      head: row.summary.headObjectID, checks: row.checks, reviews: row.summary.reviews)
-    guard reads[row.id]?.caughtUp != version else { return false }
-    reads[row.id]?.caughtUp = version
-    return true
+  /// Whether the answer that is held shows that GitHub has moved on from the row.
+  func showsOutOfDate(_ row: GitPanelPullRequestRow) -> Bool {
+    answers[row.id].map { row.isOutOfDate(comparedWith: $0.detail) } ?? false
   }
 }
 
@@ -119,6 +105,8 @@ final class GitPanelPullRequestPopovers {
 
   func pin(_ tab: GitPanelPullRequestTab, of id: GitHubPullRequestID) {
     pending?.cancel()
+    // The keyboard can open this one while the pointer rests on another row's bar.
+    if hoveredBar?.id != id { hoveredBar = nil }
     open(Selection(id: id, tab: tab, isPinned: true))
   }
 
