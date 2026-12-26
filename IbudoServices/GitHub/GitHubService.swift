@@ -76,12 +76,22 @@ public struct GitHubService: Sendable {
         throw GitHubServiceError.repositoryUnresolved
       }
       return result
-    } catch ServerServiceError.remote("authenticationRequired", _) {
-      throw GitHubServiceError.authenticationRequired(candidateHost: repository?.host)
-    } catch ServerServiceError.remote("credentialExecutableMissing", _) {
-      throw GitHubServiceError.executableMissing
-    } catch ServerServiceError.remote("repositoryUnresolved", _) {
-      throw GitHubServiceError.repositoryUnresolved
+    } catch let error as ServerServiceError {
+      guard case .remote(let code, _) = error else { throw error }
+      // The same failures a local read reports, so the panel says the same about them.
+      switch code {
+      case "authenticationRequired":
+        throw GitHubServiceError.authenticationRequired(candidateHost: repository?.host)
+      case "credentialExecutableMissing": throw GitHubServiceError.executableMissing
+      case "repositoryUnresolved": throw GitHubServiceError.repositoryUnresolved
+      case "repositoryAmbiguous": throw GitHubServiceError.repositoryAmbiguous
+      case "unsupportedNetworkConfiguration":
+        throw GitHubServiceError.unsupportedNetworkConfiguration
+      case "environmentUnavailable": throw GitHubServiceError.environmentUnavailable
+      case "timeout": throw GitHubServiceError.timeout
+      case "transport": throw GitHubServiceError.unreachable
+      default: throw error
+      }
     }
   }
 

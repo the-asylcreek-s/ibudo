@@ -142,6 +142,32 @@ struct ServerGitHubServiceTests {
     }
   }
 
+  @Test(arguments: [
+    ("repositoryAmbiguous", GitHubServiceError.repositoryAmbiguous),
+    ("unsupportedNetworkConfiguration", .unsupportedNetworkConfiguration),
+    ("environmentUnavailable", .environmentUnavailable),
+    ("timeout", .timeout), ("transport", .unreachable),
+    ("authenticationRequired", .authenticationRequired(candidateHost: nil)),
+  ])
+  func aFailedForwardedReadSaysWhatALocalOneWould(
+    code: String, expected: GitHubServiceError
+  ) async throws {
+    let client = ServerServiceClient(
+      transport: GitHubOwnerStub(supportsList: true, readFailure: code))
+    let handshake = try await client.handshake()
+    let binding = ServerGitRepositoryBinding(
+      identity: handshake.cursor.identity, repository: .init(root: "/repo", token: "binding"))
+    let backend = GitHubRemoteBackend(
+      server: ServerGitService(client: client), binding: binding,
+      forwardedGitHub: try ServerGitHubService.forwarded(
+        client: client, handshake: handshake, binding: binding))
+    await GitHubEnvironmentScope.withRepository(binding.repositoryID, backend: backend) {
+      await #expect(throws: expected) {
+        try await GitHubService(executor: RejectUnexpectedGitHubHTTP()).resolveRepository(at: "/repo")
+      }
+    }
+  }
+
   @Test
   func lostBeginChecksTheSameOwnerReceipt() async throws {
     let transport = GitHubOwnerStub()
@@ -221,6 +247,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
   let runningBegin: Bool
   let pendingMergeCleanup: Bool
   let refusal: String?
+  let readFailure: String?
   let unknownOperationAfterReceiptFailures: Int?
   private var receiptLookups = 0
   private var lastAdmittedOperationID: String?
@@ -253,9 +280,10 @@ actor GitHubOwnerStub: ServerServiceTransport {
     loseFirstReceipt: Bool = false, runningBegin: Bool = false,
     unknownOperationAfterReceiptFailures: Int? = nil, supportsList: Bool = false,
     supportsChecks: Bool = false, supportsChecksBatch: Bool = false,
-    pendingMergeCleanup: Bool = false, refusal: String? = nil
+    pendingMergeCleanup: Bool = false, refusal: String? = nil, readFailure: String? = nil
   ) {
     self.refusal = refusal
+    self.readFailure = readFailure
     self.journal = journal
     self.supportsList = supportsList
     self.supportsChecks = supportsChecks
@@ -338,6 +366,15 @@ actor GitHubOwnerStub: ServerServiceTransport {
       #expect(payload["repository"] as? String == (epoch == "epoch" ? "binding" : "rebound"))
       let operation = payload["operationID"] as? String ?? ""
       operations.append("\(method):\(operation)")
+      if let readFailure, method.hasPrefix("github.pr.") {
+        return try JSONSerialization.data(withJSONObject: [
+          "type": "service",
+          "service": [
+            "version": 1, "id": try #require(service["id"]), "identity": identity, "revision": 2,
+            "error": ["code": readFailure, "message": "Failed"],
+          ],
+        ])
+      }
       switch method {
       case "github.mutation.begin":
         await beforeBegin?(operation)
