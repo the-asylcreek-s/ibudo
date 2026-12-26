@@ -488,6 +488,32 @@ import Testing
     #expect(model.unsettledPullRequestIDs(now: clock.now) == [created.id])
   }
 
+  /// It was open all along; only the checkout moved to its branch.
+  @Test
+  func thePullRequestOfABranchJustSwitchedToAwaitsNoChecks() async throws {
+    let binding = try binding(generation: 1)
+    let switchedTo = try summary(2, repository: binding.repositoryID, head: "d")
+    let current = ListBox([])
+    let checks = PullRequestCheckRecorder(head: "d", counts: try GitHubCheckCounts())
+    let clock = TestClock()
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout },
+        current: { _ in await current.rows.first }, list: { _ in [] },
+        checks: { id in try await checks.read(id) }),
+      now: { clock.now })
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    await store.invalidateCurrent(localRepositoryID: binding.localRepositoryID)
+    await current.set([switchedTo])
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.current.value == switchedTo)
+    #expect(model.unsettledPullRequestIDs(now: clock.now).isEmpty)
+  }
+
   /// The in-app create marks the projections for a re-read before it reloads them.
   @Test
   func aPullRequestCreatedInAppAwaitsChecksAfterTheMutationInvalidation() async throws {

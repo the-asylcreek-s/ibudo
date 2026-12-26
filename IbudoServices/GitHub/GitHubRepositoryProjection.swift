@@ -100,6 +100,11 @@ public struct GitHubProjection<Value: Sendable>: Sendable {
   func outdated() -> Self {
     Self(value: value, generation: generation + 1, source: source)
   }
+
+  /// Also forgets that it was ever read, because the next read asks about something else.
+  func unread() -> Self {
+    Self(value: value, generation: generation + 1)
+  }
 }
 
 public struct GitHubRepositoryModel: Sendable {
@@ -177,7 +182,7 @@ public struct GitHubRepositoryModel: Sendable {
       binding: binding, selectedList: selectedList,
       // Shown until it is read again, but it authorises nothing under the new binding.
       metadata: GitHubProjection(value: metadata.value, source: .cache(.stale)),
-      current: current.outdated(),
+      current: current.unread(),
       lists: lists.mapValues { interruptsChecks ? $0.outdated() : $0.interrupted() },
       checks: checks.mapValues { $0.interrupted() }, headsSeenAt: headsSeenAt,
       mergeStateUnknownSince: mergeStateUnknownSince)
