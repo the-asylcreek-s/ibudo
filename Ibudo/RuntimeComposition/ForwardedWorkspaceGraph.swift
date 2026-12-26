@@ -43,7 +43,7 @@ final class ForwardedWorkspaceGraph {
   nonisolated let serverName: String
   let handshake: ServerHandshake
   let fileTreePanelMemory: FileTreePanelMemory
-  // These live here because `git` ends with each disconnect.
+  // A graph that replaces this one takes these over.
   let imagePreviews: GitImagePreviewCache
   let gitPanelMemory: GitPanelMemory
   let serverConnection: ServerConnection?
