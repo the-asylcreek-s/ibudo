@@ -42,6 +42,16 @@ extension FilePreviewSourceCommentTests {
     }
   }
 
+  func testARepeatedLineIsFollowedOnlyWhenNothingAboveItChanged() throws {
+    let earlier = FilePreviewTextContent(text: "a\n}\n}\nb")
+    let line = try ComposerSourceLineRange(startLine: 3, endLine: 3)
+
+    let below = FilePreviewTextContent(text: "a\n}\n}\nb\nnew")
+    XCTAssertEqual(below.lineRange(of: line, in: earlier), line)
+    let above = FilePreviewTextContent(text: "new\na\n}\n}\nb")
+    XCTAssertNil(above.lineRange(of: line, in: earlier))
+  }
+
   private func hostEntry(
     typing text: String, contentID: String, recorder: FilePreviewSourceCommentActionRecorder
   ) throws -> HostedSourceCommentPane {

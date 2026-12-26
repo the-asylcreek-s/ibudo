@@ -140,6 +140,8 @@ public struct FilePreviewPaneView: View {
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
   @State private var sourceCommentsContentID: String?
+  /// The text a new comment's lines were selected in.
+  @State private var sourceCommentsContent: FilePreviewTextContent?
   @State private var sourceCommentsTarget: TerminalContextTarget?
   @State private var sourceCommentsAnchorY: CGFloat?
   @State private var sourceFocusRequestNonce: UInt64 = 0
@@ -387,6 +389,7 @@ public struct FilePreviewPaneView: View {
         else { return }
         sourceCommentsTarget = remoteCommentTarget
         sourceCommentsContentID = previewContentID
+        sourceCommentsContent = content
         sourceCommentsPresentation = .entry(
           location: location,
           entry: FilePreviewSourceCommentEntry(
@@ -472,8 +475,10 @@ public struct FilePreviewPaneView: View {
       let presentation = sourceCommentsPresentation, presentation.location.matchesSameFile(location)
     else { return closeSourceComments(restoreSourceFocus: false) }
     if case .entry(let location, let entry) = presentation {
-      guard let lineRange = content.lineRange(of: entry.selectedText, from: entry.lineRange)
+      guard let earlier = sourceCommentsContent,
+        let lineRange = content.lineRange(of: entry.lineRange, in: earlier)
       else { return }
+      sourceCommentsContent = content
       sourceCommentsPresentation = .entry(
         location: location,
         entry: FilePreviewSourceCommentEntry(
@@ -484,6 +489,7 @@ public struct FilePreviewPaneView: View {
 
   private func closeSourceComments(restoreSourceFocus: Bool) {
     sourceCommentsPresentation = nil
+    sourceCommentsContent = nil
     sourceCommentsAnchorY = nil
     if restoreSourceFocus, eligibleSourceLocation != nil {
       sourceFocusRequestNonce &+= 1
