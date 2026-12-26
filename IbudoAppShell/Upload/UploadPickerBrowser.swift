@@ -42,9 +42,10 @@ public final class UploadPickerBrowser {
   public var children: [String: [UploadPickerEntry]] = [:]
   public var limited: [String: Int] = [:]
   public var filters = FileTreeFilters() {
-    didSet { if filters != oldValue { filtersChanged() } }
+    didSet { if filters != oldValue { needsRecount() } }
   }
-  @ObservationIgnored var filtersChanged: @MainActor () -> Void = {}
+  /// The filters changed, or the connection behind `endpoint` was captured again.
+  @ObservationIgnored var needsRecount: @MainActor () -> Void = {}
   public var expanded: Set<String> = []
   public var errors: [String: String] = [:]
   public var error: String?
@@ -98,6 +99,7 @@ public final class UploadPickerBrowser {
         error = nil
         navigate(initialFolder ?? path)
         if requiresSelection { folder = "" }
+        needsRecount()
       } catch {
         guard generation == request, self.endpoint == endpoint else { return }
         isLoadingHome = false

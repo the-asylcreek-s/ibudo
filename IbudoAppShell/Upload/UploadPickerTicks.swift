@@ -27,7 +27,7 @@ public final class UploadPickerTicks {
   ) {
     self.source = source
     self.list = list
-    source.filtersChanged = { [weak self] in self?.recount() }
+    source.needsRecount = { [weak self] in self?.recount() }
   }
 
   /// What would be copied, in path order. Empty until everything is counted.

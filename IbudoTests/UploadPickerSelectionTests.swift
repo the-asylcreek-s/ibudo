@@ -110,6 +110,19 @@ final class UploadPickerSelectionTests: XCTestCase {
     XCTAssertTrue(model.canUpload)
   }
 
+  func testGoingHomeCountsAgainAfterTheConnectionCameBack() async throws {
+    listErrors = ["/src/docs/sub": .staleSession]
+    let model = makeModel()
+    model.toggle(folder("/src/docs"))
+    try await waitUntil { model.ticks.isBlocked }
+    listErrors = [:]
+
+    model.source.choose(model.source.endpoint)
+
+    try await waitUntil { model.canUpload }
+    XCTAssertEqual(model.ticks.summary, "1 folder · 4 files · \(size(136))")
+  }
+
   func testAFolderThatCannotBeCountedWholeBlocksCopying() async throws {
     listErrors = ["/src/locked": .permissionDenied]
     tree["/src/cut"] = .init([], limitedTotal: 12_345)

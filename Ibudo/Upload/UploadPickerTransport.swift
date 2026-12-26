@@ -126,7 +126,6 @@ final class UploadPickerTransport {
   ) async throws -> String {
     let request = UUID()
     homeRequests[side] = request
-    managedCaptures[side] = nil
     if let managed = managed[endpoint] {
       // Opening the picker on a pane whose connection is down only reports it; trying again reconnects.
       let firstLook = lookedAt.insert(endpoint).inserted
