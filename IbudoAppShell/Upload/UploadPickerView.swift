@@ -89,12 +89,6 @@ public struct UploadPickerView: View {
     return "To: \(folder)"
   }
 
-  private var listedDestination: String? {
-    let folder = model.target.folder
-    let isListed = model.target.children[parent(folder)]?.contains { $0.path == folder } == true
-    return isListed ? folder : nil
-  }
-
   private var sourcePane: some View {
     @Bindable var source = model.source
     return VStack(alignment: .leading, spacing: 8) {
@@ -147,7 +141,7 @@ public struct UploadPickerView: View {
           if error != nil, let id = model.target.newFolder?.id { proxy.scrollTo(id) }
         }
         // A folder that was just created may be sorted out of view.
-        .onChange(of: listedDestination) { _, folder in
+        .onChange(of: model.target.showsFolder ? model.target.folder : nil) { _, folder in
           if let folder { proxy.scrollTo(folder) }
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -459,7 +453,6 @@ private struct UploadPickerNewFolderRow: View {
         )
         .focused($focused)
         .onSubmit { browser.createFolder() }
-        .onExitCommand { browser.cancelFolder() }
         .disabled(folder.creating)
       }.frame(height: 26)
       if let error = folder.error {
@@ -467,7 +460,14 @@ private struct UploadPickerNewFolderRow: View {
       }
     }
     .padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6)
-    .onAppear { focused = true }
+    // A field shown for the second time does not take focus in `onAppear`.
+    .task { focused = true }
+    // Cancels wherever the focus is; the sheet's Cancel button gives up Escape while naming.
+    .background {
+      Button("Cancel new folder") { browser.cancelFolder() }
+        .keyboardShortcut(.cancelAction).disabled(folder.creating)
+        .opacity(0).accessibilityHidden(true)
+    }
     // Disabling the field while the request runs takes its focus away.
     .onChange(of: folder.creating) { _, creating in
       if !creating { focused = true }

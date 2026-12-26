@@ -13,6 +13,10 @@ import XCTest
 final class UploadPickerNewFolderTests: XCTestCase {
   private let remote = UploadPickerEndpoint.remote(PaneContentID("remote"))
   private let file = UploadPickerEntry(path: "/source/a", name: "a", isDirectory: false, size: 7)
+  private let folders = ["/dest/sub", "/dest/sub/inner"].map {
+    UploadPickerEntry(
+      path: $0, name: ($0 as NSString).lastPathComponent, isDirectory: true, size: 0)
+  }
   private var created: [String] = []
   private var listed: [String] = []
   private var createError: SSHFileUploadError?
@@ -115,6 +119,25 @@ final class UploadPickerNewFolderTests: XCTestCase {
     }
   }
 
+  func testNamingNeedsTheChosenFolderInTheTree() async throws {
+    let target = makeModel().target
+    try await open(target, at: "/other")
+    target.navigate("/dest/")
+    try await waitUntil { target.children["/dest"] != nil }
+    for path in ["/dest/sub", "/dest/sub/inner"] {
+      target.expand(path)
+      try await waitUntil { target.children[path] != nil }
+    }
+    XCTAssertTrue(target.canBeginFolder)
+    target.expanded.remove("/dest/sub")
+    XCTAssertFalse(target.canBeginFolder)
+    target.expanded.insert("/dest/sub")
+    target.root = "/other"
+    XCTAssertFalse(target.canBeginFolder)
+    target.root = "/dest"
+    XCTAssertTrue(target.canBeginFolder)
+  }
+
   func testTheChosenFolderStaysListedWhenAFilterHidesIt() {
     let target = makeModel().target
     let hidden = UploadPickerEntry(path: "/dest/.new", name: ".new", isDirectory: true, size: 0)
@@ -157,11 +180,14 @@ final class UploadPickerNewFolderTests: XCTestCase {
       editor?.string == "untitled folder" && editor?.selectedRange().length == 15
     }
 
-    try await waitUntil {
-      press("n", code: 45, modifiers: [.command, .shift], in: window)
-      return model.target.newFolder != nil
+    func beginNaming() async throws {
+      try await waitUntil {
+        press("n", code: 45, modifiers: [.command, .shift], in: window)
+        return model.target.newFolder != nil
+      }
+      try await waitUntil { nameIsSelected() }
     }
-    try await waitUntil { nameIsSelected() }
+    try await beginNaming()
 
     press("\r", code: 36, in: window)
     try await waitUntil { model.target.newFolder?.error != nil && nameIsSelected() }
@@ -170,6 +196,10 @@ final class UploadPickerNewFolderTests: XCTestCase {
 
     press("x", code: 7, in: window)
     try await waitUntil { model.target.newFolder?.name == "x" }
+    press("\u{1b}", code: 53, in: window)
+    try await waitUntil { model.target.newFolder == nil }
+    try await beginNaming()
+    window.makeFirstResponder(nil)
     press("\u{1b}", code: 53, in: window)
     try await waitUntil { model.target.newFolder == nil }
     XCTAssertEqual(closes, 0)
@@ -269,7 +299,7 @@ final class UploadPickerNewFolderTests: XCTestCase {
       home: { _, _ in "/home" },
       list: { _, _, path in
         self.listed.append(path)
-        return .init([])
+        return .init(self.folders.filter { ($0.path as NSString).deletingLastPathComponent == path })
       },
       create: { _, path in
         self.created.append(path)

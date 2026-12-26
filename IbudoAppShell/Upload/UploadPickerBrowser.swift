@@ -132,6 +132,9 @@ public final class UploadPickerBrowser {
   }
   public func navigate(_ path: String) {
     newFolder = nil
+    // Paths are compared as text, so `/tmp/` must become `/tmp`.
+    var path = path
+    while path.count > 1, path.hasSuffix("/") { path.removeLast() }
     root = path
     folder = path
     load(path)
@@ -143,8 +146,19 @@ public final class UploadPickerBrowser {
     load(path)
   }
   public var canBeginFolder: Bool {
-    newFolder == nil && error == nil && !folder.isEmpty && children[root] != nil
-      && children[folder] != nil
+    newFolder == nil && error == nil && children[folder] != nil && showsFolder
+  }
+  /// False while a path is being typed, because `root` changes before `folder` follows it.
+  public var showsFolder: Bool {
+    var path = folder
+    while path != root {
+      let parent = (path as NSString).deletingLastPathComponent
+      guard parent != path, parent == root || expanded.contains(parent),
+        children[parent]?.contains(where: { $0.path == path }) == true
+      else { return false }
+      path = parent
+    }
+    return true
   }
   public func beginFolder() {
     guard canBeginFolder else { return }
