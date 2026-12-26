@@ -520,9 +520,9 @@ private struct UploadPickerSelectionSummary: View {
           }.padding()
         }.font(IbudoTheme.swiftUIFont(size: 12)).frame(width: 550, height: 240)
       }
-      if let omission = ticks.omissionSummary {
-        Text(omission).lineLimit(1).foregroundStyle(IbudoTheme.secondaryText)
-          .help(ticks.hiddenNames.joined(separator: ", "))
+      if let omissions = ticks.omissions(names: 3) {
+        Text(omissions).lineLimit(1).foregroundStyle(IbudoTheme.secondaryText)
+          .help(ticks.omissions() ?? "")
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }

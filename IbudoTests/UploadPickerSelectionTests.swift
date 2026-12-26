@@ -64,7 +64,7 @@ final class UploadPickerSelectionTests: XCTestCase {
 
     XCTAssertEqual(listed, ["/src/docs", "/src/docs/sub", "/src/docs/sub/deep"])
     XCTAssertEqual(model.ticks.summary, "1 folder · 1 file · \(size(100))")
-    XCTAssertEqual(model.ticks.omissionSummary, "Hidden, not copied: .secret · 2 links not copied")
+    XCTAssertEqual(model.ticks.omissions(), "Hidden, not copied: .secret · 2 links")
     model.upload()
     try await waitUntil { !model.running }
     XCTAssertEqual(created, ["/dest/docs"])
@@ -155,7 +155,7 @@ final class UploadPickerSelectionTests: XCTestCase {
     model.toggle(file("/src/a"))
     model.toggle(file("/src/z"))
     XCTAssertEqual(model.ticks.summary, "2 files · \(size(24))")
-    XCTAssertNil(model.ticks.omissionSummary)
+    XCTAssertNil(model.ticks.omissions())
     model.untick("/src/z")
 
     model.toggle(folder("/src/docs"))
@@ -164,9 +164,10 @@ final class UploadPickerSelectionTests: XCTestCase {
 
     XCTAssertEqual(model.ticks.summary, "2 folders, 1 file · 5 files · \(size(148))")
     XCTAssertEqual(
-      model.ticks.omissionSummary,
-      "Hidden, not copied: .a, .b, .c and 3 more · 3 links not copied")
-    XCTAssertEqual(model.ticks.hiddenNames, [".a", ".b", ".c", ".d", ".secret", "node_modules"])
+      model.ticks.omissions(names: 3), "Hidden, not copied: .a, .b, .c and 3 more · 3 links")
+    XCTAssertEqual(
+      model.ticks.omissions(),
+      "Hidden, not copied: .a, .b, .c, .d, .secret, node_modules · 3 links")
   }
 
   func testAnExclusionAboveAnUnlistedFolderSurvivesTickingInsideIt() async throws {

@@ -54,19 +54,15 @@ public final class UploadPickerTicks {
       return parts.joined(separator: " · ")
     }
   }
-  public var hiddenNames: [String] {
-    Set(items.flatMap { $0.contents?.hidden ?? [] }).sorted()
-  }
-  public var omissionSummary: String? {
-    var parts: [String] = []
-    let hidden = hiddenNames
-    if !hidden.isEmpty {
-      let more = hidden.count > 3 ? " and \(hidden.count - 3) more" : ""
-      parts.append("Hidden, not copied: " + hidden.prefix(3).joined(separator: ", ") + more)
-    }
+  /// What stays behind, with the first `names` hidden names. The full list goes into a tooltip.
+  public func omissions(names: Int = .max) -> String? {
+    let hidden = Set(items.flatMap { $0.contents?.hidden ?? [] }).sorted()
     let links = items.reduce(0) { $0 + ($1.contents?.links ?? 0) }
-    if links > 0 { parts.append(Self.counted(links, "link") + " not copied") }
-    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    if hidden.isEmpty { return links > 0 ? Self.counted(links, "link") + " not copied" : nil }
+    var text = "Hidden, not copied: " + hidden.prefix(names).joined(separator: ", ")
+    if hidden.count > names { text += " and \(hidden.count - names) more" }
+    if links > 0 { text += " · " + Self.counted(links, "link") }
+    return text
   }
 
   func toggle(_ entry: UploadPickerEntry, visible: [UploadPickerEntry], shift: Bool) {
