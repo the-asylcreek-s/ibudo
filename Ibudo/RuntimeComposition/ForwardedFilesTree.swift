@@ -236,8 +236,9 @@ final class ForwardedFilesTree {
       || visibleTabID != panelTabID
     else {
       // The same folder under another pane keeps its tree; the header and the read target follow.
-      // A read refused while a new pane's context settled is retried by the next reconcile.
-      if let visible, let panelTabID,
+      // A read refused while a new pane's context settled is retried by the next reconcile, and a
+      // tree kept through a drop is checked again: the focus can move to another dropped pane.
+      if let panelTabID,
         visible != visibleTarget || store.model(for: panelTabID)?.hasRemoteUnavailableListing == true
       {
         visibleTarget = visible

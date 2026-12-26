@@ -55,6 +55,97 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(model.showsSearchField)
   }
 
+  private func root(in graph: ForwardedWorkspaceGraph) -> String? {
+    graph.files.tree.presentation().state.rootContext?.rootPath
+  }
+
+  private func viewerOfAnSSHFolder(git: GitOwnerFixture? = nil, previewRoot: String? = nil)
+    async throws -> (OwnerPaneService, IbudoRuntime, ForwardedWorkspaceGraph)
+  {
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, git: git, previewRoot: previewRoot)
+    await ssh.reportFileSearchCWD("/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods))
+    graph.standInSSHServer(ssh)
+    await ssh.publishSSH(state: "connected", milestones: [])
+    return (ssh, viewer, graph)
+  }
+
+  func testATreeKeptThroughADropGoesWhenItNoLongerBelongsToTheFocusedPane() async throws {
+    for exitsCleanly in [false, true] {
+      let (ssh, viewer, graph) = try await viewerOfAnSSHFolder(previewRoot: "/srv/other")
+      await ssh.allowCapturedFileReads(root: "/srv/other")
+      defer { withExtendedLifetime(viewer) {} }
+      run("workspace_tab.toggle_files_sidebar", in: graph)
+      try await waitForFiles { !self.names("/repo", in: graph).isEmpty }
+      await ssh.simulateClosedConnection()
+      try await waitForFiles {
+        graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state
+          != .ready
+      }
+      graph.files.reconcile()
+      try await Task.sleep(for: .milliseconds(30))
+      XCTAssertEqual(root(in: graph), "/repo", "The drop keeps the tree")
+
+      if exitsCleanly {
+        await ssh.publishSSH(state: "disconnected", milestones: [], exitCode: 0)
+      } else {
+        _ = graph.claimFocus("ssh-preview", in: "files-tab")
+      }
+      graph.files.reconcile()
+      try await waitForFiles { self.root(in: graph) == nil }
+    }
+  }
+
+  /// Hiding a Mac ends its SSH viewers, so on return its SSH folder cannot be read at first.
+  func testAForwardedSSHFolderStaysThroughAWorkspaceSwitch() async throws {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let sshGit = GitOwnerFixture(
+      identity: identity, file: "a.txt",
+      ssh: ServerSSHGitConnection(
+        resource: OwnerPaneService.persistedResource(owner: identity),
+        sessionID: OwnerPaneService.helperID))
+    let (_, viewer, graph) = try await viewerOfAnSSHFolder(git: sshGit)
+    func live() -> Bool { graph.liveSSHContext(paneID: "nested-pane", tabID: "files-tab") != nil }
+    func changed() -> [String]? {
+      graph.git?.store.model(for: "files-tab")?.state.resolvedContext?.snapshot?.workingTree
+        .changedFiles.map(\.path)
+    }
+    func found() -> [String] {
+      graph.files.tree.presentation().searchSnapshot?.results.map(\.record.absolutePath) ?? []
+    }
+    run("workspace_tab.toggle_git_sidebar", in: graph)
+    try await waitForFiles { changed() == ["a.txt"] }
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { !self.names("/repo", in: graph).isEmpty }
+    let listed = names("/repo", in: graph)
+    let search = try XCTUnwrap(graph.files.tree.presentation().searchSnapshot?.identity)
+    graph.files.tree.updateSearch(FileSearchQuery(rawText: "notes"), identity: search)
+    try await waitForFiles { found() == ["/repo/notes.txt"] }
+
+    viewer.remoteServers.activateLocal()
+    try await Task.sleep(for: .milliseconds(30))
+    switchBack(viewer, to: graph)
+    XCTAssertFalse(live())
+    for _ in 0..<200 where !live() {
+      XCTAssertEqual(names("/repo", in: graph), listed)
+      XCTAssertEqual(found(), ["/repo/notes.txt"])
+      XCTAssertEqual(changed(), ["a.txt"])
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    XCTAssertTrue(live())
+    for _ in 0..<50 {
+      XCTAssertEqual(names("/repo", in: graph), listed)
+      XCTAssertEqual(found(), ["/repo/notes.txt"])
+      XCTAssertEqual(changed(), ["a.txt"])
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    XCTAssertNil(graph.files.tree.presentation().compactFailure)
+    XCTAssertEqual(graph.git?.store.model(for: "files-tab")?.isRetargeting, false)
+  }
+
   func testForwardedFilesPanelIsRememberedAcrossLeavingAndReturning() async throws {
     let layout = try Self.twoFolderRows()
     let owner = FilesOwnerFixture(replies: [.layout("remote", layout)], files: Self.folderFiles)
