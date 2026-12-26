@@ -200,19 +200,26 @@ func nativeGitHubPullRequestsProjection(
   }
   let selectedList = repository?.selectedList ?? .initial
   let selectedFilter = selectedList.filter
+  let snapshot = model.state.resolvedContext?.snapshot
   // A branch made from another one tracks it, so the held pull request can be the other branch's.
   let current = (repository?.current.value ?? nil).flatMap {
-    $0.headRefName == model.state.resolvedContext?.snapshot?.branch.currentName ? $0 : nil
+    $0.headRefName == snapshot?.branch.currentName ? $0 : nil
   }
+  // After a branch switch, the last branch stays selected until the new one's target is ready.
+  let showsLastBranch =
+    if let shown = selectedList.currentBranch?.localFullRef, let snapshot {
+      shown != snapshot.branch.currentName.map { "refs/heads/\($0)" }
+    } else { false }
+  let held = showsLastBranch ? nil : repository?.lists[selectedList]
   let list =
-    repository.flatMap { $0.lists[selectedList] }.map(gitHubListSlice)
-    ?? (projection.repositoryTargetID == nil ? .loading(nil) : .notLoaded)
+    held.map(gitHubListSlice)
+    ?? (projection.repositoryTargetID == nil || showsLastBranch ? .loading(nil) : .notLoaded)
   let checks = Dictionary(
-    (repository?.lists[selectedList]?.value ?? []).compactMap { summary in
+    (held?.value ?? []).compactMap { summary in
       repository?.checks(for: summary).map { (summary.id, $0) }
     }, uniquingKeysWith: { $1 })
   let mergeBlockers = Dictionary(
-    (repository?.lists[selectedList]?.value ?? []).filter { $0.state == .open }.map {
+    (held?.value ?? []).filter { $0.state == .open }.map {
       ($0.id, GitHubPullRequestMergePolicy.blockers(summary: $0, checks: checks[$0.id]))
     }, uniquingKeysWith: { $1 })
   let openCount = repository?.lists[.initial]?.value?.count { $0.state == .open }

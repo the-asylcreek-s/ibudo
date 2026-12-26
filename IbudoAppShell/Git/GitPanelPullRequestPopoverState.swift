@@ -22,9 +22,13 @@ final class GitPanelPullRequestDetails {
   private var unanswered: Set<GitHubPullRequestID> = []
   @ObservationIgnored private var reads: [GitHubPullRequestID: Read] = [:]
 
-  /// True while a row without an answer is read. Later reads leave the answer that is shown alone.
+  /// True while a row without an answer about its commit is read. Later reads leave the answer
+  /// that is shown alone.
   func isLoading(_ row: GitPanelPullRequestRow) -> Bool {
-    answers[row.id] == nil && !unanswered.contains(row.id)
+    guard !unanswered.contains(row.id) else { return false }
+    guard let answer = answers[row.id] else { return true }
+    let head = answer.detail.checks.headObjectID
+    return head != nil && head != row.summary.headObjectID
   }
 
   /// Reviews that reached the row after the answer was read replace the answer's, which still

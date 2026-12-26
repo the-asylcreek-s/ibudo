@@ -46,6 +46,13 @@ extension RuntimeLaunchBootstrapGitHubTests {
       try await waitForMergeSheet(production) {
         $0.presentation.targetTitle.contains("Renamed") && $0.canSubmit
       }
+
+      // A push between the two reads leaves checks about the commit before it.
+      await runner.setCheckedHead(String(repeating: "c", count: 40))
+      state.refreshRequested = true
+      try await waitForMergeSheet(production) {
+        $0.presentation.blockers == [.checkingMergeability] && !$0.canSubmit
+      }
     }
   }
 
@@ -348,6 +355,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   private var mergeable = "MERGEABLE"
   private var title = "Pull request"
   private var state = "OPEN"
+  private var checkedHead = String(repeating: "a", count: 40)
   private var mergeReply: GitHubHTTPResult?
   private var isUnreachable = false
   private(set) var mergeCount = 0
@@ -362,6 +370,8 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     self.reviewDecision = reviewDecision
     self.mergeable = mergeable
   }
+
+  func setCheckedHead(_ head: String) { checkedHead = head }
 
   /// Answers a merge with `reply` while the pull request still reads as open.
   func setMergeReply(_ reply: GitHubHTTPResult) { mergeReply = reply }
@@ -385,7 +395,8 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     }
     if query.contains("statusCheckRollup") {
       return success(
-        GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(of: "CLEAN", with: mergeState))
+        GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(of: "CLEAN", with: mergeState)
+          .replacingOccurrences(of: String(repeating: "a", count: 40), with: checkedHead))
     }
     if query.contains("pullRequests(first:30") {
       let rows = state == "OPEN" || !query.contains("\"states\":[\"OPEN\"]") ? row : ""

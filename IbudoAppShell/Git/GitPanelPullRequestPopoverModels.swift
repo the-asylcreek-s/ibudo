@@ -74,7 +74,9 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
       lines = Self.checks(
         row.checks ?? answered, answer: answered, isLoading: isLoading, now: now)
     case .review:
-      lines = Self.review(row.summary, answer: answer, isLoading: isLoading, now: now)
+      // Reviews outlive a push, so the held answer still counts here.
+      lines = Self.review(
+        row.summary, answer: answer, isLoading: isLoading && answer == nil, now: now)
       let comments = answer?.commentCount ?? 0
       if comments > 0 { footer = comments == 1 ? "1 comment" : "\(comments) comments" }
     case .merge:
