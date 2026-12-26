@@ -376,6 +376,23 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(binding?.contextGeneration, fixture.context.contextGeneration)
   }
 
+  func testARemoteAddedJustBeforeAnotherTabIsShownIsRead() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: false, cached: nil, freshList: [], resolveError: .repositoryUnresolved,
+      checkProbe: GitHubCheckReadProbe())
+    _ = await fixture.open()
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+    await fixture.resolveProbe.failing(nil)
+    await fixture.resolveProbe.moving(to: fork)
+
+    fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+    fixture.runtime.gitFocusedRepoRuntimeStore.followedWorkspaceTabID = "another-tab"
+
+    try await fixture.waitForRows(of: fork)
+  }
+
   func testAChangedRemoteIsFollowedDuringARefresh() async throws {
     GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
     defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
@@ -390,8 +407,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
     await fixture.coordinator.configReads[fixture.localRepositoryID]?.value
 
-    let read = await fixture.listProbe.query()
-    XCTAssertEqual(read?.repositoryID, fork)
+    try await fixture.listProbe.waitUntilRead(fork)
     await fixture.listProbe.release()
     _ = await refresh.value
   }

@@ -159,6 +159,14 @@ actor GitHubListQueryProbe {
     try await waitForGitTest("list read to start", file: file, line: line) { reads > 0 }
   }
 
+  func waitUntilRead(
+    _ repositoryID: GitHubRepositoryID, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("list read of \(repositoryID)", file: file, line: line) {
+      captured?.repositoryID == repositoryID
+    }
+  }
+
   func readCount() -> Int {
     reads
   }

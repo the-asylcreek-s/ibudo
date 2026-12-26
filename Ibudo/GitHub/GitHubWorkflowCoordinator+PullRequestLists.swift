@@ -267,7 +267,8 @@ extension GitHubWorkflowCoordinator {
     let held = await repositoryStore.model(for: checkout)?.binding
     guard
       let generation = held?.contextGeneration
-        ?? visibleTarget(on: checkout)?.contextGeneration,
+        ?? visibleTarget(on: checkout)?.contextGeneration
+        ?? targets.values.first(where: { $0.localRepositoryID == checkout })?.contextGeneration,
       let repository = try? await trackedRead({
         try await self.resolveRepository(checkout.root)
       }),
