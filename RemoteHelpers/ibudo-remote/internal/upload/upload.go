@@ -18,6 +18,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"ibudo-remote/internal/remotefs"
 )
 
 const MaxFrameBytes = 8192
@@ -196,7 +198,7 @@ func publish(root *os.Root, partial, name, policy string) (string, string, strin
 		if attempt > 0 {
 			candidate = numberedName(name, attempt)
 		}
-		err := root.Link(partial, candidate)
+		err := remotefs.PublishFree(root, partial, candidate)
 		if err == nil {
 			return candidate, "uploaded", ""
 		}

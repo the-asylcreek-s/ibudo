@@ -1867,9 +1867,9 @@ directly to the server filesystem. Managed SSH terminals use their own protocol.
   The server checks the size, digest and pinned directory before publishing.
   For terminal-bound uploads it also checks the original terminal. Keep-both
   adds a numbered suffix on collision. Skip keeps the existing entry. Keep-both and skip publish with a hard link so they never
-  overwrite, so they fail with `publish_failed` on volumes without hard links,
-  such as exFAT. Replace atomically replaces a file or symlink entry and
-  refuses a directory.
+  overwrite; a volume without hard links, such as exFAT, claims the name with
+  an empty file and renames over it. Replace atomically replaces a file or
+  symlink entry and refuses a directory.
 - Both begin methods fail with `server_stopping` once graceful shutdown starts.
   Shutdown removes the partials of active uploads.
 - Receipts contain `id,state,size,received`, with `path` for `published` and

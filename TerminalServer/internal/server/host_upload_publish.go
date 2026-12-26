@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"ibudo-remote/filesystem"
 )
 
 func publishHostUpload(root *os.Root, partial, name, policy string, staged bool) (string, string, string) {
@@ -33,8 +35,7 @@ func publishHostUpload(root *os.Root, partial, name, policy string, staged bool)
 		if staged && strings.EqualFold(candidate, hostPasteMarker) {
 			continue
 		}
-		// Link never replaces an existing name. Volumes without hard links (exFAT) fail here.
-		err := root.Link(partial, candidate)
+		err := filesystem.PublishFree(root, partial, candidate)
 		if err == nil {
 			return candidate, "published", ""
 		}
