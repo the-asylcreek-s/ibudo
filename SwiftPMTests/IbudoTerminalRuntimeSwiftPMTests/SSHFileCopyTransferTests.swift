@@ -10,7 +10,9 @@ import Testing
     defer { try? FileManager.default.removeItem(at: folder.url) }
     for (name, bytes) in [("empty", Data()), ("日本語.bin", Data((0..<180_007).map { UInt8($0 % 256) }))] {
       let reader = CopyReaderFixture(bytes: bytes, name: name)
-      let result = try await SSHFileDownloadTransfer.copy(reader.source, to: folder)
+      var source = reader.source
+      source.share = { 50_000 }
+      let result = try await SSHFileDownloadTransfer.copy(source, to: folder)
       #expect(result.outcome == .uploaded)
       #expect(result.bytes == Int64(bytes.count))
       #expect(try Data(contentsOf: URL(filePath: result.path)) == bytes)
@@ -24,7 +26,7 @@ import Testing
         #expect(value.hasPrefix("0081;"))
         #expect(value.contains(";Ibudo;"))
       }
-      #expect(await reader.maximumRequested <= 65_536)
+      #expect(await reader.maximumRequested <= 50_000)
       #expect(await reader.validations == 2)
       let attributes = try FileManager.default.attributesOfItem(atPath: result.path)
       #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
@@ -141,6 +143,45 @@ import Testing
     let fresh = try SSHLocalCopyFolder.capture(folder.url)
     await #expect(throws: SSHFileUploadError.staleSession) {
       try await SSHFileDownloadTransfer.copy(stale, to: fresh)
+    }
+  }
+
+  @Test func downloadedExecutableKeepsOwnerExecute() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder.url) }
+    let source = SSHFileCopyReader(
+      basename: "run.sh", size: 2, isExecutable: true, validate: {},
+      readChunk: { _, _ in Data("#!".utf8) })
+    let result = try await SSHFileDownloadTransfer.copy(source, to: folder)
+    let attributes = try FileManager.default.attributesOfItem(atPath: result.path)
+    #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o700)
+  }
+
+  @Test func createsOneLocalFolderAndNamesEveryOtherOutcome() throws {
+    let root = try temporaryFolder().url
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = root.appendingPathComponent("folder")
+    try SSHLocalCopyFolder.create(folder)
+    var isDirectory: ObjCBool = false
+    #expect(FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory))
+    #expect(isDirectory.boolValue)
+    let file = root.appendingPathComponent("file")
+    try Data().write(to: file)
+    let link = root.appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+    let readOnly = root.appendingPathComponent("readOnly")
+    try FileManager.default.createDirectory(
+      at: readOnly, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o500])
+    var outcomes: [(URL, SSHFileUploadError)] = [
+      (folder, .folderExists), (file, .nameTaken), (link, .nameTaken),
+      (file.appendingPathComponent("new"), .nameTaken),
+      (root.appendingPathComponent("missing/new"), .destinationUnavailable),
+    ]
+    if geteuid() != 0 {
+      outcomes.append((readOnly.appendingPathComponent("new"), .permissionDenied))
+    }
+    for (url, error) in outcomes {
+      #expect(throws: error) { try SSHLocalCopyFolder.create(url) }
     }
   }
 

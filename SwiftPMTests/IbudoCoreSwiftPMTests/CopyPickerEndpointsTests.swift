@@ -35,14 +35,9 @@ struct CopyPickerEndpointsTests {
 
   @Test func availabilityExplainsUnsupportedPairs() {
     let inventory = CopyPickerEndpoints([mac, x, y, localSSH, serverSSH])
-    #expect(inventory.disabledReason(source: .local, destination: .local)
-      == "Choose a source or destination outside This Mac.")
-    #expect(inventory.disabledReason(source: x.id, destination: .local) == nil)
-    #expect(inventory.disabledReason(source: x.id, destination: y.id) == nil)
-    #expect(inventory.disabledReason(source: x.id, destination: x.id) == nil)
     let all = [mac, x, y, localSSH, serverSSH].map(\.id)
     for source in all {
-      for target in all where source != .local || target != .local {
+      for target in all {
         #expect(inventory.disabledReason(source: source, destination: target) == nil)
       }
     }

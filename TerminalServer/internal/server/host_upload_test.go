@@ -327,7 +327,7 @@ func TestHostUploadBeginHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.host.owner = s
-	for _, scenario := range []string{"publish", "replaced directory", "stageID", "relative directory", "missing directory"} {
+	for _, scenario := range []string{"publish", "executable", "replaced directory", "stageID", "relative directory", "missing directory"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -336,6 +336,8 @@ func TestHostUploadBeginHost(t *testing.T) {
 			data := []byte("host upload without a terminal")
 			args := map[string]any{"directory": dir, "name": "a.txt", "size": len(data), "collision": "keepBoth"}
 			switch scenario {
+			case "executable":
+				args["executable"] = true
 			case "stageID":
 				args["stageID"] = "batch"
 			case "relative directory":
@@ -343,7 +345,7 @@ func TestHostUploadBeginHost(t *testing.T) {
 			case "missing directory":
 				delete(args, "directory")
 			}
-			if scenario != "publish" && scenario != "replaced directory" {
+			if scenario != "publish" && scenario != "executable" && scenario != "replaced directory" {
 				uploadTestCall(t, s, "beginHost", args, "invalid_request")
 				return
 			}
@@ -375,6 +377,13 @@ func TestHostUploadBeginHost(t *testing.T) {
 				}
 				if got, err := os.ReadFile(published.Path); err != nil || !bytes.Equal(got, data) {
 					t.Fatalf("published bytes differ: %v", err)
+				}
+				want := os.FileMode(0600)
+				if scenario == "executable" {
+					want = 0700
+				}
+				if info, err := os.Stat(published.Path); err != nil || info.Mode().Perm() != want {
+					t.Fatalf("mode %v (%v), want %v", info.Mode().Perm(), err, want)
 				}
 				if status := uploadTestCall(t, s, "status", id, ""); status != published {
 					t.Fatalf("lost commit receipt: %+v", status)

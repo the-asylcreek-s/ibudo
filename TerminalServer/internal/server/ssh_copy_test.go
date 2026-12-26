@@ -115,7 +115,8 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 						return err
 					}
 				}
-				return validateSSHCopySource(ctx, files, source, initial.Revision, size)
+				_, err := validateSSHCopySource(ctx, files, source, initial.Revision, size)
+				return err
 			})
 			if starts != 2 {
 				t.Fatal("filesystem did not renew during copy", starts)
@@ -270,7 +271,8 @@ func TestSSHCopyDistinguishesReadFailuresFromSourceChanges(t *testing.T) {
 						if phase == "chunk" {
 							t.Fatal("reached final probe after failed chunk")
 						}
-						return validateSSHCopySource(ctx, reader, "/source", "revision", size)
+						_, err := validateSSHCopySource(ctx, reader, "/source", "revision", size)
+						return err
 					})
 					if j.status.State != "failed" || j.status.Error != tc.want {
 						t.Fatalf("want failed/%s, got %+v", tc.want, j.status)
@@ -355,6 +357,106 @@ func TestSSHCopyRejectsSameFileThroughDifferentProfiles(t *testing.T) {
 			after, err := os.Stat(sourcePath)
 			if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() {
 				t.Fatal("source identity or permissions changed", err)
+			}
+		})
+	}
+}
+
+func TestSSHCopyKeepsExecutableAndQuietWritesNoActivity(t *testing.T) {
+	t.Parallel()
+	catalogRoot := "../../../Ibudo/remote-helpers"
+	catalog, err := sshclient.LoadCatalog(catalogRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact, err := catalog.Select(runtime.GOOS + "-" + runtime.GOARCH)
+	if err != nil {
+		t.Skip(err)
+	}
+	executable, err := filepath.Abs(filepath.Join(catalogRoot, artifact.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		mode, want os.FileMode
+		quiet      bool
+		events     int
+	}{
+		"script in a folder": {0755, 0700, true, 0},
+		"plain file":         {0644, 0600, false, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			process, err := startSSHHelperCommand(ctx, exec.Command(executable, "serve", "--stdio", "--transport", "filesystem"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader, err := sshclient.Connect(ctx, process, sshclient.Filesystem, artifact)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files := newSSHFilesystem(reader, nil)
+			defer files.Close()
+			source := filepath.Join(t.TempDir(), "source")
+			if err := os.WriteFile(source, []byte("#!/bin/sh\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(source, test.mode); err != nil {
+				t.Fatal(err)
+			}
+			source, err = filepath.EvalSymlinks(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			initial, err := readSSHCopyFile(ctx, files, source, "", 0, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot := testSSHConnectionSnapshot()
+			snapshot.State = sshConnected
+			snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: "session"}
+			helper := &sshHelperSession{context: ctx, filesystem: files, installation: &sshclient.Installation{},
+				startUpload: func(ctx context.Context) (*sshHelperProcess, error) {
+					return startSSHHelperCommand(ctx, exec.Command(executable, "internal-upload"))
+				}}
+			connection := &sshConnection{snapshot: snapshot, helper: helper}
+			h := ownerActivityHost(t)
+			h.owner = &server{sshConnections: map[string]*sshConnection{snapshot.Resource.ConnectionID: connection}}
+			ref := sshTransferSession{snapshot.Resource.ConnectionID, snapshot.Resource.Generation, "session"}
+			destination := t.TempDir()
+			payload, err := json.Marshal(map[string]any{"source": ref, "destination": ref, "path": source, "revision": initial.Revision, "size": initial.Size, "directory": destination, "collisionPolicy": "keepBoth", "quiet": test.quiet})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, code := h.beginSSHCopy(ctx, payload)
+			if code != "" {
+				t.Fatal(code)
+			}
+			h.owner.mu.Lock()
+			job := connection.uploads[result.(sshUploadStatus).ID]
+			h.owner.mu.Unlock()
+			status := func() sshUploadStatus {
+				job.mu.Lock()
+				defer job.mu.Unlock()
+				return job.status
+			}
+			for current := status(); current.State != "completed"; current = status() {
+				if current.State == "failed" || ctx.Err() != nil {
+					t.Fatalf("copy did not complete: %+v", current)
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			info, err := os.Stat(filepath.Join(destination, "source"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != test.want {
+				t.Errorf("mode %v, want %v", info.Mode().Perm(), test.want)
+			}
+			if rows := ownerActivityRows(t, h); len(rows) != test.events {
+				t.Errorf("%d Activity events, want %d: %+v", len(rows), test.events, rows)
 			}
 		})
 	}

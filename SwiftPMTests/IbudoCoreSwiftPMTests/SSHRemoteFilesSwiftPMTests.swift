@@ -109,6 +109,9 @@ struct SSHRemoteFilesSwiftPMTests {
       }
     }
     #expect(try decode(#"{"entries":[]}"#, request: request) == .list([]))
+    #expect(
+      try decode(#"{"entries":[],"omitted":["Icon\r"]}"#, request: request)
+        == .list([], omitted: ["Icon\r"]))
   }
 
   @Test
@@ -146,7 +149,7 @@ struct SSHRemoteFilesSwiftPMTests {
       ]
     ])
     guard
-      case .list(let entries) = try SSHRemoteFilesResponse.decode(
+      case .list(let entries, _) = try SSHRemoteFilesResponse.decode(
         frame: frame(payload), for: request)
     else {
       Issue.record("Expected listing")
@@ -291,6 +294,40 @@ struct SSHRemoteFilesSwiftPMTests {
       frame: frame(JSONSerialization.data(withJSONObject: split)), for: request)
     else { Issue.record("Expected fragment"); return }
     #expect(read.data == Data([0xe4]))
+  }
+
+  @Test func byteReadsReportExecutableOnlyWhenTheOwnerSaysSo() throws {
+    let request = try SSHRemoteFilesRequest(
+      method: .read, root: "/remote", path: "/remote/file", offset: 0,
+      maxBytes: 2, encoding: .base64)
+    var object = byteReadObject(data: Data([1]), size: 1)
+    for executable in [nil, true] as [Bool?] {
+      object["executable"] = executable
+      guard case .read(let read) = try SSHRemoteFilesResponse.decode(
+        frame: frame(JSONSerialization.data(withJSONObject: object)), for: request)
+      else { Issue.record("Expected read"); continue }
+      #expect(read.isExecutable == (executable ?? false))
+    }
+    object["executable"] = "yes"
+    #expect(throws: SSHRemoteFilesError.protocolFailure) {
+      try SSHRemoteFilesResponse.decode(
+        frame: frame(JSONSerialization.data(withJSONObject: object)), for: request)
+    }
+  }
+
+  @Test func mkdirAnswersLikeStatAndAnOldHelperIsUnavailable() throws {
+    let request = try SSHRemoteFilesRequest(method: .mkdir, root: "/", path: "/srv/new")
+    #expect(
+      try decode(#"{"kind":"directory","size":64}"#, request: request)
+        == .stat(.init(kind: .directory, size: 64)))
+    for (code, error) in [
+      ("exists", SSHRemoteFilesError.readFailure(.exists)), ("unsupported_method", .unavailable),
+    ] {
+      #expect(throws: error) {
+        try SSHRemoteFilesResponse.decode(
+          frame: frame(Data(#"{"code":"\#(code)"}"#.utf8), kind: .error), for: request)
+      }
+    }
   }
 
   @Test func byteReadResponseRejectsInvalidShapeBoundsAndRevision() throws {

@@ -41,6 +41,8 @@ type sshHelperSession struct {
 	installation *sshclient.Installation
 	closed       bool
 	git          *sshRemoteGit
+	// startUpload stands in for an upload's ssh process in tests.
+	startUpload func(context.Context) (*sshHelperProcess, error)
 }
 
 func (h *sshHelperSession) close() {
@@ -596,7 +598,7 @@ func (s *server) sshFilesChannel(ctx context.Context, connectionID, generation, 
 
 // executeSSHFilesIndex serves the four file index methods of a connection's helper. They are direct
 // host methods, not ssh.exchange entries: a palette session opens and refreshes the index, and a
-// client pages the snapshot, without waiting in the exchange's eight non-cancellable slots. The
+// client pages the snapshot, without waiting in the exchange's non-cancellable slots. The
 // client sends fields, never helper JSON; the reply is the helper's reply.
 func (h *hostServices) executeSSHFilesIndex(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	var request struct {
