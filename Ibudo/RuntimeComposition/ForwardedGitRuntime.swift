@@ -107,6 +107,7 @@ final class ForwardedGitRuntime {
   /// The server is gone. `pause()` alone lets queued writes finish, and these would reach it again.
   func disconnect() {
     pause()
+    for model in store.models.values { model.holdDisconnected(showsError: false) }
     Task { await assembly.operationQueue.cancelAll() }
   }
 

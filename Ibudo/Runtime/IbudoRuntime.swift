@@ -637,7 +637,8 @@ extension IbudoRuntime {
 
   func fileTreePanelPresentation(tabID: WorkspaceTabID? = nil) -> FileTreePanelPresentation {
     if tabID == nil, !workspaceServices.isLocal {
-      return forwardedFiles?.tree.presentation() ?? ForwardedFilesRuntime.unavailablePresentation
+      return remoteServers.displayedGraph?.files.tree.presentation()
+        ?? ForwardedFilesRuntime.unavailablePresentation
     }
     _ = remoteToolRevision.value
     var presentation = filesRuntimeCoordinator.fileTreePanelPresentation(

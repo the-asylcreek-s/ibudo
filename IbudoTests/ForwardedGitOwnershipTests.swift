@@ -874,12 +874,14 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     let terminal: RecordingClosePolicyTerminalRuntimeAdapter
     let serverRow = UUID()
 
-    func applyListing(connected: Bool = true) throws {
+    func applyListing(connected: Bool = true, epoch: String? = nil) throws {
       var row: [String: Any] = [
         "id": serverRow.uuidString, "profileID": serverRow.uuidString, "displayName": "Mini",
         "installationID": owner.serverID, "status": connected ? "connected" : "offline",
       ]
-      if connected { row["endpoint"] = ["socketPath": "/fixture/remote.sock", "epoch": owner.epoch] }
+      if connected {
+        row["endpoint"] = ["socketPath": "/fixture/remote.sock", "epoch": epoch ?? owner.epoch]
+      }
       let data = try JSONSerialization.data(withJSONObject: [
         "local": ["hostname": "viewer", "protocolVersion": 3], "servers": [row],
       ])

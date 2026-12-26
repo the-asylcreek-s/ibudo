@@ -173,6 +173,9 @@ final class ForwardedWorkspaceGraph {
     !retired && !suspended && sessionPersistenceCoordinator.acceptsStructuralActions
   }
 
+  /// For display only: what this server can do, whether or not it is reachable now.
+  func offers(_ methods: Set<String>) -> Bool { methods.isSubset(of: handshake.info.methods) }
+
   lazy var projection = WorkspaceTabActionContextProjection(
     selectedTabStore: { [workspaceStore] in workspaceStore.selectedTabStore },
     tabStoreForTab: { [workspaceStore] in workspaceStore.workspace(containingTabID: $0)?.tabStore },
@@ -464,7 +467,8 @@ final class ForwardedWorkspaceGraph {
 
   private func resumeGitAndFiles() {
     if let git {
-      git.resume()
+      // A tab switch reaches here offline too, where Git stays held.
+      if servicesAvailable { git.resume() }
     } else if servicesAvailable && Self.supportsGit(handshake) {
       git = ForwardedGitRuntime(graph: self, trace: trace)
       git?.scheduleReconcile()
@@ -576,22 +580,24 @@ final class ForwardedWorkspaceGraph {
     }
     let renderDiff: (PaneContentRenderRequest) -> AnyView = { [weak self] request in
       guard let self else { return AnyView(EmptyView()) }
-      return AnyView(ForwardedPane(
-        writer: sessionWriter,
-        content: { [weak self] in
-          self?.git?.renderDiff(request)
-            ?? AnyView(
-              Text(Self.gitUnavailable.reason)
-                .font(IbudoTheme.swiftUIFont(size: 12))
-                .frame(maxWidth: .infinity, maxHeight: .infinity))
-        },
-        reconnect: onReconnect))
+      return forwardedPane { [weak self] in
+        self?.git?.renderDiff(request)
+          ?? AnyView(
+            Text(Self.gitUnavailable.reason)
+              .font(IbudoTheme.swiftUIFont(size: 12))
+              .frame(maxWidth: .infinity, maxHeight: .infinity))
+      }
     }
-    let renderBrowser = CommandRoutingLaunchBootstrap.forwardedBrowserMethods.isSubset(
-      of: handshake.info.methods) ? browserRenderer() : placeholder
+    let browser =
+      offers(CommandRoutingLaunchBootstrap.forwardedBrowserMethods) ? browserRenderer() : placeholder
+    let renderBrowser: (PaneContentRenderRequest) -> AnyView = { [weak self] request in
+      self?.forwardedPane { browser(request) } ?? AnyView(EmptyView())
+    }
     var renderer = terminalBootstrap.paneContentRenderer(
       renderFilePreview: { [weak self] request in
-        self?.files.renderPreview(request) ?? placeholder(request)
+        self?.forwardedPane { [weak self] in
+          self?.files.renderPreview(request) ?? placeholder(request)
+        } ?? AnyView(EmptyView())
       },
       renderBrowser: renderBrowser, renderDiff: renderDiff,
       onObservedFocus: { [weak self] paneID in
@@ -607,9 +613,8 @@ final class ForwardedWorkspaceGraph {
       guard request.kind.isTerminalLike,
         request.kind != .sshTerminal || terminalBootstrap.managedSSHRuntime != nil
       else { return placeholder(request) }
-      return AnyView(
-        ForwardedPane(
-          writer: sessionWriter, content: { renderTerminal(request) }, reconnect: onReconnect))
+      // A terminal gets its strip from its adapter, which also sees a lost stream of its own.
+      return forwardedPane(hasStrip: false) { renderTerminal(request) }
     }
 
     let tabID = tab.id
@@ -707,6 +712,7 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
+    sessionWriter.hidesContent = true
     terminalPolicyObservation?.cancel()
     terminalPolicyObservation = nil
     sessionWriter.viewState?.retire()
@@ -776,6 +782,14 @@ final class ForwardedWorkspaceGraph {
     if !pasting { terminalBootstrap.managedSSHRuntime?.cancelPreparations() }
   }
 
+  private func forwardedPane(
+    hasStrip: Bool = true, content: @escaping () -> AnyView
+  ) -> AnyView {
+    AnyView(
+      ForwardedPane(
+        writer: sessionWriter, hasStrip: hasStrip, content: content, reconnect: onReconnect))
+  }
+
   private func browserRenderer() -> (PaneContentRenderRequest) -> AnyView {
     browserCoordinator.paneContentRenderer(
       dispatch: { [weak self] request, windowID in
@@ -795,12 +809,20 @@ final class ForwardedWorkspaceGraph {
 
 private struct ForwardedPane: View {
   let writer: ServerSessionPersistence
+  let hasStrip: Bool
   let content: () -> AnyView
   let reconnect: () -> Void
 
   var body: some View {
-    if writer.acceptsStructuralActions {
-      content()
+    if !writer.hidesContent {
+      // The content keeps its place in the view tree through a drop, and so keeps its state.
+      content().overlay(alignment: .bottom) {
+        if hasStrip && !writer.acceptsStructuralActions {
+          LocalServerPaneStatusView(
+            message: "Remote server offline.", actionTitle: "Reconnect", action: reconnect,
+            isStrip: true)
+        }
+      }
     } else {
       VStack {
         Text("Remote server offline.")

@@ -388,13 +388,18 @@ final class ForwardedFilesTree {
   var rootPath: String? { target?.rootPath }
 
   private var model: FileTreeRuntimeModel? {
-    visibleTabID.flatMap { store.model(for: $0) }
+    // Offline nothing reconciles, so a tab switch is read from the workspace itself.
+    let tabID =
+      graph?.servicesAvailable == false
+      ? graph?.workspaceStore.selectedTabStore.selectedTabID : visibleTabID
+    return tabID.flatMap { store.model(for: $0) }
   }
 
   func presentation() -> FileTreePanelPresentation {
+    let reason = graph?.servicesAvailable == false ? .serverOffline : visibleReason
     var result = makeFileTreePanelPresentation(
       treeState: model?.state
-        ?? FileTreePanelState(directoryState: .unavailable(visibleReason ?? .remoteUnavailable)),
+        ?? FileTreePanelState(directoryState: .unavailable(reason ?? .remoteUnavailable)),
       searchSnapshot: remoteRoot.map { store.sshSearch.snapshot(for: $0.searchIdentity) }
         ?? searchIdentity.map {
           querySnapshot
@@ -414,11 +419,10 @@ final class ForwardedFilesTree {
     }
     result.revealRequest = model?.revealRequest
     result.allowsViewerPaths = false
-    result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
-    result.allowsSearch =
-      graph?.files.supports(
-        target?.remoteContext == nil
-          ? ForwardedFilesRuntime.searchMethods : ForwardedFilesRuntime.sshSearchMethods) == true
+    result.allowsPreview = shows(ForwardedFilesRuntime.previewMethods)
+    result.allowsSearch = shows(
+      target?.remoteContext == nil
+        ? ForwardedFilesRuntime.searchMethods : ForwardedFilesRuntime.sshSearchMethods)
     if let graph, let root = result.state.rootContext, root.isRemote,
       let resource = graph.terminalRuntimeRegistry.managedSSHResource(for: root.sourcePaneContentID),
       resource.owner == graph.handshake.cursor.identity,
@@ -436,8 +440,13 @@ final class ForwardedFilesTree {
     model?.state.rootContext.flatMap { $0.isRemote ? $0 : nil }
   }
 
+  /// For display only: the panel keeps what a shown server offers while it is offline.
+  private func shows(_ methods: Set<String>) -> Bool {
+    graph?.isDisplayed == true && graph?.offers(methods) == true
+  }
+
   private var searchIdentity: FileTreePanelSearchIdentity? {
-    guard graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
+    guard shows(ForwardedFilesRuntime.searchMethods),
       let root = model?.state.rootContext, !root.isRemote
     else { return nil }
     return root.searchIdentity

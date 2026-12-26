@@ -277,6 +277,29 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     try await waitUntil { await fixture.remote.stagedPaths == ["--all", "--all"] }
   }
 
+  func testAnOfflineWindowPresentsKeptGitRowsUntilTheServerRestarts() async throws {
+    let fixture = try await makeLocalGitFixture()
+    _ = try await connectedRemote(fixture)
+
+    try fixture.applyListing(connected: false)
+
+    guard case .unavailable = fixture.runtime.workspaceServices else {
+      return XCTFail("An offline server must offer no services")
+    }
+    XCTAssertEqual(presentedFiles(fixture), ["owner.txt"])
+
+    try fixture.applyListing(epoch: "restarted")
+
+    XCTAssertNil(presentedFiles(fixture))
+  }
+
+  private func presentedFiles(_ fixture: LocalGitFixture) -> [String]? {
+    guard case .resolved(let context) = displayedGitPanelState(runtime: fixture.runtime) else {
+      return nil
+    }
+    return context.snapshot?.workingTree.changedFiles.map(\.path)
+  }
+
   private func connectedRemote(_ fixture: LocalGitFixture) async throws -> ForwardedWorkspaceGraph {
     let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
     await fixture.remote.session?.shareLayout(rows, revision: "remote")

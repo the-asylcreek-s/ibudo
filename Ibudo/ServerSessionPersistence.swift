@@ -37,6 +37,8 @@ final class ServerSessionPersistence {
   /// Runs once, when observed session tracking first fails.
   var onLocalFailure: (@MainActor () -> Void)?
   private var suspended = false
+  /// The row belongs to another server run now, or to none, so nothing this graph holds is shown.
+  var hidesContent = false
 
   init(
     service: ServerSessionService, revision: String, owner: Owner,

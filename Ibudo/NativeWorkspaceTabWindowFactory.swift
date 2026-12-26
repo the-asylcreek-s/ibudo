@@ -60,6 +60,27 @@ func nativeWorkspaceTabGitPanelState(
 }
 
 @MainActor
+func displayedGitPanelState(runtime: IbudoRuntime?) -> GitFocusedRepoPanelState {
+  if let runtime, !runtime.workspaceServices.isLocal {
+    let offline = GitFocusedRepoPanelState.unavailable(
+      GitFocusedRepoUnavailableState(reason: .workspaceServerUnavailable))
+    guard let graph = runtime.remoteServers.displayedGraph, let git = graph.git else {
+      return offline
+    }
+    let model = git.store.model(for: graph.workspaceStore.selectedTabStore.selectedTabID)
+    // Offline, a tab whose repository was never found will not find one.
+    if !graph.servicesAvailable, model?.state.resolvedContext == nil { return offline }
+    return model.map { GitFocusedRepoPanelState(state: $0.state) }
+      ?? .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
+  }
+  guard let runtime else {
+    return .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
+  }
+  return nativeWorkspaceTabGitPanelState(
+    tabID: runtime.workspaceTabStore.selectedTabID, runtime: runtime)
+}
+
+@MainActor
 func nativeWorkspaceTabGitPanelTransientState(
   tabID: WorkspaceTabID,
   runtime: IbudoRuntime
