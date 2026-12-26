@@ -459,8 +459,8 @@ private struct UploadPickerNewFolderRow: View {
       }
     }
     .padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6)
-    // A field shown for the second time does not take focus in `onAppear`.
-    .task { focused = true }
+    // Asked for at once, the focus goes to the sheet's first field if another field had it.
+    .onAppear { DispatchQueue.main.async { focused = true } }
     // Cancels wherever the focus is; the sheet's Cancel button gives up Escape while naming.
     .background {
       Button("Cancel new folder") { browser.cancelFolder() }
