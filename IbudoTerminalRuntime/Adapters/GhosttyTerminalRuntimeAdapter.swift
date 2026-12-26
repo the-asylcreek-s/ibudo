@@ -53,6 +53,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   internal let serverConnection: ServerConnection
   internal let makeLocalServerStatusView: LocalServerStatusViewFactory?
+  private let makeServerStatusStripView: LocalServerStatusViewFactory?
 
   internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:] {
     didSet { releaseControllerLeasesOfRemovedHandles() }
@@ -69,6 +70,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   public init(
     serverConnection: ServerConnection,
     makeServerStatusView: @escaping LocalServerStatusViewFactory,
+    makeServerStatusStripView: LocalServerStatusViewFactory? = nil,
     shellIntegrationResourcesURL: URL? = Bundle.main.resourceURL,
     shellIntegrationProcessEnvironment: [String: String] = ProcessInfo.processInfo.environment,
     shellIntegrationFileExists: @escaping (String) -> Bool = {
@@ -77,6 +79,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   ) {
     self.serverConnection = serverConnection
     makeLocalServerStatusView = makeServerStatusView
+    self.makeServerStatusStripView = makeServerStatusStripView
     surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
@@ -92,6 +95,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   ) {
     serverConnection = .local(LocalServerService(socketPath: localServerSocketPath))
     makeLocalServerStatusView = nil
+    makeServerStatusStripView = nil
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = closeConfirmationPredicate
     shellIntegrationResourcesURL = Bundle.main.resourceURL
@@ -250,10 +254,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       [weak self, weak terminalView, weak localServerSession, paneID = request.paneContentID] status
       in
       guard let self, let terminalView, let localServerSession else { return }
+      let strip =
+        status == .offline && localServerSession.hasScreen ? makeServerStatusStripView : nil
       terminalView.showConnectionStatus(
         status.flatMap {
-          makeForwardedStatusView($0, for: paneID, view: terminalView, session: localServerSession)
-        })
+          makeForwardedStatusView(
+            $0, for: paneID, view: terminalView, session: localServerSession, strip: strip)
+        }, overScreen: strip != nil)
     }
     localServerSession.controller = viewState.controller
     localServerSession.onExit = { [weak self, weak handle] report in
@@ -319,12 +326,12 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   private func makeForwardedStatusView(
     _ status: ForwardedTerminalStatus, for paneContentID: PaneContentID,
-    view: TerminalView, session: LocalServerTerminalSession
+    view: TerminalView, session: LocalServerTerminalSession, strip: LocalServerStatusViewFactory?
   ) -> NSView? {
     guard let makeStatusView = makeLocalServerStatusView else { return nil }
     switch status {
     case .offline:
-      return makeStatusView("Remote server offline.", "Reconnect") { [weak self] in
+      return (strip ?? makeStatusView)("Remote server offline.", "Reconnect") { [weak self] in
         self?.forwardedReconnectHandler?(paneContentID)
       }
     case .updateRequired:
