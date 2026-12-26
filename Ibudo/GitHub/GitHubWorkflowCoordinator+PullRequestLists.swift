@@ -242,7 +242,7 @@ extension GitHubWorkflowCoordinator {
   private func readRestoredRepository(binding: GitHubRepositoryBinding) async {
     let metadata = await repositoryStore.model(for: binding.localRepositoryID)?.metadata
     guard metadata?.source != .runtime, metadata?.refreshState != .pending else { return }
-    await readRepository(binding: binding)
+    await readRepository(of: binding.localRepositoryID)
   }
 
   /// The config names the remotes, so the checkout can belong to another repository now.
@@ -253,48 +253,45 @@ extension GitHubWorkflowCoordinator {
       // A rebase in another worktree reports changes in bursts.
       try? await Task.sleep(for: Self.configSettleDelayForTesting ?? .milliseconds(500))
       guard !Task.isCancelled, let self else { return }
+      let isKnown = await repositoryStore.model(for: checkout) != nil
+      guard isKnown || accessFailures[checkout] != nil else { return }
       await readInBackground(checkout) { [weak self] in
-        guard let self else { return }
-        if let binding = await repositoryStore.model(for: checkout)?.binding {
-          await readRepository(binding: binding)
-        } else if accessFailures[checkout] != nil {
-          await refreshInBackground(checkout)
-        }
+        await self?.readRepository(of: checkout)
       }.value
     }
   }
 
   /// Reads which repository the checkout belongs to and follows it to another one. A failure
   /// leaves what is shown alone.
-  private func readRepository(binding: GitHubRepositoryBinding) async {
-    let checkout = binding.localRepositoryID
+  private func readRepository(of checkout: GitRepositoryID) async {
+    let held = await repositoryStore.model(for: checkout)?.binding
     guard
+      let generation = held?.contextGeneration
+        ?? targets.values.first(where: { $0.localRepositoryID == checkout })?.contextGeneration,
       let repository = try? await trackedRead({
         try await self.resolveRepository(checkout.root)
       }),
-      let held = await repositoryStore.model(for: checkout), held.binding == binding,
       let current = try? GitHubRepositoryBinding(
-        localRepositoryID: checkout, repositoryID: repository.id,
-        contextGeneration: binding.contextGeneration)
+        localRepositoryID: checkout, repositoryID: repository.id, contextGeneration: generation)
     else { return }
-    let isAnother = current != binding
+    let model = await repositoryStore.model(for: checkout)
     // A read that started meanwhile brings the same details.
-    guard isAnother || held.metadata.refreshState != .pending else { return }
+    guard model?.binding == held, current != held || model?.metadata.refreshState != .pending
+    else { return }
     await repositoryStore.bind(current)
     try? await acceptResolved(repository, binding: current)
     accessFailures.removeValue(forKey: checkout)
-    for id in localTargets.values where targets[id]?.localRepositoryID == checkout {
+    let tabs = localTargets.values.filter { targets[$0]?.localRepositoryID == checkout }
+    for id in tabs {
+      guard await waitUntilTargetReady(id) else { continue }
       await reproject(targetID: id)
+      guard current != held else { continue }
+      _ = await selectPullRequestList(
+        targetID: id, filter: GitHubPullRequestListSelection.initial.filter,
+        showsCurrentBranch: false)
     }
-    if isAnother { await refreshInBackground(checkout) }
-  }
-
-  private func refreshInBackground(_ checkout: GitRepositoryID) async {
-    guard
-      let id = localTargets.values.first(where: { targets[$0]?.localRepositoryID == checkout }),
-      await waitUntilTargetReady(id)
-    else { return }
-    _ = await refresh(targetID: id, recoverUnfinished: false)
+    guard current != held, let id = tabs.first else { return }
+    _ = await refreshCapturedCurrentPullRequest(targetID: id)
   }
 
   private func acceptResolved(

@@ -359,12 +359,74 @@ extension RuntimeLaunchBootstrapGitHubTests {
     _ = await fixture.open()
     XCTAssertEqual(try fixture.panel().rows.count, 0)
 
+    // A config write that names no repository either leaves nothing behind.
+    fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+    await fixture.coordinator.configReads[fixture.localRepositoryID]?.value
+    let activity = try fixture.runtime.activityEventStore.recent(limit: 20).map(\.draft.actionID)
+    XCTAssertFalse(activity.contains("github.refresh_pull_requests"))
+
     let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
     await fixture.resolveProbe.failing(nil)
     await fixture.resolveProbe.moving(to: fork)
     fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
 
     try await fixture.waitForRows(of: fork)
+  }
+
+  func testEveryTabOnACheckoutFollowsItsNewRepository() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
+    _ = await fixture.open()
+    try await fixture.waitForAcceptedList()
+    let runtime = fixture.runtime
+    guard case .created = runtime.workspaceTabStore.createTab() else {
+      return XCTFail("Expected a second tab")
+    }
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let second = try resolvedContext(in: runtime)
+    XCTAssertEqual(second.repositoryID, fixture.localRepositoryID)
+    let secondTargetID = fixture.coordinator.captureLocalContext(
+      Self.gitContext(
+        localRepositoryID: second.repositoryID, tabID: second.workspaceTabID,
+        generation: second.contextGeneration))
+    let ready = await fixture.coordinator.waitUntilTargetReady(secondTargetID)
+    XCTAssertTrue(ready)
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+    await fixture.resolveProbe.moving(to: fork)
+
+    fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+
+    for tabID in [fixture.context.workspaceTabID, second.workspaceTabID] {
+      let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
+      let showsFork = await waitUntilGitContext {
+        GitPanelPullRequestModel(
+          projection: nativeGitHubPullRequestsProjection(model), isAttached: true
+        ).rows.map(\.id.repositoryID) == [fork]
+      }
+      XCTAssertTrue(showsFork, tabID.rawValue)
+    }
+  }
+
+  func testSavedRowsOfTheNewRepositoryShowWithoutGitHub() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let saved = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true,
+      cached: GitHubCachedProjection(
+        value: [try Self.pullRequest(repositoryID: saved)], freshness: .stale),
+      freshList: [], listError: .unreachable, checkProbe: GitHubCheckReadProbe())
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+    await fixture.resolveProbe.moving(to: fork)
+    _ = await fixture.open()
+    try await fixture.waitForRows(of: fork)
+
+    await fixture.resolveProbe.moving(to: saved)
+    fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+
+    try await fixture.waitForRows(of: saved)
   }
 
   func testAPushFromATerminalMovesTheRowWithoutReadingTheListAgain() async throws {
@@ -441,7 +503,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let persistence = GitHubPersistenceAdapter(
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
-      loadList: { _, _ in cached }, saveList: { _, _, _ in },
+      loadList: { _, query in query.repositoryID == repositoryID ? cached : nil },
+      saveList: { _, _, _ in },
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in },
       loadBinding: { _ in savedBinding ? repositoryID : nil }, saveBinding: { _, _ in })
     let metadataProbe = GitHubNetworkReadProbe()
@@ -510,7 +573,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let ready = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(ready)
     return LoadOnOpenFixture(
-      coordinator: coordinator, store: store, listProbe: listProbe,
+      runtime: runtime, coordinator: coordinator, store: store, listProbe: listProbe,
       metadataProbe: metadataProbe, targetID: targetID,
       localRepositoryID: context.repositoryID, repositoryID: repositoryID,
       resolveProbe: resolveProbe, checkProbe: checkProbe, context: captured,
@@ -520,6 +583,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
 @MainActor
 struct LoadOnOpenFixture {
+  let runtime: IbudoRuntime
   let coordinator: GitHubWorkflowCoordinator
   let store: GitHubRepositoryStore
   let listProbe: GitHubListQueryProbe
