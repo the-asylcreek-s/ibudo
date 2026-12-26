@@ -736,7 +736,7 @@ final class RemoteServersRuntime {
     let identity = loaded.handshake.cursor.identity
     let composerRemovals =
       previous?.handshake.cursor.identity == identity
-        ? previous?.composerCommentObserver?.removalQueue : nil
+      ? previous?.composerCommentObserver?.removalQueue : nil
     weak var built: ForwardedWorkspaceGraph?
     let graph = try ForwardedWorkspaceGraph(
       handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
