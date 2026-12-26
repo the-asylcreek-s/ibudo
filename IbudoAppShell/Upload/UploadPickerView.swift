@@ -311,6 +311,7 @@ public struct UploadPickerView: View {
                   Text(entry.name).lineLimit(1)
                   Spacer()
                 }.padding(.leading, CGFloat(depth * 14 + 6)).frame(height: 26)
+                  .contentShape(Rectangle())
                   .background(
                     model.target.folder == entry.path ? IbudoTheme.accent.opacity(0.3) : .clear)
               }.buttonStyle(.plain).id(entry.path)
