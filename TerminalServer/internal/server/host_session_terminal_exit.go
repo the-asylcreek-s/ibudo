@@ -17,8 +17,6 @@ import (
 // in one session write. Apps only mark the process as exited and draw the rows
 // that arrive.
 
-const closeWorkspaceTabPolicy = "close_workspace_tab"
-
 // policyExitLocked names the pane whose exit the policy applies to, or "": not
 // an exit the app asked for, and for a managed SSH terminal only a clean one.
 // Requires s.mu.
@@ -47,7 +45,7 @@ func (h *hostServices) applyTerminalExit(ctx context.Context, paneID string) {
 	}()
 	policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
 	_, code := h.writeSession(ctx, true, func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
-		return exitedPaneEffect(ctx, h, tx, paneID, policy.WhenLastPaneExits, now)
+		return exitedPaneEffect(ctx, h, tx, paneID, policy.lastPaneExit(), now)
 	})
 	if code != "" {
 		log.Printf("terminal exit policy for pane %s failed: %s", paneID, code)
@@ -201,7 +199,7 @@ func replaceExitedPane(ctx context.Context, h *hostServices, tx *sql.Tx, pane se
 		TitleOverride  *string `json:"titleOverride"`
 	}
 	_ = json.Unmarshal([]byte(pane.Payload), &old)
-	if old.GeneratedTitle == "" {
+	if old.GeneratedTitle == "" || pane.Kind != "terminal" {
 		old.GeneratedTitle = "Terminal 1"
 	}
 	args := &paneCreateArguments{WorkspaceTabID: pane.WorkspaceTabID, Kind: "terminal"}

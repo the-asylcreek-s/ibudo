@@ -6,14 +6,16 @@ import Testing
 @Suite("TerminalExitPolicyConfig")
 struct TerminalExitPolicyConfigSwiftPMTests {
   @Test
-  func loadsConfiguredLastPaneExitPolicy() throws {
+  func lastPaneExitClosesTheTabUnlessConfigured() throws {
+    #expect(try loadConfig("[terminal]").terminal.whenLastPaneExits == .closeWorkspaceTab)
+
     let config = try loadConfig(
       """
       [terminal]
-      when_last_pane_exits = "close_workspace_tab"
+      when_last_pane_exits = "new_terminal"
       """)
 
-    #expect(config.terminal.whenLastPaneExits == .closeWorkspaceTab)
+    #expect(config.terminal.whenLastPaneExits == .newTerminal)
   }
 
   @Test

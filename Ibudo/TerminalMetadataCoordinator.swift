@@ -156,9 +156,9 @@ final class TerminalMetadataCoordinator {
       let previousTitle =
         sshContext?.titleMetadata.programTitle
         ?? ownerStore.terminalMetadataSnapshot(for: paneID)?.titleMetadata.programTitle
-      if let title = report.title, title != previousTitle {
+      if report.title != previousTitle {
         // The title is also this Mac's restore hint, so the change is reported for saving.
-        applyTitle(title, for: paneID, in: ownerStore)
+        applyTitle(report.title, for: paneID, in: ownerStore)
       }
     }
   }
@@ -238,16 +238,27 @@ final class TerminalMetadataCoordinator {
   private func recordAcceptedWorkingDirectory(
     _ cwd: String, for paneContentID: PaneContentID
   ) {
-    _ = store(for: paneContentID).recordTerminalReportedCWD(cwd, for: paneContentID)
+    let ownerStore = store(for: paneContentID)
+    let previousTitle = ownerStore.terminalPaneLocation(for: paneContentID)?.paneTitle
+    _ = ownerStore.recordTerminalReportedCWD(cwd, for: paneContentID)
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.reportedCWD = cwd
+    }
+    // A terminal without a title is named after its folder.
+    if isSelected(ownerStore),
+      let record = terminalPaneRecord(for: paneContentID, in: ownerStore),
+      record.pane.effectiveTitle != previousTitle
+    {
+      syncVisiblePaneContent?(record.tab.id, record.pane)
+      onProjectionInvalidated()
     }
     onTerminalWorkingDirectoryReported(paneContentID, cwd)
     recordTrace("terminal.metadata.cwd_changed", paneContentID: paneContentID)
   }
 
+  /// Without a title, the program that set the last one quit, and the pane has its default name.
   private func applyTitle(
-    _ title: String, for paneContentID: PaneContentID, in ownerStore: WorkspaceTabStore
+    _ title: String?, for paneContentID: PaneContentID, in ownerStore: WorkspaceTabStore
   ) {
     let sshPane = sshPaneRecord(for: paneContentID, in: ownerStore)
     let acceptedAt = Date()
@@ -269,16 +280,14 @@ final class TerminalMetadataCoordinator {
         lastReportedTitle: title,
         lastAcceptedAt: acceptedAt
       )
-      snapshot.titleSource = .program
+      snapshot.titleSource = title == nil ? .fallback : .program
     }
-    let updatedLocation = ownerStore.terminalPaneLocation(for: paneContentID)
     let paneContent =
       terminalPaneRecord(for: paneContentID, in: ownerStore)
       ?? sshPaneRecord(for: paneContentID, in: ownerStore)
     terminalRuntimeRegistry.updatePanePresentation(
       for: paneContentID,
-      titleSource: updatedLocation?.titleSource
-        ?? (paneContent?.pane.titleOverride == nil ? .program : .userOverride),
+      titleSource: paneContent?.pane.terminalTitleSource ?? .fallback,
       hasUserTitleOverride: paneContent?.pane.titleOverride != nil
     )
     if let paneContent, isSelected(ownerStore) {

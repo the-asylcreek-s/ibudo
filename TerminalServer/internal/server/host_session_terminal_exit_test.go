@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -308,6 +309,7 @@ func TestTerminalExitManagedSSH(t *testing.T) {
 	start := func(t *testing.T, code int, ids ...string) (*server, *sshConnectionSnapshot, managedTerminalReference) {
 		snapshot := exitSnapshot()
 		snapshot.PaneTabs[3] = pcSSHRow("c", "t3", 0)
+		snapshot.PaneTabs[3].Payload = strings.Replace(snapshot.PaneTabs[3].Payload, "Terminal 1", "ssh web", 1)
 		s := exitServer(t, "new_terminal", snapshot)
 		if len(ids) > 0 {
 			pinSessionIDs(t, s.host, ids...)
@@ -337,9 +339,15 @@ func TestTerminalExitManagedSSH(t *testing.T) {
 		if row == nil || row.Kind != "terminal" || row.WorkspaceTabID != "t3" || *row.Position != 0 {
 			t.Fatalf("replacement row = %+v", row)
 		}
-		var payload struct{ TerminalContext struct{ RequestedCWD string } }
+		var payload struct {
+			GeneratedTitle  string
+			TerminalContext struct{ RequestedCWD string }
+		}
 		if json.Unmarshal([]byte(row.Payload), &payload); payload.TerminalContext.RequestedCWD != home {
 			t.Fatalf("replacement started in %q, want home", payload.TerminalContext.RequestedCWD)
+		}
+		if payload.GeneratedTitle != "Terminal 1" {
+			t.Fatalf("local replacement kept the SSH name: %q", payload.GeneratedTitle)
 		}
 		s.mu.Lock()
 		closed := connection.Closed

@@ -469,7 +469,7 @@ extension RuntimeLaunchBootstrapTests {
       surface.controller.allTabIds.first {
         surface.placeholderItem(for: $0)?.id == "pane-1"
       })
-    XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "Terminal 1")
+    XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "~")
 
     let clearResult = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -489,7 +489,7 @@ extension RuntimeLaunchBootstrapTests {
       .init(operation: "pane.clear_title", arguments: ["paneID": "pane-1"]),
     ])
     XCTAssertNil(runtime.workspaceTabStore.selectedTab?.paneContents.first?.titleOverride)
-    XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "Terminal 1")
+    XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "~")
   }
 
   func testPaneCopyIDCopiesTheTabMenuReferenceOfTheSelectedPane() throws {

@@ -83,7 +83,7 @@ extension LocalControlEndpointTests {
       panes["pane:pane-one-a-1"],
       [
         "handle": .string("pane:pane-one-a-1"), "index": .number(1), "kind": .string("terminal"),
-        "title": .string("Terminal 1"), "title_override": .null,
+        "title": .string("tmp"), "title_override": .null,
         "fallback_title": .string("Terminal 1"), "terminal_id": .string("pane-one-a-1"),
       ])
     let connected = try XCTUnwrap(panes[LocalControlHandle.pane(connectedID.rawValue).rawValue])
