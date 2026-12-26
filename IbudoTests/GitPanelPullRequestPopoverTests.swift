@@ -345,17 +345,19 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     }
     let sam = GitHubRequestedReviewer.user(.init(login: "sam"))
     let kim = GitHubRequestedReviewer.user(.init(login: "kim"))
+    // Reviewed before and was asked again.
+    let ada = GitHubRequestedReviewer.user(.init(login: "ada"))
     let team = GitHubRequestedReviewer.team("core")
     let details = GitPanelPullRequestDetails()
     let before = try row(reviews: [review("ada")])
     _ = await details.read(before, now: now) {
-      try? self.answer(reviews: [review("ada", body: "Nice.")], requested: [sam, kim, team])
+      try? self.answer(reviews: [review("ada", body: "Nice.")], requested: [ada, sam, kim, team])
     }
 
     let after = try row(reviews: [review("ada"), review("sam")])
     let shown = try XCTUnwrap(details.answer(for: after))
     XCTAssertEqual(shown.reviews.map(\.body), ["Nice.", nil])
-    XCTAssertEqual(shown.requestedReviewers, [kim, team])
+    XCTAssertEqual(shown.requestedReviewers, [ada, kim, team])
 
     // An open popover reads again at once, however recent its last read is.
     let isReadAgain = await details.read(after, now: now) {

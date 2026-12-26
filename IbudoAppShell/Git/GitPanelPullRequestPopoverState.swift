@@ -43,7 +43,10 @@ final class GitPanelPullRequestDetails {
       },
       requestedReviewers: detail.requestedReviewers.filter { reviewer in
         guard case .user(let user) = reviewer else { return true }
-        return !reviews.contains { $0.author?.login == user.login }
+        // Someone who reviewed before can have been asked again.
+        return !reviews.contains {
+          $0.author?.login == user.login && !detail.reviews.verdicts.contains($0.verdict)
+        }
       },
       commentCount: detail.commentCount)
   }
