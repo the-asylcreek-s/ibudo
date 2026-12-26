@@ -9,7 +9,8 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
   private let git: ServerGitService
   private let connection: ServerSSHGitConnection
   private let receipt: GitRemoteExecutionReceipt
-  private var githubScopes: [String: (ServerGitRepositoryBinding, ServerGitOperationScope)] = [:]
+  /// A context that only reads has no scope: each of its git commands takes the lease by itself.
+  private var githubScopes: [String: (ServerGitRepositoryBinding, ServerGitOperationScope?)] = [:]
   private var uncertain = false
   /// Reads in a burst (status, diff, ls-files) trust one connection check for this long. The
   /// server still rejects a replaced helper session, and any failure forces a fresh check.
@@ -136,10 +137,13 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
     else { throw GitRemoteTransportError.tooLarge }
     let binding = try await binding(
       repository: request.repository, root: request.root, receipt: receipt)
-    let scope: ServerGitOperationScope
+    let scope: ServerGitOperationScope?
     if request.method == .begin {
-      scope = ServerGitOperationScope(
-        service: git, binding: binding, operationID: UUID().uuidString)
+      scope =
+        GitHubEnvironmentScope.current?.isRead == true
+        ? nil
+        : ServerGitOperationScope(
+          service: git, binding: binding, operationID: UUID().uuidString)
     } else {
       guard let context = request.context, let existing = githubScopes[context],
         existing.0 == binding
@@ -160,21 +164,21 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
         if let context = response.result.context {
           githubScopes[context] = (binding, scope)
         } else {
-          await scope.end()
+          await scope?.end()
         }
       } else if request.method == .end, let context = request.context {
         githubScopes[context] = nil
-        await scope.end()
+        await scope?.end()
       }
       return response
     } catch {
       if !isReadOnly(request) {
         await recordUncertainty(error)
       }
-      if request.method == .begin { await scope.end() }
+      if request.method == .begin { await scope?.end() }
       if request.method == .end, let context = request.context {
         githubScopes[context] = nil
-        await scope.end()
+        await scope?.end()
       }
       throw error
     }
@@ -280,7 +284,7 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
   }
 
   private func endScopes() async {
-    let scopes = githubScopes.values.map { $0.1 }
+    let scopes = githubScopes.values.compactMap { $0.1 }
     githubScopes.removeAll()
     for scope in scopes { await scope.end() }
   }

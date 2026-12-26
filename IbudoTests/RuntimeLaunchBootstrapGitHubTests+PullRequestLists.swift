@@ -517,7 +517,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       let model = await store.model(for: context.repositoryID)
       XCTAssertEqual(model?.lists[.initial]?.value, [approved])
       await list.release()
-      // The sheet's hold on the repository ended when it was ready, so the read needs its own.
+      // The sheet's GitHub session ended when it was ready, so the read needs its own.
       for _ in 0..<1_000 where await list.statusCodes.isEmpty {
         try await Task.sleep(for: .milliseconds(5))
       }

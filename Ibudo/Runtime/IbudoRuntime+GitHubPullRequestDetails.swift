@@ -27,7 +27,7 @@ extension IbudoRuntime {
     case .unavailable: return nil
     }
     return await GitHubEnvironmentScope.withRepository(
-      repositoryID, backend: backend, fresh: true
+      repositoryID, backend: backend, fresh: true, leasePurpose: .read
     ) {
       try? await GitHubService(executor: executor).pullRequestStatusDetail(id)
     }

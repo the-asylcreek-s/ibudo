@@ -210,7 +210,7 @@ extension GitHubWorkflowCoordinator {
     }
   }
 
-  /// Opens a scope and lease of its own, because the caller's can end while the read is running.
+  /// Opens a scope of its own, because the caller's can end while the read is running.
   func readInBackground(
     _ checkout: GitRepositoryID, _ read: @escaping @MainActor () async -> Void
   ) {
@@ -218,7 +218,8 @@ extension GitHubWorkflowCoordinator {
       await ServerGitOperationScope.$current.withValue(nil) {
         guard let self else { return }
         await GitHubEnvironmentScope.withRepository(
-          checkout, backend: await self.backendProvider(checkout), fresh: true, operation: read)
+          checkout, backend: await self.backendProvider(checkout), fresh: true,
+          leasePurpose: .read, operation: read)
       }
     }
   }
@@ -325,7 +326,10 @@ extension GitHubWorkflowCoordinator {
     targetID: String, target: Target, isRequested: Bool = false
   ) async throws -> (Target, GitHubRepositoryBinding) {
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
-      return try await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
+      return try await GitHubEnvironmentScope.withRepository(
+        target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID),
+        leasePurpose: .read
+      ) {
         try await self.preparePullRequestListTarget(
           targetID: targetID, target: target, isRequested: isRequested)
       }
@@ -380,7 +384,10 @@ extension GitHubWorkflowCoordinator {
     targetID: String, target: Target, binding: GitHubRepositoryBinding, skipIfPending: Bool = false
   ) async -> Target? {
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
+      return await GitHubEnvironmentScope.withRepository(
+        target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID),
+        leasePurpose: .read
+      ) {
         await self.refreshCurrentAuthority(
           targetID: targetID, target: target, binding: binding, skipIfPending: skipIfPending)
       }

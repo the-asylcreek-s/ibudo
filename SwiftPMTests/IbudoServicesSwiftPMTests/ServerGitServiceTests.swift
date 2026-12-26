@@ -358,6 +358,26 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertEqual(counts.releases, 1)
   }
 
+  func testGitHubReadHoldsTheLeaseOnlyWhileAGitCommandRuns() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let binding = try XCTUnwrap(bindings.first)
+    let backend = GitHubRemoteBackend(server: service, binding: binding)
+    let runner = GitRemoteCommandRunner(server: service, binding: binding)
+    try await GitHubEnvironmentScope.withRepository(
+      binding.repositoryID, backend: backend, leasePurpose: .read
+    ) {
+      let result = await runner.run(Self.request(binding, arguments: ["remote"]))
+      XCTAssertTrue(result.succeeded)
+      let counts = await transport.counts()
+      XCTAssertEqual(counts.acquires, 1)
+      XCTAssertEqual(counts.releases, 1)
+    }
+    let counts = await transport.counts()
+    XCTAssertEqual(counts.leases, ["", "lease", ""], "Only the git command between begin and end")
+  }
+
   func testGitHubResolutionPreservesServerRootWhenViewerSymlinkDiffers() async throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -475,6 +495,7 @@ actor GitServerStub: ServerServiceTransport {
         mode = .normal
         throw ServerServiceError.disconnected
       }
+      while mode == .acquireReplyHeld { try await Task.sleep(for: .milliseconds(2)) }
       result = ["lease": "lease"]
     case "git.lease.renew":
       if mode == .renewUnanswered { throw ServerServiceError.disconnected }
@@ -495,7 +516,6 @@ actor GitServerStub: ServerServiceTransport {
         try await Task.sleep(for: .milliseconds(10))
       }
       result = ["after": [1], "changed": false, "droppedDetail": false]
-      while mode == .acquireReplyHeld { try await Task.sleep(for: .milliseconds(2)) }
     case "git.command.input":
       count.chunks.append(Data(base64Encoded: payload["data"] as! String)!.count)
     case "git.command.start":

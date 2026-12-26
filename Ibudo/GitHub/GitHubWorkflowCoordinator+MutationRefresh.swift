@@ -144,7 +144,10 @@ extension GitHubWorkflowCoordinator {
     guard let context = focusedRepoStore.model(for: workspaceTabID)?.state.resolvedContext
     else { return }
     if !GitHubEnvironmentScope.contains(context.repositoryID) {
-      return await GitHubEnvironmentScope.withRepository(context.repositoryID, backend: await self.backendProvider(context.repositoryID)) {
+      return await GitHubEnvironmentScope.withRepository(
+        context.repositoryID, backend: await self.backendProvider(context.repositoryID),
+        leasePurpose: .read
+      ) {
         await self.refreshCurrentAfterLocalMutation(workspaceTabID: workspaceTabID)
       }
     }

@@ -391,7 +391,9 @@ actor GitOwnerFixture: ServerServiceTransport {
         }
       }
       XCTAssertEqual(request["context"] as? String, "github-context")
-      XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+      if request["semantics"] as? String != "read" {
+        XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+      }
       result["outcome"] = "responseReceived"
       result["statusCode"] = 200
       if request["path"] as? String == "graphql" {
@@ -408,6 +410,9 @@ actor GitOwnerFixture: ServerServiceTransport {
       XCTAssertEqual(request["root"] as? String, root)
       XCTAssertEqual(request["repository"] as? String, identity.serverID + "-repo")
       gitCommands.append(args.filter { $0 != "--literal-pathspecs" })
+      if request["githubContext"] != nil {
+        XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+      }
       switch verb {
       case "status":
         let xy = staged ? "M." : ".M"

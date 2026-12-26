@@ -7,7 +7,10 @@ extension GitHubWorkflowCoordinator {
     effect: GitRemoteSyncGitHubRefreshEffect
   ) async {
     if !GitHubEnvironmentScope.contains(localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(localRepositoryID, backend: await self.backendProvider(localRepositoryID)) {
+      return await GitHubEnvironmentScope.withRepository(
+        localRepositoryID, backend: await self.backendProvider(localRepositoryID),
+        leasePurpose: .read
+      ) {
         await self.refreshAfterGitRemoteSync(localRepositoryID: localRepositoryID, effect: effect)
       }
     }
