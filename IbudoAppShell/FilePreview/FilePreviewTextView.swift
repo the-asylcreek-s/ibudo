@@ -84,7 +84,8 @@ public struct FilePreviewTextContent {
   }
 
   /// Where the lines at `lineRange` of `earlier` are now: the same place when nothing up to them
-  /// changed, or the only lines with that text. Nil when they were edited or could be elsewhere.
+  /// changed, or the only lines with that text, before and now. Nil when they were edited or could
+  /// be elsewhere.
   func lineRange(of lineRange: ComposerSourceLineRange, in earlier: FilePreviewTextContent)
     -> ComposerSourceLineRange?
   {
@@ -93,6 +94,11 @@ public struct FilePreviewTextContent {
     else { return nil }
     if self.selectedText(in: throughEnd) == earlier.selectedText(in: throughEnd) { return lineRange }
     let span = lineRange.endLine - lineRange.startLine
+    guard earlier.onlyLineRange(of: selectedText, span: span) != nil else { return nil }
+    return onlyLineRange(of: selectedText, span: span)
+  }
+
+  private func onlyLineRange(of selectedText: String, span: Int) -> ComposerSourceLineRange? {
     guard span < lineCount else { return nil }
     let matches = (1...(lineCount - span)).lazy.compactMap {
       try? ComposerSourceLineRange(startLine: $0, endLine: $0 + span)

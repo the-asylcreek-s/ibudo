@@ -50,6 +50,8 @@ extension FilePreviewSourceCommentTests {
     XCTAssertEqual(below.lineRange(of: line, in: earlier), line)
     let above = FilePreviewTextContent(text: "new\na\n}\n}\nb")
     XCTAssertNil(above.lineRange(of: line, in: earlier))
+    let deleted = FilePreviewTextContent(text: "a\n}\nb")
+    XCTAssertNil(deleted.lineRange(of: line, in: earlier))
   }
 
   private func hostEntry(
