@@ -206,6 +206,12 @@ public final class UploadPickerBrowser {
   public func visible(_ path: String) -> [UploadPickerEntry] {
     (children[path] ?? []).filter { !filters.hides($0.name) }
   }
+  /// The chosen folder stays listed even when a filter would hide it.
+  public func visibleDestinations(_ path: String) -> [UploadPickerEntry] {
+    (children[path] ?? []).filter {
+      !filters.hides($0.name) || folder == $0.path || folder.hasPrefix($0.path + "/")
+    }
+  }
   public func flattened(_ path: String) -> [UploadPickerEntry] {
     visible(path).flatMap { entry in
       [entry] + (entry.isDirectory && expanded.contains(entry.path) ? flattened(entry.path) : [])

@@ -115,6 +115,16 @@ final class UploadPickerNewFolderTests: XCTestCase {
     }
   }
 
+  func testTheChosenFolderStaysListedWhenAFilterHidesIt() {
+    let target = makeModel().target
+    let hidden = UploadPickerEntry(path: "/dest/.new", name: ".new", isDirectory: true, size: 0)
+    target.children = ["/dest": [hidden]]
+    for (folder, count) in [("/dest", 0), ("/dest/.new", 1), ("/dest/.new/sub", 1), ("/dest/.newer", 0)] {
+      target.folder = folder
+      XCTAssertEqual(target.visibleDestinations("/dest").count, count, folder)
+    }
+  }
+
   func testCopyIsUnavailableWhileNaming() async throws {
     let model = makeModel()
     try await open(model.target, at: "/dest")

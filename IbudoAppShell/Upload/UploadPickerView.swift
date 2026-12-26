@@ -89,6 +89,12 @@ public struct UploadPickerView: View {
     return "To: \(folder)"
   }
 
+  private var listedDestination: String? {
+    let folder = model.target.folder
+    let isListed = model.target.children[parent(folder)]?.contains { $0.path == folder } == true
+    return isListed ? folder : nil
+  }
+
   private var sourcePane: some View {
     @Bindable var source = model.source
     return VStack(alignment: .leading, spacing: 8) {
@@ -139,6 +145,10 @@ public struct UploadPickerView: View {
         // The message is added below the row, which may already sit at the bottom edge.
         .onChange(of: model.target.newFolder?.error) { _, error in
           if error != nil, let id = model.target.newFolder?.id { proxy.scrollTo(id) }
+        }
+        // A folder that was just created may be sorted out of view.
+        .onChange(of: listedDestination) { _, folder in
+          if let folder { proxy.scrollTo(folder) }
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(IbudoTheme.foreground.opacity(0.025))
@@ -307,7 +317,7 @@ public struct UploadPickerView: View {
             Text("Retry folder").font(IbudoTheme.swiftUIFont(size: 12))
           }
         } else if let children = model.target.children[path] {
-          let entries = model.target.visible(path)
+          let entries = model.target.visibleDestinations(path)
           ForEach(entries) { entry in
             if entry.isDirectory {
               Button {
@@ -323,7 +333,7 @@ public struct UploadPickerView: View {
                 }.padding(.leading, CGFloat(depth * 14 + 6)).frame(height: 26)
                   .background(
                     model.target.folder == entry.path ? IbudoTheme.accent.opacity(0.3) : .clear)
-              }.buttonStyle(.plain)
+              }.buttonStyle(.plain).id(entry.path)
               if model.target.expanded.contains(entry.path) {
                 destinationRows(entry.path, depth: depth + 1).transition(ChromeMotion.fade)
               }
@@ -337,7 +347,7 @@ public struct UploadPickerView: View {
                 .frame(height: 26).foregroundStyle(IbudoTheme.secondaryText)
             }
           }
-          if entries.isEmpty {
+          if entries.isEmpty, model.target.newFolder?.parent != path {
             Text(children.isEmpty ? "Empty folder" : "No files match these filters")
               .foregroundStyle(IbudoTheme.secondaryText).padding(6)
           }
