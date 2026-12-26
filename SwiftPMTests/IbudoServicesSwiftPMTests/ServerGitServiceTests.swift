@@ -242,6 +242,27 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertEqual(counts.leases, ["lease"])
   }
 
+  func testLeaseGrantedToACancelledCallerIsReleased() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let binding = try XCTUnwrap(bindings.first)
+    let scope = ServerGitOperationScope(service: service, binding: binding, operationID: "cancelled")
+    await transport.setMode(.acquireReplyHeld)
+    let caller = Task { try await scope.lease() }
+    while await transport.counts().acquires == 0 { try await Task.sleep(for: .milliseconds(2)) }
+    caller.cancel()
+    await transport.setMode(.normal)
+    do {
+      _ = try await caller.value
+      XCTFail("A cancelled caller got the lease")
+    } catch {}
+    await scope.end()
+    let counts = await transport.counts()
+    XCTAssertEqual(counts.acquires, 1)
+    XCTAssertEqual(counts.releases, 1)
+  }
+
   func testLeaseSurvivesAnUnansweredRenewalButNotARejectedOne() async throws {
     let transport = GitServerStub()
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
@@ -402,7 +423,8 @@ final class ServerGitServiceTests: XCTestCase {
 actor GitServerStub: ServerServiceTransport {
   enum Mode {
     case normal, lostReply, unknown, epochChanged, renewUnanswered, renewRejected, watchUnanswered
-    case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered, startRejected
+    case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered, acquireReplyHeld
+    case startRejected
     case discoveryMissingGit, discoveryStartFailed, connectionLost, disconnectsWhenCancelled
   }
   struct Counts: Sendable {
@@ -473,6 +495,7 @@ actor GitServerStub: ServerServiceTransport {
         try await Task.sleep(for: .milliseconds(10))
       }
       result = ["after": [1], "changed": false, "droppedDetail": false]
+      while mode == .acquireReplyHeld { try await Task.sleep(for: .milliseconds(2)) }
     case "git.command.input":
       count.chunks.append(Data(base64Encoded: payload["data"] as! String)!.count)
     case "git.command.start":
