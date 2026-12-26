@@ -284,6 +284,7 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     let details = GitPanelPullRequestDetails()
     let pushed = try row()
     _ = await details.read(pushed, now: now) { old }
+    XCTAssertFalse(details.isLoading(pushed))
     func lines(_ tab: GitPanelPullRequestTab) -> [GitPanelPullRequestLine] {
       GitPanelPullRequestPage(
         tab, row: pushed, answer: details.answer(for: pushed),
