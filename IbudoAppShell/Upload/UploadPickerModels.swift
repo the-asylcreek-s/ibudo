@@ -353,7 +353,9 @@ public final class UploadPickerModel {
       $0.attemptID == attempt.id || $0.error != nil && $0.source.path.hasPrefix(item.path + "/")
     }
     let errors = rows.compactMap(\.error)
-    let error = errors.first { $0 == .unconfirmed } ?? errors.first
+    // What stopped the batch can end after the files it kept from starting.
+    let error =
+      errors.first { $0 == .unconfirmed } ?? errors.first { $0 != .notStarted } ?? errors.first
     var result = rows.last?.result
     if item.isDirectory {
       result = nil

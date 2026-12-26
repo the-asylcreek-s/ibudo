@@ -7,7 +7,6 @@ import XCTest
 @MainActor
 final class UploadPickerConcurrentCopyTests: XCTestCase {
   private struct Held {
-    let size: Int64
     let progress: @Sendable (Int64) async -> Void
     let finalizing: @Sendable () async -> Void
     let resume: CheckedContinuation<Result<Void, Error>, Never>
@@ -120,7 +119,8 @@ final class UploadPickerConcurrentCopyTests: XCTestCase {
     // `a`, and `e` and `f`, which are turned away at once.
     try await waitUntil { model.completedCount == 3 }
     XCTAssertTrue(model.running)
-    for name in ["b", "c", "d"] { try await end(name) }
+    for name in ["b", "c"] { try await end(name) }
+    try await end("d", throwing: SSHFileUploadError.writeFailed)
     try await waitUntil { !model.running }
 
     XCTAssertEqual(Set(started), ["a", "b", "c", "d"])
@@ -128,9 +128,12 @@ final class UploadPickerConcurrentCopyTests: XCTestCase {
     XCTAssertEqual(
       errors(model),
       [
-        "a": .staleDestination, "b": nil, "c": nil, "docs": nil, "docs/d": nil,
+        "a": .staleDestination, "b": nil, "c": nil, "docs": nil, "docs/d": .writeFailed,
         "docs/e": .notStarted, "f": .notStarted,
       ])
+    // The folder reports its failure, though `e` was turned away first.
+    XCTAssertEqual(
+      observations.first { $0.phase == .outcome && $0.folder != nil }?.error, .writeFailed)
     XCTAssertTrue(model.retryable.isEmpty)
   }
 
@@ -170,7 +173,7 @@ final class UploadPickerConcurrentCopyTests: XCTestCase {
         self.started.append(file.name)
         let end = await withCheckedContinuation { resume in
           self.held[file.name] = Held(
-            size: file.size, progress: progress, finalizing: finalizing, resume: resume)
+            progress: progress, finalizing: finalizing, resume: resume)
         }
         try end.get()
         return SSHFileUploadResult(
