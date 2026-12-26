@@ -437,8 +437,8 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(
       restored.dispatch(ActionRequest(id: "browser.open_url")),
       .unavailable(ForwardedWorkspaceGraph.offlineAction))
-    try await wait("offline detach") { socket.detaches == 3 }
     restored.retire()
+    try await wait("offline retirement detach") { socket.detaches == 3 }
 
     await owner.omitClose()
     let reconnected = try makeGraph(

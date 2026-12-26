@@ -769,10 +769,15 @@ final class ForwardedWorkspaceGraph {
   /// A viewer with a paste still running stays until it ends, while the server is reachable. The
   /// owner's connections stay observed that long, so a dropped one still ends the paste.
   func releaseHiddenSSHViewers() {
+    // A shown graph keeps its viewers, and so their screens, through a drop.
+    let keepsViewers = isDisplayed && suspended && !retired && !sessionWriter.hidesContent
     var pasting = false
     for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
     where pane.kind == .sshTerminal && terminalRuntimeRegistry.hasLiveEntry(pane.id) {
-      if servicesAvailable && terminalRuntimeRegistry.isImagePasteLoading(for: pane.id) {
+      if keepsViewers {
+        // The paste must not arrive after the reconnect.
+        terminalRuntimeRegistry.cancelImagePaste(for: pane.id)
+      } else if servicesAvailable && terminalRuntimeRegistry.isImagePasteLoading(for: pane.id) {
         pasting = true
       } else {
         terminalRuntimeRegistry.destroy(pane.id)

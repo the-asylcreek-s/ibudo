@@ -156,6 +156,29 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(fixture.failures.messages, [connectionLost])
   }
 
+  func testSuspendKeepsAShownSSHViewerAndEndsItsPasteOnce() async throws {
+    let fixture = try await pasteFixture()
+    defer { fixture.tearDown() }
+    let pane = try await fixture.sshPane(in: self)
+    let registry = fixture.graph.terminalRuntimeRegistry
+    let terminalID = try XCTUnwrap(fixture.adapter.handles[pane]?.localServerSession).terminalID
+    XCTAssertTrue(fixture.paste(pane))
+    XCTAssertTrue(fixture.paste(pane))
+    try await wait("paste held") { await fixture.gate.count == 1 }
+
+    fixture.graph.suspend()
+    XCTAssertTrue(registry.hasLiveEntry(pane))
+    try fixture.graph.resume(fixture.layout)
+    await fixture.gate.open()
+
+    try await wait("paste ended") { !registry.isImagePasteLoading(for: pane) }
+    XCTAssertEqual(fixture.failures.messages, [connectionLost])
+    XCTAssertEqual(fixture.socket.input(for: terminalID), "")
+    fixture.graph.suspend()
+    fixture.graph.isDisplayed = false
+    XCTAssertFalse(registry.hasLiveEntry(pane), "A hidden graph releases its viewers")
+  }
+
   func testDroppedSSHConnectionIsReportedOnceWhileHidden() async throws {
     let fixture = try await pasteFixture()
     defer { fixture.tearDown() }
