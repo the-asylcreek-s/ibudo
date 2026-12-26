@@ -281,4 +281,83 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(30))
     XCTAssertEqual(channel.sent.map(\.operation), ["file_preview.set_location"])
   }
+
+  func testAReconnectRereadsAVisibleKeptPreviewOnceAndAFailedReadKeepsIt() async throws {
+    let launch = SSHPaneLaunchIdentity.testProfile(address: "book")
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "ssh", launchIdentity: launch,
+      rootPath: "/home", path: "/home/file.txt")
+    let target = ResolvedTerminalContextSnapshot(
+      workspaceID: "w", workspaceTabID: "t", paneContentID: "ssh", paneKind: .sshTerminal,
+      resolvedAt: Date(), remoteCWD: .init(authority: "book", path: "/home", trust: .reported),
+      cwdSource: .sshRemote
+    ).contextTarget
+    // Nil while the source pane cannot be read.
+    var connection: Int? = 1
+    var readFails = false
+    var reads = 0
+    let store = FilePreviewRuntimeStore(
+      loader: { _ in fatalError("Remote previews must not call the local loader") },
+      traceRecorder: nil)
+    store.remoteRuntime = RemoteFilePreviewRuntime(
+      capture: { _, _ in
+        let captured = try XCTUnwrap(connection)
+        return .init(
+          reader: { _, _ in
+            reads += 1
+            if readFails { throw SSHRemoteFilesError.deadline }
+            let data = Data("v\(captured)".utf8)
+            return .read(
+              .init(
+                kind: .file, size: Int64(data.count), offset: 0, text: nil, isBinary: false,
+                hasMore: false, data: data,
+                revision: String(repeating: "\(captured)", count: 64)))
+          }, isCurrent: { captured == connection })
+      }, restoredShellTarget: { _ in connection == nil ? nil : target })
+    let pane = PaneContentRecord(
+      id: "preview", displayIndex: 1, kind: .filePreview,
+      filePreviewContext: .init(location: .remote(location)), fallbackTitle: "file.txt")
+    let snapshot = FilePreviewRuntimeWorkspaceSnapshot(
+      workspaceID: "w",
+      tabs: [
+        WorkspaceTabRecord(
+          id: "t", displayIndex: 1, fallbackTitle: "Tab",
+          layoutState: .initial(slotID: "slot", paneContentID: pane.id, now: Date()),
+          paneContents: [pane],
+          focusState: .init(selectedPaneContentID: pane.id, focusHistory: [pane.id]),
+          createdAt: Date(), updatedAt: Date())
+      ])
+    func reconcile(visible: Bool = true) async {
+      await store.reconcile(workspaces: [snapshot], isPaneVisible: { _ in visible })
+    }
+    func text() -> String? {
+      guard let model = store.model(for: pane.id), model.hasLoadedContent,
+        case .text(let content) = model.content
+      else { return nil }
+      return content.text
+    }
+    await reconcile()
+    XCTAssertEqual(text(), "v1")
+
+    connection = nil
+    await reconcile()
+    await reconcile()
+    XCTAssertEqual(text(), "v1")
+    XCTAssertEqual(reads, 1)
+
+    connection = 2
+    await reconcile(visible: false)
+    XCTAssertEqual(reads, 1)
+    await reconcile()
+    await reconcile()
+    XCTAssertEqual(text(), "v2")
+    XCTAssertEqual(reads, 2)
+
+    connection = 3
+    readFails = true
+    await reconcile()
+    await reconcile()
+    XCTAssertEqual(text(), "v2")
+    XCTAssertEqual(reads, 3, "a read that keeps failing must not repeat on every reconcile")
+  }
 }

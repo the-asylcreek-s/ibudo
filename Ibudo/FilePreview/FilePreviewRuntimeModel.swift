@@ -214,6 +214,13 @@ final class FilePreviewRuntimeModel {
     if let index = pendingRequestIDs.firstIndex(of: result.request.requestID) {
       pendingRequestIDs.removeFirst(index + 1)
     }
+    // Content already read stays while its remote file cannot be reached.
+    if result.resolution == .remoteUnavailable || result.resolution == .remoteError,
+      let completedLoad, case .ready = completedLoad.state
+    {
+      (state, currentRequestID) = (completedLoad.state, completedLoad.id)
+      return false
+    }
 
     if !isSameContent(as: result) { contentID = result.request.requestID }
     content = result.content
