@@ -155,7 +155,7 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
       title: pane.effectiveTitle, kind: .diff, paneContent: pane, isKeyboardFocused: true))
     let remote = viewer.fixture.remote
     let reads = { await remote.gitCommands.filter { $0.joined().contains(objectID) }.count }
-    try await eventually { await reads() > 0 }
+    try await eventually { git.diff.diffPanePresentationState(for: pane.id) != .loading }
 
     viewer.fixture.servers.activateLocal()
     try await Task.sleep(for: .milliseconds(100))
