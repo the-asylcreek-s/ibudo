@@ -50,8 +50,8 @@ public struct HostFileCopySource: Sendable {
     do {
       try await requireCurrent()
       let chunk = try await files.read(
-        root: root, path: path, offset: offset, revision: revision, identity: identity,
-        limit: limit, timeout: HostFileUpload.chunkTimeout)
+        root: root, path: path, offset: offset, revision: revision, identity: identity, limit: limit
+      )
       try await requireCurrent()
       guard size == nil || chunk.size == size, chunk.data.count == min(limit, chunk.size - offset)
       else { throw SSHFileUploadError.protocolFailure }

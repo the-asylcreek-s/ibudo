@@ -298,12 +298,7 @@ final class UploadPickerFolderCopyTests: XCTestCase {
     let owner = try await makeSSHOwner()
     defer { owner.graph.retire() }
     let uploads = FolderUploadServer()
-    let client = ServerServiceClient(transport: uploads)
-    let server = UploadPickerServer(
-      client: client, identity: ServerIdentity(serverID: "server", epoch: "one"), label: "Server",
-      home: "/home", files: ServerFilesService(client: client),
-      methods: UploadPickerServer.browseMethods.union(HostFileUpload.hostMethods), terminal: nil,
-      managedSSHInventory: owner.inventory, isCurrent: { true })
+    let server = self.server(uploads, inventory: owner.inventory)
     let transport = UploadPickerTransport(
       registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()),
       servers: [server])
@@ -326,6 +321,42 @@ final class UploadPickerFolderCopyTests: XCTestCase {
     } catch {
       XCTAssertEqual(error as? SSHFileUploadError, .staleDestination)
     }
+  }
+
+  func testFilesCopiedTogetherSendSmallerChunksThanOneFile() async throws {
+    let root = try makeTemporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let local = root.appendingPathComponent("a")
+    try Data(count: 600_000).write(to: local)
+    let owner = try await makeSSHOwner()
+    defer { owner.graph.retire() }
+    let uploads = FolderUploadServer()
+    let server = self.server(uploads, inventory: owner.inventory)
+    let transport = UploadPickerTransport(
+      registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()),
+      servers: [server])
+    let entry = try await transport.captureLocalSources([local.path])[0]
+    _ = await transport.prepare(
+      source: .local, destination: server.endpoint, path: "/dest", entries: [entry])
+
+    // The second copy runs while the first one, which has sent its data, is finishing.
+    _ = try await transport.copy(
+      entry, to: "/dest", inFolder: false, policy: .keepBoth, progress: { _ in },
+      finalizing: { _ = try? await transport.copy(entry, to: "/dest", inFolder: false) })
+
+    let chunks = await uploads.chunks
+    XCTAssertEqual(chunks, [600_000, 262_144, 262_144, 75_712])
+  }
+
+  private func server(
+    _ uploads: FolderUploadServer, inventory: ManagedSSHCopyInventory
+  ) -> UploadPickerServer {
+    let client = ServerServiceClient(transport: uploads)
+    return UploadPickerServer(
+      client: client, identity: ServerIdentity(serverID: "server", epoch: "one"), label: "Server",
+      home: "/home", files: ServerFilesService(client: client),
+      methods: UploadPickerServer.browseMethods.union(HostFileUpload.hostMethods), terminal: nil,
+      managedSSHInventory: inventory, isCurrent: { true })
   }
 
   private func folder(
@@ -461,9 +492,11 @@ extension UploadPickerTransport {
   }
 }
 
-/// Accepts server uploads and records each one's folder and the folder identity it was checked against.
+/// Accepts server uploads and records their chunk sizes, and each one's folder and the folder identity
+/// it was checked against.
 private actor FolderUploadServer: ServerServiceTransport {
   private(set) var begins: [String] = []
+  private(set) var chunks: [Int] = []
   private var directories: [String] = []
   private var path = ""
   private var size = 0
@@ -489,8 +522,9 @@ private actor FolderUploadServer: ServerServiceTransport {
       let inode = try XCTUnwrap(directories.firstIndex(of: directory)) + 1
       result["destinationIdentity"] = ["device": 1, "inode": inode]
     case "files.upload.append":
-      received += try XCTUnwrap(
-        Data(base64Encoded: try XCTUnwrap(arguments["data"] as? String))).count
+      chunks.append(
+        try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(arguments["data"] as? String))).count)
+      received += chunks.last ?? 0
     case "files.upload.commit":
       result["state"] = "published"
       result["path"] = path

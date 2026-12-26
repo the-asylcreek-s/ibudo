@@ -69,6 +69,8 @@ extension SSHFileUploadError {
     case "not_directory": .nameTaken
     case "permission_denied": .permissionDenied
     case "invalid_path": .invalidDestination
+    // Such as a full or read-only disk.
+    case "internal_error": .writeFailed
     default: .destinationUnavailable
     }
   }

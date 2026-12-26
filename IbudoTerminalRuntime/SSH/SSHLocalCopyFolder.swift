@@ -45,6 +45,7 @@ public final class SSHLocalCopyFolder: @unchecked Sendable {
         ? SSHFileUploadError.folderExists : SSHFileUploadError.nameTaken
     case ENOTDIR: throw SSHFileUploadError.nameTaken
     case EACCES, EPERM: throw SSHFileUploadError.permissionDenied
+    case ENOSPC, EDQUOT, EROFS: throw SSHFileUploadError.writeFailed
     default: throw SSHFileUploadError.destinationUnavailable
     }
   }

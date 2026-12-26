@@ -26,7 +26,8 @@ public enum SSHFileDownloadTransfer {
           while offset < source.size {
             try Task.checkCancellation()
             try folder.validate()
-            let data = try await source.read(offset: offset, maxBytes: source.chunkSize)
+            let data = try await source.read(
+              offset: offset, maxBytes: min(source.chunkSize, source.share()))
             state.touch()
             try Task.checkCancellation()
             try writer.write(data)

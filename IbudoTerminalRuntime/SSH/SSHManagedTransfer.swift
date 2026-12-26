@@ -77,7 +77,9 @@ struct SSHManagedTransfer: Sendable {
         try Task.checkCancellation()
         try await validate()
         let bytes = try await source.read(
-          offset: sent, maxBytes: min(ServerSSHUploadRequest.maximumChunkBytes, source.chunkSize))
+          offset: sent,
+          maxBytes: min(
+            ServerSSHUploadRequest.maximumChunkBytes, source.chunkSize, source.share()))
         try await validate()
         hash.update(data: bytes)
         var append = command

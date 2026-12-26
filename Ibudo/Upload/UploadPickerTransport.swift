@@ -80,6 +80,7 @@ final class UploadPickerTransport {
   private var homeRequests: [UploadPickerSide: UUID] = [:]
   private var lookedAt: Set<CopyPickerEndpoint> = []
   private var serverDirectoryIdentities: [String: HostFileUpload.DestinationIdentity] = [:]
+  private var copying = 0
   private let copyFile: CopyFile
   private let files = UploadPickerLocalFiles()
   private var sessions: [UploadPickerSide: SSHCapturedUploadSession] = [:]
@@ -310,6 +311,8 @@ final class UploadPickerTransport {
     progress: @escaping @Sendable (Int64) async -> Void,
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
+    copying += 1
+    defer { copying -= 1 }
     // Unlike ticked files, a folder's files are captured only now, so they are copied as they are.
     let source: Source
     if inFolder {
@@ -352,11 +355,18 @@ final class UploadPickerTransport {
   }
 
   private func reader(for source: Source) -> SSHFileCopyReader {
-    switch source {
+    var reader = switch source {
     case .localOrSSH(let existing): registry.copyReader(existing)
     case .managed(let file): file.reader
     case .server(let reader): reader
     }
+    // On a slow link to another Mac, the health check waits behind every file in turn, and closes the
+    // link after five seconds. Half as much at once keeps that wait as short as for one file.
+    reader.share = { [weak self] in
+      let copying = self?.copying ?? 1
+      return SSHFileCopyReader.maximumChunkSize / (copying > 1 ? 2 * copying : 1)
+    }
+    return reader
   }
 
   private func upload(

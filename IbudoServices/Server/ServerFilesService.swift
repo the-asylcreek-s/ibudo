@@ -75,15 +75,14 @@ public actor ServerFilesService {
   }
   public func read(
     root: String, path: String, offset: Int, revision: String? = nil,
-    identity: ServerIdentity, limit: Int = 65_536, timeout: TimeInterval = 5
+    identity: ServerIdentity, limit: Int = 65_536
   ) async throws -> Chunk {
     guard limit <= Self.maximumReadBytes else { throw ServerServiceError.tooLarge }
     let chunk = try await client.execute(
       method: "files.read",
       payload: ReadRequest(
         root: root, path: path, offset: offset,
-        max_bytes: limit, expected_revision: revision), identity: identity, timeout: timeout,
-      returning: Chunk.self
+        max_bytes: limit, expected_revision: revision), identity: identity, returning: Chunk.self
     ).value
     guard chunk.kind == "file", chunk.offset == offset, chunk.size >= offset,
       chunk.data.count <= limit, chunk.data.count <= chunk.size - offset,

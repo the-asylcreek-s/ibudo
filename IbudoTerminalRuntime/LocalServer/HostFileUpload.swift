@@ -128,7 +128,6 @@ public struct HostFileUpload: Sendable {
       destinationIdentity: destinationIdentity, name: reader.basename,
       size: reader.size, collision: policy,
       executable: supportsFolders && reader.isExecutable ? true : nil)
-    let chunkSize = min(SSHFileCopyReader.maximumChunkSize, reader.chunkSize)
     do {
       // Retain the operation ID if cancellation arrives while begin is replying.
       let begin: Receipt = try await Task.detached { try await call(operation, request) }.value
@@ -144,7 +143,8 @@ public struct HostFileUpload: Sendable {
         var digest = SHA256()
         while offset < reader.size {
           try await requireCurrent(isCurrent)
-          let chunk = try await reader.read(offset: offset, maxBytes: chunkSize)
+          let chunk = try await reader.read(
+            offset: offset, maxBytes: min(reader.chunkSize, reader.share()))
           try await requireCurrent(isCurrent)
           digest.update(data: chunk)
           try await append(
@@ -173,16 +173,13 @@ public struct HostFileUpload: Sendable {
     }
   }
 
-  /// Files copied at once share the link to another Mac, which can be slow.
-  static let chunkTimeout: TimeInterval = 30
-
   private func append(
     _ chunk: Chunk, size: Int64, isCurrent: @MainActor @Sendable () -> Bool
   ) async throws {
     let end = chunk.offset + Int64(chunk.data.count)
     var reply: Receipt
     do {
-      reply = try await call("append", chunk, timeout: Self.chunkTimeout)
+      reply = try await call("append", chunk)
     } catch {
       guard Self.mayHaveLostReply(error) else { throw error }
       try await requireCurrent(isCurrent)
@@ -190,7 +187,7 @@ public struct HostFileUpload: Sendable {
       if reply.received == chunk.offset {
         try check(reply, id: chunk.id, size: size, state: "staging", received: chunk.offset)
         try await requireCurrent(isCurrent)
-        reply = try await call("append", chunk, timeout: Self.chunkTimeout)
+        reply = try await call("append", chunk)
       }
     }
     try check(reply, id: chunk.id, size: size, state: "staging", received: end)
@@ -254,12 +251,10 @@ public struct HostFileUpload: Sendable {
   }
 
   private func call<Request: Encodable & Sendable, Result: Decodable & Sendable>(
-    _ operation: String, _ payload: Request, timeout: TimeInterval = 5,
-    returning: Result.Type = Result.self
+    _ operation: String, _ payload: Request, returning: Result.Type = Result.self
   ) async throws -> Result {
     try await client.execute(
-      method: "files.upload.\(operation)", payload: payload, identity: identity,
-      timeout: timeout, returning: Result.self
+      method: "files.upload.\(operation)", payload: payload, identity: identity, returning: Result.self
     ).value
   }
 

@@ -36,11 +36,13 @@ public enum SSHFileCopyDestination: Sendable {
 
 /// Readers retain metadata and request at most one bounded chunk at a time.
 public struct SSHFileCopyReader: Sendable {
-  static let maximumChunkSize = 1 << 20
+  public static let maximumChunkSize = 1 << 20
   public let basename: String
   public let size: Int64
   public let isExecutable: Bool
   let chunkSize: Int
+  /// The most to copy at once, asked before each chunk because files copied together share a link.
+  public var share: @MainActor @Sendable () -> Int = { Self.maximumChunkSize }
   public let validate: @Sendable () async throws -> Void
   public let readChunk: @Sendable (Int64, Int) async throws -> Data
 
