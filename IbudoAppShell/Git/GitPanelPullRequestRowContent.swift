@@ -29,7 +29,7 @@ struct GitPanelPullRequestRowContent: View {
             .foregroundStyle(AppChromeStyle.tertiaryText)
             .fixedSize()
         }
-        branch.lineLimit(1)
+        branch
         Spacer(minLength: 0)
         if let author = row.summary.author {
           GitPanelCappedWidth(maximum: IbudoTheme.scaled(92)) {
@@ -53,10 +53,16 @@ struct GitPanelPullRequestRowContent: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private var branch: Text {
-    guard let base = row.baseTitle else { return Text(row.branchTitle) }
-    let target = Text("→ \(base)").foregroundStyle(AppChromeStyle.tertiaryText)
-    return Text("\(row.branchTitle) \(target)")
+  /// Two texts, so a long branch name cannot push the base off the row.
+  private var branch: some View {
+    HStack(spacing: 4) {
+      Text(row.branchTitle).lineLimit(1)
+      if let base = row.baseTitle {
+        Text("→ \(base)")
+          .foregroundStyle(AppChromeStyle.tertiaryText)
+          .lineLimit(1)
+      }
+    }
   }
 
   @ViewBuilder
