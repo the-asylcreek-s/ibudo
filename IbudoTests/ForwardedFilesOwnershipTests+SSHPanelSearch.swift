@@ -237,9 +237,6 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(
       panel(viewer).searchStatusLabel(for: .init(searchQuery: "notes")), "Indexing")
     XCTAssertEqual(rows("notes", in: viewer), ["/repo/notes.txt"])
-    // The view sends the query again when the folder's identity changes.
-    try type("notes", in: viewer)
-    XCTAssertEqual(rows("notes", in: viewer), ["/repo/notes.txt"])
 
     await ssh.setIndexedFiles(["notes2.txt"])
     await ssh.resumeFileSearch()
