@@ -437,8 +437,11 @@ extension GitHubWorkflowCoordinator {
     case .repository:
       return nil
     case .current:
-      guard accepted(repository.current, runtimeRequired: true) else { return nil }
-      return repository.current.value ?? nil
+      // Like a list row, a target that exists outlives a read that failed or still runs.
+      guard repository.current.source == .runtime,
+        let current = repository.current.value ?? nil, current.id == target.pullRequest?.id
+      else { return nil }
+      return current
     case .list(let selection):
       guard repository.selectedList == selection,
         let projection = repository.lists[selection]
