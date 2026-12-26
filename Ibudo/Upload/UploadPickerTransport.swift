@@ -246,7 +246,7 @@ final class UploadPickerTransport {
     } catch { return Dictionary(uniqueKeysWithValues: entries.map { ($0.path, normalize(error)) }) }
     var failures: [String: SSHFileUploadError] = [:]
     // Capture every selected revision before publishing any destination file.
-    for entry in entries {
+    for entry in entries where !entry.isDirectory {
       do {
         try Task.checkCancellation()
         let captured = try await captureSource(

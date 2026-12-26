@@ -104,7 +104,9 @@ public final class UploadPickerModel {
     // A retry reuses the batch's pinned session and destination, which a stale result shows is gone.
     guard !results.contains(where: { $0.error == .staleDestination || $0.error == .staleSession })
     else { return [] }
-    return results.filter { $0.canRetry && captureFailures[$0.source.path] == nil }
+    let unprepared = Set(
+      results.filter { captureFailures[$0.source.path] != nil }.map(\.attemptID))
+    return results.filter { $0.canRetry && !unprepared.contains($0.attemptID) }
   }
   public func label(_ endpoint: UploadPickerEndpoint) -> String {
     endpoints[endpoint]?.label ?? "Unavailable endpoint"
@@ -291,7 +293,7 @@ public final class UploadPickerModel {
       if capture {
         captureFailures = await prepare(
           frozenSource.endpoint, frozenTarget.endpoint, frozenDestination,
-          items.filter { $0.contents == nil }.map(\.entry))
+          items.map(\.entry))
       }
       for item in work { await copyItem(item, batch: batch) }
       running = false
@@ -315,7 +317,8 @@ public final class UploadPickerModel {
     let rows = results.filter {
       $0.attemptID == attempt.id || $0.error != nil && $0.source.path.hasPrefix(item.path + "/")
     }
-    let error = rows.lazy.compactMap(\.error).first
+    let errors = rows.compactMap(\.error)
+    let error = errors.first { $0 == .unconfirmed } ?? errors.first
     var result = rows.last?.result
     if item.isDirectory {
       result = nil
@@ -340,6 +343,7 @@ public final class UploadPickerModel {
       currentName = displayName(path, in: attempt)
       do {
         try checkRunning()
+        if ticked, let error = captureFailures[path] { throw error }
         guard let parent = ticked ? frozenDestination : folders[Self.parent(path)]
         else { throw SSHFileUploadError.notStarted }
         let folder: (path: String, created: Bool)

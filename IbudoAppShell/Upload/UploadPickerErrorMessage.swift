@@ -46,7 +46,7 @@ extension SSHFileUploadError {
     case .sameFile: "Source and destination refer to the same file. Choose another folder."
     case .destinationUnavailable: "The destination folder is unavailable. Select it again."
     case .folderExists: "A folder with this name already exists. Choose another name."
-    case .nameTaken: "A file or link already uses this name. Choose another name."
+    case .nameTaken: "A file or link already uses this name."
     case .permissionDenied:
       "Permission denied. Check the folder's write permission or choose another folder."
     case .writeFailed:

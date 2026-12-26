@@ -14,6 +14,7 @@ final class UploadPickerFolderCopyTests: XCTestCase {
   /// Folder paths that were asked for, in order.
   private var created: [String] = []
   private var createErrors: [String: SSHFileUploadError] = [:]
+  private var prepareErrors: [String: SSHFileUploadError] = [:]
   /// Source path and destination folder of each copied file.
   private var copies: [String] = []
   private var copyErrors: [String: SSHFileUploadError] = [:]
@@ -104,6 +105,30 @@ final class UploadPickerFolderCopyTests: XCTestCase {
       ["1 copied · 1 failed · 2 not copied", "2 copied"])
     XCTAssertEqual(
       observations.last { $0.phase == .outcome }?.result?.path, "/dest/docs")
+  }
+
+  func testNothingIsCreatedWhenTheDestinationCannotBePrepared() async throws {
+    prepareErrors = ["/source/docs": .destinationUnavailable]
+    let model = makeModel()
+
+    try await copy([folder("docs", folders: ["sub"], files: ["a"]), loose("z")], in: model)
+
+    XCTAssertEqual(created, [])
+    XCTAssertEqual(copies, ["/source/z > /dest"])
+    XCTAssertEqual(
+      model.results.map(\.error), [.destinationUnavailable, .notStarted, .notStarted, nil])
+    XCTAssertTrue(model.retryable.isEmpty)
+  }
+
+  func testAnUnconfirmedFileDecidesTheOutcomeOfItsFolder() async throws {
+    copyErrors = ["/source/docs/a": .writeFailed, "/source/docs/b": .unconfirmed]
+    let model = makeModel()
+
+    try await copy([folder("docs", files: ["a", "b", "c"])], in: model)
+
+    let outcome = observations.last { $0.phase == .outcome }
+    XCTAssertEqual(outcome?.error, .unconfirmed)
+    XCTAssertEqual(outcome?.folder?.summary, "2 failed · 1 not copied")
   }
 
   func testAnEmptyFolderStillHasAResult() async throws {
@@ -326,6 +351,7 @@ final class UploadPickerFolderCopyTests: XCTestCase {
         self.created.append(path)
         if let error = self.createErrors[path] { throw error }
       },
+      prepare: { _, _, _, _ in self.prepareErrors },
       transfer: { file, directory, _, _, progress, finalizing in
         self.onCopy(file)
         if let error = self.copyErrors[file.path] { throw error }
