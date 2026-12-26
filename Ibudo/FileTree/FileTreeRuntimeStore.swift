@@ -317,11 +317,15 @@ final class FileTreeRuntimeStore {
     guard
       let target = target(from: context, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
     else {
-      model.markUnavailable(
-        unavailableReason(from: context),
-        workspaceID: workspaceID,
-        workspaceTabID: workspaceTabID
-      )
+      if holdsContent(of: model, context: context) {
+        model.holdDisconnected()
+      } else {
+        model.markUnavailable(
+          unavailableReason(from: context),
+          workspaceID: workspaceID,
+          workspaceTabID: workspaceTabID
+        )
+      }
       return
     }
 
@@ -331,6 +335,17 @@ final class FileTreeRuntimeStore {
     let started = ContinuousClock.now
     await model.revalidateRootAndExpandedDirectories(rereadingRemoteUnavailable: true)
     LinkTiming.log("tree_retarget", since: started)
+  }
+
+  private func holdsContent(
+    of model: FileTreeRuntimeModel, context: ActionContextSnapshot
+  ) -> Bool {
+    guard case .loaded = model.state.directoryState, let shown = model.target,
+      let launch = shown.launchIdentity
+    else { return false }
+    return FocusedPaneFolder.holdsRemoteContent(
+      focused: context.selectedPane.flatMap { paneRecord($0.id) },
+      source: paneRecord(shown.sourcePaneContentID), launch: launch, root: shown.rootPath)
   }
 
   private func model(
@@ -379,6 +394,12 @@ final class FileTreeRuntimeStore {
   ) -> FileTreeActionResult {
     switch activePanelModel(context: context) {
     case .success(let model):
+      // Refused before the filter changes: an SSH root that cannot be read would lose its folders.
+      if let rootContext = model.state.rootContext, rootContext.isRemote,
+        case .failure(let result) = validatedCurrentRoot(rootContext, context: context)
+      {
+        return result
+      }
       guard mutate(model) else {
         return .unavailable(unavailableRuntimeState())
       }
