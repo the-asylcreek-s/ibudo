@@ -50,12 +50,13 @@ public struct ThemeSummary: Hashable, Sendable, Identifiable {
       source: source, swatch: Self.swatch(of: definition))
   }
 
-  /// Background, foreground, then ANSI colours 0...7 (the ones the definition has).
-  static func swatch(of definition: ThemeDefinition) -> [ThemeColor] {
+  /// Background, foreground, then ANSI colours 1...6 (the ones the definition has). Black and white
+  /// are left out: they mostly repeat the first two.
+  public static func swatch(of definition: ThemeDefinition) -> [ThemeColor] {
     [
       definition.terminal.background ?? definition.chrome.background,
       definition.terminal.foreground ?? definition.chrome.foreground,
-    ] + (0..<8).compactMap { definition.terminal.palette[$0] }
+    ] + (1...6).compactMap { definition.terminal.palette[$0] }
   }
 }
 

@@ -28,6 +28,13 @@ final class SettingsNavigationModel {
     return picker
   }
 
+  /// Settings is shown again. Its content was rebuilt when it closed, so the picker opened then, on
+  /// what may be an older theme. Its first open comes from the view.
+  func reopenThemePicker() {
+    guard let themePicker, themePicker.isLoaded else { return }
+    Task { await themePicker.open() }
+  }
+
   var canGoBack: Bool { historyIndex > 0 }
   var canGoForward: Bool { historyIndex + 1 < history.count }
   var title: String { search.isEmpty ? category : "Search Results" }

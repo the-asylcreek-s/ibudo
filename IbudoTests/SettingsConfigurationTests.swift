@@ -441,6 +441,40 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     XCTAssertEqual(window.minSize.height, initial)
   }
 
+  func testReopeningSettingsShowsTheScopeOfAThemeAppliedWhileItWasClosed() async throws {
+    let coordinator = AppThemeCoordinator.shared
+    // Without an earlier theme, leaves the default in use, which the picker shows the same way.
+    let original =
+      coordinator.resolution
+      ?? ThemeResolution(
+        theme: ThemeState.shared.theme, qualifiedID: "bundled:gruvbox-dark-hard",
+        origin: .bundledDefault, writesTerminalOverrides: ThemeState.shared.writesTerminalOverrides)
+    defer { coordinator.apply(original) }
+    func apply(_ id: String) {
+      coordinator.apply(
+        ThemeResolution(
+          theme: .gruvboxDark, qualifiedID: id, origin: .picked, writesTerminalOverrides: true))
+    }
+    func waitUntil(_ condition: () -> Bool) async throws {
+      for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(2)) }
+      XCTAssertTrue(condition())
+    }
+    let controller = SettingsWindowController(configuration: owner)
+    defer { controller.close() }
+    let picker = controller.model.themePicker(configuration: owner)
+    apply("bundled:Gruvbox Dark Hard")
+    controller.present()
+    try await waitUntil { picker.openCount == 1 }
+    XCTAssertEqual(picker.tab, .installed)
+
+    controller.close()
+    try await waitUntil { picker.openCount == 2 }
+    apply("ghostty:Dracula")
+    controller.present()
+
+    try await waitUntil { picker.tab == .ghostty }
+  }
+
   func testSettingsWindowOwnershipIsIndependentOfFirstResponder() {
     let controller = SettingsWindowController(configuration: owner)
     XCTAssertTrue(SettingsWindowController.owns(controller.window))

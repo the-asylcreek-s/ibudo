@@ -5,10 +5,10 @@ import Observation
 /// What the picker needs from the app, so tests can stand in for the coordinator and the config.
 struct ThemePickerServices {
   var list: () async -> ThemeListing
-  /// The picked theme's qualified id, or nil while the default chain is in use.
-  var activeID: () -> String?
-  /// The config's saved pick. It can differ from `activeID` until a reload resolves, or when the
-  /// pick failed to resolve.
+  /// The applied theme.
+  var current: () -> ThemeResolution?
+  /// The config's saved pick. It can differ from the applied theme until a reload resolves, or when
+  /// the pick failed to resolve.
   var pickedID: () -> String?
   /// Saves the pick; the reload applies it. False when the save did not go through.
   var save: (ThemePick) async throws -> Bool
@@ -44,12 +44,22 @@ final class ThemePickerModel {
     static let defaultID = "default"
   }
 
+  /// Installed Open VSX themes that came from one extension.
+  struct ExtensionGroup: Identifiable, Equatable {
+    let id: String
+    let rows: [Row]
+  }
+
   var tab = Tab.installed { didSet { if tab != oldValue { restartSearch() } } }
   var query = "" { didSet { if query != oldValue { restartSearch() } } }
+  /// Shows only dark or only light themes; nil shows both.
+  var appearance: ThemeDefinition.Appearance?
   private(set) var listing = ThemeListing()
   private(set) var isLoaded = false
-  private(set) var activeID: String?
+  private(set) var current: ThemeResolution?
   private(set) var error: String?
+  /// Counts finished `open()` calls, so the view can go to the current theme after each.
+  private(set) var openCount = 0
   private(set) var searchState = SearchState.idle
   /// Open VSX variant ids being installed, and installed row ids being updated.
   private(set) var fetching: Set<String> = []
@@ -60,10 +70,27 @@ final class ThemePickerModel {
   @ObservationIgnored private var searchTask: Task<Void, Never>?
   /// Bumped on every restart, so a search that finishes late can tell it was replaced.
   @ObservationIgnored private var searchGeneration = 0
+  /// The row to save once the running save ends.
+  @ObservationIgnored private var pickTarget: Row?
+  @ObservationIgnored private(set) var isPicking = false
+  /// The row or variant id clicked or stepped to last, so an install that finishes late can tell a
+  /// newer pick was made.
+  @ObservationIgnored private var latestPick: String?
 
   init(services: ThemePickerServices, debounce: Duration = .milliseconds(350)) {
     self.services = services
     self.debounce = debounce
+  }
+
+  /// The page was opened: starts unfiltered, on the scope that holds the current theme.
+  func open() async {
+    refreshActive()
+    query = ""
+    appearance = nil
+    let isGhostty = activeID?.hasPrefix(ThemeSourceID.ghostty.qualify("")) == true
+    tab = isGhostty ? .ghostty : .installed
+    await load()
+    openCount += 1
   }
 
   func load() async {
@@ -72,7 +99,9 @@ final class ThemePickerModel {
     refreshActive()
   }
 
-  func refreshActive() { activeID = services.activeID() }
+  func refreshActive() { current = services.current() }
+
+  var activeID: String? { current?.pickedID }
 
   var rows: [Row] {
     let rows: [Row] =
@@ -81,8 +110,72 @@ final class ThemePickerModel {
       case .ghostty: listing.ghostty.map { Self.row($0, pick: .ghostty($0.name)) }
       case .openVSX: []
       }
-    guard !query.isEmpty else { return rows }
-    return rows.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    return rows.filter {
+      matchesAppearance($0.appearance)
+        && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query))
+    }
+  }
+
+  /// How many rows a scope holds; nil until loaded, and for Open VSX.
+  func count(of tab: Tab) -> Int? {
+    guard isLoaded else { return nil }
+    return switch tab {
+    case .installed: installedRows.count
+    case .ghostty: listing.ghostty.count
+    case .openVSX: nil
+    }
+  }
+
+  /// Open VSX before anything is typed: the themes already installed from it.
+  var installedExtensions: [ExtensionGroup] {
+    let extensionIDs = Dictionary(
+      uniqueKeysWithValues: listing.installed.compactMap { theme in
+        openVSXExtensionID(of: theme).map { (theme.summary.id, $0) }
+      })
+    let rows = installedRows.filter {
+      extensionIDs[$0.id] != nil && matchesAppearance($0.appearance)
+    }
+    return Dictionary(grouping: rows) { extensionIDs[$0.id] ?? "" }
+      .sorted { $0.key < $1.key }
+      .map { ExtensionGroup(id: $0.key, rows: $0.value) }
+  }
+
+  /// Search results without the variants the appearance filter hides.
+  func filtered(_ extensions: [OpenVSXExtension]) -> [OpenVSXExtension] {
+    extensions.compactMap { item in
+      var item = item
+      item.variants.removeAll { !matchesAppearance($0.appearance) }
+      return item.variants.isEmpty ? nil : item
+    }
+  }
+
+  /// The applied theme, shown above the scopes whatever they list.
+  var currentRow: Row? {
+    guard let current else { return nil }
+    guard let id = current.pickedID else { return defaultRow }
+    return Row(
+      id: id, title: current.theme.name, subtitle: sourceName(of: id),
+      swatch: ThemeSummary.swatch(of: current.theme), appearance: current.theme.appearance,
+      pick: .qualified(id))
+  }
+
+  private func sourceName(of id: String) -> String {
+    switch ThemeSourceID(rawValue: String(id.prefix { $0 != ":" })) {
+    case .ghostty: "Ghostty"
+    case .bundled: "Built in"
+    default:
+      listing.installed.first { $0.summary.id == id }.flatMap(openVSXExtensionID) ?? "Installed"
+    }
+  }
+
+  private var defaultRow: Row {
+    // The applied theme follows macOS between light and dark; the listing's is from its last load.
+    let theme = current.flatMap { $0.pickedID == nil ? $0 : nil } ?? listing.defaultTheme
+    return Row(
+      id: Row.defaultID, title: "Default",
+      subtitle: theme.map(DefaultThemeResolver.summary(for:)),
+      swatch: theme.map { ThemeSummary.swatch(of: $0.theme) } ?? [],
+      appearance: theme?.theme.appearance, pick: .default)
   }
 
   /// Default, then the themes shipped in the app and the ones the user installed as one list by name.
@@ -94,8 +187,12 @@ final class ThemePickerModel {
           installed.summary, subtitle: installed.origin.map(Self.subtitle),
           pick: .qualified(installed.summary.id))
       }
-    return [Row(id: Row.defaultID, title: "Default", subtitle: listing.defaultSummary, pick: .default)]
+    return [defaultRow]
       + themes.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+  }
+
+  private func matchesAppearance(_ other: ThemeDefinition.Appearance?) -> Bool {
+    appearance == nil || appearance == other
   }
 
   func isActive(_ row: Row) -> Bool {
@@ -112,12 +209,53 @@ final class ThemePickerModel {
     }
   }
 
+  /// Moves the pick up or down the listed themes and returns the row to keep in sight. Search results
+  /// are left alone, because choosing one downloads it.
+  @discardableResult
+  func step(by offset: Int) -> Row? {
+    let rows: [Row] =
+      if tab != .openVSX {
+        self.rows
+      } else {
+        searchState == .idle ? installedExtensions.flatMap(\.rows) : []
+      }
+    guard !rows.isEmpty else { return nil }
+    let from = rows.firstIndex { isPicking ? $0.id == latestPick : isActive($0) }
+    let index = from.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0
+    if index != from { pick(rows[index]) }
+    return rows[index]
+  }
+
+  /// One save runs at a time. Picks made meanwhile only move the target, so the newest one wins and a
+  /// held arrow key skips the themes in between.
+  func pick(_ row: Row) {
+    latestPick = row.id
+    pickTarget = row
+    guard !isPicking else { return }
+    isPicking = true
+    Task {
+      while let target = pickTarget {
+        pickTarget = nil
+        await choose(target)
+        refreshActive()
+      }
+      isPicking = false
+    }
+  }
+
   /// Only themes installed from Open VSX can be deleted; built-in, Ghostty and hand-written ones
   /// cannot.
   func canDelete(_ row: Row) -> Bool {
-    listing.installed.contains {
-      $0.summary.id == row.id && $0.origin?.kind == ThemeSourceID.openVSX.rawValue
-    }
+    listing.installed.contains { $0.summary.id == row.id && isFromOpenVSX($0) }
+  }
+
+  private func isFromOpenVSX(_ theme: InstalledTheme) -> Bool {
+    theme.origin?.kind == ThemeSourceID.openVSX.rawValue
+  }
+
+  /// `namespace/name`, for a theme installed from Open VSX.
+  private func openVSXExtensionID(of theme: InstalledTheme) -> String? {
+    isFromOpenVSX(theme) ? theme.origin?.extensionID : nil
   }
 
   /// Deletes the theme's file and reloads the listing. A picked theme falls back to Default first,
@@ -144,9 +282,13 @@ final class ThemePickerModel {
   private func installedCopy(of variant: OpenVSXVariant) -> InstalledTheme? {
     let extensionID = "\(variant.namespace)/\(variant.extensionName)"
     return listing.installed.first {
-      $0.origin?.kind == ThemeSourceID.openVSX.rawValue && $0.origin?.extensionID == extensionID
-        && $0.origin?.label == variant.label
+      openVSXExtensionID(of: $0) == extensionID && $0.origin?.label == variant.label
     }
+  }
+
+  /// The colours of the variant's installed copy; nil while it is not installed.
+  func swatch(of variant: OpenVSXVariant) -> [ThemeColor]? {
+    installedCopy(of: variant)?.summary.swatch
   }
 
   /// A variant is active when its installed copy is the picked theme.
@@ -186,10 +328,11 @@ final class ThemePickerModel {
   }
 
   /// Picks the variant's installed copy, or installs the theme first, and reloads so it shows under
-  /// Installed. One install or update runs at a time, so the theme saved last is the one clicked
-  /// last.
+  /// Installed. Installs can overlap; only the theme clicked last is saved.
   func choose(_ variant: OpenVSXVariant) async {
-    guard fetching.isEmpty else { return }
+    latestPick = variant.id
+    pickTarget = nil
+    guard !fetching.contains(variant.id) else { return }
     variantErrors[variant.id] = nil
     if let installed = installedCopy(of: variant) {
       await save(.qualified(installed.summary.id), errorKey: variant.id)
@@ -204,9 +347,11 @@ final class ThemePickerModel {
       variantErrors[variant.id] = (error as? OpenVSXError)?.errorDescription ?? Self.applyFailure
       return
     }
-    await save(.qualified(ThemeSourceID.installed.qualify(id)), errorKey: variant.id)
-    // The file is installed even when the save failed, so it is listed either way.
+    // Listed first: the file is installed whether or not it ends up picked.
     await load()
+    if latestPick == variant.id {
+      await save(.qualified(ThemeSourceID.installed.qualify(id)), errorKey: variant.id)
+    }
   }
 
   private func save(_ pick: ThemePick, errorKey: String) async {
@@ -221,7 +366,7 @@ final class ThemePickerModel {
   /// Re-fetches an installed Open VSX theme from the latest version of its extension, then
   /// re-applies it if it is the picked theme. The config does not change.
   func update(_ row: Row) async {
-    guard canDelete(row), fetching.isEmpty,
+    guard canDelete(row), !isUpdating(row),
       let theme = listing.installed.first(where: { $0.summary.id == row.id })
     else { return }
     fetching.insert(row.id)
