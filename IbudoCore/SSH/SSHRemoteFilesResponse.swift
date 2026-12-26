@@ -28,7 +28,7 @@ extension SSHRemoteFilesResponse {
       let decoder = JSONDecoder()
       switch request.method {
       case .list:
-        let keys = Set(object.keys)
+        let keys = Set(object.keys).subtracting(["omitted"])
         guard keys == ["entries"] || keys == ["entries", "truncated", "total"],
           let entries = object["entries"] as? [[String: Any]],
           entries.count <= SSHRemoteFilesLimits.maximumEntries,
@@ -42,6 +42,7 @@ extension SSHRemoteFilesResponse {
           let entries: [SSHRemoteFileEntry]
           let truncated: Bool?
           let total: Int?
+          let omitted: [String]?
         }
         let listing = try decoder.decode(Listing.self, from: frame.payload)
         var names: Set<Data> = []
@@ -57,7 +58,7 @@ extension SSHRemoteFilesResponse {
           }
           return .truncatedList(listing.entries, total: total)
         }
-        return .list(listing.entries)
+        return .list(listing.entries, omitted: listing.omitted ?? [])
       case .resolve:
         guard Set(object.keys) == ["path", "kind"] else { throw SSHRemoteFilesError.protocolFailure }
         struct Resolved: Decodable {

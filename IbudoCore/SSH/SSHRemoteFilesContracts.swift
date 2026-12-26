@@ -183,7 +183,8 @@ public struct SSHRemoteFileRead: Codable, Sendable, Equatable {
 }
 
 public enum SSHRemoteFilesResponse: Sendable, Equatable {
-  case list([SSHRemoteFileEntry])
+  /// `omitted` names entries whose path no request could carry, such as Finder's `Icon\r`.
+  case list([SSHRemoteFileEntry], omitted: [String] = [])
   /// The folder holds more than `entries`; `total` counts the names the helper read.
   case truncatedList([SSHRemoteFileEntry], total: Int)
   case stat(SSHRemoteFileMetadata)

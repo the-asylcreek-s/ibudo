@@ -156,6 +156,7 @@ public actor ServerFilesService {
       let limited: Bool
       let token: String
       let pages: Int
+      let omitted: [String]?
     }
     let root = try FileTreePolicy.validateLocalAbsolutePath(rawRoot)
     let path = try FileTreePolicy.validateLocalAbsolutePath(rawPath)
@@ -185,6 +186,7 @@ public actor ServerFilesService {
         modificationDate: entry.modified.map { Date(timeIntervalSince1970: $0) })
     }
     var listing = FileTreePolicy.prepareListing(entries: entries, filters: filters)
+    listing.omitted = reply.omitted ?? []
     listing.isLimited = listing.isLimited || reply.limited
     if reply.limited {
       listing.totalEntryCount = max(listing.totalEntryCount, listing.rowLimit + 1)

@@ -16,11 +16,17 @@ public struct UploadPickerListing: Sendable {
   public let entries: [UploadPickerEntry]
   /// Names of the folder's symbolic links, which `entries` leaves out.
   public let links: [String]
+  /// Names that no copy can carry, such as Finder's custom icon file `Icon\r`.
+  public let omitted: [String]
   /// How many entries the folder holds when `entries` is cut short.
   public let limitedTotal: Int?
-  public init(_ entries: [UploadPickerEntry], links: [String] = [], limitedTotal: Int? = nil) {
+  public init(
+    _ entries: [UploadPickerEntry], links: [String] = [], omitted: [String] = [],
+    limitedTotal: Int? = nil
+  ) {
     self.entries = entries
     self.links = links
+    self.omitted = omitted
     self.limitedTotal = limitedTotal
   }
 }

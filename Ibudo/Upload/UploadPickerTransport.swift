@@ -212,9 +212,10 @@ final class UploadPickerTransport {
     -> UploadPickerListing
   {
     let entries: [SSHRemoteFileEntry]
+    var omitted: [String] = []
     var limitedTotal: Int?
     switch response {
-    case .list(let listed): entries = listed
+    case .list(let listed, let names): (entries, omitted) = (listed, names)
     case .truncatedList(let listed, let total): (entries, limitedTotal) = (listed, total)
     default: throw SSHFileUploadError.protocolFailure
     }
@@ -224,7 +225,8 @@ final class UploadPickerTransport {
         name: $0.name, isDirectory: $0.kind == .directory, size: $0.size)
     }
     return UploadPickerListing(
-      shown, links: entries.filter { $0.kind == .symlink }.map(\.name), limitedTotal: limitedTotal)
+      shown, links: entries.filter { $0.kind == .symlink }.map(\.name), omitted: omitted,
+      limitedTotal: limitedTotal)
   }
   func prepare(
     source: UploadPickerEndpoint, destination endpoint: UploadPickerEndpoint,
@@ -416,7 +418,12 @@ actor UploadPickerLocalFiles {
       includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey],
       options: [])
     var links: [String] = []
+    var omitted: [String] = []
     let entries: [UploadPickerEntry] = urls.compactMap { url in
+      guard SSHRemoteFilesRequest.isValidPath("/" + url.lastPathComponent) else {
+        omitted.append(url.lastPathComponent)
+        return nil
+      }
       guard
         let values = try? url.resourceValues(forKeys: [
           .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
@@ -445,7 +452,7 @@ actor UploadPickerLocalFiles {
       if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
       return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
     }
-    return UploadPickerListing(entries, links: links)
+    return UploadPickerListing(entries, links: links, omitted: omitted)
   }
   func validateCapturedSources(_ paths: [String]) throws {
     for path in paths {

@@ -319,6 +319,8 @@ type listing struct {
 	// at most maximumListScan.
 	Truncated bool `json:"truncated"`
 	Total     int  `json:"total"`
+	// Omitted names children whose path no request could carry, such as Finder's `Icon\r`.
+	Omitted []string `json:"omitted,omitempty"`
 }
 
 func list(root *os.Root, name, absolute string) (any, error) {
@@ -355,19 +357,21 @@ func list(root *os.Root, name, absolute string) (any, error) {
 		return a.Name() < b.Name()
 	})
 	entries := make([]listedEntry, 0, min(len(children), maximumListedEntries))
+	var omitted []string
 	budget := 0
 	for _, child := range children {
 		if len(entries) == maximumListedEntries {
 			truncated = true
 			break
 		}
-		if !validPath(path.Join(absolute, child.Name())) {
-			return nil, errInvalidPath
-		}
 		// Conservative JSON escape bound: each byte can expand up to 6 bytes (\u00XX).
 		if budget += len(child.Name())*6 + 96; budget > listedBudgetBytes {
 			truncated = true
 			break
+		}
+		if !validPath(path.Join(absolute, child.Name())) {
+			omitted = append(omitted, child.Name())
+			continue
 		}
 		info, err := child.Info()
 		if err != nil {
@@ -375,7 +379,7 @@ func list(root *os.Root, name, absolute string) (any, error) {
 		}
 		entries = append(entries, listedEntry{Entry{Name: child.Name(), Metadata: metadata(info)}, float64(info.ModTime().UnixNano()) / 1e9})
 	}
-	return listing{Entries: entries, Truncated: truncated, Total: total}, nil
+	return listing{Entries: entries, Truncated: truncated, Total: total, Omitted: omitted}, nil
 }
 
 func read(root *os.Root, name string, offset int64, count int, encoding, expectedRevision *string, reportExecutable bool) (any, error) {

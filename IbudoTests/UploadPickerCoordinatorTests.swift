@@ -73,9 +73,11 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
     try FileManager.default.createSymbolicLink(
       at: folder.appendingPathComponent("link"), withDestinationURL: locked)
+    try Data().write(to: folder.appendingPathComponent("Icon\r"))
     let files = UploadPickerLocalFiles()
     let listing = try await files.list(folder.path)
     XCTAssertEqual(listing.links, ["link"])
+    XCTAssertEqual(listing.omitted, ["Icon\r"])
     XCTAssertEqual(listing.entries.map(\.name), ["locked"])
     XCTAssertEqual(listing.entries.map(\.size), [6])
     do {

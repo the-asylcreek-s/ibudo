@@ -286,7 +286,7 @@ func TestHostFilesListingBounds(t *testing.T) {
 func TestHostFilesListHonoursTheHiddenAndNoiseFilters(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	for _, name := range []string{"a.txt", ".hidden"} {
+	for _, name := range []string{"a.txt", ".hidden", "Icon\r"} {
 		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -302,11 +302,15 @@ func TestHostFilesListHonoursTheHiddenAndNoiseFilters(t *testing.T) {
 		}
 		var listing struct {
 			Entries []any
+			Omitted []string
 			Pages   int
 		}
 		_ = json.Unmarshal(data, &listing)
 		if listing.Pages != 0 {
 			t.Fatalf("a small listing fits the reply: %s", data)
+		}
+		if len(listing.Omitted) != 1 || listing.Omitted[0] != "Icon\r" {
+			t.Fatalf("omitted: %q", listing.Omitted)
 		}
 		return len(listing.Entries)
 	}

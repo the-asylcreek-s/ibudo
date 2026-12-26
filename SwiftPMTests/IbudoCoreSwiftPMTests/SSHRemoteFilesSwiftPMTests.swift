@@ -109,6 +109,9 @@ struct SSHRemoteFilesSwiftPMTests {
       }
     }
     #expect(try decode(#"{"entries":[]}"#, request: request) == .list([]))
+    #expect(
+      try decode(#"{"entries":[],"omitted":["Icon\r"]}"#, request: request)
+        == .list([], omitted: ["Icon\r"]))
   }
 
   @Test
@@ -146,7 +149,7 @@ struct SSHRemoteFilesSwiftPMTests {
       ]
     ])
     guard
-      case .list(let entries) = try SSHRemoteFilesResponse.decode(
+      case .list(let entries, _) = try SSHRemoteFilesResponse.decode(
         frame: frame(payload), for: request)
     else {
       Issue.record("Expected listing")

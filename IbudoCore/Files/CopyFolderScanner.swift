@@ -6,8 +6,7 @@ public struct CopyFolderContents: Sendable {
   public let files: [UploadPickerEntry]
   public let bytes: Int64
   public let links: Int
-  /// Names of the files and folders left out by the filters, or because of a control character,
-  /// such as Finder's custom icon file `Icon\r`.
+  /// Names of the files and folders that the filters left out or no copy can carry.
   public let hidden: Set<String>
 }
 
@@ -58,10 +57,11 @@ public final class CopyFolderScanner {
         throw CopyFolderScanError.incomplete(path: path, total: total)
       }
       links += listing.links.filter { !filters.hides($0) }.count
+      for name in listing.omitted {
+        hidden.insert(name.components(separatedBy: .controlCharacters).joined())
+      }
       for entry in listing.entries where !excluded.contains(entry.path) {
-        if !SSHRemoteFilesRequest.isValidPath("/" + entry.name) {
-          hidden.insert(entry.name.components(separatedBy: .controlCharacters).joined())
-        } else if filters.hides(entry.name) {
+        if filters.hides(entry.name) {
           hidden.insert(entry.name)
         } else if entry.isDirectory {
           folders.append(entry.path)

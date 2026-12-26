@@ -33,7 +33,7 @@ func NewIndex(root string, options IndexOptions) (*Index, string) {
 func NoiseKey(noise []string) string { return remotefs.NoiseKey(noise) }
 
 func Read(payload []byte) ([]byte, string) { return remotefs.LocalRead(payload) }
-func List(root, path string, showHidden bool, noise []string) ([]Entry, bool, string) {
+func List(root, path string, showHidden bool, noise []string) ([]Entry, []string, bool, string) {
 	return remotefs.LocalList(root, path, showHidden, noise)
 }
 func Resolve(root, path string) (string, string, error) { return remotefs.LocalPath(root, path) }

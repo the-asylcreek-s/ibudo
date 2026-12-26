@@ -1421,7 +1421,9 @@ noise. Only the methods shown with it take it.
 
 `files.list {root, path, showHidden, noise}` lists one folder and replies
 `{entries[], limited, token, pages}`; further pages are read with `files.page`. Names starting with a
-dot are left out unless `showHidden`, and names in `noise` always are.
+dot are left out unless `showHidden`, and names in `noise` always are. `omitted[]`, present only when
+not empty, names entries whose path no request could carry because it holds a control character or is
+not UTF-8. The helper's `fs.list` reply has it too.
 
 #### `files.index.open`, `files.page` and `files.index.changes`
 

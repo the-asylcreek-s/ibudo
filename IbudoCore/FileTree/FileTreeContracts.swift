@@ -537,6 +537,8 @@ public struct FileTreeDirectoryListing: Sendable, Codable, Equatable {
   public var isLimited: Bool
   public var totalEntryCount: Int
   public var rowLimit: Int
+  /// Names that no path can carry, such as Finder's custom icon file `Icon\r`.
+  public var omitted: [String] = []
 
   public init(
     entries: [FileTreeEntry],
