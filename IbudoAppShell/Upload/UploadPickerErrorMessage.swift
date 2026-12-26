@@ -22,7 +22,7 @@ extension SSHRemoteFilesError {
       case .notDirectory, .isDirectory, .exists:
         "This path is not a usable folder. Choose a different folder."
       case .invalidPath:
-        "The folder path is invalid. Enter an absolute path and retry."
+        "This folder cannot be read. Check its path, and names inside it for control characters."
       case .fileChanged:
         "The folder changed while loading. Retry to load its current contents."
       case .tooBroad:
