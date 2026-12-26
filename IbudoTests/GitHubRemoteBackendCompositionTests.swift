@@ -7,7 +7,7 @@ import XCTest
 
 @MainActor
 final class GitHubRemoteBackendCompositionTests: XCTestCase {
-  func testMergeSheetLoadsUseOneServerLeaseAndGitHubContext() async throws {
+  func testMergeSheetLoadsShareOneGitHubContextAndLeaveTheRepositoryFree() async throws {
     let transport = GitOwnerFixture(
       identity: .init(serverID: "fixture", epoch: "epoch"), file: "file")
     await transport.requireConcurrentGitHubHTTP()
@@ -48,9 +48,7 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
       }), formID: "form", context: .init())
 
     let acquires = await transport.leaseAcquires
-    XCTAssertEqual(acquires, 1)
-    let releases = await transport.leaseReleases
-    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(acquires, 0)
     let requests = await transport.githubRequests
     XCTAssertEqual(requests.filter { $0 == "github.begin" }.count, 1)
     XCTAssertEqual(requests.filter { $0 == "github.http" }.count, 2)

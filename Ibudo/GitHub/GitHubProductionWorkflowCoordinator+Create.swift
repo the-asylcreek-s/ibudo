@@ -41,7 +41,8 @@ extension GitHubProductionWorkflowCoordinator {
             else { throw GitHubServiceError.cancelled }
             return try await GitHubEnvironmentScope.withRepository(
               authority.binding.localRepositoryID,
-              backend: await self.backendProvider(authority.binding.localRepositoryID)
+              backend: await self.backendProvider(authority.binding.localRepositoryID),
+              leasePurpose: .read
             ) {
               try await GitHubCreateMetadataService(executor: self.executor)
                 .search(repository: metadata.repositoryID, field: field, query: query)
@@ -89,7 +90,7 @@ extension GitHubProductionWorkflowCoordinator {
     }
     let repositoryID = authority.binding.localRepositoryID
     let loaded = await GitHubEnvironmentScope.withRepository(
-      repositoryID, backend: await backendProvider(repositoryID)
+      repositoryID, backend: await backendProvider(repositoryID), leasePurpose: .read
     ) {
       await loadCreatePresentation(authority, metadata: metadata, branchValue: branchValue)
     }
@@ -350,7 +351,10 @@ extension GitHubProductionWorkflowCoordinator {
     form: GitHubCreatePullRequestFormValue
   ) async -> GitHubCreatePullRequestFormValidation {
     if !GitHubEnvironmentScope.contains(authority.binding.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(authority.binding.localRepositoryID, backend: await self.backendProvider(authority.binding.localRepositoryID)) {
+      return await GitHubEnvironmentScope.withRepository(
+        authority.binding.localRepositoryID,
+        backend: await self.backendProvider(authority.binding.localRepositoryID), leasePurpose: .read
+      ) {
         await self.createValidation(formID: formID, targetID: targetID, authority: authority, form: form)
       }
     }

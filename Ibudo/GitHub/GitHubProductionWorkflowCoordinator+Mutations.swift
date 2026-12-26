@@ -206,10 +206,9 @@ extension GitHubProductionWorkflowCoordinator {
     formID: String, context: ActionContextSnapshot, isRefresh: Bool = false
   ) async {
     let repositoryID = invocation.authority.binding.localRepositoryID
-    // The loads share one scope and one checkout lease. Merge is enabled only after
-    // the scope ends, because the owner refuses a merge while another lease is held.
+    // The loads share one scope and only read, so an open sheet leaves the checkout free.
     let loaded = await GitHubEnvironmentScope.withRepository(
-      repositoryID, backend: await backendProvider(repositoryID)
+      repositoryID, backend: await backendProvider(repositoryID), leasePurpose: .read
     ) {
       await loadMergePresentation(
         invocation, formID: formID, context: context, reportsFailure: !isRefresh)
