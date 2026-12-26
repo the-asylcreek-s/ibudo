@@ -39,9 +39,13 @@ extension TerminalRuntimeRegistry {
     let reader = copyReader(source)
     switch destination {
     case .local(let folder):
-      guard case .remote = source else { throw SSHFileUploadError.invalidDestination }
+      var original: SSHLocalUploadFile?
+      if case .local(let file) = source {
+        if collisionPolicy == .replace, file.isInside(folder) { throw SSHFileUploadError.sameFile }
+        original = file
+      }
       return try await SSHFileDownloadTransfer.copy(
-        reader, to: folder, collisionPolicy: collisionPolicy,
+        reader, to: folder, collisionPolicy: collisionPolicy, attributesOf: original,
         progress: progress, finalizing: finalizing)
     case .remote(let path, let session):
       let validate: @Sendable () async throws -> Void = { [weak self] in

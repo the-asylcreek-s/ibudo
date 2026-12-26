@@ -66,13 +66,12 @@ final class CopyPickerEndpointTests: XCTestCase {
     }
   }
 
-  func testLocalToLocalIsDisabledAndDestinationChangeKeepsSourceSelection() async {
+  func testLocalToLocalIsAllowedAndDestinationChangeKeepsSourceSelection() async {
     let model = makeModel()
     model.target.folder = "/local"
     model.target.children["/local"] = []
     model.toggle(file)
-    XCTAssertNotNil(model.pairDisabledReason)
-    XCTAssertFalse(model.canUpload)
+    XCTAssertTrue(model.canUpload)
     model.chooseDestination(first)
     await settle()
     XCTAssertEqual(model.ticks.selection.ticked.keys.sorted(), [file.path])

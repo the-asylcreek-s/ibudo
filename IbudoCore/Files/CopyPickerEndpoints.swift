@@ -124,13 +124,7 @@ public struct CopyPickerEndpoints: Sendable {
   }
 
   public func disabledReason(source: CopyPickerEndpoint, destination: CopyPickerEndpoint) -> String? {
-    if source == .local && destination == .local {
-      return "Choose a source or destination outside This Mac."
-    }
-    if let reason = disabledReason(for: source, asSource: true)
-      ?? disabledReason(for: destination, asSource: false)
-    { return reason }
-    return nil
+    disabledReason(for: source, asSource: true) ?? disabledReason(for: destination, asSource: false)
   }
 
   public func disabledReason(for endpoint: CopyPickerEndpoint, asSource: Bool) -> String? {

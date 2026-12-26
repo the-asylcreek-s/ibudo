@@ -27,6 +27,12 @@ public struct SSHLocalUploadFile: Sendable, Equatable {
       changedSeconds: value.st_ctimespec.tv_sec, changedNanoseconds: value.st_ctimespec.tv_nsec)
   }
 
+  func isInside(_ folder: SSHLocalCopyFolder) -> Bool {
+    var value = stat()
+    return fstatat(folder.descriptor, basename, &value, AT_SYMLINK_NOFOLLOW) == 0
+      && value.st_dev == device && value.st_ino == inode
+  }
+
   public func validateIdentity() throws {
     close(try openValidated())
   }

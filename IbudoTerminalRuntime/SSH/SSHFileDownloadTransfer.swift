@@ -7,6 +7,7 @@ public enum SSHFileDownloadTransfer {
     _ source: SSHFileCopyReader, to folder: SSHLocalCopyFolder,
     name: String? = nil,
     collisionPolicy: SSHFileUploadCollisionPolicy = .keepBoth,
+    attributesOf original: SSHLocalUploadFile? = nil,
     idleTimeout: Duration = .seconds(30),
     progress: @escaping @Sendable (Int64) async -> Void = { _ in },
     finalizing: @escaping @Sendable () async -> Void = {}
@@ -40,7 +41,8 @@ public enum SSHFileDownloadTransfer {
           await finalizing()
           try await source.validate()
           try Task.checkCancellation()
-          return try writer.publish(name: destinationName, policy: collisionPolicy)
+          return try writer.publish(
+            name: destinationName, policy: collisionPolicy, attributesOf: original)
         }
         group.addTask {
           while true {

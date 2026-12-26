@@ -117,13 +117,16 @@ final class SSHLocalCopyWriter {
     else { throw SSHFileUploadError.writeFailed }
   }
 
-  func publish(name: String, policy: SSHFileUploadCollisionPolicy) throws -> SSHFileUploadResult {
+  /// `original` is the source of a copy within this Mac.
+  func publish(
+    name: String, policy: SSHFileUploadCollisionPolicy, attributesOf original: SSHLocalUploadFile? = nil
+  ) throws -> SSHFileUploadResult {
     try folder.validate()
     try Task.checkCancellation()
     guard ownsPartial(), SSHFileUploadTransfer.validBasename(name) else {
       throw SSHFileUploadError.invalidDestination
     }
-    try applyQuarantine()
+    if let original { try copyAttributes(of: original) } else { try applyQuarantine() }
     if policy == .replace {
       var value = stat()
       let status = fstatat(folder.descriptor, name, &value, AT_SYMLINK_NOFOLLOW)
@@ -145,6 +148,15 @@ final class SSHLocalCopyWriter {
       if policy == .skip { return result(name: name, outcome: .skipped) }
     }
     throw SSHFileUploadError.remote("collision_limit")
+  }
+
+  /// Without them, copying a downloaded file would also remove its quarantine.
+  private func copyAttributes(of original: SSHLocalUploadFile) throws {
+    let source = try original.openValidated()
+    defer { close(source) }
+    guard fcopyfile(source, descriptor, nil, copyfile_flags_t(COPYFILE_XATTR)) == 0 else {
+      throw SSHFileUploadError.writeFailed
+    }
   }
 
   private func applyQuarantine() throws {
