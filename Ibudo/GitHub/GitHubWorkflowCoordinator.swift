@@ -30,6 +30,8 @@ final class GitHubWorkflowCoordinator {
   var ownerUnfinished: [GitRepositoryID: [ServerGitHubMutationStatus]] = [:]
   var ownerOperationWatches: [GitRepositoryID: Task<Void, Never>] = [:]
   var configReads: [GitRepositoryID: Task<Void, Never>] = [:]
+  /// A repository that was looked up before the last of these can be the one that was left.
+  var configWrites: [GitRepositoryID: Int] = [:]
   static var configSettleDelayForTesting: Duration?
   let activityRecorder: GitHubWorkflowActivityRecorder
   private let browserHandoff: @MainActor () -> GitHubBrowserHandoff

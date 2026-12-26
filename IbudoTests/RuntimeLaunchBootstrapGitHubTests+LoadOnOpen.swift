@@ -373,6 +373,47 @@ extension RuntimeLaunchBootstrapGitHubTests {
     try await fixture.waitForRows(of: fork)
   }
 
+  func testARepositoryLookedUpBeforeAConfigWriteIsNotFollowed() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
+    _ = await fixture.open()
+    try await fixture.waitForDefaultBranch("main")
+    let coordinator = fixture.coordinator
+    let checkout = fixture.localRepositoryID
+    await fixture.resolveProbe.moving(
+      to: try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository"))
+    await fixture.resolveProbe.duringRead {
+      GitHubWorkflowCoordinator.configSettleDelayForTesting = .seconds(60)
+      coordinator.gitConfigChanged(in: checkout)
+    }
+
+    coordinator.gitConfigChanged(in: checkout)
+    await coordinator.configReads[checkout]?.value
+
+    let binding = await fixture.store.model(for: checkout)?.binding
+    XCTAssertEqual(binding?.repositoryID, fixture.repositoryID)
+    coordinator.configReads[checkout]?.cancel()
+  }
+
+  /// Nothing else looks it up while the checkout has no repository yet.
+  func testAFirstLookupIsRepeatedWhenTheConfigIsWrittenMeanwhile() async throws {
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: false, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
+    let coordinator = fixture.coordinator
+    let checkout = fixture.localRepositoryID
+    await fixture.resolveProbe.duringRead {
+      if coordinator.configWrites[checkout] == nil { coordinator.gitConfigChanged(in: checkout) }
+    }
+
+    _ = await fixture.open()
+
+    let lookups = await fixture.resolveProbe.readCount()
+    XCTAssertEqual(lookups, 2)
+    coordinator.configReads[checkout]?.cancel()
+  }
+
   func testARemoteThatStartsToNameARepositoryIsReadWithoutRefresh() async throws {
     GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
     defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }

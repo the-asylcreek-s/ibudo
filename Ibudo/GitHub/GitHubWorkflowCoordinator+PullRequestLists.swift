@@ -248,6 +248,7 @@ extension GitHubWorkflowCoordinator {
   /// The config names the remotes, so the checkout can belong to another repository now.
   func gitConfigChanged(in checkout: GitRepositoryID) {
     guard !isTerminating else { return }
+    configWrites[checkout, default: 0] += 1
     configReads[checkout]?.cancel()
     configReads[checkout] = Task { @MainActor [weak self] in
       // A rebase in another worktree reports changes in bursts.
@@ -264,6 +265,7 @@ extension GitHubWorkflowCoordinator {
   /// Reads which repository the checkout belongs to and follows it to another one. A failure
   /// leaves what is shown alone.
   private func readRepository(of checkout: GitRepositoryID) async {
+    let writes = configWrites[checkout]
     let held = await repositoryStore.model(for: checkout)?.binding
     guard
       let generation = held?.contextGeneration
@@ -277,8 +279,9 @@ extension GitHubWorkflowCoordinator {
     else { return }
     let model = await repositoryStore.model(for: checkout)
     let isAnother = current != held
-    // A read that started meanwhile brings the same details.
-    guard model?.binding == held, isAnother || model?.metadata.refreshState != .pending
+    // A read that started meanwhile brings the same details, and a later write its own read.
+    guard model?.binding == held, isAnother || model?.metadata.refreshState != .pending,
+      writes == configWrites[checkout]
     else { return }
     await repositoryStore.bind(current)
     try? await acceptResolved(repository, binding: current)
@@ -396,11 +399,15 @@ extension GitHubWorkflowCoordinator {
     {
       return (target, binding)
     }
-    let repository: GitHubResolvedRepository
+    var repository: GitHubResolvedRepository
+    var writes: Int?
     do {
-      repository = try await trackedRead {
-        try await self.resolveRepository(target.localRepositoryID.root)
-      }
+      repeat {
+        writes = configWrites[target.localRepositoryID]
+        repository = try await trackedRead {
+          try await self.resolveRepository(target.localRepositoryID.root)
+        }
+      } while writes != configWrites[target.localRepositoryID]
     } catch {
       let failure = Self.failureClass(error)
       let isOnScreen = await repositoryStore.model(for: target.localRepositoryID) != nil
