@@ -79,18 +79,16 @@ public struct GitSidebarDiffProvider: Sendable {
     statistics: { _ in throw CancellationError() }, file: { _, _, _ in throw CancellationError() })
 }
 
-// Loaded pixels belong to a directory; pane generations still own requests and actions.
+// Loaded pixels belong to a repository; pane generations still own requests and actions.
 struct GitSidebarDiffPresentationIdentity: Hashable {
   let workspaceID: WorkspaceID
   let workspaceTabID: WorkspaceTabID
   let repositoryID: GitRepositoryID
-  let cwd: String
 
   init(_ context: GitFocusedRepoContext) {
     workspaceID = context.workspaceID
     workspaceTabID = context.workspaceTabID
     repositoryID = context.repositoryID
-    cwd = context.localCWD
   }
 }
 
