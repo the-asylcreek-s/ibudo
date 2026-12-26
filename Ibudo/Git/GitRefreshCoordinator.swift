@@ -419,6 +419,7 @@ final class GitRefreshCoordinator {
     switch subscription.startOutcome {
     case .failed(let diagnosticCode):
       subscription.stop()
+      repositories[repositoryID]?.missedConfigWrites = true
       if fallsBackToPoll(repositoryID, unsupported: diagnosticCode == gitWatchUnsupportedCode) {
         clearInstalling(repositoryID, generation: generation)
         await installWatchIfNeeded(repositoryID, reconcileEpoch: reconcileEpoch)

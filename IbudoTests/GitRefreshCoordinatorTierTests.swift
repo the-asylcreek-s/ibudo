@@ -239,6 +239,9 @@ final class GitRefreshCoordinatorTierTests: XCTestCase {
     try await waitForReports(4)
     harness.watches[3].emit(.signal(.rootChanged))
     try await waitForReports(5)
+    harness.failedStarts = 1
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: true)])
+    try await waitForReports(6)
     await coordinator.stop()
   }
 
