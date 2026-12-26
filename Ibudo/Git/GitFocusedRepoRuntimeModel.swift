@@ -634,6 +634,14 @@ final class GitFocusedRepoRuntimeModel {
         result.error?.focusedRepoUnavailableReason
         ?? result.availability.reason?.focusedRepoUnavailableReason
         ?? .repoUnavailable
+      // An SSH session can end before the pane stops reporting its folder.
+      if reason == .remoteGitUnavailable, let shown = state.resolvedContext,
+        shown.sourcePaneContentID == target.sourcePaneContentID,
+        shown.repositoryID.endpoint == target.endpoint, shown.localCWD == target.localCWD
+      {
+        holdDisconnected()
+        return false
+      }
       currentRequestID = nil
       isRetargeting = false
       state = .unavailable(

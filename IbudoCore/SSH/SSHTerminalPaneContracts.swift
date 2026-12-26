@@ -139,12 +139,11 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     return connection.map { $0.state.isDown && !$0.exitedCleanly } ?? true
   }
 
-  /// The connection is down or coming back, so what was read through it stays on screen. A failed
-  /// helper is left out to keep its retry reachable. The row's connection state is not compared: it
-  /// can lag the drop that cleared the reported folder.
+  /// The connection is down or coming back, so what was read through it stays on screen. The row's
+  /// connection state is not compared: it can lag the drop that cleared the reported folder, and in
+  /// an outage the helper gives up before ssh does.
   public var holdsRemoteContent: Bool {
     serverResource != nil && connection?.exitedCleanly == false && trustedReportedRemoteCWD == nil
-      && remoteCapabilityState != .unavailable && remoteCapabilityState != .degraded
   }
 
   public var effectiveRemoteCWD: RemoteLocation? {

@@ -284,7 +284,7 @@ final class GitFocusedSourceTests: XCTestCase {
   private func hostedRecord(
     _ id: PaneContentID = "ssh", launch: SSHPaneLaunchIdentity? = nil,
     state: ServerSSHConnectionSnapshot.State = .connected, exitCode: Int? = nil,
-    reportsCWD: Bool = true
+    reportsCWD: Bool = true, helper: SSHRemoteCapabilityState = .notStarted
   ) -> PaneContentRecord {
     PaneContentRecord(
       id: id, displayIndex: 2, kind: .sshTerminal,
@@ -292,6 +292,7 @@ final class GitFocusedSourceTests: XCTestCase {
         launchIdentity: launch ?? self.launch,
         reportedRemoteCWD: reportsCWD
           ? RemoteLocation(authority: "book", path: "/home/me", trust: .reported) : nil,
+        remoteCapabilityState: helper,
         serverResource: ServerSSHConnectionResource(
           owner: ServerIdentity(serverID: "server", epoch: "run"),
           connectionID: UUID().uuidString, generation: UUID().uuidString, terminalID: "ssh-1",
@@ -412,6 +413,26 @@ final class GitFocusedSourceTests: XCTestCase {
     guard case .unavailable = model.state else {
       return XCTFail("\(model.state)", file: file, line: line)
     }
+  }
+
+  /// In an outage the helper's session goes first, while the pane still reports its folder, and the
+  /// helper stops retrying before ssh itself ends.
+  func testAnOutageKeepsTheRepositoryFromTheLostSessionToTheGivenUpHelper() async throws {
+    let transport = ExecutionDiscoveryTransport()
+    let host = SSHHost(record: hostedRecord(), others: [])
+    let (store, model) = try await shown(host, transport: transport)
+    let content = try XCTUnwrap(model.state.resolvedContext)
+
+    await transport.fail(with: .staleContext)
+    model.invalidateBranchActionContextEpoch()
+    _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    XCTAssertEqual(model.state.resolvedContext?.repoRoot, content.repoRoot, "\(model.state)")
+    XCTAssertTrue(model.isRetargeting)
+
+    drop(host)
+    host.record = hostedRecord(reportsCWD: false, helper: .unavailable)
+    _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    XCTAssertEqual(model.state.resolvedContext?.snapshot, content.snapshot, "\(model.state)")
   }
 
   func testCleanSSHExitClearsTheRepository() async throws {

@@ -84,7 +84,10 @@ public struct FileTreePanelModel: Equatable, Sendable {
   }
 
   public var remoteRecoveryRequest: ActionRequest? {
-    guard state.directoryState == .unavailable(.remoteUnavailable), remoteHelperRetryAvailable
+    let keptListingFailure = state.rootContext.flatMap { state.refreshFailures[$0.rootPath] }
+    guard remoteHelperRetryAvailable,
+      state.directoryState == .unavailable(.remoteUnavailable)
+        || keptListingFailure == .unavailable(.remoteUnavailable)
     else {
       return nil
     }
