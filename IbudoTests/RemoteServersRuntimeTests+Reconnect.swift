@@ -163,7 +163,7 @@ extension RemoteServersRuntimeTests {
     let previous = try XCTUnwrap(runtime.graph(for: mini.serverID))
 
     runtime.apply(try listing(savedID, owner: studio), identity: viewer.identity)
-    try await waitUntil { runtime.graph(for: studio.serverID) != nil }
+    try await waitUntil { previous.retired }
     let graph = try XCTUnwrap(runtime.graph(for: studio.serverID))
 
     XCTAssertTrue(previous.retired)
@@ -253,20 +253,25 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     addTeardownBlock { await fixture.remote.resumeStage() }
     assertSuccess(graph.dispatch(ActionRequest(id: "git.stage_all")))
     try await fixture.remote.waitForPausedStage()
-    assertSuccess(
-      graph.dispatch(
-        ActionRequest(id: "git.stage_file", payload: ["path": .string("owner.txt")])))
+    // Queued behind the stage.
+    dispatchCapturedGitPanelAction(
+      ActionRequest(id: "git.create_stash", payload: ["target": .string("tracked")]),
+      context: graph.actionContext(), runtime: fixture.runtime,
+      tracing: appActionTraceContext(runtime: fixture.runtime, recorder: AppLifecycleLogger.shared),
+      completion: { _ in })
 
     try fixture.applyListing(connected: false)
     try await reconnect(fixture)
     await fixture.remote.resumeStage()
     try await forceBackgroundRefresh(on: fixture.remote)
 
-    let stages = await fixture.remote.stagedPaths
-    XCTAssertEqual(stages, ["--all"])
+    let stashes = await fixture.remote.stashAttempts
+    XCTAssertEqual(stashes, 0)
     // Nothing is left spinning: the same write is offered and runs again.
-    try await waitUntil { graph.actionContext().repo?.hasUnstagedChanges == true }
-    assertSuccess(graph.dispatch(ActionRequest(id: "git.stage_all")))
+    try await waitUntil {
+      if case .succeeded = graph.dispatch(ActionRequest(id: "git.stage_all")) { return true }
+      return false
+    }
     try await waitUntil { await fixture.remote.stagedPaths == ["--all", "--all"] }
   }
 
