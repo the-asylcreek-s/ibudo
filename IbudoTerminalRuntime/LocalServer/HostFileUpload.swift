@@ -19,11 +19,14 @@ public struct HostFileUpload: Sendable {
   /// The server advertises `files.mkdir`.
   public let supportsFolders: Bool
 
-  public init(client: ServerServiceClient, identity: ServerIdentity, terminalID: String) {
+  public init(
+    client: ServerServiceClient, identity: ServerIdentity, terminalID: String,
+    supportsFolders: Bool = false
+  ) {
     self.client = client
     self.identity = identity
     self.terminalID = terminalID
-    supportsFolders = false
+    self.supportsFolders = supportsFolders
   }
 
   public init(
