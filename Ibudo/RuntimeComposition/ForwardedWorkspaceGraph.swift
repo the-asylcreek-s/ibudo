@@ -32,6 +32,12 @@ final class ForwardedWorkspaceGraph {
   private(set) var git: ForwardedGitRuntime?
 
   let id = UUID()
+  /// Moves on when the server is lost. `id` outlives a reconnect, so work that must not cross one
+  /// compares this instead.
+  private(set) lazy var connectionID = id
+  var openConfirmations: Set<String> = []
+  /// Prompts asked before the server was lost; confirming one later does nothing.
+  var expiredConfirmations: Set<String> = []
   let serverID: String
   /// The server's name as the Servers list showed it when this graph connected.
   nonisolated let serverName: String
@@ -324,7 +330,8 @@ final class ForwardedWorkspaceGraph {
         if let report = Self.pasteFailureForTesting { return report(message) }
         guard !LocalTerminalServer.isRunningUnderXCTest else { return }
         Task { await ImagePasteNotificationService.shared.notifyPasteFailure(message: message) }
-      })
+      },
+      connection: { [weak self] in self?.connectionID })
 
     bindTerminalLinkOpening()
     TerminalRuntimeBootstrap.bindProcessExit(registry: terminalRuntimeRegistry, bootstrap: terminalBootstrap)
@@ -441,13 +448,7 @@ final class ForwardedWorkspaceGraph {
       if isDisplayed {
         guard !oldValue else { return }
         focusSelectedPane(realizeFocus: false)
-        if let git {
-          git.resume()
-        } else if servicesAvailable && Self.supportsGit(handshake) {
-          git = ForwardedGitRuntime(graph: self, trace: trace)
-          git?.scheduleReconcile()
-        }
-        files.resume()
+        resumeGitAndFiles()
       } else {
         files.pause()
         git?.pause()
@@ -459,6 +460,16 @@ final class ForwardedWorkspaceGraph {
           false)
       }
     }
+  }
+
+  private func resumeGitAndFiles() {
+    if let git {
+      git.resume()
+    } else if servicesAvailable && Self.supportsGit(handshake) {
+      git = ForwardedGitRuntime(graph: self, trace: trace)
+      git?.scheduleReconcile()
+    }
+    files.resume()
   }
 
   private static func supportsGit(_ handshake: ServerHandshake) -> Bool {
@@ -655,15 +666,36 @@ final class ForwardedWorkspaceGraph {
     guard !suspended else { return }
     sessionWriter.viewState?.flush()
     suspended = true
+    connectionID = UUID()
+    expiredConfirmations.formUnion(openConfirmations)
+    openConfirmations = []
     observeComposerSelection()
     terminalMetadata.stopObservingNotifications()
     terminalMetadata.releasePaneStatus()
     tools.reconcile()
-    invalidateGit()
+    git?.disconnect()
     refreshManagedSSHViewers()
     panels.setActive(false)
-    files.invalidate()
+    files.pause()
     sessionWriter.suspendForwardedObservation()
+  }
+
+  /// Takes up a suspended graph again, once its endpoint reaches the same server run.
+  func resume(_ layout: ServerSessionService.ReadResult) throws {
+    guard suspended, !retired else { return }
+    try sessionWriter.resumeForwardedObservation(
+      layout, coordinator: sessionPersistenceCoordinator, install: installRows)
+    suspended = false
+    refreshProjection()
+    observeTerminalNotifications(replacing: nil)
+    panels.setActive(isDisplayed)
+    tools.reconcile()
+    refreshManagedSSHViewers()
+    terminalRuntimeRegistry.reconnectForwardedTerminals()
+    guard isDisplayed else { return }
+    resumeGitAndFiles()
+    // The offline screen took the panes out of the window, and the keyboard with them.
+    focusSelectedPane()
   }
 
   func finishSavingForAppTermination() async {

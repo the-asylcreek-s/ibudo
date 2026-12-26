@@ -201,9 +201,12 @@ extension IbudoRuntime {
 
 extension ForwardedWorkspaceGraph {
   var managedSSHCopyInventory: ManagedSSHCopyInventory {
+    let connection = connectionID
     var inventory = ManagedSSHCopyInventory(
       service: managedSSHService, workspaceStore: workspaceStore, owner: handshake.cursor.identity,
-      isCurrent: { [weak self] in self?.servicesAvailable == true })
+      isCurrent: { [weak self] in
+        self?.servicesAvailable == true && self?.connectionID == connection
+      })
     if isDisplayed, servicesAvailable {
       inventory.reconnect = { [weak self] in await self?.terminalBootstrap.reconnectSSHPane($0) ?? false }
       inventory.canReconnect = { [weak self] in self?.terminalBootstrap.canReconnectSSHPane($0) ?? false }

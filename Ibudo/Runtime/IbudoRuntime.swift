@@ -121,7 +121,7 @@ final class IbudoRuntime {
   var workspaceServicesIdentity: AnyHashable {
     switch workspaceServices {
     case .local: AnyHashable(localGraphID)
-    case .forwarded(let graph): AnyHashable(graph.id)
+    case .forwarded(let graph): AnyHashable(graph.connectionID)
     case .unavailable(let serverID): AnyHashable(serverID)
     }
   }

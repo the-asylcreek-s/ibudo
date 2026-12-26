@@ -105,7 +105,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     try await remote.waitForWatch()
     try fixture.applyListing(connected: false)
     XCTAssertNil(localRuntime.workspaceGitStore)
-    XCTAssertNil(graph.git)
+    XCTAssertNotNil(graph.git)
     XCTAssertEqual(
       dispatcher.dispatch(ActionRequest(id: "git.stage_all"), context: graph.actionContext()),
       .unavailable(ForwardedWorkspaceGraph.offlineAction))
