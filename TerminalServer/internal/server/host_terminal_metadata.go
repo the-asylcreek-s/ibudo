@@ -42,12 +42,12 @@ func (s *server) publishTerminalMetadata(t *terminal) {
 	t.publishMu.Lock()
 	defer t.publishMu.Unlock()
 	t.mu.Lock()
-	report := t.metadata
+	report, titleReported := t.metadata, t.titleReported
 	t.mu.Unlock()
-	s.recordTerminalMetadata(t, report)
+	s.recordTerminalMetadata(t, report, titleReported)
 }
 
-func (s *server) recordTerminalMetadata(t *terminal, report terminalMetadata) {
+func (s *server) recordTerminalMetadata(t *terminal, report terminalMetadata, titleReported bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.terminals[t.id] != t {
@@ -69,7 +69,7 @@ func (s *server) recordTerminalMetadata(t *terminal, report terminalMetadata) {
 		}
 		report.Title = acceptedProgramTitle(report.Title, "")
 	}
-	if report.Title != "" {
+	if titleReported {
 		previous.Title = report.Title
 	}
 	if previous == s.terminalMetadata[t.id] {
@@ -83,6 +83,8 @@ func (s *server) recordTerminalMetadata(t *terminal, report terminalMetadata) {
 	s.invalidateMetadataLocked()
 }
 
+// acceptedProgramTitle cleans a reported title. It is empty for one that only names the folder,
+// which is what a terminal without a title shows anyway.
 func acceptedProgramTitle(report, home string, directories ...string) string {
 	title := strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {

@@ -95,6 +95,7 @@ struct SessionRestorePlanner {
     let paneRecords = panes.enumerated().map { index, pane in
       var record = pane.record
       record.displayIndex = index + 1
+      record.homeDirectory = defaultTerminalCWD
       record.fallbackTitle = paneFallbackTitle(
         pane.payload, displayIndex: index + 1, source: pane.source)
       return record

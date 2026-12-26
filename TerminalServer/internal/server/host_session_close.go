@@ -44,7 +44,7 @@ func paneClose(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 	var tabs []sessionWorkspaceTab
 	if len(panes) == 1 {
 		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
-		if policy.WhenLastPaneExits == closeWorkspaceTabPolicy {
+		if policy.lastPaneExit() == closeWorkspaceTabPolicy {
 			if tabs, err = workspaceTabs(ctx, tx, pane.WorkspaceTabID); err != nil {
 				return nil, err
 			}
