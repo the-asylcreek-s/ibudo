@@ -140,6 +140,31 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
     try await eventually { git.diff.diffContext(for: pane.id)?.capturedSource == nextSource }
   }
 
+  func testACommitDiffIsReadAgainWhenItsMacIsShownAgain() async throws {
+    let viewer = try await makeDiffViewer()
+    let git = try XCTUnwrap(viewer.graph.git)
+    assertSucceeded(try await viewer.graph.dispatchAsync(ActionRequest(id: "git.open_diff_pane")))
+    var pane = try XCTUnwrap(viewer.diffPanes.first)
+    let objectID = String(repeating: "b", count: 40)
+    pane.diffContext = try XCTUnwrap(pane.diffContext)
+      .replacingCapturedSource(.commit(objectID: try GitObjectID(objectID)))
+    viewer.graph.workspaceStore.selectedTabStore.replacePaneContent(
+      pane.id, with: pane, in: viewer.tabID)
+    _ = git.renderDiff(PaneContentRenderRequest(
+      workspaceTabID: viewer.tabID, paneContentID: pane.id, displayIndex: pane.displayIndex,
+      title: pane.effectiveTitle, kind: .diff, paneContent: pane, isKeyboardFocused: true))
+    let remote = viewer.fixture.remote
+    let reads = { await remote.gitCommands.filter { $0.joined().contains(objectID) }.count }
+    try await eventually { await reads() > 0 }
+
+    viewer.fixture.servers.activateLocal()
+    try await Task.sleep(for: .milliseconds(100))
+    let hidden = await reads()
+    _ = try viewer.fixture.activateRemote()
+
+    try await eventually { await reads() > hidden }
+  }
+
   func testViewerPaletteOpenDiffPaneSendsOneDiffOpenAndFinishesOnlyOnceThePaneIsSelected() async throws {
     let viewer = try await makeDiffViewer()
     let runtime = viewer.fixture.runtime

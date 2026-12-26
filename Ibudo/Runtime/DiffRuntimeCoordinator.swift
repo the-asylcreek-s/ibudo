@@ -379,6 +379,10 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     return sharedFields?.setDiffSource(source, for: paneID, isUserGesture: true) ?? false
   }
 
+  func rereadCapturedDiffs() {
+    for model in diffPaneModels.values { model.rereadCapturedSource() }
+  }
+
   func resumeDiffAfterExecutionStartup(for sourcePaneID: PaneContentID) {
     for model in diffPaneModels.values where model.context.sourcePaneContentID == sourcePaneID {
       model.resumeAfterExecutionStartup()

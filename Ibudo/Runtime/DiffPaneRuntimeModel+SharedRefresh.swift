@@ -25,6 +25,15 @@ extension DiffPaneRuntimeModel {
     startRefresh(operationID: nil, trigger: .automaticRestore)
   }
 
+  /// Commit, branch and stash diffs take no shared refreshes, so a hidden Mac's read again when shown.
+  func rereadCapturedSource() {
+    guard hasLoaded, !isWorkingTreeSource else { return }
+    scopeHistoryTask?.cancel()
+    scopeHistoryTask = nil
+    startCapturedRefresh(trigger: .automaticRestore)
+    loadScopeHistory()
+  }
+
   func refresh() {
     guard !isClosed, queuedManualRefreshTask == nil else { return }
     guard !pendingFileOperations.isEmpty || nativeConflictTask != nil || !mutationTasks.isEmpty else {

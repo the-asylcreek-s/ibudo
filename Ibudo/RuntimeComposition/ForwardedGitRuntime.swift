@@ -110,7 +110,10 @@ final class ForwardedGitRuntime {
     startGitHub()
     scheduleReconcile()
     // Changes that arrived while hidden reached no diff pane.
-    if diffCreated { diff.scheduleReconcile() }
+    if diffCreated {
+      diff.rereadCapturedDiffs()
+      diff.scheduleReconcile()
+    }
   }
 
   private func startGitHub() {
