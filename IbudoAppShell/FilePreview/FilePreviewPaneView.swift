@@ -193,7 +193,7 @@ public struct FilePreviewPaneView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color.clear)
     .onChange(of: previewContentID) { _, _ in
-      closeSourceComments(restoreSourceFocus: false)
+      followReloadedSource()
     }
     .onChange(of: revealRequest) { _, request in
       // A line lives in the source text; rendered markdown has no lines to scroll to.
@@ -433,7 +433,6 @@ public struct FilePreviewPaneView: View {
     GeometryReader { geometry in
       if let currentLocation = eligibleSourceLocation,
         let sourceCommentsPresentation, sourceCommentsTarget == remoteCommentTarget,
-        sourceCommentsContentID == previewContentID,
         sourceCommentsPresentation.location.matchesSameFile(currentLocation)
       {
         Color.clear
@@ -464,6 +463,23 @@ public struct FilePreviewPaneView: View {
           )
       }
     }
+  }
+
+  /// A reload keeps the open comment editor. A new comment moves with its lines; if those were
+  /// edited it keeps its old content ID, so the owner refuses it and the typed text stays.
+  private func followReloadedSource() {
+    guard case .ready(.text(let content)) = state, let location = eligibleSourceLocation,
+      let presentation = sourceCommentsPresentation, presentation.location.matchesSameFile(location)
+    else { return closeSourceComments(restoreSourceFocus: false) }
+    if case .entry(let location, let entry) = presentation {
+      guard let lineRange = content.lineRange(of: entry.selectedText, from: entry.lineRange)
+      else { return }
+      sourceCommentsPresentation = .entry(
+        location: location,
+        entry: FilePreviewSourceCommentEntry(
+          lineRange: lineRange, anchorY: entry.anchorY, selectedText: entry.selectedText))
+    }
+    sourceCommentsContentID = previewContentID
   }
 
   private func closeSourceComments(restoreSourceFocus: Bool) {

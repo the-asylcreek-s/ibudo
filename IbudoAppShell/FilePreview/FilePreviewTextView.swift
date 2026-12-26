@@ -83,6 +83,20 @@ public struct FilePreviewTextContent {
     lineIndex.selectedText(in: lineRange, text: text)
   }
 
+  /// Where whole lines selected at `lineRange` in earlier text are now: the same place, or the only
+  /// other lines with that text. Nil when they were edited or could be more than one place.
+  func lineRange(of selectedText: String, from lineRange: ComposerSourceLineRange)
+    -> ComposerSourceLineRange?
+  {
+    if self.selectedText(in: lineRange) == selectedText { return lineRange }
+    let span = lineRange.endLine - lineRange.startLine
+    guard span < lineCount else { return nil }
+    let matches = (1...(lineCount - span)).lazy.compactMap {
+      try? ComposerSourceLineRange(startLine: $0, endLine: $0 + span)
+    }.filter { self.selectedText(in: $0) == selectedText }.prefix(2)
+    return matches.count == 1 ? matches.first : nil
+  }
+
   var lineStartOffsets: [Int] {
     lineIndex.lineStartOffsets
   }
