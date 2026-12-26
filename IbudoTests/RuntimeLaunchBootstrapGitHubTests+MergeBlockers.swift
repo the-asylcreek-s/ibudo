@@ -108,6 +108,13 @@ extension RuntimeLaunchBootstrapGitHubTests {
       $0.presentation.targetTitle.contains("Renamed") && $0.canSubmit
     }
 
+    // A push between the two reads leaves checks about the commit before it.
+    await runner.setCheckedHead(String(repeating: "c", count: 40))
+    state.refreshRequested = true
+    try await waitForMergeSheet(production) {
+      $0.presentation.blockers == [.checkingMergeability] && !$0.canSubmit
+    }
+
     let shouldTerminate = await runtime.applicationWillTerminate().value
     XCTAssertTrue(shouldTerminate)
     for task in production.presentationTasks.values { await task.value }
@@ -168,6 +175,9 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   private var reviewDecision = "REVIEW_REQUIRED"
   private var mergeable = "MERGEABLE"
   private var title = "Pull request"
+  private var checkedHead = String(repeating: "a", count: 40)
+
+  func setCheckedHead(_ head: String) { checkedHead = head }
 
   func setFacts(
     mergeState: String, reviewDecision: String, mergeable: String = "MERGEABLE",
@@ -184,7 +194,8 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     if request.method == .get { return success("[]") }
     if query.contains("statusCheckRollup") {
       return success(
-        GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(of: "CLEAN", with: mergeState))
+        GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(of: "CLEAN", with: mergeState)
+          .replacingOccurrences(of: String(repeating: "a", count: 40), with: checkedHead))
     }
     if query.contains("pullRequests(first:30") {
       return success("{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[\(row)]}}}}")

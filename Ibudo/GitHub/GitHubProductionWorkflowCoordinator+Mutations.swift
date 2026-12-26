@@ -261,6 +261,8 @@ extension GitHubProductionWorkflowCoordinator {
       usesOwner ? GitHubPullRequestDetail(summary: summary, checks: checks) : nil
     let cleanup = await cleanupContext
     guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
+    // A push between the two reads leaves checks about the commit before it.
+    let isAboutAnotherCommit = checks.headObjectID.map { $0 != summary.headObjectID } ?? false
     let mutation = pullRequestMutationService(
       presentation: presentation, authority: authority)
     return (
@@ -269,7 +271,7 @@ extension GitHubProductionWorkflowCoordinator {
         authority: mergeAuthority, cleanup: cleanup, summary: summary, sheetDetail: sheetDetail),
       presentation: Self.mergePresentation(
         summary: summary, authority: mergeAuthority, cleanup: cleanup,
-        checks: checks)
+        checks: isAboutAnotherCommit ? nil : checks)
     )
   }
 
