@@ -142,9 +142,22 @@ struct GitBranchLivePreflight: Sendable {
     if current != fullRefName {
       commands.append(["switch", "--no-guess", "--", localName])
     }
-    commands.append(["fetch", "--no-tags", "--", remote.name, remote.fullRef])
+    commands.append(["fetch", "--no-tags", "--"] + (try await fetchArguments(remote)))
     commands.append(["merge", "--ff-only", "FETCH_HEAD"])
     return commands
+  }
+
+  private func fetchArguments(_ remote: (name: String, fullRef: String)) async throws -> [String] {
+    guard let repository = GitHubEnvironmentScope.allowedFetchRepositories.first else {
+      return [remote.name, remote.fullRef]
+    }
+    let source = await GitHubRepositoryNames.fetchSource(repository, remote: remote.name) {
+      await run($0)
+    }
+    guard source != remote.name else { return [remote.name, remote.fullRef] }
+    // Git updates the tracking branch by itself only when it fetches by the remote's name.
+    let tracking = "refs/remotes/\(remote.name)/\(try localName(remote.fullRef))"
+    return [source, "+\(remote.fullRef):\(tracking)"]
   }
 
   /// Local-only fast-forward: the upstream ref is whatever the last fetch left behind.

@@ -181,6 +181,13 @@ public struct GitHubService: Sendable {
     return repository
   }
 
+  /// The repository a push to a remote's address reaches. Another repository can take the old name
+  /// of a renamed one, so a remembered answer is not enough here.
+  public func pushDestination(_ named: GitHubRepositoryID) async throws -> GitHubRepositoryID {
+    guard GitHubRepositoryNames.current(named) != named else { return named }
+    return try await currentRepository(named).id
+  }
+
   public func pullRequests(_ query: GitHubPullRequestListQuery) async throws
     -> [GitHubPullRequestSummary]
   {

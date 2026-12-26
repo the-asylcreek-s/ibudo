@@ -89,20 +89,14 @@ struct GitHubNativePullRequestCheckout: Sendable {
     } catch { return refusal(didStart: false) }
   }
 
-  /// The remote, or the repository's own URL when no remote names it. Fetches over HTTPS follow no
-  /// redirect, so a remote with an HTTPS URL from before a rename is not usable either.
   private func fetchSource(
     _ id: GitHubRepositoryID, remote: String?, localRepository: GitRepositoryID,
     runner: any GitCommandRunning
   ) async -> String {
-    let current = "https://\(id.host)/\(id.nameWithOwner).git"
-    guard let remote else { return current }
-    guard GitHubRepositoryNames.hasFormerName(id) else { return remote }
-    let read = await run(["remote", "get-url", "--", remote], localRepository, runner: runner)
-    guard read.succeeded, let url = value(read), url.hasPrefix("https://"),
-      let named = try? GitHubPublishedHeadResolver.repositoryID(url), named != id
-    else { return remote }
-    return current
+    guard let remote else { return GitHubRepositoryNames.address(id) }
+    return await GitHubRepositoryNames.fetchSource(id, remote: remote) {
+      await run($0, localRepository, runner: runner)
+    }
   }
 
   /// Names the worktree behind a refused checkout. Git decides first: a bare repository is listed

@@ -32,15 +32,17 @@ func (s *Service) current(repo remotegit.GitHubRepository) remotegit.GitHubRepos
 	return repo
 }
 
-// currentUnless returns repo under its current name, and asks GitHub for that name unless it is
-// already the expected one.
-func (s *Service) currentUnless(ctx context.Context, w *workflow, repo remotegit.GitHubRepository, expected string) remotegit.GitHubRepository {
-	if current := s.current(repo); strings.EqualFold(current.NameWithOwner, expected) {
-		return current
+// leadsTo reports whether repo's address leads to the repository GitHub calls name. It asks GitHub
+// when repo was renamed: another repository can take the old name, so a remembered answer is not
+// enough for a write.
+func (s *Service) leadsTo(ctx context.Context, w *workflow, repo remotegit.GitHubRepository, name string) bool {
+	if s.current(repo) != repo || !strings.EqualFold(repo.NameWithOwner, name) {
+		var ignored struct{}
+		if s.graphQLRead(ctx, w, repo, "", "", "", nil, &ignored) != "" {
+			return false
+		}
 	}
-	var ignored struct{}
-	_ = s.graphQLRead(ctx, w, repo, "", "", "", nil, &ignored)
-	return s.current(repo)
+	return strings.EqualFold(s.current(repo).NameWithOwner, name)
 }
 
 func (s *Service) useCurrentNames(shared *readContext, result *ReadResult) {

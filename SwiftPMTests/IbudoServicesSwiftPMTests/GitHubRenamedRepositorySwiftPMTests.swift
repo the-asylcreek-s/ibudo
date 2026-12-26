@@ -33,6 +33,27 @@ struct GitHubRenamedRepositorySwiftPMTests {
   }
 
   @Test
+  func aPushAsksAgainBecauseAnotherRepositoryCanTakeTheFormerName() async throws {
+    let former = try id("rename-taken/former")
+    let current = try id("rename-taken/current")
+    let executor = RecordingGitHubRunner([
+      .success(Self.repositoryJSON("rename-taken/current")),
+      .success(Self.repositoryJSON("rename-taken/current")),
+      .success(Self.repositoryJSON("rename-taken/former")),
+    ])
+    let service = GitHubService(executor: executor)
+    _ = try await service.currentRepository(former)
+
+    let renamed = try await service.pushDestination(former)
+    let taken = try await service.pushDestination(former)
+    #expect(renamed == current)
+    #expect(taken == former)
+    let unchanged = try await service.pushDestination(current)
+    #expect(unchanged == current)
+    #expect(await executor.requests.count == 3)
+  }
+
+  @Test
   func anAnswerFromAnotherHostIsRefused() async throws {
     let executor = RecordingGitHubRunner([.success(Self.repositoryJSON("rename-host/current"))])
     await #expect(throws: GitHubServiceError.repositoryUnresolved) {
@@ -137,6 +158,48 @@ struct GitHubRenamedRepositorySwiftPMTests {
     #expect(try working.currentBranch() == "feature")
     #expect(try working.upstream("feature") == "refs/remotes/origin/feature")
     #expect(try working.objectID("@{upstream}") == oid.rawValue)
+  }
+
+  /// The former address is unusable here too.
+  @Test
+  func cleanupAfterAMergeUpdatesTheSwitchTargetOfARenamedRepository() async throws {
+    let base = try BranchMutationRepository()
+    let working = try BranchMutationRepository(commandRunner: LocalMirrorCheckoutGitRunner())
+    defer {
+      working.remove()
+      base.remove()
+    }
+    let captured = try GitObjectID(base.objectID("HEAD"))
+    try working.git(["fetch", base.root.path, "main:refs/remotes/origin/main"])
+    try working.git(["switch", "-c", "feature", "refs/remotes/origin/main"])
+    try working.git(["branch", "--force", "main", "refs/remotes/origin/main"])
+    try working.git(["remote", "add", "origin", "https://github.com/rename-six/former.git"])
+    try working.git([
+      "config", "url.\(base.root.path).insteadOf", "https://github.com/rename-six/current.git",
+    ])
+    try working.git([
+      "config", "url./missing.insteadOf", "https://github.com/rename-six/former.git",
+    ])
+    try base.write("merged.txt", "merged\n")
+    try base.commitAll("merged")
+    let merged = try base.objectID("HEAD")
+    let current = try id("rename-six/current")
+    GitHubRepositoryNames.record(try id("rename-six/former"), answer: current)
+    let target = try GitHubLocalRefIdentity(fullRef: "refs/heads/main", objectID: captured)
+    let remote = try GitHubMergeSwitchRemote(remoteName: "origin", fullRef: "refs/heads/main")
+
+    let result = await GitHubEnvironmentScope.$allowedFetchRepositories.withValue([current]) {
+      await GitHubMergeCleanupLocalAdapter(
+        mutationService: working.service, validate: { _ in true }
+      ).switchBranch(
+        repositoryID: working.repositoryID, target: target, remote: remote,
+        operationID: "switch-renamed")
+    }
+
+    #expect(result.status == .completed)
+    #expect(try working.currentBranch() == "main")
+    #expect(try working.objectID("refs/heads/main") == merged)
+    #expect(try working.objectID("refs/remotes/origin/main") == merged)
   }
 
   @Test

@@ -41,15 +41,17 @@ func (c *MutationCheckout) Remote(name string) remotegit.GitHubRepository {
 
 // BelongsTo reports whether the checkout's repository is the one GitHub calls name.
 func (c *MutationCheckout) BelongsTo(ctx context.Context, host, name string) bool {
-	c.Base = c.service.currentUnless(ctx, c.work, c.base, name)
+	if !c.service.leadsTo(ctx, c.work, c.base, name) {
+		return false
+	}
+	c.Base = c.service.current(c.base)
 	return c.Base.Host == host && c.Base.NameWithOwner == name
 }
 
 // RemoteIs reports whether a remote's repository is the one GitHub calls name.
 func (c *MutationCheckout) RemoteIs(ctx context.Context, remote, name string) bool {
 	repo := c.remotes[remote]
-	return repo.Host == c.Base.Host &&
-		strings.EqualFold(c.service.currentUnless(ctx, c.work, repo, name).NameWithOwner, name)
+	return repo.Host == c.Base.Host && c.service.leadsTo(ctx, c.work, repo, name)
 }
 
 func (c *MutationCheckout) PushRemoteMatches(ctx context.Context, name string) bool {
@@ -66,7 +68,8 @@ func (c *MutationCheckout) remoteURLMatches(ctx context.Context, name string, ar
 		return false
 	}
 	repo, ok := c.service.readRemote(ctx, c.work, urls)
-	return ok && c.service.current(repo) == c.Remote(name)
+	return ok && (repo == c.remotes[name] ||
+		repo.Host == c.Base.Host && c.service.leadsTo(ctx, c.work, repo, c.Remote(name).NameWithOwner))
 }
 
 func (c *MutationCheckout) ReadGit(ctx context.Context, optional bool, args ...string) (string, bool) {

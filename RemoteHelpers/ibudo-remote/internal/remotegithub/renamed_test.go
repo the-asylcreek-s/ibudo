@@ -13,16 +13,17 @@ import (
 )
 
 // renamedFixture is a checkout whose remotes still have the names from before a rename. Like
-// GitHub, GraphQL answers to both names with the new one and REST redirects the old one.
-func renamedFixture(t *testing.T) (*Service, remotegit.Request, *atomic.Int32) {
+// GitHub, GraphQL answers to both names with the new one and REST redirects the old one, until
+// taken is set: then other repositories have the old names.
+func renamedFixture(t *testing.T) (s *Service, binding remotegit.Request, requests *atomic.Int32, taken *atomic.Bool) {
 	t.Helper()
-	s, binding := fixture(t)
+	s, binding = fixture(t)
 	readGit(t, binding.Root, "remote", "add", "origin", "https://github.com/test/former-fork.git")
 	readGit(t, binding.Root, "remote", "add", "upstream", "https://github.com/test/former.git")
 	s.resolve = func(context.Context, string, map[string]string) (map[string]string, error) {
 		return map[string]string{"PATH": "/usr/bin:/bin", "GH_TOKEN": "synthetic"}, nil
 	}
-	requests := &atomic.Int32{}
+	requests, taken = &atomic.Int32{}, &atomic.Bool{}
 	s.transport = func(map[string]string, string) (*http.Transport, error) {
 		transport := &http.Transport{}
 		transport.RegisterProtocol("https", recordingGitHub(func(r *http.Request) (*http.Response, error) {
@@ -35,7 +36,10 @@ func renamedFixture(t *testing.T) (*Service, remotegit.Request, *atomic.Int32) {
 				if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
 					return nil, err
 				}
-				name := query.Variables.Owner + "/" + strings.Replace(query.Variables.Name, "former", "Current", 1)
+				name := query.Variables.Owner + "/" + query.Variables.Name
+				if !taken.Load() {
+					name = strings.Replace(name, "former", "Current", 1)
+				}
 				body = `{"data":{"repository":{"nameWithOwner":"` + name + `","pullRequest":{"number":7,"baseRefName":"main"}}}}`
 			} else if strings.Contains(r.URL.Path, "former") {
 				status, body = 301, ``
@@ -44,12 +48,12 @@ func renamedFixture(t *testing.T) (*Service, remotegit.Request, *atomic.Int32) {
 		}))
 		return transport, nil
 	}
-	return s, binding, requests
+	return s, binding, requests, taken
 }
 
 func TestReadsUseTheNameGitHubAnswersWith(t *testing.T) {
 	t.Parallel()
-	s, binding, requests := renamedFixture(t)
+	s, binding, requests, _ := renamedFixture(t)
 	ctx := context.Background()
 	oid := strings.Repeat("a", 40)
 	for _, read := range []struct {
@@ -88,7 +92,7 @@ func TestReadsUseTheNameGitHubAnswersWith(t *testing.T) {
 
 func TestMutationsAskGitHubWhenTheRemoteHasAnotherName(t *testing.T) {
 	t.Parallel()
-	s, binding, requests := renamedFixture(t)
+	s, binding, requests, taken := renamedFixture(t)
 	ctx := context.Background()
 	checkout, code := s.OpenMutationCheckout(ctx, binding.Repository, binding.Root)
 	if code != "" {
@@ -103,10 +107,27 @@ func TestMutationsAskGitHubWhenTheRemoteHasAnotherName(t *testing.T) {
 	if requests.Load() != 2 {
 		t.Fatalf("asked %d times", requests.Load())
 	}
-	if !checkout.BelongsTo(ctx, "github.com", "test/current") || requests.Load() != 2 {
-		t.Fatalf("a known name was asked again: %d", requests.Load())
-	}
 	if checkout.BelongsTo(ctx, "github.com", "test/another") || checkout.RemoteIs(ctx, "missing", "test/current") {
 		t.Fatal("another repository was accepted")
+	}
+	readGit(t, binding.Root, "remote", "set-url", "--push", "upstream", "https://github.com/test/former-fork.git")
+	if checkout.PushRemoteMatches(ctx, "upstream") {
+		t.Fatal("a push address of another repository was accepted")
+	}
+
+	// A push still goes to the old name, so the answers from before do not count any more.
+	taken.Store(true)
+	readGit(t, binding.Root, "remote", "set-url", "origin", "https://github.com/test/current-fork.git")
+	readGit(t, binding.Root, "remote", "set-url", "--push", "origin", "https://github.com/test/former-fork.git")
+	s.reads.closeAll()
+	checkout, code = s.OpenMutationCheckout(ctx, binding.Repository, binding.Root)
+	if code != "" {
+		t.Fatal(code)
+	}
+	if checkout.BelongsTo(ctx, "github.com", "test/current") || checkout.RemoteIs(ctx, "upstream", "test/current") {
+		t.Fatal("a repository that took the old name was accepted")
+	}
+	if !checkout.RemoteIs(ctx, "origin", "test/current-fork") || checkout.PushRemoteMatches(ctx, "origin") {
+		t.Fatal("a push to a repository that took the old name was accepted")
 	}
 }
