@@ -293,6 +293,27 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     XCTAssertNil(presentedFiles(fixture))
   }
 
+  func testARevertConfirmationCapturedBeforeADropIsRefusedAfterTheReturn() async throws {
+    let fixture = try await makeLocalGitFixture()
+    let graph = try await connectedRemote(fixture)
+    let git = try XCTUnwrap(graph.git)
+    // What the Changes list holds while its Revert dialog is open.
+    let shown = try XCTUnwrap(git.store.model(for: "tab-a")?.state.resolvedContext)
+    let asked = try XCTUnwrap(GitSidebarRevertSelection.make(context: shown, path: "owner.txt"))
+
+    try fixture.applyListing(connected: false)
+    let reads = await fixture.remote.gitRequests
+    try await reconnect(fixture)
+    try await waitUntil {
+      let model = git.store.model(for: "tab-a")
+      guard model?.isRetargeting == false, model?.executionBundle != nil else { return false }
+      return await fixture.remote.gitRequests > reads
+    }
+    XCTAssertEqual(ownerFiles(graph), ["owner.txt"])
+
+    XCTAssertNotNil(git.store.sidebarDiffProvider.revert?(asked.context, asked.files))
+  }
+
   private func presentedFiles(_ fixture: LocalGitFixture) -> [String]? {
     guard case .resolved(let context) = displayedGitPanelState(runtime: fixture.runtime) else {
       return nil
