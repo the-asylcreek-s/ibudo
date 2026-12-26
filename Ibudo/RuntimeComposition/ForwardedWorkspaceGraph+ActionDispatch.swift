@@ -130,6 +130,18 @@ extension ForwardedWorkspaceGraph {
     return files.actionRefusal(id) ?? panels.actionRefusal(id)
   }
 
+  /// For display only: whether the window shows what `id` opens. Offline `actionRefusal` refuses
+  /// everything, so this goes by what the server offers.
+  func showsContent(for id: ActionID) -> Bool {
+    if servicesAvailable { return actionRefusal(id) == nil }
+    if id == "workspace_tab.toggle_git_sidebar" { return git != nil }
+    return offers(
+      ForwardedWorkspacePanels.requiredMethods(for: id)
+        ?? (id == ForwardedFilesRuntime.sidebarAction
+          ? ForwardedFilesRuntime.treeMethods
+          : CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)))
+  }
+
   // These actions act on the retained view and make no host service request.
   func allowsOfflineNavigation(_ id: ActionID) -> Bool {
     guard !retired else { return false }

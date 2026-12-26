@@ -384,6 +384,28 @@ extension ForwardedFilesOwnershipTests {
       viewer.actionDispatcher.availability(request, context: graph.actionContext()), .available)
   }
 
+  func testAnOfflineForwardedComposerKeepsItsCommentsAndTakesTheKeyboard() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", .init(rows: try SessionRestoreFixture.validTwoTabRows()))
+    ])
+    let (_, graph) = try await makeRuntime(owner: owner, methods: ServerComposerService.methods)
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let comment = try composerComment(id: "shared", text: "Owner comment")
+    try await SharedComposerComments(service: composerService(owner)).add(comment, tabID: tabID)
+    try await waitForFiles { self.composerDraft(graph.workspaceStore).sourceComments == [comment] }
+
+    graph.suspend()
+
+    let projection = try XCTUnwrap(graph.composerProjection(for: tabID))
+    XCTAssertEqual(projection.composerDraft.sourceComments, [comment])
+    XCTAssertTrue(projection.commentsReady)
+    graph.claimComposerFocus(in: tabID)
+    XCTAssertTrue(graph.actionContext().composerFocused)
+    XCTAssertTrue(graph.showsContent(for: "composer.toggle"))
+    graph.removeComposerSourceComments([comment.id], tabID: tabID)
+    XCTAssertEqual(graph.composerCommentObserver?.isRemoving(from: tabID), false)
+  }
+
   func testForwardedComposerAppliesOwnerCommentEditKeepingIDAndPosition() async throws {
     let owner = FilesOwnerFixture(replies: [
       .layout("remote", .init(rows: try SessionRestoreFixture.validTwoTabRows()))

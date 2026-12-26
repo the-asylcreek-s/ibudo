@@ -487,7 +487,8 @@ final class ForwardedWorkspaceGraph {
   }
 
   func claimComposerFocus(in tabID: WorkspaceTabID) {
-    guard observesComposerTab(tabID),
+    // Typing in the composer stays on this Mac, so it needs no server.
+    guard isDisplayed, workspaceStore.selectedTabStore.selectedTabID == tabID,
       let paneID = workspaceStore.selectedTabStore.selectedTab?
         .focusState.selectedPaneContentID
     else { return }
@@ -699,8 +700,6 @@ final class ForwardedWorkspaceGraph {
     terminalRuntimeRegistry.reconnectForwardedTerminals()
     guard isDisplayed else { return }
     resumeGitAndFiles()
-    // The offline screen took the panes out of the window, and the keyboard with them.
-    focusSelectedPane()
   }
 
   func finishSavingForAppTermination() async {

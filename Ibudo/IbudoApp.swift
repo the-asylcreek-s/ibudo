@@ -108,7 +108,9 @@ struct IbudoApp: App {
         composerGraph.map { !$0.servicesAvailable } ?? (runtime?.workspaceServices.isLocal == false)
       let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
         if let composerGraph {
-          guard composerGraph.actionRefusal("composer.toggle") == nil else { return nil }
+          guard !composerGraph.sessionWriter.hidesContent,
+            composerGraph.showsContent(for: "composer.toggle")
+          else { return nil }
           return composerGraph.composerProjection(for: composerGraph.tabStripModel.selectedTabID)
         }
         guard runtime?.workspaceServices.isLocal != false else { return nil }
@@ -312,7 +314,7 @@ struct IbudoApp: App {
         guard composerIsCurrent(tabID) else { return }
         if let composerGraph {
           let ids = composerGraph.composerProjection(for: tabID)?.composerDraft.sourceComments.map(\.id) ?? []
-          composerGraph.composerCommentObserver?.remove(ids, tabID: tabID)
+          composerGraph.removeComposerSourceComments(ids, tabID: tabID)
         } else {
           removeAllMainWorkspaceTabComposerSourceComments(
             tabID, runtime: runtime, refresh: { workspaceTabActionContextProjection?.refresh() })
@@ -625,18 +627,18 @@ struct IbudoApp: App {
               ).recordCancellation(event, workspaceID: workspaceID)
             }),
           workspaceActionsAvailable: usesLocalPanels,
-          workspacePanelOwner: panelOwner.map {
-            AnyHashable([$0, AnyHashable(panelGeneration), AnyHashable(panelWorkspace)])
-          },
+          // The graph outlives a dropped connection, so the panels keep their view state.
+          workspacePanelOwner: displayedGraph.map {
+            AnyHashable([AnyHashable($0.id), AnyHashable(panelWorkspace)])
+          } ?? panelOwner,
+          workspaceConnection: panelOwner,
           unavailableWorkspacePanels: usesLocalPanels
             ? [] : Set(PanelModeID.allCases.filter { mode in
-              guard let graph = runtime?.remoteServers.activeGraph else { return true }
-              return graph.actionRefusal(
-                ActionID("workspace_tab.toggle_\(mode.rawValue)_sidebar")) != nil
+              displayedGraph?.showsContent(
+                for: ActionID("workspace_tab.toggle_\(mode.rawValue)_sidebar")) != true
             }),
-          unavailableWorkspacePanelActions: (forwardedPanels?.unavailableActions ?? []).union(
-            !usesLocalPanels
-              && runtime?.remoteServers.activeGraph?.actionRefusal("ssh.connect_profile") != nil
+          unavailableWorkspacePanelActions: (displayedPanels?.unavailableActions ?? []).union(
+            !usesLocalPanels && displayedGraph?.showsContent(for: "ssh.connect_profile") == false
               ? ["ssh.connect_profile"] : []),
           workspaceActivityController: displayedPanels?.activity,
           leaderKey: { runtime?.commandRoutingRuntime.leaderKeyPresentation(in: $0) },
@@ -645,7 +647,7 @@ struct IbudoApp: App {
           removeComposerSourceComment: { tabID, commentID in
             guard composerIsCurrent(tabID) else { return }
             if let composerGraph {
-              composerGraph.composerCommentObserver?.remove([commentID], tabID: tabID)
+              composerGraph.removeComposerSourceComments([commentID], tabID: tabID)
               return
             }
             removeWorkspaceTabComposerSourceComment(
