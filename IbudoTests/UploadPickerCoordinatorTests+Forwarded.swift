@@ -701,7 +701,7 @@ extension UploadPickerCoordinatorTests {
       !model.resetting && model.source.children[source] != nil && model.target.children[target] != nil
     }
     let entry = try XCTUnwrap(model.source.children[source]?.first { !$0.isDirectory })
-    model.select(entry, visible: [entry], command: false, shift: false)
+    model.toggle(entry)
     XCTAssertTrue(model.canUpload, model.pairDisabledReason ?? "")
   }
 
@@ -744,7 +744,7 @@ extension UploadPickerCoordinatorTests {
     model.source.navigate(folder.path)
     try await waitUntil { model.source.children[folder.path] != nil }
     let entry = try XCTUnwrap(model.source.children[folder.path]?.first)
-    model.select(entry, visible: [entry], command: false, shift: false)
+    model.toggle(entry)
     XCTAssertTrue(model.canUpload)
     model.upload()
     try await waitUntil { !model.running }

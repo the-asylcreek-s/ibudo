@@ -7,6 +7,7 @@ public enum SSHFileDownloadTransfer {
     _ source: SSHFileCopyReader, to folder: SSHLocalCopyFolder,
     name: String? = nil,
     collisionPolicy: SSHFileUploadCollisionPolicy = .keepBoth,
+    attributesOf original: SSHLocalUploadFile? = nil,
     idleTimeout: Duration = .seconds(30),
     progress: @escaping @Sendable (Int64) async -> Void = { _ in },
     finalizing: @escaping @Sendable () async -> Void = {}
@@ -21,12 +22,13 @@ public enum SSHFileDownloadTransfer {
             throw SSHFileUploadError.invalidDestination
           }
           try await source.validate()
-          let writer = try SSHLocalCopyWriter(folder: folder)
+          let writer = try SSHLocalCopyWriter(folder: folder, executable: source.isExecutable)
           var offset: Int64 = 0
           while offset < source.size {
             try Task.checkCancellation()
             try folder.validate()
-            let data = try await source.read(offset: offset, maxBytes: source.chunkSize)
+            let data = try await source.read(
+              offset: offset, maxBytes: min(source.chunkSize, source.share()))
             state.touch()
             try Task.checkCancellation()
             try writer.write(data)
@@ -39,7 +41,8 @@ public enum SSHFileDownloadTransfer {
           await finalizing()
           try await source.validate()
           try Task.checkCancellation()
-          return try writer.publish(name: destinationName, policy: collisionPolicy)
+          return try writer.publish(
+            name: destinationName, policy: collisionPolicy, attributesOf: original)
         }
         group.addTask {
           while true {

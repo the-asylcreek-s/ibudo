@@ -16,7 +16,7 @@ enum RemoteFileTreeLoader {
       let entries: [SSHRemoteFileEntry]
       var truncatedTotal: Int?
       switch try await read(target, operation) {
-      case .list(let listed):
+      case .list(let listed, _):
         entries = listed
       case .truncatedList(let listed, let total):
         entries = listed

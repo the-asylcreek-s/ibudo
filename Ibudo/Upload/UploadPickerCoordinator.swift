@@ -166,11 +166,13 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
           progress: { showProgress(side, $0) })
       },
       list: { try await transport.list($0, endpoint: $1, path: $2) },
+      create: { try await transport.createFolder(endpoint: $0, path: $1) },
       resetSources: { await transport.reset() },
       prepare: { await transport.prepare(source: $0, destination: $1, path: $2, entries: $3) },
-      transfer: { entry, _, _, policy, progress, finalizing in
+      transfer: { entry, directory, inFolder, policy, progress, finalizing in
         try await transport.copy(
-          entry, policy: policy, progress: progress, finalizing: finalizing)
+          entry, to: directory, inFolder: inFolder, policy: policy, progress: progress,
+          finalizing: finalizing)
       })
     showProgress = { [weak model] side, message in
       (side == .source ? model?.source : model?.target)?.showProgress(message)
@@ -281,6 +283,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
       self.parentCloseObserver = nil
     }
     panel?.orderOut(nil)
+    model?.ticks.stopCounting()
     if let finishFocus {
       finishFocus()
     } else if let previousResponder {

@@ -1424,7 +1424,9 @@ noise. Only the methods shown with it take it.
 
 `files.list {root, path, showHidden, noise}` lists one folder and replies
 `{entries[], limited, token, pages}`; further pages are read with `files.page`. Names starting with a
-dot are left out unless `showHidden`, and names in `noise` always are.
+dot are left out unless `showHidden`, and names in `noise` always are. `omitted[]`, present only when
+not empty, names entries whose path no request could carry because it holds a control character or is
+not UTF-8. The helper's `fs.list` reply has it too.
 
 #### `files.index.open`, `files.page` and `files.index.changes`
 
@@ -1851,8 +1853,9 @@ directly to the server filesystem. Managed SSH terminals use their own protocol.
 - `begin {terminalID,directory,name,size,collision}` pins the approved absolute
   directory and opens a private sibling partial. `name` is one UTF-8 basename
   of at most 255 bytes without control characters. `collision` is `keepBoth`,
-  `skip` or `replace`. Each file may be at most 1 GiB. Eight uploads per server
-  may be in flight.
+  `skip` or `replace`. Each file may be at most 1 GiB. Thirty-two uploads per server
+  may be in flight. Optional `executable` saves the file as 0700 instead of
+  0600.
 - `beginHost {directory,name,size,collision,destinationIdentity?}` requires an
   explicit absolute directory and rejects `terminalID` and `stageID`. It uses
   the same partials, limits, collision policies and receipts as `begin`.
@@ -1869,9 +1872,9 @@ directly to the server filesystem. Managed SSH terminals use their own protocol.
   The server checks the size, digest and pinned directory before publishing.
   For terminal-bound uploads it also checks the original terminal. Keep-both
   adds a numbered suffix on collision. Skip keeps the existing entry. Keep-both and skip publish with a hard link so they never
-  overwrite, so they fail with `publish_failed` on volumes without hard links,
-  such as exFAT. Replace atomically replaces a file or symlink entry and
-  refuses a directory.
+  overwrite; a volume without hard links, such as exFAT, claims the name with
+  an empty file and renames over it. Replace atomically replaces a file or
+  symlink entry and refuses a directory.
 - Both begin methods fail with `server_stopping` once graceful shutdown starts.
   Shutdown removes the partials of active uploads.
 - Receipts contain `id,state,size,received`, with `path` for `published` and
@@ -1883,6 +1886,27 @@ directly to the server filesystem. Managed SSH terminals use their own protocol.
   receipt. `release {id}` discards the operation and any remaining partial.
   Idle operations and receipts expire after ten minutes. At most 128 terminal
   receipts are retained. A process crash may leave a partial in a picked folder.
+
+### Folders and executable files
+
+A server that advertises `files.mkdir` also accepts the optional upload fields
+below. An older server rejects unknown fields, so send them only when true and
+only to an owner that advertises the method.
+
+- `files.mkdir {path}` creates one folder, never its parents, and replies as
+  `files.stat` does. It follows symlinks on the way to the parent. A folder
+  already there is `exists`; anything else there, a symlink to a folder
+  included, or a parent that is a file is `not_directory`. A missing parent is
+  `not_found`.
+- The managed SSH helper does the same as `fs.mkdir {root,path}` through
+  `ssh.files.request`.
+- A base64 `files.read` reply carries `executable: true` when the file's
+  owner-execute bit is set. `fs.read` does so only when the request sets
+  `executable`, because v0.5.0 viewers reject unknown reply fields.
+- `ssh.upload.begin` accepts `executable`. `ssh.copy.begin` takes it from the
+  source.
+- `ssh.upload.begin` and `ssh.copy.begin` accept `quiet`, which records no
+  `ssh.transfer` Activity events for that upload.
 
 ### Forwarded clipboard staging
 
@@ -1897,7 +1921,7 @@ the same installation and epoch as its ordinary terminal.
 - A staged `files.upload.begin` sends `stageID`, omits `directory` and
   `destinationIdentity`, and uses `keepBoth` on the original terminal. The batch
   accepts up to 32 files and 256 MiB total. A PNG batch accepts one `image.png`
-  up to 64 MiB. The 32 KiB chunks and eight in-flight uploads are shared with
+  up to 64 MiB. The 32 KiB chunks and 32 in-flight uploads are shared with
   picked-file transfers.
 - `files.paste.finish {id,disposition:"keep"}` seals a complete batch and
   returns `{id,state:"sealed"}`. Only then may the viewer paste the committed

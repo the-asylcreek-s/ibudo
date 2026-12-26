@@ -40,7 +40,7 @@ public enum SSHFileUploadTransfer {
   static func validBasename(_ name: String) -> Bool {
     !name.isEmpty && name.utf8.count <= 255 && name != "." && name != ".."
       && !name.contains("/")
-      && !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+      && SSHRemoteFilesRequest.isValidPath("/" + name)
   }
 }
 
@@ -58,5 +58,20 @@ final class UploadProgressClock: @unchecked Sendable {
   }
   func expired(idle: Duration, finalization: Duration) -> Bool {
     lock.withLock { lastProgress.duration(to: .now) >= (commit ? finalization : idle) }
+  }
+}
+
+extension SSHFileUploadError {
+  /// A server's or helper's `mkdir` error code as one of the outcomes every destination shares.
+  static func folderCreation(code: String) -> Self {
+    switch code {
+    case "exists": .folderExists
+    case "not_directory": .nameTaken
+    case "permission_denied": .permissionDenied
+    case "invalid_path": .invalidDestination
+    // Such as a full or read-only disk.
+    case "internal_error": .writeFailed
+    default: .destinationUnavailable
+    }
   }
 }

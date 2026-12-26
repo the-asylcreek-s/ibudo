@@ -34,7 +34,10 @@ final class ServerFilesPagesTests: XCTestCase {
       case "server.info":
         value = ["hostname": "h", "home": "/root", "os": "darwin", "methods": []] as [String: Any]
       case "files.list":
-        value = ["entries": [], "limited": false, "token": "t", "pages": pages] as [String: Any]
+        value =
+          [
+            "entries": [], "omitted": ["Icon\r"], "limited": false, "token": "t", "pages": pages,
+          ] as [String: Any]
       case "files.index.open":
         value = [
           "generation": "g", "cursor": 1, "token": "t", "pages": pages, "total": pages,
@@ -130,6 +133,7 @@ final class ServerFilesPagesTests: XCTestCase {
   func testTreeListingReadsEveryPage() async throws {
     let listing = try await list(Transport(pages: 20, reverseDelay: true))
     XCTAssertEqual(listing.entries.count, 20)
+    XCTAssertEqual(listing.omitted, ["Icon\r"])
   }
 
   func testTreeStopsRequestingPagesOnceIdentityIsStale() async throws {

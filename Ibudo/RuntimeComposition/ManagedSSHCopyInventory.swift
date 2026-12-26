@@ -18,6 +18,8 @@ struct ManagedSSHCopyInventory {
   let service: ServerSSHService
   let workspaceStore: WorkspaceStore
   var owner: ServerIdentity? = nil
+  /// A forwarded owner's advertised methods; nil asks the local server at capture.
+  var ownerMethods: [String]? = nil
   var isCurrent: @MainActor @Sendable () -> Bool
   /// The pane's own Reconnect action (false when it declines or fails), or nil when none can run now.
   var reconnect: (@MainActor @Sendable (PaneContentID) async -> Bool)? = nil
@@ -111,9 +113,11 @@ struct ManagedSSHCopyInventory {
       try? await service.retryRemoteHelper(resource)
       throw SSHFileUploadError.helperUnavailable
     }
+    let methods = try await advertisedMethods()
     let ownerIsCurrent = isCurrent
     return SSHManagedCopyEndpoint(
       paneID: paneID, label: context.resolvedDisplayLabel, resource: resource, sessionID: sessionID,
+      supportsFolders: methods.contains("files.mkdir"),
       isCurrent: { [weak workspaceStore] in
         guard ownerIsCurrent(), let workspaceStore else { return false }
         return Self.references(resource, for: paneID, in: workspaceStore)
@@ -127,6 +131,11 @@ struct ManagedSSHCopyInventory {
         return try await service.transferRequest(
           resource: resource, sessionID: sessionID, method: method, payload: payload, beforeSubmit: beforeSubmit)
       })
+  }
+
+  func advertisedMethods() async throws -> [String] {
+    if let ownerMethods { return ownerMethods }
+    return try await service.client.verifiedHandshake().info.methods
   }
 
   private func currentOwner() async throws -> ServerIdentity {
@@ -203,6 +212,7 @@ extension ForwardedWorkspaceGraph {
   var managedSSHCopyInventory: ManagedSSHCopyInventory {
     var inventory = ManagedSSHCopyInventory(
       service: managedSSHService, workspaceStore: workspaceStore, owner: handshake.cursor.identity,
+      ownerMethods: handshake.info.methods,
       isCurrent: { [weak self] in self?.servicesAvailable == true })
     if isDisplayed, servicesAvailable {
       inventory.reconnect = { [weak self] in await self?.terminalBootstrap.reconnectSSHPane($0) ?? false }
@@ -220,9 +230,14 @@ extension TerminalRuntimeRegistry {
     bindManagedSSHIndexRequest { resource, sessionID, request in
       try await service.indexRequest(request, resource: resource, sessionID: sessionID)
     }
-    bindManagedSSHTransferRequest { resource, sessionID, method, payload, beforeSubmit in
-      try await service.transferRequest(
-        resource: resource, sessionID: sessionID, method: method, payload: payload, beforeSubmit: beforeSubmit)
-    }
+    bindManagedSSHTransferRequest(
+      supportsFolders: {
+        let handshake = try? await service.client.verifiedHandshake()
+        return handshake?.info.methods.contains("files.mkdir") == true
+      },
+      { resource, sessionID, method, payload, beforeSubmit in
+        try await service.transferRequest(
+          resource: resource, sessionID: sessionID, method: method, payload: payload, beforeSubmit: beforeSubmit)
+      })
   }
 }
