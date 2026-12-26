@@ -28,6 +28,9 @@ public struct ServerSSHUploadRequest: Codable, Sendable {
   public var offset: Int64?
   public var data: Data?
   public var sha256: String?
+  /// Owners without `files.mkdir` reject these two, so they are set only to `true`.
+  public var executable: Bool?
+  public var quiet: Bool?
 
   public init(resource: ServerSSHConnectionResource, sessionID: String) {
     connectionID = resource.connectionID
@@ -44,11 +47,12 @@ public struct ServerSSHCopyRequest: Codable, Sendable {
   public let size: Int64
   public let directory: String
   public let collisionPolicy: SSHFileUploadCollisionPolicy
+  public let quiet: Bool?
 
   public init(
     source: ServerSSHTransferSession, destination: ServerSSHTransferSession,
     path: String, revision: String, size: Int64, directory: String,
-    collisionPolicy: SSHFileUploadCollisionPolicy
+    collisionPolicy: SSHFileUploadCollisionPolicy, quiet: Bool = false
   ) {
     self.source = source
     self.destination = destination
@@ -57,6 +61,7 @@ public struct ServerSSHCopyRequest: Codable, Sendable {
     self.size = size
     self.directory = directory
     self.collisionPolicy = collisionPolicy
+    self.quiet = quiet ? true : nil
   }
 }
 

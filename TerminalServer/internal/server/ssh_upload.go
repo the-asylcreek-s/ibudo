@@ -77,6 +77,9 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 		Basename        string `json:"basename"`
 		ExpectedSize    *int64 `json:"expectedSize"`
 		CollisionPolicy string `json:"collisionPolicy"`
+		Executable      bool   `json:"executable"`
+		// Quiet leaves out the Activity events of one upload among a folder's many.
+		Quiet bool `json:"quiet"`
 	}
 	if hostapi.Decode(payload, &request) != nil {
 		return nil, "invalid_request"
@@ -85,7 +88,7 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 	if err != nil {
 		return nil, "unavailable"
 	}
-	header := sshclient.UploadHeader{OperationID: id, Destination: request.Destination, Basename: request.Basename, ExpectedSize: request.ExpectedSize, CollisionPolicy: request.CollisionPolicy}
+	header := sshclient.UploadHeader{OperationID: id, Destination: request.Destination, Basename: request.Basename, ExpectedSize: request.ExpectedSize, CollisionPolicy: request.CollisionPolicy, Executable: request.Executable}
 	if !sshclient.ValidUploadHeader(header) {
 		return nil, "invalid_request"
 	}
@@ -102,12 +105,12 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 	if c.snapshot.State != sshConnected || c.snapshot.Helper == nil || c.snapshot.Helper.State != "ready" || c.snapshot.Helper.SessionID != request.SessionID || c.helper == nil {
 		return nil, "helper_unavailable"
 	}
-	if len(c.uploads) >= 8 {
+	if len(c.uploads) >= maxOpenTransfers {
 		return nil, "busy"
 	}
 	helper := c.helper
 	helper.mu.Lock()
-	installation, closed, sessionCtx := helper.installation, helper.closed, helper.context
+	installation, closed, sessionCtx, start := helper.installation, helper.closed, helper.context, helper.startUpload
 	helper.mu.Unlock()
 	if closed || installation == nil {
 		return nil, "helper_unavailable"
@@ -119,22 +122,30 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 		c.uploads = map[string]*sshUploadJob{}
 	}
 	c.uploads[id] = j
-	event := activity.OwnerEvent(activity.OwnerEventID("transfer", request.ConnectionID, request.Generation, id), id, "ssh", "ssh.transfer", "started", map[string]any{"operation": "transfer", "transport": "ssh"})
-	event.Context = sshActivityContext(c)
-	event.Context.CWD = activity.Text(request.Destination)
-	event.Metadata["display_name"] = request.Basename
-	event.Metadata["destination_name"] = request.Destination
-	if len(copySources) == 1 {
-		event.Metadata["operation"] = "copy"
-		event.Metadata["source_name"] = copySources[0]
+	if !request.Quiet {
+		event := activity.OwnerEvent(activity.OwnerEventID("transfer", request.ConnectionID, request.Generation, id), id, "ssh", "ssh.transfer", "started", map[string]any{"operation": "transfer", "transport": "ssh"})
+		event.Context = sshActivityContext(c)
+		event.Context.CWD = activity.Text(request.Destination)
+		event.Metadata["display_name"] = request.Basename
+		event.Metadata["destination_name"] = request.Destination
+		if len(copySources) == 1 {
+			event.Metadata["operation"] = "copy"
+			event.Metadata["source_name"] = copySources[0]
+		}
+		j.recordOwnerEvent, j.activity, j.activityStarted = h.recordOwnerEvent, &event, time.Now()
+		h.recordOwnerEvent(event)
 	}
-	j.recordOwnerEvent, j.activity, j.activityStarted = h.recordOwnerEvent, &event, time.Now()
-	h.recordOwnerEvent(event)
 	directory := c.directory
 	accepted := j.status
 	go func() {
 		defer close(j.started)
-		process, err := startSSHHelper(ctx, c.profile, directory, installation.UploadCommand())
+		var process *sshHelperProcess
+		var err error
+		if start != nil {
+			process, err = start(ctx)
+		} else {
+			process, err = startSSHHelper(ctx, c.profile, directory, installation.UploadCommand())
+		}
 		var upload *sshclient.Upload
 		if err == nil {
 			upload, err = sshclient.NewUpload(process, header)

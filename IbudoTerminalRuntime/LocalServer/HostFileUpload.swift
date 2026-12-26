@@ -16,11 +16,17 @@ public struct HostFileUpload: Sendable {
   let client: ServerServiceClient
   let identity: ServerIdentity
   let terminalID: String?
+  /// The server advertises `files.mkdir`.
+  public let supportsFolders: Bool
 
-  public init(client: ServerServiceClient, identity: ServerIdentity, terminalID: String) {
+  public init(
+    client: ServerServiceClient, identity: ServerIdentity, terminalID: String,
+    supportsFolders: Bool = false
+  ) {
     self.client = client
     self.identity = identity
     self.terminalID = terminalID
+    self.supportsFolders = supportsFolders
   }
 
   public init(
@@ -32,6 +38,7 @@ public struct HostFileUpload: Sendable {
     self.client = client
     self.identity = identity
     terminalID = nil
+    supportsFolders = advertisedMethods.contains("files.mkdir")
   }
 
   public struct Destination: Decodable, Sendable {
@@ -40,7 +47,7 @@ public struct HostFileUpload: Sendable {
     public let source: String
   }
 
-  public struct DestinationIdentity: Codable, Sendable {
+  public struct DestinationIdentity: Codable, Equatable, Sendable {
     let device: UInt64
     let inode: UInt64
   }
@@ -55,10 +62,27 @@ public struct HostFileUpload: Sendable {
     return result
   }
 
+  public func createFolder(_ path: String) async throws {
+    guard supportsFolders else { throw SSHFileUploadError.destinationUnavailable }
+    guard Self.validPath(path),
+      SSHFileUploadTransfer.validBasename((path as NSString).lastPathComponent)
+    else { throw SSHFileUploadError.invalidDestination }
+    let folder: ServerFilesService.Metadata
+    do {
+      folder = try await client.execute(
+        method: "files.mkdir", payload: Folder(path: path), identity: identity,
+        returning: ServerFilesService.Metadata.self
+      ).value
+    } catch ServerServiceError.remote(let code, _) {
+      throw SSHFileUploadError.folderCreation(code: code)
+    } catch { throw Self.normalize(error) }
+    guard folder.kind == "directory" else { throw SSHFileUploadError.protocolFailure }
+  }
+
   public func upload(
     _ file: SSHLocalUploadFile, to directory: String, policy: SSHFileUploadCollisionPolicy,
     destinationIdentity: DestinationIdentity? = nil,
-    onBegin: @escaping @MainActor @Sendable (DestinationIdentity) -> Void = { _ in },
+    onBegin: @escaping @MainActor @Sendable (DestinationIdentity) throws -> Void = { _ in },
     isCurrent: @escaping @MainActor @Sendable () -> Bool,
     progress: @escaping @Sendable (Int64) async -> Void,
     finalizing: @escaping @Sendable () async -> Void
@@ -72,7 +96,7 @@ public struct HostFileUpload: Sendable {
   public func upload(
     _ reader: SSHFileCopyReader, to directory: String, policy: SSHFileUploadCollisionPolicy,
     destinationIdentity: DestinationIdentity? = nil,
-    onBegin: @MainActor @Sendable (DestinationIdentity) -> Void = { _ in },
+    onBegin: @MainActor @Sendable (DestinationIdentity) throws -> Void = { _ in },
     isCurrent: @MainActor @Sendable () -> Bool,
     progress: @Sendable (Int64) async -> Void = { _ in },
     finalizing: @Sendable () async -> Void = {}
@@ -87,7 +111,7 @@ public struct HostFileUpload: Sendable {
     _ reader: SSHFileCopyReader, directory: String, stageID: String? = nil,
     policy: SSHFileUploadCollisionPolicy,
     destinationIdentity: DestinationIdentity? = nil,
-    onBegin: @MainActor @Sendable (DestinationIdentity) -> Void = { _ in },
+    onBegin: @MainActor @Sendable (DestinationIdentity) throws -> Void = { _ in },
     isCurrent: @MainActor @Sendable () -> Bool,
     progress: @Sendable (Int64) async -> Void,
     finalizing: @Sendable () async -> Void
@@ -102,8 +126,8 @@ public struct HostFileUpload: Sendable {
     let request = Begin(
       terminalID: terminalID, directory: stageID == nil ? directory : nil, stageID: stageID,
       destinationIdentity: destinationIdentity, name: reader.basename,
-      size: reader.size, collision: policy)
-    let chunkSize = min(SSHFileCopyReader.maximumChunkSize, reader.chunkSize)
+      size: reader.size, collision: policy,
+      executable: supportsFolders && reader.isExecutable ? true : nil)
     do {
       // Retain the operation ID if cancellation arrives while begin is replying.
       let begin: Receipt = try await Task.detached { try await call(operation, request) }.value
@@ -111,7 +135,7 @@ public struct HostFileUpload: Sendable {
       do {
         try check(begin, id: begin.id, size: reader.size, state: "staging", received: 0)
         if let identity = begin.destinationIdentity {
-          await onBegin(identity)
+          try await onBegin(identity)
         } else if terminalID == nil {
           throw SSHFileUploadError.protocolFailure
         }
@@ -119,7 +143,8 @@ public struct HostFileUpload: Sendable {
         var digest = SHA256()
         while offset < reader.size {
           try await requireCurrent(isCurrent)
-          let chunk = try await reader.read(offset: offset, maxBytes: chunkSize)
+          let chunk = try await reader.read(
+            offset: offset, maxBytes: min(reader.chunkSize, reader.share()))
           try await requireCurrent(isCurrent)
           digest.update(data: chunk)
           try await append(
@@ -234,7 +259,8 @@ public struct HostFileUpload: Sendable {
   }
 
   private static func validPath(_ path: String) -> Bool {
-    path.hasPrefix("/") && !path.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+    path.hasPrefix("/")
+      && !path.unicodeScalars.contains { $0.properties.generalCategory == .control }
   }
 
   private static func mayHaveLostReply(_ error: Error) -> Bool {
@@ -275,7 +301,9 @@ public struct HostFileUpload: Sendable {
     let name: String
     let size: Int64
     let collision: SSHFileUploadCollisionPolicy
+    let executable: Bool?
   }
+  private struct Folder: Encodable, Sendable { let path: String }
   private struct ID: Encodable, Sendable { let id: String }
   private struct Chunk: Encodable, Sendable {
     let id: String

@@ -118,6 +118,12 @@ public struct FileTreeFilters: Sendable, Codable, Equatable {
     self.showStaticNoise = showStaticNoise
     self.noise = noise
   }
+
+  /// Whether the Dot or Noise filter leaves this name out.
+  public func hides(_ name: String) -> Bool {
+    !showHiddenDotfiles && FileTreePolicy.isHiddenDotfile(name)
+      || !showStaticNoise && noise.contains(name)
+  }
 }
 
 public struct FileTreeRootContext: Sendable, Codable, Equatable {
@@ -531,6 +537,8 @@ public struct FileTreeDirectoryListing: Sendable, Codable, Equatable {
   public var isLimited: Bool
   public var totalEntryCount: Int
   public var rowLimit: Int
+  /// Names that no path can carry, such as Finder's custom icon file `Icon\r`.
+  public var omitted: [String] = []
 
   public init(
     entries: [FileTreeEntry],

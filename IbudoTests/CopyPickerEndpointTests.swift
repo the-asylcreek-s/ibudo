@@ -36,7 +36,7 @@ final class CopyPickerEndpointTests: XCTestCase {
       model.target.root = "/destination"
       model.target.folder = "/destination"
       model.target.children["/destination"] = []
-      model.selected = [file.path: file]
+      model.toggle(file)
       model.observation = { observations.append($0) }
       XCTAssertTrue(model.canUpload)
       model.upload()
@@ -66,20 +66,19 @@ final class CopyPickerEndpointTests: XCTestCase {
     }
   }
 
-  func testLocalToLocalIsDisabledAndDestinationChangeKeepsSourceSelection() async {
+  func testLocalToLocalIsAllowedAndDestinationChangeKeepsSourceSelection() async {
     let model = makeModel()
     model.target.folder = "/local"
     model.target.children["/local"] = []
-    model.selected = [file.path: file]
-    XCTAssertNotNil(model.pairDisabledReason)
-    XCTAssertFalse(model.canUpload)
+    model.toggle(file)
+    XCTAssertTrue(model.canUpload)
     model.chooseDestination(first)
     await settle()
-    XCTAssertEqual(model.selected.keys.sorted(), [file.path])
+    XCTAssertEqual(model.ticks.selection.ticked.keys.sorted(), [file.path])
     XCTAssertTrue(model.canUpload)
     model.chooseDestination(.local)
     XCTAssertTrue(model.target.children.isEmpty)
-    XCTAssertEqual(model.selected.count, 1)
+    XCTAssertEqual(model.ticks.selection.ticked.count, 1)
     XCTAssertFalse(model.canUpload)
   }
 
@@ -100,10 +99,10 @@ final class CopyPickerEndpointTests: XCTestCase {
       transfer: { _, _, _, _, _, _ in throw SSHFileUploadError.protocolFailure })
     model.source.load("/old")
     await settle()
-    model.select(file, visible: [file], command: false, shift: false)
+    model.toggle(file)
     model.chooseSource(first)
     await settle()
-    XCTAssertTrue(model.selected.isEmpty)
+    XCTAssertTrue(model.ticks.selection.ticked.isEmpty)
     model.chooseSource(second)
     await settle()
     oldHome?.resume(returning: "/stale-home")
@@ -115,8 +114,8 @@ final class CopyPickerEndpointTests: XCTestCase {
     XCTAssertNil(model.source.children["/stale-home"])
     XCTAssertEqual(resets, 2)
     let last = UploadPickerEntry(path: "/source/z", name: "z", isDirectory: false, size: 9)
-    model.select(last, visible: [file, last], command: false, shift: true)
-    XCTAssertEqual(model.selected.keys.sorted(), [last.path])
+    model.toggle(last, visible: [file, last], shift: true)
+    XCTAssertEqual(model.ticks.selection.ticked.keys.sorted(), [last.path])
   }
 
   func testSuccessfulRemoteToLocalRefreshesDestinationAndCopyMoreResetsCaptures() async {
@@ -143,7 +142,7 @@ final class CopyPickerEndpointTests: XCTestCase {
     model.source.filters.showHiddenDotfiles = true
     model.target.folder = "/local"
     model.target.children["/local"] = []
-    model.selected = [file.path: file]
+    model.toggle(file)
     model.upload()
     await finish(model)
     await settle()
@@ -156,7 +155,7 @@ final class CopyPickerEndpointTests: XCTestCase {
     XCTAssertEqual(model.source.endpoint, first)
     XCTAssertTrue(model.source.filters.showHiddenDotfiles)
     XCTAssertEqual(model.target.folder, "/local")
-    model.selected = [file.path: file]
+    model.toggle(file)
     model.upload()
     await finish(model)
     XCTAssertEqual(captures, 2)

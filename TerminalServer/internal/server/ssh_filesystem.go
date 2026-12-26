@@ -127,7 +127,8 @@ func (f *sshFilesystem) Request(ctx context.Context, channel sshclient.Channel, 
 		}
 		frame, err := client.Request(ctx, channel, payload)
 		// A retired client closes once it drains, so a caller that picked it up just before sees it
-		// closed rather than spent. Requests only read, so repeating one is safe.
+		// closed rather than spent, with nothing sent. Only a write that timed out can close it after the
+		// request went out; a folder it created is then reported as already there.
 		if !errors.Is(err, sshclient.ErrRequestBudget) && !(errors.Is(err, sshclient.ErrClosed) && f.replaced(client)) {
 			return frame, err
 		}

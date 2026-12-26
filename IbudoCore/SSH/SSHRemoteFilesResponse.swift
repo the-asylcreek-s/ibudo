@@ -16,7 +16,7 @@ extension SSHRemoteFilesResponse {
           throw SSHRemoteFilesError.protocolFailure
         }
         // An older helper does not know the method; a reconnect installs the current one.
-        if request.method == .resolve, code == "unsupported_method" {
+        if request.method == .resolve || request.method == .mkdir, code == "unsupported_method" {
           throw SSHRemoteFilesError.unavailable
         }
         guard let failure = SSHRemoteFilesReadError(rawValue: code) else {
@@ -28,7 +28,7 @@ extension SSHRemoteFilesResponse {
       let decoder = JSONDecoder()
       switch request.method {
       case .list:
-        let keys = Set(object.keys)
+        let keys = Set(object.keys).subtracting(["omitted"])
         guard keys == ["entries"] || keys == ["entries", "truncated", "total"],
           let entries = object["entries"] as? [[String: Any]],
           entries.count <= SSHRemoteFilesLimits.maximumEntries,
@@ -42,6 +42,7 @@ extension SSHRemoteFilesResponse {
           let entries: [SSHRemoteFileEntry]
           let truncated: Bool?
           let total: Int?
+          let omitted: [String]?
         }
         let listing = try decoder.decode(Listing.self, from: frame.payload)
         var names: Set<Data> = []
@@ -57,7 +58,7 @@ extension SSHRemoteFilesResponse {
           }
           return .truncatedList(listing.entries, total: total)
         }
-        return .list(listing.entries)
+        return .list(listing.entries, omitted: listing.omitted ?? [])
       case .resolve:
         guard Set(object.keys) == ["path", "kind"] else { throw SSHRemoteFilesError.protocolFailure }
         struct Resolved: Decodable {
@@ -69,7 +70,7 @@ extension SSHRemoteFilesResponse {
           throw SSHRemoteFilesError.protocolFailure
         }
         return .resolve(path: resolved.path, kind: resolved.kind)
-      case .stat:
+      case .stat, .mkdir:
         guard Set(object.keys) == ["kind", "size"] else {
           throw SSHRemoteFilesError.protocolFailure
         }
@@ -107,7 +108,8 @@ extension SSHRemoteFilesResponse {
   private static func decodeByteRead(
     object: [String: Any], payload: Data, request: SSHRemoteFilesRequest
   ) throws -> Self {
-    guard Set(object.keys) == ["kind", "size", "offset", "encoding", "data", "revision", "hasMore"],
+    guard Set(object.keys).subtracting(["executable"])
+      == ["kind", "size", "offset", "encoding", "data", "revision", "hasMore"],
       let encoded = object["data"] as? String,
       let maxBytes = request.maxBytes, encoded.utf8.count <= ((maxBytes + 2) / 3) * 4
     else { throw SSHRemoteFilesError.protocolFailure }
@@ -119,6 +121,7 @@ extension SSHRemoteFilesResponse {
       let data: Data
       let revision: String
       let hasMore: Bool
+      let executable: Bool?
     }
     let read = try JSONDecoder().decode(ByteRead.self, from: payload)
     guard read.kind == .file, read.size >= 0, read.offset == request.offset,
@@ -132,7 +135,8 @@ extension SSHRemoteFilesResponse {
     }
     return .read(.init(
       kind: read.kind, size: read.size, offset: read.offset, text: nil, isBinary: false,
-      hasMore: read.hasMore, data: read.data, revision: read.revision))
+      hasMore: read.hasMore, data: read.data, revision: read.revision,
+      isExecutable: read.executable ?? false))
   }
 
 }
