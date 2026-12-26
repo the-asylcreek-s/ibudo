@@ -206,6 +206,29 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
   }
 
+  /// The last branch stays selected until the new one's target is ready.
+  func testABranchSwitchHidesThePullRequestsOfTheLastBranch() async throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil,
+      freshList: [try Self.pullRequest(repositoryID: repositoryID, headRefName: "main")],
+      checkProbe: GitHubCheckReadProbe())
+    fixture.focused.replaceStateForTesting(.resolved(fixture.context))
+    _ = await fixture.coordinator.selectPullRequestList(
+      targetID: fixture.targetID, filter: .all, showsCurrentBranch: true)
+    try await fixture.waitForCheckReads(1)
+    await fixture.coordinator.reproject(targetID: fixture.targetID)
+    XCTAssertEqual(try fixture.panel().rows.count, 1)
+
+    let switched = Self.gitContext(
+      localRepositoryID: fixture.localRepositoryID, tabID: fixture.context.workspaceTabID,
+      generation: 2)
+    XCTAssertEqual(switched.snapshot?.branch.currentName, "feature")
+    fixture.focused.replaceStateForTesting(.resolved(switched))
+    XCTAssertEqual(try fixture.panel().rows, [])
+    XCTAssertEqual(try fixture.panel().listMessage, "Loading pull requests…")
+  }
+
   /// The owner of a forwarded checkout resolves its repository again for every read of the branch.
   func testAForwardedRepositoryThatFailsToResolveAgainStaysOnScreen() async throws {
     let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
