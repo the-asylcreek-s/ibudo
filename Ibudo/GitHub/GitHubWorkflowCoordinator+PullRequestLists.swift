@@ -234,6 +234,8 @@ extension GitHubWorkflowCoordinator {
       accessFailures.removeValue(forKey: checkout)
     }
     guard await repositoryStore.model(for: checkout)?.metadata.lastError != nil else { return }
+    // The new rows do not wait for this read.
+    await reprojectRepository(binding.repositoryID)
     _ = try? await trackedRead { await self.repositoryStore.refreshMetadata(binding: binding) }
   }
 

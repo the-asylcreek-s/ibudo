@@ -47,8 +47,13 @@ actor GitHubNetworkReadProbe {
 
   func failing(_ error: GitHubServiceError?) { self.error = error }
 
-  func record() {
+  private var duringRead: (@MainActor @Sendable () -> Void)?
+
+  func duringRead(_ look: @escaping @MainActor @Sendable () -> Void) { duringRead = look }
+
+  func record() async {
     count += 1
+    await duringRead?()
   }
 
   func readCount() -> Int {

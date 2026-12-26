@@ -122,6 +122,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     await fixture.listProbe.failing(nil)
     await fixture.metadataProbe.failing(nil)
+    // The rows do not wait for the repository details that failed earlier.
+    await fixture.listProbe.returning([])
+    await fixture.metadataProbe.duringRead {
+      XCTAssertEqual(try? fixture.panel().rows.count, 0)
+    }
     _ = await fixture.coordinator.refresh(targetID: fixture.targetID, recoverUnfinished: false)
     XCTAssertNil(try fixture.panel().statusMessage)
   }
@@ -359,6 +364,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let store = GitHubRepositoryStore(
       readers: GitHubRepositoryReaders(
         metadata: { binding in
+          await metadataProbe.record()
           if let error = await metadataProbe.error { throw error }
           return try GitHubRepositoryMetadata(
             repositoryID: binding.repositoryID,

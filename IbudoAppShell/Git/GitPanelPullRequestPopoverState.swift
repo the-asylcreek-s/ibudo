@@ -29,7 +29,7 @@ final class GitPanelPullRequestDetails {
   private var unanswered: Set<GitHubPullRequestID> = []
   @ObservationIgnored private var reads: [GitHubPullRequestID: Read] = [:]
 
-  /// True until the first read of a row ends. Later reads leave what is shown alone.
+  /// True while a row without an answer is read. Later reads leave the answer that is shown alone.
   func isLoading(_ row: GitPanelPullRequestRow) -> Bool {
     answers[row.id] == nil && !unanswered.contains(row.id)
   }
