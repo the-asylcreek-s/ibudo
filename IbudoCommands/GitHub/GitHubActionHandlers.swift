@@ -128,7 +128,7 @@ public struct GitHubActionHandlers: Sendable {
 
   public static func remoteUnavailable() -> ActionUnavailable {
     ActionUnavailable(
-      reason: "The connection to this repository is not ready. Try again in a moment.",
+      reason: "The connection to this repository is not ready. Try again.",
       diagnosticCode: "github_remote_unavailable")
   }
 

@@ -307,8 +307,8 @@ public struct GitHubMergePullRequestFormView: View {
   private var header: some View {
     HStack(alignment: .top, spacing: 8) {
       headerText
-      if !state.isLoading, !showsProgress, state.resultDetails == nil,
-        !state.presentation.blockers.isEmpty || (state.feedback != nil && !state.isTerminal)
+      if !state.isLoading, !showsProgress, !state.isTerminal,
+        !state.presentation.blockers.isEmpty || state.feedback != nil
       {
         refreshButton
       }

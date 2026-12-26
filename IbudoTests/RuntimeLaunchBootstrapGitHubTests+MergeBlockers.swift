@@ -86,7 +86,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       let mergesBefore = await runner.mergeCount
       XCTAssertEqual(mergesBefore, 0)
       production.modalCoordinator.submitForTesting()
-      for _ in 0..<1_000 where !production.mergeSessions.isEmpty {
+      for _ in 0..<1_000 where production.modalCoordinator.openMergeState(formID: sheet.formID) != nil
+      {
         try await Task.sleep(for: .milliseconds(5))
       }
       XCTAssertNil(production.modalCoordinator.openMergeState(formID: sheet.formID))
@@ -146,17 +147,24 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   func testMergeWithAnUnknownOutcomeCannotBeSentAgain() async throws {
-    for readsWorkAfterwards in [false, true] {
+    for reply in [
+      GitHubHTTPResult(outcome: .uncertain, failure: .transport), .init(statusCode: 502),
+    ] {
       let runner = GitHubMergeBlockersRunner()
       await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
       try await withOpenMergeSheet(runner: runner) { sheet in
-        await runner.loseMergeReply(readsWorkAfterwards: readsWorkAfterwards)
+        await runner.setMergeReply(reply)
         sheet.production.modalCoordinator.submitForTesting()
         try await waitForMergeSheet(sheet.production) { $0.feedback != nil && !$0.isPending }
-        await runner.restoreContact()
-        try await waitForMergeSheet(sheet.production) {
-          !$0.refreshRequested && !$0.isRefreshing
-        }
+
+        // Coming back to the app must not replace the reason the sheet is locked.
+        sheet.state.refreshRequested = true
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(sheet.state.refreshRequested, "a locked sheet is not read again")
+        XCTAssertEqual(
+          sheet.state.feedback,
+          "The pull request merge outcome is unresolved. "
+            + "Close this dialog and Sync before trying again.")
         XCTAssertTrue(sheet.state.isTerminal)
         sheet.production.modalCoordinator.submitForTesting()
         let merges = await runner.mergeCount
@@ -340,8 +348,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   private var mergeable = "MERGEABLE"
   private var title = "Pull request"
   private var state = "OPEN"
-  private var losesMergeReply = false
-  private var losesContactAfterMerge = false
+  private var mergeReply: GitHubHTTPResult?
   private var isUnreachable = false
   private(set) var mergeCount = 0
 
@@ -356,14 +363,10 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     self.mergeable = mergeable
   }
 
-  func loseMergeReply(readsWorkAfterwards: Bool) {
-    losesMergeReply = true
-    losesContactAfterMerge = !readsWorkAfterwards
-  }
+  /// Answers a merge with `reply` while the pull request still reads as open.
+  func setMergeReply(_ reply: GitHubHTTPResult) { mergeReply = reply }
 
   func loseContact() { isUnreachable = true }
-
-  func restoreContact() { isUnreachable = false }
 
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     if isUnreachable { return .init(outcome: .notDispatched, failure: .transport) }
@@ -373,8 +376,10 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     }
     if query.contains("mergePullRequest(input") {
       mergeCount += 1
-      isUnreachable = losesContactAfterMerge
-      if losesMergeReply { return .init(outcome: .uncertain, failure: .transport) }
+      if let mergeReply {
+        mergeable = "UNKNOWN"
+        return mergeReply
+      }
       state = "MERGED"
       return success("{\"data\":{\"mergePullRequest\":{\"pullRequest\":{\"id\":\"PR_12\"}}}}")
     }
