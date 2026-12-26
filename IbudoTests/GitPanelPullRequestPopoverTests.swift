@@ -279,6 +279,27 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     XCTAssertFalse(details.isLoading(held))
   }
 
+  func testAReadAfterAPushShowsThatItIsLoading() async throws {
+    let old = try answer(checks: checks(pass: 1, head: String(repeating: "b", count: 40)))
+    let details = GitPanelPullRequestDetails()
+    let pushed = try row()
+    _ = await details.read(pushed, now: now) { old }
+    func lines(_ tab: GitPanelPullRequestTab) -> [GitPanelPullRequestLine] {
+      GitPanelPullRequestPage(
+        tab, row: pushed, answer: details.answer(for: pushed),
+        isLoading: details.isLoading(pushed), now: now
+      ).lines
+    }
+
+    _ = await details.read(pushed, now: now.addingTimeInterval(5)) {
+      XCTAssertEqual(lines(.checks), [.loading("Loading checks…")])
+      // Reviews outlive a push.
+      XCTAssertEqual(lines(.review), [.message("No reviews yet")])
+      return nil
+    }
+    XCTAssertEqual(lines(.checks), [.message("Checks not loaded yet")])
+  }
+
   func testDetailsAreReadOnEveryLookExceptARepeatWithUnchangedChecks() async throws {
     let details = GitPanelPullRequestDetails()
     let first = try row(checks: checks(pending: 1))
