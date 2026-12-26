@@ -456,6 +456,15 @@ final class GitFocusedRepoRuntimeModel {
     return resolved
   }
 
+  /// Drops a resolve in flight, whose late answer must not apply.
+  func discardResolve() {
+    requestSequence += 1
+    // With the target kept, the next reconcile would take the unfinished folder as resolved.
+    if state.resolvedContext == nil || currentRequestID != nil { target = nil }
+    currentRequestID = nil
+    isRetargeting = false
+  }
+
   func invalidateBranchActionContextEpoch() {
     contextGeneration += 1
     target = nil

@@ -30,7 +30,8 @@ extension IbudoRuntime {
   func applyNoiseNames() {
     fileTreeRuntimeStore.noiseNamesDidChange()
     fileSearchRuntimeStore.noiseNamesDidChange()
-    for graph in remoteServers.liveGraphs {
+    // A hidden graph reads nothing; its tree catches up when shown.
+    for graph in remoteServers.liveGraphs where graph.isDisplayed {
       graph.files.tree.store.noiseNamesDidChange()
       graph.files.tree.invalidateSearchResults()
     }

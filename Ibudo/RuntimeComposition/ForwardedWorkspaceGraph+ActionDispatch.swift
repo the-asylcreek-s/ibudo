@@ -47,6 +47,7 @@ extension ForwardedWorkspaceGraph {
     }
     let context = context ?? actionContext()
     let gitAtDispatch = git
+    let generationAtDispatch = git?.generation
     let result = try await actionDispatcher.dispatchAsync(
       request, context: context, confirmation: confirmation
     ) { [self] operation in
@@ -59,7 +60,7 @@ extension ForwardedWorkspaceGraph {
       return result
     }
     if (request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")),
-      gitAtDispatch !== git
+      gitAtDispatch !== git || generationAtDispatch != git?.generation
     {
       return .unavailable(Self.gitUnavailable)
     }
@@ -74,7 +75,7 @@ extension ForwardedWorkspaceGraph {
     files.reconcile()
     tools.reconcile()
     git?.scheduleReconcile()
-    git?.diff.scheduleReconcile()
+    if isDisplayed { git?.diff.scheduleReconcile() }
     if isDisplayed { projection.refreshViewMenuAvailability() }
     switch request.id {
     case "workspace.select", "workspace.next", "workspace.previous",

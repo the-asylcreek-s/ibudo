@@ -31,6 +31,8 @@ final class SSHPanelSearch {
 
   func update(_ query: FileSearchQuery, identity: FileTreePanelSearchIdentity) {
     guard !query.normalizedText.isEmpty else { return end() }
+    // A panel that reappears sends its query again; the results shown stay.
+    if current?.identity == identity, current?.query == query, !hasFailed { return ask() }
     // A session never retries a failed index.
     if current == nil || hasFailed { sessionID -= 1 }
     let held = current?.identity == identity && !hasFailed ? current?.status : nil
@@ -76,9 +78,14 @@ final class SSHPanelSearch {
   }
 
   func end() {
+    suspend()
+    current = nil
+  }
+
+  /// Stops reading and keeps the results; `revalidate` asks again once the folder can be read.
+  func suspend() {
     asking?.cancel()
     ranking?.cancel()
-    current = nil
     askedFolder = nil
     host = nil
   }

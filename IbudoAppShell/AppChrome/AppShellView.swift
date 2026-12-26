@@ -525,7 +525,10 @@ struct AppShellView: View {
     }
     .onChange(of: workspacePanelOwner) { _, _ in
       snippetsPanelState = SnippetsPanelState()
-      forwardedFileTreePanelViewState = FileTreePanelViewState()
+      // A kept search returns with its text. A local owner clears it, so no other query is sent.
+      let kept = workspaceActionsAvailable ? nil : fileTreePanelPresentation().searchSnapshot
+      forwardedFileTreePanelViewState = FileTreePanelViewState(
+        searchQuery: kept?.query.rawText ?? "")
     }
     .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
       AppShellRouteContextProvider.currentActionContext = shellActionContext

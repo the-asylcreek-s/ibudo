@@ -40,6 +40,8 @@ actor GitOwnerFixture: ServerServiceTransport {
   private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
+  private var pauseDiscovery = false
+  private var suspendedDiscovery: CheckedContinuation<Void, Never>?
   private var suspendedStatus: CheckedContinuation<Void, Never>?
   private var delayedStatusID: String?
   private var acknowledgedStatus = false
@@ -118,6 +120,17 @@ actor GitOwnerFixture: ServerServiceTransport {
   func resumeStatus() {
     suspendedStatus?.resume()
     suspendedStatus = nil
+  }
+
+  func pauseNextDiscovery() { pauseDiscovery = true }
+
+  func waitForPausedDiscovery() async throws {
+    try await wait { suspendedDiscovery != nil }
+  }
+
+  func resumeDiscovery() {
+    suspendedDiscovery?.resume()
+    suspendedDiscovery = nil
   }
 
   func waitForStatusAcknowledgement() async throws {
@@ -391,6 +404,10 @@ actor GitOwnerFixture: ServerServiceTransport {
     case "git.discover":
       let cwd = try XCTUnwrap(request["cwd"] as? String)
       discoveryPaths.append(cwd)
+      if pauseDiscovery {
+        pauseDiscovery = false
+        await withCheckedContinuation { suspendedDiscovery = $0 }
+      }
       result["repositories"] = cwd == root || cwd == root + "/owner-subdir"
         ? [["root": root, "token": identity.serverID + "-repo"]] : []
     default:
@@ -440,6 +457,8 @@ actor GitOwnerFixture: ServerServiceTransport {
           output += "refs/heads/\(branchName)\0\(oid)\0refs/remotes/origin/topic\0*\0\0\0\0\n"
           output += "refs/remotes/origin/topic\0\(oid)\0\0 \0\0\0\0\n"
         }
+      case "for-each-ref" where paletteBranch.map({ args.last == "refs/heads/\($0)" }) == true:
+        output = "\(args.last ?? "")\0\(oid)\0\0 \0\0\0\0\n"
       case "for-each-ref" where args.last == "refs/heads/\(branchName)":
         // Must agree with the branch list above, or the current upstream reads as stale.
         output =
@@ -449,7 +468,9 @@ actor GitOwnerFixture: ServerServiceTransport {
       case "check-ref-format":
         output = try XCTUnwrap(args.last) + "\n"
       case "show-ref":
-        if args.last == "refs/heads/\(branchName)" { output = oid + "\n" }
+        if args.last == "refs/heads/\(branchName)"
+          || paletteBranch.map({ args.last == "refs/heads/\($0)" }) == true
+        { output = oid + "\n" }
         else { result["exitCode"] = 1 }
       case "branch" where args.contains("--move"):
         XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")

@@ -155,8 +155,10 @@ final class ForwardedFilesRuntime {
   }
 
   func reconcile() {
+    // A hidden or dropped graph keeps what it holds; layout batches still arrive for it.
+    guard let graph, graph.isDisplayed, graph.servicesAvailable else { return }
     tree.reconcile()
-    guard let graph, supports(Self.previewMethods),
+    guard supports(Self.previewMethods),
       let tab = graph.workspaceStore.selectedTabStore.selectedTab
     else {
       clearPreviews()
@@ -206,6 +208,12 @@ final class ForwardedFilesRuntime {
         isPaneVisible: { visibleTabPaneIDs.contains($0) })
       for id in self?.pendingReturnRefreshes ?? [] {
         guard !Task.isCancelled else { return }
+        // A refresh with nothing to read through would replace the content with an error.
+        if let location = previews.model(for: id)?.context.location.remote, targets[id] == nil,
+          previews.remoteRuntime?.isCurrent(location) != true
+        {
+          continue
+        }
         _ = await previews.refresh(paneID: id)
         guard !Task.isCancelled else { return }
         self?.pendingReturnRefreshes.removeAll { $0 == id }
@@ -287,7 +295,28 @@ final class ForwardedFilesRuntime {
     clearPreviews()
   }
 
+  /// Stops everything that reads from the owner and keeps what was read.
+  func pause() {
+    presentationGeneration = UUID()
+    sshIndexes.removeAll()
+    tree.pause()
+    stopReadingPreviews()
+    // A binding from this presentation is stale on return, and a stale one blanks its preview.
+    previews.remoteRuntime?.retainLocations([])
+  }
+
+  func resume() {
+    // Pane views drawn while hidden show "unavailable" until this changes.
+    presentationGeneration = UUID()
+    reconcile()
+  }
+
   private func clearPreviews() {
+    stopReadingPreviews()
+    previews.removeAll()
+  }
+
+  private func stopReadingPreviews() {
     stopPreviewWatch()
     previewPanes = []
     visibleTabPreviews = []
@@ -297,7 +326,6 @@ final class ForwardedFilesRuntime {
     previewTask?.cancel()
     previewTask = nil
     previewTabID = nil
-    previews.removeAll()
   }
 
   func renderPreview(_ request: PaneContentRenderRequest) -> AnyView {
