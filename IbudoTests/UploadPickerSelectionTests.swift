@@ -49,6 +49,10 @@ final class UploadPickerSelectionTests: XCTestCase {
 
     model.toggle(rows[0], visible: rows)
     XCTAssertEqual(model.ticks.selection.ticked.keys.sorted(), ["/src/a", "/src/z"])
+
+    // The last clicked row is no longer visible.
+    model.toggle(rows[4], visible: [rows[4]], shift: true)
+    XCTAssertEqual(model.ticks.selection.ticked.keys.sorted(), ["/src/a", "/src/z"])
   }
 
   func testATickedFolderWithoutAnUntickedSubfolderIsWhatGetsCopied() async throws {

@@ -102,7 +102,7 @@ struct UploadPickerServer {
       throw SSHFileUploadError.staleSession
     } catch {
       guard isCurrent() else { throw SSHFileUploadError.staleSession }
-      throw SSHFileUploadError.destinationUnavailable
+      throw SSHRemoteFilesError.readFailure(.internalError)
     }
     guard isCurrent() else { throw SSHFileUploadError.staleSession }
     let entries: [UploadPickerEntry] = listing.entries.compactMap { entry in

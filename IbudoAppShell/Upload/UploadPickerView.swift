@@ -252,6 +252,7 @@ public struct UploadPickerView: View {
         }
         .frame(height: 26).contentShape(Rectangle())
       }.buttonStyle(.plain)
+        .accessibilityAddTraits(!entry.isDirectory && state == .on ? .isSelected : [])
     }.padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6)
   }
 

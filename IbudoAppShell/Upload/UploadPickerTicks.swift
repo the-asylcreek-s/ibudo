@@ -73,7 +73,7 @@ public final class UploadPickerTicks {
       where selection.state(of: row.path) != .on {
         tick(row)
       }
-    } else if selection.state(of: entry.path) == .on {
+    } else if !shift, selection.state(of: entry.path) == .on {
       selection.untick(entry.path)
     } else {
       tick(entry)

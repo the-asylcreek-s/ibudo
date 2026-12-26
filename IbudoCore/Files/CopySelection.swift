@@ -49,8 +49,8 @@ public struct CopySelection: Sendable {
     if ticked.removeValue(forKey: path) == nil { excluded.insert(path) }
   }
 
-  /// Whether `path` or a folder above it is listed. Every visible row asks this on each redraw, so
-  /// it must not depend on how much is ticked.
+  /// Whether `path` or a folder above it is listed. Walks up instead of trying every ticked path,
+  /// because every visible row asks this on each redraw.
   private static func isInside(_ path: String, _ isListed: (String) -> Bool) -> Bool {
     var path = path
     while !isListed(path) {
