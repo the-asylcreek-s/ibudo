@@ -203,7 +203,7 @@ struct GitPanelPullRequestBar: Equatable, Sendable {
     summary: GitHubPullRequestSummary, checks: GitHubCheckSummary?,
     blockers: [GitHubMergeBlocker]?
   ) -> [Self] {
-    var bars = [Self.checks(checks), review(summary), merge(blockers)]
+    var bars = [Self.checks(checks), review(summary), merge(blockers, isLoaded: checks != nil)]
     if summary.isDraft {
       bars[1].label = "Review: draft"
       bars[2].label = "Merge: draft"
@@ -225,7 +225,11 @@ struct GitPanelPullRequestBar: Equatable, Sendable {
     if unfinished > 0 {
       return Self(tone: .running, label: "Checks: \(passed) of \(passed + unfinished) done")
     }
-    if passed > 0 { return Self(tone: .ok, label: "Checks: \(passed) passed") }
+    if passed > 0 {
+      let parts = [(counts.pass, "passed"), (counts.skipping, "skipped")]
+        .filter { $0.0 > 0 }.map { "\($0) \($1)" }
+      return Self(tone: .ok, label: "Checks: \(parts.joined(separator: ", "))")
+    }
     return Self(tone: .idle, label: "Checks: none")
   }
 
@@ -243,9 +247,13 @@ struct GitPanelPullRequestBar: Equatable, Sendable {
     }
   }
 
-  private static func merge(_ blockers: [GitHubMergeBlocker]?) -> Self {
+  /// The merge status comes with the checks.
+  private static func merge(_ blockers: [GitHubMergeBlocker]?, isLoaded: Bool) -> Self {
     if blockers?.contains(.conflicts) == true {
       return Self(tone: .bad, label: "Merge: conflicts")
+    }
+    if !isLoaded, blockers?.contains(.checkingMergeability) != false {
+      return Self(tone: .idle, label: "Merge: not loaded yet")
     }
     return Self(tone: .idle, label: blockers?.isEmpty == true ? "Merge: ready" : "Merge: waiting")
   }
@@ -275,9 +283,7 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
     guard summary.state == .open else { return [] }
     return GitPanelPullRequestBar.bars(summary: summary, checks: checks, blockers: blockers)
   }
-  var progressLabels: [String] {
-    summary.state == .open ? bars.map(\.label) : [summary.state.rawValue.capitalized]
-  }
+  var stateTitle: String { summary.state.rawValue.capitalized }
   var spokenSummary: String {
     [
       numberTitle, title, "branch \(branchTitle)", baseTitle.map { "into \($0)" },

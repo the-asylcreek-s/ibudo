@@ -59,9 +59,7 @@ struct GitPanelPullRequests: View {
         Button(row.spokenSummary) { dispatch(row, actionID: "github.open_pull_request") }
           .accessibilityIdentifier(
             row.accessibilityIdentifier(for: "github.open_pull_request"))
-        if row.bars.isEmpty {
-          ForEach(row.progressLabels, id: \.self) { Text($0) }
-        }
+        if row.bars.isEmpty { Text(row.stateTitle) }
       }
     }
     .overlayPreferenceValue(GitPanelPullRequestBarsAnchor.self) { anchor in
