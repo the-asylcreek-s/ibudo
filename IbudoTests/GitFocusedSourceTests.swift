@@ -338,7 +338,7 @@ final class GitFocusedSourceTests: XCTestCase {
 
   /// The row's state is left at connected: it can lag the drop.
   private func drop(_ host: SSHHost) {
-    host.record = hostedRecord(reportsCWD: false)
+    host.record = hostedRecord(reportsCWD: false, helper: .bootstrapping)
     host.connected = nil
   }
 
@@ -450,6 +450,24 @@ final class GitFocusedSourceTests: XCTestCase {
     host.record = hostedRecord(reportsCWD: false, helper: .unavailable)
     _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
     XCTAssertEqual(model.state.resolvedContext?.snapshot, content.snapshot, "\(model.state)")
+  }
+
+  /// Showing another Mac's workspace again attaches a new viewer to a connection that never dropped.
+  func testAnAttachingViewerHoldsTheRepositoryWithoutAnError() async throws {
+    let host = SSHHost(record: hostedRecord(), others: [])
+    let (store, model) = try await shown(host, transport: ExecutionDiscoveryTransport())
+    let resolved = model.state
+
+    drop(host)
+    host.record = hostedRecord(reportsCWD: false, helper: .ended)
+    _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    XCTAssertEqual(model.state, resolved)
+    XCTAssertTrue(model.isRetargeting)
+    XCTAssertNil(model.target)
+
+    host.record = hostedRecord(state: .failed, reportsCWD: false, helper: .ended)
+    _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    guard case .refreshFailed = model.state else { return XCTFail("\(model.state)") }
   }
 
   func testCleanSSHExitClearsTheRepository() async throws {

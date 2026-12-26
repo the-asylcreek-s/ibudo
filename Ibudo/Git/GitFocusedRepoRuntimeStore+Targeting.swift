@@ -30,7 +30,7 @@ extension GitFocusedRepoRuntimeStore {
       let target = target(from: context, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
     else {
       if holdsContent(of: model, context: context) {
-        model.holdDisconnected()
+        model.holdDisconnected(showsError: !awaitsFolderReport(of: model))
       } else {
         model.markUnavailable(
           unavailableReason(from: context),
@@ -137,6 +137,11 @@ extension GitFocusedRepoRuntimeStore {
     return FocusedPaneFolder.holdsRemoteContent(
       focused: context.selectedPane.flatMap { paneRecord($0.id) },
       source: paneRecord(shown.sourcePaneContentID), launch: launch, root: shown.localCWD)
+  }
+
+  private func awaitsFolderReport(of model: GitFocusedRepoRuntimeModel) -> Bool {
+    let source = model.state.resolvedContext.flatMap { paneRecord($0.sourcePaneContentID) }
+    return source?.sshTerminalContext?.awaitsFolderReport == true
   }
 
   private func unavailableReason(

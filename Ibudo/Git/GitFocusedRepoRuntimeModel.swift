@@ -140,8 +140,11 @@ final class GitFocusedRepoRuntimeModel {
 
   /// Keeps the repository on screen while its SSH connection is down. With no target and
   /// `isRetargeting`, nothing acts on it and the next connection resolves it again.
-  func holdDisconnected() {
-    guard target != nil || !isRetargeting, let context = state.resolvedContext else { return }
+  func holdDisconnected(showsError: Bool = true) {
+    guard let context = state.resolvedContext else { return }
+    let held: GitFocusedRepoState =
+      showsError ? .refreshFailed(context: context, error: Self.executionUnavailableError) : state
+    guard target != nil || !isRetargeting || state != held else { return }
     target = nil
     currentRequestID = nil
     executionRuntime?.publish(nil, for: workspaceTabID)
@@ -150,19 +153,8 @@ final class GitFocusedRepoRuntimeModel {
     detachBranchProjection()
     projectRemoteSync(nil)
     isRetargeting = true
-    state = .refreshFailed(context: context, error: Self.executionUnavailableError)
+    state = held
     traceState(.unavailable(.remoteGitUnavailable), target: nil, requestID: nil, repoRoot: nil)
-  }
-
-  /// An SSH session can end before the pane stops reporting its folder.
-  private func keepsShownRepository(
-    after result: GitRepositoryResolution, for target: GitFocusedRepoTarget
-  ) -> Bool {
-    guard result.error?.focusedRepoUnavailableReason == .remoteGitUnavailable,
-      let shown = state.resolvedContext
-    else { return false }
-    return shown.sourcePaneContentID == target.sourcePaneContentID
-      && shown.repositoryID.endpoint == target.endpoint && shown.localCWD == target.localCWD
   }
 
   private static let executionUnavailableError = GitContractError(
