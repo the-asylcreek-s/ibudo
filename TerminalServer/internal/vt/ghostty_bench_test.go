@@ -57,7 +57,7 @@ func BenchmarkPTYOutputPipeline(b *testing.B) {
 	for b.Loop() {
 		e.Write(data)
 		e.TakeStatusEvents()
-		if title, pwd := e.TakeMetadataChanges(); title || pwd {
+		if title, pwd := e.TakeMetadataChanges(); title != TitleUnchanged || pwd {
 			_, _ = e.TitleReport(), e.PWDReport()
 		}
 		e.TakeScreenChange()

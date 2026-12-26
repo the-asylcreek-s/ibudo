@@ -45,9 +45,12 @@ extension ForwardedPaneOwnershipTests {
     let store = stream.graph.workspaceStore.selectedTabStore
     let paneID = try XCTUnwrap(store.selectedTab?.focusState.selectedPaneContentID)
 
-    for (folder, title) in [("/owner", "~"), ("/owner/repo", "repo")] {
+    for (folder, program, title) in [
+      ("/owner", nil, "~"), ("/owner/repo", nil, "repo"), ("/owner/repo", "vim", "vim"),
+      ("/owner/repo", nil, "repo"),
+    ] {
       stream.graph.terminalMetadata.applyServerMetadata(
-        .init(terminal: [paneID.rawValue: .init(cwd: folder)]))
+        .init(terminal: [paneID.rawValue: .init(cwd: folder, title: program)]))
       XCTAssertEqual(store.selectedTab?.actionContextTitle, title)
     }
   }

@@ -52,7 +52,8 @@ func TestBashHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
 				t.Fatalf("bash: %v: %q", err, output)
 			}
 			prompt := "USER_HOOK\x1b]133;A;redraw=last\a\x1b]133;P;k=i\arebuilt$ \x1b]133;B\a"
-			if got := string(output); !strings.Contains(got, prompt+"echo RUN_MARK\n\x1b]133;C\aRUN_MARK\n"+prompt) ||
+			if got := string(output); !strings.Contains(got, prompt+"echo RUN_MARK\n\x1b]133;C\aRUN_MARK\n"+strings.Replace(prompt, "\x1b]133;A", "\x1b]133;D\a\x1b]133;A", 1)) ||
+				strings.Count(got, "133;D") != 2 ||
 				strings.Count(got, "133;A;redraw=last") != 3 || strings.Count(got, "133;P") != 3 || strings.Count(got, "133;C") != 2 ||
 				strings.Contains(got, "LEAKED ") {
 				t.Fatalf("output=%q", got)
@@ -169,13 +170,14 @@ func requirePromptMarkBash(t *testing.T) {
 func TestZshHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
 	t.Parallel()
 	requirePromptMarkZsh(t)
-	wrapped := "USER_HOOK\x1b]133;A;cl=line;redraw=1\atop\n\x1b]133;P;k=s\arebuilt> \x1b]133;B\a"
+	marks := "\x1b]133;A;cl=line;redraw=1\atop\n\x1b]133;P;k=s\arebuilt> \x1b]133;B\a"
+	wrapped := "USER_HOOK\x1b]133;D\a" + marks
 	for name, test := range map[string]struct {
 		registerFirst bool
 		firstPrompt   string
 	}{
 		// Managed sessions source the hook from .zlogin, after .zshrc registered the theme.
-		"registered before": {true, wrapped},
+		"registered before": {true, "USER_HOOK" + marks},
 		// A hook registered later is wrapped from the second prompt; zle repairs the first.
 		"registered after": {false, "USER_HOOKtop\nrebuilt> \x1b]133;P;k=i\a\x1b]133;B\a"},
 	} {
@@ -207,7 +209,8 @@ func TestZshHookStaysLastBehindThemesThatReorderEveryPrompt(t *testing.T) {
 	// Ctrl-L on prompt 3 makes zle redraw it from PS1.
 	got := runZshPromptSession(t, theme, "", "echo one\necho two\n\x0cecho three\nexit\n")
 	wrapped := "\x1b]133;A;cl=line;redraw=1\atop\n\x1b]133;P;k=s\arebuilt> \x1b]133;B\a"
-	if !strings.Contains(got, "two\nUSER_HOOK"+wrapped+"\f"+wrapped+"echo three\n") || !strings.Contains(got, "three\nUSER_HOOK"+wrapped+"exit\n") ||
+	ended := "USER_HOOK\x1b]133;D\a" + wrapped
+	if !strings.Contains(got, "two\n"+ended+"\f"+wrapped+"echo three\n") || !strings.Contains(got, "three\n"+ended+"exit\n") ||
 		strings.Count(got, wrapped) != 5 || strings.Contains(got, "133;P;k=i") {
 		t.Fatalf("output=%q", got)
 	}
@@ -364,8 +367,8 @@ func TestBashHooksPreserveCommandStatusForLaterPromptCommands(t *testing.T) {
 			if err != nil {
 				t.Fatalf("bash: %v: %q", err, output)
 			}
-			if got := string(output); !strings.Contains(got, "MIDDLE=3\n\x1b]133;A;redraw=last\aLAST=3\n") ||
-				!strings.Contains(got, "\x1b]133;C\a0\nMIDDLE=1\n\x1b]133;A;redraw=last\aLAST=1\n") {
+			if got := string(output); !strings.Contains(got, "MIDDLE=3\n\x1b]133;D\a\x1b]133;A;redraw=last\aLAST=3\n") ||
+				!strings.Contains(got, "\x1b]133;C\a0\nMIDDLE=1\n\x1b]133;D\a\x1b]133;A;redraw=last\aLAST=1\n") {
 				t.Fatalf("output=%q", got)
 			}
 		})
@@ -417,7 +420,7 @@ func TestZshHooksPreserveCommandStatusForLaterPrecmdHooks(t *testing.T) {
 	requirePromptMarkZsh(t)
 	status := "status_precmd() { print -n \"STATUS=$? \"; }\nprecmd_functions+=(status_precmd)\nPROMPT='%?> '\n"
 	got := runZshPromptSession(t, status, "", "(exit 3)\nexit 0\n")
-	if !strings.Contains(got, "STATUS=3 \x1b]133;A;cl=line;redraw=1\a3> ") {
+	if !strings.Contains(got, "STATUS=3 \x1b]133;D\a\x1b]133;A;cl=line;redraw=1\a3> ") {
 		t.Fatalf("output=%q", got)
 	}
 }

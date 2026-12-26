@@ -650,15 +650,18 @@ terminals it contains optional `cwd`, `title` and `commandsFinished` fields.
 a shell integration prints it) that tmux panes shown in the terminal finished,
 counted once each for the lifetime of the terminal; a viewer treats a higher
 value than it last saw as "a command finished". It is omitted until the first
-one. Local terminals only. For managed SSH terminals
-it contains only `title`. The last SSH title survives reconnects until a new one
-arrives and is cleared when the pane is removed. Accepted PTY reports live in the
-terminal ledger and are independent of the layout snapshot and revision.
-A changed report wakes `changes.wait` for the session domain. Session reads may
-also include a `programStatus` object keyed by pane ID (omitted when no pane has
-records); see "Program status" below. Clients apply
-these reports locally. Requested cwd and explicit title overrides remain
-layout fields.
+one. Local terminals only. `title` is absent while the terminal has none: after
+a command that set it ends (OSC `133;D`) in a terminal whose shells never set
+titles themselves, or once the shell reports only its directory. An entry
+without `title` replaces the last one. For managed SSH terminals the entry
+contains only `title`, and is empty after the title ends. The last SSH title
+survives reconnects until a new one arrives or ends, and is cleared when the
+pane is removed. Accepted PTY reports live in the terminal ledger and are
+independent of the layout snapshot and revision. A changed report wakes
+`changes.wait` for the session domain. Session reads may also include a
+`programStatus` object keyed by pane ID (omitted when no pane has records); see
+"Program status" below. Clients apply these reports locally. Requested cwd and
+explicit title overrides remain layout fields.
 
 The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
 and returns `{sessionRevision,removedTabs:[{workspaceID,tabID}]}`. It clears

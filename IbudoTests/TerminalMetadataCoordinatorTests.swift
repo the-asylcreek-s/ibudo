@@ -86,6 +86,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle, "server editor")
     XCTAssertNil(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD)
     XCTAssertEqual(metadataChanges.count, 1)
+    harness.coordinator.applyServerMetadata(.init(terminal: ["pane-1": .init()]))
+    XCTAssertEqual(harness.store.tabs.first?.paneContents.first?.effectiveTitle, "ssh prod")
   }
 
   func testServerTitleUpdatesDebugSnapshotPresentationSourceWithoutUserOverride() throws {
@@ -132,12 +134,13 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.hasUserTitleOverride, true)
   }
 
-  func testTitleChangeInvalidatesWorkspaceTabProjection() throws {
+  func testTitleChangeAndEndInvalidateWorkspaceTabProjection() throws {
     let harness = try TerminalMetadataCoordinatorHarness.make()
-
     harness.coordinator.applyServerMetadata(.init(terminal: ["pane-1": .init(title: "program")]))
-
     XCTAssertEqual(harness.invalidationCount, 1)
+    harness.coordinator.applyServerMetadata(.init(terminal: ["pane-1": .init()]))
+    XCTAssertEqual(harness.invalidationCount, 2)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.titleSource, .fallback)
   }
 
   func testGhosttyDesktopNotificationsAreOnlyTraced() throws {
