@@ -17,8 +17,8 @@ struct SettingsSectionHeader: View {
   var body: some View {
     HStack(spacing: IbudoTheme.scaled(5)) {
       if warns { SettingsProblemIcon(color: IbudoTheme.warning) }
-      // Larger than the rows: a bold interface style makes them heavier than any semibold title.
-      Text(title).font(IbudoTheme.swiftUIFont(size: 15, weight: .semibold))
+      // Set apart by weight, not size: section titles stay at the chosen interface size.
+      Text(title).font(IbudoTheme.swiftUIFont(size: 13, weight: .bold))
         .foregroundStyle(IbudoTheme.foreground)
     }
     .padding(.top, IbudoTheme.scaledExtra(6))
