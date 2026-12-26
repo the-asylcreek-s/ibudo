@@ -249,12 +249,14 @@ final class ForwardedFilesTree {
       return
     }
     // A return to the same tree keeps the query it was showing.
-    if !resumed || visibleTabID != panelTabID { querySnapshot = nil }
+    if !resumed || visibleTabID != panelTabID {
+      querySnapshot = nil
+      queryTask?.cancel()
+    }
     visibleTarget = visible
     visibleReason = reason
     visibleTabID = panelTabID
     stopWatch()
-    queryTask?.cancel()
     // Hiding the panel drops the models; moving between roots keeps them and their expansion.
     guard let panelTabID else {
       store.removeAll()
