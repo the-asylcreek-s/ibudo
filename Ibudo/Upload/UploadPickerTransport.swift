@@ -364,17 +364,20 @@ actor UploadPickerLocalFiles {
         links.append(url.lastPathComponent)
         return nil
       }
+      // Entries extend the requested path, not the URL's resolved one (`/tmp` lists as `/private/tmp`),
+      // so that they match the paths the picker builds, such as a folder it has just created.
+      let entryPath = (path as NSString).appendingPathComponent(url.lastPathComponent)
       if values.isDirectory == true {
         return UploadPickerEntry(
-          path: url.path, name: url.lastPathComponent, isDirectory: true, size: 0)
+          path: entryPath, name: url.lastPathComponent, isDirectory: true, size: 0)
       }
       guard values.isRegularFile == true else { return nil }
       // A file that cannot be opened stays listed and uncaptured, so that copying it fails.
       let file = try? SSHLocalUploadFile.capture(url)
       // Preserve metadata already selected/listed so a changed source cannot be silently accepted.
-      if captured[url.path] == nil { captured[url.path] = file }
+      if captured[entryPath] == nil { captured[entryPath] = file }
       return UploadPickerEntry(
-        path: url.path, name: url.lastPathComponent, isDirectory: false,
+        path: entryPath, name: url.lastPathComponent, isDirectory: false,
         size: file?.size ?? Int64(values.fileSize ?? 0))
     }.sorted { lhs, rhs in
       if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
