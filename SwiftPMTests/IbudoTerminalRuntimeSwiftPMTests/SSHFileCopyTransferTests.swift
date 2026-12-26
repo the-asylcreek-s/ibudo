@@ -10,7 +10,9 @@ import Testing
     defer { try? FileManager.default.removeItem(at: folder.url) }
     for (name, bytes) in [("empty", Data()), ("日本語.bin", Data((0..<180_007).map { UInt8($0 % 256) }))] {
       let reader = CopyReaderFixture(bytes: bytes, name: name)
-      let result = try await SSHFileDownloadTransfer.copy(reader.source, to: folder)
+      var source = reader.source
+      source.share = { 50_000 }
+      let result = try await SSHFileDownloadTransfer.copy(source, to: folder)
       #expect(result.outcome == .uploaded)
       #expect(result.bytes == Int64(bytes.count))
       #expect(try Data(contentsOf: URL(filePath: result.path)) == bytes)
@@ -24,7 +26,7 @@ import Testing
         #expect(value.hasPrefix("0081;"))
         #expect(value.contains(";Ibudo;"))
       }
-      #expect(await reader.maximumRequested <= 65_536)
+      #expect(await reader.maximumRequested <= 50_000)
       #expect(await reader.validations == 2)
       let attributes = try FileManager.default.attributesOfItem(atPath: result.path)
       #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)

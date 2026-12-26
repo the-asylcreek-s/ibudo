@@ -50,7 +50,7 @@ extension SSHFileUploadError {
     case .permissionDenied:
       "Permission denied. Check the folder's write permission or choose another folder."
     case .writeFailed:
-      "Could not write the destination file. Check disk space and write permission."
+      "Could not write to the destination. Check disk space and write permission."
     case .checksumMismatch: "The copied file did not match the source."
     case .invalidDestination: "Choose an absolute destination folder."
     case .staleDestination:
