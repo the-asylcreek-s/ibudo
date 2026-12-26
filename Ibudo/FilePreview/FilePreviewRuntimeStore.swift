@@ -113,7 +113,7 @@ final class FilePreviewRuntimeStore {
     })
     remoteRuntime?.retainLocations(remoteLocations.union(commentLocations))
     var modelsToLoad: [FilePreviewRuntimeModel] = []
-    var rebound = Set<PaneContentID>()
+    var rebound = Set<RemoteFileLocation>()
 
     for workspace in workspaces {
       for tab in workspace.tabs {
@@ -136,9 +136,9 @@ final class FilePreviewRuntimeStore {
               if let location = context.location.remote, let remoteRuntime {
                 if remoteRuntime.hasInvalidBinding(location) { model.invalidateRemoteContext() }
                 if model.state != .idle, !model.isLoading, isPaneVisible(pane.id),
-                  remoteRuntime.rebind(location)
+                  rebound.contains(location) || remoteRuntime.rebind(location)
                 {
-                  rebound.insert(pane.id)
+                  rebound.insert(location)
                   modelsToLoad.append(model)
                 }
               }
@@ -180,7 +180,7 @@ final class FilePreviewRuntimeStore {
     }
 
     for model in modelsToLoad {
-      let isRebound = rebound.contains(model.paneID)
+      let isRebound = model.context.location.remote.map(rebound.contains) ?? false
       guard !model.isClosed, !Task.isCancelled,
         reloadInterrupted || isRebound || model.state == .idle
       else { continue }

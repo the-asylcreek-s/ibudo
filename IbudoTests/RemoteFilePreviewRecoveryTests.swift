@@ -282,7 +282,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     XCTAssertEqual(channel.sent.map(\.operation), ["file_preview.set_location"])
   }
 
-  func testAReconnectRereadsAVisibleKeptPreviewOnceAndAFailedReadKeepsIt() async throws {
+  func testAReconnectRereadsEachVisibleKeptPreviewOnceAndAFailedReadKeepsIt() async throws {
     let launch = SSHPaneLaunchIdentity.testProfile(address: "book")
     let location = try RemoteFileLocation(
       sourcePaneContentID: "ssh", launchIdentity: launch,
@@ -317,47 +317,52 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     let pane = PaneContentRecord(
       id: "preview", displayIndex: 1, kind: .filePreview,
       filePreviewContext: .init(location: .remote(location)), fallbackTitle: "file.txt")
+    let sameFile = PaneContentRecord(
+      id: "preview-2", displayIndex: 2, kind: .filePreview,
+      filePreviewContext: .init(location: .remote(location)), fallbackTitle: "file.txt")
     let snapshot = FilePreviewRuntimeWorkspaceSnapshot(
       workspaceID: "w",
       tabs: [
         WorkspaceTabRecord(
           id: "t", displayIndex: 1, fallbackTitle: "Tab",
           layoutState: .initial(slotID: "slot", paneContentID: pane.id, now: Date()),
-          paneContents: [pane],
+          paneContents: [pane, sameFile],
           focusState: .init(selectedPaneContentID: pane.id, focusHistory: [pane.id]),
           createdAt: Date(), updatedAt: Date())
       ])
     func reconcile(visible: Bool = true) async {
       await store.reconcile(workspaces: [snapshot], isPaneVisible: { _ in visible })
     }
-    func text() -> String? {
-      guard let model = store.model(for: pane.id), model.hasLoadedContent,
-        case .text(let content) = model.content
-      else { return nil }
-      return content.text
+    func texts() -> [String?] {
+      [pane, sameFile].map {
+        guard let model = store.model(for: $0.id), model.hasLoadedContent,
+          case .text(let content) = model.content
+        else { return nil }
+        return content.text
+      }
     }
     await reconcile()
-    XCTAssertEqual(text(), "v1")
+    XCTAssertEqual(texts(), ["v1", "v1"])
 
     connection = nil
     await reconcile()
     await reconcile()
-    XCTAssertEqual(text(), "v1")
-    XCTAssertEqual(reads, 1)
+    XCTAssertEqual(texts(), ["v1", "v1"])
+    XCTAssertEqual(reads, 2)
 
     connection = 2
     await reconcile(visible: false)
-    XCTAssertEqual(reads, 1)
-    await reconcile()
-    await reconcile()
-    XCTAssertEqual(text(), "v2")
     XCTAssertEqual(reads, 2)
+    await reconcile()
+    await reconcile()
+    XCTAssertEqual(texts(), ["v2", "v2"])
+    XCTAssertEqual(reads, 4)
 
     connection = 3
     readFails = true
     await reconcile()
     await reconcile()
-    XCTAssertEqual(text(), "v2")
-    XCTAssertEqual(reads, 3, "a read that keeps failing must not repeat on every reconcile")
+    XCTAssertEqual(texts(), ["v2", "v2"])
+    XCTAssertEqual(reads, 6, "a read that keeps failing must not repeat on every reconcile")
   }
 }
