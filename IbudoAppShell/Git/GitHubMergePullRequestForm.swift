@@ -114,7 +114,7 @@ public final class GitHubMergePullRequestFormState {
   public private(set) var isMerged = false
   /// A background re-read of GitHub is running; Merge waits for it.
   public var isRefreshing = false
-  /// Asks the sheet's refresh loop to re-read GitHub now.
+  /// Asks the sheet's refresh loop to re-read GitHub now; Merge waits for that too.
   public var refreshRequested = false
   private var lastStepAt = Date()
 
@@ -143,7 +143,8 @@ public final class GitHubMergePullRequestFormState {
   }
 
   public var canSubmit: Bool {
-    guard resultDetails == nil, !isLoading, !isRefreshing, presentation.isSubmissionEnabled
+    guard resultDetails == nil, !isLoading, !isRefreshing, !refreshRequested,
+      presentation.isSubmissionEnabled
     else {
       return false
     }
@@ -307,7 +308,7 @@ public struct GitHubMergePullRequestFormView: View {
     HStack(alignment: .top, spacing: 8) {
       headerText
       if !state.isLoading, !showsProgress, state.resultDetails == nil,
-        !state.presentation.blockers.isEmpty
+        !state.presentation.blockers.isEmpty || (state.feedback != nil && !state.isTerminal)
       {
         refreshButton
       }

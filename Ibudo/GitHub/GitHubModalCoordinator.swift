@@ -347,7 +347,7 @@ final class GitHubModalCoordinator: NSObject {
     case .merge:
       guard let mergeRequest else { return }
       guard mergeFormIsValid else {
-        showFailure("Select a valid cleanup combination.")
+        mergeStateForTesting?.feedback = "Select a valid cleanup combination."
         return
       }
       request = ActionRequest(
@@ -409,7 +409,7 @@ final class GitHubModalCoordinator: NSObject {
           self.retainsCreateValueOnTerminalCancel = false
         }
         self.showFailure(
-          self.retainedFailureMessage(unavailable.reason, retryAllowed: retryAllowed),
+          self.failureMessage(unavailable, retryAllowed: retryAllowed),
           retryAllowed: retryAllowed)
       case .requiresConfirmation(let prompt):
         self.showFailure(prompt.message, retryAllowed: self.mode != .merge)
@@ -568,7 +568,7 @@ final class GitHubModalCoordinator: NSObject {
     case .merge:
       mergeStateForTesting?.endProgress()
       mergeStateForTesting?.feedback = message
-      // Re-read GitHub once so the sheet shows what blocked the merge.
+      // Re-read GitHub once so the sheet shows what blocked the merge. Merge waits for it.
       mergeStateForTesting?.refreshRequested = true
     case .confirmation: confirmationStateForTesting?.feedback = message
     case nil: break
@@ -588,16 +588,32 @@ final class GitHubModalCoordinator: NSObject {
 
   static let ownerReceiptPendingCode = "github_owner_receipt_pending"
 
+  private static let outdatedMergeCodes: Set<String> = [
+    "github_merge_stale", "stale_github_authority",
+  ]
+
+  /// Refusals that left the pull request unmerged. A code not listed here may hide a merge that
+  /// went through, so its sheet stays locked.
+  private static let retryableMergeCodes = outdatedMergeCodes.union([
+    ownerReceiptPendingCode, "github_checkout_pending", "github_merge_not_applied",
+    "github_mutation_excluded", "github_remote_unavailable", "github_unreadable",
+  ])
+
   private func retryAllowed(for unavailable: ActionUnavailable) -> Bool {
-    if unavailable.diagnosticCode == Self.ownerReceiptPendingCode {
-      return mode == .create || mode == .merge
+    switch mode {
+    case .create:
+      unavailable.diagnosticCode != "github_create_unresolved"
+        && unavailable.diagnosticCode != "github_create_metadata_incomplete"
+    case .merge: Self.retryableMergeCodes.contains(unavailable.diagnosticCode)
+    case .confirmation, nil: false
     }
-    return mode == .create
-      && unavailable.diagnosticCode != "github_create_unresolved"
-      && unavailable.diagnosticCode != "github_create_metadata_incomplete"
   }
 
-  private func retainedFailureMessage(_ message: String, retryAllowed: Bool) -> String {
+  private func failureMessage(_ unavailable: ActionUnavailable, retryAllowed: Bool) -> String {
+    let message = unavailable.reason
+    if mode == .merge, Self.outdatedMergeCodes.contains(unavailable.diagnosticCode) {
+      return "This sheet was out of date, so nothing was merged. Try again."
+    }
     if retryAllowed { return message }
     switch mode {
     case .create:

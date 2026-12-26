@@ -21,9 +21,10 @@ protocol GitHubWorkflowExecuting: AnyObject {
   func prepareClose(
     _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization?
+  /// Nil when GitHub differs from what the sheet showed; throws when GitHub could not be read.
   func prepareMerge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
-  ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization?
+  ) async throws -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization?
   func presentConfirmation(
     _ invocation: GitHubWorkflowCoordinator.WorkflowConfirmationInvocation)
   func checkout(

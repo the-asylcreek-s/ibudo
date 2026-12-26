@@ -121,7 +121,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: false, deleteRemoteHead: false, switchTarget: nil)
     let beforeClick = await runner.requestCount
-    let prepared = await production.prepareMerge(.init(
+    let prepared = try await production.prepareMerge(.init(
       targetID: "target", formID: "form", authority: authority))
     let authorization = try XCTUnwrap(prepared)
     XCTAssertEqual(authorization.binding.checks, passing)

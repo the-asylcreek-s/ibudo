@@ -232,7 +232,16 @@ extension GitHubProductionWorkflowCoordinator {
     let usesOwner = ownerMutation != nil && repositoryID.endpoint == .local
     async let liveChecks = mergeSheetChecks(invocation.authority)
     guard let authority = await invocation.prepare() else {
-      guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
+      // A merge still waiting for its receipt is settled by trying it again, merged or not.
+      let refusal =
+        mergeSessions[formID]?.ownerRetry == nil
+        ? await workflowProvider()?.mergeRefusal(invocation) : nil
+      guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
+      if let refusal {
+        modalCoordinator.failMergeLoading(formID: formID, message: refusal.reason)
+        return nil
+      }
+      guard reportsFailure else { return nil }
       modalCoordinator.failMergeLoading(
         formID: formID,
         message:
@@ -287,13 +296,13 @@ extension GitHubProductionWorkflowCoordinator {
 
   func prepareMerge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
-  ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization? {
+  ) async throws -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization? {
     if !GitHubEnvironmentScope.contains(invocation.authority.binding.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(
+      return try await GitHubEnvironmentScope.withRepository(
         invocation.authority.binding.localRepositoryID,
         backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)
       ) {
-        await self.prepareMerge(invocation)
+        try await self.prepareMerge(invocation)
       }
     }
     guard let session = mergeSessions[invocation.formID],
@@ -318,23 +327,19 @@ extension GitHubProductionWorkflowCoordinator {
       let confirmationID = await session.service.confirmMerge(binding)
       return .init(binding: binding, confirmationID: confirmationID)
     }
-    do {
-      async let detail = service.pullRequestDetail(summary.id)
-      async let resolved = service.resolveRepository(summary.id.repositoryID)
-      let (liveDetail, repository) = try await (detail, resolved)
-      let liveAuthority = try await service.mergeAuthority(
-        repository: repository, number: summary.id.number,
-        expectedBaseRefName: summary.baseRefName)
-      guard liveDetail.summary == summary,
-        let binding = mergeBinding(
-          formID: invocation.formID, authority: invocation.authority,
-          checks: liveDetail.checks, mergeAuthority: liveAuthority)
-      else { return nil }
-      let confirmationID = await session.service.confirmMerge(binding)
-      return .init(binding: binding, confirmationID: confirmationID)
-    } catch {
-      return nil
-    }
+    async let detail = service.pullRequestDetail(summary.id)
+    async let resolved = service.resolveRepository(summary.id.repositoryID)
+    let (liveDetail, repository) = try await (detail, resolved)
+    let liveAuthority = try await service.mergeAuthority(
+      repository: repository, number: summary.id.number,
+      expectedBaseRefName: summary.baseRefName)
+    guard liveDetail.summary == summary,
+      let binding = mergeBinding(
+        formID: invocation.formID, authority: invocation.authority,
+        checks: liveDetail.checks, mergeAuthority: liveAuthority)
+    else { return nil }
+    let confirmationID = await session.service.confirmMerge(binding)
+    return .init(binding: binding, confirmationID: confirmationID)
   }
 
   func merge(

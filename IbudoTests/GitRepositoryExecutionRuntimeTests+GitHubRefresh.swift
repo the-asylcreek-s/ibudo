@@ -269,7 +269,7 @@ extension GitRepositoryExecutionRuntimeTests {
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: localCleanup, deleteRemoteHead: !localCleanup,
       switchTarget: nil)
-    let prepared = await production.prepareMerge(.init(
+    let prepared = try await production.prepareMerge(.init(
       targetID: "target", formID: "form", authority: authority))
     let authorization = try XCTUnwrap(prepared)
 

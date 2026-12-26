@@ -250,7 +250,10 @@ public actor GitHubPullRequestMutationService {
       return .init(failure: .commandNotStarted)
     }
     let classification = await classifyMerge(binding)
-    if classification.outcome == .unresolved {
+    // Without GitHub's reply, a pull request that still looks unmerged may yet be merged.
+    if classification.outcome == .unresolved
+      || classification.outcome == .notApplied && result.outcome == .uncertain
+    {
       return await finalize(record, outcome: .unresolved)
     }
     var cleanupProgress: GitHubMergeCleanupProgress?

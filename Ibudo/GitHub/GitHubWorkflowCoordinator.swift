@@ -386,14 +386,18 @@ final class GitHubWorkflowCoordinator {
       let authorization: WorkflowMutationAuthorization
       switch confirmation {
       case .none:
-        guard
-          let merge = try? await trackedRead({
-            await self.executorReference.executor.prepareMerge(
-              WorkflowMergePreparationInvocation(
-                targetID: targetID, formID: formID, authority: authority))
-          })
-        else { return .unavailable(Self.staleAuthorityReason()) }
-        authorization = .merge(merge)
+        do {
+          guard
+            let merge = try await trackedRead({
+              try await self.executorReference.executor.prepareMerge(
+                WorkflowMergePreparationInvocation(
+                  targetID: targetID, formID: formID, authority: authority))
+            })
+          else { return .unavailable(Self.staleAuthorityReason()) }
+          authorization = .merge(merge)
+        } catch {
+          return .unavailable(Self.gitHubUnreadableReason())
+        }
       case .confirmed:
         guard let confirmed, confirmed.authority == authority,
           case .merge = confirmed.authorization
