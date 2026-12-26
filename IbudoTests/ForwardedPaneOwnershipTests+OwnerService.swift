@@ -229,6 +229,8 @@ actor OwnerPaneService: ServerServiceTransport {
   private var uploadBody = Data()
   private(set) var uploads: [String] = []
   private(set) var completedUploads: [Data] = []
+  /// The destination of each upload or same-owner copy that began, marked when it is quiet.
+  private(set) var transferBegins: [String] = []
   private let uploadID = "ffe71f9d-f67f-468a-8d99-4d577aacf454"
   static let helperID = "89113c31-b83b-4448-bd93-2cc652b6d084"
   private var helperID = OwnerPaneService.helperID
@@ -574,6 +576,10 @@ actor OwnerPaneService: ServerServiceTransport {
       return try JSONSerialization.data(withJSONObject: ["home": "/ssh-home"])
     case "ssh.upload.begin":
       return try JSONSerialization.data(withJSONObject: upload(operation.method, input))
+    case "ssh.copy.begin":
+      let directory = try XCTUnwrap(input["directory"] as? String)
+      transferBegins.append(directory + (input["quiet"] as? Bool == true ? " quiet" : ""))
+      throw ServerServiceError.unsupported
     case "ssh.close":
       let target = try knownConnection(input)
       closed += 1
@@ -687,6 +693,7 @@ actor OwnerPaneService: ServerServiceTransport {
     if method == "ssh.upload.begin" {
       uploadSize = try XCTUnwrap(payload["expectedSize"] as? Int64)
       uploadDestination = try XCTUnwrap(payload["destination"] as? String)
+      transferBegins.append(uploadDestination + (payload["quiet"] as? Bool == true ? " quiet" : ""))
       uploadBasename = try XCTUnwrap(payload["basename"] as? String)
       uploadBody = Data()
     } else {

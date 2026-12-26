@@ -147,7 +147,7 @@ func (t *Trace) ServiceFailure(request hostapi.Request, code string, elapsed tim
 	// Method and error text can originate in an untrusted request or helper.
 	// Unknown values are categorized, never copied into diagnostic output.
 	switch method {
-	case "server.info", "storage.status", "changes.wait", "files.list", "files.stat", "files.resolve", "files.read", "files.page", "files.watch", "files.index.open", "files.index.changes", "ports.scan",
+	case "server.info", "storage.status", "changes.wait", "files.list", "files.stat", "files.resolve", "files.read", "files.page", "files.watch", "files.index.open", "files.index.changes", "files.mkdir", "ports.scan",
 		"git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch",
 		"ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
 		"ssh.tools.read", "ssh.tools.action", "ssh.files.request", "tools.read", "tools.action", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",
@@ -162,7 +162,7 @@ func (t *Trace) ServiceFailure(request hostapi.Request, code string, elapsed tim
 	}
 	switch code {
 	case "unavailable", "incompatible", "invalid_request", "stale_identity", "stale_cursor", "unsupported_method", "cancelled", "timeout", "too_large", "too_broad", "busy", "storage_schema_too_old", "storage_schema_too_new", "storage_invalid_ledger", "storage_filename_conflict", "storage_busy", "storage_unavailable", "local_owner_required", "missing_connection", "lease_lost", "invalid_repository", "operation_exists", "source_changed", "activity_conflict", "activity_invalid",
-		"stale_tool_open_claim", "tab_not_found", "id_conflict", "stale_generation", "stale_session", "helper_unavailable", "not_found", "permission_denied", "not_directory", "is_directory", "file_changed", "invalid_path", "unsupported_encoding", "internal_error":
+		"stale_tool_open_claim", "tab_not_found", "id_conflict", "stale_generation", "stale_session", "helper_unavailable", "not_found", "permission_denied", "not_directory", "is_directory", "file_changed", "invalid_path", "unsupported_encoding", "internal_error", "exists":
 	default:
 		code = "operation_failed"
 	}

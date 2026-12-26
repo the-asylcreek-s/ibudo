@@ -59,6 +59,9 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 		encoded, _ := json.Marshal(fields)
 		value, code := filesystem.Read(encoded)
 		return json.RawMessage(value), code
+	case "files.mkdir":
+		value, code := filesystem.Mkdir(req.Path)
+		return json.RawMessage(value), code
 	case "files.resolve":
 		// Follows a link the user opened wherever it leads, so a preview can be rooted at its
 		// target. Unlike the other file methods it has no root to stay inside.
@@ -84,7 +87,7 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 	case "files.list":
 		// The raw scan bound matches the local one. The client sorts the rows naturally and
 		// caps them, so the server sends every visible entry it scanned, in as few pages as fit.
-		visible, limited, code := filesystem.List(req.Root, req.Path, req.ShowHidden, req.Noise)
+		visible, omitted, limited, code := filesystem.List(req.Root, req.Path, req.ShowHidden, req.Noise)
 		if code != "" {
 			return nil, code
 		}
@@ -93,11 +96,12 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 			return nil, code
 		}
 		return struct {
-			Entries any    `json:"entries"`
-			Limited bool   `json:"limited"`
-			Token   string `json:"token"`
-			Pages   int    `json:"pages"`
-		}{visible[:min(512, len(visible))], limited, token, pages}, ""
+			Entries any      `json:"entries"`
+			Limited bool     `json:"limited"`
+			Token   string   `json:"token"`
+			Pages   int      `json:"pages"`
+			Omitted []string `json:"omitted,omitempty"`
+		}{visible[:min(512, len(visible))], limited, token, pages, omitted}, ""
 	case "files.index.open":
 		_, path, err := filesystem.Resolve(req.Root, req.Root)
 		if err != nil {

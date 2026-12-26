@@ -33,6 +33,7 @@ struct SSHManagedTransfer: Sendable {
 
   func upload(
     _ source: SSHFileCopyReader, destination: String, collisionPolicy: SSHFileUploadCollisionPolicy,
+    executable: Bool = false, quiet: Bool = false,
     validate: @escaping @Sendable () async throws -> Void,
     progress: @Sendable (Int64) async -> Void, finalizing: @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
@@ -48,6 +49,8 @@ struct SSHManagedTransfer: Sendable {
     begin.basename = source.basename
     begin.expectedSize = source.size
     begin.collisionPolicy = collisionPolicy
+    begin.executable = executable ? true : nil
+    begin.quiet = quiet ? true : nil
     let accepted: ServerSSHUploadStatus
     do {
       accepted = try await status("ssh.upload.begin", begin, beforeSubmit: validate)
@@ -74,7 +77,9 @@ struct SSHManagedTransfer: Sendable {
         try Task.checkCancellation()
         try await validate()
         let bytes = try await source.read(
-          offset: sent, maxBytes: min(ServerSSHUploadRequest.maximumChunkBytes, source.chunkSize))
+          offset: sent,
+          maxBytes: min(
+            ServerSSHUploadRequest.maximumChunkBytes, source.chunkSize, source.share()))
         try await validate()
         hash.update(data: bytes)
         var append = command
@@ -250,7 +255,9 @@ struct SSHManagedTransfer: Sendable {
     case "failed":
       if status.error == "source_changed" { throw SSHFileUploadError.sourceChanged }
       if status.error == "same_file" { throw SSHFileUploadError.sameFile }
-      throw SSHFileUploadError.remote(status.error ?? "transfer_failed")
+      // The owner marks the codes it got from the helper, such as `remote:create_failed`.
+      let code = status.error ?? "transfer_failed"
+      throw SSHFileUploadError.remote(code.hasPrefix("remote:") ? String(code.dropFirst(7)) : code)
     case "starting", "receiving", "finalizing", "completed": break
     default: throw SSHFileUploadError.protocolFailure
     }
@@ -306,8 +313,10 @@ extension TerminalRuntimeRegistry {
     finalizing: @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
     let transfer = try managedTransfer(session)
+    let supportsFolders = await managedSSHSupportsFolders()
     return try await transfer.upload(
       reader, destination: destination, collisionPolicy: collisionPolicy,
+      executable: supportsFolders && reader.isExecutable,
       validate: { [weak self] in
         guard let self else { throw SSHFileUploadError.staleSession }
         try await self.validateUploadSession(session)

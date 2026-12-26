@@ -60,6 +60,7 @@ public final class TerminalRuntimeRegistry {
     (@Sendable (
       ServerSSHConnectionResource, String, String, Data, (@Sendable () async throws -> Void)?
     ) async throws -> Data)?
+  internal var managedSSHSupportsFolders: @Sendable () async -> Bool = { false }
   internal let managedSSHRemoteTools = ManagedSSHRemoteToolCoordinator()
   internal var remoteFilesFocusRevision: UInt64 = 0
   internal var focusedPaneContentID: PaneContentID? {
