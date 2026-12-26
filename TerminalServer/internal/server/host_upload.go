@@ -24,9 +24,12 @@ import (
 const (
 	hostUploadMaxSize     = 1 << 30
 	hostUploadChunkSize   = 1 << 20
-	hostUploadMaxActive   = 8
 	hostUploadMaxReceipts = 128
 )
+
+// maxOpenTransfers limits the uploads of this server, those of one SSH connection, and the SSH
+// exchanges. The app copies four files at once, and a lost link leaves theirs open until they expire.
+const maxOpenTransfers = 32
 
 var hostUploadMethods = []string{
 	"files.upload.destination", "files.upload.begin", "files.upload.beginHost", "files.upload.append", "files.upload.commit",
@@ -212,7 +215,7 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 	if x.stopping {
 		return nil, "server_stopping"
 	}
-	if len(x.active) >= hostUploadMaxActive {
+	if len(x.active) >= maxOpenTransfers {
 		return nil, "busy"
 	}
 	var term *terminal

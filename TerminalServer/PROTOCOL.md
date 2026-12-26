@@ -1848,7 +1848,7 @@ directly to the server filesystem. Managed SSH terminals use their own protocol.
 - `begin {terminalID,directory,name,size,collision}` pins the approved absolute
   directory and opens a private sibling partial. `name` is one UTF-8 basename
   of at most 255 bytes without control characters. `collision` is `keepBoth`,
-  `skip` or `replace`. Each file may be at most 1 GiB. Eight uploads per server
+  `skip` or `replace`. Each file may be at most 1 GiB. Thirty-two uploads per server
   may be in flight. Optional `executable` saves the file as 0700 instead of
   0600.
 - `beginHost {directory,name,size,collision,destinationIdentity?}` requires an
@@ -1915,7 +1915,7 @@ the same installation and epoch as its ordinary terminal.
 - A staged `files.upload.begin` sends `stageID`, omits `directory` and
   `destinationIdentity`, and uses `keepBoth` on the original terminal. The batch
   accepts up to 32 files and 256 MiB total. A PNG batch accepts one `image.png`
-  up to 64 MiB. The 32 KiB chunks and eight in-flight uploads are shared with
+  up to 64 MiB. The 32 KiB chunks and 32 in-flight uploads are shared with
   picked-file transfers.
 - `files.paste.finish {id,disposition:"keep"}` seals a complete batch and
   returns `{id,state:"sealed"}`. Only then may the viewer paste the committed

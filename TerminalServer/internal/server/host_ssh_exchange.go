@@ -114,7 +114,7 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 		if err != nil || len(digest) != sha256.Size {
 			return invalid(hostapi.ExchangeDigestProblem)
 		}
-		if len(x.entries) >= 8 {
+		if len(x.entries) >= maxOpenTransfers {
 			return nil, "busy", ""
 		}
 		id, err := hostapi.NewUUID()

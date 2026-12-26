@@ -105,7 +105,7 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 	if c.snapshot.State != sshConnected || c.snapshot.Helper == nil || c.snapshot.Helper.State != "ready" || c.snapshot.Helper.SessionID != request.SessionID || c.helper == nil {
 		return nil, "helper_unavailable"
 	}
-	if len(c.uploads) >= 8 {
+	if len(c.uploads) >= maxOpenTransfers {
 		return nil, "busy"
 	}
 	helper := c.helper

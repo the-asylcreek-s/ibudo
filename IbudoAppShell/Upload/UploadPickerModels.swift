@@ -87,7 +87,7 @@ public final class UploadPickerModel {
   private var copying: [Copying] = []
   /// The item or folder started last, shown while no file is being copied.
   private var startedName = ""
-  /// The owner allows eight transfers on one SSH connection.
+  /// Each upload opens an SSH session, and sshd allows ten on a connection by default.
   private static let concurrentCopies = 4
   private var stopped = false
   private var changed = false
