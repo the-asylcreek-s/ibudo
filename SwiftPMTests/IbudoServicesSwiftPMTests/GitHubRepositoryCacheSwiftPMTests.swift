@@ -24,6 +24,36 @@ struct GitHubRepositoryCacheSwiftPMTests {
     }
   }
 
+  @Test
+  func restoringAgainKeepsTheRepositoryDetailsGitHubGave() async throws {
+    let binding = try binding(generation: 1)
+    func metadata(_ defaultBranch: String) throws -> GitHubRepositoryMetadata {
+      try GitHubRepositoryMetadata(
+        repositoryID: binding.repositoryID,
+        url: URL(string: "https://github.com/base/repo")!, defaultBranch: defaultBranch)
+    }
+    let live = try metadata("dev")
+    let saved = try metadata("main")
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in live }, current: { _ in nil }, list: { _ in [] }),
+      persistence: GitHubPersistenceAdapter(
+        loadRepository: { _, _ in GitHubCachedProjection(value: saved, freshness: .fresh) },
+        saveRepository: { _, _ in },
+        loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
+        loadList: { _, _ in nil }, saveList: { _, _, _ in },
+        loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in }))
+    await store.bind(binding)
+    #expect(await store.projectCache(binding: binding, currentQuery: nil))
+    #expect(await store.model(for: binding.localRepositoryID)?.metadata.value == saved)
+    #expect(await store.refreshMetadata(binding: binding))
+
+    #expect(await store.projectCache(binding: binding, currentQuery: nil))
+    let details = await store.model(for: binding.localRepositoryID)?.metadata
+    #expect(details?.value == live)
+    #expect(details?.source == .runtime)
+  }
+
   @Test(arguments: [false, true], ["sync", "metadata", "current", "list"])
   func cacheRestorationPreservesInFlightResponse(withCache: Bool, acquisition: String) async throws
   {

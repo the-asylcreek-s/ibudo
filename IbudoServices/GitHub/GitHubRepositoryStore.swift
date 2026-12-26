@@ -781,7 +781,9 @@ public actor GitHubRepositoryStore {
   private func projectCachedMetadata(
     binding: GitHubRepositoryBinding, token: GitHubRepositoryReadToken
   ) async -> CacheDecision {
-    guard let persistence else { return .refresh }
+    // Held details are at least as new as the saved copy.
+    guard let persistence, acceptedState(binding)?.model.metadata.value == nil
+    else { return .refresh }
     let cached: GitHubCachedProjection<GitHubRepositoryMetadata>?
     do {
       cached = try await persistence.loadRepository(
