@@ -208,12 +208,6 @@ final class ForwardedFilesRuntime {
         isPaneVisible: { visibleTabPaneIDs.contains($0) })
       for id in self?.pendingReturnRefreshes ?? [] {
         guard !Task.isCancelled else { return }
-        // A refresh with nothing to read through would replace the content with an error.
-        if let location = previews.model(for: id)?.context.location.remote, targets[id] == nil,
-          previews.remoteRuntime?.isCurrent(location) != true
-        {
-          continue
-        }
         _ = await previews.refresh(paneID: id)
         guard !Task.isCancelled else { return }
         self?.pendingReturnRefreshes.removeAll { $0 == id }
@@ -301,8 +295,6 @@ final class ForwardedFilesRuntime {
     sshIndexes.removeAll()
     tree.pause()
     stopReadingPreviews()
-    // A binding from this presentation is stale on return, and a stale one blanks its preview.
-    previews.remoteRuntime?.retainLocations([])
   }
 
   func resume() {
