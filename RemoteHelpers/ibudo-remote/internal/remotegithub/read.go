@@ -152,7 +152,7 @@ func (s *Service) Read(ctx context.Context, method string, request ReadRequest) 
 	}
 	result := ReadResult{Repository: shared.base}
 	if code = s.readPR(ctx, shared.w, method, request, shared.remotes, &result); code != "" {
-		s.evictStale(request, shared, code)
+		s.evictStale(ctx, request, shared, code)
 		return ReadResult{}, readFailure(ctx, code)
 	}
 	return result, ""

@@ -135,6 +135,29 @@ func TestRepositoryReadSeesAChangedRemoteAtOnce(t *testing.T) {
 	}
 }
 
+func TestCancelledReadKeepsTheSharedContext(t *testing.T) {
+	t.Parallel()
+	s, binding, counters := readFixture(t)
+	ctx := context.Background()
+	request := ReadRequest{Root: binding.Root, Repository: binding.Repository, Number: 7}
+	if _, code := s.Read(ctx, "github.pr.detail", request); code != "" {
+		t.Fatal(code)
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, code := s.currentContext(cancelled, request); code == "" {
+		t.Fatal("a cancelled read found the remotes")
+	}
+	if _, code := s.Read(ctx, "github.pr.detail", request); code != "" {
+		t.Fatal(code)
+	}
+	if counters.resolves.Load() != 1 || counters.transports.Load() != 1 {
+		t.Fatalf("a cancelled read dropped the shared login: resolves=%d transports=%d",
+			counters.resolves.Load(), counters.transports.Load())
+	}
+}
+
 func TestReadContextIsEvictedWhenAuthenticationFailsAndOnClose(t *testing.T) {
 	t.Parallel()
 	s, binding, counters := readFixture(t)

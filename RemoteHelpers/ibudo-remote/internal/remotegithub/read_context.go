@@ -81,13 +81,17 @@ func (s *Service) readContext(ctx context.Context, request ReadRequest) (*readCo
 // currentContext returns the shared context with the remotes as they are now, for the read
 // that asks which repository the checkout belongs to. The login and connection stay shared.
 func (s *Service) currentContext(ctx context.Context, request ReadRequest) (*readContext, string) {
+	key, c := readKey(request), s.reads
+	c.mu.Lock()
+	_, isHeld := c.entries[key]
+	c.mu.Unlock()
 	held, code := s.readContext(ctx, request)
-	if code != "" {
-		return nil, code
+	if code != "" || !isHeld {
+		return held, code
 	}
 	remotes, base, code := s.readRepositories(ctx, held.w)
 	if code != "" {
-		s.evictStale(request, held, code)
+		s.evictStale(ctx, request, held, code)
 		return nil, code
 	}
 	if base == held.base && maps.Equal(remotes, held.remotes) {
@@ -95,7 +99,6 @@ func (s *Service) currentContext(ctx context.Context, request ReadRequest) (*rea
 	}
 	// Other reads may still be using held, so it is replaced and not changed.
 	current := &readContext{w: held.w, remotes: remotes, base: base, expires: held.expires, ready: held.ready}
-	key, c := readKey(request), s.reads
 	c.mu.Lock()
 	if c.entries[key] == held {
 		c.entries[key] = current
@@ -141,8 +144,12 @@ func (s *Service) loadReadContext(ctx context.Context, key string, request ReadR
 }
 
 // evictStale drops the entry after a failure that a changed environment, token or remote
-// could cause, so the next read starts from fresh inputs.
-func (s *Service) evictStale(request ReadRequest, entry *readContext, code string) {
+// could cause, so the next read starts from fresh inputs. A read that was cancelled or ran out
+// of time says nothing about them.
+func (s *Service) evictStale(ctx context.Context, request ReadRequest, entry *readContext, code string) {
+	if ctx.Err() != nil {
+		return
+	}
 	switch code {
 	case "authenticationRequired", "credentialExecutableMissing", "unsupportedNetworkConfiguration",
 		"environmentUnavailable", "repositoryUnresolved", "repositoryAmbiguous":
