@@ -145,6 +145,20 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
     #expect(run.result.terminationBlocked == (outcome == .unresolved))
   }
 
+  /// Being rate limited refuses the merge, and the read after it as well.
+  @Test
+  func aRefusedMergeIsNotAppliedEvenWhenGitHubCannotBeReadAfterwards() async throws {
+    let fixture = try GitHubMutationFixture()
+    let binding = try fixture.mergeBinding()
+    let run = await merge(
+      fixture: fixture, binding: binding, postDetail: .unavailable,
+      authorities: [binding.authorization.authority], initialCheckStatus: .noChecks,
+      reply: .init(body: Data(#"{"message":"Rate limited."}"#.utf8), statusCode: 429))
+    #expect(run.result.outcome == .notApplied)
+    #expect(run.result.refusal == "Rate limited.")
+    #expect(!run.result.terminationBlocked)
+  }
+
   @Test
   func authoritativePostCommandQueueMethodDriftIsNotApplied() async throws {
     let fixture = try GitHubMutationFixture()

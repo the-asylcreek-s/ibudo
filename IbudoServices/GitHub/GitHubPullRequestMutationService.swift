@@ -250,38 +250,35 @@ public actor GitHubPullRequestMutationService {
       return .init(failure: .commandNotStarted)
     }
     let classification = await classifyMerge(binding)
-    // GitHub can still show the pull request as open just after it accepted the merge.
-    if classification.outcome == .unresolved
-      || classification.outcome == .notApplied && !result.isRefusal
-    {
+    let isApplied = classification.outcome == .applied
+    // GitHub can still show the pull request as open just after it accepted the merge, so only its
+    // refusal proves that nothing was merged.
+    guard isApplied || result.isRefusal else {
       return await finalize(record, outcome: .unresolved)
     }
     var cleanupProgress: GitHubMergeCleanupProgress?
     var cleanupSteps: [GitHubMergeCleanupStepResult] = []
-    if classification.outcome == .applied {
-      await refresh(id)
-      if classification.kind == .immediate, !binding.cleanup.requested.isEmpty {
-        if let report = await runCleanup?(record) {
-          cleanupProgress = report.progress
-          cleanupSteps = report.steps
-        } else {
-          cleanupProgress = binding.cleanup
-        }
+    await refresh(id)
+    if classification.kind == .immediate, !binding.cleanup.requested.isEmpty {
+      if let report = await runCleanup?(record) {
+        cleanupProgress = report.progress
+        cleanupSteps = report.steps
+      } else {
+        cleanupProgress = binding.cleanup
       }
-    } else {
-      await refresh(id)
     }
+    let outcome: GitHubMutationOutcome = isApplied ? .applied : .notApplied
     let finalRecord = cleanupProgress.flatMap { try? record.updatingCleanup($0) } ?? record
     do {
       if finalRecord != record {
         try await coordinator.updateActive(record, as: finalRecord)
       }
-      try await coordinator.completeActive(finalRecord, outcome: classification.outcome)
+      try await coordinator.completeActive(finalRecord, outcome: outcome)
     } catch {
       return .init(failure: .persistenceFailed, terminationBlocked: true)
     }
     return .init(
-      outcome: classification.outcome, appliedKind: classification.kind,
+      outcome: outcome, appliedKind: classification.kind,
       cleanup: cleanupProgress, cleanupSteps: cleanupSteps, refusal: result.refusal)
   }
 
