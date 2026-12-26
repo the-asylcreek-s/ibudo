@@ -73,9 +73,12 @@ extension GitHubWorkflowCoordinator {
         guard !isTerminating, !Task.isCancelled else { return false }
         let receipt = try await ownerMutation.recover(operation.operationID, checkout: checkout)
         if let binding, let result = receipt.result {
-          let pullRequestID = result.pullRequestNumber.flatMap {
-            try? GitHubPullRequestID(repositoryID: binding.repositoryID, number: $0)
-          }
+          let pullRequestID =
+            result.outcome == .notApplied
+            ? nil
+            : result.pullRequestNumber.flatMap {
+              try? GitHubPullRequestID(repositoryID: binding.repositoryID, number: $0)
+            }
           await invalidateOwnerMutationProjections(
             binding: binding, pullRequestID: pullRequestID, operationID: receipt.operationID)
         }
