@@ -33,6 +33,7 @@ struct SSHManagedTransfer: Sendable {
 
   func upload(
     _ source: SSHFileCopyReader, destination: String, collisionPolicy: SSHFileUploadCollisionPolicy,
+    executable: Bool = false, quiet: Bool = false,
     validate: @escaping @Sendable () async throws -> Void,
     progress: @Sendable (Int64) async -> Void, finalizing: @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
@@ -48,6 +49,8 @@ struct SSHManagedTransfer: Sendable {
     begin.basename = source.basename
     begin.expectedSize = source.size
     begin.collisionPolicy = collisionPolicy
+    begin.executable = executable ? true : nil
+    begin.quiet = quiet ? true : nil
     let accepted: ServerSSHUploadStatus
     do {
       accepted = try await status("ssh.upload.begin", begin, beforeSubmit: validate)

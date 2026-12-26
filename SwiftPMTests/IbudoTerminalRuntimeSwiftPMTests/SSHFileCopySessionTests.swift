@@ -228,7 +228,7 @@ import Testing
         messageKind: .response, payload: try JSONSerialization.data(withJSONObject: payload))
     }
     let source = SSHRemoteCopyFile(
-      path: "/source/file", size: 2, revision: revision, session: session)
+      path: "/source/file", size: 2, revision: revision, isExecutable: false, session: session)
     await #expect(throws: SSHFileUploadError.sameFile) {
       try await registry.copyFile(
         .remote(source), to: .remote(path: "/source", session: session),

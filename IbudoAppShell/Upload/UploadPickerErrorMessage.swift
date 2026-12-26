@@ -19,7 +19,7 @@ extension SSHRemoteFilesError {
         "This folder does not exist. Choose an existing folder or correct the path and retry."
       case .permissionDenied:
         "Permission denied. Choose a folder you can access or check its permissions and retry."
-      case .notDirectory, .isDirectory:
+      case .notDirectory, .isDirectory, .exists:
         "This path is not a usable folder. Choose a different folder."
       case .invalidPath:
         "The folder path is invalid. Enter an absolute path and retry."
@@ -45,6 +45,10 @@ extension SSHFileUploadError {
     case .sourceChanged: "Source changed. Reopen the picker to select it again."
     case .sameFile: "Source and destination refer to the same file. Choose another folder."
     case .destinationUnavailable: "The destination folder is unavailable. Select it again."
+    case .folderExists: "A folder with this name already exists. Choose another name."
+    case .nameTaken: "A file or link already uses this name. Choose another name."
+    case .permissionDenied:
+      "Permission denied. Check the folder's write permission or choose another folder."
     case .writeFailed:
       "Could not write the destination file. Check disk space and write permission."
     case .checksumMismatch: "The copied file did not match the source."

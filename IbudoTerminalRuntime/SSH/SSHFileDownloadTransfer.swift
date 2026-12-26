@@ -21,7 +21,7 @@ public enum SSHFileDownloadTransfer {
             throw SSHFileUploadError.invalidDestination
           }
           try await source.validate()
-          let writer = try SSHLocalCopyWriter(folder: folder)
+          let writer = try SSHLocalCopyWriter(folder: folder, executable: source.isExecutable)
           var offset: Int64 = 0
           while offset < source.size {
             try Task.checkCancellation()

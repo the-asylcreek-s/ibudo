@@ -10,7 +10,9 @@ extension TerminalRuntimeRegistry {
       let read = try await readCopyFile(path, session: session, offset: 0, maxBytes: 1)
       try validateUploadSession(session)
       guard let revision = read.revision else { throw SSHFileUploadError.protocolFailure }
-      return SSHRemoteCopyFile(path: path, size: read.size, revision: revision, session: session)
+      return SSHRemoteCopyFile(
+        path: path, size: read.size, revision: revision, isExecutable: read.isExecutable,
+        session: session)
     } catch { throw SSHFileCopySource.normalizedError(error) }
   }
 
@@ -54,6 +56,7 @@ extension TerminalRuntimeRegistry {
       }
       let checkedReader = SSHFileCopyReader(
         basename: reader.basename, size: reader.size, chunkSize: reader.chunkSize,
+        isExecutable: reader.isExecutable,
         validate: { [weak self] in
           try await reader.validate()
           if collisionPolicy == .replace, case .remote(let file) = source {
@@ -93,7 +96,9 @@ extension TerminalRuntimeRegistry {
     switch source {
     case .local(let file): return .local(file)
     case .remote(let file):
-      return .remote(basename: file.basename, size: file.size) { [weak self] offset, count in
+      return .remote(
+        basename: file.basename, size: file.size, isExecutable: file.isExecutable
+      ) { [weak self] offset, count in
         guard let self else { throw SSHFileUploadError.staleSession }
         try await self.validateUploadSession(file.session)
         let read = try await self.readCopyFile(

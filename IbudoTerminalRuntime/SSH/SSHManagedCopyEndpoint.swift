@@ -7,6 +7,8 @@ public struct SSHManagedCopyEndpoint: Sendable {
   public let label: String
   public let resource: ServerSSHConnectionResource
   public let sessionID: String
+  /// The owner advertises `files.mkdir`.
+  public let supportsFolders: Bool
   public var owner: ServerIdentity { resource.owner }
 
   private let isCurrent: @MainActor @Sendable () -> Bool
@@ -17,6 +19,7 @@ public struct SSHManagedCopyEndpoint: Sendable {
 
   public init(
     paneID: PaneContentID, label: String, resource: ServerSSHConnectionResource, sessionID: String,
+    supportsFolders: Bool = false,
     isCurrent: @escaping @MainActor @Sendable () -> Bool,
     filesRequest: @escaping @Sendable (Data) async throws -> RemoteCapabilityFrame,
     transferRequest: @escaping @Sendable (
@@ -27,6 +30,7 @@ public struct SSHManagedCopyEndpoint: Sendable {
     self.label = label
     self.resource = resource
     self.sessionID = sessionID
+    self.supportsFolders = supportsFolders
     self.isCurrent = isCurrent
     self.filesRequest = filesRequest
     self.transferRequest = transferRequest
@@ -53,6 +57,20 @@ public struct SSHManagedCopyEndpoint: Sendable {
     try await files(SSHRemoteFilesRequest(method: .list, root: "/", path: path))
   }
 
+  public func createFolder(_ path: String) async throws {
+    guard supportsFolders else { throw SSHFileUploadError.destinationUnavailable }
+    guard SSHFileUploadTransfer.validDirectory(path),
+      SSHFileUploadTransfer.validBasename((path as NSString).lastPathComponent)
+    else { throw SSHFileUploadError.invalidDestination }
+    do {
+      let request = try SSHRemoteFilesRequest(method: .mkdir, root: "/", path: path)
+      guard case .stat(let folder) = try await files(request), folder.kind == .directory
+      else { throw SSHFileUploadError.protocolFailure }
+    } catch SSHRemoteFilesError.readFailure(let failure) {
+      throw SSHFileUploadError.folderCreation(code: failure.rawValue)
+    } catch { throw SSHFileCopySource.normalizedError(error) }
+  }
+
   public func captureFile(path: String) async throws -> SSHFileCopyReader {
     try await captureCopyFile(path: path).reader
   }
@@ -61,25 +79,29 @@ public struct SSHManagedCopyEndpoint: Sendable {
     do {
       let probe = try await read(path, offset: 0, count: 1)
       guard let revision = probe.revision else { throw SSHFileUploadError.protocolFailure }
-      return SSHManagedCopyFile(endpoint: self, path: path, size: probe.size, revision: revision)
+      return SSHManagedCopyFile(
+        endpoint: self, path: path, size: probe.size, revision: revision,
+        isExecutable: probe.isExecutable)
     } catch { throw SSHFileCopySource.normalizedError(error) }
   }
 
   public func upload(
     _ reader: SSHFileCopyReader, to folder: String,
-    policy: SSHFileUploadCollisionPolicy = .keepBoth,
+    policy: SSHFileUploadCollisionPolicy = .keepBoth, quiet: Bool = false,
     progress: @escaping @Sendable (Int64) async -> Void = { _ in },
     finalizing: @escaping @Sendable () async -> Void = {}
   ) async throws -> SSHFileUploadResult {
     do {
       return try await transfer.upload(
         reader, destination: folder, collisionPolicy: policy,
+        executable: supportsFolders && reader.isExecutable, quiet: supportsFolders && quiet,
         validate: validate, progress: progress, finalizing: finalizing)
     } catch { throw SSHFileCopySource.normalizedError(error) }
   }
 
   public func copy(
     _ file: SSHManagedCopyFile, to folder: String, policy: SSHFileUploadCollisionPolicy = .keepBoth,
+    quiet: Bool = false,
     progress: @escaping @Sendable (Int64) async -> Void = { _ in },
     finalizing: @escaping @Sendable () async -> Void = {}
   ) async throws -> SSHFileUploadResult {
@@ -95,7 +117,7 @@ public struct SSHManagedCopyEndpoint: Sendable {
             resource: file.endpoint.resource, sessionID: file.endpoint.sessionID),
           destination: ServerSSHTransferSession(resource: resource, sessionID: sessionID),
           path: file.path, revision: file.revision, size: file.size, directory: folder,
-          collisionPolicy: policy)
+          collisionPolicy: policy, quiet: supportsFolders && quiet)
         return try await transfer.copy(
           request, basename: file.basename,
           begin: { try await transferRequest("ssh.copy.begin", $0, $1) },
@@ -106,13 +128,14 @@ public struct SSHManagedCopyEndpoint: Sendable {
       }
       let reader = file.reader
       let checked = SSHFileCopyReader(
-        basename: reader.basename, size: reader.size,
+        basename: reader.basename, size: reader.size, isExecutable: reader.isExecutable,
         validate: {
           try await reader.validate()
           if policy == .replace { try await refuseSameFile(file, in: folder) }
         }, readChunk: reader.readChunk)
       return try await upload(
-        checked, to: folder, policy: policy, progress: progress, finalizing: finalizing)
+        checked, to: folder, policy: policy, quiet: quiet, progress: progress,
+        finalizing: finalizing)
     } catch { throw SSHFileCopySource.normalizedError(error) }
   }
 
@@ -168,9 +191,10 @@ public struct SSHManagedCopyFile: Sendable {
   public let path: String
   public let size: Int64
   public let revision: String
+  public let isExecutable: Bool
   public var basename: String { (path as NSString).lastPathComponent }
   public var reader: SSHFileCopyReader {
-    .remote(basename: basename, size: size) { offset, count in
+    .remote(basename: basename, size: size, isExecutable: isExecutable) { offset, count in
       do {
         return try await endpoint.read(path, offset: offset, count: count, revision: revision)
       } catch { throw SSHFileCopySource.normalizedError(error) }

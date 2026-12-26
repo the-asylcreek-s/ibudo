@@ -14,6 +14,7 @@ public enum SSHRemoteFilesMethod: String, Codable, Sendable, CaseIterable {
   /// Follows every symlink of a path the user clicked or opened. Metadata only, and the path may
   /// lie outside `root`, which only names the session the request goes through.
   case resolve = "fs.resolve"
+  case mkdir = "fs.mkdir"
 }
 
 public enum SSHRemoteFilesReadEncoding: String, Codable, Sendable {
@@ -32,6 +33,7 @@ public enum SSHRemoteFilesReadError: String, Error, Codable, Sendable, CaseItera
   case unsupportedEncoding = "unsupported_encoding"
   case internalError = "internal_error"
   case fileChanged = "file_changed"
+  case exists
 }
 
 public enum SSHRemoteFilesError: Error, Sendable, Equatable {
@@ -151,10 +153,17 @@ public struct SSHRemoteFileRead: Codable, Sendable, Equatable {
   public let hasMore: Bool
   public let data: Data?
   public let revision: String?
+  /// Only byte reads report it, so it is not a key of the decoded text reply.
+  public private(set) var isExecutable = false
+
+  private enum CodingKeys: String, CodingKey {
+    case kind, size, offset, text, isBinary, hasMore, data, revision
+  }
 
   public init(
     kind: SSHRemoteFileKind, size: Int64, offset: Int64, text: String?,
-    isBinary: Bool, hasMore: Bool, data: Data? = nil, revision: String? = nil
+    isBinary: Bool, hasMore: Bool, data: Data? = nil, revision: String? = nil,
+    isExecutable: Bool = false
   ) {
     self.kind = kind
     self.size = size
@@ -164,6 +173,7 @@ public struct SSHRemoteFileRead: Codable, Sendable, Equatable {
     self.hasMore = hasMore
     self.data = data
     self.revision = revision
+    self.isExecutable = isExecutable
   }
 }
 

@@ -7,6 +7,7 @@ public struct SSHLocalUploadFile: Sendable, Equatable {
   public let url: URL
   public var basename: String { url.lastPathComponent }
   public let size: Int64
+  public let isExecutable: Bool
   private let device: Int32
   private let inode: UInt64
   private let modifiedSeconds: Int
@@ -20,7 +21,8 @@ public struct SSHLocalUploadFile: Sendable, Equatable {
     var value = stat()
     guard fstat(descriptor, &value) == 0 else { throw SSHFileUploadError.sourceUnavailable }
     return Self(
-      url: url, size: value.st_size, device: value.st_dev, inode: value.st_ino,
+      url: url, size: value.st_size, isExecutable: value.st_mode & S_IXUSR != 0,
+      device: value.st_dev, inode: value.st_ino,
       modifiedSeconds: value.st_mtimespec.tv_sec, modifiedNanoseconds: value.st_mtimespec.tv_nsec,
       changedSeconds: value.st_ctimespec.tv_sec, changedNanoseconds: value.st_ctimespec.tv_nsec)
   }

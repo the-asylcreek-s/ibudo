@@ -18,6 +18,8 @@ struct ManagedSSHCopyInventory {
   let service: ServerSSHService
   let workspaceStore: WorkspaceStore
   var owner: ServerIdentity? = nil
+  /// A forwarded owner's advertised methods; nil asks the local server at capture.
+  var ownerMethods: [String]? = nil
   var isCurrent: @MainActor @Sendable () -> Bool
   /// The pane's own Reconnect action (false when it declines or fails), or nil when none can run now.
   var reconnect: (@MainActor @Sendable (PaneContentID) async -> Bool)? = nil
@@ -111,9 +113,16 @@ struct ManagedSSHCopyInventory {
       try? await service.retryRemoteHelper(resource)
       throw SSHFileUploadError.helperUnavailable
     }
+    let methods: [String]
+    if let ownerMethods {
+      methods = ownerMethods
+    } else {
+      methods = try await service.client.verifiedHandshake().info.methods
+    }
     let ownerIsCurrent = isCurrent
     return SSHManagedCopyEndpoint(
       paneID: paneID, label: context.resolvedDisplayLabel, resource: resource, sessionID: sessionID,
+      supportsFolders: methods.contains("files.mkdir"),
       isCurrent: { [weak workspaceStore] in
         guard ownerIsCurrent(), let workspaceStore else { return false }
         return Self.references(resource, for: paneID, in: workspaceStore)
@@ -203,6 +212,7 @@ extension ForwardedWorkspaceGraph {
   var managedSSHCopyInventory: ManagedSSHCopyInventory {
     var inventory = ManagedSSHCopyInventory(
       service: managedSSHService, workspaceStore: workspaceStore, owner: handshake.cursor.identity,
+      ownerMethods: handshake.info.methods,
       isCurrent: { [weak self] in self?.servicesAvailable == true })
     if isDisplayed, servicesAvailable {
       inventory.reconnect = { [weak self] in await self?.terminalBootstrap.reconnectSSHPane($0) ?? false }

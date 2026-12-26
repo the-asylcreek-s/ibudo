@@ -60,3 +60,16 @@ final class UploadProgressClock: @unchecked Sendable {
     lock.withLock { lastProgress.duration(to: .now) >= (commit ? finalization : idle) }
   }
 }
+
+extension SSHFileUploadError {
+  /// A server's or helper's `mkdir` error code as one of the outcomes every destination shares.
+  static func folderCreation(code: String) -> Self {
+    switch code {
+    case "exists": .folderExists
+    case "not_directory": .nameTaken
+    case "permission_denied": .permissionDenied
+    case "invalid_path": .invalidDestination
+    default: .destinationUnavailable
+    }
+  }
+}

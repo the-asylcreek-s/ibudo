@@ -35,6 +35,7 @@ public actor ServerFilesService {
     public let data: Data
     public let revision: String
     public let hasMore: Bool
+    public let executable: Bool?
   }
   public struct Resolved: Decodable, Sendable {
     public let path: String

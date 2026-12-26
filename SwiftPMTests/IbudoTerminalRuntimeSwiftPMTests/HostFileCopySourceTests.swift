@@ -122,6 +122,33 @@ import Testing
     #expect(await source.reads.dropFirst().allSatisfy { $0.revision == CopyHostFixture.revision })
   }
 
+  @Test(arguments: [false, true])
+  func sendsExecutableAndCreatesFoldersOnlyWithFolderSupport(supportsFolders: Bool) async throws {
+    let source = CopyHostFixture(role: .source, bytes: Data("#!".utf8), executable: true)
+    let destination = CopyHostFixture(role: .destination)
+    let upload = try HostFileUpload(
+      client: destination.client, identity: destination.identity,
+      advertisedMethods: HostFileUpload.hostMethods.union(supportsFolders ? ["files.mkdir"] : []))
+    #expect(upload.supportsFolders == supportsFolders)
+    _ = try await upload.upload(
+      source.reader(), to: CopyHostFixture.directory, policy: .keepBoth, isCurrent: { true })
+    #expect(await destination.sentExecutable == (supportsFolders ? true : nil))
+
+    let begun = await destination.operations
+    if supportsFolders {
+      try await upload.createFolder(CopyHostFixture.directory + "/new")
+      await #expect(throws: SSHFileUploadError.folderExists) {
+        try await upload.createFolder(CopyHostFixture.directory + "/new")
+      }
+      #expect(await destination.operations == begun + ["mkdir", "mkdir"])
+    } else {
+      await #expect(throws: SSHFileUploadError.destinationUnavailable) {
+        try await upload.createFolder(CopyHostFixture.directory + "/new")
+      }
+      #expect(await destination.operations == begun)
+    }
+  }
+
   @Test func hostUploadRequiresAdvertisedMethod() {
     let destination = CopyHostFixture(role: .destination)
     #expect(throws: ServerServiceError.unsupported) {
@@ -167,8 +194,14 @@ private actor CopyHostFixture: ServerServiceTransport {
   private(set) var appendSizes: [Int] = []
   private(set) var uploaded = Data()
   private(set) var digest: String?
+  private(set) var sentExecutable: Bool?
+  private let executable: Bool
 
-  init(role: Role, bytes: Data = CopyHostFixture.bytes, failure: Failure? = nil) {
+  init(
+    role: Role, bytes: Data = CopyHostFixture.bytes, failure: Failure? = nil,
+    executable: Bool = false
+  ) {
+    self.executable = executable
     self.role = role
     self.bytes = bytes
     self.failure = failure
@@ -205,6 +238,14 @@ private actor CopyHostFixture: ServerServiceTransport {
     case "files.read":
       try #require(role == .source)
       try read(payload, reply: &reply)
+    case "files.mkdir":
+      #expect(Set(payload.keys) == ["path"])
+      if operations.contains("mkdir") {
+        reply["error"] = ["code": "exists", "message": "exists"]
+      } else {
+        reply["result"] = ["kind": "directory", "size": 64]
+      }
+      operations.append("mkdir")
     default:
       try #require(role == .destination)
       reply["result"] = try upload(method, payload: payload)
@@ -243,7 +284,7 @@ private actor CopyHostFixture: ServerServiceTransport {
       "revision": Self.revision,
       "data": failure == .malformed && reads.count > 1
         ? "!" : bytes[offset..<end].base64EncodedString(),
-    ]
+    ].merging(executable ? ["executable": true] : [:]) { first, _ in first }
   }
 
   private func upload(_ method: String, payload: [String: Any]) throws -> [String: Any] {
@@ -252,7 +293,9 @@ private actor CopyHostFixture: ServerServiceTransport {
     var state = "staging"
     switch method {
     case "files.upload.beginHost":
-      #expect(Set(payload.keys) == ["directory", "name", "size", "collision"])
+      sentExecutable = payload["executable"] as? Bool
+      #expect(
+        Set(payload.keys).subtracting(["executable"]) == ["directory", "name", "size", "collision"])
       #expect(payload["directory"] as? String == Self.directory)
       #expect(payload["name"] as? String == "binary.dat")
       #expect(payload["collision"] as? String == "keepBoth")

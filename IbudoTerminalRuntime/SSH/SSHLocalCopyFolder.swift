@@ -31,6 +31,24 @@ public final class SSHLocalCopyFolder: @unchecked Sendable {
     return SSHLocalCopyFolder(url: url, descriptor: descriptor, value: value)
   }
 
+  /// One level only, with the same outcomes as the servers' `mkdir`.
+  public static func create(_ url: URL) throws {
+    guard url.isFileURL, SSHFileUploadTransfer.validBasename(url.lastPathComponent) else {
+      throw SSHFileUploadError.invalidDestination
+    }
+    guard mkdir(url.path, 0o777) != 0 else { return }
+    switch errno {
+    case EEXIST:
+      var value = stat()
+      guard lstat(url.path, &value) == 0 else { throw SSHFileUploadError.destinationUnavailable }
+      throw value.st_mode & S_IFMT == S_IFDIR
+        ? SSHFileUploadError.folderExists : SSHFileUploadError.nameTaken
+    case ENOTDIR: throw SSHFileUploadError.nameTaken
+    case EACCES, EPERM: throw SSHFileUploadError.permissionDenied
+    default: throw SSHFileUploadError.destinationUnavailable
+    }
+  }
+
   func validate() throws {
     var value = stat()
     guard lstat(url.path, &value) == 0, value.st_dev == device, value.st_ino == inode,
@@ -48,10 +66,12 @@ final class SSHLocalCopyWriter {
   private let inode: UInt64
   private let device: Int32
 
-  init(folder: SSHLocalCopyFolder) throws {
+  init(folder: SSHLocalCopyFolder, executable: Bool = false) throws {
     try folder.validate()
     self.folder = folder
-    descriptor = openat(folder.descriptor, partial, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    descriptor = openat(
+      folder.descriptor, partial, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+      executable ? 0o700 : 0o600)
     guard descriptor >= 0 else { throw SSHFileUploadError.writeFailed }
     var value = stat()
     guard fstat(descriptor, &value) == 0 else {
