@@ -47,7 +47,9 @@ Update feed, 2026-12-22:
   Developer ID signature. Sparkle accepts that about 20 days after an app first sees a feed it cannot verify.
   Never change the key and the Developer ID certificate in the same release.
 - Sparkle's `generate_appcast`, pinned with the framework, is the one third-party tool that runs beside the
-  signing key.
+  signing key. So `scripts/update-notes.py` turns the changelog into HTML itself, without a Markdown tool.
+- The update window shows the notes of every version since the installed one. The feed carries them all, and
+  Sparkle finds the installed version by its build number, which is the commit count of its tag.
 - Updates replace the app, not the running server. If a release brings a new server, Ibudo offers the
   usual restart after it relaunches.
 
