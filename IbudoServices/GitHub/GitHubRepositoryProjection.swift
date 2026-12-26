@@ -177,7 +177,7 @@ public struct GitHubRepositoryModel: Sendable {
       binding: binding, selectedList: selectedList,
       // Shown until it is read again, but it authorises nothing under the new binding.
       metadata: GitHubProjection(value: metadata.value, source: .cache(.stale)),
-      current: GitHubProjection(),
+      current: current.outdated(),
       lists: lists.mapValues { interruptsChecks ? $0.outdated() : $0.interrupted() },
       checks: checks.mapValues { $0.interrupted() }, headsSeenAt: headsSeenAt,
       mergeStateUnknownSince: mergeStateUnknownSince)

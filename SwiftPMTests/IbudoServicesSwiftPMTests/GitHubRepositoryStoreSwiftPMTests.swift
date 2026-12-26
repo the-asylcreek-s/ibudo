@@ -104,7 +104,7 @@ struct GitHubRepositoryStoreSwiftPMTests {
   }
 
   @Test
-  func localHeadInvalidationClearsOnlyCurrent() async throws {
+  func localHeadInvalidationKeepsCurrentForDisplayOnly() async throws {
     let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)
     await store.bind(binding)
@@ -126,9 +126,15 @@ struct GitHubRepositoryStoreSwiftPMTests {
     await store.invalidateCurrent(localRepositoryID: binding.localRepositoryID)
 
     let model = await store.model(for: binding.localRepositoryID)
-    #expect(model?.current.value == nil)
+    #expect(model?.current.value??.id.number == 1)
+    #expect(model?.current.refreshState == .idle)
     #expect(
       model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value?.count == 1)
+
+    await store.bind(try self.binding(generation: 2))
+    let rebound = await store.model(for: binding.localRepositoryID)
+    #expect(rebound?.current.value??.id.number == 1)
+    #expect(rebound?.current.refreshState == .idle)
   }
 
   @Test

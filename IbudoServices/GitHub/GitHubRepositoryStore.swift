@@ -713,11 +713,10 @@ public actor GitHubRepositoryStore {
     await task.value
   }
 
+  /// The checkout moved. What was read still says which row is checked out until it is read again.
   public func invalidateCurrent(localRepositoryID: GitRepositoryID) {
     guard var state = states[localRepositoryID] else { return }
-    state.model = model(
-      state.model,
-      current: GitHubProjection(generation: state.model.current.generation + 1))
+    state.model = model(state.model, current: state.model.current.outdated())
     states[localRepositoryID] = state
   }
 
