@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+### Features
+- **Custom noise filters:** choose which files and folders to hide in Settings or config. Changes apply immediately across Files, search, and SSH.
+- **Settings layout:** clearer hierarchy across sections, boxed font previews, per-setting undo buttons, and the active theme shown above the theme scopes.
+
+### Fixes
+- **Terminal tabs:** untitled terminals show their folder name, program titles clear on exit, and closing the last pane closes the tab.
+- **Theme picker:** opens on the current theme, and picking another theme while one is downloading keeps your latest choice.
+- **Server notice:** stays in the terminal corner instead of covering an open sidebar.
+
 ## 0.4.0
 
 - **Faster startup:** warm launches open straight into your workspace without flashing a blank screen, and server update notices appear in the background.
