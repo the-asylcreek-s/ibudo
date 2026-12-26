@@ -267,7 +267,7 @@ extension GitHubWorkflowCoordinator {
     let held = await repositoryStore.model(for: checkout)?.binding
     guard
       let generation = held?.contextGeneration
-        ?? targets.values.first(where: { $0.localRepositoryID == checkout })?.contextGeneration,
+        ?? visibleTarget(on: checkout)?.contextGeneration,
       let repository = try? await trackedRead({
         try await self.resolveRepository(checkout.root)
       }),
@@ -275,23 +275,35 @@ extension GitHubWorkflowCoordinator {
         localRepositoryID: checkout, repositoryID: repository.id, contextGeneration: generation)
     else { return }
     let model = await repositoryStore.model(for: checkout)
+    let isAnother = current != held
     // A read that started meanwhile brings the same details.
-    guard model?.binding == held, current != held || model?.metadata.refreshState != .pending
+    guard model?.binding == held, isAnother || model?.metadata.refreshState != .pending
     else { return }
     await repositoryStore.bind(current)
     try? await acceptResolved(repository, binding: current)
     accessFailures.removeValue(forKey: checkout)
     let tabs = localTargets.values.filter { targets[$0]?.localRepositoryID == checkout }
+    // A refresh that is still running reads the repository that was left.
+    if isAnother { refreshingTargetIDs.subtract(tabs) }
     for id in tabs {
       guard await waitUntilTargetReady(id) else { continue }
       await reproject(targetID: id)
-      guard current != held else { continue }
+      guard isAnother else { continue }
       _ = await selectPullRequestList(
         targetID: id, filter: GitHubPullRequestListSelection.initial.filter,
         showsCurrentBranch: false)
     }
-    guard current != held, let id = tabs.first else { return }
-    _ = await refreshCapturedCurrentPullRequest(targetID: id)
+    // Other tabs read their current branch when they are shown again.
+    guard isAnother, let visible = visibleTarget(on: checkout) else { return }
+    _ = await refreshCapturedCurrentPullRequest(targetID: visible.id)
+  }
+
+  private func visibleTarget(on checkout: GitRepositoryID) -> Target? {
+    guard let tab = focusedRepoStore.followedWorkspaceTabID,
+      let target = localTargets[tab].flatMap({ targets[$0] }),
+      target.localRepositoryID == checkout
+    else { return nil }
+    return target
   }
 
   private func acceptResolved(

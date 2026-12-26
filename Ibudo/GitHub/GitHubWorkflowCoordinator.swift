@@ -804,9 +804,12 @@ final class GitHubWorkflowCoordinator {
   }
 
   func reproject(targetID: String, readinessToken: UUID? = nil) async {
-    guard readyTargetIDs.contains(targetID), let target = targets[targetID] else { return }
-    let repository = await repositoryStore.model(for: target.localRepositoryID)
-    guard !isTerminating, isCurrentRepositoryTarget(targetID, target: target) else { return }
+    guard readyTargetIDs.contains(targetID), let captured = targets[targetID] else { return }
+    let repository = await repositoryStore.model(for: captured.localRepositoryID)
+    // The current branch's query can arrive while the store answers.
+    guard !isTerminating, isCurrentRepositoryTarget(targetID, target: captured),
+      let target = targets[targetID]
+    else { return }
     if let readinessToken {
       guard targetReadinessTokens[targetID] == readinessToken,
         isCurrentRepositoryTarget(targetID, target: target)

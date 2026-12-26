@@ -358,6 +358,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       checkProbe: GitHubCheckReadProbe())
     _ = await fixture.open()
     XCTAssertEqual(try fixture.panel().rows.count, 0)
+    await fixture.leaveClosedTabs()
 
     // A config write that names no repository either leaves nothing behind.
     fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
@@ -371,15 +372,42 @@ extension RuntimeLaunchBootstrapGitHubTests {
     fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
 
     try await fixture.waitForRows(of: fork)
+    let binding = await fixture.store.model(for: fixture.localRepositoryID)?.binding
+    XCTAssertEqual(binding?.contextGeneration, fixture.context.contextGeneration)
+  }
+
+  func testAChangedRemoteIsFollowedDuringARefresh() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [], suspendsList: true,
+      checkProbe: GitHubCheckReadProbe())
+    let refresh = Task { await fixture.coordinator.refresh(targetID: fixture.targetID) }
+    try await fixture.listProbe.waitUntilStarted()
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+    await fixture.resolveProbe.moving(to: fork)
+
+    fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+    await fixture.coordinator.configReads[fixture.localRepositoryID]?.value
+
+    let read = await fixture.listProbe.query()
+    XCTAssertEqual(read?.repositoryID, fork)
+    await fixture.listProbe.release()
+    _ = await refresh.value
   }
 
   func testEveryTabOnACheckoutFollowsItsNewRepository() async throws {
     GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
     defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+    let currentProbe = GitHubCurrentQueryProbe()
+    await currentProbe.setResult(try Self.pullRequest(repositoryID: fork))
     let fixture = try await makeLoadOnOpenFixture(
-      savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
+      savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe(),
+      currentProbe: currentProbe)
     _ = await fixture.open()
     try await fixture.waitForAcceptedList()
+    await fixture.leaveClosedTabs()
     let runtime = fixture.runtime
     guard case .created = runtime.workspaceTabStore.createTab() else {
       return XCTFail("Expected a second tab")
@@ -393,7 +421,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
         generation: second.contextGeneration))
     let ready = await fixture.coordinator.waitUntilTargetReady(secondTargetID)
     XCTAssertTrue(ready)
-    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
     await fixture.resolveProbe.moving(to: fork)
 
     fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
@@ -406,6 +433,43 @@ extension RuntimeLaunchBootstrapGitHubTests {
         ).rows.map(\.id.repositoryID) == [fork]
       }
       XCTAssertTrue(showsFork, tabID.rawValue)
+    }
+    let visible = try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.model(for: second.workspaceTabID))
+    let knowsCurrentPullRequest = await waitUntilGitContext {
+      visible.gitHubProjection.currentPullRequestTargetID != nil
+    }
+    XCTAssertTrue(knowsCurrentPullRequest)
+  }
+
+  func testShowingTheListKeepsACurrentBranchThatArrivesMeanwhile() async throws {
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
+    let coordinator = fixture.coordinator
+    let target = try XCTUnwrap(coordinator.targets[fixture.targetID])
+    let upstream = try XCTUnwrap(target.publishedUpstream)
+    let query = try XCTUnwrap(
+      coordinator.currentQuery(
+        for: target, repositoryID: fixture.repositoryID,
+        head: GitHubHeadRefIdentity(
+          repositoryID: fixture.repositoryID, fullRef: upstream.headFullRef,
+          objectID: upstream.remoteTrackingObjectID)))
+
+    let answered = GitHubWorkflowCoordinator.Target(
+      id: target.id, localRepositoryID: target.localRepositoryID,
+      contextGeneration: target.contextGeneration, workspaceTabID: target.workspaceTabID,
+      binding: target.binding, currentQuery: query, pullRequest: nil,
+      localFullRef: target.localFullRef, localHeadObjectID: target.localHeadObjectID,
+      workingTreeDirty: target.workingTreeDirty, publishedUpstream: upstream, slice: target.slice)
+
+    // Which of the two comes first varies, so one try can miss the overlap.
+    for _ in 1...50 {
+      coordinator.targets[fixture.targetID] = target
+      let showing = Task { await coordinator.reproject(targetID: fixture.targetID) }
+      await Task.yield()
+      coordinator.targets[fixture.targetID] = answered
+      await showing.value
+      XCTAssertEqual(coordinator.targets[fixture.targetID]?.currentQuery, query)
     }
   }
 
@@ -606,6 +670,17 @@ struct LoadOnOpenFixture {
     await coordinator.selectPullRequestList(
       targetID: targetID, filter: GitHubPullRequestListSelection.initial.filter,
       showsCurrentBranch: false, onlyUnsettled: onlyUnsettled)
+  }
+
+  /// The coordinator keeps the targets of tabs that were closed.
+  func leaveClosedTabs() async {
+    for number in 1...9 {
+      let id = coordinator.captureLocalContext(
+        RuntimeLaunchBootstrapGitHubTests.gitContext(
+          localRepositoryID: localRepositoryID,
+          tabID: WorkspaceTabID(rawValue: "closed-\(number)"), generation: 99))
+      _ = await coordinator.waitUntilTargetReady(id)
+    }
   }
 
   func rewindLastLook() {
