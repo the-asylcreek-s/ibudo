@@ -93,11 +93,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       let mergesBefore = await runner.mergeCount
       XCTAssertEqual(mergesBefore, 0)
       production.modalCoordinator.submitForTesting()
-      for _ in 0..<1_000 where production.modalCoordinator.openMergeState(formID: sheet.formID) != nil
-      {
-        try await Task.sleep(for: .milliseconds(5))
-      }
-      XCTAssertNil(production.modalCoordinator.openMergeState(formID: sheet.formID))
+      try await waitForMergeSheetToClose(sheet)
       let mergesAfter = await runner.mergeCount
       XCTAssertEqual(mergesAfter, 1)
     }
@@ -143,13 +139,32 @@ extension RuntimeLaunchBootstrapGitHubTests {
       workflow.checkoutProgress[repositoryID] = nil
 
       // The read after the refusal fails too, and Merge comes back all the same.
-      await runner.loseContact()
+      await runner.setReachable(false)
       sheet.production.modalCoordinator.submitForTesting()
       try await waitForMergeSheet(sheet.production) {
         $0.feedback?.hasPrefix("Could not read the latest state from GitHub") == true
           && $0.canSubmit
       }
       XCTAssertFalse(sheet.state.isTerminal)
+    }
+  }
+
+  /// The command palette opens the sheet for the branch's own pull request, not for a list row.
+  func testMergeFromTheCurrentBranchOutlivesAFailedRead() async throws {
+    let runner = GitHubMergeBlockersRunner()
+    await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
+    try await withOpenMergeSheet(runner: runner, fromCurrentBranch: true) { sheet in
+      await runner.setReachable(false)
+      let isRead = await sheet.runtime.gitHubRepositoryStore.syncCurrentAndList(
+        binding: sheet.prepared.binding, currentQuery: sheet.prepared.query)
+      XCTAssertFalse(isRead)
+      await sheet.runtime.gitHubWorkflowCoordinator.reproject(targetID: sheet.prepared.targetID)
+
+      await runner.setReachable(true)
+      sheet.production.modalCoordinator.submitForTesting()
+      try await waitForMergeSheetToClose(sheet)
+      let merges = await runner.mergeCount
+      XCTAssertEqual(merges, 1)
     }
   }
 
@@ -254,9 +269,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let formID: String
   }
 
-  /// Opens the merge sheet for pull request 12 from its list row, and shuts down afterwards.
+  /// Opens the merge sheet for pull request 12, from its list row unless told otherwise, and
+  /// shuts down afterwards.
   private func withOpenMergeSheet(
     runner: GitHubMergeBlockersRunner, reviewDecision: GitHubReviewDecision = .approved,
+    fromCurrentBranch: Bool = false,
     _ body: (OpenMergeSheet) async throws -> Void
   ) async throws {
     _ = NSApplication.shared
@@ -266,7 +283,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try makeProductionReconciliationRuntime(
-      database: StorageTestFixture.migratedDatabase(), directory: directory, runner: runner)
+      database: StorageTestFixture.migratedDatabase(), directory: directory, runner: runner,
+      localBinding: try await Self.verifiedGitHubCacheOwner())
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let actionContext = Self.actionContext(context)
@@ -286,9 +304,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
       generation: prepared.context.contextGeneration)
     let production = runtime.gitHubProductionWorkflowCoordinator
     try await acceptList([summary], in: runtime, prepared: prepared, query: listQuery)
+    let projection = runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
+      .gitHubProjection
     let targetID = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.pullRequestTargetIDs[summary.id])
+      fromCurrentBranch
+        ? projection?.currentPullRequestTargetID : projection?.pullRequestTargetIDs[summary.id])
 
     let result = await runtime.gitHubWorkflowCoordinator.openMergePullRequest(
       targetID: targetID, context: actionContext)
@@ -334,6 +354,16 @@ extension RuntimeLaunchBootstrapGitHubTests {
     await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
   }
 
+  private func waitForMergeSheetToClose(
+    _ sheet: OpenMergeSheet, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    let coordinator = sheet.production.modalCoordinator
+    for _ in 0..<1_000 where coordinator.openMergeState(formID: sheet.formID) != nil {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertNil(coordinator.openMergeState(formID: sheet.formID), file: file, line: line)
+  }
+
   private func waitForMergeSheet(
     _ production: GitHubProductionWorkflowCoordinator,
     file: StaticString = #filePath, line: UInt = #line,
@@ -357,7 +387,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   private var state = "OPEN"
   private var checkedHead = String(repeating: "a", count: 40)
   private var mergeReply: GitHubHTTPResult?
-  private var isUnreachable = false
+  private var isReachable = true
   private(set) var mergeCount = 0
 
   func setFacts(
@@ -376,10 +406,10 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   /// Answers a merge with `reply` while the pull request still reads as open.
   func setMergeReply(_ reply: GitHubHTTPResult) { mergeReply = reply }
 
-  func loseContact() { isUnreachable = true }
+  func setReachable(_ isReachable: Bool) { self.isReachable = isReachable }
 
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
-    if isUnreachable { return .init(outcome: .notDispatched, failure: .transport) }
+    if !isReachable { return .init(outcome: .notDispatched, failure: .transport) }
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
     if request.method == .get {
       return success(request.path.hasSuffix("/pulls/12") ? "{\"node_id\":\"PR_12\"}" : "[]")
