@@ -109,6 +109,8 @@ final class GitRefreshCoordinatorTierTests: XCTestCase {
     harness.failedStarts = 1000
     harness.failedStartCode = gitWatchUnsupportedCode
     let coordinator = harness.makeCoordinator(remotePollInterval: .milliseconds(5))
+    var configReports = 0
+    coordinator.configChanged = { _ in configReports += 1 }
     let ssh = try sshRepositoryID()
 
     await coordinator.reconcile(demands: [try demand(for: ssh, needsWorkingTree: false)])
@@ -118,6 +120,7 @@ final class GitRefreshCoordinatorTierTests: XCTestCase {
     XCTAssertEqual(harness.scopes, [.metadata], "one ask, then nothing asks again")
     let count = await harness.refreshes.count
     XCTAssertEqual(count, 0, "no poll for metadata alone")
+    XCTAssertEqual(configReports, 1, "once, when it comes on screen")
     await coordinator.stop()
   }
 
@@ -191,9 +194,9 @@ final class GitRefreshCoordinatorTierTests: XCTestCase {
   func testAWrittenConfigIsReported() async throws {
     let harness = TierHarness()
     let coordinator = harness.makeCoordinator()
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
     var reported: [GitRepositoryID] = []
     coordinator.configChanged = { reported.append($0) }
-    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
 
     harness.watches[0].emit(.signal(.headReplacement))
     harness.watches[0].emit(.signal(.configChanged))
@@ -203,6 +206,39 @@ final class GitRefreshCoordinatorTierTests: XCTestCase {
     }
 
     XCTAssertEqual(reported, [repositoryID])
+    await coordinator.stop()
+  }
+
+  func testAConfigThatCanHaveBeenWrittenUnseenIsReported() async throws {
+    let harness = TierHarness()
+    let coordinator = harness.makeCoordinator(
+      restartBackoff: RetryBackoff(initial: .milliseconds(2), maximum: .milliseconds(2)))
+    var reports = 0
+    coordinator.configChanged = { _ in reports += 1 }
+    func waitForReports(_ count: Int, line: UInt = #line) async throws {
+      let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+      while reports < count, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(2))
+      }
+      XCTAssertEqual(reports, count, line: line)
+    }
+
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
+    XCTAssertEqual(reports, 1)
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: true)])
+    XCTAssertEqual(reports, 1, "a wider watch replaces one that saw everything")
+
+    // Another tab was shown in between.
+    await coordinator.reconcile(demands: [])
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
+    XCTAssertEqual(reports, 2)
+
+    harness.watches[2].emit(.signal(.droppedDetail))
+    try await waitForReports(3)
+    harness.watches[2].emit(.signal(.failure("server_git_watch_unavailable")))
+    try await waitForReports(4)
+    harness.watches[3].emit(.signal(.rootChanged))
+    try await waitForReports(5)
     await coordinator.stop()
   }
 
