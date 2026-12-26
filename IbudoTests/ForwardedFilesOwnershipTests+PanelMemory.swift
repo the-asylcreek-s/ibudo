@@ -166,6 +166,75 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { results() == ["/repo/found-later.txt", "/repo/found.txt"] }
   }
 
+  func testServersWithTheSameIDsKeepTheirOwnPreviewsAndSearches() async throws {
+    let layout = ServerSessionSnapshot(rows: try Self.workspaceRows())
+    func server(_ name: String) -> FilesOwnerFixture {
+      FilesOwnerFixture(
+        replies: [.layout(name, layout), .mutation("preview")],
+        identity: .init(serverID: name, epoch: name + "-run"),
+        files: ["/repo/shared.txt": "from " + name, "/repo/match-" + name: name])
+    }
+    let first = server("first")
+    let second = server("second")
+    let (local, firstGraph) = try await makeRuntime(
+      owner: first, methods: Self.fileMethods, reconnect: (second, Self.fileMethods))
+    let servers = local.remoteServers
+    let rows = [first, second].map { owner in
+      [
+        "id": UUID().uuidString, "profileID": UUID().uuidString, "displayName": "Owner",
+        "installationID": owner.identity.serverID, "status": "connected",
+        "endpoint": ["socketPath": "/fixture/owner.sock", "epoch": owner.identity.epoch],
+      ] as [String: Any]
+    }
+    var listed = rows
+    listed[0]["id"] = try XCTUnwrap(servers.snapshot?.servers.first).id.uuidString
+    servers.apply(
+      try JSONDecoder().decode(
+        RemoteServersSnapshot.self,
+        from: JSONSerialization.data(withJSONObject: [
+          "local": ["hostname": "viewer", "protocolVersion": 3], "servers": listed,
+        ])), identity: .init(serverID: "viewer", epoch: "viewer-run"))
+    try await waitForFiles { servers.connectedGraph(for: "second") != nil }
+    let secondGraph = try XCTUnwrap(servers.connectedGraph(for: "second"))
+    XCTAssertEqual(
+      firstGraph.workspaceStore.selectedTabStore.selectedTabID,
+      secondGraph.workspaceStore.selectedTabStore.selectedTabID)
+    let secondPanes = secondGraph.standInPaneCreateServer()
+    defer { withExtendedLifetime(secondPanes) {} }
+
+    var previews: [String: PaneContentID] = [:]
+    func text(_ graph: ForwardedWorkspaceGraph) -> String? {
+      guard let id = previews[graph.serverID],
+        case .text(let content) = graph.files.previews.model(for: id)?.content
+      else { return nil }
+      return content.text
+    }
+    func results(_ graph: ForwardedWorkspaceGraph) -> [String] {
+      graph.files.tree.presentation().searchSnapshot?.results.map(\.record.absolutePath) ?? []
+    }
+    for graph in [firstGraph, secondGraph] {
+      switchBack(local, to: graph)
+      run("workspace_tab.toggle_files_sidebar", in: graph)
+      try await waitForFiles { !self.names("/repo", in: graph).isEmpty }
+      let identity = try XCTUnwrap(graph.files.tree.presentation().searchSnapshot?.identity)
+      graph.files.tree.updateSearch(FileSearchQuery(rawText: "match"), identity: identity)
+      try await waitForFiles { results(graph) == ["/repo/match-" + graph.serverID] }
+      let open = ActionRequest(
+        id: "file_preview.open",
+        payload: ["path": .string("/repo/shared.txt"), "root_path": .string("/repo")])
+      guard case .succeeded = graph.dispatch(open) else { return XCTFail("Could not open") }
+      let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+      previews[graph.serverID] = preview.id
+      try await waitForFiles { text(graph) == "from " + graph.serverID }
+    }
+
+    for graph in [firstGraph, secondGraph] {
+      switchBack(local, to: graph)
+      XCTAssertEqual(text(graph), "from " + graph.serverID)
+      XCTAssertEqual(results(graph), ["/repo/match-" + graph.serverID])
+    }
+  }
+
   func testForwardedTreesStartFromTheViewersFiltersAndKeepToggledOnes() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", try Self.twoFolderRows())], files: Self.folderFiles)
