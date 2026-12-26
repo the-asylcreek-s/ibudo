@@ -35,7 +35,7 @@ final class ForwardedGitRuntime {
   private(set) var generation = 0
   private var isCurrent: Bool { active && !paused && graph?.ownsDisplayedGit() == true }
 
-  private lazy var assembly = GitRuntimeComposition.makeWorkspaceAssembly(
+  lazy var assembly = GitRuntimeComposition.makeWorkspaceAssembly(
     server: server, gitCommandRunner: ServerGitCommandRunner(server: server),
     workspaceStore: { [workspaceStore] in workspaceStore },
     traceRecorder: trace, terminalRegistry: terminalRegistry,

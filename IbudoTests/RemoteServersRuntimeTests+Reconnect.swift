@@ -259,6 +259,8 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
       context: graph.actionContext(), runtime: fixture.runtime,
       tracing: appActionTraceContext(runtime: fixture.runtime, recorder: AppLifecycleLogger.shared),
       completion: { _ in })
+    let queue = try XCTUnwrap(graph.git).assembly.operationQueue
+    try await waitUntil { await queue.pendingOperations().count == 2 }
 
     try fixture.applyListing(connected: false)
     try await reconnect(fixture)
