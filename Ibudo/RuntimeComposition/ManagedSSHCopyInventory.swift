@@ -230,9 +230,14 @@ extension TerminalRuntimeRegistry {
     bindManagedSSHIndexRequest { resource, sessionID, request in
       try await service.indexRequest(request, resource: resource, sessionID: sessionID)
     }
-    bindManagedSSHTransferRequest { resource, sessionID, method, payload, beforeSubmit in
-      try await service.transferRequest(
-        resource: resource, sessionID: sessionID, method: method, payload: payload, beforeSubmit: beforeSubmit)
-    }
+    bindManagedSSHTransferRequest(
+      supportsFolders: {
+        let handshake = try? await service.client.verifiedHandshake()
+        return handshake?.info.methods.contains("files.mkdir") == true
+      },
+      { resource, sessionID, method, payload, beforeSubmit in
+        try await service.transferRequest(
+          resource: resource, sessionID: sessionID, method: method, payload: payload, beforeSubmit: beforeSubmit)
+      })
   }
 }

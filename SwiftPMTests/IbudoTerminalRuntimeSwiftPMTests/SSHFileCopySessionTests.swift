@@ -80,6 +80,32 @@ import Testing
     }
   }
 
+  @Test(arguments: [true, false])
+  func uploadKeepsTheExecutableBitOnlyWhenTheOwnerAcceptsIt(supported: Bool) async throws {
+    let script = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try #require(
+      FileManager.default.createFile(
+        atPath: script.path, contents: Data("run".utf8), attributes: [.posixPermissions: 0o700]))
+    defer { try? FileManager.default.removeItem(at: script) }
+    let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+    let session = try managedSession(managedResource("target", owner: "owner-a"), registry: registry)
+    try await confirmation { begun in
+      registry.bindManagedSSHTransferRequest(supportsFolders: { supported }) {
+        _, _, method, data, _ in
+        if method == "ssh.upload.begin" {
+          let request = try JSONDecoder().decode(ServerSSHUploadRequest.self, from: data)
+          #expect(request.executable == (supported ? true : nil))
+          begun()
+        }
+        throw SSHFileUploadError.protocolFailure
+      }
+      let file = try SSHLocalUploadFile.capture(script)
+      await #expect(throws: (any Error).self) {
+        try await registry.uploadFile(file, destination: "/dest", session: session)
+      }
+    }
+  }
+
   @Test(arguments: ["none", "source", "destination"])
   func registryRelayUsesTwoCapturesAndRejectsEitherStaleEndpoint(invalidate: String) async throws {
     let owner = ManagedCopyScript(changeAtFinalProbe: false, changeOnOwner: false)

@@ -309,8 +309,10 @@ extension TerminalRuntimeRegistry {
     finalizing: @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
     let transfer = try managedTransfer(session)
+    let supportsFolders = await managedSSHSupportsFolders()
     return try await transfer.upload(
       reader, destination: destination, collisionPolicy: collisionPolicy,
+      executable: supportsFolders && reader.isExecutable,
       validate: { [weak self] in
         guard let self else { throw SSHFileUploadError.staleSession }
         try await self.validateUploadSession(session)
