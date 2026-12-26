@@ -127,6 +127,38 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     await fixture.remote.resumeDiscovery()
   }
 
+  func testAConfirmationOpenedBeforeASwitchIsRefusedAfterReturning() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    await fixture.remote.setPaletteBranch("owner-topic")
+    let tabID = WorkspaceTabID("tab-a")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    func model() -> GitFocusedRepoRuntimeModel? { graph.git?.store.model(for: tabID) }
+    try await waitUntil { model()?.state.resolvedContext?.repoRoot == "/repo" }
+    await model()?.refreshSnapshot(kind: .manual, operationID: nil, slices: [.branch])
+    try await waitUntil {
+      model()?.state.resolvedContext?.snapshot?.branches
+        .contains { $0.fullRefName == "refs/heads/owner-topic" } == true
+    }
+    let request = ActionRequest(
+      id: "git.delete_branch",
+      payload: [
+        "repository_id": .string("/repo"), "full_ref_name": .string("refs/heads/owner-topic"),
+        "object_id": .string(String(repeating: "a", count: 40)),
+      ])
+    let initial = try await graph.dispatchAsync(request)
+    guard case .requiresConfirmation(let prompt) = initial else {
+      return XCTFail("Expected a confirmation, got \(initial)")
+    }
+
+    fixture.servers.activateLocal()
+    _ = try fixture.activateRemote()
+    try await waitUntil { graph.actionContext().repo?.root == "/repo" }
+    let result = try await graph.dispatchAsync(request, confirmation: .confirmed(prompt.id))
+    guard case .succeeded = result else { return }
+    XCTFail("A confirmation from before the switch must not act after it")
+  }
+
   func testForwardedSidebarTogglesReachTheObservableProjection() async throws {
     let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
     let graph = try fixture.activateRemote()

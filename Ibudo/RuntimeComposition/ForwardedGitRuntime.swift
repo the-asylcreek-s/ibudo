@@ -168,6 +168,7 @@ final class ForwardedGitRuntime {
   private func dispatchFromDiffPane(_ request: ActionRequest) -> ActionDispatchResult {
     guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
     let context = graph.actionContext()
+    let generation = generation
     guard ActionDispatcher(registry: graph.actionRegistry).requiresAsyncDispatch(request) else {
       return graph.dispatch(request, context: context)
     }
@@ -177,7 +178,8 @@ final class ForwardedGitRuntime {
         var result = try await graph.dispatchAsync(request, context: context)
         guard self?.isCurrent == true else { return }
         if case .requiresConfirmation(let prompt) = result {
-          guard RuntimeLaunchBootstrap.confirmAction(prompt) else { return }
+          guard RuntimeLaunchBootstrap.confirmAction(prompt), self?.generation == generation
+          else { return }
           result = try await graph.dispatchAsync(
             request, context: context, confirmation: .confirmed(prompt.id))
         }
