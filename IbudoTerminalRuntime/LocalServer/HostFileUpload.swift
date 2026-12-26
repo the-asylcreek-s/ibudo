@@ -173,13 +173,16 @@ public struct HostFileUpload: Sendable {
     }
   }
 
+  /// Files copied at once share the link to another Mac, which can be slow.
+  static let chunkTimeout: TimeInterval = 30
+
   private func append(
     _ chunk: Chunk, size: Int64, isCurrent: @MainActor @Sendable () -> Bool
   ) async throws {
     let end = chunk.offset + Int64(chunk.data.count)
     var reply: Receipt
     do {
-      reply = try await call("append", chunk)
+      reply = try await call("append", chunk, timeout: Self.chunkTimeout)
     } catch {
       guard Self.mayHaveLostReply(error) else { throw error }
       try await requireCurrent(isCurrent)
@@ -187,7 +190,7 @@ public struct HostFileUpload: Sendable {
       if reply.received == chunk.offset {
         try check(reply, id: chunk.id, size: size, state: "staging", received: chunk.offset)
         try await requireCurrent(isCurrent)
-        reply = try await call("append", chunk)
+        reply = try await call("append", chunk, timeout: Self.chunkTimeout)
       }
     }
     try check(reply, id: chunk.id, size: size, state: "staging", received: end)
@@ -251,10 +254,12 @@ public struct HostFileUpload: Sendable {
   }
 
   private func call<Request: Encodable & Sendable, Result: Decodable & Sendable>(
-    _ operation: String, _ payload: Request, returning: Result.Type = Result.self
+    _ operation: String, _ payload: Request, timeout: TimeInterval = 5,
+    returning: Result.Type = Result.self
   ) async throws -> Result {
     try await client.execute(
-      method: "files.upload.\(operation)", payload: payload, identity: identity, returning: Result.self
+      method: "files.upload.\(operation)", payload: payload, identity: identity,
+      timeout: timeout, returning: Result.self
     ).value
   }
 
