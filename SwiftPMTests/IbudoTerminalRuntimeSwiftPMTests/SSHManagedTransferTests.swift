@@ -162,6 +162,7 @@ struct SSHManagedTransferTests {
   @Test(arguments: [
     ("source_changed", SSHFileUploadError.sourceChanged),
     ("same_file", SSHFileUploadError.sameFile),
+    ("remote:create_failed", SSHFileUploadError.remote("create_failed")),
   ])
   func failedReceiptKeepsTypedCopyErrors(code: String, expected: SSHFileUploadError) throws {
     let status = try JSONDecoder().decode(

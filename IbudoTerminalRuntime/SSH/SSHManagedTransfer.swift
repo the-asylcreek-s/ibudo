@@ -253,7 +253,9 @@ struct SSHManagedTransfer: Sendable {
     case "failed":
       if status.error == "source_changed" { throw SSHFileUploadError.sourceChanged }
       if status.error == "same_file" { throw SSHFileUploadError.sameFile }
-      throw SSHFileUploadError.remote(status.error ?? "transfer_failed")
+      // The owner marks the codes it got from the helper, such as `remote:create_failed`.
+      let code = status.error ?? "transfer_failed"
+      throw SSHFileUploadError.remote(code.hasPrefix("remote:") ? String(code.dropFirst(7)) : code)
     case "starting", "receiving", "finalizing", "completed": break
     default: throw SSHFileUploadError.protocolFailure
     }
