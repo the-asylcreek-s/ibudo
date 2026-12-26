@@ -445,9 +445,9 @@ final class ForwardedWorkspaceGraph {
           git = ForwardedGitRuntime(graph: self, trace: trace)
           git?.scheduleReconcile()
         }
-        files.reconcile()
+        files.resume()
       } else {
-        files.invalidate()
+        files.pause()
         invalidateGit()
         browser.pendingWebViewFocusRequests.cancelAll()
         browser.addressFocusRegistry.cancelPendingFocus()
