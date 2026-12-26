@@ -404,8 +404,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
       savedBinding: false, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
     let coordinator = fixture.coordinator
     let checkout = fixture.localRepositoryID
+    var openedBeforeSecondLookup = false
     await fixture.resolveProbe.duringRead {
-      guard coordinator.configWrites[checkout] == nil else { return }
+      guard coordinator.configWrites[checkout] == nil else {
+        openedBeforeSecondLookup = coordinator.targets[fixture.targetID]?.binding != nil
+        return
+      }
       coordinator.gitConfigChanged(in: checkout)
       // Its own read does nothing while the checkout has no repository.
       coordinator.configReads[checkout]?.cancel()
@@ -416,6 +420,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     let lookups = await fixture.resolveProbe.readCount()
     XCTAssertEqual(lookups, 2)
+    XCTAssertTrue(openedBeforeSecondLookup, "opening the list does not wait for a second lookup")
   }
 
   func testARemoteThatStartsToNameARepositoryIsReadWithoutRefresh() async throws {
