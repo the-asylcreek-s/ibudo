@@ -139,6 +139,12 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     return connection.map { $0.state.isDown && !$0.exitedCleanly } ?? true
   }
 
+  /// The connection is down or coming back, so what was read through it stays on screen. The row's
+  /// connection state is left out: it can lag the drop that cleared the reported folder.
+  public var holdsRemoteContent: Bool {
+    serverResource != nil && connection?.exitedCleanly == false && trustedReportedRemoteCWD == nil
+  }
+
   public var effectiveRemoteCWD: RemoteLocation? {
     trustedReportedRemoteCWD ?? Self.requestedLocation(requestedRemoteCWD)
   }
