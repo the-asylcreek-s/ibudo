@@ -8,13 +8,13 @@ import Testing
 struct GitHubCheckBatchSwiftPMTests {
   private let repository = try! GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
 
-  @Test func thirtyPullRequestsNeedThreeRequests() async throws {
+  @Test func thirtyPullRequestsNeedFourRequests() async throws {
     let executor = CheckExecutor()
     let ids = (1...30).map { id($0) }
 
     let results = await GitHubService(executor: executor).checksBatch(ids)
 
-    #expect(await executor.requests.count == 3)
+    #expect(await executor.requests.count == 4)
     #expect(await executor.requests.allSatisfy { $0.queryAliasCount <= GitHubCheckReader.batchSize })
     #expect(results.count == 30)
     for number in 1...30 {
@@ -27,12 +27,15 @@ struct GitHubCheckBatchSwiftPMTests {
   @Test func pagesOnlyForPullRequestsThatReportAnotherPage() async throws {
     let executor = CheckExecutor(pagedNumber: 4)
 
-    let results = await GitHubService(executor: executor).checksBatch((1...12).map { id($0) })
+    let results = await GitHubService(executor: executor).checksBatch((1...8).map { id($0) })
 
-    // One aliased request, then a single follow-up for the paged pull request.
+    // One aliased request, then a single follow-up for the paged pull request. Only the
+    // follow-up asks for links.
     let requests = await executor.requests
     #expect(requests.count == 2)
     #expect(requests[1].cursor == "page-2")
+    #expect(requests.allSatisfy { $0.query.contains("mergeStateStatus") })
+    #expect(requests.map { $0.query.contains("detailsUrl") } == [false, true])
     let paged = try #require(try results[id(4)]?.get())
     #expect(paged.counts.pass == 2)
     #expect(try #require(try results[id(5)]?.get()).counts.pass == 1)
@@ -55,7 +58,7 @@ struct GitHubCheckBatchSwiftPMTests {
 
     let results = await GitHubService(executor: executor).checksBatch((1...20).map { id($0) })
 
-    #expect(await executor.requests.count == 2)
+    #expect(await executor.requests.count == 3)
     #expect(results.count == 20)
     #expect(
       results.values.allSatisfy {
@@ -69,7 +72,7 @@ struct GitHubCheckBatchSwiftPMTests {
 
     _ = await GitHubService(executor: executor).checksBatch((1...120).map { id($0) })
 
-    #expect(await executor.requests.count == 10)
+    #expect(await executor.requests.count == 15)
     #expect(await executor.peak == GitHubCheckReader.batchConcurrency)
   }
 
@@ -79,6 +82,7 @@ struct GitHubCheckBatchSwiftPMTests {
 }
 
 private struct RecordedCheckRequest: Sendable {
+  let query: String
   let queryAliasCount: Int
   let cursor: String?
 }
@@ -110,6 +114,7 @@ private actor CheckExecutor: GitHubHTTPExecuting {
     else { return GitHubHTTPResult(failure: .invalidRequest) }
     requests.append(
       RecordedCheckRequest(
+        query: query,
         queryAliasCount: query.components(separatedBy: "pullRequest(number:").count - 1,
         cursor: variables["cursor"] as? String))
     inFlight += 1

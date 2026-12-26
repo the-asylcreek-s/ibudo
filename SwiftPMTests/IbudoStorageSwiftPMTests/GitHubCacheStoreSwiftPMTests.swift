@@ -22,6 +22,7 @@ struct GitHubCacheStoreSwiftPMTests {
       .repository(localRepositoryID: root, repositoryID: repo),
       .current(localRepositoryID: root, identity: try currentIdentity(base: repo, head: repo, local: "a", remote: "b")),
       .list(localRepositoryID: root, repositoryID: repo, selection: .init(filter: .open)),
+      .checks(localRepositoryID: root, repositoryID: repo),
     ]
     for key in keys {
       try first.saveQuery("first", for: key)
@@ -98,6 +99,32 @@ struct GitHubCacheStoreSwiftPMTests {
           localRepositoryRoot: "/repo", repositoryID: second,
           selection: GitHubPullRequestListSelection(filter: .open)))?
         .value == Payload(value: "other"))
+  }
+
+  @Test
+  func checksRoundTripAndExpireWithTheirRepository() throws {
+    let store = GitHubCacheStore(
+      database: try StorageTestFixture.migratedDatabase(), installationID: "owner", ttl: 60)
+    let root = GitRepositoryID(serverCanonicalRoot: "/repo")
+    let first = try repository("one/repo")
+    let second = try repository("two/repo")
+    let checks = [
+      try GitHubPullRequestID(repositoryID: first, number: 7): GitHubCheckSummary(
+        counts: try GitHubCheckCounts(fail: 1),
+        headObjectID: try GitObjectID(String(repeating: "a", count: 40)), mergeState: .blocked)
+    ]
+    let load: (GitHubRepositoryID) throws -> [GitHubPullRequestID: GitHubCheckSummary]? = {
+      try store.loadQuery(
+        [GitHubPullRequestID: GitHubCheckSummary].self,
+        for: .checks(localRepositoryID: root, repositoryID: $0))?.value
+    }
+    try store.saveQuery(checks, for: .checks(localRepositoryID: root, repositoryID: first))
+    try store.saveQuery(checks, for: .checks(localRepositoryID: root, repositoryID: second))
+    #expect(try load(first) == checks)
+
+    try store.expirePullRequests(repositoryID: first)
+    #expect(try load(first) == nil)
+    #expect(try load(second) == checks)
   }
 
   @Test

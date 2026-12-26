@@ -405,7 +405,6 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let prohibitedReads = GitHubNetworkReadProbe()
     let selectedQuery = GitHubCurrentQueryProbe()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in
         await prohibitedReads.record()
@@ -605,7 +604,6 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let cachedSummary = try Self.pullRequest(repositoryID: repositoryID)
     let prohibitedReads = GitHubNetworkReadProbe()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in
         GitHubCachedProjection(
           value: try GitHubRepositoryMetadata(
@@ -726,7 +724,6 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       intendedConsequence: .close)
     let network = GitHubNetworkReadProbe()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in
         GitHubCachedProjection(
           value: try GitHubRepositoryMetadata(

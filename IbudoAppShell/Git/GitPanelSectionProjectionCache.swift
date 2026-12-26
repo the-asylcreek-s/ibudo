@@ -29,17 +29,17 @@ final class GitPanelSectionProjectionCache {
     return sections
   }
 
-  // Relative times only change at minute granularity, so `now` is bucketed to the minute.
+  // The panel redraws every 30 seconds to move its ages, so `now` is bucketed to that.
   private struct HistoryKey: Equatable {
     var entries: [GitHistoryEntry]
     var targetIDs: [String]
-    var minute: Int
+    var ageStep: Int
   }
   private struct StashKey: Equatable {
     var entries: [GitStashEntry]
     var targetIDs: [String]
     var mutationsEnabled: Bool
-    var minute: Int
+    var ageStep: Int
   }
   private var historyKey: HistoryKey?
   private var cachedHistoryRows: [GitPanelHistoryRow] = []
@@ -48,8 +48,8 @@ final class GitPanelSectionProjectionCache {
   private var stashAvailability: [GitStashCreateTarget: GitStashCreateTargetAvailability]?
   private var cachedCreateStashOptions: [GitPanelStashCreateOption] = []
 
-  private static func minute(_ date: Date) -> Int {
-    Int(date.timeIntervalSinceReferenceDate / 60)
+  private static func ageStep(_ date: Date) -> Int {
+    Int(date.timeIntervalSinceReferenceDate / 30)
   }
 
   func historyRows(
@@ -57,7 +57,7 @@ final class GitPanelSectionProjectionCache {
     targetIDs: [String],
     now: Date
   ) -> [GitPanelHistoryRow] {
-    let key = HistoryKey(entries: entries, targetIDs: targetIDs, minute: Self.minute(now))
+    let key = HistoryKey(entries: entries, targetIDs: targetIDs, ageStep: Self.ageStep(now))
     if key != historyKey {
       cachedHistoryRows = GitPanelModel.historyRows(for: entries, targetIDs: targetIDs, now: now)
       historyKey = key
@@ -73,7 +73,7 @@ final class GitPanelSectionProjectionCache {
   ) -> [GitPanelStashRow] {
     let key = StashKey(
       entries: entries, targetIDs: targetIDs, mutationsEnabled: mutationsEnabled,
-      minute: Self.minute(now))
+      ageStep: Self.ageStep(now))
     if key != stashKey {
       cachedStashRows = GitPanelModel.stashRows(
         for: entries, targetIDs: targetIDs, mutationsEnabled: mutationsEnabled, now: now)

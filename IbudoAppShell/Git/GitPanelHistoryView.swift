@@ -22,9 +22,11 @@ struct GitPanelHistory: View {
   let model: GitPanelModel
   let sectionHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
-  let selectPullRequestFilter: (GitHubPullRequestFilter) -> Void
+  let popovers: GitPanelPullRequestPopovers
+  let workspaceTabID: WorkspaceTabID?
   @State private var presentsStashPicker = false
   @State private var createFailure: String?
+  @State private var lastLook = Date.distantPast
   @Binding var showsHistory: Bool
   @Binding var showsStashes: Bool
   @Binding var showsPullRequests: Bool
@@ -35,16 +37,18 @@ struct GitPanelHistory: View {
     showsHistory: Binding<Bool> = .constant(true),
     showsStashes: Binding<Bool> = .constant(true),
     showsPullRequests: Binding<Bool> = .constant(true),
-    dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
-    selectPullRequestFilter: @escaping (GitHubPullRequestFilter) -> Void = { _ in }
+    popovers: GitPanelPullRequestPopovers,
+    workspaceTabID: WorkspaceTabID? = nil,
+    dispatch: @escaping (ActionRequest) -> ActionDispatchResult
   ) {
     self._showsHistory = showsHistory
     self._showsStashes = showsStashes
     self._showsPullRequests = showsPullRequests
     self.model = model
     self.sectionHeight = sectionHeight
+    self.popovers = popovers
+    self.workspaceTabID = workspaceTabID
     self.dispatch = dispatch
-    self.selectPullRequestFilter = selectPullRequestFilter
   }
 
   var body: some View {
@@ -204,8 +208,14 @@ struct GitPanelHistory: View {
   private var prSection: some View {
     VStack(alignment: .leading, spacing: 7) {
       HStack(spacing: 7) {
+        let picks = showsPullRequests && model.pullRequests != nil
         sectionHeading(
-          "Pull Requests", count: model.pullRequests?.rows.count ?? 0, expanded: $showsPullRequests)
+          "Pull Requests", count: model.pullRequests?.rows.count ?? 0, showsCount: !picks,
+          expanded: $showsPullRequests)
+        if picks, let pullRequests = model.pullRequests {
+          GitPanelPullRequestScopeMenu(model: pullRequests, dispatch: dispatch)
+          Spacer(minLength: 0)
+        }
         if let pullRequests = model.pullRequests {
           GitPanelPullRequestActions(
             model: pullRequests, dispatch: dispatch, createFailure: $createFailure)
@@ -215,7 +225,8 @@ struct GitPanelHistory: View {
         ScrollView {
           if let pullRequests = model.pullRequests {
             GitPanelPullRequests(
-              model: pullRequests, dispatch: dispatch, createFailure: createFailure)
+              model: pullRequests, dispatch: dispatch, popovers: popovers,
+              workspaceTabID: workspaceTabID, createFailure: createFailure)
           } else {
             GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
           }
@@ -224,8 +235,16 @@ struct GitPanelHistory: View {
         .accessibilityLabel("Pull request list")
       }
     }
-    .onChange(of: loadOnOpenRequest, initial: true) { _, request in
+    .onChange(of: pullRequestLook, initial: true) { previous, look in
+      let request = look.request(after: previous, sinceLastLook: Date().timeIntervalSince(lastLook))
+      if !look.onlyReplacesTarget(of: previous) { lastLook = Date() }
       if let request { _ = dispatch(request) }
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+    ) { _ in
+      lastLook = Date()
+      if let request = pullRequestLook.request { _ = dispatch(request) }
     }
     .task(id: pollChecksRequest) {
       guard let request = pollChecksRequest else { return }
@@ -237,9 +256,12 @@ struct GitPanelHistory: View {
 
   static let checksPollInterval = Duration.seconds(30)
 
-  private var loadOnOpenRequest: ActionRequest? {
-    guard model.selectedTab == .history, showsPullRequests else { return nil }
-    return model.pullRequests?.loadOnOpenRequest
+  /// Has no request while the section is out of sight.
+  private var pullRequestLook: GitPanelPullRequestLook {
+    let isVisible = model.selectedTab == .history && showsPullRequests
+    return GitPanelPullRequestLook(
+      repositoryID: model.pullRequests?.repositoryID,
+      request: isVisible ? model.pullRequests?.loadOnOpenRequest : nil)
   }
 
   /// Polls only while the pull request list is on screen and some of its checks can still change.
@@ -248,7 +270,10 @@ struct GitPanelHistory: View {
     return model.pullRequests?.pollChecksRequest
   }
 
-  private func sectionHeading(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {
+  /// Without its count the heading hugs its title, so a control can follow it.
+  private func sectionHeading(
+    _ title: String, count: Int, showsCount: Bool = true, expanded: Binding<Bool>
+  ) -> some View {
     Button {
       ChromeMotion.animate(ChromeMotion.standard) { expanded.wrappedValue.toggle() }
     } label: {
@@ -257,9 +282,11 @@ struct GitPanelHistory: View {
           .disclosureRotation(expanded.wrappedValue)
           .frame(width: 10)
         Text(title)
-        Text("\(count)")
-          .foregroundStyle(AppChromeStyle.tertiaryText)
-        Spacer(minLength: 0)
+        if showsCount {
+          Text("\(count)")
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+          Spacer(minLength: 0)
+        }
       }
       .frame(height: 20)
       .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))

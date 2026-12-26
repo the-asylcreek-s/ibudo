@@ -44,7 +44,21 @@ type ReadResult struct {
 
 const pullRequestFields = `
 	number title state isDraft baseRefName headRefName headRefOid author { login avatarUrl(size:64) }
-	headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt
+	headRepository { nameWithOwner url } isCrossRepository mergeable reviewDecision url updatedAt
+	latestOpinionatedReviews(first:10) { nodes { state author { login } } }
+`
+
+// statusDetailFields is what github.pr.statusDetail reads beside one page of checks.
+const statusDetailFields = `
+	latestOpinionatedReviews(first:20) { nodes { state bodyText submittedAt author { login avatarUrl(size:64) } } }
+	reviewRequests(first:20) { nodes { requestedReviewer {
+		__typename
+		... on User { login avatarUrl(size:64) }
+		... on Bot { login }
+		... on Mannequin { login }
+		... on Team { name }
+	} } }
+	comments { totalCount }
 `
 
 const repositoryFields = `
@@ -88,7 +102,7 @@ func (r ReadRequest) valid(method string) bool {
 			return false
 		}
 		args.Filter, args.Selection = r.Filter, r.Selection
-	case "github.pr.detail", "github.pr.mergeAuthority", "github.pr.checks":
+	case "github.pr.detail", "github.pr.mergeAuthority", "github.pr.checks", "github.pr.statusDetail":
 		if r.Number <= 0 {
 			return false
 		}

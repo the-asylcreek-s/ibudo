@@ -40,7 +40,8 @@ struct GitHubActionSwiftPMTests {
 
     expectEqual(fields["github.refresh_pull_requests"], ["target_id"])
     expectEqual(
-      fields["github.select_pull_request_list"], ["target_id", "filter", "current_branch"])
+      fields["github.select_pull_request_list"],
+      ["target_id", "filter", "current_branch", "only_unsettled"])
     expectEqual(fields["github.open_create_pull_request_modal"], ["target_id"])
     expectEqual(fields["github.create_pull_request"], ["target_id", "form_id"])
     expectEqual(fields["github.open_pull_request"], ["target_id", "destination"])
@@ -376,7 +377,7 @@ struct GitHubActionSwiftPMTests {
       id: id, title: "Fix palette", state: .open, isDraft: false, baseRefName: "main",
       headRefName: "fix", headObjectID: try GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean, url: URL(string: "https://github.com/acme/widgets/pull/7")!,
+      url: URL(string: "https://github.com/acme/widgets/pull/7")!,
       updatedAt: Date())
     let inRepo = RootSearchContext(
       capturedActionContext: ActionContextSnapshot(), activeContexts: [.gitPanel],
@@ -408,7 +409,7 @@ struct GitHubActionSwiftPMTests {
       id: id, title: "Fix palette", state: .open, isDraft: false, baseRefName: "main",
       headRefName: "fix", headObjectID: try GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean, url: URL(string: "https://github.com/acme/widgets/pull/7")!,
+      url: URL(string: "https://github.com/acme/widgets/pull/7")!,
       updatedAt: Date())
     let source = GitHubActionRootSearchSource(
       repositoryTargetID: "repository-target", currentPullRequestTargetID: nil)
@@ -439,7 +440,7 @@ struct GitHubActionSwiftPMTests {
         title: "PR \(number)", state: .open, isDraft: false, baseRefName: "main",
         headRefName: "fix", headObjectID: try GitObjectID(String(repeating: "a", count: 40)),
         headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-        mergeState: .clean, url: URL(string: "https://github.com/acme/widgets/pull/\(number)")!,
+        url: URL(string: "https://github.com/acme/widgets/pull/\(number)")!,
         updatedAt: Date())
     }
     let (one, two) = (try summary(1), try summary(2))
@@ -466,7 +467,7 @@ struct GitHubActionSwiftPMTests {
       id: id, title: "Old", state: .closed, isDraft: false, baseRefName: "main",
       headRefName: "old", headObjectID: try GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean, url: URL(string: "https://github.com/acme/widgets/pull/7")!,
+      url: URL(string: "https://github.com/acme/widgets/pull/7")!,
       updatedAt: Date())
     let source = GitHubActionRootSearchSource(
       repositoryTargetID: "repository-target", currentPullRequestTargetID: nil,

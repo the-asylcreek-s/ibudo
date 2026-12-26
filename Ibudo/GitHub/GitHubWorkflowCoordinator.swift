@@ -49,8 +49,8 @@ final class GitHubWorkflowCoordinator {
   var mutationCompletionWaiters: [CheckedContinuation<Void, Never>] = []
   var terminationTask: Task<Bool, Never>?
   var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
-  var listLoadStarts: [GitRepositoryID: [ListLoadKey: Date]] = [:]
-  /// Targets whose Sync or workspace refresh already loads the shown list.
+  var listLoadStarts: [GitRepositoryID: [GitHubPullRequestListSelection: Date]] = [:]
+  /// Targets whose Sync already loads the shown list.
   var refreshingTargetIDs: Set<String> = []
   var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] =
     [:]
@@ -215,6 +215,11 @@ final class GitHubWorkflowCoordinator {
     return browserHandoff().open(
       url: summary.url, repositoryID: summary.id.repositoryID,
       workspaceTabID: target.workspaceTabID, destination: destination)
+  }
+
+  func openCheckLink(_ url: URL, workspaceTabID: WorkspaceTabID) -> GitActionResult {
+    guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
+    return browserHandoff().openCheckLink(url, workspaceTabID: workspaceTabID)
   }
 
   func copyPullRequestURL(targetID: String) -> GitActionResult {
@@ -431,19 +436,39 @@ final class GitHubWorkflowCoordinator {
     targetRestorations[targetID] = Task {
       if let pendingRestoration { await pendingRestoration.value }
       guard targetReadinessTokens[targetID] == token, targets[targetID] != nil else { return }
-      if let repositoryID = targets[targetID]?.localRepositoryID, repositoryID.endpoint != .local {
-        remoteAvailableRepositories.remove(repositoryID)
-        if let backend = await backendProvider(repositoryID), await backend.isAvailable(),
+      let remoteID = targets[targetID].map(\.localRepositoryID).flatMap { $0.endpoint == .local ? nil : $0 }
+      if let remoteID { remoteAvailableRepositories.remove(remoteID) }
+      await operation()
+      if let remoteID {
+        await projectHeldRepository(targetID: targetID)
+        if let backend = await backendProvider(remoteID), await backend.isAvailable(),
           targetReadinessTokens[targetID] == token, targets[targetID] != nil
         {
-          remoteAvailableRepositories.insert(repositoryID)
+          remoteAvailableRepositories.insert(remoteID)
         }
       }
-      await operation()
       guard targetReadinessTokens[targetID] == token, targets[targetID] != nil else { return }
       readyTargetIDs.insert(targetID)
       await reproject(targetID: targetID, readinessToken: token)
     }
+  }
+
+  /// Shows a newly focused repository's held rows while its connection check runs.
+  /// Without target IDs, they offer no actions and do not count as a look.
+  private func projectHeldRepository(targetID: String) async {
+    guard let target = targets[targetID],
+      focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection.localRepositoryID
+        != target.localRepositoryID,
+      let repository = await repositoryStore.model(for: target.localRepositoryID),
+      !isTerminating, isCurrentRepositoryTarget(targetID, target: target)
+    else { return }
+    focusedRepoStore.projectGitHub(
+      workspaceTabID: target.workspaceTabID, localRepositoryID: target.localRepositoryID,
+      contextGeneration: target.contextGeneration, repository: repository,
+      repositoryTargetID: nil, currentPullRequestTargetID: nil, pullRequestTargetIDs: [:],
+      operationOwnership: nil, supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
+      supportsOwnerRecovery: supportsOwnerRecovery)
+    projectionDidChange()
   }
 
   func restoreTarget(targetID: String) async {
@@ -470,22 +495,27 @@ final class GitHubWorkflowCoordinator {
     _ = await repositoryStore.projectCache(binding: binding, currentQuery: query)
   }
 
+  /// Keeps `heldID` while the row it stands for is unchanged, so repeated reads do not pile up targets.
   func captureTarget(
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity?,
     pullRequest: GitHubPullRequestSummary, workspaceTabID: WorkspaceTabID,
     localFullRef: String?, localHeadObjectID: GitObjectID?,
     workingTreeDirty: Bool, publishedUpstream: GitHubPublishedUpstream?,
-    slice: TargetSlice
+    slice: TargetSlice, reusing heldID: String?
   ) -> String {
+    func target(_ id: String) -> Target {
+      Target(
+        id: id, localRepositoryID: binding.localRepositoryID,
+        contextGeneration: binding.contextGeneration, workspaceTabID: workspaceTabID,
+        binding: binding, currentQuery: currentQuery, pullRequest: pullRequest,
+        localFullRef: localFullRef,
+        localHeadObjectID: localHeadObjectID,
+        workingTreeDirty: workingTreeDirty,
+        publishedUpstream: publishedUpstream, slice: slice)
+    }
+    if let heldID, readyTargetIDs.contains(heldID), targets[heldID] == target(heldID) { return heldID }
     let id = UUID().uuidString
-    targets[id] = Target(
-      id: id, localRepositoryID: binding.localRepositoryID,
-      contextGeneration: binding.contextGeneration, workspaceTabID: workspaceTabID,
-      binding: binding, currentQuery: currentQuery, pullRequest: pullRequest,
-      localFullRef: localFullRef,
-      localHeadObjectID: localHeadObjectID,
-      workingTreeDirty: workingTreeDirty,
-      publishedUpstream: publishedUpstream, slice: slice)
+    targets[id] = target(id)
     readyTargetIDs.insert(id)
     return id
   }
@@ -677,7 +707,7 @@ final class GitHubWorkflowCoordinator {
           head: liveHead.identity)
       else { return nil }
       let currentAccepted = try await trackedRead {
-        await self.repositoryStore.acquireCurrent(binding: authority.binding, query: query)
+        await self.repositoryStore.refreshCurrent(binding: authority.binding, query: query)
       }
       guard currentAccepted,
         isCurrentRepositoryTarget(targetID, target: target)
@@ -800,6 +830,7 @@ final class GitHubWorkflowCoordinator {
     let selectedList = repository?.selectedList ?? .initial
     let listProjection = repository?.lists[selectedList]
     let list = listProjection?.value ?? []
+    let held = focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection
     var pullRequestTargetIDs: [GitHubPullRequestID: String] = [:]
     for summary in list {
       guard let binding,
@@ -811,7 +842,7 @@ final class GitHubWorkflowCoordinator {
         localFullRef: target.localFullRef, localHeadObjectID: target.localHeadObjectID,
         workingTreeDirty: target.workingTreeDirty,
         publishedUpstream: target.publishedUpstream,
-        slice: .list(selectedList))
+        slice: .list(selectedList), reusing: held?.pullRequestTargetIDs[summary.id])
       pullRequestTargetIDs[summary.id] = id
     }
     let ownership: GitHubOperationOwnership?
@@ -834,8 +865,16 @@ final class GitHubWorkflowCoordinator {
       supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
       supportsOwnerRecovery: supportsOwnerRecovery,
       accessFailure: accessFailures[target.localRepositoryID],
-      remoteAvailable: remoteAvailableRepositories.contains(target.localRepositoryID))
+      remoteUnavailable: isRemoteUnavailable(target.localRepositoryID))
     projectionDidChange()
+  }
+
+  /// A check still running in any tab leaves the answer open.
+  private func isRemoteUnavailable(_ repositoryID: GitRepositoryID) -> Bool {
+    repositoryID.endpoint != .local && !remoteAvailableRepositories.contains(repositoryID)
+      && !localTargets.values.contains {
+        targets[$0]?.localRepositoryID == repositoryID && !readyTargetIDs.contains($0)
+      }
   }
 
   private func runMutation(

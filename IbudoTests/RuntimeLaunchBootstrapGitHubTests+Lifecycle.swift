@@ -208,7 +208,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       baseRefName: "release", headRefName: "topic",
       headObjectID: try GitObjectID(String(repeating: "d", count: 40)),
       headRepositoryID: headRepositoryID, crossRepository: .yes,
-      mergeability: .mergeable, mergeState: .clean,
+      mergeability: .mergeable,
       url: URL(string: "https://github.com/owner/repository/pull/12")!,
       updatedAt: Date())
     let presentation = try GitHubPullRequestPresentationIdentity(
@@ -293,7 +293,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       title: "Close-bound title", state: .open, isDraft: false,
       baseRefName: "release", headRefName: "topic", headObjectID: headObjectID,
       headRepositoryID: headRepositoryID, crossRepository: .yes,
-      mergeability: .mergeable, mergeState: .clean,
+      mergeability: .mergeable,
       url: URL(string: "https://github.com/owner/repository/pull/12")!,
       updatedAt: Date())
     let prepared = try await prepareAuthority(
@@ -368,7 +368,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       id: summary.id, title: "Deleted-fork title", state: .open, isDraft: false,
       baseRefName: "release", headRefName: "orphan",
       headObjectID: deletedHeadObjectID, headRepositoryID: nil,
-      crossRepository: .unknown, mergeability: .unknown, mergeState: .unknown,
+      crossRepository: .unknown, mergeability: .unknown,
       url: summary.url, updatedAt: Date())
     let deletedPresentation = try GitHubPullRequestPresentationIdentity(
       summary: deletedSummary, acceptedTargetID: targetID,
@@ -494,7 +494,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
       localRepositoryID: context.repositoryID, tabID: context.workspaceTabID,
       generation: context.contextGeneration)
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in nil }, saveList: { _, _, _ in },
@@ -772,7 +771,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let currentProbe = GitHubCurrentQueryProbe()
     let listProbe = GitHubListQueryProbe(result: listResult, suspends: listSuspends)
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in GitHubCachedProjection(value: [], freshness: .fresh) },

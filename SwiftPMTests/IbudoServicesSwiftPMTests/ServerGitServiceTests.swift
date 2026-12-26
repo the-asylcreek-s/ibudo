@@ -242,6 +242,27 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertEqual(counts.leases, ["lease"])
   }
 
+  func testLeaseGrantedToACancelledCallerIsReleased() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let binding = try XCTUnwrap(bindings.first)
+    let scope = ServerGitOperationScope(service: service, binding: binding, operationID: "cancelled")
+    await transport.setMode(.acquireReplyHeld)
+    let caller = Task { try await scope.lease() }
+    while await transport.counts().acquires == 0 { try await Task.sleep(for: .milliseconds(2)) }
+    caller.cancel()
+    await transport.setMode(.normal)
+    do {
+      _ = try await caller.value
+      XCTFail("A cancelled caller got the lease")
+    } catch {}
+    await scope.end()
+    let counts = await transport.counts()
+    XCTAssertEqual(counts.acquires, 1)
+    XCTAssertEqual(counts.releases, 1)
+  }
+
   func testLeaseSurvivesAnUnansweredRenewalButNotARejectedOne() async throws {
     let transport = GitServerStub()
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
@@ -337,6 +358,26 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertEqual(counts.releases, 1)
   }
 
+  func testGitHubReadHoldsTheLeaseOnlyWhileAGitCommandRuns() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let binding = try XCTUnwrap(bindings.first)
+    let backend = GitHubRemoteBackend(server: service, binding: binding)
+    let runner = GitRemoteCommandRunner(server: service, binding: binding)
+    try await GitHubEnvironmentScope.withRepository(
+      binding.repositoryID, backend: backend, leasePurpose: .read
+    ) {
+      let result = await runner.run(Self.request(binding, arguments: ["remote"]))
+      XCTAssertTrue(result.succeeded)
+      let counts = await transport.counts()
+      XCTAssertEqual(counts.acquires, 1)
+      XCTAssertEqual(counts.releases, 1)
+    }
+    let counts = await transport.counts()
+    XCTAssertEqual(counts.leases, ["", "lease", ""], "Only the git command between begin and end")
+  }
+
   func testGitHubResolutionPreservesServerRootWhenViewerSymlinkDiffers() async throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -402,7 +443,8 @@ final class ServerGitServiceTests: XCTestCase {
 actor GitServerStub: ServerServiceTransport {
   enum Mode {
     case normal, lostReply, unknown, epochChanged, renewUnanswered, renewRejected, watchUnanswered
-    case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered, startRejected
+    case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered, acquireReplyHeld
+    case startRejected
     case discoveryMissingGit, discoveryStartFailed, connectionLost, disconnectsWhenCancelled
   }
   struct Counts: Sendable {
@@ -453,6 +495,7 @@ actor GitServerStub: ServerServiceTransport {
         mode = .normal
         throw ServerServiceError.disconnected
       }
+      while mode == .acquireReplyHeld { try await Task.sleep(for: .milliseconds(2)) }
       result = ["lease": "lease"]
     case "git.lease.renew":
       if mode == .renewUnanswered { throw ServerServiceError.disconnected }

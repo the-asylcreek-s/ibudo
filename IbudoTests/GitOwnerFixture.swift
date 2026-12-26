@@ -276,7 +276,7 @@ actor GitOwnerFixture: ServerServiceTransport {
       "number": 7, "title": "Owner pull request", "state": closedPullRequest ? "CLOSED" : "OPEN",
       "isDraft": false, "baseRefName": "main", "headRefName": "topic", "headRefOid": oid,
       "headRepository": ["nameWithOwner": slug, "url": url], "isCrossRepository": false,
-      "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+      "mergeable": "MERGEABLE",
       "url": url + "/pull/7", "updatedAt": "2026-11-25T08:00:00Z",
       "author": ["login": "owner", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
     ]
@@ -293,7 +293,18 @@ actor GitOwnerFixture: ServerServiceTransport {
     case "github.pr.detail":
       data = ["repository": ["pullRequest": summary]]
     case "github.pr.checks":
-      data = ["repository": ["pullRequest": ["headRefOid": oid, "statusCheckRollup": NSNull()]]]
+      data = [
+        "repository": [
+          "pullRequest": [
+            "headRefOid": oid, "mergeStateStatus": "CLEAN", "statusCheckRollup": NSNull(),
+          ]
+        ]
+      ]
+    case "github.pr.statusDetail":
+      data = ["repository": ["pullRequest": [
+        "headRefOid": oid, "mergeStateStatus": "CLEAN", "statusCheckRollup": NSNull(),
+        "comments": ["totalCount": 2],
+      ]]]
     case "github.pr.current":
       if hasPublishedBranch {
         return [
@@ -380,12 +391,14 @@ actor GitOwnerFixture: ServerServiceTransport {
         }
       }
       XCTAssertEqual(request["context"] as? String, "github-context")
-      XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+      if request["semantics"] as? String != "read" {
+        XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+      }
       result["outcome"] = "responseReceived"
       result["statusCode"] = 200
       if request["path"] as? String == "graphql" {
         output = """
-          {"data":{"repository":{"pullRequest":{"headRefOid":"\(oid)","statusCheckRollup":null}}}}
+          {"data":{"repository":{"pullRequest":{"headRefOid":"\(oid)","mergeStateStatus":"CLEAN","statusCheckRollup":null}}}}
           """
       }
     case "git.discover":
@@ -397,6 +410,9 @@ actor GitOwnerFixture: ServerServiceTransport {
       XCTAssertEqual(request["root"] as? String, root)
       XCTAssertEqual(request["repository"] as? String, identity.serverID + "-repo")
       gitCommands.append(args.filter { $0 != "--literal-pathspecs" })
+      if request["githubContext"] != nil {
+        XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+      }
       switch verb {
       case "status":
         let xy = staged ? "M." : ".M"

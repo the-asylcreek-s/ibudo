@@ -63,7 +63,7 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 		viewer, selection = "viewer { login }", repositoryFields
 	case "github.pr.list":
 		definitions = ",$states:[PullRequestState!],$head:String"
-		selection = "pullRequests(first:30,states:$states,headRefName:$head,orderBy:{field:CREATED_AT,direction:DESC}) { nodes {" + pullRequestFields + "} }"
+		selection = "pullRequests(first:30,states:$states,headRefName:$head,orderBy:{field:UPDATED_AT,direction:DESC}) { nodes {" + pullRequestFields + "} }"
 		variables = map[string]any{"states": listStates[request.Filter]}
 		if result.HeadRef != "" {
 			variables["head"] = strings.TrimPrefix(result.HeadRef, "refs/heads/")
@@ -79,6 +79,10 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 		if request.Cursor != "" {
 			variables["cursor"] = request.Cursor
 		}
+	case "github.pr.statusDetail":
+		definitions = ",$number:Int!,$cursor:String"
+		selection = "pullRequest(number:$number) { " + checkContexts(true) + statusDetailFields + "}"
+		variables = map[string]any{"number": request.Number}
 	case "github.pr.head":
 		if request.Remote != "" {
 			repo = remotes[request.Remote]

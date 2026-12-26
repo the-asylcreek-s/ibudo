@@ -19,14 +19,17 @@ extension GitHubWorkflowCoordinator {
       if appliedCreateHead != nil {
         await rebindAppliedCreate(authority, currentQuery: currentQuery)
       }
-      _ = await repositoryStore.syncCurrentAndList(
-        binding: binding, currentQuery: currentQuery)
+      if await repositoryStore.syncCurrentAndList(binding: binding, currentQuery: currentQuery) {
+        await clearReadFailures(binding: binding)
+      }
     } else if let model = await repositoryStore.model(for: binding.localRepositoryID),
       let listQuery = try? GitHubPullRequestListQuery(
         repositoryID: binding.repositoryID, selection: model.selectedList,
         generation: binding.contextGeneration)
     {
-      _ = await repositoryStore.refreshList(binding: binding, query: listQuery)
+      if await repositoryStore.refreshList(binding: binding, query: listQuery) {
+        await clearReadFailures(binding: binding)
+      }
       _ = await repositoryStore.refreshOpenChecks(
         binding: binding, selection: listQuery.selection)
     }
@@ -66,6 +69,7 @@ extension GitHubWorkflowCoordinator {
         generation: binding.contextGeneration)
     else { return }
     let listAccepted = await repositoryStore.refreshList(binding: binding, query: query)
+    if listAccepted { await clearReadFailures(binding: binding) }
     await reprojectRepository(binding.repositoryID)
     guard !Task.isCancelled else { return }
 
@@ -134,25 +138,16 @@ extension GitHubWorkflowCoordinator {
     await repositoryStore.persistCurrentQuery(
       GitHubPersistedCurrentQuery(query: currentQuery, upstream: upstream),
       localRepositoryID: target.localRepositoryID)
-    guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target),
-      let model = await repositoryStore.model(for: target.localRepositoryID),
-      model.binding == authority.binding, model.selectedList.currentBranch != nil,
-      let selection = try? GitHubPullRequestListSelection(
-        filter: model.selectedList.filter,
-        currentBranch: GitHubPullRequestCurrentBranchScope(
-          localFullRef: currentQuery.localFullRef,
-          localHeadObjectID: currentQuery.localHeadObjectID,
-          headFullRef: upstream.headFullRef,
-          headObjectID: upstream.remoteTrackingObjectID))
-    else { return }
-    _ = await repositoryStore.selectList(selection, for: target.localRepositoryID)
   }
 
   func refreshCurrentAfterLocalMutation(workspaceTabID: WorkspaceTabID) async {
     guard let context = focusedRepoStore.model(for: workspaceTabID)?.state.resolvedContext
     else { return }
     if !GitHubEnvironmentScope.contains(context.repositoryID) {
-      return await GitHubEnvironmentScope.withRepository(context.repositoryID, backend: await self.backendProvider(context.repositoryID)) {
+      return await GitHubEnvironmentScope.withRepository(
+        context.repositoryID, backend: await self.backendProvider(context.repositoryID),
+        leasePurpose: .read
+      ) {
         await self.refreshCurrentAfterLocalMutation(workspaceTabID: workspaceTabID)
       }
     }

@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import IbudoDiagnostics
 import IbudoServices
 import XCTest
 
@@ -7,7 +8,7 @@ import XCTest
 
 @MainActor
 final class GitHubRemoteBackendCompositionTests: XCTestCase {
-  func testMergeSheetLoadsUseOneServerLeaseAndGitHubContext() async throws {
+  func testMergeSheetLoadsShareOneGitHubContextAndLeaveTheRepositoryFree() async throws {
     let transport = GitOwnerFixture(
       identity: .init(serverID: "fixture", epoch: "epoch"), file: "file")
     await transport.requireConcurrentGitHubHTTP()
@@ -48,12 +49,79 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
       }), formID: "form", context: .init())
 
     let acquires = await transport.leaseAcquires
-    XCTAssertEqual(acquires, 1)
-    let releases = await transport.leaseReleases
-    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(acquires, 0)
     let requests = await transport.githubRequests
     XCTAssertEqual(requests.filter { $0 == "github.begin" }.count, 1)
     XCTAssertEqual(requests.filter { $0 == "github.http" }.count, 2)
+  }
+
+  func testARequestedRefreshLeavesTheRepositoryFree() async throws {
+    let (transport, backend) = try await leaseFixture()
+    let checkout = backend.repositoryID
+    let operations = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let workflow = GitHubWorkflowCoordinator(
+      repositoryStore: GitHubRepositoryStore(),
+      focusedRepoStore: GitFocusedRepoRuntimeStore(
+        repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+        repositoryMutationService: GitRepositoryMutationService(operationQueue: GitOperationQueue()),
+        traceRecorder: nil),
+      operationCoordinator: operations,
+      restoration: Task { try await operations.restoreUnresolved() },
+      activityEventStore: nil, traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      backendProvider: { _ in backend },
+      resolveRepository: { _ in
+        _ = await GitHubRoutingHTTPExecutor().execute(
+          GitHubHTTPRequest(host: "github.com", path: "repos/owner/repository"))
+        throw GitHubServiceError.unreachable
+      },
+      executorReference: GitHubWorkflowExecutorReference(),
+      browserHandoff: { fatalError("Unexpected browser handoff") })
+    workflow.targets["target"] = .init(
+      id: "target", localRepositoryID: checkout, contextGeneration: 1, workspaceTabID: "tab",
+      binding: nil, currentQuery: nil, pullRequest: nil, localFullRef: nil, localHeadObjectID: nil,
+      workingTreeDirty: false, publishedUpstream: nil, slice: .repository)
+    workflow.localTargets["tab"] = "target"
+    workflow.readyTargetIDs.insert("target")
+
+    _ = await workflow.refresh(targetID: "target")
+
+    let requests = await transport.githubRequests
+    XCTAssertTrue(requests.contains("github.http"))
+    let acquires = await transport.leaseAcquires
+    XCTAssertEqual(acquires, 0)
+  }
+
+  /// It can go on to switch and delete branches.
+  func testFinishingALeftoverMutationTakesTheRepositoryDuringARead() async throws {
+    let (transport, backend) = try await leaseFixture()
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let record = try GitHubDurableUnresolvedMutation(
+      operationID: "leftover", kind: .close,
+      target: .pullRequest(GitHubPullRequestID(repositoryID: repository, number: 7)),
+      intendedConsequence: .close, workingRepositoryID: backend.repositoryID)
+    let assembly = GitHubRuntimePersistenceComposition.makeAssembly(
+      nil, backendProvider: { _ in backend })
+    try await assembly.restoration.value
+    _ = await assembly.operationCoordinator.begin(record)
+    try await assembly.operationCoordinator.markUnresolved(record)
+
+    await GitHubEnvironmentScope.withRepository(
+      backend.repositoryID, backend: backend, leasePurpose: .read
+    ) {
+      _ = await assembly.reconcileUnresolved(record)
+    }
+
+    let acquires = await transport.leaseAcquires
+    XCTAssertEqual(acquires, 1)
+  }
+
+  private func leaseFixture() async throws -> (GitOwnerFixture, GitHubRemoteBackend) {
+    let transport = GitOwnerFixture(
+      identity: .init(serverID: "fixture", epoch: "epoch"), file: "file")
+    let server = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await server.discover(path: "/repo")
+    return (transport, GitHubRemoteBackend(server: server, binding: try XCTUnwrap(bindings.first)))
   }
 
   func testBackendRequiresNegotiatedCapabilityAndExactEndpoint() async throws {
@@ -111,12 +179,64 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
       XCTAssertTrue(ready)
       XCTAssertEqual(
         runtime.gitHubWorkflowCoordinator.targets[targetID]?.localRepositoryID, repository)
-      XCTAssertEqual(model.gitHubProjection.remoteAvailable, supported)
+      XCTAssertEqual(model.gitHubProjection.remoteUnavailable, !supported)
       XCTAssertEqual(
         nativeGitHubPullRequestsProjection(model).access == .remoteUnavailable, !supported)
       let probes = await fixture.transport.capabilityProbeCount
       XCTAssertGreaterThan(probes, 0)
     }
+  }
+
+  func testSavedRowsShowWhileTheConnectionCheckRuns() async throws {
+    let repository = try GitHubBackendFixture().repository
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let saved = try RuntimeLaunchBootstrapGitHubTests.pullRequest(repositoryID: repositoryID)
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: "/work/repo",
+      gitFocusedRepoResolver: { path, _ in
+        .resolved(
+          root: repository.root, originalPath: path, pathKind: nil, endpoint: repository.endpoint)
+      })
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let focusedRepoStore = runtime.gitFocusedRepoRuntimeStore
+    var duringCheck: GitFocusedRepoGitHubProjection?
+    runtime.gitHubWorkflowCoordinator = GitHubWorkflowCoordinator(
+      repositoryStore: GitHubRepositoryStore(
+        readers: GitHubRepositoryReaders(
+          metadata: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+          current: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+          list: { _ in throw GitHubRuntimeTestError.unexpectedRead }),
+        persistence: GitHubPersistenceAdapter(
+          loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
+          loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
+          loadList: { _, _ in GitHubCachedProjection(value: [saved], freshness: .stale) },
+          saveList: { _, _, _ in },
+          loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in },
+          loadBinding: { _ in repositoryID }, saveBinding: { _, _ in })),
+      focusedRepoStore: focusedRepoStore,
+      operationCoordinator: runtime.gitHubOperationCoordinator,
+      restoration: runtime.gitHubRestoration,
+      activityEventStore: runtime.activityEventStore, traceRecorder: runtime.runtimeTraceRecorder,
+      backendProvider: { @MainActor _ in
+        duringCheck = focusedRepoStore.model(for: tabID)?.gitHubProjection
+        return nil
+      },
+      executorReference: runtime.gitHubWorkflowExecutorReference,
+      browserHandoff: {
+        GitHubBrowserHandoff(
+          destination: .systemBrowser,
+          externalOpen: { _ in .accepted }, embeddedOpen: { _, _ in false })
+      })
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let targetID = try XCTUnwrap(runtime.gitHubWorkflowCoordinator.localTargets[tabID])
+    let ready = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(targetID)
+
+    XCTAssertTrue(ready)
+    let shown = try XCTUnwrap(duringCheck)
+    XCTAssertEqual(shown.repository?.lists[.initial]?.value, [saved])
+    XCTAssertNil(shown.repositoryTargetID)
+    XCTAssertFalse(shown.remoteUnavailable)
   }
 
   func testBackendIsReusedWhileItsSourceIsCurrentAndRediscoveredAfterItLapses() async throws {

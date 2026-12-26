@@ -543,9 +543,8 @@ public struct GitHubMergePullRequestFormView: View {
     case .reviewRequired: return ("Needs an approving review", "required by \(base)")
     case .changesRequested: return ("Changes requested", nil)
     case .checksRunning(let done, let total): return ("Checks running", "\(done) of \(total) done")
-    case .checksFailing(let failed, let total) where failed > 0:
+    case .checksFailing(let failed, let total):
       return ("Checks failing", "\(failed) of \(total) failed")
-    case .checksFailing: return ("Checks not passing", nil)
     case .behind: return ("Behind \(base)", "update the branch first")
     case .blockedByRules: return ("Blocked by \(base)'s rules", nil)
     }

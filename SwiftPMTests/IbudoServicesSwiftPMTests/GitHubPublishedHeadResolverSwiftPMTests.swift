@@ -42,6 +42,28 @@ struct GitHubPublishedHeadResolverSwiftPMTests {
   }
 
   @Test
+  func aBranchDeletedOnGitHubHasNoHead() async throws {
+    let gh = RecordingGitHubRunner([
+      .success(
+        "{\"data\":{\"viewer\":{\"login\":\"fixture\"},\"repository\":\(Self.repositoryJSON)}}"),
+      GitHubHTTPResult(statusCode: 404),
+    ])
+    let resolver = GitHubPublishedHeadResolver(
+      gitRunner: PublishedHeadGitRunner(remoteURL: "git@github.com:Fork/Repository.git"),
+      gitHubService: GitHubService(executor: gh))
+
+    let head = try await resolver.resolve(
+      localRepositoryID: GitRepositoryID(root: "/repo"),
+      upstream: GitHubPublishedUpstream(
+        remoteName: "team", remoteTrackingFullRef: "refs/remotes/team/topic",
+        headFullRef: "refs/heads/topic",
+        remoteTrackingObjectID: GitObjectID(String(repeating: "a", count: 40))))
+
+    #expect(head.fullRef == "refs/heads/topic")
+    #expect(head.objectID == nil)
+  }
+
+  @Test
   func rejectsAnUnparseableConfiguredRemoteWithoutCallingGh() async throws {
     let localRepositoryID = GitRepositoryID(root: "/repo")
     let upstream = try GitHubPublishedUpstream(
@@ -69,7 +91,7 @@ struct GitHubPublishedHeadResolverSwiftPMTests {
     "{\"hosts\":{\"github.com\":[{\"active\":true,\"state\":\"success\"}]}}"
 }
 
-private actor PublishedHeadGitRunner: GitCommandRunning {
+actor PublishedHeadGitRunner: GitCommandRunning {
   private(set) var requests: [GitCommandRequest] = []
   private let remoteURL: String
 

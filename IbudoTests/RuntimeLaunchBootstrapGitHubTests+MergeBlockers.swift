@@ -31,15 +31,20 @@ extension RuntimeLaunchBootstrapGitHubTests {
     defer { originWindow.close() }
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
-    let summary = try GitHubPullRequestSummary(
-      id: GitHubPullRequestID(repositoryID: repositoryID, number: 12),
-      title: "Pull request", state: .open, isDraft: false,
-      baseRefName: "main", headRefName: "feature",
-      headObjectID: GitObjectID(String(repeating: "a", count: 40)),
-      headRepositoryID: repositoryID, crossRepository: .no,
-      mergeability: .mergeable, mergeState: .blocked, reviewDecision: .reviewRequired,
-      url: URL(string: "https://github.com/owner/repository/pull/12")!,
-      updatedAt: ISO8601DateFormatter().date(from: "2026-08-01T00:00:00Z")!)
+    func pullRequest(
+      _ decision: GitHubReviewDecision, title: String = "Pull request"
+    ) throws -> GitHubPullRequestSummary {
+      try GitHubPullRequestSummary(
+        id: GitHubPullRequestID(repositoryID: repositoryID, number: 12),
+        title: title, state: .open, isDraft: false,
+        baseRefName: "main", headRefName: "feature",
+        headObjectID: GitObjectID(String(repeating: "a", count: 40)),
+        headRepositoryID: repositoryID, crossRepository: .no,
+        mergeability: .mergeable, reviewDecision: decision,
+        url: URL(string: "https://github.com/owner/repository/pull/12")!,
+        updatedAt: ISO8601DateFormatter().date(from: "2026-08-01T00:00:00Z")!)
+    }
+    let summary = try pullRequest(.reviewRequired)
     let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID, current: summary)
     let repository = await runtime.gitHubRepositoryStore.model(
@@ -66,17 +71,82 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let state = try XCTUnwrap(production.modalCoordinator.mergeStateForTesting)
     XCTAssertFalse(state.canSubmit)
 
-    // The user picks a method, then the approval lands on GitHub and they come back.
+    // GitHub can call the merge state clean before the pull request itself reads mergeable, and
+    // the click would refuse the difference.
+    await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED", mergeable: "UNKNOWN")
+    state.refreshRequested = true
+    try await waitForMergeSheet(production) {
+      $0.presentation.blockers == [.checkingMergeability] && !$0.isRefreshing
+    }
+    XCTAssertFalse(state.canSubmit)
+
+    // The user picks a method, then GitHub settles and the list behind the sheet reads it first.
     state.selectedMethod = .squash
     await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
+    let settledToken = await runtime.gitHubRepositoryStore.beginListRead(
+      binding: prepared.binding, query: listQuery)
+    let settledAccepted = await runtime.gitHubRepositoryStore.acceptList(
+      [try pullRequest(.approved)], for: try XCTUnwrap(settledToken), source: .runtime)
+    XCTAssertTrue(settledAccepted)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
     state.refreshRequested = true
     try await waitForMergeSheet(production) { $0.presentation.blockers.isEmpty && $0.canSubmit }
     XCTAssertEqual(state.selectedMethod, .squash)
     XCTAssertFalse(state.isRefreshing)
 
+    // The click refuses a pull request that differs from the one the sheet loaded, so a ready
+    // sheet follows what the list reads behind it.
+    await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED", title: "Renamed")
+    let renamedToken = await runtime.gitHubRepositoryStore.beginListRead(
+      binding: prepared.binding, query: listQuery)
+    let renamedAccepted = await runtime.gitHubRepositoryStore.acceptList(
+      [try pullRequest(.approved, title: "Renamed")], for: try XCTUnwrap(renamedToken),
+      source: .runtime)
+    XCTAssertTrue(renamedAccepted)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
+    try await waitForMergeSheet(production) {
+      $0.presentation.targetTitle.contains("Renamed") && $0.canSubmit
+    }
+
     let shouldTerminate = await runtime.applicationWillTerminate().value
     XCTAssertTrue(shouldTerminate)
     for task in production.presentationTasks.values { await task.value }
+  }
+
+  /// The branch can get another pull request while the sheet for its first one is open.
+  func testMergeSheetStaysOnThePullRequestItOpenedFor() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let executor = GitHubMergePresentationCapture()
+    let runtime = try makeProductionReconciliationRuntime(
+      database: StorageTestFixture.migratedDatabase(), directory: directory,
+      runner: GitHubMergeBlockersRunner(), localBinding: try await Self.verifiedGitHubCacheOwner(),
+      executorFactory: { _, _ in executor })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let opened = try Self.pullRequest(repositoryID: repositoryID)
+    let prepared = try await prepareAuthority(
+      runtime: runtime, context: try resolvedContext(in: runtime), repositoryID: repositoryID,
+      current: opened)
+    let coordinator = runtime.gitHubWorkflowCoordinator
+    let targetID = try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)?
+        .gitHubProjection.currentPullRequestTargetID)
+    let result = await coordinator.openMergePullRequest(targetID: targetID)
+    XCTAssertEqual(result, .succeeded)
+    let invocation = try XCTUnwrap(executor.invocation)
+
+    let store = runtime.gitHubRepositoryStore
+    let token = await store.beginCurrentRead(binding: prepared.binding, query: prepared.query)
+    let accepted = await store.acceptCurrent(
+      try Self.pullRequest(repositoryID: repositoryID, number: 13), for: try XCTUnwrap(token),
+      source: .runtime)
+    XCTAssertTrue(accepted)
+    await coordinator.reproject(targetID: prepared.targetID)
+    let refreshed = await invocation.prepare()
+
+    XCTAssertNil(refreshed)
+    XCTAssertEqual(coordinator.targets[targetID]?.pullRequest?.id, opened.id)
   }
 
   private func waitForMergeSheet(
@@ -96,16 +166,26 @@ extension RuntimeLaunchBootstrapGitHubTests {
 actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   private var mergeState = "BLOCKED"
   private var reviewDecision = "REVIEW_REQUIRED"
+  private var mergeable = "MERGEABLE"
+  private var title = "Pull request"
 
-  func setFacts(mergeState: String, reviewDecision: String) {
+  func setFacts(
+    mergeState: String, reviewDecision: String, mergeable: String = "MERGEABLE",
+    title: String = "Pull request"
+  ) {
+    self.title = title
     self.mergeState = mergeState
     self.reviewDecision = reviewDecision
+    self.mergeable = mergeable
   }
 
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
     if request.method == .get { return success("[]") }
-    if query.contains("statusCheckRollup") { return success(GitHubHTTPTestPayload.emptyChecks) }
+    if query.contains("statusCheckRollup") {
+      return success(
+        GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(of: "CLEAN", with: mergeState))
+    }
     if query.contains("pullRequests(first:30") {
       return success("{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[\(row)]}}}}")
     }
@@ -139,10 +219,10 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
 
   private var row: String {
     """
-    {"number":12,"title":"Pull request","state":"OPEN","isDraft":false,
+    {"number":12,"title":"\(title)","state":"OPEN","isDraft":false,
     "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
     "headRepository":{"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository"},
-    "isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"\(mergeState)",
+    "isCrossRepository":false,"mergeable":"\(mergeable)",
     "reviewDecision":"\(reviewDecision)",
     "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
     """

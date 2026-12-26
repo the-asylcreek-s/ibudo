@@ -82,6 +82,8 @@ struct GitDiffScopeSwiftPMTests {
     for (age, expected) in cases {
       #expect(GitDiffScope.relativeTime(now.addingTimeInterval(-age), now: now) == expected)
     }
+    #expect(GitDiffScope.age(now.addingTimeInterval(-30), now: now) == "now")
+    #expect(GitDiffScope.age(now.addingTimeInterval(-3 * 3_600), now: now) == "3h")
   }
 
   @Test

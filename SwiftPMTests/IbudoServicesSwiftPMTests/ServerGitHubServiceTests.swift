@@ -103,6 +103,13 @@ struct ServerGitHubServiceTests {
       #expect(rows.map(\.url.absoluteString) == ["https://github.com/owner/repo/pull/7"])
       #expect(
         rows.first?.author?.avatarURL?.absoluteString == "https://avatars.githubusercontent.com/u/1")
+      let branch = GitHubPullRequestListSelection(
+        filter: .open,
+        currentBranch: try GitHubPullRequestCurrentBranchScope(
+          localFullRef: "refs/heads/topic", remoteName: "origin", headFullRef: "refs/heads/topic"))
+      let branchRows = try await service.pullRequests(
+        GitHubPullRequestListQuery(repositoryID: repository.id, selection: branch, generation: 0))
+      #expect(branchRows.map(\.id.number) == [7])
     }
     let avatarService = GitAuthorAvatarService(executor: RejectUnexpectedGitHubHTTP())
     let commitOID = String(repeating: "b", count: 40)
@@ -123,7 +130,7 @@ struct ServerGitHubServiceTests {
       operationID: "forwarded-close")
     #expect(receipt.result?.outcome == .applied)
     #expect(await transport.operations == [
-      "github.pr.repository:", "github.pr.list:",
+      "github.pr.repository:", "github.pr.list:", "github.pr.list:",
       "github.pr.repository:", "github.pr.commitAvatars:", "github.pr.avatar:",
       "github.pr.current:", "github.mutation.begin:forwarded-close",
     ])
@@ -132,6 +139,32 @@ struct ServerGitHubServiceTests {
         client: client, handshake: handshake,
         binding: .init(
           identity: .init(serverID: "replacement", epoch: "epoch"), repository: binding.repository))
+    }
+  }
+
+  @Test(arguments: [
+    ("repositoryAmbiguous", GitHubServiceError.repositoryAmbiguous),
+    ("unsupportedNetworkConfiguration", .unsupportedNetworkConfiguration),
+    ("environmentUnavailable", .environmentUnavailable),
+    ("timeout", .timeout), ("transport", .unreachable),
+    ("authenticationRequired", .authenticationRequired(candidateHost: nil)),
+  ])
+  func aFailedForwardedReadSaysWhatALocalOneWould(
+    code: String, expected: GitHubServiceError
+  ) async throws {
+    let client = ServerServiceClient(
+      transport: GitHubOwnerStub(supportsList: true, readFailure: code))
+    let handshake = try await client.handshake()
+    let binding = ServerGitRepositoryBinding(
+      identity: handshake.cursor.identity, repository: .init(root: "/repo", token: "binding"))
+    let backend = GitHubRemoteBackend(
+      server: ServerGitService(client: client), binding: binding,
+      forwardedGitHub: try ServerGitHubService.forwarded(
+        client: client, handshake: handshake, binding: binding))
+    await GitHubEnvironmentScope.withRepository(binding.repositoryID, backend: backend) {
+      await #expect(throws: expected) {
+        try await GitHubService(executor: RejectUnexpectedGitHubHTTP()).resolveRepository(at: "/repo")
+      }
     }
   }
 
@@ -214,6 +247,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
   let runningBegin: Bool
   let pendingMergeCleanup: Bool
   let refusal: String?
+  let readFailure: String?
   let unknownOperationAfterReceiptFailures: Int?
   private var receiptLookups = 0
   private var lastAdmittedOperationID: String?
@@ -246,9 +280,10 @@ actor GitHubOwnerStub: ServerServiceTransport {
     loseFirstReceipt: Bool = false, runningBegin: Bool = false,
     unknownOperationAfterReceiptFailures: Int? = nil, supportsList: Bool = false,
     supportsChecks: Bool = false, supportsChecksBatch: Bool = false,
-    pendingMergeCleanup: Bool = false, refusal: String? = nil
+    pendingMergeCleanup: Bool = false, refusal: String? = nil, readFailure: String? = nil
   ) {
     self.refusal = refusal
+    self.readFailure = readFailure
     self.journal = journal
     self.supportsList = supportsList
     self.supportsChecks = supportsChecks
@@ -331,6 +366,15 @@ actor GitHubOwnerStub: ServerServiceTransport {
       #expect(payload["repository"] as? String == (epoch == "epoch" ? "binding" : "rebound"))
       let operation = payload["operationID"] as? String ?? ""
       operations.append("\(method):\(operation)")
+      if let readFailure, method.hasPrefix("github.pr.") {
+        return try JSONSerialization.data(withJSONObject: [
+          "type": "service",
+          "service": [
+            "version": 1, "id": try #require(service["id"]), "identity": identity, "revision": 2,
+            "error": ["code": readFailure, "message": "Failed"],
+          ],
+        ])
+      }
       switch method {
       case "github.mutation.begin":
         await beforeBegin?(operation)
@@ -447,17 +491,25 @@ actor GitHubOwnerStub: ServerServiceTransport {
           ]],
         ]
       case "github.pr.list":
+        // Two pull requests from branches of the same name, one of them in somebody else's fork.
         result = [
           "repository": ["host": "github.com", "nameWithOwner": "owner/repo"],
-          "data": ["repository": ["pullRequests": ["nodes": [[
-            "number": 7, "title": "Forwarded PR", "state": "OPEN", "isDraft": false,
-            "baseRefName": "main", "headRefName": "topic",
-            "headRefOid": String(repeating: "a", count: 40),
-            "headRepository": ["nameWithOwner": "owner/repo"], "isCrossRepository": false,
-            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
-            "url": "https://github.com/owner/repo/pull/7", "updatedAt": "2026-11-25T08:00:00Z",
-            "author": ["login": "owner", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
-          ]]]]],
+          "headRef": "refs/heads/topic",
+          "headRepository": ["host": "github.com", "nameWithOwner": "owner/repo"],
+          "data": ["repository": ["pullRequests": ["nodes":
+            (payload["selection"] as? String == "currentBranch"
+              ? [(7, "owner/repo"), (8, "stranger/repo")] : [(7, "owner/repo")]).map { number, head in
+              [
+                "number": number, "title": "Forwarded PR", "state": "OPEN", "isDraft": false,
+                "baseRefName": "main", "headRefName": "topic",
+                "headRefOid": String(repeating: "a", count: 40),
+                "headRepository": ["nameWithOwner": head], "isCrossRepository": head != "owner/repo",
+                "mergeable": "MERGEABLE",
+                "url": "https://github.com/owner/repo/pull/\(number)",
+                "updatedAt": "2026-11-25T08:00:00Z",
+                "author": ["login": "owner", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
+              ] as [String: Any]
+            }]]],
         ]
       case "github.pr.checks":
         let number = try #require(payload["number"] as? Int)

@@ -5,14 +5,12 @@ import SwiftUI
 struct GitPanelPullRequests: View {
   let model: GitPanelPullRequestModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let popovers: GitPanelPullRequestPopovers
+  var workspaceTabID: WorkspaceTabID?
   var createFailure: String?
 
   var body: some View {
     LazyVStack(alignment: .leading, spacing: 7) {
-      filterBar
-        .padding(.bottom, 7)
-        .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
-
       if let message = model.statusMessage {
         messageView(message, id: "github-pull-requests-access-state")
       }
@@ -39,116 +37,44 @@ struct GitPanelPullRequests: View {
       if let message = model.listMessage {
         messageView(message, id: "github-pull-requests-list-state")
       }
-      ForEach(model.rows) { row in rowView(row).padding(.vertical, 7) }
+      LazyVStack(alignment: .leading, spacing: 0) {
+        ForEach(model.rows) { row in rowView(row) }
+      }
     }
     .accessibilityIdentifier("github-pull-requests-section")
-  }
-
-  private var filterBar: some View {
-    HStack(spacing: 7) {
-      if model.showsCurrentBranchFilter {
-        filterButton("current branch", selected: model.showsCurrentBranch) {
-          if let request = model.filterRequest(
-            model.selectedFilter, showsCurrentBranch: !model.showsCurrentBranch)
-          {
-            _ = dispatch(request)
-          }
-        }
-        .padding(.trailing, 7)
-        .overlay(alignment: .trailing) { SeparatorLine(axis: .vertical) }
-      }
-
-      ScrollView(.horizontal) {
-        HStack(spacing: 6) {
-          ForEach(pullRequestFilters, id: \.self) { filter in
-            filterButton(
-              filter.rawValue,
-              selected: model.selectedFilter == filter
-            ) {
-              if let request = model.filterRequest(filter) { _ = dispatch(request) }
-            }
-          }
-        }
-      }
-      .scrollIndicators(.hidden)
-      .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .font(AppChromeStyle.bodyFont(size: 11))
-    .accessibilityIdentifier("github-pull-request-filter")
-  }
-
-  private var pullRequestFilters: [GitHubPullRequestFilter] {
-    [.all, .open, .merged, .closed]
-  }
-
-  private func filterButton(
-    _ title: String,
-    selected: Bool,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      Text(title.capitalized)
-        .lineLimit(1)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .foregroundStyle(
-          selected ? AppChromeStyle.selectedText : AppChromeStyle.secondaryText
-        )
-        .background(
-          selected ? AppChromeStyle.selectedTabFill : AppChromeStyle.disabledControlFill
-        )
-        .clipShape(Capsule())
-    }
-    .buttonStyle(GitPanelButtonStyle())
-    .accessibilityValue(selected ? "Selected" : "Not selected")
   }
 
   private func rowView(_ row: GitPanelPullRequestRow) -> some View {
     Button {
       dispatch(row, actionID: "github.open_pull_request")
     } label: {
-      VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 6) {
-          Text(row.numberTitle)
-            .font(AppChromeStyle.bodyFont(size: 10))
-            .foregroundStyle(AppChromeStyle.tertiaryText)
-          Text(row.title)
-            .font(AppChromeStyle.bodyFont(size: 11))
-            .lineLimit(1)
-          Spacer(minLength: 0)
-          Text(row.stateTitle)
-        }
-        .foregroundStyle(AppChromeStyle.primaryText)
-        HStack(spacing: 5) {
-          if let author = row.summary.author {
-            GitAuthorAvatar(
-              name: author.login,
-              source: author.avatarURL.map {
-                .image(host: row.summary.id.repositoryID.host, url: $0)
-              })
-            Text(author.login)
-            Text("·")
-          }
-          Text("\(row.baseTitle) ← \(row.headTitle)")
-          if let mergeability = row.mergeabilityTitle { Text("· \(mergeability)") }
-        }
-        .lineLimit(1)
-        if let checkStatus = row.checkStatusTitle {
-          HStack(spacing: 5) {
-            Text(checkStatus)
-            if let counts = row.checkCountsTitle { Text("· \(counts)") }
-          }
-        }
-      }
-      .font(AppChromeStyle.bodyFont(size: 10))
-      .foregroundStyle(AppChromeStyle.secondaryText)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .contentShape(Rectangle())
+      GitPanelPullRequestRowContent(row: row)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
     }
     .buttonStyle(GitPanelButtonStyle())
-    .accessibilityIdentifier(
-      row.accessibilityIdentifier(for: "github.open_pull_request")
-    )
+    // A button reads as one element, so a finished row's state is listed beside it.
+    .accessibilityRepresentation {
+      VStack {
+        Button(row.spokenSummary) { dispatch(row, actionID: "github.open_pull_request") }
+          .accessibilityIdentifier(
+            row.accessibilityIdentifier(for: "github.open_pull_request"))
+        if row.bars.isEmpty { Text(row.stateTitle) }
+      }
+    }
+    .overlayPreferenceValue(GitPanelPullRequestBarsAnchor.self) { anchor in
+      if let anchor {
+        GeometryReader { geometry in
+          let space = geometry[anchor]
+          GitPanelPullRequestBarGroup(
+            row: row, model: model, popovers: popovers, workspaceTabID: workspaceTabID,
+            dispatch: dispatch
+          )
+          .frame(width: space.width, height: space.height)
+          .offset(x: space.minX, y: space.minY)
+        }
+      }
+    }
     .ibudoContextMenu {
       var items: [IbudoMenuItem] = []
       for item in row.contextMenuItems {
@@ -186,6 +112,44 @@ struct GitPanelPullRequests: View {
   private func messageView(_ message: String, id: String) -> some View {
     GitPanelSectionRefreshMessage(message: message)
       .accessibilityIdentifier(id)
+  }
+}
+
+/// The list the section shows, picked from its heading.
+struct GitPanelPullRequestScopeMenu: View {
+  let model: GitPanelPullRequestModel
+  let dispatch: (ActionRequest) -> ActionDispatchResult
+
+  var body: some View {
+    IbudoMenuButton(fontSize: 12, items: { items }) {
+      HStack(spacing: 4) {
+        Text(model.title(of: model.scope))
+          .font(AppChromeStyle.bodyFont(size: 11, weight: .semibold))
+          .lineLimit(1)
+        Image(systemName: "chevron.up.chevron.down")
+          .font(IbudoTheme.iconFont(size: 9, weight: .medium))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+      }
+      .foregroundStyle(AppChromeStyle.primaryText)
+      .padding(.leading, 9)
+      .padding(.trailing, 7)
+      .frame(height: IbudoTheme.scaled(22))
+      .background(
+        AppChromeStyle.selectedTabFill,
+        in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+    }
+    .modifier(GitPanelActionCursor())
+    .accessibilityLabel("Pull request scope")
+    .accessibilityValue(model.title(of: model.scope))
+    .accessibilityIdentifier("github-pull-request-scope")
+  }
+
+  private var items: [IbudoMenuItem] {
+    model.offeredScopes.map { scope in
+      .action(title: model.title(of: scope), isSelected: scope == model.scope) {
+        if let request = model.request(for: scope) { _ = dispatch(request) }
+      }
+    }
   }
 }
 

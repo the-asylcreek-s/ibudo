@@ -206,10 +206,9 @@ extension GitHubProductionWorkflowCoordinator {
     formID: String, context: ActionContextSnapshot, isRefresh: Bool = false
   ) async {
     let repositoryID = invocation.authority.binding.localRepositoryID
-    // The loads share one scope and one checkout lease. Merge is enabled only after
-    // the scope ends, because the owner refuses a merge while another lease is held.
+    // The loads share one scope and only read, so an open sheet leaves the checkout free.
     let loaded = await GitHubEnvironmentScope.withRepository(
-      repositoryID, backend: await backendProvider(repositoryID)
+      repositoryID, backend: await backendProvider(repositoryID), leasePurpose: .read
     ) {
       await loadMergePresentation(
         invocation, formID: formID, context: context, reportsFailure: !isRefresh)
@@ -231,7 +230,7 @@ extension GitHubProductionWorkflowCoordinator {
   ) async -> (session: MergeSession, presentation: GitHubMergePullRequestFormPresentation)? {
     let repositoryID = invocation.authority.binding.localRepositoryID
     let usesOwner = ownerMutation != nil && repositoryID.endpoint == .local
-    async let liveChecks = usesOwner ? mergeSheetChecks(invocation.authority) : nil
+    async let liveChecks = mergeSheetChecks(invocation.authority)
     guard let authority = await invocation.prepare() else {
       guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
       modalCoordinator.failMergeLoading(
@@ -249,20 +248,17 @@ extension GitHubProductionWorkflowCoordinator {
       let presentation = presentationIdentity(prepared)
     else { return nil }
     async let cleanupContext = mergeCleanupContext(summary: summary, invocation: prepared)
-    let sheetDetail: GitHubPullRequestDetail?
-    if usesOwner {
-      guard let checks = await liveChecks else {
-        guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
-        modalCoordinator.failMergeLoading(
-          formID: formID,
-          message:
-            "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
-        return nil
-      }
-      sheetDetail = GitHubPullRequestDetail(summary: summary, checks: checks)
-    } else {
-      sheetDetail = nil
+    guard let checks = await liveChecks else {
+      guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
+      modalCoordinator.failMergeLoading(
+        formID: formID,
+        message:
+          "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
+      return nil
     }
+    // Only the owner path confirms and merges against what the sheet showed.
+    let sheetDetail =
+      usesOwner ? GitHubPullRequestDetail(summary: summary, checks: checks) : nil
     let cleanup = await cleanupContext
     guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
     let mutation = pullRequestMutationService(
@@ -270,10 +266,10 @@ extension GitHubProductionWorkflowCoordinator {
     return (
       session: MergeSession(
         service: mutation, presentation: presentation,
-        authority: mergeAuthority, cleanup: cleanup, sheetDetail: sheetDetail),
+        authority: mergeAuthority, cleanup: cleanup, summary: summary, sheetDetail: sheetDetail),
       presentation: Self.mergePresentation(
         summary: summary, authority: mergeAuthority, cleanup: cleanup,
-        checks: sheetDetail?.checks)
+        checks: checks)
     )
   }
 
@@ -606,6 +602,8 @@ extension GitHubProductionWorkflowCoordinator {
       selected = defaultMethod ?? methods.first
       queueTitle = nil
       blockers = GitHubPullRequestMergePolicy.blockers(summary: summary, checks: checks)
+      // The click compares this summary with a fresh one, so wait for mergeability to settle.
+      if blockers.isEmpty, summary.mergeability == .unknown { blockers = [.checkingMergeability] }
       isSubmissionEnabled = selected != nil && blockers.isEmpty
     case .queueRequired(let method, let capability, let entry, _):
       methods = []

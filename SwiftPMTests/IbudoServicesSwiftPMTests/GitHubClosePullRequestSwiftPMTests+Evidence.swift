@@ -78,7 +78,7 @@ struct GitHubClosePullRequestSwiftPMTestsAdditional {
         baseRefName: summary.baseRefName, headRefName: summary.headRefName,
         headObjectID: summary.headObjectID, headRepositoryID: summary.headRepositoryID,
         crossRepository: summary.crossRepository, mergeability: summary.mergeability,
-        mergeState: summary.mergeState, url: summary.url, updatedAt: summary.updatedAt)
+        url: summary.url, updatedAt: summary.updatedAt)
       : summary
     let runner = RecordingGitHubRunner([])
     let service = GitHubPullRequestMutationService(

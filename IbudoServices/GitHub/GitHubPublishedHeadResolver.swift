@@ -74,22 +74,19 @@ public struct GitHubPublishedHeadResolver: Sendable {
       return try GitHubHeadRefIdentity(
         repositoryID: head.repositoryID, fullRef: head.fullRef, objectID: head.objectID)
     }
-    let result = await gitRunner.run(
-      GitCommandRequest(
-        repoRoot: localRepositoryID.root, repositoryID: localRepositoryID,
-        arguments: ["remote", "get-url", "--", upstream.remoteName],
-        timeout: timeout, requestID: GitRequestID("github-published-head"),
-        stdoutLimit: 4_096, stderrLimit: 4_096))
-    guard result.didStart, result.succeeded, !result.stdoutTruncated,
-      !result.stderrTruncated,
-      let remoteURL = String(data: result.stdout, encoding: .utf8)?.trimmingCharacters(
-        in: .whitespacesAndNewlines),
-      let candidate = try? await GitHubRemoteURLResolver().resolve(remoteURL, root: localRepositoryID.root)
+    let remoteURL = try await GitHubRemoteURLResolver.remoteURL(
+      upstream.remoteName, in: localRepositoryID, runner: gitRunner, timeout: timeout)
+    guard
+      let candidate = try? await GitHubRemoteURLResolver().resolve(
+        remoteURL, root: localRepositoryID.root)
     else { throw GitHubServiceError.repositoryUnresolved }
     let repository = try await gitHubService.resolveRepository(candidate)
     guard repository.id == candidate else { throw GitHubServiceError.repositoryUnresolved }
-    return try await gitHubService.liveHead(
+    // A branch deleted on GitHub has no head, as after a merge there.
+    return try await gitHubService.liveHeadIfPresent(
       repository: repository.id, fullRef: upstream.headFullRef)
+      ?? GitHubHeadRefIdentity(
+        repositoryID: repository.id, fullRef: upstream.headFullRef, objectID: nil)
   }
 
   public static func repositoryID(_ remoteURL: String) throws -> GitHubRepositoryID {

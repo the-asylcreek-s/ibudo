@@ -87,7 +87,7 @@ func (c *MutationCheckout) PullRequest(ctx context.Context, number int) (Mutatio
 		Repository struct{ PullRequest json.RawMessage }
 	}
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
-		"pullRequest(number:$number) { id "+pullRequestFields+" }", map[string]any{"number": number}, &data)
+		"pullRequest(number:$number) { id "+mutationPullRequestFields+" }", map[string]any{"number": number}, &data)
 	if code != "" {
 		return MutationPR{}, code
 	}
@@ -125,6 +125,9 @@ type mutationMergeRepository struct {
 	PullRequest                                                json.RawMessage
 }
 
+// The merge guard also reads GitHub's merge state, which the typed reads leave to the checks.
+const mutationPullRequestFields = pullRequestFields + " mergeStateStatus "
+
 const mutationQueueFields = `
 	viewerCanEnableAutoMerge mergeQueue { configuration { mergeMethod } }
 	mergeQueueEntry { id state } autoMergeRequest { mergeMethod }`
@@ -135,7 +138,7 @@ func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int, base s
 	var data struct{ Repository mutationMergeRepository }
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
 		remoteBranchDeletionFields+` mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number:$number) {
-			id `+pullRequestFields+mutationQueueFields+` commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
+			id `+mutationPullRequestFields+mutationQueueFields+` commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
 		}`, map[string]any{"number": number}, &data)
 	if code != "" {
 		return MutationMergeSnapshot{}, code

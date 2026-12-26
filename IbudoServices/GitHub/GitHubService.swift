@@ -41,7 +41,8 @@ public struct GitHubResolvedRepository: Equatable, Sendable {
 public struct GitHubService: Sendable {
   static let pullRequestSelection = """
     number title state isDraft baseRefName headRefName headRefOid author { login avatarUrl(size:64) }
-    headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt
+    headRepository { nameWithOwner url } isCrossRepository mergeable reviewDecision url updatedAt
+    latestOpinionatedReviews(first:10) { nodes { state author { login } } }
     """
 
   let executor: any GitHubHTTPExecuting
@@ -75,12 +76,22 @@ public struct GitHubService: Sendable {
         throw GitHubServiceError.repositoryUnresolved
       }
       return result
-    } catch ServerServiceError.remote("authenticationRequired", _) {
-      throw GitHubServiceError.authenticationRequired(candidateHost: repository?.host)
-    } catch ServerServiceError.remote("credentialExecutableMissing", _) {
-      throw GitHubServiceError.executableMissing
-    } catch ServerServiceError.remote("repositoryUnresolved", _) {
-      throw GitHubServiceError.repositoryUnresolved
+    } catch let error as ServerServiceError {
+      guard case .remote(let code, _) = error else { throw error }
+      // The same failures a local read reports, so the panel says the same about them.
+      switch code {
+      case "authenticationRequired":
+        throw GitHubServiceError.authenticationRequired(candidateHost: repository?.host)
+      case "credentialExecutableMissing": throw GitHubServiceError.executableMissing
+      case "repositoryUnresolved": throw GitHubServiceError.repositoryUnresolved
+      case "repositoryAmbiguous": throw GitHubServiceError.repositoryAmbiguous
+      case "unsupportedNetworkConfiguration":
+        throw GitHubServiceError.unsupportedNetworkConfiguration
+      case "environmentUnavailable": throw GitHubServiceError.environmentUnavailable
+      case "timeout": throw GitHubServiceError.timeout
+      case "transport": throw GitHubServiceError.unreachable
+      default: throw error
+      }
     }
   }
 
@@ -166,7 +177,10 @@ public struct GitHubService: Sendable {
       if let current = query.currentBranch, result.headRef != current.headFullRef {
         throw GitHubServiceError.repositoryUnresolved
       }
-      return try listRows(body: result.data.graphQLBody(), repositoryID: query.repositoryID)
+      let rows = try listRows(body: result.data.graphQLBody(), repositoryID: query.repositoryID)
+      guard query.currentBranch != nil else { return rows }
+      let head = try result.headRepository?.validatedID() ?? query.repositoryID
+      return rows.filter { $0.headRepositoryID == head }
     }
     let states: [String]
     switch query.filter {
@@ -182,12 +196,34 @@ public struct GitHubService: Sendable {
     let input = try graphQLInput(
       repository: query.repositoryID,
       selection: """
-        pullRequests(first:30,states:$states,headRefName:$head,orderBy:{field:CREATED_AT,direction:DESC}) {
+        pullRequests(first:30,states:$states,headRefName:$head,orderBy:{field:UPDATED_AT,direction:DESC}) {
           nodes { \(Self.pullRequestSelection) }
         }
         """, definitions: ",$states:[PullRequestState!],$head:String", variables: variables)
+    guard let current = query.currentBranch else {
+      let body = try await graphQLTransport(host: query.repositoryID.host, input: input)
+      return try listRows(body: body, repositoryID: query.repositoryID)
+    }
+    async let head = headRepository(remote: current.remoteName, base: query.repositoryID)
     let body = try await graphQLTransport(host: query.repositoryID.host, input: input)
-    return try listRows(body: body, repositoryID: query.repositoryID)
+    let rows = try listRows(body: body, repositoryID: query.repositoryID)
+    // GitHub matches the branch by name alone, so other people's forks answer too.
+    let pushedTo = try await head
+    return rows.filter { $0.headRepositoryID == pushedTo }
+  }
+
+  /// The repository a remote pushes to, or `base` when the remote is not on the same GitHub host.
+  private func headRepository(remote: String, base: GitHubRepositoryID) async throws
+    -> GitHubRepositoryID
+  {
+    guard let checkout = GitHubEnvironmentScope.current?.repositoryID else {
+      throw GitHubServiceError.repositoryUnresolved
+    }
+    let remoteURL = try await GitHubRemoteURLResolver.remoteURL(
+      remote, in: checkout, runner: gitRunner, timeout: 5)
+    guard (try? GitHubPublishedHeadResolver.repositoryID(remoteURL)) != nil else { return base }
+    let head = try await GitHubRemoteURLResolver().resolve(remoteURL, root: checkout.root)
+    return head.host == base.host ? head : base
   }
 
   private func listRows(body: Data, repositoryID: GitHubRepositoryID) throws
@@ -269,6 +305,14 @@ public struct GitHubService: Sendable {
     await GitHubCheckReader(executor: executor, timeout: timeout).readMany(ids)
   }
 
+  /// Everything the status of one pull request is made of, in one request unless its checks
+  /// need more pages.
+  public func pullRequestStatusDetail(_ id: GitHubPullRequestID) async throws
+    -> GitHubPullRequestStatusDetail
+  {
+    try await GitHubCheckReader(executor: executor, timeout: timeout).statusDetail(id)
+  }
+
   private enum DetailRead: Sendable {
     case summary(GitHubPullRequestSummary)
     case checks(GitHubCheckSummary)
@@ -293,14 +337,6 @@ public struct GitHubService: Sendable {
       guard let summary, let checks else { throw GitHubServiceError.malformedOutput }
       return GitHubPullRequestDetail(summary: summary, checks: checks)
     }
-  }
-
-  public func liveHead(repository: GitHubRepositoryID, fullRef: String) async throws
-    -> GitHubHeadRefIdentity
-  {
-    guard let head = try await liveHeadIfPresent(repository: repository, fullRef: fullRef)
-    else { throw GitHubServiceError.commandFailed }
-    return head
   }
 
   /// Nil when GitHub has no such branch.
@@ -526,7 +562,7 @@ public struct GitHubService: Sendable {
   private func currentPullRequestInput(_ head: GitHubHeadRefIdentity) throws -> Data {
     let names = head.repositoryID.nameWithOwner.split(separator: "/")
     let query = """
-      query($owner:String!,$name:String!,$qualifiedName:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$qualifiedName){target{oid} associatedPullRequests(first:30,states:OPEN){nodes{author{login avatarUrl(size:64)} number title state isDraft baseRefName headRefName headRefOid repository{nameWithOwner url} headRepository{nameWithOwner url} isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt}}}}}
+      query($owner:String!,$name:String!,$qualifiedName:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$qualifiedName){target{oid} associatedPullRequests(first:30,states:OPEN){nodes{repository{nameWithOwner url} \(Self.pullRequestSelection)}}}}}
       """
     return try JSONSerialization.data(withJSONObject: [
       "query": query,

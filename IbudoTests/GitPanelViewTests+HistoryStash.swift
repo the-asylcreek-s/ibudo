@@ -95,6 +95,7 @@ extension GitPanelViewTests {
               objectID: try GitObjectID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
               shortHash: "bbbbbbb",
               authorName: "Ben",
+              authoredAt: now,
               subject: "Second commit"
             ),
             GitHistoryEntry(
@@ -148,7 +149,8 @@ extension GitPanelViewTests {
     XCTAssertEqual(model.historyRows.map(\.author), ["Ada", "Ben", "Cy", "Dee"])
     XCTAssertEqual(model.historyRows.first?.authorEmail, "ada@example.test")
     XCTAssertEqual(model.historyRows.first?.commitID, String(repeating: "a", count: 40))
-    XCTAssertEqual(model.historyRows.first?.relativeTime, "1 hour ago")
+    XCTAssertEqual(
+      model.historyRows.map(\.relativeTime), ["1 hour ago", "just now", nil, nil])
     XCTAssertNotNil(model.historyRows.first?.absoluteTime)
     XCTAssertEqual(model.stashRows.map(\.selector), ["stash@{0}", "stash@{1}"])
     XCTAssertEqual(model.stashRows.first?.branch, "main")

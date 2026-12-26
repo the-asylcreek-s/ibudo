@@ -374,8 +374,9 @@ public enum GitHubParsers {
         baseRefName: wire.baseRefName, headRefName: wire.headRefName,
         headObjectID: GitObjectID(wire.headRefOid), headRepositoryID: headRepository,
         crossRepository: crossRepository(wire.isCrossRepository),
-        mergeability: mergeability(wire.mergeable), mergeState: mergeState(wire.mergeStateStatus),
+        mergeability: mergeability(wire.mergeable),
         reviewDecision: wire.reviewDecision.flatMap(reviewDecision),
+        reviews: wire.latestOpinionatedReviews?.reviews(includesAvatars: includesAvatars) ?? [],
         url: url, updatedAt: date,
         author: wire.author.map {
           GitHubAuthor(login: $0.login, avatarURL: includesAvatars ? $0.avatarUrl.flatMap(URL.init(string:)) : nil)
@@ -406,7 +407,7 @@ public enum GitHubParsers {
     return false
   }
 
-  private static func date(_ value: String) -> Date? { ISO8601Timestamp.date(from: value) }
+  static func date(_ value: String) -> Date? { ISO8601Timestamp.date(from: value) }
 
   private static func pullRequestState(_ value: String) throws -> GitHubPullRequestState {
     switch value.lowercased() {
@@ -429,7 +430,7 @@ public enum GitHubParsers {
     }
   }
 
-  private static func mergeState(_ value: String) -> GitHubPullRequestMergeState {
+  static func mergeState(_ value: String) -> GitHubPullRequestMergeState {
     GitHubPullRequestMergeState(rawValue: value.lowercased()) ?? .unknown
   }
 
@@ -507,10 +508,37 @@ private struct PullRequestWire: Decodable {
   let headRepository: Repository?
   let isCrossRepository: Bool?
   let mergeable: String
-  let mergeStateStatus: String
   let reviewDecision: String?
+  let latestOpinionatedReviews: GitHubReviewConnectionWire?
   let url: String
   let updatedAt: String
+}
+
+/// GitHub may report the connection or a node as null; both mean no review.
+struct GitHubReviewConnectionWire: Decodable {
+  struct Node: Decodable {
+    struct Author: Decodable { let login: String; let avatarUrl: String? }
+    let state: String
+    let author: Author?
+    let bodyText: String?
+    let submittedAt: String?
+  }
+  let nodes: [Node?]?
+
+  func reviews(includesAvatars: Bool) -> [GitHubReview] {
+    (nodes ?? []).compactMap { node in
+      guard let node, let outcome = GitHubReviewOutcome(rawValue: node.state.lowercased())
+      else { return nil }
+      return GitHubReview(
+        author: node.author.map {
+          GitHubAuthor(
+            login: $0.login,
+            avatarURL: includesAvatars ? $0.avatarUrl.flatMap(URL.init(string:)) : nil)
+        },
+        outcome: outcome, submittedAt: node.submittedAt.flatMap(GitHubParsers.date),
+        body: node.bodyText)
+    }
+  }
 }
 
 private struct CurrentPullRequestRootWire: Decodable {

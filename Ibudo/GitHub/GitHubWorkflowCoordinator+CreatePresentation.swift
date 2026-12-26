@@ -33,7 +33,8 @@ extension GitHubWorkflowCoordinator {
   ) async -> CreatePreparation {
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(
-        target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)
+        target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID),
+        leasePurpose: .read
       ) {
         await self.prepareCreatePresentation(targetID: targetID, target: target)
       }

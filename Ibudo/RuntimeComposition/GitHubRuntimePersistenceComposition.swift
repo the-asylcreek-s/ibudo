@@ -22,7 +22,6 @@ enum GitHubRuntimePersistenceComposition {
           ?? IbudoConfig.defaults.storage.githubCacheTTLMinutes) * 60
     let cache = GitHubCacheStore(database: database, installationID: installationID, ttl: ttl)
     return GitHubPersistenceAdapter(
-      cacheTTL: ttl,
       loadRepository: { localRepositoryID, repositoryID in
         try cache.loadQuery(
           GitHubRepositoryMetadata.self,
@@ -62,6 +61,15 @@ enum GitHubRuntimePersistenceComposition {
           for: .list(
             localRepositoryID: localRepositoryID, repositoryID: query.repositoryID,
             selection: query.selection))
+      },
+      loadChecks: { localRepositoryID, repositoryID in
+        try cache.loadQuery(
+          [GitHubPullRequestID: GitHubCheckSummary].self,
+          for: .checks(localRepositoryID: localRepositoryID, repositoryID: repositoryID))?.value
+      },
+      saveChecks: { localRepositoryID, repositoryID, checks in
+        try cache.saveQuery(
+          checks, for: .checks(localRepositoryID: localRepositoryID, repositoryID: repositoryID))
       },
       expirePullRequests: { try cache.expirePullRequests(repositoryID: $0) },
       loadUnresolved: { usesLegacyJournal ? try cache.loadUnresolved() : [] },
@@ -172,8 +180,9 @@ enum GitHubRuntimePersistenceComposition {
         guard
           let repositoryID = record.workingRepositoryID ?? record.cleanupBindings?.localRepositoryID
         else { return nil }
+        // Cleanup can follow, so this takes the repository even when a refresh, which only reads, asks.
         return await GitHubEnvironmentScope.withRepository(
-          repositoryID, backend: await backendProvider(repositoryID)
+          repositoryID, backend: await backendProvider(repositoryID), fresh: true
         ) {
           await reconciliationService.reconcile(record)
         }

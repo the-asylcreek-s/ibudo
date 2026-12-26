@@ -14,6 +14,7 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
   case list(
     localRepositoryID: GitRepositoryID, repositoryID: GitHubRepositoryID,
     selection: GitHubPullRequestListSelection)
+  case checks(localRepositoryID: GitRepositoryID, repositoryID: GitHubRepositoryID)
 
   public static func binding(localRepositoryRoot: String) -> Self {
     .binding(localRepositoryID: GitRepositoryID(serverCanonicalRoot: localRepositoryRoot))
@@ -79,12 +80,15 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
       ]
       if let currentBranch = selection.currentBranch {
         components += [
-          "current-branch", currentBranch.localFullRef,
-          currentBranch.localHeadObjectID.rawValue, currentBranch.headFullRef,
-          currentBranch.headObjectID.rawValue,
+          "current-branch", currentBranch.localFullRef, currentBranch.remoteName,
+          currentBranch.headFullRef,
         ]
       }
       return join("list", components)
+    case .checks(let root, let repositoryID):
+      // Expiry matches `host:name:*`, so the key needs a component after the name.
+      return join(
+        "checks", [Self.repositoryKey(root), repositoryID.host, repositoryID.nameWithOwner, "all"])
     }
   }
 }
@@ -165,7 +169,7 @@ public struct GitHubCacheStore: Sendable {
     let repositoryPrefix = GitHubCacheQueryKey.encodedComponents(
       [repositoryID.host, repositoryID.nameWithOwner]) + ":"
     try database.queue.write { db in
-      for namespace in ["list", "current"] {
+      for namespace in ["list", "current", "checks"] {
         let prefix = GitHubCacheQueryKey.storagePrefix(namespace, installationID: installationID)
         // Skip the checkout component so the receipt invalidates every checkout of this repository.
         try db.execute(

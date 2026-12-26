@@ -7,7 +7,10 @@ extension GitHubWorkflowCoordinator {
     effect: GitRemoteSyncGitHubRefreshEffect
   ) async {
     if !GitHubEnvironmentScope.contains(localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(localRepositoryID, backend: await self.backendProvider(localRepositoryID)) {
+      return await GitHubEnvironmentScope.withRepository(
+        localRepositoryID, backend: await self.backendProvider(localRepositoryID),
+        leasePurpose: .read
+      ) {
         await self.refreshAfterGitRemoteSync(localRepositoryID: localRepositoryID, effect: effect)
       }
     }
@@ -45,9 +48,10 @@ extension GitHubWorkflowCoordinator {
           generation: binding.contextGeneration)
       {
         guard !isTerminating else { return }
-        _ = try? await trackedRead {
+        let accepted = try? await trackedRead {
           await self.repositoryStore.refreshList(binding: binding, query: query)
         }
+        if accepted == true { await clearReadFailures(binding: binding) }
         guard !isTerminating else { return }
         _ = try? await trackedRead {
           await self.repositoryStore.refreshUnsettledChecks(

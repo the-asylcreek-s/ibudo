@@ -479,6 +479,33 @@ final class ServerSSHGitTransportTests: XCTestCase {
     XCTAssertEqual(counts.leases, ["lease", "lease", "lease"])
   }
 
+  func testGitHubReadHoldsTheLeaseOnlyWhileAGitCommandRuns() async throws {
+    let fixture = try Fixture()
+    let binding = try await fixture.discover()
+    let repository = GitRepositoryID(root: binding.root, endpoint: fixture.receipt.endpoint)
+    try await GitHubEnvironmentScope.withRepository(repository, leasePurpose: .read) {
+      var begin = GitHubRemoteRequest(method: .begin)
+      begin.repository = binding.token
+      begin.root = binding.root
+      let response = try await fixture.transport.performGitHub(
+        begin, receipt: fixture.receipt, input: Data())
+      var request = fixture.request(binding)
+      request.githubContext = response.result.context
+      _ = try await fixture.transport.performGit(
+        request, receipt: fixture.receipt, input: Data(), onStart: {})
+      var counts = await fixture.wire.counts()
+      XCTAssertEqual(counts.acquires, 1)
+      XCTAssertEqual(counts.releases, 1)
+      var end = GitHubRemoteRequest(method: .end)
+      end.repository = binding.token
+      end.root = binding.root
+      end.context = response.result.context
+      _ = try await fixture.transport.performGitHub(end, receipt: fixture.receipt, input: Data())
+      counts = await fixture.wire.counts()
+      XCTAssertEqual(counts.leases, ["", "lease", ""])
+    }
+  }
+
   func testPanelReadDoesNotContendWithRetainedCheckoutLease() async throws {
     let fixture = try Fixture()
     let binding = try await fixture.discover()
@@ -767,6 +794,8 @@ private actor ManagedGitWire: ServerServiceTransport {
         ]
         if mode == .newHelperAfterCapabilities { mode = .newHelper }
       case "ssh.git.lease.acquire":
+        // The server refuses a request with a field it does not know.
+        XCTAssertNil(operation["purpose"])
         count.acquires += 1
         result = ["lease": "lease"]
       case "ssh.git.lease.renew": result = ["lease": "lease"]

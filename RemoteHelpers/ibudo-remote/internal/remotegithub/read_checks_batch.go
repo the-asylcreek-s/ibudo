@@ -12,23 +12,24 @@ import (
 
 const (
 	maximumChecksBatch     = 30
-	checksBatchChunk       = 12
+	checksBatchChunk       = 8
 	checksBatchConcurrency = 4
 )
 
-// checkContexts selects the head ref's object ID and the pull request's check rollup, one page.
+// checkContexts selects the head ref's object ID, the merge state and the pull request's check
+// rollup, one page. Only the paged read asks for links.
 // The head comes from headRefOid: PullRequest.commits has no documented order, so its last
 // node is not guaranteed to be the head.
 func checkContexts(paged bool) string {
-	after := ""
+	after, details, target := "", "", ""
 	if paged {
-		after = ",after:$cursor"
+		after, details, target = ",after:$cursor", " detailsUrl", " targetUrl"
 	}
-	return `headRefOid statusCheckRollup {
+	return `headRefOid mergeStateStatus statusCheckRollup {
 		contexts(first:100` + after + `) { pageInfo { hasNextPage endCursor } nodes {
 			__typename
-			... on CheckRun { name status conclusion startedAt checkSuite { workflowRun { event workflow { name } } } }
-			... on StatusContext { context state }
+			... on CheckRun { name status conclusion startedAt` + details + ` checkSuite { workflowRun { event workflow { name } } } }
+			... on StatusContext { context state` + target + ` }
 		} }
 	}`
 }

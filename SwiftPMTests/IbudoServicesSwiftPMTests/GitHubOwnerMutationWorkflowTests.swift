@@ -230,7 +230,7 @@ struct GitHubOwnerMutationWorkflowTests {
       id: live.id, title: live.title, state: .open, isDraft: false,
       baseRefName: live.baseRefName, headRefName: live.headRefName,
       headObjectID: live.headObjectID, headRepositoryID: nil, crossRepository: .yes,
-      mergeability: live.mergeability, mergeState: live.mergeState, url: live.url,
+      mergeability: live.mergeability, url: live.url,
       updatedAt: live.updatedAt)
     let presentation = try GitHubPullRequestPresentationIdentity(
       summary: summary, acceptedTargetID: "deleted", contextGeneration: 4)
@@ -353,7 +353,7 @@ struct GitHubOwnerMutationWorkflowTests {
       baseRefName: detail.summary.baseRefName, headRefName: detail.summary.headRefName,
       headObjectID: detail.summary.headObjectID, headRepositoryID: detail.summary.headRepositoryID,
       crossRepository: detail.summary.crossRepository, mergeability: detail.summary.mergeability,
-      mergeState: detail.summary.mergeState, url: detail.summary.url,
+      url: detail.summary.url,
       updatedAt: detail.summary.updatedAt.addingTimeInterval(-1))
     let staleToken = await service.confirmMerge(binding)
     let stale = await service.merge(
@@ -399,6 +399,35 @@ struct GitHubOwnerMutationWorkflowTests {
       ])
     #expect(await runner.requests.isEmpty)
     #expect(await coordinator.ownership(for: fixture.repository) == nil)
+  }
+
+  @Test
+  func ownerQueueMergeIgnoresMergeStateAndCheckListChanges() async throws {
+    let fixture = try GitHubMutationFixture()
+    let authority = try fixture.queueAuthority(capability: .canEnqueue, entry: nil)
+    let binding = try fixture.queueBinding(authority: authority)
+    let summary = try fixture.detail().summary
+    let live = GitHubPullRequestDetail(
+      summary: summary,
+      checks: GitHubCheckSummary(
+        counts: binding.checks.counts, headObjectID: binding.checks.headObjectID,
+        mergeState: .blocked, attentionChecks: [GitHubCheck(name: "tests", outcome: .running)]))
+    let transport = GitHubOwnerStub()
+    let owner = try await makeGitHubOwnerService(transport)
+    let coordinator = emptyCoordinator()
+    let service = GitHubPullRequestMutationService(
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
+      readPresentation: { _ in binding.presentation }, readDetail: { _ in live },
+      readAuthority: { _ in authority },
+      ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
+    let confirmation = await service.confirmMerge(binding)
+
+    let result = await service.merge(
+      binding, confirmationID: confirmation, workingRepositoryID: GitRepositoryID(root: "/repo"),
+      operationID: "merge", confirmedSummary: summary)
+
+    #expect(result.failure != .stalePresentation)
+    #expect(await transport.operations.first == "github.mutation.begin:merge")
   }
 
   enum MergeRead: Sendable, Hashable {

@@ -66,7 +66,6 @@ struct GitHubContractSwiftPMTests {
       headRepositoryID: nil,
       crossRepository: .unknown,
       mergeability: .unknown,
-      mergeState: .unknown,
       url: URL(string: "https://github.com/base/project/pull/19")!,
       updatedAt: Date(timeIntervalSince1970: 100)
     )
@@ -74,6 +73,32 @@ struct GitHubContractSwiftPMTests {
     #expect(summary.id == id)
     #expect(summary.headRepositoryID == nil)
     #expect(summary.crossRepository == .unknown)
+  }
+
+  @Test
+  func recordsSavedBeforeReviewsAndCheckNamesStillDecode() throws {
+    let summary = try JSONDecoder().decode(
+      GitHubPullRequestSummary.self,
+      from: Data(
+        #"""
+        {"id":{"repositoryID":{"host":"github.com","nameWithOwner":"base/project"},"number":7},
+        "title":"Old row","state":"open","isDraft":false,"baseRefName":"main",
+        "headRefName":"feature","headObjectID":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "crossRepository":"no","mergeability":"mergeable","mergeState":"clean",
+        "url":"https://github.com/base/project/pull/7","updatedAt":0}
+        """#.replacingOccurrences(
+          of: #""aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""#,
+          with: String(
+            decoding: JSONEncoder().encode(GitObjectID(String(repeating: "a", count: 40))),
+            as: UTF8.self)
+        ).utf8))
+    #expect(summary.reviews.isEmpty)
+
+    let checks = try JSONDecoder().decode(
+      GitHubCheckSummary.self,
+      from: Data(
+        #"{"counts":{"pass":1,"fail":0,"pending":0,"skipping":0,"cancelled":0,"unknown":0}}"#.utf8))
+    #expect(checks == GitHubCheckSummary(counts: try GitHubCheckCounts(pass: 1)))
   }
 
   @Test
@@ -94,7 +119,6 @@ struct GitHubContractSwiftPMTests {
         headRepositoryID: repository,
         crossRepository: .no,
         mergeability: .mergeable,
-        mergeState: .clean,
         url: URL(string: "https://github.com/base/project/pull/1")!,
         updatedAt: .now
       )
@@ -103,7 +127,7 @@ struct GitHubContractSwiftPMTests {
       try GitHubPullRequestSummary(
         id: id, title: "Title", state: .open, isDraft: false, baseRefName: "main",
         headRefName: "feature", headObjectID: objectID, headRepositoryID: repository,
-        crossRepository: .no, mergeability: .mergeable, mergeState: .clean,
+        crossRepository: .no, mergeability: .mergeable,
         url: URL(string: "file:///tmp/pr")!, updatedAt: .now)
     }
   }

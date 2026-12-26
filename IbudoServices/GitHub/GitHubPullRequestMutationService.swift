@@ -433,8 +433,12 @@ public actor GitHubPullRequestMutationService {
         for try await fact in group {
           switch fact {
           case .detail(let live):
+            // The check list and the merge state may move between reads; `authorize` below
+            // requires a clean one where it gates the merge.
             guard confirmedSummary.map({ $0 == live.summary }) ?? true,
-              Self.matches(live.summary, binding.presentation), live.checks == binding.checks
+              Self.matches(live.summary, binding.presentation),
+              live.checks.counts == binding.checks.counts,
+              live.checks.headObjectID == binding.checks.headObjectID
             else {
               group.cancelAll()
               return false

@@ -31,6 +31,10 @@ struct GitHubServiceSwiftPMTests {
     }
     #expect(variables["states"] as? [String] == expectedStates)
     #expect((json["query"] as? String)?.contains("pullRequests(first:30") == true)
+    #expect((json["query"] as? String)?.contains("orderBy:{field:UPDATED_AT,") == true)
+    // Rows never show the merge state and it doubles the cost of the list; checks carry it.
+    #expect((json["query"] as? String)?.contains("mergeStateStatus") == false)
+    #expect((json["query"] as? String)?.contains("latestOpinionatedReviews(first:10)") == true)
   }
 
   @Test
@@ -47,20 +51,32 @@ struct GitHubServiceSwiftPMTests {
     }
   }
 
-  @Test
-  func currentBranchListUsesPublishedName() async throws {
+  @Test(arguments: [
+    ("https://github.com/fork/r.git", [2]),
+    ("/srv/mirror.git", [1]),
+  ])
+  func currentBranchListKeepsOnlyTheRepositoryTheBranchWasPushedTo(
+    remoteURL: String, expected: [Int]
+  ) async throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
-    let oid = try GitObjectID(String(repeating: "a", count: 40))
+    let oid = String(repeating: "a", count: 40)
+    let nodes = [(1, "o/r"), (2, "fork/r"), (3, "stranger/r")].map {
+      Self.graphQLPullRequest(number: $0.0, base: "o/r", head: $0.1, oid: oid)
+    }
     let selection = GitHubPullRequestListSelection(
       filter: .merged,
       currentBranch: try GitHubPullRequestCurrentBranchScope(
-        localFullRef: "refs/heads/local",
-        localHeadObjectID: oid, headFullRef: "refs/heads/published", headObjectID: oid))
+        localFullRef: "refs/heads/local", remoteName: "team", headFullRef: "refs/heads/published"))
     let executor = ReadGitHubHTTPExecutor([
-      .success("{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[]}}}}")
+      .success(
+        "{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[\(nodes.joined(separator: ","))]}}}}")
     ])
-    _ = try await GitHubService(executor: executor).pullRequests(
-      GitHubPullRequestListQuery(repositoryID: repository, selection: selection, generation: 1))
+    let git = PublishedHeadGitRunner(remoteURL: remoteURL)
+    let rows = try await GitHubEnvironmentScope.withRepository(GitRepositoryID(root: "/repo")) {
+      try await GitHubService(executor: executor, gitRunner: git).pullRequests(
+        GitHubPullRequestListQuery(repositoryID: repository, selection: selection, generation: 1))
+    }
+    #expect(rows.map(\.id.number) == expected)
     let request = try #require(await executor.requests.first)
     let body = try #require(request.body)
     let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -73,7 +89,7 @@ struct GitHubServiceSwiftPMTests {
     let executor = ReadGitHubHTTPExecutor([
       .success("{\"object\":{\"sha\":\"\(String(repeating: "b", count: 40))\"}}")
     ])
-    _ = try await GitHubService(executor: executor).liveHead(
+    _ = try await GitHubService(executor: executor).liveHeadIfPresent(
       repository: repository, fullRef: "refs/heads/topic#1/x")
     let request = try #require(await executor.requests.first)
     #expect(request.path == "repos/owner/repo/git/ref/heads/topic%231%2Fx")
@@ -128,7 +144,7 @@ struct GitHubServiceSwiftPMTests {
       number: 11, base: "base/repo", head: "fork/repo", oid: objectID, state: "MERGED")
     let exact = Self.graphQLPullRequest(
       number: 9, base: "base/repo", head: "fork/repo", oid: objectID,
-      mergeable: "MERGEABLE", mergeState: "CLEAN")
+      mergeable: "MERGEABLE")
     let runner = ReadGitHubHTTPExecutor([
       .success(
         Self.currentGraphQL(nodes: [unrelated, closed, merged, exact], targetOID: objectID))
@@ -138,7 +154,6 @@ struct GitHubServiceSwiftPMTests {
 
     #expect(result?.id.number == 9)
     #expect(result?.mergeability == .mergeable)
-    #expect(result?.mergeState == .clean)
   }
 
   @Test(arguments: [String(repeating: "b", count: 40), String(repeating: "c", count: 40)])
@@ -248,14 +263,14 @@ struct GitHubServiceSwiftPMTests {
 
   private static func graphQLPullRequest(
     number: Int, base: String, head: String, oid: String,
-    mergeable: String = "UNKNOWN", mergeState: String = "UNKNOWN", state: String = "OPEN"
+    mergeable: String = "UNKNOWN", state: String = "OPEN"
   ) -> String {
     """
     {"number":\(number),"title":"Topic","state":"\(state)","isDraft":false,
     "baseRefName":"main","headRefName":"topic","headRefOid":"\(oid)",
     "repository":{"nameWithOwner":"\(base)","url":"https://github.com/\(base)"},
     "headRepository":{"nameWithOwner":"\(head)","url":"https://github.com/\(head)"},
-    "isCrossRepository":true,"mergeable":"\(mergeable)","mergeStateStatus":"\(mergeState)",
+    "isCrossRepository":true,"mergeable":"\(mergeable)",
     "url":"https://github.com/\(base)/pull/\(number)","updatedAt":"2026-07-30T12:34:56Z"}
     """
   }

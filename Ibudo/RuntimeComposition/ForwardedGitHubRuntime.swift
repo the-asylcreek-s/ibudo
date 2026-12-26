@@ -14,8 +14,8 @@ final class ForwardedGitHubRuntime {
   private var isCurrent: Bool { graph?.ownsDisplayedGit() == true && graph?.servicesAvailable == true }
   private var refreshTask: Task<Void, Never>?
   private var selectedTargetID: String?
-  /// Backend for author avatar downloads; nil while the owner is stale, offline, or not displayed.
-  let avatarBackend: GitHubBackendProvider
+  /// Backend for the panel's own reads; nil while the owner is stale, offline, or not displayed.
+  let readBackend: GitHubBackendProvider
   /// Scoped to this forwarded server so repository caches never mix with local or other servers.
   let avatarService = GitAuthorAvatarService()
 
@@ -62,7 +62,7 @@ final class ForwardedGitHubRuntime {
     }
     // Forwarded avatar reads use the owner's typed `github.pr.avatar` and `github.pr.commitAvatars`
     // RPCs because raw `github.*` commands are fenced to the local owner GUI.
-    avatarBackend = ownerBackend
+    readBackend = ownerBackend
     let service = GitHubService()
     let reference = GitHubWorkflowExecutorReference()
     let workflow = GitHubWorkflowCoordinator(
@@ -153,6 +153,10 @@ final class ForwardedGitHubRuntime {
 
   func supports(_ id: ActionID) -> Bool { Self.allows(id, methods: methods) }
 
+  func openCheckLink(_ url: URL, workspaceTabID: WorkspaceTabID) {
+    _ = workflow.openCheckLink(url, workspaceTabID: workspaceTabID)
+  }
+
   func coordinator(for id: ActionID) -> GitHubWorkflowCoordinator? {
     isCurrent && Self.allows(id, methods: methods) ? workflow : nil
   }
@@ -164,15 +168,11 @@ final class ForwardedGitHubRuntime {
     selectedTargetID = target
     production.modalCoordinator.invalidateIfNeeded()
     refreshTask?.cancel()
-    // Marked now so the panel's load-on-open, which fires once the target is ready, leaves the
-    // load to this refresh.
-    workflow.refreshingTargetIDs.insert(target)
     refreshTask = Task { [weak self, workflow] in
-      defer { workflow.refreshingTargetIDs.remove(target) }
       guard let self, await workflow.waitUntilTargetReady(target),
         !Task.isCancelled, isCurrent
       else { return }
-      _ = await workflow.refresh(targetID: target, recoverUnfinished: false)
+      _ = await workflow.refreshCapturedCurrentPullRequest(targetID: target)
     }
   }
 
