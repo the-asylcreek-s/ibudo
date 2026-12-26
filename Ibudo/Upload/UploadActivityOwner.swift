@@ -97,8 +97,8 @@ final class UploadActivityOwner {
     let fileSummary = unconfirmed ? "Copy confirmation unavailable" : notStarted ? "File not copied" : cancelled ? "File copy cancelled"
       : failed ? "File copy failed" : outcome == "uploaded" ? "File copied"
       : outcome == "skipped" ? "File skipped" : event.phase == .finalizing ? "Finalizing copy" : "Copying file"
-    let folderSummary = unconfirmed ? "Copy confirmation unavailable" : notStarted ? "Folder not copied"
-      : cancelled ? "Folder copy cancelled" : failed ? "Folder copy incomplete"
+    let folderSummary = unconfirmed ? "Copy confirmation unavailable"
+      : failed || notStarted ? "Folder copy incomplete" : cancelled ? "Folder copy cancelled"
       : finished ? "Folder copied" : "Copying folder"
     let summary = event.folder == nil ? fileSummary : folderSummary
     var message = unconfirmed ? "The file may have been published. Check the destination before retrying."
