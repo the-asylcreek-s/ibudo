@@ -185,6 +185,7 @@ type hostUploadBegin struct {
 	Directory, Name, Collision string
 	Size                       *int64
 	DestinationIdentity        *uploadDirectoryIdentity
+	Executable                 bool
 }
 
 type uploadDirectoryIdentity struct {
@@ -269,7 +270,11 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 		}
 	}
 	partial := ".ibudo-upload-" + id + ".partial"
-	file, err := root.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	mode := os.FileMode(0600)
+	if req.Executable {
+		mode = 0700
+	}
+	file, err := root.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		root.Close()
 		return nil, "write_failed"

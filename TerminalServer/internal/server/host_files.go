@@ -59,6 +59,9 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 		encoded, _ := json.Marshal(fields)
 		value, code := filesystem.Read(encoded)
 		return json.RawMessage(value), code
+	case "files.mkdir":
+		value, code := filesystem.Mkdir(req.Path)
+		return json.RawMessage(value), code
 	case "files.resolve":
 		// Follows a link the user opened wherever it leads, so a preview can be rooted at its
 		// target. Unlike the other file methods it has no root to stay inside.

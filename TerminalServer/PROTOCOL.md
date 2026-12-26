@@ -1849,7 +1849,8 @@ directly to the server filesystem. Managed SSH terminals use their own protocol.
   directory and opens a private sibling partial. `name` is one UTF-8 basename
   of at most 255 bytes without control characters. `collision` is `keepBoth`,
   `skip` or `replace`. Each file may be at most 1 GiB. Eight uploads per server
-  may be in flight.
+  may be in flight. Optional `executable` saves the file as 0700 instead of
+  0600.
 - `beginHost {directory,name,size,collision,destinationIdentity?}` requires an
   explicit absolute directory and rejects `terminalID` and `stageID`. It uses
   the same partials, limits, collision policies and receipts as `begin`.
@@ -1880,6 +1881,26 @@ directly to the server filesystem. Managed SSH terminals use their own protocol.
   receipt. `release {id}` discards the operation and any remaining partial.
   Idle operations and receipts expire after ten minutes. At most 128 terminal
   receipts are retained. A process crash may leave a partial in a picked folder.
+
+### Folders and executable files
+
+A server that advertises `files.mkdir` also accepts the optional upload fields
+below. An older server rejects unknown fields, so send them only when true and
+only to an owner that advertises the method.
+
+- `files.mkdir {path}` creates one folder, never its parents, and replies as
+  `files.stat` does. It follows symlinks on the way to the parent. A folder
+  already there is `exists`; anything else there, a symlink to a folder
+  included, or a parent that is a file is `not_directory`. A missing parent is
+  `not_found`.
+- The managed SSH helper does the same as `fs.mkdir {root,path}` through
+  `ssh.files.request`.
+- A base64 `fs.read` or `files.read` reply carries `executable: true` when the
+  file's owner-execute bit is set.
+- `ssh.upload.begin` accepts `executable`. `ssh.copy.begin` takes it from the
+  source.
+- `ssh.upload.begin` and `ssh.copy.begin` accept `quiet`, which records no
+  `ssh.transfer` Activity events for that upload.
 
 ### Forwarded clipboard staging
 

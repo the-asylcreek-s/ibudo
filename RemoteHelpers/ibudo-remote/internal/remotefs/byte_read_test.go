@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,7 +28,9 @@ func byteRead(t *testing.T, root, name string, offset int64, count int, revision
 			t.Fatal(err)
 		}
 		var object map[string]json.RawMessage
-		if err := json.Unmarshal(data, &object); err != nil || len(object) != 7 {
+		err := json.Unmarshal(data, &object)
+		delete(object, "executable")
+		if err != nil || len(object) != 7 {
 			t.Fatalf("unexpected schema: %v", err)
 		}
 	}
@@ -116,6 +119,23 @@ func TestByteReadPreservesPartialUTF8AndEmptyFiles(t *testing.T) {
 	chunk, code = byteRead(t, root, root+"/empty", 0, 1, "")
 	if code != "" || chunk.Data == nil || len(chunk.Data) != 0 || chunk.HasMore {
 		t.Fatalf("empty read: %s", code)
+	}
+}
+
+func TestByteReadReportsOnlyTheOwnerExecuteBit(t *testing.T) {
+	t.Parallel()
+	root := realTempDir(t)
+	name := filepath.Join(root, "script")
+	if err := os.WriteFile(name, []byte("#!"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[os.FileMode]bool{0700: true, 0611: false} {
+		if err := os.Chmod(name, mode); err != nil {
+			t.Fatal(err)
+		}
+		if result, code := byteRead(t, root, name, 0, 1, ""); code != "" || result.Executable != want {
+			t.Errorf("%v: executable %v, code %q", mode, result.Executable, code)
+		}
 	}
 }
 

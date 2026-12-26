@@ -35,3 +35,4 @@ func List(root, path string, showHidden bool, noise []string) ([]Entry, bool, st
 	return remotefs.LocalList(root, path, showHidden, noise)
 }
 func Resolve(root, path string) (string, string, error) { return remotefs.LocalPath(root, path) }
+func Mkdir(path string) ([]byte, string)                { return remotefs.Mkdir(path) }

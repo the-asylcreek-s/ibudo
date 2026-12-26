@@ -37,13 +37,14 @@ type sshTransferSession struct {
 	SessionID    string `json:"sessionID"`
 }
 type sshCopyRead struct {
-	Kind     string `json:"kind"`
-	Size     int64  `json:"size"`
-	Offset   int64  `json:"offset"`
-	Encoding string `json:"encoding"`
-	Data     []byte `json:"data"`
-	Revision string `json:"revision"`
-	HasMore  bool   `json:"hasMore"`
+	Kind       string `json:"kind"`
+	Size       int64  `json:"size"`
+	Offset     int64  `json:"offset"`
+	Encoding   string `json:"encoding"`
+	Data       []byte `json:"data"`
+	Revision   string `json:"revision"`
+	HasMore    bool   `json:"hasMore"`
+	Executable bool   `json:"executable"`
 }
 
 func (h *hostServices) transferSession(ref sshTransferSession) (*sshConnection, *sshHelperSession, sshFileRequester, string) {
@@ -104,15 +105,15 @@ func readSSHCopyFile(ctx context.Context, client sshFileRequester, file, revisio
 	return result, nil
 }
 
-func validateSSHCopySource(ctx context.Context, reader sshFileRequester, path, revision string, size int64) error {
+func validateSSHCopySource(ctx context.Context, reader sshFileRequester, path, revision string, size int64) (sshCopyRead, error) {
 	read, err := readSSHCopyFile(ctx, reader, path, revision, 0, 1)
 	if err != nil {
-		return err
+		return read, err
 	}
 	if read.Size != size {
-		return errSSHCopySourceChanged
+		return read, errSSHCopySourceChanged
 	}
-	return nil
+	return read, nil
 }
 
 func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage) (any, string) {
@@ -124,6 +125,7 @@ func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage
 		Size            int64              `json:"size"`
 		Directory       string             `json:"directory"`
 		CollisionPolicy string             `json:"collisionPolicy"`
+		Quiet           bool               `json:"quiet"`
 	}
 	if hostapi.Decode(payload, &request) != nil || request.Revision == "" || request.Size < 0 || !strings.HasPrefix(request.Path, "/") {
 		return nil, "invalid_request"
@@ -137,10 +139,13 @@ func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage
 		return nil, code
 	}
 	basename := path.Base(request.Path)
+	executable := false
 	validate := func(ctx context.Context) error {
-		if err := validateSSHCopySource(ctx, reader, request.Path, request.Revision, request.Size); err != nil {
+		read, err := validateSSHCopySource(ctx, reader, request.Path, request.Revision, request.Size)
+		if err != nil {
 			return err
 		}
+		executable = read.Executable
 		if request.CollisionPolicy != "replace" {
 			return nil
 		}
@@ -174,7 +179,7 @@ func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage
 		}
 		return nil, "transfer_failed"
 	}
-	begin, _ := json.Marshal(map[string]any{"connectionID": request.Destination.ConnectionID, "generation": request.Destination.Generation, "sessionID": request.Destination.SessionID, "destination": request.Directory, "basename": basename, "expectedSize": request.Size, "collisionPolicy": request.CollisionPolicy})
+	begin, _ := json.Marshal(map[string]any{"connectionID": request.Destination.ConnectionID, "generation": request.Destination.Generation, "sessionID": request.Destination.SessionID, "destination": request.Directory, "basename": basename, "expectedSize": request.Size, "collisionPolicy": request.CollisionPolicy, "executable": executable, "quiet": request.Quiet})
 	value, code := h.beginSSHUpload(begin, source.profile.DisplayName+":"+request.Path)
 	if code != "" {
 		return nil, code

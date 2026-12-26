@@ -41,6 +41,8 @@ type sshHelperSession struct {
 	installation *sshclient.Installation
 	closed       bool
 	git          *sshRemoteGit
+	// startUpload stands in for an upload's ssh process in tests.
+	startUpload func(context.Context) (*sshHelperProcess, error)
 }
 
 func (h *sshHelperSession) close() {

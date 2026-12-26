@@ -56,6 +56,8 @@ type ByteReadResult struct {
 	Data     []byte `json:"data"`
 	Revision string `json:"revision"`
 	HasMore  bool   `json:"hasMore"`
+	// Executable is the owner-execute bit, the only permission a copy keeps.
+	Executable bool `json:"executable,omitempty"`
 }
 
 func ExecuteContext(ctx context.Context, payload []byte) ([]byte, string) {
@@ -67,7 +69,7 @@ func execute(ctx context.Context, payload []byte, host bool) ([]byte, string) {
 	if !decodeRequest(payload, &req) || req.Method == "" {
 		return nil, "invalid_path"
 	}
-	if req.Method != "fs.list" && req.Method != "fs.stat" && req.Method != "fs.read" && req.Method != "fs.resolve" {
+	if req.Method != "fs.list" && req.Method != "fs.stat" && req.Method != "fs.read" && req.Method != "fs.resolve" && req.Method != "fs.mkdir" {
 		return nil, "unsupported_method"
 	}
 	if !validPath(req.Root) || !validPath(req.Path) {
@@ -75,6 +77,9 @@ func execute(ctx context.Context, payload []byte, host bool) ([]byte, string) {
 	}
 	if req.Method == "fs.resolve" {
 		return resolve(req.Path)
+	}
+	if req.Method == "fs.mkdir" {
+		return Mkdir(req.Path)
 	}
 	if req.Path != req.Root && !strings.HasPrefix(req.Path, strings.TrimSuffix(req.Root, "/")+"/") {
 		return nil, "invalid_path"
@@ -151,6 +156,41 @@ func resolve(path string) ([]byte, string) {
 		Path string `json:"path"`
 		Kind string `json:"kind"`
 	}{resolved, kind})
+	if err != nil {
+		return nil, "internal_error"
+	}
+	return encoded, ""
+}
+
+// Mkdir creates one folder and returns its fs.stat metadata. Like an upload it follows symlinks on
+// the way to the parent, so it has no root to stay inside.
+func Mkdir(path string) ([]byte, string) {
+	if !validPath(path) || path == "/" {
+		return nil, "invalid_path"
+	}
+	// The trailing slash makes a file in the parent's place fail with ENOTDIR; OpenRoot's own check
+	// returns an error that errorCode cannot tell apart.
+	root, err := os.OpenRoot(filepath.Dir(path) + "/")
+	if err != nil {
+		return nil, errorCode(err)
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	mkdirErr := root.Mkdir(name, 0777)
+	if mkdirErr != nil && !errors.Is(mkdirErr, os.ErrExist) {
+		return nil, errorCode(mkdirErr)
+	}
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, errorCode(err)
+	}
+	if mkdirErr != nil {
+		if info.IsDir() {
+			return nil, "exists"
+		}
+		return nil, "not_directory"
+	}
+	encoded, err := json.Marshal(metadata(info))
 	if err != nil {
 		return nil, "internal_error"
 	}
@@ -381,7 +421,7 @@ func read(root *os.Root, name string, offset int64, count int, encoding, expecte
 	}
 	result.HasMore = offset < info.Size() && int64(n) < info.Size()-offset
 	if encoding != nil {
-		return ByteReadResult{Metadata: metadata(info), Offset: offset, Encoding: "base64", Data: data, Revision: revision, HasMore: result.HasMore}, nil
+		return ByteReadResult{Metadata: metadata(info), Offset: offset, Encoding: "base64", Data: data, Revision: revision, HasMore: result.HasMore, Executable: info.Mode()&0100 != 0}, nil
 	}
 	if result.HasMore && !utf8.Valid(data) {
 		for trim := 1; trim <= 3 && trim <= len(data); trim++ {
