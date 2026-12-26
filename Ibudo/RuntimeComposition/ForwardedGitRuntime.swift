@@ -200,6 +200,7 @@ final class ForwardedGitRuntime {
     coordinator.reconcileWhenRepositoryGone { [weak self] in
       if self?.isCurrent == true { self?.scheduleReconcile() }
     }
+    coordinator.whenConfigChanges { [weak self] in self?.github?.gitConfigChanged(in: $0) }
     store.didUpdateResolvedContext = { [weak self, weak graph] context in
       self?.github?.capture(context)
       graph?.githubDidChange()

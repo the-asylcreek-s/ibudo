@@ -825,11 +825,11 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     XCTAssertTrue(restoredOrder.isEmpty)
     let refresh = await coordinator.refresh(targetID: targetID)
     guard case .unavailable = refresh else {
-      return XCTFail("Expected injected metadata refresh failure")
+      return XCTFail("Expected injected repository read failure")
     }
     let order = await syncOrder.snapshot()
     let retainedOwnership = await operationCoordinator.ownership(for: repositoryID)
-    XCTAssertEqual(order, ["reconcile"])
+    XCTAssertEqual(order, ["reconcile", "resolve"])
     XCTAssertNil(retainedOwnership)
   }
 

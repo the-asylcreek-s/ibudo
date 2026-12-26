@@ -313,7 +313,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
       operationCoordinator: operations, restoration: restoration,
       activityEventStore: runtime.activityEventStore,
       traceRecorder: runtime.runtimeTraceRecorder,
-      resolveRepository: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+      resolveRepository: { _ in
+        try GitHubResolvedRepository(
+          id: repositoryID, url: URL(string: "https://github.com/owner/repository")!,
+          defaultBranch: "main", allowedMergeMethods: [.mergeCommit],
+          defaultMergeMethod: .mergeCommit)
+      },
       resolvePublishedHead: { _, upstream in
         try GitHubHeadRefIdentity(
           repositoryID: repositoryID, fullRef: upstream.headFullRef,

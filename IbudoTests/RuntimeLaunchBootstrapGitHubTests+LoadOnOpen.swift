@@ -296,6 +296,77 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(resolveReads, 1)
   }
 
+  func testRefreshFollowsACheckoutToItsNewRepository() async throws {
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
+    _ = await fixture.open()
+    try await fixture.waitForAcceptedList()
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+    await fixture.resolveProbe.moving(to: fork)
+
+    let result = await fixture.coordinator.refresh(targetID: fixture.targetID)
+
+    XCTAssertEqual(result, .succeeded)
+    try await fixture.waitForRows(of: fork)
+    XCTAssertEqual(try fixture.panel().rows.map(\.id.repositoryID), [fork])
+  }
+
+  /// The saved repository can be out of date. A forwarded owner refuses to list it at all.
+  func testARestoredRepositoryIsFollowedToTheOneItsRemoteNames() async throws {
+    for listError in [nil, GitHubServiceError.repositoryUnresolved] {
+      let fixture = try await makeLoadOnOpenFixture(
+        savedBinding: true, cached: nil, freshList: [], listError: listError,
+        checkProbe: GitHubCheckReadProbe())
+      let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+      await fixture.resolveProbe.moving(to: fork)
+
+      _ = await fixture.open()
+
+      try await fixture.waitForRows(of: fork)
+    }
+  }
+
+  func testAChangedRemoteIsFollowedWhileThePanelIsOpen() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
+    _ = await fixture.open()
+    try await fixture.waitForDefaultBranch("main")
+    let resolvesBefore = await fixture.resolveProbe.readCount()
+    let listsBefore = await fixture.listProbe.readCount()
+
+    // Another worktree's rebase writes in bursts and changes no remote.
+    for _ in 1...5 { fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID) }
+    await fixture.coordinator.configReads[fixture.localRepositoryID]?.value
+    let resolvesAfter = await fixture.resolveProbe.readCount()
+    let listsAfter = await fixture.listProbe.readCount()
+    XCTAssertEqual(resolvesAfter, resolvesBefore + 1)
+    XCTAssertEqual(listsAfter, listsBefore)
+
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+    await fixture.resolveProbe.moving(to: fork)
+    fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+    try await fixture.waitForRows(of: fork)
+  }
+
+  func testARemoteThatStartsToNameARepositoryIsReadWithoutRefresh() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: false, cached: nil, freshList: [], resolveError: .repositoryUnresolved,
+      checkProbe: GitHubCheckReadProbe())
+    _ = await fixture.open()
+    XCTAssertEqual(try fixture.panel().rows.count, 0)
+
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+    await fixture.resolveProbe.failing(nil)
+    await fixture.resolveProbe.moving(to: fork)
+    fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+
+    try await fixture.waitForRows(of: fork)
+  }
+
   func testAPushFromATerminalMovesTheRowWithoutReadingTheListAgain() async throws {
     let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
     let pushed = try Self.pullRequest(
@@ -389,6 +460,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
         },
         list: { query in
           let rows = await listProbe.read(query)
+          guard query.repositoryID == repositoryID else {
+            return [try await Self.pullRequest(repositoryID: query.repositoryID)]
+          }
           if let error = await listProbe.error { throw error }
           return rows
         },
@@ -408,8 +482,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
       resolveRepository: { _ in
         await resolveProbe.record()
         if let error = await resolveProbe.error { throw error }
+        let current = await resolveProbe.movedTo ?? repositoryID
         return try GitHubResolvedRepository(
-          id: repositoryID, url: URL(string: "https://github.com/owner/repository")!,
+          id: current, url: URL(string: "https://github.com/\(current.nameWithOwner)")!,
           defaultBranch: "main", allowedMergeMethods: [.mergeCommit],
           defaultMergeMethod: .mergeCommit)
       },
@@ -496,6 +571,14 @@ struct LoadOnOpenFixture {
         throw GitTestWaitTimeout(description: "Timed out waiting for the default branch")
       }
       try await Task.sleep(for: .milliseconds(5))
+    }
+  }
+
+  func waitForRows(
+    of repositoryID: GitHubRepositoryID, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForList(file: file, line: line) {
+      $0?.value?.map(\.id.repositoryID) == [repositoryID]
     }
   }
 

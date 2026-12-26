@@ -45,7 +45,12 @@ actor GitHubNetworkReadProbe {
   private var count = 0
   private(set) var error: GitHubServiceError?
 
+  /// The repository that the checkout's remote names now.
+  private(set) var movedTo: GitHubRepositoryID?
+
   func failing(_ error: GitHubServiceError?) { self.error = error }
+
+  func moving(to repositoryID: GitHubRepositoryID) { movedTo = repositoryID }
 
   private var duringRead: (@MainActor @Sendable () -> Void)?
 

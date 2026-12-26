@@ -31,7 +31,7 @@ extension GitHubWorkflowCoordinator {
     mergeAuthorities[target.localRepositoryID] = [:]
     let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests", targetID: targetID)
     do {
-      let (preparedTarget, binding) = try await preparePullRequestListTarget(
+      var (preparedTarget, binding) = try await preparePullRequestListTarget(
         targetID: targetID, target: target, isRequested: recoverUnfinished)
       if recoverUnfinished {
         guard await prepareForSync(repositoryID: binding.repositoryID),
@@ -45,13 +45,10 @@ extension GitHubWorkflowCoordinator {
             outcome: .notApplied, diagnosticCode: "github_sync_excluded")
           return .unavailable(Self.syncUnavailable())
         }
-      }
-      if recoverUnfinished, !usesForwardedOwner(target.localRepositoryID), target.binding != nil {
-        guard
-          try await trackedRead({
-            await self.repositoryStore.refreshMetadata(binding: binding)
-          })
-        else { throw GitHubServiceError.repositoryUnresolved }
+        if !usesForwardedOwner(target.localRepositoryID), target.binding != nil {
+          (preparedTarget, binding) = try await preparePullRequestListTarget(
+            targetID: targetID, target: preparedTarget, isRequested: true, readsAgain: true)
+        }
       }
       let current = await refreshCurrentAuthority(
         targetID: targetID, target: preparedTarget, binding: binding)
@@ -201,11 +198,12 @@ extension GitHubWorkflowCoordinator {
       }
       if accepted == true { await self.clearReadFailures(binding: binding) }
       await self.reprojectRepository(binding.repositoryID)
-      guard accepted == true else { return }
       async let repositoryRead: Void = self.readRestoredRepository(binding: binding)
-      _ = try? await self.trackedRead {
-        await self.repositoryStore.refreshOpenChecks(
-          binding: binding, selection: query.selection)
+      if accepted == true {
+        _ = try? await self.trackedRead {
+          await self.repositoryStore.refreshOpenChecks(
+            binding: binding, selection: query.selection)
+        }
       }
       await repositoryRead
       await self.reprojectRepository(binding.repositoryID)
@@ -213,9 +211,10 @@ extension GitHubWorkflowCoordinator {
   }
 
   /// Opens a scope of its own, because the caller's can end while the read is running.
+  @discardableResult
   func readInBackground(
     _ checkout: GitRepositoryID, _ read: @escaping @MainActor () async -> Void
-  ) {
+  ) -> Task<Void, Never> {
     Task { @MainActor [weak self] in
       await ServerGitOperationScope.$current.withValue(nil) {
         guard let self else { return }
@@ -239,20 +238,63 @@ extension GitHubWorkflowCoordinator {
   }
 
   /// A restored repository shows its saved details until they are read once, which also notices a
-  /// renamed default branch. A failure leaves what is shown alone.
+  /// renamed default branch.
   private func readRestoredRepository(binding: GitHubRepositoryBinding) async {
-    guard await needsRepositoryRead(binding),
-      let repository = try? await trackedRead({
-        try await self.resolveRepository(binding.localRepositoryID.root)
-      }),
-      repository.id == binding.repositoryID, await needsRepositoryRead(binding)
-    else { return }
-    try? await acceptResolved(repository, binding: binding)
+    let metadata = await repositoryStore.model(for: binding.localRepositoryID)?.metadata
+    guard metadata?.source != .runtime, metadata?.refreshState != .pending else { return }
+    await readRepository(binding: binding)
   }
 
-  private func needsRepositoryRead(_ binding: GitHubRepositoryBinding) async -> Bool {
-    let metadata = await repositoryStore.model(for: binding.localRepositoryID)?.metadata
-    return metadata?.source != .runtime && metadata?.refreshState != .pending
+  /// The config names the remotes, so the checkout can belong to another repository now.
+  func gitConfigChanged(in checkout: GitRepositoryID) {
+    guard !isTerminating else { return }
+    configReads[checkout]?.cancel()
+    configReads[checkout] = Task { @MainActor [weak self] in
+      // A rebase in another worktree reports changes in bursts.
+      try? await Task.sleep(for: Self.configSettleDelayForTesting ?? .milliseconds(500))
+      guard !Task.isCancelled, let self else { return }
+      await readInBackground(checkout) { [weak self] in
+        guard let self else { return }
+        if let binding = await repositoryStore.model(for: checkout)?.binding {
+          await readRepository(binding: binding)
+        } else if accessFailures[checkout] != nil {
+          await refreshInBackground(checkout)
+        }
+      }.value
+    }
+  }
+
+  /// Reads which repository the checkout belongs to and follows it to another one. A failure
+  /// leaves what is shown alone.
+  private func readRepository(binding: GitHubRepositoryBinding) async {
+    let checkout = binding.localRepositoryID
+    guard
+      let repository = try? await trackedRead({
+        try await self.resolveRepository(checkout.root)
+      }),
+      let held = await repositoryStore.model(for: checkout), held.binding == binding,
+      let current = try? GitHubRepositoryBinding(
+        localRepositoryID: checkout, repositoryID: repository.id,
+        contextGeneration: binding.contextGeneration)
+    else { return }
+    let isAnother = current != binding
+    // A read that started meanwhile brings the same details.
+    guard isAnother || held.metadata.refreshState != .pending else { return }
+    await repositoryStore.bind(current)
+    try? await acceptResolved(repository, binding: current)
+    accessFailures.removeValue(forKey: checkout)
+    for id in localTargets.values where targets[id]?.localRepositoryID == checkout {
+      await reproject(targetID: id)
+    }
+    if isAnother { await refreshInBackground(checkout) }
+  }
+
+  private func refreshInBackground(_ checkout: GitRepositoryID) async {
+    guard
+      let id = localTargets.values.first(where: { targets[$0]?.localRepositoryID == checkout }),
+      await waitUntilTargetReady(id)
+    else { return }
+    _ = await refresh(targetID: id, recoverUnfinished: false)
   }
 
   private func acceptResolved(
@@ -325,9 +367,10 @@ extension GitHubWorkflowCoordinator {
   }
 
   /// `isRequested` is for a read the user asked for, which says so when GitHub cannot be reached.
-  /// A background one leaves a repository that is on screen as it is.
+  /// A background one leaves a repository that is on screen as it is. `readsAgain` looks up a
+  /// repository that is already known, because the checkout can belong to another one now.
   func preparePullRequestListTarget(
-    targetID: String, target: Target, isRequested: Bool = false
+    targetID: String, target: Target, isRequested: Bool = false, readsAgain: Bool = false
   ) async throws -> (Target, GitHubRepositoryBinding) {
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
       return try await GitHubEnvironmentScope.withRepository(
@@ -335,10 +378,10 @@ extension GitHubWorkflowCoordinator {
         leasePurpose: .read
       ) {
         try await self.preparePullRequestListTarget(
-          targetID: targetID, target: target, isRequested: isRequested)
+          targetID: targetID, target: target, isRequested: isRequested, readsAgain: readsAgain)
       }
     }
-    if !usesForwardedOwner(target.localRepositoryID), let binding = target.binding,
+    if !readsAgain, !usesForwardedOwner(target.localRepositoryID), let binding = target.binding,
       await repositoryStore.model(for: target.localRepositoryID)?.binding == binding
     {
       return (target, binding)

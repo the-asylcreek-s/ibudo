@@ -188,6 +188,24 @@ final class GitRefreshCoordinatorTierTests: XCTestCase {
     await coordinator.stop()
   }
 
+  func testAWrittenConfigIsReported() async throws {
+    let harness = TierHarness()
+    let coordinator = harness.makeCoordinator()
+    var reported: [GitRepositoryID] = []
+    coordinator.configChanged = { reported.append($0) }
+    await coordinator.reconcile(demands: [try demand(needsWorkingTree: false)])
+
+    harness.watches[0].emit(.signal(.headReplacement))
+    harness.watches[0].emit(.signal(.configChanged))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while reported.isEmpty, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+
+    XCTAssertEqual(reported, [repositoryID])
+    await coordinator.stop()
+  }
+
   func testDeletedRepositoryIsReportedAndDroppingItsDemandStopsTheRestarts() async throws {
     let harness = TierHarness()
     let coordinator = harness.makeCoordinator(

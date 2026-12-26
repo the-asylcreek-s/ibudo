@@ -53,6 +53,8 @@ final class GitRefreshCoordinator {
   /// A watch reported that the repository is gone. The owner re-resolves its targets; dropping
   /// the demand then ends the restarts.
   var repositoryGone: (@MainActor (GitRepositoryID) -> Void)?
+  /// A watch saw the repository's config written, or another of its worktrees switch.
+  var configChanged: (@MainActor (GitRepositoryID) -> Void)?
   private var repositories: [GitRepositoryID: RepositoryRuntime] = [:]
   private var sidebarDemands: Set<GitRepositoryDemand> = []
   private var diffPaneDemands: Set<GitRepositoryDemand> = []
@@ -556,6 +558,7 @@ final class GitRefreshCoordinator {
         unsupported: code == gitWatchUnsupportedCode)
     default:
       repositories[repositoryID]?.watchFailures = 0
+      if case .configChanged = signal { configChanged?(repositoryID) }
       let effect = GitRefreshRoutingPolicy.effect(for: signal)
       guard effect != .none else { return }
       if signal.requiresRescanDiagnostic {

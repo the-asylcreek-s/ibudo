@@ -182,6 +182,11 @@ final class ForwardedGitHubRuntime {
     production.discardForwardedPresentation()
   }
 
+  func gitConfigChanged(in checkout: GitRepositoryID) {
+    guard isCurrent else { return }
+    workflow.gitConfigChanged(in: checkout)
+  }
+
   func refreshAfterGitRemoteSync(
     _ repository: GitRepositoryID, effect: GitRemoteSyncGitHubRefreshEffect
   ) async {

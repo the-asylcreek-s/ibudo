@@ -102,6 +102,8 @@ extension GitHubWorkflowCoordinator {
     targetRestorations.removeAll()
     ownerOperationWatches.values.forEach { $0.cancel() }
     ownerOperationWatches.removeAll()
+    configReads.values.forEach { $0.cancel() }
+    configReads.removeAll()
     activeReads.values.forEach { $0.cancel() }
   }
 
@@ -122,6 +124,8 @@ extension GitHubWorkflowCoordinator {
       readyTargetIDs.removeAll()
       ownerOperationWatches.values.forEach { $0.cancel() }
       ownerOperationWatches.removeAll()
+      configReads.values.forEach { $0.cancel() }
+      configReads.removeAll()
       let reads = Array(activeReads.values)
       reads.forEach { $0.cancel() }
       executorReference.executor.cancelActiveMutations()

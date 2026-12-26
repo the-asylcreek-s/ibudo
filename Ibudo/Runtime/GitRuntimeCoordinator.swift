@@ -192,6 +192,10 @@ final class GitRuntimeCoordinator {
     }
   }
 
+  func whenConfigChanges(_ read: @escaping @MainActor (GitRepositoryID) -> Void) {
+    refreshCoordinator.configChanged = read
+  }
+
   var repositoryRecheckInterval: Duration = .seconds(5)
 
   /// A finished command reports only `git init` in the panel's own pane, not one from another

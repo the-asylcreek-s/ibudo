@@ -29,6 +29,8 @@ final class GitHubWorkflowCoordinator {
   private var ownerMutationsInFlight: Set<GitHubRepositoryID> = []
   var ownerUnfinished: [GitRepositoryID: [ServerGitHubMutationStatus]] = [:]
   var ownerOperationWatches: [GitRepositoryID: Task<Void, Never>] = [:]
+  var configReads: [GitRepositoryID: Task<Void, Never>] = [:]
+  static var configSettleDelayForTesting: Duration?
   let activityRecorder: GitHubWorkflowActivityRecorder
   private let browserHandoff: @MainActor () -> GitHubBrowserHandoff
   private let copyToPasteboard: @Sendable (String) -> Bool

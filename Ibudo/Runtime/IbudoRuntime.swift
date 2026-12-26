@@ -507,6 +507,9 @@ final class IbudoRuntime {
     gitRuntimeCoordinator.reconcileWhenRepositoryGone { [weak self] in
       self?.scheduleGitFocusedRepoRuntimeReconcile()
     }
+    gitRuntimeCoordinator.whenConfigChanges { [weak self] in
+      self?.gitHubWorkflowCoordinator.gitConfigChanged(in: $0)
+    }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
       guard let self else { return }
       // A local palette reads the repo captured at open, so a repo that resolves later is swapped in.
