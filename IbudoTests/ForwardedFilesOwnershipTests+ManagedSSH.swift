@@ -135,7 +135,7 @@ extension ForwardedFilesOwnershipTests {
       ForwardedFilesTree.rootTarget(graph: graph, context: graph.actionContext())?.remoteContext)
     let list = try SSHRemoteFilesRequest(method: .list, root: root, path: root)
     let listed = try await graph.files.readSSHTree(target: previewTarget, request: list)
-    guard case .list(let entries) = listed else { return XCTFail("Expected a listing") }
+    guard case .list(let entries, _) = listed else { return XCTFail("Expected a listing") }
     XCTAssertEqual(entries.map(\.name), ["notes.txt"])
 
     // Keeping the tree does not widen what a read may name: another session or pane is refused.
@@ -526,7 +526,7 @@ extension ForwardedFilesOwnershipTests {
     let listing = try await graph.files.readSSHTree(
       target: try XCTUnwrap(fallback.remoteContext),
       request: SSHRemoteFilesRequest(method: .list, root: fallback.rootPath, path: fallback.rootPath))
-    guard case .list(let entries) = listing else { return XCTFail("Expected a fallback SSH listing") }
+    guard case .list(let entries, _) = listing else { return XCTFail("Expected a fallback SSH listing") }
     XCTAssertEqual(entries.map(\.name), ["notes.txt"])
   }
 

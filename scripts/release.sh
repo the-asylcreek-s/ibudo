@@ -134,20 +134,20 @@ release_feed() {
   local folder="$OUTPUT/feed" tools="${SOURCE%/Build/Products/*}/SourcePackages/artifacts/sparkle/Sparkle/bin"
   # GitHub has the key as a secret. Locally it is in the login keychain.
   local key=(--account com.ibudo.app)
+  local changelog="https://github.com/the-asylcreek-s/ibudo/blob/main/CHANGELOG.md" server_note
   [[ -z "${UPDATE_KEY:-}" ]] || key=(--ed-key-file -)
+  # generate_appcast reads it from stdin. No other command here should inherit it.
+  export -n UPDATE_KEY
   rm -rf "$folder"
   mkdir "$folder"
   cp "$DMG" "$folder/Ibudo.dmg"
-  # Shown in the update window and on the release page.
-  "$ROOT/scripts/release-notes.sh" "$(version "$APP")" > "$folder/Ibudo.md"
-  cat >> "$folder/Ibudo.md" <<NOTES
-
-Includes server $(version "$SERVER"). If yours is older, ibùdó then offers to restart it, which ends the shells in open terminals.
-
-Skipped a version? See the [changelog](https://github.com/the-asylcreek-s/ibudo/blob/main/CHANGELOG.md).
-NOTES
-  cp "$folder/Ibudo.md" "$OUTPUT/release-notes.md"
-  "$tools/generate_appcast" "${key[@]}" --embed-release-notes --maximum-deltas 0 \
+  server_note="Includes server $(version "$SERVER"). If yours is older, ibùdó then offers to restart it, which ends the shells in open terminals."
+  # The release page shows this version, the update window every version since the installed one.
+  "$ROOT/scripts/release-notes.sh" "$(version "$APP")" > "$OUTPUT/release-notes.md"
+  printf '\n%s\n\nSkipped a version? See the [changelog](%s).\n' "$server_note" "$changelog" >> "$OUTPUT/release-notes.md"
+  /usr/bin/python3 "$ROOT/scripts/update-notes.py" > "$folder/Ibudo.html"
+  printf '<p>%s</p>\n<p><a href="%s">Full changelog</a></p>\n' "$server_note" "$changelog" >> "$folder/Ibudo.html"
+  "$tools/generate_appcast" "${key[@]}" --embed-release-notes --full-release-notes-url "$changelog" --maximum-deltas 0 \
     --download-url-prefix "https://github.com/the-asylcreek-s/ibudo/releases/download/v$(version "$APP")/" \
     "$folder" <<< "${UPDATE_KEY:-}" 2>&1 | tee "$folder/log"
   # A key that does not match the app is only a warning, but no installed app would accept the update.

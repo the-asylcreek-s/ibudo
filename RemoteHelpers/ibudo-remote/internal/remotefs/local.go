@@ -58,34 +58,37 @@ type LocalEntry struct {
 }
 
 // LocalList lists one directory. Noise names, and hidden ones the caller does not want, are dropped by
-// name, before the per-entry lstat that a large directory would otherwise pay for each of them.
-func LocalList(rootPath, path string, showHidden bool, noise []string) ([]LocalEntry, bool, string) {
+// name, before the per-entry lstat that a large directory would otherwise pay for each of them. The
+// second result names children whose path no request could carry.
+func LocalList(rootPath, path string, showHidden bool, noise []string) ([]LocalEntry, []string, bool, string) {
 	canonicalRoot, canonicalPath, err := LocalPath(rootPath, path)
 	if err != nil {
-		return nil, false, errorCode(err)
+		return nil, nil, false, errorCode(err)
 	}
 	root, err := os.OpenRoot(canonicalRoot)
 	if err != nil {
-		return nil, false, errorCode(err)
+		return nil, nil, false, errorCode(err)
 	}
 	defer root.Close()
 	relative, _ := filepath.Rel(canonicalRoot, canonicalPath)
 	file, err := openLocalDirectory(root, relative)
 	if err != nil {
-		return nil, false, errorCode(err)
+		return nil, nil, false, errorCode(err)
 	}
 	defer file.Close()
 	children, err := file.ReadDir(32001) // Existing local raw scan budget: 2,000 rows x 16 + 1.
 	if err != nil && err != io.EOF {
-		return nil, false, errorCode(err)
+		return nil, nil, false, errorCode(err)
 	}
 	entries := make([]LocalEntry, 0, len(children))
+	var omitted []string
 	for _, child := range children {
 		name := child.Name()
 		if !showHidden && strings.HasPrefix(name, ".") || slices.Contains(noise, name) {
 			continue
 		}
 		if !validPath(filepath.Join(path, name)) {
+			omitted = append(omitted, name)
 			continue
 		}
 		info, err := child.Info()
@@ -94,7 +97,7 @@ func LocalList(rootPath, path string, showHidden bool, noise []string) ([]LocalE
 		}
 		entries = append(entries, LocalEntry{Entry: Entry{Name: child.Name(), Metadata: metadata(info)}, Modified: float64(info.ModTime().UnixNano()) / 1e9})
 	}
-	return entries, len(children) == 32001, ""
+	return entries, omitted, len(children) == 32001, ""
 }
 
 // searchRecord is what a search keeps of one entry; Path is absolute.

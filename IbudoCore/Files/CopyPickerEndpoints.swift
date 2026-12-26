@@ -59,10 +59,13 @@ public struct CopyPickerEndpointOption: Identifiable, Sendable {
   public let disabledReason: String?
   public let sourceDisabledReason: String?
   public let destinationDisabledReason: String?
+  /// Why folders cannot be created here; nil when they can.
+  public let foldersDisabledReason: String?
 
   public init(
     id: CopyPickerEndpoint, label: String, profileID: UUID? = nil, disabledReason: String? = nil,
-    sourceDisabledReason: String? = nil, destinationDisabledReason: String? = nil
+    sourceDisabledReason: String? = nil, destinationDisabledReason: String? = nil,
+    foldersDisabledReason: String? = nil
   ) {
     self.id = id
     self.label = label
@@ -70,6 +73,7 @@ public struct CopyPickerEndpointOption: Identifiable, Sendable {
     self.disabledReason = disabledReason
     self.sourceDisabledReason = sourceDisabledReason
     self.destinationDisabledReason = destinationDisabledReason
+    self.foldersDisabledReason = foldersDisabledReason
   }
 }
 
@@ -120,13 +124,7 @@ public struct CopyPickerEndpoints: Sendable {
   }
 
   public func disabledReason(source: CopyPickerEndpoint, destination: CopyPickerEndpoint) -> String? {
-    if source == .local && destination == .local {
-      return "Choose a source or destination outside This Mac."
-    }
-    if let reason = disabledReason(for: source, asSource: true)
-      ?? disabledReason(for: destination, asSource: false)
-    { return reason }
-    return nil
+    disabledReason(for: source, asSource: true) ?? disabledReason(for: destination, asSource: false)
   }
 
   public func disabledReason(for endpoint: CopyPickerEndpoint, asSource: Bool) -> String? {

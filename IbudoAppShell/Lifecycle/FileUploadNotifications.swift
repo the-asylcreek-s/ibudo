@@ -22,7 +22,8 @@ extension ImagePasteNotificationService {
   }
 
   public func notifyUpload(
-    eventID: String, outcome: String, basename: String? = nil, alertsIfBannersAreOff: Bool = false
+    eventID: String, outcome: String, basename: String? = nil,
+    folder: UploadPickerCounts? = nil, alertsIfBannersAreOff: Bool = false
   ) async {
     prepareUploadPermission(eventID: eventID)
     _ = await permission?.value
@@ -41,6 +42,10 @@ extension ImagePasteNotificationService {
     default:
       content.title = "File copy failed"
       content.body = "Open the copy result or Activity for details."
+    }
+    if let folder, outcome != "unconfirmed" {
+      content.title = outcome == "uploaded" ? "Folder copied" : "Folder copy incomplete"
+      content.body = folder.summary
     }
     if let basename {
       let name = SensitiveDataRedaction().sanitizeNotificationText(

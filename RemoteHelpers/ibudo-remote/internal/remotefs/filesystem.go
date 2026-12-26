@@ -32,6 +32,8 @@ type request struct {
 	MaxBytes         *int    `json:"max_bytes"`
 	Encoding         *string `json:"encoding"`
 	ExpectedRevision *string `json:"expected_revision"`
+	// Executable asks for ByteReadResult.Executable, which v0.5.0 viewers reject over SSH.
+	Executable bool `json:"executable"`
 }
 type Metadata struct {
 	Kind string `json:"kind"`
@@ -56,6 +58,8 @@ type ByteReadResult struct {
 	Data     []byte `json:"data"`
 	Revision string `json:"revision"`
 	HasMore  bool   `json:"hasMore"`
+	// Executable is the owner-execute bit, the only permission a copy keeps.
+	Executable bool `json:"executable,omitempty"`
 }
 
 func ExecuteContext(ctx context.Context, payload []byte) ([]byte, string) {
@@ -67,7 +71,7 @@ func execute(ctx context.Context, payload []byte, host bool) ([]byte, string) {
 	if !decodeRequest(payload, &req) || req.Method == "" {
 		return nil, "invalid_path"
 	}
-	if req.Method != "fs.list" && req.Method != "fs.stat" && req.Method != "fs.read" && req.Method != "fs.resolve" {
+	if req.Method != "fs.list" && req.Method != "fs.stat" && req.Method != "fs.read" && req.Method != "fs.resolve" && req.Method != "fs.mkdir" {
 		return nil, "unsupported_method"
 	}
 	if !validPath(req.Root) || !validPath(req.Path) {
@@ -75,6 +79,9 @@ func execute(ctx context.Context, payload []byte, host bool) ([]byte, string) {
 	}
 	if req.Method == "fs.resolve" {
 		return resolve(req.Path)
+	}
+	if req.Method == "fs.mkdir" {
+		return Mkdir(req.Path)
 	}
 	if req.Path != req.Root && !strings.HasPrefix(req.Path, strings.TrimSuffix(req.Root, "/")+"/") {
 		return nil, "invalid_path"
@@ -106,7 +113,7 @@ func execute(ctx context.Context, payload []byte, host bool) ([]byte, string) {
 	case "fs.list":
 		value, err = list(root, name, req.Path)
 	case "fs.read":
-		value, err = read(root, name, *req.Offset, *req.MaxBytes, req.Encoding, req.ExpectedRevision)
+		value, err = read(root, name, *req.Offset, *req.MaxBytes, req.Encoding, req.ExpectedRevision, host || req.Executable)
 	}
 	if err != nil {
 		return nil, errorCode(err)
@@ -157,6 +164,41 @@ func resolve(path string) ([]byte, string) {
 	return encoded, ""
 }
 
+// Mkdir creates one folder and returns its fs.stat metadata. Like an upload it follows symlinks on
+// the way to the parent, so it has no root to stay inside.
+func Mkdir(path string) ([]byte, string) {
+	if !validPath(path) || path == "/" {
+		return nil, "invalid_path"
+	}
+	// The trailing slash makes a file in the parent's place fail with ENOTDIR; OpenRoot's own check
+	// returns an error that errorCode cannot tell apart.
+	root, err := os.OpenRoot(filepath.Dir(path) + "/")
+	if err != nil {
+		return nil, errorCode(err)
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	mkdirErr := root.Mkdir(name, 0777)
+	if mkdirErr != nil && !errors.Is(mkdirErr, os.ErrExist) {
+		return nil, errorCode(mkdirErr)
+	}
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, errorCode(err)
+	}
+	if mkdirErr != nil {
+		if info.IsDir() {
+			return nil, "exists"
+		}
+		return nil, "not_directory"
+	}
+	encoded, err := json.Marshal(metadata(info))
+	if err != nil {
+		return nil, "internal_error"
+	}
+	return encoded, ""
+}
+
 func decodeRequest(payload []byte, req *request) bool {
 	if !utf8.Valid(payload) {
 		return false
@@ -190,6 +232,8 @@ func decodeRequest(payload []byte, req *request) bool {
 			destination = &req.Encoding
 		case "expected_revision":
 			destination = &req.ExpectedRevision
+		case "executable":
+			destination = &req.Executable
 		default:
 			return false
 		}
@@ -209,10 +253,13 @@ func decodeRequest(payload []byte, req *request) bool {
 	if seen["expected_revision"] && (req.ExpectedRevision == nil || !validRevision(*req.ExpectedRevision) || req.Encoding == nil) {
 		return false
 	}
+	if seen["executable"] && req.Encoding == nil {
+		return false
+	}
 	if req.Encoding != nil && req.Offset != nil && *req.Offset > 0 && req.ExpectedRevision == nil {
 		return false
 	}
-	return req.Method == "fs.read" || (!seen["offset"] && !seen["max_bytes"] && !seen["encoding"] && !seen["expected_revision"])
+	return req.Method == "fs.read" || (!seen["offset"] && !seen["max_bytes"] && !seen["encoding"] && !seen["expected_revision"] && !seen["executable"])
 }
 
 func validRevision(value string) bool {
@@ -272,6 +319,8 @@ type listing struct {
 	// at most maximumListScan.
 	Truncated bool `json:"truncated"`
 	Total     int  `json:"total"`
+	// Omitted names children whose path no request could carry, such as Finder's `Icon\r`.
+	Omitted []string `json:"omitted,omitempty"`
 }
 
 func list(root *os.Root, name, absolute string) (any, error) {
@@ -308,19 +357,21 @@ func list(root *os.Root, name, absolute string) (any, error) {
 		return a.Name() < b.Name()
 	})
 	entries := make([]listedEntry, 0, min(len(children), maximumListedEntries))
+	var omitted []string
 	budget := 0
 	for _, child := range children {
 		if len(entries) == maximumListedEntries {
 			truncated = true
 			break
 		}
-		if !validPath(path.Join(absolute, child.Name())) {
-			return nil, errInvalidPath
-		}
 		// Conservative JSON escape bound: each byte can expand up to 6 bytes (\u00XX).
 		if budget += len(child.Name())*6 + 96; budget > listedBudgetBytes {
 			truncated = true
 			break
+		}
+		if !validPath(path.Join(absolute, child.Name())) {
+			omitted = append(omitted, child.Name())
+			continue
 		}
 		info, err := child.Info()
 		if err != nil {
@@ -328,10 +379,10 @@ func list(root *os.Root, name, absolute string) (any, error) {
 		}
 		entries = append(entries, listedEntry{Entry{Name: child.Name(), Metadata: metadata(info)}, float64(info.ModTime().UnixNano()) / 1e9})
 	}
-	return listing{Entries: entries, Truncated: truncated, Total: total}, nil
+	return listing{Entries: entries, Truncated: truncated, Total: total, Omitted: omitted}, nil
 }
 
-func read(root *os.Root, name string, offset int64, count int, encoding, expectedRevision *string) (any, error) {
+func read(root *os.Root, name string, offset int64, count int, encoding, expectedRevision *string, reportExecutable bool) (any, error) {
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -381,7 +432,7 @@ func read(root *os.Root, name string, offset int64, count int, encoding, expecte
 	}
 	result.HasMore = offset < info.Size() && int64(n) < info.Size()-offset
 	if encoding != nil {
-		return ByteReadResult{Metadata: metadata(info), Offset: offset, Encoding: "base64", Data: data, Revision: revision, HasMore: result.HasMore}, nil
+		return ByteReadResult{Metadata: metadata(info), Offset: offset, Encoding: "base64", Data: data, Revision: revision, HasMore: result.HasMore, Executable: reportExecutable && info.Mode()&0100 != 0}, nil
 	}
 	if result.HasMore && !utf8.Valid(data) {
 		for trim := 1; trim <= 3 && trim <= len(data); trim++ {

@@ -616,7 +616,7 @@ extension ForwardedFilesOwnershipTests {
     let listing = try await graph.files.readSSHTree(
       target: try XCTUnwrap(treeTarget.remoteContext),
       request: SSHRemoteFilesRequest(method: .list, root: root, path: root))
-    guard case .list(let entries) = listing else { return XCTFail("Expected an SSH listing") }
+    guard case .list(let entries, _) = listing else { return XCTFail("Expected an SSH listing") }
     XCTAssertEqual(entries.map(\.name), ["notes.txt"])
   }
 

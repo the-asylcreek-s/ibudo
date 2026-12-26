@@ -80,6 +80,84 @@ import Testing
     }
   }
 
+  @Test(arguments: [true, false])
+  func uploadKeepsTheExecutableBitOnlyWhenTheOwnerAcceptsIt(supported: Bool) async throws {
+    let script = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try #require(
+      FileManager.default.createFile(
+        atPath: script.path, contents: Data("run".utf8), attributes: [.posixPermissions: 0o700]))
+    defer { try? FileManager.default.removeItem(at: script) }
+    let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+    let session = try managedSession(managedResource("target", owner: "owner-a"), registry: registry)
+    try await confirmation { begun in
+      registry.bindManagedSSHTransferRequest(supportsFolders: { supported }) {
+        _, _, method, data, _ in
+        if method == "ssh.upload.begin" {
+          let request = try JSONDecoder().decode(ServerSSHUploadRequest.self, from: data)
+          #expect(request.executable == (supported ? true : nil))
+          begun()
+        }
+        throw SSHFileUploadError.protocolFailure
+      }
+      let file = try SSHLocalUploadFile.capture(script)
+      await #expect(throws: (any Error).self) {
+        try await registry.uploadFile(file, destination: "/dest", session: session)
+      }
+    }
+  }
+
+  @Test func copiedNamesMayJoinEmojiButNotHoldControlCharacters() {
+    #expect(SSHFileUploadTransfer.validBasename("👨\u{200D}👩\u{200D}👧.png"))
+    #expect(!SSHFileUploadTransfer.validBasename("Icon\r"))
+  }
+
+  @Test(arguments: [nil, "0081;0;Browser;"] as [String?])
+  func copyWithinThisMacKeepsTheQuarantineAndRefusesToReplaceItself(quarantine: String?) async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let script = directory.appending(path: "run.sh")
+    try #require(
+      FileManager.default.createFile(
+        atPath: script.path, contents: Data("run".utf8), attributes: [.posixPermissions: 0o755]))
+    if let quarantine {
+      try #require(
+        setxattr(script.path, "com.apple.quarantine", quarantine, quarantine.utf8.count, 0, 0) == 0)
+    }
+    let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+    let source = SSHFileCopySource.local(try .capture(script))
+    let folder = SSHFileCopyDestination.local(try .capture(directory))
+
+    await #expect(throws: SSHFileUploadError.sameFile) {
+      try await registry.copyFile(source, to: folder, collisionPolicy: .replace)
+    }
+    let copy = try await registry.copyFile(source, to: folder)
+
+    #expect(copy.basename == "run (1).sh")
+    #expect(try Data(contentsOf: URL(filePath: copy.path)) == Data("run".utf8))
+    #expect(FileManager.default.isExecutableFile(atPath: copy.path))
+    let marked = getxattr(copy.path, "com.apple.quarantine", nil, 0, 0, 0) > 0
+    #expect(marked == (quarantine != nil))
+  }
+
+  @Test(arguments: [true, false])
+  func captureAsksForTheExecutableBitOnlyWhenTheOwnerAcceptsIt(supported: Bool) async throws {
+    let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+    let session = try managedSession(managedResource("source", owner: "owner-a"), registry: registry)
+    registry.bindManagedSSHTransferRequest(supportsFolders: { supported }) { _, _, _, _, _ in Data() }
+    try await confirmation { asked in
+      registry.bindManagedSSHFilesRequest { _, _, data in
+        let request = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(request["executable"] as? Bool == (supported ? true : nil))
+        asked()
+        throw SSHFileUploadError.protocolFailure
+      }
+      await #expect(throws: (any Error).self) {
+        try await registry.captureRemoteCopyFile("/src/run.sh", session: session)
+      }
+    }
+  }
+
   @Test(arguments: ["none", "source", "destination"])
   func registryRelayUsesTwoCapturesAndRejectsEitherStaleEndpoint(invalidate: String) async throws {
     let owner = ManagedCopyScript(changeAtFinalProbe: false, changeOnOwner: false)
@@ -228,7 +306,7 @@ import Testing
         messageKind: .response, payload: try JSONSerialization.data(withJSONObject: payload))
     }
     let source = SSHRemoteCopyFile(
-      path: "/source/file", size: 2, revision: revision, session: session)
+      path: "/source/file", size: 2, revision: revision, isExecutable: false, session: session)
     await #expect(throws: SSHFileUploadError.sameFile) {
       try await registry.copyFile(
         .remote(source), to: .remote(path: "/source", session: session),
