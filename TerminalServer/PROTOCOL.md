@@ -1895,8 +1895,9 @@ only to an owner that advertises the method.
   `not_found`.
 - The managed SSH helper does the same as `fs.mkdir {root,path}` through
   `ssh.files.request`.
-- A base64 `fs.read` or `files.read` reply carries `executable: true` when the
-  file's owner-execute bit is set.
+- A base64 `files.read` reply carries `executable: true` when the file's
+  owner-execute bit is set. `fs.read` does so only when the request sets
+  `executable`, because v0.5.0 viewers reject unknown reply fields.
 - `ssh.upload.begin` accepts `executable`. `ssh.copy.begin` takes it from the
   source.
 - `ssh.upload.begin` and `ssh.copy.begin` accept `quiet`, which records no

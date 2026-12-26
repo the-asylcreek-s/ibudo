@@ -77,7 +77,7 @@ public struct SSHManagedCopyEndpoint: Sendable {
 
   public func captureCopyFile(path: String) async throws -> SSHManagedCopyFile {
     do {
-      let probe = try await read(path, offset: 0, count: 1)
+      let probe = try await read(path, offset: 0, count: 1, executable: supportsFolders)
       guard let revision = probe.revision else { throw SSHFileUploadError.protocolFailure }
       return SSHManagedCopyFile(
         endpoint: self, path: path, size: probe.size, revision: revision,
@@ -155,11 +155,11 @@ public struct SSHManagedCopyEndpoint: Sendable {
   }
 
   fileprivate func read(
-    _ path: String, offset: Int64, count: Int, revision: String? = nil
+    _ path: String, offset: Int64, count: Int, revision: String? = nil, executable: Bool = false
   ) async throws -> SSHRemoteFileRead {
     let request = try SSHRemoteFilesRequest(
       method: .read, root: "/", path: path, offset: offset, maxBytes: count,
-      encoding: .base64, expectedRevision: revision)
+      encoding: .base64, expectedRevision: revision, executable: executable ? true : nil)
     do {
       guard case .read(let read) = try await files(request) else {
         throw SSHFileUploadError.protocolFailure

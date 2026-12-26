@@ -54,9 +54,12 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
   public let maxBytes: Int?
   public let encoding: SSHRemoteFilesReadEncoding?
   public let expectedRevision: String?
+  /// Asks a byte read for the owner-execute bit. Owners without `files.mkdir` reject the field, so
+  /// it is set only to `true`.
+  public let executable: Bool?
 
   enum CodingKeys: String, CodingKey {
-    case method, root, path, offset, encoding
+    case method, root, path, offset, encoding, executable
     case expectedRevision = "expected_revision"
     case maxBytes = "max_bytes"
   }
@@ -64,7 +67,8 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
   public init(
     method: SSHRemoteFilesMethod, root: String, path: String,
     offset: Int64? = nil, maxBytes: Int? = nil,
-    encoding: SSHRemoteFilesReadEncoding? = nil, expectedRevision: String? = nil
+    encoding: SSHRemoteFilesReadEncoding? = nil, expectedRevision: String? = nil,
+    executable: Bool? = nil
   ) throws {
     guard Self.isValidPath(root), Self.isValidPath(path),
       method == .resolve || root == "/" || Self.pathsEqual(path, root)
@@ -93,6 +97,7 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
     self.maxBytes = maxBytes
     self.encoding = encoding
     self.expectedRevision = expectedRevision
+    self.executable = executable
   }
 
   public static func isValidRevision(_ revision: String) -> Bool {

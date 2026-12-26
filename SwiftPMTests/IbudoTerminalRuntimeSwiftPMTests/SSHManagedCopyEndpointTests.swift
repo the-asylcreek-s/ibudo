@@ -9,11 +9,12 @@ import Testing
   func sendsFolderFieldsOnlyToAnOwnerWithFolderSupport(supportsFolders: Bool) async throws {
     let requests = SentRequests()
     let target = endpoint(owner: "a", supportsFolders: supportsFolders, requests: requests)
-    let sameOwner = try await endpoint(owner: "a", requests: requests)
-      .captureCopyFile(path: "/src/run.sh")
-    let otherOwner = try await endpoint(owner: "b", requests: requests)
-      .captureCopyFile(path: "/src/run.sh")
+    let sameOwner = try await target.captureCopyFile(path: "/src/run.sh")
+    let otherOwner = try await endpoint(
+      owner: "b", supportsFolders: supportsFolders, requests: requests
+    ).captureCopyFile(path: "/src/run.sh")
     let sent = supportsFolders ? true : nil
+    #expect(await requests.payload("fs.read")?["executable"] as? Bool == sent)
 
     for file in [sameOwner, otherOwner] {
       await #expect(throws: (any Error).self) {
@@ -52,7 +53,7 @@ import Testing
   }
 }
 
-/// Answers reads with an executable file and `mkdir` with `exists`; transfers are only recorded.
+/// Answers reads that ask with an executable file, and `mkdir` with `exists`; transfers are only recorded.
 private actor SentRequests {
   private var sent: [(method: String, data: Data)] = []
   var count: Int { sent.count }
@@ -63,16 +64,17 @@ private actor SentRequests {
   }
 
   func files(_ data: Data) throws -> RemoteCapabilityFrame {
-    let method = try #require(
-      (JSONSerialization.jsonObject(with: data) as? [String: Any])?["method"] as? String)
+    let request = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let method = try #require(request["method"] as? String)
     sent.append((method, data))
-    let reply: [String: Any] =
+    var reply: [String: Any] =
       method == "fs.mkdir"
       ? ["code": "exists"]
       : [
         "kind": "file", "size": 1, "offset": 0, "encoding": "base64", "data": "IQ==",
-        "revision": String(repeating: "a", count: 64), "hasMore": false, "executable": true,
+        "revision": String(repeating: "a", count: 64), "hasMore": false,
       ]
+    reply["executable"] = request["executable"]
     return RemoteCapabilityFrame(
       protocolVersion: 1, channel: .filesystem, requestID: .init(rawValue: "files"),
       sequence: 1, messageKind: method == "fs.mkdir" ? .error : .response,

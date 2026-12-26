@@ -7,7 +7,8 @@ extension TerminalRuntimeRegistry {
   {
     do {
       try validateUploadSession(session)
-      let read = try await readCopyFile(path, session: session, offset: 0, maxBytes: 1)
+      let read = try await readCopyFile(
+        path, session: session, offset: 0, maxBytes: 1, executable: managedSSHSupportsFolders())
       try validateUploadSession(session)
       guard let revision = read.revision else { throw SSHFileUploadError.protocolFailure }
       return SSHRemoteCopyFile(
@@ -112,11 +113,12 @@ extension TerminalRuntimeRegistry {
 
   func readCopyFile(
     _ path: String, session: SSHCapturedUploadSession,
-    offset: Int64, maxBytes: Int, revision: String? = nil
+    offset: Int64, maxBytes: Int, revision: String? = nil, executable: Bool = false
   ) async throws -> SSHRemoteFileRead {
     let request = try SSHRemoteFilesRequest(
       method: .read, root: "/", path: path,
-      offset: offset, maxBytes: maxBytes, encoding: .base64, expectedRevision: revision)
+      offset: offset, maxBytes: maxBytes, encoding: .base64, expectedRevision: revision,
+      executable: executable ? true : nil)
     do {
       guard case .read(let read) = try await managedTransferFiles(request, session: session) else {
         throw SSHFileUploadError.protocolFailure

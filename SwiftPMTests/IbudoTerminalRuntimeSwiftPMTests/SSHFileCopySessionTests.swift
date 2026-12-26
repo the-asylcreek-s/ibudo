@@ -106,6 +106,24 @@ import Testing
     }
   }
 
+  @Test(arguments: [true, false])
+  func captureAsksForTheExecutableBitOnlyWhenTheOwnerAcceptsIt(supported: Bool) async throws {
+    let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+    let session = try managedSession(managedResource("source", owner: "owner-a"), registry: registry)
+    registry.bindManagedSSHTransferRequest(supportsFolders: { supported }) { _, _, _, _, _ in Data() }
+    try await confirmation { asked in
+      registry.bindManagedSSHFilesRequest { _, _, data in
+        let request = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(request["executable"] as? Bool == (supported ? true : nil))
+        asked()
+        throw SSHFileUploadError.protocolFailure
+      }
+      await #expect(throws: (any Error).self) {
+        try await registry.captureRemoteCopyFile("/src/run.sh", session: session)
+      }
+    }
+  }
+
   @Test(arguments: ["none", "source", "destination"])
   func registryRelayUsesTwoCapturesAndRejectsEitherStaleEndpoint(invalidate: String) async throws {
     let owner = ManagedCopyScript(changeAtFinalProbe: false, changeOnOwner: false)

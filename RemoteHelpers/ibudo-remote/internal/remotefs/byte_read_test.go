@@ -29,7 +29,6 @@ func byteRead(t *testing.T, root, name string, offset int64, count int, revision
 		}
 		var object map[string]json.RawMessage
 		err := json.Unmarshal(data, &object)
-		delete(object, "executable")
 		if err != nil || len(object) != 7 {
 			t.Fatalf("unexpected schema: %v", err)
 		}
@@ -122,7 +121,7 @@ func TestByteReadPreservesPartialUTF8AndEmptyFiles(t *testing.T) {
 	}
 }
 
-func TestByteReadReportsOnlyTheOwnerExecuteBit(t *testing.T) {
+func TestByteReadReportsOnlyTheOwnerExecuteBitWhenAsked(t *testing.T) {
 	t.Parallel()
 	root := realTempDir(t)
 	name := filepath.Join(root, "script")
@@ -133,8 +132,15 @@ func TestByteReadReportsOnlyTheOwnerExecuteBit(t *testing.T) {
 		if err := os.Chmod(name, mode); err != nil {
 			t.Fatal(err)
 		}
-		if result, code := byteRead(t, root, name, 0, 1, ""); code != "" || result.Executable != want {
+		payload, _ := json.Marshal(map[string]any{"method": "fs.read", "root": root, "path": name, "offset": 0, "max_bytes": 1, "encoding": "base64", "executable": true})
+		data, code := executeForTest(payload)
+		var result ByteReadResult
+		if code != "" || json.Unmarshal(data, &result) != nil || result.Executable != want {
 			t.Errorf("%v: executable %v, code %q", mode, result.Executable, code)
+		}
+		// byteRead does not ask, and fails on a field v0.5.0 viewers do not know.
+		if _, code := byteRead(t, root, name, 0, 1, ""); code != "" {
+			t.Errorf("%v: code %q", mode, code)
 		}
 	}
 }
@@ -225,7 +231,7 @@ func TestByteReadRejectsUnsafePathsAndInvalidRevisionRequests(t *testing.T) {
 		t.Fatal("oversized read accepted")
 	}
 	base, _ := json.Marshal(map[string]any{"method": "fs.read", "root": root, "path": root + "/file", "offset": 0, "max_bytes": 1})
-	for _, extra := range []string{`,"encoding":null}`, `,"encoding":"hex"}`, `,"expected_revision":null}`, `,"expected_revision":"` + strings.Repeat("a", 64) + `"}`, `,"encoding":"base64","encoding":"base64"}`} {
+	for _, extra := range []string{`,"encoding":null}`, `,"encoding":"hex"}`, `,"expected_revision":null}`, `,"expected_revision":"` + strings.Repeat("a", 64) + `"}`, `,"encoding":"base64","encoding":"base64"}`, `,"executable":true}`} {
 		payload := append(append([]byte{}, base[:len(base)-1]...), []byte(extra)...)
 		if _, code := executeForTest(payload); code != "invalid_path" {
 			t.Fatalf("invalid shape accepted: %s", code)

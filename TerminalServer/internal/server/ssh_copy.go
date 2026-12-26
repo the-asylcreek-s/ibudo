@@ -17,7 +17,8 @@ import (
 
 const (
 	sshCopyReadSize = 64 << 10
-	// A destination runs up to 8 copies, so 4 reads each fills the transport's 32 request slots.
+	// The app copies up to 4 files at once, so 4 reads each leaves half of the transport's 32
+	// request slots to everything else.
 	sshCopyReadWindow = 4
 	// A slower read means the link is full; reading ahead would queue chunks past their timeout.
 	sshCopyQuickRead = 2 * time.Second
@@ -71,7 +72,7 @@ func (h *hostServices) transferSession(ref sshTransferSession) (*sshConnection, 
 }
 func readSSHCopyFile(ctx context.Context, client sshFileRequester, file, revision string, offset int64, count int) (sshCopyRead, error) {
 	var result sshCopyRead
-	request := map[string]any{"method": "fs.read", "root": "/", "path": file, "offset": offset, "max_bytes": count, "encoding": "base64"}
+	request := map[string]any{"method": "fs.read", "root": "/", "path": file, "offset": offset, "max_bytes": count, "encoding": "base64", "executable": true}
 	if revision != "" {
 		request["expected_revision"] = revision
 	}

@@ -32,6 +32,8 @@ type request struct {
 	MaxBytes         *int    `json:"max_bytes"`
 	Encoding         *string `json:"encoding"`
 	ExpectedRevision *string `json:"expected_revision"`
+	// Executable asks for ByteReadResult.Executable, which v0.5.0 viewers reject over SSH.
+	Executable bool `json:"executable"`
 }
 type Metadata struct {
 	Kind string `json:"kind"`
@@ -111,7 +113,7 @@ func execute(ctx context.Context, payload []byte, host bool) ([]byte, string) {
 	case "fs.list":
 		value, err = list(root, name, req.Path)
 	case "fs.read":
-		value, err = read(root, name, *req.Offset, *req.MaxBytes, req.Encoding, req.ExpectedRevision)
+		value, err = read(root, name, *req.Offset, *req.MaxBytes, req.Encoding, req.ExpectedRevision, host || req.Executable)
 	}
 	if err != nil {
 		return nil, errorCode(err)
@@ -230,6 +232,8 @@ func decodeRequest(payload []byte, req *request) bool {
 			destination = &req.Encoding
 		case "expected_revision":
 			destination = &req.ExpectedRevision
+		case "executable":
+			destination = &req.Executable
 		default:
 			return false
 		}
@@ -249,10 +253,13 @@ func decodeRequest(payload []byte, req *request) bool {
 	if seen["expected_revision"] && (req.ExpectedRevision == nil || !validRevision(*req.ExpectedRevision) || req.Encoding == nil) {
 		return false
 	}
+	if seen["executable"] && req.Encoding == nil {
+		return false
+	}
 	if req.Encoding != nil && req.Offset != nil && *req.Offset > 0 && req.ExpectedRevision == nil {
 		return false
 	}
-	return req.Method == "fs.read" || (!seen["offset"] && !seen["max_bytes"] && !seen["encoding"] && !seen["expected_revision"])
+	return req.Method == "fs.read" || (!seen["offset"] && !seen["max_bytes"] && !seen["encoding"] && !seen["expected_revision"] && !seen["executable"])
 }
 
 func validRevision(value string) bool {
@@ -371,7 +378,7 @@ func list(root *os.Root, name, absolute string) (any, error) {
 	return listing{Entries: entries, Truncated: truncated, Total: total}, nil
 }
 
-func read(root *os.Root, name string, offset int64, count int, encoding, expectedRevision *string) (any, error) {
+func read(root *os.Root, name string, offset int64, count int, encoding, expectedRevision *string, reportExecutable bool) (any, error) {
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -421,7 +428,7 @@ func read(root *os.Root, name string, offset int64, count int, encoding, expecte
 	}
 	result.HasMore = offset < info.Size() && int64(n) < info.Size()-offset
 	if encoding != nil {
-		return ByteReadResult{Metadata: metadata(info), Offset: offset, Encoding: "base64", Data: data, Revision: revision, HasMore: result.HasMore, Executable: info.Mode()&0100 != 0}, nil
+		return ByteReadResult{Metadata: metadata(info), Offset: offset, Encoding: "base64", Data: data, Revision: revision, HasMore: result.HasMore, Executable: reportExecutable && info.Mode()&0100 != 0}, nil
 	}
 	if result.HasMore && !utf8.Valid(data) {
 		for trim := 1; trim <= 3 && trim <= len(data); trim++ {
