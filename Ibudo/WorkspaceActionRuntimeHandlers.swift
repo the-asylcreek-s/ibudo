@@ -189,7 +189,7 @@ extension WorkspaceActionHandlers {
       }
       if let remote = dispatchToRemote(
         request, runtime: runtime, confirmation: .none,
-        action: { .rename($0, name: name, graphID: $1.id) })
+        action: { .rename($0, name: name, graphID: $1.connectionID) })
       {
         return .done(remote)
       }
@@ -223,7 +223,7 @@ extension WorkspaceActionHandlers {
       }
       if let remote = dispatchToRemote(
         request, runtime: runtime, confirmation: confirmation,
-        action: { .delete($0, graphID: $1.id) })
+        action: { .delete($0, graphID: $1.connectionID) })
       {
         return remote
       }

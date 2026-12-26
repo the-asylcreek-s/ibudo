@@ -43,6 +43,8 @@ final class RemoteServersRuntime {
     var graph: ForwardedWorkspaceGraph?
     var loading: Task<Void, Never>?
     var status: WorkspaceSwitcherSection.Status = .connecting
+    /// Set when the graph's stores can no longer be trusted, so the next load replaces it.
+    var needsRebuild = false
   }
 
   private let service: RemoteServersService
@@ -101,13 +103,13 @@ final class RemoteServersRuntime {
   var liveGraphs: [ForwardedWorkspaceGraph] {
     entries.values.compactMap(\.graph).filter { !$0.retired }
   }
-  private var graphConfiguration:
-    (
-      viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
-      trace: RuntimeTraceRecorder, clientDatabase: AppDatabase?,
-      adapter: @MainActor (ServerConnection) -> TerminalRuntimeAdapter,
-      streamSource: (@MainActor () -> SessionEventSource)?
-    )?
+  private typealias GraphConfiguration = (
+    viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
+    trace: RuntimeTraceRecorder, clientDatabase: AppDatabase?,
+    adapter: @MainActor (ServerConnection) -> TerminalRuntimeAdapter,
+    streamSource: (@MainActor () -> SessionEventSource)?
+  )
+  private var graphConfiguration: GraphConfiguration?
 
   var workspaceSections: [WorkspaceSwitcherSection] {
     (snapshot?.servers ?? []).map { row in
@@ -117,7 +119,7 @@ final class RemoteServersRuntime {
         status == .connected ? entry?.graph?.switcherModel.local.workspaces ?? [] : []
       return WorkspaceSwitcherSection(
         id: row.installationID, name: row.displayName, status: status, workspaces: workspaces,
-        graphID: entry?.graph?.id,
+        graphID: entry?.graph?.connectionID,
         deviceKind: ServerDeviceKind(reported: row.deviceKind),
         color: row.color.flatMap(RemoteServerColor.init(hex:)))
     }
@@ -347,7 +349,7 @@ final class RemoteServersRuntime {
     }
     let reportsFailure = request.id == "workspace.rename" || request.id == "workspace.create"
     guard let graph = connectedGraph(for: serverID),
-      expectedGraphID == nil || expectedGraphID == graph.id
+      expectedGraphID == nil || expectedGraphID == graph.connectionID
     else {
       let refusal = ForwardedWorkspaceGraph.offlineAction
       if reportsFailure { GestureFailurePresenter.report(refusal.diagnosticCode) }
@@ -377,7 +379,8 @@ final class RemoteServersRuntime {
     reportFailure: @MainActor (String) async -> Void
   ) async {
     var confirmation = confirmation
-    while isCurrent(graph) {
+    let connection = graph.connectionID
+    while isCurrent(graph), graph.connectionID == connection {
       let result = try? await Self.$actionTarget.withValue(.forwarded(graph)) {
         let context = graph.actionContext(focusedWindowID: "main-window")
         let span = graph.trace.startSpan(
@@ -431,7 +434,7 @@ final class RemoteServersRuntime {
         WorkspaceSwitcherItem(
           id: ServerResourceReference(serverID: activeServerID, resourceID: item.id.resourceID),
           index: item.index, name: item.name, isSelected: true, isDefault: item.isDefault,
-          graphID: graph.id, paneIDs: item.paneIDs)
+          graphID: graph.connectionID, paneIDs: item.paneIDs)
       }
     }
     return WorkspaceSwitcherModel(
@@ -654,45 +657,24 @@ final class RemoteServersRuntime {
               serverID: endpoint.installationID, epoch: endpoint.epoch),
           loaded.service.identity == loaded.handshake.cursor.identity
         else { throw ServerServiceError.staleIdentity }
-        // The live store is replaced only after a successful authoritative read.
+        // The live store changes only after a successful authoritative read.
         let previous = entries[row.id]?.graph
         previous?.sessionWriter.viewState?.flush()
-        let composerRemovals =
-          previous?.handshake.cursor.identity == loaded.handshake.cursor.identity
-            ? previous?.composerCommentObserver?.removalQueue : nil
-        let graph = try ForwardedWorkspaceGraph(
-          handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
-          viewStateRoot: config.viewStateRoot, configuration: config.configuration,
-          trace: config.trace, adapter: config.adapter(.forwarded(forwarded)),
-          onWriteFailure: { [weak self] error in
-            guard let self, entries[row.id]?.generation == generation else { return }
-            entries[row.id]?.graph?.suspend()
-            entries[row.id]?.status = .unavailable(
-              reason: "Could not load the workspace layout on \(row.displayName).")
-            if Self.isLayoutTransportFailure(error) {
-              load(row, at: endpoint, recoveringWriteFailure: true)
-            }
-          },
-          onReconnect: { [weak self] in
-            Task { try? await self?.retry(serverID: row.installationID) }
-          }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
-          composerRemovalQueue: composerRemovals, replacing: previous,
-          configurationProvider: configurationProvider, pasteboard: pasteboard,
-          serverName: row.displayName)
-        if let previous {
-          graph.inheritComposerDrafts(from: previous)
-          previous.retire()
+        var resumed: ForwardedWorkspaceGraph?
+        if let previous, entries[row.id]?.needsRebuild == false,
+          previous.handshake.cursor.identity == loaded.handshake.cursor.identity,
+          case .forwarded(let kept)? = previous.serverConnection
+        {
+          kept.redirect(socketPath: endpoint.socketPath)
+          // Set first: Git reads again only for a connected graph.
+          entries[row.id]?.status = .connected
+          // A layout that will not install leaves the stores half changed, so build them again.
+          if (try? previous.resume(loaded.layout.value)) != nil { resumed = previous }
         }
-        graph.files.downloads = filePreviewDownloads
-        graph.prepareUploadPicker = { [weak self, weak graph] request, context in
-          guard let graph else { return nil }
-          return self?.prepareUploadPicker(graph, request, context)
-        }
-        graph.ownsDisplayedGit = { [weak self, weak graph] in
-          guard let self, let graph else { return false }
-          return activeGraph === graph && isCurrent(graph)
-        }
-        bindPalette(graph)
+        let graph =
+          try resumed
+          ?? makeGraph(row, loaded, over: forwarded, config, replacing: previous)
+        entries[row.id]?.needsRebuild = false
         entries[row.id]?.graph = graph
         onGraphsChanged?()
         entries[row.id]?.status = .connected
@@ -705,8 +687,9 @@ final class RemoteServersRuntime {
           guard let self, let graph else { return false }
           return !isQuitting && entries[row.id]?.generation == generation && isCurrent(graph)
         }, reload: { [weak self] error in
-          self?.load(
-            row, at: endpoint, recoveringWriteFailure: Self.isLayoutTransportFailure(error))
+          let transport = Self.isLayoutTransportFailure(error)
+          if !transport { self?.entries[row.id]?.needsRebuild = true }
+          self?.load(row, at: endpoint, recoveringWriteFailure: transport)
         }, streamSource: config.streamSource)
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
@@ -744,6 +727,58 @@ final class RemoteServersRuntime {
       if entries[row.id]?.generation == generation { entries[row.id]?.loading = nil }
     }
     entries[row.id] = entry
+  }
+
+  private func makeGraph(
+    _ row: RemoteServerRow, _ loaded: LayoutLoad, over forwarded: ServerConnection.Forwarded,
+    _ config: GraphConfiguration, replacing previous: ForwardedWorkspaceGraph?
+  ) throws -> ForwardedWorkspaceGraph {
+    let identity = loaded.handshake.cursor.identity
+    let composerRemovals =
+      previous?.handshake.cursor.identity == identity
+        ? previous?.composerCommentObserver?.removalQueue : nil
+    weak var built: ForwardedWorkspaceGraph?
+    let graph = try ForwardedWorkspaceGraph(
+      handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
+      viewStateRoot: config.viewStateRoot, configuration: config.configuration,
+      trace: config.trace, adapter: config.adapter(.forwarded(forwarded)),
+      onWriteFailure: { [weak self] error in
+        // A reconnect keeps this graph and moves its endpoint, so both come from the entry.
+        guard let self, let built, entries[row.id]?.graph === built,
+          let endpoint = entries[row.id]?.endpoint
+        else { return }
+        built.suspend()
+        entries[row.id]?.needsRebuild = true
+        entries[row.id]?.status = .unavailable(
+          reason: "Could not load the workspace layout on \(row.displayName).")
+        if Self.isLayoutTransportFailure(error) {
+          load(row, at: endpoint, recoveringWriteFailure: true)
+        }
+      },
+      onReconnect: { [weak self] in
+        Task { try? await self?.retry(serverID: row.installationID) }
+      }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
+      composerRemovalQueue: composerRemovals,
+      // Nothing kept from one server is shown under another.
+      replacing: previous?.serverID == identity.serverID ? previous : nil,
+      configurationProvider: configurationProvider, pasteboard: pasteboard,
+      serverName: row.displayName)
+    built = graph
+    if let previous {
+      graph.inheritComposerDrafts(from: previous)
+      previous.retire()
+    }
+    graph.files.downloads = filePreviewDownloads
+    graph.prepareUploadPicker = { [weak self, weak graph] request, context in
+      guard let graph else { return nil }
+      return self?.prepareUploadPicker(graph, request, context)
+    }
+    graph.ownsDisplayedGit = { [weak self, weak graph] in
+      guard let self, let graph else { return false }
+      return activeGraph === graph && isCurrent(graph)
+    }
+    bindPalette(graph)
+    return graph
   }
 
   private static func isLayoutTransportFailure(_ error: Error) -> Bool {

@@ -16,15 +16,19 @@ extension ForwardedWorkspaceGraph {
       applyMetadata: { [weak self] in self?.terminalMetadata.applyServerMetadata($0) },
       install: { [weak self] rows in
         guard let self else { throw CancellationError() }
-        let installed = try AppShellRestorer.installAuthoritativeLayout(
-          rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
-          defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed,
-          savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
-          savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
-        didChangePanes(removed: installed.removedPanes, inserted: installed.insertedPanes)
-        layoutChanges.fire()
-        terminalBootstrap.managedSSHRuntime?.rowsChanged()
+        try installRows(rows)
       }, reload: reload)
+  }
+
+  func installRows(_ rows: SessionRowSnapshot) throws {
+    let installed = try AppShellRestorer.installAuthoritativeLayout(
+      rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
+      defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed,
+      savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
+      savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
+    didChangePanes(removed: installed.removedPanes, inserted: installed.insertedPanes)
+    layoutChanges.fire()
+    terminalBootstrap.managedSSHRuntime?.rowsChanged()
   }
 
   /// Nil for a connection that cannot open a stream.

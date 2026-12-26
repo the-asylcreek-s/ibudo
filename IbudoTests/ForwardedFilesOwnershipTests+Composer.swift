@@ -129,8 +129,11 @@ extension ForwardedFilesOwnershipTests {
     viewer.remoteServers.apply(
       try makeListing(owner, id: row.id, socketPath: "/fixture/reconnected.sock"),
       identity: .init(serverID: "viewer", epoch: "viewer-run"))
-    try await waitForFiles { viewer.remoteServers.activeGraph.map { $0 !== graph } == true }
+    try await waitForFiles {
+      viewer.remoteServers.connectedGraph(for: owner.identity.serverID) != nil
+    }
     let reconnected = try XCTUnwrap(viewer.remoteServers.activeGraph)
+    XCTAssertTrue(reconnected === graph)
     XCTAssertEqual(composerDraft(reconnected.workspaceStore).bodyText, "next draft")
     XCTAssertTrue(reconnected.composerCommentObserver?.isRemoving(from: tabID) == true)
     try await owner.waitForComposer { $0.composerRemovals.count == 2 }

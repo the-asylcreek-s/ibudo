@@ -292,7 +292,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
 
     servers.apply(try listing(online: false), identity: viewerIdentity)
     let rejected = servers.dispatchSwitcherAction(
-      .delete(target, graphID: graph.id), confirmation: .none)
+      .delete(target, graphID: graph.connectionID), confirmation: .none)
     guard case .unavailable = rejected else { return XCTFail("Offline close returned \(rejected)") }
     XCTAssertTrue(graph.workspaceStore.workspaces.contains { $0.id == workspaceID })
     let closes = await owner.closed

@@ -654,6 +654,15 @@ final class LocalServerTerminalSession {
     }
   }
 
+  /// Skips what is left of the backoff.
+  func reconnectNow() {
+    guard retryTask != nil else { return }
+    retryTask?.cancel()
+    retryTask = nil
+    retryCount = 0
+    connectWhenReady()
+  }
+
   private func disconnect() {
     generation += 1
     startupToken = nil

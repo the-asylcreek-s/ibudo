@@ -96,7 +96,8 @@ extension TerminalRuntimeRegistry {
     isDisplayed: @escaping @MainActor () -> Bool,
     isCurrent: @escaping @MainActor @Sendable (PaneContentID) -> Bool,
     endsSilently: @escaping @MainActor (PaneContentID) -> Bool,
-    onHiddenFailure: @escaping @MainActor (String) -> Void
+    onHiddenFailure: @escaping @MainActor (String) -> Void,
+    connection: @escaping @MainActor @Sendable () -> UUID? = { nil }
   ) {
     guard let adapter = adapter as? GhosttyTerminalRuntimeAdapter else { return }
     let servesShells = HostFileUpload.pasteMethods.isSubset(of: methods)
@@ -125,10 +126,13 @@ extension TerminalRuntimeRegistry {
       let route = ForwardedPaste(
         upload: HostFileUpload(client: client, identity: identity, terminalID: pane.rawValue),
         coordinator: imagePasteCoordinator)
+      let startedOn = connection()
       return route.enqueue(
         from: board, pane: pane, attachment: attachment,
         isCurrent: { [weak adapter] in
-          isCurrent(pane) && adapter?.forwardedUploadAttachment(pane, requireInput: true) == attachment
+          // A paste never crosses a reconnect, although the shell it started in can.
+          connection() == startedOn && isCurrent(pane)
+            && adapter?.forwardedUploadAttachment(pane, requireInput: true) == attachment
         },
         deliver: { [weak adapter] text in
           guard let handle = adapter?.handles[pane], handle.state == .running else { return false }

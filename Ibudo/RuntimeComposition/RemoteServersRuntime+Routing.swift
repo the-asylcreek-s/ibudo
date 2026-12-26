@@ -72,24 +72,32 @@ extension RemoteServersRuntime {
         availability: { .unavailable(offline) })
     case .forwarded(let captured): graph = captured
     }
+    let connection = graph.connectionID
     return ActionDispatcher.Route(
       dispatch: { confirmation in
         MainActor.assumeIsolated {
-          guard self.canRoute(request.id, on: graph) else { return .unavailable(offline) }
+          guard self.canRoute(request.id, on: graph, since: connection) else {
+            return .unavailable(offline)
+          }
           return graph.dispatch(request, context: context, confirmation: confirmation)
         }
       },
       dispatchAsync: { confirmation in
-        guard self.canRoute(request.id, on: graph) else { return .unavailable(offline) }
+        guard self.canRoute(request.id, on: graph, since: connection) else {
+          return .unavailable(offline)
+        }
         let result = try await graph.dispatchAsync(
           request, context: context, confirmation: confirmation)
         // A finished action keeps its own result even if the link dropped since.
         guard case .requiresConfirmation = result else { return result }
-        return self.canRoute(request.id, on: graph) ? result : .unavailable(offline)
+        return self.canRoute(request.id, on: graph, since: connection)
+          ? result : .unavailable(offline)
       },
       availability: {
         MainActor.assumeIsolated {
-          guard self.canRoute(request.id, on: graph) else { return .unavailable(offline) }
+          guard self.canRoute(request.id, on: graph, since: connection) else {
+            return .unavailable(offline)
+          }
           guard graph.actionRegistry.contains(id: request.id) else {
             return .unavailable(ForwardedWorkspaceGraph.unsupportedAction)
           }
@@ -99,8 +107,10 @@ extension RemoteServersRuntime {
       })
   }
 
-  private func canRoute(_ id: ActionID, on graph: ForwardedWorkspaceGraph) -> Bool {
-    isCurrent(graph)
+  private func canRoute(
+    _ id: ActionID, on graph: ForwardedWorkspaceGraph, since connection: UUID
+  ) -> Bool {
+    (isCurrent(graph) && graph.connectionID == connection)
       || (self.graph(for: graph.serverID) === graph && graph.allowsOfflineNavigation(id))
   }
 }

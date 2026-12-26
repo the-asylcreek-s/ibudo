@@ -104,6 +104,12 @@ final class ForwardedGitRuntime {
     coordinator.pause()
   }
 
+  /// The server is gone. `pause()` alone lets queued writes finish, and these would reach it again.
+  func disconnect() {
+    pause()
+    Task { await assembly.operationQueue.cancelAll() }
+  }
+
   func resume() {
     guard paused else { return }
     paused = false

@@ -1,0 +1,291 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+import IbudoStorage
+import IbudoTerminalRuntime
+import XCTest
+
+@testable import IbudoAppShell
+
+extension RemoteServersRuntimeTests {
+  func testOfflineRotationKeepsTheGraphAndItsTerminals() async throws {
+    let remoteID = "mini-installation"
+    let old = ServerIdentity(serverID: remoteID, epoch: "old")
+    let new = ServerIdentity(serverID: remoteID, epoch: "new")
+    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
+    let first = SessionPersistenceTransport(replies: [.layout("first", rows)], identity: old)
+    let next = SessionPersistenceTransport(
+      replies: [
+        .unavailable("storage_bootstrap_required"), .layout("after-rotation", rows), .conflict,
+        .layout("after-conflict", rows),
+      ], identity: old)
+    let restarted = SessionPersistenceTransport(
+      replies: [.layout("restarted", rows)], identity: new)
+    let viewer = SessionPersistenceTransport(replies: [])
+    var reads = 0
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      reads += 1
+      let owner = epoch == new.epoch ? restarted : reads == 1 ? first : next
+      return try await Self.load(owner, epoch: epoch)
+    }
+    var adapters: [RecordingClosePolicyTerminalRuntimeAdapter] = []
+    var terminations: [PaneContentID] = []
+    configure(runtime) { connection in
+      guard case .forwarded = connection else {
+        XCTFail("A remote graph must use a forwarded connection")
+        return RecordingClosePolicyTerminalRuntimeAdapter()
+      }
+      let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+      adapter.onTerminate = { terminations.append($0) }
+      adapters.append(adapter)
+      return adapter
+    }
+    let savedID = UUID()
+    runtime.apply(try listing(savedID, owner: old), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let previous = try XCTUnwrap(runtime.graph(for: remoteID))
+    let selected = ServerResourceReference(serverID: remoteID, resourceID: "base")
+    assertSuccess(runtime.dispatchSwitcherAction(.select(selected), confirmation: .none))
+    XCTAssertTrue(runtime.activeGraph === previous)
+    let surface = try XCTUnwrap(previous.selectedSurface())
+    XCTAssertEqual(adapters[0].prepareRequests.first?.remoteCWD, "/repo")
+    XCTAssertTrue(adapters[0].prepareRequests.allSatisfy { $0.environment.isEmpty })
+
+    runtime.apply(try listing(savedID, owner: old, connected: false), identity: viewer.identity)
+    XCTAssertTrue(runtime.activeGraph === previous)
+    XCTAssertEqual(runtime.workspaceSections.first?.status, .offline)
+    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
+    XCTAssertEqual(
+      previous.dispatch(ActionRequest(id: "workspace.create")),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertEqual(
+      previous.dispatch(
+        ActionRequest(
+          id: "pane.split_right",
+          payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a")])),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertEqual(previous.workspaceStore.selectedTabStore.selectedTab?.paneContents.count, 2)
+    assertSuccess(
+      previous.dispatch(
+        ActionRequest(
+          id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-b")])))
+    let oldCalls = await first.submissions.map(\.method)
+    XCTAssertEqual(oldCalls, ["read"])
+
+    runtime.apply(
+      try listing(savedID, owner: old, socket: "/fixture/rotated.sock"), identity: viewer.identity)
+    let blocked = WorkspaceSwitcherSection.Status.unavailable(
+      reason: "Open ibùdó on Mini to prepare its workspace storage.")
+    try await waitUntil { runtime.workspaceSections.first?.status == blocked }
+    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
+    try await runtime.retry(serverID: remoteID)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    XCTAssertTrue(runtime.graph(for: remoteID) === previous)
+    XCTAssertTrue(runtime.activeGraph === previous)
+    XCTAssertEqual(previous.tabStripModel.selectedTabID, "tab-b")
+    XCTAssertEqual(adapters.count, 1)
+    XCTAssertTrue(adapters[0].destroyedPaneContentIDs.isEmpty)
+    XCTAssertTrue(adapters[0].closeRequests.isEmpty)
+    XCTAssertNil(runtime.graph(for: viewer.identity.serverID))
+    _ = previous.dispatch(
+      ActionRequest(id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-a")]))
+    XCTAssertTrue(previous.selectedSurface() === surface)
+
+    let newCalls = await next.submissions
+    XCTAssertEqual(newCalls.map(\.method), ["read", "read"])
+
+    runtime.apply(try listing(savedID, owner: new), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let rebuilt = try XCTUnwrap(runtime.graph(for: remoteID))
+    XCTAssertFalse(rebuilt === previous)
+    XCTAssertTrue(previous.retired)
+    XCTAssertEqual(Set(adapters[0].destroyedPaneContentIDs), ["pane-a", "pane-b", "pane-c"])
+
+    runtime.apply(try listing(nil, owner: old), identity: viewer.identity)
+    XCTAssertNil(runtime.graph(for: remoteID))
+    XCTAssertNil(runtime.activeServerID)
+    XCTAssertNil(runtime.activeGraph)
+    XCTAssertTrue(terminations.isEmpty)
+    XCTAssertTrue(runtime.workspaceSections.isEmpty)
+    XCTAssertEqual(Set(adapters[1].destroyedPaneContentIDs), ["pane-a", "pane-b", "pane-c"])
+    let localCalls = await viewer.submissions
+    XCTAssertTrue(localCalls.isEmpty)
+  }
+
+  func testAReconnectInstallsRowsThatChangedMeanwhile() async throws {
+    let owner = ServerIdentity(serverID: "mini-installation", epoch: "old")
+    let rows = try twoWorkspaceRows()
+    var changed = rows
+    changed.workspaces[1] = try SessionRestoreFixture.workspaceRow(
+      id: "project", position: 2, name: "Renamed", selectedTabID: "tab-b")
+    let transport = SessionPersistenceTransport(
+      replies: [
+        .layout("first", .init(rows: rows)), .layout("second", .init(rows: changed)),
+      ], identity: owner)
+    let viewer = SessionPersistenceTransport(replies: [])
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      try await Self.load(transport, epoch: epoch)
+    }
+    configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    let savedID = UUID()
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let graph = try XCTUnwrap(runtime.graph(for: owner.serverID))
+
+    runtime.apply(try listing(savedID, owner: owner, connected: false), identity: viewer.identity)
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+
+    XCTAssertTrue(runtime.graph(for: owner.serverID) === graph)
+    XCTAssertEqual(
+      runtime.workspaceSections.first?.workspaces.map(\.name), ["base", "Renamed"])
+    XCTAssertTrue(graph.servicesAvailable)
+  }
+
+  func testAnotherServerOnTheSameRowStartsWithNothingKept() async throws {
+    let mini = ServerIdentity(serverID: "mini-installation", epoch: "old")
+    let studio = ServerIdentity(serverID: "studio-installation", epoch: "old")
+    let rows = ServerSessionSnapshot(rows: try twoWorkspaceRows())
+    let miniOwner = SessionPersistenceTransport(replies: [.layout("first", rows)], identity: mini)
+    let studioOwner = SessionPersistenceTransport(
+      replies: [.layout("first", rows)], identity: studio)
+    let viewer = SessionPersistenceTransport(replies: [])
+    var reads = 0
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      reads += 1
+      return try await Self.load(reads == 1 ? miniOwner : studioOwner, epoch: epoch)
+    }
+    configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    let savedID = UUID()
+    runtime.apply(try listing(savedID, owner: mini), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let previous = try XCTUnwrap(runtime.graph(for: mini.serverID))
+
+    runtime.apply(try listing(savedID, owner: studio), identity: viewer.identity)
+    try await waitUntil { runtime.graph(for: studio.serverID) != nil }
+    let graph = try XCTUnwrap(runtime.graph(for: studio.serverID))
+
+    XCTAssertTrue(previous.retired)
+    XCTAssertFalse(graph.imagePreviews === previous.imagePreviews)
+    XCTAssertFalse(graph.gitPanelMemory === previous.gitPanelMemory)
+    XCTAssertFalse(graph.fileTreePanelMemory === previous.fileTreePanelMemory)
+  }
+
+  func testNothingAskedBeforeADropActsAfterIt() async throws {
+    let owner = ServerIdentity(serverID: "mini-installation", epoch: "old")
+    let rows = ServerSessionSnapshot(rows: try twoWorkspaceRows())
+    let transport = SessionPersistenceTransport(
+      replies: [.layout("first", rows), .layout("first", rows)], identity: owner)
+    let viewer = SessionPersistenceTransport(replies: [])
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      try await Self.load(transport, epoch: epoch)
+    }
+    configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    let savedID = UUID()
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let project = ServerResourceReference(serverID: owner.serverID, resourceID: "project")
+    assertSuccess(runtime.dispatchSwitcherAction(.select(project), confirmation: .none))
+    let graph = try XCTUnwrap(runtime.activeGraph)
+    let delete = ActionRequest(
+      id: "workspace.delete", payload: ["workspace_id": .string("project")])
+    let asking = graph.standInPaneCreateServer()
+    asking.confirmedDeletes = ["project"]
+    let asked = try await graph.dispatchAsync(delete)
+    guard case .requiresConfirmation(let prompt) = asked else {
+      return XCTFail("Expected a confirmation, got \(asked)")
+    }
+    let route = try XCTUnwrap(
+      runtime.actionRoute(ActionRequest(id: "workspace.create"), context: graph.actionContext()))
+    let shown = runtime.switcherModel(local: .placeholder).selectedItem?.graphID
+    let picked = try XCTUnwrap(
+      runtime.copyPickerServers(origin: .init(owner: .server(owner.serverID), pane: nil)).first)
+    XCTAssertTrue(picked.isCurrent())
+
+    runtime.apply(try listing(savedID, owner: owner, connected: false), identity: viewer.identity)
+    runtime.apply(try listing(savedID, owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    XCTAssertTrue(runtime.graph(for: owner.serverID) === graph)
+
+    let server = graph.standInPaneCreateServer()
+    server.confirmedDeletes = ["project"]
+    let offline = ActionDispatchResult.unavailable(ForwardedWorkspaceGraph.offlineAction)
+    XCTAssertFalse(picked.isCurrent())
+    XCTAssertEqual(route.dispatch(.none), offline)
+    XCTAssertEqual(
+      runtime.dispatchSwitcherAction(
+        .rename(project, name: "Late", graphID: shown), confirmation: .none), offline)
+    let confirmed = try await graph.dispatchAsync(delete, confirmation: .confirmed(prompt.id))
+    XCTAssertEqual(confirmed, offline)
+    XCTAssertTrue(server.deletedWorkspaces.isEmpty)
+
+    // Asked again on the new connection, the same prompt works.
+    guard case .requiresConfirmation(let again) = try await graph.dispatchAsync(delete) else {
+      return XCTFail("Expected the delete to ask again")
+    }
+    assertSuccess(try await graph.dispatchAsync(delete, confirmation: .confirmed(again.id)))
+    XCTAssertEqual(server.deletedWorkspaces, ["project"])
+  }
+}
+
+@MainActor
+final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
+  func testAReconnectKeepsGitAndReadsItAgain() async throws {
+    let fixture = try await makeLocalGitFixture()
+    let graph = try await connectedRemote(fixture)
+    let git = try XCTUnwrap(graph.git)
+
+    try fixture.applyListing(connected: false)
+    XCTAssertEqual(ownerFiles(graph), ["owner.txt"])
+    await fixture.remote.changeFile(to: "after.txt")
+    try await reconnect(fixture)
+
+    XCTAssertTrue(fixture.servers.activeGraph === graph)
+    XCTAssertTrue(graph.git === git)
+    try await waitUntil { self.ownerFiles(graph) == ["after.txt"] }
+  }
+
+  func testAGitWriteCaughtByADropDoesNotRunAfterIt() async throws {
+    let fixture = try await makeLocalGitFixture()
+    let graph = try await connectedRemote(fixture)
+    await fixture.remote.pauseNextStage()
+    addTeardownBlock { await fixture.remote.resumeStage() }
+    assertSuccess(graph.dispatch(ActionRequest(id: "git.stage_all")))
+    try await fixture.remote.waitForPausedStage()
+    assertSuccess(
+      graph.dispatch(
+        ActionRequest(id: "git.stage_file", payload: ["path": .string("owner.txt")])))
+
+    try fixture.applyListing(connected: false)
+    try await reconnect(fixture)
+    await fixture.remote.resumeStage()
+    try await forceBackgroundRefresh(on: fixture.remote)
+
+    let stages = await fixture.remote.stagedPaths
+    XCTAssertEqual(stages, ["--all"])
+    // Nothing is left spinning: the same write is offered and runs again.
+    try await waitUntil { graph.actionContext().repo?.hasUnstagedChanges == true }
+    assertSuccess(graph.dispatch(ActionRequest(id: "git.stage_all")))
+    try await waitUntil { await fixture.remote.stagedPaths == ["--all", "--all"] }
+  }
+
+  private func connectedRemote(_ fixture: LocalGitFixture) async throws -> ForwardedWorkspaceGraph {
+    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
+    await fixture.remote.session?.shareLayout(rows, revision: "remote")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitUntil { self.ownerFiles(graph) == ["owner.txt"] }
+    return graph
+  }
+
+  private func reconnect(_ fixture: LocalGitFixture) async throws {
+    try fixture.applyListing()
+    try await waitUntil { fixture.servers.workspaceSections.first?.status == .connected }
+  }
+
+  private func ownerFiles(_ graph: ForwardedWorkspaceGraph) -> [String]? {
+    graph.git?.store.model(for: "tab-a")?.state.resolvedContext?.snapshot?.workingTree.changedFiles
+      .map(\.path)
+  }
+}

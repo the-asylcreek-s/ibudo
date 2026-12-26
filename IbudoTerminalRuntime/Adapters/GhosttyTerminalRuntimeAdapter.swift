@@ -308,6 +308,10 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     return session.transferIdentity
   }
 
+  func reconnectForwardedTerminals() {
+    for handle in handles.values { handle.localServerSession?.reconnectNow() }
+  }
+
   public func forwardedTerminalStatus(for paneContentID: PaneContentID) -> ForwardedTerminalStatus?
   {
     handles[paneContentID]?.localServerSession?.forwardedStatus

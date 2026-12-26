@@ -229,10 +229,22 @@ final class ServerSessionPersistence {
     streamSyncedInstallCount = layoutInstallCount
   }
 
-  /// Stops observation and marks the forwarded graph suspended; a fresh read creates a new instance.
+  /// Stops observation and marks the forwarded graph suspended.
   func suspendForwardedObservation() {
     guard case .forwarded = owner, !suspended else { return }
     suspend()
+  }
+
+  /// The same server run is reachable again. What changed meanwhile goes in before edits do.
+  func resumeForwardedObservation(
+    _ read: ServerSessionService.ReadResult, coordinator: SessionPersistenceCoordinator,
+    install: (SessionRowSnapshot) throws -> Void
+  ) throws {
+    guard case .forwarded = owner, suspended, !finishing else { return }
+    if read.sessionRevision != revision {
+      try installLayout(read) { try coordinator.installSessionLayout($0, perform: install) }
+    }
+    suspended = false
   }
 
   func fail(_ error: Error) {
