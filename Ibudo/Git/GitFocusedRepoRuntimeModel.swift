@@ -154,6 +154,17 @@ final class GitFocusedRepoRuntimeModel {
     traceState(.unavailable(.remoteGitUnavailable), target: nil, requestID: nil, repoRoot: nil)
   }
 
+  /// An SSH session can end before the pane stops reporting its folder.
+  private func keepsShownRepository(
+    after result: GitRepositoryResolution, for target: GitFocusedRepoTarget
+  ) -> Bool {
+    guard result.error?.focusedRepoUnavailableReason == .remoteGitUnavailable,
+      let shown = state.resolvedContext
+    else { return false }
+    return shown.sourcePaneContentID == target.sourcePaneContentID
+      && shown.repositoryID.endpoint == target.endpoint && shown.localCWD == target.localCWD
+  }
+
   private static let executionUnavailableError = GitContractError(
     code: .remoteGitUnavailable, diagnosticCode: "git_execution_unavailable",
     retrySuitability: .retryable, message: "Repository execution is unavailable.")
@@ -367,7 +378,6 @@ final class GitFocusedRepoRuntimeModel {
     activeRefreshSlices = []
     activeRefreshSliceCounts = [:]
     stashOperationState.reset()
-    resetNativePresentation()
     let requestID = GitRequestID(UUID().uuidString)
     currentRequestID = requestID
     isRetargeting = retainedExecution == nil && state.resolvedContext != nil
@@ -435,6 +445,10 @@ final class GitFocusedRepoRuntimeModel {
       }
     guard currentRequestID == requestID else { return false }
     if let bundle = execution?.bundle, executionRuntime?.isCurrent(bundle) == false { return false }
+    if keepsShownRepository(after: result, for: target) {
+      holdDisconnected()
+      return false
+    }
     if repositoryID != nil, let resolvedRepositoryID = result.repositoryID {
       memory.selectedTabs[resolvedRepositoryID] = selectedPanelTab
     }
@@ -634,16 +648,9 @@ final class GitFocusedRepoRuntimeModel {
         result.error?.focusedRepoUnavailableReason
         ?? result.availability.reason?.focusedRepoUnavailableReason
         ?? .repoUnavailable
-      // An SSH session can end before the pane stops reporting its folder.
-      if reason == .remoteGitUnavailable, let shown = state.resolvedContext,
-        shown.sourcePaneContentID == target.sourcePaneContentID,
-        shown.repositoryID.endpoint == target.endpoint, shown.localCWD == target.localCWD
-      {
-        holdDisconnected()
-        return false
-      }
       currentRequestID = nil
       isRetargeting = false
+      resetNativePresentation()
       state = .unavailable(
         GitFocusedRepoUnavailableState(
           reason: reason,
@@ -690,6 +697,8 @@ final class GitFocusedRepoRuntimeModel {
     )
     state = .resolved(context)
     lastInlineFailure = uncertainFailuresByRepository[repositoryID]
+    // The commit and stash rows act on the context they were made for.
+    resetNativePresentation()
     reconcileNativePresentation(with: context.snapshot)
     traceState(.resolved, target: target, requestID: requestID, repoRoot: context.repoRoot)
     traceAction(

@@ -422,11 +422,28 @@ final class GitFocusedSourceTests: XCTestCase {
     let host = SSHHost(record: hostedRecord(), others: [])
     let (store, model) = try await shown(host, transport: transport)
     let content = try XCTUnwrap(model.state.resolvedContext)
+    let commit = GitHistoryEntry(
+      objectID: try GitObjectID(String(repeating: "a", count: 40)), authorName: "Author",
+      subject: "Latest")
+    model.reconcileNativePresentation(
+      with: GitRepositorySnapshot(
+        repositoryID: content.repositoryID, displayName: "me", recentHistory: [commit],
+        availability: GitRepositoryAvailability(state: .available)))
+    let candidates = model.repositoryCandidates
 
     await transport.fail(with: .staleContext)
     model.invalidateBranchActionContextEpoch()
-    _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    await transport.suspendRequests()
+    let reconcile = Task { @MainActor in
+      await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    }
+    await transport.waitUntilSuspended()
+    XCTAssertEqual(model.nativeHistoryTargets.map(\.entry), [commit], "While it resolves")
+    await transport.release()
+    _ = await reconcile.value
     XCTAssertEqual(model.state.resolvedContext?.repoRoot, content.repoRoot, "\(model.state)")
+    XCTAssertEqual(model.nativeHistoryTargets.map(\.entry), [commit], "After it failed")
+    XCTAssertEqual(model.repositoryCandidates, candidates)
     XCTAssertTrue(model.isRetargeting)
 
     drop(host)
