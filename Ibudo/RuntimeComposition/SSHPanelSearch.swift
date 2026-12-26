@@ -31,16 +31,13 @@ final class SSHPanelSearch {
 
   func update(_ query: FileSearchQuery, identity: FileTreePanelSearchIdentity) {
     guard !query.normalizedText.isEmpty else { return end() }
-    // A panel that reappears sends its query again; the results shown stay.
+    // The view sends its query again when it reappears or the folder reopens; the results stay.
     if current?.identity == identity, current?.query == query, !hasFailed { return ask() }
     // A session never retries a failed index.
     if current == nil || hasFailed { sessionID -= 1 }
     let held = current?.identity == identity && !hasFailed ? current?.status : nil
-    // The view sends its query again when the folder gets a new identity.
-    let again = current.flatMap { $0.identity == identity && $0.query == query ? $0 : nil }
     current = FileTreePanelSearchSnapshot(
-      identity: identity, status: held ?? .queued, query: query, results: again?.results ?? [],
-      hasAcceptedQueryPresentation: again?.hasAcceptedQueryPresentation ?? false, isSearching: true)
+      identity: identity, status: held ?? .queued, query: query, results: [], isSearching: true)
     ask()
   }
 
