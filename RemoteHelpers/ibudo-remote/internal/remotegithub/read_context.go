@@ -2,6 +2,7 @@ package remotegithub
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"time"
 
@@ -44,7 +45,8 @@ func readKey(request ReadRequest) string { return request.Root + "\x00" + reques
 // readContext returns the shared context for the request's checkout, loading it once even
 // for concurrent reads. Failures are never cached. Entries live for readContextTTL, which
 // bounds how long an environment or remote change goes unseen; reads that fail because of
-// such a change evict the entry at once (see evictStale).
+// such a change evict the entry at once (see evictStale), and asking for the repository
+// updates its remotes (see currentContext).
 func (s *Service) readContext(ctx context.Context, request ReadRequest) (*readContext, string) {
 	key := readKey(request)
 	c := s.reads
@@ -74,6 +76,32 @@ func (s *Service) readContext(ctx context.Context, request ReadRequest) (*readCo
 			return entry, ""
 		}
 	}
+}
+
+// currentContext returns the shared context with the remotes as they are now, for the read
+// that asks which repository the checkout belongs to. The login and connection stay shared.
+func (s *Service) currentContext(ctx context.Context, request ReadRequest) (*readContext, string) {
+	held, code := s.readContext(ctx, request)
+	if code != "" {
+		return nil, code
+	}
+	remotes, base, code := s.readRepositories(ctx, held.w)
+	if code != "" {
+		s.evictStale(request, held, code)
+		return nil, code
+	}
+	if base == held.base && maps.Equal(remotes, held.remotes) {
+		return held, ""
+	}
+	// Other reads may still be using held, so it is replaced and not changed.
+	current := &readContext{w: held.w, remotes: remotes, base: base, expires: held.expires, ready: held.ready}
+	key, c := readKey(request), s.reads
+	c.mu.Lock()
+	if c.entries[key] == held {
+		c.entries[key] = current
+	}
+	c.mu.Unlock()
+	return current, ""
 }
 
 func (e *readContext) isReady() bool {

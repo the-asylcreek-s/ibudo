@@ -142,7 +142,11 @@ func (s *Service) Read(ctx context.Context, method string, request ReadRequest) 
 	if !s.git.ValidateCheckoutBinding(ctx, request.Repository, request.Root) {
 		return ReadResult{}, readFailure(ctx, "invalid_repository")
 	}
-	shared, code := s.readContext(ctx, request)
+	load := s.readContext
+	if method == "github.pr.repository" {
+		load = s.currentContext
+	}
+	shared, code := load(ctx, request)
 	if code != "" {
 		return ReadResult{}, readFailure(ctx, code)
 	}
