@@ -52,6 +52,9 @@ public final class UploadPickerModel {
     list:
       @escaping @MainActor (UploadPickerSide, UploadPickerEndpoint, String) async throws ->
       UploadPickerListing,
+    create: @escaping @MainActor (UploadPickerEndpoint, String) async throws -> Void = { _, _ in
+      throw SSHFileUploadError.destinationUnavailable
+    },
     resetSources: @escaping @MainActor () async -> Void = {},
     prepare:
       @escaping @MainActor (UploadPickerEndpoint, UploadPickerEndpoint, String, [UploadPickerEntry])
@@ -67,7 +70,8 @@ public final class UploadPickerModel {
     source = UploadPickerBrowser(
       home: { try await home(.source, $0) }, list: { try await list(.source, $0, $1) })
     target = UploadPickerBrowser(
-      home: { try await home(.destination, $0) }, list: { try await list(.destination, $0, $1) })
+      home: { try await home(.destination, $0) }, list: { try await list(.destination, $0, $1) },
+      create: create)
     self.resetSources = resetSources
     self.prepare = prepare
     self.transfer = transfer
@@ -82,6 +86,7 @@ public final class UploadPickerModel {
     !running && !resetting && results.isEmpty && !selected.isEmpty && pairDisabledReason == nil
       && source.error == nil && target.error == nil && !target.folder.isEmpty
       && target.children[target.folder] != nil && target.errors[target.folder] == nil
+      && target.newFolder == nil
   }
   public var retryable: [UploadPickerResult] {
     // A retry reuses the batch's pinned session and destination, which a stale result shows is gone.

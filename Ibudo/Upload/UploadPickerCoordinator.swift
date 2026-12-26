@@ -166,6 +166,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
           progress: { showProgress(side, $0) })
       },
       list: { try await transport.list($0, endpoint: $1, path: $2) },
+      create: { try await transport.createFolder(endpoint: $0, path: $1) },
       resetSources: { await transport.reset() },
       prepare: { await transport.prepare(source: $0, destination: $1, path: $2, entries: $3) },
       transfer: { entry, _, _, policy, progress, finalizing in

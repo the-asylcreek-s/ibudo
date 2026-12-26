@@ -49,7 +49,8 @@ public struct UploadPickerView: View {
             .disabled(model.cancelling)
         } else if model.results.isEmpty {
           Button(action: model.close) { Text("Cancel").font(IbudoTheme.swiftUIFont(size: 12)) }
-            .keyboardShortcut(.cancelAction)
+            // A cancel shortcut takes Escape before the folder name field does.
+            .keyboardShortcut(model.target.newFolder == nil ? .cancelAction : nil)
           Button(action: model.upload) { Text("Copy").font(IbudoTheme.swiftUIFont(size: 12)) }
             .disabled(!model.canUpload).keyboardShortcut(.defaultAction)
         } else {
@@ -117,18 +118,27 @@ public struct UploadPickerView: View {
     return VStack(alignment: .leading, spacing: 8) {
       browserControls(model.target, isSource: false)
       filterButtons($target.filters)
-      ScrollView {
-        VStack(alignment: .leading, spacing: 1) {
-          if let error = model.target.error {
-            Text(error).foregroundStyle(IbudoTheme.warning)
-            if !model.target.isLoadingHome {
-              Button { model.chooseDestination(model.target.endpoint) } label: {
-                Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 1) {
+            if let error = model.target.error {
+              Text(error).foregroundStyle(IbudoTheme.warning)
+              if !model.target.isLoadingHome {
+                Button { model.chooseDestination(model.target.endpoint) } label: {
+                  Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
+                }
               }
+            } else {
+              destinationRows(model.target.root, depth: 0)
             }
-          } else {
-            destinationRows(model.target.root, depth: 0)
           }
+        }
+        .onChange(of: model.target.newFolder?.id) { _, id in
+          if let id { proxy.scrollTo(id) }
+        }
+        // The message is added below the row, which may already sit at the bottom edge.
+        .onChange(of: model.target.newFolder?.error) { _, error in
+          if error != nil, let id = model.target.newFolder?.id { proxy.scrollTo(id) }
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(IbudoTheme.foreground.opacity(0.025))
@@ -189,6 +199,7 @@ public struct UploadPickerView: View {
           Image(systemName: "arrow.up")
         }
         .help("Parent folder")
+        if !isSource { UploadPickerNewFolderButton(model: model) }
         TextField(isSource ? "Source folder" : "Destination folder", text: $browser.root)
           .onSubmit { browser.navigate(browser.root) }
       }.disabled(browser.error != nil)
@@ -285,6 +296,11 @@ public struct UploadPickerView: View {
   private func destinationRows(_ path: String, depth: Int) -> AnyView {
     AnyView(
       VStack(alignment: .leading, spacing: 1) {
+        // Outside the listing states, so a failed reload cannot remove the field being typed in.
+        if let folder = model.target.newFolder, folder.parent == path {
+          UploadPickerNewFolderRow(browser: model.target, folder: folder, depth: depth)
+            .id(folder.id)
+        }
         if let error = model.target.errors[path] {
           Text(error).foregroundStyle(IbudoTheme.warning)
           Button { model.target.navigate(path) } label: {
@@ -396,6 +412,56 @@ public struct UploadPickerView: View {
   }
   private func size(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+  }
+}
+
+private struct UploadPickerNewFolderButton: View {
+  let model: UploadPickerModel
+
+  var body: some View {
+    let reason = model.endpoints[model.target.endpoint]?.foldersDisabledReason
+    Button {
+      ChromeMotion.animate { model.target.beginFolder() }
+    } label: {
+      Image(systemName: "folder.badge.plus")
+    }
+    .accessibilityLabel("New folder")
+    .keyboardShortcut("n", modifiers: [.command, .shift])
+    .disabled(reason != nil || !model.target.canBeginFolder)
+    .help(reason ?? "New folder (⇧⌘N)")
+  }
+}
+
+private struct UploadPickerNewFolderRow: View {
+  let browser: UploadPickerBrowser
+  let folder: UploadPickerNewFolder
+  let depth: Int
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 1) {
+      HStack(spacing: 6) {
+        Color.clear.frame(width: 14, height: 1)
+        Image(systemName: "folder")
+        TextField(
+          "Folder name",
+          text: Binding(get: { folder.name }, set: { browser.newFolder?.name = $0 })
+        )
+        .focused($focused)
+        .onSubmit { browser.createFolder() }
+        .onExitCommand { browser.cancelFolder() }
+        .disabled(folder.creating)
+      }.frame(height: 26)
+      if let error = folder.error {
+        Text(error).foregroundStyle(IbudoTheme.warning).padding(.leading, 20)
+      }
+    }
+    .padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6)
+    .onAppear { focused = true }
+    // Disabling the field while the request runs takes its focus away.
+    .onChange(of: folder.creating) { _, creating in
+      if !creating { focused = true }
+    }
   }
 }
 

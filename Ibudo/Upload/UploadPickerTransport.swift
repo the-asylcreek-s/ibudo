@@ -23,6 +23,9 @@ struct UploadPickerManagedSession {
     from inventory: ManagedSSHCopyInventory, owner: CopyPickerOwner, methods: Set<String>? = nil
   ) async throws -> [Self] {
     let entries = try await inventory.endpoints()
+    guard !entries.isEmpty else { return [] }
+    let foldersDisabledReason = UploadPickerServer.foldersDisabledReason(
+      try await inventory.advertisedMethods())
     let update = "Update ibùdó on this server to copy files through SSH."
     let canRead = methods.map { readMethods.isSubset(of: $0) } ?? true
     let canWrite = methods.map { writeMethods.isSubset(of: $0) } ?? true
@@ -30,7 +33,8 @@ struct UploadPickerManagedSession {
       let option = CopyPickerEndpointOption(
         id: .ssh(owner, entry.paneID), label: entry.label, profileID: entry.profileID,
         disabledReason: canRead ? nil : update,
-        destinationDisabledReason: canWrite ? nil : update)
+        destinationDisabledReason: canWrite ? nil : update,
+        foldersDisabledReason: foldersDisabledReason)
       return Self(option: option, inventory: inventory, entry: entry)
     }
   }
@@ -178,6 +182,20 @@ final class UploadPickerTransport {
       throw SSHFileUploadError.staleSession
     }
     return try entries(from: await registry.listUploadRemoteFolder(path, session: session), at: path)
+  }
+
+  func createFolder(endpoint: UploadPickerEndpoint, path: String) async throws {
+    switch endpoint {
+    case .local:
+      try await files.createFolder(path)
+    case .server:
+      guard let server = servers[endpoint] else { throw SSHFileUploadError.staleSession }
+      try await server.createFolder(path)
+    case .ssh:
+      guard let capture = managedCapture(.destination, endpoint: endpoint)
+      else { throw SSHFileUploadError.staleSession }
+      try await capture.createFolder(path)
+    }
   }
 
   private func managedCapture(
@@ -337,6 +355,9 @@ final class UploadPickerTransport {
 actor UploadPickerLocalFiles {
   private var captured: [String: SSHLocalUploadFile] = [:]
   func reset() { captured = [:] }
+  func createFolder(_ path: String) throws {
+    try SSHLocalCopyFolder.create(URL(fileURLWithPath: path))
+  }
   func capture(_ paths: [String]) throws -> [UploadPickerEntry] {
     let files = try paths.map { path in
       try Task.checkCancellation()

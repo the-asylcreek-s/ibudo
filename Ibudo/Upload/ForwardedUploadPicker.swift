@@ -37,11 +37,16 @@ struct UploadPickerServer {
   private var supportsBrowsing: Bool { Self.browseMethods.isSubset(of: methods) }
   private var supportsReading: Bool { supportsBrowsing && methods.contains("files.read") }
 
+  static func foldersDisabledReason(_ methods: some Sequence<String>) -> String? {
+    methods.contains("files.mkdir") ? nil : "Update ibùdó on this server to create folders."
+  }
+
   var option: CopyPickerEndpointOption {
     CopyPickerEndpointOption(
       id: endpoint, label: label, disabledReason: supportsBrowsing ? nil : Self.updateRequired,
       sourceDisabledReason: supportsReading ? nil : Self.updateRequired,
-      destinationDisabledReason: writer == nil ? Self.updateRequired : nil)
+      destinationDisabledReason: writer == nil ? Self.updateRequired : nil,
+      foldersDisabledReason: Self.foldersDisabledReason(methods))
   }
 
   var writer: Writer? {
@@ -52,6 +57,18 @@ struct UploadPickerServer {
     guard HostFileUpload.methods.isSubset(of: methods), let terminal
     else { return nil }
     return Writer(upload: terminal.upload, isCurrent: terminal.isCurrent)
+  }
+
+  func createFolder(_ path: String) async throws {
+    guard isCurrent() else { throw SSHFileUploadError.staleSession }
+    guard let writer else { throw SSHFileUploadError.destinationUnavailable }
+    do {
+      try await writer.upload.createFolder(path)
+    } catch {
+      guard isCurrent() else { throw SSHFileUploadError.staleSession }
+      throw error
+    }
+    guard isCurrent() else { throw SSHFileUploadError.staleSession }
   }
 
   func capture(_ path: String) async throws -> SSHFileCopyReader {

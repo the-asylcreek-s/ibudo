@@ -113,12 +113,7 @@ struct ManagedSSHCopyInventory {
       try? await service.retryRemoteHelper(resource)
       throw SSHFileUploadError.helperUnavailable
     }
-    let methods: [String]
-    if let ownerMethods {
-      methods = ownerMethods
-    } else {
-      methods = try await service.client.verifiedHandshake().info.methods
-    }
+    let methods = try await advertisedMethods()
     let ownerIsCurrent = isCurrent
     return SSHManagedCopyEndpoint(
       paneID: paneID, label: context.resolvedDisplayLabel, resource: resource, sessionID: sessionID,
@@ -136,6 +131,11 @@ struct ManagedSSHCopyInventory {
         return try await service.transferRequest(
           resource: resource, sessionID: sessionID, method: method, payload: payload, beforeSubmit: beforeSubmit)
       })
+  }
+
+  func advertisedMethods() async throws -> [String] {
+    if let ownerMethods { return ownerMethods }
+    return try await service.client.verifiedHandshake().info.methods
   }
 
   private func currentOwner() async throws -> ServerIdentity {
