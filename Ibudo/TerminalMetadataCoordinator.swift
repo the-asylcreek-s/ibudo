@@ -389,8 +389,7 @@ final class TerminalMetadataCoordinator {
     for task in progressExpiryTasks.values { task.cancel() }
     progressExpiryTasks.removeAll()
     progressDeadlines.removeAll()
-    // A graph that resumes publishes the same progress and notifications again.
-    progressStates.removeAll()
+    // A graph that resumes publishes the same notifications again.
     notifications.removeAll()
     paneStatusStore.release(owner: self)
   }
