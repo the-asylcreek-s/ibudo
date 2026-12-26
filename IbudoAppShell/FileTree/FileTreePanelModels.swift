@@ -468,7 +468,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     return "~" + path.dropFirst(home.count)
   }
 
-  private static func title(_ reason: FileTreeUnavailableReason) -> String {
+  public static func title(_ reason: FileTreeUnavailableReason) -> String {
     switch reason {
     case .noTerminalContext:
       "No terminal context"
@@ -514,7 +514,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     }
   }
 
-  private static func detail(_ reason: FileTreeUnavailableReason) -> String? {
+  public static func detail(_ reason: FileTreeUnavailableReason) -> String? {
     switch reason {
     case .noTerminalContext:
       "Focus a terminal pane to browse files."

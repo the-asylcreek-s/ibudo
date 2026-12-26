@@ -1,6 +1,7 @@
 import Foundation
 import IbudoCommands
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import XCTest
@@ -506,6 +507,109 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertEqual(probe.opened.map(\.path), ["/remote-only/real.txt"])
     openRow("folder", in: store, context: context, probe: probe)
     XCTAssertEqual(model.state.expandedEntryIDs, ["folder"])
+  }
+
+  // MARK: A dropped SSH connection
+
+  @MainActor
+  private final class DroppingHost {
+    var reportsCWD = true
+    var listing = ["a.txt"]
+    var holdsNextRead = false
+    let gate = ListingGate()
+
+    var record: PaneContentRecord {
+      PaneContentRecord(
+        id: "source", displayIndex: 0, kind: .sshTerminal,
+        sshTerminalContext: .init(
+          launchIdentity: .testProfile(address: "example.invalid"),
+          reportedRemoteCWD: reportsCWD
+            ? .init(authority: "example.invalid", path: "/remote-only", trust: .reported) : nil,
+          serverResource: ServerSSHConnectionResource(
+            owner: ServerIdentity(serverID: "server", epoch: "run"),
+            connectionID: UUID().uuidString, generation: UUID().uuidString, terminalID: "ssh-1",
+            profileID: UUID().uuidString, profileRevision: 1),
+          connection: SSHConnectionRowState(state: .connected)),
+        fallbackTitle: "SSH")
+    }
+  }
+
+  func testADroppedSSHTreeStaysListedRefusesAFilterToggleAndRereadsOnReconnect() async throws {
+    let host = DroppingHost()
+    let store = FileTreeRuntimeStore(
+      loader: { _ in fatalError("Local loader") }, traceRecorder: nil)
+    store.configureRemote(
+      loader: { target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { _, rpc in
+          if host.holdsNextRead {
+            host.holdsNextRead = false
+            return await host.gate.read()
+          }
+          if rpc.path != "/remote-only" {
+            return .list([.init(name: "main.swift", kind: .file, size: 1)])
+          }
+          return .list(
+            [.init(name: "Sources", kind: .directory, size: 0)]
+              + host.listing.map { .init(name: $0, kind: .file, size: 1) })
+        }
+      }, launchIdentity: { _ in .testProfile(address: "example.invalid") })
+    store.configurePanes { $0 == "source" ? host.record : nil }
+    let connected = actionContext()
+    await store.reconcileSelectedTab(context: connected, liveTabIDs: ["tab"])
+    let model = try XCTUnwrap(store.model(for: "tab"))
+    model.toggleExpansion("Sources")
+    await model.loadOpenedDirectory(path: "/remote-only/Sources")
+    func rows() -> [String] {
+      FileTreePanelModel(state: model.state).visibleRows.map(\.entry.name)
+    }
+    let listed = ["Sources", "main.swift", "a.txt"]
+    XCTAssertEqual(rows(), listed)
+
+    host.holdsNextRead = true
+    let late = Task { await model.refresh(path: "/remote-only") }
+    while host.gate.continuation == nil { await Task.yield() }
+    host.reportsCWD = false
+    var dropped = connected
+    var resolved = try XCTUnwrap(connected.lastTerminalLikePane?.resolvedTerminalContext)
+    resolved.remoteCWD = nil
+    dropped.selectedPane = .init(
+      id: "source", index: 0, kind: .sshTerminal, title: "SSH", resolvedTerminalContext: resolved)
+    dropped.lastTerminalLikePane = .init(id: "source", resolvedTerminalContext: resolved)
+    await store.reconcileSelectedTab(context: dropped, liveTabIDs: ["tab"])
+
+    XCTAssertEqual(rows(), listed)
+    let warning = makeFileTreePanelPresentation(
+      treeState: model.state, searchSnapshot: nil, searchWorkIdentities: [])
+    XCTAssertEqual(warning.compactFailure?.title, "Remote unavailable")
+    XCTAssertFalse(warning.isRefreshing)
+    let toggled = store.toggleDotfiles(
+      FileTreeActionTarget(actionID: "file_tree.toggle_dotfiles"), context: dropped)
+    guard case .unavailable = toggled else { return XCTFail("\(toggled)") }
+    XCTAssertEqual(rows(), listed)
+    host.gate.continuation?.resume(
+      returning: .list([.init(name: "late.txt", kind: .file, size: 1)]))
+    host.gate.continuation = nil
+    let applied = await late.value
+    XCTAssertFalse(applied)
+    XCTAssertEqual(rows(), listed)
+
+    host.reportsCWD = true
+    host.listing = ["b.txt"]
+    host.holdsNextRead = true
+    let reconnected = actionContext()
+    let reconcile = Task {
+      await store.reconcileSelectedTab(context: reconnected, liveTabIDs: ["tab"])
+    }
+    while host.gate.continuation == nil { await Task.yield() }
+    XCTAssertEqual(rows(), listed)
+    host.gate.continuation?.resume(
+      returning: .list([
+        .init(name: "Sources", kind: .directory, size: 0),
+        .init(name: "b.txt", kind: .file, size: 1),
+      ]))
+    await reconcile.value
+    XCTAssertEqual(rows(), ["Sources", "main.swift", "b.txt"])
+    XCTAssertTrue(model.state.refreshFailures.isEmpty)
   }
 
   private func actionContext(path: String = "/remote-only") -> ActionContextSnapshot {

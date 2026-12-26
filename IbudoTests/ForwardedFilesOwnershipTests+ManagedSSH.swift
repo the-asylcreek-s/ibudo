@@ -301,6 +301,73 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(reads, 2)
   }
 
+  func testAViewersSSHPreviewOutlivesADropAndRereadsOnReconnect() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, previewRoot: "/repo")
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods.union(Self.fileMethods))
+    graph.standInSSHServer(ssh)
+    withExtendedLifetime(viewer) {}
+
+    try await assertPreviewOutlivesADrop(
+      ssh, registry: graph.terminalRuntimeRegistry,
+      preview: { graph.files.previews.model(for: "ssh-preview") })
+  }
+
+  func testTheOwnersSSHPreviewOutlivesADropAndRereadsOnReconnect() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, previewRoot: "/repo")
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let runtime = try await ownerRuntime(owner)
+    runtime.standInSSHServer(ssh)
+    runtime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: runtime.workspaceTabStore)
+    try await waitForFiles {
+      runtime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state
+        == .ready
+    }
+    await runtime.reconcileFilePreviewRuntimes()
+
+    try await assertPreviewOutlivesADrop(
+      ssh, registry: runtime.terminalRuntimeRegistry,
+      preview: { runtime.filePreviewRuntimeStore.model(for: "ssh-preview") })
+  }
+
+  private func assertPreviewOutlivesADrop(
+    _ ssh: OwnerPaneService, registry: TerminalRuntimeRegistry,
+    preview: @escaping @MainActor () -> FilePreviewRuntimeModel?
+  ) async throws {
+    let read = "fs.read:/repo/notes.txt"
+    func shownText() -> String? {
+      // What the pane draws, which stays through a reload.
+      guard let model = preview(), model.presentedResolution != nil,
+        case .text(let text) = model.content
+      else { return nil }
+      return text.text
+    }
+    try await waitForFiles { shownText() == "owner preview" }
+    let generation = registry.managedSSHResource(for: "nested-pane")?.generation
+
+    await ssh.simulateClosedConnection()
+    try await waitForFiles {
+      registry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state != .ready
+    }
+    for _ in 0..<20 {
+      try await Task.sleep(for: .milliseconds(5))
+      XCTAssertEqual(shownText(), "owner preview")
+    }
+    let before = await ssh.fileRequests.filter { $0 == read }.count
+
+    _ = try await ssh.reconnectFromServer(paneID: "nested-pane", expectedGeneration: generation)
+    var reread = before
+    for _ in 0..<200 where reread == before {
+      XCTAssertEqual(shownText(), "owner preview")
+      try await Task.sleep(for: .milliseconds(10))
+      reread = await ssh.fileRequests.filter { $0 == read }.count
+    }
+    XCTAssertGreaterThan(reread, before, "the reconnect did not read the file again")
+    XCTAssertEqual(shownText(), "owner preview")
+  }
+
   func testForwardedFilesRetriesTheOwnersHelperWithoutReconnecting() async throws {
     let (owner, ssh, resource) = try nestedToolOwner(reportsCWD: true)
     let (_, graph) = try await makeRuntime(

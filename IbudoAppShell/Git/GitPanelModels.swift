@@ -266,7 +266,7 @@ struct GitPanelModel: Equatable, Sendable {
         snapshot?.workingTree.hasStagedChanges == true
         && transient.pendingRowOperations.isEmpty
         && !transient.isBulkOperationPending
-    case .refreshFailed(let context, _):
+    case .refreshFailed(let context, let reason):
       let resolved = Self.resolvedContent(
         context: context,
         transient: transient,
@@ -274,8 +274,13 @@ struct GitPanelModel: Equatable, Sendable {
         now: now
       )
       title = resolved.title
-      statusTitle = "Repository metadata unavailable"
-      statusDetail = "Using the last resolved repository context."
+      if reason == .remoteGitUnavailable {
+        statusTitle = Self.unavailableMessage(for: reason).title
+        statusDetail = GitFocusedRepoPanelState.remoteSessionLostDetail
+      } else {
+        statusTitle = "Repository metadata unavailable"
+        statusDetail = "Using the last resolved repository context."
+      }
       rows = resolved.rows
       rootTrustTitle = "Trusted root"
       primaryActionTitle = "Open Diff"

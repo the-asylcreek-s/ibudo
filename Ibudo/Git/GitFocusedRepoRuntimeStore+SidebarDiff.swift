@@ -155,7 +155,7 @@ extension GitFocusedRepoRuntimeStore {
     let isCurrent = model(for: context.workspaceTabID)?.executionBundle
       .map { executionRuntime?.isCurrent($0) != false }
     if context.repositoryID.endpoint != .local, isCurrent != true {
-      return "Can't reach this repository's Git session. Reconnect and try again."
+      return GitFocusedRepoPanelState.remoteSessionLostDetail
     }
     if isCurrent == false {
       return "Can't reach this repository's server. Try again once it is connected."

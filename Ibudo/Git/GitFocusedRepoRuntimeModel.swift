@@ -138,6 +138,26 @@ final class GitFocusedRepoRuntimeModel {
     traceState(.unavailable(reason), target: nil, requestID: nil, repoRoot: nil)
   }
 
+  /// Keeps the repository on screen while its SSH connection is down. With no target and
+  /// `isRetargeting`, nothing acts on it and the next connection resolves it again.
+  func holdDisconnected() {
+    guard target != nil || !isRetargeting, let context = state.resolvedContext else { return }
+    target = nil
+    currentRequestID = nil
+    executionRuntime?.publish(nil, for: workspaceTabID)
+    activeRefreshSlices = []
+    activeRefreshSliceCounts = [:]
+    detachBranchProjection()
+    projectRemoteSync(nil)
+    isRetargeting = true
+    state = .refreshFailed(context: context, error: Self.executionUnavailableError)
+    traceState(.unavailable(.remoteGitUnavailable), target: nil, requestID: nil, repoRoot: nil)
+  }
+
+  private static let executionUnavailableError = GitContractError(
+    code: .remoteGitUnavailable, diagnosticCode: "git_execution_unavailable",
+    retrySuitability: .retryable, message: "Repository execution is unavailable.")
+
   func close() {
     isClosed = true
     target = nil
@@ -396,10 +416,7 @@ final class GitFocusedRepoRuntimeModel {
                 retrySuitability: .retryable, message: "No repository found."))
         }
       } catch {
-        result = .unavailable(
-          error: GitContractError(
-            code: .remoteGitUnavailable, diagnosticCode: "git_execution_unavailable",
-            retrySuitability: .retryable, message: "Repository execution is unavailable."))
+        result = .unavailable(error: Self.executionUnavailableError)
       }
     } else {
       result = await resolver(target.localCWD, requestID)

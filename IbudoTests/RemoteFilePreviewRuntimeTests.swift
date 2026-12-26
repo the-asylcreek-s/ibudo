@@ -270,27 +270,50 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
       FilePreviewMarkdownSource(location: location, isOnViewerDisk: true))
   }
 
-  func testRemoteModelInvalidationClearsReadyContentAndRejectsInflightResult() async throws {
+  func testRemoteModelKeepsReadyContentWhileItsFileCannotBeReached() async throws {
     let request = try request()
+    let loaded = LocalFilePreviewContent.text(
+      LocalFilePreviewTextContent(text: "data", totalByteCount: 4))
+    let metadata = FilePreviewPersistedMetadata(displayName: "file", detectedType: .text)
     let model = FilePreviewRuntimeModel(
       workspaceID: "w", tabID: "t", paneID: "p",
       context: FilePreviewPaneContext(location: request.identity.location),
       loader: { request in
         FilePreviewRuntimeLoadResult(
-          request: request, resolution: .text(.complete),
-          metadata: .init(displayName: "file", detectedType: .text),
-          content: .text(LocalFilePreviewTextContent(text: "data", totalByteCount: 4)))
+          request: request, resolution: .text(.complete), metadata: metadata, content: loaded)
       }, traceRecorder: nil)
     await model.load()
+    let contentID = model.contentID
+    func assertKept(line: UInt = #line) {
+      XCTAssertTrue(model.hasLoadedContent, line: line)
+      XCTAssertEqual(model.content, loaded, line: line)
+      XCTAssertEqual(model.contentID, contentID, line: line)
+    }
+
     let stale = model.beginLoad()
     model.invalidateRemoteContext()
-    XCTAssertEqual(model.content, .empty)
-    XCTAssertEqual(model.state, .failed(.remoteUnavailable, try XCTUnwrap(model.currentIdentity)))
+    assertKept()
     XCTAssertFalse(
       model.apply(
         .init(
-          request: stale, resolution: .text(.complete),
-          metadata: .init(displayName: "file", detectedType: .text), content: .empty)))
+          request: stale, resolution: .text(.complete), metadata: metadata, content: .empty)))
+    for resolution in [FilePreviewResolution.remoteError, .remoteUnavailable] {
+      let refresh = model.beginLoad()
+      XCTAssertFalse(
+        model.apply(
+          .init(request: refresh, resolution: resolution, metadata: metadata, content: .empty)))
+      assertKept()
+    }
+
+    let refresh = model.beginLoad()
+    XCTAssertTrue(
+      model.apply(
+        .init(request: refresh, resolution: .missing, metadata: metadata, content: .empty)))
+    XCTAssertEqual(model.state, .failed(.missing, try XCTUnwrap(model.currentIdentity)))
+    XCTAssertEqual(model.content, .empty)
+
+    model.invalidateRemoteContext()
+    XCTAssertEqual(model.state, .failed(.remoteUnavailable, try XCTUnwrap(model.currentIdentity)))
   }
 
   func testTreeReadReusesCapturedPreviewAndRejectsLocalOrChangedSource() async throws {
@@ -373,7 +396,8 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     try remote.capture(location, target: target())
     let stale = model.beginLoad()
     await store.reconcile(workspaces: [snapshot])
-    XCTAssertEqual(model.state, .failed(.remoteUnavailable, try XCTUnwrap(model.currentIdentity)))
+    XCTAssertTrue(model.hasLoadedContent)
+    XCTAssertEqual(model.content, ready.content)
     XCTAssertFalse(
       model.apply(
         .init(
