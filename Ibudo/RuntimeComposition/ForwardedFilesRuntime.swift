@@ -299,7 +299,7 @@ final class ForwardedFilesRuntime {
   func pause() {
     presentationGeneration = UUID()
     sshIndexes.removeAll()
-    tree.invalidate()
+    tree.pause()
     stopReadingPreviews()
     // A binding from this presentation is stale on return, and a stale one blanks its preview.
     previews.remoteRuntime?.retainLocations([])

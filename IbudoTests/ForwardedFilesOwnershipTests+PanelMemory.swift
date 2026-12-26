@@ -103,19 +103,16 @@ extension ForwardedFilesOwnershipTests {
       case .reconnect:
         break
       }
-      if trip != .reconnect {
+      if trip == .thisMac {
+        // The new watch gets the owner's first answer, which rereads the kept folders.
+        await answering.notifyFileChange()
+      } else if trip != .reconnect {
         try await waitForFiles { graph.files.tree.store.model(for: "files-tab") == nil }
       }
       for path in paths { await answering.addFile(path) }
       switch trip {
       case .thisMac:
-        let selection = local.remoteServers.dispatchSwitcherAction(
-          .select(
-            .init(
-              serverID: graph.serverID,
-              resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
-          confirmation: .none)
-        guard case .succeeded = selection else { return XCTFail("Could not return") }
+        switchBack(local, to: graph)
       case .otherTab:
         run("workspace_tab.select", tab: "files-tab", in: graph)
       case .hiddenPanel:
@@ -137,6 +134,36 @@ extension ForwardedFilesOwnershipTests {
         state.filters, FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true), "\(trip)")
       try await waitForFiles { self.names("/repo/sub", in: graph).contains(added) }
     }
+  }
+
+  func testForwardedFileSearchSurvivesAWorkspaceSwitch() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", try Self.twoFolderRows())], files: ["/repo/found.txt": "owner"])
+    let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { self.names("/repo", in: graph) == ["found.txt"] }
+    func search() -> FileTreePanelSearchSnapshot? { graph.files.tree.presentation().searchSnapshot }
+    func results() -> [String] { (search()?.results.map(\.record.absolutePath) ?? []).sorted() }
+    let identity = try XCTUnwrap(search()?.identity)
+    let query = FileSearchQuery(rawText: "found")
+    graph.files.tree.updateSearch(query, identity: identity)
+    try await waitForFiles { results() == ["/repo/found.txt"] }
+
+    local.remoteServers.activateLocal()
+    try await Task.sleep(for: .milliseconds(50))
+    let requests = await owner.fileRequests
+    await owner.addFile("/repo/found-later.txt")
+    graph.files.reconcile()
+    try await Task.sleep(for: .milliseconds(50))
+    let hiddenRequests = await owner.fileRequests
+    XCTAssertEqual(hiddenRequests, requests)
+
+    switchBack(local, to: graph)
+    XCTAssertEqual(results(), ["/repo/found.txt"], "The kept results show at once.")
+    // The panel's field sends the query it was seeded with.
+    graph.files.tree.updateSearch(query, identity: identity)
+    XCTAssertEqual(results(), ["/repo/found.txt"], "The same query keeps its results.")
+    try await waitForFiles { results() == ["/repo/found-later.txt", "/repo/found.txt"] }
   }
 
   func testForwardedTreesStartFromTheViewersFiltersAndKeepToggledOnes() async throws {
@@ -181,6 +208,18 @@ extension ForwardedFilesOwnershipTests {
     local.applyNoiseNames()
 
     try await waitForFiles { self.names("/repo", in: graph) == ["node_modules", "secret"] }
+
+    // A hidden Mac reads nothing, and catches up when shown.
+    local.remoteServers.activateLocal()
+    try await Task.sleep(for: .milliseconds(50))
+    let requests = await owner.fileRequests
+    files = IbudoConfig.Files(noise: ["secret"])
+    local.applyNoiseNames()
+    try await Task.sleep(for: .milliseconds(50))
+    let hiddenRequests = await owner.fileRequests
+    XCTAssertEqual(hiddenRequests, requests)
+    switchBack(local, to: graph)
+    try await waitForFiles { self.names("/repo", in: graph) == ["kept.txt", "node_modules"] }
   }
 
   func testAClosedTabIsForgotten() async throws {

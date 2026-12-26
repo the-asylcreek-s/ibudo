@@ -128,7 +128,7 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { text() == "owner preview" }
   }
 
-  private func switchBack(_ local: IbudoRuntime, to graph: ForwardedWorkspaceGraph) {
+  func switchBack(_ local: IbudoRuntime, to graph: ForwardedWorkspaceGraph) {
     let workspace = graph.workspaceStore.selectedWorkspaceID.rawValue
     let selection = local.remoteServers.dispatchSwitcherAction(
       .select(.init(serverID: graph.serverID, resourceID: workspace)), confirmation: .none)
