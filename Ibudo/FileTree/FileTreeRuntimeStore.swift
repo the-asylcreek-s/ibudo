@@ -329,8 +329,16 @@ final class FileTreeRuntimeStore {
       return
     }
 
+    let shown = model.target
+    let listed = model.state.rootContext
     guard model.retarget(target) else {
       return
+    }
+    if let shown, let listed, let reopened = model.state.rootContext,
+      shown.launchIdentity == target.launchIdentity,
+      shown.sourcePaneContentID == target.sourcePaneContentID, shown.rootPath == target.rootPath
+    {
+      sshSearch.follow(listed.searchIdentity, to: reopened.searchIdentity)
     }
     let started = ContinuousClock.now
     await model.revalidateRootAndExpandedDirectories(rereadingRemoteUnavailable: true)
