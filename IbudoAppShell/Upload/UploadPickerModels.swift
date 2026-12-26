@@ -233,32 +233,23 @@ public final class UploadPickerModel {
 
   /// What one run of the batch does with one ticked item.
   private struct Work {
-    let item: CopyItem
+    let item: UploadPickerEntry
     /// Parents come before their subfolders.
     let folders: [String]
     let files: [UploadPickerEntry]
-    var bytes: Int64 { files.reduce(0) { $0 + $1.size } }
+    let bytes: Int64
+    /// Nil for a file.
+    let links: Int?
   }
 
   /// One attempt covers a ticked item, with everything inside a folder.
   private struct Attempt {
     let id = UUID()
-    let item: UploadPickerEntry
-    let bytes: Int64
+    let work: Work
     let started = Date()
     /// The batch's bytes before this item.
     let base: Int64
-    var counts: UploadPickerFolderCounts?
-    var copiedBytes: Int64 = 0
-    var result: SSHFileUploadResult?
-    /// The first one in the item.
-    var error: SSHFileUploadError?
-
-    func folderResult(at path: String) -> SSHFileUploadResult {
-      SSHFileUploadResult(
-        outcome: .uploaded, basename: (path as NSString).lastPathComponent, path: path,
-        bytes: copiedBytes)
-    }
+    var item: UploadPickerEntry { work.item }
   }
 
   /// `only` limits a retry to those source paths, and to the folders they need.
@@ -272,10 +263,11 @@ public final class UploadPickerModel {
     }
     return items.compactMap { item in
       guard needed?.contains(item.entry.path) ?? true else { return nil }
+      let files = (item.contents?.files ?? [item.entry]).filter { only?.contains($0.path) ?? true }
       return Work(
-        item: item,
+        item: item.entry,
         folders: (item.contents?.folders ?? []).filter { needed?.contains($0) ?? true },
-        files: (item.contents?.files ?? [item.entry]).filter { only?.contains($0.path) ?? true })
+        files: files, bytes: files.reduce(0) { $0 + $1.size }, links: item.contents?.links)
     }
   }
 
@@ -313,33 +305,33 @@ public final class UploadPickerModel {
   }
 
   private func copyItem(_ work: Work, batch: UUID) async {
-    let entry = work.item.entry
-    var attempt = Attempt(
-      item: entry, bytes: work.bytes, base: completedBytes,
-      counts: work.item.contents.map { UploadPickerFolderCounts(links: $0.links) })
-    _ = fileID(entry.path)
-    // A retry must not report a folder as copied while something in it still has an error.
-    let left = results.filter {
-      $0.error != nil
-        && ($0.source.path == entry.path || $0.source.path.hasPrefix(entry.path + "/"))
-    }
-    attempt.error = left.first?.error
-    attempt.counts?.failed = left.count
-    currentName = entry.name
+    let item = work.item
+    let attempt = Attempt(work: work, base: completedBytes)
+    currentName = item.name
     emit(.attemptStarted, batch: batch, attempt: attempt, started: attempt.started)
-    await createFolders(work.folders, attempt: &attempt)
-    for file in work.files { await copyFile(file, batch: batch, attempt: &attempt) }
-    var result = attempt.result
-    if attempt.counts != nil {
-      result = attempt.error == nil ? folders[entry.path].map(attempt.folderResult) : nil
+    await createFolders(work.folders, attempt: attempt)
+    for file in work.files { await copyFile(file, batch: batch, attempt: attempt) }
+    // A retry must not report a folder as copied while something in it still has an older error.
+    let rows = results.filter {
+      $0.attemptID == attempt.id || $0.error != nil && $0.source.path.hasPrefix(item.path + "/")
+    }
+    let error = rows.lazy.compactMap(\.error).first
+    var result = rows.last?.result
+    if item.isDirectory {
+      result = nil
+      if error == nil, let path = folders[item.path] {
+        result = SSHFileUploadResult(
+          outcome: .uploaded, basename: (path as NSString).lastPathComponent, path: path,
+          bytes: rows.reduce(0) { $0 + ($1.result?.bytes ?? 0) })
+      }
     }
     emit(
       .outcome, batch: batch, attempt: attempt, bytes: completedBytes - attempt.base,
-      result: result, error: attempt.error, started: attempt.started)
+      result: result, error: error, rows: rows, started: attempt.started)
   }
 
   /// Creates what is still missing of a ticked folder.
-  private func createFolders(_ paths: [String], attempt: inout Attempt) async {
+  private func createFolders(_ paths: [String], attempt: Attempt) async {
     guard let endpoint = frozenTarget?.endpoint else { return }
     for path in paths where folders[path] == nil {
       let ticked = path == attempt.item.path
@@ -365,9 +357,9 @@ public final class UploadPickerModel {
           source,
           result: SSHFileUploadResult(
             outcome: .uploaded, basename: createdName, path: folder.path, bytes: 0),
-          attempt: &attempt)
+          attempt: attempt)
       } catch {
-        record(source, error: normalized(error), attempt: &attempt)
+        record(source, error: normalized(error), attempt: attempt)
       }
     }
   }
@@ -400,9 +392,8 @@ public final class UploadPickerModel {
     }
   }
 
-  private func copyFile(_ file: UploadPickerEntry, batch: UUID, attempt: inout Attempt) async {
-    let inFolder = attempt.counts != nil
-    let current = attempt
+  private func copyFile(_ file: UploadPickerEntry, batch: UUID, attempt: Attempt) async {
+    let inFolder = attempt.item.isDirectory
     currentName = displayName(file.path, in: attempt)
     attemptTransferred = 0
     finalizing = false
@@ -415,8 +406,8 @@ public final class UploadPickerModel {
       if !inFolder, let error = captureFailures[file.path] { throw error }
       result = try await transfer(
         file, destination, inFolder, frozenPolicy,
-        { [weak self] bytes in await self?.progress(bytes, batch: batch, attempt: current) },
-        { [weak self] in await self?.markFinalizing(file, batch: batch, attempt: current) })
+        { [weak self] bytes in await self?.progress(bytes, batch: batch, attempt: attempt) },
+        { [weak self] in await self?.markFinalizing(file, batch: batch, attempt: attempt) })
     } catch {
       failure = normalized(error)
     }
@@ -424,33 +415,21 @@ public final class UploadPickerModel {
     completedBytes += result?.bytes ?? attemptTransferred
     // A file in a ticked folder may have grown since the folder was scanned.
     transferred = min(completedBytes, batchBytes)
-    record(file, result: result, error: failure, attempt: &attempt)
+    record(file, result: result, error: failure, attempt: attempt)
   }
 
   private func record(
     _ source: UploadPickerEntry, result: SSHFileUploadResult? = nil,
-    error: SSHFileUploadError? = nil, attempt: inout Attempt
+    error: SSHFileUploadError? = nil, attempt: Attempt
   ) {
     results.append(
       UploadPickerResult(
         id: fileID(source.path), source: source, name: displayName(source.path, in: attempt),
         attemptID: attempt.id, result: result, error: error))
-    if let error {
-      attempt.error = attempt.error ?? error
-      attempt.counts?.failed += 1
-      if error == .staleSession || error == .unconfirmed || error == .staleDestination {
-        stopped = true
-      }
-    } else if let result, !source.isDirectory {
-      attempt.result = result
-      if result.outcome == .uploaded {
-        changed = true
-        attempt.counts?.copied += 1
-        attempt.copiedBytes += result.bytes
-      } else {
-        attempt.counts?.skipped += 1
-      }
+    if error == .staleSession || error == .unconfirmed || error == .staleDestination {
+      stopped = true
     }
+    if !source.isDirectory, result?.outcome == .uploaded { changed = true }
   }
 
   private func checkRunning() throws {
@@ -483,13 +462,13 @@ public final class UploadPickerModel {
     attemptTransferred = file.size
     transferred = min(completedBytes + file.size, batchBytes)
     finalizing = true
-    guard attempt.counts == nil else { return }
+    guard !attempt.item.isDirectory else { return }
     emit(.finalizing, batch: batch, attempt: attempt, bytes: file.size, started: attempt.started)
   }
   private func emit(
     _ phase: UploadPickerObservation.Phase, batch: UUID, attempt: Attempt? = nil,
     bytes: Int64? = nil, result: SSHFileUploadResult? = nil, error: SSHFileUploadError? = nil,
-    started: Date
+    rows: [UploadPickerResult] = [], started: Date
   ) {
     let name = attempt.map { attempt in
       folders[attempt.item.path].map { ($0 as NSString).lastPathComponent } ?? attempt.item.name
@@ -497,12 +476,12 @@ public final class UploadPickerModel {
     observation?(
       UploadPickerObservation(
         phase: phase, pickerID: id, batchID: batch,
-        fileID: attempt.flatMap { fileIDs[$0.item.path] }, attemptID: attempt?.id,
+        fileID: attempt.map { fileID($0.item.path) }, attemptID: attempt?.id,
         session: frozenTarget?.endpoint.paneID ?? frozenSource?.endpoint.paneID,
         sessionLabel: (frozenTarget?.endpoint == .local ? frozenSource?.label : frozenTarget?.label)
           ?? "Destination",
         originWindowID: originWindowID, basename: result?.basename ?? name,
-        expectedBytes: attempt?.bytes ?? batchBytes,
+        expectedBytes: attempt?.work.bytes ?? batchBytes,
         bytesTransferred: bytes ?? result?.bytes ?? 0, batchTotalBytes: batchBytes,
         batchTransferredBytes: transferred, batchFileCount: batchCount,
         batchCompletedCount: completedCount,
@@ -513,6 +492,7 @@ public final class UploadPickerModel {
             endpoint: $0.endpoint, label: $0.label, profileID: $0.profileID,
             path: attempt?.item.path ?? $0.path)
         },
-        destinationEndpoint: frozenTarget, folder: attempt?.counts))
+        destinationEndpoint: frozenTarget,
+        folder: attempt?.work.links.map { UploadPickerCounts(rows, links: $0) }))
   }
 }

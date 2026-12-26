@@ -22,32 +22,26 @@ public struct UploadPickerResult: Identifiable, Sendable {
   }
 }
 
-/// What one attempt at a ticked folder did.
-public struct UploadPickerFolderCounts: Sendable, Equatable {
-  public var copied = 0
-  public var skipped = 0
-  /// Every file and folder with an error.
-  public var failed = 0
-  public var links = 0
+public struct UploadPickerCounts: Sendable {
+  /// Zero counts are left out, such as in "3 copied · 1 failed · 2 links skipped".
+  public let summary: String
 
-  public init(copied: Int = 0, skipped: Int = 0, failed: Int = 0, links: Int = 0) {
-    self.copied = copied
-    self.skipped = skipped
-    self.failed = failed
-    self.links = links
-  }
-
-  public var summary: String {
-    [
-      copied > 0 ? "\(copied) copied" : nil,
-      skipped > 0 ? "\(skipped) skipped" : nil,
-      failed > 0 ? "\(failed) failed" : nil,
-      links > 0 ? Self.skippedLinks(links) : nil,
-    ].compactMap { $0 }.joined(separator: " · ")
-  }
-
-  static func skippedLinks(_ count: Int) -> String {
-    "\(count) \(count == 1 ? "link" : "links") skipped"
+  /// Counts files, and folders that could not be created.
+  public init(_ results: [UploadPickerResult], links: Int) {
+    let files = results.filter { !$0.source.isDirectory }
+    func outcome(_ outcome: SSHFileUploadResult.Outcome) -> Int {
+      files.filter { $0.result?.outcome == outcome }.count
+    }
+    let cancelled = files.filter { $0.error == .cancelled }.count
+    let notStarted = files.filter { $0.error == .notStarted }.count
+    let failed = results.compactMap(\.error).filter { $0 != .cancelled && $0 != .notStarted }.count
+    let parts: [(count: Int, label: String)] = [
+      (outcome(.uploaded), "copied"), (outcome(.skipped), "skipped"), (failed, "failed"),
+      (cancelled, "cancelled"), (notStarted, "not copied"),
+      (links, links == 1 ? "link skipped" : "links skipped"),
+    ]
+    let shown = parts.filter { $0.count > 0 }.map { "\($0.count) \($0.label)" }
+    summary = shown.isEmpty ? "0 copied" : shown.joined(separator: " · ")
   }
 }
 
@@ -77,7 +71,7 @@ public struct UploadPickerObservation: Sendable {
   public let error: SSHFileUploadError?
   public let duration: TimeInterval
   /// Nil for a ticked file.
-  public let folder: UploadPickerFolderCounts?
+  public let folder: UploadPickerCounts?
 
   public init(
     phase: Phase,
@@ -101,7 +95,7 @@ public struct UploadPickerObservation: Sendable {
     duration: TimeInterval,
     sourceEndpoint: UploadPickerProvenance? = nil,
     destinationEndpoint: UploadPickerProvenance? = nil,
-    folder: UploadPickerFolderCounts? = nil
+    folder: UploadPickerCounts? = nil
   ) {
     self.folder = folder
     self.sourceEndpoint =

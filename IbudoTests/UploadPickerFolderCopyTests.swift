@@ -43,7 +43,7 @@ final class UploadPickerFolderCopyTests: XCTestCase {
     let outcome = try XCTUnwrap(observations.last { $0.phase == .outcome })
     XCTAssertNil(outcome.result)
     XCTAssertEqual(outcome.error, .sourceChanged)
-    XCTAssertEqual(outcome.folder, UploadPickerFolderCounts(copied: 1, failed: 1))
+    XCTAssertEqual(outcome.folder?.summary, "1 copied · 1 failed")
   }
 
   func testReplaceAndSkipMergeIntoAFolderButNotIntoAFile() async throws {
@@ -100,6 +100,9 @@ final class UploadPickerFolderCopyTests: XCTestCase {
       ["/source/docs/a/1 > /dest/docs/a", "/source/docs/a/deep/2 > /dest/docs/a/deep"])
     XCTAssertEqual(model.results.compactMap(\.error), [])
     XCTAssertEqual(
+      observations.filter { $0.phase == .outcome }.map(\.folder?.summary),
+      ["1 copied · 1 failed · 2 not copied", "2 copied"])
+    XCTAssertEqual(
       observations.last { $0.phase == .outcome }?.result?.path, "/dest/docs")
   }
 
@@ -124,8 +127,9 @@ final class UploadPickerFolderCopyTests: XCTestCase {
     // The copy of `b` had already finished when the batch was cancelled.
     XCTAssertEqual(model.results.map(\.error), [nil, nil, nil, .cancelled, .cancelled])
     XCTAssertTrue(model.retryable.isEmpty)
-    XCTAssertEqual(
-      observations.first { $0.phase == .outcome }?.error, SSHFileUploadError.cancelled)
+    let outcome = observations.first { $0.phase == .outcome }
+    XCTAssertEqual(outcome?.error, SSHFileUploadError.cancelled)
+    XCTAssertEqual(outcome?.folder?.summary, "2 copied · 1 cancelled")
   }
 
   func testAFolderIsOneAttemptActivityRowAndNotification() async throws {

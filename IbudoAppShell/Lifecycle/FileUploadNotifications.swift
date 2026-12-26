@@ -23,7 +23,7 @@ extension ImagePasteNotificationService {
 
   public func notifyUpload(
     eventID: String, outcome: String, basename: String? = nil,
-    folder: UploadPickerFolderCounts? = nil, alertsIfBannersAreOff: Bool = false
+    folder: UploadPickerCounts? = nil, alertsIfBannersAreOff: Bool = false
   ) async {
     prepareUploadPermission(eventID: eventID)
     _ = await permission?.value
@@ -50,7 +50,7 @@ extension ImagePasteNotificationService {
     if let basename {
       let name = SensitiveDataRedaction().sanitizeNotificationText(
         (basename as NSString).lastPathComponent, maxLength: 140)
-      content.body = [name, content.body].filter { !$0.isEmpty }.joined(separator: "\n")
+      if !name.isEmpty { content.body = "\(name)\n\(content.body)" }
     }
     content.userInfo = ["file_upload_event_id": eventID]
     if alertsIfBannersAreOff {

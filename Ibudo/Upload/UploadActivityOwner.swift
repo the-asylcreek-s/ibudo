@@ -104,9 +104,8 @@ final class UploadActivityOwner {
     var message = unconfirmed ? "The file may have been published. Check the destination before retrying."
       : event.error?.uploadPickerMessage
     if let folder = event.folder {
-      let parts = [folder.summary, failed || unconfirmed ? message : nil].compactMap { $0 }
-        .filter { !$0.isEmpty }
-      message = finished && !parts.isEmpty ? parts.joined(separator: ". ") : nil
+      let reason = failed || unconfirmed ? message.map { ". \($0)" } : nil
+      message = finished ? folder.summary + (reason ?? "") : nil
     }
     do {
       try store.submitReclassification(ActivityEventReclassification(eventID: id.uuidString,

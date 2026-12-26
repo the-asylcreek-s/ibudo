@@ -360,21 +360,9 @@ public struct UploadPickerView: View {
   }
 
   private var countLine: String {
-    let files = model.results.filter { !$0.source.isDirectory }
-    let uploaded = files.filter { $0.result?.outcome == .uploaded }.count
-    let skipped = files.filter { $0.result?.outcome == .skipped }.count
-    let cancelled = files.filter { $0.error == .cancelled }.count
-    let notStarted = files.filter { $0.error == .notStarted }.count
-    let failed = files.filter { $0.error != nil }.count - cancelled - notStarted
-    var line = "\(uploaded) copied · \(skipped) skipped · \(failed) failed · \(cancelled) cancelled"
-    if notStarted > 0 { line += " · \(notStarted) not copied" }
-    if !model.createdFolders.isEmpty {
-      line += " · created " + model.createdFolders.joined(separator: ", ")
-    }
-    if model.skippedLinks > 0 {
-      line += " · " + UploadPickerFolderCounts.skippedLinks(model.skippedLinks)
-    }
-    return line
+    let counts = UploadPickerCounts(model.results, links: model.skippedLinks).summary
+    guard !model.createdFolders.isEmpty else { return counts }
+    return counts + " · created " + model.createdFolders.joined(separator: ", ")
   }
 
   private var results: some View {
