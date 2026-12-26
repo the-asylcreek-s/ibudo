@@ -131,8 +131,8 @@ struct GitPanelPullRequestCard: View {
     .onChange(of: isPinned, initial: true) { isFocused = isPinned }
     .onHover { popovers.hoverCard($0) }
     .onDisappear { popovers.cardDisappeared() }
-    // Runs on every open, and again when the row's checks change.
-    .task(id: row.checks) { await read() }
+    // Runs on every open, and again when the row's checks or reviews change.
+    .task(id: row.statusFacts) { await read() }
   }
 
   private func read() async {

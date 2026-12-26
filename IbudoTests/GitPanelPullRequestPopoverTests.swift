@@ -339,6 +339,31 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     XCTAssertEqual(details.answer(for: approved)?.reviews, approved.summary.reviews)
   }
 
+  func testANewReviewLeavesWhatIsKnownAboutTheOtherReviewers() async throws {
+    func review(_ login: String, body: String? = nil) -> GitHubReview {
+      GitHubReview(author: .init(login: login), outcome: .approved, body: body)
+    }
+    let sam = GitHubRequestedReviewer.user(.init(login: "sam"))
+    let kim = GitHubRequestedReviewer.user(.init(login: "kim"))
+    let team = GitHubRequestedReviewer.team("core")
+    let details = GitPanelPullRequestDetails()
+    let before = try row(reviews: [review("ada")])
+    _ = await details.read(before, now: now) {
+      try? self.answer(reviews: [review("ada", body: "Nice.")], requested: [sam, kim, team])
+    }
+
+    let after = try row(reviews: [review("ada"), review("sam")])
+    let shown = try XCTUnwrap(details.answer(for: after))
+    XCTAssertEqual(shown.reviews.map(\.body), ["Nice.", nil])
+    XCTAssertEqual(shown.requestedReviewers, [kim, team])
+
+    // An open popover reads again at once, however recent its last read is.
+    let isReadAgain = await details.read(after, now: now) {
+      try? self.answer(reviews: after.summary.reviews, requested: [kim, team])
+    }
+    XCTAssertTrue(isReadAgain)
+  }
+
   func testARowIsOutOfDateUntilItCatchesUp() async throws {
     let details = GitPanelPullRequestDetails()
     let held = try row(checks: checks(pending: 1))

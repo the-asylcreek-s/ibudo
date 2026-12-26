@@ -231,6 +231,14 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
 }
 
 extension GitPanelPullRequestRow {
+  /// What the list knows of the status; a change means the held answer is old.
+  struct StatusFacts: Equatable {
+    let checks: GitHubCheckSummary?
+    let reviews: [GitHubReview]
+  }
+
+  var statusFacts: StatusFacts { StatusFacts(checks: checks, reviews: summary.reviews) }
+
   /// Whether `answer` shows that GitHub has moved on from what the row holds.
   func isOutOfDate(comparedWith answer: GitHubPullRequestStatusDetail) -> Bool {
     let head = answer.checks.headObjectID
@@ -243,9 +251,11 @@ extension GitPanelPullRequestRow {
   }
 }
 
+extension GitHubReview {
+  /// Who decided what, without the time and text that only the status detail has.
+  var verdict: String { "\(author?.login ?? "") \(outcome.rawValue)" }
+}
+
 extension [GitHubReview] {
-  /// Who decided what, without the times and texts that only the status detail has.
-  var verdicts: [String] {
-    map { "\($0.author?.login ?? "") \($0.outcome.rawValue)" }.sorted()
-  }
+  var verdicts: [String] { map(\.verdict).sorted() }
 }

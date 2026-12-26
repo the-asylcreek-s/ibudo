@@ -13,7 +13,7 @@ final class GitPanelPullRequestDetails {
   }
 
   private struct Read {
-    var checks: GitHubCheckSummary?
+    var facts: GitPanelPullRequestRow.StatusFacts?
     var startedAt = Date.distantPast
     var number = 0
   }
@@ -27,7 +27,8 @@ final class GitPanelPullRequestDetails {
     answers[row.id] == nil && !unanswered.contains(row.id)
   }
 
-  /// Reviews that reached the row after the answer was read replace the answer's.
+  /// Reviews that reached the row after the answer was read replace the answer's, which still
+  /// knows more about the ones that did not change and who else was asked.
   func answer(for row: GitPanelPullRequestRow) -> GitHubPullRequestStatusDetail? {
     guard let answer = answers[row.id] else { return nil }
     let detail = answer.detail
@@ -36,7 +37,14 @@ final class GitPanelPullRequestDetails {
       return detail
     }
     return GitHubPullRequestStatusDetail(
-      checks: detail.checks, reviews: reviews, requestedReviewers: [],
+      checks: detail.checks,
+      reviews: reviews.map { review in
+        detail.reviews.first { $0.verdict == review.verdict } ?? review
+      },
+      requestedReviewers: detail.requestedReviewers.filter { reviewer in
+        guard case .user(let user) = reviewer else { return true }
+        return !reviews.contains { $0.author?.login == user.login }
+      },
       commentCount: detail.commentCount)
   }
 
@@ -47,11 +55,11 @@ final class GitPanelPullRequestDetails {
   ) async -> Bool {
     var read = reads[row.id] ?? Read()
     guard
-      read.checks != row.checks
+      read.facts != row.statusFacts
         || now.timeIntervalSince(read.startedAt)
           >= GitPanelPullRequestsProjection.sharedLookInterval
     else { return false }
-    read.checks = row.checks
+    read.facts = row.statusFacts
     read.startedAt = now
     read.number += 1
     reads[row.id] = read
