@@ -137,8 +137,8 @@ extension GitPanelViewTests {
       (try .init(pass: 4, skipping: 1), Bar(tone: .ok, label: "Checks: 4 passed, 1 skipped")),
       (try .init(skipping: 1), Bar(tone: .ok, label: "Checks: 1 skipped")),
       (try .init(pass: 3, pending: 1, unknown: 1), Bar(tone: .running, label: "Checks: 3 of 5 done")),
-      (try .init(fail: 1, pending: 2, cancelled: 1), Bar(tone: .bad, label: "Checks: 2 failed")),
-      (try .init(pass: 1, cancelled: 1), Bar(tone: .bad, label: "Checks: 1 failed")),
+      (try .init(fail: 1, pending: 2, cancelled: 1), Bar(tone: .bad, label: "Checks: 1 failed, 1 cancelled")),
+      (try .init(pass: 1, cancelled: 1), Bar(tone: .bad, label: "Checks: 1 cancelled")),
     ]
     for (counts, expected) in checkCases {
       XCTAssertEqual(try bars(counts)[0], expected)

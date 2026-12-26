@@ -218,17 +218,22 @@ struct GitPanelPullRequestBar: Equatable, Sendable {
     guard let counts = checks?.counts else {
       return Self(tone: .idle, label: "Checks: not loaded yet")
     }
-    let failed = counts.fail + counts.cancelled
+    func label(_ parts: (count: Int, outcome: String)...) -> String {
+      "Checks: "
+        + parts.filter { $0.count > 0 }.map { "\($0.count) \($0.outcome)" }.joined(separator: ", ")
+    }
     let unfinished = counts.pending + counts.unknown
     let passed = counts.pass + counts.skipping
-    if failed > 0 { return Self(tone: .bad, label: "Checks: \(failed) failed") }
+    if counts.fail + counts.cancelled > 0 {
+      return Self(
+        tone: .bad, label: label((counts.fail, "failed"), (counts.cancelled, "cancelled")))
+    }
     if unfinished > 0 {
       return Self(tone: .running, label: "Checks: \(passed) of \(passed + unfinished) done")
     }
     if passed > 0 {
-      let parts = [(counts.pass, "passed"), (counts.skipping, "skipped")]
-        .filter { $0.0 > 0 }.map { "\($0) \($1)" }
-      return Self(tone: .ok, label: "Checks: \(parts.joined(separator: ", "))")
+      return Self(
+        tone: .ok, label: label((counts.pass, "passed"), (counts.skipping, "skipped")))
     }
     return Self(tone: .idle, label: "Checks: none")
   }
