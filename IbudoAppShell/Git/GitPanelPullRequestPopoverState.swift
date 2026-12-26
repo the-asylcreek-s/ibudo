@@ -26,7 +26,13 @@ final class GitPanelPullRequestDetails {
   }
 
   private var answers: [GitHubPullRequestID: Answer] = [:]
+  private var unanswered: Set<GitHubPullRequestID> = []
   @ObservationIgnored private var reads: [GitHubPullRequestID: Read] = [:]
+
+  /// True until the first read of a row ends. Later reads leave what is shown alone.
+  func isLoading(_ row: GitPanelPullRequestRow) -> Bool {
+    answers[row.id] == nil && !unanswered.contains(row.id)
+  }
 
   /// Reviews that reached the row after the answer was read replace the answer's.
   func answer(for row: GitPanelPullRequestRow) -> GitHubPullRequestStatusDetail? {
@@ -57,9 +63,15 @@ final class GitPanelPullRequestDetails {
     read.number += 1
     reads[row.id] = read
     let number = read.number
+    unanswered.remove(row.id)
     // Not a child of the caller: closing the popover must not cancel the read.
     let load = Task { await load() }
-    guard let detail = await load.value, reads[row.id]?.number == number else { return false }
+    let detail = await load.value
+    guard reads[row.id]?.number == number else { return false }
+    guard let detail else {
+      unanswered.insert(row.id)
+      return false
+    }
     let answer = Answer(detail: detail, reviews: row.summary.reviews)
     // The whole panel reads the answers for its photos, so only a new one redraws it.
     if answers[row.id] != answer { answers[row.id] = answer }

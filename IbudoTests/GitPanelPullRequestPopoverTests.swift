@@ -213,6 +213,45 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
       ]))
   }
 
+  func testTheFirstReadShowsThatItIsLoadingAndLaterOnesStayQuiet() async throws {
+    let failed = [GitHubCheck(name: "App tests", outcome: .failed)]
+    func lines(
+      _ tab: GitPanelPullRequestTab, _ row: GitPanelPullRequestRow, isLoading: Bool = true
+    ) -> [GitPanelPullRequestLine] {
+      GitPanelPullRequestPage(tab, row: row, answer: nil, isLoading: isLoading, now: now).lines
+    }
+    XCTAssertEqual(lines(.review, try row()), [.loading("Loading reviews…")])
+    XCTAssertEqual(
+      lines(.review, try row(draft: true)),
+      [.message("Still a draft"), .loading("Loading reviews…")])
+    XCTAssertEqual(
+      lines(.review, try row(reviews: [GitHubReview(author: nil, outcome: .approved)])),
+      [
+        .person(name: "ghost", avatarURL: nil, verdict: "approved"), .loading("Loading reviews…"),
+      ])
+    XCTAssertEqual(lines(.checks, try row()), [.loading("Loading checks…")])
+    XCTAssertEqual(
+      lines(.checks, try row(checks: checks(fail: 1, attention: failed))),
+      [.check(name: "App tests", outcome: .failed, note: nil, url: nil, awaitsLink: true)])
+    XCTAssertEqual(
+      lines(.checks, try row(checks: checks(pass: 1))), [.rest("1 passed", isEverything: true)])
+
+    let details = GitPanelPullRequestDetails()
+    let held = try row()
+    XCTAssertTrue(details.isLoading(held))
+    _ = await details.read(held, now: now) { nil }
+    XCTAssertFalse(details.isLoading(held))
+    _ = await details.read(held, now: now.addingTimeInterval(5)) {
+      XCTAssertTrue(details.isLoading(held))
+      return try? self.answer()
+    }
+    _ = await details.read(held, now: now.addingTimeInterval(10)) {
+      XCTAssertFalse(details.isLoading(held))
+      return nil
+    }
+    XCTAssertFalse(details.isLoading(held))
+  }
+
   func testDetailsAreReadOnEveryLookExceptARepeatWithUnchangedChecks() async throws {
     let details = GitPanelPullRequestDetails()
     let first = try row(checks: checks(pending: 1))

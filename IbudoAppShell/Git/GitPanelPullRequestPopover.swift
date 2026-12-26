@@ -92,7 +92,8 @@ struct GitPanelPullRequestCard: View {
     let isPinned = popovers.selection?.isPinned == true
     let tab = popovers.selection?.tab ?? .checks
     let answer = popovers.details.answer(for: row)
-    let page = GitPanelPullRequestPage(tab, row: row, answer: answer)
+    let isLoading = popovers.details.isLoading(row)
+    let page = GitPanelPullRequestPage(tab, row: row, answer: answer, isLoading: isLoading)
     VStack(alignment: .leading, spacing: 0) {
       tabs(selected: tab)
       ViewThatFits(in: .vertical) {
@@ -117,6 +118,7 @@ struct GitPanelPullRequestCard: View {
     .padding(.bottom, 9)
     .frame(width: IbudoTheme.scaled(258), alignment: .leading)
     .chromeAnimation(value: answer)
+    .chromeAnimation(value: isLoading)
     .contentShape(Rectangle())
     // A clicked popover takes the keyboard so Escape closes it. A hovered one leaves it alone.
     .focusable(isPinned)
@@ -184,7 +186,7 @@ struct GitPanelPullRequestCard: View {
   @ViewBuilder
   private func lineView(_ line: GitPanelPullRequestLine) -> some View {
     switch line {
-    case .check(let name, let outcome, let note, let url):
+    case .check(let name, let outcome, let note, let url, let awaitsLink):
       HStack(spacing: 7) {
         GitPanelPullRequestCheckMark(outcome: outcome)
         Text(name).lineLimit(1).help(name)
@@ -201,8 +203,17 @@ struct GitPanelPullRequestCard: View {
           .fixedSize()
           .accessibilityLabel("Open \(name)")
           .transition(.opacity)
+        } else if awaitsLink {
+          ProgressView().controlSize(.mini).transition(.opacity)
         }
       }
+    case .loading(let text):
+      HStack(spacing: 7) {
+        ProgressView().controlSize(.mini).frame(width: IbudoTheme.scaled(14))
+        Text(text).foregroundStyle(AppChromeStyle.tertiaryText)
+      }
+      .accessibilityElement(children: .combine)
+      .transition(.opacity)
     case .rest(let text, let isEverything):
       HStack(spacing: 7) {
         Image(systemName: "checkmark")

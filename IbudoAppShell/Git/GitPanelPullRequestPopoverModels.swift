@@ -44,13 +44,16 @@ enum GitPanelPullRequestTab: CaseIterable, Sendable {
 }
 
 enum GitPanelPullRequestLine: Equatable, Sendable {
-  case check(name: String, outcome: GitHubCheck.Outcome, note: String?, url: URL?)
+  /// `awaitsLink` while the link of a failed check is being read.
+  case check(
+    name: String, outcome: GitHubCheck.Outcome, note: String?, url: URL?, awaitsLink: Bool = false)
   /// The checks that need nothing; `isEverything` when there are no others.
   case rest(String, isEverything: Bool)
   case message(String, detail: String? = nil, action: ActionID? = nil)
   case person(
     name: String, avatarURL: URL?, verdict: String, requestsChanges: Bool = false,
     age: String? = nil, body: String? = nil)
+  case loading(String)
 }
 
 /// One tab of the popover. The row decides every state; `answer` adds links, times and texts.
@@ -60,13 +63,14 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
 
   init(
     _ tab: GitPanelPullRequestTab, row: GitPanelPullRequestRow,
-    answer: GitHubPullRequestStatusDetail?, now: Date = .now
+    answer: GitHubPullRequestStatusDetail?, isLoading: Bool = false, now: Date = .now
   ) {
     switch tab {
     case .checks:
-      lines = Self.checks(row.checks, answer: answer?.checks, now: now)
+      lines = Self.checks(
+        row.checks ?? answer?.checks, answer: answer?.checks, isLoading: isLoading, now: now)
     case .review:
-      lines = Self.review(row.summary, answer: answer, now: now)
+      lines = Self.review(row.summary, answer: answer, isLoading: isLoading, now: now)
       let comments = answer?.commentCount ?? 0
       if comments > 0 { footer = comments == 1 ? "1 comment" : "\(comments) comments" }
     case .merge:
@@ -75,9 +79,11 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
   }
 
   private static func checks(
-    _ checks: GitHubCheckSummary?, answer: GitHubCheckSummary?, now: Date
+    _ checks: GitHubCheckSummary?, answer: GitHubCheckSummary?, isLoading: Bool, now: Date
   ) -> [GitPanelPullRequestLine] {
-    guard let checks else { return [.message("Checks not loaded yet")] }
+    guard let checks else {
+      return [isLoading ? .loading("Loading checks…") : .message("Checks not loaded yet")]
+    }
     let counts = checks.counts
     let attention = counts.fail + counts.cancelled + counts.pending + counts.unknown
     let passed = counts.pass
@@ -93,7 +99,8 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
         }
       return GitPanelPullRequestLine.check(
         name: check.name, outcome: check.outcome, note: note,
-        url: check.outcome == .failed ? check.url : nil)
+        url: check.outcome == .failed ? check.url : nil,
+        awaitsLink: check.outcome == .failed && check.url == nil && isLoading)
     }
     let rest: String? =
       if skipped > 0 {
@@ -129,7 +136,8 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
   }
 
   private static func review(
-    _ summary: GitHubPullRequestSummary, answer: GitHubPullRequestStatusDetail?, now: Date
+    _ summary: GitHubPullRequestSummary, answer: GitHubPullRequestStatusDetail?, isLoading: Bool,
+    now: Date
   ) -> [GitPanelPullRequestLine] {
     let reviews = (answer?.reviews ?? summary.reviews).filter { $0.outcome != .dismissed }
     let requested = answer?.requestedReviewers ?? []
@@ -140,7 +148,7 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
       lines.append(
         .message(
           "Still a draft", detail: answer != nil && isEmpty ? "No review asked for yet" : nil))
-    } else if isEmpty {
+    } else if isEmpty, !isLoading {
       lines.append(
         .message(
           "No reviews yet",
@@ -165,6 +173,7 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
         }
       return .person(name: name, avatarURL: author?.avatarURL, verdict: "waiting for a review")
     }
+    if isLoading { lines.append(.loading("Loading reviews…")) }
     return lines
   }
 
