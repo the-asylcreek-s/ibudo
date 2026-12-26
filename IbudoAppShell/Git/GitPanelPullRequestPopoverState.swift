@@ -83,6 +83,8 @@ final class GitPanelPullRequestDetails {
     let answer = Answer(detail: detail, reviews: row.summary.reviews)
     // The whole panel reads the answers for its photos, so only a new one redraws it.
     if answers[row.id] != answer { answers[row.id] = answer }
+    // The answer can be about a push that the row does not show yet.
+    if isLoading(row) { unanswered.insert(row.id) }
     return true
   }
 
