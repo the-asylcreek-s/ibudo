@@ -19,6 +19,37 @@ struct KeybindingEditsSwiftPMTests {
     #expect(separate.removing == [split])
     #expect(separate.adding == [entry("cmd-r", "pane.split_down", in: .pane)])
     #expect(separate.taken == nil)
+    #expect(separate.note(returned: []) == "Split Down is ⌘R, except in Browser.")
+
+    let narrower = edits.change(
+      try self.row(edits, "Reload"), keys: keys("cmd-e"), place: .browserPane)
+    #expect(narrower.taken == nil)
+    #expect(narrower.note(returned: []) == "Reload is ⌘E. Split Down keeps ⌘E elsewhere.")
+  }
+
+  @Test
+  func aBrokenKeybindingClaimsItsOwnKeys() throws {
+    let tab = entry("cmd-t", "workspace_tab.create")
+    let close = entry("cmd-t", "pane.close", in: .pane)
+    let edits = try edits([tab, close])
+
+    let claim = edits.change(try row(edits, "New Tab"), keys: keys("cmd-t"), place: .workspace)
+
+    #expect(claim.taken?.text.hasPrefix("⌘T is already Close Pane.") == true)
+    #expect(claim.removing == [close])
+    #expect(claim.adding == [])
+  }
+
+  @Test
+  func aDefaultStaysWhereTheSameKeysMoveToAllPanes() throws {
+    let reload = entry("cmd-r", "browser.reload", in: .browserPane)
+    let edits = try edits([reload], defaults: [reload])
+
+    let panes = edits.change(try row(edits, "Reload"), keys: nil, place: .pane)
+
+    #expect(panes.removing == [])
+    #expect(panes.adding == [entry("cmd-r", "browser.reload", in: .pane)])
+    #expect(panes.note(returned: []) == "Reload: Panes.")
   }
 
   @Test
@@ -157,6 +188,12 @@ struct KeybindingEditsSwiftPMTests {
     #expect(proposal.removing == [moved])
     #expect(proposal.adding == [standard])
     #expect(proposal.note(returned: []) == "Split Right is back to ⌘D.")
+
+    let off = KeymapBindingEntry.regular(
+      KeymapBinding(context: .browserPane, shortcut: Shortcut("cmd-d"), value: .disabled))
+    let partly = try self.edits([moved, off], defaults: [standard])
+    #expect(
+      partly.reset(row)?.note(returned: []) == "Split Right is back to ⌘D, except in Browser.")
   }
 
   @Test
@@ -351,7 +388,7 @@ struct KeybindingEditsSwiftPMTests {
     #expect(elsewhere.taken == nil)
     #expect(elsewhere.removing == [])
     #expect(elsewhere.adding == [send("cmd-k", "escape", in: .sshPane)])
-    #expect(elsewhere.note(returned: []) == "⌘K sends Esc.")
+    #expect(elsewhere.note(returned: []) == "⌘K sends Esc. Send ⌥Z keeps ⌘K elsewhere.")
 
     let taken = edits.add(
       sending: stroke("escape"), trigger: .shortcut(Shortcut("cmd-t")), place: .terminalPane)

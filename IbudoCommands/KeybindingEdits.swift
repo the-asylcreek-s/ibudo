@@ -214,11 +214,19 @@ public struct KeybindingEdits: Sendable {
     let unchanged = adding.filter { added in live.contains { isSame($0.entry, added) } }
     adding.removeAll { added in unchanged.contains { isSame($0, added) } }
     removing.removeAll { removed in unchanged.contains { isSame($0, removed) } }
+    // Removing a default writes a `null`, which would also switch off the same keys for all panes.
+    removing.removeAll { removed in
+      defaults.contains { isSame($0, removed) }
+        && adding.contains {
+          $0.trigger == removed.trigger && doesSame($0.value, removed.value)
+            && narrower(than: $0.context).contains(removed.context)
+        }
+    }
 
     var summary = summary
-    let switchedOff = isReset ? [] : placesSwitchedOff(for: adding)
-    if !switchedOff.isEmpty {
-      let places = switchedOff.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+    let exceptions = exceptions(to: adding, removing: removing)
+    if !exceptions.isEmpty {
+      let places = exceptions.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
       summary = "\(summary.dropLast()), except in \(places)."
     }
     var proposal = KeybindingProposal(summary: summary, leader: leader, registry: registry)
@@ -234,15 +242,24 @@ public struct KeybindingEdits: Sendable {
     let blocking = keymap.bindingEntries.filter { stored in
       stored.value != .disabled && !own.contains(stored)
         && !unchanged.contains { isSame($0, stored) }
-        && adding.contains { $0.trigger == stored.trigger && $0.context.overlaps(stored.context) }
+        && (adding.contains { stops(stored, $0) }
+          || live.contains { $0.entry == stored } && unchanged.contains { stops(stored, $0) })
     }
     for entry in blocking where !removing.contains(entry) { removing.append(entry) }
     proposal.taken = question(
-      holders: blocking, removing: removing, adding: adding, isReset: isReset)
+      holders: blocking, removing: removing, adding: adding + unchanged, isReset: isReset)
     proposal.removing = removing
     proposal.adding = adding
-    if !isReset { proposal.followUp = prefixHint(for: adding, removing: removing) }
+    let hints = [
+      keptElsewhere(from: adding, removing: removing),
+      isReset ? nil : prefixHint(for: adding, removing: removing),
+    ].compactMap { $0 }
+    if !hints.isEmpty { proposal.followUp = hints.joined(separator: " ") }
     return proposal
+  }
+
+  private func stops(_ stored: KeymapBindingEntry, _ wanted: KeymapBindingEntry) -> Bool {
+    stored.trigger == wanted.trigger && stored.context.overlaps(wanted.context)
   }
 
   private func question(
@@ -311,20 +328,48 @@ public struct KeybindingEdits: Sendable {
     }
   }
 
-  /// Panes of one kind where a `null` still switches the new keys off.
-  private func placesSwitchedOff(for adding: [KeymapBindingEntry]) -> [String] {
-    var last: [Slot: KeymapBindingValue] = [:]
-    for entry in keymap.bindingEntries { last[slot(entry)] = entry.value }
-    let off = adding.flatMap { added -> [KeymapContext] in
-      let narrower: [KeymapContext] =
-        switch added.context {
-        case .pane: [.terminalPane, .sshPane, .browserPane, .filePreviewPane, .diffPane]
-        case .terminalPane: [.sshPane]
-        default: []
-        }
-      return narrower.filter { last[Slot(context: $0, trigger: added.trigger)] == .disabled }
+  /// The kinds of pane that look keys up before `place` does.
+  private func narrower(than place: KeymapContext) -> [KeymapContext] {
+    switch place {
+    case .pane: [.terminalPane, .sshPane, .browserPane, .filePreviewPane, .diffPane]
+    case .terminalPane: [.sshPane]
+    default: []
     }
-    return KeymapContext.allCases.filter(off.contains).map(\.placeName)
+  }
+
+  /// The kinds of pane where the new keys do something else, or nothing.
+  private func exceptions(to adding: [KeymapBindingEntry], removing: [KeymapBindingEntry])
+    -> [String]
+  {
+    var last: [Slot: KeymapBindingValue] = [:]
+    for entry in keymap.bindingEntries where !removing.contains(entry) {
+      last[slot(entry)] = entry.value
+    }
+    let places = adding.flatMap { added in
+      narrower(than: added.context).filter { place in
+        last[Slot(context: place, trigger: added.trigger)].map { !doesSame($0, added.value) }
+          ?? false
+      }
+    }
+    return KeymapContext.allCases.filter(places.contains).map(\.placeName)
+  }
+
+  /// The action that had the new keys in one kind of pane, and still has them in the others.
+  private func keptElsewhere(from adding: [KeymapBindingEntry], removing: [KeymapBindingEntry])
+    -> String?
+  {
+    for added in adding {
+      let kept = live.last {
+        $0.entry.trigger == added.trigger && !removing.contains($0.entry)
+          && !doesSame($0.entry.value, added.value)
+          && narrower(than: $0.entry.context).contains(added.context)
+      }
+      if let kept {
+        let title = KeybindingList.title(of: kept, registry: registry)
+        return "\(title) keeps \(text(added.trigger)) elsewhere."
+      }
+    }
+    return nil
   }
 
   /// A sequence that begins a longer one now needs ↩.
@@ -477,9 +522,12 @@ public struct KeybindingEdits: Sendable {
 
   private func isSame(_ left: KeymapBindingEntry, _ right: KeymapBindingEntry) -> Bool {
     left.context.placeName == right.context.placeName && left.trigger == right.trigger
-      && left.value.actionID.map(registry.canonicalID(for:))
-        == right.value.actionID.map(registry.canonicalID(for:))
-      && left.value.payload == right.value.payload
+      && doesSame(left.value, right.value)
+  }
+
+  private func doesSame(_ left: KeymapBindingValue, _ right: KeymapBindingValue) -> Bool {
+    left.actionID.map(registry.canonicalID(for:)) == right.actionID.map(registry.canonicalID(for:))
+      && left.payload == right.payload
   }
 
   private func slot(_ entry: KeymapBindingEntry) -> Slot {

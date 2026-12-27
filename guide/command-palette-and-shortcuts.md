@@ -96,7 +96,7 @@ Open **Settings → Keybindings**. The page lists each keybinding with the place
 - **Go back to the default:** click ↶ at the end of the row. It shows only on actions you changed.
 - **Undo:** click **Undo** beside the page title, or press `⌘Z`. It covers the last change, until you leave the page.
 
-If another action already uses the keys, ibùdó names it and asks before replacing it. The leader key and its hint delay are at the end of the page.
+If another action already uses the keys, ibùdó names it and asks before replacing it. The exception is a keybinding for one kind of pane and one for **Panes**: both stay, the narrower one wins in its pane, and the note at the top says so. The leader key and its hint delay are at the end of the page.
 
 ### In the file (`keymap.jsonc`)
 
