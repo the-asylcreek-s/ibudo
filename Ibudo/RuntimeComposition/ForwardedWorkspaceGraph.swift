@@ -428,8 +428,9 @@ final class ForwardedWorkspaceGraph {
 
   func composerProjection(for tabID: WorkspaceTabID) -> WorkspaceTabComposerProjection? {
     guard isDisplayed, workspaceStore.selectedTabStore.selectedTabID == tabID,
-      let projection = self.projection.composerProjection(for: tabID)
+      var projection = self.projection.composerProjection(for: tabID)
     else { return nil }
+    projection.serverOffline = !servicesAvailable
     return composerCommentObserver?.updatingCommentReadiness(projection) ?? projection
   }
 
