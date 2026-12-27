@@ -37,13 +37,13 @@ func TestGitHubDefinitiveHTTPFailureReleasesRepository(t *testing.T) {
 
 func TestGitHubCreatePublishRefusal(t *testing.T) {
 	t.Parallel()
-	for _, wrongHead := range []bool{false, true} {
-		name := "push rejected"
-		if wrongHead {
-			name = "different head repository"
-		}
+	for _, name := range []string{"push rejected", "different head repository", "different push address"} {
+		wrongHead := name == "different head repository"
 		t.Run(name, func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
+			if name == "different push address" {
+				f.git("remote", "set-url", "--push", "origin", t.TempDir())
+			}
 			if err := os.WriteFile(filepath.Join(f.remoteDir, "hooks", "pre-receive"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -86,6 +86,12 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 			done := fixtureAwait(t, h, scope, func(s github.Status) bool { return !s.Running })
 			if done.Result == nil || done.Result.Outcome != "not_applied" || done.Published || calls.Load() != 3 {
 				t.Fatalf("rejected push: %+v published=%t, GitHub calls=%d", done.Result, done.Published, calls.Load())
+			}
+			if name == "different push address" {
+				if done.Result.Failure != "push_address" {
+					t.Fatalf("a push to another address: %+v", done.Result)
+				}
+				return
 			}
 			if done.Result.Failure != "push_failed" || done.Result.Message != "pre-receive hook declined" {
 				t.Fatalf("rejected push lost Git's reason: %+v", done.Result)

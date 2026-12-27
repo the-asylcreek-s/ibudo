@@ -432,6 +432,17 @@ extension GitHubProductionWorkflowCoordinator {
           consequenceTitle: "Create PR", selectionIsValid: false,
           feedback: Self.createUnavailableMessage(reason))
       }
+      if authorization.publishPlan.requiresPush, let remote = capture.selectedRemoteName,
+        try await !GitHubCreateRemoteResolver(runner: gitRunner).pushes(
+          to: capture.headRepositoryID, remote: remote, localRepositoryID: capture.repositoryID,
+          service: service)
+      {
+        return .init(
+          consequenceTitle: "Create PR", selectionIsValid: false,
+          feedback:
+            "\(remote) does not push to \(capture.headRepositoryID.nameWithOwner). Push the branch there first.",
+          feedbackKind: .warning)
+      }
       guard var session = createSessions[formID], session.targetID == targetID,
         session.authority == authority,
         modalCoordinator.activeCreateFormValue(formID).map({

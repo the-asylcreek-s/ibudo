@@ -9,6 +9,7 @@ struct ServerGitHubServiceTests {
     ("push_failed", "pre-receive hook declined", "The branch could not be pushed: pre-receive hook declined."),
     ("push_failed", nil, "The branch could not be pushed."),
     ("behind_upstream", nil, "The branch is behind its upstream. Pull first."),
+    ("push_address", nil, "The remote pushes to another address. Push the branch to GitHub first."),
     ("transport", nil, "Could not read the latest state from GitHub, so nothing was changed."),
     ("github_rejected", "Validation failed", nil),
   ] as [(String, String?, String?)])

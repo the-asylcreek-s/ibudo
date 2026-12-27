@@ -357,8 +357,12 @@ func (w *githubMutationWorker) create(ctx context.Context, input CreateInput) {
 		return
 	}
 	if plan != "none" {
-		if !tracked && head.OID != "" || !c.PushRemoteMatches(ctx, remote) {
+		if !tracked && head.OID != "" {
 			w.refuse(ctx, "stale_context")
+			return
+		}
+		if !c.PushRemoteMatches(ctx, remote) {
+			w.refuse(ctx, "push_address")
 			return
 		}
 		if head.OID != "" {

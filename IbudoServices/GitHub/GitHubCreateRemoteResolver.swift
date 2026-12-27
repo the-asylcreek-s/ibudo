@@ -52,6 +52,30 @@ public struct GitHubCreateRemoteResolver: Sendable {
     return repositories
   }
 
+  /// Whether a push to the remote reaches the repository. Git can push to another address than it
+  /// fetches from, or to several.
+  public func pushes(
+    to repository: GitHubRepositoryID, remote: String, localRepositoryID: GitRepositoryID,
+    service: GitHubService
+  ) async throws -> Bool {
+    // The owner of a forwarded checkout checks this itself before it pushes.
+    if service.forwardedOwner != nil { return true }
+    let urls = try await output(
+      ["remote", "get-url", "--push", "--all", "--", remote], repositoryID: localRepositoryID)
+    for url in urls.split(whereSeparator: \.isNewline).map(String.init) {
+      guard (try? GitHubPublishedHeadResolver.repositoryID(url)) != nil else { continue }
+      let named = try await GitHubRemoteURLResolver().resolve(url, root: localRepositoryID.root)
+      guard named.host == repository.host else { continue }
+      do {
+        let reached =
+          named == repository
+          ? try await service.pushDestination(named) : try await service.currentRepository(named).id
+        if reached == repository { return true }
+      } catch GitHubServiceError.repositoryUnresolved { continue }
+    }
+    return false
+  }
+
   private func objectID(
     _ ref: String, repositoryID: GitRepositoryID
   ) async throws -> GitObjectID? {

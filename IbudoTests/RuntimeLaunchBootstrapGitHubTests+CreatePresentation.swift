@@ -90,6 +90,30 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
   }
 
+  func testCreateIsOfferedOnlyWhenThePushReachesTheRepository() async throws {
+    let addresses = [
+      "git@github.com:owner/repository.git": nil,
+      "/elsewhere.git": "team does not push to owner/repository. Push the branch there first.",
+    ]
+    for (address, feedback) in addresses {
+      try await withCreatePresentationFixture(unpublishedPushAddress: address) { fixture in
+        XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
+        try await waitForGitTest("create sheet to open") {
+          fixture.production.modalCoordinator.windowForTesting != nil
+        }
+        let state = try XCTUnwrap(fixture.state)
+        try await waitForGitTest("create sheet to finish loading") { !state.isLoading }
+        await fixture.gitRunner.resumeRefresh()
+        try await waitForGitTest("create sheet to check the push address") {
+          state.feedback != nil || state.submitTitle == "Publish & Create PR"
+        }
+        XCTAssertEqual(state.feedback, feedback)
+        XCTAssertEqual(state.canSubmit, feedback == nil)
+        await fixture.abandon()
+      }
+    }
+  }
+
   func testCreatePresentationOpensBeforeRemotesAreResolved() async throws {
     try await withCreatePresentationFixture(pausesRemoteListing: true) {
       fixture in
@@ -163,13 +187,14 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
   private func withCreatePresentationFixture(
     pausesRemoteListing: Bool = false, hasBranches: Bool = true,
-    hasRemoteBranch: Bool = true,
+    hasRemoteBranch: Bool = true, unpublishedPushAddress: String? = nil,
     _ body: @MainActor (CreatePresentationFixture) async throws -> Void
   ) async throws {
     _ = NSApplication.shared
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let runner = GitHubProductionModalTerminationRunner()
+    let runner = GitHubProductionModalTerminationRunner(
+      headIsPublished: unpublishedPushAddress == nil)
     let runtime = try makeProductionReconciliationRuntime(
       database: StorageTestFixture.migratedDatabase(), directory: directory, runner: runner)
     await runtime.reconcileGitFocusedRepoRuntime()
@@ -204,7 +229,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       publishedUpstream: nil)
     let gitRunner = GitHubPresentationRefreshGitRunner(
       fullRef: prepared.query.localFullRef, objectID: prepared.query.localHeadObjectID,
-      pausesRemoteListing: pausesRemoteListing)
+      pausesRemoteListing: pausesRemoteListing,
+      pushAddress: unpublishedPushAddress ?? "git@github.com:owner/repository.git")
     let production = GitHubProductionWorkflowCoordinator(
       executor: runner, gitRunner: gitRunner,
       operationQueue: runtime.gitOperationQueue,

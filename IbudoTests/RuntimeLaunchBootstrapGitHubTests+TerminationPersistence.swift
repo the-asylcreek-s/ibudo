@@ -714,11 +714,14 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
   private var checkoutCancelled = false
   private var requests = 0
   private let mergeAuthorityGate: GitHubModalMutationStartGate?
+  private let headIsPublished: Bool
 
   init(
     closeDuration: Duration = .seconds(2),
-    mergeAuthorityGate: GitHubModalMutationStartGate? = nil
+    mergeAuthorityGate: GitHubModalMutationStartGate? = nil,
+    headIsPublished: Bool = true
   ) {
+    self.headIsPublished = headIsPublished
     self.closeDuration = closeDuration
     self.mergeAuthorityGate = mergeAuthorityGate
   }
@@ -787,9 +790,10 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
       if let input = request.body.flatMap({ String(data: $0, encoding: .utf8) }),
         input.contains("qualifiedName")
       {
+        let ref =
+          headIsPublished ? #"{"target":{"oid":"\#(String(repeating: "b", count: 40))"}}"# : "null"
         let output = """
-          {"data":{"repository":{"owner":{"__typename":"User","login":"owner"},
-          "ref":{"target":{"oid":"\(String(repeating: "b", count: 40))"}}}}}
+          {"data":{"repository":{"owner":{"__typename":"User","login":"owner"},"ref":\(ref)}}}
           """
         return success(output)
       }

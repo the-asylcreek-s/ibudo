@@ -172,6 +172,8 @@ public struct ServerGitHubMutationStatus: Decodable, Sendable {
         ?? "The branch could not be pushed."
     case "existing_pull_request": "This branch already has an open pull request."
     case "behind_upstream": "The branch is behind its upstream. Pull first."
+    case "push_address":
+      "The remote pushes to another address. Push the branch to GitHub first."
     case "merge_not_authorized":
       "GitHub does not allow this merge right now. Check the pull request on GitHub."
     case "stale_context":
