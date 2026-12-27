@@ -84,8 +84,8 @@ struct GitHubNativePullRequestCheckout: Sendable {
         ["checkout", "-b", branch, presentation.headObjectID.rawValue, "--"], repository,
         runner: runner)
       guard checkout.succeeded else { return checkout }
-      // A single-branch clone cannot track this branch. Git finds that out only after it has
-      // changed the files, so `checkout --track` would fail with them staged on the old branch.
+      // Tracking is best effort: a single-branch clone cannot track this branch. Git finds that out
+      // after it has changed the files, so `checkout --track` would leave them on the old branch.
       _ = await run(
         ["branch", "--set-upstream-to=\(trackingRef)", "--", branch], repository, runner: runner)
       return checkout
