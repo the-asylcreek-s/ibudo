@@ -321,7 +321,7 @@ final class FileTreeRuntimeModel {
       return false
     }
     switch state.directoryStates[path] {
-    case nil, .loaded:
+    case nil, .loaded, .failed:
       return true
     case .unavailable(.remoteUnavailable):
       return includingRemoteUnavailable

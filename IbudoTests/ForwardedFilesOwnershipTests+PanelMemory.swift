@@ -450,6 +450,27 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { self.names("/repo", in: graph) == ["kept.txt", "node_modules"] }
   }
 
+  func testNoiseNamesChangedOfflineLeaveTheRowsOnScreen() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", try Self.twoFolderRows())], files: Self.folderFiles)
+    await owner.addDirectory("/repo/sub")
+    var files = IbudoConfig.Files(noise: [])
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, configurationProvider: { filesConfiguration(files) })
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { self.names("/repo", in: graph).contains("sub") }
+    let model = try XCTUnwrap(graph.files.tree.store.model(for: "files-tab"))
+    model.toggleExpansion("sub")
+    await model.loadOpenedDirectory(path: "/repo/sub")
+    XCTAssertEqual(names("/repo/sub", in: graph), ["inner.txt"])
+
+    graph.suspend()
+    files = IbudoConfig.Files(noise: ["inner.txt"])
+    local.applyNoiseNames()
+
+    XCTAssertEqual(names("/repo/sub", in: graph), ["inner.txt"])
+  }
+
   func testAClosedTabIsForgotten() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", try Self.twoFolderRows())], files: Self.folderFiles)
