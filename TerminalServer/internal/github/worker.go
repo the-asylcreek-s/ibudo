@@ -45,7 +45,7 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 			}
 		}
 		if c.SwitchRemote != "" {
-			remote := checkout.Remote(c.SwitchRemote)
+			remote := checkout.RemoteAddress(c.SwitchRemote)
 			if remote.Host != checkout.Base.Host {
 				return intent, "stale_context"
 			}

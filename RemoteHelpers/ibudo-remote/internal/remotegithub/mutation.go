@@ -39,6 +39,12 @@ func (c *MutationCheckout) Remote(name string) remotegit.GitHubRepository {
 	return c.service.current(c.remotes[name])
 }
 
+// RemoteAddress returns a remote's repository under the name its address has, which stays the same
+// while names are learned or forgotten.
+func (c *MutationCheckout) RemoteAddress(name string) remotegit.GitHubRepository {
+	return c.remotes[name]
+}
+
 // BelongsTo reports whether the checkout's repository is the one GitHub calls name.
 func (c *MutationCheckout) BelongsTo(ctx context.Context, host, name string) bool {
 	if !c.service.leadsTo(ctx, c.work, c.base, name) {

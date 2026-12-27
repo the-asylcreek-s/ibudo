@@ -126,7 +126,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed", "renamed_repository", "resume_renamed_repository", "switch_to_fork_branch", "switch_to_renamed_fork_branch"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed", "renamed_repository", "resume_renamed_repository", "switch_to_fork_branch", "switch_to_renamed_fork_branch", "switch_to_renamed_fork_branch_resumed"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
@@ -142,7 +142,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			if strings.HasPrefix(mode, "switch_to_") {
 				switchRemote, switchBranch = "fork", "mine"
 				owner := "contributor"
-				if mode == "switch_to_renamed_fork_branch" {
+				if strings.HasPrefix(mode, "switch_to_renamed_fork_branch") {
 					owner = "former-contributor"
 				}
 				f.git("remote", "add", "fork", "https://github.com/"+owner+"/project.git")
@@ -375,7 +375,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					t.Fatal(err)
 				}
 				f.git("add", "--", "staged.txt")
-			case "cleanup_checkpoint_failed", "cleanup_advance_failed":
+			case "cleanup_checkpoint_failed", "cleanup_advance_failed", "switch_to_renamed_fork_branch_resumed":
 				db, err := storage.OpenDatabase(h.storage.Path(), "rw")
 				if err != nil {
 					t.Fatal(err)
@@ -391,7 +391,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				}
 			}
 			close(release)
-			journalFailure := mode == "cleanup_checkpoint_failed" || mode == "cleanup_advance_failed"
+			journalFailure := mode == "cleanup_checkpoint_failed" || mode == "cleanup_advance_failed" || mode == "switch_to_renamed_fork_branch_resumed"
 			done := fixtureAwait(t, h, scope, func(s github.Status) bool {
 				return s.Result != nil || journalFailure && !s.Running && s.Phase == "cleanup_pending"
 			})
@@ -466,7 +466,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				if err != nil || len(pending) != 0 {
 					t.Fatalf("finished merge retained exclusion: %+v %v", pending, err)
 				}
-			case "cleanup_checkpoint_failed", "cleanup_advance_failed":
+			case "cleanup_checkpoint_failed", "cleanup_advance_failed", "switch_to_renamed_fork_branch_resumed":
 				if done.Result != nil || done.Phase != "cleanup_pending" || done.CleanupCompleted != 0 || deletes.Load() != 0 {
 					t.Fatalf("journal failure did not keep the row pending: %+v %+v, deletes=%d", done, done.Result, deletes.Load())
 				}
@@ -478,8 +478,13 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					t.Fatal(err)
 				}
 				db.Close()
-				h, repo = f.host("cleanup-restart", true)
-				scope.Repository = repo.Token
+				if mode == "switch_to_renamed_fork_branch_resumed" {
+					// The same server resumes, and has learned the fork's new name since.
+					fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "recover", scope, github.Input{}))
+				} else {
+					h, repo = f.host("cleanup-restart", true)
+					scope.Repository = repo.Token
+				}
 				recovered := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != github.AllCleanup || merges.Load() != 1 || deletes.Load() != 1 || deletionTargets.Load() != 1 {
 					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d metadata reads=%d", recovered, recovered.Result, merges.Load(), deletes.Load(), deletionTargets.Load())
