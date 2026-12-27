@@ -266,6 +266,6 @@ public struct ConfigurationTemplateWriter {
   }
 
   private static func number(_ value: Double) -> String {
-    value.rounded() == value ? "\(Int(value))" : "\(value)"
+    Int(exactly: value).map(String.init) ?? "\(value)"
   }
 }

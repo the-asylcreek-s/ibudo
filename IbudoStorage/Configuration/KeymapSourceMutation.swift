@@ -118,8 +118,9 @@ struct KeymapSourceMutation {
     }
     var clearedNulls: [KeymapBindingEntry] = []
     for added in edit.adding {
-      // A default is dropped by a `null` anywhere it overlaps. Otherwise only one that lookup
-      // reaches before the new line is in the way.
+      // A default is dropped by a `null` anywhere it overlaps. Another binding is stopped by one in
+      // its own place, and one that works everywhere by one in any place. A `null` in a single kind
+      // of pane stays when the binding is for all panes: it may be hiding a removed default there.
       for index in lines.indices
       where lines[index].entry.value == .disabled && lines[index].entry.trigger == added.trigger {
         let context = lines[index].entry.context
@@ -289,16 +290,23 @@ private struct JSONCEdits {
     Layout(
       isInline: !items.isEmpty && !bytes[container.range].contains(UInt8(ascii: "\n")),
       indent: items.last.map { indentation(at: $0.range.lowerBound) }
-        ?? indentation(at: container.range.upperBound - 1) + "  ")
+        ?? Self.deeper(indentation(at: container.range.upperBound - 1)))
+  }
+
+  private static func deeper(_ indent: String) -> String {
+    indent + (indent.contains("\t") ? "\t" : "  ")
   }
 
   /// A new group for the keymap list, indented to sit at `layout`.
   func group(_ context: KeymapContext, members: [String], layout: Layout) -> String {
     let context = "\"context\": \(ConfigurationTemplateWriter.jsonString(context.rawValue))"
     if layout.isInline { return "{\(context), \"bindings\": {\(members.joined(separator: ", "))}}" }
-    let bindings = members.map { "    " + $0 }.joined(separator: "," + newline + layout.indent)
-    return ["{", "  \(context),", "  \"bindings\": {", bindings, "  }", "}"]
-      .joined(separator: newline + layout.indent)
+    let inner = Self.deeper(layout.indent)
+    let bindings = members.map { Self.deeper(inner) + $0 }.joined(separator: "," + newline)
+    return [
+      "{", "\(inner)\(context),", "\(inner)\"bindings\": {", bindings, "\(inner)}",
+      "\(layout.indent)}",
+    ].joined(separator: newline)
   }
 
   /// Applies the deletions and appends for one object or list, then settles its commas.

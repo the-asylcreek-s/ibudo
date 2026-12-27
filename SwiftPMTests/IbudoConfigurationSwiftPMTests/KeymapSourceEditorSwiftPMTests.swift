@@ -403,6 +403,25 @@ struct KeymapSourceEditorSwiftPMTests {
         + "      \"cmd-j\": \"pane.split_right\"\n    }\n  }\n]\n")
   }
 
+  @Test func aNewGroupUsesTheFilesTabsAndKeepsLargeNumbers() throws {
+    func group(_ context: String, _ lines: String) -> String {
+      "\t{\n\t\t\"context\": \"\(context)\",\n\t\t\"bindings\": {\n\(lines)\n\t\t}\n\t}"
+    }
+    let large = { (context: KeymapContext) in
+      KeymapBindingEntry.regular(
+        KeymapBinding(
+          context: context, shortcut: Shortcut("cmd-y"),
+          value: .action("pane.close", payload: ["n": .number(1e300)])))
+    }
+    let line = "\t\t\t\"cmd-y\": [\"pane.close\", { \"n\": 1e+300 }]"
+    try expect(
+      KeymapEdit(removing: [large(.pane)], adding: [large(.browserPane)]),
+      turns: "[\n\(group("Pane", "\(line),\n\t\t\t\"cmd-u\": \"pane.close\""))\n]\n",
+      into:
+        "[\n\(group("Pane", "\t\t\t\"cmd-u\": \"pane.close\"")),\n\(group("BrowserPane", line))\n]\n"
+    )
+  }
+
   @Test func windowsLineEndingsSurviveAndCommentsEndThere() throws {
     let source =
       "// a\r\n[\r\n  {\r\n    \"context\": \"Pane\", // b\r\n    \"bindings\": {\r\n"
