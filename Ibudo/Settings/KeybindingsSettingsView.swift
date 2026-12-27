@@ -183,8 +183,6 @@ private struct KeybindingRowView: View {
             // Only moves an open row here; the keys are what open one.
             if editor.openID != nil && editor.openID != item.id { editor.record(row.id) }
           }
-          // A text publishes its label as its value, which leaves the element unnamed.
-          .accessibilityElement(children: .ignore)
           .accessibilityLabel(row.accessibilityLabel(leader: leader))
           .accessibilityIdentifier("keybinding.\(item.id)")
           .padding(.trailing, IbudoTheme.scaled(8))

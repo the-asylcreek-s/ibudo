@@ -87,13 +87,20 @@ struct SettingsRootView: View {
     KeybindingsSettingsView(routing: routing, navigation: navigation, editor: editor) {
       keymapSettings
     }
-      // A new scroll view starts at the top. Moving the old one there can leave the lazy rows blank
-      // once the scroll bar has been dragged.
-      .id("\(navigation.keybindingFilter) \(navigation.keybindingSearch)")
+    // A new scroll view starts at the top. Moving the old one there can leave the lazy rows blank
+    // once the scroll bar has been dragged.
+    .id("\(navigation.keybindingFilter) \(navigation.keybindingSearch)")
   }
 
   private var needsAttention: Bool {
     configuration.operationError != nil || configuration.terminalApplicationError != nil
+      || keymapProblem != nil
+  }
+
+  /// Why the Keybindings page's controls are off. The file's own row is at the end of a long page.
+  private var keymapProblem: String? {
+    listRouting != nil && configuration.isNotLoaded(.keymap)
+      ? "The keymap file has a mistake. Fix it to change keybindings here." : nil
   }
 
   @ViewBuilder private var attentionSection: some View {
@@ -105,6 +112,7 @@ struct SettingsRootView: View {
         if let error = configuration.terminalApplicationError {
           Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
         }
+        if let keymapProblem { Text(keymapProblem).foregroundStyle(IbudoTheme.error) }
       } header: {
         SettingsSectionHeader("Needs attention")
       }
@@ -327,7 +335,9 @@ struct SettingsSourceFileRow: View {
     "com.barebones.bbedit", "com.panic.Nova", "com.apple.dt.Xcode", "com.apple.TextEdit",
   ]
   private var installedEditors: [URL] {
-    Self.editorBundleIDs.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    Self.editorBundleIDs.compactMap {
+      NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)
+    }
   }
   private var isMissing: Bool { !FileManager.default.fileExists(atPath: url.path) }
 

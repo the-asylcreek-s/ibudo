@@ -19,8 +19,8 @@ final class KeybindingsPageTests: SettingsViewTestCase {
     defer { page.window.close() }
     let elements = page.elements()
 
-    XCTAssertEqual(label(elements[Self.newTab]), "New Tab, Everywhere, Command T")
-    XCTAssertEqual(label(elements[Self.splitDown]), "Split Down, Panes, Command E")
+    XCTAssertEqual(words(elements[Self.newTab]), "New Tab, Everywhere, Command T")
+    XCTAssertEqual(words(elements[Self.splitDown]), "Split Down, Panes, Command E")
     XCTAssertNotNil(elements["settings.keybindings.filter"])
     XCTAssertNotNil(elements["settings.keybindings.search"])
   }
@@ -40,7 +40,7 @@ final class KeybindingsPageTests: SettingsViewTestCase {
       try await Task.sleep(for: .milliseconds(5))
     }
 
-    XCTAssertEqual(label(page.elements()[Self.splitDown]), "Split Down, Panes, Command E")
+    XCTAssertEqual(words(page.elements()[Self.splitDown]), "Split Down, Panes, Command E")
   }
 
   func testSearchAfterDraggingTheScrollBarShowsItsRows() async throws {
@@ -73,6 +73,9 @@ final class KeybindingsPageTests: SettingsViewTestCase {
     XCTAssertTrue(
       texts(page.window).contains(
         "Not loaded. ibùdó uses the last valid values, or the defaults."))
+    XCTAssertTrue(
+      texts(page.window).contains(
+        "The keymap file has a mistake. Fix it to change keybindings here."))
   }
 
   func testAMissingFileListsTheDefaults() async throws {
@@ -117,8 +120,9 @@ final class KeybindingsPageTests: SettingsViewTestCase {
     try Data(text.utf8).write(to: owner.current.paths.keymapURL)
   }
 
-  private func label(_ element: Any?) -> String? {
-    (element as AnyObject?)?.accessibilityLabel?()
+  /// A text's words are its value.
+  private func words(_ element: Any?) -> String? {
+    (element as? NSObject).flatMap(accessibilityText)
   }
 
   private func texts(_ window: NSWindow) -> [String] {
