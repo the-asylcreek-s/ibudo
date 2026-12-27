@@ -55,17 +55,19 @@ final class GitSidebarCapturedDiffState {
     guard !Task.isCancelled, self.key == key, reloadToken == token,
       document?.files.contains(where: { $0.fileID == file.fileID }) == true else { return }
     loadedFiles[file.fileID] = loaded
-    if loaded.fallback != .unavailable(reason: Self.fileReadFailure) { dropOutdatedMarks() }
+    dropOutdatedMarks()
   }
 
   private static let fileReadFailure = "git_diff_file_acquisition_failed"
 
-  /// Drops the marks whose file is gone or no longer has the content that was marked. A listed file
-  /// keeps its mark until it is read.
+  /// Drops the marks whose file is gone or no longer has the content that was marked. A file that is
+  /// not read, or could not be, keeps its mark.
   private func dropOutdatedMarks() {
     reviewed = reviewed.filter { path, fingerprint in
       let files = files(at: path)
-      guard !files.contains(where: { $0.loadState != nil }) else { return true }
+      guard !files.contains(where: {
+        $0.loadState != nil || $0.fallback == .unavailable(reason: Self.fileReadFailure)
+      }) else { return true }
       return GitSidebarDiffState.reviewFingerprint(files) == fingerprint
     }
   }
@@ -82,7 +84,10 @@ final class GitSidebarCapturedDiffState {
       reset()
       key = next
     }
-    guard document == nil || (mayBeOutdated && source.isBranch) else { return }
+    guard document == nil || (mayBeOutdated && source.isBranch) else {
+      await readMarkedFiles(context: context, provider: provider)
+      return
+    }
     failure = nil
     // Only the view's own cancellation discards the result; the view reruns the task then. A
     // provider that gives up while this task is alive (a brief retarget) is retried, because
@@ -105,16 +110,24 @@ final class GitSidebarCapturedDiffState {
   }
 
   private func show(_ read: GitSidebarCapturedRead) {
+    // File IDs belong to one document. A new token drops reads made for the old one and has the
+    // view load again.
+    if document != nil {
+      loadedFiles.removeAll()
+      reloadToken += 1
+    }
     document = read.document
     branchResolution = read.branch
     mayBeOutdated = false
     expanded.formIntersection(paths)
-    if !loadedFiles.isEmpty {
-      // The rows read their files again when the token changes.
-      loadedFiles.removeAll()
-      reloadToken += 1
-    }
     dropOutdatedMarks()
+  }
+
+  /// Checks the marks of listed files that no row shows.
+  private func readMarkedFiles(context: GitFocusedRepoContext, provider: GitSidebarDiffProvider) async {
+    for file in document?.files ?? [] where reviewed[file.displayPath] != nil {
+      await loadFile(file, context: context, provider: provider)
+    }
   }
 
   /// The panel stopped showing this. Everything it read stays.

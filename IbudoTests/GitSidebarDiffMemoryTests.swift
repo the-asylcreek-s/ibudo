@@ -119,17 +119,20 @@ final class GitSidebarDiffMemoryTests: XCTestCase {
     XCTAssertEqual(state.expanded, ["same"])
   }
 
-  /// A large branch lists its files and reads each one when it is shown, so its marks wait for that.
-  func testAListedFilesMarkIsCheckedOnceTheFileIsReadAgain() async {
+  /// A large branch lists its files and reads each one when it is shown. Marked ones are read
+  /// without being shown.
+  func testAListedFilesMarkIsCheckedWithoutShowingTheFile() async {
     let state = GitSidebarCapturedDiffState()
     let branch = CapturedDiffSource.branch(GitBranchScopeRefs())
-    let listed = ["same", "changed"].map { file($0, nil) }
+    let listed = ["failing", "same", "changed"].map { file($0, nil) }
+    struct Unreachable: Error {}
     var content = "old"
     var provider = GitSidebarDiffProvider(
       statistics: { _ in [:] }, file: { _, path, _ in self.file(path.value, "old") })
     provider.capturedDocument = { _, _, _ in self.document(listed) }
     provider.capturedFile = { _, _, _, file in
-      self.file(file.displayPath, file.displayPath == "same" ? "old" : content)
+      if file.displayPath == "failing", content == "new" { throw Unreachable() }
+      return self.file(file.displayPath, file.displayPath == "changed" ? content : "old")
     }
     await state.load(context: context(), source: branch, provider: provider)
     for file in listed { await state.loadFile(file, context: context(), provider: provider) }
@@ -138,10 +141,37 @@ final class GitSidebarDiffMemoryTests: XCTestCase {
 
     content = "new"
     await state.load(context: context(), source: branch, provider: provider)
-    XCTAssertEqual(state.reviewedPaths, ["same", "changed"])
-    for file in listed { await state.loadFile(file, context: context(), provider: provider) }
+    XCTAssertEqual(state.reviewedPaths, ["failing", "same", "changed"])
+    // The view loads again because the token moved.
+    await state.load(context: context(), source: branch, provider: provider)
 
-    XCTAssertEqual(state.reviewedPaths, ["same"])
+    XCTAssertEqual(state.reviewedPaths, ["failing", "same"], "A failed read says nothing about the content")
+  }
+
+  /// Listed files are numbered, so the same ID can be another file after the branch moved.
+  func testAFileReadForTheOldBranchDiffIsNotShownInTheNewOne() async throws {
+    let state = GitSidebarCapturedDiffState()
+    let branch = CapturedDiffSource.branch(GitBranchScopeRefs())
+    var provider = GitSidebarDiffProvider(
+      statistics: { _ in [:] }, file: { _, path, _ in self.file(path.value, "old") })
+    provider.capturedDocument = { _, _, _ in self.document([self.file("first", nil, id: "0")]) }
+    var held: CheckedContinuation<Void, Never>?
+    provider.capturedFile = { _, _, _, file in
+      await withCheckedContinuation { held = $0 }
+      return self.file(file.displayPath, "old", id: file.fileID)
+    }
+    await state.load(context: context(), source: branch, provider: provider)
+    let late = Task {
+      await state.loadFile(self.file("first", nil, id: "0"), context: self.context(), provider: provider)
+    }
+    try await eventually { held != nil }
+    state.leave()
+    provider.capturedDocument = { _, _, _ in self.document([self.file("second", nil, id: "0")]) }
+    await state.load(context: context(), source: branch, provider: provider)
+    held?.resume()
+    await late.value
+
+    XCTAssertEqual(state.files(at: "second"), [file("second", nil, id: "0")])
   }
 
   private func eventually(
@@ -161,13 +191,13 @@ final class GitSidebarDiffMemoryTests: XCTestCase {
   }
 
   /// Nil content is a file that is listed but not read.
-  private func file(_ path: String, _ content: String?) -> DiffFile {
+  private func file(_ path: String, _ content: String?, id: String? = nil) -> DiffFile {
     let hunks = content.map {
       [DiffHunk(hunkID: "h", header: "@@ -0,0 +1 @@",
         oldRange: DiffRange(start: 0, count: 0), newRange: DiffRange(start: 1, count: 1),
         lines: [DiffLine(lineID: "l", kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: $0)])]
     }
-    return DiffFile(fileID: path, displayPath: path, oldDisplayPath: nil, status: .modified,
+    return DiffFile(fileID: id ?? path, displayPath: path, oldDisplayPath: nil, status: .modified,
       stats: DiffStats(additions: 1, deletions: 0), language: nil, isBinary: false, isGenerated: false,
       sizeClass: .renderable, sizeReasons: [], hunks: hunks, fallback: nil, lane: .unstaged,
       loadState: content == nil ? .unloaded : nil)
