@@ -449,13 +449,10 @@ final class GitHubWorkflowCoordinator {
       let remoteID = targets[targetID].map(\.localRepositoryID).flatMap { $0.endpoint == .local ? nil : $0 }
       if let remoteID { remoteAvailableRepositories.remove(remoteID) }
       await operation()
-      if let remoteID {
-        await projectHeldRepository(targetID: targetID)
-        if let backend = await backendProvider(remoteID), await backend.isAvailable(),
-          targetReadinessTokens[targetID] == token, targets[targetID] != nil
-        {
-          remoteAvailableRepositories.insert(remoteID)
-        }
+      if let remoteID, let backend = await backendProvider(remoteID), await backend.isAvailable(),
+        targetReadinessTokens[targetID] == token, targets[targetID] != nil
+      {
+        remoteAvailableRepositories.insert(remoteID)
       }
       guard targetReadinessTokens[targetID] == token, targets[targetID] != nil else { return }
       readyTargetIDs.insert(targetID)
@@ -463,9 +460,9 @@ final class GitHubWorkflowCoordinator {
     }
   }
 
-  /// Shows a newly focused repository's held rows while its connection check runs.
-  /// Without target IDs, they offer no actions and do not count as a look.
-  private func projectHeldRepository(targetID: String) async {
+  /// Shows a newly focused repository's held rows while its connection or the owner's unfinished
+  /// merges are checked. Without target IDs, they offer no actions and do not count as a look.
+  func projectHeldRepository(targetID: String) async {
     guard let target = targets[targetID],
       focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection.localRepositoryID
         != target.localRepositoryID,
