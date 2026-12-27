@@ -120,7 +120,7 @@ struct GitPanelView: View {
                     showsHistory: $showsHistory, showsStashes: $showsStashes,
                     showsPullRequests: $showsPullRequests,
                     popovers: pullRequestPopovers,
-                    workspaceTabID: diffContext?.workspaceTabID,
+                    workspaceTabID: model.workspaceTabID,
                     dispatch: dispatch
                   )
                 }
