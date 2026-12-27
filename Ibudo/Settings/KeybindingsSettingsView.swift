@@ -329,7 +329,8 @@ private struct KeybindingColumns<Place: View, Keys: View, Reset: View>: View {
       Spacer(minLength: IbudoTheme.scaled(8))
       keys
     }
-    .frame(maxWidth: IbudoTheme.scaled(208))
+    // Room for the longest place beside the box that asks for keys, in a wide font.
+    .frame(maxWidth: IbudoTheme.scaled(216))
     // Held on rows without the icon, so that keys stay in line.
     Group { reset }
       .frame(width: IbudoTheme.scaled(16))

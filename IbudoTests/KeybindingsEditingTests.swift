@@ -55,7 +55,11 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     try await waitUntil { self.message?.hasPrefix("⌘T is already New Tab.") == true }
     XCTAssertEqual(target.count, 0)
 
-    send("\u{1B}", 53)
+    send("\r", 36)
+    try await waitUntil { self.note == "Split Down is ⌘T." }
+    // The key window hears a shortcut before the menu does. An unhosted test has no key window.
+    let held = keyEvent("t", 17, .command, isRepeat: true)
+    XCTAssertTrue(window.performKeyEquivalent(with: held), "⌘T is still held after it was recorded")
     send("t", 17, .command)
     XCTAssertEqual(target.count, 1, "The menu runs ⌘T once nothing is recording")
   }
@@ -133,6 +137,10 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     editor.setPlace(.browserPane, id: Self.splitDown)
     try await waitUntil { self.note == "Split Down: Browser." }
     XCTAssertEqual(action("cmd-shift-d", in: .browserPane), "pane.split_down")
+    editor.setPlace(.pane, id: "browser.reload|BrowserPane|cmd-r")
+    try await waitUntil { self.note == "Reload: Panes." }
+    XCTAssertEqual(action("cmd-r", in: .browserPane), "browser.reload")
+    XCTAssertEqual(action("cmd-r", in: .pane), "browser.reload")
   }
 
   func testUndoAfterSearchingUndoesTheChangeAndNotTheSearch() async throws {
@@ -247,6 +255,9 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     try await open(
       search: "", keymap: #"[{"context": "Workspace", "bindings": {"ctrl-b": "pane.split_down"}}]"#)
     let before = owner.current.config.keymap.leader
+    let config = owner.current.paths.configURL
+    let written = try String(contentsOf: config, encoding: .utf8)
+    XCTAssertTrue(written.contains("leader = "))
 
     try await press("keymap.leader")
     send("b", 11, .control)
@@ -264,7 +275,13 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     undoButton?.performClick(nil)
     try await waitUntil { self.note == nil }
     XCTAssertEqual(owner.current.config.keymap.leader, before)
-    XCTAssertFalse(owner.current.configSourcePresence.contains("keymap.leader"))
+    XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), written)
+
+    try FileManager.default.removeItem(at: config)
+    try await press("keymap.leader")
+    send("y", 16, .control)
+    try await waitUntil { self.editor.open?.message != nil }
+    XCTAssertEqual(editor.open?.message?.hasPrefix("The source file is missing."), true)
   }
 
   func testARowOpenedOffScreenComesIntoViewAfterTheScrollBarWasDragged() async throws {

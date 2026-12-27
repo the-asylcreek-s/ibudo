@@ -173,7 +173,11 @@ final class KeybindingsEditor {
   // MARK: - Closing
 
   func cancel(restoringFocus: Bool = false) {
-    guard open != nil else { return }
+    // A save started without an open row must not open one to say that it failed.
+    guard open != nil else {
+      closes += 1
+      return
+    }
     close(restoringFocus: restoringFocus)
     announce("Cancelled.")
   }
@@ -188,9 +192,15 @@ final class KeybindingsEditor {
 
   private func close(restoringFocus: Bool) {
     closes += 1
-    guard let id = openID else { return }
-    open = nil
-    if restoringFocus { restoreFocus(to: id) }
+    guard let open else { return }
+    self.open = nil
+    guard restoringFocus else { return }
+    // Add Another's row is gone once it closes.
+    if case .draft(let row) = open.target {
+      restoreFocus(to: row.id)
+    } else {
+      restoreFocus(to: open.id)
+    }
   }
 
   /// Without Full Keyboard Access a button takes no focus, and asking moves it to the search box.
@@ -477,20 +487,16 @@ final class KeybindingsEditor {
       if openID != state.id { close(restoringFocus: false) }
       return show(state)
     }
-    let old = configuration.isChanged(.leader) ? leaderKey.normalized : nil
+    let isWritten = configuration.current.configSourcePresence.contains(
+      ConfigurationSetting.leader.rawValue)
+    let old = isWritten ? leaderKey.normalized : nil
     save(from: state) { [self] in
-      guard await writeLeader(value) else { return nil }
+      guard await configuration.save(.leader, value: value) else { return nil }
       let keys = ShortcutDisplayLabel.keys(for: shortcut).joined()
       return Saved(
         note: "The leader key is \(keys).", undo: .leader(old: old, saved: shortcut),
         focus: { Self.leaderID })
     }
-  }
-
-  private func writeLeader(_ value: String?) async -> Bool {
-    // An unreadable file fails the save itself, which says why.
-    guard let source = try? configuration.source() else { return false }
-    return await configuration.save(.leader, value: value, expected: source)
   }
 
   /// Runs one write. The row it came from closes when it works, and says why when it does not.
@@ -542,7 +548,7 @@ final class KeybindingsEditor {
       case .leader(let old, let saved):
         if leaderKey != saved {
           reason = "The leader key changed after that save, so it can't be undone."
-        } else if !(await writeLeader(old)) {
+        } else if !(await configuration.save(.leader, value: old)) {
           reason = configuration.takeSaveFailureMessage()
         }
       }

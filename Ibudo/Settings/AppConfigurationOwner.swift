@@ -107,11 +107,13 @@ final class AppConfigurationOwner {
   func cancelPreview() { applyAppearance() }
 
   @discardableResult
+  /// Without `expected`, the change goes on top of whatever the file holds now.
   func save(
     _ setting: ConfigurationSetting, value: String?,
-    expected: ConfigurationSourceSnapshot
+    expected: ConfigurationSourceSnapshot? = nil
   ) async -> Bool {
     await saveAndReload {
+      let expected = try expected ?? source()
       if let value {
         _ = try editor.set(setting, value: value, expected: expected)
       } else {

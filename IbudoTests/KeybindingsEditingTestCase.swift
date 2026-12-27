@@ -42,12 +42,17 @@ class KeybindingsEditingTestCase: SettingsViewTestCase {
     _ characters: String, _ keyCode: UInt16, _ flags: NSEvent.ModifierFlags = [],
     isRepeat: Bool = false
   ) {
-    let event = NSEvent.keyEvent(
+    NSApp.sendEvent(keyEvent(characters, keyCode, flags, isRepeat: isRepeat))
+  }
+
+  func keyEvent(
+    _ characters: String, _ keyCode: UInt16, _ flags: NSEvent.ModifierFlags, isRepeat: Bool
+  ) -> NSEvent {
+    NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: flags,
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, characters: characters, charactersIgnoringModifiers: characters,
       isARepeat: isRepeat, keyCode: keyCode)!
-    NSApp.sendEvent(event)
   }
 
   func element(_ identifier: String) -> AnyObject? {
