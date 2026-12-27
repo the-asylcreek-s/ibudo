@@ -377,20 +377,27 @@ extension RuntimeLaunchBootstrapGitHubTests {
     GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
     defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
     let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
-    for (error, message) in [
-      (GitHubServiceError.unreachable, nil),
-      (.repositoryUnresolved, "GitHub repository could not be resolved."),
-    ] {
+    let writes: [[(GitHubServiceError, String?)]] = [
+      [(.unreachable, nil)],
+      // A wrong address, then the right one while GitHub cannot be reached.
+      [
+        (.repositoryUnresolved, "GitHub repository could not be resolved."),
+        (.unreachable, "Could not reach GitHub. Sync to retry."),
+      ],
+    ]
+    for failures in writes {
       let fixture = try await makeLoadOnOpenFixture(
         savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
       _ = await fixture.open()
       try await fixture.waitForDefaultBranch("main")
       await fixture.resolveProbe.moving(to: fork)
-      await fixture.resolveProbe.failing(error)
-
-      fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
-      await fixture.coordinator.configReads[fixture.localRepositoryID]?.value
-      XCTAssertEqual(try fixture.panel().statusMessage, message)
+      for (error, message) in failures {
+        await fixture.resolveProbe.failing(error)
+        fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+        await fixture.coordinator.configReads[fixture.localRepositoryID]?.value
+        XCTAssertEqual(try fixture.panel().statusMessage, message)
+      }
+      XCTAssertNotNil(try fixture.panel().loadOnOpenRequest)
 
       await fixture.resolveProbe.failing(nil)
       fixture.rewindLastLook()
@@ -398,6 +405,28 @@ extension RuntimeLaunchBootstrapGitHubTests {
       try await fixture.waitForRows(of: fork)
       XCTAssertNil(try fixture.panel().statusMessage)
     }
+  }
+
+  func testACorrectedRemoteClearsTheMessageWhileTheDetailsAreRead() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
+    _ = await fixture.open()
+    try await fixture.waitForDefaultBranch("main")
+    func change(_ error: GitHubServiceError?) async {
+      await fixture.resolveProbe.failing(error)
+      fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+      await fixture.coordinator.configReads[fixture.localRepositoryID]?.value
+    }
+    await change(.repositoryUnresolved)
+    XCTAssertNotNil(try fixture.panel().statusMessage)
+
+    let held = await fixture.store.model(for: fixture.localRepositoryID)?.binding
+    let read = await fixture.store.beginMetadataRead(binding: try XCTUnwrap(held))
+    XCTAssertNotNil(read)
+    await change(nil)
+    XCTAssertNil(try fixture.panel().statusMessage)
   }
 
   func testARepositoryLookedUpBeforeAConfigWriteIsNotFollowed() async throws {

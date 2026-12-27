@@ -32,7 +32,7 @@ final class GitHubWorkflowCoordinator {
   var configReads: [GitRepositoryID: Task<Void, Never>] = [:]
   /// A repository that was looked up before the last of these can be the one that was left.
   var configWrites: [GitRepositoryID: Int] = [:]
-  /// Checkouts whose repository could not be looked up, so the next look tries again.
+  /// Checkouts whose repository could not be looked up, so the next read of the list tries again.
   var unfollowedCheckouts: Set<GitRepositoryID> = []
   static var configSettleDelayForTesting: Duration?
   let activityRecorder: GitHubWorkflowActivityRecorder
