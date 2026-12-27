@@ -53,13 +53,22 @@ struct GitHubRenamedRepositorySwiftPMTests {
     #expect(await executor.requests.count == 3)
   }
 
-  @Test(arguments: [
-    ("push-same", ["https://github.com/push-same/current.git"], nil, true),
-    ("push-former", ["git@github.com:push-former/former.git"], "push-former/current", true),
-    ("push-other", ["https://github.com/push-other/other.git"], "push-other/other", false),
-    ("push-folder", ["/elsewhere.git"], nil, false),
-    ("push-mirror", ["/mirror.git", "https://github.com/push-mirror/current.git"], nil, true),
-  ] as [(String, [String], String?, Bool)])
+  @Test(
+    arguments: [
+      ("push-same", ["https://github.com/push-same/current.git"], nil, true),
+      ("push-former", ["git@github.com:push-former/former.git"], "push-former/current", true),
+      ("push-other", ["https://github.com/push-other/other.git"], "push-other/other", false),
+      ("push-folder", ["/elsewhere.git"], nil, false),
+      ("push-mirror", ["/mirror.git", "https://github.com/push-mirror/current.git"], nil, true),
+      ("push-gone", ["https://github.com/push-gone/deleted.git"], "", false),
+      (
+        "push-hidden",
+        [
+          "https://github.com/push-hidden/private.git",
+          "https://github.com/push-hidden/current.git",
+        ], "", true
+      ),
+    ] as [(String, [String], String?, Bool)])
   func aPushReachesTheRepositoryThatItsAddressesLeadTo(
     owner: String, addresses: [String], answer: String?, reaches: Bool
   ) async throws {
@@ -70,7 +79,11 @@ struct GitHubRenamedRepositorySwiftPMTests {
       try repo.git(["remote", "set-url", "--add", "--push", "origin", address])
     }
     let current = try id("\(owner)/current")
-    let executor = RecordingGitHubRunner(answer.map { [.success(Self.repositoryJSON($0))] } ?? [])
+    let missing = """
+      {"data":{"viewer":{"login":"viewer"},"repository":null},"errors":[{"type":"NOT_FOUND"}]}
+      """
+    let executor = RecordingGitHubRunner(
+      answer.map { [.success($0.isEmpty ? missing : Self.repositoryJSON($0))] } ?? [])
 
     let result = try await GitHubEnvironmentScope.withRoot(repo.repositoryID.root) {
       try await GitHubCreateRemoteResolver(runner: GitProcessCommandRunner()).pushes(

@@ -71,7 +71,11 @@ public struct GitHubCreateRemoteResolver: Sendable {
           named == repository
           ? try await service.pushDestination(named) : try await service.currentRepository(named).id
         if reached == repository { return true }
-      } catch GitHubServiceError.repositoryUnresolved { continue }
+      } catch GitHubServiceError.repositoryUnresolved, GitHubServiceError.malformedOutput,
+        GitHubParseError.malformedOutput
+      {
+        continue  // The address leads to a repository that is gone, hidden or empty.
+      }
     }
     return false
   }
