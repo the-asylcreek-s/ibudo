@@ -247,6 +247,8 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 		{401, "owner-enterprise-token secret-response", "authenticationRequired"},
 		{422, "owner-enterprise-token secret-response", "http_status"},
 		{200, `{"errors":[{"message":"owner-enterprise-token secret-response"}],"data":{"secret":"secret-response"}}`, "malformedOutput"},
+		{200, `{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","path":["repository","pullRequest"]}]}`, "malformedOutput"},
+		{200, `{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"]}]}`, "repositoryUnresolved"},
 		{200, strings.Repeat("secret-response", 512*1024), "responseTooLarge"},
 	} {
 		exchanges = []exchange{{"/api/graphql", "pullRequest", nil, failure.status, failure.body}}

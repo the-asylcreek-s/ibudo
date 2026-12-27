@@ -51,6 +51,34 @@ struct GitHubServiceSwiftPMTests {
     }
   }
 
+  /// GitHub's answers for a repository that is gone or hidden, and for a missing pull request.
+  @Test(arguments: [
+    (
+      #"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"]}]}"#,
+      GitHubServiceError.repositoryUnresolved
+    ),
+    (
+      #"{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","path":["repository","pullRequest"]}]}"#,
+      .malformedOutput
+    ),
+    (
+      #"{"data":{"repository":null},"errors":[{"type":"FORBIDDEN","path":["repository"]}]}"#,
+      .malformedOutput
+    ),
+  ])
+  func onlyAMissingRepositoryIsReportedAsOne(answer: String, error: GitHubServiceError) async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
+    let service = GitHubService(
+      executor: ReadGitHubHTTPExecutor([.success(answer), .success(answer)]))
+    await #expect(throws: error) {
+      try await service.pullRequests(
+        GitHubPullRequestListQuery(repositoryID: repository, filter: .open, generation: 1))
+    }
+    await #expect(throws: error) {
+      try await service.pullRequest(GitHubPullRequestID(repositoryID: repository, number: 1))
+    }
+  }
+
   @Test(arguments: [
     ("https://github.com/fork/r.git", [2]),
     ("/srv/mirror.git", [1]),
