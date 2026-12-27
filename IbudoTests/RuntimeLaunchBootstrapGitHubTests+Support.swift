@@ -53,9 +53,9 @@ actor GitHubNetworkReadProbe {
 
   func moving(to repositoryID: GitHubRepositoryID) { movedTo = repositoryID }
 
-  private var duringRead: (@MainActor @Sendable () -> Void)?
+  private var duringRead: (@MainActor @Sendable () async -> Void)?
 
-  func duringRead(_ look: @escaping @MainActor @Sendable () -> Void) { duringRead = look }
+  func duringRead(_ look: @escaping @MainActor @Sendable () async -> Void) { duringRead = look }
 
   func record() async {
     count += 1
