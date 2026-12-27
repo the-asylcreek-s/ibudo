@@ -73,7 +73,7 @@ struct KeybindingsSettingsView<Settings: View>: View {
       LazyVStack(alignment: .leading, spacing: 0) {
         if let results {
           ForEach(results.sections) { section in
-            // The gaps, padding and fill below match the grouped form on the other pages.
+            // Matches the grouped form on the other pages, with shorter rows because there are many.
             SettingsSectionHeader(section.topic.rawValue)
               .padding(.horizontal, 10).padding(.bottom, 10)
               .padding(.top, section.id == results.sections.first?.id ? 20 : 29)
@@ -81,7 +81,7 @@ struct KeybindingsSettingsView<Settings: View>: View {
               let first = row.id == section.rows.first?.id
               let last = row.id == section.rows.last?.id
               KeybindingRowView(row: row, leader: leader)
-                .padding(.horizontal, 10).padding(.vertical, 10)
+                .padding(.horizontal, 10).padding(.vertical, 7)
                 .overlay(alignment: .top) { if !first { Divider().padding(.horizontal, 10) } }
                 .background(
                   IbudoTheme.foreground.opacity(0.03),
