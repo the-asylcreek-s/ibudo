@@ -1,6 +1,8 @@
 # Editing keymaps
 
-Edit `~/.config/ibudo/keymap.jsonc` in your editor. The file supports comments and holds only your changes: it layers over Ibudo's built-in defaults, so new defaults reach you without editing it. New files contain a top-level `$schema` reference and a `keymap` array. Existing array-root files remain supported and are never rewritten automatically.
+Change keybindings in **Settings → Keybindings**, or edit `~/.config/ibudo/keymap.jsonc` in your editor. The page edits the same file and keeps its comments and layout. See [Customizing keybindings](../guide/command-palette-and-shortcuts.md#customizing-keybindings) for the page; the rest of this document is about the file.
+
+The file supports comments and holds only your changes: it layers over Ibudo's built-in defaults, so new defaults reach you without editing it. New files contain a top-level `$schema` reference and a `keymap` array. Existing array-root files remain supported and are never rewritten automatically.
 
 Save the file and the bindings apply at once; there is no need to restart Ibudo.
 

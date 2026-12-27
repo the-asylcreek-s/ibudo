@@ -81,9 +81,26 @@ Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.
 
 ---
 
-## Customizing keybindings (`keymap.jsonc`)
+## Customizing keybindings
 
-Edit `~/.config/ibudo/keymap.jsonc` in your editor. Changes apply immediately on save — no restart needed.
+There are two ways, and both change the same file. Changes apply at once, with no restart.
+
+### In Settings
+
+Open **Settings → Keybindings**. The page lists each keybinding with the place it works in. **All actions** also shows the actions without one.
+
+- **Change the keys:** click them, then press the new ones. For a leader keybinding, press the leader key first, then one or two more keys (`↩` finishes after one). `Esc` cancels.
+- **Change where they work:** click the place. **Everywhere** covers the whole window, **Panes** covers every kind of pane, and **Terminals** includes SSH terminals.
+- **Add a keybinding:** click **Add** on an action without one. For a second one, click the keys, then **Add Another**.
+- **Remove a keybinding:** click the keys, then **Remove**.
+- **Go back to the default:** click ↶ at the end of the row. It shows only on actions you changed.
+- **Undo:** click **Undo** beside the page title, or press `⌘Z`. It covers the last change, until you leave the page.
+
+If another action already uses the keys, ibùdó names it and asks before replacing it. The leader key and its hint delay are at the end of the page.
+
+### In the file (`keymap.jsonc`)
+
+Edit `~/.config/ibudo/keymap.jsonc` in your editor. The Keybindings page keeps your comments and layout when it changes this file.
 
 Your file supports comments and **layers over the built-in defaults**, so you only need to list what you want to add, change, or disable:
 
@@ -112,7 +129,9 @@ Your file supports comments and **layers over the built-in defaults**, so you on
 
 ### Sending keys to terminals (`input.send_key`)
 
-Use `input.send_key` to map any keybinding or leader sequence to a keystroke delivered directly to the focused terminal or managed SSH pane — handy for translating macOS-style shortcuts into terminal/shell/tmux/Neovim keystrokes:
+Use `input.send_key` to map any keybinding or leader sequence to a keystroke delivered directly to the focused terminal or managed SSH pane — handy for translating macOS-style shortcuts into terminal/shell/tmux/Neovim keystrokes.
+
+In **Settings → Keybindings**, go to **Send keys** and click **＋ Add a key**. Press the key the terminal should get, then the keys you want to press. In the file:
 
 ```jsonc
 {
@@ -126,7 +145,7 @@ Use `input.send_key` to map any keybinding or leader sequence to a keystroke del
 ```
 
 - `key` accepts standard modifier + key combinations (for example `ctrl-l`, `alt-b`, `ctrl-shift-tab`, `escape`/`esc`, `return`/`enter`, `tab`, `backspace`, `delete`, `space`, arrow keys, `home`, `end`, `page-up`, `page-down`).
-- Bind in `TerminalPane` for local terminals, `SshPane` for managed SSH panes, or `Pane` to cover both.
+- Bind in `TerminalPane` to cover every terminal, SSH included. Use `SshPane` only when a key should differ in SSH terminals.
 - `input.send_key` only runs when a terminal or SSH pane has keyboard focus; it does not fire inside modals, settings, or non-terminal panes.
 
 ### Available contexts
