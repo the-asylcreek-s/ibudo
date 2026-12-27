@@ -3,6 +3,8 @@
 package filesystem
 
 import (
+	"os"
+
 	"ibudo-remote/internal/remotefs"
 )
 
@@ -31,7 +33,11 @@ func NewIndex(root string, options IndexOptions) (*Index, string) {
 func NoiseKey(noise []string) string { return remotefs.NoiseKey(noise) }
 
 func Read(payload []byte) ([]byte, string) { return remotefs.LocalRead(payload) }
-func List(root, path string, showHidden bool, noise []string) ([]Entry, bool, string) {
+func List(root, path string, showHidden bool, noise []string) ([]Entry, []string, bool, string) {
 	return remotefs.LocalList(root, path, showHidden, noise)
 }
 func Resolve(root, path string) (string, string, error) { return remotefs.LocalPath(root, path) }
+func PublishFree(root *os.Root, partial, name string) error {
+	return remotefs.PublishFree(root, partial, name)
+}
+func Mkdir(path string) ([]byte, string) { return remotefs.Mkdir(path) }

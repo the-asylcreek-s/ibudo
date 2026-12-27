@@ -286,7 +286,7 @@ func TestHostFilesListingBounds(t *testing.T) {
 func TestHostFilesListHonoursTheHiddenAndNoiseFilters(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	for _, name := range []string{"a.txt", ".hidden"} {
+	for _, name := range []string{"a.txt", ".hidden", "Icon\r"} {
 		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -302,11 +302,15 @@ func TestHostFilesListHonoursTheHiddenAndNoiseFilters(t *testing.T) {
 		}
 		var listing struct {
 			Entries []any
+			Omitted []string
 			Pages   int
 		}
 		_ = json.Unmarshal(data, &listing)
 		if listing.Pages != 0 {
 			t.Fatalf("a small listing fits the reply: %s", data)
+		}
+		if len(listing.Omitted) != 1 || listing.Omitted[0] != "Icon\r" {
+			t.Fatalf("omitted: %q", listing.Omitted)
 		}
 		return len(listing.Entries)
 	}
@@ -630,5 +634,38 @@ func TestHostFilesResolveFollowsLinksOutsideAnyRoot(t *testing.T) {
 	}
 	if _, code := filesCall(t, "files.resolve", map[string]any{"path": "relative/path"}); code != "invalid_path" {
 		t.Fatalf("relative: %s", code)
+	}
+}
+
+func TestHostFilesMkdirIsAdvertisedAndReportsExistingNames(t *testing.T) {
+	t.Parallel()
+	s := testServer(t)
+	var err error
+	s.host, err = newHostServices(s.dir, "mkdir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.host.owner = s
+	info := hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+	var caps hostapi.Info
+	if err := json.Unmarshal(info.Result, &caps); err != nil || !slices.Contains(caps.Methods, "files.mkdir") {
+		t.Fatal("files.mkdir is not advertised", err)
+	}
+	folder := filepath.Join(t.TempDir(), "new")
+	payload, err := json.Marshal(map[string]any{"path": folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdir := hostapi.Request{Version: 1, ID: "mkdir", Method: "files.mkdir", Identity: &s.host.identity, Payload: payload}
+	response := hostExchange(t, s, mkdir)
+	var made struct{ Kind string }
+	if response.Error != nil || json.Unmarshal(response.Result, &made) != nil || made.Kind != "directory" {
+		t.Fatalf("mkdir: %s %+v", response.Result, response.Error)
+	}
+	if stat, err := os.Stat(folder); err != nil || !stat.IsDir() {
+		t.Fatal("folder was not created", err)
+	}
+	if again := hostExchange(t, s, mkdir); again.Error == nil || again.Error.Code != "exists" {
+		t.Fatalf("second mkdir: %+v", again.Error)
 	}
 }

@@ -19,10 +19,10 @@ extension SSHRemoteFilesError {
         "This folder does not exist. Choose an existing folder or correct the path and retry."
       case .permissionDenied:
         "Permission denied. Choose a folder you can access or check its permissions and retry."
-      case .notDirectory, .isDirectory:
+      case .notDirectory, .isDirectory, .exists:
         "This path is not a usable folder. Choose a different folder."
       case .invalidPath:
-        "The folder path is invalid. Enter an absolute path and retry."
+        "This folder cannot be read. Check its path, and names inside it for control characters."
       case .fileChanged:
         "The folder changed while loading. Retry to load its current contents."
       case .tooBroad:
@@ -45,8 +45,12 @@ extension SSHFileUploadError {
     case .sourceChanged: "Source changed. Reopen the picker to select it again."
     case .sameFile: "Source and destination refer to the same file. Choose another folder."
     case .destinationUnavailable: "The destination folder is unavailable. Select it again."
+    case .folderExists: "A folder with this name already exists. Choose another name."
+    case .nameTaken: "A file or link already uses this name."
+    case .permissionDenied:
+      "Permission denied. Check the folder's write permission or choose another folder."
     case .writeFailed:
-      "Could not write the destination file. Check disk space and write permission."
+      "Could not write to the destination. Check disk space and write permission."
     case .checksumMismatch: "The copied file did not match the source."
     case .invalidDestination: "Choose an absolute destination folder."
     case .staleDestination:
@@ -58,7 +62,7 @@ extension SSHFileUploadError {
     case .protocolFailure: "The remote helper returned an invalid response."
     case .idleTimeout: "Copy stopped responding."
     case .cancelled: "Cancelled"
-    case .notStarted: "Not copied. The copy stopped before this file."
+    case .notStarted: "Not copied. The copy stopped or its folder was not created."
     case .unconfirmed: "Copy status unconfirmed. Check the destination folder before copying again."
     case .remote(let code): Self.uploadProtocolMessages[code] ?? "The copy could not be completed."
     }

@@ -60,8 +60,8 @@ final class LocalControlTransferApprovalTests: XCTestCase {
             source: .local, destination: .local, path: folder.path, entries: entries)
           XCTAssertTrue(errors.isEmpty)
           _ = try await transport.copy(
-            try XCTUnwrap(entries.first), policy: .skip, progress: { _ in },
-            finalizing: {})
+            try XCTUnwrap(entries.first), to: folder.path, inFolder: false, policy: .skip,
+            progress: { _ in }, finalizing: {})
           return UUID()
         }
         return .succeeded(ActionDispatchReceipt(

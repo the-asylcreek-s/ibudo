@@ -17,7 +17,7 @@ import (
 const testID = "12345678-1234-1234-1234-123456789abc"
 
 func header(dir, name, policy string, size int64) Header {
-	return Header{testID, dir, name, &size, policy}
+	return Header{testID, dir, name, &size, policy, false}
 }
 func frame(value any) []byte { data, _ := json.Marshal(value); return append(data, '\n') }
 func stream(h Header, data []byte) []byte {
@@ -76,6 +76,19 @@ func TestExactBytesAndNames(t *testing.T) {
 		}
 	}
 }
+func TestExecutableUploadKeepsOwnerExecute(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h := header(dir, "run.sh", "keepBoth", 2)
+	h.Executable = true
+	if reply := execute(t, h, []byte("#!")); reply.Outcome != "uploaded" {
+		t.Fatalf("%+v", reply)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "run.sh")); err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal(info, err)
+	}
+}
+
 func TestInvalidHeaders(t *testing.T) {
 	cases := map[string]func(*Header){
 		"id": func(h *Header) { h.OperationID = "bad" }, "relative": func(h *Header) { h.Destination = "relative" },

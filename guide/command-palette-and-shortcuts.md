@@ -1,0 +1,134 @@
+# Command Palette & Shortcuts
+
+## Command Palette (`⌘K`)
+
+Press **`⌘K`** anywhere in ibùdó to open the fuzzy Command Palette.
+
+![Command palette entering the Files scope and filtering results](../design/showcase/command-palette.gif)
+
+- **Quick pick:** hold `⌘` while the palette is open to show row numbers (`⌘1`–`⌘9`). Adjust the delay in **Settings → Shortcuts → Palette number hint delay** (`0` shows them immediately).
+- **Scopes:** type the start of a scope name (two or more letters) to surface it as the first row, press `Tab` or `Return` to enter it, and press `Backspace` on an empty query (or `Esc`) to step back out. When you open a scope directly with a shortcut (like `⌘P` or `<leader> f ...`), `Esc` closes the palette instead.
+- **Row actions:** some scopes offer secondary actions with `⌘K` on the selected row — for example, in **SSH** (`Return` connects; `⌘K` edits or deletes) and **Workspaces** (`Return` switches; `⌘K` renames or deletes).
+- Scopes without data in the current context (like **Branches** outside a Git repo) still open via their shortcut and explain why they are empty. **Pull requests**, **Stash**, and **Git history** load on demand when you enter them.
+
+### Palette scopes
+
+Every scope can be opened directly from the default **Find** leader group (`⌃,` followed by `f` and a key):
+
+| Scope | Default shortcut | Action ID |
+| --- | --- | --- |
+| Files | `⌘P` or `<leader> f f` | `palette.scope.files` |
+| Commands | `<leader> f c` | `palette.scope.commands` |
+| Branches | `<leader> f b` | `palette.scope.branches` |
+| Pull requests | `<leader> f r` | `palette.scope.pull_requests` |
+| Stash | `<leader> f s` | `palette.scope.stash` |
+| Git history | `<leader> f l` | `palette.scope.history` |
+| Remotes | `<leader> f o` | `palette.scope.remotes` |
+| Snippets | `<leader> f n` | `palette.scope.snippets` |
+| SSH profiles | `<leader> f h` | `palette.scope.ssh` |
+| tmux sessions, windows & panes | `<leader> f t` | `palette.scope.tmux` |
+| Workspaces & servers | `<leader> f w` | `palette.scope.workspaces` |
+| Composer comments (current tab) | `<leader> f m` | `palette.scope.comments` |
+
+---
+
+## Leader key
+
+The default leader key is **`⌃,`** (`ctrl-,`). Press it and pause briefly (`500 ms` by default) to see a popup of available next keys and groups; press `Esc` to cancel.
+
+Change the leader key or hint delay in **Settings → Shortcuts** (or `keymap.leader` / `keymap.leader_timeout_ms` in `config.toml`).
+
+---
+
+## Default shortcuts
+
+### Workspace & tabs
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘K` | Open Command Palette |
+| `⌘P` | Quick file search (`Files` scope) |
+| `⌘T` | New workspace tab |
+| `⌘1`–`⌘9` / `⌘0` | Go to workspace tab 1–9 / last tab |
+| `⌃⇥` / `⌃⇧⇥` | Next / previous workspace tab |
+| `⌘,` | Open Settings |
+
+### Panes & splits
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘⇧T` | New terminal pane in the current slot |
+| `⌃1`–`⌃9` | Focus pane 1–9 in the current slot |
+| `⌘D` | Split right |
+| `⌘⇧D` | Split down |
+| `⌘⌥←` / `→` / `↑` / `↓` | Focus adjacent split |
+| `⌃⌥←` / `→` / `↑` / `↓` | Move active pane to adjacent split |
+| `⌘⌥↩` | Toggle maximize pane |
+| `⌘W` | Close active pane |
+
+### Context-specific
+
+| Context | Shortcut | Action |
+| --- | --- | --- |
+| Browser pane | `⌘[` / `⌘]` | Back / Forward |
+| Browser pane | `⌘R` | Reload |
+| Browser pane | `⌘L` | Focus address bar |
+| Composer | `↩` / `⌘↩` | Paste draft into target pane |
+| Composer | `⇧↩` / `⌥↩` | Insert newline |
+| Composer | `Esc` | Hide Composer |
+| Composer | `⌘⇧C` | Copy rendered composer text |
+| Git panel | `⌘↩` | Commit |
+
+---
+
+## Customizing shortcuts (`keymap.jsonc`)
+
+Edit `~/.config/ibudo/keymap.jsonc` in your editor. Changes apply immediately on save — no restart needed.
+
+Your file supports comments and **layers over the built-in defaults**, so you only need to list what you want to add, change, or disable:
+
+```jsonc
+{
+  "$schema": "file:///Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json",
+  "keymap": [
+    {
+      "context": "Workspace",
+      "bindings": {
+        "cmd-k": "command_palette.open",
+        "cmd-1": ["workspace_tab.goto", { "index": 1 }],
+        "cmd-t": null,
+        "<leader> w": { "group": "Workspaces" },
+        "<leader> w c": "workspace_tab.create"
+      }
+    }
+  ]
+}
+```
+
+- **Autocomplete & validation:** new files include the `$schema` path pointing to ibùdó's bundled offline JSON Schema, giving editors with JSONC/JSON Schema support live completions for contexts, action IDs, and payloads.
+- **Parameterized actions:** use `["action.id", { ... }]` (start with `["", {}]` in a schema-aware editor to autocomplete the action and its fields).
+- **Disabling a default:** bind the shortcut to `null` in the same (or overlapping) context.
+- **Layering rules:** binding a shortcut in an overlapping context (`Workspace` and `WorkspaceTab` overlap every context) replaces the default rather than conflicting. An empty `"keymap": []` uses pure defaults; if the file fails to parse, ibùdó falls back to defaults and reports the error.
+
+### Sending keys to terminals (`input.send_key`)
+
+Use `input.send_key` to map any ibùdó shortcut or leader sequence to a keystroke delivered directly to the focused terminal or managed SSH pane — handy for translating macOS-style shortcuts into terminal/shell/tmux/Neovim keystrokes:
+
+```jsonc
+{
+  "context": "TerminalPane",
+  "bindings": {
+    "cmd-backspace": ["input.send_key", { "key": "ctrl-u" }],
+    "cmd-left": ["input.send_key", { "key": "ctrl-a" }],
+    "cmd-right": ["input.send_key", { "key": "ctrl-e" }]
+  }
+}
+```
+
+- `key` accepts standard modifier + key combinations (for example `ctrl-l`, `alt-b`, `ctrl-shift-tab`, `escape`/`esc`, `return`/`enter`, `tab`, `backspace`, `delete`, `space`, arrow keys, `home`, `end`, `page-up`, `page-down`).
+- Bind in `TerminalPane` for local terminals, `SshPane` for managed SSH panes, or `Pane` to cover both.
+- `input.send_key` only runs when a terminal or SSH pane has keyboard focus; it does not fire inside modals, settings, or non-terminal panes.
+
+### Available contexts
+
+`Workspace`, `WorkspaceTab`, `Pane`, `TerminalPane`, `SshPane`, `BrowserPane`, `FilePreviewPane`, `DiffPane`, `GitPanel`, `FileTreePanel`, `SnippetsPanel`, `Composer`, `Settings`, `CommandPalette`.

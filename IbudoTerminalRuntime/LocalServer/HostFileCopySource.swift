@@ -34,6 +34,7 @@ public struct HostFileCopySource: Sendable {
     let size = first.size
     return SSHFileCopyReader(
       basename: basename, size: Int64(size), chunkSize: ServerFilesService.maximumReadBytes,
+      isExecutable: first.executable ?? false,
       validate: {
         _ = try await source.read(offset: 0, limit: 1, revision: revision, size: size)
       },

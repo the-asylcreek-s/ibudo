@@ -332,7 +332,7 @@ extension TerminalRuntimeRegistry {
       }
     }
     switch response {
-    case .list(let entries), .truncatedList(let entries, _):
+    case .list(let entries, _), .truncatedList(let entries, _):
       attributes["files_count"] = String(min(SSHRemoteFilesLimits.maximumEntries, entries.count))
     default: break
     }
