@@ -53,7 +53,8 @@ public struct LocalServerPaneStatusView: View {
     .tint(IbudoTheme.accent)
     .padding(isStrip ? 6 : 24)
     .frame(maxWidth: .infinity, maxHeight: isStrip ? nil : .infinity)
-    .background(isStrip ? IbudoTheme.backgroundSurface : .clear)
+    .background(isStrip ? IbudoTheme.foreground.opacity(0.06) : .clear)
+    .background(isStrip ? IbudoTheme.background : .clear)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("ibudo-local-server-status")
   }
