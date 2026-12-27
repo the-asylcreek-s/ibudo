@@ -700,6 +700,7 @@ extension IbudoRuntime {
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()
     )
+    diffRuntimeCoordinator.readMissedCapturedDiffs()
     gitRuntimeCoordinator.scheduleRepositoryRecheck(context: currentActionContextSnapshot()) {
       [weak self] in await self?.reconcileGitFocusedRepoRuntime()
     }
