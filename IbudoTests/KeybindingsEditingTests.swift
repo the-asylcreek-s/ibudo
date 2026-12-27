@@ -135,6 +135,24 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     XCTAssertEqual(action("cmd-shift-d", in: .browserPane), "pane.split_down")
   }
 
+  func testUndoAfterSearchingUndoesTheChangeAndNotTheSearch() async throws {
+    try await open(search: "")
+    let before = try keymapText()
+    let search = try XCTUnwrap(textField(placeholder: "Search", in: window.contentView))
+    XCTAssertTrue(window.makeFirstResponder(search))
+    (window.firstResponder as? NSTextView)?.insertText(
+      "split down", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try await waitUntil { self.model.keybindingSearch == "split down" }
+
+    editor.setPlace(.browserPane, id: Self.splitDown)
+    try await waitUntil { self.note == "Split Down: Browser." }
+    XCTAssertTrue(window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil) == true)
+
+    try await waitUntil { self.note == nil }
+    XCTAssertEqual(try keymapText(), before)
+    XCTAssertEqual(model.keybindingSearch, "split down")
+  }
+
   func testAnActionWithoutAKeybindingIsAdded() async throws {
     try await open(search: "new workspace")
     model.keybindingFilter = .allActions
@@ -290,6 +308,13 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     guard let frame = element(identifier)?.accessibilityFrame?() else { return false }
     let visible = window.convertToScreen(scrollView.convert(scrollView.bounds, to: nil))
     return visible.insetBy(dx: -1, dy: -1).contains(frame)
+  }
+
+  private func textField(placeholder: String, in view: NSView?) -> NSTextField? {
+    if let field = view as? NSTextField, field.isEditable, field.placeholderString == placeholder {
+      return field
+    }
+    return view?.subviews.lazy.compactMap { self.textField(placeholder: placeholder, in: $0) }.first
   }
 
   private func listScrollView(in view: NSView) -> NSScrollView? {

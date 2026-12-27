@@ -224,8 +224,13 @@ final class KeybindingsEditor {
 
   // MARK: - Recording
 
-  private func show(_ state: Open) {
+  /// Keys go to the open row, and ⌘Z to the last change rather than to the text typed before it.
+  private func leaveTextField() {
     if let window, window.firstResponder is NSText { window.makeFirstResponder(nil) }
+  }
+
+  private func show(_ state: Open) {
+    leaveTextField()
     open = state
     switch state.step {
     case .record: announce(state.message ?? "Recording keys for \(state.name).")
@@ -491,6 +496,7 @@ final class KeybindingsEditor {
   /// Runs one write. The row it came from closes when it works, and says why when it does not.
   private func save(from state: Open, write: @escaping @MainActor () async -> Saved?) {
     isSaving = true
+    leaveTextField()
     if openID != state.id { close(restoringFocus: false) }
     if open != nil {
       var saving = state
