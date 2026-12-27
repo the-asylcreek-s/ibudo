@@ -55,21 +55,20 @@ final class GitSidebarCapturedDiffState {
     guard !Task.isCancelled, self.key == key, reloadToken == token,
       document?.files.contains(where: { $0.fileID == file.fileID }) == true else { return }
     loadedFiles[file.fileID] = loaded
-    dropOutdatedMarks()
+    dropOutdatedMark(file.displayPath)
   }
 
   private static let fileReadFailure = "git_diff_file_acquisition_failed"
 
-  /// Drops the marks whose file is gone or no longer has the content that was marked. A file that is
-  /// not read, or could not be, keeps its mark.
-  private func dropOutdatedMarks() {
-    reviewed = reviewed.filter { path, fingerprint in
-      let files = files(at: path)
-      guard !files.contains(where: {
-        $0.loadState != nil || $0.fallback == .unavailable(reason: Self.fileReadFailure)
-      }) else { return true }
-      return GitSidebarDiffState.reviewFingerprint(files) == fingerprint
-    }
+  /// Drops the mark of a file that is gone or no longer has the content that was marked. A file that
+  /// is not read, or could not be, keeps its mark.
+  private func dropOutdatedMark(_ path: String) {
+    guard let fingerprint = reviewed[path] else { return }
+    let files = files(at: path)
+    guard !files.contains(where: {
+      $0.loadState != nil || $0.fallback == .unavailable(reason: Self.fileReadFailure)
+    }) else { return }
+    if GitSidebarDiffState.reviewFingerprint(files) != fingerprint { reviewed[path] = nil }
   }
 
   /// Reads the source unless it is already loaded; a different repository or source starts over. A
@@ -111,8 +110,8 @@ final class GitSidebarCapturedDiffState {
 
   private func show(_ read: GitSidebarCapturedRead) {
     // File IDs belong to one document. A new token drops reads made for the old one and has the
-    // view load again.
-    if document != nil {
+    // view load again, which checks the marks.
+    if document != nil || !reviewed.isEmpty {
       loadedFiles.removeAll()
       reloadToken += 1
     }
@@ -120,7 +119,7 @@ final class GitSidebarCapturedDiffState {
     branchResolution = read.branch
     mayBeOutdated = false
     expanded.formIntersection(paths)
-    dropOutdatedMarks()
+    for path in reviewedPaths { dropOutdatedMark(path) }
   }
 
   /// Checks the marks of listed files that no row shows.

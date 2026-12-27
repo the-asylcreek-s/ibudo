@@ -148,6 +148,31 @@ final class GitSidebarDiffMemoryTests: XCTestCase {
     XCTAssertEqual(state.reviewedPaths, ["failing", "same"], "A failed read says nothing about the content")
   }
 
+  func testRefreshChecksAListedFilesMarkWithoutShowingTheFile() async {
+    let state = GitSidebarCapturedDiffState()
+    let branch = CapturedDiffSource.branch(GitBranchScopeRefs())
+    let listed = ["same", "changed"].map { file($0, nil) }
+    var content = "old"
+    var provider = GitSidebarDiffProvider(
+      statistics: { _ in [:] }, file: { _, path, _ in self.file(path.value, "old") })
+    provider.capturedDocument = { _, _, _ in self.document(listed) }
+    provider.capturedFile = { _, _, _, file in
+      self.file(file.displayPath, file.displayPath == "changed" ? content : "old")
+    }
+    await state.load(context: context(), source: branch, provider: provider)
+    for file in listed { await state.loadFile(file, context: context(), provider: provider) }
+    state.toggleAllReviewed()
+
+    content = "new"
+    state.reload()
+    let token = state.reloadToken
+    await state.load(context: context(), source: branch, provider: provider)
+    XCTAssertNotEqual(state.reloadToken, token, "The view only loads again when the token moves")
+    await state.load(context: context(), source: branch, provider: provider)
+
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+  }
+
   /// Listed files are numbered, so the same ID can be another file after the branch moved.
   func testAFileReadForTheOldBranchDiffIsNotShownInTheNewOne() async throws {
     let state = GitSidebarCapturedDiffState()
