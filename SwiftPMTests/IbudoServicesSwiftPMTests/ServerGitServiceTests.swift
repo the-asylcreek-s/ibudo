@@ -405,7 +405,7 @@ final class ServerGitServiceTests: XCTestCase {
       do {
         _ = try await service.resolveRepository(at: root)
         XCTFail("Expected discovery sentinel refusal")
-      } catch { XCTAssertEqual(error as? GitHubServiceError, .repositoryUnresolved) }
+      } catch { XCTAssertEqual(error as? GitHubServiceError, .environmentUnavailable) }
     }
     let calls = await runner.calls
     XCTAssertEqual(calls, 1)
