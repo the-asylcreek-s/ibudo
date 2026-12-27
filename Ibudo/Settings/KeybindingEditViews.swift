@@ -154,17 +154,24 @@ struct KeybindingStrip: View {
       .accessibilityIdentifier("keybinding.message")
   }
 
+  private var leaderKeys: String { ShortcutDisplayLabel.keys(for: editor.leaderKey).joined() }
+
   private var text: AttributedString {
     if case .ask(let proposal, _) = open.step, let question = proposal.taken {
-      var text = AttributedString(question.text)
-      text.foregroundColor = IbudoTheme.secondaryText
-      for name in question.emphasized {
-        if let range = text.range(of: name) { text[range].foregroundColor = IbudoTheme.foreground }
-      }
-      return text
+      return quiet(question.text, except: question.emphasized)
     }
-    var text = AttributedString(open.message ?? hint)
-    text.foregroundColor = open.message == nil ? IbudoTheme.secondaryText : IbudoTheme.foreground
+    guard let message = open.message else { return quiet(hint, except: [leaderKeys]) }
+    var text = AttributedString(message)
+    text.foregroundColor = IbudoTheme.foreground
+    return text
+  }
+
+  private func quiet(_ string: String, except names: [String]) -> AttributedString {
+    var text = AttributedString(string)
+    text.foregroundColor = IbudoTheme.secondaryText
+    for name in names {
+      if let range = text.range(of: name) { text[range].foregroundColor = IbudoTheme.foreground }
+    }
     return text
   }
 
@@ -179,9 +186,7 @@ struct KeybindingStrip: View {
     switch recorder.kind {
     case .numbered: return "Press the new keys with any number."
     case .leaderKey: return "Press the new leader key."
-    case .any:
-      let leader = ShortcutDisplayLabel.keys(for: editor.leaderKey).joined()
-      return "Press the new keys, or \(leader) first for a leader keybinding."
+    case .any: return "Press the new keys, or \(leaderKeys) first for a leader keybinding."
     }
   }
 
