@@ -199,6 +199,30 @@ final class GitSidebarDiffMemoryTests: XCTestCase {
     XCTAssertEqual(state.files(at: "second"), [file("second", nil, id: "0")])
   }
 
+  func testAFailedSecondReadKeepsTheFileThatWasRead() async throws {
+    let state = GitSidebarCapturedDiffState()
+    struct Unreachable: Error {}
+    var provider = GitSidebarDiffProvider(
+      statistics: { _ in [:] }, file: { _, path, _ in self.file(path.value, "old") })
+    provider.capturedDocument = { _, _, _ in self.document([self.file("open", nil)]) }
+    var held: CheckedContinuation<Void, Never>?
+    provider.capturedFile = { _, _, _, _ in
+      await withCheckedContinuation { held = $0 }
+      throw Unreachable()
+    }
+    await state.load(context: context(), source: .branch(GitBranchScopeRefs()), provider: provider)
+    let late = Task { [provider] in
+      await state.loadFile(self.file("open", nil), context: self.context(), provider: provider)
+    }
+    try await eventually { held != nil }
+    provider.capturedFile = { _, _, _, file in self.file(file.displayPath, "old") }
+    await state.loadFile(file("open", nil), context: context(), provider: provider)
+    held?.resume()
+    await late.value
+
+    XCTAssertEqual(state.files(at: "open"), [file("open", "old")])
+  }
+
   private func eventually(
     _ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line
   ) async throws {

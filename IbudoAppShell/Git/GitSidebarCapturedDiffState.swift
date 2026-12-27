@@ -47,6 +47,8 @@ final class GitSidebarCapturedDiffState {
     } catch is CancellationError {
       return
     } catch {
+      // The row and the check of the marks can both read this file.
+      guard loadedFiles[file.fileID] == nil else { return }
       loaded = DiffFile(
         fileID: file.fileID, displayPath: file.displayPath, oldDisplayPath: file.oldDisplayPath, status: file.status,
         stats: file.stats, language: nil, isBinary: false, isGenerated: false, sizeClass: file.sizeClass,
