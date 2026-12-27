@@ -42,6 +42,7 @@ extension GitHubWorkflowCoordinator {
         await self.repositoryStore.invalidateCurrent(localRepositoryID: context.repositoryID)
       }
       await self.restoreTarget(targetID: id)
+      await self.projectHeldRepository(targetID: id)
       await self.restoreOwnerOperations(targetID: id)
     }
     return id
