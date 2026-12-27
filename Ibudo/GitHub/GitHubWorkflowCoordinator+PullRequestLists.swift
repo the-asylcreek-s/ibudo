@@ -289,19 +289,21 @@ extension GitHubWorkflowCoordinator {
       guard writes == configWrites[checkout] else { return }
       unfollowedCheckouts.insert(checkout)
       let failure = Self.failureClass(error)
-      guard !failure.canPassByItself else { return }
+      // An earlier message no longer holds, and one that cannot pass would stop the next look.
+      guard !failure.canPassByItself || accessFailures[checkout] != nil else { return }
       accessFailures[checkout] = failure
       for id in tabTargets(on: checkout) { await reproject(targetID: id) }
       return
     }
     let model = await repositoryStore.model(for: checkout)
     let isAnother = current != held
-    // A read that started meanwhile brings the same details, and a later write its own read.
-    guard model?.binding == held, isAnother || model?.metadata.refreshState != .pending,
-      writes == configWrites[checkout]
-    else { return }
-    await repositoryStore.bind(current)
-    try? await acceptResolved(repository, binding: current)
+    // A later write brings its own read.
+    guard model?.binding == held, writes == configWrites[checkout] else { return }
+    // A read that started meanwhile brings the same details.
+    if isAnother || model?.metadata.refreshState != .pending {
+      await repositoryStore.bind(current)
+      try? await acceptResolved(repository, binding: current)
+    }
     accessFailures.removeValue(forKey: checkout)
     unfollowedCheckouts.remove(checkout)
     let tabs = tabTargets(on: checkout)
