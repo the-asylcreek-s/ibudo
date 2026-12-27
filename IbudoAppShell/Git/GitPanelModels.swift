@@ -17,6 +17,7 @@ private struct GitPanelResolvedContentProjection {
 }
 
 struct GitPanelModel: Equatable, Sendable {
+  let workspaceTabID: WorkspaceTabID?
   let title: String
   let statusTitle: String
   let statusDetail: String?
@@ -189,6 +190,11 @@ struct GitPanelModel: Equatable, Sendable {
     repositoryPicker = GitPanelRepositoryPickerModel(
       identity: repositoryPickerIdentity, candidates: transient.repositoryCandidates,
       isRetargeting: transient.isRetargeting, statuses: transient.repositoryStatuses)
+    workspaceTabID =
+      switch state {
+      case .resolved(let context), .refreshFailed(let context, _): context.workspaceTabID
+      case .resolving, .unavailable: nil
+      }
     var headerBranchTitle: String?
     var headerAheadCount = 0
     var headerBehindCount = 0
