@@ -143,7 +143,7 @@ struct SettingsRootView: View {
     case ConfigurationSettingCategory.notifications.rawValue:
       settingsSection(
         nil, settings: [.notificationsEnabled, .notificationSound, .dockBadge])
-    case ConfigurationSettingCategory.shortcuts.rawValue:
+    case ConfigurationSettingCategory.keybindings.rawValue:
       settingsSection("Leader", settings: [.leader, .leaderTimeout])
       settingsSection("Command palette", settings: [.paletteNumberHintDelay])
       Section {

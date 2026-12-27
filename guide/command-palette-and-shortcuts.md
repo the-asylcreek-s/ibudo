@@ -1,4 +1,4 @@
-# Command Palette & Shortcuts
+# Command Palette & Keybindings
 
 ## Command Palette (`⌘K`)
 
@@ -6,16 +6,16 @@ Press **`⌘K`** anywhere in ibùdó to open the fuzzy Command Palette.
 
 ![Command palette entering the Files scope and filtering results](../design/showcase/command-palette.gif)
 
-- **Quick pick:** hold `⌘` while the palette is open to show row numbers (`⌘1`–`⌘9`). Adjust the delay in **Settings → Shortcuts → Palette number hint delay** (`0` shows them immediately).
-- **Scopes:** type the start of a scope name (two or more letters) to surface it as the first row, press `Tab` or `Return` to enter it, and press `Backspace` on an empty query (or `Esc`) to step back out. When you open a scope directly with a shortcut (like `⌘P` or `<leader> f ...`), `Esc` closes the palette instead.
+- **Quick pick:** hold `⌘` while the palette is open to show row numbers (`⌘1`–`⌘9`). Adjust the delay in **Settings → Keybindings → Palette number hint delay** (`0` shows them immediately).
+- **Scopes:** type the start of a scope name (two or more letters) to surface it as the first row, press `Tab` or `Return` to enter it, and press `Backspace` on an empty query (or `Esc`) to step back out. When you open a scope directly with a keybinding (like `⌘P` or `<leader> f ...`), `Esc` closes the palette instead.
 - **Row actions:** some scopes offer secondary actions with `⌘K` on the selected row — for example, in **SSH** (`Return` connects; `⌘K` edits or deletes) and **Workspaces** (`Return` switches; `⌘K` renames or deletes).
-- Scopes without data in the current context (like **Branches** outside a Git repo) still open via their shortcut and explain why they are empty. **Pull requests**, **Stash**, and **Git history** load on demand when you enter them.
+- Scopes without data in the current context (like **Branches** outside a Git repo) still open via their keybinding and explain why they are empty. **Pull requests**, **Stash**, and **Git history** load on demand when you enter them.
 
 ### Palette scopes
 
 Every scope can be opened directly from the default **Find** leader group (`⌃,` followed by `f` and a key):
 
-| Scope | Default shortcut | Action ID |
+| Scope | Default keybinding | Action ID |
 | --- | --- | --- |
 | Files | `⌘P` or `<leader> f f` | `palette.scope.files` |
 | Commands | `<leader> f c` | `palette.scope.commands` |
@@ -36,15 +36,15 @@ Every scope can be opened directly from the default **Find** leader group (`⌃,
 
 The default leader key is **`⌃,`** (`ctrl-,`). Press it and pause briefly (`500 ms` by default) to see a popup of available next keys and groups; press `Esc` to cancel.
 
-Change the leader key or hint delay in **Settings → Shortcuts** (or `keymap.leader` / `keymap.leader_timeout_ms` in `config.toml`).
+Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.leader` / `keymap.leader_timeout_ms` in `config.toml`).
 
 ---
 
-## Default shortcuts
+## Default keybindings
 
 ### Workspace & tabs
 
-| Shortcut | Action |
+| Keybinding | Action |
 | --- | --- |
 | `⌘K` | Open Command Palette |
 | `⌘P` | Quick file search (`Files` scope) |
@@ -55,7 +55,7 @@ Change the leader key or hint delay in **Settings → Shortcuts** (or `keymap.le
 
 ### Panes & splits
 
-| Shortcut | Action |
+| Keybinding | Action |
 | --- | --- |
 | `⌘⇧T` | New terminal pane in the current slot |
 | `⌃1`–`⌃9` | Focus pane 1–9 in the current slot |
@@ -68,7 +68,7 @@ Change the leader key or hint delay in **Settings → Shortcuts** (or `keymap.le
 
 ### Context-specific
 
-| Context | Shortcut | Action |
+| Context | Keybinding | Action |
 | --- | --- | --- |
 | Browser pane | `⌘[` / `⌘]` | Back / Forward |
 | Browser pane | `⌘R` | Reload |
@@ -81,7 +81,7 @@ Change the leader key or hint delay in **Settings → Shortcuts** (or `keymap.le
 
 ---
 
-## Customizing shortcuts (`keymap.jsonc`)
+## Customizing keybindings (`keymap.jsonc`)
 
 Edit `~/.config/ibudo/keymap.jsonc` in your editor. Changes apply immediately on save — no restart needed.
 
@@ -107,12 +107,12 @@ Your file supports comments and **layers over the built-in defaults**, so you on
 
 - **Autocomplete & validation:** new files include the `$schema` path pointing to ibùdó's bundled offline JSON Schema, giving editors with JSONC/JSON Schema support live completions for contexts, action IDs, and payloads.
 - **Parameterized actions:** use `["action.id", { ... }]` (start with `["", {}]` in a schema-aware editor to autocomplete the action and its fields).
-- **Disabling a default:** bind the shortcut to `null` in the same (or overlapping) context.
-- **Layering rules:** binding a shortcut in an overlapping context (`Workspace` and `WorkspaceTab` overlap every context) replaces the default rather than conflicting. An empty `"keymap": []` uses pure defaults; if the file fails to parse, ibùdó falls back to defaults and reports the error.
+- **Disabling a default:** bind the keys to `null` in the same (or overlapping) context.
+- **Layering rules:** binding keys in an overlapping context (`Workspace` and `WorkspaceTab` overlap every context) replaces the default rather than conflicting. An empty `"keymap": []` uses pure defaults; if the file fails to parse, ibùdó falls back to defaults and reports the error.
 
 ### Sending keys to terminals (`input.send_key`)
 
-Use `input.send_key` to map any ibùdó shortcut or leader sequence to a keystroke delivered directly to the focused terminal or managed SSH pane — handy for translating macOS-style shortcuts into terminal/shell/tmux/Neovim keystrokes:
+Use `input.send_key` to map any keybinding or leader sequence to a keystroke delivered directly to the focused terminal or managed SSH pane — handy for translating macOS-style shortcuts into terminal/shell/tmux/Neovim keystrokes:
 
 ```jsonc
 {

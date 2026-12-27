@@ -126,7 +126,7 @@ public struct IbudoKeymapLoader {
               sourcePath: sourcePath,
               location: rawShortcut,
               summary: existing.value == value
-                ? "Duplicate keymap binding" : "Duplicate keymap shortcut"
+                ? "Duplicate keymap binding" : "Same keys bound twice, the last one is used"
             )
           )
           orderedKeys.removeAll { $0 == key }
@@ -214,7 +214,7 @@ public struct IbudoKeymapLoader {
     } catch let error as RegularShortcutValidationError {
       throw KeymapValidationError(location: rawShortcut, summary: error.summary)
     } catch {
-      throw KeymapValidationError(location: rawShortcut, summary: "Invalid shortcut")
+      throw KeymapValidationError(location: rawShortcut, summary: "Invalid keybinding")
     }
   }
 

@@ -70,9 +70,9 @@ Installed builds check for updates automatically via Sparkle.
 
 ## Getting started
 
-When you are not sure where a feature or shortcut lives, press `⌘K` to open the Command Palette (or `⌘P` for quick file search). From `⌘K` you can run commands and jump into scopes for files, Git branches and PRs, SSH profiles, tmux sessions, snippets, and workspaces.
+When you are not sure where a feature or keybinding lives, press `⌘K` to open the Command Palette (or `⌘P` for quick file search). From `⌘K` you can run commands and jump into scopes for files, Git branches and PRs, SSH profiles, tmux sessions, snippets, and workspaces.
 
-| Shortcut | Action |
+| Keybinding | Action |
 | --- | --- |
 | `⌘K` | Open Command Palette |
 | `⌘P` | Quick file search |
@@ -87,7 +87,7 @@ Read the [User Guide](guide/README.md) for a walkthrough of everything ibùdó i
 
 - [Start Here](guide/README.md) — workspaces, tabs, slots, and the UI layout
 - [Panes & Layouts](guide/panes-and-layouts.md) — terminals, splits, slots, browser, file previews, and diffs
-- [Command Palette & Shortcuts](guide/command-palette-and-shortcuts.md) — palette scopes, leader keys, default shortcuts, and `keymap.jsonc`
+- [Command Palette & Keybindings](guide/command-palette-and-shortcuts.md) — palette scopes, leader keys, default keybindings, and `keymap.jsonc`
 - [Sidebars, Git, Composer & Snippets](guide/sidebars-and-workflows.md) — context-following panels, Git/PRs, ports, composer, and comment chips
 - [Remote Macs & SSH](guide/remote-and-ssh.md) — remote Mac workspaces, managed SSH panes, uploads, and port forwarding
 - [Integrations & Automation](guide/integrations.md) — Neovim, tmux, OSC notifications/status, and local socket control
@@ -98,7 +98,7 @@ Read the [User Guide](guide/README.md) for a walkthrough of everything ibùdó i
 ibùdó stores user configuration under `~/.config/ibudo/`:
 
 - `~/.config/ibudo/config.toml` holds app preferences, appearance, terminal defaults, and Ghostty config integration. See [Settings & Appearance](guide/configuration.md).
-- `~/.config/ibudo/keymap.jsonc` layers your shortcut overrides over the built-in defaults. New files reference the offline JSON Schema bundled at `/Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json` for editor completions and validation. See [Command Palette & Shortcuts](guide/command-palette-and-shortcuts.md).
+- `~/.config/ibudo/keymap.jsonc` layers your keybinding changes over the built-in defaults. New files reference the offline JSON Schema bundled at `/Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json` for editor completions and validation. See [Command Palette & Keybindings](guide/command-palette-and-shortcuts.md).
 
 To enable the optional Neovim commands, point your plugin manager at the copy ibùdó maintains on launch:
 

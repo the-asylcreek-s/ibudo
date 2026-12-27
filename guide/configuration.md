@@ -56,7 +56,7 @@ In **Settings → Files & Git** (or `[files].noise` in `config.toml`), customize
 | Path | Purpose |
 | --- | --- |
 | `~/.config/ibudo/config.toml` | App preferences and appearance |
-| `~/.config/ibudo/keymap.jsonc` | Layered shortcut overrides (see [Command Palette & Shortcuts](command-palette-and-shortcuts.md)) |
+| `~/.config/ibudo/keymap.jsonc` | Layered keybinding changes (see [Command Palette & Keybindings](command-palette-and-shortcuts.md)) |
 | `~/.ibudo/integrations/ibudo.nvim` | Bundled Neovim plugin refreshed automatically on launch |
 | `~/Library/Application Support/Ibudo/` | Local database, terminal server socket, and runtime logs |
 | `/tmp/ibudo-<uid>/Ibudo/` | App local control socket (`endpoint.json` / `c.sock`) |

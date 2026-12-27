@@ -97,7 +97,7 @@ final class SettingsPageRowsTests: SettingsViewTestCase {
     defer { restore() }
     let keymap = owner.current.paths.keymapURL
     func texts() async throws -> [String] {
-      let page = try await settingsPage(.shortcuts)
+      let page = try await settingsPage(.keybindings)
       defer { page.window.close() }
       return accessibilityTree(try XCTUnwrap(page.window.contentView)).flatMap {
         [$0.accessibilityLabel?(), ($0 as? NSObject).flatMap(accessibilityText)].compactMap { $0 }

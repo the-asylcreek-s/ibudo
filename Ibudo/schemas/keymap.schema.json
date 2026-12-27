@@ -7097,7 +7097,7 @@
                   "type" : "array"
                 },
                 {
-                  "description" : "Disable this shortcut in this context.",
+                  "description" : "Disable these keys in this context.",
                   "type" : "null"
                 },
                 {
@@ -7116,14 +7116,14 @@
                 }
               ]
             },
-            "description" : "Map a shortcut to an action, [action, payload], or null to disable it. Name a leader prefix with {\"group\": \"name\"}. Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by ibùdó.",
+            "description" : "Map keys to an action, [action, payload], or null to disable them. Name a leader prefix with {\"group\": \"name\"}. Examples: cmd-p, ctrl-shift-t, <leader> w c. ibùdó checks the key names.",
             "propertyNames" : {
               "minLength" : 1
             },
             "type" : "object"
           },
           "context" : {
-            "description" : "The shortcut routing context for this group.",
+            "description" : "Where the keybindings in this group work.",
             "enum" : [
               "Workspace",
               "WorkspaceTab",
@@ -7152,7 +7152,7 @@
       "type" : "array"
     }
   },
-  "description" : "The complete keymap. Groups contain a context and shortcut bindings. ibùdó validates shortcut syntax, conflicts, and action availability when applying bindings.",
+  "description" : "The complete keymap. Groups contain a context and its keybindings. ibùdó checks key names, conflicts and action availability when it applies them.",
   "oneOf" : [
     {
       "$ref" : "#/definitions/groups"

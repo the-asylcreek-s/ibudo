@@ -388,25 +388,25 @@ private struct ConfigValidationError: Error {
 enum RegularShortcutParser {
   static func parse(_ rawShortcut: String) throws -> Shortcut {
     guard let components = Shortcut.components(from: rawShortcut) else {
-      throw RegularShortcutValidationError(summary: "Invalid shortcut")
+      throw RegularShortcutValidationError(summary: "Invalid keybinding")
     }
 
     let modifiers = try components.modifiers.map { modifier in
       guard let canonical = ShortcutModifierName.canonicalModifier(for: modifier) else {
-        throw RegularShortcutValidationError(summary: "Invalid shortcut modifier")
+        throw RegularShortcutValidationError(summary: "Invalid keybinding modifier")
       }
       return canonical
     }
     guard Set(modifiers).count == modifiers.count else {
-      throw RegularShortcutValidationError(summary: "Duplicate shortcut modifier")
+      throw RegularShortcutValidationError(summary: "Duplicate keybinding modifier")
     }
 
     let canonicalKey = ShortcutKeyName.canonicalKey(for: components.key)
     guard ShortcutKeyName.isSupportedShortcutKey(canonicalKey) else {
-      throw RegularShortcutValidationError(summary: "Invalid shortcut key")
+      throw RegularShortcutValidationError(summary: "Invalid keybinding key")
     }
     guard !modifiers.isEmpty || !ShortcutKeyName.requiresModifier(canonicalKey) else {
-      throw RegularShortcutValidationError(summary: "Shortcut requires a modifier")
+      throw RegularShortcutValidationError(summary: "Keybinding requires a modifier")
     }
 
     let sortedModifiers = ShortcutModifierName.sorted(modifiers)

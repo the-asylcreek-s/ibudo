@@ -10,7 +10,7 @@ Every workspace tab in ibùdó holds a split layout made of **slots**, and each 
 
 ### Navigating and arranging panes
 
-| Shortcut | Action |
+| Keybinding | Action |
 | --- | --- |
 | `⌘⇧T` | New terminal pane in the current slot |
 | `⌘D` / `⌘⇧D` | Split pane right / split pane down |
@@ -48,7 +48,7 @@ Full terminal panes connected through saved SSH profiles with remote directory t
 An embedded WebKit browser pane for local dev servers, docs, and PR previews.
 
 - Open one via `⌘K` (**New Browser Pane**), the menu bar, or by `⌘`-clicking a terminal link when **Settings → Browser → Open terminal links in** is set to ibùdó's browser.
-- Shortcuts while focused: `⌘L` focus address bar, `⌘[` back, `⌘]` forward, `⌘R` reload. You can also copy the URL or open the page in your default browser from `⌘K`.
+- Keybindings while focused: `⌘L` focus address bar, `⌘[` back, `⌘]` forward, `⌘R` reload. You can also copy the URL or open the page in your default browser from `⌘K`.
 - **SSH port forwarding:** opening a `localhost` URL into a Browser pane from an SSH pane binds the pane to that host (shown with a host badge) and forwards extra `localhost` ports the page requests.
 - Search provider and pull request destination are configurable in **Settings → Browser**.
 

@@ -33,19 +33,19 @@ public enum KeymapJSONSchema {
           "context": [
             "type": "string",
             "enum": KeymapContext.allCases.map(\.rawValue),
-            "description": "The shortcut routing context for this group.",
+            "description": "Where the keybindings in this group work.",
           ],
           "bindings": [
             "type": "object",
-            "description": "Map a shortcut to an action, [action, payload], or null to disable it. "
+            "description": "Map keys to an action, [action, payload], or null to disable them. "
               + "Name a leader prefix with {\"group\": \"name\"}. "
-              + "Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by ibùdó.",
+              + "Examples: cmd-p, ctrl-shift-t, <leader> w c. ibùdó checks the key names.",
             "propertyNames": ["minLength": 1],
             "additionalProperties": [
               "oneOf": [
                 actionChoices(simpleActions),
                 tuple,
-                ["type": "null", "description": "Disable this shortcut in this context."],
+                ["type": "null", "description": "Disable these keys in this context."],
                 [
                   "type": "object",
                   "description": "Name a leader prefix in the next-key hints, "
@@ -63,8 +63,8 @@ public enum KeymapJSONSchema {
     let schema: [String: Any] = [
       "$schema": "http://json-schema.org/draft-07/schema#",
       "title": "ibùdó keymap",
-      "description": "The complete keymap. Groups contain a context and shortcut bindings. "
-        + "ibùdó validates shortcut syntax, conflicts, and action availability when applying bindings.",
+      "description": "The complete keymap. Groups contain a context and its keybindings. "
+        + "ibùdó checks key names, conflicts and action availability when it applies them.",
       "definitions": ["groups": groups],
       "oneOf": [
         ["$ref": "#/definitions/groups"],

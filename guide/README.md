@@ -4,7 +4,7 @@ ibùdó is a native macOS workspace built around `libghostty` terminals, persist
 
 ## When in doubt, press `⌘K`
 
-If you don't know a shortcut or aren't sure whether ibùdó supports something, press **`⌘K`** to open the **Command Palette**.
+If you don't know a keybinding or aren't sure whether ibùdó supports something, press **`⌘K`** to open the **Command Palette**.
 
 ![Command palette filtering results](../design/showcase/command-palette.gif)
 
@@ -36,9 +36,9 @@ Workspace (local Mac or connected remote Mac)
 - **Bottom bar:** holds your workspace switcher, tab strip, sidebar toggles, composer toggle, and notifications bell. It starts **docked** below your panes, or you can switch it to **floating** glass controls in Settings (`⌘,`) → Appearance → Bottom bar.
 - **Composer:** a tab-wide multiline drawer for drafting prompts or commands with line-referenced comments from files, diffs, or Neovim, then pasting into any terminal pane.
 
-## Essential shortcuts
+## Essential keybindings
 
-| Shortcut | Action |
+| Keybinding | Action |
 | --- | --- |
 | `⌘K` | Open Command Palette |
 | `⌘P` | Quick file search |
@@ -55,7 +55,7 @@ Workspace (local Mac or connected remote Mac)
 ## Guide contents
 
 - **[Panes & Layouts](panes-and-layouts.md)** — Terminal panes, splits vs. slots, Browser panes, File Previews, and Diff panes
-- **[Command Palette & Shortcuts](command-palette-and-shortcuts.md)** — All 12 palette scopes, leader key groups, complete default shortcuts, and editing `keymap.jsonc`
+- **[Command Palette & Keybindings](command-palette-and-shortcuts.md)** — All 12 palette scopes, leader key groups, complete default keybindings, and editing `keymap.jsonc`
 - **[Sidebars, Git, Composer & Snippets](sidebars-and-workflows.md)** — Context-following Files, Git & GitHub PRs, Ports, Composer & comment chips, and Snippets
 - **[Remote Macs & SSH](remote-and-ssh.md)** — Remote Mac workspaces vs. managed SSH panes, SSH profiles, uploads, and port forwarding
 - **[Integrations & Automation](integrations.md)** — Zero-config Neovim & tmux, `ibudo.nvim`, OSC notifications/status, and local socket control
