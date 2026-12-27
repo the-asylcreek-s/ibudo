@@ -576,7 +576,7 @@ struct AppShellView: View {
         let model = self.composerModel
         CenterShellView(
           composerModel: model,
-          currentBonsplitSurface: currentBonsplitSurface,
+          surface: currentBonsplitSurface(),
           updateComposerDraft: updateComposerDraft,
           removeComposerSourceComment: removeComposerSourceComment,
           openComposerSourceComment: openComposerSourceComment,
