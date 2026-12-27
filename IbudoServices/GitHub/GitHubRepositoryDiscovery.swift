@@ -14,12 +14,19 @@ struct GitHubRepositoryDiscovery: Sendable {
       .split(whereSeparator: \.isNewline).map(String.init)
     var candidates: [(name: String, id: GitHubRepositoryID)] = []
     var defaults: [GitHubRepositoryID] = []
+    var isHostOutOfReach = false
     for name in names {
       let url = try await output(["remote", "get-url", "--", name], root: root)
-      guard
-        let id = try? await remoteURLResolver.resolve(url, root: root, environment: environment),
-        candidateHost == nil || id.host == candidateHost?.lowercased()
-      else { continue }
+      let id: GitHubRepositoryID
+      do {
+        id = try await remoteURLResolver.resolve(url, root: root, environment: environment)
+      } catch {
+        // These say that the remote is not on GitHub. Others come from the SSH host that reads an alias.
+        let isOutsideGitHub = error is GitHubServiceError || error is GitHubContractValidationError
+        if !isOutsideGitHub { isHostOutOfReach = true }
+        continue
+      }
+      guard candidateHost == nil || id.host == candidateHost?.lowercased() else { continue }
       guard
         await isGitHubHost(
           id.host, explicitHost: candidateHost, root: root, environment: environment)
@@ -49,7 +56,10 @@ struct GitHubRepositoryDiscovery: Sendable {
         return candidate.id
       }
     }
-    guard let first = candidates.first else { throw GitHubServiceError.repositoryUnresolved }
+    guard let first = candidates.first else {
+      throw isHostOutOfReach
+        ? GitHubServiceError.environmentUnavailable : GitHubServiceError.repositoryUnresolved
+    }
     guard candidates.allSatisfy({ $0.id == first.id }) else {
       throw GitHubServiceError.repositoryAmbiguous
     }
@@ -103,7 +113,11 @@ struct GitHubRepositoryDiscovery: Sendable {
         stdoutLimit: 65_536, stderrLimit: 4_096))
     if result.cancelled { throw GitHubServiceError.cancelled }
     if result.timedOut { throw GitHubServiceError.timeout }
-    guard result.didStart, !result.stdoutTruncated, !result.stderrTruncated,
+    // A busy or dropped SSH connection says nothing about the repository.
+    guard result.didStart, !result.outcomeUncertain else {
+      throw GitHubServiceError.environmentUnavailable
+    }
+    guard !result.stdoutTruncated, !result.stderrTruncated,
       result.exitCode == 0 || (absentAllowed && result.exitCode == 1),
       let value = String(data: result.stdout, encoding: .utf8)
     else {
