@@ -164,7 +164,7 @@ for arg do
   case "$arg" in
     push) effect=push ;;
     fetch) effect=fetch ;;
-    origin)
+    origin|fork)
       case "$effect" in
         push) exec "$FIXTURE_GIT" -C "$FIXTURE_ROOT" push --porcelain "$FIXTURE_REMOTE" "$FIXTURE_SHA:refs/heads/topic" ;;
         fetch) exec "$FIXTURE_GIT" -C "$FIXTURE_ROOT" fetch --no-tags "$FIXTURE_REMOTE" refs/heads/main ;;

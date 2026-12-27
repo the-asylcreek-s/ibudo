@@ -126,7 +126,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed", "renamed_repository", "resume_renamed_repository"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed", "renamed_repository", "resume_renamed_repository", "switch_to_fork_branch"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
@@ -137,6 +137,12 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			}
 			remoteHead := func() string {
 				return f.git("--git-dir", f.remoteDir, "for-each-ref", "--format=%(objectname)", "refs/heads/topic")
+			}
+			switchRemote, switchBranch := "origin", "main"
+			if mode == "switch_to_fork_branch" {
+				switchRemote, switchBranch = "fork", "mine"
+				f.git("remote", "add", "fork", "https://github.com/contributor/project.git")
+				f.git("branch", "mine", f.baseOID)
 			}
 			var newerOID string
 			if mode == "moved_remote_head" || mode == "resume_moved_remote_head" {
@@ -268,6 +274,12 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 						}
 						return fixtureHTTP(200, f.fixtureBranch(remoteHead()))
 					}
+					if switchRemote == "fork" {
+						if !strings.Contains(body, "contributor") {
+							t.Errorf("the switch did not read the fork: %s", body)
+						}
+						return fixtureHTTP(200, strings.ReplaceAll(f.fixtureBranch(f.oid), `"fixture`, `"contributor`))
+					}
 					return fixtureHTTP(200, f.fixtureBranch(f.oid))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "defaultBranchRef"):
 					deletionTargets.Add(1)
@@ -332,8 +344,8 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			m := &github.MergeInput{BaseRef: "refs/heads/main", Mode: "deferred", Method: "squash", HeadRepository: "fixture/project", Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}}
 			if !deferred {
 				m.Mode = "immediate"
-				m.SwitchTarget = github.Ref{FullRef: "refs/heads/main", ObjectID: f.baseOID}
-				m.SwitchRemote, m.SwitchRemoteRef = "origin", "refs/heads/main"
+				m.SwitchTarget = github.Ref{FullRef: "refs/heads/" + switchBranch, ObjectID: f.baseOID}
+				m.SwitchRemote, m.SwitchRemoteRef = switchRemote, "refs/heads/main"
 				m.DeleteLocalHead, m.DeleteRemoteHead = m.Head, true
 			}
 			input := github.Input{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project", Merge: m}
@@ -383,7 +395,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				t.Fatalf("merge dispatches: %d", merges.Load())
 			}
 			switch mode {
-			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "renamed_repository":
+			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "renamed_repository", "switch_to_fork_branch":
 				wantReadbacks := int32(1)
 				if mode == "immediate" {
 					wantReadbacks = 0
@@ -393,7 +405,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				}
 				if done.Result == nil || done.Result.Outcome != "applied" ||
 					done.CleanupCompleted != github.AllCleanup || deletes.Load() != 1 ||
-					f.git("symbolic-ref", "HEAD") != "refs/heads/main" || f.git("rev-parse", "HEAD") != f.oid ||
+					f.git("symbolic-ref", "HEAD") != "refs/heads/"+switchBranch || f.git("rev-parse", "HEAD") != f.oid ||
 					f.git("for-each-ref", "refs/heads/topic") != "" || remoteHead() != "" {
 					t.Fatalf("cleanup after disconnect: %+v %+v, deletes=%d, remote head=%q", done, done.Result, deletes.Load(), remoteHead())
 				}

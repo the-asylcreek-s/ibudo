@@ -45,10 +45,11 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 			}
 		}
 		if c.SwitchRemote != "" {
-			if !checkout.RemoteIs(ctx, c.SwitchRemote, checkout.Base.NameWithOwner) {
+			remote := checkout.Remote(c.SwitchRemote)
+			if remote.Host != checkout.Base.Host {
 				return intent, "stale_context"
 			}
-			c.SwitchRemoteRepository = checkout.Base.NameWithOwner
+			c.SwitchRemoteRepository = remote.NameWithOwner
 		}
 	}
 	if !intent.normalize(checkout.Base.Host, input.Kind) {
