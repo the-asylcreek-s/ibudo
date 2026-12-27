@@ -80,7 +80,8 @@ struct GitHubRenamedRepositorySwiftPMTests {
     }
     let current = try id("\(owner)/current")
     let missing = """
-      {"data":{"viewer":{"login":"viewer"},"repository":null},"errors":[{"type":"NOT_FOUND"}]}
+      {"data":{"viewer":{"login":"viewer"},"repository":null},
+       "errors":[{"type":"NOT_FOUND","path":["repository"]}]}
       """
     let executor = RecordingGitHubRunner(
       answer.map { [.success($0.isEmpty ? missing : Self.repositoryJSON($0))] } ?? [])

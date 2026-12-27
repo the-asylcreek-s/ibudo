@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,9 +186,9 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 	}
 	var envelope struct {
 		Data   json.RawMessage
-		Errors []json.RawMessage
+		Errors []graphQLReadError
 	}
-	if json.Unmarshal(data, &envelope) != nil || len(envelope.Errors) != 0 ||
+	if json.Unmarshal(data, &envelope) != nil || !onlyMissingRepository(envelope.Errors) ||
 		len(envelope.Data) == 0 || envelope.Data[0] != '{' {
 		return "malformedOutput"
 	}
@@ -205,6 +206,19 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 		return "malformedOutput"
 	}
 	return ""
+}
+
+type graphQLReadError struct {
+	Type string
+	Path []any
+}
+
+// onlyMissingRepository reports whether GitHub answered in full, or left out nothing but a
+// repository that is gone or hidden from the account.
+func onlyMissingRepository(failures []graphQLReadError) bool {
+	return !slices.ContainsFunc(failures, func(e graphQLReadError) bool {
+		return e.Type != "NOT_FOUND" || len(e.Path) != 1 || e.Path[0] != "repository"
+	})
 }
 
 func (s *Service) readHTTP(ctx context.Context, w *workflow, host, path string, input []byte) ([]byte, map[string]string, string) {

@@ -209,7 +209,8 @@ struct GitPanelPullRequestBar: Equatable, Sendable {
       bars[2].label = "Merge: draft"
       for index in bars.indices { bars[index].tone = .draft }
     } else if blockers?.isEmpty == true {
-      for index in bars.indices { bars[index].tone = .go }
+      // GitHub allows a merge over requested changes when no rule asks for reviews.
+      for index in bars.indices where bars[index].tone != .bad { bars[index].tone = .go }
     }
     return bars
   }
@@ -248,7 +249,7 @@ struct GitPanelPullRequestBar: Equatable, Sendable {
     case .approved: Self(tone: .ok, label: "Review: approved")
     case .changesRequested: Self(tone: .bad, label: "Review: changes requested")
     case .reviewRequired: Self(tone: .idle, label: "Review: needs a review")
-    case nil: Self(tone: .idle, label: "Review: none yet")
+    case nil: Self(tone: .idle, label: "Review: no approval yet")
     }
   }
 
