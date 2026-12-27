@@ -4,7 +4,7 @@ import IbudoCore
 import IbudoStorage
 import SwiftUI
 
-/// Where the keys of an open row show as they are pressed.
+/// Where the keys of an open row, or the key it sends, show as they are pressed.
 struct KeybindingKeysBox: View {
   let open: KeybindingsEditor.Open
   let leader: ConfiguredLeaderShortcut?
@@ -23,10 +23,13 @@ struct KeybindingKeysBox: View {
         Text("…")
       } else if !open.held.isEmpty {
         CommandPaletteShortcutKeys(display: ShortcutDisplay(strokes: [open.held]))
-      } else if let pressed = open.pressed {
-        CommandPaletteShortcutKeys(display: pressed)
+      } else if let display = open.editsSentKey
+        ? open.sent.map({ ShortcutDisplay(sending: $0) }) : open.pressed
+      {
+        CommandPaletteShortcutKeys(display: display)
       } else {
-        Text("Press keys").foregroundStyle(IbudoTheme.secondaryText).lineLimit(1).fixedSize()
+        Text(open.editsSentKey ? "Press a key" : "Press keys")
+          .foregroundStyle(IbudoTheme.secondaryText).lineLimit(1).fixedSize()
       }
     }
     .padding(.horizontal, IbudoTheme.scaled(8))
@@ -166,6 +169,9 @@ struct KeybindingStrip: View {
   }
 
   private var hint: String {
+    if case .recordSent = open.step {
+      return "Press the key the terminal should get. Any key works, even Esc."
+    }
     guard case .record(let recorder) = open.step else { return "Saving…" }
     if let keys = recorder.leaderKeys {
       return keys.isEmpty ? "Now one or two more keys." : "One more key, or ↩ to finish."

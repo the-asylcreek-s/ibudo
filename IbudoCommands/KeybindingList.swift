@@ -124,9 +124,17 @@ public struct KeybindingRow: Identifiable, Equatable, Sendable {
     return ShortcutDisplay(strokes: [display.strokes[0].dropLast() + ["\(low)–\(high)"]])
   }
 
+  /// The key an `input.send_key` row sends, unless its line has none that can be read.
+  public var sentKey: InputKeyStroke? {
+    keySent(by: actionID, value.payload)
+  }
+
+  /// The title, with a sent key in words.
+  public var spokenTitle: String {
+    sentKey.map { "Send \(ShortcutDisplay(sending: $0).spokenText)" } ?? title
+  }
+
   public func accessibilityLabel(leader: ConfiguredLeaderShortcut?) -> String {
-    let sentKeys = entries.first.flatMap { sentKeyCaps($0.value.payload, of: actionID) }
-    let spokenTitle = sentKeys.map { "Send \(ShortcutDisplay(strokes: [$0]).spokenText)" } ?? title
     guard let context, let display = display(leader: leader) else {
       return "\(spokenTitle), no keybinding"
     }
@@ -258,7 +266,11 @@ public struct KeybindingList: Sendable {
           .localizedCaseInsensitiveContains(query)
     }
     let shown = filter == .allActions ? matching : matching.filter { $0.context != nil }
-    let byTopic = Dictionary(grouping: shown, by: \.topic)
+    var byTopic = Dictionary(grouping: shown, by: \.topic)
+    // A key to send is added from its section, so the section shows with no rows too.
+    if query.isEmpty || KeybindingTopic.sendKeys.rawValue.localizedCaseInsensitiveContains(query) {
+      byTopic[.sendKeys] = byTopic[.sendKeys] ?? []
+    }
     return KeybindingResults(
       sections: KeybindingTopic.allCases.compactMap { topic in
         byTopic[topic].map { KeybindingSection(topic: topic, rows: $0) }
@@ -303,7 +315,9 @@ public struct KeybindingList: Sendable {
     if let title = numberedTitles[entry.actionID], let index = payload["index"]?.integer {
       return "\(title) \(index)"
     }
-    if let caps = sentKeyCaps(payload, of: entry.actionID) { return "Send \(caps.joined())" }
+    if let key = keySent(by: entry.actionID, payload) {
+      return "Send \(ShortcutDisplay(sending: key).keysText)"
+    }
     return registry.descriptor(for: entry.actionID)?.title ?? entry.actionID.rawValue
   }
 
@@ -442,10 +456,8 @@ extension ActionPayload {
   }
 }
 
-/// The key an `input.send_key` entry sends, as key caps.
-private func sentKeyCaps(_ payload: [String: ActionPayload], of actionID: ActionID) -> [String]? {
-  guard actionID == "input.send_key", case .string(let raw) = payload["key"],
-    let key = InputKeyStroke(raw)
-  else { return nil }
-  return ShortcutDisplayLabel.keys(modifiers: key.modifiers, key: key.key)
+/// The key an `input.send_key` entry sends.
+private func keySent(by actionID: ActionID, _ payload: [String: ActionPayload]) -> InputKeyStroke? {
+  guard actionID == "input.send_key", case .string(let raw) = payload["key"] else { return nil }
+  return InputKeyStroke(raw)
 }

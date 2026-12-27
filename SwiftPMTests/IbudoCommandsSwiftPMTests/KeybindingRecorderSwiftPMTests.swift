@@ -73,6 +73,35 @@ struct KeybindingRecorderSwiftPMTests {
     #expect(recorder.press(Shortcut("return")) == finished("return"))
   }
 
+  @Test(arguments: [
+    (UInt16(53), "\u{1B}", [String](), "escape"),
+    (115, "\u{F729}", [], "home"),
+    (116, "\u{F72C}", ["cmd", "shift"], "cmd-shift-page-up"),
+    // AZERTY types & on this key.
+    (18, "&", ["shift"], "shift-1"),
+    // AZERTY's Q, Dvorak's quote.
+    (0, "q", ["option"], "option-q"),
+    (12, "'", [], "'"),
+    // Cyrillic and German type no ASCII here.
+    (0, "ф", ["ctrl"], "ctrl-a"),
+    (27, "ß", [], "-"),
+  ])
+  func aSentKeyIsTheKeyThatTypesItOnThisKeyboard(
+    keyCode: UInt16, typed: String, modifiers: [String], sent: String
+  ) {
+    let key = KeybindingRecorder.sentKey(keyCode: keyCode, typed: typed, modifiers: modifiers)
+
+    #expect(key?.normalized == sent)
+  }
+
+  @Test(arguments: [
+    // F1, and AZERTY's ), which no key on a US keyboard types alone.
+    (UInt16(122), "\u{F704}"), (27, ")"),
+  ])
+  func aKeyATerminalCannotBeSentIsRefused(keyCode: UInt16, typed: String) {
+    #expect(KeybindingRecorder.sentKey(keyCode: keyCode, typed: typed, modifiers: []) == nil)
+  }
+
   private func recorder(_ kind: KeybindingRecorder.Kind) -> KeybindingRecorder {
     KeybindingRecorder(kind: kind, leader: Shortcut("ctrl-."))
   }

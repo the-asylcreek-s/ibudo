@@ -315,6 +315,64 @@ struct KeybindingEditsSwiftPMTests {
         == "Split Down is ⌘J.")
   }
 
+  @Test
+  func aSendKeyChangeMovesOnlyWhatChanged() throws {
+    let standing = send("cmd-k", "alt-z")
+    let edits = try edits([standing])
+    let row = try row(edits, "Send ⌥Z")
+
+    let resent = edits.change(row, keys: nil, place: .terminalPane, sending: stroke("escape"))
+    #expect(resent.removing == [standing])
+    #expect(resent.adding == [send("cmd-k", "escape")])
+    #expect(resent.note(returned: []) == "⌘K sends Esc.")
+
+    let rekeyed = edits.change(row, keys: keys("cmd-j"), place: .terminalPane)
+    #expect(rekeyed.adding == [send("cmd-j", "alt-z")])
+    #expect(rekeyed.note(returned: []) == "⌘J sends ⌥Z.")
+
+    let placed = edits.change(row, keys: nil, place: .sshPane)
+    #expect(placed.adding == [send("cmd-k", "alt-z", in: .sshPane)])
+    #expect(placed.note(returned: []) == "Send ⌥Z: SSH terminals.")
+
+    #expect(edits.remove(row).removing == [standing])
+    #expect(edits.remove(row).note(returned: []) == "Send ⌥Z removed.")
+    #expect(
+      edits.change(row, keys: nil, place: .terminalPane, sending: stroke("option-z")).isEmpty)
+  }
+
+  @Test
+  func aNewSendKeyIsTakenOnlyWhereItsPlaceOverlaps() throws {
+    let standing = send("cmd-k", "alt-z")
+    let tab = entry("cmd-t", "workspace_tab.create")
+    let edits = try edits([standing, tab])
+
+    let elsewhere = edits.add(
+      sending: stroke("escape"), trigger: .shortcut(Shortcut("cmd-k")), place: .sshPane)
+    #expect(elsewhere.taken == nil)
+    #expect(elsewhere.removing == [])
+    #expect(elsewhere.adding == [send("cmd-k", "escape", in: .sshPane)])
+    #expect(elsewhere.note(returned: []) == "⌘K sends Esc.")
+
+    let taken = edits.add(
+      sending: stroke("escape"), trigger: .shortcut(Shortcut("cmd-t")), place: .terminalPane)
+    #expect(taken.removing == [tab])
+    #expect(
+      taken.taken?.text == "⌘T is already New Tab. Replacing it leaves that with no keybinding.")
+  }
+
+  private func stroke(_ key: String) -> InputKeyStroke {
+    InputKeyStroke(key)!
+  }
+
+  private func send(_ keys: String, _ key: String, in context: KeymapContext = .terminalPane)
+    -> KeymapBindingEntry
+  {
+    .regular(
+      KeymapBinding(
+        context: context, shortcut: Shortcut(keys),
+        value: .action("input.send_key", payload: ["key": .string(key)])))
+  }
+
   private func edits(
     _ entries: [KeymapBindingEntry], defaults: [KeymapBindingEntry] = []
   ) throws -> KeybindingEdits {

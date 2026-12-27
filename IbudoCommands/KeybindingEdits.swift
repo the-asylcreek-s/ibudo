@@ -100,17 +100,36 @@ public struct KeybindingEdits: Sendable {
     }
   }
 
-  /// New keys, another place, or both.
-  public func change(_ row: KeybindingRow, keys: KeybindingKeys?, place: KeymapContext)
-    -> KeybindingProposal
-  {
+  /// New keys, another place, another key to send, or several of these.
+  public func change(
+    _ row: KeybindingRow, keys: KeybindingKeys?, place: KeymapContext,
+    sending key: InputKeyStroke? = nil
+  ) -> KeybindingProposal {
+    // The same key is left as it is spelled in the file.
+    let sent = key == row.sentKey ? nil : key
     let adding = row.entries.map { entry in
       self.entry(
-        written(place, keeping: entry.context), trigger(of: entry, in: keys), entry.value)
+        written(place, keeping: entry.context), trigger(of: entry, in: keys),
+        sent.map(sendKey) ?? entry.value)
     }
     let summary =
-      keys.map { "\(row.title) is \(text($0))." } ?? "\(row.title): \(place.placeName)."
+      if let key = sent ?? row.sentKey, sent != nil || keys != nil, let added = adding.first {
+        sentence(added.trigger, sends: key)
+      } else if let keys {
+        "\(row.title) is \(text(keys))."
+      } else {
+        "\(row.title): \(place.placeName)."
+      }
     return proposal(removing: row.entries, adding: adding, own: row.entries, summary: summary)
+  }
+
+  /// A new keybinding that sends `key` to a terminal.
+  public func add(sending key: InputKeyStroke, trigger: KeymapBindingTrigger, place: KeymapContext)
+    -> KeybindingProposal
+  {
+    proposal(
+      removing: [], adding: [entry(place, trigger, sendKey(key))], own: [],
+      summary: sentence(trigger, sends: key))
   }
 
   /// A first keybinding for a row without one, or another one beside the row's.
@@ -419,6 +438,14 @@ public struct KeybindingEdits: Sendable {
     case .leaderSequence(let sequence):
       .leader(LeaderKeymapBinding(context: context, sequence: sequence, value: value))
     }
+  }
+
+  private func sendKey(_ key: InputKeyStroke) -> KeymapBindingValue {
+    .action("input.send_key", payload: ["key": .string(key.normalized)])
+  }
+
+  private func sentence(_ trigger: KeymapBindingTrigger, sends key: InputKeyStroke) -> String {
+    "\(text(trigger)) sends \(ShortcutDisplay(sending: key).keysText)."
   }
 
   private func trigger(of entry: KeymapBindingEntry, in keys: KeybindingKeys?)

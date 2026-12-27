@@ -8,51 +8,8 @@ import Observation
 /// The open row of the Keybindings page, the keys recorded into it, and the note with its Undo.
 @MainActor @Observable
 final class KeybindingsEditor {
-  struct Open {
-    enum Target {
-      case row(KeybindingRow)
-      /// Another keybinding beside the row's own.
-      case draft(KeybindingRow)
-      case leader
-    }
-
-    enum Step {
-      case record(KeybindingRecorder)
-      /// The keys are nil when only the place changes, or for a reset.
-      case ask(KeybindingProposal, KeybindingKeys?)
-      case saving
-    }
-
-    let target: Target
-    var place: KeymapContext
-    var step: Step
-    /// A refusal, or why a save failed.
-    var message: String?
-    /// The modifiers held down before a key.
-    var held: [String] = []
-    /// The finished keys, while they are asked about or saved.
-    var pressed: ShortcutDisplay?
-
-    var id: String {
-      switch target {
-      case .row(let row): row.id
-      case .draft(let row): "draft|\(row.id)"
-      case .leader: KeybindingsEditor.leaderID
-      }
-    }
-  }
-
-  struct Note {
-    enum Undo {
-      case keymap(KeymapSave)
-      case leader(old: String?, saved: Shortcut)
-    }
-
-    let text: String
-    var undo: Undo?
-  }
-
   nonisolated static let leaderID = ConfigurationSetting.leader.rawValue
+  nonisolated static let newSendID = "input.send_key|add"
 
   private(set) var open: Open? {
     didSet {
@@ -82,7 +39,7 @@ final class KeybindingsEditor {
   /// Count closes and page changes, to tell what happened while a save ran.
   @ObservationIgnored private var closes = 0
   @ObservationIgnored private var leaves = 0
-  @ObservationIgnored private lazy var shiftedDigits = Self.typedShiftedDigits()
+  @ObservationIgnored private lazy var shiftedDigits = KeybindingKeyboard.typedShiftedDigits()
 
   init(
     navigation: SettingsNavigationModel, configuration: AppConfigurationOwner,
@@ -117,11 +74,27 @@ final class KeybindingsEditor {
 
   // MARK: - Rows
 
-  /// A row's keys or Add button. The open row's closes it.
+  /// A row's keys or Add button. It closes the row when the row is recording keys.
   func record(_ rowID: String) {
     guard !isSaving, !isBroken, let row = edits?.row(rowID) else { return }
-    guard openID != rowID else { return cancel(restoringFocus: true) }
-    show(recording(.row(row), place: place(of: row)))
+    let current = open.flatMap { $0.id == rowID ? $0 : nil }
+    if let current, !current.editsSentKey { return cancel(restoringFocus: true) }
+    show(recording(.row(row), place: current?.place ?? place(of: row)))
+  }
+
+  /// The key a row sends. It closes the row when the row is recording that key.
+  func recordSent(_ rowID: String) {
+    guard !isSaving, !isBroken, let row = edits?.row(rowID) else { return }
+    let current = open.flatMap { $0.id == rowID ? $0 : nil }
+    if current?.editsSentKey == true { return cancel(restoringFocus: true) }
+    show(Open(target: .row(row), place: current?.place ?? place(of: row), step: .recordSent))
+  }
+
+  /// The Add a key row, which asks for the key to send and then the keys to press.
+  func addSendKey() {
+    guard !isSaving, !isBroken else { return }
+    guard openID != Self.newSendID else { return cancel(restoringFocus: true) }
+    show(Open(target: .newSend, place: .terminalPane, step: .recordSent))
   }
 
   func addAnother() {
@@ -146,8 +119,7 @@ final class KeybindingsEditor {
       if let proposal = proposal(for: current, keys: keys, edits: edits) {
         apply(proposal, keys: keys)
       } else {
-        open?.step = .record(recorder(for: current.target))
-        open?.pressed = nil
+        open = retrying(current)
       }
       return
     }
@@ -238,16 +210,14 @@ final class KeybindingsEditor {
         ? rows.contains { $0.id == row.id }
         : rows.contains { $0.entries == row.entries }
       guard inEffect else { return cancel() }
-    case .leader: break
+    case .newSend, .leader: break
     }
     // A question was asked of the old keymap, and a recorder knows the old leader.
     switch current.step {
-    case .ask:
-      current.step = .record(recorder(for: current.target))
-      current.pressed = nil
+    case .ask: current = retrying(current)
     case .record(let recorder) where recorder.leaderKeys == nil:
       current.step = .record(self.recorder(for: current.target))
-    case .record, .saving: break
+    case .record, .recordSent, .saving: break
     }
     open = current
   }
@@ -257,8 +227,10 @@ final class KeybindingsEditor {
   private func show(_ state: Open) {
     if let window, window.firstResponder is NSText { window.makeFirstResponder(nil) }
     open = state
-    if case .record = state.step {
-      announce(state.message ?? "Recording keys for \(name(of: state.target)).")
+    switch state.step {
+    case .record: announce(state.message ?? "Recording keys for \(state.name).")
+    case .recordSent: announce(state.message ?? "Recording the key to send.")
+    case .ask, .saving: break
     }
   }
 
@@ -270,20 +242,28 @@ final class KeybindingsEditor {
     let kind: KeybindingRecorder.Kind =
       switch target {
       case .row(let row), .draft(let row): row.isNumbered ? .numbered : .any
+      case .newSend: .any
       case .leader: .leaderKey
       }
     return KeybindingRecorder(kind: kind, leader: leaderKey)
   }
 
-  private func place(of row: KeybindingRow) -> KeymapContext {
-    row.context ?? KeybindingEdits.defaultPlace(for: row.topic)
+  /// The row ready for another press of whichever key was last recorded.
+  private func retrying(_ state: Open) -> Open {
+    var state = state
+    state.held = []
+    if state.editsSentKey {
+      state.step = .recordSent
+      state.sent = nil
+    } else {
+      state.step = .record(recorder(for: state.target))
+      state.pressed = nil
+    }
+    return state
   }
 
-  private func name(of target: Open.Target) -> String {
-    switch target {
-    case .row(let row), .draft(let row): row.title
-    case .leader: "the leader key"
-    }
+  private func place(of row: KeybindingRow) -> KeymapContext {
+    row.context ?? KeybindingEdits.defaultPlace(for: row.topic)
   }
 
   private func updateMonitor() {
@@ -303,34 +283,22 @@ final class KeybindingsEditor {
     guard let window, event.window === window, let current = open else { return event }
     switch event.type {
     case .leftMouseDown:
-      if isInTextField(event, of: window) { cancel() }
+      if KeybindingKeyboard.isInTextField(event, of: window) { cancel() }
       return event
     case .flagsChanged: return modifiersChanged(event, in: current)
     default: return keyDown(event, in: current)
     }
   }
 
-  private func isInTextField(_ event: NSEvent, of window: NSWindow) -> Bool {
-    var view = window.contentView?.superview?.hitTest(event.locationInWindow)
-    while let current = view {
-      if current is NSText || (current as? NSTextField)?.isEditable == true { return true }
-      view = current.superview
-    }
-    return false
-  }
-
   private func modifiersChanged(_ event: NSEvent, in current: Open) -> NSEvent? {
     switch current.step {
     case .ask: return event
     case .saving: return nil
-    case .record(let recorder):
-      guard recorder.leaderKeys == nil else { return nil }
-      let flags = event.modifierFlags
-      let held = [(NSEvent.ModifierFlags.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
-        .filter { flags.contains($0.0) }.map(\.1)
+    case .record(let recorder) where recorder.leaderKeys != nil: return nil
+    case .record, .recordSent:
       var state = current
-      state.held = held
-      if !held.isEmpty { state.message = nil }
+      state.held = KeybindingKeyboard.heldModifiers(event.modifierFlags)
+      if !state.held.isEmpty { state.message = nil }
       open = state
       return nil
     }
@@ -338,6 +306,11 @@ final class KeybindingsEditor {
 
   private func keyDown(_ event: NSEvent, in current: Open) -> NSEvent? {
     if case .saving = current.step { return nil }
+    if event.isARepeat { return nil }
+    if case .recordSent = current.step {
+      sentKeyPressed(event)
+      return nil
+    }
     // Escape, whatever is held with it.
     if event.keyCode == 53 {
       cancel(restoringFocus: true)
@@ -346,7 +319,6 @@ final class KeybindingsEditor {
     let key = ShortcutEventAdapter.keyEvent(from: event)?.shortcut
     switch current.step {
     case .ask:
-      if event.isARepeat { return nil }
       guard key == Shortcut(ShortcutKeyName.returnKey) else { return event }
       replace()
     case .record(var recorder):
@@ -356,7 +328,6 @@ final class KeybindingsEditor {
       {
         return event
       }
-      if event.isARepeat { return nil }
       let digit = ShortcutKeyName.baseKeyName(forKeyCode: event.keyCode).flatMap(Int.init)
       let outcome = recorder.press(key ?? Shortcut(""), digit: digit)
       var state = current
@@ -370,9 +341,32 @@ final class KeybindingsEditor {
       case .refused(let message): announce(message)
       case .finished(let trigger): finished(trigger, flags: event.modifierFlags)
       }
-    case .saving: break
+    case .recordSent, .saving: break
     }
     return nil
+  }
+
+  private func sentKeyPressed(_ event: NSEvent) {
+    guard var current = open else { return }
+    current.held = []
+    current.message = nil
+    guard let key = KeybindingKeyboard.sentKey(event) else {
+      let refusal = "ibùdó can't send that key."
+      current.message = refusal
+      open = current
+      return announce(refusal)
+    }
+    current.sent = key
+    switch current.target {
+    case .newSend:
+      current.step = .record(recorder(for: current.target))
+      show(current)
+    case .row(let row):
+      open = current
+      guard let edits else { return }
+      apply(edits.change(row, keys: nil, place: current.place, sending: key), keys: nil)
+    case .draft, .leader: break
+    }
   }
 
   private func finished(_ trigger: KeymapBindingTrigger, flags: NSEvent.ModifierFlags) {
@@ -385,11 +379,11 @@ final class KeybindingsEditor {
         open = current
         saveLeader(shortcut.normalized)
       }
-    case .row(let row), .draft(let row):
+    case .row, .draft, .newSend:
       var keys = KeybindingKeys.one(trigger)
       current.pressed = ShortcutDisplay(trigger: trigger, leader: leader)
-      if row.isNumbered {
-        guard let numbered = numberedKeys(for: row, flags: flags) else {
+      if let row = current.target.numberedRow {
+        guard let numbered = KeybindingKeyboard.numberedKeys(for: row, flags: flags) else {
           current.message = "ibùdó can't use that key."
           current.pressed = nil
           open = current
@@ -411,9 +405,15 @@ final class KeybindingsEditor {
   {
     switch state.target {
     case .row(let row) where !row.entries.isEmpty:
-      edits.change(row, keys: keys, place: state.place)
+      edits.change(row, keys: keys, place: state.place, sending: state.sent)
     case .row(let row), .draft(let row):
       keys.map { edits.add(row, keys: $0, place: state.place) }
+    case .newSend:
+      if case .one(let trigger)? = keys, let sent = state.sent {
+        edits.add(sending: sent, trigger: trigger, place: state.place)
+      } else {
+        nil
+      }
     case .leader: nil
     }
   }
@@ -421,8 +421,7 @@ final class KeybindingsEditor {
   private func apply(_ proposal: KeybindingProposal, keys: KeybindingKeys?) {
     guard var current = open else { return }
     if let refusal = proposal.refusal {
-      current.step = .record(recorder(for: current.target))
-      current.pressed = nil
+      current = retrying(current)
       current.message = refusal
       open = current
       announce(refusal)
@@ -432,51 +431,6 @@ final class KeybindingsEditor {
       announce(taken.text)
     } else {
       commit(proposal, from: current)
-    }
-  }
-
-  // MARK: - Number keys
-
-  /// What the keyboard in use reports for each of a 1–9 row's numbers with these modifiers.
-  private func numberedKeys(for row: KeybindingRow, flags: NSEvent.ModifierFlags)
-    -> (shortcuts: [Int: Shortcut], display: ShortcutDisplay)?
-  {
-    var numbers = row.entries.compactMap { entry -> Int? in
-      guard case .number(let number) = entry.value.payload["index"] else { return nil }
-      return Int(exactly: number)
-    }
-    if numbers.isEmpty { numbers = Array(1...9) }
-    var shortcuts: [Int: Shortcut] = [:]
-    for number in numbers {
-      guard let typed = Self.typedShortcut(number: number, flags: flags),
-        let shortcut = try? RegularShortcutParser.parse(typed.normalized)
-      else { return nil }
-      shortcuts[number] = shortcut
-    }
-    let modifiers = ShortcutDisplayLabel.keys(
-      for: shortcuts[numbers[0]] ?? Shortcut("")
-    ).dropLast()
-    let range = "\(numbers.min() ?? 1)–\(numbers.max() ?? 9)"
-    return (shortcuts, ShortcutDisplay(strokes: [modifiers + [range]]))
-  }
-
-  private static func typedShortcut(number: Int, flags: NSEvent.ModifierFlags) -> Shortcut? {
-    let keyCodes: [CGKeyCode] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
-    guard
-      let event = CGEvent(
-        keyboardEventSource: nil, virtualKey: keyCodes[number - 1], keyDown: true)
-    else { return nil }
-    // AppKit and Core Graphics give these four modifiers the same bits.
-    event.flags = CGEventFlags(
-      rawValue: UInt64(flags.intersection([.command, .control, .option, .shift]).rawValue))
-    return NSEvent(cgEvent: event).flatMap(ShortcutEventAdapter.keyEvent(from:))?.shortcut
-  }
-
-  private static func typedShiftedDigits() -> [String] {
-    (1...9).map { number in
-      typedShortcut(number: number, flags: .shift)
-        .flatMap { Shortcut.components(from: $0.normalized)?.key }
-        ?? KeybindingList.usShiftedDigits[number - 1]
     }
   }
 
@@ -559,10 +513,7 @@ final class KeybindingsEditor {
         setNote(Note(text: saved.note, undo: saved.undo))
         announce(saved.note)
       } else if !closedMeanwhile {
-        var failed = state
-        failed.step = .record(recorder(for: state.target))
-        failed.held = []
-        failed.pressed = nil
+        var failed = retrying(state)
         failed.message = configuration.takeSaveFailureMessage()
         show(failed)
       }

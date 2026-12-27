@@ -820,8 +820,10 @@ targets:
           - AppThemeCoordinatorTests.swift
           - SettingsConfigurationTests.swift
           - SettingsNoiseNamesTests.swift
+          - KeybindingsEditingTestCase.swift
           - KeybindingsEditingTests.swift
           - KeybindingsPageTests.swift
+          - KeybindingsSendKeyEditingTests.swift
           - SettingsPageRowsTests.swift
           - SettingsViewTestCase.swift
           - ConfigurationReloadPassTests.swift
@@ -1250,8 +1252,10 @@ targets:
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsNoiseNamesTests.swift
+      - IbudoTests/KeybindingsEditingTestCase.swift
       - IbudoTests/KeybindingsEditingTests.swift
       - IbudoTests/KeybindingsPageTests.swift
+      - IbudoTests/KeybindingsSendKeyEditingTests.swift
       - IbudoTests/SettingsPageRowsTests.swift
       - IbudoTests/SettingsViewTestCase.swift
       - IbudoTests/ConfigurationReloadPassTests.swift

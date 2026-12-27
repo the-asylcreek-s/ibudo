@@ -7,16 +7,9 @@ import XCTest
 
 /// Changing keybindings in the real Settings window, with keys sent to it.
 @MainActor
-final class KeybindingsEditingTests: SettingsViewTestCase {
+final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   private static let splitDown = "pane.split_down|Pane|cmd-shift-d"
   private static let newTab = "workspace_tab.create|Workspace|cmd-t"
-  private let recorder = ComposerRuntimeLifecycleRecorder()
-  private var routing: CommandRoutingRuntime!
-  private var controller: SettingsWindowController!
-
-  private var window: NSWindow { controller.window! }
-  private var model: SettingsNavigationModel { controller.model }
-  private var editor: KeybindingsEditor { model.keybindingsEditor! }
 
   func testRecordedKeysRunAtOnceAndUndoByButtonAndEditUndo() async throws {
     try await open(search: "split down")
@@ -29,7 +22,7 @@ final class KeybindingsEditingTests: SettingsViewTestCase {
     try await waitUntil { self.note == "Split Down is ⌘E." }
     XCTAssertNil(editor.open)
 
-    undoButton.performClick(nil)
+    undoButton?.performClick(nil)
     try await waitUntil { self.note == nil }
     XCTAssertEqual(try keymapText(), before)
     XCTAssertEqual(action("cmd-shift-d", in: .pane), "pane.split_down")
@@ -84,7 +77,7 @@ final class KeybindingsEditingTests: SettingsViewTestCase {
       try await waitUntil { self.action("cmd-t", in: .pane) == "pane.split_down" }
       try await waitUntil { self.note == "Split Down is ⌘T." }
       XCTAssertNil(action("cmd-t", in: .workspace))
-      undoButton.performClick(nil)
+      undoButton?.performClick(nil)
       try await waitUntil { self.note == nil }
     }
   }
@@ -250,7 +243,7 @@ final class KeybindingsEditingTests: SettingsViewTestCase {
     XCTAssertEqual(owner.current.config.keymap.leader, Shortcut("ctrl-y"))
     XCTAssertTrue(owner.isChanged(.leader))
 
-    undoButton.performClick(nil)
+    undoButton?.performClick(nil)
     try await waitUntil { self.note == nil }
     XCTAssertEqual(owner.current.config.keymap.leader, before)
     XCTAssertFalse(owner.current.configSourcePresence.contains("keymap.leader"))
@@ -282,62 +275,15 @@ final class KeybindingsEditingTests: SettingsViewTestCase {
     XCTAssertNil(view.drawn)
   }
 
-  // MARK: - Window
+  // MARK: - Helpers
 
-  private func open(search: String, keymap: String = "[]") async throws {
-    let restoreAccessibility = enableAccessibility()
-    addTeardownBlock { @MainActor [weak self] in
-      self?.controller.window?.close()
-      self?.controller = nil
-      self?.routing = nil
-      restoreAccessibility()
-    }
-    try writeKeymap(keymap)
-    _ = await owner.reloadFiles()
-    let routing = try CommandRoutingLaunchBootstrap.runtime(configuration: owner.current)
-    owner.didReload = { [recorder] in
-      CommandRoutingLaunchBootstrap.reloadKeymap(routing, configuration: $0, recorder: recorder)
-    }
-    self.routing = routing
-    controller = SettingsWindowController(configuration: owner, routing: routing)
-    model.select("Keybindings")
-    model.keybindingSearch = search
-    window.makeKeyAndOrderFront(nil)
-    window.layoutIfNeeded()
-    try await waitUntil { self.model.keybindingsEditor != nil }
-  }
-
-  private func send(
-    _ characters: String, _ keyCode: UInt16, _ flags: NSEvent.ModifierFlags = [],
-    isRepeat: Bool = false
-  ) {
-    let event = NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: flags,
-      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-      context: nil, characters: characters, charactersIgnoringModifiers: characters,
-      isARepeat: isRepeat, keyCode: keyCode)!
-    NSApp.sendEvent(event)
-  }
+  private var undoButton: NSButton? { toolbarTitle?.arrangedSubviews[2] as? NSButton }
 
   private func typedKeys(number: Int, _ flags: CGEventFlags) -> String {
     let codes: [CGKeyCode] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
     let event = CGEvent(keyboardEventSource: nil, virtualKey: codes[number - 1], keyDown: true)!
     event.flags = flags
     return ShortcutEventAdapter.keyEvent(from: NSEvent(cgEvent: event)!)!.shortcut.normalized
-  }
-
-  private func element(_ identifier: String) -> AnyObject? {
-    guard let content = window.contentView else { return nil }
-    return accessibilityTree(content).first { $0.accessibilityIdentifier?() == identifier }
-  }
-
-  private func press(_ identifier: String, line: UInt = #line) async throws {
-    try await waitUntil(line: line) { self.element(identifier) != nil }
-    _ = element(identifier)?.accessibilityPerformPress?()
-  }
-
-  private func isEnabled(_ identifier: String) -> Bool? {
-    element(identifier)?.isAccessibilityEnabled?()
   }
 
   private func isInView(_ identifier: String, of scrollView: NSScrollView) -> Bool {
@@ -353,23 +299,6 @@ final class KeybindingsEditingTests: SettingsViewTestCase {
     }
   }
 
-  /// The question or refusal an open row shows.
-  private var message: String? {
-    if case .ask(let proposal, _) = editor.open?.step { return proposal.taken?.text }
-    return editor.open?.message
-  }
-
-  private var toolbarTitle: NSStackView? {
-    window.toolbar?.items.compactMap { $0.view as? NSStackView }.first
-  }
-
-  private var note: String? {
-    let field = toolbarTitle?.arrangedSubviews[1] as? NSTextField
-    return field?.isHidden == false ? field?.stringValue : nil
-  }
-
-  private var undoButton: NSButton { toolbarTitle!.arrangedSubviews[2] as! NSButton }
-
   private func installMenu(newTab: MenuTarget) -> () -> Void {
     let menu = NSMenu()
     let submenu = NSMenu()
@@ -380,28 +309,6 @@ final class KeybindingsEditingTests: SettingsViewTestCase {
     let previous = NSApp.mainMenu
     NSApp.mainMenu = menu
     return { NSApp.mainMenu = previous }
-  }
-
-  // MARK: - Keymap
-
-  private func action(_ keys: String, in context: KeymapContext) -> ActionID? {
-    routing.shortcutMap.binding(for: Shortcut(keys), in: context)?.actionID
-  }
-
-  private func keymapText() throws -> String {
-    try String(contentsOf: owner.current.paths.keymapURL, encoding: .utf8)
-  }
-
-  private func writeKeymap(_ text: String) throws {
-    try Data(text.utf8).write(to: owner.current.paths.keymapURL)
-  }
-
-  private func waitUntil(line: UInt = #line, _ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !condition() && ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(3))
-    }
-    XCTAssertTrue(condition(), line: line)
   }
 
   private final class MenuTarget: NSObject {

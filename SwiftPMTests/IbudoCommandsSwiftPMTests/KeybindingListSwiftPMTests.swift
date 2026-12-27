@@ -81,6 +81,16 @@ struct KeybindingListSwiftPMTests {
   }
 
   @Test
+  func sendKeysHasASectionWithNothingInIt() throws {
+    for search in ["", "send", "keys"] {
+      let found = try results([], search: search).sections
+      #expect(found.map(\.topic) == [.sendKeys], "\(search)")
+      #expect(found.first?.rows == [], "\(search)")
+    }
+    #expect(try results([], search: "reload").sections == [])
+  }
+
+  @Test
   func searchMatchesNameTopicAndPlaceAndCountsUnboundMatches() throws {
     let entries = [
       regular("cmd-r", "browser.reload", in: .browserPane),

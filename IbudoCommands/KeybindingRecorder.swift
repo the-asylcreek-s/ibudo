@@ -55,6 +55,27 @@ public struct KeybindingRecorder: Equatable, Sendable {
     return .finished(.shortcut(parsed))
   }
 
+  /// The key a terminal gets for one press, or nil for a key it can't be sent. `typed` is what
+  /// the key types with no modifier held, on the keyboard in use.
+  public static func sentKey(keyCode: UInt16, typed: String, modifiers: [String]) -> InputKeyStroke?
+  {
+    let key: String
+    if let named = ShortcutKeyName.keyName(forKeyCode: keyCode)
+      ?? InputKeyName.keyNamesByKeyCode[keyCode]
+    {
+      key = named
+    } else if let base = ShortcutKeyName.baseKeyName(forKeyCode: keyCode) {
+      // A digit goes by the key, as some layouts type it only with ⇧. So does a key that types
+      // no ASCII character, which has no name to save.
+      key = Int(base) == nil && ShortcutKeyName.isPrintableShortcutKey(typed) ? typed : base
+    } else {
+      return nil
+    }
+    // The terminal gets the key on a US keyboard, so a symbol with none can't be sent.
+    guard InputKeyName.keyCodes[key] != nil else { return nil }
+    return InputKeyStroke((modifiers + [key]).joined(separator: "-"))
+  }
+
   private mutating func extend(_ keys: [String], with pressed: (modifiers: [String], key: String))
     -> Outcome
   {

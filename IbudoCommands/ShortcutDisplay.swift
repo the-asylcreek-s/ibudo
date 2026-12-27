@@ -34,6 +34,11 @@ public struct ShortcutDisplay: Equatable, Sendable {
     }
   }
 
+  /// The key an `input.send_key` keybinding sends.
+  public init(sending key: InputKeyStroke) {
+    self.init(strokes: [ShortcutDisplayLabel.keys(modifiers: key.modifiers, key: key.key)])
+  }
+
   /// The keys in words, because VoiceOver may skip or misread symbols and punctuation.
   public var spokenText: String {
     strokes.map { stroke in
