@@ -1,7 +1,8 @@
-@testable import IbudoCommands
 import IbudoCore
 import IbudoStorage
 import Testing
+
+@testable import IbudoCommands
 
 struct KeybindingListSwiftPMTests {
   private let leader = ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-."))
@@ -15,7 +16,9 @@ struct KeybindingListSwiftPMTests {
     #expect(simple.count == 107)
     #expect(
       rows.map(\.actionID.rawValue).sorted()
-        == (simple.map(\.id.rawValue) + ["workspace_tab.goto", "pane.focus_in_slot"]).sorted())
+        == (simple.map(\.id.rawValue) + [
+          "workspace_tab.goto", "workspace_tab.goto", "pane.focus_in_slot",
+        ]).sorted())
     #expect(rows.allSatisfy { $0.context == nil })
     #expect(rows.filter(\.isNumbered).map(\.title) == ["Go to Tab 1–9", "Focus Pane in Split 1–9"])
   }

@@ -33,7 +33,8 @@ public struct KeybindingProposal: Sendable {
 
   /// What the note says once this is saved, given the defaults that came back.
   public func note(returned: [KeymapBindingEntry]) -> String {
-    let back = KeybindingList(keymap: IbudoKeymap(bindingEntries: returned), registry: registry).rows
+    let back = KeybindingList(keymap: IbudoKeymap(bindingEntries: returned), registry: registry)
+      .rows
       .compactMap { row in
         row.display(leader: leader).map { "\($0.keysText) is \(row.title) again." }
       }
@@ -120,8 +121,7 @@ public struct KeybindingEdits: Sendable {
     let adding: [KeymapBindingEntry]
     switch keys {
     case .one(let trigger):
-      let value = row.entries.first?.value ?? .action(row.actionID, payload: [:])
-      adding = [entry(context, trigger, value)]
+      adding = [entry(context, trigger, row.value)]
     case .numbered(let shortcuts):
       adding = shortcuts.sorted { $0.key < $1.key }.map { number, shortcut in
         entry(
@@ -339,7 +339,7 @@ public struct KeybindingEdits: Sendable {
 
   // MARK: - Reset
 
-  /// Go to Last Tab resets apart from Go to Tab 1–9, though they are one action.
+  /// Go to Last Tab resets apart from Go to Tab 1–9.
   private struct Unit: Hashable {
     let actionID: ActionID
     let isLastTab: Bool
@@ -359,13 +359,11 @@ public struct KeybindingEdits: Sendable {
   }
 
   private func unit(of row: KeybindingRow) -> Unit {
-    unit(row.actionID, row.entries.first?.value.payload ?? [:])
+    unit(row.actionID, row.value.payload)
   }
 
   private func unit(_ actionID: ActionID, _ payload: [String: ActionPayload]) -> Unit {
-    Unit(
-      actionID: actionID,
-      isLastTab: actionID == "workspace_tab.goto" && payload["index"] == .number(0))
+    Unit(actionID: actionID, isLastTab: KeybindingList.isLastTab(actionID, payload))
   }
 
   private func state(of unit: Unit) -> State? {
@@ -380,7 +378,7 @@ public struct KeybindingEdits: Sendable {
   }
 
   private func title(of unit: Unit) -> String {
-    if unit.isLastTab { return "Go to Last Tab" }
+    if unit.isLastTab { return KeybindingList.lastTabTitle }
     if let title = KeybindingList.numberedTitles[unit.actionID] { return "\(title) 1–9" }
     return registry.descriptor(for: unit.actionID)?.title ?? unit.actionID.rawValue
   }

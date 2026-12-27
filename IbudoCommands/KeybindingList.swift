@@ -101,6 +101,8 @@ public struct KeybindingRow: Identifiable, Equatable, Sendable {
   public let context: KeymapContext?
   /// The entries as they stand in the keymap: one, a run of numbers, or none.
   public let entries: [KeymapBindingEntry]
+  /// What a new keybinding on this row runs. The numbers of a 1–9 row are not in it.
+  let value: KeymapBindingValue
   public let isNumbered: Bool
   public let problem: KeybindingProblem?
   /// Set when only some of a numbered row is broken.
@@ -180,7 +182,7 @@ public struct KeybindingList: Sendable {
           KeybindingRow(
             id: "\(first.actionID.rawValue)|\(first.slot.name)", actionID: first.actionID,
             title: title, topic: topic(first.actionID), context: first.slot.context,
-            entries: members.map(\.entry),
+            entries: members.map(\.entry), value: first.entry.value,
             isNumbered: isNumbered, problem: broken.first?.problem,
             problemShortcut: partly ? broken.first?.entry.regularBinding?.shortcut : nil)
         ))
@@ -207,13 +209,16 @@ public struct KeybindingList: Sendable {
       add([entry], title: Self.title(of: entry, registry: registry), isNumbered: false)
     }
 
-    func addUnbound(_ actionID: ActionID, id: String, title: String, isNumbered: Bool) {
+    func addUnbound(
+      _ actionID: ActionID, id: String, title: String, isNumbered: Bool,
+      payload: [String: ActionPayload] = [:]
+    ) {
       built.append(
         (
           Int.max,
           KeybindingRow(
             id: id, actionID: actionID, title: title, topic: topic(actionID), context: nil,
-            entries: [],
+            entries: [], value: .action(actionID, payload: payload),
             isNumbered: isNumbered, problem: nil, problemShortcut: nil)
         ))
     }
@@ -231,6 +236,13 @@ public struct KeybindingList: Sendable {
     {
       addUnbound(
         actionID, id: "\(actionID.rawValue)|1–9", title: "\(title) 1–9", isNumbered: true)
+    }
+
+    let goto: ActionID = "workspace_tab.goto"
+    if registry.contains(id: goto) && !live.contains(where: Self.isLastTab) {
+      addUnbound(
+        goto, id: "\(goto.rawValue)|last", title: Self.lastTabTitle, isNumbered: false,
+        payload: ["index": .number(0)])
     }
 
     rows = built.sorted {
@@ -259,6 +271,17 @@ public struct KeybindingList: Sendable {
     "pane.focus_in_slot": "Focus Pane in Split",
   ]
 
+  static let lastTabTitle = "Go to Last Tab"
+
+  private static func isLastTab(_ entry: LiveEntry) -> Bool {
+    isLastTab(entry.actionID, entry.entry.value.payload)
+  }
+
+  /// Go to Last Tab and Go to Tab 1–9 are one action, told apart by the number.
+  static func isLastTab(_ actionID: ActionID, _ payload: [String: ActionPayload]) -> Bool {
+    actionID == "workspace_tab.goto" && payload["index"] == .number(0)
+  }
+
   /// What the running map keeps: the last entry for each place and trigger, unless it is `null`.
   static func liveEntries(in keymap: IbudoKeymap, registry: ActionRegistry) -> [LiveEntry] {
     var last: [Slot: Int] = [:]
@@ -276,9 +299,9 @@ public struct KeybindingList: Sendable {
 
   static func title(of entry: LiveEntry, registry: ActionRegistry) -> String {
     let payload = entry.entry.value.payload
+    if isLastTab(entry) { return lastTabTitle }
     if let title = numberedTitles[entry.actionID], let index = payload["index"]?.integer {
-      return entry.actionID == "workspace_tab.goto" && index == 0
-        ? "Go to Last Tab" : "\(title) \(index)"
+      return "\(title) \(index)"
     }
     if let caps = sentKeyCaps(payload, of: entry.actionID) { return "Send \(caps.joined())" }
     return registry.descriptor(for: entry.actionID)?.title ?? entry.actionID.rawValue

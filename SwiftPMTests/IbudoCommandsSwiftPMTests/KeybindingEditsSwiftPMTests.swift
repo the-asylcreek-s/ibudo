@@ -31,7 +31,8 @@ struct KeybindingEditsSwiftPMTests {
     let split = entry("cmd-e", "pane.split_down")
     let edits = try edits(holders + [split])
 
-    let proposal = edits.change(try row(edits, "Split Down"), keys: keys("cmd-j"), place: .workspace)
+    let proposal = edits.change(
+      try row(edits, "Split Down"), keys: keys("cmd-j"), place: .workspace)
 
     #expect(proposal.removing == [split] + holders)
     let names = edits.list.results(filter: .withKeybinding, search: "").sections.flatMap(\.rows)
@@ -111,12 +112,14 @@ struct KeybindingEditsSwiftPMTests {
 
     for (entries, title) in [(full, "Go to Tab 1–9"), (partial, "Go to Tab 2–9")] {
       let edits = try edits(entries)
+      let first = 10 - entries.count
       let proposal = edits.change(
-        try row(edits, title), keys: .numbered(shortcuts), place: .workspace)
+        try row(edits, title), keys: .numbered(shortcuts.filter { $0.key >= first }),
+        place: .workspace)
       #expect(proposal.removing == entries)
       #expect(proposal.adding.map(\.value) == entries.map(\.value))
-      #expect(proposal.adding.first?.trigger == .shortcut(Shortcut("ctrl-\(10 - entries.count)")))
-      #expect(proposal.note(returned: []) == "\(title) is ⌃1–9.")
+      #expect(proposal.adding.first?.trigger == .shortcut(Shortcut("ctrl-\(first)")))
+      #expect(proposal.note(returned: []) == "\(title) is ⌃\(first)–9.")
     }
 
     let empty = try edits([])
@@ -173,8 +176,9 @@ struct KeybindingEditsSwiftPMTests {
       leader(["f", "f"], "palette.scope.files"),
     ]
     let oneLeft = try edits([standard[1]], defaults: standard)
-    let left = try #require(oneLeft.list.results(filter: .withKeybinding, search: "").sections
-      .first?.rows.first)
+    let left = try #require(
+      oneLeft.list.results(filter: .withKeybinding, search: "").sections
+        .first?.rows.first)
     #expect(oneLeft.resets() == [left.id: try #require(oneLeft.resets()[left.id])])
     #expect(oneLeft.resets()[left.id]?.label == "Reset to ⌘P")
     #expect(oneLeft.reset(left)?.removing == [])
@@ -219,6 +223,12 @@ struct KeybindingEditsSwiftPMTests {
     #expect(numbersMoved.resets()[numberRow.id]?.label == "Reset to ⌘1–9")
     #expect(numbersMoved.reset(numberRow)?.removing == shifted)
     #expect(numbersMoved.reset(numberRow)?.adding == numbers)
+
+    let lastRemoved = try edits(numbers, defaults: numbers + [last])
+    let emptyRow = try row(lastRemoved, "Go to Last Tab", .allActions)
+    #expect(lastRemoved.resets().mapValues(\.label) == [emptyRow.id: "Reset to ⌘0"])
+    #expect(lastRemoved.reset(emptyRow)?.adding == [last])
+    #expect(lastRemoved.add(emptyRow, keys: keys("cmd-j"), place: .workspace).adding == [movedLast])
   }
 
   @Test
