@@ -617,6 +617,7 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 		reads.Add(1)
 		return fixtureHTTP(200, f.fixturePR("OPEN"))
 	}
+	f.git("remote", "add", "elsewhere", "https://git.example.com/fixture/project.git")
 	h, repo := f.host("epoch", false)
 	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "stale"}
 	input := github.Input{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
@@ -632,6 +633,13 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 		wrongTarget.ExpectedHost = "attacker.example"
 		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, wrongTarget); r.Error == nil || r.Error.Code != "stale_context" {
 			t.Fatalf("spoofed target: %+v", r.Error)
+		}
+		otherHost, merge := input, *input.Merge
+		merge.SwitchTarget = github.Ref{FullRef: "refs/heads/main", ObjectID: f.baseOID}
+		merge.SwitchRemote, merge.SwitchRemoteRef = "elsewhere", "refs/heads/main"
+		otherHost.Merge = &merge
+		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, otherHost); r.Error == nil || r.Error.Code != "stale_context" {
+			t.Fatalf("switch to a branch on another host: %+v", r.Error)
 		}
 		stale := scope
 		stale.OperationID = fmt.Sprintf("stale-%t", direct)
