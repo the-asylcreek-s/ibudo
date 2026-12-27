@@ -97,6 +97,10 @@ final class CapturedDiffPaneRevalidationTests: XCTestCase {
     XCTAssertEqual(model.presentationState, .ready)
     XCTAssertNil(model.inlineFailure)
     XCTAssertTrue(model.ownsPresentation(identity: identity))
+
+    isReachable.withLock { $0 = true }
+    model.readMissedCapturedSource()
+    try await harness.waitForCapturedAcquisitionCount(2)
   }
 
   func testSupersededRefreshCannotReplaceAcceptedPresentation() async throws {

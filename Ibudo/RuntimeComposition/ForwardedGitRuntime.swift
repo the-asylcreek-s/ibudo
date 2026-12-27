@@ -315,6 +315,7 @@ final class ForwardedGitRuntime {
     guard let graph, isCurrent, !Task.isCancelled else { return }
     await coordinator.reconcileFocusedRepoRuntime(context: graph.actionContext())
     guard isCurrent, !Task.isCancelled else { return }
+    if diffCreated { diff.readMissedCapturedDiffs() }
     coordinator.scheduleRepositoryRecheck(context: graph.actionContext()) { [weak self] in
       await self?.reconcile()
     }

@@ -383,6 +383,10 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     for model in diffPaneModels.values { model.rereadCapturedSource() }
   }
 
+  func readMissedCapturedDiffs() {
+    for model in diffPaneModels.values { model.readMissedCapturedSource() }
+  }
+
   func resumeDiffAfterExecutionStartup(for sourcePaneID: PaneContentID) {
     for model in diffPaneModels.values where model.context.sourcePaneContentID == sourcePaneID {
       model.resumeAfterExecutionStartup()

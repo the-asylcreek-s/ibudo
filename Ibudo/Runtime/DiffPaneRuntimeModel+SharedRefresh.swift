@@ -34,6 +34,18 @@ extension DiffPaneRuntimeModel {
     loadScopeHistory()
   }
 
+  /// An SSH pane can connect after its diff was read. Asking first keeps a diff that still has no
+  /// connection from showing a read that cannot succeed.
+  func readMissedCapturedSource() {
+    guard missedCapturedSource, capturedRefreshRequestID == nil, !isClosed else { return }
+    Task { @MainActor [weak self] in
+      guard let self, (try? await dependencies.validateCapturedContext(context)) == true,
+        missedCapturedSource, capturedRefreshRequestID == nil, !isClosed
+      else { return }
+      rereadCapturedSource()
+    }
+  }
+
   func refresh() {
     guard !isClosed, queuedManualRefreshTask == nil else { return }
     guard !pendingFileOperations.isEmpty || nativeConflictTask != nil || !mutationTasks.isEmpty else {
