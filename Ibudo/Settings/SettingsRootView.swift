@@ -9,6 +9,15 @@ struct SettingsRootView: View {
   let configuration: AppConfigurationOwner
   @Bindable var navigation: SettingsNavigationModel
   let remoteServers: RemoteServersRuntime?
+  /// Without it the Keybindings page has no list.
+  var routing: CommandRoutingRuntime?
+  @State private var scrollPosition = ScrollPosition()
+
+  /// Set while the Keybindings page shows its list, which is not part of the grouped form.
+  private var listRouting: CommandRoutingRuntime? {
+    navigation.search.isEmpty
+      && navigation.category == ConfigurationSettingCategory.keybindings.rawValue ? routing : nil
+  }
 
   private var matches: [ConfigurationSetting] {
     ConfigurationSetting.allCases.filter {
@@ -18,44 +27,77 @@ struct SettingsRootView: View {
 
   var body: some View {
     ScrollViewReader { proxy in
-      Form {
-        if configuration.operationError != nil || configuration.terminalApplicationError != nil {
-          Section {
-            if let error = configuration.operationError {
-              Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
-            }
-            if let error = configuration.terminalApplicationError {
-              Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
-            }
-          } header: {
-            SettingsSectionHeader("Needs attention")
-          }
-        }
-        if !navigation.search.isEmpty {
-          searchResults
-        } else if navigation.category == SettingsNavigationModel.filesCategory {
-          SettingsFilesView(configuration: configuration)
-        } else if navigation.category == SettingsNavigationModel.serversCategory,
-          let remoteServers
-        {
-          ServersSettingsView(runtime: remoteServers, showsAddServer: $navigation.showsAddServer)
-        } else {
-          settingsControls
-        }
+      VStack(spacing: 0) {
+        if let listRouting { keybindingList(listRouting) } else { pageForm }
       }
-      .formStyle(.grouped)
+      // The form paints this itself; the Keybindings list and its filter row need it too.
+      .background {
+        if listRouting != nil { Color(nsColor: .controlBackgroundColor).ignoresSafeArea() }
+      }
       .font(IbudoTheme.swiftUIFont(size: 13))
       .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
       .sheet(isPresented: $navigation.showsAddServer) {
         if let remoteServers { AddRemoteServerSheet(runtime: remoteServers) }
       }
+      .onChange(of: navigation.keybindingFilter) { scrollPosition.scrollTo(edge: .top) }
+      .onChange(of: navigation.keybindingSearch) { scrollPosition.scrollTo(edge: .top) }
       .onChange(of: navigation.revealedSetting) { _, setting in
-        if let setting { proxy.scrollTo(setting, anchor: .center) }
+        guard let setting else { return }
+        if setting.category == .keybindings && routing != nil {
+          // Its rows sit in a form of their own below the list, which only scrolls as a whole.
+          proxy.scrollTo(KeybindingsSettingsView<EmptyView>.settingsAnchor, anchor: .top)
+        } else {
+          proxy.scrollTo(setting, anchor: .center)
+        }
       }
       .onChange(of: navigation.revealsThemes) { _, reveals in
         if reveals { proxy.scrollTo(SettingsNavigationModel.themesAnchor, anchor: .top) }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var pageForm: some View {
+    Form {
+      attentionSection
+      if !navigation.search.isEmpty {
+        searchResults
+      } else if navigation.category == SettingsNavigationModel.filesCategory {
+        SettingsFilesView(configuration: configuration)
+      } else if navigation.category == SettingsNavigationModel.serversCategory,
+        let remoteServers
+      {
+        ServersSettingsView(runtime: remoteServers, showsAddServer: $navigation.showsAddServer)
+      } else {
+        settingsControls
+      }
+    }
+    .formStyle(.grouped)
+  }
+
+  @ViewBuilder private func keybindingList(_ routing: CommandRoutingRuntime) -> some View {
+    if needsAttention { StaticSettingsForm { attentionSection } }
+    KeybindingFilterRow(navigation: navigation)
+    KeybindingsSettingsView(routing: routing, navigation: navigation) { keymapSettings }
+      .scrollPosition($scrollPosition)
+  }
+
+  private var needsAttention: Bool {
+    configuration.operationError != nil || configuration.terminalApplicationError != nil
+  }
+
+  @ViewBuilder private var attentionSection: some View {
+    if needsAttention {
+      Section {
+        if let error = configuration.operationError {
+          Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
+        }
+        if let error = configuration.terminalApplicationError {
+          Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
+        }
+      } header: {
+        SettingsSectionHeader("Needs attention")
+      }
+    }
   }
 
   /// The theme list is not a `ConfigurationSetting`, so search knows it by these words.
@@ -144,15 +186,7 @@ struct SettingsRootView: View {
       settingsSection(
         nil, settings: [.notificationsEnabled, .notificationSound, .dockBadge])
     case ConfigurationSettingCategory.keybindings.rawValue:
-      settingsSection("Leader", settings: [.leader, .leaderTimeout])
-      settingsSection("Command palette", settings: [.paletteNumberHintDelay])
-      Section {
-        SettingsSourceFileRow(configuration: configuration, file: .keymap)
-      } header: {
-        SettingsSectionHeader("Keymap file")
-      } footer: {
-        SettingsHelpText("Bindings apply when you save the file.")
-      }
+      keymapSettings
     case ConfigurationSettingCategory.startupAndStorage.rawValue:
       settingsSection("Startup", settings: [.restoreOnStartup])
       if let updater = AppUpdater.shared { UpdatesSettingsView(updater: updater) }
@@ -160,6 +194,18 @@ struct SettingsRootView: View {
       settingsSection("Downloads", settings: [.downloadsDirectory])
     default:
       EmptyView()
+    }
+  }
+
+  @ViewBuilder private var keymapSettings: some View {
+    settingsSection(
+      "Leader and hints", settings: [.leader, .leaderTimeout, .paletteNumberHintDelay])
+    Section {
+      SettingsSourceFileRow(configuration: configuration, file: .keymap)
+    } header: {
+      SettingsSectionHeader("Keymap file")
+    } footer: {
+      SettingsHelpText("Keybindings apply when you save the file.")
     }
   }
 

@@ -89,7 +89,7 @@ final class DiffCommentKeyboardOwnership {
 
 struct CommandRoutingRuntime {
   let diffCommentKeyboardOwnership: DiffCommentKeyboardOwnership
-  private let registry: ActionRegistry
+  let registry: ActionRegistry
   /// Shared by every copy of the runtime, so a keymap reload reaches all of them.
   let shortcutState: ShortcutRuntimeState
   /// Bumped on each keymap reload so SwiftUI menus that read `shortcutMap` refresh.

@@ -7,9 +7,7 @@ public enum KeymapJSONSchema {
     let descriptors = registry.allDescriptors()
       .filter { ShortcutKeymapEligibility.allows($0.id) }
       .sorted { $0.id.rawValue < $1.id.rawValue }
-    let simpleActions = descriptors.filter { descriptor in
-      !descriptor.payloadSchema.fields.values.contains(where: \.isRequired)
-    }
+    let simpleActions = descriptors.filter(ShortcutKeymapEligibility.runsWithoutDetails)
     let tuple: [String: Any] = [
       "type": "array",
       "minItems": 2,

@@ -7,6 +7,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   let model: SettingsNavigationModel
   private let configuration: AppConfigurationOwner
   private let remoteServers: RemoteServersRuntime?
+  private let routing: CommandRoutingRuntime?
   private weak var previousWindow: NSWindow?
   var didClose: (@MainActor () -> Void)?
   private var splitController: NSSplitViewController?
@@ -18,9 +19,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   private static let titleIdentifier = NSToolbarItem.Identifier("settings.title")
   private static let reloadIdentifier = NSToolbarItem.Identifier("settings.reload")
 
-  init(configuration: AppConfigurationOwner, remoteServers: RemoteServersRuntime? = nil) {
+  init(
+    configuration: AppConfigurationOwner, remoteServers: RemoteServersRuntime? = nil,
+    routing: CommandRoutingRuntime? = nil
+  ) {
     self.configuration = configuration
     self.remoteServers = remoteServers
+    self.routing = routing
     model = SettingsNavigationModel()
     let window = AuxiliaryPanel(
       contentRect: NSRect(x: 0, y: 0, width: 850, height: 640),
@@ -78,6 +83,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     configuration.cancelPreview()
     model.drafts.removeAll()
     model.showsAddServer = false
+    model.keybindingFilter = .withKeybinding
+    model.keybindingSearch = ""
     installContent()
     previousWindow?.makeKeyAndOrderFront(nil)
     previousWindow = nil
@@ -97,7 +104,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     self.sidebarItem = sidebarItem
     let detail = NSHostingController(
       rootView: SettingsRootView(
-        configuration: configuration, navigation: model, remoteServers: remoteServers)
+        configuration: configuration, navigation: model, remoteServers: remoteServers,
+        routing: routing)
         .background(SettingsWindowBackground()))
     detail.sizingOptions = []
     detail.sceneBridgingOptions = []

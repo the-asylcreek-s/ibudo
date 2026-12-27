@@ -91,10 +91,14 @@ struct CommandPaletteRowTrailing: View {
   }
 }
 
-struct CommandPaletteShortcutKeys: View {
+public struct CommandPaletteShortcutKeys: View {
   let display: ShortcutDisplay
 
-  var body: some View {
+  public init(display: ShortcutDisplay) {
+    self.display = display
+  }
+
+  public var body: some View {
     HStack(spacing: 8) {
       ForEach(Array(display.strokes.enumerated()), id: \.offset) { strokeIndex, keys in
         HStack(spacing: 3) {

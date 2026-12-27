@@ -1,3 +1,4 @@
+import IbudoCommands
 import IbudoStorage
 import Observation
 
@@ -11,6 +12,9 @@ final class SettingsNavigationModel {
   var showsAddServer = false
   private(set) var category = ConfigurationSettingCategory.appearance.rawValue
   var search = "" { didSet { changed?() } }
+  /// The Keybindings page's own filter and search.
+  var keybindingFilter = KeybindingFilter.withKeybinding
+  var keybindingSearch = ""
   private(set) var revealedSetting: ConfigurationSetting?
   private(set) var revealsThemes = false
   private(set) var history = [ConfigurationSettingCategory.appearance.rawValue]
@@ -42,6 +46,7 @@ final class SettingsNavigationModel {
   func select(_ category: String) {
     guard Self.categories.contains(category) else { return }
     search = ""
+    keybindingSearch = ""
     revealedSetting = nil
     revealsThemes = false
     if self.category != category {
@@ -77,6 +82,7 @@ final class SettingsNavigationModel {
 
   private func restoreHistoryEntry() {
     search = ""
+    keybindingSearch = ""
     revealedSetting = nil
     revealsThemes = false
     category = history[historyIndex]

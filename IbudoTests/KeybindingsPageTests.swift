@@ -1,0 +1,96 @@
+import AppKit
+import IbudoCommands
+import IbudoStorage
+import XCTest
+
+/// The Keybindings page over the running keymap.
+@MainActor
+final class KeybindingsPageTests: SettingsViewTestCase {
+  private static let newTab = "keybinding.workspace_tab.create|Workspace|cmd-t"
+  private static let splitDown = "keybinding.pane.split_down|Pane|cmd-e"
+  private let recorder = ComposerRuntimeLifecycleRecorder()
+
+  func testRowsShowTheRunningKeymap() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    try writeKeymap(#"[{"context": "Pane", "bindings": {"cmd-e": "pane.split_down"}}]"#)
+    _ = await owner.reloadFiles()
+    let page = try await settingsPage(.keybindings, routing: try runningRouting())
+    defer { page.window.close() }
+    let elements = page.elements()
+
+    XCTAssertEqual(label(elements[Self.newTab]), "New Tab, Everywhere, Command T")
+    XCTAssertEqual(label(elements[Self.splitDown]), "Split Down, Panes, Command E")
+    XCTAssertNotNil(elements["settings.keybindings.filter"])
+    XCTAssertNotNil(elements["settings.keybindings.search"])
+  }
+
+  func testAnOpenPageFollowsAFileSavedOutside() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    let page = try await settingsPage(.keybindings, routing: try runningRouting())
+    defer { page.window.close() }
+    XCTAssertNil(page.elements()[Self.splitDown])
+
+    try writeKeymap(#"[{"context": "Pane", "bindings": {"cmd-e": "pane.split_down"}}]"#)
+    _ = await owner.reloadFiles()
+    let deadline = ContinuousClock.now + .seconds(2)
+    while page.elements()[Self.splitDown] == nil && ContinuousClock.now < deadline {
+      page.window.layoutIfNeeded()
+      try await Task.sleep(for: .milliseconds(5))
+    }
+
+    XCTAssertEqual(label(page.elements()[Self.splitDown]), "Split Down, Panes, Command E")
+  }
+
+  func testABrokenFileKeepsTheList() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    let routing = try runningRouting()
+    try writeKeymap("not JSON")
+    _ = await owner.reloadFiles()
+    let page = try await settingsPage(.keybindings, routing: routing)
+    defer { page.window.close() }
+
+    XCTAssertNotNil(page.elements()[Self.newTab])
+    XCTAssertTrue(
+      texts(page.window).contains(
+        "Not loaded. ibùdó uses the last valid values, or the defaults."))
+  }
+
+  func testAMissingFileListsTheDefaults() async throws {
+    let restore = enableAccessibility()
+    defer { restore() }
+    try FileManager.default.removeItem(at: owner.current.paths.keymapURL)
+    _ = await owner.reloadFiles()
+    let page = try await settingsPage(.keybindings, routing: try runningRouting())
+    defer { page.window.close() }
+
+    XCTAssertNotNil(page.elements()[Self.newTab])
+    XCTAssertTrue(texts(page.window).contains("Create Default File"))
+  }
+
+  /// A routing runtime that reloads with the configuration, as the app's does.
+  private func runningRouting() throws -> CommandRoutingRuntime {
+    let routing = try CommandRoutingLaunchBootstrap.runtime(configuration: owner.current)
+    owner.didReload = { [recorder] in
+      CommandRoutingLaunchBootstrap.reloadKeymap(routing, configuration: $0, recorder: recorder)
+    }
+    return routing
+  }
+
+  private func writeKeymap(_ text: String) throws {
+    try Data(text.utf8).write(to: owner.current.paths.keymapURL)
+  }
+
+  private func label(_ element: Any?) -> String? {
+    (element as AnyObject?)?.accessibilityLabel?()
+  }
+
+  private func texts(_ window: NSWindow) -> [String] {
+    guard let content = window.contentView else { return [] }
+    return accessibilityTree(content).flatMap {
+      [$0.accessibilityLabel?(), ($0 as? NSObject).flatMap(accessibilityText)].compactMap { $0 }
+    }
+  }
+}

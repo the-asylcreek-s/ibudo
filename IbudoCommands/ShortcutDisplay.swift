@@ -15,13 +15,42 @@ public struct ShortcutDisplay: Equatable, Sendable {
   public init(binding: EffectivePrimaryBinding, leader: ConfiguredLeaderShortcut?) {
     switch binding {
     case .shortcut(let resolved):
-      self.init(strokes: [ShortcutDisplayLabel.keys(for: resolved.shortcut)])
+      self.init(trigger: .shortcut(resolved.shortcut), leader: leader)
     case .leader(let resolved):
-      let leaderKeys = leader.map { ShortcutDisplayLabel.keys(for: $0.shortcut) } ?? ["<leader>"]
-      let sequence = resolved.sequence.keys.map {
-        ShortcutDisplayLabel.keys(for: Shortcut($0), uppercasesKey: false)
-      }
-      self.init(strokes: [leaderKeys] + sequence, isLeaderSequence: true)
+      self.init(trigger: .leaderSequence(resolved.sequence), leader: leader)
     }
   }
+
+  public init(trigger: KeymapBindingTrigger, leader: ConfiguredLeaderShortcut?) {
+    switch trigger {
+    case .shortcut(let shortcut):
+      self.init(strokes: [ShortcutDisplayLabel.keys(for: shortcut)])
+    case .leaderSequence(let sequence):
+      let leaderKeys = leader.map { ShortcutDisplayLabel.keys(for: $0.shortcut) } ?? ["<leader>"]
+      let next = sequence.keys.map {
+        ShortcutDisplayLabel.keys(for: Shortcut($0), uppercasesKey: false)
+      }
+      self.init(strokes: [leaderKeys] + next, isLeaderSequence: true)
+    }
+  }
+
+  /// The keys in words, because VoiceOver may skip or misread symbols and punctuation.
+  public var spokenText: String {
+    strokes.map { stroke in
+      stroke.map { Self.spokenNames[$0] ?? $0.replacingOccurrences(of: "–", with: " to ") }
+        .joined(separator: " ")
+    }.joined(separator: ", then ")
+  }
+
+  private static let spokenNames = [
+    "⌘": "Command", "⌃": "Control", "⌥": "Option", "⇧": "Shift",
+    "←": "Left Arrow", "→": "Right Arrow", "↑": "Up Arrow", "↓": "Down Arrow",
+    "↩": "Return", "⇥": "Tab", "⌫": "Delete", "⌦": "Forward Delete", "Esc": "Escape",
+    ".": "Period", ",": "Comma", "/": "Slash", "\\": "Backslash", ";": "Semicolon",
+    "'": "Quote", "`": "Backtick", "-": "Minus", "=": "Equals",
+    "[": "Left Bracket", "]": "Right Bracket",
+    "!": "Exclamation Mark", "@": "At Sign", "#": "Number Sign", "$": "Dollar Sign",
+    "%": "Percent", "^": "Caret", "&": "Ampersand", "*": "Asterisk",
+    "(": "Left Parenthesis", ")": "Right Parenthesis",
+  ]
 }

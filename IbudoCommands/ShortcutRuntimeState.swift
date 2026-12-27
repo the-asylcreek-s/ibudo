@@ -21,6 +21,8 @@ public final class ShortcutRuntimeState: @unchecked Sendable {
   private let lock = NSLock()
   private var snapshot: Snapshot
 
+  /// The keymap the map was built from. Nil when the map was handed in ready made.
+  public var keymap: IbudoKeymap? { read(\.inputs?.keymap) }
   public var shortcutMap: EffectiveShortcutMap { read(\.shortcutMap) }
   public var router: ShortcutRouter { read(\.router) }
   public var diagnostics: [ShortcutResolutionDiagnostic] { read(\.diagnostics) }

@@ -656,6 +656,11 @@ enum ShortcutKeymapEligibility {
     !ineligibleActionIDs.contains(actionID)
   }
 
+  /// A keybinding can name the action alone.
+  static func runsWithoutDetails(_ descriptor: ActionDescriptor) -> Bool {
+    allows(descriptor.id) && !descriptor.payloadSchema.fields.values.contains(where: \.isRequired)
+  }
+
   private static let ineligibleActionIDs: Set<ActionID> = [
     "diagnostics.reset_session_restore",
     "ssh.import_openssh_config.preview",
