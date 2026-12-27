@@ -21,6 +21,10 @@ final class GitSidebarCapturedDiffState {
   /// Bumped to make the view read the same source again (Refresh, Compare directly).
   private(set) var reloadToken = 0
   private(set) var expanded: Set<String> = []
+  /// The file shown when only one is.
+  var selectedPath: String?
+  /// A branch can move while the panel does not show it.
+  @ObservationIgnored private var mayBeOutdated = false
   /// Listed files read since the document loaded, by file ID.
   private var loadedFiles: [String: DiffFile] = [:]
   private var reviewed: [String: String] = [:]
@@ -46,14 +50,28 @@ final class GitSidebarCapturedDiffState {
       loaded = DiffFile(
         fileID: file.fileID, displayPath: file.displayPath, oldDisplayPath: file.oldDisplayPath, status: file.status,
         stats: file.stats, language: nil, isBinary: false, isGenerated: false, sizeClass: file.sizeClass,
-        sizeReasons: [], hunks: nil, fallback: .unavailable(reason: "git_diff_file_acquisition_failed"), lane: file.lane)
+        sizeReasons: [], hunks: nil, fallback: .unavailable(reason: Self.fileReadFailure), lane: file.lane)
     }
     guard !Task.isCancelled, self.key == key, reloadToken == token,
       document?.files.contains(where: { $0.fileID == file.fileID }) == true else { return }
     loadedFiles[file.fileID] = loaded
+    if loaded.fallback != .unavailable(reason: Self.fileReadFailure) { dropOutdatedMarks() }
   }
 
-  /// Reads the source unless it is already loaded; a different repository or source starts over.
+  private static let fileReadFailure = "git_diff_file_acquisition_failed"
+
+  /// Drops the marks whose file is gone or no longer has the content that was marked. A listed file
+  /// keeps its mark until it is read.
+  private func dropOutdatedMarks() {
+    reviewed = reviewed.filter { path, fingerprint in
+      let files = files(at: path)
+      guard !files.contains(where: { $0.loadState != nil }) else { return true }
+      return GitSidebarDiffState.reviewFingerprint(files) == fingerprint
+    }
+  }
+
+  /// Reads the source unless it is already loaded; a different repository or source starts over. A
+  /// branch shown before stays on screen while it is read again.
   func load(context: GitFocusedRepoContext?, source: CapturedDiffSource, provider: GitSidebarDiffProvider) async {
     guard let context, let read = provider.capturedDocument else {
       failure = "This scope is unavailable."
@@ -64,37 +82,49 @@ final class GitSidebarCapturedDiffState {
       reset()
       key = next
     }
-    guard document == nil else { return }
+    guard document == nil || (mayBeOutdated && source.isBranch) else { return }
     failure = nil
     // Only the view's own cancellation discards the result; the view reruns the task then. A
-    // `reset()` while reading (the list disappeared and came straight back) still wants this
-    // source. A provider that gives up while this task is alive (a brief retarget) is retried,
-    // because commit scope has no Refresh button to recover from a failure.
+    // provider that gives up while this task is alive (a brief retarget) is retried, because
+    // commit scope has no Refresh button to recover from a failure.
     for attempt in 1...Self.abandonedReadAttempts {
       do {
         let loaded = try await read(context, source, comparesDirectly)
-        guard !Task.isCancelled, key == next || key == nil else { return }
-        key = next
-        document = loaded.document
-        branchResolution = loaded.branch
+        guard !Task.isCancelled, key == next else { return }
+        show(loaded)
         return
       } catch is CancellationError where attempt < Self.abandonedReadAttempts {
         try? await Task.sleep(for: Self.abandonedReadRetryDelay)
-        guard !Task.isCancelled, key == next || key == nil else { return }
+        guard !Task.isCancelled, key == next else { return }
       } catch {
-        guard !Task.isCancelled, key == next || key == nil else { return }
-        key = next
+        guard !Task.isCancelled, key == next, document == nil else { return }
         failure = source.isBranch ? "Could not load the branch diff." : "Could not load this commit."
         return
       }
     }
   }
 
+  private func show(_ read: GitSidebarCapturedRead) {
+    document = read.document
+    branchResolution = read.branch
+    mayBeOutdated = false
+    expanded.formIntersection(paths)
+    if !loadedFiles.isEmpty {
+      // The rows read their files again when the token changes.
+      loadedFiles.removeAll()
+      reloadToken += 1
+    }
+    dropOutdatedMarks()
+  }
+
+  /// The panel stopped showing this. Everything it read stays.
+  func leave() { mayBeOutdated = true }
+
   private static let abandonedReadAttempts = 3
   private static let abandonedReadRetryDelay: Duration = .milliseconds(250)
 
   /// Drops the document and everything derived from it: expansion, viewed marks, highlighting.
-  func reset() {
+  private func reset() {
     key = nil
     document = nil
     loadedFiles.removeAll()
@@ -102,6 +132,7 @@ final class GitSidebarCapturedDiffState {
     branchResolution = nil
     comparesDirectly = false
     expanded.removeAll()
+    selectedPath = nil
     reviewed.removeAll()
     syntaxStates.values.forEach { $0.stop() }
     syntaxStates.removeAll()

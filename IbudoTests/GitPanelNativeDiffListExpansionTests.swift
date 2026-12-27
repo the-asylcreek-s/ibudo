@@ -124,6 +124,25 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
     return host
   }
 
+  /// Each repository has its own state, so showing another one swaps the state under the same list.
+  func testAnotherRepositorysStateIsNotStoredAsThisOnesExpansion() async throws {
+    let first = GitSidebarDiffState()
+    let second = GitSidebarDiffState()
+    let host = mount(view(first, root: "/repo", stored: nil))
+    try await waitUntil { self.recorder.reloads.last == "/repo|/repo" }
+    first.toggle("a", fileCount: 2, provider: provider)
+    try await waitUntil { self.recorder.expansions.last == ["a"] }
+    let written = recorder.expansions.count
+
+    host.rootView = view(second, root: "/other", stored: nil)
+    try await waitUntil { self.recorder.reloads.last == "/other|/other" }
+    host.rootView = view(first, root: "/repo", stored: ["a"])
+    try await waitUntil { self.recorder.reloads.last == "/repo|/repo" }
+
+    XCTAssertEqual(first.expanded, ["a"])
+    XCTAssertEqual(recorder.expansions.count, written)
+  }
+
   private func view(_ state: GitSidebarDiffState, root: String, stored: Set<String>?,
     refreshFailed: Bool = false, hasFileList: Bool = true, log: GitContentChangeLog? = nil) -> GitPanelNativeDiffList {
     var context = context(root: root, hasFileList: hasFileList)
@@ -132,7 +151,8 @@ final class GitPanelNativeDiffListExpansionTests: XCTestCase {
       state: refreshFailed ? .refreshFailed(context: context, reason: .refreshFailed) : .resolved(context),
       transient: GitPanelTransientState(selectedTab: .diff, expandedNodeIDs: stored))
     let recorder = recorder
-    return GitPanelNativeDiffList(model: model, preview: state, showsFileTree: .constant(false),
+    return GitPanelNativeDiffList(model: model, preview: state, captured: GitSidebarCapturedDiffState(),
+      showsFileTree: .constant(false),
       context: refreshFailed ? nil : context, provider: provider,
       dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) },
       updateInteraction: { recorder.interactions.append($0) })

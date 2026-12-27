@@ -593,6 +593,7 @@ targets:
           - GitSidebarDiffStateTests.swift
           - GitSidebarReviewFingerprintTests.swift
           - GitPanelNativeDiffListExpansionTests.swift
+          - GitSidebarDiffMemoryTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
           - GitSidebarScopedReadTests.swift
@@ -934,6 +935,7 @@ targets:
       - IbudoTests/GitSidebarDiffStateTests.swift
       - IbudoTests/GitSidebarReviewFingerprintTests.swift
       - IbudoTests/GitPanelNativeDiffListExpansionTests.swift
+      - IbudoTests/GitSidebarDiffMemoryTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift
       - IbudoTests/GitSidebarScopedReadTests.swift

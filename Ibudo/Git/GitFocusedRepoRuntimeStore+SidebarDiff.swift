@@ -26,6 +26,7 @@ extension GitFocusedRepoRuntimeStore {
         guard let self else { return "The repository context is unavailable." }
         return self.performSidebarFileAction(context, path: path, action: action)
       })
+    provider.memory = panelMemory.sidebarDiffs
     provider.allowsViewerFiles = allowsViewerFiles
     provider.allowsOwnerFilePreview = openSidebarFilePreview != nil
     provider.conflictFile = { [weak self] context, path in
