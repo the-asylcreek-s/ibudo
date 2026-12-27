@@ -240,9 +240,12 @@ extension GitHubWorkflowCoordinator {
   /// A restored repository shows its saved details until they are read once, which also notices a
   /// renamed default branch.
   private func readRestoredRepository(binding: GitHubRepositoryBinding) async {
-    let metadata = await repositoryStore.model(for: binding.localRepositoryID)?.metadata
-    guard metadata?.source != .runtime, metadata?.refreshState != .pending else { return }
-    await readRepository(of: binding.localRepositoryID)
+    let checkout = binding.localRepositoryID
+    let metadata = await repositoryStore.model(for: checkout)?.metadata
+    guard metadata?.source != .runtime || unfollowedCheckouts.contains(checkout),
+      metadata?.refreshState != .pending
+    else { return }
+    await readRepository(of: checkout)
   }
 
   /// The config names the remotes, so the checkout can belong to another repository now.
@@ -267,20 +270,30 @@ extension GitHubWorkflowCoordinator {
   }
 
   /// Reads which repository the checkout belongs to and follows it to another one. A failure
-  /// leaves what is shown alone.
+  /// leaves the rows alone, and says so when the user has to change something.
   private func readRepository(of checkout: GitRepositoryID) async {
     let writes = configWrites[checkout]
     let held = await repositoryStore.model(for: checkout)?.binding
     guard
       let generation = held?.contextGeneration
         ?? visibleTarget(on: checkout)?.contextGeneration
-        ?? targets.values.first(where: { $0.localRepositoryID == checkout })?.contextGeneration,
-      let repository = try? await trackedRead({
-        try await self.resolveRepository(checkout.root)
-      }),
-      let current = try? GitHubRepositoryBinding(
-        localRepositoryID: checkout, repositoryID: repository.id, contextGeneration: generation)
+        ?? targets.values.first(where: { $0.localRepositoryID == checkout })?.contextGeneration
     else { return }
+    let repository: GitHubResolvedRepository
+    let current: GitHubRepositoryBinding
+    do {
+      repository = try await trackedRead { try await self.resolveRepository(checkout.root) }
+      current = try GitHubRepositoryBinding(
+        localRepositoryID: checkout, repositoryID: repository.id, contextGeneration: generation)
+    } catch {
+      guard writes == configWrites[checkout] else { return }
+      unfollowedCheckouts.insert(checkout)
+      let failure = Self.failureClass(error)
+      guard !failure.canPassByItself else { return }
+      accessFailures[checkout] = failure
+      for id in tabTargets(on: checkout) { await reproject(targetID: id) }
+      return
+    }
     let model = await repositoryStore.model(for: checkout)
     let isAnother = current != held
     // A read that started meanwhile brings the same details, and a later write its own read.
@@ -290,7 +303,8 @@ extension GitHubWorkflowCoordinator {
     await repositoryStore.bind(current)
     try? await acceptResolved(repository, binding: current)
     accessFailures.removeValue(forKey: checkout)
-    let tabs = localTargets.values.filter { targets[$0]?.localRepositoryID == checkout }
+    unfollowedCheckouts.remove(checkout)
+    let tabs = tabTargets(on: checkout)
     // A refresh that is still running reads the repository that was left.
     if isAnother { refreshingTargetIDs.subtract(tabs) }
     for id in tabs {
@@ -304,6 +318,10 @@ extension GitHubWorkflowCoordinator {
     // Other tabs read their current branch when they are shown again.
     guard isAnother, let visible = visibleTarget(on: checkout) else { return }
     _ = await refreshCapturedCurrentPullRequest(targetID: visible.id)
+  }
+
+  private func tabTargets(on checkout: GitRepositoryID) -> [String] {
+    localTargets.values.filter { targets[$0]?.localRepositoryID == checkout }
   }
 
   private func visibleTarget(on checkout: GitRepositoryID) -> Target? {
