@@ -271,6 +271,9 @@ extension GitRepositoryMutationService {
               commandStartedDisposition: .failed(failure),
               commandStartObserved: true)
           }
+          // A single-branch clone cannot track the branch it just switched to. With
+          // `switch --track`, Git would fail with the new files staged on the old branch.
+          if error != nil, commandStarted, case .checkoutRemote = intent { break }
           if let error {
             return GitOperationCompletion(
               refreshDomains: [.branch, .status, .history],

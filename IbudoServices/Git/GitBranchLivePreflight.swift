@@ -47,7 +47,7 @@ struct GitBranchLivePreflight: Sendable {
     case .create(let name):
       return [["switch", "-c", try await validateFreeName(name)]]
     case .checkoutRemote(let fullRefName, let localName):
-      return [try await remoteArguments(fullRefName: fullRefName, localName: localName)]
+      return try await remoteArguments(fullRefName: fullRefName, localName: localName)
     case .renameCurrent(let currentFullRefName, let newName):
       return [
         try await renameArguments(
@@ -309,7 +309,7 @@ struct GitBranchLivePreflight: Sendable {
     return ["update-ref", "-d", fullRefName, confirmedObjectID.rawValue]
   }
 
-  private func remoteArguments(fullRefName: String, localName: String) async throws -> [String] {
+  private func remoteArguments(fullRefName: String, localName: String) async throws -> [[String]] {
     let derivedName = try await remoteLocalName(fullRefName)
     _ = try await objectID(fullRefName)
     try await validateRemoteRefIsNotSymbolic(fullRefName)
@@ -319,7 +319,7 @@ struct GitBranchLivePreflight: Sendable {
       if localName == derivedName,
         try await upstreamFullRefName(localFullRefName) == fullRefName
       {
-        return try await switchArguments(fullRefName: localFullRefName)
+        return [try await switchArguments(fullRefName: localFullRefName)]
       }
       throw Self.nameError(
         repoRoot: repoRoot,
@@ -328,7 +328,10 @@ struct GitBranchLivePreflight: Sendable {
       )
     }
     let validatedName = try await validateFreeName(localName)
-    return ["switch", "-c", validatedName, "--track=direct", fullRefName]
+    return [
+      ["switch", "-c", validatedName, "--no-track", fullRefName],
+      ["branch", "--set-upstream-to=\(fullRefName)", "--", validatedName],
+    ]
   }
 
   private func validateRemoteRefIsNotSymbolic(_ fullRefName: String) async throws {

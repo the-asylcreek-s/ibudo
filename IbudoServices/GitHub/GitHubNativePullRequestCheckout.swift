@@ -80,8 +80,15 @@ struct GitHubNativePullRequestCheckout: Sendable {
       guard tracked.succeeded, value(tracked) == presentation.headObjectID.rawValue else {
         return refusal()
       }
-      return await run(
-        ["checkout", "--track", "-b", branch, trackingRef, "--"], repository, runner: runner)
+      let checkout = await run(
+        ["checkout", "-b", branch, presentation.headObjectID.rawValue, "--"], repository,
+        runner: runner)
+      guard checkout.succeeded else { return checkout }
+      // A single-branch clone cannot track this branch. Git finds that out only after it has
+      // changed the files, so `checkout --track` would fail with them staged on the old branch.
+      _ = await run(
+        ["branch", "--set-upstream-to=\(trackingRef)", "--", branch], repository, runner: runner)
+      return checkout
     } catch let error as GitContractError
       where error.diagnosticCode == "github_checkout_other_worktree"
     {

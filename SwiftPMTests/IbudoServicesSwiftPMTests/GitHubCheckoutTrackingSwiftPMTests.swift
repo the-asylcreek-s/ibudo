@@ -5,8 +5,10 @@ import Testing
 
 @Suite("GitHubCheckoutTrackingSwiftPMTests")
 struct GitHubCheckoutTrackingSwiftPMTests {
-  @Test(arguments: [false, true])
-  func newBranchTracksExactPublishedHeadInDisposableRepository(forked: Bool) async throws {
+  @Test(arguments: [(false, false), (true, false), (false, true)])
+  func newBranchTracksExactPublishedHeadInDisposableRepository(
+    forked: Bool, singleBranch: Bool
+  ) async throws {
     let working = try BranchMutationRepository()
     let base = try BranchMutationRepository()
     let fork = try BranchMutationRepository()
@@ -23,7 +25,9 @@ struct GitHubCheckoutTrackingSwiftPMTests {
     let oid = try GitObjectID(source.objectID("HEAD"))
     try base.git(["fetch", source.root.path, "refs/heads/feature"])
     try base.git(["update-ref", "refs/pull/7/head", oid.rawValue])
-    try working.git(["remote", "add", "origin", "https://github.com/acme/widgets.git"])
+    try working.git(
+      ["remote", "add"] + (singleBranch ? ["-t", "main"] : [])
+        + ["origin", "https://github.com/acme/widgets.git"])
     try working.git([
       "config", "url.\(base.root.path).insteadOf", "https://github.com/acme/widgets.git",
     ])
@@ -54,8 +58,10 @@ struct GitHubCheckoutTrackingSwiftPMTests {
     #expect(result.succeeded)
     let remote = forked ? "fork" : "origin"
     #expect(try working.currentBranch() == "feature")
-    #expect(try working.upstream("feature") == "refs/remotes/\(remote)/feature")
-    #expect(try working.objectID("@{upstream}") == oid.rawValue)
+    #expect(try working.objectID("HEAD") == oid.rawValue)
+    #expect(try working.gitString(["status", "--porcelain"]).isEmpty)
+    #expect(
+      try working.upstream("feature") == (singleBranch ? "" : "refs/remotes/\(remote)/feature"))
     let repositoryJSON = """
       {"data":{"viewer":{"login":"fixture"},"repository":{"nameWithOwner":"\(headRepository.nameWithOwner)","url":"https://github.com/\(headRepository.nameWithOwner)","defaultBranchRef":{"name":"main"},"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,"viewerDefaultMergeMethod":"MERGE"}}}
       """
