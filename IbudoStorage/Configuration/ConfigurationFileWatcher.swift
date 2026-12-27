@@ -63,7 +63,7 @@ public struct ConfigurationWatchSources: Equatable, Sendable {
   /// The kinds an FSEvents path belongs to. FSEvents reports real paths, so a file matches under
   /// its logical location (with the parent resolved) or its symlink target.
   func kinds(forEventPath path: String) -> Set<ConfigurationSourceKind> {
-    // `ConfigurationSourceEditor` stages saves in `.ibudo-<UUID>` files next to the target.
+    // `SourceFileIO` stages saves in `.ibudo-<UUID>` files next to the target.
     guard !(path as NSString).lastPathComponent.hasPrefix(".ibudo-") else { return [] }
     var kinds = Set<ConfigurationSourceKind>()
     for (kind, file) in files {

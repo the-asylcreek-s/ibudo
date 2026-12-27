@@ -23,8 +23,16 @@ public struct IbudoKeymapLoader {
       return IbudoKeymapLoadResult(keymap: .defaults, state: .defaulted, diagnostics: [])
     }
 
+    guard let source = try? String(contentsOf: url, encoding: .utf8) else {
+      return failure(url: url, location: nil, summary: "Invalid JSONC keymap")
+    }
+    return loadKeymap(source: source, sourceURL: url, layeredOverDefaults: layeredOverDefaults)
+  }
+
+  func loadKeymap(source: String, sourceURL url: URL, layeredOverDefaults: Bool)
+    -> IbudoKeymapLoadResult
+  {
     do {
-      let source = try String(contentsOf: url, encoding: .utf8)
       let json = try JSONCPreprocessor().preprocess(source)
       let root = try JSONSerialization.jsonObject(with: Data(json.utf8))
       let rawGroups: Any
