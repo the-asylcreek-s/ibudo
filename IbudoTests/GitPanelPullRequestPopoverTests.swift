@@ -102,9 +102,9 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     }
     let open = try row(decision: .reviewRequired, base: "dev")
     XCTAssertEqual(
-      page(open, nil).lines, [.message("No reviews yet", detail: "dev needs an approval")])
+      page(open, nil).lines, [.message("No approvals yet", detail: "dev needs an approval")])
     XCTAssertNil(page(open, nil).footer)
-    XCTAssertEqual(page(try row(), nil).lines, [.message("No reviews yet")])
+    XCTAssertEqual(page(try row(), nil).lines, [.message("No approvals yet")])
 
     let draft = try row(draft: true)
     XCTAssertEqual(page(draft, nil).lines, [.message("Still a draft")])
@@ -295,7 +295,7 @@ final class GitPanelPullRequestPopoverTests: XCTestCase {
     _ = await details.read(pushed, now: now.addingTimeInterval(5)) {
       XCTAssertEqual(lines(.checks), [.loading("Loading checks…")])
       // Reviews outlive a push.
-      XCTAssertEqual(lines(.review), [.message("No reviews yet")])
+      XCTAssertEqual(lines(.review), [.message("No approvals yet")])
       return nil
     }
     XCTAssertEqual(lines(.checks), [.message("Checks not loaded yet")])

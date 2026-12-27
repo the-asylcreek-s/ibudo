@@ -157,7 +157,7 @@ struct GitPanelPullRequestPage: Equatable, Sendable {
     } else if isEmpty, !isLoading {
       lines.append(
         .message(
-          "No reviews yet",
+          "No approvals yet",
           detail: summary.reviewDecision == .reviewRequired
             ? "\(summary.baseRefName) needs an approval" : nil))
     }

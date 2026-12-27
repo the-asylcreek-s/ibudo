@@ -945,7 +945,7 @@ final class GitPanelViewTests: XCTestCase {
     )
   }
 
-  private func context(snapshotBranch: String?) -> GitFocusedRepoContext {
+  func context(snapshotBranch: String?) -> GitFocusedRepoContext {
     context(snapshot: snapshot(branch: GitBranchSnapshot(currentName: snapshotBranch)))
   }
 
