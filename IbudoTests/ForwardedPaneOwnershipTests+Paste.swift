@@ -176,6 +176,8 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(fixture.socket.input(for: terminalID), "")
     fixture.graph.suspend()
     fixture.graph.isDisplayed = false
+    XCTAssertTrue(registry.hasLiveEntry(pane), "An offline Mac cannot send the screen again")
+    try fixture.graph.resume(fixture.layout)
     XCTAssertFalse(registry.hasLiveEntry(pane), "A hidden graph releases its viewers")
   }
 

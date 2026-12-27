@@ -79,7 +79,7 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
     else { return XCTFail("Expected the unhandled remote action to be unavailable") }
   }
 
-  func testUnavailableServersSkipRowsAndKeepOnlyApplicableActionsInKeyboardOrder() {
+  func testUnavailableServersKeepTheirRowsButCannotCreateRenameOrDelete() {
     let selected = WorkspaceSwitcherItem(
       id: reference("mini", "api"), index: 2, name: "api", isSelected: true, isDefault: false
     )
@@ -89,6 +89,7 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
         section("book", status: .unavailable(reason: "Update ibùdó on book"), workspaces: ["base"]),
         section("studio", status: .connecting, workspaces: ["base"]),
         section("air", status: .loading, workspaces: ["base"]),
+        section("off", status: .off, workspaces: ["base"]),
         section("other", workspaces: ["base"]),
       ],
       selected: selected
@@ -101,12 +102,35 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
         .workspace(reference("local", "base")),
         .workspace(reference("local", "scratch")),
         .sectionAction(.retry(serverID: "mini")),
+        .workspace(reference("mini", "base")),
+        .workspace(reference("mini", "api")),
         .sectionAction(.retry(serverID: "book")),
+        .workspace(reference("book", "base")),
+        .workspace(reference("studio", "base")),
+        .workspace(reference("air", "base")),
         .sectionAction(.create(serverID: "other")),
         .workspace(reference("other", "base")),
         .footerAction(.addServer),
       ])
     XCTAssertFalse(model.canCreateOnSelectedServer)
+    let api = reference("mini", "api")
+    var sent: [WorkspaceSwitcherAction] = []
+    for action: WorkspaceSwitcherAction in [
+      .create(serverID: "mini"), .rename(api, name: "Late", graphID: nil), .delete(api, graphID: nil),
+      .select(api),
+    ] {
+      _ = model.perform(
+        action,
+        dispatchRemote: { action, _ in
+          sent.append(action)
+          return .succeeded(ActionDispatchReceipt(actionID: "workspace.select"))
+        }
+      ) { request, _ in
+        XCTFail("Another Mac's workspace is not this Mac's: \(request.id)")
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    }
+    XCTAssertEqual(sent, [.select(api)])
     XCTAssertEqual(model.closedButtonAccessibilityTitle, "2 api, mini, Offline")
     XCTAssertEqual(model.remotes[1].accessibilityTitle, "book, Update ibùdó on book")
   }

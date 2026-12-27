@@ -115,10 +115,10 @@ final class RemoteServersRuntime {
     (snapshot?.servers ?? []).map { row in
       let entry = entries[row.id]
       let status = entry?.status ?? Self.status(for: row, viewerName: snapshot?.local.hostname)
-      let workspaces =
-        status == .connected ? entry?.graph?.switcherModel.local.workspaces ?? [] : []
+      let graph = entry?.graph.flatMap { $0.sessionWriter.hidesContent ? nil : $0 }
       return WorkspaceSwitcherSection(
-        id: row.installationID, name: row.displayName, status: status, workspaces: workspaces,
+        id: row.installationID, name: row.displayName, status: status,
+        workspaces: graph?.switcherModel.local.workspaces ?? [],
         graphID: entry?.graph?.connectionID,
         deviceKind: ServerDeviceKind(reported: row.deviceKind),
         color: row.color.flatMap(RemoteServerColor.init(hex:)))
@@ -183,7 +183,10 @@ final class RemoteServersRuntime {
     return .row(row)
   }
 
-  func workspaceMachine(named target: String) -> WorkspaceMachine {
+  /// `includingOffline` also finds a machine that is not connected but whose workspaces can be shown.
+  func workspaceMachine(
+    named target: String, includingOffline: Bool = false
+  ) -> WorkspaceMachine {
     if target.caseInsensitiveCompare("local") == .orderedSame { return .local }
     let rows = snapshot?.servers ?? []
     let ids = rows.filter { $0.installationID.caseInsensitiveCompare(target) == .orderedSame }
@@ -200,7 +203,8 @@ final class RemoteServersRuntime {
           reason: "More than one machine matches \(target). Use its installation ID.",
           diagnosticCode: "ambiguous_server"))
     }
-    guard let graph = connectedGraph(for: row.installationID) else {
+    let id = row.installationID
+    guard let graph = includingOffline ? shownGraph(for: id) : connectedGraph(for: id) else {
       let reason =
         row.isEnabled ? "\(row.displayName) is not connected." : "\(row.displayName) is turned off."
       return .unavailable(
@@ -247,8 +251,10 @@ final class RemoteServersRuntime {
   }
 
   /// For display only: the graph whose content the window may show, online or not.
-  var displayedGraph: ForwardedWorkspaceGraph? {
-    activeGraph.flatMap { $0.sessionWriter.hidesContent ? nil : $0 }
+  var displayedGraph: ForwardedWorkspaceGraph? { activeServerID.flatMap(shownGraph(for:)) }
+
+  private func shownGraph(for serverID: String) -> ForwardedWorkspaceGraph? {
+    graph(for: serverID).flatMap { $0.sessionWriter.hidesContent ? nil : $0 }
   }
 
   func connectedGraph(for serverID: String) -> ForwardedWorkspaceGraph? {
@@ -353,7 +359,10 @@ final class RemoteServersRuntime {
       return .unavailable(ForwardedWorkspaceGraph.unsupportedAction)
     }
     let reportsFailure = request.id == "workspace.rename" || request.id == "workspace.create"
-    guard let graph = connectedGraph(for: serverID),
+    // Selecting changes only what this Mac shows, so it needs no connection.
+    let target =
+      request.id == "workspace.select" ? shownGraph(for: serverID) : connectedGraph(for: serverID)
+    guard let graph = target,
       expectedGraphID == nil || expectedGraphID == graph.connectionID
     else {
       let refusal = ForwardedWorkspaceGraph.offlineAction

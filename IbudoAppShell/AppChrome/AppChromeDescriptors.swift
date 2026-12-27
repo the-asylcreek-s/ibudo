@@ -491,7 +491,7 @@ public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
   }
 
   public func rows(selected: ServerResourceReference?) -> [WorkspaceSwitcherItem] {
-    guard status == .connected else { return [] }
+    guard status != .off else { return [] }
     return workspaces.enumerated().map { offset, workspace in
       let reference = ServerResourceReference(serverID: id, resourceID: workspace.id.rawValue)
       return WorkspaceSwitcherItem(
@@ -606,7 +606,7 @@ public struct WorkspaceSwitcherModel: Equatable, Sendable {
       )
     )
     guard canPerform(action) else {
-      // An offline server has no rows. Let the runtime reject the pending confirmation.
+      // An offline server deletes nothing. Let the runtime reject the pending confirmation.
       if case .delete(let workspace, _) = action, case .confirmed = confirmation,
         workspace.serverID != local.id,
         !remotes.contains(where: { $0.id == workspace.serverID && $0.status == .connected })
@@ -621,15 +621,21 @@ public struct WorkspaceSwitcherModel: Equatable, Sendable {
     return dispatchRemote?(action, confirmation) ?? unavailable
   }
 
+  private func canEdit(_ workspace: ServerResourceReference) -> Bool {
+    sections.contains { section in
+      section.status == .connected
+        && rows(in: section).contains { $0.id == workspace && !$0.isDefault }
+    }
+  }
+
   private func canPerform(_ action: WorkspaceSwitcherAction) -> Bool {
     switch action {
     case .select(let workspace):
       items.contains { $0.id == workspace }
     case .rename(let workspace, let name, _):
-      !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        && items.contains { $0.id == workspace && !$0.isDefault }
+      !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && canEdit(workspace)
     case .delete(let workspace, _):
-      items.contains { $0.id == workspace && !$0.isDefault }
+      canEdit(workspace)
     case .create(let serverID):
       sections.contains { $0.id == serverID && $0.status == .connected }
     case .retry(let serverID):

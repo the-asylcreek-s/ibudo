@@ -340,6 +340,12 @@ struct LocalServerTerminalSessionTests {
       TerminalClipboardConfirmationRequest(contents: "a\nb", kind: .paste) { answer = $0 })
     #expect(answer == false)
 
+    // Nothing can send this screen again, so hiding the pane keeps it.
+    adapter.setRenderingVisible(false, for: paneID)
+    let handle = try #require(adapter.handles[paneID])
+    try #require(handle.hiddenSurfaceReleaseWorkItem).perform()
+    #expect(!handle.view.isSurfaceReleased)
+
     // A freed surface has no screen left to show.
     adapter.terminalDidDetachSurface(paneID)
     #expect(strips == 1 && cards == 1)

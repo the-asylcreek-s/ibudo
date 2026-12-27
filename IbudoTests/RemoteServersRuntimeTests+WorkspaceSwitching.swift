@@ -328,7 +328,8 @@ extension RemoteServersRuntimeTests {
     try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on Mini" } }
 
     servers.apply(try listing(savedID, owner: transport.identity, connected: false), identity: viewer)
-    try await waitUntil { !palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on Mini" } }
+    try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on Mini, offline" } }
+    XCTAssertFalse(palette.flatRows.contains { $0.subtitle == "Workspace on Mini" })
     XCTAssertTrue(palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on This Mac" })
 
     await transport.enqueueReply(.layout("reconnected", rows))

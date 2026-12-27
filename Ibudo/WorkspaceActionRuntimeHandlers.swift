@@ -136,7 +136,7 @@ extension WorkspaceActionHandlers {
         guard let server = payloadString("server", in: request) else {
           return selectLocalWorkspace(workspaceID, runtime: runtime)
         }
-        switch runtime.remoteServers.workspaceMachine(named: server) {
+        switch runtime.remoteServers.workspaceMachine(named: server, includingOffline: true) {
         case .local:
           return RemoteServersRuntime.$actionTarget.withValue(.local) {
             let result = selectLocalWorkspace(workspaceID, runtime: runtime)
@@ -308,8 +308,8 @@ extension WorkspaceActionHandlers {
   ) -> WorkspaceLookup {
     let store: WorkspaceStore
     let serverID: String
-    switch payloadString("server", in: request).map(runtime.remoteServers.workspaceMachine(named:))
-      ?? .local
+    switch payloadString("server", in: request)
+      .map({ runtime.remoteServers.workspaceMachine(named: $0) }) ?? .local
     {
     case .local:
       store = runtime.workspaceStore
