@@ -170,7 +170,8 @@ final class ForwardedWorkspaceGraph {
     canRecordRuntimeFailure: { [weak self] in self?.servicesAvailable == true })
 
   var servicesAvailable: Bool {
-    !retired && !suspended && sessionPersistenceCoordinator.acceptsStructuralActions
+    // Read first: it is the observable part, so a view shown offline redraws on the return.
+    sessionPersistenceCoordinator.acceptsStructuralActions && !retired && !suspended
   }
 
   /// For display only: what this server can do, whether or not it is reachable now.
@@ -468,8 +469,7 @@ final class ForwardedWorkspaceGraph {
 
   private func resumeGitAndFiles() {
     if let git {
-      // A tab switch reaches here offline too, where Git stays held.
-      if servicesAvailable { git.resume() }
+      git.resume()
     } else if servicesAvailable && Self.supportsGit(handshake) {
       git = ForwardedGitRuntime(graph: self, trace: trace)
       git?.scheduleReconcile()

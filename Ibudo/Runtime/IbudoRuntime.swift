@@ -672,7 +672,8 @@ extension IbudoRuntime {
     expectedIdentity: FileTreePanelSearchIdentity
   ) {
     if !workspaceServices.isLocal {
-      forwardedFiles?.tree.updateSearch(query, identity: expectedIdentity)
+      // Offline the tree holds the query, and answers it once its index is read again.
+      remoteServers.displayedGraph?.files.tree.updateSearch(query, identity: expectedIdentity)
       return
     }
     filesRuntimeCoordinator.updateFileTreePanelSearchQuery(

@@ -83,6 +83,46 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(viewer.fileTreePanelPresentation().state.rootContext?.rootPath, "/repo")
   }
 
+  func testASearchTypedOfflineIsAnsweredAfterTheReturn() async throws {
+    let layout = SessionPersistenceTransport.Reply.layout(
+      "remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))
+    let owner = FilesOwnerFixture(replies: [layout], files: ["/repo/typed-offline.txt": "owner"])
+    let (viewer, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { !self.names("/repo", in: graph).isEmpty }
+
+    graph.suspend()
+    let query = FileSearchQuery(rawText: "typed-offline")
+    viewer.updateFileTreePanelSearchQuery(
+      query,
+      expectedIdentity: try XCTUnwrap(viewer.fileTreePanelPresentation().searchSnapshot?.identity))
+    try graph.resume(JSONDecoder().decode(ServerSessionService.ReadResult.self, from: layout.encoded()))
+
+    try await waitForFiles {
+      let search = viewer.fileTreePanelPresentation().searchSnapshot
+      return search?.query == query && search?.results.count == 1
+    }
+  }
+
+  /// A preview drawn offline has comments off, and only this redraws it.
+  func testWhatWasDrawnOfflineIsDrawnAgainOnTheReturn() async throws {
+    let layout = SessionPersistenceTransport.Reply.layout(
+      "remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))
+    let (_, graph) = try await makeRuntime(owner: FilesOwnerFixture(replies: [layout]))
+    graph.suspend()
+    var redrawn = false
+    XCTAssertFalse(
+      withObservationTracking {
+        graph.servicesAvailable
+      } onChange: {
+        MainActor.assumeIsolated { redrawn = true }
+      })
+
+    try graph.resume(JSONDecoder().decode(ServerSessionService.ReadResult.self, from: layout.encoded()))
+
+    XCTAssertTrue(redrawn)
+  }
+
   private func root(in graph: ForwardedWorkspaceGraph) -> String? {
     graph.files.tree.presentation().state.rootContext?.rootPath
   }

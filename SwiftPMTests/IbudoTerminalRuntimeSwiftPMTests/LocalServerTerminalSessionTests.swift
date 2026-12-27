@@ -333,6 +333,12 @@ struct LocalServerTerminalSessionTests {
     try await waitUntil { session.forwardedStatus == .offline }
     #expect(strips == 1 && cards == 0)
     #expect(!adapter.hostView(for: paneID).isHidden)
+    var answer: Bool?
+    let delegate = try #require(adapter.handles[paneID]?.delegate)
+    delegate.capturePasteConfirmation = { _ in Issue.record("Asked to confirm an offline paste") }
+    delegate.terminalDidRequestClipboardConfirmation(
+      TerminalClipboardConfirmationRequest(contents: "a\nb", kind: .paste) { answer = $0 })
+    #expect(answer == false)
 
     // A freed surface has no screen left to show.
     adapter.terminalDidDetachSurface(paneID)

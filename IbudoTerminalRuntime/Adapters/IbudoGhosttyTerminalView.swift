@@ -190,8 +190,7 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   }
 
   private func handleSpecialPaste(_ board: NSPasteboard) -> Bool {
-    // An offline pane keeps the keyboard. Swallowing the paste also stops Ghostty asking to
-    // confirm one that a reconnect could then deliver.
+    // An offline pane keeps the keyboard.
     if connectionStatusView != nil { return true }
     let handler = isForwarded ? adapter?.forwardedPasteHandler : adapter?.imagePasteHandler
     if handler?(paneContentID, board) == true { return true }
@@ -454,8 +453,9 @@ extension GhosttyTerminalDelegate: TerminalSurfaceClipboardConfirmationDelegate,
   TerminalSurfaceOpenURLHandlingDelegate
 {
   func terminalDidRequestClipboardConfirmation(_ request: TerminalClipboardConfirmationRequest) {
-    // An OSC 52 read would disclose the clipboard; programs never get it.
-    guard request.kind == .paste else {
+    // An OSC 52 read would disclose the clipboard; programs never get it. A paste into an offline
+    // pane must not wait in the prompt until the server is back.
+    guard request.kind == .paste, handle?.localServerSession?.acceptsInput != false else {
       request.respond(allow: false)
       return
     }
