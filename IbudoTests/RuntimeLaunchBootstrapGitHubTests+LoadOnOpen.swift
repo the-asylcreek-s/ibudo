@@ -407,7 +407,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
   }
 
-  func testACorrectedRemoteClearsTheMessageWhileTheDetailsAreRead() async throws {
+  func testACorrectedRemoteClearsTheMessageWhateverElseReadsTheRepository() async throws {
     GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
     defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
     let fixture = try await makeLoadOnOpenFixture(
@@ -422,11 +422,25 @@ extension RuntimeLaunchBootstrapGitHubTests {
     await change(.repositoryUnresolved)
     XCTAssertNotNil(try fixture.panel().statusMessage)
 
+    // The details were asked for while the remote was wrong, and answer last.
     let held = await fixture.store.model(for: fixture.localRepositoryID)?.binding
     let read = await fixture.store.beginMetadataRead(binding: try XCTUnwrap(held))
-    XCTAssertNotNil(read)
     await change(nil)
+    await fixture.store.failMetadata(.repositoryUnresolved, for: try XCTUnwrap(read))
+    await fixture.coordinator.reproject(targetID: fixture.targetID)
     XCTAssertNil(try fixture.panel().statusMessage)
+
+    // Another pane of the repository takes the focus during the lookup.
+    await change(.repositoryUnresolved)
+    let coordinator = fixture.coordinator
+    let focused = Self.gitContext(
+      localRepositoryID: fixture.localRepositoryID, tabID: fixture.context.workspaceTabID,
+      generation: fixture.context.contextGeneration + 1)
+    await fixture.resolveProbe.duringRead {
+      _ = await coordinator.waitUntilTargetReady(coordinator.captureLocalContext(focused))
+    }
+    await change(nil)
+    XCTAssertNil(coordinator.accessFailures[fixture.localRepositoryID])
   }
 
   func testARepositoryLookedUpBeforeAConfigWriteIsNotFollowed() async throws {
