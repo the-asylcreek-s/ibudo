@@ -445,6 +445,30 @@ struct GitBranchMutationServiceSwiftPMTests {
   }
 
   @Test
+  func finishesARemoteBranchCheckoutWhenTheRepositoryStopsBeingFollowed() async throws {
+    let repo = try BranchMutationRepository()
+    defer { repo.remove() }
+    try repo.configureRemote("origin")
+    try repo.git(["update-ref", "refs/remotes/origin/topic", "HEAD"])
+    let followedUntilTheSwitch = BranchAuthorizationSequence([true, true])
+
+    let result = await repo.service.checkoutRemoteBranch(
+      repoRoot: repo.root.path,
+      target: GitRemoteBranchCheckoutTarget(
+        repositoryID: repo.repositoryID,
+        remoteFullRefName: "refs/remotes/origin/topic",
+        localName: "topic"
+      ),
+      operationID: GitOperationID("checkout-unfollowed"),
+      authorization: { await followedUntilTheSwitch.authorize() }
+    )
+
+    #expect(result.succeeded)
+    #expect(try repo.currentBranch() == "topic")
+    #expect(try repo.upstream("topic") == "refs/remotes/origin/topic")
+  }
+
+  @Test
   func refusesAmbiguousConfiguredRemoteIdentityBeforeMutation() async throws {
     let repo = try BranchMutationRepository()
     defer { repo.remove() }
