@@ -188,7 +188,15 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
   }
 
   func testSavedRowsShowWhileTheConnectionCheckRuns() async throws {
-    let repository = try GitHubBackendFixture().repository
+    try await assertSavedRowsShowBeforeReadiness(of: GitHubBackendFixture().repository)
+  }
+
+  func testSavedRowsShowWhileUnfinishedMergesAreLookedUp() async throws {
+    try await assertSavedRowsShowBeforeReadiness(of: GitRepositoryID(root: "/work/repo"))
+  }
+
+  /// Records what the panel shows when the connection check or the owner's lookup starts.
+  private func assertSavedRowsShowBeforeReadiness(of repository: GitRepositoryID) async throws {
     let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
     let saved = try RuntimeLaunchBootstrapGitHubTests.pullRequest(repositoryID: repositoryID)
     let runtime = try makeRuntime(
@@ -221,6 +229,12 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
         duringCheck = focusedRepoStore.model(for: tabID)?.gitHubProjection
         return nil
       },
+      ownerMutation: .init(
+        client: { @MainActor _ in
+          duringCheck = focusedRepoStore.model(for: tabID)?.gitHubProjection
+          throw ServerServiceError.unsupported
+        },
+        coordinator: runtime.gitHubOperationCoordinator, reconcile: { _ in }),
       executorReference: runtime.gitHubWorkflowExecutorReference,
       browserHandoff: {
         GitHubBrowserHandoff(
