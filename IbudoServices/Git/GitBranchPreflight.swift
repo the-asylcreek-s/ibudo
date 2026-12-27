@@ -239,6 +239,19 @@ extension GitRepositoryMutationService {
         )
         var commandStarted = false
         for arguments in commands {
+          let command = GitBranchCommandRequest.make(
+            commandRunner: commandRunner,
+            repoRoot: context.request.repoRoot,
+            arguments: arguments,
+            timeout: timeout,
+            requestID: requestID
+          )
+          if commandStarted, case .checkoutRemote = intent {
+            // The branch is checked out. Tracking it is best effort, because a single-branch clone
+            // cannot. `switch --track` would fail there with the new files staged on the old branch.
+            _ = await commandRunner.run(command)
+            break
+          }
           guard await authorization() else {
             let error = GitBranchLivePreflight.refusal(
               repoRoot: context.request.repoRoot,
@@ -252,14 +265,7 @@ extension GitRepositoryMutationService {
             }
             throw error
           }
-          let result = await commandRunner.run(
-            GitBranchCommandRequest.make(
-              commandRunner: commandRunner,
-              repoRoot: context.request.repoRoot,
-              arguments: arguments,
-              timeout: timeout,
-              requestID: requestID
-            ))
+          let result = await commandRunner.run(command)
           let error: GitContractError?
           do {
             error = try Self.branchCommandFailure(
@@ -271,9 +277,6 @@ extension GitRepositoryMutationService {
               commandStartedDisposition: .failed(failure),
               commandStartObserved: true)
           }
-          // Tracking is best effort: a single-branch clone cannot track the branch it just
-          // switched to. `switch --track` would fail there with the new files staged on the old one.
-          if error != nil, commandStarted, case .checkoutRemote = intent { break }
           if let error {
             return GitOperationCompletion(
               refreshDomains: [.branch, .status, .history],
