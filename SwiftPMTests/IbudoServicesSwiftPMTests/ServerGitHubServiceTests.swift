@@ -354,7 +354,10 @@ actor GitHubOwnerStub: ServerServiceTransport {
         "directOwnerGUI": true, "serverOwnedStorage": true,
         "methods": ["github.pr.current"]
           + (supportsList
-            ? ["github.pr.repository", "github.pr.list", "github.pr.avatar", "github.pr.commitAvatars"]
+            ? [
+                "github.pr.repository", "github.pr.list", "github.pr.avatar",
+                "github.pr.commitAvatars", "github.pr.head",
+              ]
             : [])
           + (supportsChecks ? ["github.pr.checks"] : [])
           + (supportsChecksBatch ? ["github.pr.checksBatch"] : [])
@@ -498,6 +501,15 @@ actor GitHubOwnerStub: ServerServiceTransport {
           "data": ["viewer": ["login": "owner"], "repository": [
             "url": "https://github.com/owner/repo", "defaultBranchRef": ["name": "main"],
             "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
+          ]],
+        ]
+      case "github.pr.head":
+        let headRef = try #require(payload["fullRef"] as? String)
+        result = [
+          "repository": ["host": "github.com", "nameWithOwner": "owner/repo"], "headRef": headRef,
+          "headRepository": ["host": "github.com", "nameWithOwner": "fork-now/repo"],
+          "data": ["repository": [
+            "owner": ["__typename": "User", "login": "fork-now"], "ref": NSNull(),
           ]],
         ]
       case "github.pr.list":

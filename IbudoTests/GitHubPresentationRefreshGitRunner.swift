@@ -7,6 +7,7 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
   let objectID: GitObjectID
   private let address: String
   private let pushAddress: String
+  private let forkAddress: String?
   private var requests = 0
   // The sheet starts several validations that park on the same command, so each keeps its own
   // continuation; a single slot would drop all but the last.
@@ -17,8 +18,10 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
 
   init(
     fullRef: String, objectID: GitObjectID, pausesRemoteListing: Bool = false,
-    address: String = "git@github.com:owner/repository.git", pushAddress: String? = nil
+    address: String = "git@github.com:owner/repository.git", pushAddress: String? = nil,
+    forkAddress: String? = nil
   ) {
+    self.forkAddress = forkAddress
     self.address = address
     self.pushAddress = pushAddress ?? address
     self.fullRef = fullRef
@@ -72,7 +75,10 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
       return .succeeded(
         stdout: Data("Feature title\0Detailed body\0".utf8), stderr: Data())
     case ["remote"]:
-      return .succeeded(stdout: Data("team".utf8), stderr: Data())
+      let remotes = forkAddress == nil ? "team" : "fork\nteam"
+      return .succeeded(stdout: Data(remotes.utf8), stderr: Data())
+    case ["remote", "get-url", "--", "fork"], ["remote", "get-url", "--push", "--all", "--", "fork"]:
+      return .succeeded(stdout: Data((forkAddress ?? "").utf8), stderr: Data())
     case ["remote", "get-url", "--", "team"]:
       return .succeeded(stdout: Data(address.utf8), stderr: Data())
     case ["remote", "get-url", "--push", "--all", "--", "team"]:
@@ -88,7 +94,8 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
       "refs/remotes/team/main...refs/heads/topic",
     ]:
       return .succeeded(stdout: Data("0 1".utf8), stderr: Data())
-    case ["rev-parse", "--verify", "refs/remotes/team/topic"]:
+    case ["rev-parse", "--verify", "refs/remotes/team/topic"],
+      ["rev-parse", "--verify", "refs/remotes/fork/topic"]:
       return .failed(exitCode: 128, stdout: Data(), stderr: Data())
     case ["symbolic-ref", "--quiet", "HEAD"]:
       return .succeeded(stdout: Data(fullRef.utf8), stderr: Data())

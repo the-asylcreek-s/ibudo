@@ -308,7 +308,7 @@ func (c *MutationCheckout) Branch(ctx context.Context, repository, fullRef strin
 	if code != "" {
 		return branch, code
 	}
-	owner, _, _ := strings.Cut(repository, "/")
+	owner, _, _ := strings.Cut(c.service.current(repo).NameWithOwner, "/")
 	r := response.Repository
 	if !strings.EqualFold(r.Owner.Login, owner) || len(r.Ref) == 0 {
 		return branch, "malformedOutput"

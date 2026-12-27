@@ -715,12 +715,14 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
   private var requests = 0
   private let mergeAuthorityGate: GitHubModalMutationStartGate?
   private let headIsPublished: Bool
+  private let fork: (former: String, current: String)?
 
   init(
     closeDuration: Duration = .seconds(2),
     mergeAuthorityGate: GitHubModalMutationStartGate? = nil,
-    headIsPublished: Bool = true
+    headIsPublished: Bool = true, fork: (former: String, current: String)? = nil
   ) {
+    self.fork = fork
     self.headIsPublished = headIsPublished
     self.closeDuration = closeDuration
     self.mergeAuthorityGate = mergeAuthorityGate
@@ -777,9 +779,13 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
         """
       return success(GitHubHTTPTestPayload.wrap(output, kind: .pullRequestDetail))
     }
+    // GitHub answers for a former name with the name the repository has now.
+    let forkOwners = fork.map { [$0.former, $0.current].map { $0.prefix { $0 != "/" } } } ?? []
+    let isFork = forkOwners.contains { query.contains("\"\($0)\"") }
+    let repository = isFork ? fork?.current ?? "" : "owner/repository"
     if query.contains("defaultBranchRef") {
       let output = """
-        {"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository",
+        {"nameWithOwner":"\(repository)","url":"https://github.com/\(repository)",
         "defaultBranchRef":{"name":"main"},"mergeCommitAllowed":true,
         "squashMergeAllowed":true,"rebaseMergeAllowed":true,
         "viewerDefaultMergeMethod":"MERGE"}
@@ -793,7 +799,8 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
         let ref =
           headIsPublished ? #"{"target":{"oid":"\#(String(repeating: "b", count: 40))"}}"# : "null"
         let output = """
-          {"data":{"repository":{"owner":{"__typename":"User","login":"owner"},"ref":\(ref)}}}
+          {"data":{"repository":{"owner":{"__typename":"User",
+          "login":"\(repository.prefix { $0 != "/" })"},"ref":\(ref)}}}
           """
         return success(output)
       }

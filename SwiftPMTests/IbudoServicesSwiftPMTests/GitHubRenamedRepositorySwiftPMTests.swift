@@ -267,6 +267,41 @@ struct GitHubRenamedRepositorySwiftPMTests {
     }
   }
 
+  @Test
+  func aForksNameIsAskedOnce() async throws {
+    let former = try id("rename-fork/former")
+    let executor = RecordingGitHubRunner([.success(Self.repositoryJSON("rename-fork/current"))])
+    let service = GitHubService(executor: executor)
+    for _ in 0..<2 {
+      let name = try await service.currentName(
+        of: former, remote: "fork", headFullRef: "refs/heads/topic")
+      #expect(name == (try id("rename-fork/current")))
+    }
+    #expect(await executor.requests.count == 1)
+  }
+
+  @Test
+  func aViewerAsksTheOwnerForAForksName() async throws {
+    let transport = GitHubOwnerStub(supportsList: true)
+    let client = ServerServiceClient(transport: transport)
+    let handshake = try await client.handshake()
+    let binding = ServerGitRepositoryBinding(
+      identity: handshake.cursor.identity, repository: .init(root: "/repo", token: "binding"))
+    let backend = GitHubRemoteBackend(
+      server: ServerGitService(client: client), binding: binding,
+      forwardedGitHub: try ServerGitHubService.forwarded(
+        client: client, handshake: handshake, binding: binding))
+
+    try await GitHubEnvironmentScope.withRepository(binding.repositoryID, backend: backend) {
+      for _ in 0..<2 {
+        let name = try await GitHubService().currentName(
+          of: id("fork-before/repo"), remote: "fork", headFullRef: "refs/heads/topic")
+        #expect(name == (try id("fork-now/repo")))
+      }
+    }
+    #expect(await transport.operations == ["github.pr.head:"])
+  }
+
   private func id(_ name: String) throws -> GitHubRepositoryID {
     try GitHubRepositoryID(host: "github.com", nameWithOwner: name)
   }

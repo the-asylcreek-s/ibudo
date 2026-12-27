@@ -181,6 +181,18 @@ public struct GitHubService: Sendable {
     return repository
   }
 
+  /// The name a remote's repository has now. GitHub is asked once: a fork can still have the name
+  /// from before a rename, because nothing else has to ask about it.
+  public func currentName(
+    of named: GitHubRepositoryID, remote: String, headFullRef: String
+  ) async throws -> GitHubRepositoryID {
+    guard !GitHubRepositoryNames.isKnown(named) else { return GitHubRepositoryNames.current(named) }
+    guard forwardedOwner != nil else { return try await currentRepository(named).id }
+    let current = try await forwardedHead(fullRef: headFullRef, remote: remote).repositoryID
+    GitHubRepositoryNames.record(named, answer: current)
+    return current
+  }
+
   /// The repository a push to a remote's address reaches. Another repository can take the old name
   /// of a renamed one, so a remembered answer is not enough here.
   public func pushDestination(_ named: GitHubRepositoryID) async throws -> GitHubRepositoryID {

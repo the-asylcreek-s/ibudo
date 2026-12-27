@@ -126,7 +126,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed", "renamed_repository", "resume_renamed_repository", "switch_to_fork_branch"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed", "renamed_repository", "resume_renamed_repository", "switch_to_fork_branch", "switch_to_renamed_fork_branch"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
@@ -139,9 +139,13 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				return f.git("--git-dir", f.remoteDir, "for-each-ref", "--format=%(objectname)", "refs/heads/topic")
 			}
 			switchRemote, switchBranch := "origin", "main"
-			if mode == "switch_to_fork_branch" {
+			if strings.HasPrefix(mode, "switch_to_") {
 				switchRemote, switchBranch = "fork", "mine"
-				f.git("remote", "add", "fork", "https://github.com/contributor/project.git")
+				owner := "contributor"
+				if mode == "switch_to_renamed_fork_branch" {
+					owner = "former-contributor"
+				}
+				f.git("remote", "add", "fork", "https://github.com/"+owner+"/project.git")
 				f.git("branch", "mine", f.baseOID)
 			}
 			var newerOID string
@@ -395,7 +399,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				t.Fatalf("merge dispatches: %d", merges.Load())
 			}
 			switch mode {
-			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "renamed_repository", "switch_to_fork_branch":
+			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "renamed_repository", "switch_to_fork_branch", "switch_to_renamed_fork_branch":
 				wantReadbacks := int32(1)
 				if mode == "immediate" {
 					wantReadbacks = 0

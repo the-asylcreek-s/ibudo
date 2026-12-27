@@ -402,6 +402,14 @@ extension GitHubProductionWorkflowCoordinator {
     case .valid:
       break
     }
+    if let remote = form.remoteName, let named = session.remoteRepositories[remote],
+      named != authority.binding.repositoryID,
+      let current = try? await service.currentName(
+        of: named, remote: remote, headFullRef: "refs/heads/\(head.refName)")
+    {
+      session.remoteRepositories[remote] = current
+      createSessions[formID]?.remoteRepositories[remote] = current
+    }
     guard
       let capture = createCapture(
         authority: authority, form: form,
