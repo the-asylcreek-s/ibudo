@@ -29,9 +29,11 @@ struct SettingsRootView: View {
       VStack(spacing: 0) {
         if let listRouting { keybindingList(listRouting) } else { pageForm }
       }
-      // The form paints this itself; the Keybindings list and its filter row need it too.
+      // An empty form gives the list the same page color as the other pages.
       .background {
-        if listRouting != nil { Color(nsColor: .controlBackgroundColor).ignoresSafeArea() }
+        if listRouting != nil {
+          Form {}.formStyle(.grouped).accessibilityHidden(true).ignoresSafeArea()
+        }
       }
       .font(IbudoTheme.swiftUIFont(size: 13))
       .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)

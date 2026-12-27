@@ -89,12 +89,18 @@ final class KeybindingsPageTests: SettingsViewTestCase {
 
   private func listScrollView(in view: NSView) -> NSScrollView? {
     let found = view.subviews.compactMap { ($0 as? NSScrollView) ?? listScrollView(in: $0) }
-    return found.max { $0.frame.height < $1.frame.height }
+    return found.max { height($0) < height($1) }
+  }
+
+  private func height(_ scrollView: NSScrollView) -> CGFloat {
+    scrollView.documentView?.frame.height ?? 0
   }
 
   private func waitUntil(line: UInt = #line, _ condition: () -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(2)
-    while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    while !condition() && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
     XCTAssertTrue(condition(), line: line)
   }
 

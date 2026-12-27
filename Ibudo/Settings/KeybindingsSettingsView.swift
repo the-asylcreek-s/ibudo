@@ -69,38 +69,46 @@ struct KeybindingsSettingsView<Settings: View>: View {
         conflicts: routing.conflictDiagnostics
       ).results(filter: navigation.keybindingFilter, search: navigation.keybindingSearch)
     }
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        if let results {
-          ForEach(results.sections) { section in
-            // Matches the grouped form on the other pages, with shorter rows because there are many.
-            SettingsSectionHeader(section.topic.rawValue)
-              .padding(.horizontal, 10).padding(.bottom, 10)
-              .padding(.top, section.id == results.sections.first?.id ? 20 : 29)
-            ForEach(section.rows) { row in
-              let first = row.id == section.rows.first?.id
-              let last = row.id == section.rows.last?.id
-              KeybindingRowView(row: row, leader: leader)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .overlay(alignment: .top) { if !first { Divider().padding(.horizontal, 10) } }
-                .background(
-                  IbudoTheme.foreground.opacity(0.03),
-                  in: UnevenRoundedRectangle(
-                    topLeadingRadius: first ? 12 : 0, bottomLeadingRadius: last ? 12 : 0,
-                    bottomTrailingRadius: last ? 12 : 0, topTrailingRadius: first ? 12 : 0))
+    GeometryReader { page in
+      ScrollView {
+        VStack(spacing: 0) {
+          LazyVStack(alignment: .leading, spacing: 0) {
+            if let results {
+              ForEach(results.sections) { section in
+                // Matches the grouped form on the other pages, with shorter rows because there are many.
+                SettingsSectionHeader(section.topic.rawValue)
+                  .padding(.horizontal, 10).padding(.bottom, 10)
+                  .padding(.top, section.id == results.sections.first?.id ? 20 : 29)
+                ForEach(section.rows) { row in
+                  let first = row.id == section.rows.first?.id
+                  let last = row.id == section.rows.last?.id
+                  KeybindingRowView(row: row, leader: leader)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .overlay(alignment: .top) { if !first { Divider().padding(.horizontal, 10) } }
+                    .background(
+                      IbudoTheme.foreground.opacity(0.03),
+                      in: UnevenRoundedRectangle(
+                        topLeadingRadius: first ? 12 : 0, bottomLeadingRadius: last ? 12 : 0,
+                        bottomTrailingRadius: last ? 12 : 0, topTrailingRadius: first ? 12 : 0))
+                }
+              }
+              if results.moreWithoutKeybinding > 0 {
+                moreButton(results).padding(10)
+              } else if results.sections.isEmpty {
+                Text("No action or place with that name.").foregroundStyle(IbudoTheme.secondaryText)
+                  .padding(10)
+              }
             }
           }
-          if results.moreWithoutKeybinding > 0 {
-            moreButton(results).padding(10)
-          } else if results.sections.isEmpty {
-            Text("No action or place with that name.").foregroundStyle(IbudoTheme.secondaryText)
-              .padding(10)
+          .padding(.horizontal, 20)
+          if navigation.keybindingSearch.isEmpty {
+            StaticSettingsForm { settings }.id(Self.settingsAnchor)
           }
         }
-      }
-      .padding(.horizontal, 20)
-      if navigation.keybindingSearch.isEmpty {
-        StaticSettingsForm { settings }.id(Self.settingsAnchor)
+        // A scroll bar that is always shown narrows the content. The form lets it cover the margin
+        // instead, so the cards keep their edge.
+        .frame(width: page.size.width)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
       }
     }
   }
