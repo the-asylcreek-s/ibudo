@@ -48,7 +48,7 @@ extension WorkspaceActionHandlers {
       createAvailability: runtimeAvailability(runtime),
       create: createHandler(runtime, creator: creator),
       createAsync: createAsyncHandler(runtime, creator: creator),
-      selectAvailability: workspaceIDAvailability(runtime),
+      selectAvailability: selectAvailability(runtime),
       select: selectHandler(runtime),
       renameAvailability: renameAvailability(runtime),
       rename: rename.sync,
@@ -283,7 +283,7 @@ extension WorkspaceActionHandlers {
     }
   }
 
-  private static func workspaceIDAvailability(
+  private static func selectAvailability(
     _ runtime: WorkspaceActionRuntimeContext
   ) -> ActionAvailabilityEvaluator {
     { request, _ in
@@ -294,7 +294,9 @@ extension WorkspaceActionHandlers {
         guard let workspaceID = payloadWorkspaceID(in: request) else {
           return .unavailable(missingWorkspaceIDUnavailable())
         }
-        switch workspace(workspaceID, request: request, runtime: runtime) {
+        switch workspace(
+          workspaceID, request: request, runtime: runtime, includingOffline: true)
+        {
         case .refused(let reason): return .unavailable(reason)
         case .found: return .available
         }
@@ -304,13 +306,14 @@ extension WorkspaceActionHandlers {
 
   /// Finds the workspace on the machine named by the request's optional `server`.
   private static func workspace(
-    _ workspaceID: WorkspaceID, request: ActionRequest, runtime: IbudoRuntime
+    _ workspaceID: WorkspaceID, request: ActionRequest, runtime: IbudoRuntime,
+    includingOffline: Bool = false
   ) -> WorkspaceLookup {
     let store: WorkspaceStore
     let serverID: String
-    switch payloadString("server", in: request)
-      .map({ runtime.remoteServers.workspaceMachine(named: $0) }) ?? .local
-    {
+    switch payloadString("server", in: request).map({
+      runtime.remoteServers.workspaceMachine(named: $0, includingOffline: includingOffline)
+    }) ?? .local {
     case .local:
       store = runtime.workspaceStore
       serverID = store.workspaceSwitcherModel().local.id

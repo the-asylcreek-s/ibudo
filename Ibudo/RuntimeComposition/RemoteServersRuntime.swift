@@ -657,7 +657,7 @@ final class RemoteServersRuntime {
       entry.graph?.handshake.cursor.identity
       != ServerIdentity(serverID: endpoint.installationID, epoch: endpoint.epoch)
     // An already suspended graph that just became stale still holds its SSH viewers.
-    entry.graph?.refreshManagedSSHViewers()
+    if let graph = entry.graph, graph.sessionWriter.hidesContent { graph.refreshManagedSSHViewers() }
     entry.endpoint = endpoint
     let generation = UUID()
     entry.generation = generation
