@@ -89,6 +89,8 @@ final class LocalServerTerminalSession {
     set { state.route.withLock { $0.surfaceAttached = newValue } }
   }
   private var retired = false
+  /// The surface holds a snapshot's screen, which stays readable after the stream is lost.
+  private(set) var hasScreen = false
   private var terminating: Bool {
     get { state.route.withLock { $0.terminating } }
     set { state.route.withLock { $0.terminating = newValue } }
@@ -350,6 +352,11 @@ final class LocalServerTerminalSession {
     surfaceAttached = false
     requestedGrid = nil
     disconnect()
+    if hasScreen {
+      hasScreen = false
+      // The freed surface took the screen with it, so the offline status is drawn again without one.
+      if forwardedStatus == .offline { onForwardedStatus?(forwardedStatus) }
+    }
     // Like a pane restored without being shown, a detached pane asks the server whether a job is running.
     probeStatus()
   }
@@ -418,7 +425,7 @@ final class LocalServerTerminalSession {
     guard !retired, !terminating, !lost, !snapshotTooLarge,
       surfaceAttached, connection == nil,
       connectionTask == nil, retryTask == nil,
-      let requestedGrid, requestedGrid == acknowledgedGrid,
+      let requestedGrid, acknowledgedGrid == (presentationGrid ?? requestedGrid),
       requestedGrid.columns > 0, requestedGrid.rows > 0
     else { return }
     let token = UUID()
@@ -464,7 +471,8 @@ final class LocalServerTerminalSession {
       guard let (client, supportsAcknowledgements) = try await openTerminalStream(token: token)
       else { return }
       guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached,
-        connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid
+        connection == nil, let requestedGrid,
+        acknowledgedGrid == (presentationGrid ?? requestedGrid)
       else {
         client.stop()
         return
@@ -636,7 +644,8 @@ final class LocalServerTerminalSession {
   }
 
   private func forwardedConnectionEnded() {
-    disconnect()
+    // A follower's surface stays at the owner's grid, so its screen does not reflow while offline.
+    disconnect(keepingGrid: true)
     guard !terminating else { return }
     forwardedStatus = .offline
     retryConnection()
@@ -663,7 +672,7 @@ final class LocalServerTerminalSession {
     connectWhenReady()
   }
 
-  private func disconnect() {
+  private func disconnect(keepingGrid: Bool = false) {
     generation += 1
     startupToken = nil
     connectionTask?.cancel()
@@ -687,10 +696,10 @@ final class LocalServerTerminalSession {
     receivedSnapshot = false
     lastOutputSequence = nil
     finishPaste(.outcomeUnknown)
-    resetSizeOwnership()
+    resetSizeOwnership(keepingGrid: keepingGrid)
   }
 
-  private func resetSizeOwnership() {
+  private func resetSizeOwnership(keepingGrid: Bool = false) {
     finishWaitingForGrid(deliver: false)
     resizeSnapshot = nil
     resizeSnapshotTask?.cancel()
@@ -698,7 +707,7 @@ final class LocalServerTerminalSession {
     gridWaitBypassedFor = nil
     sizeOwner = nil
     proposedSize = nil
-    if presentationGrid != nil {
+    if !keepingGrid, presentationGrid != nil {
       presentationGrid = nil
       onPresentationGridChanged?()
     }
@@ -924,6 +933,7 @@ final class LocalServerTerminalSession {
     // whose bytes are not yet queued as unparsed output.
     lastOutputSequence = event["sequence"] as? UInt64
     if type == "snapshot" {
+      hasScreen = surfaceAttached
       if !receivedSnapshot, !serverConnection.isLocal {
         forwardedDeadline = ContinuousClock.now + forwardedReplyTimeout
       }

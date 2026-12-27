@@ -823,9 +823,7 @@ private struct ForwardedFilePreviewPane: View {
   let request: PaneContentRenderRequest
 
   var body: some View {
-    if graph.sessionWriter.acceptsStructuralActions,
-      graph.files.supports(ForwardedFilesRuntime.previewMethods)
-    {
+    if graph.offers(ForwardedFilesRuntime.previewMethods) {
       FilePreviewRuntimePaneBridge(
         request: request, runtimeStore: graph.files.previews,
         composerProjection: graph.composerProjection(for:),

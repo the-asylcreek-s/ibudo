@@ -146,18 +146,19 @@ final class ForwardedWorkspacePanels {
   }
 
   var unavailableActions: Set<ActionID> {
-    Set(Self.snippetsActions.union(Self.profilesActions).filter { actionRefusal($0) != nil })
+    Set(
+      Self.snippetsActions.union(Self.profilesActions)
+        .filter { graph?.showsContent(for: $0) != true })
+  }
+
+  static func requiredMethods(for id: ActionID) -> Set<String>? {
+    if let selectors = snippetSelectors[id] { return snippetsExchangeMethods.union(selectors) }
+    if let selectors = profileSelectors[id] { return sshExchangeMethods.union(selectors) }
+    return sidebarMethods[id]
   }
 
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
-    let methods: Set<String>
-    if let selectors = Self.snippetSelectors[id] {
-      methods = Self.snippetsExchangeMethods.union(selectors)
-    } else if let selectors = Self.profileSelectors[id] {
-      methods = Self.sshExchangeMethods.union(selectors)
-    } else if let sidebar = Self.sidebarMethods[id] {
-      methods = sidebar
-    } else { return nil }
+    guard let methods = Self.requiredMethods(for: id) else { return nil }
     return supports(methods) ? nil : Self.unavailable
   }
 

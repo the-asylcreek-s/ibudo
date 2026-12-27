@@ -277,6 +277,50 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     try await waitUntil { await fixture.remote.stagedPaths == ["--all", "--all"] }
   }
 
+  func testAnOfflineWindowPresentsKeptGitRowsUntilTheServerRestarts() async throws {
+    let fixture = try await makeLocalGitFixture()
+    _ = try await connectedRemote(fixture)
+
+    try fixture.applyListing(connected: false)
+
+    guard case .unavailable = fixture.runtime.workspaceServices else {
+      return XCTFail("An offline server must offer no services")
+    }
+    XCTAssertEqual(presentedFiles(fixture), ["owner.txt"])
+
+    try fixture.applyListing(epoch: "restarted")
+
+    XCTAssertNil(presentedFiles(fixture))
+  }
+
+  func testARevertConfirmationCapturedBeforeADropIsRefusedAfterTheReturn() async throws {
+    let fixture = try await makeLocalGitFixture()
+    let graph = try await connectedRemote(fixture)
+    let git = try XCTUnwrap(graph.git)
+    // What the Changes list holds while its Revert dialog is open.
+    let shown = try XCTUnwrap(git.store.model(for: "tab-a")?.state.resolvedContext)
+    let asked = try XCTUnwrap(GitSidebarRevertSelection.make(context: shown, path: "owner.txt"))
+
+    try fixture.applyListing(connected: false)
+    let reads = await fixture.remote.gitRequests
+    try await reconnect(fixture)
+    try await waitUntil {
+      let model = git.store.model(for: "tab-a")
+      guard model?.isRetargeting == false, model?.executionBundle != nil else { return false }
+      return await fixture.remote.gitRequests > reads
+    }
+    XCTAssertEqual(ownerFiles(graph), ["owner.txt"])
+
+    XCTAssertNotNil(git.store.sidebarDiffProvider.revert?(asked.context, asked.files))
+  }
+
+  private func presentedFiles(_ fixture: LocalGitFixture) -> [String]? {
+    guard case .resolved(let context) = displayedGitPanelState(runtime: fixture.runtime) else {
+      return nil
+    }
+    return context.snapshot?.workingTree.changedFiles.map(\.path)
+  }
+
   private func connectedRemote(_ fixture: LocalGitFixture) async throws -> ForwardedWorkspaceGraph {
     let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
     await fixture.remote.session?.shareLayout(rows, revision: "remote")

@@ -246,6 +246,11 @@ final class RemoteServersRuntime {
     activeServerID.flatMap(graph(for:))
   }
 
+  /// For display only: the graph whose content the window may show, online or not.
+  var displayedGraph: ForwardedWorkspaceGraph? {
+    activeGraph.flatMap { $0.sessionWriter.hidesContent ? nil : $0 }
+  }
+
   func connectedGraph(for serverID: String) -> ForwardedWorkspaceGraph? {
     guard let row = snapshot?.servers.first(where: { $0.installationID == serverID }),
       let entry = entries[row.id], entry.status == .connected,
@@ -639,6 +644,11 @@ final class RemoteServersRuntime {
     var entry = entries[row.id] ?? Entry()
     entry.loading?.cancel()
     entry.graph?.suspend()
+    entry.graph?.sessionWriter.hidesContent =
+      entry.graph?.handshake.cursor.identity
+      != ServerIdentity(serverID: endpoint.installationID, epoch: endpoint.epoch)
+    // An already suspended graph that just became stale still holds its SSH viewers.
+    entry.graph?.refreshManagedSSHViewers()
     entry.endpoint = endpoint
     let generation = UUID()
     entry.generation = generation
