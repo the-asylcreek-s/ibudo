@@ -14,6 +14,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   private var sidebarController: SettingsSidebarController?
   private var sidebarItem: NSSplitViewItem?
   let titleField = NSTextField(labelWithString: "")
+  /// What the Keybindings page last changed, with its Undo.
+  private let noteField = NSTextField(labelWithString: "")
+  private lazy var undoButton = NSButton(title: "Undo", target: self, action: #selector(undo))
+  private lazy var noteWidth = noteField.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
   private static let minimumHeight: CGFloat = 450
   private static let navigationIdentifier = NSToolbarItem.Identifier("settings.navigation")
   private static let titleIdentifier = NSToolbarItem.Identifier("settings.title")
@@ -59,6 +63,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     titleField.textColor = .labelColor
     titleField.lineBreakMode = .byTruncatingTail
     titleField.setAccessibilityIdentifier("settings.title")
+    noteField.textColor = .secondaryLabelColor
+    noteField.lineBreakMode = .byTruncatingTail
+    noteField.setAccessibilityIdentifier("settings.note")
+    // The note gives way; the title and Undo keep their width.
+    noteField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    noteWidth.isActive = true
+    undoButton.isBordered = false
+    undoButton.setAccessibilityIdentifier("settings.note.undo")
+    model.window = window
     window.delegate = self
     model.changed = { [weak self] in self?.synchronizeNavigation() }
     installContent()
@@ -79,7 +92,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     }
   }
 
+  func windowDidResignKey(_ notification: Notification) {
+    model.keybindingsEditor?.cancel()
+  }
+
   func windowWillClose(_ notification: Notification) {
+    model.keybindingsEditor?.leave()
     configuration.cancelPreview()
     model.drafts.removeAll()
     model.showsAddServer = false
@@ -116,6 +134,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     splitController = split
     sidebarController = sidebar
     window.contentViewController = split
+    // Window and sidebar resizes both arrive here.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(fitNote), name: NSSplitView.didResizeSubviewsNotification,
+      object: split.splitView)
     window.setContentSize(contentSize)
     applySidebarWidth()
     split.splitView.setPosition(IbudoTheme.scaled(230), ofDividerAt: 0)
@@ -150,12 +172,40 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   private func applyTitleFont() {
     titleField.font = IbudoTheme.uiFont(size: 14, weight: .semibold)
     titleField.sizeToFit()
+    noteField.font = IbudoTheme.uiFont(size: 12)
+    undoButton.attributedTitle = NSAttributedString(
+      string: "Undo",
+      attributes: [
+        .font: IbudoTheme.uiFont(size: 12), .foregroundColor: NSColor.labelColor,
+        .underlineStyle: NSUnderlineStyle.single.rawValue,
+      ])
   }
+
+  private func synchronizeNote() {
+    let note = model.keybindingsEditor?.note
+    noteField.stringValue = note?.text ?? ""
+    noteField.toolTip = note?.text
+    noteField.isHidden = note == nil
+    undoButton.isHidden = note?.undo == nil
+    fitNote()
+  }
+
+  /// A toolbar moves what does not fit into an overflow menu, so the note takes only the room left.
+  @objc private func fitNote() {
+    guard let window, let sidebar = splitController?.splitView.arrangedSubviews.first else { return }
+    let buttons: CGFloat = 160  // Back, Forward, Reload Files and the space around them.
+    let taken = sidebar.frame.width + buttons + titleField.frame.width
+      + undoButton.fittingSize.width + 20
+    noteWidth.constant = max(0, window.frame.width - taken)
+  }
+
+  @objc private func undo() { model.keybindingsEditor?.undo() }
 
   private func synchronizeNavigation() {
     window?.title = model.title
     titleField.stringValue = model.title
     titleField.sizeToFit()
+    synchronizeNote()
     sidebarController?.synchronize()
     for item in window?.toolbar?.items ?? [] {
       if let group = item as? NSToolbarItemGroup,
@@ -205,9 +255,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     }
     if identifier == Self.titleIdentifier {
       let item = NSToolbarItem(itemIdentifier: identifier)
-      item.view = titleField
+      let stack = NSStackView(views: [titleField, noteField, undoButton])
+      stack.alignment = .firstBaseline
+      stack.spacing = 10
+      item.view = stack
       item.isBordered = false
       item.isNavigational = false
+      synchronizeNote()
       return item
     }
     let item = NSToolbarItem(itemIdentifier: identifier)
@@ -244,7 +298,8 @@ final class AuxiliaryPanel: NSPanel {
     if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
       event.charactersIgnoringModifiers?.lowercased() == "w"
     {
-      performClose(nil)
+      // A held ⌘W that was just recorded must not go on to close the window.
+      if !event.isARepeat { performClose(nil) }
       return true
     }
     return super.performKeyEquivalent(with: event)

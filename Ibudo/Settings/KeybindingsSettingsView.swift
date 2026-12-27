@@ -59,16 +59,17 @@ struct KeybindingsSettingsView<Settings: View>: View {
   static var settingsAnchor: String { "keybindings.settings" }
   let routing: CommandRoutingRuntime
   let navigation: SettingsNavigationModel
+  let editor: KeybindingsEditor
   @ViewBuilder let settings: Settings
+  @FocusState private var focusedRow: String?
 
   var body: some View {
     let leader = routing.shortcutMap.configuredLeader
-    let results = routing.shortcutState.keymap.map {
-      KeybindingList(
-        keymap: $0, registry: routing.registry, diagnostics: routing.diagnostics,
-        conflicts: routing.conflictDiagnostics
-      ).results(filter: navigation.keybindingFilter, search: navigation.keybindingSearch)
-    }
+    let edits = editor.edits
+    let results = edits?.list.results(
+      filter: navigation.keybindingFilter, search: navigation.keybindingSearch)
+    let resets = edits?.resets() ?? [:]
+    let isBroken = editor.isBroken
     GeometryReader { page in
       ScrollView {
         VStack(spacing: 0) {
@@ -79,17 +80,22 @@ struct KeybindingsSettingsView<Settings: View>: View {
                 SettingsSectionHeader(section.topic.rawValue)
                   .padding(.horizontal, 10).padding(.bottom, 10)
                   .padding(.top, section.id == results.sections.first?.id ? 20 : 29)
-                ForEach(section.rows) { row in
-                  let first = row.id == section.rows.first?.id
-                  let last = row.id == section.rows.last?.id
-                  KeybindingRowView(row: row, leader: leader)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .overlay(alignment: .top) { if !first { Divider().padding(.horizontal, 10) } }
-                    .background(
-                      IbudoTheme.foreground.opacity(0.03),
-                      in: UnevenRoundedRectangle(
-                        topLeadingRadius: first ? 12 : 0, bottomLeadingRadius: last ? 12 : 0,
-                        bottomTrailingRadius: last ? 12 : 0, topTrailingRadius: first ? 12 : 0))
+                let items = items(in: section)
+                ForEach(items) { item in
+                  let first = item.id == items.first?.id
+                  let last = item.id == items.last?.id
+                  KeybindingRowView(
+                    item: item, leader: leader, editor: editor,
+                    reset: item.isDraft ? nil : resets[item.row.id], isBroken: isBroken,
+                    focus: $focusedRow
+                  )
+                  .padding(.horizontal, 10).padding(.vertical, 7)
+                  .overlay(alignment: .top) { if !first { Divider().padding(.horizontal, 10) } }
+                  .background(
+                    IbudoTheme.foreground.opacity(editor.openID == item.id ? 0.07 : 0.03),
+                    in: UnevenRoundedRectangle(
+                      topLeadingRadius: first ? 12 : 0, bottomLeadingRadius: last ? 12 : 0,
+                      bottomTrailingRadius: last ? 12 : 0, topTrailingRadius: first ? 12 : 0))
                 }
               }
               if results.moreWithoutKeybinding > 0 {
@@ -111,6 +117,24 @@ struct KeybindingsSettingsView<Settings: View>: View {
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
       }
     }
+    .onChange(of: routing.shortcutRevision.value) { _, _ in editor.keymapChanged() }
+    .onChange(of: isBroken) { _, isBroken in if isBroken { editor.cancel() } }
+    .onChange(of: editor.focusRequest) { _, id in
+      guard let id, id != KeybindingsEditor.leaderID else { return }
+      focusedRow = id
+      editor.focusRequest = nil
+    }
+  }
+
+  /// A section's rows, with the draft row after the last one of its action.
+  private func items(in section: KeybindingSection) -> [KeybindingItem] {
+    var items = section.rows.map { KeybindingItem(row: $0, isDraft: false) }
+    if let draft = editor.draft,
+      let index = items.lastIndex(where: { $0.row.actionID == draft.actionID })
+    {
+      items.insert(KeybindingItem(row: draft, isDraft: true), at: index + 1)
+    }
+    return items
   }
 
   private func moreButton(_ results: KeybindingResults) -> some View {
@@ -128,49 +152,128 @@ struct KeybindingsSettingsView<Settings: View>: View {
   }
 }
 
-private struct KeybindingRowView: View {
+private struct KeybindingItem: Identifiable {
   let row: KeybindingRow
+  let isDraft: Bool
+  var id: String { isDraft ? "draft|\(row.id)" : row.id }
+}
+
+private struct KeybindingRowView: View {
+  let item: KeybindingItem
   let leader: ConfiguredLeaderShortcut?
+  let editor: KeybindingsEditor
+  let reset: KeybindingReset?
+  let isBroken: Bool
+  let focus: FocusState<String?>.Binding
+
+  private var row: KeybindingRow { item.row }
 
   var body: some View {
+    let open = editor.openID == item.id ? editor.open : nil
     VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
       HStack(spacing: 0) {
         Text(row.title).lineLimit(1).truncationMode(.tail)
-          .foregroundStyle(row.context == nil ? IbudoTheme.secondaryText : IbudoTheme.foreground)
+          .foregroundStyle(
+            row.context == nil && open == nil ? IbudoTheme.secondaryText : IbudoTheme.foreground
+          )
           .help(row.title)
           .frame(minWidth: IbudoTheme.scaled(72), maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+          .onTapGesture {
+            // Only moves an open row here; the keys are what open one.
+            if editor.openID != nil && editor.openID != item.id { editor.record(row.id) }
+          }
+          // A text publishes its label as its value, which leaves the element unnamed.
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(row.accessibilityLabel(leader: leader))
+          .accessibilityIdentifier("keybinding.\(item.id)")
           .padding(.trailing, IbudoTheme.scaled(8))
         // Place and keys share one width: keys wider than their column take the place's spare
         // room instead of pushing the place out of line.
         HStack(spacing: 0) {
-          Text(row.context?.placeName ?? "").lineLimit(1)
-            .font(IbudoTheme.swiftUIFont(size: 12))
-            // Everywhere is the usual place, so the narrower ones stand out.
-            .foregroundStyle(
-              row.context?.placeName == KeymapContext.workspace.placeName
-                ? IbudoTheme.secondaryText : IbudoTheme.foreground
-            )
-            .frame(minWidth: IbudoTheme.scaled(40), alignment: .leading)
-          Spacer(minLength: IbudoTheme.scaled(8))
-          if let display = row.display(leader: leader) {
-            CommandPaletteShortcutKeys(display: display)
+          Group {
+            if let place = open?.place ?? row.context {
+              KeybindingPlaceMenu(place: place, sendsKey: row.actionID == "input.send_key") {
+                editor.setPlace($0, id: item.id)
+              }
+              .disabled(isBroken)
+              .accessibilityLabel("\(row.title) works in \(place.placeName)")
+              .accessibilityIdentifier("keybinding.place.\(item.id)")
+            }
           }
+          .frame(minWidth: IbudoTheme.scaled(40), alignment: .leading)
+          Spacer(minLength: IbudoTheme.scaled(8))
+          keys(open)
         }
         .frame(maxWidth: IbudoTheme.scaled(208))
-        // Reserved for a reset control.
-        Color.clear.frame(width: IbudoTheme.scaled(16), height: 1)
+        resetSlot
       }
       .frame(minHeight: IbudoTheme.scaled(20))
-      if let problem = row.problemText {
+      if let problem = row.problemText, !item.isDraft {
         HStack(alignment: .firstTextBaseline, spacing: IbudoTheme.scaled(4)) {
           SettingsProblemIcon(color: IbudoTheme.warning)
           SettingsHelpText(problem, color: IbudoTheme.warning)
             .fixedSize(horizontal: false, vertical: true)
         }
+        // The title's label already says it.
+        .accessibilityHidden(true)
+      }
+      if let open {
+        KeybindingStrip(editor: editor, open: open, reset: reset)
+          .padding(.top, IbudoTheme.scaled(4))
       }
     }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(row.accessibilityLabel(leader: leader))
-    .accessibilityIdentifier("keybinding.\(row.id)")
+    .accessibilityElement(children: .contain)
+  }
+
+  @ViewBuilder private func keys(_ open: KeybindingsEditor.Open?) -> some View {
+    Group {
+      if let open {
+        Button {
+          if item.isDraft { editor.cancel(restoringFocus: true) } else { editor.record(row.id) }
+        } label: {
+          KeybindingKeysBox(open: open, leader: leader)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stop recording keys for \(row.title)")
+      } else if let display = row.display(leader: leader) {
+        Button {
+          editor.record(row.id)
+        } label: {
+          CommandPaletteShortcutKeys(display: display).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Change keys for \(row.title)")
+      } else {
+        Button {
+          editor.record(row.id)
+        } label: {
+          Text("Add").font(IbudoTheme.swiftUIFont(size: 11))
+        }
+        .controlSize(.small)
+        .accessibilityLabel("Add keys for \(row.title)")
+      }
+    }
+    .focused(focus, equals: item.id)
+    .disabled(isBroken)
+    .accessibilityIdentifier("keybinding.keys.\(item.id)")
+  }
+
+  /// Held empty on rows without the icon, so that keys stay in line.
+  private var resetSlot: some View {
+    Group {
+      if let reset {
+        SettingsResetButton(
+          help: reset.label, label: reset.accessibilityLabel,
+          identifier: "keybinding.reset.\(row.id)"
+        ) {
+          editor.reset(row.id)
+        }
+        .disabled(isBroken)
+      } else {
+        Color.clear.frame(height: 1)
+      }
+    }
+    .frame(width: IbudoTheme.scaled(16))
   }
 }

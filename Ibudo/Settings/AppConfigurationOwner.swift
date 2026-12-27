@@ -82,6 +82,17 @@ final class AppConfigurationOwner {
       ?? "Saved, not applied. Review Config & Diagnostics."
   }
 
+  /// The caller shows the message itself, so it is not shown a second time under Needs attention.
+  func takeSaveFailureMessage() -> String {
+    defer { operationError = nil }
+    return saveFailureMessage
+  }
+
+  /// The file did not load, so the values in use are the last valid ones or the defaults.
+  func isNotLoaded(_ domain: DiagnosticDomain) -> Bool {
+    current.diagnostics.contains { $0.domain == domain && $0.severity != .warning }
+  }
+
   var reloadFailureMessage: String? {
     operationError ?? terminalApplicationError
       ?? current.diagnostics.first(where: { $0.domain == .config || $0.domain == .keymap })?.summary

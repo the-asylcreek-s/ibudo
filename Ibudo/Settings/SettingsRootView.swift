@@ -18,6 +18,10 @@ struct SettingsRootView: View {
       && navigation.category == ConfigurationSettingCategory.keybindings.rawValue ? routing : nil
   }
 
+  private var editor: KeybindingsEditor {
+    navigation.keybindingsEditor(configuration: configuration, routing: routing)
+  }
+
   private var matches: [ConfigurationSetting] {
     ConfigurationSetting.allCases.filter {
       "\($0.label) \($0.help) \($0.rawValue)".localizedCaseInsensitiveContains(navigation.search)
@@ -52,6 +56,10 @@ struct SettingsRootView: View {
       .onChange(of: navigation.revealsThemes) { _, reveals in
         if reveals { proxy.scrollTo(SettingsNavigationModel.themesAnchor, anchor: .top) }
       }
+      // Without an anchor, a row that already shows stays where it is.
+      .onChange(of: editor.openID) { _, id in
+        if let id, listRouting != nil { proxy.scrollTo(id) }
+      }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
@@ -76,7 +84,9 @@ struct SettingsRootView: View {
   @ViewBuilder private func keybindingList(_ routing: CommandRoutingRuntime) -> some View {
     if needsAttention { StaticSettingsForm { attentionSection } }
     KeybindingFilterRow(navigation: navigation)
-    KeybindingsSettingsView(routing: routing, navigation: navigation) { keymapSettings }
+    KeybindingsSettingsView(routing: routing, navigation: navigation, editor: editor) {
+      keymapSettings
+    }
       // A new scroll view starts at the top. Moving the old one there can leave the lazy rows blank
       // once the scroll bar has been dragged.
       .id("\(navigation.keybindingFilter) \(navigation.keybindingSearch)")
@@ -199,8 +209,20 @@ struct SettingsRootView: View {
   }
 
   @ViewBuilder private var keymapSettings: some View {
-    settingsSection(
-      "Leader and hints", settings: [.leader, .leaderTimeout, .paletteNumberHintDelay])
+    Section {
+      KeybindingLeaderRow(editor: editor, configuration: configuration)
+        .id(ConfigurationSetting.leader)
+      ForEach([ConfigurationSetting.leaderTimeout, .paletteNumberHintDelay]) { setting in
+        SettingsFieldView(
+          setting: setting, configuration: configuration,
+          field: navigation.draft(for: setting, configuration: configuration),
+          fontFamilies: navigation.fontFamilies
+        )
+        .id(setting)
+      }
+    } header: {
+      SettingsSectionHeader("Leader and hints")
+    }
     Section {
       SettingsSourceFileRow(configuration: configuration, file: .keymap)
     } header: {
@@ -312,13 +334,13 @@ struct SettingsSourceFileRow: View {
   private var problem: (text: String, color: Color)? {
     if isMissing { return ("Missing. ibùdó uses the defaults.", IbudoTheme.warning) }
     let domain: DiagnosticDomain = file == .config ? .config : .keymap
-    let diagnostics = configuration.current.diagnostics.filter { $0.domain == domain }
-    if diagnostics.contains(where: { $0.severity != .warning }) {
+    if configuration.isNotLoaded(domain) {
       return (
         "Not loaded. ibùdó uses the last valid values, or the defaults.", IbudoTheme.error
       )
     }
-    return diagnostics.isEmpty ? nil : ("Loaded with problems.", IbudoTheme.warning)
+    return configuration.current.diagnostics.contains { $0.domain == domain }
+      ? ("Loaded with problems.", IbudoTheme.warning) : nil
   }
 
   var body: some View {

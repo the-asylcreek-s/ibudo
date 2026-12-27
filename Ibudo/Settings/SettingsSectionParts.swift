@@ -50,11 +50,26 @@ struct SettingsProblemIcon: View {
   }
 }
 
-/// Sits beside the title of a setting the config file changes.
+/// Sits beside something the config files change from its default.
 struct SettingsResetButton: View {
-  let setting: ConfigurationSetting
+  let help: String
+  let label: String
+  let identifier: String
   let action: () -> Void
   @State private var isHovered = false
+
+  init(help: String, label: String, identifier: String, action: @escaping () -> Void) {
+    self.help = help
+    self.label = label
+    self.identifier = identifier
+    self.action = action
+  }
+
+  init(setting: ConfigurationSetting, action: @escaping () -> Void) {
+    self.init(
+      help: "Reset to Default", label: "Reset \(setting.label) to Default",
+      identifier: "\(setting.rawValue).reset", action: action)
+  }
 
   var body: some View {
     Button(action: action) {
@@ -66,9 +81,9 @@ struct SettingsResetButton: View {
     }
     .buttonStyle(.plain)
     .onHover { isHovered = $0 }
-    .help("Reset to Default")
-    .accessibilityLabel("Reset \(setting.label) to Default")
-    .accessibilityIdentifier("\(setting.rawValue).reset")
+    .help(help)
+    .accessibilityLabel(label)
+    .accessibilityIdentifier(identifier)
   }
 }
 
