@@ -147,11 +147,17 @@ public struct KeybindingResults: Equatable, Sendable {
 
 /// The Keybindings page's rows, made from the running keymap.
 public struct KeybindingList: Sendable {
-  private let rows: [KeybindingRow]
+  /// Every row, whatever the page's filter and search show.
+  let rows: [KeybindingRow]
 
+  /// What ⇧ with 1 to 9 types on a US keyboard.
+  public static let usShiftedDigits = ["!", "@", "#", "$", "%", "^", "&", "*", "("]
+
+  /// `shiftedDigits` is what ⇧ with 1 to 9 types on the keyboard in use.
   public init(
     keymap: IbudoKeymap, registry: ActionRegistry,
-    diagnostics: [ShortcutResolutionDiagnostic], conflicts: [ShortcutConflictDiagnostic]
+    diagnostics: [ShortcutResolutionDiagnostic] = [], conflicts: [ShortcutConflictDiagnostic] = [],
+    shiftedDigits: [String] = usShiftedDigits
   ) {
     let live = Self.liveEntries(in: keymap, registry: registry)
     let problems = Self.problems(
@@ -182,7 +188,9 @@ public struct KeybindingList: Sendable {
 
     var numbers: [NumberGroup: [(number: Int, entry: LiveEntry)]] = [:]
     for entry in live {
-      guard let (number, group) = Self.number(of: entry) else { continue }
+      guard let (number, group) = Self.number(of: entry, shiftedDigits: shiftedDigits) else {
+        continue
+      }
       numbers[group, default: []].append((number, entry))
     }
     var grouped: Set<Slot> = []
@@ -246,13 +254,13 @@ public struct KeybindingList: Sendable {
       moreWithoutKeybinding: query.isEmpty ? 0 : matching.count - shown.count)
   }
 
-  private static let numberedTitles: [ActionID: String] = [
+  static let numberedTitles: [ActionID: String] = [
     "workspace_tab.goto": "Go to Tab",
     "pane.focus_in_slot": "Focus Pane in Split",
   ]
 
   /// What the running map keeps: the last entry for each place and trigger, unless it is `null`.
-  private static func liveEntries(in keymap: IbudoKeymap, registry: ActionRegistry) -> [LiveEntry] {
+  static func liveEntries(in keymap: IbudoKeymap, registry: ActionRegistry) -> [LiveEntry] {
     var last: [Slot: Int] = [:]
     for (position, entry) in keymap.bindingEntries.enumerated() {
       last[Slot(context: entry.context, trigger: entry.trigger)] = position
@@ -266,7 +274,7 @@ public struct KeybindingList: Sendable {
     }
   }
 
-  private static func title(of entry: LiveEntry, registry: ActionRegistry) -> String {
+  static func title(of entry: LiveEntry, registry: ActionRegistry) -> String {
     let payload = entry.entry.value.payload
     if let title = numberedTitles[entry.actionID], let index = payload["index"]?.integer {
       return entry.actionID == "workspace_tab.goto" && index == 0
@@ -277,8 +285,8 @@ public struct KeybindingList: Sendable {
   }
 
   /// The number an entry can share a row under: its key is that digit, or with ⇧ the symbol
-  /// a US keyboard types for it.
-  private static func number(of entry: LiveEntry) -> (Int, NumberGroup)? {
+  /// the keyboard types for it.
+  private static func number(of entry: LiveEntry, shiftedDigits: [String]) -> (Int, NumberGroup)? {
     let payload = entry.entry.value.payload
     guard numberedTitles[entry.actionID] != nil, payload.count == 1,
       let number = payload["index"]?.integer, (1...9).contains(number),
@@ -286,7 +294,7 @@ public struct KeybindingList: Sendable {
       let components = Shortcut.components(from: shortcut.normalized),
       components.key == String(number)
         || (components.modifiers.contains(ShortcutModifierName.shift)
-          && components.key == ["!", "@", "#", "$", "%", "^", "&", "*", "("][number - 1])
+          && components.key == shiftedDigits[number - 1])
     else { return nil }
     return (
       number,
@@ -379,7 +387,7 @@ public struct KeybindingList: Sendable {
   }
 }
 
-private struct Slot: Hashable {
+struct Slot: Hashable {
   let context: KeymapContext
   let trigger: KeymapBindingTrigger
 
@@ -392,7 +400,7 @@ private struct Slot: Hashable {
   }
 }
 
-private struct LiveEntry {
+struct LiveEntry {
   let position: Int
   let slot: Slot
   let entry: KeymapBindingEntry
