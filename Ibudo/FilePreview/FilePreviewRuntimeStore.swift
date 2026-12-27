@@ -195,7 +195,7 @@ final class FilePreviewRuntimeStore {
   }
 
   @discardableResult
-  func refresh(paneID: PaneContentID) async -> Bool {
+  func refresh(paneID: PaneContentID, isUserAction: Bool = false) async -> Bool {
     guard let model = models[paneID] else {
       return false
     }
@@ -216,7 +216,7 @@ final class FilePreviewRuntimeStore {
         traceRecovery("matched")
       case .unavailable:
         traceRecovery("unavailable")
-        model.invalidateRemoteContext()
+        model.invalidateRemoteContext(refreshFailed: isUserAction)
         emitContextUpdate(for: model)
         return true
       }

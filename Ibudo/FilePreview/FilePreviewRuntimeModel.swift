@@ -169,9 +169,10 @@ final class FilePreviewRuntimeModel {
     selectedText = selectedText(from: content, selection: selection)
   }
 
-  func invalidateRemoteContext() {
+  func invalidateRemoteContext(refreshFailed: Bool = false) {
     guard context.location.remote != nil else { return }
     if keepLoadedContent() {
+      if refreshFailed { self.refreshFailed = true }
       pendingRequestIDs = []
       return
     }
