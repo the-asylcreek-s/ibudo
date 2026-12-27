@@ -129,7 +129,7 @@ extension GitPanelViewTests {
       try bars(),
       [
         Bar(tone: .idle, label: "Checks: not loaded yet"),
-        Bar(tone: .idle, label: "Review: none yet"),
+        Bar(tone: .idle, label: "Review: no approval yet"),
         Bar(tone: .idle, label: "Merge: not loaded yet"),
       ])
     let checkCases: [(GitHubCheckCounts, Bar)] = [
@@ -164,10 +164,20 @@ extension GitPanelViewTests {
 
     let ready = try bars(try .init(pass: 1), blockers: [])
     XCTAssertEqual(ready.map(\.tone), [.go, .go, .go])
-    XCTAssertEqual(ready.map(\.label), ["Checks: 1 passed", "Review: none yet", "Merge: ready"])
+    XCTAssertEqual(ready.map(\.label), ["Checks: 1 passed", "Review: no approval yet", "Merge: ready"])
+    // Without a rule that asks for reviews, GitHub lets it merge anyway.
+    XCTAssertEqual(
+      try bars(try .init(pass: 1), reviews: [.changesRequested], blockers: []).map(\.tone),
+      [.go, .bad, .go])
     let draft = try bars(try .init(fail: 1), blockers: [.draft, .conflicts], draft: true)
     XCTAssertEqual(draft.map(\.tone), [.draft, .draft, .draft])
     XCTAssertEqual(draft.map(\.label), ["Checks: 1 failed", "Review: draft", "Merge: draft"])
+  }
+
+  func testAFailedCheckCanBeOpenedAfterAFailedGitRefresh() throws {
+    let model = GitPanelModel(
+      state: .refreshFailed(context: context(snapshotBranch: "main"), reason: .refreshFailed))
+    XCTAssertEqual(model.workspaceTabID, "tab-1")
   }
 
   func testFinishedRowsSayHowTheyEndedInsteadOfShowingBars() throws {

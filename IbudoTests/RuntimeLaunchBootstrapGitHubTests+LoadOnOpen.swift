@@ -373,6 +373,33 @@ extension RuntimeLaunchBootstrapGitHubTests {
     try await fixture.waitForRows(of: fork)
   }
 
+  func testAChangedRemoteThatCouldNotBeLookedUpIsFollowedAtTheNextLook() async throws {
+    GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
+    defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repository")
+    for (error, message) in [
+      (GitHubServiceError.unreachable, nil),
+      (.repositoryUnresolved, "GitHub repository could not be resolved."),
+    ] {
+      let fixture = try await makeLoadOnOpenFixture(
+        savedBinding: true, cached: nil, freshList: [], checkProbe: GitHubCheckReadProbe())
+      _ = await fixture.open()
+      try await fixture.waitForDefaultBranch("main")
+      await fixture.resolveProbe.moving(to: fork)
+      await fixture.resolveProbe.failing(error)
+
+      fixture.coordinator.gitConfigChanged(in: fixture.localRepositoryID)
+      await fixture.coordinator.configReads[fixture.localRepositoryID]?.value
+      XCTAssertEqual(try fixture.panel().statusMessage, message)
+
+      await fixture.resolveProbe.failing(nil)
+      fixture.rewindLastLook()
+      _ = await fixture.open()
+      try await fixture.waitForRows(of: fork)
+      XCTAssertNil(try fixture.panel().statusMessage)
+    }
+  }
+
   func testARepositoryLookedUpBeforeAConfigWriteIsNotFollowed() async throws {
     GitHubWorkflowCoordinator.configSettleDelayForTesting = .milliseconds(5)
     defer { GitHubWorkflowCoordinator.configSettleDelayForTesting = nil }

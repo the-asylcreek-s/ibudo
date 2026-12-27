@@ -76,12 +76,14 @@ public enum GitHubParsers {
     try graphQLData(GraphQLRepositoryWire<Value>.self, from: data).repository
   }
 
-  /// Envelope errors fail like malformed output, as they do for the dictionary reads.
+  /// Envelope errors fail like malformed output, as they do for the dictionary reads. A missing
+  /// repository is an answer, which callers see as no `repository`.
   private static func graphQLData<Value: Decodable>(
     _ type: Value.Type, from data: Data
   ) throws -> Value {
     let response = try decode(GraphQLResponseWire<Value>.self, from: data)
-    guard response.errors?.isEmpty ?? true, let value = response.data else {
+    guard response.errors?.allSatisfy(\.isMissingRepository) ?? true, let value = response.data
+    else {
       throw GitHubParseError.malformedOutput
     }
     return value
@@ -469,9 +471,20 @@ public enum GitHubParsers {
 }
 
 private struct GraphQLResponseWire<Value: Decodable>: Decodable {
-  struct Ignored: Decodable { init(from decoder: Decoder) throws {} }
+  struct Failure: Decodable {
+    private enum CodingKeys: CodingKey { case type, path }
+    let isMissingRepository: Bool
+
+    init(from decoder: Decoder) throws {
+      let container = try? decoder.container(keyedBy: CodingKeys.self)
+      isMissingRepository =
+        (try? container?.decode(String.self, forKey: .type)) == "NOT_FOUND"
+        && (try? container?.decode([String].self, forKey: .path)) == ["repository"]
+    }
+  }
+
   let data: Value?
-  let errors: [Ignored]?
+  let errors: [Failure]?
 }
 
 private struct GraphQLRepositoryWire<Repository: Decodable>: Decodable {
