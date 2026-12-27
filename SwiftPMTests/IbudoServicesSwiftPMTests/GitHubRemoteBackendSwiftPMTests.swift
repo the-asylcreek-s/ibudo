@@ -181,6 +181,18 @@ import Testing
     #expect(await transport.methods.isEmpty)
   }
 
+  @Test func anAliasOnAHostOutOfReachIsNotAMissingRepository() async throws {
+    let backend = try makeBackend(BackendTransport(disconnect: true))
+    await #expect(throws: GitHubServiceError.environmentUnavailable) {
+      try await GitHubEnvironmentScope.withRepository(backend.repositoryID, backend: backend) {
+        try await GitHubRepositoryDiscovery(
+          runner: CloudDiscoveryGit(remoteURL: "git@work:owner/repo.git"),
+          environmentResolver: ForbiddenEnvironment()
+        ).resolve(root: backend.repositoryID.root, candidateHost: nil)
+      }
+    }
+  }
+
   private func makeBackend(_ transport: BackendTransport) throws -> GitHubRemoteBackend {
     let profile = try SSHProfileEditableDraft(displayName: "fixture", address: "fixture.invalid")
       .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
@@ -246,8 +258,10 @@ private actor BackendTransport: GitHubRemoteTransporting, GitRemoteTransporting 
     #expect(request.repository == "bound" && request.root == "/project")
     var result = GitHubRemoteResult()
     if request.method == .begin { result.context = "opaque" }
+    if disconnect, request.method != .begin {
+      throw GitRemoteTransportError.interrupted(didStart: false, dispatched: true)
+    }
     if request.method == .http || request.method == .avatar {
-      if disconnect { throw GitRemoteTransportError.interrupted(didStart: false, dispatched: true) }
       result.statusCode = 200
       result.outcome = "responseReceived"
     }

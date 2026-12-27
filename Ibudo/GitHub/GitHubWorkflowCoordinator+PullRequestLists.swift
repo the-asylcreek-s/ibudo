@@ -273,18 +273,10 @@ extension GitHubWorkflowCoordinator {
   /// leaves the rows alone, and says so when the user has to change something.
   private func readRepository(of checkout: GitRepositoryID) async {
     let writes = configWrites[checkout]
-    let held = await repositoryStore.model(for: checkout)?.binding
-    guard
-      let generation = held?.contextGeneration
-        ?? visibleTarget(on: checkout)?.contextGeneration
-        ?? targets.values.first(where: { $0.localRepositoryID == checkout })?.contextGeneration
-    else { return }
+    let last = await repositoryStore.model(for: checkout)?.binding.repositoryID
     let repository: GitHubResolvedRepository
-    let current: GitHubRepositoryBinding
     do {
       repository = try await trackedRead { try await self.resolveRepository(checkout.root) }
-      current = try GitHubRepositoryBinding(
-        localRepositoryID: checkout, repositoryID: repository.id, contextGeneration: generation)
     } catch {
       guard writes == configWrites[checkout] else { return }
       unfollowedCheckouts.insert(checkout)
@@ -295,15 +287,19 @@ extension GitHubWorkflowCoordinator {
       for id in tabTargets(on: checkout) { await reproject(targetID: id) }
       return
     }
-    let model = await repositoryStore.model(for: checkout)
-    let isAnother = current != held
+    // The focus can have moved to another pane of the checkout since.
+    let held = await repositoryStore.model(for: checkout)?.binding
     // A later write brings its own read.
-    guard model?.binding == held, writes == configWrites[checkout] else { return }
-    // A read that started meanwhile brings the same details.
-    if isAnother || model?.metadata.refreshState != .pending {
-      await repositoryStore.bind(current)
-      try? await acceptResolved(repository, binding: current)
-    }
+    guard held?.repositoryID == last, writes == configWrites[checkout],
+      let generation = held?.contextGeneration
+        ?? visibleTarget(on: checkout)?.contextGeneration
+        ?? targets.values.first(where: { $0.localRepositoryID == checkout })?.contextGeneration,
+      let current = try? GitHubRepositoryBinding(
+        localRepositoryID: checkout, repositoryID: repository.id, contextGeneration: generation)
+    else { return }
+    let isAnother = current != held
+    await repositoryStore.bind(current)
+    try? await acceptResolved(repository, binding: current)
     accessFailures.removeValue(forKey: checkout)
     unfollowedCheckouts.remove(checkout)
     let tabs = tabTargets(on: checkout)
