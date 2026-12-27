@@ -279,8 +279,8 @@ struct LocalServerTerminalSessionTests {
     #expect(try await readFrame(fd)?.op == "attach")
     session.receive(
       Data(#"{"type":"snapshot","sizeOwner":false,"cols":60,"rows":20,"data":""}"#.utf8))
-    session.acknowledge(columns: 60, rows: 20)
 
+    // The surface never reports the owner's grid: Ghostty can skip it.
     close(fd)
     try await waitUntil { session.forwardedStatus == .offline }
 

@@ -136,7 +136,7 @@ extension ForwardedWorkspaceGraph {
     if servicesAvailable { return actionRefusal(id) == nil }
     if id == "workspace_tab.toggle_git_sidebar" { return git != nil }
     return offers(
-      ForwardedWorkspacePanels.requiredMethods(for: id)
+      ForwardedWorkspacePanels.sidebarMethods[id]
         ?? (id == ForwardedFilesRuntime.sidebarAction
           ? ForwardedFilesRuntime.treeMethods
           : CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)))

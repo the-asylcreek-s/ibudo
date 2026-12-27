@@ -425,7 +425,7 @@ final class LocalServerTerminalSession {
     guard !retired, !terminating, !lost, !snapshotTooLarge,
       surfaceAttached, connection == nil,
       connectionTask == nil, retryTask == nil,
-      let requestedGrid, acknowledgedGrid == (presentationGrid ?? requestedGrid),
+      let requestedGrid, presentationGrid != nil || requestedGrid == acknowledgedGrid,
       requestedGrid.columns > 0, requestedGrid.rows > 0
     else { return }
     let token = UUID()
@@ -472,7 +472,7 @@ final class LocalServerTerminalSession {
       else { return }
       guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached,
         connection == nil, let requestedGrid,
-        acknowledgedGrid == (presentationGrid ?? requestedGrid)
+        presentationGrid != nil || requestedGrid == acknowledgedGrid
       else {
         client.stop()
         return
