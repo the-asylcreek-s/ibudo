@@ -447,8 +447,7 @@ final class ForwardedWorkspaceGraph {
   var isDisplayed = false {
     didSet {
       observeComposerSelection()
-      // An offline server cannot draw its SSH screens again, so hiding them keeps them.
-      if !suspended { refreshManagedSSHViewers() }
+      refreshManagedSSHViewers()
       panels.setActive(isDisplayed && servicesAvailable)
       tools.reconcile()
       if isDisplayed {
@@ -470,8 +469,7 @@ final class ForwardedWorkspaceGraph {
 
   private func resumeGitAndFiles() {
     if let git {
-      // Offline it would only use up the pause, and the reconnect would read nothing.
-      if !suspended { git.resume() }
+      git.resume()
     } else if servicesAvailable && Self.supportsGit(handshake) {
       git = ForwardedGitRuntime(graph: self, trace: trace)
       git?.scheduleReconcile()

@@ -55,7 +55,7 @@ extension RemoteServersRuntimeTests {
     runtime.apply(try listing(savedID, owner: old, connected: false), identity: viewer.identity)
     XCTAssertTrue(runtime.activeGraph === previous)
     XCTAssertEqual(runtime.workspaceSections.first?.status, .offline)
-    XCTAssertEqual(runtime.workspaceSections.first?.workspaces.map(\.name), ["base"])
+    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
     XCTAssertEqual(
       previous.dispatch(ActionRequest(id: "workspace.create")),
       .unavailable(ForwardedWorkspaceGraph.offlineAction))
@@ -78,7 +78,7 @@ extension RemoteServersRuntimeTests {
     let blocked = WorkspaceSwitcherSection.Status.unavailable(
       reason: "Open ibùdó on Mini to prepare its workspace storage.")
     try await waitUntil { runtime.workspaceSections.first?.status == blocked }
-    XCTAssertEqual(runtime.workspaceSections.first?.workspaces.map(\.name), ["base"])
+    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
     try await runtime.retry(serverID: remoteID)
     try await waitUntil { runtime.workspaceSections.first?.status == .connected }
     XCTAssertTrue(runtime.graph(for: remoteID) === previous)
@@ -291,29 +291,6 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     try fixture.applyListing(epoch: "restarted")
 
     XCTAssertNil(presentedFiles(fixture))
-  }
-
-  func testAnOfflineMacCanBeLeftAndShownAgain() async throws {
-    let fixture = try await makeLocalGitFixture()
-    let graph = try await connectedRemote(fixture)
-    let mini = ServerResourceReference(serverID: graph.serverID, resourceID: "base")
-
-    try fixture.applyListing(connected: false)
-    fixture.servers.activateLocal()
-    XCTAssertNil(fixture.servers.activeGraph)
-    assertSuccess(fixture.servers.dispatchSwitcherAction(.select(mini), confirmation: .none))
-
-    XCTAssertTrue(fixture.servers.activeGraph === graph)
-    XCTAssertEqual(presentedFiles(fixture), ["owner.txt"])
-    await fixture.remote.changeFile(to: "after.txt")
-    try await reconnect(fixture)
-    try await waitUntil { self.ownerFiles(graph) == ["after.txt"] }
-
-    // Another server run made its own workspaces, so the kept ones are not offered.
-    try fixture.applyListing(connected: false)
-    XCTAssertFalse(fixture.servers.workspaceSections.first?.workspaces.isEmpty == true)
-    try fixture.applyListing(epoch: "restarted")
-    XCTAssertTrue(fixture.servers.workspaceSections.first?.workspaces.isEmpty == true)
   }
 
   func testARevertConfirmationCapturedBeforeADropIsRefusedAfterTheReturn() async throws {

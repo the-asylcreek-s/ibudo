@@ -238,26 +238,20 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
           expectedEpoch: owner.identity.epoch)),
       makeServerStatusView: { _, _, _ in NSView() })
     let loaded = try await load(owner)
-    var refusesReconnect = false
-    let servers = RemoteServersRuntime(client: .init(transport: viewer)) { _, _ in
-      if refusesReconnect { throw ServerServiceError.versionMismatch(.viewerLower) }
-      return loaded
-    }
+    let servers = RemoteServersRuntime(client: .init(transport: viewer)) { _, _ in loaded }
     local.remoteServers = servers
     servers.configureWorkspaceLoading(
       viewStateRoot: makeViewStateRoot(), configuration: nil, trace: trace,
       adapter: { _ in adapter },
       streamSource: { SessionEventSource(events: AsyncThrowingStream { _ in }, stop: {}) })
     let savedID = UUID().uuidString
-    func listing(online: Bool, epoch: String? = nil) throws -> RemoteServersSnapshot {
+    func listing(online: Bool) throws -> RemoteServersSnapshot {
       var row: [String: Any] = [
         "id": savedID, "profileID": OwnerPaneService.profileID.uuidString,
         "displayName": "Owner", "installationID": owner.identity.serverID,
         "status": online ? "connected" : "offline",
       ]
-      if online {
-        row["endpoint"] = ["socketPath": socket.path, "epoch": epoch ?? owner.identity.epoch]
-      }
+      if online { row["endpoint"] = ["socketPath": socket.path, "epoch": owner.identity.epoch] }
       return try JSONDecoder().decode(
         RemoteServersSnapshot.self,
         from:
@@ -303,17 +297,6 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertTrue(graph.workspaceStore.workspaces.contains { $0.id == workspaceID })
     let closes = await owner.closed
     XCTAssertEqual(closes, 0)
-
-    // Until a reconnect succeeds, nothing can send the pane's screen again.
-    servers.activateLocal()
-    refusesReconnect = true
-    servers.apply(try listing(online: true), identity: viewerIdentity)
-    try await wait("refused reconnect") {
-      if case .unavailable = servers.workspaceSections.first?.status { true } else { false }
-    }
-    XCTAssertTrue(graph.terminalRuntimeRegistry.hasLiveEntry(pane.id))
-    servers.apply(try listing(online: true, epoch: "restarted"), identity: viewerIdentity)
-    XCTAssertFalse(graph.terminalRuntimeRegistry.hasLiveEntry(pane.id))
   }
 
   func testBrowserPaneUsesTheRemoteLayoutAfterSwitchingToThisMac() async throws {

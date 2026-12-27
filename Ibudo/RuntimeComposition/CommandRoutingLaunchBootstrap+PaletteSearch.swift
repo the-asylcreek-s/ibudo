@@ -387,15 +387,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   func workspaceSwitcherRows() -> [RootSearchRow] {
     guard let runtime = inputs.runtimeReference.runtime else { return [] }
-    return Self.paletteSections(runtime).flatMap { section in
-      let isConnected = section.status == .connected
-      return section.workspaces.map { workspace in
+    return Self.workspaceSwitcherSections(runtime).flatMap { section in
+      section.workspaces.map { workspace in
         let payload: [String: ActionPayload] = [
           "workspace_id": .string(workspace.id.rawValue), "server": .string(section.id),
         ]
         // The default workspace is protected, so it has no Rename or Delete.
         let secondaryActions =
-          workspace.isDefault || !isConnected
+          workspace.isDefault
           ? []
           : [
             RootSearchAction(
@@ -406,8 +405,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           ]
         return RootSearchRow(
           id: "workspace:\(section.id):\(workspace.id.rawValue)",
-          kind: .action, title: "Switch to \(workspace.name)",
-          subtitle: "Workspace on \(section.name)" + (isConnected ? "" : ", offline"),
+          kind: .action, title: "Switch to \(workspace.name)", subtitle: "Workspace on \(section.name)",
           category: "Workspace", typeLabel: "Workspace", actionID: nil,
           primaryAction: RootSearchAction(
             title: "Switch", actionID: "workspace.select", payload: payload, enabled: true),
@@ -416,7 +414,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     }
   }
 
-  private static func paletteSections(_ runtime: IbudoRuntime) -> [WorkspaceSwitcherSection] {
+  private static func workspaceSwitcherSections(_ runtime: IbudoRuntime) -> [WorkspaceSwitcherSection] {
+    runtime.remoteServers.connectedWorkspaceSections(local: runtime.workspaceStore)
+  }
+
+  private static func observedPaletteSections(_ runtime: IbudoRuntime) -> [WorkspaceSwitcherSection] {
     [runtime.workspaceStore.workspaceSwitcherModel().local] + runtime.remoteServers.workspaceSections
   }
 
@@ -425,11 +427,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   ) {
     let tracked = controller.isOpen
       ? runtimeReference.runtime.map {
-        (sections: paletteSections($0), snapshotRevision: $0.remoteServers.snapshotRevision)
+        (sections: observedPaletteSections($0), snapshotRevision: $0.remoteServers.snapshotRevision)
       } : nil
     withObservationTracking {
       if controller.isOpen, let runtime = runtimeReference.runtime {
-        _ = paletteSections(runtime)
+        _ = observedPaletteSections(runtime)
         _ = runtime.remoteServers.snapshotRevision
       }
     } onChange: { [weak controller, weak runtimeReference] in
@@ -437,7 +439,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         guard let controller, let runtimeReference else { return }
         observeWorkspaceSwitcher(controller: controller, runtimeReference: runtimeReference)
         if let tracked, let runtime = runtimeReference.runtime, controller.isOpen,
-          paletteSections(runtime) != tracked.sections
+          observedPaletteSections(runtime) != tracked.sections
             || runtime.remoteServers.snapshotRevision != tracked.snapshotRevision
         {
           controller.refreshResultsIfOpen()

@@ -39,10 +39,7 @@ extension GhosttyTerminalRuntimeAdapter {
       MainActor.assumeIsolated {
         guard let self, let handle, handle.isLive, self.handles[paneContentID] === handle else { return }
         handle.hiddenSurfaceReleaseWorkItem = nil
-        // An offline server cannot send the screen again.
-        let isOnlyCopy =
-          handle.localServerSession.map { $0.forwardedStatus == .offline && $0.hasScreen } ?? false
-        guard !isOnlyCopy, !self.keepsHiddenSurface(paneContentID) else {
+        guard !self.keepsHiddenSurface(paneContentID) else {
           return self.scheduleHiddenSurfaceRelease(handle, for: paneContentID)
         }
         handle.view.releaseSurface()

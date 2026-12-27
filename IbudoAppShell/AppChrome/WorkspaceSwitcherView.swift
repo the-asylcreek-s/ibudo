@@ -280,7 +280,6 @@ private struct WorkspaceSwitcherRow: View {
   let isHighlighted: Bool
   let indexLeadingPadding: CGFloat
   let serverAccessibilityTitle: String
-  let canEdit: Bool
   let select: () -> Void
   let rename: () -> Void
   let delete: () -> Void
@@ -316,7 +315,7 @@ private struct WorkspaceSwitcherRow: View {
       )
       .pointingHandCursor()
 
-      if canEdit {
+      if !item.isDefault {
         Button(action: rename) {
           Image(systemName: "pencil")
             .opacity(actionOpacity)
@@ -385,7 +384,6 @@ private struct WorkspaceSwitcherMenu: View {
             indexLeadingPadding: showsHeader
               ? nameInset - 2 * WorkspaceSwitcherRow.horizontalPadding : 0,
             serverAccessibilityTitle: section.accessibilityTitle,
-            canEdit: !item.isDefault && section.status == .connected,
             select: { activate(entry.action) },
             rename: { rename(item) },
             delete: { delete(item) }

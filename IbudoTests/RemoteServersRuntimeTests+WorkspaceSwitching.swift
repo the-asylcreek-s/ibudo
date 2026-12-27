@@ -328,8 +328,7 @@ extension RemoteServersRuntimeTests {
     try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on Mini" } }
 
     servers.apply(try listing(savedID, owner: transport.identity, connected: false), identity: viewer)
-    try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on Mini, offline" } }
-    XCTAssertFalse(palette.flatRows.contains { $0.subtitle == "Workspace on Mini" })
+    try await waitUntil { !palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on Mini" } }
     XCTAssertTrue(palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on This Mac" })
 
     await transport.enqueueReply(.layout("reconnected", rows))
@@ -352,32 +351,6 @@ extension RemoteServersRuntimeTests {
     _ = graph.workspaceStore.renameWorkspace("project", name: "Renamed")
     graph.refreshProjection()
     try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Renamed" && $0.subtitle == "Workspace on Mini" } }
-  }
-
-  /// The palette dispatches its rows through the app's dispatcher, which asks for availability first.
-  func testAPaletteRowSwitchesToAnOfflineMacsWorkspaceButCannotRenameIt() async throws {
-    let transport = SessionPersistenceTransport(
-      replies: [.layout("mini", ServerSessionSnapshot(rows: try twoWorkspaceRows()))])
-    let (local, mini, _) = try await localControlFixture(remoteTransport: transport)
-    let servers = local.remoteServers
-    let savedID = try XCTUnwrap(servers.snapshot?.servers.first?.id)
-    servers.activateLocal()
-    servers.apply(
-      try listing(savedID, owner: transport.identity, connected: false),
-      identity: ServerIdentity(serverID: "local", epoch: "local-process"))
-    let row: [String: ActionPayload] = [
-      "workspace_id": .string("project"), "server": .string(mini.serverID),
-    ]
-
-    let renamed = local.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace.open_rename_modal", payload: row),
-      context: local.currentActionContext())
-    let selected = local.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace.select", payload: row), context: local.currentActionContext())
-
-    guard case .unavailable = renamed else { return XCTFail("Offline rename returned \(renamed)") }
-    assertSuccess(selected)
-    XCTAssertTrue(servers.activeGraph === mini)
   }
 
   private func machineRow(

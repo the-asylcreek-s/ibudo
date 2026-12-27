@@ -720,7 +720,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       try listing(id, owner: owner, connected: false, reason: "viewer_version_lower"),
       identity: viewer)
     XCTAssertEqual(runtime.workspaceSections.first?.status, blocked)
-    XCTAssertEqual(runtime.workspaceSections.first?.workspaces.map(\.name), ["base"])
+    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
     XCTAssertNil(runtime.connectedGraph(for: owner.serverID))
     XCTAssertEqual(
       active.dispatch(ActionRequest(id: "workspace.create")),

@@ -48,7 +48,7 @@ extension WorkspaceActionHandlers {
       createAvailability: runtimeAvailability(runtime),
       create: createHandler(runtime, creator: creator),
       createAsync: createAsyncHandler(runtime, creator: creator),
-      selectAvailability: selectAvailability(runtime),
+      selectAvailability: workspaceIDAvailability(runtime),
       select: selectHandler(runtime),
       renameAvailability: renameAvailability(runtime),
       rename: rename.sync,
@@ -136,7 +136,7 @@ extension WorkspaceActionHandlers {
         guard let server = payloadString("server", in: request) else {
           return selectLocalWorkspace(workspaceID, runtime: runtime)
         }
-        switch runtime.remoteServers.workspaceMachine(named: server, includingOffline: true) {
+        switch runtime.remoteServers.workspaceMachine(named: server) {
         case .local:
           return RemoteServersRuntime.$actionTarget.withValue(.local) {
             let result = selectLocalWorkspace(workspaceID, runtime: runtime)
@@ -283,7 +283,7 @@ extension WorkspaceActionHandlers {
     }
   }
 
-  private static func selectAvailability(
+  private static func workspaceIDAvailability(
     _ runtime: WorkspaceActionRuntimeContext
   ) -> ActionAvailabilityEvaluator {
     { request, _ in
@@ -294,9 +294,7 @@ extension WorkspaceActionHandlers {
         guard let workspaceID = payloadWorkspaceID(in: request) else {
           return .unavailable(missingWorkspaceIDUnavailable())
         }
-        switch workspace(
-          workspaceID, request: request, runtime: runtime, includingOffline: true)
-        {
+        switch workspace(workspaceID, request: request, runtime: runtime) {
         case .refused(let reason): return .unavailable(reason)
         case .found: return .available
         }
@@ -306,14 +304,13 @@ extension WorkspaceActionHandlers {
 
   /// Finds the workspace on the machine named by the request's optional `server`.
   private static func workspace(
-    _ workspaceID: WorkspaceID, request: ActionRequest, runtime: IbudoRuntime,
-    includingOffline: Bool = false
+    _ workspaceID: WorkspaceID, request: ActionRequest, runtime: IbudoRuntime
   ) -> WorkspaceLookup {
     let store: WorkspaceStore
     let serverID: String
-    switch payloadString("server", in: request).map({
-      runtime.remoteServers.workspaceMachine(named: $0, includingOffline: includingOffline)
-    }) ?? .local {
+    switch payloadString("server", in: request).map(runtime.remoteServers.workspaceMachine(named:))
+      ?? .local
+    {
     case .local:
       store = runtime.workspaceStore
       serverID = store.workspaceSwitcherModel().local.id
