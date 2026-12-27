@@ -11,7 +11,6 @@ struct SettingsRootView: View {
   let remoteServers: RemoteServersRuntime?
   /// Without it the Keybindings page has no list.
   var routing: CommandRoutingRuntime?
-  @State private var scrollPosition = ScrollPosition()
 
   /// Set while the Keybindings page shows its list, which is not part of the grouped form.
   private var listRouting: CommandRoutingRuntime? {
@@ -39,8 +38,6 @@ struct SettingsRootView: View {
       .sheet(isPresented: $navigation.showsAddServer) {
         if let remoteServers { AddRemoteServerSheet(runtime: remoteServers) }
       }
-      .onChange(of: navigation.keybindingFilter) { scrollPosition.scrollTo(edge: .top) }
-      .onChange(of: navigation.keybindingSearch) { scrollPosition.scrollTo(edge: .top) }
       .onChange(of: navigation.revealedSetting) { _, setting in
         guard let setting else { return }
         if setting.category == .keybindings && routing != nil {
@@ -78,7 +75,9 @@ struct SettingsRootView: View {
     if needsAttention { StaticSettingsForm { attentionSection } }
     KeybindingFilterRow(navigation: navigation)
     KeybindingsSettingsView(routing: routing, navigation: navigation) { keymapSettings }
-      .scrollPosition($scrollPosition)
+      // A new scroll view starts at the top. Moving the old one there can leave the lazy rows blank
+      // once the scroll bar has been dragged.
+      .id("\(navigation.keybindingFilter) \(navigation.keybindingSearch)")
   }
 
   private var needsAttention: Bool {

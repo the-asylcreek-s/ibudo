@@ -46,15 +46,15 @@ class SettingsViewTestCase: XCTestCase {
 
   /// The window is tall enough that the form creates every row.
   func settingsPage(
-    _ category: ConfigurationSettingCategory, routing: CommandRoutingRuntime? = nil
+    _ category: ConfigurationSettingCategory, routing: CommandRoutingRuntime? = nil,
+    navigation: SettingsNavigationModel = SettingsNavigationModel(), height: CGFloat = 4000
   ) async throws -> (window: NSWindow, elements: () -> [String: Any]) {
-    let navigation = SettingsNavigationModel()
     navigation.select(category.rawValue)
     let view = NSHostingView(
       rootView: SettingsRootView(
         configuration: owner, navigation: navigation, remoteServers: nil, routing: routing))
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 700, height: 4000), styleMask: [.titled],
+      contentRect: NSRect(x: 0, y: 0, width: 700, height: height), styleMask: [.titled],
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = view
