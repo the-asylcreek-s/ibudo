@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
-import IbudoServices
+@testable import IbudoServices
 import XCTest
 
 @testable import IbudoAppShell
@@ -114,6 +114,33 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
   }
 
+  func testCreateIsOfferedWhenTheRemoteUsesAnSSHAliasForGitHub() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let ssh = directory.appendingPathComponent("ssh")
+    try Data("#!/bin/sh\necho 'hostname github.com'\n".utf8).write(to: ssh)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
+    GitHubEnvironmentScope.defaultEnvironmentResolver = NoOpGitHubTestEnvironment(
+      values: ["PATH": directory.path])
+
+    try await withCreatePresentationFixture(address: "git@github-work:owner/repository.git") {
+      fixture in
+      XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
+      try await waitForGitTest("create sheet to open") {
+        fixture.production.modalCoordinator.windowForTesting != nil
+      }
+      let state = try XCTUnwrap(fixture.state)
+      try await waitForGitTest("create sheet to finish loading") { !state.isLoading }
+      await fixture.gitRunner.resumeRefresh()
+      try await waitForGitTest("create sheet to check the remote") {
+        state.feedback != nil || state.canSubmit
+      }
+      XCTAssertNil(state.feedback)
+      XCTAssertTrue(state.canSubmit)
+      await fixture.abandon()
+    }
+  }
+
   func testCreatePresentationOpensBeforeRemotesAreResolved() async throws {
     try await withCreatePresentationFixture(pausesRemoteListing: true) {
       fixture in
@@ -187,7 +214,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
   private func withCreatePresentationFixture(
     pausesRemoteListing: Bool = false, hasBranches: Bool = true,
-    hasRemoteBranch: Bool = true, unpublishedPushAddress: String? = nil,
+    hasRemoteBranch: Bool = true, address: String = "git@github.com:owner/repository.git",
+    unpublishedPushAddress: String? = nil,
     _ body: @MainActor (CreatePresentationFixture) async throws -> Void
   ) async throws {
     _ = NSApplication.shared
@@ -230,7 +258,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let gitRunner = GitHubPresentationRefreshGitRunner(
       fullRef: prepared.query.localFullRef, objectID: prepared.query.localHeadObjectID,
       pausesRemoteListing: pausesRemoteListing,
-      pushAddress: unpublishedPushAddress ?? "git@github.com:owner/repository.git")
+      address: address, pushAddress: unpublishedPushAddress)
     let production = GitHubProductionWorkflowCoordinator(
       executor: runner, gitRunner: gitRunner,
       operationQueue: runtime.gitOperationQueue,

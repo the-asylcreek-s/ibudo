@@ -5,6 +5,7 @@ import IbudoServices
 actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
   let fullRef: String
   let objectID: GitObjectID
+  private let address: String
   private let pushAddress: String
   private var requests = 0
   // The sheet starts several validations that park on the same command, so each keeps its own
@@ -16,9 +17,10 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
 
   init(
     fullRef: String, objectID: GitObjectID, pausesRemoteListing: Bool = false,
-    pushAddress: String = "git@github.com:owner/repository.git"
+    address: String = "git@github.com:owner/repository.git", pushAddress: String? = nil
   ) {
-    self.pushAddress = pushAddress
+    self.address = address
+    self.pushAddress = pushAddress ?? address
     self.fullRef = fullRef
     self.objectID = objectID
     remoteListingIsPaused = pausesRemoteListing
@@ -72,8 +74,7 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
     case ["remote"]:
       return .succeeded(stdout: Data("team".utf8), stderr: Data())
     case ["remote", "get-url", "--", "team"]:
-      return .succeeded(
-        stdout: Data("git@github.com:owner/repository.git".utf8), stderr: Data())
+      return .succeeded(stdout: Data(address.utf8), stderr: Data())
     case ["remote", "get-url", "--push", "--all", "--", "team"]:
       return .succeeded(stdout: Data(pushAddress.utf8), stderr: Data())
     case ["rev-parse", "--verify", "refs/remotes/team/main^{commit}"]:

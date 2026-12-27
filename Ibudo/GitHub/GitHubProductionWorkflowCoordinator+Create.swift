@@ -322,13 +322,14 @@ extension GitHubProductionWorkflowCoordinator {
     capture: GitHubCreateLocalCapture,
     repositories: [String: GitHubRepositoryID]
   ) -> GitHubCreateLocalRepositoryObserver {
-    GitHubCreateLocalRepositoryObserver(commandRunner: gitRunner) { [weak self, service] name in
+    GitHubCreateLocalRepositoryObserver(commandRunner: gitRunner) { [gitRunner, service] name in
       guard let expected = repositories[name] else { return nil }
       if GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub != nil {
         return try await service.forwardedHead(
           fullRef: capture.headFullRef, remote: name, expected: expected).repositoryID
       }
-      let current = try await self?.remoteRepositoryID(name: name, root: capture.repositoryID.root)
+      let current = try await GitHubCreateRemoteResolver(runner: gitRunner).repository(
+        remote: name, localRepositoryID: capture.repositoryID, service: service)
       return current == expected ? current : nil
     }
   }
@@ -492,16 +493,6 @@ extension GitHubProductionWorkflowCoordinator {
     }
   }
 
-  private func remoteRepositoryID(
-    name: String, root: String
-  ) async throws -> GitHubRepositoryID? {
-    guard
-      let url = await gitOutput(
-        ["remote", "get-url", "--", name], root: root)
-    else { return nil }
-    return try await service.pushDestination(GitHubPublishedHeadResolver.repositoryID(url))
-  }
-
   private static func createHeadTitle(_ fullRef: String?) -> String {
     fullRef.map { String($0.dropFirst("refs/heads/".count)) } ?? "detached"
   }
@@ -597,17 +588,5 @@ extension GitHubProductionWorkflowCoordinator {
     session.validation = nil
     createSessions[formID] = session
     modalCoordinator.invalidateCreateValidation(formID: formID)
-  }
-
-  private func gitOutput(_ arguments: [String], root: String) async -> String? {
-    let result = await gitRunner.run(
-      GitCommandRequest(
-        repoRoot: root, repositoryID: GitHubEnvironmentScope.current?.repositoryID, arguments: arguments, timeout: 5,
-        requestID: GitRequestID(UUID().uuidString)))
-    guard result.didStart, result.exitCode == 0, !result.timedOut,
-      !result.cancelled, !result.stdoutTruncated,
-      let output = String(data: result.stdout, encoding: .utf8)
-    else { return nil }
-    return output.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }

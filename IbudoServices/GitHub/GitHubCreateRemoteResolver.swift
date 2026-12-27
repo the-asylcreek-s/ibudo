@@ -52,6 +52,18 @@ public struct GitHubCreateRemoteResolver: Sendable {
     return repositories
   }
 
+  /// The repository that the remote's address leads to now, or `nil` when the remote is gone.
+  public func repository(
+    remote: String, localRepositoryID: GitRepositoryID, service: GitHubService
+  ) async throws -> GitHubRepositoryID? {
+    guard
+      let url = try? await output(
+        ["remote", "get-url", "--", remote], repositoryID: localRepositoryID)
+    else { return nil }
+    return try await service.pushDestination(
+      GitHubRemoteURLResolver().resolve(url, root: localRepositoryID.root))
+  }
+
   /// Whether a push to the remote reaches the repository. Git can push to another address than it
   /// fetches from, or to several.
   public func pushes(

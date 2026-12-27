@@ -7,7 +7,8 @@ import IbudoServices
 enum GitHubRuntimeTestError: Error { case unexpectedRead }
 
 struct NoOpGitHubTestEnvironment: RepositoryEnvironmentResolving {
-  func resolve(root: String) async throws -> [String: String] { [:] }
+  var values: [String: String] = [:]
+  func resolve(root: String) async throws -> [String: String] { values }
 }
 
 final class GitHubTraceLineProbe: @unchecked Sendable {
