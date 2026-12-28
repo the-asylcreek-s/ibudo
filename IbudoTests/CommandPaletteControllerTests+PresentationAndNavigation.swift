@@ -228,7 +228,7 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-2")
     XCTAssertEqual(controller.query, "new")
-    XCTAssertNil(refusals.last)
+    XCTAssertEqual(refusals.messages, ["Old delete failed."])
   }
 
   func testSuspendedAsyncConfirmationCannotOverwriteLaterDispatch() async {
@@ -272,7 +272,7 @@ extension CommandPaletteControllerTests {
 
     XCTAssertFalse(controller.isOpen)
     XCTAssertEqual(recordedActionIDs, ["git.delete_branch"])
-    XCTAssertNil(refusals.last)
+    XCTAssertEqual(refusals.messages, ["Old delete failed."])
   }
 
   func testOpenCapturesContextAndResetsQuery() {

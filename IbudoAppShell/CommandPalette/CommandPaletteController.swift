@@ -563,13 +563,14 @@ public final class CommandPaletteController {
           )
           return
         }
+        // Started now, so the next action must not cancel it.
+        pendingDispatchTask = nil
         if let result = try await dispatchAfterPreflight(request, context, .none) {
-          try Task.checkCancellation()
           guard
             dispatchSessionIsCurrent(
               dispatchSessionGeneration,
               canceling: preservedFocusRestorationHandle)
-          else { return }
+          else { return reportLateFailure(result, of: request) }
           handleDispatchResult(
             result,
             request: request,
@@ -726,7 +727,7 @@ public final class CommandPaletteController {
 
   /// Send Composer reports its own failures, except that the last send is still going or that the
   /// remote workspace refused before the composer was asked.
-  private func reportRefusal(of request: ActionRequest, _ message: String, _ code: String) {
+  func reportRefusal(of request: ActionRequest, _ message: String, _ code: String) {
     guard request.id != "composer.send" || code == ComposerSendDiagnosticCode.sendPending.rawValue
       || ActionUnavailable(reason: message, diagnosticCode: code).isRemoteWorkspaceRefusal
     else { return }
