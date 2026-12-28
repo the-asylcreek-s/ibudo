@@ -118,19 +118,20 @@ struct KeybindingsSettingsView<Settings: View>: View {
                   SettingsHelpText("You press one key and the terminal gets another.")
                     .padding(.horizontal, 10).padding(.bottom, 10)
                 }
-                let items = items(in: section)
-                ForEach(items) { item in
-                  let isOpen = editor.openID == item.id
-                  let itsNote = isOpen || note?.rowID != item.id ? nil : note
-                  KeybindingRowView(
-                    item: item, leader: leader, editor: editor,
-                    reset: item.isDraft ? nil : resets[item.row.id], note: itsNote,
-                    isBroken: isBroken, focus: $focusedRow
+                ForEach(section.actions) { action in
+                  let lines = lines(of: action)
+                  let itsNote = note.flatMap { note in
+                    lines.contains { $0.id == note.rowID } && note.rowID != editor.openID
+                      ? note : nil
+                  }
+                  KeybindingActionView(
+                    action: action, lines: lines, leader: leader, editor: editor, resets: resets,
+                    note: itsNote, isBroken: isBroken, focus: $focusedRow
                   )
                   .keybindingCardRow(
-                    first: item.id == items.first?.id,
-                    last: !sendsKeys && item.id == items.last?.id,
-                    isOpen: isOpen, isChanged: itsNote != nil)
+                    first: action.id == section.actions.first?.id,
+                    last: !sendsKeys && action.id == section.actions.last?.id,
+                    isOpen: lines.contains { $0.id == editor.openID }, isChanged: itsNote != nil)
                 }
                 if sendsKeys {
                   let id = KeybindingsEditor.newSendID
@@ -141,7 +142,8 @@ struct KeybindingsSettingsView<Settings: View>: View {
                     focus: $focusedRow
                   )
                   .keybindingCardRow(
-                    first: items.isEmpty, last: true, isOpen: isOpen, isChanged: itsNote != nil
+                    first: section.actions.isEmpty, last: true, isOpen: isOpen,
+                    isChanged: itsNote != nil
                   )
                   .id(id)
                 }
@@ -175,37 +177,89 @@ struct KeybindingsSettingsView<Settings: View>: View {
     }
   }
 
-  /// A section's rows, with the draft under the row it was added from.
-  private func items(in section: KeybindingSection) -> [KeybindingItem] {
-    var items = section.rows.map { KeybindingItem(row: $0, isDraft: false) }
-    if let draft = editor.draft,
-      let index = items.firstIndex(where: { $0.row.id == draft.id })
-    {
-      items.insert(KeybindingItem(row: draft, isDraft: true), at: index + 1)
+  /// An action's keybindings, with the one being added last.
+  private func lines(of action: KeybindingAction) -> [KeybindingLine] {
+    let lines = action.rows.map { KeybindingLine(row: $0) }
+    guard let draft = editor.draft, action.rows.contains(where: { $0.id == draft.id }) else {
+      return lines
     }
-    return items
+    return lines + [KeybindingLine(row: draft, isDraft: true)]
   }
 }
 
-private struct KeybindingItem: Identifiable {
+private struct KeybindingLine: Identifiable {
   let row: KeybindingRow
-  let isDraft: Bool
+  var isDraft = false
   var id: String { isDraft ? "draft|\(row.id)" : row.id }
 }
 
-private struct KeybindingRowView: View {
-  let item: KeybindingItem
+/// An action, named on the first of its keybindings' lines.
+private struct KeybindingActionView: View {
+  let action: KeybindingAction
+  let lines: [KeybindingLine]
   let leader: ConfiguredLeaderShortcut?
   let editor: KeybindingsEditor
-  let reset: KeybindingReset?
+  let resets: [KeybindingRow.ID: KeybindingReset]
   let note: KeybindingsEditor.Note?
   let isBroken: Bool
   let focus: FocusState<String?>.Binding
 
-  private var row: KeybindingRow { item.row }
+  var body: some View {
+    VStack(alignment: .leading, spacing: IbudoTheme.scaled(6)) {
+      ForEach(lines) { line in
+        KeybindingLineView(
+          line: line, leader: leader, editor: editor,
+          note: note?.rowID == line.id ? note : nil, isBroken: isBroken, focus: focus,
+          isNamed: line.id == action.id,
+          titleClicked: {
+            // Only moves an open row here; the keys are what open one.
+            guard let openID = editor.openID, !lines.contains(where: { $0.id == openID }) else {
+              return
+            }
+            editor.record(line.row.id)
+          }
+        ) {
+          controls
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var controls: some View {
+    if let row = action.rows.first(where: { resets[$0.id] != nil }), let reset = resets[row.id] {
+      SettingsResetButton(
+        help: reset.label, label: reset.accessibilityLabel,
+        identifier: "keybinding.reset.\(row.id)"
+      ) {
+        editor.reset(row.id)
+      }
+      .disabled(isBroken)
+    }
+    if action.takesAnother {
+      KeybindingAddButton(action: action, leader: leader) { editor.addAnother(action.id, in: $0) }
+        .disabled(isBroken)
+    }
+  }
+}
+
+/// One keybinding of an action, or an action without one.
+private struct KeybindingLineView<Controls: View>: View {
+  let line: KeybindingLine
+  let leader: ConfiguredLeaderShortcut?
+  let editor: KeybindingsEditor
+  let note: KeybindingsEditor.Note?
+  let isBroken: Bool
+  let focus: FocusState<String?>.Binding
+  /// Whether the action's name and controls go on this line.
+  let isNamed: Bool
+  let titleClicked: () -> Void
+  @ViewBuilder let controls: Controls
+
+  private var row: KeybindingRow { line.row }
+  private var name: String { row.sentKey == nil ? row.title : "Send" }
 
   var body: some View {
-    let open = editor.openID == item.id ? editor.open : nil
+    let open = editor.openID == line.id ? editor.open : nil
     VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
       HStack(spacing: 0) {
         title(open)
@@ -215,19 +269,16 @@ private struct KeybindingRowView: View {
             alignment: .leading
           )
           .contentShape(Rectangle())
-          .onTapGesture {
-            // Only moves an open row here; the keys are what open one.
-            if editor.openID != nil && editor.openID != item.id { editor.record(row.id) }
-          }
+          .onTapGesture(perform: titleClicked)
           .padding(.trailing, IbudoTheme.scaled(8))
         if let place = open?.place ?? row.context {
           KeybindingColumns {
             KeybindingPlaceMenu(place: place, places: row.places(with: place)) {
-              editor.setPlace($0, id: item.id)
+              editor.setPlace($0, id: line.id)
             }
             .disabled(isBroken)
             .accessibilityLabel("\(row.spokenTitle) works in \(place.placeName)")
-            .accessibilityIdentifier("keybinding.place.\(item.id)")
+            .accessibilityIdentifier("keybinding.place.\(line.id)")
           } keys: {
             keys(open.flatMap { $0.editsSentKey ? nil : $0 })
           }
@@ -237,7 +288,7 @@ private struct KeybindingRowView: View {
         }
       }
       .frame(minHeight: IbudoTheme.scaled(20))
-      if let problem = row.problemText, !item.isDraft {
+      if let problem = row.problemText, !line.isDraft {
         HStack(alignment: .firstTextBaseline, spacing: IbudoTheme.scaled(4)) {
           SettingsProblemIcon(color: IbudoTheme.warning)
           SettingsHelpText(problem, color: IbudoTheme.warning)
@@ -256,29 +307,25 @@ private struct KeybindingRowView: View {
     .accessibilityElement(children: .contain)
   }
 
-  /// The action's name, or "Send" and the key that is sent, then the reset icon.
+  /// The action's name, or "Send" and the key that is sent, then the action's controls.
   private func title(_ open: KeybindingsEditor.Open?) -> some View {
     HStack(spacing: IbudoTheme.scaled(row.sentKey == nil ? 4 : 8)) {
-      Text(row.sentKey == nil ? row.title : "Send").lineLimit(2).truncationMode(.tail)
+      Text(isNamed ? name : " ").lineLimit(2).truncationMode(.tail)
         .fixedSize(horizontal: row.sentKey != nil, vertical: false)
         .foregroundStyle(
           row.context == nil && open == nil ? IbudoTheme.secondaryText : IbudoTheme.foreground
         )
         .help(row.title)
-        .accessibilityLabel(row.accessibilityLabel(leader: leader))
-        .accessibilityIdentifier("keybinding.\(item.id)")
+        // VoiceOver hears the name on every line.
+        .accessibilityLabel(
+          line.isDraft
+            ? "Another keybinding for \(row.title)" : row.accessibilityLabel(leader: leader)
+        )
+        .accessibilityIdentifier("keybinding.\(line.id)")
       if let sent = row.sentKey {
         sentButton(sent, open.flatMap { $0.editsSentKey ? $0 : nil })
       }
-      if let reset {
-        SettingsResetButton(
-          help: reset.label, label: reset.accessibilityLabel,
-          identifier: "keybinding.reset.\(row.id)"
-        ) {
-          editor.reset(row.id)
-        }
-        .disabled(isBroken)
-      }
+      if isNamed { HStack(spacing: 0) { controls } }
     }
   }
 
@@ -301,14 +348,14 @@ private struct KeybindingRowView: View {
       recording == nil
         ? "Change the key it sends, now \(display.spokenText)" : "Stop recording the key to send"
     )
-    .accessibilityIdentifier("keybinding.sent.\(item.id)")
+    .accessibilityIdentifier("keybinding.sent.\(line.id)")
   }
 
   @ViewBuilder private func keys(_ open: KeybindingsEditor.Open?) -> some View {
     Group {
       if let open {
         Button {
-          if item.isDraft { editor.cancel(restoringFocus: true) } else { editor.record(row.id) }
+          if line.isDraft { editor.cancel(restoringFocus: true) } else { editor.record(row.id) }
         } label: {
           KeybindingKeysBox(open: open, leader: leader)
         }
@@ -327,11 +374,10 @@ private struct KeybindingRowView: View {
           .accessibilityLabel("Add keys for \(row.title)")
       }
     }
-    .focused(focus, equals: item.id)
+    .focused(focus, equals: line.id)
     .disabled(isBroken)
-    .accessibilityIdentifier("keybinding.keys.\(item.id)")
+    .accessibilityIdentifier("keybinding.keys.\(line.id)")
   }
-
 }
 
 /// A row's place and keys.

@@ -25,7 +25,7 @@ final class KeybindingsEditor {
     // That view is not told again, so announce the change once more.
     didSet { withMutation(keyPath: \.openID) {} }
   }
-  /// The row a draft row is being added beside.
+  /// A row of the action that gets another keybinding.
   private(set) var draft: KeybindingRow?
   private(set) var note: Note? {
     // The list and the leader key's row read this, with the same trouble as `openID`.
@@ -105,9 +105,10 @@ final class KeybindingsEditor {
     show(Open(target: .newSend, place: .terminalPane, step: .recordSent))
   }
 
-  func addAnother() {
-    guard !isSaving, !isBroken, case .row(let row)? = open?.target else { return }
-    show(recording(.draft(row), place: row.context ?? row.defaultPlace))
+  /// Another keybinding for what the row runs.
+  func addAnother(_ rowID: String, in place: KeymapContext) {
+    guard !isSaving, !isBroken, let row = edits?.row(rowID) else { return }
+    show(recording(.draft(row), place: place))
   }
 
   func recordLeader() {
@@ -204,7 +205,7 @@ final class KeybindingsEditor {
     guard let open else { return }
     self.open = nil
     guard restoringFocus else { return }
-    // Add Another's row is gone once it closes.
+    // The line for another keybinding is gone once it closes.
     if case .draft(let row) = open.target {
       restoreFocus(to: row.id)
     } else {

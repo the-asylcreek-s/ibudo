@@ -92,7 +92,7 @@ Open **Settings → Keybindings**. The page lists every action with its keys and
 - **Find an action:** search by action, place or keys, such as `split`, `browser` or `cmd shift d`. The filter icon in the search bar narrows the list to actions **With a keybinding** or those **Changed by you**.
 - **Change the keys:** click them, then press the new ones. For a leader keybinding, press the leader key first, then one or two more keys (`↩` finishes after one). `Esc` cancels.
 - **Change where they work:** click the place. The menu offers only places where the action can work. **Everywhere** covers the whole window, **Panes** covers every kind of pane, and **Terminals** includes SSH terminals.
-- **Add a keybinding:** click **Add keys**. For a second one, click the keys, then **Add Another**.
+- **Add a keybinding:** click **Add keys**. For a second one, click **+** beside the action's name and choose where the new keys work.
 - **Remove a keybinding:** click the keys, then **Remove**.
 - **Go back to the default:** click ↶ beside the action's name. It shows only on actions you changed.
 - **Undo:** a note on the changed row says what changed and offers **Undo** for a few seconds. `⌘Z` still undoes the last change after that, until you leave the page.

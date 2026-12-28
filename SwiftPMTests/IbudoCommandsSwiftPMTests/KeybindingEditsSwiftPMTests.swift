@@ -288,7 +288,7 @@ struct KeybindingEditsSwiftPMTests {
     let holders = [entry("cmd-p", "workspace_tab.create"), leader(["f", "f"], "pane.close")]
     let edits = try edits(holders, defaults: standard)
     let files = try #require(
-      edits.sections(filter: .all, search: "").flatMap(\.rows)
+      edits.sections(filter: .all, search: "").flatMap(\.actions).flatMap(\.rows)
         .first { $0.actionID == "palette.scope.files" })
 
     let proposal = try #require(edits.reset(files))
@@ -436,12 +436,12 @@ struct KeybindingEditsSwiftPMTests {
   }
 
   private func bound(_ edits: KeybindingEdits) -> [KeybindingRow] {
-    edits.sections(filter: .withKeybinding, search: "").flatMap(\.rows)
+    edits.sections(filter: .withKeybinding, search: "").flatMap(\.actions).flatMap(\.rows)
   }
 
   private func row(_ edits: KeybindingEdits, _ title: String) throws -> KeybindingRow {
     try #require(
-      edits.sections(filter: .all, search: "").flatMap(\.rows)
+      edits.sections(filter: .all, search: "").flatMap(\.actions).flatMap(\.rows)
         .first { $0.title == title }, "\(title)")
   }
 

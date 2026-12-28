@@ -125,7 +125,7 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
 
     for another in [false, true] {
       editor.record(changed)
-      if another { editor.addAnother() }
+      if another { editor.addAnother(changed, in: .pane) }
       try await waitUntil { self.editor.note == nil }
       try await waitUntil { self.element("keybinding.\(another ? "draft|" : "")\(changed)") != nil }
       editor.cancel()
@@ -184,8 +184,7 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   func testAddAnotherRemoveResetAndPlace() async throws {
     try await open(search: "split down")
 
-    try await press("keybinding.keys.\(Self.splitDown)")
-    try await press("keybinding.strip.addAnother")
+    editor.addAnother(Self.splitDown, in: .pane)
     send("e", 14, .command)
     try await waitUntil { self.action("cmd-e", in: .pane) == "pane.split_down" }
     XCTAssertEqual(action("cmd-shift-d", in: .pane), "pane.split_down")
@@ -212,23 +211,30 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     XCTAssertEqual(action("cmd-r", in: .pane), "browser.reload")
   }
 
-  func testAddAnotherOpensUnderItsOwnRow() async throws {
-    try await open(search: "go to tab")
-    let row = "workspace_tab.goto|Workspace|cmd-1"
-    try await press("keybinding.keys.\(row)")
-    try await press("keybinding.strip.addAnother")
-    try await waitUntil { self.element("keybinding.draft|\(row)") != nil }
+  func testAnotherKeybindingIsAddedUnderTheOnesThereAre() async throws {
+    try await open(
+      search: "back",
+      keymap: """
+        [{"context": "BrowserPane",
+          "bindings": {"cmd-e": "browser.back", "cmd-j": "browser.back"}}]
+        """)
+    let first = try XCTUnwrap(
+      editor.edits?.sections(filter: .withKeybinding, search: "back")
+        .flatMap(\.actions).first { $0.rows[0].actionID == "browser.back" })
+    // A browser action works in one place, so it asks for the keys at once.
+    try await press("keybinding.add.\(first.id)")
+    try await waitUntil { self.element("keybinding.draft|\(first.id)") != nil }
 
+    let names = first.rows.map { "keybinding.\($0.id)" } + ["keybinding.draft|\(first.id)"]
+    XCTAssertGreaterThan(names.count, 2)
     let found = accessibilityTree(try XCTUnwrap(window.contentView))
-      .compactMap { $0.accessibilityIdentifier?() }.filter { $0.hasPrefix("keybinding.") }
-    let rows = found.filter { $0.contains("workspace_tab.goto") && !$0.contains(".keys.") }
-      .filter { !$0.contains(".place.") }
-    XCTAssertEqual(
-      rows.prefix(3),
-      [
-        "keybinding.\(row)", "keybinding.draft|\(row)",
-        "keybinding.workspace_tab.goto|Workspace|cmd-2",
-      ])
+      .compactMap { $0.accessibilityIdentifier?() }.filter(names.contains)
+    XCTAssertEqual(found, names)
+
+    send("u", 32, .command)
+    try await waitUntil { self.note == "Now ⌘u in Browser." }
+    XCTAssertEqual(action("cmd-u", in: .browserPane), "browser.back")
+    XCTAssertEqual(action("cmd-e", in: .browserPane), "browser.back")
   }
 
   func testUndoAfterSearchingUndoesTheChangeAndNotTheSearch() async throws {
@@ -285,7 +291,7 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   func testAnActionWithoutAKeybindingIsAdded() async throws {
     try await open(search: "new workspace")
     let found = editor.edits?.sections(filter: .all, search: "new workspace")
-    let row = try XCTUnwrap(found?.first?.rows.first)
+    let row = try XCTUnwrap(found?.first?.actions.first?.rows.first)
     XCTAssertNil(row.entry)
 
     try await press("keybinding.keys.\(row.id)")

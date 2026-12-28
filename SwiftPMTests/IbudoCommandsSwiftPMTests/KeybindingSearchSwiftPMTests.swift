@@ -43,7 +43,8 @@ struct KeybindingSearchSwiftPMTests {
   func aSearchFindsWordsAndKeys(search: String, found: [String]) throws {
     let edits = try edits(
       [Self.reload, Self.page, Self.split, Self.next, Self.left, Self.files, Self.send])
-    let rows = edits.sections(filter: .withKeybinding, search: search).flatMap(\.rows)
+    let rows = edits.sections(filter: .withKeybinding, search: search).flatMap(\.actions).flatMap(
+      \.rows)
 
     #expect(rows.map(\.actionID.rawValue).sorted() == found)
   }
@@ -55,7 +56,7 @@ struct KeybindingSearchSwiftPMTests {
       [Self.reload, extra, Self.entry("cmd-j", "pane.split_down", in: .pane)],
       defaults: [Self.reload, Self.split, Self.next])
     func actions(_ filter: KeybindingFilter) -> [ActionID] {
-      edits.sections(filter: filter, search: "").flatMap(\.rows).map(\.actionID)
+      edits.sections(filter: filter, search: "").flatMap(\.actions).flatMap(\.rows).map(\.actionID)
     }
 
     #expect(actions(.all).count > 100)
@@ -65,12 +66,54 @@ struct KeybindingSearchSwiftPMTests {
   }
 
   @Test
+  func anActionShowsWithAllItsKeybindings() throws {
+    let standard = [Self.entry("cmd-e", "pane.split_down", in: .pane), Self.reload]
+    let own = Self.entry("cmd-j", "pane.split_down", in: .browserPane)
+    let edits = try edits([standard[0], Self.reload, own], defaults: standard)
+
+    for (filter, search) in [
+      (KeybindingFilter.all, "cmd j"), (.all, "browser"), (.changed, ""),
+    ] {
+      let found = edits.sections(filter: filter, search: search).filter { $0.topic == .panes }
+      let action = try #require(found.first?.actions.first)
+      #expect(found.first?.actions.count == 1)
+      #expect(action.rows.map(\.entry) == [standard[0], own], "\(filter) \(search)")
+      #expect(action.keysText(in: .browserPane, leader: nil) == "⌘j")
+      #expect(action.keysText(in: .terminalPane, leader: nil) == nil)
+    }
+  }
+
+  @Test
+  func whatDiffersShowsApart() throws {
+    func with(_ shortcut: String, _ actionID: ActionID, _ payload: [String: ActionPayload])
+      -> KeymapBindingEntry
+    {
+      .regular(
+        KeymapBinding(
+          context: .workspace, shortcut: Shortcut(shortcut),
+          value: .action(actionID, payload: payload)))
+    }
+    let edits = try edits([
+      with("cmd-1", "workspace_tab.goto", ["index": .number(1)]),
+      with("cmd-2", "workspace_tab.goto", ["index": .number(2)]),
+      with("option-1", "workspace_tab.goto", ["index": .number(1)]),
+      with("cmd-j", "input.send_key", ["key": .string("ctrl-u")]),
+      with("cmd-k", "input.send_key", ["key": .string("ctrl-u")]),
+    ])
+    let actions = edits.sections(filter: .withKeybinding, search: "").flatMap(\.actions)
+
+    #expect(actions.map(\.rows.count) == [2, 1, 1, 1])
+    // A sent key is another row under Send keys, not another keybinding here.
+    #expect(actions.map(\.takesAnother) == [true, true, false, false])
+  }
+
+  @Test
   func sendKeysHasASectionWithNothingInIt() throws {
     let edits = try edits([])
     for search in ["", "send", "keys"] {
       let found = edits.sections(filter: .withKeybinding, search: search)
       #expect(found.map(\.topic) == [.sendKeys], "\(search)")
-      #expect(found.first?.rows == [], "\(search)")
+      #expect(found.first?.actions == [], "\(search)")
     }
     #expect(edits.sections(filter: .withKeybinding, search: "reload") == [])
     #expect(edits.sections(filter: .changed, search: "") == [])
@@ -82,7 +125,7 @@ struct KeybindingSearchSwiftPMTests {
     let sections = edits.sections(
       filter: .withKeybinding, search: "reload", keeping: ["workspace_tab.create"])
 
-    #expect(sections.flatMap(\.rows).map(\.title) == ["New Tab", "Reload"])
+    #expect(sections.flatMap(\.actions).flatMap(\.rows).map(\.title) == ["New Tab", "Reload"])
 
     let added = edits.sections(
       filter: .changed, search: "cmd l", keeping: [KeybindingEdits.addSendKeyRowID])

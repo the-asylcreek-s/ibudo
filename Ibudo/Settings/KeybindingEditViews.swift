@@ -76,7 +76,51 @@ struct KeybindingPlaceMenu: View {
   }
 }
 
-/// What a change did, on the row it changed, with its Undo.
+/// Adds a keybinding beside the ones an action has. It asks for the place first when there are several.
+struct KeybindingAddButton: View {
+  let action: KeybindingAction
+  let leader: ConfiguredLeaderShortcut?
+  let add: (KeymapContext) -> Void
+  @State private var isHovered = false
+
+  var body: some View {
+    Group {
+      if action.places.count == 1 {
+        Button {
+          add(action.places[0])
+        } label: {
+          icon
+        }
+        .buttonStyle(.plain)
+      } else {
+        IbudoMenuButton(items: {
+          [.label("Add keys that work in")]
+            + action.places.map { place in
+              .action(
+                title: place.placeName, trailingDetail: action.keysText(in: place, leader: leader)
+              ) { add(place) }
+            }
+        }) {
+          icon
+        }
+      }
+    }
+    .onHover { isHovered = $0 }
+    .help("Add another keybinding")
+    .accessibilityLabel("Add another keybinding for \(action.rows[0].title)")
+    .accessibilityIdentifier("keybinding.add.\(action.id)")
+  }
+
+  private var icon: some View {
+    Image(systemName: "plus")
+      .font(IbudoTheme.iconFont(size: 10, weight: .medium))
+      .foregroundStyle(isHovered ? IbudoTheme.foreground : IbudoTheme.tertiaryText)
+      .frame(width: IbudoTheme.scaled(16), height: IbudoTheme.scaled(16))
+      .contentShape(Rectangle())
+  }
+}
+
+/// What a change did, under the keybinding it changed, with its Undo.
 struct KeybindingNoteLine: View {
   let note: KeybindingsEditor.Note
   let undo: () -> Void
@@ -119,9 +163,6 @@ struct KeybindingStrip: View {
           message
           HStack(spacing: IbudoTheme.scaled(8)) {
             button("Remove", identifier: "remove") { editor.remove() }
-            if row.actionID != "input.send_key" {
-              button("Add Another", identifier: "addAnother") { editor.addAnother() }
-            }
             Spacer(minLength: IbudoTheme.scaled(8))
             cancelButton
           }

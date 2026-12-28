@@ -17,21 +17,65 @@ public enum KeybindingFilter: CaseIterable, Sendable {
 
 public struct KeybindingSection: Identifiable, Equatable, Sendable {
   public let topic: KeybindingTopic
-  public let rows: [KeybindingRow]
+  public let actions: [KeybindingAction]
   public var id: KeybindingTopic { topic }
+}
+
+/// What one or more keybindings run, with all of them. Never without a row.
+public struct KeybindingAction: Identifiable, Equatable, Sendable {
+  public fileprivate(set) var rows: [KeybindingRow]
+  public var id: KeybindingRow.ID { rows[0].id }
+
+  /// Where another keybinding can work.
+  public var places: [KeymapContext] { KeymapContext.places(for: rows[0].actionID) }
+
+  /// The keys it already has in one of them.
+  public func keysText(in place: KeymapContext, leader: ConfiguredLeaderShortcut?) -> String? {
+    let keys = rows.filter { $0.context?.placeName == place.placeName }
+      .compactMap { $0.display(leader: leader)?.keysText }
+    return keys.isEmpty ? nil : keys.joined(separator: ", ")
+  }
+
+  /// Whether another keybinding can go beside the ones there are.
+  public var takesAnother: Bool {
+    rows[0].entry != nil && rows[0].topic != .sendKeys
+      && !rows.contains {
+        switch $0.problem {
+        case .unknownAction, .wrongDetails, .ineligibleAction: true
+        default: false
+        }
+      }
+  }
+
+  /// The rows by what they run, in their order. A key to send is changed on its row, so those stay apart.
+  fileprivate static func grouping(_ rows: [KeybindingRow]) -> [KeybindingAction] {
+    var actions: [KeybindingAction] = []
+    for row in rows {
+      let index = actions.lastIndex {
+        $0.rows[0].actionID == row.actionID && $0.rows[0].value.payload == row.value.payload
+      }
+      if let index, row.topic != .sendKeys {
+        actions[index].rows.append(row)
+      } else {
+        actions.append(KeybindingAction(rows: [row]))
+      }
+    }
+    return actions
+  }
 }
 
 extension KeybindingEdits {
   /// The row that adds a send key. The page draws it under the ones there are.
   public static let addSendKeyRowID = "input.send_key|add"
 
-  /// What the page shows. The rows in `kept` stay, whatever else is asked for.
+  /// What the page shows. An action shows with all its keybindings when one of them is asked for,
+  /// or is in `kept`.
   public func sections(
     filter: KeybindingFilter, search: String, keeping kept: [KeybindingRow.ID] = []
   ) -> [KeybindingSection] {
     let query = KeybindingQuery(search)
     let changed = filter == .changed ? changedRows : []
-    let shown = list.rows.filter { row in
+    func shows(_ row: KeybindingRow) -> Bool {
       if kept.contains(row.id) { return true }
       let passes =
         switch filter {
@@ -41,7 +85,9 @@ extension KeybindingEdits {
         }
       return passes && query.matches(row, leader: leader)
     }
-    var byTopic = Dictionary(grouping: shown, by: \.topic)
+    var byTopic = Dictionary(
+      grouping: KeybindingAction.grouping(list.rows).filter { $0.rows.contains(where: shows) },
+      by: { $0.rows[0].topic })
     // A key to send is added from its section, so the section shows with no rows too.
     if kept.contains(Self.addSendKeyRowID)
       || filter != .changed && query.matches(KeybindingTopic.sendKeys.rawValue)
@@ -49,7 +95,7 @@ extension KeybindingEdits {
       byTopic[.sendKeys] = byTopic[.sendKeys] ?? []
     }
     return KeybindingTopic.allCases.compactMap { topic in
-      byTopic[topic].map { KeybindingSection(topic: topic, rows: $0) }
+      byTopic[topic].map { KeybindingSection(topic: topic, actions: $0) }
     }
   }
 }
