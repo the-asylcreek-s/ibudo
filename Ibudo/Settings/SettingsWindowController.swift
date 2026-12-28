@@ -295,10 +295,6 @@ final class AuxiliaryPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    // A shortcut still held after it was recorded must not go on to run.
-    if event.isARepeat, event.modifierFlags.contains(.command), !(firstResponder is NSText) {
-      return true
-    }
     if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
       event.charactersIgnoringModifiers?.lowercased() == "w"
     {

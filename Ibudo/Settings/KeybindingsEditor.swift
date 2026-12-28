@@ -17,7 +17,7 @@ final class KeybindingsEditor {
       if openID != open?.id { openID = open?.id }
       let row: KeybindingRow? = if case .draft(let row)? = open?.target { row } else { nil }
       if draft != row { draft = row }
-      updateMonitor()
+      if open != nil { startMonitoring() }
     }
   }
   private(set) var openID: String? {
@@ -52,7 +52,8 @@ final class KeybindingsEditor {
 
   private var window: NSWindow? { navigation?.window }
 
-  /// The monitor that takes the Settings window's keys is in place only while a row is open.
+  /// The monitor takes the Settings window's keys while a row is open, and then ignores the ones
+  /// still held until the next key press.
   var isMonitoringKeys: Bool { monitor != nil }
 
   /// The changes the running keymap allows. Nil without one.
@@ -115,8 +116,8 @@ final class KeybindingsEditor {
       current.place = place
       current.message = nil
       open = current
-      guard case .ask(_, let keys) = current.step else { return }
-      if let proposal = proposal(for: current, keys: keys, edits: edits) {
+      guard case .ask(let asked, let keys) = current.step else { return }
+      if !asked.isReset, let proposal = proposal(for: current, keys: keys, edits: edits) {
         apply(proposal, keys: keys)
       } else {
         open = retrying(current)
@@ -186,6 +187,7 @@ final class KeybindingsEditor {
   func leave() {
     leaves += 1
     close(restoringFocus: false)
+    stopMonitoring()
     focusRequest = nil
     setNote(nil)
   }
@@ -281,21 +283,29 @@ final class KeybindingsEditor {
     row.context ?? KeybindingEdits.defaultPlace(for: row.topic)
   }
 
-  private func updateMonitor() {
-    if open == nil {
-      monitor?.invalidate()
-      monitor = nil
-    } else if monitor == nil {
-      monitor = LocalEventMonitor(matching: [.keyDown, .flagsChanged, .leftMouseDown]) {
-        [weak self] event in
-        guard let self else { return event }
-        return self.handle(event)
-      }
+  private func startMonitoring() {
+    guard monitor == nil else { return }
+    monitor = LocalEventMonitor(matching: [.keyDown, .flagsChanged, .leftMouseDown]) {
+      [weak self] event in
+      guard let self else { return event }
+      return self.handle(event)
     }
   }
 
+  private func stopMonitoring() {
+    monitor?.invalidate()
+    monitor = nil
+  }
+
   private func handle(_ event: NSEvent) -> NSEvent? {
-    guard let window, event.window === window, let current = open else { return event }
+    guard let window, event.window === window else { return event }
+    guard let current = open else {
+      guard event.type == .keyDown else { return event }
+      // Keys still held after they closed the row must not go on to run or close the window.
+      if event.isARepeat { return nil }
+      stopMonitoring()
+      return event
+    }
     switch event.type {
     case .leftMouseDown:
       if KeybindingKeyboard.isInTextField(event, of: window) { cancel() }
@@ -313,7 +323,6 @@ final class KeybindingsEditor {
     case .record, .recordSent:
       var state = current
       state.held = KeybindingKeyboard.heldModifiers(event.modifierFlags)
-      if !state.held.isEmpty { state.message = nil }
       open = state
       return nil
     }
@@ -539,21 +548,20 @@ final class KeybindingsEditor {
     isSaving = true
     let leaves = leaves
     Task {
+      var isSaved = true
       var reason: String?
       switch undo {
-      case .keymap(let save):
-        if !(await configuration.undoKeymap(save)) {
-          reason = configuration.takeSaveFailureMessage()
-        }
+      case .keymap(let save): isSaved = await configuration.undoKeymap(save)
       case .leader(let old, let saved):
-        if leaderKey != saved {
+        if leaderKey == saved {
+          isSaved = await configuration.save(.leader, value: old)
+        } else {
           reason = "The leader key changed after that save, so it can't be undone."
-        } else if !(await configuration.save(.leader, value: old)) {
-          reason = configuration.takeSaveFailureMessage()
         }
       }
       isSaving = false
       guard self.leaves == leaves else { return }
+      if !isSaved { reason = configuration.takeSaveFailureMessage() }
       setNote(reason.map { Note(text: $0) })
       announce(reason ?? "Undone.")
     }

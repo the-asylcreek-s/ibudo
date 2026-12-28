@@ -57,9 +57,8 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
 
     send("\r", 36)
     try await waitUntil { self.note == "Split Down is ⌘T." }
-    // The key window hears a shortcut before the menu does. An unhosted test has no key window.
-    let held = keyEvent("t", 17, .command, isRepeat: true)
-    XCTAssertTrue(window.performKeyEquivalent(with: held), "⌘T is still held after it was recorded")
+    send("t", 17, .command, isRepeat: true)
+    XCTAssertEqual(target.count, 0, "⌘T is still held after it was recorded")
     send("t", 17, .command)
     XCTAssertEqual(target.count, 1, "The menu runs ⌘T once nothing is recording")
   }
@@ -161,6 +160,38 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     XCTAssertEqual(model.keybindingSearch, "split down")
   }
 
+  func testARefusalStaysWhileTheKeysAreLetGo() async throws {
+    try await open(search: "go to tab")
+    try await press("keybinding.keys.workspace_tab.goto|Workspace|cmd-1")
+
+    send("k", 40, [.command, .shift])
+    let refusal = try XCTUnwrap(message)
+    for held in [NSEvent.ModifierFlags.command, []] {
+      send("", 55, held, type: .flagsChanged)
+      XCTAssertEqual(message, refusal)
+    }
+  }
+
+  func testAPlacePickedWhileAResetAsksSavesNothing() async throws {
+    try await open(
+      search: "split down",
+      keymap: """
+        [{"context": "Pane", "bindings": {"cmd-shift-d": null, "cmd-e": "pane.split_down"}},
+         {"context": "Workspace", "bindings": {"cmd-shift-d": "workspace_tab.create"}}]
+        """)
+    let before = try keymapText()
+    let row = "pane.split_down|Pane|cmd-e"
+    try await waitUntil { self.element("keybinding.keys.\(row)") != nil }
+
+    editor.reset(row)
+    XCTAssertEqual(message?.hasPrefix("⇧⌘D is already New Tab."), true)
+    editor.setPlace(.browserPane, id: row)
+
+    XCTAssertEqual(editor.open?.place, .browserPane)
+    guard case .record = editor.open?.step else { return XCTFail("The row should ask for keys") }
+    XCTAssertEqual(try keymapText(), before)
+  }
+
   func testAnActionWithoutAKeybindingIsAdded() async throws {
     try await open(search: "new workspace")
     model.keybindingFilter = .allActions
@@ -192,13 +223,11 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
       XCTAssertNotNil(editor.open)
       close()
       XCTAssertNil(editor.open)
-      XCTAssertFalse(editor.isMonitoringKeys)
       send("e", 14, .command)
+      XCTAssertFalse(editor.isMonitoringKeys)
       XCTAssertEqual(try keymapText(), before)
     }
 
-    send("w", 13, .command, isRepeat: true)
-    XCTAssertTrue(window.isVisible, "A held ⌘W must not close the window")
     send("w", 13, .command)
     XCTAssertFalse(window.isVisible)
   }
