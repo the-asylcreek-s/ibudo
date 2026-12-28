@@ -92,6 +92,27 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
       ])
   }
 
+  func testARenameFromAKeyThatCannotHappenSaysWhy() {
+    var messages: [String] = []
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
+    GestureFailurePresenter.$override.withValue(presenter) {
+      for (action, code) in [
+        ("workspace.open_rename_modal", "protected_default_workspace"),
+        ("pane.rename", "workspace_tab_not_found"),
+      ] {
+        GestureFailurePresenter.reportDispatch(
+          .unavailable(ActionUnavailable(reason: "", diagnosticCode: code)),
+          action: ActionID(action), source: "shortcut", reportsRemoteRefusal: false)
+      }
+    }
+    XCTAssertEqual(
+      messages,
+      [
+        "The default workspace cannot be renamed or deleted.",
+        "The item you acted on is no longer available.",
+      ])
+  }
+
   /// The palette reports what its dispatch returned, so only a later failure is left to report.
   func testWorkStartedFromThePaletteStillReportsItsLaterFailure() async throws {
     let harness = try await StreamHarness()

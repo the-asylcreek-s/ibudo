@@ -35,8 +35,8 @@ final class GestureFailurePresenter {
     "pane_surface", "browser_pane", "git_panel", "file_preview_pane",
   ]
   private static let actions: Set<ActionID> = [
-    "workspace.create", "workspace.rename", "workspace_tab.create", "workspace_tab.rename",
-    "workspace_tab.clear_title", "workspace_tab.reorder", "workspace_tab.move_left",
+    "workspace.create", "workspace.rename", "workspace.open_rename_modal", "workspace_tab.create",
+    "workspace_tab.rename", "workspace_tab.clear_title", "workspace_tab.reorder", "workspace_tab.move_left",
     "workspace_tab.move_right", "terminal.new_pane", "pane.split_right",
     "pane.split_down", "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
     "pane.reorder_in_slot", "pane.move_to_slot", "pane.split_with_pane", "pane.rename",
@@ -192,7 +192,7 @@ final class GestureFailurePresenter {
     case "pane_not_arrived", "tab_not_arrived":
       "The new item has not appeared yet. It may still arrive."
     case "pane_not_found", "source_pane_not_found", "source_pane_not_in_tab", "tab_not_found",
-      "workspace_not_found", "window_not_found", "slot_not_found", "branch_not_found":
+      "workspace_tab_not_found", "workspace_not_found", "window_not_found", "slot_not_found", "branch_not_found":
       "The item you acted on is no longer available."
     case "protected_default_workspace":
       "The default workspace cannot be renamed or deleted."
