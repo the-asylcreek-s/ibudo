@@ -116,6 +116,8 @@ public final class CommandPaletteController {
   /// Tells the user why an action was refused, once the palette is open again with its search.
   @ObservationIgnored public var presentRefusal:
     @MainActor (_ message: String, _ diagnosticCode: String) -> Void = { _, _ in }
+  /// Called before the palette shows, also when a refused action opens it again.
+  @ObservationIgnored public var willTakeKeyboard: @MainActor () -> Void = {}
   /// Called once the palette has opened, with the opening context already captured.
   @ObservationIgnored public var didOpen: @MainActor () -> Void = {}
   @ObservationIgnored private let dispatch:
@@ -305,6 +307,7 @@ public final class CommandPaletteController {
     paletteSessionGeneration += 1
     searchState.openedWorkspaceIdentity = searchState.workspaceIdentity()
     openedContext = context
+    willTakeKeyboard()
     didOpen()
     openedFocusRestorationHandle = focusCoordinator?.beginRestorableFocusClaim(
       owner: .commandPalette,
@@ -920,6 +923,7 @@ public final class CommandPaletteController {
   ) {
     openedContext = context
     openedFocusRestorationHandle = focusRestorationHandle
+    willTakeKeyboard()
     isOpen = true
     // Re-entering the scope runs its load again, which the restored rows may depend on.
     stepState = preservedStepState

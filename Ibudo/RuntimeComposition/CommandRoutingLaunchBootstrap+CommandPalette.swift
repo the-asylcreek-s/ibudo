@@ -438,6 +438,9 @@ extension CommandRoutingLaunchBootstrap {
       controller.scopeChanged = { scopeChanged($0) }
       controller.prepareDispatchRequest = captureForwardedPaneTarget
       controller.presentRefusal = GestureFailurePresenter.reportPaletteRefusal
+      controller.willTakeKeyboard = {
+        if case .forwarded(let graph) = dispatchTarget() { graph.yieldKeyboardToPalette() }
+      }
       let openedForwardedPane = openedForwardedPane
       controller.didOpen = {
         guard case .forwarded(let graph) = dispatchTarget() else {

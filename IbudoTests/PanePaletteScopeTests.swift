@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
@@ -230,6 +230,52 @@ extension ForwardedFilesOwnershipTests {
     assertViewerShowsItsOwn(first, viewer)
     XCTAssertNil(try viewer.commandUsageStore.usageEntry(actionID: row.usageID))
     XCTAssertNil(try viewer.commandUsageStore.usageEntry(actionID: "pane.reveal"))
+  }
+
+  func testAnOwnerPaneThatAttachesUnderAnOpenPaletteLeavesItTheKeyboard() async throws {
+    let (viewer, graph) = try await makeRuntime(
+      owner: try paneScopeOwner(), remoteAdapter: AttachmentFocusTerminalRuntimeAdapter())
+    let pane: PaneContentID = "solo-pane"
+    let registry = graph.terminalRuntimeRegistry
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    let window = NSWindow()
+    registry.bindMainWindow(window)
+    graph.focusSelectedPane()
+
+    let palette = await openPaneScope(viewer)
+    window.contentView = TerminalHostContainerView(
+      registry: registry, paneContentID: pane,
+      isFocused: surface.isKeyboardFocusedPaneContentID(pane))
+    XCTAssertFalse(registry.isFocusRealized(pane, in: window))
+
+    palette.close()
+    graph.focusSelectedPane()
+    XCTAssertTrue(registry.isFocusRealized(pane, in: window))
+  }
+
+  /// While a slow action runs the palette is closed and the pane has the keyboard. A refusal opens
+  /// the palette again, which takes the keyboard back.
+  func testAPaletteReopenedByARefusedActionTakesTheKeyboardFromTheOwnerPane() async throws {
+    let (viewer, graph) = try await makeRuntime(
+      owner: try paneScopeOwner(), remoteAdapter: AttachmentFocusTerminalRuntimeAdapter())
+    let channel = RecordingCommandChannel.install(on: graph.sessionWriter)
+    channel.refusal = "pane_not_found"
+    let pane: PaneContentID = "solo-pane"
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    let palette = viewer.commandPaletteController
+    palette.open(context: viewer.activeActionContext(focusedWindowID: "main-window"))
+    palette.updateQuery("New Tab")
+    await palette.waitForPendingSearchForTesting()
+
+    palette.runRow(
+      at: try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == "workspace_tab.create" }))
+    XCTAssertFalse(palette.isOpen)
+    graph.focusSelectedPane()
+    XCTAssertTrue(surface.isKeyboardFocusedPaneContentID(pane))
+    await palette.waitForPendingDispatchForTesting()
+
+    XCTAssertTrue(palette.isOpen)
+    XCTAssertFalse(surface.isKeyboardFocusedPaneContentID(pane))
   }
 
   func testReturnMovesTheKeyboardBetweenPanesOfTheShownOwnerTab() async throws {
