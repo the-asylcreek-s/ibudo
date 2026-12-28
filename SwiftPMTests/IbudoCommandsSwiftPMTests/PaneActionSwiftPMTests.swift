@@ -38,7 +38,7 @@ struct PaneActionSwiftPMTests {
     let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
     let descriptor = try #require(registry.descriptor(for: "pane.focus_in_slot"))
 
-    expectEqual(descriptor.title, "Focus Pane in Slot")
+    expectEqual(descriptor.title, "Go to Pane in Current Slot")
     expectEqual(descriptor.category, .pane)
     expectEqual(descriptor.context, .workspaceTab)
     expectEqual(

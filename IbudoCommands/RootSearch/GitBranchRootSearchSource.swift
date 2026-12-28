@@ -233,7 +233,7 @@ public struct GitBranchRootSearchSource: Sendable {
     )
   }
 
-  /// Branch-specific ⌘k entries lead on local rows; on remote rows they follow Checkout As.
+  /// Branch-specific ⌘K entries lead on local rows; on remote rows they follow Checkout As.
   private func allSecondaryActions(
     for branch: GitBranchEntry,
     policy: GitBranchRowPolicy,

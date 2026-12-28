@@ -38,7 +38,8 @@ public struct LeaderKeyPresentation: Equatable {
 /// panel grows upward behind them, so the keys sit on its bottom edge like a which-key title.
 struct LeaderKeyOverlay: View {
   let presentation: LeaderKeyPresentation
-  private let columnWidth: CGFloat = 280
+  /// Fits the longest action name.
+  private var columnWidth: CGFloat { IbudoTheme.scaled(360) }
   private let rowHeight: CGFloat = 20
   private let maxColumns = 4
   private let titleHeight: CGFloat = 22
@@ -48,8 +49,9 @@ struct LeaderKeyOverlay: View {
 
   var body: some View {
     GeometryReader { proxy in
-      let columnCount = max(1, min(hints.count, maxColumns, Int((proxy.size.width - 48) / columnWidth)))
-      let rowCount = Int((Double(hints.count) / Double(max(columnCount, 1))).rounded(.up))
+      let fitting = max(1, min(maxColumns, Int((proxy.size.width - 48) / columnWidth)))
+      let rowCount = max(1, (hints.count + fitting - 1) / fitting)
+      let columnCount = (hints.count + rowCount - 1) / rowCount
       ZStack(alignment: .bottom) {
         if !hints.isEmpty {
           panel(columnCount: columnCount, rowCount: rowCount)
@@ -128,6 +130,7 @@ struct LeaderKeyOverlay: View {
         .lineLimit(1)
         .truncationMode(.tail)
     }
+    .padding(.trailing, 12)
     .frame(height: rowHeight)
   }
 }

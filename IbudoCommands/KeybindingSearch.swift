@@ -22,6 +22,9 @@ public struct KeybindingSection: Identifiable, Equatable, Sendable {
 }
 
 extension KeybindingEdits {
+  /// The row that adds a send key. The page draws it under the ones there are.
+  public static let addSendKeyRowID = "input.send_key|add"
+
   /// What the page shows. The row with the ID `kept` stays, whatever else is asked for.
   public func sections(
     filter: KeybindingFilter, search: String, keeping kept: KeybindingRow.ID? = nil
@@ -40,7 +43,9 @@ extension KeybindingEdits {
     }
     var byTopic = Dictionary(grouping: shown, by: \.topic)
     // A key to send is added from its section, so the section shows with no rows too.
-    if filter != .changed && query.matches(KeybindingTopic.sendKeys.rawValue) {
+    if kept == Self.addSendKeyRowID
+      || filter != .changed && query.matches(KeybindingTopic.sendKeys.rawValue)
+    {
       byTopic[.sendKeys] = byTopic[.sendKeys] ?? []
     }
     return KeybindingTopic.allCases.compactMap { topic in
@@ -53,14 +58,19 @@ extension KeybindingEdits {
 private struct KeybindingQuery {
   private let words: String
   /// Nil unless the search names a modifier or a key like Tab, as every letter is some row's key.
-  private let keys: String?
+  private let strokes: [Stroke]?
+
+  private struct Stroke {
+    var modifiers: [String] = []
+    var key = ""
+  }
 
   init(_ search: String) {
     words = search.trimmingCharacters(in: .whitespaces)
-    var strokes: [(modifiers: [String], key: String)] = [([], "")]
+    var strokes = [Stroke()]
     var namesKey = false
     for name in Self.names(in: words.lowercased()) {
-      if !strokes[strokes.count - 1].key.isEmpty { strokes.append(([], "")) }
+      if !strokes[strokes.count - 1].key.isEmpty { strokes.append(Stroke()) }
       if let modifier = Self.modifiers[name] ?? ShortcutModifierName.canonicalModifier(for: name) {
         namesKey = true
         strokes[strokes.count - 1].modifiers.append(modifier)
@@ -70,11 +80,7 @@ private struct KeybindingQuery {
         strokes[strokes.count - 1].key = key
       }
     }
-    keys =
-      namesKey
-      ? strokes.flatMap { stroke in
-        ShortcutDisplayLabel.keys(modifiers: stroke.modifiers, key: stroke.key)
-      }.joined().lowercased() : nil
+    self.strokes = namesKey ? strokes : nil
   }
 
   func matches(_ text: String) -> Bool {
@@ -84,8 +90,20 @@ private struct KeybindingQuery {
   func matches(_ row: KeybindingRow, leader: ConfiguredLeaderShortcut) -> Bool {
     let text = [row.title, row.topic.rawValue, row.context?.placeName ?? ""] + row.keywords
     if matches(text.joined(separator: " ")) { return true }
-    guard let keys, let display = row.display(leader: leader) else { return false }
-    return display.strokes.joined().joined().lowercased().contains(keys)
+    guard let shown = row.display(leader: leader)?.strokes else { return false }
+    return matches(shown)
+  }
+
+  /// Whether the presses follow each other in `shown`, each with at least the modifiers asked for.
+  private func matches(_ shown: [[String]]) -> Bool {
+    guard let strokes, strokes.count <= shown.count else { return false }
+    return (0...(shown.count - strokes.count)).contains { start in
+      zip(strokes, shown[start...]).allSatisfy { wanted, press in
+        let keys = ShortcutDisplayLabel.keys(modifiers: wanted.modifiers, key: wanted.key)
+        return Set(keys.dropLast()).isSubset(of: press)
+          && press.last!.lowercased().hasPrefix(keys.last!.lowercased())
+      }
+    }
   }
 
   private static let modifiers = [

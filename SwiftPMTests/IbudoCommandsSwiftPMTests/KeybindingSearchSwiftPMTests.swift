@@ -24,6 +24,9 @@ struct KeybindingSearchSwiftPMTests {
     ("⌘⇧D", ["pane.split_down"]),
     ("cmd-", ["browser.focus_webview", "browser.reload", "pane.focus_left", "pane.split_down"]),
     ("command option left", ["pane.focus_left"]),
+    // Some of the modifiers are enough.
+    ("opt left", ["pane.focus_left"]),
+    ("shift d", ["pane.split_down"]),
     ("control tab", ["workspace_tab.next"]),
     ("ctrl . f", ["palette.scope.files"]),
     ("ctrl d", []),
@@ -73,6 +76,10 @@ struct KeybindingSearchSwiftPMTests {
       filter: .withKeybinding, search: "reload", keeping: "workspace_tab.create")
 
     #expect(sections.flatMap(\.rows).map(\.title) == ["New Tab", "Reload"])
+
+    let added = edits.sections(
+      filter: .changed, search: "cmd l", keeping: KeybindingEdits.addSendKeyRowID)
+    #expect(added.map(\.topic) == [.sendKeys])
   }
 
   private func edits(_ entries: [KeymapBindingEntry], defaults: [KeymapBindingEntry] = []) throws

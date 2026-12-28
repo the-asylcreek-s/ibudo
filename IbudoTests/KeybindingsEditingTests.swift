@@ -164,6 +164,25 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     XCTAssertEqual(action("cmd-r", in: .pane), "browser.reload")
   }
 
+  func testAddAnotherOpensUnderItsOwnRow() async throws {
+    try await open(search: "go to tab")
+    let row = "workspace_tab.goto|Workspace|cmd-1"
+    try await press("keybinding.keys.\(row)")
+    try await press("keybinding.strip.addAnother")
+    try await waitUntil { self.element("keybinding.draft|\(row)") != nil }
+
+    let found = accessibilityTree(try XCTUnwrap(window.contentView))
+      .compactMap { $0.accessibilityIdentifier?() }.filter { $0.hasPrefix("keybinding.") }
+    let rows = found.filter { $0.contains("workspace_tab.goto") && !$0.contains(".keys.") }
+      .filter { !$0.contains(".place.") }
+    XCTAssertEqual(
+      rows.prefix(3),
+      [
+        "keybinding.\(row)", "keybinding.draft|\(row)",
+        "keybinding.workspace_tab.goto|Workspace|cmd-2",
+      ])
+  }
+
   func testUndoAfterSearchingUndoesTheChangeAndNotTheSearch() async throws {
     try await open(search: "")
     let before = try keymapText()

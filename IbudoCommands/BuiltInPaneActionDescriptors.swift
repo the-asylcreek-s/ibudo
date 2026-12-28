@@ -270,7 +270,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.focus_in_slot",
-        title: "Focus Pane in Slot",
+        title: "Go to Pane in Current Slot",
         category: .pane,
         context: .workspaceTab,
         payloadSchema: paneFocusInSlotPayloadSchema,
@@ -317,7 +317,7 @@ extension BuiltInActions {
       descriptor(
         id: "pane.toggle_maximize",
         title: "Maximize or Restore Pane",
-        keywords: ["toggle"],
+        keywords: ["toggle", "zoom"],
         category: .pane,
         context: .pane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -364,7 +364,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "workspace_tab.goto",
-        title: "Go to Workspace Tab",
+        title: "Go to Tab",
         category: .workspaceTab,
         context: .workspaceTab,
         payloadSchema: workspaceTabGotoPayloadSchema,

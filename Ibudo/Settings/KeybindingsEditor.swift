@@ -9,7 +9,7 @@ import Observation
 @MainActor @Observable
 final class KeybindingsEditor {
   nonisolated static let leaderID = ConfigurationSetting.leader.rawValue
-  nonisolated static let newSendID = "input.send_key|add"
+  nonisolated static let newSendID = KeybindingEdits.addSendKeyRowID
 
   private(set) var open: Open? {
     didSet {

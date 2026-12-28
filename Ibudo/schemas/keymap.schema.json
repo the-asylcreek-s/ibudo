@@ -6786,7 +6786,7 @@
                         },
                         {
                           "const" : "pane.focus_in_slot",
-                          "description" : "Focus Pane in Slot"
+                          "description" : "Go to Pane in Current Slot"
                         },
                         {
                           "const" : "pane.focus_left",
@@ -7038,7 +7038,7 @@
                         },
                         {
                           "const" : "workspace_tab.goto",
-                          "description" : "Go to Workspace Tab"
+                          "description" : "Go to Tab"
                         },
                         {
                           "const" : "workspace_tab.next",

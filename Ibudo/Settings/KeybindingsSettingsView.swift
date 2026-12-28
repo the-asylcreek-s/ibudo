@@ -84,7 +84,7 @@ struct KeybindingSearchBar: View {
   }
 }
 
-/// The page under the filter row. It is a lazy stack rather than the grouped form the other pages
+/// The page under the search bar. It is a lazy stack rather than the grouped form the other pages
 /// use, because a form builds every row again on each search.
 struct KeybindingsSettingsView<Settings: View>: View {
   static var settingsAnchor: String { "keybindings.settings" }
@@ -175,11 +175,11 @@ struct KeybindingsSettingsView<Settings: View>: View {
     }
   }
 
-  /// A section's rows, with the draft row after the last one of its action.
+  /// A section's rows, with the draft under the row it was added from.
   private func items(in section: KeybindingSection) -> [KeybindingItem] {
     var items = section.rows.map { KeybindingItem(row: $0, isDraft: false) }
     if let draft = editor.draft,
-      let index = items.lastIndex(where: { $0.row.actionID == draft.actionID })
+      let index = items.firstIndex(where: { $0.row.id == draft.id })
     {
       items.insert(KeybindingItem(row: draft, isDraft: true), at: index + 1)
     }
