@@ -326,7 +326,7 @@ public struct GitHubCheckSummary: Codable, Equatable, Hashable, Sendable {
   public var hasPending: Bool { counts.pending > 0 }
 
   /// Whether a check failed or was cancelled that had not in `earlier`. Checks can share a name
-  /// across workflows, so a higher count tells too.
+  /// across workflows, so a higher count tells too; two of them swapping results goes unseen.
   public func hasNewFailure(since earlier: Self) -> Bool {
     counts.unsuccessful > earlier.counts.unsuccessful
       || !unsuccessfulNames.isSubset(of: earlier.unsuccessfulNames)

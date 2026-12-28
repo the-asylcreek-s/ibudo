@@ -228,7 +228,6 @@ extension GitHubProductionWorkflowCoordinator {
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation,
     formID: String, context: ActionContextSnapshot, reportsFailure: Bool
   ) async -> (session: MergeSession, presentation: GitHubMergePullRequestFormPresentation)? {
-    let repositoryID = invocation.authority.binding.localRepositoryID
     async let liveChecks = mergeSheetChecks(invocation.authority)
     guard let authority = await invocation.prepare() else {
       // A merge still waiting for its receipt is settled by trying it again, merged or not.

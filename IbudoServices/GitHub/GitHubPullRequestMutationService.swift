@@ -440,19 +440,18 @@ public actor GitHubPullRequestMutationService {
               return false
             }
             detail = live
-          case .authority(let live):
-            guard live == binding.authorization.authority else {
-              group.cancelAll()
-              return false
-            }
-            authority = live
+          case .authority(let live): authority = live
           }
         }
         guard let detail, let authority else { return false }
-        return GitHubPullRequestMergePolicy.authorize(
+        let live = GitHubPullRequestMergePolicy.authorize(
           detail: detail, authority: authority,
           selectedMethod: binding.authorization.selectedMethod,
-          consequence: binding.consequence) == binding.authorization
+          consequence: binding.consequence)
+        // GitHub's default method is the one last used, so for an ordinary merge only the
+        // selected method counts, and `authorize` has just checked that.
+        if case .ordinary = authority.mode { return live != nil }
+        return live == binding.authorization
       }
     } catch {
       throw GitHubUnreadable()

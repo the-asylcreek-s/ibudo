@@ -210,10 +210,13 @@ struct GitHubMutationFixture {
       cleanupBindings: nil)
   }
 
-  func ordinaryAuthority() throws -> GitHubPullRequestMergeAuthority {
+  func ordinaryAuthority(
+    methods: Set<GitHubMergeMethod> = [.mergeCommit, .squash],
+    defaultMethod: GitHubMergeMethod = .squash
+  ) throws -> GitHubPullRequestMergeAuthority {
     try GitHubPullRequestMergeAuthority(
       repositoryID: repository, pullRequestNumber: 7, baseRefName: "main",
-      mode: .ordinary(allowedMethods: [.mergeCommit, .squash], defaultMethod: .squash))
+      mode: .ordinary(allowedMethods: methods, defaultMethod: defaultMethod))
   }
 
   func detail(

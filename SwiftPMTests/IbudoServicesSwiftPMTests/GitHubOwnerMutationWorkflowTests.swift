@@ -423,7 +423,9 @@ struct GitHubOwnerMutationWorkflowTests {
   }
 
   enum LastMinuteChange: CaseIterable, Sendable {
-    case checkPassed, checkFailed, checkStarted, conflict, draft, closed, push
+    case checkPassed, otherDefaultMethod
+    case checkFailed, checkStarted, conflict, draft, closed, push, methodTurnedOff
+    var isHarmless: Bool { self == .checkPassed || self == .otherDefaultMethod }
   }
 
   @Test(arguments: LastMinuteChange.allCases)
@@ -437,7 +439,7 @@ struct GitHubOwnerMutationWorkflowTests {
       consequence: .immediate, cleanup: .init(requested: [], completed: []), cleanupBindings: nil)
     let live =
       switch change {
-      case .checkPassed: try fixture.detail()
+      case .checkPassed, .otherDefaultMethod, .methodTurnedOff: try fixture.detail()
       case .checkFailed: try fixture.detail(checkStatus: .failing)
       case .checkStarted: try fixture.detail(checkStatus: .pending)
       case .conflict: try fixture.detail(mergeability: .conflicting, mergeState: .dirty)
@@ -449,8 +451,17 @@ struct GitHubOwnerMutationWorkflowTests {
           checks: fixture.detail().checks)
       }
 
-    let isSent = try await ownerMergeIsSent(binding, live: live, authority: authority)
-    #expect(isSent == (change == .checkPassed))
+    let liveAuthority =
+      switch change {
+      case .otherDefaultMethod:
+        try fixture.ordinaryAuthority(defaultMethod: .mergeCommit)
+      case .methodTurnedOff:
+        try fixture.ordinaryAuthority(methods: [.mergeCommit], defaultMethod: .mergeCommit)
+      default: authority
+      }
+
+    let isSent = try await ownerMergeIsSent(binding, live: live, authority: liveAuthority)
+    #expect(isSent == change.isHarmless)
   }
 
   /// Whether the owner is asked to merge when GitHub answers the last check with `live`.
