@@ -547,10 +547,10 @@ public actor GitRepositoryStore {
 
   private static func confirmedUnavailable(_ error: GitContractError) -> Bool {
     switch error.code {
-    case .gitUnavailable, .pathNotAbsolute, .pathMissing, .notARepository, .repoUnavailable,
-      .remoteGitUnavailable:
+    case .gitUnavailable, .pathNotAbsolute, .pathMissing, .notARepository, .repoUnavailable:
       return true
-    case .commandFailed, .parseFailed, .timeout, .cancelled, .staleResult, .operationBusy:
+    case .commandFailed, .parseFailed, .timeout, .cancelled, .staleResult, .operationBusy,
+      .remoteGitUnavailable:
       return false
     }
   }

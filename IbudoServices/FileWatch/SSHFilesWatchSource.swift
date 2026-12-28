@@ -4,7 +4,8 @@ import IbudoCore
 /// Follows a folder on an SSH host with the helper's long poll (`ssh.files.watch`), as
 /// `ServerFilesWatchSource` follows a local one: the same events, the same pacing of back-to-back
 /// changes. A watch that cannot be made, or an older helper, only means the tree stays as it is, so failures
-/// retry quietly instead of raising a watcher failure; the first answer after a gap rescans the tree.
+/// retry quietly instead of raising a watcher failure; the first answer of a watch, or after a gap, rescans
+/// the tree.
 public struct SSHFilesWatchSource: LocalFileWatchSource {
   /// One poll of `root` after a position, authorised by whoever builds it; throws what a remote read throws.
   public typealias Poll = @Sendable (LocalFileTreeWatchScope, UInt64) async throws -> SSHFileWatchChanges
@@ -51,7 +52,6 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
         var after: UInt64 = 0
         var lastChange: ContinuousClock.Instant?
         var failures = 0
-        var gap = false
         while !Task.isCancelled {
           let change: SSHFileWatchChanges
           do {
@@ -60,7 +60,6 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
             guard !Task.isCancelled else { break }
             // The position may belong to a helper that is gone, and the gap may hide a change.
             after = 0
-            gap = true
             if previewedFile != nil, error as? SSHRemoteFilesError == .readFailure(.tooBroad) {
               continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [root]))
               try? await Task.sleep(for: maximumRetryDelay)
@@ -72,7 +71,6 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
           }
           guard change.watching else {
             after = 0
-            gap = true
             if previewedFile != nil {
               // Nothing tells a preview when its file changes in a folder the helper does not
               // watch, so the file is read again at each retry; an unchanged file keeps its
@@ -87,7 +85,6 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
             // The helper lost its place. The baseline that follows is where the tree is read again, so
             // nothing between the two goes missing.
             after = 0
-            gap = true
             continue
           }
           if let previewedFile {
@@ -106,10 +103,9 @@ public struct SSHFilesWatchSource: LocalFileWatchSource {
               .rawEvent(
                 scope: scope, kind: .directoryChanges, changedPaths: change.directories.map(absolutePath),
                 invalidatedDirectories: change.invalidatedDirectories.map(absolutePath)))
-          } else if after != 0 && change.changed || after == 0 && gap {
+          } else if change.changed || after == 0 {
             continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [root]))
           }
-          gap = false
           after = change.after
           if change.changed {
             // Back-to-back changes are a storm: take them in a few batches, not one poll per flush.

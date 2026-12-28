@@ -19,6 +19,10 @@ extension ForwardedFilesOwnershipTests {
     panel(runtime).visibleSearchRows(for: .init(searchQuery: text)).map(\.absolutePath)
   }
 
+  private func searchStatus(_ text: String, in runtime: IbudoRuntime) -> String? {
+    panel(runtime).searchStatusLabel(for: .init(searchQuery: text))
+  }
+
   /// Types into the search box as the view does, with the identity it renders.
   private func type(_ text: String, in runtime: IbudoRuntime) throws {
     let model = panel(runtime)
@@ -293,7 +297,6 @@ extension ForwardedFilesOwnershipTests {
     try await Task.sleep(for: .milliseconds(80))
     let later = await ssh.indexRequests
     XCTAssertEqual(later, hidden)
-    XCTAssertEqual(search.snapshot(for: identity).results, [])
 
     await ssh.publishIndexChange(adding: ["notes2.txt"])
     try await showFiles(viewer, graph)
@@ -328,17 +331,40 @@ extension ForwardedFilesOwnershipTests {
       graph.files.tree.store.sshSearch.snapshot(for: identity).query.normalizedText, "")
   }
 
-  func testViewerPanelDropsResultsAndSearchBoxOnAnSSHDisconnect() async throws {
-    let (_, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
+  func testViewerPanelKeepsResultsThroughAnSSHDropAndRefreshesThemOnReconnect() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true)
+    await ssh.reportFileSearchCWD("/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods.union(Self.fileMethods))
+    graph.standInSSHServer(ssh)
     try await showFiles(viewer, graph)
     try await search("notes", in: viewer, finds: ["/repo/notes.txt"])
-    let identity = try XCTUnwrap(panel(viewer).searchSnapshot?.identity)
+    let registry = graph.terminalRuntimeRegistry
+    let generation = registry.managedSSHResource(for: "nested-pane")?.generation
 
     await ssh.simulateClosedConnection()
-    try await waitForFiles { !self.panel(viewer).showsSearchField }
+    try await waitForFiles { self.searchStatus("notes", in: viewer) == "Stale" }
+    XCTAssertEqual(rows("notes", in: viewer), ["/repo/notes.txt"])
+    // The view sends the query again when the folder's identity changes.
+    try type("notes", in: viewer)
+    XCTAssertEqual(rows("notes", in: viewer), ["/repo/notes.txt"])
+    let model = panel(viewer)
+    let row = try XCTUnwrap(model.visibleSearchRows(for: .init(searchQuery: "notes")).first)
+    if case .succeeded = graph.dispatch(model.openPreviewRequest(for: row)) {
+      XCTFail("A kept result opened without a connection")
+    }
 
-    XCTAssertEqual(rows("notes", in: viewer), [])
-    XCTAssertEqual(graph.files.tree.store.sshSearch.snapshot(for: identity).results, [])
+    await ssh.setIndexedFiles(["notes2.txt"])
+    _ = try await ssh.reconnectFromServer(paneID: "nested-pane", expectedGeneration: generation)
+    var shown: Set<[String]> = []
+    try await waitForFiles {
+      let found = self.rows("notes", in: viewer)
+      shown.insert(found)
+      return found == ["/repo/notes2.txt"]
+    }
+    XCTAssertEqual(shown.subtracting([["/repo/notes.txt"], ["/repo/notes2.txt"]]), [])
+    XCTAssertNil(searchStatus("notes", in: viewer))
   }
 
   func testViewerPanelDropsAnAnswerThatLandsAfterAnSSHDisconnect() async throws {
@@ -351,7 +377,7 @@ extension ForwardedFilesOwnershipTests {
     try await waitForHeldIndex(ssh)
 
     await ssh.simulateClosedConnection()
-    try await waitForFiles { !self.panel(viewer).showsSearchField }
+    try await waitForFiles { self.searchStatus("notes", in: viewer) == "Unavailable" }
     await ssh.resumeFileSearch()
     for _ in 0..<20 { try await Task.sleep(for: .milliseconds(2)) }
 

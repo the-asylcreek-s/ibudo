@@ -108,7 +108,9 @@ struct IbudoApp: App {
         composerGraph.map { !$0.servicesAvailable } ?? (runtime?.workspaceServices.isLocal == false)
       let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
         if let composerGraph {
-          guard composerGraph.actionRefusal("composer.toggle") == nil else { return nil }
+          guard !composerGraph.sessionWriter.hidesContent,
+            composerGraph.showsContent(for: "composer.toggle")
+          else { return nil }
           return composerGraph.composerProjection(for: composerGraph.tabStripModel.selectedTabID)
         }
         guard runtime?.workspaceServices.isLocal != false else { return nil }
@@ -312,7 +314,7 @@ struct IbudoApp: App {
         guard composerIsCurrent(tabID) else { return }
         if let composerGraph {
           let ids = composerGraph.composerProjection(for: tabID)?.composerDraft.sourceComments.map(\.id) ?? []
-          composerGraph.composerCommentObserver?.remove(ids, tabID: tabID)
+          composerGraph.removeComposerSourceComments(ids, tabID: tabID)
         } else {
           removeAllMainWorkspaceTabComposerSourceComments(
             tabID, runtime: runtime, refresh: { workspaceTabActionContextProjection?.refresh() })
@@ -349,6 +351,9 @@ struct IbudoApp: App {
         }
       let usesLocalPanels = runtime?.workspaceServices.isLocal != false
       let forwardedPanels = runtime?.forwardedPanels
+      // For display: these stay while the server is offline, unlike `forwardedPanels`.
+      let displayedGraph = runtime?.remoteServers.displayedGraph
+      let displayedPanels = displayedGraph?.panels
       let panelOwner = runtime?.workspaceServicesIdentity
       let panelGeneration = forwardedPanels?.generation
       let filesOrigin = runtime?.paletteWorkspaceIdentity
@@ -622,27 +627,27 @@ struct IbudoApp: App {
               ).recordCancellation(event, workspaceID: workspaceID)
             }),
           workspaceActionsAvailable: usesLocalPanels,
-          workspacePanelOwner: panelOwner.map {
-            AnyHashable([$0, AnyHashable(panelGeneration), AnyHashable(panelWorkspace)])
-          },
+          // The graph outlives a dropped connection, so the panels keep their view state.
+          workspacePanelOwner: displayedGraph.map {
+            AnyHashable([AnyHashable($0.id), AnyHashable(panelWorkspace)])
+          } ?? panelOwner,
+          workspaceConnection: panelOwner,
           unavailableWorkspacePanels: usesLocalPanels
             ? [] : Set(PanelModeID.allCases.filter { mode in
-              guard let graph = runtime?.remoteServers.activeGraph else { return true }
-              return graph.actionRefusal(
-                ActionID("workspace_tab.toggle_\(mode.rawValue)_sidebar")) != nil
+              displayedGraph?.showsContent(
+                for: ActionID("workspace_tab.toggle_\(mode.rawValue)_sidebar")) != true
             }),
-          unavailableWorkspacePanelActions: (forwardedPanels?.unavailableActions ?? []).union(
-            !usesLocalPanels
-              && runtime?.remoteServers.activeGraph?.actionRefusal("ssh.connect_profile") != nil
+          unavailableWorkspacePanelActions: (displayedPanels?.unavailableActions ?? []).union(
+            !usesLocalPanels && displayedGraph?.showsContent(for: "ssh.connect_profile") == false
               ? ["ssh.connect_profile"] : []),
-          workspaceActivityController: forwardedPanels?.activity,
+          workspaceActivityController: displayedPanels?.activity,
           leaderKey: { runtime?.commandRoutingRuntime.leaderKeyPresentation(in: $0) },
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,
           removeComposerSourceComment: { tabID, commentID in
             guard composerIsCurrent(tabID) else { return }
             if let composerGraph {
-              composerGraph.composerCommentObserver?.remove([commentID], tabID: tabID)
+              composerGraph.removeComposerSourceComments([commentID], tabID: tabID)
               return
             }
             removeWorkspaceTabComposerSourceComment(
@@ -673,30 +678,14 @@ struct IbudoApp: App {
           fileTreePanelPresentation: {
             runtime?.fileTreePanelPresentation() ?? .unavailable
           },
-          gitPanelState: {
-            if let runtime, !runtime.workspaceServices.isLocal {
-              guard case .forwarded(let graph) = runtime.workspaceServices, let git = graph.git else {
-                return .unavailable(GitFocusedRepoUnavailableState(reason: .workspaceServerUnavailable))
-              }
-              return git.store.model(for: graph.workspaceStore.selectedTabStore.selectedTabID)
-                .map { GitFocusedRepoPanelState(state: $0.state) }
-                ?? .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
-            }
-            guard
-              let runtime,
-              let state = runtime.gitFocusedRepoRuntimeStore.model(
-                for: runtime.workspaceTabStore.selectedTabID
-              )?.state
-            else {
-              return .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
-            }
-            return GitFocusedRepoPanelState(state: state)
-          },
-          gitSidebarDiffProvider: runtime?.workspaceGitStore?.sidebarDiffProvider ?? .unavailable,
+          gitPanelState: { displayedGitPanelState(runtime: runtime) },
+          gitSidebarDiffProvider: (usesLocalPanels
+            ? runtime?.workspaceGitStore : displayedGraph?.git?.store)?.sidebarDiffProvider
+            ?? .unavailable,
           gitPanelTransientState: {
             guard let runtime else { return GitPanelTransientState() }
             if !runtime.workspaceServices.isLocal {
-              guard case .forwarded(let graph) = runtime.workspaceServices, let git = graph.git else {
+              guard let graph = runtime.remoteServers.displayedGraph, let git = graph.git else {
                 return GitPanelTransientState()
               }
               return nativeWorkspaceTabGitPanelTransientState(
@@ -766,19 +755,27 @@ struct IbudoApp: App {
             guard isCurrentFilesOwner() else { return }
             runtime?.updateFileTreePanelSearchQuery(query, expectedIdentity: identity)
           },
-          snippets: { runtime?.snippets ?? [] },
-          snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },
+          snippets: {
+            (usesLocalPanels ? runtime?.snippets : displayedPanels?.snippets.snippets) ?? []
+          },
+          snippetsLoadState: {
+            if usesLocalPanels { return runtime?.snippetsLoadState ?? .idle }
+            guard let displayedGraph,
+              displayedGraph.offers(ForwardedWorkspacePanels.snippetsMethods)
+            else { return .failed(ForwardedWorkspacePanels.unavailable.reason) }
+            return displayedGraph.panels.snippets.loadState
+          },
           sshProfilesSnapshot: {
-            (usesLocalPanels ? sshProfileSearchRuntime : forwardedPanels?.profiles)?.snapshot
+            (usesLocalPanels ? sshProfileSearchRuntime : displayedPanels?.profiles)?.snapshot
               ?? .initialLoading
           },
           sshProfilesProjection: {
-            (usesLocalPanels ? sshProfileSearchRuntime : forwardedPanels?.profiles)?.panelProjection
+            (usesLocalPanels ? sshProfileSearchRuntime : displayedPanels?.profiles)?.panelProjection
           },
           sshProfilesInvalidationState: usesLocalPanels ? sshProfilesInvalidationState
-            : forwardedPanels?.profileInvalidation ?? SSHProfilesRuntimeInvalidationState(),
+            : displayedPanels?.profileInvalidation ?? SSHProfilesRuntimeInvalidationState(),
           sshProfilesPanelState: usesLocalPanels ? sshProfilesPanelState
-            : forwardedPanels?.profileState ?? SSHProfilesPanelState(),
+            : displayedPanels?.profileState ?? SSHProfilesPanelState(),
           dispatchWorkspaceTabAction: { request in
             // Files search rows open previews with "file_preview.open"; they need the same check.
             if ForwardedFilesRuntime.treeActionIDs.contains(request.id)
@@ -853,7 +850,7 @@ struct IbudoApp: App {
             if usesLocalPanels { sshProfileSearchRuntime?.refresh() }
             else { forwardedPanels?.refreshProfiles() }
           },
-          portsPanelController: (usesLocalPanels ? runtime?.portsPanelController : forwardedPanels?.ports)
+          portsPanelController: (usesLocalPanels ? runtime?.portsPanelController : displayedPanels?.ports)
             ?? PortsPanelController(),
           makeDiagnosticsControllerForWindow: {
             runtime?.imagePasteActivityPanel(windowID: $0) ?? ActivityDiagnosticsPanelController()

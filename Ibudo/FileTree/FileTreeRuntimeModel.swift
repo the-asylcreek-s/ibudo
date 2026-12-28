@@ -136,6 +136,18 @@ final class FileTreeRuntimeModel {
     traceRootState(.unavailable(reason), target: nil)
   }
 
+  /// Keeps a listed SSH tree on screen while its connection is down. The failure on the root shows
+  /// the warning and makes the next connection read it again.
+  func holdDisconnected() {
+    guard let rootPath = state.rootContext?.rootPath else { return }
+    currentRequestIdentities = [:]
+    state.refreshIdentities = [:]
+    state.directoryStates = state.directoryStates.filter {
+      if case .loading = $0.value { false } else { true }
+    }
+    state.refreshFailures[rootPath] = .unavailable(.remoteUnavailable)
+  }
+
   @discardableResult
   func loadRoot() async -> Bool {
     guard let rootContext = state.rootContext else {
@@ -309,7 +321,7 @@ final class FileTreeRuntimeModel {
       return false
     }
     switch state.directoryStates[path] {
-    case nil, .loaded:
+    case nil, .loaded, .failed:
       return true
     case .unavailable(.remoteUnavailable):
       return includingRemoteUnavailable
