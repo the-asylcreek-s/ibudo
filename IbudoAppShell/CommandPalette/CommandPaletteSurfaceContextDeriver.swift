@@ -9,7 +9,7 @@ public enum CommandPaletteSurfaceContextDeriver {
     case .some(.composer):
       return [.composer] + ActionContextDeriver.paletteContexts(for: context)
     case .some(.terminal), .some(.pane), .some(.commandPalette), .some(.nativeTextInput),
-      .some(.none), nil:
+      .some(.panel), .some(.none), nil:
       return ActionContextDeriver.paletteContexts(for: context)
     case .some(.modal):
       return workspaceContexts(for: context)

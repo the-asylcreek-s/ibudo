@@ -7,7 +7,8 @@ struct ActionContextDeriverSwiftPMTests {
   private static let tab = WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab")
 
   private static func contexts(
-    selected kind: PaneKind?, keyboardOwner: PaneKind? = nil, panel: PanelModeID? = nil
+    selected kind: PaneKind?, keyboardOwner: PaneKind? = nil, panel: PanelModeID? = nil,
+    panelHasKeyboard: Bool = false
   ) -> [ActionContext] {
     func pane(_ kind: PaneKind?) -> PaneActionContext? {
       kind.map { PaneActionContext(id: "pane-1", index: 0, kind: $0, title: "Pane") }
@@ -15,7 +16,7 @@ struct ActionContextDeriverSwiftPMTests {
     return ActionContextDeriver.activeContexts(
       for: ActionContextSnapshot(
         workspaceTab: tab, keyboardOwnerPane: pane(keyboardOwner), selectedPane: pane(kind),
-        activePanelMode: panel))
+        activePanelMode: panel, panelHasKeyboard: panelHasKeyboard))
   }
 
   @Test
@@ -54,10 +55,13 @@ struct ActionContextDeriverSwiftPMTests {
   }
 
   @Test
-  func panelContextStaysAfterPaneContexts() {
+  func panelContextNeedsTheKeyboardAndStaysAfterPaneContexts() {
+    #expect(
+      Self.contexts(selected: .diff, panel: .files, panelHasKeyboard: true)
+        == [.diffPane, .pane, .fileTreePanel, .workspaceTab, .workspace])
     #expect(
       Self.contexts(selected: .diff, panel: .files)
-        == [.diffPane, .pane, .fileTreePanel, .workspaceTab, .workspace])
+        == [.diffPane, .pane, .workspaceTab, .workspace])
   }
 
   @Test
@@ -77,10 +81,10 @@ struct ActionContextDeriverSwiftPMTests {
     let outsideRepo = snapshot(repo: nil, panel: nil)
     #expect(!ActionContextDeriver.paletteContexts(for: outsideRepo).contains(.gitPanel))
 
+    // A shown panel is still offered in the palette while the keyboard is elsewhere.
     let panelAndRepo = snapshot(repo: repo, panel: .git)
-    #expect(
-      ActionContextDeriver.paletteContexts(for: panelAndRepo)
-        == ActionContextDeriver.activeContexts(for: panelAndRepo))
+    #expect(ActionContextDeriver.paletteContexts(for: panelAndRepo).contains(.gitPanel))
+    #expect(!ActionContextDeriver.activeContexts(for: panelAndRepo).contains(.gitPanel))
   }
 
   @Test

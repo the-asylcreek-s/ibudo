@@ -44,6 +44,30 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(decision(firstResponder: NSTextView()), .appKitPassthrough)
   }
 
+  /// The route used while another Mac's workspace is shown.
+  func testTerminalShortcutsStayOffWhileAPanelHasTheKeyboard() {
+    let previousCoordinator = AppShellRouteContextProvider.focusTransitionCoordinator
+    AppShellRouteContextProvider.focusTransitionCoordinator = nil
+    AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+    AppShellRouteContextProvider.isComposerFocused = { false }
+    defer { AppShellRouteContextProvider.focusTransitionCoordinator = previousCoordinator }
+    let pane = PaneActionContext(id: "term-1", index: 0, kind: .terminal, title: "Terminal")
+    let actionContext = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
+      keyboardOwnerPane: pane, selectedPane: pane, deliveryTargetPane: pane)
+    final class PanelView: NSView, PanelKeyboardHost {}
+
+    func route(from responder: NSResponder) -> ShortcutRouteContext {
+      AppShellRouteContextProvider.routeContext(
+        for: keyEvent(characters: "\r", modifierFlags: [.command], keyCode: 36),
+        currentActionContext: { actionContext }, firstResponder: responder, focusedWindowID: nil)
+    }
+
+    XCTAssertTrue(route(from: NSView()).terminalFocused)
+    XCTAssertFalse(route(from: PanelView()).terminalFocused)
+    XCTAssertFalse(route(from: PanelView()).paneKeyboardFocused)
+  }
+
   func testRouteContextDiagnosticsRecordNativeInputOwnershipFacts() throws {
     let firstResponder = MarkedNativeInputResponder()
     firstResponder.setMarkedText(

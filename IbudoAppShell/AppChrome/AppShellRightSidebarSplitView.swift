@@ -202,7 +202,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
 
     init(leading: Leading, sidebar: Sidebar) {
       self.leadingHost = NSHostingView(rootView: leading)
-      self.sidebarHost = NSHostingView(rootView: sidebar)
+      self.sidebarHost = PanelHostingView(rootView: sidebar)
       super.init(frame: .zero)
 
       sidebarClip.content = sidebarHost
@@ -490,3 +490,5 @@ private final class SidebarDividerAnimator: NSObject {
     step(progress)
   }
 }
+
+private final class PanelHostingView<Content: View>: NSHostingView<Content>, PanelKeyboardHost {}

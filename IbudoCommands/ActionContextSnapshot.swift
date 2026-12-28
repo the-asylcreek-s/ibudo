@@ -16,6 +16,8 @@ public struct ActionContextSnapshot: Equatable, Sendable {
   public var selectedPanelItemID: String?
   public var repo: RepoActionContext?
   public var composerFocused: Bool
+  /// The keyboard is inside the side panel, not only the panel showing.
+  public var panelHasKeyboard: Bool
 
   public init(
     focusedWindowID: String? = nil,
@@ -31,7 +33,8 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     activePanelMode: PanelModeID? = nil,
     selectedPanelItemID: String? = nil,
     repo: RepoActionContext? = nil,
-    composerFocused: Bool = false
+    composerFocused: Bool = false,
+    panelHasKeyboard: Bool = false
   ) {
     self.focusedWindowID = focusedWindowID
     self.modalState = modalState
@@ -47,6 +50,7 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     self.selectedPanelItemID = selectedPanelItemID
     self.repo = repo
     self.composerFocused = composerFocused
+    self.panelHasKeyboard = panelHasKeyboard
   }
 
   public var selectedOrCurrentPane: PaneActionContext? {

@@ -166,6 +166,7 @@ public enum AppShellRouteContextProvider {
   ) -> ShortcutRouteContext {
     var actionContext = event.window.flatMap(actionContext(for:)) ?? currentActionContext()
     actionContext.focusedWindowID = focusedWindowID
+    actionContext.panelHasKeyboard = FocusResponderAdapter.isInPanel(firstResponder)
     let firstResponderIsNativeTextInput = isNativeTextInput(firstResponder)
     let firstResponderIsComposer = isComposerTextInput(firstResponder)
     let firstResponderHasMarkedText = ShortcutEventAdapter.responderHasMarkedText(firstResponder)
@@ -225,12 +226,14 @@ public enum AppShellRouteContextProvider {
       && !composerFocused
       && modalState == .inactive
       && !firstResponderIsNativeTextInput
+      && !actionContext.panelHasKeyboard
       && actionContext.keyboardOwnerPane?.kind.isTerminalLike == true
     let paneKeyboardFocused =
       !paletteOpen
       && !composerFocused
       && modalState == .inactive
       && !firstResponderIsNativeTextInput
+      && !actionContext.panelHasKeyboard
       && actionContext.keyboardOwnerPane != nil
     let nativeTextInputFocused =
       !paletteOpen

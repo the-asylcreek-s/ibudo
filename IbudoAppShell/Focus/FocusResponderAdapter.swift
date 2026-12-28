@@ -50,6 +50,15 @@ public enum FocusResponderAdapter {
       || fieldEditor.delegate is BrowserOwnedTextInputResponder
   }
 
+  public static func isInPanel(_ responder: NSResponder?) -> Bool {
+    var view = responder as? NSView
+    if let editor = responder as? NSTextView, editor.isFieldEditor {
+      view = editor.delegate as? NSView ?? view
+    }
+    return sequence(first: view, next: { $0?.superview }).prefix { $0 != nil }
+      .contains { $0 is PanelKeyboardHost }
+  }
+
   public static func isComposerTextInput(_ responder: NSResponder?) -> Bool {
     responder is ComposerOwnedTextInputResponder
   }

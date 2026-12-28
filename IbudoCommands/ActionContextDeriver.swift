@@ -7,7 +7,9 @@ public enum ActionContextDeriver {
     // Same target rule as pane action dispatch: the keyboard owner first, else the selected pane.
     let paneKind = (context.keyboardOwnerPane ?? context.selectedOrCurrentPane)?.kind
     appendPaneContext(from: paneKind, to: &contexts)
-    appendPanelContext(from: context.activePanelMode, to: &contexts)
+    if context.panelHasKeyboard {
+      appendPanelContext(from: context.activePanelMode, to: &contexts)
+    }
     if context.workspaceTab != nil {
       contexts.append(.workspaceTab)
     }
@@ -15,10 +17,13 @@ public enum ActionContextDeriver {
     return contexts
   }
 
-  /// Palette-only: git and GitHub actions are offered wherever the focused pane is in a repo.
-  /// Keymap routing keeps using `activeContexts`, so "GitPanel" bindings stay panel-scoped.
+  /// Palette-only: the shown panel's actions are offered wherever the keyboard is, and git and
+  /// GitHub actions wherever the focused pane is in a repo. Keymap routing keeps using
+  /// `activeContexts`, so panel bindings need the keyboard in the panel.
   public static func paletteContexts(for context: ActionContextSnapshot) -> [ActionContext] {
-    var contexts = activeContexts(for: context)
+    var shown = context
+    shown.panelHasKeyboard = true
+    var contexts = activeContexts(for: shown)
     if context.repo != nil, !contexts.contains(.gitPanel) {
       contexts.append(.gitPanel)
     }
