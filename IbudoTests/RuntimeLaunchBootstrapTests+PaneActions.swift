@@ -492,6 +492,32 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "~")
   }
 
+  func testRenamingTheCurrentPaneAsksForItsTitleOnceTheDispatchIsOver() async throws {
+    let (runtime, _) = try Self.runtimeWithSplitSurface()
+    var sent: [TitleOrderCommand] = []
+    var asked: [String] = []
+    let registry = try ActionRegistry.builtIns(
+      paneActions: .storeBacked(
+        store: runtime.workspaceTabStore,
+        titleOrderSender: { { sent.append($0) } },
+        askForTitle: {
+          asked.append($0)
+          return "server"
+        },
+        surfaceForTab: { _ in nil }))
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let current = try XCTUnwrap(context.selectedOrCurrentPane)
+
+    let result = ActionDispatcher(registry: registry).dispatch(
+      ActionRequest(id: "pane.open_rename_modal"), context: context)
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.open_rename_modal")))
+    XCTAssertEqual(asked, [])
+    try await eventually { !sent.isEmpty }
+    XCTAssertEqual(asked, [current.title])
+    XCTAssertEqual(sent, [.renamePane(current.id, title: "server")])
+  }
+
   func testPaneCopyIDCopiesTheTabMenuReferenceOfTheSelectedPane() throws {
     let (runtime, surface) = try Self.runtimeWithSplitSurface()
     surface.paneOwnerServerID = { "server-7" }

@@ -310,7 +310,7 @@ extension CommandRoutingLaunchBootstrapTests {
     )
   }
 
-  func testViewMenuPaneRenameRequestIncludesSelectedPaneTitleAndCanDispatch() throws {
+  func testViewMenuPaneRenameRequestNamesTheSelectedPaneAndCanDispatch() throws {
     let registry = try ActionRegistry.builtIns(
       paneActions: PaneActionHandlers(handler: { request, _, _ in
         .succeeded(ActionDispatchReceipt(actionID: request.id))
@@ -323,10 +323,11 @@ extension CommandRoutingLaunchBootstrapTests {
       deliveryTargetPane: pane
     )
 
-    let request = IbudoApp.viewMenuActionRequest(for: "pane.rename", context: context)
+    let request = IbudoApp.viewMenuActionRequest(for: "pane.open_rename_modal", context: context)
     let dispatcher = ActionDispatcher(registry: registry)
 
-    XCTAssertEqual(request.payload["title"], .string("server"))
+    XCTAssertEqual(
+      request.payload, ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-2")])
     XCTAssertTrue(dispatcher.canDispatch(request, context: context))
   }
 

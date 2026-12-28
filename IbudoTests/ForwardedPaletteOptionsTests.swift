@@ -8,6 +8,25 @@ import XCTest
 /// ⌘K options on Git branch rows in a forwarded workspace come from the owner's repository and run through the owner.
 @MainActor
 final class ForwardedPaletteOptionsTests: ForwardedGitWorkspaceTestCase {
+  func testRenameWorkspaceIsAboutTheRemoteWorkspaceBeingShown() async throws {
+    let fixture = try await makeLocalGitFixture()
+    let graph = try fixture.activateRemote()
+    let runtime = fixture.runtime
+    let rename = ActionRequest(id: "workspace.open_rename_modal")
+    XCTAssertNotEqual(
+      runtime.actionDispatcher.availability(rename, context: graph.actionContext()), .available,
+      "The remote default workspace cannot be renamed")
+
+    _ = graph.workspaceStore.createWorkspace(name: "Remote work")
+    let shown = try XCTUnwrap(graph.workspaceStore.workspaces.last?.id)
+    _ = graph.workspaceStore.selectWorkspace(shown)
+
+    assertSuccess(runtime.actionDispatcher.dispatch(rename, context: graph.actionContext()))
+    XCTAssertEqual(
+      runtime.workspaceRenameIntent.requested,
+      ServerResourceReference(serverID: graph.serverID, resourceID: shown.rawValue))
+  }
+
   func testForwardedRowsOfferTheOwnersGitCommandKOptions() async throws {
     let fixture = try await makeLocalGitFixture()
     await fixture.remote.publishTrackingBranch()

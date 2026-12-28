@@ -61,7 +61,7 @@ public struct AppShellViewMenuDescriptor: Equatable, Sendable {
     Section(
       title: "Rename Pane",
       items: [
-        Item(title: "Rename Pane...", actionID: "pane.rename"),
+        Item(title: "Rename Pane...", actionID: "pane.open_rename_modal"),
         Item(title: "Rename Tab...", actionID: "workspace_tab.open_rename_modal"),
         Item(title: "Clear Pane Title", actionID: "pane.clear_title"),
       ]),

@@ -322,6 +322,10 @@
                       "description" : "Move Pane to Slot Above"
                     },
                     {
+                      "const" : "pane.open_rename_modal",
+                      "description" : "Rename Pane…"
+                    },
+                    {
                       "const" : "pane.split_down",
                       "description" : "Split Down"
                     },
@@ -392,6 +396,10 @@
                     {
                       "const" : "workspace.next",
                       "description" : "Next Workspace"
+                    },
+                    {
+                      "const" : "workspace.open_rename_modal",
+                      "description" : "Rename Workspace…"
                     },
                     {
                       "const" : "workspace.previous",
@@ -4260,6 +4268,38 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "pane.open_rename_modal"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "pane.rename"
                           }
                         ],
@@ -5779,7 +5819,7 @@
                               }
                             },
                             "required" : [
-                              "workspace_id"
+
                             ],
                             "type" : "object"
                           }
@@ -6926,6 +6966,10 @@
                         {
                           "const" : "pane.move_up",
                           "description" : "Move Pane to Slot Above"
+                        },
+                        {
+                          "const" : "pane.open_rename_modal",
+                          "description" : "Rename Pane…"
                         },
                         {
                           "const" : "pane.rename",

@@ -297,6 +297,15 @@ extension BuiltInActions {
         handler: actions.rename
       ),
       descriptor(
+        id: "pane.open_rename_modal",
+        title: "Rename Pane…",
+        category: .pane,
+        context: .pane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.renameAvailability,
+        handler: actions.openRenameModal
+      ),
+      descriptor(
         id: "pane.clear_title",
         title: "Clear Pane Title",
         category: .pane,
