@@ -206,10 +206,9 @@ extension GitHubProductionWorkflowCoordinator {
     formID: String, context: ActionContextSnapshot, isRefresh: Bool = false
   ) async {
     let repositoryID = invocation.authority.binding.localRepositoryID
-    // The loads share one scope and one checkout lease. Merge is enabled only after
-    // the scope ends, because the owner refuses a merge while another lease is held.
+    // The loads share one scope and only read, so an open sheet leaves the checkout free.
     let loaded = await GitHubEnvironmentScope.withRepository(
-      repositoryID, backend: await backendProvider(repositoryID)
+      repositoryID, backend: await backendProvider(repositoryID), leasePurpose: .read
     ) {
       await loadMergePresentation(
         invocation, formID: formID, context: context, reportsFailure: !isRefresh)
@@ -229,11 +228,18 @@ extension GitHubProductionWorkflowCoordinator {
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation,
     formID: String, context: ActionContextSnapshot, reportsFailure: Bool
   ) async -> (session: MergeSession, presentation: GitHubMergePullRequestFormPresentation)? {
-    let repositoryID = invocation.authority.binding.localRepositoryID
-    let usesOwner = ownerMutation != nil && repositoryID.endpoint == .local
-    async let liveChecks = usesOwner ? mergeSheetChecks(invocation.authority) : nil
+    async let liveChecks = mergeSheetChecks(invocation.authority)
     guard let authority = await invocation.prepare() else {
-      guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
+      // A merge still waiting for its receipt is settled by trying it again, merged or not.
+      let refusal =
+        mergeSessions[formID]?.ownerRetry == nil
+        ? await workflowProvider()?.mergeRefusal(invocation) : nil
+      guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
+      if let refusal {
+        modalCoordinator.failMergeLoading(formID: formID, message: refusal.reason)
+        return nil
+      }
+      guard reportsFailure else { return nil }
       modalCoordinator.failMergeLoading(
         formID: formID,
         message:
@@ -249,31 +255,27 @@ extension GitHubProductionWorkflowCoordinator {
       let presentation = presentationIdentity(prepared)
     else { return nil }
     async let cleanupContext = mergeCleanupContext(summary: summary, invocation: prepared)
-    let sheetDetail: GitHubPullRequestDetail?
-    if usesOwner {
-      guard let checks = await liveChecks else {
-        guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
-        modalCoordinator.failMergeLoading(
-          formID: formID,
-          message:
-            "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
-        return nil
-      }
-      sheetDetail = GitHubPullRequestDetail(summary: summary, checks: checks)
-    } else {
-      sheetDetail = nil
+    guard let checks = await liveChecks else {
+      guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
+      modalCoordinator.failMergeLoading(
+        formID: formID,
+        message:
+          "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
+      return nil
     }
     let cleanup = await cleanupContext
     guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
+    // A push between the two reads leaves checks about the commit before it.
+    let isAboutAnotherCommit = checks.headObjectID.map { $0 != summary.headObjectID } ?? false
     let mutation = pullRequestMutationService(
       presentation: presentation, authority: authority)
     return (
       session: MergeSession(
         service: mutation, presentation: presentation,
-        authority: mergeAuthority, cleanup: cleanup, sheetDetail: sheetDetail),
+        authority: mergeAuthority, cleanup: cleanup, summary: summary, checks: checks),
       presentation: Self.mergePresentation(
         summary: summary, authority: mergeAuthority, cleanup: cleanup,
-        checks: sheetDetail?.checks)
+        checks: isAboutAnotherCommit ? nil : checks)
     )
   }
 
@@ -292,14 +294,6 @@ extension GitHubProductionWorkflowCoordinator {
   func prepareMerge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization? {
-    if !GitHubEnvironmentScope.contains(invocation.authority.binding.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(
-        invocation.authority.binding.localRepositoryID,
-        backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)
-      ) {
-        await self.prepareMerge(invocation)
-      }
-    }
     guard let session = mergeSessions[invocation.formID],
       let summary = invocation.authority.pullRequest,
       session.presentation.pullRequestID == summary.id
@@ -313,32 +307,13 @@ extension GitHubProductionWorkflowCoordinator {
       let confirmationID = await session.service.confirmMerge(retry.binding)
       return .init(binding: retry.binding, confirmationID: confirmationID)
     }
-    if ownerMutation != nil, invocation.authority.binding.localRepositoryID.endpoint == .local {
-      guard let sheetDetail = session.sheetDetail, sheetDetail.summary == summary,
-        let binding = mergeBinding(
-          formID: invocation.formID, authority: invocation.authority,
-          checks: sheetDetail.checks, mergeAuthority: session.authority)
-      else { return nil }
-      let confirmationID = await session.service.confirmMerge(binding)
-      return .init(binding: binding, confirmationID: confirmationID)
-    }
-    do {
-      async let detail = service.pullRequestDetail(summary.id)
-      async let resolved = service.resolveRepository(summary.id.repositoryID)
-      let (liveDetail, repository) = try await (detail, resolved)
-      let liveAuthority = try await service.mergeAuthority(
-        repository: repository, number: summary.id.number,
-        expectedBaseRefName: summary.baseRefName)
-      guard liveDetail.summary == summary,
-        let binding = mergeBinding(
-          formID: invocation.formID, authority: invocation.authority,
-          checks: liveDetail.checks, mergeAuthority: liveAuthority)
-      else { return nil }
-      let confirmationID = await session.service.confirmMerge(binding)
-      return .init(binding: binding, confirmationID: confirmationID)
-    } catch {
-      return nil
-    }
+    guard session.presentation.matches(summary),
+      let binding = mergeBinding(
+        formID: invocation.formID, authority: invocation.authority,
+        checks: session.checks, mergeAuthority: session.authority)
+    else { return nil }
+    let confirmationID = await session.service.confirmMerge(binding)
+    return .init(binding: binding, confirmationID: confirmationID)
   }
 
   func merge(
@@ -368,7 +343,7 @@ extension GitHubProductionWorkflowCoordinator {
     let result = await session.service.merge(
       authorization.binding, confirmationID: authorization.confirmationID,
       workingRepositoryID: invocation.authority.binding.localRepositoryID,
-      operationID: invocation.operationID, confirmedSummary: session.sheetDetail?.summary,
+      operationID: invocation.operationID,
       onCleanup: { [weak self] result in
         await self?.finishMergeAfterDismissal(
           formID: formID, invocation: invocation, binding: authorization.binding, result: result)
@@ -606,13 +581,19 @@ extension GitHubProductionWorkflowCoordinator {
       selected = defaultMethod ?? methods.first
       queueTitle = nil
       blockers = GitHubPullRequestMergePolicy.blockers(summary: summary, checks: checks)
+      // The server merges only what GitHub calls mergeable, so wait for that to settle.
+      if blockers.isEmpty, summary.mergeability == .unknown { blockers = [.checkingMergeability] }
       isSubmissionEnabled = selected != nil && blockers.isEmpty
     case .queueRequired(let method, let capability, let entry, _):
       methods = []
       selected = nil
       queueTitle =
         "\(mergeMethodTitle(method)) · \(mergeQueueTitle(capability: capability, entry: entry))"
-      isSubmissionEnabled = authority.authorization(selectedMethod: nil) != nil
+      // A queue waits for checks and reviews itself.
+      blockers = GitHubPullRequestMergePolicy.blockers(summary: summary, checks: checks)
+        .filter { $0 == .draft || $0 == .conflicts }
+      isSubmissionEnabled =
+        authority.authorization(selectedMethod: nil) != nil && blockers.isEmpty
     }
     let cleanupAllowed: Bool
     if case .ordinary = authority.mode { cleanupAllowed = true } else { cleanupAllowed = false }

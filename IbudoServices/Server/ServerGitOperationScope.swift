@@ -52,13 +52,18 @@ public actor ServerGitOperationScope {
     while true {
       try Task.checkCancellation()
       do {
-        let result = try await service.execute(
-          method: "git.lease.acquire",
-          payload: payload(purpose: purpose), identity: binding.identity, returning: Lease.self
-        ).value
-        guard !lost else {
+        // Cancelling the request would not stop the server from granting the lease, and one that
+        // nobody releases keeps the repository busy for 45 seconds.
+        let request = Task {
+          try await service.execute(
+            method: "git.lease.acquire",
+            payload: payload(purpose: purpose), identity: binding.identity, returning: Lease.self
+          ).value
+        }
+        let result = try await request.value
+        guard !lost, !Task.isCancelled else {
           await release(result.lease)
-          throw GitRemoteTransportError.staleContext
+          throw lost ? GitRemoteTransportError.staleContext : CancellationError()
         }
         token = result.lease
         renewal = Task { [weak self] in

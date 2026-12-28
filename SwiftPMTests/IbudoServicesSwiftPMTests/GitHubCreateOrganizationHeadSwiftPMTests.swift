@@ -89,7 +89,9 @@ private actor OrganizationCreateConsequenceSequence {
 }
 
 private actor OrganizationCreateGitRunner: GitCommandRunning {
-  func run(_: GitCommandRequest) async -> GitCommandResult {
-    .succeeded(stdout: Data(), stderr: Data())
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    let isAddress = request.arguments.starts(with: ["remote", "get-url"])
+    let address = "https://github.com/deelaa-marketplace/eticketing-frontend.git"
+    return .succeeded(stdout: Data((isAddress ? address : "").utf8), stderr: Data())
   }
 }

@@ -18,13 +18,6 @@ extension GitHubWorkflowCoordinator {
       return existingID
     }
     if let oldID = localTargets[context.workspaceTabID], let oldTarget = targets[oldID] {
-      if forwardedMethods != nil {
-        pendingConfirmations = pendingConfirmations.filter {
-          targets[$0.value.targetID]?.workspaceTabID != context.workspaceTabID
-        }
-        targets = targets.filter { $0.value.workspaceTabID != context.workspaceTabID || $0.key == oldID }
-        readyTargetIDs.formIntersection(targets.keys)
-      }
       targets.removeValue(forKey: oldID)
       targetRestorations.removeValue(forKey: oldID)?.cancel()
       targetReadinessTokens.removeValue(forKey: oldID)
@@ -49,6 +42,7 @@ extension GitHubWorkflowCoordinator {
         await self.repositoryStore.invalidateCurrent(localRepositoryID: context.repositoryID)
       }
       await self.restoreTarget(targetID: id)
+      await self.projectHeldRepository(targetID: id)
       await self.restoreOwnerOperations(targetID: id)
     }
     return id
@@ -109,6 +103,8 @@ extension GitHubWorkflowCoordinator {
     targetRestorations.removeAll()
     ownerOperationWatches.values.forEach { $0.cancel() }
     ownerOperationWatches.removeAll()
+    configReads.values.forEach { $0.cancel() }
+    configReads.removeAll()
     activeReads.values.forEach { $0.cancel() }
   }
 
@@ -129,6 +125,8 @@ extension GitHubWorkflowCoordinator {
       readyTargetIDs.removeAll()
       ownerOperationWatches.values.forEach { $0.cancel() }
       ownerOperationWatches.removeAll()
+      configReads.values.forEach { $0.cancel() }
+      configReads.removeAll()
       let reads = Array(activeReads.values)
       reads.forEach { $0.cancel() }
       executorReference.executor.cancelActiveMutations()

@@ -212,7 +212,7 @@ import Testing
       "number": 1, "title": "Avatar", "state": "OPEN", "isDraft": false,
       "baseRefName": "main", "headRefName": "feature",
       "headRefOid": String(repeating: "a", count: 40),
-      "mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN", "url": "https://github.com/o/r/pull/1",
+      "mergeable": "UNKNOWN", "url": "https://github.com/o/r/pull/1",
       "updatedAt": "2026-10-23T12:00:00Z",
       "author": ["login": "person", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
     ]

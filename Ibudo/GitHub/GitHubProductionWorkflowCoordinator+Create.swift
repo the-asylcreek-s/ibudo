@@ -41,7 +41,8 @@ extension GitHubProductionWorkflowCoordinator {
             else { throw GitHubServiceError.cancelled }
             return try await GitHubEnvironmentScope.withRepository(
               authority.binding.localRepositoryID,
-              backend: await self.backendProvider(authority.binding.localRepositoryID)
+              backend: await self.backendProvider(authority.binding.localRepositoryID),
+              leasePurpose: .read
             ) {
               try await GitHubCreateMetadataService(executor: self.executor)
                 .search(repository: metadata.repositoryID, field: field, query: query)
@@ -89,7 +90,7 @@ extension GitHubProductionWorkflowCoordinator {
     }
     let repositoryID = authority.binding.localRepositoryID
     let loaded = await GitHubEnvironmentScope.withRepository(
-      repositoryID, backend: await backendProvider(repositoryID)
+      repositoryID, backend: await backendProvider(repositoryID), leasePurpose: .read
     ) {
       await loadCreatePresentation(authority, metadata: metadata, branchValue: branchValue)
     }
@@ -321,13 +322,14 @@ extension GitHubProductionWorkflowCoordinator {
     capture: GitHubCreateLocalCapture,
     repositories: [String: GitHubRepositoryID]
   ) -> GitHubCreateLocalRepositoryObserver {
-    GitHubCreateLocalRepositoryObserver(commandRunner: gitRunner) { [weak self, service] name in
+    GitHubCreateLocalRepositoryObserver(commandRunner: gitRunner) { [gitRunner, service] name in
       guard let expected = repositories[name] else { return nil }
       if GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub != nil {
         return try await service.forwardedHead(
           fullRef: capture.headFullRef, remote: name, expected: expected).repositoryID
       }
-      let current = try await self?.remoteRepositoryID(name: name, root: capture.repositoryID.root)
+      let current = try await GitHubCreateRemoteResolver(runner: gitRunner).repository(
+        remote: name, localRepositoryID: capture.repositoryID, service: service)
       return current == expected ? current : nil
     }
   }
@@ -350,7 +352,10 @@ extension GitHubProductionWorkflowCoordinator {
     form: GitHubCreatePullRequestFormValue
   ) async -> GitHubCreatePullRequestFormValidation {
     if !GitHubEnvironmentScope.contains(authority.binding.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(authority.binding.localRepositoryID, backend: await self.backendProvider(authority.binding.localRepositoryID)) {
+      return await GitHubEnvironmentScope.withRepository(
+        authority.binding.localRepositoryID,
+        backend: await self.backendProvider(authority.binding.localRepositoryID), leasePurpose: .read
+      ) {
         await self.createValidation(formID: formID, targetID: targetID, authority: authority, form: form)
       }
     }
@@ -397,6 +402,14 @@ extension GitHubProductionWorkflowCoordinator {
     case .valid:
       break
     }
+    if let remote = form.remoteName, let named = session.remoteRepositories[remote],
+      named != authority.binding.repositoryID,
+      let current = try? await service.currentName(
+        of: named, remote: remote, headFullRef: "refs/heads/\(head.refName)")
+    {
+      session.remoteRepositories[remote] = current
+      createSessions[formID]?.remoteRepositories[remote] = current
+    }
     guard
       let capture = createCapture(
         authority: authority, form: form,
@@ -427,6 +440,17 @@ extension GitHubProductionWorkflowCoordinator {
         return .init(
           consequenceTitle: "Create PR", selectionIsValid: false,
           feedback: Self.createUnavailableMessage(reason))
+      }
+      if authorization.publishPlan.requiresPush, let remote = capture.selectedRemoteName,
+        try await !GitHubCreateRemoteResolver(runner: gitRunner).pushes(
+          to: capture.headRepositoryID, remote: remote, localRepositoryID: capture.repositoryID,
+          service: service)
+      {
+        return .init(
+          consequenceTitle: "Create PR", selectionIsValid: false,
+          feedback:
+            "\(remote) does not push to \(capture.headRepositoryID.nameWithOwner). Push the branch there first.",
+          feedbackKind: .warning)
       }
       guard var session = createSessions[formID], session.targetID == targetID,
         session.authority == authority,
@@ -475,16 +499,6 @@ extension GitHubProductionWorkflowCoordinator {
     case .push: "Push & Create PR"
     case .publish: "Publish & Create PR"
     }
-  }
-
-  private func remoteRepositoryID(
-    name: String, root: String
-  ) async throws -> GitHubRepositoryID? {
-    guard
-      let url = await gitOutput(
-        ["remote", "get-url", "--", name], root: root)
-    else { return nil }
-    return try GitHubPublishedHeadResolver.repositoryID(url)
   }
 
   private static func createHeadTitle(_ fullRef: String?) -> String {
@@ -582,17 +596,5 @@ extension GitHubProductionWorkflowCoordinator {
     session.validation = nil
     createSessions[formID] = session
     modalCoordinator.invalidateCreateValidation(formID: formID)
-  }
-
-  private func gitOutput(_ arguments: [String], root: String) async -> String? {
-    let result = await gitRunner.run(
-      GitCommandRequest(
-        repoRoot: root, repositoryID: GitHubEnvironmentScope.current?.repositoryID, arguments: arguments, timeout: 5,
-        requestID: GitRequestID(UUID().uuidString)))
-    guard result.didStart, result.exitCode == 0, !result.timedOut,
-      !result.cancelled, !result.stdoutTruncated,
-      let output = String(data: result.stdout, encoding: .utf8)
-    else { return nil }
-    return output.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }

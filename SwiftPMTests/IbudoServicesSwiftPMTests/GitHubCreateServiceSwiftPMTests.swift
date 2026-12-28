@@ -840,6 +840,9 @@ private actor RecordingGitCommandRunner: GitCommandRunning {
   private var results: [GitCommandResult]
   init(_ results: [GitCommandResult]) { self.results = results }
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    if request.arguments == ["remote", "get-url", "--push", "--all", "--", "team"] {
+      return .succeeded(stdout: Data("https://github.com/alice/repo.git".utf8), stderr: Data())
+    }
     requests.append(request)
     return results.removeFirst()
   }

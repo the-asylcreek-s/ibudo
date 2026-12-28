@@ -5,6 +5,22 @@ import IbudoCore
 struct GitHubRemoteURLResolver: Sendable {
   var executor: any GitProcessExecuting = GitFoundationProcessExecutor()
 
+  static func remoteURL(
+    _ remote: String, in checkout: GitRepositoryID, runner: any GitCommandRunning,
+    timeout: TimeInterval
+  ) async throws -> String {
+    let result = await runner.run(
+      GitCommandRequest(
+        repoRoot: checkout.root, repositoryID: checkout,
+        arguments: ["remote", "get-url", "--", remote],
+        timeout: timeout, requestID: GitRequestID("github-published-head"),
+        stdoutLimit: 4_096, stderrLimit: 4_096))
+    guard result.didStart, result.succeeded, !result.stdoutTruncated, !result.stderrTruncated,
+      let url = String(data: result.stdout, encoding: .utf8)
+    else { throw GitHubServiceError.repositoryUnresolved }
+    return url.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   func resolve(
     _ remoteURL: String, root: String, headFullRef: String? = nil, remote: String? = nil
   ) async throws -> GitHubRepositoryID {

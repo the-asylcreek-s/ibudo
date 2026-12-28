@@ -69,7 +69,7 @@ func (s *Service) openOriginalGitHubCheckout(ctx context.Context, record githubM
 			continue
 		}
 		checkout, code := s.Mutator().OpenGitHubMutationCheckout(ctx, binding.Token, binding.Root)
-		if code == "" && checkout.Base.Host == record.Host && checkout.Base.NameWithOwner == record.Repository {
+		if code == "" && checkout.BelongsTo(ctx, record.Host, record.Repository) {
 			return checkout
 		}
 		break

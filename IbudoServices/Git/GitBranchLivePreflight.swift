@@ -47,7 +47,7 @@ struct GitBranchLivePreflight: Sendable {
     case .create(let name):
       return [["switch", "-c", try await validateFreeName(name)]]
     case .checkoutRemote(let fullRefName, let localName):
-      return [try await remoteArguments(fullRefName: fullRefName, localName: localName)]
+      return try await remoteArguments(fullRefName: fullRefName, localName: localName)
     case .renameCurrent(let currentFullRefName, let newName):
       return [
         try await renameArguments(
@@ -142,9 +142,22 @@ struct GitBranchLivePreflight: Sendable {
     if current != fullRefName {
       commands.append(["switch", "--no-guess", "--", localName])
     }
-    commands.append(["fetch", "--no-tags", "--", remote.name, remote.fullRef])
+    commands.append(["fetch", "--no-tags", "--"] + (try await fetchArguments(remote)))
     commands.append(["merge", "--ff-only", "FETCH_HEAD"])
     return commands
+  }
+
+  private func fetchArguments(_ remote: (name: String, fullRef: String)) async throws -> [String] {
+    guard let repository = GitHubEnvironmentScope.allowedFetchRepositories.first else {
+      return [remote.name, remote.fullRef]
+    }
+    let source = await GitHubRepositoryNames.fetchSource(repository, remote: remote.name) {
+      await run($0)
+    }
+    guard source != remote.name else { return [remote.name, remote.fullRef] }
+    // Git updates the tracking branch by itself only when it fetches by the remote's name.
+    let tracking = "refs/remotes/\(remote.name)/\(try localName(remote.fullRef))"
+    return [source, "+\(remote.fullRef):\(tracking)"]
   }
 
   /// Local-only fast-forward: the upstream ref is whatever the last fetch left behind.
@@ -296,7 +309,7 @@ struct GitBranchLivePreflight: Sendable {
     return ["update-ref", "-d", fullRefName, confirmedObjectID.rawValue]
   }
 
-  private func remoteArguments(fullRefName: String, localName: String) async throws -> [String] {
+  private func remoteArguments(fullRefName: String, localName: String) async throws -> [[String]] {
     let derivedName = try await remoteLocalName(fullRefName)
     _ = try await objectID(fullRefName)
     try await validateRemoteRefIsNotSymbolic(fullRefName)
@@ -306,7 +319,7 @@ struct GitBranchLivePreflight: Sendable {
       if localName == derivedName,
         try await upstreamFullRefName(localFullRefName) == fullRefName
       {
-        return try await switchArguments(fullRefName: localFullRefName)
+        return [try await switchArguments(fullRefName: localFullRefName)]
       }
       throw Self.nameError(
         repoRoot: repoRoot,
@@ -315,7 +328,10 @@ struct GitBranchLivePreflight: Sendable {
       )
     }
     let validatedName = try await validateFreeName(localName)
-    return ["switch", "-c", validatedName, "--track=direct", fullRefName]
+    return [
+      ["switch", "-c", validatedName, "--no-track", fullRefName],
+      ["branch", "--set-upstream-to=\(fullRefName)", "--", validatedName],
+    ]
   }
 
   private func validateRemoteRefIsNotSymbolic(_ fullRefName: String) async throws {

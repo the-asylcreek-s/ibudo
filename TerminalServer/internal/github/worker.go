@@ -18,10 +18,10 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 		if code != "" {
 			return intent, code
 		}
-		head := checkout.Remote(remote)
-		if !strings.EqualFold(head.NameWithOwner, c.HeadRepository) {
+		if !checkout.RemoteIs(ctx, remote, c.HeadRepository) {
 			return intent, "stale_context"
 		}
+		head := checkout.Remote(remote)
 		intent.Head, intent.HeadRepository = c.Head, head.NameWithOwner
 		intent.BaseRef = c.BaseRef
 		intent.MetadataRequested = len(c.Metadata.Assignees)+len(c.Metadata.Labels)+len(c.Metadata.Reviewers) != 0
@@ -45,8 +45,8 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 			}
 		}
 		if c.SwitchRemote != "" {
-			remote := checkout.Remote(c.SwitchRemote)
-			if remote.Host != checkout.Base.Host || remote.NameWithOwner != checkout.Base.NameWithOwner {
+			remote := checkout.RemoteAddress(c.SwitchRemote)
+			if remote.Host != checkout.Base.Host {
 				return intent, "stale_context"
 			}
 			c.SwitchRemoteRepository = remote.NameWithOwner
@@ -358,8 +358,12 @@ func (w *githubMutationWorker) create(ctx context.Context, input CreateInput) {
 		return
 	}
 	if plan != "none" {
-		if !tracked && head.OID != "" || !c.PushRemoteMatches(ctx, remote) {
+		if !tracked && head.OID != "" {
 			w.refuse(ctx, "stale_context")
+			return
+		}
+		if !c.PushRemoteMatches(ctx, remote) {
+			w.refuse(ctx, "push_address")
 			return
 		}
 		if head.OID != "" {

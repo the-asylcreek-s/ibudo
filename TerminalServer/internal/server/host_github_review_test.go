@@ -37,13 +37,13 @@ func TestGitHubDefinitiveHTTPFailureReleasesRepository(t *testing.T) {
 
 func TestGitHubCreatePublishRefusal(t *testing.T) {
 	t.Parallel()
-	for _, wrongHead := range []bool{false, true} {
-		name := "push rejected"
-		if wrongHead {
-			name = "different head repository"
-		}
+	for _, name := range []string{"push rejected", "different head repository", "different push address"} {
+		wrongHead := name == "different head repository"
 		t.Run(name, func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
+			if name == "different push address" {
+				f.git("remote", "set-url", "--push", "origin", t.TempDir())
+			}
 			if err := os.WriteFile(filepath.Join(f.remoteDir, "hooks", "pre-receive"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -52,6 +52,8 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 				calls.Add(1)
 				body := fixtureJSON(r)
 				switch {
+				case wrongHead && r.URL.Path == "/graphql" && strings.Contains(body, `"query":"query(`):
+					return fixtureHTTP(200, f.fixtureBranch("")) // Asks whether the remote was renamed.
 				case r.URL.Path == "/graphql" && strings.Contains(body, "qualifiedName"):
 					if strings.Contains(body, "refs/heads/main") {
 						return fixtureHTTP(200, f.fixtureBranch(f.baseOID))
@@ -75,7 +77,7 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 					Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}, LocalRef: "refs/heads/topic", Title: "Fixture"}}
 			reply := fixtureMutationRPC(t, h, context.Background(), "begin", scope, input)
 			if wrongHead {
-				if reply.Error == nil || reply.Error.Code != "stale_context" || calls.Load() != 0 {
+				if reply.Error == nil || reply.Error.Code != "stale_context" || calls.Load() != 1 {
 					t.Fatalf("wrong head repository: %+v, GitHub calls=%d", reply.Error, calls.Load())
 				}
 				return
@@ -84,6 +86,12 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 			done := fixtureAwait(t, h, scope, func(s github.Status) bool { return !s.Running })
 			if done.Result == nil || done.Result.Outcome != "not_applied" || done.Published || calls.Load() != 3 {
 				t.Fatalf("rejected push: %+v published=%t, GitHub calls=%d", done.Result, done.Published, calls.Load())
+			}
+			if name == "different push address" {
+				if done.Result.Failure != "push_address" {
+					t.Fatalf("a push to another address: %+v", done.Result)
+				}
+				return
 			}
 			if done.Result.Failure != "push_failed" || done.Result.Message != "pre-receive hook declined" {
 				t.Fatalf("rejected push lost Git's reason: %+v", done.Result)

@@ -141,11 +141,11 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepositor
 	if dirty != "" {
 		return failedGitHubCleanup("github_cleanup_worktree_dirty", "The branch could not be switched because the worktree has uncommitted changes.")
 	}
-	remote := c.Remote(binding.SwitchRemote)
-	if remote.Host != w.record.Host || remote.NameWithOwner != binding.SwitchRemoteRepository || !c.FetchRemoteMatches(ctx, binding.SwitchRemote) {
+	address := c.RemoteAddress(binding.SwitchRemote)
+	if address.Host != w.record.Host || address.NameWithOwner != binding.SwitchRemoteRepository || !c.FetchRemoteMatches(ctx, binding.SwitchRemote) {
 		return guardFailed
 	}
-	live, code := c.Branch(ctx, remote.NameWithOwner, binding.SwitchRemoteRef)
+	live, code := c.Branch(ctx, c.Remote(binding.SwitchRemote).NameWithOwner, binding.SwitchRemoteRef)
 	if code != "" {
 		return failedGitHubCleanup("github_cleanup_switch_unreadable", "The branch was not switched because GitHub could not be read.")
 	}

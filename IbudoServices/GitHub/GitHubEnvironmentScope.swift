@@ -7,6 +7,9 @@ public enum GitHubEnvironmentScope {
   public enum LeasePurpose: String, Sendable {
     case workflow = "github.workflow"
     case ownerRefresh = "github.owner_refresh"
+    /// Only reads. Each git command takes the lease by itself, so that waiting for GitHub keeps
+    /// nobody else out of the repository.
+    case read = "github.read"
   }
 
   @TaskLocal public static var current: Snapshot?
@@ -36,9 +39,10 @@ public enum GitHubEnvironmentScope {
     if !fresh, contains(repository) { return try await operation() }
     let scope = Snapshot(
       repositoryID: repository,
-      remoteBackend: backend?.repositoryID == repository ? backend : nil)
+      remoteBackend: backend?.repositoryID == repository ? backend : nil,
+      isRead: leasePurpose == .read)
     let lease: ServerGitOperationScope?
-    if let server = backend?.server, let binding = backend?.serverBinding,
+    if leasePurpose != .read, let server = backend?.server, let binding = backend?.serverBinding,
       ServerGitOperationScope.current == nil
     {
       lease = ServerGitOperationScope(
@@ -73,6 +77,7 @@ public enum GitHubEnvironmentScope {
   public actor Snapshot {
     public nonisolated let repositoryID: GitRepositoryID
     public nonisolated let remoteBackend: GitHubRemoteBackend?
+    nonisolated let isRead: Bool
     public nonisolated var root: String { repositoryID.root }
     private var context: Task<String, Error>?
     private var ended = false
@@ -81,9 +86,13 @@ public enum GitHubEnvironmentScope {
     /// Local HTTP sessions shared by this workflow's requests, invalidated in `end()`.
     nonisolated let httpSessions = GitHubHTTPSessionPool()
 
-    init(repositoryID: GitRepositoryID, remoteBackend: GitHubRemoteBackend? = nil) {
+    init(
+      repositoryID: GitRepositoryID, remoteBackend: GitHubRemoteBackend? = nil,
+      isRead: Bool = false
+    ) {
       self.repositoryID = repositoryID
       self.remoteBackend = remoteBackend
+      self.isRead = isRead
     }
 
     public func remoteContext() async throws -> String {

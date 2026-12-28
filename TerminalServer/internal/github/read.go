@@ -11,7 +11,7 @@ import (
 
 var ReadMethods = []string{
 	"github.pr.repository", "github.pr.list", "github.pr.current", "github.pr.detail",
-	"github.pr.checks", "github.pr.checksBatch", "github.pr.head", "github.pr.createMetadata",
+	"github.pr.checks", "github.pr.checksBatch", "github.pr.statusDetail", "github.pr.head", "github.pr.createMetadata",
 	"github.pr.mergeAuthority", "github.pr.avatar", "github.pr.commitAvatars",
 }
 

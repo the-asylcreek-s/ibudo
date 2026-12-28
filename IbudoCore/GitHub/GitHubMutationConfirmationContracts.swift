@@ -26,6 +26,14 @@ public struct GitHubPullRequestPresentationIdentity: Codable, Equatable, Hashabl
       acceptedTargetID, field: "acceptedTargetID", maximum: 256)
     self.contextGeneration = contextGeneration
   }
+
+  /// Whether `summary` is still the pull request that was shown. Comments, reviews and checks may
+  /// have changed since.
+  public func matches(_ summary: GitHubPullRequestSummary) -> Bool {
+    summary.id == pullRequestID && summary.title == title
+      && summary.baseRefName == baseRefName && summary.headRefName == headRefName
+      && summary.headRepositoryID == headRepositoryID && summary.headObjectID == headObjectID
+  }
 }
 
 public enum GitHubCheckoutProgress: Equatable, Sendable {

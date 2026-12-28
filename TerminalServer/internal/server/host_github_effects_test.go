@@ -31,9 +31,10 @@ func (f *githubWorkflowFixture) fixtureBranch(oid string) string {
 
 func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 	t.Parallel()
-	for _, reject := range []bool{false, true} {
-		t.Run(fmt.Sprintf("reject=%t", reject), func(t *testing.T) {
+	for _, mode := range []string{"accepted", "rejected", "renamed_repository"} {
+		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
+			reject := mode == "rejected"
 			f := newGitHubWorkflowFixture(t)
 			var creates, issues, reviews atomic.Int32
 			formBody := "secret-form-body"
@@ -81,6 +82,9 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 					return fixtureHTTP(500, "{}")
 				}
 			}
+			if mode == "renamed_repository" {
+				f.renameRepository()
+			}
 			h, repo := f.host("epoch", false)
 			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "create"}
 			input := github.Input{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
@@ -122,7 +126,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "refused_merge", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed", "renamed_repository", "resume_renamed_repository", "switch_to_fork_branch", "switch_to_renamed_fork_branch", "switch_to_renamed_fork_branch_resumed"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
@@ -133,6 +137,16 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			}
 			remoteHead := func() string {
 				return f.git("--git-dir", f.remoteDir, "for-each-ref", "--format=%(objectname)", "refs/heads/topic")
+			}
+			switchRemote, switchBranch := "origin", "main"
+			if strings.HasPrefix(mode, "switch_to_") {
+				switchRemote, switchBranch = "fork", "mine"
+				owner := "contributor"
+				if strings.HasPrefix(mode, "switch_to_renamed_fork_branch") {
+					owner = "former-contributor"
+				}
+				f.git("remote", "add", "fork", "https://github.com/"+owner+"/project.git")
+				f.git("branch", "mine", f.baseOID)
 			}
 			var newerOID string
 			if mode == "moved_remote_head" || mode == "resume_moved_remote_head" {
@@ -264,6 +278,12 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 						}
 						return fixtureHTTP(200, f.fixtureBranch(remoteHead()))
 					}
+					if switchRemote == "fork" {
+						if !strings.Contains(body, "contributor") {
+							t.Errorf("the switch did not read the fork: %s", body)
+						}
+						return fixtureHTTP(200, strings.ReplaceAll(f.fixtureBranch(f.oid), `"fixture`, `"contributor`))
+					}
 					return fixtureHTTP(200, f.fixtureBranch(f.oid))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "defaultBranchRef"):
 					deletionTargets.Add(1)
@@ -279,6 +299,9 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					return fixtureHTTP(500, "{}")
 				}
 			}
+			if strings.HasSuffix(mode, "renamed_repository") {
+				f.renameRepository()
+			}
 			h, repo := f.host("epoch", false)
 			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "merge"}
 			if resume {
@@ -291,7 +314,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, github.Input{}))
 				done := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 				wantDeletes := int32(0)
-				if mode == "resume_matching_remote_head" {
+				if mode == "resume_matching_remote_head" || mode == "resume_renamed_repository" {
 					wantDeletes = 1
 				}
 				wantHead := newerOID
@@ -325,8 +348,8 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			m := &github.MergeInput{BaseRef: "refs/heads/main", Mode: "deferred", Method: "squash", HeadRepository: "fixture/project", Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}}
 			if !deferred {
 				m.Mode = "immediate"
-				m.SwitchTarget = github.Ref{FullRef: "refs/heads/main", ObjectID: f.baseOID}
-				m.SwitchRemote, m.SwitchRemoteRef = "origin", "refs/heads/main"
+				m.SwitchTarget = github.Ref{FullRef: "refs/heads/" + switchBranch, ObjectID: f.baseOID}
+				m.SwitchRemote, m.SwitchRemoteRef = switchRemote, "refs/heads/main"
 				m.DeleteLocalHead, m.DeleteRemoteHead = m.Head, true
 			}
 			input := github.Input{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project", Merge: m}
@@ -352,7 +375,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					t.Fatal(err)
 				}
 				f.git("add", "--", "staged.txt")
-			case "cleanup_checkpoint_failed", "cleanup_advance_failed":
+			case "cleanup_checkpoint_failed", "cleanup_advance_failed", "switch_to_renamed_fork_branch_resumed":
 				db, err := storage.OpenDatabase(h.storage.Path(), "rw")
 				if err != nil {
 					t.Fatal(err)
@@ -368,7 +391,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				}
 			}
 			close(release)
-			journalFailure := mode == "cleanup_checkpoint_failed" || mode == "cleanup_advance_failed"
+			journalFailure := mode == "cleanup_checkpoint_failed" || mode == "cleanup_advance_failed" || mode == "switch_to_renamed_fork_branch_resumed"
 			done := fixtureAwait(t, h, scope, func(s github.Status) bool {
 				return s.Result != nil || journalFailure && !s.Running && s.Phase == "cleanup_pending"
 			})
@@ -376,7 +399,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				t.Fatalf("merge dispatches: %d", merges.Load())
 			}
 			switch mode {
-			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation":
+			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "renamed_repository", "switch_to_fork_branch", "switch_to_renamed_fork_branch":
 				wantReadbacks := int32(1)
 				if mode == "immediate" {
 					wantReadbacks = 0
@@ -386,7 +409,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				}
 				if done.Result == nil || done.Result.Outcome != "applied" ||
 					done.CleanupCompleted != github.AllCleanup || deletes.Load() != 1 ||
-					f.git("symbolic-ref", "HEAD") != "refs/heads/main" || f.git("rev-parse", "HEAD") != f.oid ||
+					f.git("symbolic-ref", "HEAD") != "refs/heads/"+switchBranch || f.git("rev-parse", "HEAD") != f.oid ||
 					f.git("for-each-ref", "refs/heads/topic") != "" || remoteHead() != "" {
 					t.Fatalf("cleanup after disconnect: %+v %+v, deletes=%d, remote head=%q", done, done.Result, deletes.Load(), remoteHead())
 				}
@@ -443,7 +466,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				if err != nil || len(pending) != 0 {
 					t.Fatalf("finished merge retained exclusion: %+v %v", pending, err)
 				}
-			case "cleanup_checkpoint_failed", "cleanup_advance_failed":
+			case "cleanup_checkpoint_failed", "cleanup_advance_failed", "switch_to_renamed_fork_branch_resumed":
 				if done.Result != nil || done.Phase != "cleanup_pending" || done.CleanupCompleted != 0 || deletes.Load() != 0 {
 					t.Fatalf("journal failure did not keep the row pending: %+v %+v, deletes=%d", done, done.Result, deletes.Load())
 				}
@@ -455,8 +478,13 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					t.Fatal(err)
 				}
 				db.Close()
-				h, repo = f.host("cleanup-restart", true)
-				scope.Repository = repo.Token
+				if mode == "switch_to_renamed_fork_branch_resumed" {
+					// The same server resumes, and has learned the fork's new name since.
+					fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "recover", scope, github.Input{}))
+				} else {
+					h, repo = f.host("cleanup-restart", true)
+					scope.Repository = repo.Token
+				}
 				recovered := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != github.AllCleanup || merges.Load() != 1 || deletes.Load() != 1 || deletionTargets.Load() != 1 {
 					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d metadata reads=%d", recovered, recovered.Result, merges.Load(), deletes.Load(), deletionTargets.Load())
@@ -598,6 +626,7 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 		reads.Add(1)
 		return fixtureHTTP(200, f.fixturePR("OPEN"))
 	}
+	f.git("remote", "add", "elsewhere", "https://git.example.com/fixture/project.git")
 	h, repo := f.host("epoch", false)
 	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "stale"}
 	input := github.Input{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
@@ -613,6 +642,13 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 		wrongTarget.ExpectedHost = "attacker.example"
 		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, wrongTarget); r.Error == nil || r.Error.Code != "stale_context" {
 			t.Fatalf("spoofed target: %+v", r.Error)
+		}
+		otherHost, merge := input, *input.Merge
+		merge.SwitchTarget = github.Ref{FullRef: "refs/heads/main", ObjectID: f.baseOID}
+		merge.SwitchRemote, merge.SwitchRemoteRef = "elsewhere", "refs/heads/main"
+		otherHost.Merge = &merge
+		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, otherHost); r.Error == nil || r.Error.Code != "stale_context" {
+			t.Fatalf("switch to a branch on another host: %+v", r.Error)
 		}
 		stale := scope
 		stale.OperationID = fmt.Sprintf("stale-%t", direct)

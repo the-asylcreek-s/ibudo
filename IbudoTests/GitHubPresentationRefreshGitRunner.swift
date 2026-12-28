@@ -5,6 +5,9 @@ import IbudoServices
 actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
   let fullRef: String
   let objectID: GitObjectID
+  private let address: String
+  private let pushAddress: String
+  private let forkAddress: String?
   private var requests = 0
   // The sheet starts several validations that park on the same command, so each keeps its own
   // continuation; a single slot would drop all but the last.
@@ -13,7 +16,14 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
   private var remoteListingContinuations: [CheckedContinuation<Void, Never>] = []
   private var remoteListingIsPaused: Bool
 
-  init(fullRef: String, objectID: GitObjectID, pausesRemoteListing: Bool = false) {
+  init(
+    fullRef: String, objectID: GitObjectID, pausesRemoteListing: Bool = false,
+    address: String = "git@github.com:owner/repository.git", pushAddress: String? = nil,
+    forkAddress: String? = nil
+  ) {
+    self.forkAddress = forkAddress
+    self.address = address
+    self.pushAddress = pushAddress ?? address
     self.fullRef = fullRef
     self.objectID = objectID
     remoteListingIsPaused = pausesRemoteListing
@@ -65,10 +75,14 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
       return .succeeded(
         stdout: Data("Feature title\0Detailed body\0".utf8), stderr: Data())
     case ["remote"]:
-      return .succeeded(stdout: Data("team".utf8), stderr: Data())
+      let remotes = forkAddress == nil ? "team" : "fork\nteam"
+      return .succeeded(stdout: Data(remotes.utf8), stderr: Data())
+    case ["remote", "get-url", "--", "fork"], ["remote", "get-url", "--push", "--all", "--", "fork"]:
+      return .succeeded(stdout: Data((forkAddress ?? "").utf8), stderr: Data())
     case ["remote", "get-url", "--", "team"]:
-      return .succeeded(
-        stdout: Data("git@github.com:owner/repository.git".utf8), stderr: Data())
+      return .succeeded(stdout: Data(address.utf8), stderr: Data())
+    case ["remote", "get-url", "--push", "--all", "--", "team"]:
+      return .succeeded(stdout: Data(pushAddress.utf8), stderr: Data())
     case ["rev-parse", "--verify", "refs/remotes/team/main^{commit}"]:
       return .succeeded(
         stdout: Data(String(repeating: "a", count: 40).utf8), stderr: Data())
@@ -80,7 +94,8 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
       "refs/remotes/team/main...refs/heads/topic",
     ]:
       return .succeeded(stdout: Data("0 1".utf8), stderr: Data())
-    case ["rev-parse", "--verify", "refs/remotes/team/topic"]:
+    case ["rev-parse", "--verify", "refs/remotes/team/topic"],
+      ["rev-parse", "--verify", "refs/remotes/fork/topic"]:
       return .failed(exitCode: 128, stdout: Data(), stderr: Data())
     case ["symbolic-ref", "--quiet", "HEAD"]:
       return .succeeded(stdout: Data(fullRef.utf8), stderr: Data())

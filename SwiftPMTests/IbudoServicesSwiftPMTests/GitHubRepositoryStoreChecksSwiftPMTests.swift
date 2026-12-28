@@ -27,7 +27,7 @@ import Testing
     #expect(model?.current.value == current)
     #expect(
       model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value
-        == [current, unrelated])
+        == [unrelated, current])
     #expect(await Set(checked.ids) == [current.id, unrelated.id])
     #expect(model?.checks[current.id]?.refreshState == .accepted)
     #expect(model?.checks[unrelated.id]?.refreshState == .failedRetainingData)
@@ -113,6 +113,34 @@ import Testing
     #expect(check.value?.headObjectID == pushed.headObjectID)
   }
 
+  /// After a push the current branch can be read again before the list the row comes from.
+  @Test
+  func checksOfANewerHeadAdoptTheMovedPullRequestWhenOnlyCurrentHasMoved() async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let pushed = try summary(1, repository: binding.repositoryID, head: "c")
+    let github = ListBox([pull])
+    let checked = PullRequestCheckRecorder(counts: try GitHubCheckCounts(pending: 1))
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout },
+        current: { _ in await github.rows.first }, list: { _ in await github.rows },
+        checks: { try await checked.read($0) }))
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    await github.set([pushed])
+    await checked.push(head: "c", counts: try GitHubCheckCounts(pass: 1))
+    #expect(await store.refreshCurrent(binding: binding, query: query))
+    #expect(await store.refreshUnsettledChecks(binding: binding, selection: .initial))
+
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    let row = try #require(model.lists[.initial]?.value?.first)
+    #expect(row == pushed)
+    #expect(model.checks(for: row)?.overallStatus == .passing)
+  }
+
   @Test
   func headChangeDropsHeldChecksAndBumpsGeneration() async throws {
     let binding = try binding(generation: 1)
@@ -175,6 +203,69 @@ import Testing
   }
 
   @Test
+  func checksThatArriveWhileAnotherListIsSelectedAreKept() async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let gate = ReadGate()
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { $0.selection == .initial ? [pull] : [] },
+        checks: { _ in
+          await gate.pass()
+          return GitHubCheckSummary(
+            counts: try GitHubCheckCounts(pass: 1), headObjectID: pull.headObjectID)
+        }))
+    await store.bind(binding)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .open, generation: 1)
+    #expect(await store.refreshList(binding: binding, query: query))
+    async let read = store.refreshOpenChecks(binding: binding, selection: .initial)
+    await gate.waitUntilReached()
+
+    await store.selectFilter(.closed, for: binding.localRepositoryID)
+    gate.open()
+    #expect(await read)
+    await store.selectFilter(.open, for: binding.localRepositoryID)
+
+    let check = await store.model(for: binding.localRepositoryID)?.checks[pull.id]
+    #expect(check?.refreshState == .accepted)
+    #expect(check?.value?.overallStatus == .passing)
+  }
+
+  @Test
+  func aRebindDuringAChecksReadLeavesTheListToBeReadAgain() async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let gate = ReadGate()
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in [pull] },
+        checks: { _ in
+          await gate.pass()
+          return GitHubCheckSummary(
+            counts: try GitHubCheckCounts(pass: 1), headObjectID: pull.headObjectID)
+        }))
+    await store.bind(binding)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .open, generation: 1)
+    #expect(await store.refreshList(binding: binding, query: query))
+    #expect(
+      await store.model(for: binding.localRepositoryID)?.lists[.initial]?.hasEndedRead == true)
+    async let read = store.refreshOpenChecks(binding: binding, selection: .initial)
+    await gate.waitUntilReached()
+
+    await store.bind(try self.binding(generation: 2))
+    gate.open()
+    #expect(await read == false)
+
+    let list = await store.model(for: binding.localRepositoryID)?.lists[.initial]
+    #expect(list?.value == [pull])
+    #expect(list?.hasEndedRead == false)
+  }
+
+  @Test
   func freshHeadWithoutChecksIsUnsettledOnlyInsideTheGraceWindow() async throws {
     let binding = try binding(generation: 1)
     let pull = try summary(1, repository: binding.repositoryID)
@@ -203,10 +294,10 @@ import Testing
     _ = await store.refreshUnsettledChecks(binding: binding, selection: selection)
     #expect(await checked.ids.count == reads + 1)
     let model = try #require(await store.model(for: binding.localRepositoryID))
-    #expect(model.awaitingCheckIDs(now: clock.now) == [pull.id])
+    #expect(model.unsettledPullRequestIDs(now: clock.now) == [pull.id])
 
     clock.advance(61)
-    #expect(model.awaitingCheckIDs(now: clock.now).isEmpty)
+    #expect(model.unsettledPullRequestIDs(now: clock.now).isEmpty)
     _ = await store.refreshUnsettledChecks(binding: binding, selection: selection)
     #expect(await checked.ids.count == reads + 1)
   }
@@ -236,6 +327,109 @@ import Testing
   }
 
   @Test
+  func anOlderListCopyDoesNotBlankNewerChecks() async throws {
+    let binding = try binding(generation: 1)
+    let older = try summary(1, repository: binding.repositoryID, head: "a")
+    let pushed = try summary(1, repository: binding.repositoryID, head: "c")
+    let checked = PullRequestCheckRecorder(head: "c")
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in [pushed] }, checks: { try await checked.read($0) }))
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    let all = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .all, generation: 1)
+    let token = try #require(await store.beginListRead(binding: binding, query: all))
+    #expect(await store.acceptList([older], for: token, source: .cache(.stale)))
+
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.checks[pushed.id]?.value?.headObjectID == pushed.headObjectID)
+    #expect(model.checks(for: pushed) != nil)
+    #expect(model.checks(for: older) == nil)
+  }
+
+  @Test
+  func savedChecksReturnOnlyForAMatchingHead() async throws {
+    let binding = try binding(generation: 1)
+    let matching = try summary(1, repository: binding.repositoryID, head: "a")
+    let moved = try summary(2, repository: binding.repositoryID, head: "c")
+    let saved = [matching.id, moved.id].reduce(into: [:]) {
+      $0[$1] = GitHubCheckSummary(
+        counts: try! GitHubCheckCounts(pass: 1), headObjectID: matching.headObjectID)
+    }
+    let persistence = GitHubPersistenceAdapter(
+      loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
+      loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
+      loadList: { _, _ in GitHubCachedProjection(value: [matching, moved], freshness: .stale) },
+      saveList: { _, _, _ in }, loadChecks: { _, _ in saved },
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let store = GitHubRepositoryStore(persistence: persistence)
+    await store.bind(binding)
+
+    #expect(await store.projectCache(binding: binding, currentQuery: nil))
+
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.checks(for: matching)?.overallStatus == .passing)
+    #expect(model.checks[moved.id]?.value == nil)
+  }
+
+  @Test
+  func anUnknownMergeStateSettlesAfterTheWindowHoweverOftenItIsRead() async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let clock = TestClock()
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in [pull] },
+        checks: { _ in
+          GitHubCheckSummary(
+            counts: try GitHubCheckCounts(pass: 1), headObjectID: pull.headObjectID,
+            mergeState: .unknown)
+        }),
+      now: { clock.now })
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    clock.advance(60)
+    #expect(
+      await store.refreshOpenChecks(
+        binding: binding, selection: GitHubPullRequestListSelection(filter: .open)))
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.unsettledPullRequestIDs(now: clock.now) == [pull.id])
+
+    clock.advance(61)
+    #expect(model.unsettledPullRequestIDs(now: clock.now).isEmpty)
+  }
+
+  @Test(
+    "a row without checks is read again only after a failure that can pass by itself",
+    arguments: [
+      (GitHubServiceError.unreachable as any Error, true),
+      // A forwarded workspace loses its server.
+      (ServerServiceError.disconnected, true),
+      (GitHubServiceError.authenticationRequired(candidateHost: "github.com"), false),
+    ])
+  func failedFirstRead(failure: any Error, isReadAgain: Bool) async throws {
+    let binding = try binding(generation: 1)
+    let pull = try summary(1, repository: binding.repositoryID)
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in [pull] }, checks: { _ in throw failure }))
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.unsettledPullRequestIDs(now: Date()) == (isReadAgain ? [pull.id] : []))
+  }
+
+  @Test
   func onlyAPullRequestCreatedAfterTheFirstLoadAwaitsChecks() async throws {
     let binding = try binding(generation: 1)
     let first = try summary(1, repository: binding.repositoryID, head: "b")
@@ -256,7 +450,7 @@ import Testing
     let query = try currentQuery(repository: binding.repositoryID, generation: 1)
     _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
     let loaded = try #require(await store.model(for: binding.localRepositoryID))
-    #expect(loaded.awaitingCheckIDs(now: clock.now).isEmpty)
+    #expect(loaded.unsettledPullRequestIDs(now: clock.now).isEmpty)
 
     await list.set([first, created])
     let selection = GitHubPullRequestListSelection(filter: .open)
@@ -265,7 +459,7 @@ import Testing
     _ = await store.refreshList(binding: binding, query: listQuery)
     _ = await store.refreshUnsettledChecks(binding: binding, selection: selection)
     let model = try #require(await store.model(for: binding.localRepositoryID))
-    #expect(model.awaitingCheckIDs(now: clock.now) == [created.id])
+    #expect(model.unsettledPullRequestIDs(now: clock.now) == [created.id])
   }
 
   @Test
@@ -291,10 +485,36 @@ import Testing
     _ = await store.refreshList(binding: binding, query: listQuery)
     _ = await store.refreshUnsettledChecks(binding: binding, selection: selection)
     let model = try #require(await store.model(for: binding.localRepositoryID))
-    #expect(model.awaitingCheckIDs(now: clock.now) == [created.id])
+    #expect(model.unsettledPullRequestIDs(now: clock.now) == [created.id])
   }
 
-  /// The in-app create empties the projections before it reloads them.
+  /// It was open all along; only the checkout moved to its branch.
+  @Test
+  func thePullRequestOfABranchJustSwitchedToAwaitsNoChecks() async throws {
+    let binding = try binding(generation: 1)
+    let switchedTo = try summary(2, repository: binding.repositoryID, head: "d")
+    let current = ListBox([])
+    let checks = PullRequestCheckRecorder(head: "d", counts: try GitHubCheckCounts())
+    let clock = TestClock()
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout },
+        current: { _ in await current.rows.first }, list: { _ in [] },
+        checks: { id in try await checks.read(id) }),
+      now: { clock.now })
+    await store.bind(binding)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+
+    await store.invalidateCurrent(localRepositoryID: binding.localRepositoryID)
+    await current.set([switchedTo])
+    _ = await store.syncCurrentAndList(binding: binding, currentQuery: query)
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.current.value == switchedTo)
+    #expect(model.unsettledPullRequestIDs(now: clock.now).isEmpty)
+  }
+
+  /// The in-app create marks the projections for a re-read before it reloads them.
   @Test
   func aPullRequestCreatedInAppAwaitsChecksAfterTheMutationInvalidation() async throws {
     let binding = try binding(generation: 1)
@@ -319,7 +539,7 @@ import Testing
     _ = await store.refreshList(binding: binding, query: listQuery)
     _ = await store.refreshUnsettledChecks(binding: binding, selection: selection)
     let model = try #require(await store.model(for: binding.localRepositoryID))
-    #expect(model.awaitingCheckIDs(now: clock.now) == [created.id])
+    #expect(model.unsettledPullRequestIDs(now: clock.now) == [created.id])
   }
 
   private func binding(generation: Int) throws -> GitHubRepositoryBinding {
@@ -348,7 +568,7 @@ import Testing
       state: .open,
       isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: head, count: 40)), headRepositoryID: repository,
-      crossRepository: .no, mergeability: .mergeable, mergeState: .clean,
+      crossRepository: .no, mergeability: .mergeable,
       url: URL(string: "https://\(repository.host)/\(repository.nameWithOwner)/pull/\(number)")!,
       updatedAt: Date())
   }
@@ -379,6 +599,23 @@ private actor PullRequestCheckRecorder {
     if id == failingID { throw GitHubServiceError.timeout }
     return GitHubCheckSummary(counts: counts, headObjectID: head)
   }
+}
+
+/// Holds one read until the test lets it finish.
+private struct ReadGate: Sendable {
+  private let reached = AsyncStream.makeStream(of: Void.self)
+  private let released = AsyncStream.makeStream(of: Void.self)
+
+  func pass() async {
+    reached.continuation.yield()
+    for await _ in released.stream { break }
+  }
+
+  func waitUntilReached() async {
+    for await _ in reached.stream { break }
+  }
+
+  func open() { released.continuation.yield() }
 }
 
 private final class TestClock: @unchecked Sendable {

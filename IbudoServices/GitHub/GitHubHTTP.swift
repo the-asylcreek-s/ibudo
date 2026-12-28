@@ -105,6 +105,26 @@ public struct GitHubHTTPResult: Sendable, Equatable {
   }
   public var didDispatch: Bool { outcome != .notDispatched }
 
+  /// GitHub said no, so nothing changed. Any other reply that is not a clear success leaves the
+  /// outcome open. The server decides the same way in `mutate` and `Merge`.
+  var isRefusal: Bool {
+    struct Reply: Decodable {
+      struct Payload: Decodable {}
+      struct Problem: Decodable { let type: String? }
+      let data: [String: Payload?]?
+      let errors: [Problem]
+    }
+    guard outcome == .responseReceived, let statusCode else { return false }
+    if [400, 401, 403, 404, 405, 409, 412, 413, 415, 422, 429].contains(statusCode) { return true }
+    // GraphQL answers a refused merge with status 200.
+    guard succeeded, let reply = try? JSONDecoder().decode(Reply.self, from: body),
+      reply.data?.values.contains(where: { $0 != nil }) != true, !reply.errors.isEmpty
+    else { return false }
+    return reply.errors.allSatisfy {
+      ["UNPROCESSABLE", "FORBIDDEN", "NOT_FOUND"].contains($0.type)
+    }
+  }
+
   /// GitHub's own reason for refusing. GraphQL refusals arrive with status 200 and an `errors` list.
   var refusal: String? {
     struct Reply: Decodable {

@@ -66,7 +66,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       headObjectID: resolvedHeadObjectID,
       headRepositoryID: resolvedHeadRepositoryID,
       crossRepository: resolvedHeadRepositoryID == repositoryID ? .no : .yes,
-      mergeability: .mergeable, mergeState: .clean,
+      mergeability: .mergeable,
       url: URL(string: "https://github.com/owner/repository/pull/\(number)")!,
       updatedAt: Date())
   }

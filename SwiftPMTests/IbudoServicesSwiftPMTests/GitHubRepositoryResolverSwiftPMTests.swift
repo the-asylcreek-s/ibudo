@@ -64,6 +64,21 @@ struct GitHubRepositoryResolverSwiftPMTests {
     }
   }
 
+  /// What an SSH host answers while its helper is busy, and when the connection drops.
+  @Test(arguments: [(false, false), (true, true)])
+  func aGitCallThatDidNotFinishSaysNothingAboutTheRepository(
+    didStart: Bool, uncertain: Bool
+  ) async {
+    let git = StubGitRunner(
+      result: GitCommandResult(
+        stdout: Data(), stderr: Data(), exitCode: 126, commandSummary: "remote git",
+        didStart: didStart, outcomeUncertain: uncertain))
+    await #expect(throws: GitHubServiceError.environmentUnavailable) {
+      try await GitHubRepositoryDiscovery(runner: git, environmentResolver: DiscoveryEnvironment())
+        .resolve(root: "/repo", candidateHost: nil)
+    }
+  }
+
   @Test
   func repositoryMetadataAndViewerComeFromExactHost() async throws {
     let executor = ReadGitHubHTTPExecutor([.success(Self.repositoryJSON())])
@@ -134,6 +149,11 @@ struct GitHubRepositoryResolverSwiftPMTests {
     "viewerDefaultMergeMethod":"SQUASH"}}}
     """
   }
+}
+
+private struct StubGitRunner: GitCommandRunning {
+  let result: GitCommandResult
+  func run(_ request: GitCommandRequest) async -> GitCommandResult { result }
 }
 
 private struct DiscoveryGitRunner: GitCommandRunning {

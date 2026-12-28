@@ -186,7 +186,7 @@ func (t *Trace) ServiceFailure(request hostapi.Request, code string, elapsed tim
 		purpose := "unknown"
 		if json.Unmarshal(request.Payload, &lease) == nil {
 			switch lease.Purpose {
-			case "github.workflow", "github.owner_refresh", "git.queue.refresh", "git.queue.status",
+			case "github.workflow", "github.owner_refresh", "github.read", "git.queue.refresh", "git.queue.status",
 				"git.queue.diff", "git.queue.stage", "git.queue.unstage", "git.queue.discard",
 				"git.queue.resolve", "git.queue.commit", "git.queue.branch", "git.queue.history",
 				"git.queue.stash", "git.queue.remote":

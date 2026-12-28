@@ -4,7 +4,7 @@ import IbudoCore
 public typealias GitHubCheckBatchResults = [GitHubPullRequestID: Result<GitHubCheckSummary, any Error>]
 
 struct GitHubCheckReader: Sendable {
-  static let batchSize = 12
+  static let batchSize = 8
   static let batchConcurrency = 4
   /// What one `github.pr.checksBatch` request may carry; the owner splits it into
   /// `batchSize` aliases per query.
@@ -13,20 +13,52 @@ struct GitHubCheckReader: Sendable {
   let executor: any GitHubHTTPExecuting
   let timeout: TimeInterval
 
+  /// The single paged read also asks for links; the batch leaves them out.
   private static func contexts(after: Bool) -> String {
     """
-    headRefOid statusCheckRollup {
+    headRefOid mergeStateStatus statusCheckRollup {
       contexts(first:100\(after ? ",after:$cursor" : "")) { pageInfo { hasNextPage endCursor } nodes {
         __typename
-        ... on CheckRun { name status conclusion startedAt checkSuite { workflowRun { event workflow { name } } } }
-        ... on StatusContext { context state }
+        ... on CheckRun { name status conclusion startedAt\(after ? " detailsUrl" : "") checkSuite { workflowRun { event workflow { name } } } }
+        ... on StatusContext { context state\(after ? " targetUrl" : "") }
       } }
     }
     """
   }
 
+  private static let statusFields = """
+    latestOpinionatedReviews(first:20) { nodes { state bodyText submittedAt author { login avatarUrl(size:64) } } }
+    reviewRequests(first:20) { nodes { requestedReviewer {
+      __typename
+      ... on User { login avatarUrl(size:64) }
+      ... on Bot { login }
+      ... on Mannequin { login }
+      ... on Team { name }
+    } } }
+    comments { totalCount }
+    """
+
   func read(_ id: GitHubPullRequestID) async throws -> GitHubCheckSummary {
     try await finish(id, progress: Progress(), started: Date())
+  }
+
+  func statusDetail(_ id: GitHubPullRequestID) async throws -> GitHubPullRequestStatusDetail {
+    let started = Date()
+    let body = try await pageBody(
+      id, selection: "\(Self.contexts(after: true)) \(Self.statusFields)",
+      forwarded: .statusDetail(number: id.number), cursor: nil, remaining: timeout)
+    guard let repository = try decode(SingleRepository<StatusWire>.self, from: body) else {
+      throw GitHubServiceError.repositoryUnresolved
+    }
+    guard let status = repository.pullRequest else { throw GitHubServiceError.malformedOutput }
+    var progress = Progress()
+    let checks: GitHubCheckSummary
+    if let summary = try progress.accept(try pullRequest(from: body)) {
+      checks = summary
+    } else {
+      checks = try await finish(id, progress: progress, started: started)
+    }
+    return status.detail(checks: checks)
   }
 
   /// Reads page one of up to `batchSize` pull requests per request, with bounded concurrency,
@@ -162,26 +194,37 @@ struct GitHubCheckReader: Sendable {
   private func page(
     _ id: GitHubPullRequestID, cursor: String?, remaining: TimeInterval
   ) async throws -> PullRequestWire? {
+    try pullRequest(
+      from: try await pageBody(
+        id, selection: Self.contexts(after: true),
+        forwarded: .checks(number: id.number, cursor: cursor), cursor: cursor,
+        remaining: remaining))
+  }
+
+  private func pullRequest(from body: Data) throws -> PullRequestWire? {
+    guard let repository = try decode(SingleRepository<PullRequestWire>.self, from: body) else {
+      throw GitHubServiceError.repositoryUnresolved
+    }
+    return repository.pullRequest
+  }
+
+  private func pageBody(
+    _ id: GitHubPullRequestID, selection: String, forwarded: ServerGitHubRead, cursor: String?,
+    remaining: TimeInterval
+  ) async throws -> Data {
     let service = GitHubService(executor: executor, timeout: timeout)
     var variables: [String: Any] = ["number": id.number]
     if let cursor { variables["cursor"] = cursor }
     let input = try service.graphQLInput(
       repository: id.repositoryID,
-      selection: "pullRequest(number:$number) { \(Self.contexts(after: true)) }",
+      selection: "pullRequest(number:$number) { \(selection) }",
       definitions: ",$number:Int!,$cursor:String", variables: variables)
-    let body: Data
     if service.forwardedOwner != nil {
-      body = try await service.readForwarded(
-        .checks(number: id.number, cursor: cursor), repository: id.repositoryID
-      ).data.graphQLBody()
-    } else {
-      body = try await GitHubService(executor: executor, timeout: remaining).graphQLTransport(
-        host: id.repositoryID.host, input: input)
+      return try await service.readForwarded(forwarded, repository: id.repositoryID)
+        .data.graphQLBody()
     }
-    guard let repository = try decode(SingleRepository.self, from: body) else {
-      throw GitHubServiceError.repositoryUnresolved
-    }
-    return repository.pullRequest
+    return try await GitHubService(executor: executor, timeout: remaining).graphQLTransport(
+      host: id.repositoryID.host, input: input)
   }
 
   private func decode<Value: Decodable>(_ type: Value.Type, from body: Data) throws -> Value? {
@@ -195,6 +238,7 @@ struct GitHubCheckReader: Sendable {
     var cursor: String?
     private var seenCursors = Set<String>()
     private var headOID: String?
+    private var mergeState: GitHubPullRequestMergeState?
     private var checks: [Check] = []
 
     /// The summary once the last page is in; `nil` after a page that has a successor.
@@ -203,9 +247,10 @@ struct GitHubCheckReader: Sendable {
       guard let head = try? GitObjectID(wire.headRefOid), headOID == nil || headOID == wire.headRefOid
       else { throw GitHubServiceError.malformedOutput }
       headOID = wire.headRefOid
+      mergeState = wire.mergeStateStatus.map(GitHubParsers.mergeState)
       guard let contexts = wire.statusCheckRollup?.contexts else {
         guard cursor == nil else { throw GitHubServiceError.malformedOutput }
-        return try GitHubCheckSummary(wireBuckets: [], headObjectID: head)
+        return try GitHubCheckSummary(wireBuckets: [], headObjectID: head, mergeState: mergeState)
       }
       guard contexts.nodes.count <= 100 else { throw GitHubServiceError.malformedOutput }
       checks.append(contentsOf: try contexts.nodes.map(Check.init))
@@ -220,17 +265,43 @@ struct GitHubCheckReader: Sendable {
         return nil
       }
       var seen = Set<String>()
-      let buckets = checks.sorted { $0.startedAt > $1.startedAt }.compactMap { check in
-        seen.insert(check.key).inserted ? check.bucket : nil
+      let latest = checks.sorted { $0.startedAt > $1.startedAt }.filter { check in
+        seen.insert(check.key).inserted
       }
-      return try GitHubCheckSummary(wireBuckets: buckets, headObjectID: head)
+      return try GitHubCheckSummary(
+        wireBuckets: latest.map(\.bucket), headObjectID: head, mergeState: mergeState,
+        attentionChecks: Self.attention(latest))
+    }
+
+    private static func attention(_ latest: [Check]) -> [GitHubCheck] {
+      let order = GitHubCheck.Outcome.allCases
+      return latest.compactMap { check -> (rank: Int, key: String, check: GitHubCheck)? in
+        let outcome: GitHubCheck.Outcome
+        switch check.bucket {
+        case "fail": outcome = .failed
+        case "cancel": outcome = .cancelled
+        case "pending": outcome = .running
+        default: return nil
+        }
+        return (
+          order.firstIndex(of: outcome) ?? order.count, check.key,
+          GitHubCheck(
+            name: check.name, outcome: outcome,
+            startedAt: GitHubParsers.date(check.startedAt), url: check.url.flatMap(URL.init(string:)))
+        )
+      }
+      // The key settles checks that share a name across workflows.
+      .sorted { ($0.rank, $0.check.name, $0.key) < ($1.rank, $1.check.name, $1.key) }
+      .map(\.check)
     }
   }
 
   private struct Check {
     let key: String
+    let name: String
     let startedAt: String
     let bucket: String
+    let url: String?
 
     init(_ row: Row) throws {
       let state: String
@@ -239,7 +310,9 @@ struct GitHubCheckReader: Sendable {
           throw GitHubServiceError.malformedOutput
         }
         key = "status:\(context)"
+        self.name = context
         startedAt = ""
+        url = row.targetUrl
         state = value
       } else if row.typeName == "CheckRun" {
         guard let name = row.name, let status = row.status else {
@@ -247,7 +320,9 @@ struct GitHubCheckReader: Sendable {
         }
         let run = row.checkSuite?.workflowRun
         key = "check:\(name)/\(run?.workflow?.name ?? "")/\(run?.event ?? "")"
+        self.name = name
         startedAt = row.startedAt ?? ""
+        url = row.detailsUrl
         state = status == "COMPLETED" ? row.conclusion ?? "UNKNOWN" : status
       } else {
         throw GitHubServiceError.malformedOutput
@@ -262,7 +337,52 @@ struct GitHubCheckReader: Sendable {
     }
   }
 
-  private struct SingleRepository: Decodable { let pullRequest: PullRequestWire? }
+  private struct SingleRepository<PullRequest: Decodable>: Decodable {
+    let pullRequest: PullRequest?
+  }
+
+  /// What the status detail reads beside the checks.
+  private struct StatusWire: Decodable {
+    struct Requests: Decodable {
+      struct Node: Decodable {
+        struct Reviewer: Decodable {
+          let typeName: String
+          let login: String?
+          let avatarUrl: String?
+          let name: String?
+
+          private enum CodingKeys: String, CodingKey {
+            case typeName = "__typename"
+            case login, avatarUrl, name
+          }
+        }
+        let requestedReviewer: Reviewer?
+      }
+      let nodes: [Node?]?
+    }
+    struct Comments: Decodable { let totalCount: Int }
+    let latestOpinionatedReviews: GitHubReviewConnectionWire?
+    let reviewRequests: Requests?
+    let comments: Comments
+
+    func detail(checks: GitHubCheckSummary) -> GitHubPullRequestStatusDetail {
+      GitHubPullRequestStatusDetail(
+        checks: checks,
+        reviews: latestOpinionatedReviews?.reviews(includesAvatars: true) ?? [],
+        requestedReviewers: (reviewRequests?.nodes ?? []).compactMap { node in
+          guard let node else { return nil }
+          guard let reviewer = node.requestedReviewer else { return .unnamed }
+          if let login = reviewer.login {
+            return .user(
+              GitHubAuthor(
+                login: login, avatarURL: reviewer.avatarUrl.flatMap(URL.init(string:))))
+          }
+          if reviewer.typeName == "Team", let name = reviewer.name { return .team(name) }
+          return .unnamed
+        },
+        commentCount: comments.totalCount)
+    }
+  }
 
   /// The owner's answer: each requested number, with `null` where the pull request is unreadable.
   private struct ForwardedBatch: Decodable { let pullRequests: [String: PullRequestWire?] }
@@ -288,6 +408,7 @@ struct GitHubCheckReader: Sendable {
       let contexts: Contexts
     }
     let headRefOid: String
+    let mergeStateStatus: String?
     let statusCheckRollup: Rollup?
   }
 
@@ -308,10 +429,12 @@ struct GitHubCheckReader: Sendable {
     let checkSuite: Suite?
     let context: String?
     let state: String?
+    let detailsUrl: String?
+    let targetUrl: String?
 
     private enum CodingKeys: String, CodingKey {
       case typeName = "__typename"
-      case name, status, conclusion, startedAt, checkSuite, context, state
+      case name, status, conclusion, startedAt, checkSuite, context, state, detailsUrl, targetUrl
     }
   }
 }

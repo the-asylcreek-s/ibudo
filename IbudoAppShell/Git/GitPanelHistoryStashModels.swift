@@ -134,8 +134,10 @@ extension GitPanelModel {
     guard let date else { return (nil, nil) }
     let relativeFormatter = RelativeDateTimeFormatter()
     relativeFormatter.unitsStyle = .full
+    // The formatter calls this very second "in 0 seconds".
+    let isRecent = abs(now.timeIntervalSince(date)) < 60
     return (
-      relativeFormatter.localizedString(for: date, relativeTo: now),
+      isRecent ? "just now" : relativeFormatter.localizedString(for: date, relativeTo: now),
       date.formatted(
         .dateTime
           .year()

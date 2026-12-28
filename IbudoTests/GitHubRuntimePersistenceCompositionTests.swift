@@ -17,7 +17,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       intendedConsequence: .close)
     let state = GitHubStartupCallRecorder(record: record)
     let assembly = GitHubRuntimePersistenceComposition.makeAssembly(
-      persistence(calls: state, ttl: 120), readers: readers(calls: state))
+      persistence(calls: state), readers: readers(calls: state))
     await state.waitUntilLoadStarts()
     await state.resumeLoad()
     try await assembly.restoration.value
@@ -71,7 +71,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let pending = try GitHubCheckSummary(counts: GitHubCheckCounts(pending: 1))
     let passing = try GitHubCheckSummary(
       counts: GitHubCheckCounts(pass: 1),
-      headObjectID: GitObjectID(String(repeating: "a", count: 40)))
+      headObjectID: GitObjectID(String(repeating: "a", count: 40)), mergeState: .clean)
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     let runner = GitHubProductionMergeRunner(
@@ -102,12 +102,11 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let mergeAuthority = try GitHubPullRequestMergeAuthority(
       repositoryID: repository, pullRequestNumber: 7, baseRefName: "main",
       mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
-    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+    let sheetAuthority = GitHubWorkflowCoordinator.WorkflowAuthority(
       binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
-      mergeAuthority: mergeAuthority, checks: pending)
-    let sheetChecks = await production.mergeSheetChecks(authority)
+      mergeAuthority: mergeAuthority)
+    let sheetChecks = await production.mergeSheetChecks(sheetAuthority)
     XCTAssertEqual(sheetChecks, passing)
-    let detail = try GitHubPullRequestDetail(summary: summary, checks: XCTUnwrap(sheetChecks))
     let service = GitHubPullRequestMutationService(
       executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
       readDetail: production.service.pullRequestDetail, readAuthority: { _ in mergeAuthority },
@@ -117,10 +116,21 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       cleanup: .init(
         localRepositoryID: checkout, bindingLocalHead: nil, pullRequestLocalHead: nil,
         pullRequestLocalHeadIsCurrent: false, switchTargets: [:], remoteHead: nil),
-      sheetDetail: detail)
+      summary: summary, checks: try XCTUnwrap(sheetChecks))
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: false, deleteRemoteHead: false, switchTarget: nil)
     let beforeClick = await runner.requestCount
+    // The list behind the sheet has since read a comment, which changes only the time.
+    let commented = try GitHubPullRequestSummary(
+      id: summary.id, title: summary.title, state: summary.state, isDraft: summary.isDraft,
+      baseRefName: summary.baseRefName, headRefName: summary.headRefName,
+      headObjectID: summary.headObjectID, headRepositoryID: summary.headRepositoryID,
+      crossRepository: summary.crossRepository, mergeability: summary.mergeability,
+      reviewDecision: summary.reviewDecision, reviews: summary.reviews, url: summary.url,
+      updatedAt: summary.updatedAt.addingTimeInterval(60), author: summary.author)
+    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+      binding: binding, currentQuery: nil, pullRequest: commented, createCapability: nil,
+      mergeAuthority: mergeAuthority)
     let prepared = await production.prepareMerge(.init(
       targetID: "target", formID: "form", authority: authority))
     let authorization = try XCTUnwrap(prepared)
@@ -217,7 +227,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       intendedConsequence: .close)
     let calls = GitHubStartupCallRecorder(record: record)
     let assembly = GitHubRuntimePersistenceComposition.makeAssembly(
-      persistence(calls: calls, ttl: 120), readers: readers(calls: calls))
+      persistence(calls: calls), readers: readers(calls: calls))
 
     await calls.waitUntilLoadStarts()
     let preRestoreDisposition = await assembly.operationCoordinator.syncDisposition(for: repository)
@@ -227,11 +237,9 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
 
     let unresolvedLoads = await calls.unresolvedLoads
     let initialGitHubReads = await calls.githubReads
-    let configuredCacheTTL = await assembly.repositoryStore.configuredCacheTTL
     let restoredDisposition = await assembly.operationCoordinator.syncDisposition(for: repository)
     XCTAssertEqual(unresolvedLoads, 1)
     XCTAssertEqual(initialGitHubReads, 0)
-    XCTAssertEqual(configuredCacheTTL, 120)
     XCTAssertEqual(restoredDisposition, .reconcile(record))
   }
 
@@ -520,7 +528,6 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     -> GitHubPersistenceAdapter
   {
     GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in nil }, saveList: { _, _, _ in },
@@ -529,11 +536,8 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       deleteUnresolved: { _ in await state.delete() })
   }
 
-  private func persistence(
-    calls: GitHubStartupCallRecorder, ttl: TimeInterval
-  ) -> GitHubPersistenceAdapter {
+  private func persistence(calls: GitHubStartupCallRecorder) -> GitHubPersistenceAdapter {
     GitHubPersistenceAdapter(
-      cacheTTL: ttl,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in nil }, saveList: { _, _, _ in },
@@ -578,7 +582,6 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       state: .open, isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean,
       url: URL(string: "https://github.com/base/repo/pull/\(number)")!, updatedAt: Date())
   }
 
@@ -586,7 +589,6 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     -> GitHubPersistenceAdapter
   {
     GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in await calls.loadMetadata() },
       saveRepository: { _, value in await calls.saveMetadata(value) },
       loadCurrent: { _, _ in await calls.loadCurrent() },
@@ -605,7 +607,6 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
 
   private func relaunchPersistence(_ state: GitHubRelaunchState) -> GitHubPersistenceAdapter {
     GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in nil }, saveList: { _, _, _ in },
@@ -744,7 +745,7 @@ private actor GitHubProductionMergeRunner: GitHubHTTPExecuting {
       {"number":7,"title":"Merged","state":"\(wireState)","isDraft":false,
       "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
       "headRepository":{"nameWithOwner":"fork/widgets","url":"https://github.com/fork/widgets"},
-      "isCrossRepository":true,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
+      "isCrossRepository":true,"mergeable":"MERGEABLE",
       "url":"https://github.com/base/widgets/pull/7","updatedAt":"2026-08-01T00:00:00Z"}
       """
   }
@@ -868,8 +869,12 @@ private actor GitHubProductionCacheRecorder {
 actor GitHubQuitOwnerStub: ServerServiceTransport {
   private(set) var requests: [String] = []
   private let mergeCleanup: UInt8?
+  private let mergeOutcome: String
 
-  init(mergeCleanup: UInt8? = nil) { self.mergeCleanup = mergeCleanup }
+  init(mergeCleanup: UInt8? = nil, mergeOutcome: String = "applied") {
+    self.mergeCleanup = mergeCleanup
+    self.mergeOutcome = mergeOutcome
+  }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let frame = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
@@ -891,7 +896,7 @@ actor GitHubQuitOwnerStub: ServerServiceTransport {
       result = [
         "operationID": "merge", "kind": "merge", "phase": "terminal", "revision": 2,
         "running": false, "published": false, "cleanupCompleted": mergeCleanup ?? 0,
-        "result": ["outcome": "applied", "pullRequestNumber": 12],
+        "result": ["outcome": mergeOutcome, "pullRequestNumber": 12],
       ]
     case "github.mutation.listUnfinished":
       result = ["operations": []]

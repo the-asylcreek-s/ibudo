@@ -63,7 +63,7 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 		viewer, selection = "viewer { login }", repositoryFields
 	case "github.pr.list":
 		definitions = ",$states:[PullRequestState!],$head:String"
-		selection = "pullRequests(first:30,states:$states,headRefName:$head,orderBy:{field:CREATED_AT,direction:DESC}) { nodes {" + pullRequestFields + "} }"
+		selection = "pullRequests(first:30,states:$states,headRefName:$head,orderBy:{field:UPDATED_AT,direction:DESC}) { nodes {" + pullRequestFields + "} }"
 		variables = map[string]any{"states": listStates[request.Filter]}
 		if result.HeadRef != "" {
 			variables["head"] = strings.TrimPrefix(result.HeadRef, "refs/heads/")
@@ -79,6 +79,10 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 		if request.Cursor != "" {
 			variables["cursor"] = request.Cursor
 		}
+	case "github.pr.statusDetail":
+		definitions = ",$number:Int!,$cursor:String"
+		selection = "pullRequest(number:$number) { " + checkContexts(true) + statusDetailFields + "}"
+		variables = map[string]any{"number": request.Number}
 	case "github.pr.head":
 		if request.Remote != "" {
 			repo = remotes[request.Remote]
@@ -108,7 +112,7 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 		// Buffered, so the goroutine ends even if the pull request read fails first.
 		hinted = make(chan rulesRead, 1)
 		go func() {
-			rules, code := s.mergeRules(ctx, w, repo, request.BaseRef)
+			rules, code := s.mergeRules(ctx, w, s.current(repo), request.BaseRef)
 			hinted <- rulesRead{request.BaseRef, rules, code}
 		}()
 	}
@@ -133,7 +137,7 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 				}
 			}
 			if read.rules == nil && read.code == "" {
-				read.rules, read.code = s.mergeRules(ctx, w, repo, read.baseRef)
+				read.rules, read.code = s.mergeRules(ctx, w, s.current(repo), read.baseRef)
 			}
 			if read.code != "" {
 				return read.code
@@ -205,8 +209,8 @@ func (s *Service) currentPR(ctx context.Context, w *workflow, result *ReadResult
 		}
 		if pr.State == "OPEN" && pr.HeadRefOid == ref.Target.OID &&
 			pr.HeadRefName == strings.TrimPrefix(result.HeadRef, "refs/heads/") &&
-			strings.EqualFold(pr.HeadRepository.NameWithOwner, result.HeadRepository.NameWithOwner) &&
-			strings.EqualFold(pr.Repository.NameWithOwner, result.Repository.NameWithOwner) {
+			strings.EqualFold(pr.HeadRepository.NameWithOwner, s.current(*result.HeadRepository).NameWithOwner) &&
+			strings.EqualFold(pr.Repository.NameWithOwner, s.current(result.Repository).NameWithOwner) {
 			result.Data = node
 			break
 		}

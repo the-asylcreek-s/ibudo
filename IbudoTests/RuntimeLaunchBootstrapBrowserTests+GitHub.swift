@@ -72,6 +72,33 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(embeddedOpens, 1)
   }
 
+  func testGitHubCheckLinksOpenOnAnyWebHostWherePullRequestsOpen() throws {
+    let url = try XCTUnwrap(URL(string: "https://ci.example.com/run/1"))
+    for destination in [WebLinkDestination.systemBrowser, .embeddedBrowser] {
+      var external: [URL] = []
+      var embedded: [URL] = []
+      let handoff = GitHubBrowserHandoff(
+        destination: destination,
+        externalOpen: {
+          external.append($0.url)
+          return .accepted
+        },
+        embeddedOpen: { url, _ in
+          embedded.append(url)
+          return true
+        })
+
+      XCTAssertEqual(handoff.openCheckLink(url, workspaceTabID: "tab-1"), .succeeded)
+      XCTAssertEqual(external, destination == .systemBrowser ? [url] : [])
+      XCTAssertEqual(embedded, destination == .embeddedBrowser ? [url] : [])
+      XCTAssertEqual(
+        handoff.openCheckLink(
+          try XCTUnwrap(URL(string: "file:///etc/hosts")), workspaceTabID: "tab-1"),
+        .unavailable(GitHubBrowserHandoff.invalidURL()))
+      XCTAssertEqual(external.count + embedded.count, 1)
+    }
+  }
+
   func testGitHubCopyWritesValidatedAbsoluteURLAndReportsPasteboardFailure() throws {
     let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
     let url = try XCTUnwrap(URL(string: "https://github.com/owner/repo/pull/42?view=1#diff"))

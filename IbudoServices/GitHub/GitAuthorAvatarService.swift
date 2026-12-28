@@ -42,7 +42,7 @@ public actor GitAuthorAvatarService {
     pruneCaches()
     // Each caller owns its cancellation and the transport used for cache misses.
     let result = await GitHubEnvironmentScope.withRepository(
-      repository, backend: backend, fresh: true
+      repository, backend: backend, fresh: true, leasePurpose: .read
     ) {
       await self.loadImages(repository: repository, sources: sources)
     }

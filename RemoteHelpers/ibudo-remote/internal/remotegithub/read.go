@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,11 +41,26 @@ type ReadResult struct {
 	HeadRef        string                      `json:"headRef,omitempty"`
 	Data           json.RawMessage             `json:"data"`
 	Rules          json.RawMessage             `json:"rules,omitempty"`
+	Renamed        []RenamedRepository         `json:"renamed,omitempty"`
 }
 
 const pullRequestFields = `
 	number title state isDraft baseRefName headRefName headRefOid author { login avatarUrl(size:64) }
-	headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt
+	headRepository { nameWithOwner url } isCrossRepository mergeable reviewDecision url updatedAt
+	latestOpinionatedReviews(first:10) { nodes { state author { login } } }
+`
+
+// statusDetailFields is what github.pr.statusDetail reads beside one page of checks.
+const statusDetailFields = `
+	latestOpinionatedReviews(first:20) { nodes { state bodyText submittedAt author { login avatarUrl(size:64) } } }
+	reviewRequests(first:20) { nodes { requestedReviewer {
+		__typename
+		... on User { login avatarUrl(size:64) }
+		... on Bot { login }
+		... on Mannequin { login }
+		... on Team { name }
+	} } }
+	comments { totalCount }
 `
 
 const repositoryFields = `
@@ -88,7 +104,7 @@ func (r ReadRequest) valid(method string) bool {
 			return false
 		}
 		args.Filter, args.Selection = r.Filter, r.Selection
-	case "github.pr.detail", "github.pr.mergeAuthority", "github.pr.checks":
+	case "github.pr.detail", "github.pr.mergeAuthority", "github.pr.checks", "github.pr.statusDetail":
 		if r.Number <= 0 {
 			return false
 		}
@@ -128,15 +144,20 @@ func (s *Service) Read(ctx context.Context, method string, request ReadRequest) 
 	if !s.git.ValidateCheckoutBinding(ctx, request.Repository, request.Root) {
 		return ReadResult{}, readFailure(ctx, "invalid_repository")
 	}
-	shared, code := s.readContext(ctx, request)
+	load := s.readContext
+	if method == "github.pr.repository" {
+		load = s.currentContext
+	}
+	shared, code := load(ctx, request)
 	if code != "" {
 		return ReadResult{}, readFailure(ctx, code)
 	}
 	result := ReadResult{Repository: shared.base}
 	if code = s.readPR(ctx, shared.w, method, request, shared.remotes, &result); code != "" {
-		s.evictStale(request, shared, code)
+		s.evictStale(ctx, request, shared, code)
 		return ReadResult{}, readFailure(ctx, code)
 	}
+	s.useCurrentNames(shared, &result)
 	return result, ""
 }
 
@@ -165,9 +186,9 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 	}
 	var envelope struct {
 		Data   json.RawMessage
-		Errors []json.RawMessage
+		Errors []graphQLReadError
 	}
-	if json.Unmarshal(data, &envelope) != nil || len(envelope.Errors) != 0 ||
+	if json.Unmarshal(data, &envelope) != nil || !onlyMissingRepository(envelope.Errors) ||
 		len(envelope.Data) == 0 || envelope.Data[0] != '{' {
 		return "malformedOutput"
 	}
@@ -177,7 +198,7 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 	if json.Unmarshal(envelope.Data, &identity) != nil {
 		return "malformedOutput"
 	}
-	if !strings.EqualFold(identity.Repository.NameWithOwner, repo.NameWithOwner) {
+	if !s.answered(repo, identity.Repository.NameWithOwner) {
 		s.invalidate(w)
 		return "repositoryUnresolved"
 	}
@@ -185,6 +206,19 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 		return "malformedOutput"
 	}
 	return ""
+}
+
+type graphQLReadError struct {
+	Type string
+	Path []any
+}
+
+// onlyMissingRepository reports whether GitHub answered in full, or left out nothing but a
+// repository that is gone or hidden from the account.
+func onlyMissingRepository(failures []graphQLReadError) bool {
+	return !slices.ContainsFunc(failures, func(e graphQLReadError) bool {
+		return e.Type != "NOT_FOUND" || len(e.Path) != 1 || e.Path[0] != "repository"
+	})
 }
 
 func (s *Service) readHTTP(ctx context.Context, w *workflow, host, path string, input []byte) ([]byte, map[string]string, string) {

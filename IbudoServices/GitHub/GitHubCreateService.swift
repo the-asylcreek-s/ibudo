@@ -356,13 +356,17 @@ public final class GitHubCreateService: @unchecked Sendable {
       operationID: GitOperationID("github-create-push-\(operationID)"), family: .remote,
       repoRoot: input.localRepositoryID.root, repositoryID: input.localRepositoryID,
       requestID: GitRequestID("github-create-push-\(operationID)"))
-    let completion = try await operationQueue.enqueue(request) { [gitRunner, timeout] context in
+    let completion = try await operationQueue.enqueue(request) {
+      [gitRunner, githubService, timeout] context in
       let fresh = try await self.observeLocal()
       let live = try await self.observeHead(input.headRepositoryID, input.headFullRef)
       guard try await self.consequenceExists(authorization) == false,
         self.immutableLocalMatches(fresh, input),
         GitHubCreatePolicy.authorize(fresh, liveHead: live).publishPlan
-          == authorization.publishPlan
+          == authorization.publishPlan,
+        try await GitHubCreateRemoteResolver(runner: gitRunner).pushes(
+          to: input.headRepositoryID, remote: remoteName,
+          localRepositoryID: input.localRepositoryID, service: githubService)
       else {
         throw GitHubCreateQueueError.staleContext
       }

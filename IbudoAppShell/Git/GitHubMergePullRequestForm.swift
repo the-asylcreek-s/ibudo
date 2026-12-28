@@ -114,7 +114,7 @@ public final class GitHubMergePullRequestFormState {
   public private(set) var isMerged = false
   /// A background re-read of GitHub is running; Merge waits for it.
   public var isRefreshing = false
-  /// Asks the sheet's refresh loop to re-read GitHub now.
+  /// Asks the sheet's refresh loop to re-read GitHub now; Merge waits for that too.
   public var refreshRequested = false
   private var lastStepAt = Date()
 
@@ -143,7 +143,8 @@ public final class GitHubMergePullRequestFormState {
   }
 
   public var canSubmit: Bool {
-    guard resultDetails == nil, !isLoading, !isRefreshing, presentation.isSubmissionEnabled
+    guard resultDetails == nil, !isLoading, !isRefreshing, !refreshRequested,
+      presentation.isSubmissionEnabled
     else {
       return false
     }
@@ -306,8 +307,8 @@ public struct GitHubMergePullRequestFormView: View {
   private var header: some View {
     HStack(alignment: .top, spacing: 8) {
       headerText
-      if !state.isLoading, !showsProgress, state.resultDetails == nil,
-        !state.presentation.blockers.isEmpty
+      if !state.isLoading, !showsProgress, !state.isTerminal,
+        !state.presentation.blockers.isEmpty || state.feedback != nil
       {
         refreshButton
       }
@@ -543,9 +544,8 @@ public struct GitHubMergePullRequestFormView: View {
     case .reviewRequired: return ("Needs an approving review", "required by \(base)")
     case .changesRequested: return ("Changes requested", nil)
     case .checksRunning(let done, let total): return ("Checks running", "\(done) of \(total) done")
-    case .checksFailing(let failed, let total) where failed > 0:
+    case .checksFailing(let failed, let total):
       return ("Checks failing", "\(failed) of \(total) failed")
-    case .checksFailing: return ("Checks not passing", nil)
     case .behind: return ("Behind \(base)", "update the branch first")
     case .blockedByRules: return ("Blocked by \(base)'s rules", nil)
     }

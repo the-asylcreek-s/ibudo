@@ -164,7 +164,7 @@ for arg do
   case "$arg" in
     push) effect=push ;;
     fetch) effect=fetch ;;
-    origin)
+    origin|fork)
       case "$effect" in
         push) exec "$FIXTURE_GIT" -C "$FIXTURE_ROOT" push --porcelain "$FIXTURE_REMOTE" "$FIXTURE_SHA:refs/heads/topic" ;;
         fetch) exec "$FIXTURE_GIT" -C "$FIXTURE_ROOT" fetch --no-tags "$FIXTURE_REMOTE" refs/heads/main ;;
@@ -297,6 +297,25 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 		h.github.RecoverAtStartup()
 	}
 	return h, rs.Repositories[0]
+}
+
+// renameRepository leaves the remote with the name the repository had before. Like GitHub, GraphQL
+// answers to that name with the new one and REST redirects it.
+func (f *githubWorkflowFixture) renameRepository() {
+	f.t.Helper()
+	f.git("remote", "set-url", "origin", "https://github.com/fixture/former.git")
+	project := f.transport
+	f.transport = func(r *http.Request) (*http.Response, error) {
+		body := fixtureJSON(r)
+		r.Body = io.NopCloser(strings.NewReader(body))
+		switch {
+		case strings.Contains(r.URL.Path, "former"):
+			return fixtureHTTP(301, "")
+		case strings.Contains(body, `"name":"former"`):
+			return fixtureHTTP(200, `{"data":{"repository":{"nameWithOwner":"fixture/project"}}}`)
+		}
+		return project(r)
+	}
 }
 
 func fixtureHTTP(status int, body string) (*http.Response, error) {
