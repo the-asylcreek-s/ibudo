@@ -6,11 +6,10 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffStateTests: XCTestCase {
-  func testPresentationIsNotReusedAcrossDirectoryTabOrEndpointChanges() async {
+  func testPresentationIsNotReusedAcrossTabOrEndpointChanges() async {
     let rows = [GitChangedFile(path: "same")]
     let remote = GitRepositoryEndpoint.ssh(SSHPaneLaunchIdentity.testProfile(address: "other-host"))
-    for next in [context(rows, cwd: "/test/subdirectory"), context(rows, tab: "other-tab"),
-      context(rows, endpoint: remote)] {
+    for next in [context(rows, tab: "other-tab"), context(rows, endpoint: remote)] {
       let state = GitSidebarDiffState()
       let original = file("original")
       let provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in original })
@@ -20,6 +19,24 @@ final class GitSidebarDiffStateTests: XCTestCase {
       XCTAssertTrue(state.files.isEmpty)
       XCTAssertTrue(state.expanded.isEmpty)
     }
+  }
+
+  func testFolderChangeInsideTheRepositoryKeepsOpenDiffsAndViewedMarks() async {
+    let state = GitSidebarDiffState()
+    let original = reviewFile("before")
+    let provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in original })
+    let rows = [GitChangedFile(path: "same")]
+    await state.reload(context: context(rows), provider: provider)
+    state.select("same", provider: provider)
+    for _ in 0..<100 where !state.canMarkReviewed("same") { await Task.yield() }
+    state.toggleReviewed("same")
+
+    await state.reload(
+      context: context(rows, generation: 2, cwd: "/test/subdirectory"), provider: .unavailable)
+
+    XCTAssertEqual(state.expanded, ["same"])
+    XCTAssertEqual(state.files["same"], [original])
+    XCTAssertEqual(state.reviewedPaths, ["same"])
   }
 
   func testSameDirectoryPaneSwitchRetainsPreviewsAndRejectsOldReads() async {

@@ -3,6 +3,9 @@ import IbudoCommands
 import IbudoCore
 
 extension GitFocusedRepoPanelState {
+  public static let remoteSessionLostDetail =
+    "Can't reach this repository's Git session. Reconnect and try again."
+
   public init(state: GitFocusedRepoState) {
     switch state {
     case .unavailable(let unavailable):
@@ -11,8 +14,18 @@ extension GitFocusedRepoPanelState {
       self = .resolving(target: target)
     case .resolved(let context):
       self = .resolved(context)
-    case .refreshFailed(let context, _):
-      self = .refreshFailed(context: context, reason: .refreshFailed)
+    case .refreshFailed(let context, let error):
+      self = .refreshFailed(
+        context: context,
+        reason: error.code == .remoteGitUnavailable ? .remoteGitUnavailable : .refreshFailed)
+    }
+  }
+
+  /// The repository the diff list shows, which stays while its SSH connection is down.
+  var diffContext: GitFocusedRepoContext? {
+    switch self {
+    case .resolved(let context), .refreshFailed(let context, .remoteGitUnavailable): context
+    case .resolving, .refreshFailed, .unavailable: nil
     }
   }
 }

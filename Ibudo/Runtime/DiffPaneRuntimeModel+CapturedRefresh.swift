@@ -223,6 +223,12 @@ extension DiffPaneRuntimeModel {
           diagnosticCode: capturedFailureCode(error)
         )
         guard ownsCapturedRefresh(requestID: refreshRequestID) else { return }
+        // Nobody asked for this read, and the diff on screen is still the one that was opened.
+        if retainsAcceptedPresentation, effectiveTrigger == .automaticRestore {
+          capturedRefreshRequestID = nil
+          refreshTask = nil
+          return
+        }
         invalidateCapturedProjectionOwnership()
         generation = refreshGeneration
         requestID = refreshRequestID

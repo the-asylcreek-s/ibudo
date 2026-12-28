@@ -27,7 +27,7 @@ final class FileTreePanelViewTests: XCTestCase {
     XCTAssertEqual(request.payload["destination"], .string("/project"))
   }
 
-  func testRemoteRecoveryRequestRequiresUnavailableStateAndActionAvailability() {
+  func testRemoteRecoveryRequestRequiresUnavailableStateAndActionAvailability() throws {
     var presentation = FileTreePanelPresentation(
       state: .init(directoryState: .unavailable(.remoteUnavailable)),
       searchSnapshot: nil, isRefreshing: false, compactFailure: nil)
@@ -38,6 +38,15 @@ final class FileTreePanelViewTests: XCTestCase {
     XCTAssertEqual(retryModel.remoteRecoveryRequest, ActionRequest(id: "ssh.retry_remote_helper"))
     XCTAssertEqual(
       retryModel.remoteRecoveryDetail, "Retry remote file access for the selected SSH pane.")
+    var keptState = try panelState(rootPath: "/project")
+    keptState.refreshFailures["/project"] = .unavailable(.remoteUnavailable)
+    var kept = FileTreePanelPresentation(
+      state: keptState, searchSnapshot: nil, isRefreshing: false, compactFailure: nil)
+    XCTAssertNil(FileTreePanelModel(presentation: kept).remoteRecoveryRequest)
+    kept.remoteHelperRetryAvailable = true
+    XCTAssertEqual(
+      FileTreePanelModel(presentation: kept).remoteRecoveryRequest,
+      ActionRequest(id: "ssh.retry_remote_helper"))
     var local = FileTreePanelPresentation(
       state: .init(directoryState: .unavailable(.missing)),
       searchSnapshot: nil, isRefreshing: false, compactFailure: nil)

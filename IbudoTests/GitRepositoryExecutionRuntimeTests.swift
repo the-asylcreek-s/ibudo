@@ -868,6 +868,12 @@ actor ExecutionDiscoveryTransport: GitRemoteTransporting {
     if count > 0 { return }
     await withCheckedContinuation { started = $0 }
   }
+  func suspendRequests() { suspended = true }
+  private var failure: GitRemoteTransportError?
+  func fail(with failure: GitRemoteTransportError) { self.failure = failure }
+  func waitUntilSuspended() async {
+    while resume == nil { try? await Task.sleep(for: .milliseconds(2)) }
+  }
   func release() {
     suspended = false
     resume?.resume()
@@ -882,6 +888,7 @@ actor ExecutionDiscoveryTransport: GitRemoteTransporting {
     started?.resume()
     started = nil
     if suspended { await withCheckedContinuation { resume = $0 } }
+    if let failure { throw failure }
     if request.method == .run, pauseNextRun {
       pauseNextRun = false
       runStarted = true

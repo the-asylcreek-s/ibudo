@@ -31,6 +31,8 @@ final class SSHPanelSearch {
 
   func update(_ query: FileSearchQuery, identity: FileTreePanelSearchIdentity) {
     guard !query.normalizedText.isEmpty else { return end() }
+    // The view sends its query again when it reappears or the folder reopens; the results stay.
+    if current?.identity == identity, current?.query == query, !hasFailed { return ask() }
     // A session never retries a failed index.
     if current == nil || hasFailed { sessionID -= 1 }
     let held = current?.identity == identity && !hasFailed ? current?.status : nil
@@ -45,6 +47,15 @@ final class SSHPanelSearch {
     guard current != nil, folder() != askedFolder else { return }
     if hasFailed { sessionID -= 1 }
     ask()
+  }
+
+  /// A reconnect reopens the same folder under a new identity.
+  func follow(_ previous: FileTreePanelSearchIdentity, to identity: FileTreePanelSearchIdentity) {
+    guard let search = current, search.identity == previous else { return }
+    current = FileTreePanelSearchSnapshot(
+      identity: identity, status: search.status, query: search.query, results: search.results,
+      hasAcceptedQueryPresentation: search.hasAcceptedQueryPresentation,
+      isSearching: search.isSearching)
   }
 
   func indexDidChange() {
@@ -64,9 +75,14 @@ final class SSHPanelSearch {
   }
 
   func end() {
+    suspend()
+    current = nil
+  }
+
+  /// Stops reading and keeps the results; `revalidate` asks again once the folder can be read.
+  func suspend() {
     asking?.cancel()
     ranking?.cancel()
-    current = nil
     askedFolder = nil
     host = nil
   }
@@ -136,17 +152,21 @@ final class SSHPanelSearch {
     ranking?.cancel()
     ranking = Task { [weak self] in
       let ranked = try? await host.mirror.query(search.query, limit: search.query.limit)
-      guard !Task.isCancelled, let self else { return }
+      guard !Task.isCancelled, let self, let identity = current?.identity else { return }
       current = FileTreePanelSearchSnapshot(
-        identity: search.identity, status: host.status, query: search.query,
+        identity: identity, status: host.status, query: search.query,
         results: ranked?.results ?? [], hasAcceptedQueryPresentation: ranked != nil)
     }
   }
 
   private func fail(_ status: FileSearchIndexStatus) {
     guard let search = current else { return }
+    let kept = search.hasAcceptedQueryPresentation
+    // A session never retries a failed index, and `.stale` does not say this one failed.
+    if kept { sessionID -= 1 }
     current = FileTreePanelSearchSnapshot(
-      identity: search.identity, status: status, query: search.query, results: [])
+      identity: search.identity, status: kept ? .stale(FileSearchIndexSummary()) : status,
+      query: search.query, results: search.results, hasAcceptedQueryPresentation: kept)
   }
 }
 

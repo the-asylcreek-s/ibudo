@@ -139,6 +139,19 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     return connection.map { $0.state.isDown && !$0.exitedCleanly } ?? true
   }
 
+  /// The connection is down or coming back, so what was read through it stays on screen. The row's
+  /// connection state is not compared: it can lag the drop that cleared the reported folder, and in
+  /// an outage the helper gives up before ssh does.
+  public var holdsRemoteContent: Bool {
+    serverResource != nil && connection?.exitedCleanly == false && trustedReportedRemoteCWD == nil
+  }
+
+  /// The connection is up and this pane's viewer is only attaching to it, as when another Mac's
+  /// workspace is shown again.
+  public var awaitsFolderReport: Bool {
+    connection?.state == .connected && [.notStarted, .ended].contains(remoteCapabilityState)
+  }
+
   public var effectiveRemoteCWD: RemoteLocation? {
     trustedReportedRemoteCWD ?? Self.requestedLocation(requestedRemoteCWD)
   }

@@ -1,4 +1,5 @@
 import AppKit
+import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import SwiftUI
@@ -7,6 +8,88 @@ import XCTest
 @testable import IbudoAppShell
 
 extension FilePreviewSourceCommentTests {
+  func testUnsentCommentFollowsItsLinesWhenTheFileReloads() async throws {
+    let recorder = FilePreviewSourceCommentActionRecorder()
+    let hosted = try hostEntry(typing: "unsent", contentID: "before", recorder: recorder)
+    defer { hosted.window.orderOut(nil) }
+
+    try show("zero\none\ntwo\nthree", contentID: "after", in: hosted, recorder: recorder)
+    let editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
+    XCTAssertEqual(editor.string, "unsent")
+    try await add(in: hosted, recorder: recorder)
+
+    let request = try XCTUnwrap(recorder.addRequests.first)
+    XCTAssertEqual(request.commentText, "unsent")
+    XCTAssertEqual(request.selectedText, "one")
+    XCTAssertEqual(request.lineRange, try ComposerSourceLineRange(startLine: 2, endLine: 2))
+    XCTAssertEqual(request.previewContentID, "after")
+  }
+
+  func testUnsentCommentOnEditedLinesStaysButKeepsItsOldContent() async throws {
+    for edited in ["ONE\ntwo\nthree", "one!\none\none"] {
+      let recorder = FilePreviewSourceCommentActionRecorder()
+      recorder.addResult = .stalePreview
+      let hosted = try hostEntry(typing: "unsent", contentID: "before", recorder: recorder)
+      defer { hosted.window.orderOut(nil) }
+
+      try show(edited, contentID: "after", in: hosted, recorder: recorder)
+      try await add(in: hosted, recorder: recorder)
+
+      XCTAssertEqual(
+        recorder.addRequests.first?.previewContentID, "before", "The owner refuses old content")
+      let editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
+      XCTAssertEqual(editor.string, "unsent")
+    }
+  }
+
+  func testARepeatedLineIsFollowedOnlyWhenNothingAboveItChanged() throws {
+    let earlier = FilePreviewTextContent(text: "a\n}\n}\nb")
+    let line = try ComposerSourceLineRange(startLine: 3, endLine: 3)
+
+    let below = FilePreviewTextContent(text: "a\n}\n}\nb\nnew")
+    XCTAssertEqual(below.lineRange(of: line, in: earlier), line)
+    let above = FilePreviewTextContent(text: "new\na\n}\n}\nb")
+    XCTAssertNil(above.lineRange(of: line, in: earlier))
+    let deleted = FilePreviewTextContent(text: "a\n}\nb")
+    XCTAssertNil(deleted.lineRange(of: line, in: earlier))
+  }
+
+  private func hostEntry(
+    typing text: String, contentID: String, recorder: FilePreviewSourceCommentActionRecorder
+  ) throws -> HostedSourceCommentPane {
+    let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
+    let hosted = try hostPane(location: location, recorder: recorder)
+    try show("one\ntwo\nthree", contentID: contentID, in: hosted, recorder: recorder)
+    try openEntry(in: hosted)
+    let editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
+    update(editor, text: text)
+    drain(hosted.host)
+    return hosted
+  }
+
+  private func show(
+    _ text: String, contentID: String, in hosted: HostedSourceCommentPane,
+    recorder: FilePreviewSourceCommentActionRecorder
+  ) throws {
+    let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
+    hosted.host.rootView = FilePreviewPaneView(
+      request: try previewRequest(location: location),
+      state: .ready(.text(FilePreviewTextContent(text: text))),
+      sourceCommentActions: recorder.actions, previewContentID: contentID,
+      dispatch: { _ in
+        .unavailable(ActionUnavailable(reason: "unused", diagnosticCode: "unused"))
+      })
+    drain(hosted.host)
+  }
+
+  private func add(
+    in hosted: HostedSourceCommentPane, recorder: FilePreviewSourceCommentActionRecorder
+  ) async throws {
+    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-add", in: hosted.host))
+      .performClick(nil)
+    try await drainMutation(hosted.host) { !recorder.addRequests.isEmpty }
+  }
+
   func testExistingCommentOpensFocusedEditorAndSaveCloses() async throws {
     let recorder = FilePreviewSourceCommentActionRecorder()
     var closed = false

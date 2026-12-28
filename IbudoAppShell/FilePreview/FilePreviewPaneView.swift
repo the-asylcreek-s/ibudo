@@ -140,6 +140,8 @@ public struct FilePreviewPaneView: View {
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
   @State private var sourceCommentsContentID: String?
+  /// The text a new comment's lines were selected in.
+  @State private var sourceCommentsContent: FilePreviewTextContent?
   @State private var sourceCommentsTarget: TerminalContextTarget?
   @State private var sourceCommentsAnchorY: CGFloat?
   @State private var sourceFocusRequestNonce: UInt64 = 0
@@ -193,7 +195,7 @@ public struct FilePreviewPaneView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color.clear)
     .onChange(of: previewContentID) { _, _ in
-      closeSourceComments(restoreSourceFocus: false)
+      followReloadedSource()
     }
     .onChange(of: revealRequest) { _, request in
       // A line lives in the source text; rendered markdown has no lines to scroll to.
@@ -387,6 +389,7 @@ public struct FilePreviewPaneView: View {
         else { return }
         sourceCommentsTarget = remoteCommentTarget
         sourceCommentsContentID = previewContentID
+        sourceCommentsContent = content
         sourceCommentsPresentation = .entry(
           location: location,
           entry: FilePreviewSourceCommentEntry(
@@ -433,7 +436,6 @@ public struct FilePreviewPaneView: View {
     GeometryReader { geometry in
       if let currentLocation = eligibleSourceLocation,
         let sourceCommentsPresentation, sourceCommentsTarget == remoteCommentTarget,
-        sourceCommentsContentID == previewContentID,
         sourceCommentsPresentation.location.matchesSameFile(currentLocation)
       {
         Color.clear
@@ -466,8 +468,28 @@ public struct FilePreviewPaneView: View {
     }
   }
 
+  /// A reload keeps the open comment editor. A new comment moves with its lines; if those were
+  /// edited it keeps its old content ID, so the owner refuses it and the typed text stays.
+  private func followReloadedSource() {
+    guard case .ready(.text(let content)) = state, let location = eligibleSourceLocation,
+      let presentation = sourceCommentsPresentation, presentation.location.matchesSameFile(location)
+    else { return closeSourceComments(restoreSourceFocus: false) }
+    if case .entry(let location, let entry) = presentation {
+      guard let earlier = sourceCommentsContent,
+        let lineRange = content.lineRange(of: entry.lineRange, in: earlier)
+      else { return }
+      sourceCommentsContent = content
+      sourceCommentsPresentation = .entry(
+        location: location,
+        entry: FilePreviewSourceCommentEntry(
+          lineRange: lineRange, anchorY: entry.anchorY, selectedText: entry.selectedText))
+    }
+    sourceCommentsContentID = previewContentID
+  }
+
   private func closeSourceComments(restoreSourceFocus: Bool) {
     sourceCommentsPresentation = nil
+    sourceCommentsContent = nil
     sourceCommentsAnchorY = nil
     if restoreSourceFocus, eligibleSourceLocation != nil {
       sourceFocusRequestNonce &+= 1
