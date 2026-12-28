@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import IbudoCore
 import Testing
 
 @testable import IbudoStorage
@@ -464,6 +465,144 @@ struct ConfigurationSourceEditorSwiftPMTests {
         snapshot = try editor.setTheme(.ghostty(name), expected: snapshot)
         #expect(snapshot.loadResult.config.appearance.pickedThemeID == "ghostty:\(name)")
       }
+    }
+  }
+
+  @Test func aNewProgramIsAppendedWithoutItsDefaults() throws {
+    try withFile("") { url in
+      let editor = ConfigurationSourceEditor()
+      let saved = try editor.addProgram(
+        TerminalProgram(id: "lazygit", name: "Lazygit", command: "lazygit"),
+        expected: editor.read(from: url))
+      #expect(
+        saved.source == "[terminal.programs.lazygit]\nname = \"Lazygit\"\ncommand = \"lazygit\"\n")
+    }
+    let original = "# mine\r\n[terminal]\r\n# new_tab_position = \"end\"\r\n"
+    try withFile(original) { url in
+      let editor = ConfigurationSourceEditor()
+      let program = TerminalProgram(
+        id: "tests", name: "Say \"hi\" # now", command: #"printf 'a\n' "\$HOME""#,
+        folder: "~/site", openIn: .splitDown, closeOnQuit: false)
+      let saved = try editor.addProgram(program, expected: editor.read(from: url))
+      #expect(saved.source.hasPrefix(original + "\r\n[terminal.programs.tests]\r\n"))
+      #expect(saved.source.hasSuffix("open_in = \"split_down\"\r\nclose_on_quit = false\r\n"))
+      #expect(saved.loadResult.config.terminal.programs == [program])
+    }
+  }
+
+  @Test func changingAProgramWritesOnlyWhatChanged() throws {
+    let original = """
+      [terminal.programs.dev]
+      name = "Dev" # keep
+      command = "npm run dev"
+      folder = "~/site"
+      open_in = "tab"
+      color = "red"
+
+      # about the next one
+      [terminal.programs.top]
+      name = "Top"
+      command = "top"
+
+      """
+    try withFile(original) { url in
+      let editor = ConfigurationSourceEditor()
+      var snapshot = try editor.read(from: url)
+      let dev = try #require(snapshot.loadResult.config.terminal.programs.first)
+      var changed = dev
+      changed.name = "Dev server"
+      changed.folder = nil
+      changed.openIn = .pane
+      changed.closeOnQuit = false
+      snapshot = try editor.updateProgram(changed, from: dev, expected: snapshot)
+      #expect(
+        snapshot.source
+          == original
+          .replacingOccurrences(of: "\"Dev\" # keep", with: "\"Dev server\" # keep")
+          .replacingOccurrences(of: "folder = \"~/site\"\n", with: "")
+          .replacingOccurrences(of: "open_in = \"tab\"", with: "open_in = \"pane\"")
+          .replacingOccurrences(
+            of: "color = \"red\"\n", with: "color = \"red\"\nclose_on_quit = false\n"))
+      #expect(snapshot.loadResult.config.terminal.programs.first == changed)
+    }
+  }
+
+  @Test func removingAProgramKeepsItsNeighbours() throws {
+    let source = """
+      terminal.programs.dev.folder = "/tmp"
+
+      [terminal.programs.dev]
+      name = "Dev"
+      # inside
+      command = "dev"
+
+      # about the next one
+      [terminal.programs.top]
+      name = "Top"
+      command = "top"
+
+      """
+    try withFile(source) { url in
+      let editor = ConfigurationSourceEditor()
+      var snapshot = try editor.removeProgram(id: "dev", expected: editor.read(from: url))
+      #expect(
+        snapshot.source
+          == "\n# about the next one\n[terminal.programs.top]\nname = \"Top\"\ncommand = \"top\"\n")
+      snapshot = try editor.removeProgram(id: "top", expected: snapshot)
+      #expect(snapshot.source == "\n# about the next one\n")
+      #expect(snapshot.loadResult.config.terminal.programs.isEmpty)
+    }
+  }
+
+  @Test func programIDsComeFromTheNameAndNeverCollide() {
+    func id(_ name: String, _ taken: Set<String> = []) -> String {
+      ConfigurationSourceEditor.programID(named: name, taken: taken)
+    }
+    #expect(id("Éditeur de Zoë (v2)") == "editeur-de-zoe-v2")
+    #expect(id("日本") == "program")
+    #expect(id("Lazygit", ["lazygit", "lazygit-2"]) == "lazygit-3")
+    let long = String(repeating: "a", count: 80)
+    #expect(id(long).count == 64)
+    #expect(id(long, [id(long)]) == String(repeating: "a", count: 62) + "-2")
+  }
+
+  @Test(arguments: [
+    TerminalProgram(id: "p", name: "  ", command: "top"),
+    TerminalProgram(id: "p", name: "P", command: ""),
+    TerminalProgram(id: "p", name: "P", command: "a\nb"),
+    TerminalProgram(id: "p", name: "P\u{2028}", command: "b"),
+    TerminalProgram(id: "p", name: "P", command: "echo '''"),
+    TerminalProgram(id: "p", name: "P", command: "top", folder: "site"),
+  ])
+  func aProgramTheLoaderWouldRefuseIsNeverWritten(program: TerminalProgram) throws {
+    try withFile("") { url in
+      let editor = ConfigurationSourceEditor()
+      let snapshot = try editor.read(from: url)
+      #expect {
+        try editor.addProgram(program, expected: snapshot)
+      } throws: {
+        if case .invalidValueMessage = $0 as? ConfigurationSourceEditError { true } else { false }
+      }
+      #expect(try editor.read(from: url) == snapshot)
+    }
+  }
+
+  @Test func programEditsRefuseAFileChangedOutside() throws {
+    try withFile("[terminal.programs.top]\nname = \"Top\"\ncommand = \"top\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let snapshot = try editor.read(from: url)
+      let top = try #require(snapshot.loadResult.config.terminal.programs.first)
+      try Data("# outside\n".utf8).write(to: url)
+      var changed = top
+      changed.name = "Htop"
+      #expect(throws: ConfigurationSourceEditError.revisionChanged) {
+        try editor.updateProgram(changed, from: top, expected: snapshot)
+      }
+      // Gone from the file by the time the edit starts.
+      #expect(throws: ConfigurationSourceEditError.revisionChanged) {
+        try editor.updateProgram(changed, from: top, expected: editor.read(from: url))
+      }
+      #expect(try String(contentsOf: url, encoding: .utf8) == "# outside\n")
     }
   }
 }
