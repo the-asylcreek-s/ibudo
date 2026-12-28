@@ -67,6 +67,13 @@ private func fileTreePanelCompactFailure(
     }
     return false
   }()
+  if hasRetainedTreeContent, let root = treeState.rootContext?.rootPath,
+    treeState.refreshFailures[root] == .unavailable(.remoteUnavailable)
+  {
+    return FileTreePanelCompactFailure(
+      title: FileTreePanelModel.title(.remoteUnavailable),
+      detail: FileTreePanelModel.detail(.remoteUnavailable) ?? "")
+  }
   let treeFailed = hasRetainedTreeContent && !treeState.refreshFailures.isEmpty
   let searchFailed: Bool = {
     guard let searchSnapshot, searchSnapshot.hasAcceptedQueryPresentation else {

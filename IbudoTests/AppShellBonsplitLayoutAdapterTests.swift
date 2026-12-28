@@ -192,6 +192,20 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
       }
       XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadgeTone, tone)
     }
+    surface.updatePaneContent(
+      PaneContentRecord(
+        id: "pane-1", displayIndex: 1, kind: .filePreview,
+        filePreviewContext: .init(
+          location: .remote(
+            try RemoteFileLocation(
+              sourcePaneContentID: "ssh", launchIdentity: .testProfile(address: "192.0.2.10"),
+              rootPath: "/repo", path: "/repo/notes.txt"))),
+        fallbackTitle: "notes.txt"))
+    surface.refreshSSHAttention { id in
+      XCTAssertEqual(id, "ssh")
+      return .lost
+    }
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadgeTone, .error)
     // A pane that is gone is a lost connection.
     XCTAssertEqual(WorkspaceStore().sshAttention(of: "ssh"), .lost)
   }

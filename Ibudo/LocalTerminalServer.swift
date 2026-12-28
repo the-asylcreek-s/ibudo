@@ -89,6 +89,7 @@ enum LocalTerminalServer {
       return HeadlessTerminalRuntimeAdapter()
     }
     return GhosttyTerminalRuntimeAdapter(
-      serverConnection: connection, makeServerStatusView: LocalServerPaneStatusView.hostingView)
+      serverConnection: connection, makeServerStatusView: LocalServerPaneStatusView.hostingView,
+      makeServerStatusStripView: LocalServerPaneStatusView.stripHostingView)
   }
 }

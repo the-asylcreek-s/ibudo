@@ -41,6 +41,31 @@ struct PerServerConnectionTests {
     #expect(try await readFrame(fd) == nil)
   }
 
+  @Test func aRedirectedEndpointChecksTheNewSocketForTheSameServer() async throws {
+    let first = try ForwardedPeer()
+    let moved = try ForwardedPeer()
+    let other = try ForwardedPeer(installation: "another-mac")
+    let endpoint = first.endpoint
+    let copy = endpoint
+    func probe(_ peer: ForwardedPeer) async throws -> ServerHandshake {
+      let attempt = Task { try await copy.probe() }
+      // Each new socket is asked for `server.info` again before its stream is trusted.
+      try await peer.answerInfo()
+      let fd = try await peer.accept()
+      defer { close(fd) }
+      try await peer.answerHello(fd)
+      return try await attempt.value
+    }
+    _ = try await probe(first)
+    endpoint.redirect(socketPath: moved.socket.path)
+    _ = try await probe(moved)
+
+    endpoint.redirect(socketPath: other.socket.path)
+    let refused = Task { try await copy.probe() }
+    try await other.answerInfo()
+    await #expect(throws: ServerServiceError.staleIdentity) { try await refused.value }
+  }
+
   @Test func probeAndAttachUseTheirOwnEndpoints() async throws {
     let first = try ForwardedPeer(installation: "first", epoch: "first-epoch")
     let second = try ForwardedPeer(installation: "second", epoch: "second-epoch")

@@ -113,6 +113,7 @@ final class FilePreviewRuntimeStore {
     })
     remoteRuntime?.retainLocations(remoteLocations.union(commentLocations))
     var modelsToLoad: [FilePreviewRuntimeModel] = []
+    var rebound = Set<RemoteFileLocation>()
 
     for workspace in workspaces {
       for tab in workspace.tabs {
@@ -132,10 +133,14 @@ final class FilePreviewRuntimeStore {
               case .loading where reloadInterrupted: modelsToLoad.append(model)
               default: break
               }
-              if let location = context.location.remote,
-                remoteRuntime?.hasInvalidBinding(location) == true
-              {
-                model.invalidateRemoteContext()
+              if let location = context.location.remote, let remoteRuntime {
+                if remoteRuntime.hasInvalidBinding(location) { model.invalidateRemoteContext() }
+                if model.state != .idle, !model.isLoading, isPaneVisible(pane.id),
+                  rebound.contains(location) || remoteRuntime.rebind(location)
+                {
+                  rebound.insert(location)
+                  modelsToLoad.append(model)
+                }
               }
             }
           } else {
@@ -175,12 +180,14 @@ final class FilePreviewRuntimeStore {
     }
 
     for model in modelsToLoad {
-      guard !model.isClosed, !Task.isCancelled, reloadInterrupted || model.state == .idle
+      let isRebound = model.context.location.remote.map(rebound.contains) ?? false
+      guard !model.isClosed, !Task.isCancelled,
+        reloadInterrupted || isRebound || model.state == .idle
       else { continue }
       if let loadsOnlyPanes, !loadsOnlyPanes.contains(model.paneID) { continue }
       if model.context.location.remote != nil, !isPaneVisible(model.paneID) { continue }
       // A hidden pane's watch attaches only when its tab is first shown, long after this load.
-      model.skipNextWatchAttachRefresh = isPaneVisible(model.paneID)
+      model.skipNextWatchAttachRefresh = !isRebound && isPaneVisible(model.paneID)
       if await model.load() {
         emitContextUpdate(for: model)
       }
@@ -188,7 +195,7 @@ final class FilePreviewRuntimeStore {
   }
 
   @discardableResult
-  func refresh(paneID: PaneContentID) async -> Bool {
+  func refresh(paneID: PaneContentID, isUserAction: Bool = false) async -> Bool {
     guard let model = models[paneID] else {
       return false
     }
@@ -209,7 +216,7 @@ final class FilePreviewRuntimeStore {
         traceRecovery("matched")
       case .unavailable:
         traceRecovery("unavailable")
-        model.invalidateRemoteContext()
+        model.invalidateRemoteContext(refreshFailed: isUserAction)
         emitContextUpdate(for: model)
         return true
       }

@@ -33,6 +33,7 @@ public struct MainWindowView: View {
   private let workspaceNavigation: WorkspaceNavigationInputs?
   private let workspaceActionsAvailable: Bool
   private let workspacePanelOwner: AnyHashable?
+  private let workspaceConnection: AnyHashable?
   private let unavailableWorkspacePanels: Set<PanelModeID>
   private let unavailableWorkspacePanelActions: Set<ActionID>
   private let workspaceActivityController: ActivityDiagnosticsPanelController?
@@ -108,6 +109,7 @@ public struct MainWindowView: View {
     workspaceNavigation: WorkspaceNavigationInputs? = nil,
     workspaceActionsAvailable: Bool = true,
     workspacePanelOwner: AnyHashable? = nil,
+    workspaceConnection: AnyHashable? = nil,
     unavailableWorkspacePanels: Set<PanelModeID> = [],
     unavailableWorkspacePanelActions: Set<ActionID> = [],
     workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
@@ -263,6 +265,7 @@ public struct MainWindowView: View {
     self.workspaceNavigation = workspaceNavigation
     self.workspaceActionsAvailable = workspaceActionsAvailable
     self.workspacePanelOwner = workspacePanelOwner
+    self.workspaceConnection = workspaceConnection
     self.unavailableWorkspacePanels = unavailableWorkspacePanels
     self.unavailableWorkspacePanelActions = unavailableWorkspacePanelActions
     self.workspaceActivityController = workspaceActivityController
@@ -352,6 +355,7 @@ public struct MainWindowView: View {
         workspaceGraphID: workspaceGraphID,
         workspaceActionsAvailable: workspaceActionsAvailable,
         workspacePanelOwner: workspacePanelOwner,
+        workspaceConnection: workspaceConnection,
         unavailableWorkspacePanels: unavailableWorkspacePanels,
         unavailableWorkspacePanelActions: unavailableWorkspacePanelActions,
         workspaceActivityController: workspaceActivityController,

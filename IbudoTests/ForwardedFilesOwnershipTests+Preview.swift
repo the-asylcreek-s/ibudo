@@ -53,6 +53,88 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(viewerRequests, 0)
   }
 
+  func testOwnerPreviewIsKeptAcrossAWorkspaceSwitchAndRefreshedOnReturn() async throws {
+    let path = "/repo/kept.txt"
+    let layout = ServerSessionSnapshot(rows: try Self.workspaceRows())
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", layout), .mutation("preview")], files: [path: "before"])
+    let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    await owner.notifyFileChange()
+    let open = ActionRequest(
+      id: "file_preview.open", payload: ["path": .string(path), "root_path": .string("/repo")])
+    guard case .succeeded = graph.dispatch(open) else {
+      return XCTFail("Could not open the owner preview")
+    }
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+    func text() -> String? {
+      let shown = graph.files.previews.model(for: preview.id)?.content
+      guard case .text(let content) = shown else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    let watching = try await owner.waitForRequests(["files.watch"])
+    XCTAssertTrue(watching)
+
+    local.remoteServers.activateLocal()
+    let cancelled = try await owner.waitForWatchCancellation()
+    XCTAssertTrue(cancelled)
+    XCTAssertEqual(text(), "before")
+    let requests = await owner.fileRequests
+    // What a layout batch from the owner runs while the Mac is hidden.
+    graph.files.reconcile()
+    await owner.changeFile(path, to: "after")
+    try await Task.sleep(for: .milliseconds(50))
+    let hiddenRequests = await owner.fileRequests
+    XCTAssertEqual(hiddenRequests, requests)
+    XCTAssertEqual(text(), "before")
+
+    switchBack(local, to: graph)
+    XCTAssertEqual(text(), "before", "The kept preview shows at once.")
+    try await waitForFiles { text() == "after" }
+  }
+
+  func testOwnerSSHPreviewIsKeptAcrossAWorkspaceSwitchAndRefreshedOnReturn() async throws {
+    let root = "/repo"
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, otherSplit: true, previewRoot: root)
+    await ssh.allowCapturedFileReads(root: root)
+    let methods = Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods)
+    let (local, graph) = try await makeRuntime(owner: owner, methods: methods)
+    let paneID: PaneContentID = "ssh-preview"
+    func text() -> String? {
+      let shown = graph.files.previews.model(for: paneID)?.content
+      guard case .text(let content) = shown else { return nil }
+      return content.text
+    }
+    func reads() async -> Int { await ssh.fileRequests.filter { $0.hasPrefix("fs.read") }.count }
+    try await waitForFiles { text() == "owner preview" }
+
+    local.remoteServers.activateLocal()
+    XCTAssertEqual(text(), "owner preview")
+    try await Task.sleep(for: .milliseconds(50))
+    let readsWhileHidden = await reads()
+    graph.files.reconcile()
+    try await Task.sleep(for: .milliseconds(50))
+    let readsAfterLayout = await reads()
+    XCTAssertEqual(readsAfterLayout, readsWhileHidden)
+
+    switchBack(local, to: graph)
+    XCTAssertEqual(text(), "owner preview", "The kept preview shows at once.")
+    for _ in 0..<200 {
+      if await reads() > readsWhileHidden { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let readsAfterReturn = await reads()
+    XCTAssertGreaterThan(readsAfterReturn, readsWhileHidden, "The kept preview is read again.")
+    try await waitForFiles { text() == "owner preview" }
+  }
+
+  func switchBack(_ local: IbudoRuntime, to graph: ForwardedWorkspaceGraph) {
+    let workspace = graph.workspaceStore.selectedWorkspaceID.rawValue
+    let selection = local.remoteServers.dispatchSwitcherAction(
+      .select(.init(serverID: graph.serverID, resourceID: workspace)), confirmation: .none)
+    guard case .succeeded = selection else { return XCTFail("Could not switch back: \(selection)") }
+  }
+
   func testOwnerPreviewWatchKeepsReloadingWhileFocusMovesAndStopsWhenAnotherTabIsSelected() async throws {
     let path = "/repo/watch.txt"
     let owner = FilesOwnerFixture(

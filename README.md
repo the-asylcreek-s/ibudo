@@ -13,6 +13,10 @@
   ·
   <a href="#install">Install</a>
   ·
+  <a href="#getting-started">Getting started</a>
+  ·
+  <a href="guide/README.md">User Guide</a>
+  ·
   <a href="#configuration">Configuration</a>
   ·
   <a href="#building-from-source">Building from source</a>
@@ -34,11 +38,11 @@ Everything stays local. There is no account, no cloud sync, and no telemetry. ib
 
 - **Remote Mac workspaces.** Connect over SSH to another Mac running the ibùdó terminal server to use its workspaces, persistent terminal sessions, file trees, and Git repositories from your laptop. Each server gets its own color so you can tell where a workspace lives at a glance.
 - **Native `libghostty` terminals and persistent sessions.** GPU-accelerated terminal panes, splits, tabs, and workspaces backed by a background terminal server so running shells survive app restarts.
-- **Context-aware sidebars.** File tree, Git, and Ports follow the working directory of whichever terminal or SSH pane you focus, both locally and over SSH/SFTP.
-- **Built-in Git, diffs, and GitHub PRs.** Stage files or hunks, switch branches, inspect stashes and commit history, read unified or split diffs, and browse pull requests via `gh`.
+- **Context-aware sidebars.** File tree and Git follow the working directory of whichever terminal or SSH pane you focus, and Ports follows its host — both locally and over SSH.
+- **Built-in Git, diffs, and GitHub PRs.** Stage files or hunks, resolve merge conflicts, switch branches, inspect stashes and commit history, read diffs, and browse pull requests via `gh`.
 - **Zero-config Neovim and tmux integration.** Automatically discovers running `nvim` and `tmux` (3.2+) locally, in forwarded workspaces, and over SSH to follow your active file and working directory. An optional bundled `ibudo.nvim` plugin adds `:IbudoComment` and `:IbudoOpen*` commands.
-- **Universal composer and comment chips.** Draft multiline text with attached image paths and line-referenced comments from file previews, diffs, or Neovim, then paste cleanly into any terminal pane. Handy for shell workflows, CLI tools, and coding agents alike.
-- **SSH, browser, and ports panes.** Open system `ssh` panes from `~/.ssh/config` with Keychain-assisted credentials, detect active local dev-server ports, and open them in an embedded WebKit browser pane with DevTools.
+- **Universal composer and comment chips.** Draft multiline text with line-referenced comments from file previews, diffs, or Neovim, then paste cleanly into any terminal pane. Handy for shell workflows, CLI tools, and coding agents alike.
+- **SSH, browser, and ports panes.** Open system `ssh` panes from `~/.ssh/config` with Keychain-assisted credentials, detect active local and SSH dev-server ports, and browse pages inside embedded WebKit browser panes.
 - **Notifications and program status.** Programs and coding agents running in panes can emit OSC 9/777 notifications and OSC 7501 program status (`idle`, `working`, `blocked`, `done`, `error`). ibùdó surfaces them in the notifications bell, workspace attention indicators, and macOS notifications, synced across every Mac viewing the pane.
 - **Scriptable over local sockets.** Coding agents and scripts can drive ibùdó over its local Unix sockets using the bundled [ibùdó skill](agents/skills/ibudo/SKILL.md) to inspect layouts, read or send input to local, SSH, and remote Mac panes, manage splits and tabs, or query ports and activity without using the GUI.
 - **Keyboard-first control.** Fuzzy command palette with dedicated scopes (files, commands, branches, PRs, stash, history, remotes, snippets, SSH, tmux, workspaces), leader key groups, and a layered `~/.config/ibudo/keymap.jsonc` validated by an offline JSON Schema.
@@ -64,12 +68,37 @@ Download the signed and notarized `Ibudo.dmg` from the [latest GitHub release](h
 
 Installed builds check for updates automatically via Sparkle.
 
+## Getting started
+
+When you are not sure where a feature or shortcut lives, press `⌘K` to open the Command Palette (or `⌘P` for quick file search). From `⌘K` you can run commands and jump into scopes for files, Git branches and PRs, SSH profiles, tmux sessions, snippets, and workspaces.
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘K` | Open Command Palette |
+| `⌘P` | Quick file search |
+| `⌘T` | New workspace tab |
+| `⌘⇧T` | New terminal pane in the current slot |
+| `⌘D` / `⌘⇧D` | Split pane right / split pane down |
+| `⌘⌥←/→/↑/↓` | Move focus between splits |
+| `⌘W` | Close active pane |
+| `⌘,` | Open Settings |
+
+Read the [User Guide](guide/README.md) for a walkthrough of everything ibùdó includes:
+
+- [Start Here](guide/README.md) — workspaces, tabs, slots, and the UI layout
+- [Panes & Layouts](guide/panes-and-layouts.md) — terminals, splits, slots, browser, file previews, and diffs
+- [Command Palette & Shortcuts](guide/command-palette-and-shortcuts.md) — palette scopes, leader keys, default shortcuts, and `keymap.jsonc`
+- [Sidebars, Git, Composer & Snippets](guide/sidebars-and-workflows.md) — context-following panels, Git/PRs, ports, composer, and comment chips
+- [Remote Macs & SSH](guide/remote-and-ssh.md) — remote Mac workspaces, managed SSH panes, uploads, and port forwarding
+- [Integrations & Automation](guide/integrations.md) — Neovim, tmux, OSC notifications/status, and local socket control
+- [Settings & Appearance](guide/configuration.md) — `config.toml`, floating vs. docked bar, themes, and Ghostty config
+
 ## Configuration
 
 ibùdó stores user configuration under `~/.config/ibudo/`:
 
-- `~/.config/ibudo/config.toml` holds app preferences, appearance, terminal defaults, and Ghostty config integration.
-- `~/.config/ibudo/keymap.jsonc` layers your shortcut overrides over the built-in defaults. New files reference the offline JSON Schema bundled at `/Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json` for editor completions and validation.
+- `~/.config/ibudo/config.toml` holds app preferences, appearance, terminal defaults, and Ghostty config integration. See [Settings & Appearance](guide/configuration.md).
+- `~/.config/ibudo/keymap.jsonc` layers your shortcut overrides over the built-in defaults. New files reference the offline JSON Schema bundled at `/Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json` for editor completions and validation. See [Command Palette & Shortcuts](guide/command-palette-and-shortcuts.md).
 
 To enable the optional Neovim commands, point your plugin manager at the copy ibùdó maintains on launch:
 

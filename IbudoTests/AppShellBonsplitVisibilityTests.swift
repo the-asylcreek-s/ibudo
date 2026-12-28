@@ -1,5 +1,8 @@
 import AppKit
 @testable import Bonsplit
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
 import Observation
 import SwiftUI
 import XCTest
@@ -215,6 +218,27 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     try assertVisible(model, in: host, phase: "closed Changes after collapse and switch")
   }
 
+  /// An animated update keeps the replaced pane area in the window for a moment. If that copy also
+  /// builds the next Mac's pane, it takes the terminal and the visible pane stays blank until it leaves.
+  func testReplacedPaneAreaDoesNotBuildTheNextMacsPane() {
+    let model = MacSwitchFixture()
+    let host = NSHostingView(rootView: MacSwitchShell(model: model))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = host
+    window.makeKeyAndOrderFront(nil)
+    naturalUpdates()
+    XCTAssertEqual(model.built, ["pane-0"])
+
+    withAnimation { model.selected = 1 }
+    naturalUpdates()
+
+    XCTAssertEqual(model.built, ["pane-0", "pane-1"])
+  }
+
   private func naturalUpdates(until ready: (() -> Bool)? = nil) {
     let deadline = Date().addingTimeInterval(0.15)
     guard let ready else {
@@ -347,6 +371,49 @@ private struct VisibilityShell: View {
       Text("Git sidebar").frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
+}
+
+@MainActor
+@Observable
+private final class MacSwitchFixture {
+  var selected = 0
+  let graphIDs = [UUID(), UUID()]
+  @ObservationIgnored private(set) var built: [PaneContentID] = []
+  @ObservationIgnored private(set) lazy var surfaces = (0..<2).map { index in
+    let paneID = PaneContentID("pane-\(index)")
+    return BonsplitWorkspaceTabSurface(
+      workspaceTabID: WorkspaceTabID("tab-\(index)"),
+      layoutState: .initial(slotID: "slot", paneContentID: paneID, now: Date(timeIntervalSince1970: 1)),
+      paneContents: [
+        PaneContentRecord(id: paneID, displayIndex: 1, kind: .terminal, fallbackTitle: "Terminal")
+      ],
+      applySnapshot: { _ in .applied("tab") },
+      paneContentRenderer: PaneContentRenderer(render: { [weak self] request in
+        AnyView(BuiltPane { self?.built.append(request.paneContentID) })
+      }))
+  }
+}
+
+private struct MacSwitchShell: View {
+  let model: MacSwitchFixture
+
+  var body: some View {
+    AppShellView(
+      currentActionContext: { ActionContextSnapshot() },
+      currentBonsplitSurface: { model.surfaces[model.selected] },
+      workspaceGraphID: model.graphIDs[model.selected])
+  }
+}
+
+private struct BuiltPane: NSViewRepresentable {
+  let onBuild: () -> Void
+
+  func makeNSView(context: Context) -> NSView {
+    onBuild()
+    return NSView()
+  }
+
+  func updateNSView(_ view: NSView, context: Context) {}
 }
 
 private struct VisibilityEditor: NSViewRepresentable {
