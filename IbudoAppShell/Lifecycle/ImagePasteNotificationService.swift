@@ -59,6 +59,8 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   let bell: BellStore
   /// ibùdó is the active app and its main window is on screen.
   public var isInFront: @MainActor () -> Bool = { false }
+  /// The "macOS notifications" setting.
+  public var isMacOSEnabled: @MainActor () -> Bool = { true }
   var permission: Task<Bool, Never>?
   public var recordUploadOutcome: (String, String?) -> Void = { _, _ in }
   var uploadResponseHandler: ((FileUploadNotificationResponse) -> Void)?
@@ -177,6 +179,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       ).post()
       return
     }
+    guard isMacOSEnabled() else { return }
     preparePermission(eventID: eventID, record: record)
     _ = await permission?.value
     guard [.authorized, .provisional].contains(await client.authorization()) else {
@@ -255,8 +258,10 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
 
   /// Falls back to an alert when banners are off, so the warning is never silently dropped.
   public func notifySessionLayoutUnsaved() async {
-    preparePermission(eventID: nil, record: { _, _ in })
-    _ = await permission?.value
+    if isMacOSEnabled() {
+      preparePermission(eventID: nil, record: { _, _ in })
+      _ = await permission?.value
+    }
     let content = Self.content(
       title: "Workspace layout stopped updating",
       body: "ibùdó lost its link to the terminal server. Relaunch ibùdó to continue.")
@@ -274,7 +279,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   }
 
   private func canShowBanner() async -> Bool {
-    guard [.authorized, .provisional].contains(await client.authorization()) else { return false }
+    guard isMacOSEnabled(), [.authorized, .provisional].contains(await client.authorization()) else { return false }
     return await client.canPresentBanner()
   }
 

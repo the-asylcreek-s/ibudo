@@ -199,7 +199,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .showAuthorPhotos: "Show GitHub photos beside commits."
     case .terminalLinkDestination: "Where web links clicked in a terminal open."
     case .notificationsEnabled:
-      "Send a macOS notification when a pane needs you or finishes while ibùdó isn't in front. In front, the bell shows it."
+      "Tell you about panes, Git, transfers and servers through macOS while ibùdó isn't in front. When off, they wait in the bell."
     case .notificationSound:
       "Play a sound when a pane you can't see needs you or finishes, whether the bell or macOS tells you."
     case .dockBadge: "Show the bell's number on the Dock icon: what needs you or has finished."

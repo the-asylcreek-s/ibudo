@@ -196,11 +196,12 @@ extension IbudoRuntime {
   /// Starts pane alerts and the Dock badge for this app run. A click on a banner reveals its pane.
   func startPaneAlertNotifier() {
     let service = ImagePasteNotificationService.shared
+    let config: @MainActor () -> IbudoConfig.Notifications = { [weak self] in
+      self?.settingsConfiguration?.current.config.notifications
+        ?? IbudoConfig.defaults.notifications
+    }
     let notifier = PaneAlertNotifier(
-      config: { [weak self] in
-        self?.settingsConfiguration?.current.config.notifications
-          ?? IbudoConfig.defaults.notifications
-      },
+      config: config,
       isPaneOnScreen: { [weak self] in
         guard let self else { return false }
         return isInFront && isPaneDisplayed($0)
@@ -227,6 +228,7 @@ extension IbudoRuntime {
     }
     remoteServers.onGraphsChanged = { [weak notifier] in notifier?.withdrawUnreachable() }
     service.isInFront = { [weak self] in self?.isInFront == true }
+    service.isMacOSEnabled = { config().macosEnabled }
     remoteServers.notices = service
     remoteServers.showServerSettings = { [weak self] in self?.openSettings(showsServers: true) }
     fileSearchRuntimeStore.notices = service

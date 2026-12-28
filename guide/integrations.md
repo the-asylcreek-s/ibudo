@@ -60,7 +60,7 @@ Shell commands, build tools, and coding agents running inside your panes can sur
 
 ibùdó displays these in the **notifications bell** on the bottom bar, workspace and tab attention indicators, and the macOS Dock badge. When a pane you aren't currently viewing finishes or needs attention, the bell says so in words while ibùdó is in front, and you get a macOS notification when it isn't. Finished panes stay marked unread while the window is closed, and status syncs across every Mac viewing the same remote workspace.
 
-Configure macOS notifications, sounds, and the Dock badge in **Settings → Notifications**. The sound needs macOS notifications to be on.
+Configure macOS notifications, sounds, and the Dock badge in **Settings → Notifications**. With macOS notifications off, everything waits in the bell and there is no sound.
 
 ---
 

@@ -72,6 +72,28 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
     XCTAssertEqual(bell.items.map(\.noticeID), ["failed"])
   }
 
+  func testWithMacOSNotificationsOffNothingIsAskedOrPostedAndTheRowStays() async {
+    let bell = BellStore()
+    var alerts: [String] = []
+    let service = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .notDetermined },
+        requestAuthorization: {
+          XCTFail("Asked for permission with the setting off")
+          return true
+        },
+        add: { _ in XCTFail("Posted with the setting off") }),
+      bell: bell, presentAlert: { title, _ in alerts.append(title) })
+    service.isMacOSEnabled = { false }
+
+    await service.announce(BellNotice(id: "done", title: "Pushed main"), .done)
+    XCTAssertEqual(bell.items.map(\.noticeID), ["done"])
+    XCTAssertEqual(alerts, [])
+
+    await service.notifySessionLayoutUnsaved()
+    XCTAssertEqual(alerts, ["Workspace layout stopped updating"])
+  }
+
   func testAGitResultKeepsItsPaneUntilTheNextRunOfThatRepository() async {
     let bell = BellStore()
     let service = service(bell: bell) { _ in }
