@@ -130,16 +130,26 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	var paneContext map[string]any
 	var contextKey string
 	var program *hostapi.Program
-	switch args.Kind {
-	case "terminal":
-		cwd := args.CWD
-		if args.Program != "" {
-			found, folder, err := h.program(args.Program)
-			if err != nil {
+	var launch *sshLaunch
+	cwd := args.CWD
+	if args.Program != "" {
+		found, folder, err := h.program(args.Program)
+		if err != nil {
+			return nil, err
+		}
+		program, cwd = &found, folder
+		// Without a folder of its own it runs where the source pane is, on its host.
+		if folder == "" && panes[sourceIndex].Kind == "sshTerminal" {
+			if launch, err = sshLaunchFromPane(ctx, h, tx, panes[sourceIndex]); err != nil {
 				return nil, err
 			}
-			program, cwd = &found, folder
+			remote := *args
+			remote.Kind, remote.ssh = "sshTerminal", launch.spec
+			args = &remote
 		}
+	}
+	switch args.Kind {
+	case "terminal":
 		if cwd == "" {
 			var ok bool
 			if cwd, ok = terminalCWD(h, panes, panes[sourceIndex]); !ok {
@@ -211,6 +221,11 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 		return nil, err
 	}
 	effect.program = program
+	if launch != nil {
+		if err := launch.start(ctx, h, tx, effect, now); err != nil {
+			return nil, err
+		}
+	}
 	return effect, nil
 }
 

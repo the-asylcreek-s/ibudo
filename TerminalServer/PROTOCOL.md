@@ -1256,6 +1256,11 @@ for `workspace.delete`. Each refusal writes nothing.
 policy; a client never sends a command line. The terminal starts in the program's
 `folder`, where `~` is the server user's home, else where it would without a
 program. `openIn` is for clients: the server places the pane as the command says.
+A program without a `folder` whose `sourcePaneID` is an `sshTerminal` pane gets an
+`sshTerminal` pane on that host instead, started as `ssh.connect_profile` starts
+one: the pane's profile as saved now, in the folder its session last reported.
+It can also refuse with `ssh_unavailable`, `profile_not_found` or
+`invalid_profile`.
 Codes: `program_not_found`, and `program_folder_missing` when the folder is not
 there.
 
@@ -1270,6 +1275,12 @@ the server hangs up the shell and treats it as an exit with code 0 (see
 "Terminal exit policy"). Otherwise the shell stays. A prompt mark (`A` or `B`)
 with the pane's shell in the foreground after `C` also ends the run, and the
 shell stays: the `D` before it was missed.
+
+In a managed SSH terminal only a mark types the command (`B`, or 200 ms after
+`A`), never a timeout, and `input` sent before the connection is `connected` (it
+answers sign-in questions) keeps the program. The server cannot see the host's
+foreground, so any prompt mark after `C` ends the run. A host shell without marks
+gets no command.
 
 #### Terminal exit policy
 
