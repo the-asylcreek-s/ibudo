@@ -303,20 +303,24 @@ extension GitHubProductionWorkflowCoordinator {
         guard let cleanup = result.cleanup, !cleanup.remaining.isEmpty else { return }
         await showMergeCleanupIssues(
           Self.mergeCleanupResultReason(cleanup: cleanup, steps: result.cleanupSteps),
+          inBell: Self.mergeCleanupResultReason(
+            cleanup: cleanup, steps: result.cleanupSteps, unfinishedOnly: true),
           invocation: invocation)
       }
     }
   }
 
+  /// A bell row is three lines, so it gets a shorter text than the sheet.
   private func showMergeCleanupIssues(
-    _ details: String, invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+    _ details: String, inBell shortDetails: String? = nil,
+    invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
   ) async {
     guard !modalCoordinator.showMergeCleanupIssues(details) else { return }
     let repositoryID = invocation.authority.binding.localRepositoryID
     await GitRuntimeComposition.notices?.announce(
       BellNotice(
         id: "git-merge-cleanup-\(invocation.operationID)",
-        title: GitHubModalCoordinator.mergeCleanupIssuesTitle, detail: details,
+        title: GitHubModalCoordinator.mergeCleanupIssuesTitle, detail: shortDetails ?? details,
         place: (repositoryID.root as NSString).lastPathComponent),
       .failed)
   }
@@ -760,12 +764,13 @@ extension GitHubProductionWorkflowCoordinator {
 
   private static func mergeCleanupResultReason(
     cleanup: GitHubMergeCleanupProgress,
-    steps: [GitHubMergeCleanupStepResult]
+    steps: [GitHubMergeCleanupStepResult], unfinishedOnly: Bool = false
   ) -> String {
     let indexed = Dictionary(uniqueKeysWithValues: steps.map { ($0.step, $0) })
-    let details = cleanup.requested.map { step in
+    let details = cleanup.requested.compactMap { step -> String? in
       let result = indexed[step]
       let status = result?.status ?? (cleanup.completed.contains(step) ? .completed : .failed)
+      if unfinishedOnly, status == .completed { return nil }
       let label: String
       switch step {
       case .switchBranch: label = "Switch branch and fast-forward"
@@ -775,7 +780,7 @@ extension GitHubProductionWorkflowCoordinator {
       let reason = result?.message.map { " — \($0)" } ?? ""
       return "\(status.rawValue.capitalized): \(label)\(reason)"
     }
-    return (["Pull request merged."] + details).joined(separator: "\n")
+    return ((unfinishedOnly ? [] : ["Pull request merged."]) + details).joined(separator: "\n")
   }
 
   func mutationUnavailable(

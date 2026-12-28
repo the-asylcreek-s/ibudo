@@ -178,10 +178,11 @@ extension GitBranchMutationResult {
 }
 
 extension GitFocusedRepoRuntimeModel {
-  /// The open Git panel is showing this very failure.
+  /// The open Git panel is showing this very failure. A stash notification does not count: only an
+  /// expanded Stashes section draws it.
   func panelShowsFailure(_ actionID: ActionID, _ diagnosticCode: String) -> Bool {
     isPanelInFront()
-      && [lastInlineFailure, branchInlineNotification, stashInlineNotification].contains {
+      && [lastInlineFailure, branchInlineNotification].contains {
         $0?.actionID == actionID && $0?.diagnosticCode == diagnosticCode
       }
   }

@@ -30,7 +30,8 @@ extension RemoteServersRuntime {
       throw error
     }
     notice.title = "Turned off \(name)"
-    await notices.announce(notice, .done)
+    // Not awaited: a first-run permission prompt must not hold the switch.
+    Task { [notice] in await notices.announce(notice, .done) }
   }
 
   /// Ends the notice of each server turned on, once its status says how that went.

@@ -214,6 +214,35 @@ extension RemoteServersRuntimeTests {
     await runtime.finishWorkspaceSaving()
   }
 
+  func testTurningOffDoesNotWaitForTheNotificationPrompt() async throws {
+    let savedID = UUID()
+    let runtime = RemoteServersRuntime(client: .init(transport: ToggleStubTransport())) { _, _ in
+      throw ServerServiceError.unsupported
+    }
+    let (answers, answer) = AsyncStream.makeStream(of: Bool.self)
+    let bell = BellStore()
+    runtime.notices = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .notDetermined },
+        requestAuthorization: {
+          for await answer in answers { return answer }
+          return false
+        }, add: { _ in }),
+      bell: bell)
+    runtime.apply(
+      try offListing(savedID, owner: ServerIdentity(serverID: "book-installation", epoch: "book-1")),
+      identity: ServerIdentity(serverID: "local", epoch: "local-1"))
+
+    var hasReturned = false
+    let turnOff = Task {
+      try await runtime.setEnabled(false, id: savedID)
+      hasReturned = true
+    }
+    try await waitUntil { hasReturned && bell.words?.text == "Turned off Mini" }
+    answer.yield(false)
+    try await turnOff.value
+  }
+
   func testPaletteListsAndRunsTurnOffAndTurnOnActions() async throws {
     let toggleTransport = ToggleStubTransport()
     let rows = try twoWorkspaceRows()

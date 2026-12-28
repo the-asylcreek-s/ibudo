@@ -106,17 +106,15 @@ extension GitHubProductionWorkflowCoordinator {
     case .otherWorktree(let message):
       run?.dropped()
       let code = "github_checkout_other_worktree"
-      // A modal shows the reason itself; other sources have nowhere to show it.
-      if Self.currentModalSubmissionID == nil { GestureFailurePresenter.report(code, message) }
+      if !isShownInSheet { GestureFailurePresenter.report(code, message) }
       return mutationUnavailable(reason: message, code: code)
     default:
-      let reason = "The pull request was not checked out."
-      var detail = reason
-      if case .commandFailed(let gitReason) = result, !gitReason.isEmpty { detail = gitReason }
+      var reason = "The pull request was not checked out."
+      if case .commandFailed(let gitReason) = result, !gitReason.isEmpty { reason = gitReason }
       return mutationUnavailable(
         reason: reason, code: "github_checkout_not_applied",
         isAlreadyTold: run.map {
-          $0.report($0.failedTitle, detail: detail, shownElsewhere: isShownInSheet)
+          $0.report($0.failedTitle, detail: reason, shownElsewhere: isShownInSheet)
         } ?? false)
     }
   }

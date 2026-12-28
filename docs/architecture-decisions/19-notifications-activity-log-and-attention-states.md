@@ -151,7 +151,7 @@ Attention visuals:
 | Pane content | Flash is transient and only happens if pane is visible |
 | Pane tab | Small status icon/dot |
 | Workspace tab | Aggregate status dot, not count |
-| Dock badge | Count affected panes, not notification rows |
+| Dock badge | The bell's count: affected panes plus ibùdó's own unseen notices |
 | Notifications section header | Can show affected pane count |
 
 MacOS notifications and sound:
@@ -162,6 +162,8 @@ MacOS notifications and sound:
 - Ibudo is in front when it is the active app and its main window is neither closed nor minimized.
 - In front, the alert is words beside the bell plus the optional sound, and never a macOS notification. When Ibudo is not in front, it is a macOS notification with the optional sound. (Changed 28 Dec 2026, IBD-735. Before, a macOS notification could also appear while Ibudo was focused.)
 - Turning macOS notifications off also turns the sound off. The words beside the bell still show.
+- ibùdó's own notices (Git, uploads, downloads, servers, the search index, refused actions) follow the same rule. They live in memory, are not notification records and need no pane. (28 Dec 2026, IBD-735.)
+- Such a notice keeps a row in the bell until seen if it failed, saved a download, could not be confirmed, or ended while Ibudo was not in front. A success or a refusal the user sees happen is only words.
 - Each Mac applies this on its own, so a pane alert can show on both the owner and a viewer.
 - Remove a delivered notification once its pane no longer needs the user or is gone, for example because its server was turned off. Neither bringing Ibudo to the front nor a lost connection removes it; after a reconnect the server's first status decides.
 - Results of an action (paste, copy, download, Git, failed gesture) show only on the Mac that ran it.

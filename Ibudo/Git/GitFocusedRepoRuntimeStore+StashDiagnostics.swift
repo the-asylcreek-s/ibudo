@@ -184,7 +184,9 @@ extension GitFocusedRepoRuntimeStore {
         ? error.message
         : hasConflicts
           ? "Resolve the conflicts in the Diff tab."
-          : "Review the current repository state and try again."
+          : error.diagnosticCode == "git_stash_failed"
+            ? error.message
+            : "Review the current repository state and try again."
     )
   }
 
