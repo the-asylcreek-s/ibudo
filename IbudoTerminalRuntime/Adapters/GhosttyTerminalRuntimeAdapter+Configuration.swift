@@ -335,6 +335,7 @@ public struct TerminalOwnerLaunchPolicy: Codable, Sendable {
   /// False stops the server finding that unconfigured tool in a pane's foreground job.
   public let nvimDiscovery: Bool
   public let tmuxDiscovery: Bool
+  public let programs: [TerminalProgram]
   public let scrollbackLimit: UInt
   public let scrollbackLimitLines: UInt?
 }
@@ -347,6 +348,7 @@ extension GhosttyTerminalRuntimeAdapter {
     newTabPosition: NewItemPosition = .end,
     nvimDiscovery: Bool = true,
     tmuxDiscovery: Bool = true,
+    programs: [TerminalProgram] = [],
     controlSocketPath: String? = nil
   ) -> TerminalOwnerLaunchPolicy? {
     let snapshot = resolvedSnapshot(for: configSource(for: configuration))
@@ -366,6 +368,7 @@ extension GhosttyTerminalRuntimeAdapter {
       newTabPosition: newTabPosition,
       nvimDiscovery: nvimDiscovery,
       tmuxDiscovery: tmuxDiscovery,
+      programs: programs,
       scrollbackLimit: resolved.scrollbackLimit,
       scrollbackLimitLines: resolved.scrollbackLimitLines)
   }

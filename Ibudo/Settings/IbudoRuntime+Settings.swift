@@ -20,4 +20,10 @@ extension IbudoRuntime {
     }
     settingsWindowController?.present(addServer: addServer, showsServers: showsServers)
   }
+
+  func openProgramSettings(_ program: String?) {
+    openSettings()
+    guard let settingsConfiguration else { return }
+    settingsWindowController?.model.revealProgram(program, configuration: settingsConfiguration)
+  }
 }

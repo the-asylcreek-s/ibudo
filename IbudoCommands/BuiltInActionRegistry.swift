@@ -46,7 +46,8 @@ extension ActionRegistry {
     gitHubActions: GitHubActionHandlers = .unavailable,
     diffPaneActions: DiffPaneActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
-    snippetActions: SnippetActionHandlers = .unavailable
+    snippetActions: SnippetActionHandlers = .unavailable,
+    programs: @escaping @MainActor @Sendable () -> [TerminalProgram] = { [] }
   ) throws -> ActionRegistry {
     try ActionRegistry(
       descriptors: BuiltInActions.descriptors(
@@ -69,7 +70,8 @@ extension ActionRegistry {
         gitHubActions: gitHubActions,
         diffPaneActions: diffPaneActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
-        snippetActions: snippetActions
+        snippetActions: snippetActions,
+        programs: programs
       ) + remoteToolDescriptors)
   }
 

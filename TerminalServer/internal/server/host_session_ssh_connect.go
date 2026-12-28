@@ -67,7 +67,32 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 	if h.owner == nil {
 		return nil, sessionRefusal("ssh_unavailable")
 	}
-	stored, err := sshprofile.Read(ctx, tx, args.ProfileID)
+	launch, err := newSSHLaunch(ctx, h, tx, args.ProfileID, args.ExpectedRevision, args.CWD)
+	if err != nil {
+		return nil, err
+	}
+	create.ssh = launch.spec
+	effect, err := createPane(ctx, h, tx, create, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := launch.start(ctx, h, tx, effect, now); err != nil {
+		return nil, err
+	}
+	return effect, nil
+}
+
+// sshLaunch is a new SSH pane for a saved profile and the connection it starts.
+type sshLaunch struct {
+	profile  sshprofile.Profile
+	resource sshConnectionResource
+	spec     *sshPaneSpec
+	folder   string
+}
+
+// newSSHLaunch takes the profile as saved now. An expectedRevision of 0 accepts any.
+func newSSHLaunch(ctx context.Context, h *hostServices, tx *sql.Tx, profileID string, expectedRevision uint64, folder string) (*sshLaunch, error) {
+	stored, err := sshprofile.Read(ctx, tx, profileID)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +103,7 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 		return nil, sessionRefusal("invalid_profile")
 	}
 	profile := stored.Valid.Value
-	if args.ExpectedRevision != 0 && profile.Revision != args.ExpectedRevision {
+	if expectedRevision != 0 && profile.Revision != expectedRevision {
 		return nil, sessionRefusal("stale_revision")
 	}
 	connectionID, err := hostapi.NewUUID()
@@ -96,7 +121,7 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 	if label == "" {
 		label = "SSH"
 	}
-	create.ssh = &sshPaneSpec{title: "ssh " + label, context: map[string]any{
+	spec := &sshPaneSpec{title: "ssh " + label, context: map[string]any{
 		"launchIdentity": sshLaunchIdentity{Kind: "profile", ProfileID: profile.ID, ProfileRevision: profile.Revision, Snapshot: sshLaunchSnapshot{
 			DisplayName: profile.DisplayName, Address: profile.Address, Username: profile.Username, Port: profile.Port,
 			AuthenticationMode: profile.AuthenticationMode, IdentityFiles: profile.IdentityFiles, Options: profile.Options,
@@ -107,12 +132,32 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 		"startupIntent":        "ssh_session",
 		"titleMetadata":        map[string]string{},
 	}}
-	effect, err := createPane(ctx, h, tx, create, now)
-	if err != nil {
-		return nil, err
+	return &sshLaunch{profile: profile, resource: resource, spec: spec, folder: folder}, nil
+}
+
+// sshLaunchFromPane is another session on an SSH pane's host, in the folder its
+// session is in. Requires owner.mu.
+func sshLaunchFromPane(ctx context.Context, h *hostServices, tx *sql.Tx, source sessionPaneTab) (*sshLaunch, error) {
+	if h.owner == nil {
+		return nil, sessionRefusal("ssh_unavailable")
 	}
-	if err := recordSSHLaunchAttempt(ctx, tx, profile.ID, now); err != nil {
-		return nil, err
+	var identity struct {
+		ProfileID string `json:"profileID"`
+	}
+	// A row without a readable identity names no profile, which the read refuses.
+	_ = json.Unmarshal(sshPaneLaunchIdentity(source.Payload), &identity)
+	folder := ""
+	if c := h.owner.sshConnectionForPaneLocked(source.ID); c != nil {
+		folder = c.snapshot.Folder
+	}
+	return newSSHLaunch(ctx, h, tx, identity.ProfileID, 0, folder)
+}
+
+// start records the launch attempt and starts the connection once the write that
+// created effect's pane is committed.
+func (l *sshLaunch) start(ctx context.Context, h *hostServices, tx *sql.Tx, effect *sessionEffect, now time.Time) error {
+	if err := recordSSHLaunchAttempt(ctx, tx, l.profile.ID, now); err != nil {
+		return err
 	}
 	paneID := effect.created["paneID"]
 	effect.afterCommit = func() {
@@ -121,9 +166,9 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 		defer h.owner.mu.Unlock()
 		// The reply stays a success even if no connection starts: a retry from the
 		// app would create a second pane.
-		h.startSSHConnectionLocked(profile, paneID, resource, args.CWD, nil)
+		h.startSSHConnectionLocked(l.profile, paneID, l.resource, l.folder, nil)
 	}
-	return effect, nil
+	return nil
 }
 
 // startSSHConnectionLocked registers the connection a committed row names. The

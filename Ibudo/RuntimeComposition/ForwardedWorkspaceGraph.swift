@@ -93,6 +93,13 @@ final class ForwardedWorkspaceGraph {
   private let browserWebViewFactory: any BrowserWebViewFactory
   /// The owner's `terminal.when_last_pane_exits`, kept current by `observeOwnerTerminalPolicy`.
   var ownerLastPaneExit: TerminalLastPaneExitPolicy
+  /// The owner's programs, kept current the same way.
+  var ownerPrograms: [TerminalProgram] {
+    didSet {
+      guard ownerPrograms != oldValue, isDisplayed else { return }
+      commandPaletteController?.refreshResultsIfOpen(whenShowing: [.program])
+    }
+  }
   var terminalPolicyObservation: Task<Void, Never>?
   private let launchBrowserSettings: IbudoConfig.Browser
   private let configurationProvider: (() -> ConfigurationBootstrapResult?)?
@@ -286,6 +293,7 @@ final class ForwardedWorkspaceGraph {
     launchBrowserSettings = (configuration?.config ?? .defaults).browser
     launchFilesSettings = (configuration?.config ?? .defaults).files
     ownerLastPaneExit = handshake.info.whenLastPaneExits ?? .default
+    ownerPrograms = handshake.info.programs ?? []
     self.configurationProvider = configurationProvider
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
     terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
