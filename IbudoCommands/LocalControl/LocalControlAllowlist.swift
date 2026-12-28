@@ -41,6 +41,7 @@ public enum LocalControlActionAllowlistRejection: Equatable, Sendable {
 public enum LocalControlActionAllowlist {
   public static let allowedActionIDs: [ActionID] = [
     "pane.focus",
+    "pane.reveal",
     "pane.split_right",
     "pane.split_down",
     "pane.rename",

@@ -167,6 +167,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   public let shortcut: ShortcutDisplay?
   /// Set by command sources; the row view uses it for the icon and hides the subtitle.
   public let actionCategory: ActionCategory?
+  /// Set by pane rows; the row view uses it for the icon.
+  public let paneKind: PaneKind?
   public let primaryAction: RootSearchAction
   public let secondaryActions: [RootSearchAction]
   public let score: Int
@@ -197,7 +199,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     subtitleRanges: [RootSearchMatchRange] = [],
     searchableText: String? = nil,
     usageID: ActionID? = nil,
-    actionCategory: ActionCategory? = nil
+    actionCategory: ActionCategory? = nil,
+    paneKind: PaneKind? = nil
   ) {
     let searchableTitle = title.lowercased()
     // Command rows hide their subtitle, the action category; it only groups them, below titles.
@@ -205,9 +208,11 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     let searchableActionID = actionID?.rawValue.lowercased() ?? ""
     let lowercasedSubtitle = subtitle?.lowercased()
     // The action ID is left out: it is hidden, and only an exact or prefix ID match counts.
+    // A pane's subtitle also shows "Current pane" and numbered tab names, so its source says what
+    // to search instead.
     let searchableHaystack = [
       searchableTitle,
-      hiddenCategory == nil ? lowercasedSubtitle : nil,
+      hiddenCategory == nil && kind != .pane ? lowercasedSubtitle : nil,
       searchableText?.lowercased(),
     ]
     .compactMap { $0 }
@@ -235,7 +240,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
         ? [] : Self.searchableGroups(labels: [typeLabel, category, hiddenCategory].compactMap { $0 }),
       searchableSubtitle: kind == .file ? lowercasedSubtitle : nil,
       usageID: usageID ?? actionID ?? Self.itemUsageID(id),
-      actionCategory: actionCategory
+      actionCategory: actionCategory,
+      paneKind: paneKind
     )
   }
 
@@ -274,7 +280,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     searchableGroups: [String],
     searchableSubtitle: String?,
     usageID: ActionID,
-    actionCategory: ActionCategory?
+    actionCategory: ActionCategory?,
+    paneKind: PaneKind?
   ) {
     self.id = id
     self.usageID = usageID
@@ -287,6 +294,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     self.context = context
     self.shortcut = shortcut
     self.actionCategory = actionCategory
+    self.paneKind = paneKind
     self.primaryAction = primaryAction
     self.secondaryActions = secondaryActions
     self.score = score
@@ -338,7 +346,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   /// Local rows (nil owner) keep their IDs, so history recorded before servers were told apart still counts.
   /// Scoping again is a no-op, so rows that were already scoped pass through unchanged.
   public static func scopedUsageID(_ id: ActionID, toOwner owner: String?) -> ActionID {
-    guard let owner, id.rawValue.hasPrefix(itemUsagePrefix), !isOwnerScopedUsageID(id) else { return id }
+    guard let owner, isItemUsageID(id), !isOwnerScopedUsageID(id) else { return id }
     return ActionID(ownerUsagePrefix(owner) + id.rawValue.dropFirst(itemUsagePrefix.count))
   }
 
@@ -349,7 +357,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     return ActionID(itemUsagePrefix + id.rawValue.dropFirst(prefix.count))
   }
 
-  /// Whether the ID already names its server, which is what lets a forwarded workspace record it.
+  public static func isItemUsageID(_ id: ActionID) -> Bool { id.rawValue.hasPrefix(itemUsagePrefix) }
+
   public static func isOwnerScopedUsageID(_ id: ActionID) -> Bool {
     id.rawValue.hasPrefix(itemUsageID("owner").rawValue)
   }
@@ -392,7 +401,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       searchableGroups: searchableGroups,
       searchableSubtitle: searchableSubtitle,
       usageID: usageID,
-      actionCategory: actionCategory
+      actionCategory: actionCategory,
+      paneKind: paneKind
     )
   }
 }

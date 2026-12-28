@@ -116,6 +116,8 @@ public final class CommandPaletteController {
   /// Tells the user why an action was refused, once the palette is open again with its search.
   @ObservationIgnored public var presentRefusal:
     @MainActor (_ message: String, _ diagnosticCode: String) -> Void = { _, _ in }
+  /// Called before the palette shows, also when a refused action opens it again.
+  @ObservationIgnored public var willTakeKeyboard: @MainActor () -> Void = {}
   /// Called once the palette has opened, with the opening context already captured.
   @ObservationIgnored public var didOpen: @MainActor () -> Void = {}
   @ObservationIgnored private let dispatch:
@@ -305,6 +307,7 @@ public final class CommandPaletteController {
     paletteSessionGeneration += 1
     searchState.openedWorkspaceIdentity = searchState.workspaceIdentity()
     openedContext = context
+    willTakeKeyboard()
     didOpen()
     openedFocusRestorationHandle = focusCoordinator?.beginRestorableFocusClaim(
       owner: .commandPalette,
@@ -570,7 +573,7 @@ public final class CommandPaletteController {
             dispatchSessionIsCurrent(
               dispatchSessionGeneration,
               canceling: preservedFocusRestorationHandle)
-          else { return reportFailure(result, of: request) }
+          else { return settleStaleResult(result, of: request, sourceRow: sourceRow) }
           handleDispatchResult(
             result,
             request: request,
@@ -643,7 +646,8 @@ public final class CommandPaletteController {
     preservedResults: RootSearchResult,
     sourceRow: RootSearchRow?
   ) {
-    guard searchState.workspaceIsCurrent else { return }
+    guard dispatchSessionIsCurrent(paletteSessionGeneration, canceling: focusRestorationHandle)
+    else { return settleStaleResult(result, of: request, sourceRow: sourceRow) }
     switch result {
     case .succeeded(let receipt):
       presentSuccessfulResult(result)
@@ -769,8 +773,9 @@ public final class CommandPaletteController {
     )
   }
 
-  private func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {
-    guard !SSHSecretInsertionActionID.contains(actionID) else { return }
+  func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {
+    // Pane IDs die with their pane, and a Recent section would reorder the panes.
+    guard !SSHSecretInsertionActionID.contains(actionID), sourceRow?.kind != .pane else { return }
     // Dynamic results share dispatch commands, but their usage belongs to the selected item.
     if let sourceRow, sourceRow.usageID != sourceRow.actionID {
       recordUsage(sourceRow.usageID)
@@ -920,6 +925,7 @@ public final class CommandPaletteController {
   ) {
     openedContext = context
     openedFocusRestorationHandle = focusRestorationHandle
+    willTakeKeyboard()
     isOpen = true
     // Re-entering the scope runs its load again, which the restored rows may depend on.
     stepState = preservedStepState

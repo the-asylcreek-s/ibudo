@@ -317,9 +317,9 @@ extension CommandRoutingLaunchBootstrap {
           let context = rootSearchContext(snapshot)
           return RootSearchEngine().search(
             query,
-            rows: workspaceSwitcherRows() + remoteServerRows()
+            rows: workspaceSwitcherRows() + paneRows() + remoteServerRows()
               + actionSource.rows(context: context),
-            usage: inputs.usageScoreCache.scores, context: context, limit: 50
+            usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in
@@ -432,8 +432,8 @@ extension CommandRoutingLaunchBootstrap {
           }
         },
         recordUsage: { actionID in
-          // Owner-scoped item usage is kept per server; anything else is only this Mac's own.
-          if !inputs.registry.contains(id: actionID), !RootSearchRow.isOwnerScopedUsageID(actionID) {
+          // Over another Mac, item IDs already name their server. Other unknown IDs are only this Mac's own.
+          if !inputs.registry.contains(id: actionID), !RootSearchRow.isItemUsageID(actionID) {
             guard let runtime = inputs.runtimeReference.runtime,
               inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
             else { return }
@@ -446,6 +446,9 @@ extension CommandRoutingLaunchBootstrap {
       controller.scopeChanged = { scopeChanged($0) }
       controller.prepareDispatchRequest = captureForwardedPaneTarget
       controller.presentRefusal = GestureFailurePresenter.reportPaletteRefusal
+      controller.willTakeKeyboard = {
+        if case .forwarded(let graph) = dispatchTarget() { graph.yieldKeyboardToPalette() }
+      }
       let openedForwardedPane = openedForwardedPane
       controller.didOpen = {
         guard case .forwarded(let graph) = dispatchTarget() else {

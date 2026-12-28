@@ -13,6 +13,157 @@ extension ForwardedFilesOwnershipTests {
     ])
   }
 
+  /// Dispatches as the palette does: aimed at the server on screen.
+  private func goToPane(
+    _ paneID: PaneContentID, server: String, in viewer: IbudoRuntime
+  ) -> ActionDispatchResult {
+    RemoteServersRuntime.$actionTarget.withValue(viewer.remoteServers.workspaceActionTarget) {
+      viewer.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.reveal",
+          payload: ["pane_id": .string(paneID.rawValue), "server": .string(server)]),
+        context: viewer.currentActionContextSnapshot(focusedWindowID: "main-window"))
+    }
+  }
+
+  private func assertThisMacShows(
+    _ paneID: PaneContentID, in workspaceID: WorkspaceID, _ viewer: IbudoRuntime,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    XCTAssertNil(viewer.remoteServers.activeServerID, file: file, line: line)
+    XCTAssertEqual(viewer.workspaceStore.selectedWorkspaceID, workspaceID, file: file, line: line)
+    XCTAssertTrue(viewer.isPaneDisplayed(paneID), file: file, line: line)
+    XCTAssertEqual(
+      viewer.currentActionContext().keyboardOwnerPane?.id, paneID, file: file, line: line)
+    XCTAssertEqual(viewer.terminalRuntimeRegistry.focusedPaneID, paneID, file: file, line: line)
+  }
+
+  private func assertOwnerShows(
+    _ paneID: PaneContentID, _ viewer: IbudoRuntime, _ graph: ForwardedWorkspaceGraph,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    XCTAssertTrue(viewer.remoteServers.activeGraph === graph, file: file, line: line)
+    XCTAssertTrue(viewer.isPaneDisplayed(paneID), file: file, line: line)
+    XCTAssertTrue(graph.paneHasKeyboardFocus(paneID, in: "files-tab"), file: file, line: line)
+  }
+
+  func testGoToPaneShowsAPaneInAnotherWorkspaceOnThisMac() async throws {
+    let (viewer, _) = try await makeRuntime(owner: try twoPaneOwner())
+    viewer.remoteServers.activateLocal()
+    let workspaceID = viewer.workspaceStore.selectedWorkspaceID
+    let pane = try XCTUnwrap(
+      viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    _ = viewer.workspaceStore.createWorkspace(name: "Feature")
+
+    XCTAssertEqual(
+      goToPane(pane, server: "local", in: viewer),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.reveal")))
+
+    assertThisMacShows(pane, in: workspaceID, viewer)
+  }
+
+  func testGoToPaneCrossesToTheOtherMacAndBack() async throws {
+    let (viewer, graph) = try await makeRuntime(owner: try twoPaneOwner())
+    viewer.remoteServers.activateLocal()
+    let workspaceID = viewer.workspaceStore.selectedWorkspaceID
+    let pane = try XCTUnwrap(
+      viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+
+    XCTAssertEqual(
+      goToPane("other-terminal", server: graph.serverID, in: viewer),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.reveal")))
+    assertOwnerShows("other-terminal", viewer, graph)
+
+    XCTAssertEqual(
+      goToPane(pane, server: "local", in: viewer),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.reveal")))
+    assertThisMacShows(pane, in: workspaceID, viewer)
+  }
+
+  func testGoToPaneOpensTheNamedServersPaneWhenBothHoldTheID() async throws {
+    let (viewer, graph) = try await makeRuntime(owner: try twoPaneOwner())
+    viewer.remoteServers.activateLocal()
+    let defaultID = viewer.workspaceStore.selectedWorkspaceID
+    guard
+      case .created(let twinID) = viewer.workspaceStore.createWorkspace(paneID: "files-terminal"),
+      case .selected = viewer.selectWorkspace(defaultID)
+    else { return XCTFail("Expected a second local workspace") }
+
+    _ = goToPane("files-terminal", server: graph.serverID, in: viewer)
+    assertOwnerShows("files-terminal", viewer, graph)
+    XCTAssertEqual(viewer.workspaceStore.selectedWorkspaceID, defaultID)
+
+    _ = goToPane("files-terminal", server: "local", in: viewer)
+    assertThisMacShows("files-terminal", in: twinID, viewer)
+  }
+
+  func testGoToPaneRefusalsLeaveTheScreenAlone() async throws {
+    let (viewer, graph) = try await makeRuntime(owner: try twoPaneOwner())
+    _ = viewer.workspaceStore.createWorkspace(name: "Feature")
+    let localWorkspaceID = viewer.workspaceStore.selectedWorkspaceID
+    let localTabID = viewer.workspaceTabStore.selectedTabID
+    let remoteWorkspaceID = graph.workspaceStore.selectedWorkspaceID
+    let refusals: [(PaneContentID, String, String?)] = [
+      ("closed-pane", "local", "pane_reveal_target_missing"),
+      ("closed-pane", graph.serverID, "pane_reveal_target_missing"),
+      ("other-terminal", "local", "pane_reveal_target_missing"),
+      ("other-terminal", "nowhere", "unknown_server"),
+    ]
+
+    for showsOwner in [true, false] {
+      if !showsOwner { viewer.remoteServers.activateLocal() }
+      let shown = viewer.remoteServers.activeServerID
+      for (paneID, server, code) in refusals {
+        guard case .unavailable(let refusal) = goToPane(paneID, server: server, in: viewer) else {
+          return XCTFail("Expected \(paneID) on \(server) to be refused")
+        }
+        XCTAssertEqual(refusal.diagnosticCode, code)
+        XCTAssertEqual(viewer.remoteServers.activeServerID, shown)
+        XCTAssertEqual(viewer.workspaceStore.selectedWorkspaceID, localWorkspaceID)
+        XCTAssertEqual(viewer.workspaceTabStore.selectedTabID, localTabID)
+        XCTAssertEqual(graph.workspaceStore.selectedWorkspaceID, remoteWorkspaceID)
+        XCTAssertEqual(
+          graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID,
+          "files-terminal")
+      }
+    }
+  }
+
+  func testGoToPaneLeavesAShownServerThatLostItsConnection() async throws {
+    let owner = try twoPaneOwner()
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    let workspaceID = viewer.workspaceStore.selectedWorkspaceID
+    let pane = try XCTUnwrap(
+      viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    viewer.remoteServers.apply(
+      try JSONDecoder().decode(
+        RemoteServersSnapshot.self,
+        from: JSONSerialization.data(withJSONObject: [
+          "local": ["hostname": "viewer", "protocolVersion": 3],
+          "servers": [
+            [
+              "id": UUID().uuidString, "profileID": UUID().uuidString, "displayName": "Owner",
+              "installationID": owner.identity.serverID, "status": "offline",
+            ]
+          ],
+        ])),
+      identity: .init(serverID: "viewer", epoch: "viewer-run"))
+    XCTAssertEqual(viewer.remoteServers.activeServerID, graph.serverID)
+    XCTAssertNil(viewer.remoteServers.activeGraph)
+
+    guard
+      case .unavailable(let refusal) = goToPane(
+        "other-terminal", server: graph.serverID, in: viewer)
+    else { return XCTFail("Expected the offline server to be refused") }
+    XCTAssertEqual(refusal.diagnosticCode, ForwardedWorkspaceGraph.offlineAction.diagnosticCode)
+    XCTAssertEqual(viewer.remoteServers.activeServerID, graph.serverID)
+
+    XCTAssertEqual(
+      goToPane(pane, server: "local", in: viewer),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.reveal")))
+    assertThisMacShows(pane, in: workspaceID, viewer)
+  }
+
   func testLocatorNamesLocalAndForwardedPanesAndDropsClosedOnes() async throws {
     let (viewer, graph) = try await makeRuntime(owner: try twoPaneOwner())
     let localPane = try XCTUnwrap(
