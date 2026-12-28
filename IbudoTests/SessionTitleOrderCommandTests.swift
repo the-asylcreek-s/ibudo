@@ -229,6 +229,26 @@ final class SessionTitleOrderCommandTests: XCTestCase {
     try await harness.stop()
   }
 
+  func testMovingATabRightPutsItAfterItsNeighborNotAtTheEnd() async throws {
+    let (harness, channel) = try await start()
+    guard case .created(let third) = harness.store.selectedTabStore.createTab() else {
+      return XCTFail("Expected a third tab")
+    }
+    _ = harness.viewer.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace_tab.move_right", payload: ["workspace_tab_id": .string("tab-a")]),
+      context: harness.viewer.currentActionContext())
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(
+      channel.sent,
+      [
+        .init(
+          operation: "tab.reorder",
+          arguments: ["workspaceTabID": "tab-a", "beforeWorkspaceTabID": third.rawValue])
+      ])
+    try await harness.stop()
+  }
+
   func testRefusedAndUnchangedRequestsSendNothing() async throws {
     let (harness, channel) = try await start()
     let dispatcher = harness.viewer.actionDispatcher
