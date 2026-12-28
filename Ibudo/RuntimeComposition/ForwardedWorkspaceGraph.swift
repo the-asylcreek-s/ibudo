@@ -32,12 +32,18 @@ final class ForwardedWorkspaceGraph {
   private(set) var git: ForwardedGitRuntime?
 
   let id = UUID()
+  /// Moves on when the server is lost. `id` outlives a reconnect, so work that must not cross one
+  /// compares this instead.
+  private(set) lazy var connectionID = id
+  var openConfirmations: Set<String> = []
+  /// Prompts asked before the server was lost; confirming one later does nothing.
+  var expiredConfirmations: Set<String> = []
   let serverID: String
   /// The server's name as the Servers list showed it when this graph connected.
   nonisolated let serverName: String
   let handshake: ServerHandshake
   let fileTreePanelMemory: FileTreePanelMemory
-  // These live here because `git` ends with each disconnect.
+  // A graph that replaces this one takes these over.
   let imagePreviews: GitImagePreviewCache
   let gitPanelMemory: GitPanelMemory
   let serverConnection: ServerConnection?
@@ -164,8 +170,12 @@ final class ForwardedWorkspaceGraph {
     canRecordRuntimeFailure: { [weak self] in self?.servicesAvailable == true })
 
   var servicesAvailable: Bool {
-    !retired && !suspended && sessionPersistenceCoordinator.acceptsStructuralActions
+    // Read first: it is the observable part, so a view shown offline redraws on the return.
+    sessionPersistenceCoordinator.acceptsStructuralActions && !retired && !suspended
   }
+
+  /// For display only: what this server can do, whether or not it is reachable now.
+  func offers(_ methods: Set<String>) -> Bool { methods.isSubset(of: handshake.info.methods) }
 
   lazy var projection = WorkspaceTabActionContextProjection(
     selectedTabStore: { [workspaceStore] in workspaceStore.selectedTabStore },
@@ -324,7 +334,8 @@ final class ForwardedWorkspaceGraph {
         if let report = Self.pasteFailureForTesting { return report(message) }
         guard !LocalTerminalServer.isRunningUnderXCTest else { return }
         Task { await ImagePasteNotificationService.shared.notifyPasteFailure(message: message) }
-      })
+      },
+      connection: { [weak self] in self?.connectionID })
 
     bindTerminalLinkOpening()
     TerminalRuntimeBootstrap.bindProcessExit(registry: terminalRuntimeRegistry, bootstrap: terminalBootstrap)
@@ -418,8 +429,9 @@ final class ForwardedWorkspaceGraph {
 
   func composerProjection(for tabID: WorkspaceTabID) -> WorkspaceTabComposerProjection? {
     guard isDisplayed, workspaceStore.selectedTabStore.selectedTabID == tabID,
-      let projection = self.projection.composerProjection(for: tabID)
+      var projection = self.projection.composerProjection(for: tabID)
     else { return nil }
+    projection.serverOffline = !servicesAvailable
     return composerCommentObserver?.updatingCommentReadiness(projection) ?? projection
   }
 
@@ -441,13 +453,7 @@ final class ForwardedWorkspaceGraph {
       if isDisplayed {
         guard !oldValue else { return }
         focusSelectedPane(realizeFocus: false)
-        if let git {
-          git.resume()
-        } else if servicesAvailable && Self.supportsGit(handshake) {
-          git = ForwardedGitRuntime(graph: self, trace: trace)
-          git?.scheduleReconcile()
-        }
-        files.resume()
+        resumeGitAndFiles()
       } else {
         files.pause()
         git?.pause()
@@ -461,6 +467,16 @@ final class ForwardedWorkspaceGraph {
     }
   }
 
+  private func resumeGitAndFiles() {
+    if let git {
+      git.resume()
+    } else if servicesAvailable && Self.supportsGit(handshake) {
+      git = ForwardedGitRuntime(graph: self, trace: trace)
+      git?.scheduleReconcile()
+    }
+    files.resume()
+  }
+
   private static func supportsGit(_ handshake: ServerHandshake) -> Bool {
     ForwardedGitRuntime.requiredMethods.isSubset(of: handshake.info.methods)
   }
@@ -472,7 +488,8 @@ final class ForwardedWorkspaceGraph {
   }
 
   func claimComposerFocus(in tabID: WorkspaceTabID) {
-    guard observesComposerTab(tabID),
+    // Typing in the composer stays on this Mac, so it needs no server.
+    guard isDisplayed, workspaceStore.selectedTabStore.selectedTabID == tabID,
       let paneID = workspaceStore.selectedTabStore.selectedTab?
         .focusState.selectedPaneContentID
     else { return }
@@ -565,22 +582,24 @@ final class ForwardedWorkspaceGraph {
     }
     let renderDiff: (PaneContentRenderRequest) -> AnyView = { [weak self] request in
       guard let self else { return AnyView(EmptyView()) }
-      return AnyView(ForwardedPane(
-        writer: sessionWriter,
-        content: { [weak self] in
-          self?.git?.renderDiff(request)
-            ?? AnyView(
-              Text(Self.gitUnavailable.reason)
-                .font(IbudoTheme.swiftUIFont(size: 12))
-                .frame(maxWidth: .infinity, maxHeight: .infinity))
-        },
-        reconnect: onReconnect))
+      return forwardedPane { [weak self] in
+        self?.git?.renderDiff(request)
+          ?? AnyView(
+            Text(Self.gitUnavailable.reason)
+              .font(IbudoTheme.swiftUIFont(size: 12))
+              .frame(maxWidth: .infinity, maxHeight: .infinity))
+      }
     }
-    let renderBrowser = CommandRoutingLaunchBootstrap.forwardedBrowserMethods.isSubset(
-      of: handshake.info.methods) ? browserRenderer() : placeholder
+    let browser =
+      offers(CommandRoutingLaunchBootstrap.forwardedBrowserMethods) ? browserRenderer() : placeholder
+    let renderBrowser: (PaneContentRenderRequest) -> AnyView = { [weak self] request in
+      self?.forwardedPane { browser(request) } ?? AnyView(EmptyView())
+    }
     var renderer = terminalBootstrap.paneContentRenderer(
       renderFilePreview: { [weak self] request in
-        self?.files.renderPreview(request) ?? placeholder(request)
+        self?.forwardedPane { [weak self] in
+          self?.files.renderPreview(request) ?? placeholder(request)
+        } ?? AnyView(EmptyView())
       },
       renderBrowser: renderBrowser, renderDiff: renderDiff,
       onObservedFocus: { [weak self] paneID in
@@ -596,9 +615,8 @@ final class ForwardedWorkspaceGraph {
       guard request.kind.isTerminalLike,
         request.kind != .sshTerminal || terminalBootstrap.managedSSHRuntime != nil
       else { return placeholder(request) }
-      return AnyView(
-        ForwardedPane(
-          writer: sessionWriter, content: { renderTerminal(request) }, reconnect: onReconnect))
+      // A terminal gets its strip from its adapter, which also sees a lost stream of its own.
+      return forwardedPane(hasStrip: false) { renderTerminal(request) }
     }
 
     let tabID = tab.id
@@ -655,15 +673,34 @@ final class ForwardedWorkspaceGraph {
     guard !suspended else { return }
     sessionWriter.viewState?.flush()
     suspended = true
+    connectionID = UUID()
+    expiredConfirmations.formUnion(openConfirmations)
+    openConfirmations = []
     observeComposerSelection()
     terminalMetadata.stopObservingNotifications()
     terminalMetadata.releasePaneStatus()
     tools.reconcile()
-    invalidateGit()
+    git?.disconnect()
     refreshManagedSSHViewers()
     panels.setActive(false)
-    files.invalidate()
+    files.pause()
     sessionWriter.suspendForwardedObservation()
+  }
+
+  /// Takes up a suspended graph again, once its endpoint reaches the same server run.
+  func resume(_ layout: ServerSessionService.ReadResult) throws {
+    guard suspended, !retired else { return }
+    try sessionWriter.resumeForwardedObservation(
+      layout, coordinator: sessionPersistenceCoordinator, install: installRows)
+    suspended = false
+    refreshProjection()
+    observeTerminalNotifications(replacing: nil)
+    panels.setActive(isDisplayed)
+    tools.reconcile()
+    refreshManagedSSHViewers()
+    terminalRuntimeRegistry.reconnectForwardedTerminals()
+    guard isDisplayed else { return }
+    resumeGitAndFiles()
   }
 
   func finishSavingForAppTermination() async {
@@ -675,6 +712,7 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
+    sessionWriter.hidesContent = true
     terminalPolicyObservation?.cancel()
     terminalPolicyObservation = nil
     sessionWriter.viewState?.retire()
@@ -732,16 +770,29 @@ final class ForwardedWorkspaceGraph {
   /// A viewer with a paste still running stays until it ends, while the server is reachable. The
   /// owner's connections stay observed that long, so a dropped one still ends the paste.
   func releaseHiddenSSHViewers() {
+    // A shown graph keeps its viewers, and so their screens, through a drop.
+    let keepsViewers = isDisplayed && suspended && !retired && !sessionWriter.hidesContent
     var pasting = false
     for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
     where pane.kind == .sshTerminal && terminalRuntimeRegistry.hasLiveEntry(pane.id) {
-      if servicesAvailable && terminalRuntimeRegistry.isImagePasteLoading(for: pane.id) {
+      if keepsViewers {
+        // The paste must not arrive after the reconnect.
+        terminalRuntimeRegistry.cancelImagePaste(for: pane.id)
+      } else if servicesAvailable && terminalRuntimeRegistry.isImagePasteLoading(for: pane.id) {
         pasting = true
       } else {
         terminalRuntimeRegistry.destroy(pane.id)
       }
     }
     if !pasting { terminalBootstrap.managedSSHRuntime?.cancelPreparations() }
+  }
+
+  private func forwardedPane(
+    hasStrip: Bool = true, content: @escaping () -> AnyView
+  ) -> AnyView {
+    AnyView(
+      ForwardedPane(
+        writer: sessionWriter, hasStrip: hasStrip, content: content, reconnect: onReconnect))
   }
 
   private func browserRenderer() -> (PaneContentRenderRequest) -> AnyView {
@@ -763,12 +814,20 @@ final class ForwardedWorkspaceGraph {
 
 private struct ForwardedPane: View {
   let writer: ServerSessionPersistence
+  let hasStrip: Bool
   let content: () -> AnyView
   let reconnect: () -> Void
 
   var body: some View {
-    if writer.acceptsStructuralActions {
-      content()
+    if !writer.hidesContent {
+      // The content keeps its place in the view tree through a drop, and so keeps its state.
+      content().overlay(alignment: .bottom) {
+        if hasStrip && !writer.acceptsStructuralActions {
+          LocalServerPaneStatusView(
+            message: "Remote server offline.", actionTitle: "Reconnect", action: reconnect,
+            isStrip: true)
+        }
+      }
     } else {
       VStack {
         Text("Remote server offline.")

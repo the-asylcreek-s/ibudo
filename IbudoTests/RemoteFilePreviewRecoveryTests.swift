@@ -139,6 +139,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     ).contextTarget
     var updates: [FilePreviewRuntimeContextUpdate] = []
     var readCount = 0
+    var isConnected = true
     let store = FilePreviewRuntimeStore(
       loader: { _ in fatalError("Remote recovery must not call local loader") },
       traceRecorder: nil, contextUpdateHandler: { updates.append($0) })
@@ -162,7 +163,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
               .init(
                 kind: .file, size: 2, offset: 0, text: nil, isBinary: false, hasMore: false,
                 data: Data("ok".utf8), revision: String(repeating: "a", count: 64)))
-          }, isCurrent: { true })
+          }, isCurrent: { isConnected })
       }, restoredShellTarget: { _ in nil },
       recoveryCandidates: { _ in [.init(location: recovered, target: target)] })
     let pane = PaneContentRecord(
@@ -196,6 +197,13 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     guard case .ready(.text(.complete), _) = model.state else {
       return XCTFail("Retry should read using the freshly authenticated replacement source")
     }
+
+    isConnected = false
+    await store.refresh(paneID: pane.id)
+    XCTAssertFalse(model.refreshFailed, "Nobody asked for that refresh")
+    await store.refresh(paneID: pane.id, isUserAction: true)
+    XCTAssertTrue(model.refreshFailed)
+    XCTAssertTrue(model.hasLoadedContent)
   }
 
   func testProductionRecoveryCompareAndSwapRejectsChangedOrClosedPreview() async throws {

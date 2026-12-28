@@ -32,10 +32,23 @@ extension ForwardedWorkspaceGraph {
     guard actionRegistry.contains(id: request.id) else {
       return .unavailable(Self.unsupportedAction)
     }
+    guard !isExpired(confirmation) else { return .unavailable(Self.offlineAction) }
     let result = actionDispatcher.dispatch(
       request, context: context ?? actionContext(), confirmation: confirmation)
+    noteConfirmation(result)
     didDispatch(request, result: result)
     return result
+  }
+
+  private func isExpired(_ confirmation: ActionDispatchConfirmation) -> Bool {
+    guard case .confirmed(let id) = confirmation else { return false }
+    return expiredConfirmations.contains(id)
+  }
+
+  private func noteConfirmation(_ result: ActionDispatchResult) {
+    guard case .requiresConfirmation(let prompt) = result else { return }
+    openConfirmations.insert(prompt.id)
+    expiredConfirmations.remove(prompt.id)
   }
 
   func dispatchAsync(
@@ -45,12 +58,15 @@ extension ForwardedWorkspaceGraph {
     guard actionRegistry.contains(id: request.id) else {
       return .unavailable(Self.unsupportedAction)
     }
+    guard !isExpired(confirmation) else { return .unavailable(Self.offlineAction) }
+    let connection = connectionID
     let context = context ?? actionContext()
     let gitAtDispatch = git
     let generationAtDispatch = git?.generation
     let result = try await actionDispatcher.dispatchAsync(
       request, context: context, confirmation: confirmation
     ) { [self] operation in
+      guard connection == connectionID else { return .unavailable(Self.offlineAction) }
       if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
       return operation()
     }
@@ -59,12 +75,14 @@ extension ForwardedWorkspaceGraph {
       didDispatch(request, result: result)
       return result
     }
+    guard connection == connectionID else { return .unavailable(Self.offlineAction) }
     if (request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")),
       gitAtDispatch !== git || generationAtDispatch != git?.generation
     {
       return .unavailable(Self.gitUnavailable)
     }
     if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
+    noteConfirmation(result)
     return result
   }
 
@@ -110,6 +128,18 @@ extension ForwardedWorkspaceGraph {
         diagnosticCode: "remote_workspace_update_required")
     }
     return files.actionRefusal(id) ?? panels.actionRefusal(id)
+  }
+
+  /// For display only: whether the window shows what `id` opens. Offline `actionRefusal` refuses
+  /// everything, so this goes by what the server offers.
+  func showsContent(for id: ActionID) -> Bool {
+    if servicesAvailable { return actionRefusal(id) == nil }
+    if id == "workspace_tab.toggle_git_sidebar" { return git != nil }
+    return offers(
+      ForwardedWorkspacePanels.sidebarMethods[id]
+        ?? (id == ForwardedFilesRuntime.sidebarAction
+          ? ForwardedFilesRuntime.treeMethods
+          : CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)))
   }
 
   // These actions act on the retained view and make no host service request.

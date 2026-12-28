@@ -123,6 +123,7 @@ public struct FilePreviewPaneTextPresentation: Equatable {
 public struct FilePreviewPaneView: View {
   public let request: PaneContentRenderRequest
   public let state: FilePreviewPaneState
+  private let refreshFailed: Bool
   private let allowsViewerPaths: Bool
   private let downloadAvailable: Bool
   private let nativeSessionProvider: (PaneContentID) -> FilePreviewNativeSession
@@ -151,6 +152,7 @@ public struct FilePreviewPaneView: View {
     allowsViewerPaths: Bool = true,
     downloadAvailable: Bool = false,
     state: FilePreviewPaneState,
+    refreshFailed: Bool = false,
     composerProjection: WorkspaceTabComposerProjection? = nil,
     sourceCommentActions: FilePreviewSourceCommentActions = .unavailable,
     remoteCommentTarget: TerminalContextTarget? = nil,
@@ -171,6 +173,7 @@ public struct FilePreviewPaneView: View {
     self.allowsViewerPaths = allowsViewerPaths
     self.downloadAvailable = downloadAvailable
     self.state = state
+    self.refreshFailed = refreshFailed
     self.composerProjection = composerProjection
     self.sourceCommentActions = sourceCommentActions
     self.syntaxHighlight = syntaxHighlight
@@ -274,6 +277,20 @@ public struct FilePreviewPaneView: View {
         .help(path)
 
       Spacer(minLength: 0)
+
+      if refreshFailed {
+        Button {
+          dispatch(.refresh)
+        } label: {
+          Image(systemName: "exclamationmark.triangle")
+            .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(IbudoTheme.warning)
+        .accessibilityLabel("Preview refresh failed")
+        .help("Preview refresh failed. Showing cached data. Retry")
+        .pointingHandCursor()
+      }
 
       HStack(spacing: 2) {
         if showsTextWrapToggle {

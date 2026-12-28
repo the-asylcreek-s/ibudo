@@ -11,7 +11,8 @@ struct GitPanelView: View {
   @State private var avatarImages: [GitAuthorAvatarSource: NSImage] = [:]
   @State private var avatarContext: GitPanelAvatarIdentity?
   @State private var resolvedAvatarSources: Set<GitAuthorAvatarSource> = []
-  @State private var diffPreview = GitSidebarDiffState()
+  /// Shown while no repository is, or when the provider has no memory.
+  @State private var ownDiffs = GitSidebarDiffs()
   @State private var showsFileTree = false
   @State private var hasShownHistory = false
   @State private var hasShownDiff = false
@@ -19,6 +20,10 @@ struct GitPanelView: View {
   @State private var showsStashes = true
   @State private var showsPullRequests = true
   @State private var selectionInterval: OSSignpostIntervalState?
+
+  private var diffs: GitSidebarDiffs {
+    diffContext.flatMap { diffProvider.memory?.diffs(for: $0) } ?? ownDiffs
+  }
 
   private func tabAppeared(_ tab: GitPanelTab) {
     guard tab == model.selectedTab, let interval = selectionInterval else { return }
@@ -69,6 +74,9 @@ struct GitPanelView: View {
   }
 
   var body: some View {
+    let diffs = self.diffs
+    // Until the file list arrives nothing matches the kept diffs, and reading would drop them.
+    let uncommitted = diffContext?.snapshot == nil ? ownDiffs.uncommitted : diffs.uncommitted
     VStack(spacing: 0) {
       if model.showsCommitControls {
         GitPanelTabs(selectedTab: model.selectedTab) { tab in
@@ -155,7 +163,7 @@ struct GitPanelView: View {
         if hasShownDiff || model.selectedTab == .diff {
           GitPanelNativeDiffList(
             model: model,
-            preview: diffPreview, showsFileTree: $showsFileTree,
+            preview: uncommitted, captured: diffs.captured, showsFileTree: $showsFileTree,
             context: diffContext,
             provider: diffProvider,
             sourceComments: sourceComments,
@@ -215,7 +223,6 @@ struct GitPanelView: View {
       await loadAvatars(for: avatarRequest)
     }
     .onDisappear {
-      diffPreview.stop()
       if let interval = selectionInterval {
         Self.signposter.endInterval("TabSelectionToAppearance", interval, "cancelled")
         selectionInterval = nil

@@ -15,7 +15,6 @@ struct GitSidebarCapturedDiffList: View {
   let sourceComments: [ComposerSourceComment]
   let isActive: Bool
   @State private var fileFilter = ""
-  @State private var selectedPath: String?
   @State private var scrollTarget: String?
 
   private var provider: GitSidebarDiffProvider { baseProvider.readOnly(
@@ -79,7 +78,7 @@ struct GitSidebarCapturedDiffList: View {
             isEnabled: isEnabled)
         }
       } rail: {
-        GitSidebarFileNavigator(rows: rows, selectedPath: showsOneFile ? displayedRows.first?.path : selectedPath,
+        GitSidebarFileNavigator(rows: rows, selectedPath: showsOneFile ? displayedRows.first?.path : state.selectedPath,
           statistics: statistics, reviewedPaths: state.reviewedPaths, isEnabled: isEnabled,
           select: select, filterBinding: $fileFilter)
       }
@@ -88,29 +87,26 @@ struct GitSidebarCapturedDiffList: View {
       guard isActive else { return }
       await state.load(context: context, source: source, provider: baseProvider)
     }
-    .onChange(of: source) { selectedPath = nil }
+    .onChange(of: state) { previous, _ in previous.leave() }
     // The shown file opens expanded, as in the Uncommitted list and the Diff pane.
     .onChange(of: showsOneFile ? displayedRows.first?.path : nil, initial: true) { _, path in
       if let path { state.expandOnly(path) }
     }
-    .onDisappear {
-      state.reset()
-      selectedPath = nil
-    }
+    .onDisappear { state.leave() }
   }
 
   /// Above `multiFileLimit` only the selected file is shown; otherwise the tree's filter narrows the list,
   /// but only while the tree (and its field) is visible.
   private func displayedRows(in rows: [GitPanelChangeRow], showsOneFile: Bool) -> [GitPanelChangeRow] {
     if showsOneFile {
-      return rows.first(where: { $0.path == selectedPath }).map { [$0] } ?? Array(rows.prefix(1))
+      return rows.first(where: { $0.path == state.selectedPath }).map { [$0] } ?? Array(rows.prefix(1))
     }
     return displaysFileTree && !fileFilter.isEmpty
       ? rows.filter { $0.path.localizedCaseInsensitiveContains(fileFilter) } : rows
   }
 
   private func select(_ path: String) {
-    selectedPath = path
+    state.selectedPath = path
     if state.paths.count > GitSidebarDiffState.multiFileLimit {
       state.expandOnly(path)
     } else if !state.expanded.contains(path) {

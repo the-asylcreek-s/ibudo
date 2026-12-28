@@ -54,7 +54,7 @@ final class ComposerCommentObserver {
 
   func observe(_ tabIDs: Set<WorkspaceTabID>) {
     let next = tabIDs.sorted { $0.rawValue < $1.rawValue }.compactMap(target(for:))
-    guard targets != next else { return }
+    guard targets != next || (observation == nil && !next.isEmpty) else { return }
     let previous = targets
     targets = next
     listedTargets.removeAll { !next.contains($0) }
@@ -62,6 +62,13 @@ final class ComposerCommentObserver {
     for target in previous where !next.contains(target) {
       target.store.projectComposerSourceComments([], for: target.tabID)
     }
+  }
+
+  /// The owner is unreachable: stops reading and keeps the projected comments.
+  func pause() {
+    observation?.cancel()
+    observation = nil
+    generation &+= 1
   }
 
   private func restart() {

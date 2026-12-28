@@ -35,7 +35,7 @@ final class ForwardedGitRuntime {
   private(set) var generation = 0
   private var isCurrent: Bool { active && !paused && graph?.ownsDisplayedGit() == true }
 
-  private lazy var assembly = GitRuntimeComposition.makeWorkspaceAssembly(
+  lazy var assembly = GitRuntimeComposition.makeWorkspaceAssembly(
     server: server, gitCommandRunner: ServerGitCommandRunner(server: server),
     workspaceStore: { [workspaceStore] in workspaceStore },
     traceRecorder: trace, terminalRegistry: terminalRegistry,
@@ -102,6 +102,13 @@ final class ForwardedGitRuntime {
     github = nil
     branchModal.invalidateIfNeeded()
     coordinator.pause()
+  }
+
+  /// The server is gone. `pause()` alone lets queued writes finish, and these would reach it again.
+  func disconnect() {
+    pause()
+    for model in store.models.values { model.holdDisconnected(showsError: false) }
+    Task { await assembly.operationQueue.cancelAll() }
   }
 
   func resume() {
@@ -308,6 +315,7 @@ final class ForwardedGitRuntime {
     guard let graph, isCurrent, !Task.isCancelled else { return }
     await coordinator.reconcileFocusedRepoRuntime(context: graph.actionContext())
     guard isCurrent, !Task.isCancelled else { return }
+    if diffCreated { diff.readMissedCapturedDiffs() }
     coordinator.scheduleRepositoryRecheck(context: graph.actionContext()) { [weak self] in
       await self?.reconcile()
     }

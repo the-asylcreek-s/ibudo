@@ -17,7 +17,7 @@ actor GitOwnerFixture: ServerServiceTransport {
   private var pauseStage = false
   private var suspendedStage: CheckedContinuation<Void, Never>?
   private(set) var commandCancels = 0
-  private let session: SessionPersistenceTransport?
+  let session: SessionPersistenceTransport?
   private let advertisesGit: Bool
   private let previewText: String?
   private let githubMethods: Set<String>

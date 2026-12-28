@@ -293,6 +293,7 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     let stale = model.beginLoad()
     model.invalidateRemoteContext()
     assertKept()
+    XCTAssertFalse(model.refreshFailed, "Only a failed read is marked")
     XCTAssertFalse(
       model.apply(
         .init(
@@ -303,6 +304,7 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
         model.apply(
           .init(request: refresh, resolution: resolution, metadata: metadata, content: .empty)))
       assertKept()
+      XCTAssertTrue(model.refreshFailed)
     }
 
     let refresh = model.beginLoad()

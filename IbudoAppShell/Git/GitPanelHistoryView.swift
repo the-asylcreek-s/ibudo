@@ -146,7 +146,8 @@ struct GitPanelHistory: View {
         .help("Create Stash")
         .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
         .disabled(
-          model.isStashOperationPending || !model.createStashOptions.contains(where: \.isAvailable)
+          model.isRetargeting || model.isStashOperationPending
+            || !model.createStashOptions.contains(where: \.isAvailable)
         )
       }
       .accessibilityIdentifier("git-stashes-heading")

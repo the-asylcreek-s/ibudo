@@ -8,6 +8,8 @@ struct AppShellView: View {
   private let workspaceGraphID: UUID?
   private let workspaceActionsAvailable: Bool
   private let workspacePanelOwner: AnyHashable?
+  /// Changes when the server drops or returns, which the panel owner does not.
+  private let workspaceConnection: AnyHashable?
   private let unavailableWorkspacePanels: Set<PanelModeID>
   private let unavailableWorkspacePanelActions: Set<ActionID>
   private let workspaceActivityController: ActivityDiagnosticsPanelController?
@@ -115,6 +117,7 @@ struct AppShellView: View {
     self.workspaceGraphID = nil
     self.workspaceActionsAvailable = true
     self.workspacePanelOwner = nil
+    self.workspaceConnection = nil
     self.unavailableWorkspacePanels = []
     self.unavailableWorkspacePanelActions = []
     self.workspaceActivityController = nil
@@ -232,6 +235,7 @@ struct AppShellView: View {
     workspaceGraphID: UUID? = nil,
     workspaceActionsAvailable: Bool = true,
     workspacePanelOwner: AnyHashable? = nil,
+    workspaceConnection: AnyHashable? = nil,
     unavailableWorkspacePanels: Set<PanelModeID> = [],
     unavailableWorkspacePanelActions: Set<ActionID> = [],
     workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
@@ -367,6 +371,7 @@ struct AppShellView: View {
     self.workspaceGraphID = workspaceGraphID
     self.workspaceActionsAvailable = workspaceActionsAvailable
     self.workspacePanelOwner = workspacePanelOwner
+    self.workspaceConnection = workspaceConnection
     self.unavailableWorkspacePanels = unavailableWorkspacePanels
     self.unavailableWorkspacePanelActions = unavailableWorkspacePanelActions
     self.workspaceActivityController = workspaceActivityController
@@ -530,6 +535,9 @@ struct AppShellView: View {
       forwardedFileTreePanelViewState = FileTreePanelViewState(
         searchQuery: kept?.query.rawText ?? "")
     }
+    .onChange(of: workspaceConnection) { _, _ in
+      snippetsPanelState.pendingDeleteConfirmation = nil
+    }
     .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
       AppShellRouteContextProvider.currentActionContext = shellActionContext
     }
@@ -568,7 +576,7 @@ struct AppShellView: View {
         let model = self.composerModel
         CenterShellView(
           composerModel: model,
-          currentBonsplitSurface: currentBonsplitSurface,
+          surface: currentBonsplitSurface(),
           updateComposerDraft: updateComposerDraft,
           removeComposerSourceComment: removeComposerSourceComment,
           openComposerSourceComment: openComposerSourceComment,

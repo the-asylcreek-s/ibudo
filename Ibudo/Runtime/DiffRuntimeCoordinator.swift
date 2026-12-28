@@ -383,6 +383,10 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     for model in diffPaneModels.values { model.rereadCapturedSource() }
   }
 
+  func readMissedCapturedDiffs() {
+    for model in diffPaneModels.values { model.readMissedCapturedSource() }
+  }
+
   func resumeDiffAfterExecutionStartup(for sourcePaneID: PaneContentID) {
     for model in diffPaneModels.values where model.context.sourcePaneContentID == sourcePaneID {
       model.resumeAfterExecutionStartup()
@@ -595,13 +599,15 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
         store: owner.tabStore, tabID: tabID, shared: shared,
         didMutate: self.refreshWorkspaceProjection)
     }
-    guard let owner = model.commentOwner() else { return }
-    let owningTabID = owner.tabID
-    let token = owner.store.observeComposerComments { [weak model] tabID in
+    // Not through `commentOwner`, which is nil for a pane first shown while its server is offline.
+    guard let owner = workspaceStore.workspace(containingPaneContentID: paneID),
+      let owningTabID = owner.workspaceTabID
+    else { return }
+    let token = owner.tabStore.observeComposerComments { [weak model] tabID in
       guard tabID == owningTabID else { return }
       model?.synchronizeCurrentPresentation()
     }
-    model.cancelCommentObservation = { [weak store = owner.store] in
+    model.cancelCommentObservation = { [weak store = owner.tabStore] in
       store?.removeComposerCommentObserver(token)
     }
   }

@@ -757,14 +757,14 @@ final class GitSidebarDiffStateTests: XCTestCase {
     state.stop()
   }
 
-  func testCapturedScopeKeepsViewedMarksPerSourceAndResets() async throws {
+  func testCapturedScopeKeepsViewedMarksPerSource() async throws {
     let first = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
     let second = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "b", count: 40)))
     var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
+    var reads = 0
     provider.capturedDocument = { _, _, _ in
-      GitSidebarCapturedRead(document: DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1,
-        files: [self.reviewFile("x")], summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
-        renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled))
+      reads += 1
+      return self.capturedDocument()
     }
     let state = GitSidebarCapturedDiffState()
     let context = context([])
@@ -780,9 +780,10 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertNotNil(state.document)
 
     state.toggleReviewed("same")
-    state.reset()
-    XCTAssertNil(state.document)
-    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    state.leave()
+    await state.load(context: context, source: second, provider: provider)
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    XCTAssertEqual(reads, 2, "A commit never changes, so coming back to it reads nothing")
   }
 
   /// A diff over the read bound lists files; showing one reads it through the scope, once.
@@ -932,20 +933,20 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertNil(retried.failure)
     XCTAssertEqual(retried.paths, ["same"])
 
-    // The list disappeared and reappeared mid-read: its reset must not discard the result.
+    // The list disappeared and reappeared mid-read, which must not discard the result.
     let started = expectation(description: "read started")
     var pending: CheckedContinuation<Void, Never>?
     provider.capturedDocument = { _, _, _ in
       await withCheckedContinuation { pending = $0; started.fulfill() }
       return self.capturedDocument()
     }
-    let reset = GitSidebarCapturedDiffState()
-    let load = Task { await reset.load(context: context([]), source: source, provider: provider) }
+    let left = GitSidebarCapturedDiffState()
+    let load = Task { await left.load(context: context([]), source: source, provider: provider) }
     await fulfillment(of: [started], timeout: 2)
-    reset.reset()
+    left.leave()
     pending?.resume()
     await load.value
-    XCTAssertEqual(reset.paths, ["same"])
+    XCTAssertEqual(left.paths, ["same"])
   }
 
   private func capturedDocument() -> GitSidebarCapturedRead {

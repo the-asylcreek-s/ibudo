@@ -55,6 +55,74 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(model.showsSearchField)
   }
 
+  func testAnOfflinePanelKeepsItsRowsAndFollowsTheSelectedTab() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", try Self.twoFolderRows())],
+      files: ["/repo/a.txt": "owner", "/other/b.txt": "owner"])
+    let (viewer, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { !self.names("/repo", in: graph).isEmpty }
+    run("workspace_tab.select", tab: "other-tab", in: graph)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { !self.names("/other", in: graph).isEmpty }
+    run("workspace_tab.select", tab: "files-tab", in: graph)
+    try await waitForFiles { self.root(in: graph) == "/repo" }
+    let rows = names("/repo", in: graph)
+
+    graph.suspend()
+
+    let kept = viewer.fileTreePanelPresentation()
+    XCTAssertEqual(kept.state.rootContext?.rootPath, "/repo")
+    XCTAssertEqual(names("/repo", in: graph), rows)
+    XCTAssertTrue(FileTreePanelModel(presentation: kept).showsSearchField)
+    // Only the selected tab's tree is held, so another tab says offline, not the last tree.
+    run("workspace_tab.select", tab: "other-tab", in: graph)
+    XCTAssertEqual(
+      viewer.fileTreePanelPresentation().state.directoryState, .unavailable(.serverOffline))
+    run("workspace_tab.select", tab: "files-tab", in: graph)
+    XCTAssertEqual(viewer.fileTreePanelPresentation().state.rootContext?.rootPath, "/repo")
+  }
+
+  func testASearchTypedOfflineIsAnsweredAfterTheReturn() async throws {
+    let layout = SessionPersistenceTransport.Reply.layout(
+      "remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))
+    let owner = FilesOwnerFixture(replies: [layout], files: ["/repo/typed-offline.txt": "owner"])
+    let (viewer, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { !self.names("/repo", in: graph).isEmpty }
+
+    graph.suspend()
+    let query = FileSearchQuery(rawText: "typed-offline")
+    viewer.updateFileTreePanelSearchQuery(
+      query,
+      expectedIdentity: try XCTUnwrap(viewer.fileTreePanelPresentation().searchSnapshot?.identity))
+    try graph.resume(JSONDecoder().decode(ServerSessionService.ReadResult.self, from: layout.encoded()))
+
+    try await waitForFiles {
+      let search = viewer.fileTreePanelPresentation().searchSnapshot
+      return search?.query == query && search?.results.count == 1
+    }
+  }
+
+  /// A preview drawn offline has comments off, and only this redraws it.
+  func testWhatWasDrawnOfflineIsDrawnAgainOnTheReturn() async throws {
+    let layout = SessionPersistenceTransport.Reply.layout(
+      "remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))
+    let (_, graph) = try await makeRuntime(owner: FilesOwnerFixture(replies: [layout]))
+    graph.suspend()
+    var redrawn = false
+    XCTAssertFalse(
+      withObservationTracking {
+        graph.servicesAvailable
+      } onChange: {
+        MainActor.assumeIsolated { redrawn = true }
+      })
+
+    try graph.resume(JSONDecoder().decode(ServerSessionService.ReadResult.self, from: layout.encoded()))
+
+    XCTAssertTrue(redrawn)
+  }
+
   private func root(in graph: ForwardedWorkspaceGraph) -> String? {
     graph.files.tree.presentation().state.rootContext?.rootPath
   }
@@ -380,6 +448,27 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(hiddenRequests, requests)
     switchBack(local, to: graph)
     try await waitForFiles { self.names("/repo", in: graph) == ["kept.txt", "node_modules"] }
+  }
+
+  func testNoiseNamesChangedOfflineLeaveTheRowsOnScreen() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", try Self.twoFolderRows())], files: Self.folderFiles)
+    await owner.addDirectory("/repo/sub")
+    var files = IbudoConfig.Files(noise: [])
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, configurationProvider: { filesConfiguration(files) })
+    run("workspace_tab.toggle_files_sidebar", in: graph)
+    try await waitForFiles { self.names("/repo", in: graph).contains("sub") }
+    let model = try XCTUnwrap(graph.files.tree.store.model(for: "files-tab"))
+    model.toggleExpansion("sub")
+    await model.loadOpenedDirectory(path: "/repo/sub")
+    XCTAssertEqual(names("/repo/sub", in: graph), ["inner.txt"])
+
+    graph.suspend()
+    files = IbudoConfig.Files(noise: ["inner.txt"])
+    local.applyNoiseNames()
+
+    XCTAssertEqual(names("/repo/sub", in: graph), ["inner.txt"])
   }
 
   func testAClosedTabIsForgotten() async throws {

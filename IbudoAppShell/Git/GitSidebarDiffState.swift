@@ -24,6 +24,8 @@ public enum GitSidebarFileAction: CaseIterable, Sendable {
 public struct GitSidebarDiffProvider: Sendable {
   public var allowsViewerFiles = true
   public var allowsOwnerFilePreview = false
+  /// Keeps diffs and Viewed marks while the panel is away; nil keeps them only as long as the panel.
+  public var memory: GitSidebarDiffMemory?
   public var diagnose: @MainActor @Sendable (GitFocusedRepoContext, GitSidebarDiagnostic) -> Void = { _, _ in }
   /// Per-path counts summed over the path's uncommitted lanes.
   public var statistics: @MainActor @Sendable (GitFocusedRepoContext) async throws -> [String: DiffStats]
@@ -129,6 +131,9 @@ final class GitSidebarDiffState {
   private var reviewTask: Task<Void, Never>?
   private(set) var isMarkingAllReviewed = false
   private var context: GitFocusedRepoContext?
+  /// The panel showing this. A closing panel can disappear after the next one appeared, so only the
+  /// current one ends its reads.
+  private var viewer: UUID?
   private var epoch = UUID()
   private var tasks: [String: Task<Void, Never>] = [:]
   private var mostRecentPath: String?
@@ -146,10 +151,12 @@ final class GitSidebarDiffState {
 
   func reload(context next: GitFocusedRepoContext?, provider: GitSidebarDiffProvider,
     selectedPath: String? = nil, restoredExpansion: Set<String>? = nil, loadStatistics: Bool = true,
-    preservePresentationAcrossGenerations: Bool = false) async {
-    let sameOwner = context?.repositoryID == next?.repositoryID
+    preservePresentationAcrossGenerations: Bool = false, viewer: UUID? = nil) async {
+    // Changes are not followed while no panel shows this, so a new one reads everything again.
+    let sameOwner = self.viewer == viewer && context?.repositoryID == next?.repositoryID
       && context.map { GitSidebarDiffRevision($0).source } == next.map { GitSidebarDiffRevision($0).source }
       && (preservePresentationAcrossGenerations || context?.contextGeneration == next?.contextGeneration)
+    self.viewer = viewer
     let samePresentation = context.map(GitSidebarDiffPresentationIdentity.init)
       == next.map(GitSidebarDiffPresentationIdentity.init)
     #if DEBUG
@@ -459,6 +466,13 @@ final class GitSidebarDiffState {
     tasks.values.forEach { $0.cancel() }
     tasks.removeAll()
     syntaxStates.values.forEach { $0.cancel() }
+  }
+
+  /// The panel stopped showing this. Everything it read stays.
+  func leave(_ viewer: UUID) {
+    guard self.viewer == viewer else { return }
+    self.viewer = nil
+    suspend()
   }
 
   func stop() {

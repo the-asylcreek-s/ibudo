@@ -1,11 +1,11 @@
 import IbudoCommands
 import IbudoCore
-import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoPaneRuntime
 @testable import IbudoServices
 
 /// A viewer's Diff opens go through the real opener and a stand-in for the owner's server, with no
@@ -39,6 +39,22 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
     return DiffViewer(
       fixture: fixture, graph: graph, server: server,
       tabID: graph.workspaceStore.selectedTabStore.selectedTabID)
+  }
+
+  func testADiffFirstShownOfflineStillFollowsItsComments() async throws {
+    let viewer = try await makeDiffViewer()
+    assertSucceeded(
+      try await viewer.graph.dispatchAsync(ActionRequest(id: "git.open_diff_pane")))
+    let pane = try XCTUnwrap(viewer.diffPanes.first)
+    let tabs = viewer.graph.workspaceStore.selectedTabStore
+    let observers = tabs.composerCommentObservers.count
+
+    viewer.graph.suspend()
+    _ = viewer.graph.git?.renderDiff(PaneContentRenderRequest(
+      workspaceTabID: viewer.tabID, paneContentID: pane.id, displayIndex: pane.displayIndex,
+      title: pane.effectiveTitle, kind: .diff, paneContent: pane, isKeyboardFocused: true))
+
+    XCTAssertEqual(tabs.composerCommentObservers.count, observers + 1)
   }
 
   func testViewerReplacesTheDiffModelWhenItsSourceRowChanges() async throws {

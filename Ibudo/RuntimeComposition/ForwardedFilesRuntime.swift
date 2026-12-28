@@ -779,7 +779,7 @@ final class ForwardedFilesRuntime {
         guard let model = previews.model(for: id) else { return .unavailable(Self.unavailable) }
         Task { [weak self] in
           guard let self, previews.model(for: id) === model else { return }
-          _ = await previews.refresh(paneID: id)
+          _ = await previews.refresh(paneID: id, isUserAction: true)
           tree.reconcile()
         }
         return .succeeded
@@ -823,9 +823,7 @@ private struct ForwardedFilePreviewPane: View {
   let request: PaneContentRenderRequest
 
   var body: some View {
-    if graph.sessionWriter.acceptsStructuralActions,
-      graph.files.supports(ForwardedFilesRuntime.previewMethods)
-    {
+    if graph.offers(ForwardedFilesRuntime.previewMethods) {
       FilePreviewRuntimePaneBridge(
         request: request, runtimeStore: graph.files.previews,
         composerProjection: graph.composerProjection(for:),
