@@ -260,6 +260,25 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(stream.adapter.focusedPaneContentIDs.last, "pane-b")
   }
 
+  func testPeerClosingTheFocusedPaneLeavesTheKeyboardToAnOpenPalette() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let palette = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      recordUsage: { _ in })
+    stream.graph.commandPaletteController = palette
+    palette.open(context: stream.graph.actionContext())
+    let focusEvents = stream.adapter.focusedPaneContentIDs.count
+
+    _ = stream.peer.selectedTabStore.closePaneContent("pane-a", in: "tab-a")
+    try await stream.sendPeerChange()
+
+    XCTAssertEqual(stream.tab("tab-a")?.paneContents.map(\.id), ["pane-b"])
+    XCTAssertFalse(stream.holdsFocus("pane-b"))
+    XCTAssertEqual(stream.adapter.focusedPaneContentIDs.count, focusEvents)
+  }
+
   func testPeerClosingTheFocusedPaneOnAnUndisplayedGraphDoesNotRealizeFocus() async throws {
     let stream = try await startViewerStream()
     defer { stream.graph.retire() }
