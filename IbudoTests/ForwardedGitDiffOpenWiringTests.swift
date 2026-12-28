@@ -213,12 +213,17 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
       let viewer = try await makeDiffViewer()
       viewer.server.holdsReplies = true
       viewer.server.refusal = "disconnected"
+      let finished = expectation(description: "link drops: \(linkDrops)")
+      let tracing = ActionDispatchTraceContext(appendActivity: { _, _, _, _ in
+        finished.fulfill()
+        return nil
+      })
       var told: [String] = []
       let presenter = GestureFailurePresenter { _, message in told.append(message) }
       GestureFailurePresenter.$override.withValue(presenter) {
         XCTAssertNotNil(dispatchGitPanelActionIfAsync(
           ActionRequest(id: "git.open_diff_pane"), context: viewer.graph.actionContext(),
-          runtime: viewer.fixture.runtime, tracing: ActionDispatchTraceContext()))
+          runtime: viewer.fixture.runtime, tracing: tracing))
       }
       try await waitUntil { viewer.server.diffReceived.count == 1 }
 
@@ -228,8 +233,7 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
         viewer.fixture.servers.activateLocal()
       }
       viewer.server.releaseReplies()
-      if linkDrops { try await waitUntil { !told.isEmpty } }
-      try await Task.sleep(for: .milliseconds(50))
+      await fulfillment(of: [finished], timeout: 2)
 
       XCTAssertEqual(told.count, linkDrops ? 1 : 0, "link drops: \(linkDrops)")
     }
