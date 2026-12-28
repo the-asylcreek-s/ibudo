@@ -800,8 +800,11 @@ final class BonsplitTests: XCTestCase {
         XCTAssertFalse(controller.isUnfocusedSplit(left.id), "the keyboard is in a sidebar")
 
         controller.togglePaneZoom(left.id)
+        XCTAssertFalse(controller.isUnfocusedSplit(right.id), "only the zoomed pane is on screen")
+        controller.focusPane(left.id)
+        XCTAssertEqual(controller.zoomedPaneId, left.id)
         controller.focusPane(right.id)
-        XCTAssertFalse(controller.isUnfocusedSplit(left.id), "focus moved behind the zoomed pane")
+        XCTAssertNil(controller.zoomedPaneId, "focusing a hidden pane brings it back on screen")
     }
 
     func testGroupedTabsPartToShowWhereAReorderedTabWouldLand() {
