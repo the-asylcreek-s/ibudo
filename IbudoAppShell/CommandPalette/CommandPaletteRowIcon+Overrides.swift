@@ -65,6 +65,8 @@ extension CommandPaletteRowIcon {
     "file_preview.reveal_in_finder": "folder",
     "file_preview.open_externally": "arrow.up.forward.square",
     "file_preview.download": "arrow.down",
+    "file_preview.toggle_wrap": "text.alignleft",
+    "file_preview.toggle_markdown": "doc.richtext",
     "file_tree.refresh": "arrow.clockwise",
     "file_tree.toggle_dotfiles": "eye",
     "file_tree.toggle_noise": "eye.slash",

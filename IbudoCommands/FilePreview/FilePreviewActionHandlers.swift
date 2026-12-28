@@ -42,6 +42,9 @@ public struct FilePreviewActionHandlers: Sendable {
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let downloadAvailability: ActionAvailabilityEvaluator
   public let download: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  /// Wrap and Markdown, told apart by the target's action.
+  public let textToggleAvailability: ActionAvailabilityEvaluator
+  public let toggleText: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
@@ -91,6 +94,22 @@ public struct FilePreviewActionHandlers: Sendable {
             diagnosticCode: "missing_file_preview_runtime"))
       },
     download:
+      @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
+      FilePreviewActionResult = { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "File preview runtime is not available.",
+            diagnosticCode: "missing_file_preview_runtime"))
+      },
+    textToggleAvailability:
+      @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
+      ActionAvailability = { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "File preview runtime is not available.",
+            diagnosticCode: "missing_file_preview_runtime"))
+      },
+    toggleText:
       @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
       FilePreviewActionResult = { _ in
         .unavailable(
@@ -211,6 +230,16 @@ public struct FilePreviewActionHandlers: Sendable {
     }
     self.download = { request, context in
       Self.dispatchTargeted(request, context, download)
+    }
+    self.textToggleAvailability = { request, context in
+      guard let target = Self.target(for: request, context: context) else {
+        return .unavailable(Self.missingPreviewPane())
+      }
+      guard Thread.isMainThread else { return .unavailable(Self.offMainThreadUnavailable()) }
+      return MainActor.assumeIsolated { textToggleAvailability(target) }
+    }
+    self.toggleText = { request, context in
+      Self.dispatchTargeted(request, context, toggleText)
     }
   }
 

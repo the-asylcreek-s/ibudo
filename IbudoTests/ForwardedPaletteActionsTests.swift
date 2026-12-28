@@ -363,9 +363,10 @@ extension ForwardedFilesOwnershipTests {
     for (id, copied) in [
       (ActionID("file_preview.copy_path"), path),
       ("file_preview.copy_selection", "owner"),
+      ("file_preview.toggle_wrap", nil),
       ("file_preview.refresh", nil),
     ] {
-      if copied == nil { await owner.addFile(path) }
+      if id == "file_preview.refresh" { await owner.addFile(path) }
       let palette = await openForwardedPalette(viewer, query: "")
       let refusals = PaletteRefusals(palette)
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
@@ -381,6 +382,8 @@ extension ForwardedFilesOwnershipTests {
       XCTAssertFalse(palette.isOpen)
       if let copied {
         XCTAssertEqual(pasteboard.string(forType: .string), copied)
+      } else if id == "file_preview.toggle_wrap" {
+        XCTAssertTrue(model.wrapsTextLines)
       } else {
         try await waitForFiles {
           guard case .text(let content) = model.content else { return false }
@@ -388,6 +391,12 @@ extension ForwardedFilesOwnershipTests {
         }
       }
     }
+
+    graph.suspend()
+    XCTAssertEqual(
+      graph.dispatch(ActionRequest(id: "file_preview.toggle_wrap")),
+      .succeeded(ActionDispatchReceipt(actionID: "file_preview.toggle_wrap")))
+    XCTAssertFalse(model.wrapsTextLines)
   }
 
   func testForwardedPaneTabClickUpdatesVisibleSelectionAndSurvivesReconnect() async throws {

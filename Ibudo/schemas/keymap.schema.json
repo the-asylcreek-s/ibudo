@@ -110,6 +110,14 @@
                       "description" : "Reveal Preview in Finder"
                     },
                     {
+                      "const" : "file_preview.toggle_markdown",
+                      "description" : "Toggle Markdown Preview"
+                    },
+                    {
+                      "const" : "file_preview.toggle_wrap",
+                      "description" : "Toggle Text Wrap in Preview"
+                    },
+                    {
                       "const" : "file_tree.refresh",
                       "description" : "Refresh Files"
                     },
@@ -1382,6 +1390,64 @@
                         "items" : [
                           {
                             "const" : "file_preview.reveal_in_finder"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "file_preview.toggle_markdown"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "file_preview.toggle_wrap"
                           }
                         ],
                         "minItems" : 1
@@ -6928,6 +6994,14 @@
                         {
                           "const" : "file_preview.reveal_in_finder",
                           "description" : "Reveal Preview in Finder"
+                        },
+                        {
+                          "const" : "file_preview.toggle_markdown",
+                          "description" : "Toggle Markdown Preview"
+                        },
+                        {
+                          "const" : "file_preview.toggle_wrap",
+                          "description" : "Toggle Text Wrap in Preview"
                         },
                         {
                           "const" : "file_tree.copy_path",

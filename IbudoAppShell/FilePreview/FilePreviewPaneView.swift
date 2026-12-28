@@ -137,8 +137,8 @@ public struct FilePreviewPaneView: View {
   private let linkedImageLoader: FilePreviewLinkedImageLoader?
   private let textContainerCache: FilePreviewTextContainerCache?
   private let onTextPresentationChange: (FilePreviewTextPresentationMode, Bool) -> Void
-  @State private var wrapsTextLines = false
-  @State private var textPresentationMode = FilePreviewTextPresentationMode.source
+  private let wrapsTextLines: Bool
+  private let textPresentationMode: FilePreviewTextPresentationMode
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
   @State private var sourceCommentsContentID: String?
   /// The text a new comment's lines were selected in.
@@ -183,8 +183,8 @@ public struct FilePreviewPaneView: View {
     self.remoteCommentTarget = remoteCommentTarget
     self.previewContentID = previewContentID
     self.revealRequest = revealRequest
-    self._textPresentationMode = State(initialValue: textPresentationMode)
-    self._wrapsTextLines = State(initialValue: wrapsTextLines)
+    self.textPresentationMode = textPresentationMode
+    self.wrapsTextLines = wrapsTextLines
     self.nativeSessionProvider = nativeSessionProvider
     self.dispatchRequest = dispatch
   }
@@ -199,16 +199,6 @@ public struct FilePreviewPaneView: View {
     .background(Color.clear)
     .onChange(of: previewContentID) { _, _ in
       followReloadedSource()
-    }
-    .onChange(of: revealRequest) { _, request in
-      // A line lives in the source text; rendered markdown has no lines to scroll to.
-      if request != nil { textPresentationMode = .source }
-    }
-    .onChange(of: textPresentationMode) { _, mode in
-      onTextPresentationChange(mode, wrapsTextLines)
-    }
-    .onChange(of: wrapsTextLines) { _, wraps in
-      onTextPresentationChange(textPresentationMode, wraps)
     }
     .onChange(of: remoteCommentTarget) { _, _ in
       closeSourceComments(restoreSourceFocus: false)
@@ -297,7 +287,7 @@ public struct FilePreviewPaneView: View {
           IconToggleButton(
             systemName: "text.alignleft",
             tooltip: "Wrap text",
-            isOn: $wrapsTextLines
+            isOn: textWrapBinding
           )
         }
         if textPresentation.allows(.renderedMarkdown) {
@@ -701,12 +691,17 @@ public struct FilePreviewPaneView: View {
     return nil
   }
 
+  private var textWrapBinding: Binding<Bool> {
+    Binding(
+      get: { wrapsTextLines },
+      set: { onTextPresentationChange(textPresentationMode, $0) }
+    )
+  }
+
   private var markdownPreviewBinding: Binding<Bool> {
     Binding(
       get: { textPresentationMode == .renderedMarkdown },
-      set: { isOn in
-        textPresentationMode = isOn ? .renderedMarkdown : .source
-      }
+      set: { onTextPresentationChange($0 ? .renderedMarkdown : .source, wrapsTextLines) }
     )
   }
 }
@@ -718,7 +713,7 @@ extension FilePreviewTextContent: Equatable {
 }
 
 extension FilePreviewTextContent {
-  fileprivate func isCompleteMarkdown(at path: String) -> Bool {
+  public func isCompleteMarkdown(at path: String) -> Bool {
     availability == .complete && path.markdownPathExtension != nil
   }
 }
