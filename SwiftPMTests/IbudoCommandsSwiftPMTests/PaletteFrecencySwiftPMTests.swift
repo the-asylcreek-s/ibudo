@@ -5,8 +5,7 @@ import Testing
 
 struct PaletteFrecencySwiftPMTests {
   @Test(arguments: [
-    RootSearchResultKind.action, .snippet, .file, .ssh, .pane, .gitBranch, .recentLocation,
-    .diagnostic,
+    RootSearchResultKind.action, .snippet, .file, .ssh, .gitBranch, .recentLocation, .diagnostic,
   ])
   func dynamicItemsRankByTheirOwnHistory(kind: RootSearchResultKind) {
     let alpha = row("alpha", kind: kind, title: "Open Alpha")

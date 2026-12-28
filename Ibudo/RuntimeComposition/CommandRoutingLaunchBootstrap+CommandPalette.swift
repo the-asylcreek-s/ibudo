@@ -317,9 +317,9 @@ extension CommandRoutingLaunchBootstrap {
           let context = rootSearchContext(snapshot)
           return RootSearchEngine().search(
             query,
-            rows: workspaceSwitcherRows() + remoteServerRows()
+            rows: workspaceSwitcherRows() + paneRows() + remoteServerRows()
               + actionSource.rows(context: context),
-            usage: inputs.usageScoreCache.scores, context: context, limit: 50
+            usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in

@@ -250,6 +250,10 @@
                       "description" : "Search Git history"
                     },
                     {
+                      "const" : "palette.scope.panes",
+                      "description" : "Search Panes"
+                    },
+                    {
                       "const" : "palette.scope.pull_requests",
                       "description" : "Search Pull requests"
                     },
@@ -3591,6 +3595,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "palette.scope.panes"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "palette.scope.pull_requests"
                           }
                         ],
@@ -6768,6 +6799,10 @@
                         {
                           "const" : "palette.scope.history",
                           "description" : "Search Git history"
+                        },
+                        {
+                          "const" : "palette.scope.panes",
+                          "description" : "Search Panes"
                         },
                         {
                           "const" : "palette.scope.pull_requests",

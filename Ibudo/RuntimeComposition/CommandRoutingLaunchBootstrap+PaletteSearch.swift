@@ -3,6 +3,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import IbudoServices
 
 @MainActor
@@ -412,6 +413,119 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           secondaryActions: secondaryActions)
       }
     }
+  }
+
+  func paneRows() -> [RootSearchRow] {
+    guard let runtime = inputs.runtimeReference.runtime else { return [] }
+    let remoteServers = runtime.remoteServers
+    let local = runtime.workspaceStore
+    var machines = [
+      (server: "local", name: local.workspaceSwitcherModel().local.name, store: local)
+    ]
+    machines += remoteServers.workspaceSections.compactMap { section in
+      remoteServers.connectedGraph(for: section.id).map {
+        (server: section.id, name: section.name, store: $0.workspaceStore)
+      }
+    }
+    var workspaces = machines.flatMap { machine in
+      machine.store.workspaces.map { (machine: machine, workspace: $0) }
+    }
+    let shownServer = remoteServers.activeServerID ?? "local"
+    var currentPaneID: PaneContentID?
+    if let index = workspaces.firstIndex(where: {
+      $0.machine.server == shownServer && $0.workspace.id == $0.machine.store.selectedWorkspaceID
+    }) {
+      let shown = workspaces.remove(at: index)
+      workspaces.insert(shown, at: 0)
+      currentPaneID = shown.workspace.tabStore.selectedTab?.focusState.selectedPaneContentID
+    }
+    return workspaces.enumerated().flatMap { position, entry in
+      let (machine, workspace) = entry
+      let tabs = workspace.tabStore.tabs
+      return tabs.flatMap { tab in
+        let place = [
+          machine.server == "local" ? nil : machine.name, workspace.name,
+          tabs.count > 1 ? tab.effectiveTitle : nil,
+        ].compactMap { $0 }.joined(separator: " › ")
+        return Self.onScreenPanes(tab).map { pane in
+          // Only the first, shown workspace can hold the current pane: two Macs can share pane IDs.
+          Self.paneRow(
+            pane, server: machine.server, place: place,
+            isCurrent: position == 0 && pane.id == currentPaneID,
+            searched: [machine.name, workspace.name, tab.userTitleOverride])
+        }
+      }
+    }
+  }
+
+  private static func onScreenPanes(_ tab: WorkspaceTabRecord) -> [PaneContentRecord] {
+    let panes = Dictionary(tab.paneContents.map { ($0.id, $0) }) { first, _ in first }
+    let slots = Dictionary(tab.layoutState.slotRecords.map { ($0.id, $0) }) { first, _ in first }
+    return tab.layoutState.root.leafSlotIDs
+      .flatMap { slots[$0]?.contentIDs ?? [] }
+      .compactMap { panes[$0] }
+  }
+
+  private static func paneRow(
+    _ pane: PaneContentRecord, server: String, place: String, isCurrent: Bool, searched: [String?]
+  ) -> RootSearchRow {
+    let ssh = pane.kind == .sshTerminal ? pane.sshTerminalContext : nil
+    // SSH programs mostly title the pane `~`, which names no host.
+    let title = ssh.map { pane.titleOverride ?? $0.resolvedDisplayLabel } ?? pane.effectiveTitle
+    let detail = paneDetail(pane).flatMap { $0 == title ? nil : $0 }
+    return RootSearchRow(
+      id: "pane:\(server):\(pane.id.rawValue)",
+      kind: .pane,
+      title: title,
+      subtitle: [isCurrent ? "Current pane" : nil, place, detail].compactMap { $0 }
+        .joined(separator: " · "),
+      category: paneCategory(pane.kind),
+      typeLabel: RootSearchResultKind.pane.typeLabel,
+      actionID: nil,
+      primaryAction: RootSearchAction(
+        title: "Go to Pane", actionID: "pane.reveal",
+        payload: ["pane_id": .string(pane.id.rawValue), "server": .string(server)],
+        enabled: true),
+      secondaryActions: [],
+      searchableText: (searched + [ssh?.resolvedDisplayLabel, detail]).compactMap { $0 }
+        .joined(separator: " "),
+      paneKind: pane.kind)
+  }
+
+  private static func paneCategory(_ kind: PaneKind) -> String {
+    switch kind {
+    case .terminal: ActionCategory.terminal.rawValue
+    case .sshTerminal: ActionCategory.ssh.rawValue
+    case .browser: ActionCategory.browser.rawValue
+    case .filePreview: ActionCategory.filePreview.rawValue
+    case .diff: "Diff"
+    case .capturedPanel: "Captured Panel"
+    }
+  }
+
+  /// `homeDirectory` belongs to the Mac running the pane, so a remote path is never shortened.
+  private static func paneDetail(_ pane: PaneContentRecord) -> String? {
+    func abbreviated(_ path: String) -> String {
+      let home = pane.homeDirectory
+      if path == home { return "~" }
+      return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+    let detail: String? =
+      switch pane.kind {
+      case .terminal: pane.terminalContext.map { abbreviated($0.effectiveCWD) }
+      case .sshTerminal: pane.sshTerminalContext?.effectiveRemoteCWD?.path
+      case .browser: pane.browserContext?.currentURL.map { $0.host ?? $0.absoluteString }
+      case .filePreview:
+        pane.filePreviewContext.map {
+          $0.location.remote == nil ? abbreviated($0.location.path) : $0.location.path
+        }
+      case .diff:
+        pane.diffContext.map {
+          $0.repositoryID.endpoint == .local ? abbreviated($0.repoRoot) : $0.repoRoot
+        }
+      case .capturedPanel: nil
+      }
+    return detail?.isEmpty == false ? detail : nil
   }
 
   private static func workspaceSwitcherSections(_ runtime: IbudoRuntime) -> [WorkspaceSwitcherSection] {

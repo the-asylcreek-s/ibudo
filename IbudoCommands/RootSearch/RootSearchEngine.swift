@@ -23,9 +23,12 @@ public struct RootSearchEngine: Sendable {
     // A palette scope ranks only its own rows, so other rows cannot crowd out the limit.
     // Indexed files live in the Files scope; mixed into the root list they outrank commands on any
     // name match. Open nvim buffers stay, they are not index results.
+    // Open panes would crowd the empty list, so only a query reaches them.
     let rows = Self.mergingDuplicateBuffers(
       scope.map { scope in rows.filter(scope.accepts) }
-        ?? rows.filter { !Self.isIndexedFileRow($0) },
+        ?? rows.filter {
+          !Self.isIndexedFileRow($0) && ($0.kind != .pane || !normalizedQuery.isEmpty)
+        },
       matching: normalizedQuery, separatelyRankedFiles: scope == nil ? [] : separatelyRankedFiles)
     let activeSurfaceContexts = currentSurfaceContexts(from: context)
     guard !normalizedQuery.isEmpty else {
