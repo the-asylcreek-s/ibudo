@@ -48,7 +48,7 @@ Type its name in the Command Palette (`⌘K`) and press `↩`. Press `⌘K` on i
 "<leader> r t": ["program.open", { "program": "lazygit", "place": "tab" }]
 ```
 
-ibùdó opens a shell and types the command at its prompt. If you type first, the command is not sent. When the command succeeds, its pane closes unless `close_on_quit` is off. When it fails, or you stop it with `⌃C`, the shell stays so you can read what happened. The command is never run again on its own: a restored pane, or one reopened after the terminal server restarts, is a plain shell.
+ibùdó opens a shell and types the command at its prompt. If you type first, the command is not sent. When the command succeeds, its pane closes unless `close_on_quit` is off. When it ends with an error, which most commands do if you stop them with `⌃C`, the shell stays so you can read what happened. The command is never run again on its own: a restored pane, or one reopened after the terminal server restarts, is a plain shell.
 
 In another Mac's workspace you see that Mac's programs, and you edit them on that Mac. If none show, update ibùdó there.
 

@@ -25,6 +25,7 @@ struct RuntimeLaunchShellActionInputs {
   var workspaceServicesIdentity: @MainActor @Sendable () -> AnyHashable? = { nil }
   var openSettings: @MainActor @Sendable () -> Void = {}
   var addServer: (@MainActor @Sendable () -> Void)?
+  var editPrograms: (@MainActor @Sendable (String?) -> Void)?
   var showUsageReport: (@MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   var setServerEnabledAvailability: ActionAvailabilityEvaluator?
   var setServerEnabled: AsyncActionHandler?
@@ -140,7 +141,13 @@ extension CommandRoutingLaunchBootstrap {
         }
       },
       setServerEnabledAvailability: inputs.setServerEnabledAvailability,
-      setServerEnabled: inputs.setServerEnabled
+      setServerEnabled: inputs.setServerEnabled,
+      editPrograms: inputs.editPrograms.map { editPrograms in
+        { @Sendable program in
+          runOnMainActor { editPrograms(program) }
+          return .succeeded(ActionDispatchReceipt(actionID: "program.edit"))
+        }
+      }
     )
   }
 
@@ -411,6 +418,7 @@ extension CommandRoutingLaunchBootstrap {
         transfersFocusAfterSuccessfulDispatch: { request in
           request.id.rawValue == "settings.open"
             || request.id.rawValue == "servers.add"
+            || request.id.rawValue == "program.edit"
             || request.id.rawValue == "ssh.upload_files"
             || request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
             || request.id.rawValue

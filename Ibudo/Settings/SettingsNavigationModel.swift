@@ -1,3 +1,4 @@
+import IbudoCore
 import IbudoStorage
 import Observation
 
@@ -5,12 +6,26 @@ import Observation
 final class SettingsNavigationModel {
   static let filesCategory = "Config & Diagnostics"
   static let serversCategory = "Servers"
-  static let categories = ConfigurationSettingCategory.allCases.map(\.rawValue)
-    + [serversCategory, filesCategory]
+  static let programsCategory = "Programs"
+  static let categories: [String] = {
+    var categories = ConfigurationSettingCategory.allCases.map(\.rawValue)
+      + [serversCategory, filesCategory]
+    let terminal = categories.firstIndex(of: ConfigurationSettingCategory.terminal.rawValue)!
+    categories.insert(programsCategory, at: terminal + 1)
+    return categories
+  }()
   static let themesAnchor = "appearance.theme"
   var showsAddServer = false
-  private(set) var category = ConfigurationSettingCategory.appearance.rawValue
-  var search = "" { didSet { changed?() } }
+  private(set) var category = ConfigurationSettingCategory.appearance.rawValue {
+    // Leaving a page removes its fields without a focus change, so the open row saves here.
+    didSet { programDraft?.commit() }
+  }
+  var search = "" {
+    didSet {
+      if oldValue.isEmpty, !search.isEmpty { programDraft?.commit() }
+      changed?()
+    }
+  }
   private(set) var revealedSetting: ConfigurationSetting?
   private(set) var revealsThemes = false
   private(set) var history = [ConfigurationSettingCategory.appearance.rawValue]
@@ -19,6 +34,8 @@ final class SettingsNavigationModel {
   @ObservationIgnored var changed: (() -> Void)?
   let fontFamilies = InstalledFontFamilies()
   @ObservationIgnored private var themePicker: ThemePickerModel?
+  /// The open row of the Programs page.
+  private(set) var programDraft: ProgramDraft?
 
   /// One per Settings window, so leaving and re-entering Appearance keeps the loaded list.
   func themePicker(configuration: AppConfigurationOwner) -> ThemePickerModel {
@@ -81,6 +98,61 @@ final class SettingsNavigationModel {
     revealsThemes = false
     category = history[historyIndex]
     changed?()
+  }
+
+  /// Opens the page on this program. An id that is not in the config leaves no row open.
+  @discardableResult
+  func revealProgram(_ id: String?, configuration: AppConfigurationOwner) -> Task<Void, Never>? {
+    select(Self.programsCategory)
+    guard let id, programDraft?.program.id != id else { return nil }
+    guard let program = configuration.current.config.terminal.programs.first(where: { $0.id == id })
+    else {
+      let closing = closeProgram()
+      return Task { _ = await closing.value }
+    }
+    return openProgram(program, configuration: configuration)
+  }
+
+  /// Nil starts a new program.
+  @discardableResult
+  func openProgram(_ program: TerminalProgram?, configuration: AppConfigurationOwner)
+    -> Task<Void, Never>
+  {
+    let closing = closeProgram()
+    return Task {
+      guard await closing.value else { return }
+      programDraft = ProgramDraft(program, configuration: configuration)
+    }
+  }
+
+  /// False when the open row's text could not be saved, so the row stays.
+  @discardableResult
+  func closeProgram() -> Task<Bool, Never> {
+    let draft = programDraft
+    let saving = draft?.commit()
+    return Task {
+      guard await saving?.value != false else { return false }
+      if programDraft === draft { programDraft = nil }
+      return true
+    }
+  }
+
+  @discardableResult
+  func removeProgram() -> Task<Void, Never> {
+    let draft = programDraft
+    let removing = draft?.remove()
+    return Task {
+      if await removing?.value == true, programDraft === draft { programDraft = nil }
+    }
+  }
+
+  func discardProgram() {
+    programDraft?.discard()
+    programDraft = nil
+  }
+
+  func programsReloaded(_ programs: [TerminalProgram]) {
+    if programDraft?.sync(with: programs) == false { discardProgram() }
   }
 
   func draft(for setting: ConfigurationSetting, configuration: AppConfigurationOwner)

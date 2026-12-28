@@ -6,6 +6,7 @@ public struct ShellActionHandlers: Sendable {
   public let setServerEnabledAvailability: ActionAvailabilityEvaluator?
   public let setServerEnabled: AsyncActionHandler?
   public let openSettings: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
+  public let editPrograms: (@Sendable (String?) -> ActionDispatchResult)?
   public let openCommandPaletteAvailability: ActionAvailabilityEvaluator
   public let openCommandPalette: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
   public let openPaletteScope: (@Sendable (ActionContextSnapshot, PaletteScope) -> ActionDispatchResult)?
@@ -23,9 +24,11 @@ public struct ShellActionHandlers: Sendable {
     openSettings: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     addServer: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
-    setServerEnabled: AsyncActionHandler? = nil
+    setServerEnabled: AsyncActionHandler? = nil,
+    editPrograms: (@Sendable (String?) -> ActionDispatchResult)? = nil
   ) {
     self.openSettings = openSettings
+    self.editPrograms = editPrograms
     self.addServer = addServer
     self.setServerEnabledAvailability = setServerEnabledAvailability
     self.setServerEnabled = setServerEnabled

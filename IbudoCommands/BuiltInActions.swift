@@ -132,6 +132,7 @@ public enum BuiltInActions {
       scopeHandler: shellActions.openPaletteScope,
       settingsHandler: shellActions.openSettings,
       addServerHandler: shellActions.addServer,
+      editProgramsHandler: shellActions.editPrograms,
       setServerEnabledAvailability: shellActions.setServerEnabledAvailability,
       setServerEnabledHandler: shellActions.setServerEnabled
     )

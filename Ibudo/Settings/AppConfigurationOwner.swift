@@ -118,6 +118,24 @@ final class AppConfigurationOwner {
     return false
   }
 
+  /// `previous` is nil for a new program.
+  func saveProgram(
+    _ program: TerminalProgram, replacing previous: TerminalProgram?,
+    expected: ConfigurationSourceSnapshot
+  ) async -> Bool {
+    await saveAndReload {
+      if let previous {
+        _ = try editor.updateProgram(program, from: previous, expected: expected)
+      } else {
+        _ = try editor.addProgram(program, expected: expected)
+      }
+    }
+  }
+
+  func removeProgram(id: String, expected: ConfigurationSourceSnapshot) async -> Bool {
+    await saveAndReload { _ = try editor.removeProgram(id: id, expected: expected) }
+  }
+
   private func saveAndReload(_ write: () throws -> Void) async -> Bool {
     do {
       try write()

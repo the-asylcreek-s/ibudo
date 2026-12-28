@@ -334,6 +334,10 @@
                       "description" : "Toggle Maximize"
                     },
                     {
+                      "const" : "program.edit",
+                      "description" : "Edit Programs…"
+                    },
+                    {
                       "const" : "servers.add",
                       "description" : "Add Server…"
                     },
@@ -4449,6 +4453,35 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "program.edit"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "program" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "program.open"
                           }
                         ],
@@ -6875,6 +6908,10 @@
                         {
                           "const" : "pane.toggle_maximize",
                           "description" : "Toggle Maximize"
+                        },
+                        {
+                          "const" : "program.edit",
+                          "description" : "Edit Programs…"
                         },
                         {
                           "const" : "program.open",
