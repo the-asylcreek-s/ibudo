@@ -433,7 +433,7 @@ public actor GitHubPullRequestMutationService {
             // `authorize` below refuses whatever stops an ordinary merge. A queue also takes
             // failed checks, so there only a new failure stops it.
             guard binding.presentation.matches(live.summary),
-              live.checks.counts.unsuccessful <= binding.checks.counts.unsuccessful,
+              !live.checks.hasNewFailure(since: binding.checks),
               live.checks.headObjectID == binding.checks.headObjectID
             else {
               group.cancelAll()

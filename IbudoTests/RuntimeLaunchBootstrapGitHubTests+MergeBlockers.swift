@@ -18,7 +18,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       XCTAssertFalse(state.canSubmit)
 
       // GitHub can call the merge state clean before the pull request itself reads mergeable, and
-      // the click would refuse the difference.
+      // the server merges only a mergeable one.
       await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED", mergeable: "UNKNOWN")
       state.refreshRequested = true
       try await waitForMergeSheet(production) {
@@ -37,8 +37,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       XCTAssertEqual(state.selectedMethod, .squash)
       XCTAssertFalse(state.isRefreshing)
 
-      // The click refuses a pull request that differs from the one the sheet loaded, so a ready
-      // sheet follows what the list reads behind it.
+      // The click refuses another title than the one the sheet loaded, so a ready sheet follows
+      // what the list reads behind it.
       await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED", title: "Renamed")
       try await acceptList(
         [mergeSheetPullRequest(.approved, title: "Renamed")], in: sheet.runtime,
@@ -105,7 +105,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     try await withOpenMergeSheet(runner: runner, reviewDecision: .reviewRequired) { sheet in
       // A check passes, someone approves and someone comments while the sheet is open.
       await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
-      await runner.setPassedCheckAndComment()
+      await runner.setCheckAndComment("SUCCESS")
       sheet.production.modalCoordinator.submitForTesting()
       try await waitForMergeSheetToClose(sheet)
       let merges = await runner.mergeCount
@@ -117,7 +117,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let runner = GitHubMergeBlockersRunner()
     await runner.setFacts(mergeState: "CLEAN", reviewDecision: "APPROVED")
     try await withOpenMergeSheet(runner: runner) { sheet in
-      await runner.setPassedCheckAndComment()
+      await runner.setCheckAndComment("SUCCESS")
       try await acceptList(
         [mergeSheetPullRequest(.approved, updatedAt: "2026-08-02T00:00:00Z")], in: sheet.runtime,
         prepared: sheet.prepared, query: sheet.listQuery)
@@ -130,6 +130,28 @@ extension RuntimeLaunchBootstrapGitHubTests {
         result, .succeeded(ActionDispatchReceipt(actionID: "github.merge_pull_request")))
       let merges = await runner.mergeCount
       XCTAssertEqual(merges, 1)
+    }
+  }
+
+  func testQueuedMergeStopsForANewFailureAndAConflict() async throws {
+    let runner = GitHubMergeBlockersRunner()
+    await runner.requireMergeQueue()
+    try await withOpenMergeSheet(runner: runner) { sheet in
+      XCTAssertTrue(sheet.state.canSubmit, "a queue waits for reviews and checks itself")
+
+      await runner.setCheckAndComment("FAILURE")
+      sheet.production.modalCoordinator.submitForTesting()
+      try await waitForMergeSheet(sheet.production) { $0.feedback != nil && $0.canSubmit }
+      XCTAssertEqual(
+        sheet.state.feedback, "This sheet was out of date, so nothing was merged. Try again.")
+
+      await runner.setFacts(
+        mergeState: "DIRTY", reviewDecision: "REVIEW_REQUIRED", mergeable: "CONFLICTING")
+      sheet.state.refreshRequested = true
+      try await waitForMergeSheet(sheet.production) { $0.presentation.blockers == [.conflicts] }
+      XCTAssertFalse(sheet.state.canSubmit)
+      let merges = await runner.mergeCount
+      XCTAssertEqual(merges, 0)
     }
   }
 
@@ -422,6 +444,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
   private var state = "OPEN"
   private var checkedHead = String(repeating: "a", count: 40)
   private var checks = "null"
+  private var mergeQueue = "null"
   private var updatedAt = "2026-08-01T00:00:00Z"
   private var mergeReply: GitHubHTTPResult?
   private var isReachable = true
@@ -440,13 +463,15 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
 
   func setCheckedHead(_ head: String) { checkedHead = head }
 
-  func setPassedCheckAndComment() {
+  func setCheckAndComment(_ checkState: String) {
     checks = """
       {"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
-      {"__typename":"StatusContext","context":"tests","state":"SUCCESS"}]}}
+      {"__typename":"StatusContext","context":"tests","state":"\(checkState)"}]}}
       """
     updatedAt = "2026-08-02T00:00:00Z"
   }
+
+  func requireMergeQueue() { mergeQueue = "{\"configuration\":{\"mergeMethod\":\"SQUASH\"}}" }
 
   /// Answers a merge with `reply` while the pull request still reads as open.
   func setMergeReply(_ reply: GitHubHTTPResult) { mergeReply = reply }
@@ -459,7 +484,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     if request.method == .get {
       return success(request.path.hasSuffix("/pulls/12") ? "{\"node_id\":\"PR_12\"}" : "[]")
     }
-    if query.contains("mergePullRequest(input") {
+    if query.contains("mergePullRequest(input") || query.contains("enablePullRequestAutoMerge(input") {
       mergeCount += 1
       if let mergeReply {
         mergeable = "UNKNOWN"
@@ -502,7 +527,7 @@ actor GitHubMergeBlockersRunner: GitHubHTTPExecuting {
     return success(
       """
       {"data":{"repository":{"pullRequest":{"baseRefName":"main",
-      "viewerCanEnableAutoMerge":true,"mergeQueue":null,
+      "viewerCanEnableAutoMerge":true,"mergeQueue":\(mergeQueue),
       "mergeQueueEntry":null,"autoMergeRequest":null}}}}
       """)
   }

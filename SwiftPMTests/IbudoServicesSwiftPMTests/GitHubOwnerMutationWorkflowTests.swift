@@ -387,21 +387,39 @@ struct GitHubOwnerMutationWorkflowTests {
     #expect(await coordinator.ownership(for: fixture.repository) == nil)
   }
 
-  /// The queue takes a pull request whose checks still run, so only a new failure stops it here.
-  @Test(arguments: [GitHubCheckOverallStatus.pending, .passing, .failing])
-  func ownerQueueMergeStopsOnlyForANewFailure(_ status: GitHubCheckOverallStatus) async throws {
+  enum QueueChange: CaseIterable, Sendable {
+    case checkPassed, checkStarted, anotherCheckFailed, conflict
+  }
+
+  /// A queue waits for checks itself, and takes the failures the sheet already showed.
+  @Test(arguments: QueueChange.allCases)
+  func ownerQueueMergeStopsOnlyForChangesThatMatter(_ change: QueueChange) async throws {
     let fixture = try GitHubMutationFixture()
     let authority = try fixture.queueAuthority(capability: .canEnqueue, entry: nil)
-    let binding = try fixture.queueBinding(authority: authority)
-    let now = try fixture.detail(mergeState: .blocked, checkStatus: status)
-    let live = GitHubPullRequestDetail(
-      summary: now.summary,
-      checks: GitHubCheckSummary(
-        counts: now.checks.counts, headObjectID: binding.checks.headObjectID,
-        mergeState: .blocked, attentionChecks: [GitHubCheck(name: "tests", outcome: .running)]))
+    func checks(_ counts: GitHubCheckCounts, failed: String? = nil) -> GitHubCheckSummary {
+      GitHubCheckSummary(
+        counts: counts, headObjectID: fixture.headOID, mergeState: .blocked,
+        attentionChecks: failed.map { [GitHubCheck(name: $0, outcome: .failed)] } ?? [])
+    }
+    let shown = checks(try GitHubCheckCounts(fail: 1, pending: 1), failed: "lint")
+    let binding = try GitHubMergeConfirmationBinding(
+      presentation: fixture.presentation(), checks: shown,
+      authorization: .init(authority: authority, selectedMethod: nil), consequence: .deferred,
+      cleanup: .init(requested: [], completed: []), cleanupBindings: nil)
+    let now =
+      switch change {
+      case .checkPassed: checks(try GitHubCheckCounts(pass: 1, fail: 1), failed: "lint")
+      case .checkStarted: checks(try GitHubCheckCounts(fail: 1, pending: 2), failed: "lint")
+      case .anotherCheckFailed: checks(try GitHubCheckCounts(pass: 1, fail: 1), failed: "tests")
+      case .conflict: shown
+      }
+    let summary = try fixture.detail(
+      mergeability: change == .conflict ? .conflicting : .mergeable
+    ).summary
 
-    let isSent = try await ownerMergeIsSent(binding, live: live, authority: authority)
-    #expect(isSent == (status != .failing))
+    let isSent = try await ownerMergeIsSent(
+      binding, live: .init(summary: summary, checks: now), authority: authority)
+    #expect(isSent == (change == .checkPassed || change == .checkStarted))
   }
 
   enum LastMinuteChange: CaseIterable, Sendable {

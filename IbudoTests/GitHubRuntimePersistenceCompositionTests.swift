@@ -116,7 +116,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       cleanup: .init(
         localRepositoryID: checkout, bindingLocalHead: nil, pullRequestLocalHead: nil,
         pullRequestLocalHeadIsCurrent: false, switchTargets: [:], remoteHead: nil),
-      summary: summary, sheetChecks: sheetChecks)
+      summary: summary, checks: try XCTUnwrap(sheetChecks))
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: false, deleteRemoteHead: false, switchTarget: nil)
     let beforeClick = await runner.requestCount
@@ -131,7 +131,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
       binding: binding, currentQuery: nil, pullRequest: commented, createCapability: nil,
       mergeAuthority: mergeAuthority)
-    let prepared = try await production.prepareMerge(.init(
+    let prepared = await production.prepareMerge(.init(
       targetID: "target", formID: "form", authority: authority))
     let authorization = try XCTUnwrap(prepared)
     XCTAssertEqual(authorization.binding.checks, passing)

@@ -325,6 +325,17 @@ public struct GitHubCheckSummary: Codable, Equatable, Hashable, Sendable {
   public var overallStatus: GitHubCheckOverallStatus { Self.overallStatus(for: counts) }
   public var hasPending: Bool { counts.pending > 0 }
 
+  /// Whether a check failed or was cancelled that had not in `earlier`. Checks can share a name
+  /// across workflows, so a higher count tells too.
+  public func hasNewFailure(since earlier: Self) -> Bool {
+    counts.unsuccessful > earlier.counts.unsuccessful
+      || !unsuccessfulNames.isSubset(of: earlier.unsuccessfulNames)
+  }
+
+  private var unsuccessfulNames: Set<String> {
+    Set(attentionChecks.filter { $0.outcome != .running }.map(\.name))
+  }
+
   public init(
     counts: GitHubCheckCounts, headObjectID: GitObjectID? = nil,
     mergeState: GitHubPullRequestMergeState? = nil, attentionChecks: [GitHubCheck] = []

@@ -9,14 +9,13 @@ public enum GitHubPullRequestMergePolicy {
     guard summary.id.repositoryID == authority.repositoryID,
       summary.id.number == authority.pullRequestNumber,
       summary.baseRefName == authority.baseRefName,
-      summary.state == .open, !summary.isDraft
+      summary.state == .open, !summary.isDraft, summary.mergeability != .conflicting
     else { return nil }
 
     switch authority.mode {
     case .ordinary:
       // GitHub calls only a mergeable pull request clean, so an unknown read earlier does not count.
-      guard consequence == .immediate, summary.mergeability != .conflicting,
-        detail.checks.mergeState == .clean,
+      guard consequence == .immediate, detail.checks.mergeState == .clean,
         [.passing, .skipping, .noChecks].contains(detail.checks.overallStatus)
       else { return nil }
     case .queueRequired:

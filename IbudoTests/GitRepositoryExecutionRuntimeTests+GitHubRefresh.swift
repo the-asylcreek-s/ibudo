@@ -260,7 +260,7 @@ extension GitRepositoryExecutionRuntimeTests {
 
     @MainActor
     func merge() async throws -> GitHubWorkflowCoordinator.WorkflowMutationResult {
-      let prepared = try await production.prepareMerge(.init(
+      let prepared = await production.prepareMerge(.init(
         targetID: "target", formID: "form", authority: authority))
       return await production.merge(.init(
         targetID: "target", authority: authority, formID: "form", confirmationID: nil,
@@ -355,7 +355,7 @@ extension GitRepositoryExecutionRuntimeTests {
         pullRequestLocalHeadIsCurrent: false, switchTargets: [:],
         remoteHead: try GitHubHeadRefIdentity(
           repositoryID: repository, fullRef: "refs/heads/feature", objectID: summary.headObjectID)),
-      summary: summary, sheetChecks: checks)
+      summary: summary, checks: checks)
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: localCleanup, deleteRemoteHead: !localCleanup,
       switchTarget: nil)
