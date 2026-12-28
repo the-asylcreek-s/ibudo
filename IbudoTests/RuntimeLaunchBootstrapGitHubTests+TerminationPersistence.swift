@@ -110,7 +110,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       baseRefName: "main", headRefName: "feature",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repositoryID, crossRepository: .no,
-      mergeability: .mergeable, mergeState: .clean,
+      mergeability: .mergeable,
       url: URL(string: "https://github.com/owner/repository/pull/12")!,
       updatedAt: ISO8601DateFormatter().date(from: "2026-08-01T00:00:00Z")!)
     let prepared = try await prepareAuthority(
@@ -714,11 +714,16 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
   private var checkoutCancelled = false
   private var requests = 0
   private let mergeAuthorityGate: GitHubModalMutationStartGate?
+  private let headIsPublished: Bool
+  private let fork: (former: String, current: String)?
 
   init(
     closeDuration: Duration = .seconds(2),
-    mergeAuthorityGate: GitHubModalMutationStartGate? = nil
+    mergeAuthorityGate: GitHubModalMutationStartGate? = nil,
+    headIsPublished: Bool = true, fork: (former: String, current: String)? = nil
   ) {
+    self.fork = fork
+    self.headIsPublished = headIsPublished
     self.closeDuration = closeDuration
     self.mergeAuthorityGate = mergeAuthorityGate
   }
@@ -769,14 +774,18 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
         {"number":12,"title":"Pull request","state":"OPEN","isDraft":false,
         "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
         "headRepository":{"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository"},
-        "isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
+        "isCrossRepository":false,"mergeable":"MERGEABLE",
         "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
         """
       return success(GitHubHTTPTestPayload.wrap(output, kind: .pullRequestDetail))
     }
+    // GitHub answers for a former name with the name the repository has now.
+    let forkOwners = fork.map { [$0.former, $0.current].map { $0.prefix { $0 != "/" } } } ?? []
+    let isFork = forkOwners.contains { query.contains("\"\($0)\"") }
+    let repository = isFork ? fork?.current ?? "" : "owner/repository"
     if query.contains("defaultBranchRef") {
       let output = """
-        {"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository",
+        {"nameWithOwner":"\(repository)","url":"https://github.com/\(repository)",
         "defaultBranchRef":{"name":"main"},"mergeCommitAllowed":true,
         "squashMergeAllowed":true,"rebaseMergeAllowed":true,
         "viewerDefaultMergeMethod":"MERGE"}
@@ -787,9 +796,11 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
       if let input = request.body.flatMap({ String(data: $0, encoding: .utf8) }),
         input.contains("qualifiedName")
       {
+        let ref =
+          headIsPublished ? #"{"target":{"oid":"\#(String(repeating: "b", count: 40))"}}"# : "null"
         let output = """
-          {"data":{"repository":{"owner":{"__typename":"User","login":"owner"},
-          "ref":{"target":{"oid":"\(String(repeating: "b", count: 40))"}}}}}
+          {"data":{"repository":{"owner":{"__typename":"User",
+          "login":"\(repository.prefix { $0 != "/" })"},"ref":\(ref)}}}
           """
         return success(output)
       }

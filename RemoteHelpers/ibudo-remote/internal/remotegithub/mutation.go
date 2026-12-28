@@ -20,6 +20,7 @@ type MutationCheckout struct {
 	service *Service
 	work    *workflow
 	Base    remotegit.GitHubRepository
+	base    remotegit.GitHubRepository // as the remote names it
 	remotes map[string]remotegit.GitHubRepository
 }
 
@@ -31,11 +32,32 @@ func (s *Service) OpenMutationCheckout(ctx context.Context, token, root string) 
 	if code != "" {
 		return nil, readFailure(ctx, code)
 	}
-	return &MutationCheckout{s, shared.w, shared.base, shared.remotes}, ""
+	return &MutationCheckout{s, shared.w, s.current(shared.base), shared.base, shared.remotes}, ""
 }
 
 func (c *MutationCheckout) Remote(name string) remotegit.GitHubRepository {
+	return c.service.current(c.remotes[name])
+}
+
+// RemoteAddress returns a remote's repository under the name its address has, which stays the same
+// while names are learned or forgotten.
+func (c *MutationCheckout) RemoteAddress(name string) remotegit.GitHubRepository {
 	return c.remotes[name]
+}
+
+// BelongsTo reports whether the checkout's repository is the one GitHub calls name.
+func (c *MutationCheckout) BelongsTo(ctx context.Context, host, name string) bool {
+	if !c.service.leadsTo(ctx, c.work, c.base, name) {
+		return false
+	}
+	c.Base = c.service.current(c.base)
+	return c.Base.Host == host && c.Base.NameWithOwner == name
+}
+
+// RemoteIs reports whether a remote's repository is the one GitHub calls name.
+func (c *MutationCheckout) RemoteIs(ctx context.Context, remote, name string) bool {
+	repo := c.remotes[remote]
+	return repo.Host == c.Base.Host && c.service.leadsTo(ctx, c.work, repo, name)
 }
 
 func (c *MutationCheckout) PushRemoteMatches(ctx context.Context, name string) bool {
@@ -52,7 +74,8 @@ func (c *MutationCheckout) remoteURLMatches(ctx context.Context, name string, ar
 		return false
 	}
 	repo, ok := c.service.readRemote(ctx, c.work, urls)
-	return ok && repo == c.Remote(name)
+	return ok && (repo == c.remotes[name] ||
+		repo.Host == c.Base.Host && c.service.leadsTo(ctx, c.work, repo, c.Remote(name).NameWithOwner))
 }
 
 func (c *MutationCheckout) ReadGit(ctx context.Context, optional bool, args ...string) (string, bool) {
@@ -87,7 +110,7 @@ func (c *MutationCheckout) PullRequest(ctx context.Context, number int) (Mutatio
 		Repository struct{ PullRequest json.RawMessage }
 	}
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
-		"pullRequest(number:$number) { id "+pullRequestFields+" }", map[string]any{"number": number}, &data)
+		"pullRequest(number:$number) { id "+mutationPullRequestFields+" }", map[string]any{"number": number}, &data)
 	if code != "" {
 		return MutationPR{}, code
 	}
@@ -125,6 +148,9 @@ type mutationMergeRepository struct {
 	PullRequest                                                json.RawMessage
 }
 
+// The merge guard also reads GitHub's merge state, which the typed reads leave to the checks.
+const mutationPullRequestFields = pullRequestFields + " mergeStateStatus "
+
 const mutationQueueFields = `
 	viewerCanEnableAutoMerge mergeQueue { configuration { mergeMethod } }
 	mergeQueueEntry { id state } autoMergeRequest { mergeMethod }`
@@ -135,7 +161,7 @@ func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int, base s
 	var data struct{ Repository mutationMergeRepository }
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
 		remoteBranchDeletionFields+` mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number:$number) {
-			id `+pullRequestFields+mutationQueueFields+` commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
+			id `+mutationPullRequestFields+mutationQueueFields+` commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
 		}`, map[string]any{"number": number}, &data)
 	if code != "" {
 		return MutationMergeSnapshot{}, code
@@ -288,7 +314,7 @@ func (c *MutationCheckout) Branch(ctx context.Context, repository, fullRef strin
 	if code != "" {
 		return branch, code
 	}
-	owner, _, _ := strings.Cut(repository, "/")
+	owner, _, _ := strings.Cut(c.service.current(repo).NameWithOwner, "/")
 	r := response.Repository
 	if !strings.EqualFold(r.Owner.Login, owner) || len(r.Ref) == 0 {
 		return branch, "malformedOutput"

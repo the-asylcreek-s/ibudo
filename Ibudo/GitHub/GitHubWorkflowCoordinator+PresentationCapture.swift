@@ -16,8 +16,7 @@ extension GitHubWorkflowCoordinator {
       localHeadObjectID: target.localHeadObjectID,
       workingTreeDirty: target.workingTreeDirty,
       publishedUpstream: target.publishedUpstream,
-      mergeAuthority: pullRequest.flatMap { mergeAuthorities[target.localRepositoryID]?[$0.id] },
-      checks: pullRequest.flatMap { repository.checks[$0.id]?.value })
+      mergeAuthority: pullRequest.flatMap { mergeAuthorities[target.localRepositoryID]?[$0.id] })
   }
 
   func capturePresentationState(

@@ -39,6 +39,8 @@ type Service struct {
 	resolve          func(context.Context, string, map[string]string) (map[string]string, error)
 	network          *environmentCache
 	reads            *readCache
+	// names maps each repository GitHub was asked about to the one it answered with.
+	names sync.Map
 	// storedLoginProbeWait bounds the optional keyring probe in inspect.
 	storedLoginProbeWait time.Duration
 }

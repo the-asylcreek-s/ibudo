@@ -14,6 +14,7 @@ struct ServerFilePreviewService: Sendable {
     var content: LocalFilePreviewContent = .empty
     var byteCount: Int?
     var contentRevision: String?
+    var unanswered = false
     do {
       guard let local = location.local else { throw ServerServiceError.invalidResponse }
       let owner = try await service.identity()
@@ -34,6 +35,7 @@ struct ServerFilePreviewService: Sendable {
       resolution = code == "not_found" ? .missing : .unreadable
     } catch {
       resolution = .unreadable
+      unanswered = true
     }
     return FilePreviewRuntimeLoadResult(
       request: request, resolution: resolution,
@@ -42,7 +44,7 @@ struct ServerFilePreviewService: Sendable {
         detectedType: resolution.detectedType, byteCount: byteCount,
         contentTypeIdentifier: UTType(filenameExtension: (location.path as NSString).pathExtension)?
           .identifier),
-      content: content, contentRevision: contentRevision)
+      content: content, contentRevision: contentRevision, unanswered: unanswered)
   }
 
   private func loadContent(

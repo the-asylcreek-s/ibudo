@@ -17,6 +17,7 @@ private struct GitPanelResolvedContentProjection {
 }
 
 struct GitPanelModel: Equatable, Sendable {
+  let workspaceTabID: WorkspaceTabID?
   let title: String
   let statusTitle: String
   let statusDetail: String?
@@ -189,6 +190,11 @@ struct GitPanelModel: Equatable, Sendable {
     repositoryPicker = GitPanelRepositoryPickerModel(
       identity: repositoryPickerIdentity, candidates: transient.repositoryCandidates,
       isRetargeting: transient.isRetargeting, statuses: transient.repositoryStatuses)
+    workspaceTabID =
+      switch state {
+      case .resolved(let context), .refreshFailed(let context, _): context.workspaceTabID
+      case .resolving, .unavailable: nil
+      }
     var headerBranchTitle: String?
     var headerAheadCount = 0
     var headerBehindCount = 0
@@ -248,7 +254,8 @@ struct GitPanelModel: Equatable, Sendable {
         GitPanelPullRequestModel(
           projection: $0,
           isAttached: context.snapshot?.branch.isDetached != true,
-          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes))
+          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes),
+          now: now)
       }
       showsCommitControls = true
       let snapshot = context.snapshot
@@ -266,7 +273,7 @@ struct GitPanelModel: Equatable, Sendable {
         snapshot?.workingTree.hasStagedChanges == true
         && transient.pendingRowOperations.isEmpty
         && !transient.isBulkOperationPending
-    case .refreshFailed(let context, _):
+    case .refreshFailed(let context, let reason):
       let resolved = Self.resolvedContent(
         context: context,
         transient: transient,
@@ -274,8 +281,13 @@ struct GitPanelModel: Equatable, Sendable {
         now: now
       )
       title = resolved.title
-      statusTitle = "Repository metadata unavailable"
-      statusDetail = "Using the last resolved repository context."
+      if reason == .remoteGitUnavailable {
+        statusTitle = Self.unavailableMessage(for: reason).title
+        statusDetail = GitFocusedRepoPanelState.remoteSessionLostDetail
+      } else {
+        statusTitle = "Repository metadata unavailable"
+        statusDetail = "Using the last resolved repository context."
+      }
       rows = resolved.rows
       rootTrustTitle = "Trusted root"
       primaryActionTitle = "Open Diff"
@@ -295,7 +307,8 @@ struct GitPanelModel: Equatable, Sendable {
         GitPanelPullRequestModel(
           projection: $0,
           isAttached: context.snapshot?.branch.isDetached != true,
-          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes))
+          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes),
+          now: now)
       }
       showsCommitControls = true
       let snapshot = context.snapshot
@@ -380,10 +393,8 @@ struct GitPanelModel: Equatable, Sendable {
         ].compactMap { $0 })
       text.append(
         contentsOf: pullRequests.rows.flatMap {
-          [
-            $0.numberTitle, $0.title, $0.stateTitle, $0.baseTitle, $0.headTitle,
-            $0.mergeabilityTitle, $0.checkStatusTitle, $0.checkCountsTitle,
-          ].compactMap { $0 }
+          [$0.numberTitle, $0.title, $0.age, $0.branchTitle, $0.baseTitle, $0.summary.author?.login]
+            .compactMap { $0 }
         })
     }
     if let inlineFailure {

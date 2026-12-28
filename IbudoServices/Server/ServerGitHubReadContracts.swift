@@ -11,6 +11,8 @@ public enum ServerGitHubRead: Sendable {
   case checks(number: Int, cursor: String?)
   /// Page one of the checks of several pull requests of the repository, in one request.
   case checksBatch(numbers: [Int])
+  /// Page one of one pull request's checks with its reviews, requests and comment count.
+  case statusDetail(number: Int)
   case head(fullRef: String, remote: String?)
   case createMetadata(field: GitHubCreateMetadataField, query: String?)
   case mergeAuthority(number: Int, baseRef: String? = nil)
@@ -27,6 +29,7 @@ public enum ServerGitHubRead: Sendable {
     case .detail: "detail"
     case .checks: "checks"
     case .checksBatch: "checksBatch"
+    case .statusDetail: "statusDetail"
     case .head: "head"
     case .createMetadata: "createMetadata"
     case .mergeAuthority: "mergeAuthority"
@@ -57,7 +60,13 @@ public struct ServerGitHubReadResult<Value: Decodable & Sendable>: Decodable, Se
     public let parameters: Parameters?
   }
 
+  public struct Renamed: Decodable, Sendable {
+    public let from: Repository
+    public let to: Repository
+  }
+
   public let rules: [Rule]?
+  public let renamed: [Renamed]?
   public let repository: Repository
   public let headRef: String?
   public let headRepository: Repository?
@@ -82,7 +91,7 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
     case .list(let filter, let selection):
       try fields.encode(filter.rawValue, forKey: .filter)
       try fields.encode(selection.rawValue, forKey: .selection)
-    case .detail(let number):
+    case .detail(let number), .statusDetail(let number):
       try fields.encode(number, forKey: .number)
     case .mergeAuthority(let number, let baseRef):
       try fields.encode(number, forKey: .number)

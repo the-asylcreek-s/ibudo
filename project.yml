@@ -593,6 +593,7 @@ targets:
           - GitSidebarDiffStateTests.swift
           - GitSidebarReviewFingerprintTests.swift
           - GitPanelNativeDiffListExpansionTests.swift
+          - GitSidebarDiffMemoryTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
           - GitSidebarScopedReadTests.swift
@@ -639,6 +640,7 @@ targets:
           - GitHubPullRequestModalMergeProgressHostedAppTests.swift
           - GitPanelViewTests+HistoryStash.swift
           - GitPanelViewTests+GitHub.swift
+          - GitPanelPullRequestPopoverTests.swift
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
@@ -717,6 +719,7 @@ targets:
           - RemoteServersRuntimeTests+SSHImport.swift
           - RemoteServersRuntimeTests+ToggleEnabled.swift
           - RemoteServersRuntimeTests+NetworkRecovery.swift
+          - RemoteServersRuntimeTests+Reconnect.swift
           - ForwardedFilesOwnershipTests.swift
           - ForwardedFilesOwnerFixture.swift
           - TerminalLinkOpenTests.swift
@@ -743,6 +746,7 @@ targets:
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
+          - ForwardedGitWorkspaceTestCase.swift
           - ForwardedPaletteOptionsTests.swift
           - GestureFailurePresenterTests.swift
           - ForwardedGitFocusedPaneTests.swift
@@ -937,6 +941,7 @@ targets:
       - IbudoTests/GitSidebarDiffStateTests.swift
       - IbudoTests/GitSidebarReviewFingerprintTests.swift
       - IbudoTests/GitPanelNativeDiffListExpansionTests.swift
+      - IbudoTests/GitSidebarDiffMemoryTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift
       - IbudoTests/GitSidebarScopedReadTests.swift
@@ -1021,6 +1026,7 @@ targets:
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitPanelViewTests+GitHub.swift
+      - IbudoTests/GitPanelPullRequestPopoverTests.swift
       - IbudoTests/GitFoundationProcessExecutorEnvironmentTests.swift
       - IbudoTests/LocalControlSSHProfileDispatchTests.swift
       - IbudoTests/LocalControlTransferApprovalTests.swift
@@ -1200,6 +1206,7 @@ targets:
       - IbudoTests/RemoteServersRuntimeTests+SSHImport.swift
       - IbudoTests/RemoteServersRuntimeTests+ToggleEnabled.swift
       - IbudoTests/RemoteServersRuntimeTests+NetworkRecovery.swift
+      - IbudoTests/RemoteServersRuntimeTests+Reconnect.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
       - IbudoTests/ForwardedFilesOwnerFixture.swift
       - IbudoTests/TerminalLinkOpenTests.swift
@@ -1226,6 +1233,7 @@ targets:
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift
+      - IbudoTests/ForwardedGitWorkspaceTestCase.swift
       - IbudoTests/ForwardedPaletteOptionsTests.swift
       - IbudoTests/GestureFailurePresenterTests.swift
       - IbudoTests/ForwardedGitFocusedPaneTests.swift

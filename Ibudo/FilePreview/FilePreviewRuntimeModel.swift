@@ -25,6 +25,8 @@ final class FilePreviewRuntimeModel {
   /// keeps it, so views keyed on it (open comment popovers, Quick Look) are not rebuilt.
   private(set) var contentID: String?
   private(set) var isClosed = false
+  /// The last read failed, and the content on screen is from an earlier one.
+  private(set) var refreshFailed = false
   /// Survives tab switches, which rebuild the pane view and its @State.
   @ObservationIgnored var textPresentationMode = FilePreviewTextPresentationMode.source
   @ObservationIgnored var wrapsTextLines = false
@@ -167,8 +169,13 @@ final class FilePreviewRuntimeModel {
     selectedText = selectedText(from: content, selection: selection)
   }
 
-  func invalidateRemoteContext() {
+  func invalidateRemoteContext(refreshFailed: Bool = false) {
     guard context.location.remote != nil else { return }
+    if keepLoadedContent() {
+      if refreshFailed { self.refreshFailed = true }
+      pendingRequestIDs = []
+      return
+    }
     let request = beginLoad()
     _ = apply(
       FilePreviewRuntimeLoadResult(
@@ -186,8 +193,15 @@ final class FilePreviewRuntimeModel {
     selectedText = nil
   }
 
+  private func keepLoadedContent() -> Bool {
+    guard let completedLoad, case .ready = completedLoad.state else { return false }
+    (state, currentRequestID) = (completedLoad.state, completedLoad.id)
+    return true
+  }
+
   private func resetContent() {
     completedLoad = nil
+    refreshFailed = false
     pendingRequestIDs = []
     content = .empty
     readyResolutionForPendingRefresh = nil
@@ -214,6 +228,14 @@ final class FilePreviewRuntimeModel {
     if let index = pendingRequestIDs.firstIndex(of: result.request.requestID) {
       pendingRequestIDs.removeFirst(index + 1)
     }
+    // Content already read stays while its file cannot be reached.
+    if result.unanswered || result.resolution == .remoteUnavailable
+      || result.resolution == .remoteError, keepLoadedContent()
+    {
+      refreshFailed = true
+      return false
+    }
+    refreshFailed = false
 
     if !isSameContent(as: result) { contentID = result.request.requestID }
     content = result.content

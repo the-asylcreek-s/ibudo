@@ -13,11 +13,12 @@ import (
 )
 
 type checksServer struct {
-	mu       sync.Mutex
-	queries  [][]int // pull request numbers asked for by each GraphQL request
-	missing  map[int]bool
-	nextPage map[int]bool
-	status   int
+	mu        sync.Mutex
+	queries   [][]int // pull request numbers asked for by each GraphQL request
+	documents []string
+	missing   map[int]bool
+	nextPage  map[int]bool
+	status    int
 }
 
 func (c *checksServer) serve(t *testing.T) func(*http.Request) (*http.Response, error) {
@@ -31,6 +32,7 @@ func (c *checksServer) serve(t *testing.T) func(*http.Request) (*http.Response, 
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		c.documents = append(c.documents, input.Query)
 		var asked []int
 		var aliases []string
 		for _, match := range regexp.MustCompile(`(\w+):pullRequest\(number:\$(\w+)\)`).FindAllStringSubmatch(input.Query, -1) {
@@ -97,7 +99,7 @@ func readBatch(t *testing.T, s *Service, request ReadRequest) (map[string]json.R
 	return data.PullRequests, ""
 }
 
-func TestChecksBatchReadsThirtyPullRequestsInThreeRequests(t *testing.T) {
+func TestChecksBatchReadsThirtyPullRequestsInFourRequests(t *testing.T) {
 	t.Parallel()
 	s, request, server := checksFixture(t)
 	server.nextPage[7] = true
@@ -106,8 +108,8 @@ func TestChecksBatchReadsThirtyPullRequestsInThreeRequests(t *testing.T) {
 	if code != "" || len(pulls) != 30 {
 		t.Fatalf("code=%q pulls=%d", code, len(pulls))
 	}
-	if len(server.queries) != 3 {
-		t.Fatalf("GraphQL requests = %d, want 3", len(server.queries))
+	if len(server.queries) != 4 {
+		t.Fatalf("GraphQL requests = %d, want 4", len(server.queries))
 	}
 	for _, asked := range server.queries {
 		if len(asked) > checksBatchChunk {
@@ -141,6 +143,64 @@ func TestChecksBatchFailsWholeWhenGitHubRejects(t *testing.T) {
 	request.Numbers = checksNumbers(14)
 	if _, code := readBatch(t, s, request); code != "authenticationRequired" {
 		t.Fatalf("code = %q", code)
+	}
+}
+
+// GitHub's merge state is slow to compute, so the rows leave it out. The checks carry it
+// instead, and the owner's merge guard reads it for itself.
+func TestMergeStateIsReadWithChecksAndByTheMergeGuardButNotWithRows(t *testing.T) {
+	t.Parallel()
+	s, request, server := checksFixture(t)
+	ctx := context.Background()
+	document := func(read func()) string {
+		server.documents = nil
+		read()
+		if len(server.documents) != 1 {
+			t.Fatalf("GraphQL requests = %d, want 1", len(server.documents))
+		}
+		return server.documents[0]
+	}
+	typed := func(method string, input ReadRequest) string {
+		return document(func() {
+			if _, code := s.Read(ctx, method, input); code != "" {
+				t.Fatalf("%s: %q", method, code)
+			}
+		})
+	}
+	single := request
+	single.Number = 7
+	list := request
+	list.Filter, list.Selection = "open", "repository"
+	batch := request
+	batch.Numbers = []int32{1, 2}
+	for name, query := range map[string]string{
+		"list": typed("github.pr.list", list), "detail": typed("github.pr.detail", single),
+	} {
+		if strings.Contains(query, "mergeStateStatus") || !strings.Contains(query, "latestOpinionatedReviews") {
+			t.Errorf("%s query: %s", name, query)
+		}
+	}
+	for method, want := range map[string]struct {
+		input ReadRequest
+		links bool
+	}{
+		"github.pr.checks": {single, true}, "github.pr.checksBatch": {batch, false}, "github.pr.statusDetail": {single, true},
+	} {
+		query := typed(method, want.input)
+		if !strings.Contains(query, "mergeStateStatus") || strings.Contains(query, "detailsUrl") != want.links ||
+			strings.Contains(query, "targetUrl") != want.links {
+			t.Errorf("%s query: %s", method, query)
+		}
+	}
+	if query := typed("github.pr.statusDetail", single); !strings.Contains(query, "reviewRequests") || !strings.Contains(query, "totalCount") {
+		t.Errorf("status detail query: %s", query)
+	}
+	checkout, code := s.OpenMutationCheckout(ctx, request.Repository, request.Root)
+	if code != "" {
+		t.Fatal(code)
+	}
+	if query := document(func() { checkout.PullRequest(ctx, 7) }); !strings.Contains(query, "mergeStateStatus") {
+		t.Errorf("merge guard query: %s", query)
 	}
 }
 

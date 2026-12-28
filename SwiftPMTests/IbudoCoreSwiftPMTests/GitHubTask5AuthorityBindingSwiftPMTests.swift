@@ -121,7 +121,7 @@ private struct Fixture {
       id: pullRequest, title: "Exact", state: .open, isDraft: false,
       baseRefName: "main", headRefName: "topic", headObjectID: headOID,
       headRepositoryID: fork, crossRepository: .yes, mergeability: .mergeable,
-      mergeState: .clean, url: URL(string: "https://github.com/base/repo/pull/7")!,
+      url: URL(string: "https://github.com/base/repo/pull/7")!,
       updatedAt: Date(timeIntervalSince1970: 1))
     return try GitHubPullRequestPresentationIdentity(
       summary: summary, acceptedTargetID: "accepted", contextGeneration: 1)

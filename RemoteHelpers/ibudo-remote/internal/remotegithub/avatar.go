@@ -120,7 +120,7 @@ func (s *Service) readCommitAvatars(ctx context.Context, w *workflow, repo remot
 	if json.Unmarshal(envelope.Data, &identity) != nil {
 		return "malformedOutput"
 	}
-	if !strings.EqualFold(identity.Repository.NameWithOwner, repo.NameWithOwner) {
+	if !s.answered(repo, identity.Repository.NameWithOwner) {
 		s.invalidate(w)
 		return "repositoryUnresolved"
 	}

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IbudoCore
+import os
 
 /// Nonblocking socket I/O runs off the cooperative executor, with one total deadline.
 public struct UnixServerServiceTransport: ServerServiceTransport {
@@ -8,10 +9,16 @@ public struct UnixServerServiceTransport: ServerServiceTransport {
   public static let responseLimit = 2 * 1024 * 1024 + 4096
   /// The longest deadline one exchange may ask for; a longer one fails at once with `timeout`.
   public static let maxTimeout: TimeInterval = 30
-  public let socketPath: String
+  private let path: OSAllocatedUnfairLock<String>
+  public var socketPath: String { path.withLock { $0 } }
 
   public init(socketPath: String) {
-    self.socketPath = socketPath
+    path = OSAllocatedUnfairLock(initialState: socketPath)
+  }
+
+  /// Copies share the path, so every client built on this transport follows a moved tunnel.
+  public func redirect(socketPath: String) {
+    path.withLock { $0 = socketPath }
   }
 
   public func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {

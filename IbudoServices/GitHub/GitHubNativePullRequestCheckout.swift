@@ -29,11 +29,9 @@ struct GitHubNativePullRequestCheckout: Sendable {
           localRepositoryID: repository, host: id.repositoryID.host,
           headFullRef: "refs/heads/\(presentation.headRefName)")
       let matching = remotes.filter { $0.value == id.repositoryID }.map(\.key).sorted()
-      let source =
-        matching.contains("origin")
-        ? "origin"
-        : matching.first
-          ?? "https://\(id.repositoryID.host)/\(id.repositoryID.nameWithOwner).git"
+      let baseRemote = matching.contains("origin") ? "origin" : matching.first
+      let source = await fetchSource(
+        id.repositoryID, remote: baseRemote, localRepository: repository, runner: runner)
       let fetch = await run(
         ["fetch", "--no-tags", "--", source, "refs/pull/\(id.number)/head"], repository,
         runner: runner)
@@ -72,21 +70,40 @@ struct GitHubNativePullRequestCheckout: Sendable {
           localRepository: repository, runner: runner)
       else { return refusal() }
       let trackingRef = "refs/remotes/\(remote)/\(branch)"
+      let headSource = await fetchSource(
+        headRepository, remote: remote, localRepository: repository, runner: runner)
       let trackFetch = await run(
-        ["fetch", "--no-tags", "--", remote, "refs/heads/\(branch):\(trackingRef)"], repository,
+        ["fetch", "--no-tags", "--", headSource, "refs/heads/\(branch):\(trackingRef)"], repository,
         runner: runner)
       guard trackFetch.succeeded else { return trackFetch }
       let tracked = await run(["rev-parse", "--verify", trackingRef], repository, runner: runner)
       guard tracked.succeeded, value(tracked) == presentation.headObjectID.rawValue else {
         return refusal()
       }
-      return await run(
-        ["checkout", "--track", "-b", branch, trackingRef, "--"], repository, runner: runner)
+      let checkout = await run(
+        ["checkout", "-b", branch, presentation.headObjectID.rawValue, "--"], repository,
+        runner: runner)
+      guard checkout.succeeded else { return checkout }
+      // Tracking is best effort: a single-branch clone cannot track this branch. Git finds that out
+      // after it has changed the files, so `checkout --track` would leave them on the old branch.
+      _ = await run(
+        ["branch", "--set-upstream-to=\(trackingRef)", "--", branch], repository, runner: runner)
+      return checkout
     } catch let error as GitContractError
       where error.diagnosticCode == "github_checkout_other_worktree"
     {
       throw error
     } catch { return refusal(didStart: false) }
+  }
+
+  private func fetchSource(
+    _ id: GitHubRepositoryID, remote: String?, localRepository: GitRepositoryID,
+    runner: any GitCommandRunning
+  ) async -> String {
+    guard let remote else { return GitHubRepositoryNames.address(id) }
+    return await GitHubRepositoryNames.fetchSource(id, remote: remote) {
+      await run($0, localRepository, runner: runner)
+    }
   }
 
   /// Names the worktree behind a refused checkout. Git decides first: a bare repository is listed

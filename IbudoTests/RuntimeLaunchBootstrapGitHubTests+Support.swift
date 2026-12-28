@@ -7,7 +7,8 @@ import IbudoServices
 enum GitHubRuntimeTestError: Error { case unexpectedRead }
 
 struct NoOpGitHubTestEnvironment: RepositoryEnvironmentResolving {
-  func resolve(root: String) async throws -> [String: String] { [:] }
+  var values: [String: String] = [:]
+  func resolve(root: String) async throws -> [String: String] { values }
 }
 
 final class GitHubTraceLineProbe: @unchecked Sendable {
@@ -43,9 +44,22 @@ struct GitHubPreparedAuthority {
 
 actor GitHubNetworkReadProbe {
   private var count = 0
+  private(set) var error: GitHubServiceError?
 
-  func record() {
+  /// The repository that the checkout's remote names now.
+  private(set) var movedTo: GitHubRepositoryID?
+
+  func failing(_ error: GitHubServiceError?) { self.error = error }
+
+  func moving(to repositoryID: GitHubRepositoryID) { movedTo = repositoryID }
+
+  private var duringRead: (@MainActor @Sendable () async -> Void)?
+
+  func duringRead(_ look: @escaping @MainActor @Sendable () async -> Void) { duringRead = look }
+
+  func record() async {
     count += 1
+    await duringRead?()
   }
 
   func readCount() -> Int {
@@ -114,6 +128,7 @@ actor GitHubListQueryProbe {
   private var reads = 0
   private var cancelled = false
   private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+  private(set) var error: GitHubServiceError?
 
   init(result: [GitHubPullRequestSummary], suspends: Bool = false) {
     self.result = result
@@ -121,6 +136,8 @@ actor GitHubListQueryProbe {
   }
 
   func returning(_ result: [GitHubPullRequestSummary]) { self.result = result }
+
+  func failing(_ error: GitHubServiceError?) { self.error = error }
 
   func read(_ query: GitHubPullRequestListQuery) async -> [GitHubPullRequestSummary] {
     captured = query
@@ -141,6 +158,14 @@ actor GitHubListQueryProbe {
 
   func waitUntilStarted(file: StaticString = #filePath, line: UInt = #line) async throws {
     try await waitForGitTest("list read to start", file: file, line: line) { reads > 0 }
+  }
+
+  func waitUntilRead(
+    _ repositoryID: GitHubRepositoryID, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("list read of \(repositoryID)", file: file, line: line) {
+      captured?.repositoryID == repositoryID
+    }
   }
 
   func readCount() -> Int {
@@ -165,6 +190,7 @@ actor GitHubCheckReadProbe {
   private var ids: [GitHubPullRequestID] = []
   private var head: GitObjectID
   private var counts: GitHubCheckCounts
+  private var duringRead: (@MainActor @Sendable () -> Void)?
 
   init(
     head: GitObjectID = try! GitObjectID(String(repeating: "a", count: 40)),
@@ -176,6 +202,8 @@ actor GitHubCheckReadProbe {
 
   func returning(head: GitObjectID) { self.head = head }
 
+  func duringRead(_ look: @escaping @MainActor @Sendable () -> Void) { duringRead = look }
+
   nonisolated static func reader(
     _ probe: GitHubCheckReadProbe?
   ) -> (@Sendable (GitHubPullRequestID) async throws -> GitHubCheckSummary)? {
@@ -183,8 +211,9 @@ actor GitHubCheckReadProbe {
     return { id in try await probe.read(id) }
   }
 
-  func read(_ id: GitHubPullRequestID) throws -> GitHubCheckSummary {
+  func read(_ id: GitHubPullRequestID) async throws -> GitHubCheckSummary {
     ids.append(id)
+    await duringRead?()
     return GitHubCheckSummary(counts: counts, headObjectID: head)
   }
 
@@ -762,7 +791,7 @@ actor GitHubProductionReconciliationRunner: GitHubHTTPExecuting {
         {"number":12,"title":"Pull request","state":"CLOSED","isDraft":false,
         "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
         "headRepository":{"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository"},
-        "isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
+        "isCrossRepository":false,"mergeable":"MERGEABLE",
         "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
         """
     case .checks:
@@ -885,7 +914,7 @@ enum GitHubHTTPTestPayload {
     return template
   }
   static let emptyChecks =
-    "{\"data\":{\"repository\":{\"pullRequest\":{\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"statusCheckRollup\":null}}}}"
+    "{\"data\":{\"repository\":{\"pullRequest\":{\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"mergeStateStatus\":\"CLEAN\",\"statusCheckRollup\":null}}}}"
   static func wrap(_ json: String, kind: GitHubProductionReconciliationRunner.Kind) -> String {
     switch kind {
     case .repository: return "{\"data\":{\"viewer\":{\"login\":\"viewer\"},\"repository\":\(json)}}"

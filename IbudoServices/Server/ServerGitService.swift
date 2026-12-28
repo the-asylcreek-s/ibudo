@@ -143,7 +143,25 @@ public final class ServerGitService: @unchecked Sendable {
     guard isCurrent(binding), request.repository == binding.repository.token,
       request.root == binding.repository.root
     else { throw GitRemoteTransportError.staleContext }
-    return try await performGit(request, identity: binding.identity, input: input, onStart: onStart)
+    guard request.githubContext != nil, ServerGitOperationScope.current == nil else {
+      return try await performGit(
+        request, identity: binding.identity, input: input, onStart: onStart)
+    }
+    // The server wants a lease for every command that can use GitHub credentials. It refuses an
+    // SSH request that names a purpose.
+    let scope = ServerGitOperationScope(
+      service: self, binding: binding, operationID: UUID().uuidString,
+      purpose: sshConnection == nil ? GitHubEnvironmentScope.LeasePurpose.read.rawValue : nil)
+    do {
+      let response = try await ServerGitOperationScope.$current.withValue(scope) {
+        try await performGit(request, identity: binding.identity, input: input, onStart: onStart)
+      }
+      await scope.end()
+      return response
+    } catch {
+      await scope.end()
+      throw error
+    }
   }
 
   private func performGit(

@@ -300,7 +300,7 @@ func (s *Service) Execute(ctx context.Context, method string, payload json.RawMe
 			if err != nil {
 				return nil, githubMutationError(err)
 			}
-			if record.Host != checkout.Base.Host || record.Repository != checkout.Base.NameWithOwner {
+			if !checkout.BelongsTo(ctx, record.Host, record.Repository) {
 				return nil, "unknown_operation"
 			}
 			s.scheduleGitHubRecovery(record, checkout, scope.Root)
@@ -399,7 +399,7 @@ func (s *Service) beginGitHubMutation(ctx context.Context, service Mutator, scop
 	if code != "" {
 		return nil, code
 	}
-	if request.Host != checkout.Base.Host || request.Repository != checkout.Base.NameWithOwner {
+	if !checkout.BelongsTo(ctx, request.Host, request.Repository) {
 		return nil, "stale_context"
 	}
 	done = startStep("prepare_mutation")

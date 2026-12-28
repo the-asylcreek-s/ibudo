@@ -43,18 +43,20 @@ extension GitRepositoryExecutionRuntimeTests {
       current: { _ in nil }, list: { await probe.read($0) }), persistence: persistence)
     await store.bind(binding)
     let beforeClose = await store.projectListCache(binding: binding, query: openQuery)
-    XCTAssertEqual(beforeClose, .fresh)
+    guard case .started = beforeClose else {
+      return XCTFail("A saved list must still be re-read, got \(beforeClose)")
+    }
 
     await store.invalidateMutationProjections(binding: binding, pullRequestID: open.id)
     _ = await store.selectList(allQuery.selection, for: checkout)
-    let cacheDecision = await store.projectListCache(binding: binding, query: allQuery)
+    let allStart = await store.projectListCache(binding: binding, query: allQuery)
     let beforeRefresh = await store.model(for: checkout)
     XCTAssertNil(beforeRefresh?.lists[allQuery.selection]?.value)
-    if case .refresh(let token) = cacheDecision {
+    if case .started(let token) = allStart {
       let accepted = await store.refreshList(binding: binding, query: allQuery, token: token)
       XCTAssertTrue(accepted)
     } else {
-      XCTFail("All must refresh after a close receipt, got \(cacheDecision)")
+      XCTFail("All must refresh after a close receipt, got \(allStart)")
     }
     let afterRefresh = await store.model(for: checkout)
     XCTAssertEqual(afterRefresh?.lists[allQuery.selection]?.value, [closed])
@@ -106,10 +108,10 @@ extension GitRepositoryExecutionRuntimeTests {
       list: { query in query.selection.filter == .all ? await probe.read(query) : [] }),
       persistence: persistence)
     await store.bind(binding)
-    let cachedAll = await store.projectListCache(binding: binding, query: allQuery)
-    let cachedOpen = await store.projectListCache(binding: binding, query: openQuery)
-    XCTAssertEqual(cachedAll, .fresh)
-    XCTAssertEqual(cachedOpen, .fresh)
+    _ = await store.projectListCache(binding: binding, query: allQuery)
+    _ = await store.projectListCache(binding: binding, query: openQuery)
+    let held = await store.model(for: checkout)?.lists[allQuery.selection]?.value
+    XCTAssertEqual(held, [open])
 
     let operations = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
@@ -150,14 +152,15 @@ extension GitRepositoryExecutionRuntimeTests {
     let recoveryCalls = await transport.recoveryCalls
     XCTAssertEqual(recoveryCalls, watcher ? 0 : 1)
 
+    // A watched operation ends without naming its pull request, so its row is only old, not wrong.
+    let beforeReread = await store.model(for: checkout)?.lists[allQuery.selection]?.value
+    XCTAssertEqual(beforeReread, watcher ? [open] : [])
+
     let selection = await workflow.selectPullRequestList(
       targetID: targetID, filter: .all, showsCurrentBranch: false)
     XCTAssertEqual(selection, .succeeded)
     let deadline = ContinuousClock.now + .seconds(2)
-    let immediate = await store.model(for: checkout)?.lists[allQuery.selection]?.value
-    let restoredOpen = immediate?.contains { $0.state == .open } == true
-    XCTAssertFalse(restoredOpen)
-    while !restoredOpen, ContinuousClock.now < deadline {
+    while ContinuousClock.now < deadline {
       let rows = await store.model(for: checkout)?.lists[allQuery.selection]?.value
       if rows == [closed] { break }
       try await Task.sleep(for: .milliseconds(10))
@@ -177,19 +180,111 @@ extension GitRepositoryExecutionRuntimeTests {
   }
 
   private func assertOwnerMergeCompletesWithPendingRefreshes(localCleanup: Bool) async throws {
+    let remaining = try RuntimeLaunchBootstrapGitHubTests.pullRequest(
+      repositoryID: GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository"),
+      number: 13)
+    let checkGate = GitHubRefreshGate()
+    let localGate = GitHubRefreshGate()
+    let fixture = try await ownerMergeFixture(
+      server: GitHubQuitOwnerStub(mergeCleanup: localCleanup ? 2 : 4), localCleanup: localCleanup,
+      list: { [remaining] }, beforeChecks: { await checkGate.pause() },
+      beforeLocalRefresh: { await localGate.pause() })
+    defer { fixture.model.close() }
+
+    var result: GitActionResult?
+    let dispatch = Task { result = try await fixture.merge().dispatchResult }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while ContinuousClock.now < deadline {
+      let localReady = await localGate.calls > 0 || !localCleanup
+      if result != nil, await checkGate.calls > 0, localReady { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertEqual(result, .succeeded)
+    let projections = await fixture.store.model(for: fixture.binding.localRepositoryID)
+    XCTAssertEqual(projections?.lists[.initial]?.value, [remaining])
+    let checksStarted = await checkGate.calls
+    let localStarted = await localGate.calls
+    XCTAssertEqual(checksStarted, 1)
+    XCTAssertEqual(localStarted, localCleanup ? 1 : 0)
+    if localCleanup {
+      // Separate GitHub contexts, so a timeout in one can't cancel the other.
+      let checksScope = await checkGate.scope
+      let localScope = await localGate.scope
+      XCTAssertNotNil(checksScope)
+      XCTAssertNotNil(localScope)
+      XCTAssertFalse(checksScope === localScope)
+    }
+
+    await checkGate.release()
+    await localGate.release()
+    try await dispatch.value
+    for task in Array(fixture.production.presentationTasks.values) { await task.value }
+  }
+
+  /// Nothing changed, so the pull request stays listed and marked as the current one, even when
+  /// GitHub cannot be read after the refusal.
+  func testRefusedOwnerMergeKeepsThePullRequestForAnotherTry() async throws {
+    let fixture = try await ownerMergeFixture(
+      server: GitHubQuitOwnerStub(mergeCleanup: 0, mergeOutcome: "not_applied"),
+      localCleanup: false, list: { throw GitHubServiceError.unreachable })
+    defer { fixture.model.close() }
+    let summary = fixture.summary
+    let query = try GitHubCurrentBranchQueryIdentity(
+      repositoryID: summary.id.repositoryID, localFullRef: "refs/heads/feature",
+      localHeadObjectID: XCTUnwrap(summary.headObjectID),
+      head: GitHubHeadRefIdentity(
+        repositoryID: summary.id.repositoryID, fullRef: "refs/heads/feature",
+        objectID: summary.headObjectID),
+      generation: fixture.binding.contextGeneration)
+    let token = await fixture.store.beginCurrentRead(binding: fixture.binding, query: query)
+    _ = await fixture.store.acceptCurrent(summary, for: try XCTUnwrap(token), source: .runtime)
+
+    for _ in 1...2 {
+      let refused = try await fixture.merge()
+      XCTAssertEqual(refused.outcome, .notApplied)
+      for task in Array(fixture.production.presentationTasks.values) { await task.value }
+      let held = await fixture.store.model(for: fixture.binding.localRepositoryID)
+      XCTAssertEqual(held?.lists[.initial]?.value, [summary])
+      XCTAssertEqual(held?.current.value, summary)
+    }
+  }
+
+  private struct OwnerMergeFixture {
+    let store: GitHubRepositoryStore
+    let model: GitFocusedRepoRuntimeModel
+    let binding: GitHubRepositoryBinding
+    let summary: GitHubPullRequestSummary
+    let authority: GitHubWorkflowCoordinator.WorkflowAuthority
+    let workflow: GitHubWorkflowCoordinator
+    let production: GitHubProductionWorkflowCoordinator
+
+    @MainActor
+    func merge() async throws -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+      let prepared = await production.prepareMerge(.init(
+        targetID: "target", formID: "form", authority: authority))
+      return await production.merge(.init(
+        targetID: "target", authority: authority, formID: "form", confirmationID: nil,
+        authorization: .merge(try XCTUnwrap(prepared)), operationID: "merge",
+        publishOperationState: {}))
+    }
+  }
+
+  /// An open merge form in a local checkout, whose merges go through `server`.
+  private func ownerMergeFixture(
+    server: GitHubQuitOwnerStub, localCleanup: Bool,
+    list: @escaping @Sendable () async throws -> [GitHubPullRequestSummary],
+    beforeChecks: @escaping @Sendable () async -> Void = {},
+    beforeLocalRefresh: @escaping @Sendable () async -> Void = {}
+  ) async throws -> OwnerMergeFixture {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
     let checkout = GitRepositoryID(root: "/repo")
     let summary = try RuntimeLaunchBootstrapGitHubTests.pullRequest(repositoryID: repository)
-    let remaining = try RuntimeLaunchBootstrapGitHubTests.pullRequest(
-      repositoryID: repository, number: 13)
     let checks = try GitHubCheckSummary(
-      counts: GitHubCheckCounts(), headObjectID: summary.headObjectID)
-    let checkGate = GitHubRefreshGate()
-    let localGate = GitHubRefreshGate()
+      counts: GitHubCheckCounts(), headObjectID: summary.headObjectID, mergeState: .clean)
     let repositoryStore = GitHubRepositoryStore(readers: .init(
       metadata: { _ in throw GitHubServiceError.repositoryUnresolved },
-      current: { _ in nil }, list: { _ in [remaining] },
-      checks: { _ in await checkGate.pause(); return checks }))
+      current: { _ in nil }, list: { _ in try await list() },
+      checks: { _ in await beforeChecks(); return checks }))
     let operationCoordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     let queue = GitOperationQueue()
@@ -201,7 +296,7 @@ extension GitRepositoryExecutionRuntimeTests {
       resolver: { path, _ in .resolved(root: path, originalPath: path, pathKind: .repositoryRoot) },
       cacheLookup: { _ in nil }, refresher: { _ in fatalError("Unexpected refresh") },
       coordinatedRefresh: { _, _, _, _ in
-        await localGate.pause()
+        await beforeLocalRefresh()
         return .init(accepted: true, diagnosticCode: nil)
       },
       stageFile: focused.stageFile, unstageFile: focused.unstageFile, stageFiles: focused.stageFiles,
@@ -210,7 +305,6 @@ extension GitRepositoryExecutionRuntimeTests {
     _ = await model.retargetAndResolve(.init(
       workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "pane",
       sourcePaneTitle: "Shell", sourcePaneIndex: 0, localCWD: checkout.root, cwdSource: .requested))
-    defer { model.close() }
     focused.models["tab"] = model
     let context = try XCTUnwrap(model.state.resolvedContext)
     let binding = try GitHubRepositoryBinding(
@@ -221,8 +315,7 @@ extension GitRepositoryExecutionRuntimeTests {
     let readToken = await repositoryStore.beginListRead(binding: binding, query: query)
     _ = await repositoryStore.acceptList([summary], for: try XCTUnwrap(readToken), source: .runtime)
 
-    let client = ServerServiceClient(
-      transport: GitHubQuitOwnerStub(mergeCleanup: localCleanup ? 2 : 4))
+    let client = ServerServiceClient(transport: server)
     let handshake = try await client.handshake()
     let owner = ServerGitHubService(
       client: try client.pinLocalOwner(handshake), handshake: handshake,
@@ -246,7 +339,7 @@ extension GitRepositoryExecutionRuntimeTests {
       mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
     let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
       binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
-      workspaceTabID: "tab", mergeAuthority: mergeAuthority, checks: checks)
+      workspaceTabID: "tab", mergeAuthority: mergeAuthority)
     let presentation = try GitHubPullRequestPresentationIdentity(
       summary: summary, acceptedTargetID: "target", contextGeneration: binding.contextGeneration)
     let detail = GitHubPullRequestDetail(summary: summary, checks: checks)
@@ -262,47 +355,13 @@ extension GitRepositoryExecutionRuntimeTests {
         pullRequestLocalHeadIsCurrent: false, switchTargets: [:],
         remoteHead: try GitHubHeadRefIdentity(
           repositoryID: repository, fullRef: "refs/heads/feature", objectID: summary.headObjectID)),
-      sheetDetail: detail)
+      summary: summary, checks: checks)
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: localCleanup, deleteRemoteHead: !localCleanup,
       switchTarget: nil)
-    let prepared = await production.prepareMerge(.init(
-      targetID: "target", formID: "form", authority: authority))
-    let authorization = try XCTUnwrap(prepared)
-
-    var result: GitActionResult?
-    let dispatch = Task {
-      result = await production.merge(.init(
-        targetID: "target", authority: authority, formID: "form", confirmationID: nil,
-        authorization: .merge(authorization), operationID: "merge",
-        publishOperationState: {})).dispatchResult
-    }
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-    while ContinuousClock.now < deadline {
-      let localReady = await localGate.calls > 0 || !localCleanup
-      if result != nil, await checkGate.calls > 0, localReady { break }
-      try await Task.sleep(for: .milliseconds(5))
-    }
-    XCTAssertEqual(result, .succeeded)
-    let projections = await repositoryStore.model(for: checkout)
-    XCTAssertEqual(projections?.lists[.initial]?.value, [remaining])
-    let checksStarted = await checkGate.calls
-    let localStarted = await localGate.calls
-    XCTAssertEqual(checksStarted, 1)
-    XCTAssertEqual(localStarted, localCleanup ? 1 : 0)
-    if localCleanup {
-      // Separate GitHub contexts, so a timeout in one can't cancel the other.
-      let checksScope = await checkGate.scope
-      let localScope = await localGate.scope
-      XCTAssertNotNil(checksScope)
-      XCTAssertNotNil(localScope)
-      XCTAssertFalse(checksScope === localScope)
-    }
-
-    await checkGate.release()
-    await localGate.release()
-    await dispatch.value
-    for task in Array(production.presentationTasks.values) { await task.value }
+    return OwnerMergeFixture(
+      store: repositoryStore, model: model, binding: binding, summary: summary,
+      authority: authority, workflow: workflow, production: production)
   }
 
   func testGitHubMutationRefreshRetainsCapturedRemoteExecutionUntilCompletion() async throws {

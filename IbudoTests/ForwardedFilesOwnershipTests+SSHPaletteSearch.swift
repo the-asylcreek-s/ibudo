@@ -75,11 +75,9 @@ extension ForwardedFilesOwnershipTests {
     return (owner, ssh, viewer, graph)
   }
 
-  /// The owner's own runtime with the SSH diff pane focused, like the viewer fixture above.
-  func ownerWithFocusedSSHDiff() async throws -> (OwnerPaneService, IbudoRuntime) {
-    let (owner, ssh) = try sshGitOwner()
+  /// The owner Mac's own runtime over the fixture's session.
+  func ownerRuntime(_ owner: FilesOwnerFixture) async throws -> IbudoRuntime {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
-    await ssh.reportFileSearchCWD("/repo")
     let client = ServerServiceClient(transport: owner)
     let snapshot = try await ServerSessionService(client: client, identity: identity).read().value
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -95,6 +93,14 @@ extension ForwardedFilesOwnershipTests {
       runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
       await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
     }
+    return runtime
+  }
+
+  /// The owner's own runtime with the SSH diff pane focused, like the viewer fixture above.
+  func ownerWithFocusedSSHDiff() async throws -> (OwnerPaneService, IbudoRuntime) {
+    let (owner, ssh) = try sshGitOwner()
+    await ssh.reportFileSearchCWD("/repo")
+    let runtime = try await ownerRuntime(owner)
     // A late usage-score load legitimately refreshes and re-ranks Files, so settle it before counting searches.
     await runtime.waitForPendingCommandUsageLoad()
     let tabID = runtime.workspaceTabStore.selectedTabID

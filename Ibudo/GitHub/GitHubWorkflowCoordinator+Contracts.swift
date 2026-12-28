@@ -21,6 +21,7 @@ protocol GitHubWorkflowExecuting: AnyObject {
   func prepareClose(
     _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization?
+  /// Nil when this is no longer the pull request the sheet showed.
   func prepareMerge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization?
@@ -116,7 +117,6 @@ extension GitHubWorkflowCoordinator {
     let workingTreeDirty: Bool
     let publishedUpstream: GitHubPublishedUpstream?
     let mergeAuthority: GitHubPullRequestMergeAuthority?
-    let checks: GitHubCheckSummary?
 
     init(
       binding: GitHubRepositoryBinding,
@@ -129,8 +129,7 @@ extension GitHubWorkflowCoordinator {
       localHeadObjectID: GitObjectID? = nil,
       workingTreeDirty: Bool = false,
       publishedUpstream: GitHubPublishedUpstream? = nil,
-      mergeAuthority: GitHubPullRequestMergeAuthority? = nil,
-      checks: GitHubCheckSummary? = nil
+      mergeAuthority: GitHubPullRequestMergeAuthority? = nil
     ) {
       self.binding = binding
       self.currentQuery = currentQuery
@@ -143,7 +142,6 @@ extension GitHubWorkflowCoordinator {
       self.workingTreeDirty = workingTreeDirty
       self.publishedUpstream = publishedUpstream
       self.mergeAuthority = mergeAuthority
-      self.checks = checks
     }
   }
 
@@ -294,20 +292,20 @@ extension GitHubWorkflowCoordinator {
     }
   }
 
-  enum TargetSlice: Sendable {
+  enum TargetSlice: Equatable, Sendable {
     case repository
     case current
     case list(GitHubPullRequestListSelection)
   }
 
-  struct Target: Sendable {
+  struct Target: Equatable, Sendable {
     let id: String
     let localRepositoryID: GitRepositoryID
     let contextGeneration: Int
     let workspaceTabID: WorkspaceTabID
     let binding: GitHubRepositoryBinding?
     let currentQuery: GitHubCurrentBranchQueryIdentity?
-    let pullRequest: GitHubPullRequestSummary?
+    var pullRequest: GitHubPullRequestSummary?
     let localFullRef: String?
     let localHeadObjectID: GitObjectID?
     let workingTreeDirty: Bool
@@ -439,8 +437,11 @@ extension GitHubWorkflowCoordinator {
     case .repository:
       return nil
     case .current:
-      guard accepted(repository.current, runtimeRequired: true) else { return nil }
-      return repository.current.value ?? nil
+      // Like a list row, a target that exists outlives a read that failed or still runs.
+      guard repository.current.source == .runtime,
+        let current = repository.current.value ?? nil, current.id == target.pullRequest?.id
+      else { return nil }
+      return current
     case .list(let selection):
       guard repository.selectedList == selection,
         let projection = repository.lists[selection]

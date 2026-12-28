@@ -61,7 +61,7 @@ extension CommandRoutingLaunchBootstrap {
             ))
         }
         Task { @MainActor in
-          await runtimeStore.refresh(paneID: model.paneID)
+          await runtimeStore.refresh(paneID: model.paneID, isUserAction: true)
         }
         return .succeeded
       },

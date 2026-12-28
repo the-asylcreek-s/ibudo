@@ -11,14 +11,20 @@ struct GitPanelView: View {
   @State private var avatarImages: [GitAuthorAvatarSource: NSImage] = [:]
   @State private var avatarContext: GitPanelAvatarIdentity?
   @State private var resolvedAvatarSources: Set<GitAuthorAvatarSource> = []
-  @State private var diffPreview = GitSidebarDiffState()
+  /// Shown while no repository is, or when the provider has no memory.
+  @State private var ownDiffs = GitSidebarDiffs()
   @State private var showsFileTree = false
   @State private var hasShownHistory = false
   @State private var hasShownDiff = false
   @State private var showsHistory = true
   @State private var showsStashes = true
   @State private var showsPullRequests = true
+  @State private var pullRequestPopovers = GitPanelPullRequestPopovers()
   @State private var selectionInterval: OSSignpostIntervalState?
+
+  private var diffs: GitSidebarDiffs {
+    diffContext.flatMap { diffProvider.memory?.diffs(for: $0) } ?? ownDiffs
+  }
 
   private func tabAppeared(_ tab: GitPanelTab) {
     guard tab == model.selectedTab, let interval = selectionInterval else { return }
@@ -69,6 +75,9 @@ struct GitPanelView: View {
   }
 
   var body: some View {
+    let diffs = self.diffs
+    // Until the file list arrives nothing matches the kept diffs, and reading would drop them.
+    let uncommitted = diffContext?.snapshot == nil ? ownDiffs.uncommitted : diffs.uncommitted
     VStack(spacing: 0) {
       if model.showsCommitControls {
         GitPanelTabs(selectedTab: model.selectedTab) { tab in
@@ -118,10 +127,9 @@ struct GitPanelView: View {
                         / CGFloat(max(1, expandedSectionCount))),
                     showsHistory: $showsHistory, showsStashes: $showsStashes,
                     showsPullRequests: $showsPullRequests,
-                    dispatch: dispatch,
-                    selectPullRequestFilter: {
-                      updateInteraction(.selectPullRequestFilter($0))
-                    }
+                    popovers: pullRequestPopovers,
+                    workspaceTabID: model.workspaceTabID,
+                    dispatch: dispatch
                   )
                 }
                 .padding(AppChromeStyle.innerPadding)
@@ -155,7 +163,7 @@ struct GitPanelView: View {
         if hasShownDiff || model.selectedTab == .diff {
           GitPanelNativeDiffList(
             model: model,
-            preview: diffPreview, showsFileTree: $showsFileTree,
+            preview: uncommitted, captured: diffs.captured, showsFileTree: $showsFileTree,
             context: diffContext,
             provider: diffProvider,
             sourceComments: sourceComments,
@@ -214,8 +222,9 @@ struct GitPanelView: View {
     .task(id: avatarRequest) {
       await loadAvatars(for: avatarRequest)
     }
+    // The other tab only hides the rows, which would leave their popover open.
+    .onChange(of: model.selectedTab) { pullRequestPopovers.close() }
     .onDisappear {
-      diffPreview.stop()
       if let interval = selectionInterval {
         Self.signposter.endInterval("TabSelectionToAppearance", interval, "cancelled")
         selectionInterval = nil
@@ -269,8 +278,17 @@ struct GitPanelView: View {
         }
       }
       if showsPullRequests {
-        sources += (model.pullRequests?.rows ?? []).compactMap { row in
-          row.summary.author?.avatarURL.map { .image(host: row.summary.id.repositoryID.host, url: $0) }
+        sources += (model.pullRequests?.rows ?? []).flatMap { row in
+          let answer = pullRequestPopovers.details.answer(for: row)
+          let reviewers = (answer?.reviews ?? row.summary.reviews).compactMap(\.author)
+          let requested: [GitHubAuthor] = (answer?.requestedReviewers ?? []).compactMap {
+            if case .user(let user) = $0 { user } else { nil }
+          }
+          return ([row.summary.author].compactMap { $0 } + reviewers + requested).compactMap {
+            $0.avatarURL.map {
+              GitAuthorAvatarSource.image(host: row.summary.id.repositoryID.host, url: $0)
+            }
+          }
         }
       }
     }

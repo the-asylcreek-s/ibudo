@@ -613,7 +613,8 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
       mode: .ordinary(allowedMethods: [.rebase, .squash], defaultMethod: .rebase))
 
     let presentation = GitHubProductionWorkflowCoordinator.mergePresentation(
-      summary: summary, authority: ordinary, cleanup: cleanup)
+      summary: summary, authority: ordinary, cleanup: cleanup,
+      checks: GitHubCheckSummary(counts: try GitHubCheckCounts(), mergeState: .clean))
 
     XCTAssertEqual(presentation.allowedMethods, [.squash, .rebase])
     XCTAssertEqual(presentation.selectedMethod, .rebase)
@@ -925,7 +926,7 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
       state: .open, isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: oid, headRepositoryID: head,
       crossRepository: head == nil ? .unknown : crossRepository,
-      mergeability: .mergeable, mergeState: .clean,
+      mergeability: .mergeable,
       url: URL(string: "https://github.com/acme/widgets/pull/7")!,
       updatedAt: Date(timeIntervalSince1970: 1))
   }

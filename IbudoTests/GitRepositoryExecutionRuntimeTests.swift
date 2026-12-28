@@ -649,15 +649,20 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let runtime = try makeRuntime(defaultTerminalCWD: "/work")
     await runtime.reconcileGitFocusedRepoRuntime()
     let model = try focusedGitModel(in: runtime)
-    model.executionBundle = try XCTUnwrap(execution.bundle)
+    let bundle = try XCTUnwrap(execution.bundle)
+    model.executionBundle = bundle
+    model.projectGitHub(
+      localRepositoryID: model.state.resolvedContext?.repositoryID ?? bundle.repositoryID,
+      repository: nil, repositoryTargetID: "target", currentPullRequestTargetID: nil,
+      pullRequestTargetIDs: [:], operationOwnership: nil, remoteUnavailable: true)
     let projection = nativeGitHubPullRequestsProjection(model)
     XCTAssertEqual(projection.access, .remoteUnavailable)
     XCTAssertEqual(projection.list, .notLoaded)
     XCTAssertFalse(projection.createEligible)
-    XCTAssertNil(projection.repositoryTargetID)
     let presentation = GitPanelPullRequestModel(projection: projection, isAttached: true)
     XCTAssertEqual(
       presentation.statusMessage, "Can't reach this repository's Git session. Reconnect to load pull requests.")
+    XCTAssertNil(presentation.loadOnOpenRequest)
   }
 
   func testCapturedDependenciesRenewSameSourceGenerationWithoutFollowingFocus() async throws {
@@ -868,6 +873,12 @@ actor ExecutionDiscoveryTransport: GitRemoteTransporting {
     if count > 0 { return }
     await withCheckedContinuation { started = $0 }
   }
+  func suspendRequests() { suspended = true }
+  private var failure: GitRemoteTransportError?
+  func fail(with failure: GitRemoteTransportError) { self.failure = failure }
+  func waitUntilSuspended() async {
+    while resume == nil { try? await Task.sleep(for: .milliseconds(2)) }
+  }
   func release() {
     suspended = false
     resume?.resume()
@@ -882,6 +893,7 @@ actor ExecutionDiscoveryTransport: GitRemoteTransporting {
     started?.resume()
     started = nil
     if suspended { await withCheckedContinuation { resume = $0 } }
+    if let failure { throw failure }
     if request.method == .run, pauseNextRun {
       pauseNextRun = false
       runStarted = true

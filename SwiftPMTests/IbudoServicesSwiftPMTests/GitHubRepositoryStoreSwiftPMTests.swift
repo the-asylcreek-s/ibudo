@@ -104,7 +104,7 @@ struct GitHubRepositoryStoreSwiftPMTests {
   }
 
   @Test
-  func localHeadInvalidationClearsOnlyCurrent() async throws {
+  func localHeadInvalidationKeepsCurrentForDisplayOnly() async throws {
     let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)
     await store.bind(binding)
@@ -126,9 +126,15 @@ struct GitHubRepositoryStoreSwiftPMTests {
     await store.invalidateCurrent(localRepositoryID: binding.localRepositoryID)
 
     let model = await store.model(for: binding.localRepositoryID)
-    #expect(model?.current.value == nil)
+    #expect(model?.current.value??.id.number == 1)
+    #expect(model?.current.refreshState == .idle)
     #expect(
       model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value?.count == 1)
+
+    await store.bind(try self.binding(generation: 2))
+    let rebound = await store.model(for: binding.localRepositoryID)
+    #expect(rebound?.current.value??.id.number == 1)
+    #expect(rebound?.current.refreshState == .idle)
   }
 
   @Test
@@ -234,13 +240,11 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)
     await store.bind(binding)
-    let objectID = try GitObjectID(String(repeating: "a", count: 40))
     let allBranches = GitHubPullRequestListSelection(filter: .open)
     let currentBranch = GitHubPullRequestListSelection(
       filter: .open,
       currentBranch: try GitHubPullRequestCurrentBranchScope(
-        localFullRef: "refs/heads/topic", localHeadObjectID: objectID,
-        headFullRef: "refs/heads/topic", headObjectID: objectID))
+        localFullRef: "refs/heads/topic", remoteName: "origin", headFullRef: "refs/heads/topic"))
     let allQuery = try GitHubPullRequestListQuery(
       repositoryID: binding.repositoryID, selection: allBranches, generation: 1)
     let currentQuery = try GitHubPullRequestListQuery(
@@ -259,6 +263,71 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(model?.lists[allBranches]?.value == [allSummary])
     #expect(model?.lists[currentBranch]?.value == [currentSummary])
     #expect(model?.selectedList == currentBranch)
+  }
+
+  @Test
+  func rebindingTheSameRepositoryKeepsHeldDataAndAcceptsANewRead() async throws {
+    let first = try binding(generation: 1)
+    let held = try summary(1, repository: first.repositoryID)
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout }, current: { _ in nil },
+        list: { _ in [held] },
+        checks: { _ in
+          GitHubCheckSummary(
+            counts: try GitHubCheckCounts(pass: 1), headObjectID: held.headObjectID)
+        }))
+    await store.bind(first)
+    try await acceptRuntimeMetadata(store: store, binding: first)
+    await store.selectFilter(.all, for: first.localRepositoryID)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: first.repositoryID, filter: .all, generation: 1)
+    #expect(await store.refreshList(binding: first, query: query))
+    #expect(await store.refreshOpenChecks(binding: first, selection: query.selection))
+    let interrupted = try #require(await store.beginListRead(binding: first, query: query))
+
+    let second = try binding(generation: 2)
+    await store.bind(second)
+
+    let model = try #require(await store.model(for: first.localRepositoryID))
+    #expect(model.selectedFilter == .all)
+    #expect(model.lists[query.selection]?.value == [held])
+    #expect(model.checks[held.id]?.value?.overallStatus == .passing)
+    // Shown, but not as a runtime answer that could authorise a mutation.
+    #expect(model.metadata.value?.defaultBranch == "main")
+    #expect(model.metadata.source == .cache(.stale))
+    #expect(model.current.value == nil)
+    #expect(await store.acceptList([], for: interrupted, source: .runtime) == false)
+    #expect(await store.refreshList(binding: second, query: query))
+    #expect(
+      await store.model(for: first.localRepositoryID)?.lists[query.selection]?.refreshState
+        == .accepted)
+
+    await store.bind(try binding(repository: "base/other", generation: 3))
+    let other = try #require(await store.model(for: first.localRepositoryID))
+    #expect(other.lists.isEmpty)
+    #expect(other.checks.isEmpty)
+    #expect(other.metadata.value == nil)
+  }
+
+  @Test
+  func createKeepsRowsAndDropsTheOlderListAnswer() async throws {
+    let store = GitHubRepositoryStore()
+    let binding = try binding(generation: 1)
+    await store.bind(binding)
+    let held = try summary(1, repository: binding.repositoryID)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .open, generation: 1)
+    let initial = try #require(await store.beginListRead(binding: binding, query: query))
+    #expect(await store.acceptList([held], for: initial, source: .runtime))
+    let older = try #require(await store.beginListRead(binding: binding, query: query))
+
+    await store.invalidateMutationProjections(binding: binding, pullRequestID: nil)
+
+    #expect(await store.acceptList([], for: older, source: .runtime) == false)
+    let list = await store.model(for: binding.localRepositoryID)?.lists[query.selection]
+    #expect(list?.value == [held])
+    #expect(list?.refreshState == .idle)
   }
 
   @Test
@@ -288,7 +357,6 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let cached = try summary(1, repository: binding.repositoryID)
     let runtime = try summary(2, repository: binding.repositoryID)
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in GitHubCachedProjection(value: [cached], freshness: .stale) },
@@ -305,7 +373,7 @@ struct GitHubRepositoryStoreSwiftPMTests {
       repositoryID: binding.repositoryID, filter: .open, generation: 1)
 
     guard
-      case .refresh(let token) = await store.projectListCache(
+      case .started(let token) = await store.projectListCache(
         binding: binding, query: query)
     else {
       Issue.record("Expected stale cache to require a refresh")
@@ -407,7 +475,6 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let cachedCurrent = try summary(1, repository: binding.repositoryID)
     let reads = ReaderCounter()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in GitHubCachedProjection(value: metadata, freshness: .fresh) },
       saveRepository: { _, _ in },
       loadCurrent: { _, _ in GitHubCachedProjection(value: cachedCurrent, freshness: .stale) },
@@ -592,14 +659,13 @@ struct GitHubRepositoryStoreSwiftPMTests {
       state: .open,
       isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)), headRepositoryID: repository,
-      crossRepository: .no, mergeability: .mergeable, mergeState: .clean,
+      crossRepository: .no, mergeability: .mergeable,
       url: URL(string: "https://\(repository.host)/\(repository.nameWithOwner)/pull/\(number)")!,
       updatedAt: Date())
   }
 
   private func persistence(_ calls: RepositoryAcquisitionRecorder) -> GitHubPersistenceAdapter {
     GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { local, repository in
         await calls.loadMetadata(local: local, repository: repository)
       },
@@ -726,7 +792,6 @@ private actor SuspendedRepositoryCache {
 
   nonisolated func persistence() -> GitHubPersistenceAdapter {
     GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in await self.loadMetadata() },
       saveRepository: { _, _ in await self.recordSave("metadata") },
       loadCurrent: { _, query in try await self.loadCurrent(query) },
@@ -799,7 +864,6 @@ private actor SuspendedRepositoryCache {
       state: .open, isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean,
       url: URL(string: "https://github.com/base/repo/pull/\(number)")!, updatedAt: Date())
   }
 }
@@ -828,7 +892,6 @@ private actor MetadataFailureRecorder {
 
   nonisolated func persistence() -> GitHubPersistenceAdapter {
     GitHubPersistenceAdapter(
-      cacheTTL: 60,
       loadRepository: { _, _ in await self.loadMetadata() },
       saveRepository: { _, _ in await self.recordSave("metadata") },
       loadCurrent: { _, _ in await self.loadCurrent() },
@@ -875,7 +938,6 @@ private actor MetadataFailureRecorder {
       state: .open, isDraft: false, baseRefName: "main", headRefName: "topic",
       headObjectID: GitObjectID(String(repeating: "a", count: 40)),
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
-      mergeState: .clean,
       url: URL(string: "https://github.com/base/repo/pull/\(number)")!, updatedAt: Date())
   }
 }

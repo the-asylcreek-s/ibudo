@@ -292,11 +292,6 @@ struct RightSidebarView: View {
   var workspaceActivityController: ActivityDiagnosticsPanelController?
   @State private var gitPanelSectionCache = GitPanelSectionProjectionCache()
 
-  private var gitDiffContext: GitFocusedRepoContext? {
-    guard case .resolved(let context) = gitState else { return nil }
-    return context
-  }
-
   var body: some View {
     ZStack {
       panelContent
@@ -322,18 +317,21 @@ struct RightSidebarView: View {
           updateSearchQuery: updateFileTreeSearchQuery
         )
       } else if sidebarPresentation.rendersGitPanel(activeMode: activeMode.id) {
-        GitPanelView(
-          model: gitPanelSectionCache.model(state: gitState, transient: gitTransient),
-          dispatch: dispatchGitAction,
-          diffContext: gitDiffContext,
-          diffProvider: gitSidebarDiffProvider,
-          sourceComments: sourceComments,
-          currentActionContext: currentActionContext,
-          dispatchBranchAction: dispatchGitBranchAction,
-          updateCommitDraft: updateGitCommitDraft,
-          updateInteraction: updateGitPanelInteraction
-        )
-        .id(gitTransient.ownerRepositoryKey)
+        // Ages such as "5m" go on counting while nothing else in the panel changes.
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+          GitPanelView(
+            model: gitPanelSectionCache.model(state: gitState, transient: gitTransient),
+            dispatch: dispatchGitAction,
+            diffContext: gitState.diffContext,
+            diffProvider: gitSidebarDiffProvider,
+            sourceComments: sourceComments,
+            currentActionContext: currentActionContext,
+            dispatchBranchAction: dispatchGitBranchAction,
+            updateCommitDraft: updateGitCommitDraft,
+            updateInteraction: updateGitPanelInteraction
+          )
+          .id(gitTransient.ownerRepositoryKey)
+        }
       } else if sidebarPresentation.rendersSnippetsPanel(activeMode: activeMode.id) {
         SnippetsPanelView(
           model: snippetsModel,

@@ -109,7 +109,7 @@ struct GitHubClosePullRequestSwiftPMTests {
       isDraft: original.isDraft, baseRefName: original.baseRefName,
       headRefName: original.headRefName, headObjectID: original.headObjectID,
       headRepositoryID: original.headRepositoryID, crossRepository: original.crossRepository,
-      mergeability: original.mergeability, mergeState: original.mergeState,
+      mergeability: original.mergeability,
       url: original.url, updatedAt: original.updatedAt)
     let runner = RecordingGitHubRunner([])
     let coordinator = GitHubOperationCoordinator(

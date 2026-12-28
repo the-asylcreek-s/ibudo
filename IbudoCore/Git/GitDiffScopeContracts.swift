@@ -139,16 +139,22 @@ public enum GitDiffScope {
 
   /// Compact relative time, e.g. "3h ago".
   public static func relativeTime(_ date: Date, now: Date) -> String {
+    let age = age(date, now: now)
+    return age == "now" ? "just now" : "\(age) ago"
+  }
+
+  /// `relativeTime` without the "ago", e.g. "3h".
+  public static func age(_ date: Date, now: Date) -> String {
     let seconds = max(0, Int(now.timeIntervalSince(date)))
     let minute = 60, hour = 3_600, day = 86_400
     switch seconds {
-    case ..<minute: return "just now"
-    case ..<hour: return "\(seconds / minute)m ago"
-    case ..<day: return "\(seconds / hour)h ago"
-    case ..<(7 * day): return "\(seconds / day)d ago"
-    case ..<(30 * day): return "\(seconds / (7 * day))w ago"
-    case ..<(365 * day): return "\(seconds / (30 * day))mo ago"
-    default: return "\(seconds / (365 * day))y ago"
+    case ..<minute: return "now"
+    case ..<hour: return "\(seconds / minute)m"
+    case ..<day: return "\(seconds / hour)h"
+    case ..<(7 * day): return "\(seconds / day)d"
+    case ..<(30 * day): return "\(seconds / (7 * day))w"
+    case ..<(365 * day): return "\(seconds / (30 * day))mo"
+    default: return "\(seconds / (365 * day))y"
     }
   }
 }

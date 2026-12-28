@@ -35,6 +35,8 @@ final class ForwardedFilesTree {
   @ObservationIgnored private var queryTask: Task<Void, Never>?
   private var querySnapshot: FileTreePanelSearchSnapshot?
   private var searchGeneration = UUID()
+  /// Set by `pause` to the noise names the kept trees were read with, until the next reconcile.
+  @ObservationIgnored private var pausedNoise: [String]?
 
   init(graph: ForwardedWorkspaceGraph, service: ServerFilesService) {
     self.graph = graph
@@ -190,7 +192,9 @@ final class ForwardedFilesTree {
   }
 
   func reconcile() {
-    guard let graph,
+    // A hidden or dropped graph keeps what it holds; layout batches still arrive for it.
+    guard let graph, graph.isDisplayed, graph.servicesAvailable else { return }
+    guard
       graph.files.supports(ForwardedFilesRuntime.treeMethods)
         || graph.files.supports(ForwardedFilesRuntime.searchMethods)
     else {
@@ -202,6 +206,9 @@ final class ForwardedFilesTree {
     let context = graph.actionContext()
     let next = Self.rootTarget(graph: graph, context: context)
     let rootChanged = !Self.sameRoot(target, next)
+    let keptNoise = pausedNoise
+    let resumed = keptNoise != nil
+    pausedNoise = nil
     defer {
       store.sshSearch.revalidate()
       if rootChanged { onRootChanged?() }
@@ -209,6 +216,12 @@ final class ForwardedFilesTree {
     if rootChanged {
       target = next
       clearSearch()
+    }
+    if let keptNoise, keptNoise != graph.filesSettings.noise {
+      store.noiseNamesDidChange()
+      invalidateSearchResults()
+    } else if resumed, !rootChanged {
+      resumeSearch()
     }
     let panelTabID = context.activePanelMode == .files
       && graph.files.supports(ForwardedFilesRuntime.treeMethods) ? context.workspaceTab?.id : nil
@@ -219,12 +232,13 @@ final class ForwardedFilesTree {
     {
       reason = unavailable
     }
-    guard !Self.sameRoot(visibleTarget, visible) || visibleReason != reason
+    guard resumed || !Self.sameRoot(visibleTarget, visible) || visibleReason != reason
       || visibleTabID != panelTabID
     else {
       // The same folder under another pane keeps its tree; the header and the read target follow.
-      // A read refused while a new pane's context settled is retried by the next reconcile.
-      if let visible, let panelTabID,
+      // A read refused while a new pane's context settled is retried by the next reconcile, and a
+      // tree kept through a drop is checked again: the focus can move to another dropped pane.
+      if let panelTabID,
         visible != visibleTarget || store.model(for: panelTabID)?.hasRemoteUnavailableListing == true
       {
         visibleTarget = visible
@@ -234,12 +248,15 @@ final class ForwardedFilesTree {
       }
       return
     }
+    // A return to the same tree keeps the query it was showing.
+    if !resumed || visibleTabID != panelTabID {
+      querySnapshot = nil
+      queryTask?.cancel()
+    }
     visibleTarget = visible
     visibleReason = reason
     visibleTabID = panelTabID
     stopWatch()
-    queryTask?.cancel()
-    querySnapshot = nil
     // Hiding the panel drops the models; moving between roots keeps them and their expansion.
     guard let panelTabID else {
       store.removeAll()
@@ -265,6 +282,10 @@ final class ForwardedFilesTree {
     watchTask = Task { [weak self, store, source] in
       guard !Task.isCancelled else { return }
       await store.reconcileSelectedTab(context: context, liveTabIDs: [panelTabID])
+      // A watch rereads the folders with its first answer; without one a kept tree stays stale.
+      if resumed, !canWatch, !Task.isCancelled {
+        await store.model(for: panelTabID)?.revalidateRootAndExpandedDirectories()
+      }
       guard canWatch, !Task.isCancelled, let scope,
         let model = store.model(for: panelTabID)
       else { return }
@@ -294,7 +315,26 @@ final class ForwardedFilesTree {
     }
   }
 
+  /// Stops reading from the owner and keeps the trees, the search index and the query.
+  func pause() {
+    if pausedNoise == nil { pausedNoise = graph?.filesSettings.noise }
+    stopWatch()
+    stopSearchWork()
+    store.sshSearch.suspend()
+  }
+
+  /// The feed ended with the pause, so the kept index is scanned again.
+  private func resumeSearch() {
+    if searchRevision > 0 {
+      requestedRootIndex().want()
+      _ = startOwnerScan(markingStale: true)
+    } else {
+      indexDidChange()
+    }
+  }
+
   func invalidate() {
+    pausedNoise = nil
     target = nil
     visibleTarget = nil
     visibleReason = nil
@@ -325,32 +365,41 @@ final class ForwardedFilesTree {
     return current.hasSameTreeIdentity(as: next)
   }
 
-  private func clearSearch() {
+  private func stopSearchWork() {
     indexFeed?.cancel()
     indexFeed = nil
     searchGeneration = UUID()
     rootIndex = nil
     indexTask?.cancel()
     indexTask = nil
+    queryTask?.cancel()
+    queryTask = nil
+  }
+
+  private func clearSearch() {
+    stopSearchWork()
     searchMirror = FileSearchMirror()
     searchRoot = nil
     searchStatus = .idle
     searchRevision = 0
-    queryTask?.cancel()
-    queryTask = nil
     querySnapshot = nil
   }
 
   var rootPath: String? { target?.rootPath }
 
   private var model: FileTreeRuntimeModel? {
-    visibleTabID.flatMap { store.model(for: $0) }
+    // Offline nothing reconciles, so a tab switch is read from the workspace itself.
+    let tabID =
+      graph?.servicesAvailable == false
+      ? graph?.workspaceStore.selectedTabStore.selectedTabID : visibleTabID
+    return tabID.flatMap { store.model(for: $0) }
   }
 
   func presentation() -> FileTreePanelPresentation {
+    let reason = graph?.servicesAvailable == false ? .serverOffline : visibleReason
     var result = makeFileTreePanelPresentation(
       treeState: model?.state
-        ?? FileTreePanelState(directoryState: .unavailable(visibleReason ?? .remoteUnavailable)),
+        ?? FileTreePanelState(directoryState: .unavailable(reason ?? .remoteUnavailable)),
       searchSnapshot: remoteRoot.map { store.sshSearch.snapshot(for: $0.searchIdentity) }
         ?? searchIdentity.map {
           querySnapshot
@@ -370,11 +419,10 @@ final class ForwardedFilesTree {
     }
     result.revealRequest = model?.revealRequest
     result.allowsViewerPaths = false
-    result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
-    result.allowsSearch =
-      graph?.files.supports(
-        target?.remoteContext == nil
-          ? ForwardedFilesRuntime.searchMethods : ForwardedFilesRuntime.sshSearchMethods) == true
+    result.allowsPreview = shows(ForwardedFilesRuntime.previewMethods)
+    result.allowsSearch = shows(
+      target?.remoteContext == nil
+        ? ForwardedFilesRuntime.searchMethods : ForwardedFilesRuntime.sshSearchMethods)
     if let graph, let root = result.state.rootContext, root.isRemote,
       let resource = graph.terminalRuntimeRegistry.managedSSHResource(for: root.sourcePaneContentID),
       resource.owner == graph.handshake.cursor.identity,
@@ -392,8 +440,13 @@ final class ForwardedFilesTree {
     model?.state.rootContext.flatMap { $0.isRemote ? $0 : nil }
   }
 
+  /// For display only: the panel keeps what a shown server offers while it is offline.
+  private func shows(_ methods: Set<String>) -> Bool {
+    graph?.isDisplayed == true && graph?.offers(methods) == true
+  }
+
   private var searchIdentity: FileTreePanelSearchIdentity? {
-    guard graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
+    guard shows(ForwardedFilesRuntime.searchMethods),
       let root = model?.state.rootContext, !root.isRemote
     else { return nil }
     return root.searchIdentity
@@ -405,7 +458,9 @@ final class ForwardedFilesTree {
       return
     }
     store.sshSearch.end()
-    updateSearch(query, identity: identity, preservingResults: false)
+    updateSearch(
+      query, identity: identity,
+      preservingResults: querySnapshot?.identity == identity && querySnapshot?.query == query)
   }
 
   private func updateSearch(
@@ -502,8 +557,10 @@ final class ForwardedFilesTree {
       switch result.status {
       case .ready, .limited:
         let revision = await mirror.replace(records: result.records)
-        guard generation == searchGeneration else { return }
+        // A kept mirror must keep its revision, or a later query never matches it.
+        guard mirror === searchMirror else { return }
         searchRevision = revision
+        guard generation == searchGeneration else { return }
         follow(
           result.feed, status: result.status, rootPath: request.rootPath,
           indexGeneration: request.indexGeneration)
@@ -558,8 +615,9 @@ final class ForwardedFilesTree {
   ) async {
     let mirror = searchMirror
     let update = await mirror.apply(delta: delta)
-    guard generation == searchGeneration else { return }
+    guard mirror === searchMirror else { return }
     searchRevision = update.revision
+    guard generation == searchGeneration else { return }
     searchStatus = searchStatus.updated(recordCount: update.recordCount, limited: limited)
     indexDidChange()
   }

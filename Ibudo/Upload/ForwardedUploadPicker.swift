@@ -157,6 +157,11 @@ extension ForwardedWorkspaceGraph {
     isCurrent: @escaping @MainActor @Sendable () -> Bool
   ) -> UploadPickerServer {
     let identity = handshake.cursor.identity
+    // A server picked before a disconnect takes nothing after it.
+    let connection = connectionID
+    let isCurrent: @MainActor @Sendable () -> Bool = { [weak self] in
+      self?.connectionID == connection && isCurrent()
+    }
     let preferred = origin.owner == .server(serverID) && origin.pane?.kind == .terminal
       ? origin.pane?.id : nil
     let panes = workspaceStore.workspaces.flatMap { workspace in

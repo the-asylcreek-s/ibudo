@@ -526,7 +526,6 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     await palette.waitForPendingSearchForTesting()
     XCTAssertFalse(palette.flatRows.contains { $0.kind == .file })
     XCTAssertNil(graph.files.tree.presentation().searchSnapshot)
-    XCTAssertNil(graph.files.tree.presentation().state.rootContext)
     XCTAssertTrue(
       FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows.isEmpty)
   }

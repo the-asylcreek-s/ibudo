@@ -18,8 +18,19 @@ struct GitHubBrowserHandoff {
     guard Self.isValid(url, repositoryID: repositoryID) else {
       return .unavailable(Self.invalidURL())
     }
+    return handOff(url, to: explicitDestination ?? destination, workspaceTabID: workspaceTabID)
+  }
 
-    switch explicitDestination ?? destination {
+  /// CI services report checks on their own hosts, so any web link may open.
+  func openCheckLink(_ url: URL, workspaceTabID: WorkspaceTabID) -> GitActionResult {
+    guard Self.isWebLink(url) else { return .unavailable(Self.invalidURL()) }
+    return handOff(url, to: destination, workspaceTabID: workspaceTabID)
+  }
+
+  private func handOff(
+    _ url: URL, to destination: WebLinkDestination, workspaceTabID: WorkspaceTabID
+  ) -> GitActionResult {
+    switch destination {
     case .systemBrowser:
       let request = BrowserExternalOpenRequest(
         url: url, source: .action("github.open_pull_request"), disposition: .systemBrowser)
@@ -81,9 +92,11 @@ struct GitHubBrowserHandoff {
   }
 
   private static func isValid(_ url: URL, repositoryID: GitHubRepositoryID) -> Bool {
-    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-      return false
-    }
-    return url.host?.lowercased() == repositoryID.host
+    isWebLink(url) && url.host?.lowercased() == repositoryID.host
+  }
+
+  private static func isWebLink(_ url: URL) -> Bool {
+    let scheme = url.scheme?.lowercased()
+    return (scheme == "http" || scheme == "https") && url.host != nil
   }
 }

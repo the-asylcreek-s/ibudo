@@ -247,7 +247,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let gate = GitHubTargetRestorationGate()
     let network = GitHubRestorationReadProbe()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in nil }, saveList: { _, _, _ in },
@@ -399,7 +398,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let gate = GitHubTargetRestorationGate()
     let network = GitHubRestorationReadProbe()
     let persistence = GitHubPersistenceAdapter(
-      cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
       loadList: { _, _ in nil }, saveList: { _, _, _ in },

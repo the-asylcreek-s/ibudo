@@ -2,6 +2,7 @@ import IbudoCore
 import IbudoServices
 
 struct GitFocusedRepoGitHubProjection {
+  var localRepositoryID: GitRepositoryID?
   var repository: GitHubRepositoryModel?
   var repositoryTargetID: String?
   var currentPullRequestTargetID: String?
@@ -11,28 +12,30 @@ struct GitFocusedRepoGitHubProjection {
   var requiresRemoteSelection = false
   var supportsCurrentBranchFilter = false
   var supportsOwnerRecovery = true
-  var remoteAvailable = false
+  /// A finished check found the repository's Git session unreachable.
+  var remoteUnavailable = false
   var accessFailure: GitHubFailureClass?
 }
 
 extension GitFocusedRepoRuntimeModel {
   func projectGitHub(
+    localRepositoryID: GitRepositoryID? = nil,
     repository: GitHubRepositoryModel?, repositoryTargetID: String?,
     currentPullRequestTargetID: String?,
     pullRequestTargetIDs: [GitHubPullRequestID: String],
     operationOwnership: GitHubOperationOwnership?, checkoutProgress: GitHubCheckoutProgress? = nil,
     requiresRemoteSelection: Bool = false,
     supportsCurrentBranchFilter: Bool = false, supportsOwnerRecovery: Bool = true,
-    accessFailure: GitHubFailureClass? = nil, remoteAvailable: Bool = false
+    accessFailure: GitHubFailureClass? = nil, remoteUnavailable: Bool = false
   ) {
     gitHubProjection = GitFocusedRepoGitHubProjection(
-      repository: repository, repositoryTargetID: repositoryTargetID,
+      localRepositoryID: localRepositoryID, repository: repository, repositoryTargetID: repositoryTargetID,
       currentPullRequestTargetID: currentPullRequestTargetID,
       pullRequestTargetIDs: pullRequestTargetIDs,
       operationOwnership: operationOwnership, checkoutProgress: checkoutProgress,
       requiresRemoteSelection: requiresRemoteSelection,
       supportsCurrentBranchFilter: supportsCurrentBranchFilter, supportsOwnerRecovery: supportsOwnerRecovery,
-      remoteAvailable: remoteAvailable, accessFailure: accessFailure)
+      remoteUnavailable: remoteUnavailable, accessFailure: accessFailure)
     panelPresentationRevision += 1
     scopeData.revision += 1
   }

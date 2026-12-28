@@ -2,6 +2,7 @@ package remotegithub
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -43,7 +44,14 @@ func readFixture(t *testing.T) (*Service, remotegit.Request, *readCounters) {
 			case strings.HasSuffix(r.URL.Path, "/graphql"):
 				counters.graphQL.Add(1)
 				base := counters.baseRef.Load().(string)
-				body = `{"data":{"repository":{"nameWithOwner":"test/base","pullRequest":{"number":7,"baseRefName":"` + base + `"}}}}`
+				var query struct {
+					Variables struct{ Owner, Name string }
+				}
+				if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
+					return nil, err
+				}
+				name := query.Variables.Owner + "/" + query.Variables.Name
+				body = `{"data":{"repository":{"nameWithOwner":"` + name + `","pullRequest":{"number":7,"baseRefName":"` + base + `"}}}}`
 			case strings.Contains(r.URL.Path, "/rules/branches/"):
 				counters.rules.Add(1)
 				body = `[{"type":"required_linear_history"}]`
@@ -96,6 +104,57 @@ func TestReadsShareOneContextUntilItExpires(t *testing.T) {
 	first.w.mu.Unlock()
 	if closes == 0 {
 		t.Fatal("expired transport kept its idle connections")
+	}
+}
+
+// A viewer follows a changed remote by asking for the repository right after the change.
+func TestRepositoryReadSeesAChangedRemoteAtOnce(t *testing.T) {
+	t.Parallel()
+	s, binding, counters := readFixture(t)
+	ctx := context.Background()
+	repository := ReadRequest{Root: binding.Root, Repository: binding.Repository}
+	detail := repository
+	detail.Number = 7
+	if _, code := s.Read(ctx, "github.pr.detail", detail); code != "" {
+		t.Fatal(code)
+	}
+
+	readGit(t, binding.Root, "remote", "set-url", "origin", "https://github.com/test/moved.git")
+	for _, read := range []struct {
+		method  string
+		request ReadRequest
+	}{{"github.pr.repository", repository}, {"github.pr.detail", detail}} {
+		result, code := s.Read(ctx, read.method, read.request)
+		if code != "" || result.Repository.NameWithOwner != "test/moved" {
+			t.Fatalf("%s read %q, code %q", read.method, result.Repository.NameWithOwner, code)
+		}
+	}
+	if counters.resolves.Load() != 1 || counters.transports.Load() != 1 {
+		t.Fatalf("the change dropped the shared login: resolves=%d transports=%d",
+			counters.resolves.Load(), counters.transports.Load())
+	}
+}
+
+func TestCancelledReadKeepsTheSharedContext(t *testing.T) {
+	t.Parallel()
+	s, binding, counters := readFixture(t)
+	ctx := context.Background()
+	request := ReadRequest{Root: binding.Root, Repository: binding.Repository, Number: 7}
+	if _, code := s.Read(ctx, "github.pr.detail", request); code != "" {
+		t.Fatal(code)
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, code := s.currentContext(cancelled, request); code == "" {
+		t.Fatal("a cancelled read found the remotes")
+	}
+	if _, code := s.Read(ctx, "github.pr.detail", request); code != "" {
+		t.Fatal(code)
+	}
+	if counters.resolves.Load() != 1 || counters.transports.Load() != 1 {
+		t.Fatalf("a cancelled read dropped the shared login: resolves=%d transports=%d",
+			counters.resolves.Load(), counters.transports.Load())
 	}
 }
 

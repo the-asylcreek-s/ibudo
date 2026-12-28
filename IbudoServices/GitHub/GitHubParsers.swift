@@ -24,7 +24,7 @@ public enum GitHubParsers {
 
   /// Decodes a repository query response in one pass.
   static func resolvedRepository(
-    graphQL data: Data, expected: GitHubRepositoryID, usesOwnerIdentity: Bool = false
+    graphQL data: Data, asked: GitHubRepositoryID, usesOwnerIdentity: Bool = false
   ) throws -> GitHubResolvedRepository {
     struct Root: Decodable {
       struct Viewer: Decodable { let login: String? }
@@ -33,13 +33,13 @@ public enum GitHubParsers {
     }
     let root = try graphQLData(Root.self, from: data)
     guard let login = root.viewer?.login, !login.isEmpty else {
-      throw GitHubServiceError.authenticationRequired(candidateHost: expected.host)
+      throw GitHubServiceError.authenticationRequired(candidateHost: asked.host)
     }
     guard var wire = root.repository else { throw GitHubServiceError.repositoryUnresolved }
-    if usesOwnerIdentity { wire.nameWithOwner = expected.nameWithOwner }
+    if usesOwnerIdentity { wire.nameWithOwner = asked.nameWithOwner }
     let repository: GitHubResolvedRepository
     do { repository = try Self.repository(wire) } catch { throw GitHubServiceError.malformedOutput }
-    guard repository.id == expected else { throw GitHubServiceError.repositoryUnresolved }
+    guard repository.id.host == asked.host else { throw GitHubServiceError.repositoryUnresolved }
     return repository
   }
 
@@ -76,12 +76,14 @@ public enum GitHubParsers {
     try graphQLData(GraphQLRepositoryWire<Value>.self, from: data).repository
   }
 
-  /// Envelope errors fail like malformed output, as they do for the dictionary reads.
+  /// Envelope errors fail like malformed output, as they do for the dictionary reads. A missing
+  /// repository is an answer, which callers see as no `repository`.
   private static func graphQLData<Value: Decodable>(
     _ type: Value.Type, from data: Data
   ) throws -> Value {
     let response = try decode(GraphQLResponseWire<Value>.self, from: data)
-    guard response.errors?.isEmpty ?? true, let value = response.data else {
+    guard response.errors?.allSatisfy(\.isMissingRepository) ?? true, let value = response.data
+    else {
       throw GitHubParseError.malformedOutput
     }
     return value
@@ -374,8 +376,9 @@ public enum GitHubParsers {
         baseRefName: wire.baseRefName, headRefName: wire.headRefName,
         headObjectID: GitObjectID(wire.headRefOid), headRepositoryID: headRepository,
         crossRepository: crossRepository(wire.isCrossRepository),
-        mergeability: mergeability(wire.mergeable), mergeState: mergeState(wire.mergeStateStatus),
+        mergeability: mergeability(wire.mergeable),
         reviewDecision: wire.reviewDecision.flatMap(reviewDecision),
+        reviews: wire.latestOpinionatedReviews?.reviews(includesAvatars: includesAvatars) ?? [],
         url: url, updatedAt: date,
         author: wire.author.map {
           GitHubAuthor(login: $0.login, avatarURL: includesAvatars ? $0.avatarUrl.flatMap(URL.init(string:)) : nil)
@@ -406,7 +409,7 @@ public enum GitHubParsers {
     return false
   }
 
-  private static func date(_ value: String) -> Date? { ISO8601Timestamp.date(from: value) }
+  static func date(_ value: String) -> Date? { ISO8601Timestamp.date(from: value) }
 
   private static func pullRequestState(_ value: String) throws -> GitHubPullRequestState {
     switch value.lowercased() {
@@ -429,7 +432,7 @@ public enum GitHubParsers {
     }
   }
 
-  private static func mergeState(_ value: String) -> GitHubPullRequestMergeState {
+  static func mergeState(_ value: String) -> GitHubPullRequestMergeState {
     GitHubPullRequestMergeState(rawValue: value.lowercased()) ?? .unknown
   }
 
@@ -468,9 +471,20 @@ public enum GitHubParsers {
 }
 
 private struct GraphQLResponseWire<Value: Decodable>: Decodable {
-  struct Ignored: Decodable { init(from decoder: Decoder) throws {} }
+  struct Failure: Decodable {
+    private enum CodingKeys: CodingKey { case type, path }
+    let isMissingRepository: Bool
+
+    init(from decoder: Decoder) throws {
+      let container = try? decoder.container(keyedBy: CodingKeys.self)
+      isMissingRepository =
+        (try? container?.decode(String.self, forKey: .type)) == "NOT_FOUND"
+        && (try? container?.decode([String].self, forKey: .path)) == ["repository"]
+    }
+  }
+
   let data: Value?
-  let errors: [Ignored]?
+  let errors: [Failure]?
 }
 
 private struct GraphQLRepositoryWire<Repository: Decodable>: Decodable {
@@ -507,10 +521,37 @@ private struct PullRequestWire: Decodable {
   let headRepository: Repository?
   let isCrossRepository: Bool?
   let mergeable: String
-  let mergeStateStatus: String
   let reviewDecision: String?
+  let latestOpinionatedReviews: GitHubReviewConnectionWire?
   let url: String
   let updatedAt: String
+}
+
+/// GitHub may report the connection or a node as null; both mean no review.
+struct GitHubReviewConnectionWire: Decodable {
+  struct Node: Decodable {
+    struct Author: Decodable { let login: String; let avatarUrl: String? }
+    let state: String
+    let author: Author?
+    let bodyText: String?
+    let submittedAt: String?
+  }
+  let nodes: [Node?]?
+
+  func reviews(includesAvatars: Bool) -> [GitHubReview] {
+    (nodes ?? []).compactMap { node in
+      guard let node, let outcome = GitHubReviewOutcome(rawValue: node.state.lowercased())
+      else { return nil }
+      return GitHubReview(
+        author: node.author.map {
+          GitHubAuthor(
+            login: $0.login,
+            avatarURL: includesAvatars ? $0.avatarUrl.flatMap(URL.init(string:)) : nil)
+        },
+        outcome: outcome, submittedAt: node.submittedAt.flatMap(GitHubParsers.date),
+        body: node.bodyText)
+    }
+  }
 }
 
 private struct CurrentPullRequestRootWire: Decodable {

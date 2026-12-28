@@ -35,6 +35,8 @@ final class GitRefreshCoordinator {
     /// An SSH repository whose host cannot watch it, or whose watch keeps failing, polls instead
     /// until its demand goes away.
     var pollsInstead = false
+    /// Nothing watched the repository for a while, so a config write can have been missed.
+    var missedConfigWrites = true
 
     var needsWorkingTree: Bool { demands.values.contains { $0.needsWorkingTree } }
   }
@@ -53,6 +55,9 @@ final class GitRefreshCoordinator {
   /// A watch reported that the repository is gone. The owner re-resolves its targets; dropping
   /// the demand then ends the restarts.
   var repositoryGone: (@MainActor (GitRepositoryID) -> Void)?
+  /// The repository's config was written, or can have been. Another of its worktrees that
+  /// switches reports this too.
+  var configChanged: (@MainActor (GitRepositoryID) -> Void)?
   private var repositories: [GitRepositoryID: RepositoryRuntime] = [:]
   private var sidebarDemands: Set<GitRepositoryDemand> = []
   private var diffPaneDemands: Set<GitRepositoryDemand> = []
@@ -387,6 +392,7 @@ final class GitRefreshCoordinator {
     if runtime.pollsInstead {
       // A poll reads the working tree too, so metadata alone is not worth one.
       if scope == .all { startPoll(repositoryID, scope: scope, runtime: runtime) }
+      reportMissedConfigWrites(repositoryID)
       return
     }
     if runtime.isInstalling, runtime.installEpoch != reconcileEpoch {
@@ -413,6 +419,7 @@ final class GitRefreshCoordinator {
     switch subscription.startOutcome {
     case .failed(let diagnosticCode):
       subscription.stop()
+      repositories[repositoryID]?.missedConfigWrites = true
       if fallsBackToPoll(repositoryID, unsupported: diagnosticCode == gitWatchUnsupportedCode) {
         clearInstalling(repositoryID, generation: generation)
         await installWatchIfNeeded(repositoryID, reconcileEpoch: reconcileEpoch)
@@ -460,6 +467,13 @@ final class GitRefreshCoordinator {
       await self?.watchStreamEnded(repositoryID: repositoryID, generation: generation)
     }
     repositories[repositoryID] = runtime
+    reportMissedConfigWrites(repositoryID)
+  }
+
+  private func reportMissedConfigWrites(_ repositoryID: GitRepositoryID) {
+    guard repositories[repositoryID]?.missedConfigWrites == true else { return }
+    repositories[repositoryID]?.missedConfigWrites = false
+    configChanged?(repositoryID)
   }
 
   /// The poll that stands in for a watch the host of an SSH repository cannot give.
@@ -538,6 +552,7 @@ final class GitRefreshCoordinator {
         reason: "root_changed",
         cancelConsumer: false
       )
+      repositories[repositoryID]?.missedConfigWrites = true
       await installWatchIfNeeded(repositoryID)
       guard isStopped == false, repositories[repositoryID]?.demands.isEmpty == false else {
         return
@@ -556,6 +571,7 @@ final class GitRefreshCoordinator {
         unsupported: code == gitWatchUnsupportedCode)
     default:
       repositories[repositoryID]?.watchFailures = 0
+      if signal == .configChanged || signal.requiresRescanDiagnostic { configChanged?(repositoryID) }
       let effect = GitRefreshRoutingPolicy.effect(for: signal)
       guard effect != .none else { return }
       if signal.requiresRescanDiagnostic {
@@ -592,6 +608,7 @@ final class GitRefreshCoordinator {
     if let startedAt, Duration.seconds(Date().timeIntervalSince(startedAt)) > restartBackoff.maximum {
       repositories[repositoryID]?.watchFailures = 0
     }
+    repositories[repositoryID]?.missedConfigWrites = true
     if fallsBackToPoll(repositoryID, unsupported: unsupported) {
       await clearWatch(repositoryID, generation: generation, reason: reason, cancelConsumer: false)
       await installWatchIfNeeded(repositoryID)

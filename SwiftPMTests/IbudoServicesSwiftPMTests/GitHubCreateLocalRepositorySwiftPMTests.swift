@@ -148,6 +148,40 @@ struct GitHubCreateLocalRepositorySwiftPMTests {
       JSONSerialization.jsonObject(with: await runner.requests.first!.body!) as? [String: Any])
     #expect(payload["body"] as? String == body)
   }
+
+  @Test func nothingIsPushedToAnAddressThatIsNotTheHeadRepository() async throws {
+    let repository = try DisposableCreateRepository()
+    defer { repository.remove() }
+    let pushedBefore = repository.remoteHead()
+    let base = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
+    let head = try GitHubRepositoryID(host: "github.com", nameWithOwner: "alice/repo")
+    let observer = GitHubCreateLocalRepositoryObserver(
+      remoteRepository: { name in name == "team" ? head : nil })
+    let capture = GitHubCreateLocalCapture(
+      repositoryID: GitRepositoryID(root: repository.root.path), contextGeneration: 13,
+      baseRepositoryID: base, baseRefName: "main", headRepositoryID: head,
+      headFullRef: "refs/heads/topic", existingPullRequest: false)
+    let input = try await observer.observe(capture)
+    let live = try GitHubCreateHeadObservation(
+      repositoryID: head, fullRef: "refs/heads/topic", objectID: GitObjectID(pushedBefore),
+      ownerKind: .user, ownerLogin: "alice")
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let service = GitHubCreateService(
+      executor: RecordingGitHubRunner([]), gitRunner: GitProcessCommandRunner(),
+      operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
+      observeLocal: { try await observer.observe(capture) }, observeHead: { _, _ in live },
+      readConsequence: { _ in false }, refreshLocalTruth: { _ in }, refreshApplied: { _ in })
+    let authorization = try #require(service.authorize(input, liveHead: live).authorization)
+    #expect(authorization.publishPlan.requiresPush)
+
+    let result = await service.submit(
+      authorization, title: "Title", body: Data(), draft: false, operationID: "push-elsewhere")
+
+    #expect(result.failure == .pushFailed)
+    #expect(repository.remoteHead() == pushedBefore)
+  }
 }
 
 private struct DisposableCreateRepository {
