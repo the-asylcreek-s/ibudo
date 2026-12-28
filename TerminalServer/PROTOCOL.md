@@ -1079,7 +1079,7 @@ revision the user saw; omitted or 0 means the current revision. `cwd` is the
 remote folder the session starts in. It follows the remote file rules of
 `pane.create` (`invalid_location` otherwise). The server does not look for it:
 when it is gone the session starts in home and the pane says so. A reconnect
-starts in home.
+starts in the folder the pane was last in.
 
 - The profile is read in the creating transaction. Its row holds the
   `launchIdentity` (`kind`, `profileID`, `profileRevision` and a `snapshot` of
@@ -1118,7 +1118,9 @@ Arguments are `{paneID,expectedGeneration}`: `expectedGeneration` is the
 `serverResource.generation` the app saw down, or `null` for a pane whose row has
 no `serverResource`. The profile is the saved profile named by the row's
 `launchIdentity` at its current revision. The reply is the standard command
-reply with no `created`.
+reply with no `created`. The new session starts in the `folder` of the pane's
+old connection, or in home when there is none. A folder that is gone also leaves
+it in home, with the same notice as for `ssh.connect_profile`.
 
 - The decision is made from the row alone. It applies when the row's generation
   equals `expectedGeneration` and `connection.state` is `failed`, `lost`, or
@@ -1697,7 +1699,9 @@ is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 | `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
 | `ssh.connections.operation` | `{operationID}` | Snapshot of the connection started under that operation. |
 
-A snapshot is `{paneID,closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,startupMilestones?,error?,exitCode?,startedAt?,endedAt?}`.
+A snapshot is `{paneID,closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,startupMilestones?,error?,exitCode?,startedAt?,endedAt?,folder?}`.
+`folder` is where the session started, then the last folder it reported; it is
+absent for home with nothing reported.
 Read the list and use its response cursor with `changes.wait` on
 `sshConnections`. Look a connection up by the `connectionID` and `generation`
 of the pane row's `serverResource`, not by pane ID, and attach to

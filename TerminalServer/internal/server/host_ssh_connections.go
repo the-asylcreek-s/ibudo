@@ -200,9 +200,9 @@ func recordSSHLaunchAttempt(ctx context.Context, tx *sql.Tx, profileID string, a
 // the pane's current one if any, and starts the process. Requires sessionMu and
 // h.owner.mu. The code is empty on success.
 func (h *hostServices) registerSSHConnectionLocked(profile sshprofile.Profile, paneID string, resource sshConnectionResource,
-	cols, rows int, current *sshConnection) (*sshConnectionSnapshot, string) {
+	folder string, cols, rows int, current *sshConnection) (*sshConnectionSnapshot, string) {
 	s := h.owner
-	snapshot := &sshConnectionSnapshot{PaneID: paneID, Resource: resource, State: sshAccepted, StartupMilestones: []string{"connecting"}}
+	snapshot := &sshConnectionSnapshot{PaneID: paneID, Resource: resource, State: sshAccepted, StartupMilestones: []string{"connecting"}, Folder: folder}
 	c := &sshConnection{snapshot: snapshot, profile: profile}
 	if s.sshConnections == nil {
 		s.sshConnections = make(map[string]*sshConnection)

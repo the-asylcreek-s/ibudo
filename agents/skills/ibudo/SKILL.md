@@ -41,7 +41,8 @@ Send input to an existing local or managed SSH terminal:
 ```sh
 # Use --if-at-prompt on local and managed SSH bash (>= 4.4) / zsh; fall back to --if-idle on older or non-bash/zsh remote shells
 # Avoid raw literal TAB characters in interactive commands (readline treats TAB as completion)
-# --wait-prompt exits 124 if the prompt does not return in time; the command may still be running
+# --wait-prompt exits with the command's exit code, or says it is unknown (and exits 0) if the shell does not report one
+# It exits 124 if the prompt does not return in time; the command may still be running
 scripts/ibudo.py send <id> "docker ps -a" --enter --if-at-prompt --wait-prompt --capture
 ```
 

@@ -16,10 +16,11 @@ fi
 
 # The prompt hook mirrors the one for SSH in RemoteHelpers/ibudo-remote/internal/remotecwd/scripts.go.
 # It runs the user's own prompt command ($1) first, so a prompt rebuilt there is still marked.
+# $2 is the exit status of the command, taken before that text can replace it.
 _ibudo_prompt() {
     # "!" keeps a failure in the user's text from ending a set -e shell.
     ! builtin eval "$1"
-    _ibudo_mark
+    _ibudo_mark "${2-}"
 }
 
 # Its own function, so a DEBUG trap set by the user's text fires once for the call and not for each line.
@@ -34,8 +35,8 @@ _ibudo_mark() {
     [[ ${PS1@a} != *x* ]] || { PS0=${PS0/'\e]133;A;redraw=1\a'}; builtin export PS0; }
     # Reset the keyboard protocol a crashed program may have left on.
     builtin printf '\e[=0u'
-    # No exit status: by now the user's PROMPT_COMMAND may have replaced it.
-    [[ -z ${_ibudo_prompted-} ]] || builtin printf '\e]133;D\a'
+    # A line that ran nothing repeats the last status; only one after a 133;C belongs to a command.
+    [[ -z ${_ibudo_prompted-} ]] || builtin printf '\e]133;D%s\a' "${1:+;$1}"
     _ibudo_prompted=1
     builtin printf '\e]7;kitty-shell-cwd://%s%s\a' "$HOSTNAME" "${PWD//[[:cntrl:]]/}"
     # Bash redraws only the last line of a prompt after a resize.
@@ -67,7 +68,7 @@ _ibudo_install() {
             # Older versions run only the first entry.
             ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)) || break
         done
-        entry="\"\${_ibudo_run-eval}\" ${entry@Q}$tail"
+        entry="\"\${_ibudo_run-eval}\" ${entry@Q} \"\${_ibudo_run+\$?}\"$tail"
         if [[ ${PROMPT_COMMAND@a} == *a* ]]; then PROMPT_COMMAND[index]=$entry; else PROMPT_COMMAND=$entry; fi
     fi
     return "$status"

@@ -204,9 +204,8 @@ final class ForwardedGitRuntime {
       guard let self, isCurrent, let graph else {
         return .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
       }
-      let result = try? await graph.dispatchAsync(request, context: context)
-      return isCurrent ? result ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
-        : .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+      return (try? await graph.dispatchAsync(request, context: context))
+        ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
     },
     restoreFocus: { _ in },
     isValid: { [weak self] request in

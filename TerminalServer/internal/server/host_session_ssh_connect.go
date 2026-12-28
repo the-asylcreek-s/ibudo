@@ -121,11 +121,7 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 		defer h.owner.mu.Unlock()
 		// The reply stays a success even if no connection starts: a retry from the
 		// app would create a second pane.
-		h.startSSHConnectionLocked(profile, paneID, resource, nil)
-		// The launch takes owner.mu first, so it cannot have read the folder yet.
-		if connection := h.owner.sshConnectionForPaneLocked(paneID); connection != nil {
-			connection.startFolder = args.CWD
-		}
+		h.startSSHConnectionLocked(profile, paneID, resource, args.CWD, nil)
 	}
 	return effect, nil
 }
@@ -133,9 +129,9 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 // startSSHConnectionLocked registers the connection a committed row names. The
 // row shows it accepted, so one that cannot be registered is recorded failed:
 // the pane's reconnect applies. Requires sessionMu and owner.mu.
-func (h *hostServices) startSSHConnectionLocked(profile sshprofile.Profile, paneID string, resource sshConnectionResource, current *sshConnection) {
+func (h *hostServices) startSSHConnectionLocked(profile sshprofile.Profile, paneID string, resource sshConnectionResource, folder string, current *sshConnection) {
 	s := h.owner
-	snapshot, code := h.registerSSHConnectionLocked(profile, paneID, resource, sshConnectInitialCols, sshConnectInitialRows, current)
+	snapshot, code := h.registerSSHConnectionLocked(profile, paneID, resource, folder, sshConnectInitialCols, sshConnectInitialRows, current)
 	if code == "" {
 		s.sshConnections[resource.ConnectionID].rowWritten, _ = snapshot.rowProjection()
 		return
@@ -146,7 +142,7 @@ func (h *hostServices) startSSHConnectionLocked(profile sshprofile.Profile, pane
 		s.applySSHConnectionMethodLocked("ssh.close", managedTerminalReference{old.ConnectionID, old.Generation})
 	}
 	failed := &sshConnection{profile: profile, snapshot: &sshConnectionSnapshot{PaneID: paneID, Resource: resource,
-		State: sshFailed, Error: code, EndedAt: time.Now().UnixMilli()}}
+		State: sshFailed, Error: code, EndedAt: time.Now().UnixMilli(), Folder: folder}}
 	s.sshConnections[resource.ConnectionID] = failed
 	s.sshChangedLocked(failed)
 }

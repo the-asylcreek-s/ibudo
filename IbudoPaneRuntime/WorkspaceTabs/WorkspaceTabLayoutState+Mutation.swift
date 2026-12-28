@@ -13,6 +13,12 @@ extension WorkspaceTabLayoutState {
     return selectedContentID
   }
 
+  func sharesSlot(_ paneID: PaneContentID, _ otherPaneID: PaneContentID) -> Bool {
+    slotRecords.contains {
+      $0.contentIDs.contains(paneID) && $0.contentIDs.contains(otherPaneID)
+    }
+  }
+
   mutating func selectContent(_ paneID: PaneContentID, now: Date) -> Bool {
     guard let slotIndex = slotRecords.firstIndex(where: { $0.contentIDs.contains(paneID) }) else {
       return false

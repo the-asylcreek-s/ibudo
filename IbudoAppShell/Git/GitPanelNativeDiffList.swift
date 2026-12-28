@@ -254,12 +254,6 @@ struct GitPanelNativeDiffList: View {
             GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
               .padding(10)
           }
-          if let failure = model.inlineFailure {
-            GitPanelInlineFailureView(failure: failure).padding(10)
-          }
-          if let notification = model.branchInlineNotification {
-            GitPanelInlineFailureView(failure: notification).padding(10)
-          }
           if let message = model.workingTreeRefreshMessage {
             GitPanelSectionRefreshMessage(message: message).padding(10)
           }

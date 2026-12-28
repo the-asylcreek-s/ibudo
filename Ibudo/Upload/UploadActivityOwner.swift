@@ -14,7 +14,6 @@ final class UploadActivityOwner {
     let span: RuntimeTraceSpan
     var failed = false
     var cancelled = false
-    var alerted = false
   }
   private let store: any ActivityEventSink
   private let trace: RuntimeTraceRecorder
@@ -69,7 +68,6 @@ final class UploadActivityOwner {
       let span = trace.startSpan(name: "ssh.file_upload.attempt", category: .externalOperation,
         attributes: attributes, parent: batches[event.batchID]?.span.context)
       attempts[id] = Attempt(span: span)
-      notifications.prepareUploadPermission(eventID: id.uuidString)
       do {
         try store.submit(ActivityEventDraft(id: id.uuidString, category: .ssh,
           eventType: "ssh.file_upload", severity: .info, status: .started,
@@ -126,13 +124,10 @@ final class UploadActivityOwner {
     }
     let isVisible = resultIsVisible(event.pickerID, event.batchID)
     if !cancelled && (failed || unconfirmed || !isVisible) {
-      // Alerts block, so a hidden batch gets one, not one per file.
-      let alerts = (failed || unconfirmed) && !isVisible && batches[event.batchID]?.alerted != true
-      if alerts { batches[event.batchID]?.alerted = true }
       Task { [notifications] in
         await notifications.notifyUpload(
-          eventID: id.uuidString, outcome: outcome ?? "failed", basename: event.basename,
-          folder: event.folder, alertsIfBannersAreOff: alerts)
+          eventID: id.uuidString, batchID: event.batchID, outcome: outcome ?? "failed",
+          basename: event.basename, folder: event.folder, paneID: event.session)
       }
     }
   }

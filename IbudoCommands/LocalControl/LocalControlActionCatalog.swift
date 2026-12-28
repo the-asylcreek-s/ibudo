@@ -15,9 +15,12 @@ public enum LocalControlActionCatalog {
     registry: ActionRegistry
   ) -> LocalControlJSONValue {
     let schema = descriptor.payloadSchema
+    // With a required server the payload names the target, and the address never fills it in.
+    let takesTargetFromAddress = schema.fields["server"]?.isRequired != true
     let fields: [LocalControlJSONValue] = schema.fields.sorted { $0.key < $1.key }.map {
       name, field in
-      let fromAddress = LocalControlAddress.payloadFieldNames.contains(name)
+      let fromAddress =
+        takesTargetFromAddress && LocalControlAddress.payloadFieldNames.contains(name)
       var metadata: [String: LocalControlJSONValue] = [
         "field": .string(name),
         "type": .string(wireType(field.valueType)),

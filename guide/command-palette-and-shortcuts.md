@@ -7,6 +7,7 @@ Press **`⌘K`** anywhere in ibùdó to open the fuzzy Command Palette.
 ![Command palette entering the Files scope and filtering results](../design/showcase/command-palette.gif)
 
 - **Quick pick:** hold `⌘` while the palette is open to show row numbers (`⌘1`–`⌘9`). Adjust the delay in **Settings → Keybindings → Palette number hint delay** (`0` shows them immediately).
+- **Open panes:** typing in `⌘K` also finds open panes on this Mac and connected Macs, listed after the other results. `Return` goes to the pane.
 - **Scopes:** type the start of a scope name (two or more letters) to surface it as the first row, press `Tab` or `Return` to enter it, and press `Backspace` on an empty query (or `Esc`) to step back out. When you open a scope directly with a keybinding (like `⌘P` or `<leader> f ...`), `Esc` closes the palette instead.
 - **Row actions:** some scopes offer secondary actions with `⌘K` on the selected row — for example, in **SSH** (`Return` connects; `⌘K` edits or deletes) and **Workspaces** (`Return` switches; `⌘K` renames or deletes).
 - Scopes without data in the current context (like **Branches** outside a Git repo) still open via their keybinding and explain why they are empty. **Pull Requests**, **Stash**, and **Git History** load on demand when you enter them.
@@ -28,6 +29,7 @@ Every scope can be opened directly from the default **Find** leader group (`⌃,
 | SSH profiles | `<leader> f h` | `palette.scope.ssh` |
 | tmux sessions, windows & panes | `<leader> f t` | `palette.scope.tmux` |
 | Workspaces & servers | `<leader> f w` | `palette.scope.workspaces` |
+| Open panes, on this Mac and connected Macs | `<leader> f p` | `palette.scope.panes` |
 | Composer comments (current tab) | `<leader> f m` | `palette.scope.comments` |
 
 ---

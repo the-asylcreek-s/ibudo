@@ -58,12 +58,12 @@ struct TerminalLinkOpener {
   /// False sends the link to the external opener.
   func open(_ text: String, in paneID: PaneContentID) async -> Bool {
     guard let source = pane(paneID), source.kind == .terminal || source.kind == .sshTerminal,
-      case .file? = TerminalLinkTarget(text)
+      case .file(let clicked, _, _)? = TerminalLinkTarget(text)
     else { return false }
     let click = LinkTiming.begin(side: side)
     return await LinkTiming.$click.withValue(click) {
       LinkTiming.log("click")
-      let handled = await run(text, in: paneID, source: source, click: click)
+      let handled = await run(text, naming: clicked, in: paneID, source: source, click: click)
       LinkTiming.log("outcome", handled.timing)
       // No preview will load for it, so later preview events must not be counted as its steps.
       if !handled.opened { LinkTiming.forget(click) }
@@ -72,8 +72,8 @@ struct TerminalLinkOpener {
   }
 
   private func run(
-    _ text: String, in paneID: PaneContentID, source: (tabID: WorkspaceTabID, kind: PaneKind),
-    click: LinkTiming.Click
+    _ text: String, naming clicked: String, in paneID: PaneContentID,
+    source: (tabID: WorkspaceTabID, kind: PaneKind), click: LinkTiming.Click
   ) async -> (result: Bool, opened: Bool, timing: String) {
     let mayFocus = focusGuard(source.tabID)
     let isLatest = claimReveal()
@@ -97,7 +97,7 @@ struct TerminalLinkOpener {
         return (false, false, "result=external code=\(code)")
       }
       failed(paneID, code)
-      GestureFailurePresenter.report(code)
+      GestureFailurePresenter.report(code, link: clicked)
       return (true, false, "result=refused code=\(code)")
     }
     let previewID: String
@@ -140,7 +140,7 @@ struct TerminalLinkOpener {
     focus(paneID, tabID)
     guard await revealFolder(path, paneID, tabID, isLatest) else {
       failed(paneID, "link_folder_outside_root")
-      GestureFailurePresenter.report("link_folder_outside_root")
+      GestureFailurePresenter.report("link_folder_outside_root", link: path)
       return (true, false, "result=refused code=link_folder_outside_root")
     }
     return (true, false, "result=folder focus=1")

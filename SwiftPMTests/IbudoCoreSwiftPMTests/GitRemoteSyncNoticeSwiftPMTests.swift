@@ -134,10 +134,35 @@ struct GitRemoteSyncNoticeSwiftPMTests {
     ]
     for (action, title) in titles {
       let notice = GitRemoteSyncNotice.make(
-        action: action, outcome: .unresolved, diagnosticCode: nil, snapshot: nil)
+        action: action, outcome: .notApplied(.rejected), diagnosticCode: nil, snapshot: nil)
       #expect(notice?.title == title)
       #expect(notice?.isFailure == true)
     }
+  }
+
+  @Test
+  func anUnconfirmedOperationIsNotCalledAFailure() {
+    let notice = GitRemoteSyncNotice.make(
+      action: .push, outcome: .unresolved, diagnosticCode: nil, snapshot: nil)
+    #expect(notice?.title == "Push not confirmed")
+  }
+
+  @Test(arguments: [
+    (
+      GitRemoteSyncOutcome.authenticationRequired, nil,
+      "Authentication is required. Check the configured Git credential helper or askpass integration."
+    ),
+    (.timedOut, nil, "Remote operation timed out."),
+    (.notApplied(.rejected), "main is protected.", "main is protected."),
+  ])
+  func oneTextSaysWhyWithoutRepeatingTheTitle(
+    outcome: GitRemoteSyncOutcome, reason: String?, detail: String
+  ) {
+    let notice = GitRemoteSyncNotice.make(
+      action: .push, outcome: outcome,
+      diagnosticCode: reason == nil ? nil : "git_remote_push_rejected", diagnosticMessage: reason,
+      snapshot: nil)
+    #expect(notice?.detail == detail)
   }
 
   @Test

@@ -90,10 +90,25 @@ func (s *server) publishSSHHelperLocked(c *sshConnection, snapshot sshHelperSnap
 		c.snapshot.recordStartupMilestone("helperReady")
 		c.snapshot.recordStartupMilestone("connected")
 	}
+	s.recordSSHFolderLocked(c)
 	// CWD and helper sessions are process-local observations, never restored as
 	// live capabilities from the terminal ledger.
 	if s.host != nil {
 		s.host.invalidate(hostapi.DomainSSHConnections)
+	}
+}
+
+// recordSSHFolderLocked keeps the folder a reconnect starts in. A retrying or
+// failed helper reports none, which keeps the last one. Requires s.mu.
+func (s *server) recordSSHFolderLocked(c *sshConnection) {
+	helper := c.snapshot.Helper
+	folder := helper.FallbackCWD
+	if folder == "" && helper.CWD != nil {
+		folder = helper.CWD.Path
+	}
+	if folder != "" && folder != c.snapshot.Folder {
+		c.snapshot.Folder = folder
+		s.markMetadataDirtyLocked()
 	}
 }
 

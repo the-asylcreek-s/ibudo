@@ -11,6 +11,10 @@ enum GitBranchCommandErrorClassifier {
       return GitErrorClassifier.uncertainOutcome(repoRoot: repoRoot, family: .branch)
     }
     let stderr = result.stderrPreview.lowercased()
+    let reason = result.stderrPreview.trimmingCharacters(in: .whitespacesAndNewlines)
+    func gitReason(or fallback: String) -> String {
+      reason.isEmpty ? fallback : GitDiagnosticText.domainMessage(reason)
+    }
     let classification: (GitErrorCode, String, String)
     if result.cancelled {
       classification = (.cancelled, "git_branch_cancelled", "Branch mutation was cancelled.")
@@ -70,25 +74,25 @@ enum GitBranchCommandErrorClassifier {
       classification = (
         .commandFailed,
         "git_branch_fast_forward_failed",
-        "The selected branch could not be fast-forwarded to its upstream."
+        gitReason(or: "The selected branch could not be fast-forwarded to its upstream.")
       )
     } else if arguments.first == "fetch" {
       classification = (
         .commandFailed,
         "git_branch_upstream_fetch_failed",
-        "Git could not fetch the selected branch's upstream."
+        gitReason(or: "Git could not fetch the selected branch's upstream.")
       )
     } else if arguments.first == "merge" {
       classification = (
         .commandFailed,
         "git_branch_fast_forward_failed",
-        "The selected branch could not be fast-forwarded to its upstream."
+        gitReason(or: "The selected branch could not be fast-forwarded to its upstream.")
       )
     } else {
       classification = (
         .commandFailed,
         "git_branch_\(intent.actionCode)_failed",
-        "Git could not complete the branch mutation."
+        gitReason(or: "Git could not complete the branch mutation.")
       )
     }
     return GitContractError(
