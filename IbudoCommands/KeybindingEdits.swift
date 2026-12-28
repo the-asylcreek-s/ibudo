@@ -215,11 +215,16 @@ public struct KeybindingEdits: Sendable {
     var removing = removing
     var adding = adding.map { added in defaults.first { isSame($0, added) } ?? added }
     // A default that does the same in one kind of pane stays, or a `null` would switch it off there.
+    // One that was switched off or replaced there stays so.
     adding += defaults.filter { standard in
       adding.contains {
         $0.trigger == standard.trigger && doesSame($0.value, standard.value)
           && narrower(than: $0.context).contains(standard.context)
-      } && !keymap.bindingEntries.contains { $0.value == .disabled && stops($0, standard) }
+      }
+        && !keymap.bindingEntries.contains {
+          stops($0, standard) && !isSame($0, standard) && !removing.contains($0)
+            && ($0.value == .disabled || $0.context == standard.context)
+        }
     }
     // What is already there stays as it is.
     let unchanged = adding.filter { added in live.contains { isSame($0.entry, added) } }

@@ -56,6 +56,14 @@ struct KeybindingEditsSwiftPMTests {
     let back = moved.change(try row(moved, "Reload"), keys: nil, place: .pane)
     #expect(back.removing == [everywhere])
     #expect(back.adding == [entry("cmd-r", "browser.reload", in: .pane), reload])
+
+    let own = entry("cmd-r", "pane.split_down", in: .browserPane)
+    let replaced = try self.edits(
+      [own, entry("cmd-e", "browser.reload", in: .pane)], defaults: [reload])
+    let kept = replaced.change(try row(replaced, "Reload"), keys: keys("cmd-r"), place: .pane)
+    #expect(kept.taken == nil)
+    #expect(kept.adding == [entry("cmd-r", "browser.reload", in: .pane)])
+    #expect(kept.note(returned: []) == "Reload is ⌘R, except in Browser.")
   }
 
   @Test
