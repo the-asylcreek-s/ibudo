@@ -184,7 +184,7 @@ public actor GitOperationQueue {
         pending, repositoryID: request.repositoryID, tailToken: tailToken)
       let failure =
         error as? GitContractError ?? GitErrorClassifier.operationFailure(error, request: request)
-      // Operations throw only when they changed nothing: one that reached Git returns its outcome.
+      // Only what changed nothing throws `.cancelled`: a command that reached Git returns its outcome.
       if failure.code == .cancelled, isDisconnected {
         throw GitErrorClassifier.connectionDropped(
           repoRoot: request.repoRoot, family: request.family)

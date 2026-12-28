@@ -146,7 +146,7 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
 
   private static let unreadableCode = "git_remote_sync_repository_unreadable"
   private static let unreachableCode = "git_remote_unreachable"
-  private static let connectionDroppedCode = "git_connection_dropped"
+  public static let connectionDroppedCode = "git_connection_dropped"
   private static let rejected = "Remote operation was rejected."
 
   public static func outcomeTitle(_ outcome: GitRemoteSyncOutcome, diagnosticCode: String?) -> String? {

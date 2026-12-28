@@ -72,7 +72,8 @@ extension ForwardedWorkspaceGraph {
     }
     // Git calls a repository it could not read again out of date, which hides the dropped link.
     if connection != connectionID, request.id.rawValue.hasPrefix("git."),
-      case .unavailable(let refusal) = result, !refusal.isAlreadyTold
+      case .unavailable(let refusal) = result, !refusal.isAlreadyTold,
+      GestureFailurePresenter.unconfirmed(refusal.diagnosticCode) == nil
     {
       return .unavailable(Self.offlineAction)
     }

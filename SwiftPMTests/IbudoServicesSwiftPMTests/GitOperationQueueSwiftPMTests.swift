@@ -235,6 +235,7 @@ struct GitOperationQueueSwiftPMTests {
     for operation in [checking, queued] {
       let error = await #expect(throws: GitContractError.self) { try await operation.value }
       #expect(error?.diagnosticCode == "git_connection_dropped")
+      #expect(error?.localizedDescription == error?.message)
     }
     #expect(await attempts.value == 0)
 

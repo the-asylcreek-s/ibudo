@@ -285,6 +285,26 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
   }
 
   func testAFetchQueuedWhenTheLinkDropsSaysNothingWasSent() async throws {
+    try await assertAFetchCaughtByADropSaysNothingWasSent { fixture in
+      try fixture.applyListing(connected: false)
+      await fixture.remote.resumeStage()
+    }
+  }
+
+  func testAFetchStillInItsChecksWhenTheLinkDropsSaysNothingWasSent() async throws {
+    try await assertAFetchCaughtByADropSaysNothingWasSent { fixture in
+      await fixture.remote.pauseNextRead(of: "refs/heads/main")
+      await fixture.remote.resumeStage()
+      try await fixture.remote.waitForPausedRefRead()
+      try fixture.applyListing(connected: false)
+      await fixture.remote.resumeRefRead()
+    }
+  }
+
+  /// `drop` starts with the fetch queued behind a stage that is held up.
+  private func assertAFetchCaughtByADropSaysNothingWasSent(
+    _ drop: @MainActor (LocalGitFixture) async throws -> Void
+  ) async throws {
     let (notices, bell) = recordingGitNotices()
     GitRuntimeComposition.remoteSyncNotifier = notices
     defer { GitRuntimeComposition.remoteSyncNotifier = nil }
@@ -292,7 +312,10 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     await fixture.remote.publishTrackingBranch()
     let graph = try await connectedRemote(fixture)
     await fixture.remote.pauseNextStage()
-    addTeardownBlock { await fixture.remote.resumeStage() }
+    addTeardownBlock {
+      await fixture.remote.resumeStage()
+      await fixture.remote.resumeRefRead()
+    }
     assertSuccess(graph.dispatch(ActionRequest(id: "git.stage_all")))
     try await fixture.remote.waitForPausedStage()
     assertSuccess(
@@ -301,8 +324,7 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     let queue = try XCTUnwrap(graph.git).assembly.operationQueue
     try await waitUntil { await queue.pendingOperations().count == 2 }
 
-    try fixture.applyListing(connected: false)
-    await fixture.remote.resumeStage()
+    try await drop(fixture)
 
     try await waitUntil { bell.items.first?.app == "Fetch failed" }
     XCTAssertEqual(
@@ -312,16 +334,39 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
     XCTAssertFalse(commands.contains { $0.first == "fetch" })
   }
 
+  func testADropWhileADiffPaneOpensSaysItMayStillOpen() async throws {
+    var alerts: [String] = []
+    let presenter = GestureFailurePresenter { title, message in alerts.append("\(title): \(message)") }
+    try await GestureFailurePresenter.$override.withValue(presenter) {
+      let fixture = try await makeLocalGitFixture()
+      let graph = try await connectedRemote(fixture)
+      graph.serveDiffOpens().store = { _ in
+        try fixture.applyListing(connected: false)
+        throw ServerServiceError.disconnected
+      }
+      dispatchCapturedGitPanelAction(
+        ActionRequest(id: "git.open_diff_pane"), context: graph.actionContext(),
+        runtime: fixture.runtime, tracing: ActionDispatchTraceContext(), completion: { _ in })
+      try await waitUntil { !alerts.isEmpty }
+    }
+    XCTAssertEqual(
+      alerts,
+      [
+        "Action not confirmed: The connection dropped before the server confirmed the action. "
+          + "Check before you repeat it."
+      ])
+  }
+
   func testADropWhileADeleteIsStillPreparingItsQuestionIsReported() async throws {
     let alerts = try await alertsDeletingABranch { fixture, delete in
-      await fixture.remote.pauseNextBranchList()
+      await fixture.remote.pauseNextRead(of: "refs/heads")
       delete { _ in
         XCTFail("A dropped link must not ask")
         return false
       }
-      try await fixture.remote.waitForPausedBranchList()
+      try await fixture.remote.waitForPausedRefRead()
       try fixture.applyListing(connected: false)
-      await fixture.remote.resumeBranchList()
+      await fixture.remote.resumeRefRead()
     }
     XCTAssertEqual(alerts, [ForwardedWorkspaceGraph.offlineAction.reason])
   }
@@ -354,7 +399,7 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
       try await waitUntil {
         model.repositoryModel?.currentSnapshot.branches.contains { $0.displayName == "topic" } == true
       }
-      addTeardownBlock { await fixture.remote.resumeBranchList() }
+      addTeardownBlock { await fixture.remote.resumeRefRead() }
       try await drop(fixture) { confirm in
         XCTAssertNotNil(dispatchGitPanelActionIfAsync(
           ActionRequest(

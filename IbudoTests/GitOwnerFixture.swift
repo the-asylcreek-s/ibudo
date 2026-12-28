@@ -40,8 +40,8 @@ actor GitOwnerFixture: ServerServiceTransport {
   private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
-  private var pauseBranches = false
-  private var suspendedBranches: CheckedContinuation<Void, Never>?
+  private var pausedRef: String?
+  private var suspendedRefRead: CheckedContinuation<Void, Never>?
   private var pauseDiscovery = false
   private var suspendedDiscovery: CheckedContinuation<Void, Never>?
   private var suspendedStatus: CheckedContinuation<Void, Never>?
@@ -113,15 +113,16 @@ actor GitOwnerFixture: ServerServiceTransport {
     suspendedStage = nil
   }
 
-  func pauseNextBranchList() { pauseBranches = true }
+  /// `refs/heads` is the branch list; a full ref is one branch.
+  func pauseNextRead(of ref: String) { pausedRef = ref }
 
-  func waitForPausedBranchList() async throws {
-    try await wait { suspendedBranches != nil }
+  func waitForPausedRefRead() async throws {
+    try await wait { suspendedRefRead != nil }
   }
 
-  func resumeBranchList() {
-    suspendedBranches?.resume()
-    suspendedBranches = nil
+  func resumeRefRead() {
+    suspendedRefRead?.resume()
+    suspendedRefRead = nil
   }
 
   func pauseNextStatus() { pauseStatus = true }
@@ -443,6 +444,10 @@ actor GitOwnerFixture: ServerServiceTransport {
       if request["githubContext"] != nil {
         XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
       }
+      if verb == "for-each-ref", let pausedRef, args.contains(pausedRef) {
+        self.pausedRef = nil
+        await withCheckedContinuation { suspendedRefRead = $0 }
+      }
       switch verb {
       case "status":
         let xy = staged ? "M." : ".M"
@@ -481,10 +486,6 @@ actor GitOwnerFixture: ServerServiceTransport {
       case "symbolic-ref":
         output = args.contains("--short") ? branchName + "\n" : "refs/heads/\(branchName)\n"
       case "for-each-ref" where args.contains("refs/heads"):
-        if pauseBranches {
-          pauseBranches = false
-          await withCheckedContinuation { suspendedBranches = $0 }
-        }
         if let paletteBranch { output = "refs/heads/\(paletteBranch)\0\(oid)\0\0 \0\0\0\0\n" }
         if hasPublishedBranch {
           output += "refs/heads/\(branchName)\0\(oid)\0refs/remotes/origin/topic\0*\0\0\0\0\n"
