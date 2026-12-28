@@ -57,6 +57,7 @@ Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.
 | `⌘1`–`⌘9` / `⌘0` | Go to workspace tab 1–9 / last tab |
 | `⌃Tab` / `⌃⇧Tab` | Next / previous tab |
 | `⌘⇧E` | Move the cursor into the sidebar, or back to the pane |
+| `⌘⇧U` | Go to the next pane that needs you, in any workspace or on any connected Mac |
 | `⌘,` | Open Settings |
 
 ### Panes & splits

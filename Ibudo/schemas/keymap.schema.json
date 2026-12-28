@@ -342,6 +342,10 @@
                       "description" : "Rename Pane…"
                     },
                     {
+                      "const" : "pane.reveal_next_attention",
+                      "description" : "Go to Next Pane That Needs You"
+                    },
+                    {
                       "const" : "pane.split_down",
                       "description" : "Split Down"
                     },
@@ -4545,6 +4549,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "pane.reveal_next_attention"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "pane.split_down"
                           }
                         ],
@@ -7313,6 +7344,10 @@
                         {
                           "const" : "pane.reveal",
                           "description" : "Go to Pane"
+                        },
+                        {
+                          "const" : "pane.reveal_next_attention",
+                          "description" : "Go to Next Pane That Needs You"
                         },
                         {
                           "const" : "pane.split_down",

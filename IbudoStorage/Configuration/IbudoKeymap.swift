@@ -73,6 +73,9 @@ extension IbudoKeymap {
       context: .workspace, shortcut: Shortcut("cmd-0"),
       value: .action("workspace_tab.goto", payload: ["index": .number(0)])),
     KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-shift-u"),
+      value: .action("pane.reveal_next_attention", payload: [:])),
+    KeymapBinding(
       context: .workspace, shortcut: Shortcut("ctrl-tab"),
       value: .action("workspace_tab.next", payload: [:])),
     KeymapBinding(

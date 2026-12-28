@@ -188,6 +188,23 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(inbox.count, 2)
   }
 
+  func testTheNextPaneThatNeedsYouIsCountedFromTheOneOnScreen() async throws {
+    let (viewer, _) = try await makeRuntime(owner: try twoPaneOwner())
+    let localPane = try XCTUnwrap(
+      viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let store = PaneStatusStore()
+    store.setRecords([ProgramStatusRecord(state: .blocked, updatedAt: 2)], for: localPane)
+    store.setRecords([ProgramStatusRecord(state: .blocked, updatedAt: 1)], for: "files-terminal")
+    func next() -> PaneContentID? {
+      viewer.nextPaneNeedingAttention(store: store, bell: BellStore())
+    }
+
+    _ = viewer.revealPane("files-terminal")
+    XCTAssertEqual(next(), localPane)
+    _ = viewer.revealPane(localPane)
+    XCTAssertEqual(next(), "files-terminal")
+  }
+
   func testRevealPaneShowsALocalPaneWhileAForwardedWorkspaceIsDisplayed() async throws {
     let (viewer, graph) = try await makeRuntime(owner: try twoPaneOwner())
     XCTAssertTrue(viewer.remoteServers.activeGraph === graph)

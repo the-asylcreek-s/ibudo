@@ -54,10 +54,26 @@ extension IbudoRuntime {
   /// True when the displayed server, workspace and tab show the pane. A pane behind another one in
   /// its slot, or behind a maximized pane, is not shown.
   func isPaneDisplayed(_ paneID: PaneContentID) -> Bool {
-    let displayed =
-      remoteServers.activeServerID == nil
-      ? workspaceStore : remoteServers.activeGraph?.workspaceStore
-    return displayed?.selectedTabStore.selectedTab?.isPaneVisible(paneID) == true
+    displayedWorkspaces?.selectedTabStore.selectedTab?.isPaneVisible(paneID) == true
+  }
+
+  func hasOtherPaneNeedingAttention() -> Bool {
+    !paneAttentionInbox().waiting(besides: selectedPaneOnScreen).isEmpty
+  }
+
+  func nextPaneNeedingAttention(
+    store: PaneStatusStore = .shared, bell: BellStore = .shared
+  ) -> PaneContentID? {
+    attentionWalk.next(
+      in: paneAttentionInbox(store: store, bell: bell), from: selectedPaneOnScreen)
+  }
+
+  private var selectedPaneOnScreen: PaneContentID? {
+    displayedWorkspaces?.selectedTabStore.selectedTab?.focusState.selectedPaneContentID
+  }
+
+  private var displayedWorkspaces: WorkspaceStore? {
+    remoteServers.activeServerID == nil ? workspaceStore : remoteServers.activeGraph?.workspaceStore
   }
 
   /// Shows the pane's workspace and tab, wherever it lives, and gives it the keyboard. Focusing a

@@ -31,6 +31,7 @@ extension CommandPaletteRowIcon {
     "ssh_profile.insert_administrator_password": "lock.shield",
     "pane.split_down": "rectangle.split.1x2",
     "pane.close": "xmark.rectangle",
+    "pane.reveal_next_attention": "bell",
     "pane.focus_left": "arrow.left.square",
     "pane.focus_right": "arrow.right.square",
     "pane.focus_up": "arrow.up.square",

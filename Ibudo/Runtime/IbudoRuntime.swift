@@ -41,6 +41,7 @@ final class IbudoRuntime {
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
   var paneAlertNotifier: PaneAlertNotifier?
+  var attentionWalk = PaneAttentionWalk()
   var settingsWindowController: SettingsWindowController?
   var sheetFocusRestorer: SheetFocusRestorer?
   var usageReportSource: UsageReportSource?
