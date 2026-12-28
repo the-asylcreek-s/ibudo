@@ -79,7 +79,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   func windowWillClose(_ notification: Notification) {
     configuration.cancelPreview()
     model.drafts.removeAll()
-    model.discardProgram()
+    model.closeProgram()
     model.showsAddServer = false
     installContent()
     previousWindow?.makeKeyAndOrderFront(nil)

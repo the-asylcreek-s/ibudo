@@ -430,6 +430,18 @@ final class SettingsConfigurationTests: SettingsViewTestCase {
     XCTAssertNil(owner.operationError)
   }
 
+  func testClosingSettingsSavesTheOpenProgram() async throws {
+    let controller = SettingsWindowController(configuration: owner)
+    await controller.model.openProgram(nil, configuration: owner).value
+    let draft = try XCTUnwrap(controller.model.programDraft)
+    draft.edit { $0.name = "Top" }
+    draft.edit { $0.command = "top" }
+
+    controller.close()
+    try await assertAsync(true, await draft.commit().value)
+    XCTAssertEqual(owner.current.config.terminal.programs.map(\.id), ["top"])
+  }
+
   func testRevealProgramOpensItsRowUntilTheProgramIsGone() async throws {
     let program = TerminalProgram(id: "top", name: "Top", command: "top")
     try await assertAsync(
