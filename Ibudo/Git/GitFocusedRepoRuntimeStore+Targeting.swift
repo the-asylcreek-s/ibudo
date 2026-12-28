@@ -1,6 +1,7 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoServices
 
 extension GitFocusedRepoRuntimeStore {
@@ -28,11 +29,15 @@ extension GitFocusedRepoRuntimeStore {
     guard
       let target = target(from: context, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
     else {
-      model.markUnavailable(
-        unavailableReason(from: context),
-        workspaceID: workspaceID,
-        workspaceTabID: workspaceTabID
-      )
+      if holdsContent(of: model, context: context) {
+        model.holdDisconnected(showsError: !awaitsFolderReport(of: model))
+      } else {
+        model.markUnavailable(
+          unavailableReason(from: context),
+          workspaceID: workspaceID,
+          workspaceTabID: workspaceTabID
+        )
+      }
       resetSidebarDiffScopeIfRetargeted(workspaceTabID)
       return false
     }
@@ -121,6 +126,22 @@ extension GitFocusedRepoRuntimeStore {
       terminalProviderGeneration: source.providerGeneration,
       endpoint: endpoint, executionID: executionID
     )
+  }
+
+  private func holdsContent(
+    of model: GitFocusedRepoRuntimeModel, context: ActionContextSnapshot
+  ) -> Bool {
+    guard let shown = model.state.resolvedContext,
+      case .ssh(let launch) = shown.repositoryID.endpoint
+    else { return false }
+    return FocusedPaneFolder.holdsRemoteContent(
+      focused: context.selectedPane.flatMap { paneRecord($0.id) },
+      source: paneRecord(shown.sourcePaneContentID), launch: launch, root: shown.localCWD)
+  }
+
+  private func awaitsFolderReport(of model: GitFocusedRepoRuntimeModel) -> Bool {
+    let source = model.state.resolvedContext.flatMap { paneRecord($0.sourcePaneContentID) }
+    return source?.sshTerminalContext?.awaitsFolderReport == true
   }
 
   private func unavailableReason(

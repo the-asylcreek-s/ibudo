@@ -97,8 +97,8 @@ final class ForwardedWorkspacePanels {
   }
 
   func setActive(_ active: Bool) {
-    let preservingSnapshot = !active && graph?.servicesAvailable == true
-    // An already hidden graph can still be suspended or retired.
+    let preservingSnapshot = !active && graph?.retired == false
+    // An already hidden graph can still be retired.
     guard self.active != active || (!active && !preservingSnapshot) else { return }
     self.active = active
     generation += 1

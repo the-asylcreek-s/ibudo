@@ -32,7 +32,7 @@ extension ForwardedPaneOwnershipTests {
   }
 
   func testForwardedShellPasteThatCannotArriveIsReportedOnce() async throws {
-    enum Loss: CaseIterable { case suspend, retire, transport, exit }
+    enum Loss: CaseIterable { case suspend, reconnect, retire, transport, exit }
     for loss in Loss.allCases {
       let fixture = try await pasteFixture()
       defer { fixture.tearDown() }
@@ -45,6 +45,11 @@ extension ForwardedPaneOwnershipTests {
       switch loss {
       case .suspend:
         fixture.graph.suspend()
+        await fixture.gate.open()
+      case .reconnect:
+        // The shell and its attachment survive, so only the connection says the paste is stale.
+        fixture.graph.suspend()
+        try fixture.graph.resume(fixture.layout)
         await fixture.gate.open()
       case .retire:
         fixture.graph.suspend()
@@ -151,6 +156,29 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(fixture.failures.messages, [connectionLost])
   }
 
+  func testSuspendKeepsAShownSSHViewerAndEndsItsPasteOnce() async throws {
+    let fixture = try await pasteFixture()
+    defer { fixture.tearDown() }
+    let pane = try await fixture.sshPane(in: self)
+    let registry = fixture.graph.terminalRuntimeRegistry
+    let terminalID = try XCTUnwrap(fixture.adapter.handles[pane]?.localServerSession).terminalID
+    XCTAssertTrue(fixture.paste(pane))
+    XCTAssertTrue(fixture.paste(pane))
+    try await wait("paste held") { await fixture.gate.count == 1 }
+
+    fixture.graph.suspend()
+    XCTAssertTrue(registry.hasLiveEntry(pane))
+    try fixture.graph.resume(fixture.layout)
+    await fixture.gate.open()
+
+    try await wait("paste ended") { !registry.isImagePasteLoading(for: pane) }
+    XCTAssertEqual(fixture.failures.messages, [connectionLost])
+    XCTAssertEqual(fixture.socket.input(for: terminalID), "")
+    fixture.graph.suspend()
+    fixture.graph.isDisplayed = false
+    XCTAssertFalse(registry.hasLiveEntry(pane), "A hidden graph releases its viewers")
+  }
+
   func testDroppedSSHConnectionIsReportedOnceWhileHidden() async throws {
     let fixture = try await pasteFixture()
     defer { fixture.tearDown() }
@@ -191,7 +219,8 @@ extension ForwardedPaneOwnershipTests {
     ForwardedWorkspaceGraph.pasteFailureForTesting = { failures.messages.append($0) }
     graph.isDisplayed = true
     return PasteFixture(
-      graph: graph, adapter: adapter, socket: socket, owner: owner, gate: gate, failures: failures)
+      graph: graph, layout: loaded.layout.value, adapter: adapter, socket: socket, owner: owner,
+      gate: gate, failures: failures)
   }
 }
 
@@ -204,6 +233,7 @@ private final class PasteFailures {
 @MainActor
 private final class PasteFixture {
   let graph: ForwardedWorkspaceGraph
+  let layout: ServerSessionService.ReadResult
   let adapter: GhosttyTerminalRuntimeAdapter
   let socket: TerminalAttachFixture
   let owner: PasteOwner
@@ -213,10 +243,12 @@ private final class PasteFixture {
   private var windows: [NSWindow] = []
 
   init(
-    graph: ForwardedWorkspaceGraph, adapter: GhosttyTerminalRuntimeAdapter,
+    graph: ForwardedWorkspaceGraph, layout: ServerSessionService.ReadResult,
+    adapter: GhosttyTerminalRuntimeAdapter,
     socket: TerminalAttachFixture, owner: PasteOwner, gate: PasteGate, failures: PasteFailures
   ) {
     self.graph = graph
+    self.layout = layout
     self.adapter = adapter
     self.socket = socket
     self.owner = owner

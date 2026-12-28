@@ -188,9 +188,14 @@ public actor GitOperationQueue {
     }
   }
 
+  /// Cancels what is queued or running and keeps the queue open.
+  public func cancelAll() {
+    for execution in executions.values { execution.cancel() }
+  }
+
   public func close() {
     isClosed = true
-    for execution in executions.values { execution.cancel() }
+    cancelAll()
   }
 
   public func pendingOperations(repoRoot: String? = nil) -> [GitPendingOperation] {

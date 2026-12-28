@@ -171,18 +171,25 @@ public enum ServerConnection: Sendable {
   }
 
   public struct Forwarded: Sendable {
-    private let socketPath: String
+    private let transport: UnixServerServiceTransport
+    private var socketPath: String { transport.socketPath }
     private let pinnedServerID: String
     private let expectedEpoch: String?
     private let client: ServerServiceClient
     let terminalList = DetachedTerminalList()
 
     public init(socketPath: String, pinnedServerID: String, expectedEpoch: String? = nil) {
-      self.socketPath = socketPath
       self.pinnedServerID = pinnedServerID
       self.expectedEpoch = expectedEpoch
-      client = ServerServiceClient(
-        transport: UnixServerServiceTransport(socketPath: socketPath), timingTransport: "forwarded")
+      transport = UnixServerServiceTransport(socketPath: socketPath)
+      client = ServerServiceClient(transport: transport, timingTransport: "forwarded")
+    }
+
+    /// Points every copy of this endpoint at a new socket. The pinned server and epoch stay, and
+    /// the new socket has to pass the same checks before anything is sent on it.
+    public func redirect(socketPath: String) {
+      transport.redirect(socketPath: socketPath)
+      client.invalidateVerifiedHandshake()
     }
 
     func sessionStream(identity: ServerIdentity, resumeAfter: UInt64?) -> ServerSessionStream {
@@ -233,6 +240,8 @@ public enum ServerConnection: Sendable {
     func openVerifiedStream() async throws
       -> (stream: LocalServerConnection, handshake: ServerHandshake)
     {
+      // Read once: a redirect during the checks must not move this stream to the new socket.
+      let socketPath = socketPath
       let hostCheck: Result<ServerHandshake, ServerServiceError>
       let reusedHandshake: Bool
       if let cached = client.cachedHandshake, cached.cursor.identity.serverID == pinnedServerID,

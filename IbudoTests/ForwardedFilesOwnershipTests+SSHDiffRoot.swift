@@ -93,6 +93,49 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(resolved()?.sourcePaneContentID, "nested-pane")
   }
 
+  /// The panes of a hidden Mac lose their SSH viewers, so the read on return comes too early.
+  func testAnSSHCommitDiffIsReadAgainOnceItsPaneIsBackAfterAWorkspaceSwitch() async throws {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let connection = ServerSSHGitConnection(
+      resource: OwnerPaneService.persistedResource(owner: identity), sessionID: OwnerPaneService.helperID)
+    let sshGit = GitOwnerFixture(identity: identity, file: "a.txt", ssh: connection)
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, git: sshGit)
+    await ssh.reportFileSearchCWD("/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods))
+    graph.standInSSHServer(ssh)
+    await ssh.publishSSH(state: "connected", milestones: [])
+    let tabs = graph.workspaceStore.selectedTabStore
+    let tabID = tabs.selectedTabID
+    let git = try XCTUnwrap(graph.git)
+    assertSSHDiffAction(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForFiles {
+      git.store.model(for: tabID)?.state.resolvedContext?.snapshot != nil
+    }
+    assertSSHDiffAction(viewer.actionDispatcher.dispatch(
+      .init(id: "git.open_diff_pane"), context: graph.actionContext()))
+    var pane = try await awaitDiffPane(in: tabs)
+    let objectID = String(repeating: "b", count: 40)
+    pane.diffContext = try XCTUnwrap(pane.diffContext)
+      .replacingCapturedSource(.commit(objectID: try GitObjectID(objectID)))
+    tabs.replacePaneContent(pane.id, with: pane, in: tabID)
+    _ = git.renderDiff(PaneContentRenderRequest(
+      workspaceTabID: tabID, paneContentID: pane.id, displayIndex: pane.displayIndex,
+      title: pane.effectiveTitle, kind: .diff, paneContent: pane, isKeyboardFocused: true))
+    let reads = { await sshGit.gitCommands.filter { $0.joined().contains(objectID) }.count }
+    try await eventually { await reads() > 0 }
+    try await waitForFiles { git.diff.diffPanePresentationState(for: pane.id) != .loading }
+
+    viewer.remoteServers.activateLocal()
+    try await Task.sleep(for: .milliseconds(30))
+    let hidden = await reads()
+    switchBack(viewer, to: graph)
+
+    try await eventually { await reads() > hidden }
+  }
+
   func testForwardedGitFollowsAnSSHPreviewThroughTheOwnersSession() async throws {
     let resolved = try await forwardedGitContextForSSHPreview(resourceOwner: nil)
     XCTAssertEqual(resolved?.repoRoot, "/repo")

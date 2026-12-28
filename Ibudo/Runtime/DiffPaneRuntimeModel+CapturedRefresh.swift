@@ -121,11 +121,13 @@ extension DiffPaneRuntimeModel {
     refreshTask = Task { @MainActor [weak self] in
       guard let self else { return }
       do {
+        missedCapturedSource = true
         guard try await dependencies.validateCapturedContext(context) else {
           throw GitCapturedDiffError.objectUnavailable
         }
         try Task.checkCancellation()
         guard ownsCapturedRefresh(requestID: refreshRequestID) else { return }
+        missedCapturedSource = false
         if case .stash(let objectID) = source {
           guard
             let entry = try await dependencies.resolveCurrentStashEntry(
@@ -223,6 +225,12 @@ extension DiffPaneRuntimeModel {
           diagnosticCode: capturedFailureCode(error)
         )
         guard ownsCapturedRefresh(requestID: refreshRequestID) else { return }
+        // Nobody asked for this read, and the diff on screen is still the one that was opened.
+        if retainsAcceptedPresentation, effectiveTrigger == .automaticRestore {
+          capturedRefreshRequestID = nil
+          refreshTask = nil
+          return
+        }
         invalidateCapturedProjectionOwnership()
         generation = refreshGeneration
         requestID = refreshRequestID

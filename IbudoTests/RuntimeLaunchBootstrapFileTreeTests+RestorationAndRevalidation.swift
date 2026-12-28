@@ -10,6 +10,36 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapFileTreeTests {
+  func testAFolderThatFailedToListIsReadAgainWithItsRoot() async throws {
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: "/project", loader: loader)
+    let path = "/project/Sources"
+    func finishRoot() async throws {
+      let pending = await loader.waitForRequest(directoryPath: "/project")
+      let root = try XCTUnwrap(pending)
+      await loader.finish(
+        root, state: loadedState(for: root, childName: "Sources", kind: .directory))
+    }
+    let rootLoad = Task { @MainActor in await model.loadRoot() }
+    try await finishRoot()
+    _ = await rootLoad.value
+    model.toggleExpansion("Sources")
+    let childLoad = Task { @MainActor in await model.loadOpenedDirectory(path: path) }
+    let firstChild = await loader.waitForRequest(directoryPath: path)
+    let failed = try XCTUnwrap(firstChild)
+    await loader.finish(failed, state: .failed(.failedListing, try XCTUnwrap(failed.identity)))
+    await childLoad.value
+
+    let refresh = Task { @MainActor in await model.revalidateRootAndExpandedDirectories() }
+    try await finishRoot()
+    let retried = await loader.waitForRequest(directoryPath: path)
+    let child = try XCTUnwrap(retried)
+    await loader.finish(child, state: loadedState(for: child, childName: "Sources/a.txt"))
+    _ = await refresh.value
+
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryStates[path]), ["a.txt"])
+  }
+
   func testRestoringRootLoadsInvalidatedExpandedListing() async throws {
     let loader = SuspendedFileTreeLoader()
     let target = fileTreeTarget(rootPath: "/project")

@@ -148,6 +148,7 @@ struct FileTreePanelView: View {
         moveSearchSelection: moveSearchSelection,
         submitSearchSelection: submitSearchSelection,
         refresh: { _ = dispatch(model.refreshRequest()) },
+        retry: { _ = dispatch(model.remoteRecoveryRequest ?? model.refreshRequest()) },
         upload: { if let request = model.uploadRequest { _ = dispatch(request) } },
         toggleDotfiles: { _ = dispatch(model.toggleDotfilesRequest()) },
         toggleNoise: { _ = dispatch(model.toggleNoiseRequest()) }
@@ -251,6 +252,7 @@ private struct FileTreePanelToolbar: View {
   let moveSearchSelection: (Int) -> Void
   let submitSearchSelection: () -> Void
   let refresh: () -> Void
+  let retry: () -> Void
   let upload: () -> Void
   let toggleDotfiles: () -> Void
   let toggleNoise: () -> Void
@@ -280,7 +282,7 @@ private struct FileTreePanelToolbar: View {
         Spacer(minLength: 0)
 
         if let failure = model.compactFailure {
-          Button(action: refresh) {
+          Button(action: retry) {
             Image(systemName: "exclamationmark.triangle")
               .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
           }

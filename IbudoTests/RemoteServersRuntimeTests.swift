@@ -54,97 +54,6 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(addRequests, 1)
   }
 
-  func testOfflineRotationReplacesTheGraphWithoutClosingTerminals() async throws {
-    let remoteID = "mini-installation"
-    let old = ServerIdentity(serverID: remoteID, epoch: "old")
-    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
-    let first = SessionPersistenceTransport(replies: [.layout("first", rows)], identity: old)
-    let next = SessionPersistenceTransport(
-      replies: [
-        .unavailable("storage_bootstrap_required"), .layout("after-rotation", rows), .conflict,
-        .layout("after-conflict", rows),
-      ], identity: old)
-    let viewer = SessionPersistenceTransport(replies: [])
-    var reads = 0
-    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
-      reads += 1
-      return try await Self.load(reads == 1 ? first : next, epoch: epoch)
-    }
-    var adapters: [RecordingClosePolicyTerminalRuntimeAdapter] = []
-    var terminations: [PaneContentID] = []
-    configure(runtime) { connection in
-      guard case .forwarded = connection else {
-        XCTFail("A remote graph must use a forwarded connection")
-        return RecordingClosePolicyTerminalRuntimeAdapter()
-      }
-      let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-      adapter.onTerminate = { _ in XCTFail("Retiring a graph terminated a shell") }
-      adapter.onTerminate = { terminations.append($0) }
-      adapters.append(adapter)
-      return adapter
-    }
-    let savedID = UUID()
-    runtime.apply(try listing(savedID, owner: old), identity: viewer.identity)
-    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
-    let previous = try XCTUnwrap(runtime.graph(for: remoteID))
-    let selected = ServerResourceReference(serverID: remoteID, resourceID: "base")
-    assertSuccess(runtime.dispatchSwitcherAction(.select(selected), confirmation: .none))
-    XCTAssertTrue(runtime.activeGraph === previous)
-    _ = try XCTUnwrap(previous.selectedSurface())
-    XCTAssertEqual(adapters[0].prepareRequests.first?.remoteCWD, "/repo")
-    XCTAssertTrue(adapters[0].prepareRequests.allSatisfy { $0.environment.isEmpty })
-
-    runtime.apply(try listing(savedID, owner: old, connected: false), identity: viewer.identity)
-    XCTAssertTrue(runtime.activeGraph === previous)
-    XCTAssertEqual(runtime.workspaceSections.first?.status, .offline)
-    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
-    XCTAssertEqual(
-      previous.dispatch(ActionRequest(id: "workspace.create")),
-      .unavailable(ForwardedWorkspaceGraph.offlineAction))
-    XCTAssertEqual(
-      previous.dispatch(
-        ActionRequest(
-          id: "pane.split_right",
-          payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a")])),
-      .unavailable(ForwardedWorkspaceGraph.offlineAction))
-    XCTAssertEqual(previous.workspaceStore.selectedTabStore.selectedTab?.paneContents.count, 2)
-    assertSuccess(
-      previous.dispatch(
-        ActionRequest(
-          id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-b")])))
-    let oldCalls = await first.submissions.map(\.method)
-    XCTAssertEqual(oldCalls, ["read"])
-
-    runtime.apply(
-      try listing(savedID, owner: old, socket: "/fixture/rotated.sock"), identity: viewer.identity)
-    let blocked = WorkspaceSwitcherSection.Status.unavailable(
-      reason: "Open ibùdó on Mini to prepare its workspace storage.")
-    try await waitUntil { runtime.workspaceSections.first?.status == blocked }
-    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
-    try await runtime.retry(serverID: remoteID)
-    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
-    let reconnected = try XCTUnwrap(runtime.graph(for: remoteID))
-    XCTAssertNotEqual(reconnected.id, previous.id)
-    XCTAssertTrue(runtime.activeGraph === reconnected)
-    XCTAssertEqual(reconnected.tabStripModel.selectedTabID, "tab-b")
-    XCTAssertEqual(Set(adapters[0].destroyedPaneContentIDs), ["pane-a", "pane-b", "pane-c"])
-    XCTAssertTrue(adapters[0].closeRequests.isEmpty)
-    XCTAssertNil(runtime.graph(for: viewer.identity.serverID))
-
-    let newCalls = await next.submissions
-    XCTAssertEqual(newCalls.map(\.method), ["read", "read"])
-
-    runtime.apply(try listing(nil, owner: old), identity: viewer.identity)
-    XCTAssertNil(runtime.graph(for: remoteID))
-    XCTAssertNil(runtime.activeServerID)
-    XCTAssertNil(runtime.activeGraph)
-    XCTAssertTrue(terminations.isEmpty)
-    XCTAssertTrue(runtime.workspaceSections.isEmpty)
-    XCTAssertEqual(Set(adapters[1].destroyedPaneContentIDs), ["pane-a", "pane-b", "pane-c"])
-    let localCalls = await viewer.submissions
-    XCTAssertTrue(localCalls.isEmpty)
-  }
-
   func testForwardedDispatchRefusesTheLocalHandlersAndService() async throws {
     var rows = try SessionRestoreFixture.validTwoTabRows()
     let terminalRow = try XCTUnwrap(rows.paneTabs.last)
@@ -575,6 +484,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     servers.apply(try listing(savedID, owner: owner), identity: localIdentity)
     try await waitUntil { servers.workspaceSections.first?.status == .connected }
     assertSuccess(servers.dispatchSwitcherAction(.select(project), confirmation: .none))
+    let beforeDrop = try XCTUnwrap(servers.activeGraph).connectionID
     servers.apply(
       try listing(savedID, owner: owner, connected: false), identity: localIdentity)
     guard case .unavailable(let unavailableOwner) = servers.workspaceServices else {
@@ -596,14 +506,10 @@ final class RemoteServersRuntimeTests: XCTestCase {
     servers.apply(try listing(savedID, owner: owner), identity: localIdentity)
     try await waitUntil { servers.workspaceSections.first?.status == .connected }
     let graph = try XCTUnwrap(servers.activeGraph)
-    XCTAssertNotEqual(graph.id, offlineGraph.id)
-    let stale = RemoteServersRuntime.$actionTarget.withValue(.forwarded(offlineGraph)) {
-      local.actionDispatcher.dispatch(delete, context: offlineGraph.actionContext())
-    }
-    XCTAssertEqual(stale, .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertTrue(graph === offlineGraph)
     XCTAssertEqual(
       servers.dispatchSwitcherAction(
-        .delete(project, graphID: offlineGraph.id), confirmation: .confirmed("busy-terminal")),
+        .delete(project, graphID: beforeDrop), confirmation: .confirmed("busy-terminal")),
       .unavailable(ForwardedWorkspaceGraph.offlineAction))
     let server = graph.standInPaneCreateServer()
     server.confirmedDeletes = ["project"]
@@ -611,7 +517,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     var prompts: [ActionConfirmationPrompt] = []
     func deleteWorkspace(_ target: ServerResourceReference) -> ActionDispatchResult {
       servers.dispatchSwitcherAction(
-        .delete(target, graphID: graph.id), confirmation: .none,
+        .delete(target, graphID: graph.connectionID), confirmation: .none,
         reportDeleteFailure: { failures.append($0) },
         confirmDelete: {
           prompts.append($0)

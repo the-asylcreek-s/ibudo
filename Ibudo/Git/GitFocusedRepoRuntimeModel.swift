@@ -138,6 +138,29 @@ final class GitFocusedRepoRuntimeModel {
     traceState(.unavailable(reason), target: nil, requestID: nil, repoRoot: nil)
   }
 
+  /// Keeps the repository on screen while its SSH connection is down. With no target and
+  /// `isRetargeting`, nothing acts on it and the next connection resolves it again.
+  func holdDisconnected(showsError: Bool = true) {
+    guard let context = state.resolvedContext else { return }
+    let held: GitFocusedRepoState =
+      showsError ? .refreshFailed(context: context, error: Self.executionUnavailableError) : state
+    guard target != nil || !isRetargeting || state != held else { return }
+    target = nil
+    currentRequestID = nil
+    executionRuntime?.publish(nil, for: workspaceTabID)
+    activeRefreshSlices = []
+    activeRefreshSliceCounts = [:]
+    detachBranchProjection()
+    projectRemoteSync(nil)
+    isRetargeting = true
+    state = held
+    traceState(.unavailable(.remoteGitUnavailable), target: nil, requestID: nil, repoRoot: nil)
+  }
+
+  private static let executionUnavailableError = GitContractError(
+    code: .remoteGitUnavailable, diagnosticCode: "git_execution_unavailable",
+    retrySuitability: .retryable, message: "Repository execution is unavailable.")
+
   func close() {
     isClosed = true
     target = nil
@@ -347,7 +370,6 @@ final class GitFocusedRepoRuntimeModel {
     activeRefreshSlices = []
     activeRefreshSliceCounts = [:]
     stashOperationState.reset()
-    resetNativePresentation()
     let requestID = GitRequestID(UUID().uuidString)
     currentRequestID = requestID
     isRetargeting = retainedExecution == nil && state.resolvedContext != nil
@@ -396,10 +418,7 @@ final class GitFocusedRepoRuntimeModel {
                 retrySuitability: .retryable, message: "No repository found."))
         }
       } catch {
-        result = .unavailable(
-          error: GitContractError(
-            code: .remoteGitUnavailable, diagnosticCode: "git_execution_unavailable",
-            retrySuitability: .retryable, message: "Repository execution is unavailable."))
+        result = .unavailable(error: Self.executionUnavailableError)
       }
     } else {
       result = await resolver(target.localCWD, requestID)
@@ -418,6 +437,10 @@ final class GitFocusedRepoRuntimeModel {
       }
     guard currentRequestID == requestID else { return false }
     if let bundle = execution?.bundle, executionRuntime?.isCurrent(bundle) == false { return false }
+    if keepsShownRepository(after: result, for: target) {
+      holdDisconnected()
+      return false
+    }
     if repositoryID != nil, let resolvedRepositoryID = result.repositoryID {
       memory.selectedTabs[resolvedRepositoryID] = selectedPanelTab
     }
@@ -437,6 +460,15 @@ final class GitFocusedRepoRuntimeModel {
       await refreshSnapshot(kind: .automatic, operationID: nil)
     }
     return resolved
+  }
+
+  /// Drops a resolve in flight, whose late answer must not apply.
+  func discardResolve() {
+    requestSequence += 1
+    // With the target kept, the next reconcile would take the unfinished folder as resolved.
+    if state.resolvedContext == nil || currentRequestID != nil { target = nil }
+    currentRequestID = nil
+    isRetargeting = false
   }
 
   func invalidateBranchActionContextEpoch() {
@@ -610,6 +642,7 @@ final class GitFocusedRepoRuntimeModel {
         ?? .repoUnavailable
       currentRequestID = nil
       isRetargeting = false
+      resetNativePresentation()
       state = .unavailable(
         GitFocusedRepoUnavailableState(
           reason: reason,
@@ -656,6 +689,8 @@ final class GitFocusedRepoRuntimeModel {
     )
     state = .resolved(context)
     lastInlineFailure = uncertainFailuresByRepository[repositoryID]
+    // The commit and stash rows act on the context they were made for.
+    resetNativePresentation()
     reconcileNativePresentation(with: context.snapshot)
     traceState(.resolved, target: target, requestID: requestID, repoRoot: context.repoRoot)
     traceAction(

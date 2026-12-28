@@ -25,7 +25,8 @@ final class GitFocusedSourceTests: XCTestCase {
   /// `liveSSH` lists the SSH panes whose managed session is up.
   private func makeStore(
     records: [PaneContentRecord], liveSSH: [PaneContentID] = [], sourceCWD: String = "/home/me",
-    transport: any GitRemoteTransporting = UnusedTransport()
+    transport: any GitRemoteTransporting = UnusedTransport(),
+    isUp: @escaping @MainActor @Sendable () -> Bool = { true }
   ) -> GitFocusedRepoRuntimeStore {
     let repositories = GitRepositoryStore()
     let operations = GitOperationQueue(repositoryStore: repositories)
@@ -38,7 +39,7 @@ final class GitFocusedSourceTests: XCTestCase {
       captureRemote: { [launch] context in
         let receipt = try XCTUnwrap(
           GitRemoteExecutionReceipt(endpoint: .ssh(launch), terminalTarget: context.contextTarget))
-        return .init(receipt: receipt, transport: transport, isCurrent: { true })
+        return .init(receipt: receipt, transport: transport, isCurrent: isUp)
       })
     runtime.currentRemoteContext = { [self] id in
       liveSSH.contains(id) ? sshContext(id, cwd: sourceCWD) : nil
@@ -263,5 +264,249 @@ final class GitFocusedSourceTests: XCTestCase {
     let store = makeStore(records: [preview, relaunched], liveSSH: ["ssh"])
 
     XCTAssertNil(target(store, context(selected: pane(preview), last: nil)))
+  }
+
+  // MARK: A dropped SSH connection
+
+  /// An SSH pane whose connection the test drops and brings back.
+  private final class SSHHost {
+    var record: PaneContentRecord
+    var others: [PaneContentRecord]
+    var connected: ResolvedTerminalContextSnapshot?
+    var isUp: Bool { connected != nil }
+
+    init(record: PaneContentRecord, others: [PaneContentRecord]) {
+      self.record = record
+      self.others = others
+    }
+  }
+
+  private func hostedRecord(
+    _ id: PaneContentID = "ssh", launch: SSHPaneLaunchIdentity? = nil,
+    state: ServerSSHConnectionSnapshot.State = .connected, exitCode: Int? = nil,
+    reportsCWD: Bool = true, helper: SSHRemoteCapabilityState = .notStarted
+  ) -> PaneContentRecord {
+    PaneContentRecord(
+      id: id, displayIndex: 2, kind: .sshTerminal,
+      sshTerminalContext: .init(
+        launchIdentity: launch ?? self.launch,
+        reportedRemoteCWD: reportsCWD
+          ? RemoteLocation(authority: "book", path: "/home/me", trust: .reported) : nil,
+        remoteCapabilityState: helper,
+        serverResource: ServerSSHConnectionResource(
+          owner: ServerIdentity(serverID: "server", epoch: "run"),
+          connectionID: UUID().uuidString, generation: UUID().uuidString, terminalID: "ssh-1",
+          profileID: UUID().uuidString, profileRevision: 1),
+        connection: SSHConnectionRowState(state: state, exitCode: exitCode)),
+      fallbackTitle: "SSH")
+  }
+
+  private func makeStore(_ host: SSHHost, transport: ExecutionDiscoveryTransport)
+    -> GitFocusedRepoRuntimeStore
+  {
+    let store = makeStore(records: [], transport: transport, isUp: { host.isUp })
+    store.paneRecord = { id in ([host.record] + host.others).first { $0.id == id } }
+    store.executionRuntime?.currentRemoteContext = { id in
+      id == host.record.id ? host.connected : nil
+    }
+    store.executionRuntime?.remoteRootContext = { location in
+      location.sourcePaneContentID == host.record.id ? host.connected : nil
+    }
+    return store
+  }
+
+  /// The snapshot with `focused` selected, or the SSH terminal itself.
+  private func snapshot(_ host: SSHHost, focused: PaneContentRecord? = nil)
+    -> ActionContextSnapshot
+  {
+    let resolved =
+      host.connected
+      ?? ResolvedTerminalContextSnapshot(
+        workspaceID: workspaceID, workspaceTabID: tabID, paneContentID: host.record.id,
+        paneKind: .sshTerminal, resolvedAt: Date())
+    let terminal = TerminalLikeActionContext(
+      id: host.record.id, sourcePaneTitle: "SSH", sourcePaneIndex: 2,
+      remoteCWD: resolved.remoteCWD?.path, resolvedTerminalContext: resolved)
+    return context(
+      selected: focused.map(pane) ?? terminalPane(terminal, kind: .sshTerminal), last: terminal)
+  }
+
+  private func connect(_ host: SSHHost) {
+    host.record = hostedRecord()
+    host.connected = sshContext("ssh")
+  }
+
+  /// The row's state is left at connected: it can lag the drop.
+  private func drop(_ host: SSHHost) {
+    host.record = hostedRecord(reportsCWD: false, helper: .bootstrapping)
+    host.connected = nil
+  }
+
+  private func shown(
+    _ host: SSHHost, focused: PaneContentRecord? = nil, transport: ExecutionDiscoveryTransport
+  ) async throws -> (GitFocusedRepoRuntimeStore, GitFocusedRepoRuntimeModel) {
+    await transport.setRoots(["/home/me"])
+    connect(host)
+    let store = makeStore(host, transport: transport)
+    _ = await store.reconcileSelectedTab(
+      context: snapshot(host, focused: focused), liveTabIDs: [tabID])
+    let model = try XCTUnwrap(store.model(for: tabID))
+    XCTAssertEqual(model.state.resolvedContext?.repoRoot, "/home/me", "\(model.state)")
+    return (store, model)
+  }
+
+  private func assertDropHolds(focused: PaneContentRecord?) async throws {
+    let host = SSHHost(record: hostedRecord(), others: focused.map { [$0] } ?? [])
+    let (store, model) = try await shown(
+      host, focused: focused, transport: ExecutionDiscoveryTransport())
+    XCTAssertTrue(
+      store.sourceActionContext(snapshot(host, focused: focused), matches: model))
+    let content = try XCTUnwrap(model.state.resolvedContext)
+
+    drop(host)
+    let dropped = snapshot(host, focused: focused)
+    for _ in 0..<2 {
+      _ = await store.reconcileSelectedTab(context: dropped, liveTabIDs: [tabID])
+
+      guard case .refreshFailed(let held, let error) = model.state else {
+        return XCTFail("\(model.state)")
+      }
+      XCTAssertEqual(held.repoRoot, content.repoRoot)
+      XCTAssertEqual(held.snapshot, content.snapshot)
+      XCTAssertEqual(error.code, .remoteGitUnavailable)
+      XCTAssertEqual(
+        GitPanelModel(state: GitFocusedRepoPanelState(state: model.state)).statusTitle,
+        "Remote Git unavailable")
+      XCTAssertEqual(
+        GitFocusedRepoPanelState(state: model.state).diffContext?.repoRoot, content.repoRoot,
+        "The diff list keeps its files")
+      XCTAssertTrue(model.isRetargeting)
+      XCTAssertNil(model.target)
+      XCTAssertFalse(store.sourceActionContext(dropped, matches: model))
+    }
+  }
+
+  func testDroppedSSHTerminalKeepsItsRepositoryAndRefusesActions() async throws {
+    try await assertDropHolds(focused: nil)
+  }
+
+  func testDroppedSSHDiffKeepsItsRepositoryAndRefusesActions() async throws {
+    try await assertDropHolds(focused: sshDiff(root: "/home/me"))
+  }
+
+  func testDroppedSSHPreviewKeepsItsRepositoryAndRefusesActions() async throws {
+    try await assertDropHolds(focused: try sshPreview(root: "/home/me"))
+  }
+
+  private func assertClears(
+    _ change: (SSHHost) -> Void, focused: PaneContentRecord? = nil,
+    file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    let host = SSHHost(record: hostedRecord(), others: focused.map { [$0] } ?? [])
+    let (store, model) = try await shown(host, transport: ExecutionDiscoveryTransport())
+
+    drop(host)
+    change(host)
+    _ = await store.reconcileSelectedTab(
+      context: snapshot(host, focused: focused), liveTabIDs: [tabID])
+
+    guard case .unavailable = model.state else {
+      return XCTFail("\(model.state)", file: file, line: line)
+    }
+  }
+
+  /// In an outage the helper's session goes first, while the pane still reports its folder, and the
+  /// helper stops retrying before ssh itself ends.
+  func testAnOutageKeepsTheRepositoryFromTheLostSessionToTheGivenUpHelper() async throws {
+    let transport = ExecutionDiscoveryTransport()
+    let host = SSHHost(record: hostedRecord(), others: [])
+    let (store, model) = try await shown(host, transport: transport)
+    let content = try XCTUnwrap(model.state.resolvedContext)
+    let commit = GitHistoryEntry(
+      objectID: try GitObjectID(String(repeating: "a", count: 40)), authorName: "Author",
+      subject: "Latest")
+    model.reconcileNativePresentation(
+      with: GitRepositorySnapshot(
+        repositoryID: content.repositoryID, displayName: "me", recentHistory: [commit],
+        availability: GitRepositoryAvailability(state: .available)))
+    let candidates = model.repositoryCandidates
+
+    await transport.fail(with: .staleContext)
+    model.invalidateBranchActionContextEpoch()
+    await transport.suspendRequests()
+    let reconcile = Task { @MainActor in
+      await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    }
+    await transport.waitUntilSuspended()
+    XCTAssertEqual(model.nativeHistoryTargets.map(\.entry), [commit], "While it resolves")
+    await transport.release()
+    _ = await reconcile.value
+    XCTAssertEqual(model.state.resolvedContext?.repoRoot, content.repoRoot, "\(model.state)")
+    XCTAssertEqual(model.nativeHistoryTargets.map(\.entry), [commit], "After it failed")
+    XCTAssertEqual(model.repositoryCandidates, candidates)
+    XCTAssertTrue(model.isRetargeting)
+
+    drop(host)
+    host.record = hostedRecord(reportsCWD: false, helper: .unavailable)
+    _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    XCTAssertEqual(model.state.resolvedContext?.snapshot, content.snapshot, "\(model.state)")
+  }
+
+  /// Showing another Mac's workspace again attaches a new viewer to a connection that never dropped.
+  func testAnAttachingViewerHoldsTheRepositoryWithoutAnError() async throws {
+    let host = SSHHost(record: hostedRecord(), others: [])
+    let (store, model) = try await shown(host, transport: ExecutionDiscoveryTransport())
+    let resolved = model.state
+
+    drop(host)
+    host.record = hostedRecord(reportsCWD: false, helper: .ended)
+    _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    XCTAssertEqual(model.state, resolved)
+    XCTAssertTrue(model.isRetargeting)
+    XCTAssertNil(model.target)
+
+    host.record = hostedRecord(state: .failed, reportsCWD: false, helper: .ended)
+    _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+    guard case .refreshFailed = model.state else { return XCTFail("\(model.state)") }
+  }
+
+  func testCleanSSHExitClearsTheRepository() async throws {
+    try await assertClears {
+      $0.record = self.hostedRecord(state: .disconnected, exitCode: 0, reportsCWD: false)
+    }
+  }
+
+  func testRelaunchedSSHPaneClearsTheRepository() async throws {
+    try await assertClears {
+      $0.record = self.hostedRecord(launch: .testProfile(address: "other"), reportsCWD: false)
+    }
+  }
+
+  func testAnotherFolderOfADroppedHostClearsTheRepository() async throws {
+    try await assertClears({ _ in }, focused: try sshPreview(root: "/srv/other"))
+  }
+
+  func testReconnectingRetargetsWithoutBlankingTheRepository() async throws {
+    let transport = ExecutionDiscoveryTransport()
+    let host = SSHHost(record: hostedRecord(), others: [])
+    let (store, model) = try await shown(host, transport: transport)
+    drop(host)
+    _ = await store.reconcileSelectedTab(context: snapshot(host), liveTabIDs: [tabID])
+
+    connect(host)
+    await transport.suspendRequests()
+    let connected = snapshot(host)
+    let reconcile = Task { @MainActor in
+      await store.reconcileSelectedTab(context: connected, liveTabIDs: [tabID])
+    }
+    await transport.waitUntilSuspended()
+    XCTAssertEqual(model.state.resolvedContext?.repoRoot, "/home/me", "\(model.state)")
+    await transport.release()
+    _ = await reconcile.value
+
+    XCTAssertEqual(model.state.resolvedContext?.repoRoot, "/home/me", "\(model.state)")
+    XCTAssertFalse(model.isRetargeting)
+    XCTAssertNotNil(model.target)
+    XCTAssertTrue(store.sourceActionContext(connected, matches: model))
   }
 }
