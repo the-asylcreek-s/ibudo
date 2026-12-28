@@ -2,8 +2,11 @@ package server
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"ibudo-remote/sshclient"
 
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -235,4 +238,48 @@ func TestSSHReconnectAfterProfileUpdateWritesNewRevisionAndKeepsLaunchIdentity(t
 	if string(after.Context.LaunchIdentity) != string(before.Context.LaunchIdentity) {
 		t.Fatalf("launchIdentity changed: got %s, want %s", after.Context.LaunchIdentity, before.Context.LaunchIdentity)
 	}
+}
+
+func TestSSHReconnectStartsInTheLastReportedFolder(t *testing.T) {
+	t.Parallel()
+	h, profile := sshConnectHost(t)
+	paneID, c := reconnectPane(t, h, profile)
+	h.owner.mu.Lock()
+	h.owner.publishSSHHelperLocked(c, sshHelperSnapshot{SessionID: "session", State: "ready", CWD: &sshclient.CWDEvent{Path: "/work/app feature"}})
+	h.owner.mu.Unlock()
+
+	reconnect := func(commandID string) {
+		t.Helper()
+		open, _ := sshPaneConnections(h, paneID)
+		generation := open.snapshot.Resource.Generation
+		changeSSHConnection(h, open, func(s *sshConnectionSnapshot) { s.State = sshFailed })
+		sshRowPass(t, h)
+		if _, code := runCommand(h, commandID, "ssh.reconnect", sshReconnectArgumentsJSON(paneID, &generation)); code != "" {
+			t.Fatal(code)
+		}
+	}
+	startsInFolder := func() {
+		t.Helper()
+		resource := sshPaneResource(paneRowByID(t, h, paneID).Payload)
+		waitFor(t, "the launched command to change to the folder", func() bool {
+			h.owner.mu.Lock()
+			defer h.owner.mu.Unlock()
+			terminal := h.owner.terminals[resource.TerminalID]
+			return terminal != nil && strings.Contains(strings.Join(terminal.cmd.Args, " "), "/work/app feature")
+		})
+	}
+	reconnect("first")
+	startsInFolder()
+
+	// An attempt that cannot even be registered reports no folder of its own.
+	h.owner.mu.Lock()
+	dir := h.owner.dir
+	h.owner.dir = filepath.Join(t.TempDir(), "missing")
+	h.owner.mu.Unlock()
+	reconnect("unregistered")
+	h.owner.mu.Lock()
+	h.owner.dir = dir
+	h.owner.mu.Unlock()
+	reconnect("after")
+	startsInFolder()
 }
