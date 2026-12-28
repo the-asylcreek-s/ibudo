@@ -7,7 +7,8 @@ import IbudoCore
 final class GestureFailurePresenter {
   private static let shared = GestureFailurePresenter { title, message in
     guard !LocalTerminalServer.isRunningUnderXCTest else { return }
-    let keepsRow = title == GestureFailurePresenter.unconfirmedTitle
+    let keepsRow =
+      GestureFailurePresenter.failedAfterReturn || title == GestureFailurePresenter.unconfirmedTitle
     Task {
       await ImagePasteNotificationService.shared.notifyGestureFailure(
         title: title, message: message, keepsRow: keepsRow)
@@ -16,6 +17,8 @@ final class GestureFailurePresenter {
 
   @TaskLocal static var override: GestureFailurePresenter?
   @TaskLocal static var silence = Silence.none
+  /// Nothing on screen answers a failure that comes after its click returned, so it keeps a row.
+  @TaskLocal private static var failedAfterReturn = false
 
   /// Who else tells the user. A task started by a dispatch inherits it.
   enum Silence {
@@ -122,9 +125,11 @@ final class GestureFailurePresenter {
   static func report(_ error: Error, _ failed: String) {
     let code = TerminalLinkOpener.reason(error)
     $silence.withValue(silence == .untilReturn ? .none : silence) {
-      switch code {
-      case "timeout", "disconnected", "stale_identity": report(code)
-      default: report(code, failed)
+      $failedAfterReturn.withValue(true) {
+        switch code {
+        case "timeout", "disconnected", "stale_identity": report(code)
+        default: report(code, failed)
+        }
       }
     }
   }
