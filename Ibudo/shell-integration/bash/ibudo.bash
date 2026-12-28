@@ -18,7 +18,8 @@ fi
 # It runs the user's own prompt command ($1) first, so a prompt rebuilt there is still marked.
 _ibudo_prompt() {
     # "!" keeps a failure in the user's text from ending a set -e shell.
-    ! builtin eval "$1"
+    # The extra word is empty; it records the status without changing $? or PIPESTATUS, which Starship reads.
+    ! builtin eval "$1" ${_ibudo_u[_ibudo_status=$?]-}
     _ibudo_mark
 }
 
@@ -34,8 +35,8 @@ _ibudo_mark() {
     [[ ${PS1@a} != *x* ]] || { PS0=${PS0/'\e]133;A;redraw=1\a'}; builtin export PS0; }
     # Reset the keyboard protocol a crashed program may have left on.
     builtin printf '\e[=0u'
-    # No exit status: by now the user's PROMPT_COMMAND may have replaced it.
-    [[ -z ${_ibudo_prompted-} ]] || builtin printf '\e]133;D\a'
+    [[ -z ${_ibudo_prompted-} ]] || builtin printf '\e]133;D;%s\a' "$_ibudo_status"
+    builtin export -n _ibudo_status
     _ibudo_prompted=1
     builtin printf '\e]7;kitty-shell-cwd://%s%s\a' "$HOSTNAME" "${PWD//[[:cntrl:]]/}"
     # Bash redraws only the last line of a prompt after a resize.

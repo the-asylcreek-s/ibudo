@@ -71,8 +71,11 @@ func TestProgramStatusEvents(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("prompt start: %+v, want %+v", got, want)
 	}
-	if events := feed("\x1b]133;C\x1b\\"); len(events) != 0 {
-		t.Fatalf("output start produced events: %+v", events)
+	got = feed("\x1b]133;B\x1b\\\x1b]133;C\x1b\\\x1b]133;D;3\x1b\\\x1b]133;D\x1b\\")
+	code := 3
+	want = []StatusEvent{{Type: StatusInputStart}, {Type: StatusOutputStart}, {Type: StatusCommandEnd, ExitCode: &code}, {Type: StatusCommandEnd}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("command marks: %+v, want %+v", got, want)
 	}
 
 	// A full reset clears every record.

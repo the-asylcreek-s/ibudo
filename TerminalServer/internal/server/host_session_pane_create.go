@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/layout"
 	"ibudo-terminal-server/internal/linktarget"
 )
@@ -47,6 +48,8 @@ type paneCreateArguments struct {
 	Browser        *paneCreateBrowser  `json:"browser"`
 	// CWD starts a terminal in that folder.
 	CWD string `json:"cwd"`
+	// Program is the id of a program in the owner's policy to run in a new terminal.
+	Program string `json:"program"`
 	// ssh is set by ssh.connect_profile only. The wire pane.create refuses an
 	// sshTerminal kind.
 	ssh *sshPaneSpec
@@ -66,7 +69,7 @@ type paneCreateLocation struct {
 
 // paneCreatePrepare looks for the requested folder, which can be on a mount that
 // does not answer.
-func paneCreatePrepare(_ context.Context, _ *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
+func paneCreatePrepare(_ context.Context, h *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
 	args := decodeSessionRequest[paneCreateArguments](bytes.NewReader(arguments))
 	if err := args.check(); err != nil {
 		return nil, err
@@ -76,14 +79,21 @@ func paneCreatePrepare(_ context.Context, _ *hostServices, arguments json.RawMes
 			return nil, sessionRefusal("folder_missing")
 		}
 	}
+	if args.Program != "" {
+		if err := h.requireProgramFolder(args.Program); err != nil {
+			return nil, err
+		}
+	}
 	return arguments, nil
 }
 
-func paneCreateNamesFolder(arguments json.RawMessage) bool {
+// createNamesFolder reports whether the create names a folder, itself or through a program.
+func createNamesFolder(arguments json.RawMessage) bool {
 	var args struct {
-		CWD string `json:"cwd"`
+		CWD     string `json:"cwd"`
+		Program string `json:"program"`
 	}
-	return json.Unmarshal(arguments, &args) == nil && args.CWD != ""
+	return json.Unmarshal(arguments, &args) == nil && (args.CWD != "" || args.Program != "")
 }
 
 func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
@@ -119,9 +129,17 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 
 	var paneContext map[string]any
 	var contextKey string
+	var program *hostapi.Program
 	switch args.Kind {
 	case "terminal":
 		cwd := args.CWD
+		if args.Program != "" {
+			found, folder, err := h.program(args.Program)
+			if err != nil {
+				return nil, err
+			}
+			program, cwd = &found, folder
+		}
 		if cwd == "" {
 			var ok bool
 			if cwd, ok = terminalCWD(h, panes, panes[sourceIndex]); !ok {
@@ -188,7 +206,12 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	if args.Kind == "sshTerminal" {
 		title = args.ssh.title
 	}
-	return writeNewPane(ctx, tx, args, panes, tabLayout, layoutVersion, paneID, slotID, title, contextKey, paneContext, now)
+	effect, err := writeNewPane(ctx, tx, args, panes, tabLayout, layoutVersion, paneID, slotID, title, contextKey, paneContext, now)
+	if err != nil {
+		return nil, err
+	}
+	effect.program = program
+	return effect, nil
 }
 
 // addPaneToSlot adds a pane to the slot holding sourceID: right after it when the
@@ -296,7 +319,8 @@ func (a *paneCreateArguments) check() error {
 	if err := a.checkPlacement(); err != nil {
 		return err
 	}
-	if a.Browser != nil && a.Kind != "browser" || a.CWD != "" && a.Kind != "terminal" {
+	if a.Browser != nil && a.Kind != "browser" || a.CWD != "" && a.Kind != "terminal" ||
+		a.Program != "" && (a.Kind != "terminal" || a.CWD != "") {
 		return sessionRefusal("invalid_request")
 	}
 	if a.CWD != "" && !validLocalPath(a.CWD) {
