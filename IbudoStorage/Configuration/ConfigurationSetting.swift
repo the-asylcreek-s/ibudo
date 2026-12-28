@@ -177,7 +177,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .newTabPosition: "Right after the current workspace tab, or at the end."
     case .searchEngine: "Search provider used for browser search input."
     case .pullRequestDestination: "Choose the browser used to open GitHub pull requests."
-    case .leader: "Press it first, then one or two more keys."
+    case .leader: "Starts a leader keybinding, which is this key and then one or two more."
     case .leaderTimeout:
       "Pause after the leader before next-key hints appear. The sequence waits for a key or Esc."
     case .paletteNumberHintDelay:

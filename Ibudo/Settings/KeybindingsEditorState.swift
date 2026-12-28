@@ -11,13 +11,6 @@ extension KeybindingsEditor {
       /// A new keybinding that sends a key to a terminal.
       case newSend
       case leader
-
-      var numberedRow: KeybindingRow? {
-        switch self {
-        case .row(let row), .draft(let row): row.isNumbered ? row : nil
-        case .newSend, .leader: nil
-        }
-      }
     }
 
     enum Step {
@@ -25,7 +18,7 @@ extension KeybindingsEditor {
       /// The next press is the key a terminal gets.
       case recordSent
       /// The keys are nil when none were pressed: for another place or sent key, or a reset.
-      case ask(KeybindingProposal, KeybindingKeys?)
+      case ask(KeybindingProposal, KeymapBindingTrigger?)
       case saving
     }
 
@@ -68,13 +61,15 @@ extension KeybindingsEditor {
     }
   }
 
-  struct Note {
-    enum Undo {
-      case keymap(KeymapSave)
-      case leader(old: String?, saved: Shortcut)
-    }
-
+  /// What the last change did, on the row it changed.
+  struct Note: Equatable {
+    let rowID: String?
     let text: String
-    var undo: Undo?
+    let canUndo: Bool
+  }
+
+  enum Undo {
+    case keymap(KeymapSave)
+    case leader(old: String?, saved: Shortcut)
   }
 }

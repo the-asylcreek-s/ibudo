@@ -122,7 +122,11 @@ struct CommandPaletteKeyCap: View {
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
     Text(text)
-      .font(AppChromeStyle.labelFont(size: 10.5, weight: .regular))
+      // Some fonts draw ↩ like the arrow that means undo.
+      .font(
+        text == "↩"
+          ? IbudoTheme.iconFont(size: 10.5) : AppChromeStyle.labelFont(size: 10.5, weight: .regular)
+      )
       .foregroundStyle(
         tint ?? (isLeader ? AppChromeStyle.primaryText : AppChromeStyle.secondaryText)
       )

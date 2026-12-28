@@ -10,55 +10,85 @@ struct KeybindingListSwiftPMTests {
   @Test
   func anEmptyKeymapOffersEveryActionThatNeedsNoDetails() throws {
     let registry = try registry()
-    let rows = try results([], .allActions).sections.flatMap(\.rows)
+    let rows = try rows([])
 
     let simple = registry.allDescriptors().filter(ShortcutKeymapEligibility.runsWithoutDetails)
     #expect(simple.count == 107)
     #expect(
       rows.map(\.actionID.rawValue).sorted()
-        == (simple.map(\.id.rawValue) + [
-          "workspace_tab.goto", "workspace_tab.goto", "pane.focus_in_slot",
-        ]).sorted())
-    #expect(rows.allSatisfy { $0.context == nil })
-    #expect(rows.filter(\.isNumbered).map(\.title) == ["Go to Tab 1–9", "Focus Pane in Split 1–9"])
+        == (simple.map(\.id.rawValue)
+        + Array(repeating: "workspace_tab.goto", count: 10)
+        + Array(repeating: "pane.focus_in_slot", count: 9)).sorted())
+    #expect(rows.allSatisfy { $0.entry == nil })
   }
 
   @Test
-  func theDefaultsHaveOneRowForEachRunOfNineNumbers() throws {
-    let rows = try results(IbudoKeymap.defaults.bindingEntries).sections.flatMap(\.rows)
-    let goto = rows.filter { $0.actionID == "workspace_tab.goto" }
+  func eachNumberHasARowInOrderWithOrWithoutKeys() throws {
+    let titles = (1...9).map { "Go to Tab \($0)" } + ["Go to Last Tab"]
+    func tabs(_ entries: [KeymapBindingEntry]) throws -> [KeybindingRow] {
+      try rows(entries).filter { $0.actionID == "workspace_tab.goto" }
+    }
 
-    #expect(goto.map(\.title) == ["Go to Tab 1–9", "Go to Last Tab"])
-    #expect(goto.map(\.entries.count) == [9, 1])
-    #expect(goto.first?.display(leader: leader)?.strokes == [["⌘", "1–9"]])
-    #expect(rows.first { $0.actionID == "pane.focus_in_slot" }?.entries.count == 9)
-    #expect(rows.allSatisfy { $0.problem == nil })
-  }
+    let standard = try tabs(IbudoKeymap.defaults.bindingEntries)
+    #expect(standard.map(\.title) == titles)
+    #expect(standard[2].display(leader: leader)?.strokes == [["⌘", "3"]])
 
-  @Test
-  func fourConsecutiveNumbersMakeARowNamedAfterThem() throws {
-    let three = try titles((1...3).map { goto("cmd-\($0)", $0) })
-    #expect(three == ["Go to Tab 1", "Go to Tab 2", "Go to Tab 3"])
-
-    let shifted = try results(
-      ["!", "@", "#", "$"].enumerated().map { goto("cmd-shift-\($0.element)", $0.offset + 1) }
-    ).sections.flatMap(\.rows)
-    #expect(shifted.map(\.title) == ["Go to Tab 1–4"])
-    #expect(shifted.first?.display(leader: leader)?.strokes == [["⇧", "⌘", "1–4"]])
-
-    #expect(try titles((2...9).map { goto("cmd-\($0)", $0) }) == ["Go to Tab 2–9"])
+    let some = try tabs([goto("cmd-j", 0), goto("cmd-3", 3), goto("cmd-e", 3), goto("cmd-1", 1)])
+    #expect(some.map(\.title) == titles.prefix(3) + ["Go to Tab 3"] + titles.dropFirst(3))
     #expect(
-      try titles([1, 2, 3, 4, 6].map { goto("cmd-\($0)", $0) })
-        == ["Go to Tab 1–4", "Go to Tab 6"])
+      some.map { $0.entry != nil } == [true, false, true, true] + Array(repeating: false, count: 6)
+        + [true])
+    #expect(Set(some.map(\.id)).count == some.count)
+    #expect(
+      try rows([]).filter { $0.actionID == "pane.focus_in_slot" }.first?.title
+        == "Go to Pane 1 in Current Slot")
+  }
+
+  @Test
+  func theDefaultsAllWork() throws {
+    #expect(try rows(IbudoKeymap.defaults.bindingEntries).allSatisfy { $0.problem == nil })
+  }
+
+  @Test
+  func anActionOffersThePlacesWhereItCanWork() throws {
+    func places(_ actionID: ActionID) throws -> String {
+      let row = try #require(rows([]).first { $0.actionID == actionID }, "\(actionID)")
+      return row.places(with: row.defaultPlace).map(\.placeName).joined(separator: ", ")
+    }
+    let panes = "Everywhere, Panes, Terminals, SSH terminals, Browser, File previews, Diffs"
+
+    #expect(try places("pane.focus_down") == panes)
+    #expect(try places("browser.reload") == "Browser")
+    #expect(try places("browser.open_url") == panes)
+    #expect(try places("file_tree.toggle_noise") == "Files panel")
+    #expect(try places("git.diff_pane.next_hunk") == "Diffs")
+    #expect(try places("git.commit") == panes + ", Git panel")
+    #expect(try places("composer.send") == panes + ", Composer")
+
+    let elsewhere = try #require(
+      rows([regular("cmd-r", "browser.reload")]).first { $0.entry != nil })
+    #expect(elsewhere.places(with: .workspace) == [.browserPane, .workspace])
+  }
+
+  /// Every default sits in a place its own row offers.
+  @Test
+  func theDefaultsAreInOfferedPlaces() throws {
+    for row in try rows(IbudoKeymap.defaults.bindingEntries) {
+      guard let context = row.context else { continue }
+      #expect(
+        row.places(with: context).map(\.placeName)
+          == row.places(with: row.defaultPlace).map(\.placeName),
+        "\(row.title)")
+    }
   }
 
   @Test
   func anActionHasARowForEachKeybindingAndNoneForNull() throws {
-    let rows = try results([
+    let rows = try bound([
       regular("cmd-t", "workspace_tab.create"),
       regular("cmd-e", "workspace_tab.create", in: .pane),
       .regular(KeymapBinding(context: .workspace, shortcut: Shortcut("cmd-w"), value: .disabled)),
-    ]).sections.flatMap(\.rows)
+    ])
 
     #expect(rows.map(\.title) == ["New Tab", "New Tab"])
     #expect(rows.map(\.context) == [.workspace, .pane])
@@ -66,60 +96,27 @@ struct KeybindingListSwiftPMTests {
   }
 
   @Test
-  func onlyAllActionsShowsUnboundActionsAndDetailsShowOnceBound() throws {
-    let entries = [regular("cmd-k", "input.send_key", ["key": .string("alt-z")], in: .terminalPane)]
-    let bound = try results(entries)
-    let all = try results(entries, .allActions).sections.flatMap(\.rows)
+  func anActionThatNeedsDetailsShowsOnceItHasThem() throws {
+    let all = try rows([
+      regular("cmd-k", "input.send_key", ["key": .string("alt-z")], in: .terminalPane)
+    ])
+    let sent = try #require(all.first { $0.entry != nil })
 
-    #expect(bound.sections.map(\.topic) == [.sendKeys])
-    #expect(bound.sections.first?.rows.map(\.title) == ["Send ⌥Z"])
-    #expect(
-      bound.sections.first?.rows.first?.accessibilityLabel(leader: leader)
-        == "Send Option Z, Terminals, Command K")
-    #expect(all.contains { $0.actionID == "workspace_tab.create" && $0.context == nil })
+    #expect(sent.topic == .sendKeys)
+    #expect(sent.title == "Send ⌥z")
+    #expect(sent.accessibilityLabel(leader: leader) == "Send Option Z, Terminals, Command K")
+    #expect(all.contains { $0.actionID == "workspace_tab.create" && $0.entry == nil })
     #expect(!all.contains { $0.actionID == "tool.nvim.open_file" })
   }
 
   @Test
-  func sendKeysHasASectionWithNothingInIt() throws {
-    for search in ["", "send", "keys"] {
-      let found = try results([], search: search).sections
-      #expect(found.map(\.topic) == [.sendKeys], "\(search)")
-      #expect(found.first?.rows == [], "\(search)")
-    }
-    #expect(try results([], search: "reload").sections == [])
-  }
-
-  @Test
-  func searchMatchesNameTopicAndPlaceAndCountsUnboundMatches() throws {
-    let entries = [
-      regular("cmd-r", "browser.reload", in: .browserPane),
-      leaderEntry(["f", "r"], "palette.scope.pull_requests"),
-    ]
-    func found(_ search: String) throws -> [String] {
-      try results(entries, search: search).sections.flatMap(\.rows).map(\.title)
-    }
-
-    #expect(try found("relo") == ["Reload"])
-    #expect(try found("palette") == ["Search Pull requests"])
-    #expect(try found("everywhere") == ["Search Pull requests"])
-    let browser = try results(entries, search: "browser")
-    let allBrowser = try results(entries, .allActions, search: "browser")
-    #expect(browser.sections.flatMap(\.rows).count == 1)
-    #expect(browser.moreWithoutKeybinding == allBrowser.sections.flatMap(\.rows).count - 1)
-    #expect(browser.moreWithoutKeybinding > 0)
-    #expect(allBrowser.moreWithoutKeybinding == 0)
-    #expect(try results(entries).moreWithoutKeybinding == 0)
-  }
-
-  @Test
   func theSameKeysInOverlappingPlacesMarkBothRows() throws {
-    let rows = try results([
+    let rows = try bound([
       regular("cmd-t", "workspace_tab.create"),
       regular("cmd-t", "pane.close", in: .pane),
       leaderEntry(["w"], "workspace.create"),
       leaderEntry(["w"], "workspace.next", in: .pane),
-    ]).sections.flatMap(\.rows)
+    ])
 
     #expect(
       problems(rows) == [
@@ -132,11 +129,11 @@ struct KeybindingListSwiftPMTests {
 
   @Test
   func aLeaderKeyClashMarksTheKeybindingAndItsSequences() throws {
-    let rows = try results([
+    let rows = try bound([
       regular("ctrl-.", "workspace_tab.create"),
       leaderEntry(["w"], "workspace.create"),
       leaderEntry(["n"], "workspace.next"),
-    ]).sections.flatMap(\.rows)
+    ])
 
     #expect(
       problems(rows) == [
@@ -148,13 +145,13 @@ struct KeybindingListSwiftPMTests {
 
   @Test
   func anUnusableLineSaysWhy() throws {
-    let rows = try results([
+    let rows = try bound([
       regular("cmd-e", "pane.nope"),
       regular("cmd-y", "workspace_tab.create", ["extra": .bool(true)]),
       regular("cmd-u", "diagnostics.reset_session_restore"),
       regular("cmd-i", "workspace.create", in: .settings),
       leaderEntry(["x"], "workspace.next", in: .commandPalette),
-    ]).sections.flatMap(\.rows)
+    ])
     let found = problems(rows)
 
     #expect(rows.first { $0.actionID == "pane.nope" }?.topic == .ibudo)
@@ -169,26 +166,13 @@ struct KeybindingListSwiftPMTests {
         == "Not working: this action can't have a keybinding")
   }
 
-  @Test
-  func aNumberedRowNamesTheOneBrokenKey() throws {
-    let rows = try results(
-      (1...4).map { goto("cmd-\($0)", $0) } + [regular("cmd-3", "pane.close", in: .pane)]
-    ).sections.flatMap(\.rows)
-
-    #expect(
-      rows.first { $0.isNumbered }?.problemText == "⌘3 not working: same keys as Close Pane")
-  }
-
   private func registry() throws -> ActionRegistry {
     try ActionRegistry.builtIns(
       shellActions: .unavailable,
       remoteToolDescriptors: RemoteToolActions.descriptors { _ in })
   }
 
-  private func results(
-    _ entries: [KeymapBindingEntry], _ filter: KeybindingFilter = .withKeybinding,
-    search: String = ""
-  ) throws -> KeybindingResults {
+  private func rows(_ entries: [KeymapBindingEntry]) throws -> [KeybindingRow] {
     let keymap = IbudoKeymap(bindingEntries: entries)
     let registry = try registry()
     let build = EffectiveShortcutMap.build(
@@ -196,11 +180,11 @@ struct KeybindingListSwiftPMTests {
     return KeybindingList(
       keymap: keymap, registry: registry, diagnostics: build.diagnostics,
       conflicts: build.conflictDiagnostics
-    ).results(filter: filter, search: search)
+    ).rows
   }
 
-  private func titles(_ entries: [KeymapBindingEntry]) throws -> [String] {
-    try results(entries).sections.flatMap(\.rows).map(\.title)
+  private func bound(_ entries: [KeymapBindingEntry]) throws -> [KeybindingRow] {
+    try rows(entries).filter { $0.entry != nil }
   }
 
   private func problems(_ rows: [KeybindingRow]) -> [String: String] {

@@ -1,0 +1,99 @@
+import IbudoCore
+import Testing
+
+@testable import IbudoCommands
+
+struct KeybindingSearchSwiftPMTests {
+  private static let reload = entry("cmd-r", "browser.reload", in: .browserPane)
+  private static let page = entry("cmd-e", "browser.focus_webview", in: .browserPane)
+  private static let split = entry("cmd-shift-d", "pane.split_down", in: .pane)
+  private static let next = entry("ctrl-tab", "workspace_tab.next")
+  private static let left = entry("cmd-option-left", "pane.focus_left", in: .pane)
+  private static let files = KeymapBindingEntry.leader(
+    LeaderKeymapBinding(
+      context: .workspace, sequence: LeaderSequence(keys: ["f", "g"]),
+      value: .action("palette.scope.files", payload: [:])))
+
+  @Test(arguments: [
+    ("relo", ["browser.reload"]),
+    ("palette", ["palette.scope.files"]),
+    ("everywhere", ["palette.scope.files", "workspace_tab.next"]),
+    ("webview", ["browser.focus_webview"]),
+    ("cmd shift d", ["pane.split_down"]),
+    ("Shift-Cmd-D", ["pane.split_down"]),
+    ("⌘⇧D", ["pane.split_down"]),
+    ("cmd-", ["browser.focus_webview", "browser.reload", "pane.focus_left", "pane.split_down"]),
+    ("command option left", ["pane.focus_left"]),
+    ("control tab", ["workspace_tab.next"]),
+    ("ctrl . f", ["palette.scope.files"]),
+    ("ctrl d", []),
+    // Letters alone are words, or every search would find keys too.
+    ("fg", []),
+  ])
+  func aSearchFindsWordsAndKeys(search: String, found: [String]) throws {
+    let edits = try edits(
+      [Self.reload, Self.page, Self.split, Self.next, Self.left, Self.files])
+    let rows = edits.sections(filter: .withKeybinding, search: search).flatMap(\.rows)
+
+    #expect(rows.map(\.actionID.rawValue).sorted() == found)
+  }
+
+  @Test
+  func theFiltersNarrowTheActions() throws {
+    let extra = Self.entry("cmd-e", "workspace.create")
+    let edits = try edits(
+      [Self.reload, extra, Self.entry("cmd-j", "pane.split_down", in: .pane)],
+      defaults: [Self.reload, Self.split, Self.next])
+    func actions(_ filter: KeybindingFilter) -> [ActionID] {
+      edits.sections(filter: filter, search: "").flatMap(\.rows).map(\.actionID)
+    }
+
+    #expect(actions(.all).count > 100)
+    #expect(actions(.withKeybinding) == ["workspace.create", "pane.split_down", "browser.reload"])
+    // Their own, one without its default keys, and one that moved.
+    #expect(actions(.changed) == ["workspace.create", "workspace_tab.next", "pane.split_down"])
+  }
+
+  @Test
+  func sendKeysHasASectionWithNothingInIt() throws {
+    let edits = try edits([])
+    for search in ["", "send", "keys"] {
+      let found = edits.sections(filter: .withKeybinding, search: search)
+      #expect(found.map(\.topic) == [.sendKeys], "\(search)")
+      #expect(found.first?.rows == [], "\(search)")
+    }
+    #expect(edits.sections(filter: .withKeybinding, search: "reload") == [])
+    #expect(edits.sections(filter: .changed, search: "") == [])
+  }
+
+  @Test
+  func aKeptRowStaysWhateverIsAskedFor() throws {
+    let edits = try edits([Self.reload])
+    let sections = edits.sections(
+      filter: .withKeybinding, search: "reload", keeping: "workspace_tab.create")
+
+    #expect(sections.flatMap(\.rows).map(\.title) == ["New Tab", "Reload"])
+  }
+
+  private func edits(_ entries: [KeymapBindingEntry], defaults: [KeymapBindingEntry] = []) throws
+    -> KeybindingEdits
+  {
+    let registry = try ActionRegistry.builtIns()
+    let keymap = IbudoKeymap(bindingEntries: entries)
+    return KeybindingEdits(
+      list: KeybindingList(keymap: keymap, registry: registry), keymap: keymap,
+      defaults: IbudoKeymap(bindingEntries: defaults), registry: registry,
+      leader: Shortcut("ctrl-."))
+  }
+
+  private static func entry(
+    _ keys: String, _ action: String, in context: KeymapContext = .workspace
+  )
+    -> KeymapBindingEntry
+  {
+    .regular(
+      KeymapBinding(
+        context: context, shortcut: Shortcut(keys),
+        value: .action(ActionID(action), payload: [:])))
+  }
+}

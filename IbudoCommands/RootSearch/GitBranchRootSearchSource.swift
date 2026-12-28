@@ -153,7 +153,7 @@ public struct GitBranchRootSearchSource: Sendable {
     switch reason {
     case .current: "Current Branch"
     case .onCurrentBranch(let name): "On \(name)"
-    case .nameTaken: "Name Taken: Use ⌘K"
+    case .nameTaken: "Name Taken: Use ⌘k"
     case nil: "Unavailable"
     }
   }
@@ -164,7 +164,7 @@ public struct GitBranchRootSearchSource: Sendable {
     case .current: "This is the current branch."
     case .onCurrentBranch(let name): "The local branch \(name) is already checked out."
     case .nameTaken:
-      "A local branch with this name exists. Use ⌘K → Checkout Branch As."
+      "A local branch with this name exists. Use ⌘k → Checkout Branch As."
     case nil: nil
     }
   }
@@ -233,7 +233,7 @@ public struct GitBranchRootSearchSource: Sendable {
     )
   }
 
-  /// Branch-specific ⌘K entries lead on local rows; on remote rows they follow Checkout As.
+  /// Branch-specific ⌘k entries lead on local rows; on remote rows they follow Checkout As.
   private func allSecondaryActions(
     for branch: GitBranchEntry,
     policy: GitBranchRowPolicy,

@@ -1,13 +1,6 @@
 import Foundation
 import IbudoCore
 
-/// The new keys of a row.
-public enum KeybindingKeys: Equatable, Sendable {
-  case one(KeymapBindingTrigger)
-  /// A 1–9 row's keys by number.
-  case numbered([Int: Shortcut])
-}
-
 /// What to ask before other keybindings are replaced.
 public struct KeybindingQuestion: Equatable, Sendable {
   public let text: String
@@ -70,7 +63,7 @@ public struct KeybindingEdits: Sendable {
   private let keymap: IbudoKeymap
   private let defaults: [KeymapBindingEntry]
   private let registry: ActionRegistry
-  private let leader: ConfiguredLeaderShortcut
+  let leader: ConfiguredLeaderShortcut
   private let live: [LiveEntry]
 
   public init(
@@ -91,40 +84,36 @@ public struct KeybindingEdits: Sendable {
 
   /// The row that now holds `entry`. `Workspace` and `WorkspaceTab` are one place.
   public func rowID(holding entry: KeymapBindingEntry) -> KeybindingRow.ID? {
-    list.rows.first { $0.entries.contains { isSame($0, entry) } }?.id
+    list.rows.first { $0.entry.map { isSame($0, entry) } == true }?.id
   }
 
-  public static func defaultPlace(for topic: KeybindingTopic) -> KeymapContext {
-    switch topic {
-    case .panes: .pane
-    case .browser: .browserPane
-    case .composer: .composer
-    case .filePreview: .filePreviewPane
-    default: .workspace
-    }
+  /// A row for what `row` ran, once `row` is gone.
+  public func rowID(replacing row: KeybindingRow) -> KeybindingRow.ID? {
+    list.rows.first { unit(of: $0) == unit(of: row) }?.id
   }
 
   /// New keys, another place, another key to send, or several of these.
   public func change(
-    _ row: KeybindingRow, keys: KeybindingKeys?, place: KeymapContext,
+    _ row: KeybindingRow, keys: KeymapBindingTrigger?, place: KeymapContext,
     sending key: InputKeyStroke? = nil
   ) -> KeybindingProposal {
     // The same key is left as it is spelled in the file.
     let sent = key == row.sentKey ? nil : key
-    let adding = row.entries.map { entry in
+    let old = [row.entry].compactMap { $0 }
+    let adding = old.map { entry in
       self.entry(
-        written(place, keeping: entry.context), trigger(of: entry, in: keys),
+        written(place, keeping: entry.context), keys ?? entry.trigger,
         sent.map(sendKey) ?? entry.value)
     }
     let summary =
       if let key = sent ?? row.sentKey, sent != nil || keys != nil, let added = adding.first {
         sentence(added.trigger, sends: key)
       } else if let keys {
-        "\(row.title) is \(text(keys))."
+        now(keys, in: place)
       } else {
-        "\(row.title): \(place.placeName)."
+        isEverywhere(place) ? "Now works everywhere." : "Now works in \(place.placeName)."
       }
-    return proposal(removing: row.entries, adding: adding, own: row.entries, summary: summary)
+    return proposal(removing: old, adding: adding, own: old, summary: summary)
   }
 
   /// A new keybinding that sends `key` to a terminal.
@@ -137,44 +126,28 @@ public struct KeybindingEdits: Sendable {
   }
 
   /// A first keybinding for a row without one, or another one beside the row's.
-  public func add(_ row: KeybindingRow, keys: KeybindingKeys, place: KeymapContext)
+  public func add(_ row: KeybindingRow, keys: KeymapBindingTrigger, place: KeymapContext)
     -> KeybindingProposal
   {
-    let context = written(place, keeping: nil)
-    let adding: [KeymapBindingEntry]
-    switch keys {
-    case .one(let trigger):
-      adding = [entry(context, trigger, row.value)]
-    case .numbered(let shortcuts):
-      adding = shortcuts.sorted { $0.key < $1.key }.map { number, shortcut in
-        entry(
-          context, .shortcut(shortcut),
-          .action(row.actionID, payload: ["index": .number(Double(number))]))
-      }
-    }
-    return proposal(
-      removing: [], adding: adding, own: [], summary: "\(row.title) is \(text(keys)).")
+    proposal(
+      removing: [], adding: [entry(written(place, keeping: nil), keys, row.value)], own: [],
+      summary: now(keys, in: place))
   }
 
   public func remove(_ row: KeybindingRow) -> KeybindingProposal {
-    var proposal = proposal(
-      removing: row.entries, adding: [], own: row.entries, summary: "\(row.title) removed.")
+    let old = [row.entry].compactMap { $0 }
+    let keys = old.map { text($0.trigger) }.joined()
+    var proposal = proposal(removing: old, adding: [], own: old, summary: "\(keys) removed.")
     proposal.returnedReplacesSummary = true
     return proposal
   }
 
   /// Puts back every default of the row's action.
   public func reset(_ row: KeybindingRow) -> KeybindingProposal? {
-    let unit = unit(of: row)
-    guard let state = state(of: unit) else { return nil }
-    let keys = keyNames(of: state.absent)
-    let title = title(of: unit)
-    let summary =
-      keys.map { "\(title) is back to \($0.map(\.keysText).joined(separator: " and "))." }
-      ?? "\(title) is back to its default."
+    guard let state = state(of: unit(of: row)) else { return nil }
     return proposal(
-      removing: state.changed, adding: state.missing, own: state.changed, summary: summary,
-      isReset: true)
+      removing: state.changed, adding: state.missing, own: state.changed,
+      summary: "Back to the default.", isReset: true)
   }
 
   /// The reset control of each row that has one.
@@ -182,25 +155,25 @@ public struct KeybindingEdits: Sendable {
     var resets: [KeybindingRow.ID: KeybindingReset] = [:]
     for unit in Set(defaults.compactMap { unit(of: $0) }) {
       guard let state = state(of: unit) else { continue }
-      let keys = keyNames(of: state.absent)
-      let reset = KeybindingReset(
-        label: "Reset to "
-          + (keys?.map(\.keysText).joined(separator: " and ") ?? "Default"),
-        accessibilityLabel: "Reset \(title(of: unit)) to "
-          + (keys?.map(\.spokenText).joined(separator: " and ") ?? "Default"))
       let rows = list.rows.filter { self.unit(of: $0) == unit }
-      var marked = rows.filter { row in
-        row.entries.contains(where: state.changed.contains)
-      }
+      var marked = rows.filter { $0.entry.map(state.changed.contains) == true }
       if marked.isEmpty { marked = Array(rows.prefix(1)) }
-      for row in marked { resets[row.id] = reset }
+      for row in marked { resets[row.id] = reset(to: state.defaults, title: row.title) }
     }
     return resets
   }
 
+  /// The rows that are not as ibùdó comes: the user's own, or missing a default.
+  var changedRows: Set<KeybindingRow.ID> {
+    let own = list.rows.filter { row in
+      row.entry.map { entry in !defaults.contains { isSame($0, entry) } } ?? false
+    }
+    return Set(own.map(\.id)).union(resets().keys)
+  }
+
   /// Why `shortcut` can't be the leader key.
   public func leaderClash(_ shortcut: Shortcut) -> String? {
-    let holder = list.rows.first { $0.entries.contains { $0.trigger == .shortcut(shortcut) } }
+    let holder = list.rows.first { $0.entry?.trigger == .shortcut(shortcut) }
     guard let holder else { return nil }
     let keys = ShortcutDisplayLabel.keys(for: shortcut).joined()
     return "\(keys) is already \(holder.title). Change that keybinding first."
@@ -257,7 +230,7 @@ public struct KeybindingEdits: Sendable {
     }
 
     proposal.taken = question(
-      holders: blocking, removing: removing, adding: adding + unchanged, isReset: isReset)
+      holders: blocking, removing: removing, adding: adding + unchanged)
     proposal.removing = removing
     proposal.adding = adding
     let hints = [
@@ -273,12 +246,11 @@ public struct KeybindingEdits: Sendable {
   }
 
   private func question(
-    holders: [KeymapBindingEntry], removing: [KeymapBindingEntry], adding: [KeymapBindingEntry],
-    isReset: Bool
+    holders: [KeymapBindingEntry], removing: [KeymapBindingEntry], adding: [KeymapBindingEntry]
   ) -> KeybindingQuestion? {
-    let rows = list.rows.filter { $0.entries.contains(where: holders.contains) }
+    let rows = list.rows.filter { $0.entry.map(holders.contains) == true }
     guard !rows.isEmpty else { return nil }
-    let held = rows.flatMap(\.entries).filter(holders.contains)
+    let held = rows.compactMap(\.entry)
     var triggers: [KeymapBindingTrigger] = []
     for added in adding
     where !triggers.contains(added.trigger) && held.contains(where: { $0.trigger == added.trigger })
@@ -286,21 +258,9 @@ public struct KeybindingEdits: Sendable {
       triggers.append(added.trigger)
     }
 
-    // One sentence for each taken key, or one for the numbers of a 1–9 row.
-    var taken: [(keys: String, rows: [KeybindingRow])] = triggers.map { trigger in
-      let holding = rows.filter { row in
-        row.entries.contains { $0.trigger == trigger && holders.contains($0) }
-      }
-      return (text(trigger), holding)
+    let taken = triggers.map { trigger in
+      (keys: text(trigger), rows: rows.filter { $0.entry?.trigger == trigger })
     }
-    let numbers = adding.filter { triggers.contains($0.trigger) }.compactMap(number(of:))
-    if !isReset, triggers.count > 1, case .shortcut(let first) = triggers[0],
-      let low = numbers.min(), let high = numbers.max()
-    {
-      let modifiers = ShortcutDisplayLabel.keys(for: first).dropLast().joined()
-      taken = [("\(modifiers)\(low)–\(high)", rows)]
-    }
-
     var sentences = taken.map { "\($0.keys) is already \(names(of: $0.rows))." }
     var emphasized = taken.flatMap { [$0.keys] + $0.rows.map(\.title) }
     let everywhere = held.first { holder in
@@ -330,12 +290,8 @@ public struct KeybindingEdits: Sendable {
   private func endsUnbound(
     _ row: KeybindingRow, removing: [KeymapBindingEntry], adding: [KeymapBindingEntry]
   ) -> Bool {
-    let payloads = row.entries.map(\.value.payload)
     let left = live.map(\.entry).filter { !removing.contains($0) } + adding
-    return !left.contains { entry in
-      entry.value.actionID.map(registry.canonicalID(for:)) == row.actionID
-        && payloads.contains(entry.value.payload)
-    }
+    return !left.contains { doesSame($0.value, row.value) }
   }
 
   /// The kinds of pane that look keys up before `place` does.
@@ -424,19 +380,18 @@ public struct KeybindingEdits: Sendable {
 
   // MARK: - Reset
 
-  /// Go to Last Tab resets apart from Go to Tab 1–9.
+  /// What resets together: an action, or one number of an action that takes numbers.
   private struct Unit: Hashable {
     let actionID: ActionID
-    let isLastTab: Bool
+    let number: Int?
   }
 
   private struct State {
+    let defaults: [KeymapBindingEntry]
     /// The unit's entries in effect that are not defaults.
     let changed: [KeymapBindingEntry]
     /// Its defaults that are not in effect.
     let missing: [KeymapBindingEntry]
-    /// The missing defaults whose keys the unit does not have at all.
-    let absent: [KeymapBindingEntry]
   }
 
   private func unit(of entry: KeymapBindingEntry) -> Unit? {
@@ -448,7 +403,7 @@ public struct KeybindingEdits: Sendable {
   }
 
   private func unit(_ actionID: ActionID, _ payload: [String: ActionPayload]) -> Unit {
-    Unit(actionID: actionID, isLastTab: KeybindingList.isLastTab(actionID, payload))
+    Unit(actionID: actionID, number: KeybindingList.number(actionID, payload))
   }
 
   private func state(of unit: Unit) -> State? {
@@ -458,39 +413,20 @@ public struct KeybindingEdits: Sendable {
     let changed = current.filter { entry in !defaults.contains { isSame($0, entry) } }
     let missing = defaults.filter { entry in !current.contains { isSame($0, entry) } }
     guard !changed.isEmpty || !missing.isEmpty else { return nil }
-    let absent = missing.filter { entry in !current.contains { $0.trigger == entry.trigger } }
-    return State(changed: changed, missing: missing, absent: absent)
+    return State(defaults: defaults, changed: changed, missing: missing)
   }
 
-  private func title(of unit: Unit) -> String {
-    if unit.isLastTab { return KeybindingList.lastTabTitle }
-    if let title = KeybindingList.numberedTitles[unit.actionID] { return "\(title) 1–9" }
-    return registry.descriptor(for: unit.actionID)?.title ?? unit.actionID.rawValue
-  }
-
-  /// The keys a reset names, with a run of numbers as one. Nil when there are none, or too many.
-  private func keyNames(of entries: [KeymapBindingEntry]) -> [ShortcutDisplay]? {
-    var names: [ShortcutDisplay] = []
-    var run: (modifiers: [String], first: Int, last: Int)?
-    for entry in entries {
-      let display = ShortcutDisplay(trigger: entry.trigger, leader: leader)
-      guard case .shortcut(let shortcut) = entry.trigger,
-        let parts = Shortcut.components(from: shortcut.normalized), let number = Int(parts.key)
-      else {
-        run = nil
-        names.append(display)
-        continue
-      }
-      if let current = run, current.modifiers == parts.modifiers, current.last + 1 == number {
-        run?.last = number
-        names[names.count - 1] = ShortcutDisplay(
-          strokes: [display.strokes[0].dropLast() + ["\(current.first)–\(number)"]])
-      } else {
-        run = (parts.modifiers, number, number)
-        names.append(display)
-      }
+  private func reset(to defaults: [KeymapBindingEntry], title: String) -> KeybindingReset {
+    func names(_ keys: (ShortcutDisplay) -> String) -> String {
+      guard defaults.count <= 2 else { return "Default" }
+      return defaults.map { entry in
+        keys(ShortcutDisplay(trigger: entry.trigger, leader: leader))
+          + (isEverywhere(entry.context) ? "" : " in \(entry.context.placeName)")
+      }.joined(separator: " and ")
     }
-    return (1...2).contains(names.count) ? names : nil
+    return KeybindingReset(
+      label: "Reset to \(names(\.keysText))",
+      accessibilityLabel: "Reset \(title) to \(names(\.spokenText))")
   }
 
   // MARK: - Entries
@@ -510,25 +446,12 @@ public struct KeybindingEdits: Sendable {
     .action("input.send_key", payload: ["key": .string(key.normalized)])
   }
 
+  private func now(_ trigger: KeymapBindingTrigger, in place: KeymapContext) -> String {
+    "Now \(text(trigger))\(isEverywhere(place) ? "" : " in \(place.placeName)")."
+  }
+
   private func sentence(_ trigger: KeymapBindingTrigger, sends key: InputKeyStroke) -> String {
     "\(text(trigger)) sends \(ShortcutDisplay(sending: key).keysText)."
-  }
-
-  private func trigger(of entry: KeymapBindingEntry, in keys: KeybindingKeys?)
-    -> KeymapBindingTrigger
-  {
-    switch keys {
-    case nil: entry.trigger
-    case .one(let trigger): trigger
-    case .numbered(let shortcuts):
-      number(of: entry).flatMap { shortcuts[$0] }.map(KeymapBindingTrigger.shortcut)
-        ?? entry.trigger
-    }
-  }
-
-  private func number(of entry: KeymapBindingEntry) -> Int? {
-    guard case .number(let number) = entry.value.payload["index"] else { return nil }
-    return Int(exactly: number)
   }
 
   /// Everywhere is written as `Workspace`, and a place that does not change keeps its own context.
@@ -557,20 +480,5 @@ public struct KeybindingEdits: Sendable {
 
   private func text(_ trigger: KeymapBindingTrigger) -> String {
     ShortcutDisplay(trigger: trigger, leader: leader).keysText
-  }
-
-  private func text(_ keys: KeybindingKeys) -> String {
-    switch keys {
-    case .one(let trigger): text(trigger)
-    case .numbered(let shortcuts):
-      // The modifiers are the same for every number.
-      shortcuts.keys.min().flatMap { low in
-        shortcuts[low].map {
-          let modifiers = ShortcutDisplayLabel.keys(for: $0).dropLast().joined()
-          let high = shortcuts.keys.max() ?? low
-          return low == high ? "\(modifiers)\(low)" : "\(modifiers)\(low)–\(high)"
-        }
-      } ?? ""
-    }
   }
 }

@@ -446,7 +446,7 @@ extension CommandRoutingLaunchBootstrapTests {
     let cases = [
       (Shortcut("cmd-option-left"), "⌥⌘←"),
       (Shortcut("cmd-shift-left"), "⇧⌘←"),
-      (Shortcut("cmd-p"), "⌘P"),
+      (Shortcut("cmd-p"), "⌘p"),
     ]
 
     for (shortcut, expectedLabel) in cases {
@@ -727,7 +727,7 @@ extension CommandRoutingLaunchBootstrapTests {
         for: "command_palette.open",
         shortcutMap: runtime.shortcutMap
       ),
-      "⌘K"
+      "⌘k"
     )
   }
 

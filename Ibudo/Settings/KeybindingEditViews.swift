@@ -43,38 +43,56 @@ struct KeybindingKeysBox: View {
 /// The place a keybinding works in, as a menu.
 struct KeybindingPlaceMenu: View {
   let place: KeymapContext
-  /// A sent key only means something to a terminal.
-  let sendsKey: Bool
+  let places: [KeymapContext]
   let select: (KeymapContext) -> Void
 
-  private var places: [KeymapContext] {
-    let offered: [KeymapContext] =
-      sendsKey
-      ? [.terminalPane, .sshPane]
-      : [
-        .workspace, .pane, .terminalPane, .sshPane, .browserPane, .filePreviewPane, .diffPane,
-        .composer, .gitPanel, .fileTreePanel, .snippetsPanel,
-      ]
-    return offered.contains { $0.placeName == place.placeName } ? offered : offered + [place]
-  }
-
   var body: some View {
-    IbudoMenuButton(items: {
-      places.map { offered in
-        .action(title: offered.placeName, isSelected: offered.placeName == place.placeName) {
-          select(offered)
+    Group {
+      if places.count == 1 {
+        name
+      } else {
+        IbudoMenuButton(items: {
+          places.map { offered in
+            .action(title: offered.placeName, isSelected: offered.placeName == place.placeName) {
+              select(offered)
+            }
+          }
+        }) {
+          HStack(spacing: IbudoTheme.scaled(4)) {
+            name
+            Image(systemName: "chevron.down").font(IbudoTheme.iconFont(size: 8, weight: .semibold))
+          }
         }
       }
-    }) {
-      HStack(spacing: IbudoTheme.scaled(4)) {
-        Text(place.placeName).lineLimit(1).font(IbudoTheme.swiftUIFont(size: 12))
-        Image(systemName: "chevron.down").font(IbudoTheme.iconFont(size: 8, weight: .semibold))
-      }
-      // Everywhere is the usual place, so the narrower ones stand out.
-      .foregroundStyle(
-        place.placeName == KeymapContext.workspace.placeName
-          ? IbudoTheme.secondaryText : IbudoTheme.foreground)
     }
+    // Everywhere is the usual place, so the narrower ones stand out.
+    .foregroundStyle(
+      place.placeName == KeymapContext.workspace.placeName
+        ? IbudoTheme.secondaryText : IbudoTheme.foreground)
+  }
+
+  private var name: some View {
+    Text(place.placeName).lineLimit(1).font(IbudoTheme.swiftUIFont(size: 12))
+  }
+}
+
+/// What a change did, on the row it changed, with its Undo.
+struct KeybindingNoteLine: View {
+  let note: KeybindingsEditor.Note
+  let undo: () -> Void
+
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: IbudoTheme.scaled(8)) {
+      Text(note.text).fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("keybinding.note")
+      if note.canUndo {
+        Button(action: undo) { Text("Undo").underline().contentShape(Rectangle()) }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Undo this change")
+          .accessibilityIdentifier("keybinding.note.undo")
+      }
+    }
+    .font(IbudoTheme.swiftUIFont(size: 12))
   }
 }
 
@@ -82,7 +100,6 @@ struct KeybindingPlaceMenu: View {
 struct KeybindingStrip: View {
   let editor: KeybindingsEditor
   let open: KeybindingsEditor.Open
-  var reset: KeybindingReset?
 
   /// The row whose own keybinding is being changed.
   private var row: KeybindingRow? {
@@ -95,38 +112,18 @@ struct KeybindingStrip: View {
     return recorder.leaderKeys == nil
   }
 
-  private var canRemove: Bool { row?.entries.isEmpty == false }
-  private var canAddAnother: Bool {
-    canRemove && row?.isNumbered == false && row?.actionID != "input.send_key"
-  }
-  private var hasRowButtons: Bool {
-    isFirstStep && row != nil && (canRemove || reset != nil)
-  }
-
   var body: some View {
     Group {
-      if hasRowButtons {
+      if isFirstStep, let row, row.entry != nil {
         VStack(alignment: .leading, spacing: IbudoTheme.scaled(8)) {
           message
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: IbudoTheme.scaled(8)) {
-              removeButton
-              resetButton
-              addAnotherButton
-              Spacer(minLength: IbudoTheme.scaled(8))
-              cancelButton
+          HStack(spacing: IbudoTheme.scaled(8)) {
+            button("Remove", identifier: "remove") { editor.remove() }
+            if row.actionID != "input.send_key" {
+              button("Add Another", identifier: "addAnother") { editor.addAnother() }
             }
-            VStack(alignment: .leading, spacing: IbudoTheme.scaled(6)) {
-              HStack(spacing: IbudoTheme.scaled(8)) {
-                removeButton
-                resetButton
-              }
-              HStack(spacing: IbudoTheme.scaled(8)) {
-                addAnotherButton
-                Spacer(minLength: IbudoTheme.scaled(8))
-                cancelButton
-              }
-            }
+            Spacer(minLength: IbudoTheme.scaled(8))
+            cancelButton
           }
         }
       } else {
@@ -185,22 +182,9 @@ struct KeybindingStrip: View {
       return keys.isEmpty ? "Now one or two more keys." : "One more key, or ↩ to finish."
     }
     switch recorder.kind {
-    case .numbered: return "Press the new keys with any number."
     case .leaderKey: return "Press the new leader key."
     case .any: return "Press the new keys, or \(leaderKeys) first for a leader keybinding."
     }
-  }
-
-  @ViewBuilder private var removeButton: some View {
-    if canRemove { button("Remove", identifier: "remove") { editor.remove() } }
-  }
-
-  @ViewBuilder private var resetButton: some View {
-    if let reset, let row { button(reset.label, identifier: "reset") { editor.reset(row.id) } }
-  }
-
-  @ViewBuilder private var addAnotherButton: some View {
-    if canAddAnother { button("Add Another", identifier: "addAnother") { editor.addAnother() } }
   }
 
   private var cancelButton: some View {
@@ -243,6 +227,10 @@ struct KeybindingLeaderRow: View {
       strokes: [ShortcutDisplayLabel.keys(for: editor.leaderKey)], isLeaderSequence: true)
   }
 
+  private var help: String {
+    "Starts a leader keybinding, such as \(display.keysText) then f."
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: IbudoTheme.scaled(8)) {
       LabeledContent {
@@ -267,10 +255,14 @@ struct KeybindingLeaderRow: View {
               SettingsResetButton(setting: setting) { editor.saveLeader(nil) }
             }
           }
-          SettingsHelpText(setting.help)
+          if open == nil { SettingsHelpText(help) }
         }
       }
-      if let open { KeybindingStrip(editor: editor, open: open) }
+      if let open {
+        KeybindingStrip(editor: editor, open: open)
+      } else if let note = editor.note, note.rowID == KeybindingsEditor.leaderID {
+        KeybindingNoteLine(note: note) { editor.undo() }
+      }
     }
     .padding(.vertical, IbudoTheme.scaledExtra(4))
     .onChange(of: editor.focusRequest) { _, id in

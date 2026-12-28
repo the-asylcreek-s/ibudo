@@ -27,7 +27,10 @@ final class KeybindingsEditor {
   }
   /// The row a draft row is being added beside.
   private(set) var draft: KeybindingRow?
-  private(set) var note: Note?
+  private(set) var note: Note? {
+    // The list and the leader key's row read this, with the same trouble as `openID`.
+    didSet { withMutation(keyPath: \.note) {} }
+  }
   /// The row whose keys button takes keyboard focus back.
   var focusRequest: String?
 
@@ -35,11 +38,14 @@ final class KeybindingsEditor {
   @ObservationIgnored private let configuration: AppConfigurationOwner
   @ObservationIgnored private let routing: CommandRoutingRuntime?
   @ObservationIgnored private var monitor: LocalEventMonitor?
-  @ObservationIgnored private var isSaving = false
+  @ObservationIgnored private(set) var isSaving = false
   /// Count closes and page changes, to tell what happened while a save ran.
   @ObservationIgnored private var closes = 0
   @ObservationIgnored private var leaves = 0
-  @ObservationIgnored private lazy var shiftedDigits = KeybindingKeyboard.typedShiftedDigits()
+  /// How to undo the last change, which ⌘Z still does once its note has gone.
+  @ObservationIgnored private var lastChange: (undo: Undo, rowID: String?)?
+  @ObservationIgnored private var noteExpiry: Task<Void, Never>?
+  @ObservationIgnored var noteDuration = Duration.seconds(8)
 
   init(
     navigation: SettingsNavigationModel, configuration: AppConfigurationOwner,
@@ -64,7 +70,7 @@ final class KeybindingsEditor {
     guard let keymap = routing.shortcutState.keymap else { return nil }
     let list = KeybindingList(
       keymap: keymap, registry: routing.registry, diagnostics: routing.diagnostics,
-      conflicts: routing.conflictDiagnostics, shiftedDigits: shiftedDigits)
+      conflicts: routing.conflictDiagnostics)
     return KeybindingEdits(
       list: list, keymap: keymap, defaults: .defaults, registry: routing.registry,
       leader: leader ?? IbudoConfig.defaults.keymap.leader)
@@ -80,7 +86,7 @@ final class KeybindingsEditor {
     guard !isSaving, !isBroken, let row = edits?.row(rowID) else { return }
     let current = open.flatMap { $0.id == rowID ? $0 : nil }
     if let current, !current.editsSentKey { return cancel(restoringFocus: true) }
-    show(recording(.row(row), place: current?.place ?? place(of: row)))
+    show(recording(.row(row), place: current?.place ?? row.context ?? row.defaultPlace))
   }
 
   /// The key a row sends. It closes the row when the row is recording that key.
@@ -88,7 +94,8 @@ final class KeybindingsEditor {
     guard !isSaving, !isBroken, let row = edits?.row(rowID) else { return }
     let current = open.flatMap { $0.id == rowID ? $0 : nil }
     if current?.editsSentKey == true { return cancel(restoringFocus: true) }
-    show(Open(target: .row(row), place: current?.place ?? place(of: row), step: .recordSent))
+    let place = current?.place ?? row.context ?? row.defaultPlace
+    show(Open(target: .row(row), place: place, step: .recordSent))
   }
 
   /// The Add a key row, which asks for the key to send and then the keys to press.
@@ -100,7 +107,7 @@ final class KeybindingsEditor {
 
   func addAnother() {
     guard !isSaving, !isBroken, case .row(let row)? = open?.target else { return }
-    show(recording(.draft(row), place: place(of: row)))
+    show(recording(.draft(row), place: row.context ?? row.defaultPlace))
   }
 
   func recordLeader() {
@@ -142,7 +149,7 @@ final class KeybindingsEditor {
     guard !isSaving, !isBroken, let edits, let row = edits.row(rowID),
       let proposal = edits.reset(row)
     else { return }
-    var state = recording(.row(row), place: place(of: row))
+    var state = recording(.row(row), place: row.context ?? row.defaultPlace)
     state.pressed = proposal.adding.first.map {
       ShortcutDisplay(trigger: $0.trigger, leader: routing?.shortcutMap.configuredLeader)
     }
@@ -189,7 +196,7 @@ final class KeybindingsEditor {
     close(restoringFocus: false)
     stopMonitoring()
     focusRequest = nil
-    setNote(nil)
+    finish(nil)
   }
 
   private func close(restoringFocus: Bool) {
@@ -216,12 +223,7 @@ final class KeybindingsEditor {
     if case .saving = current.step { return }
     switch current.target {
     case .row(let row), .draft(let row):
-      let rows = edits?.list.results(filter: .allActions, search: "").sections.flatMap(\.rows) ?? []
-      let inEffect =
-        row.entries.isEmpty
-        ? rows.contains { $0.id == row.id }
-        : rows.contains { $0.entries == row.entries }
-      guard inEffect else { return cancel() }
+      guard let now = edits?.row(row.id), now.entry == row.entry else { return cancel() }
     case .newSend, .leader: break
     }
     // A question was asked of the old keymap, and a recorder knows the old leader.
@@ -256,12 +258,7 @@ final class KeybindingsEditor {
   }
 
   private func recorder(for target: Open.Target) -> KeybindingRecorder {
-    let kind: KeybindingRecorder.Kind =
-      switch target {
-      case .row(let row), .draft(let row): row.isNumbered ? .numbered : .any
-      case .newSend: .any
-      case .leader: .leaderKey
-      }
+    let kind: KeybindingRecorder.Kind = if case .leader = target { .leaderKey } else { .any }
     return KeybindingRecorder(kind: kind, leader: leaderKey)
   }
 
@@ -277,10 +274,6 @@ final class KeybindingsEditor {
       state.pressed = nil
     }
     return state
-  }
-
-  private func place(of row: KeybindingRow) -> KeymapContext {
-    row.context ?? KeybindingEdits.defaultPlace(for: row.topic)
   }
 
   private func startMonitoring() {
@@ -352,8 +345,7 @@ final class KeybindingsEditor {
       {
         return event
       }
-      let digit = ShortcutKeyName.baseKeyName(forKeyCode: event.keyCode).flatMap(Int.init)
-      let outcome = recorder.press(key ?? Shortcut(""), digit: digit)
+      let outcome = recorder.press(key ?? Shortcut(""))
       var state = current
       state.held = []
       state.step = .record(recorder)
@@ -363,7 +355,7 @@ final class KeybindingsEditor {
       switch outcome {
       case .more: announce("Press one or two more keys.")
       case .refused(let message): announce(message)
-      case .finished(let trigger): finished(trigger, flags: event.modifierFlags)
+      case .finished(let trigger): finished(trigger)
       }
     case .recordSent, .saving: break
     }
@@ -393,48 +385,30 @@ final class KeybindingsEditor {
     }
   }
 
-  private func finished(_ trigger: KeymapBindingTrigger, flags: NSEvent.ModifierFlags) {
+  private func finished(_ keys: KeymapBindingTrigger) {
     guard var current = open else { return }
-    let leader = routing?.shortcutMap.configuredLeader
-    switch current.target {
-    case .leader:
-      if case .shortcut(let shortcut) = trigger {
-        current.pressed = ShortcutDisplay(trigger: trigger, leader: leader)
-        open = current
-        saveLeader(shortcut.normalized)
-      }
-    case .row, .draft, .newSend:
-      var keys = KeybindingKeys.one(trigger)
-      current.pressed = ShortcutDisplay(trigger: trigger, leader: leader)
-      if let row = current.target.numberedRow {
-        guard let numbered = KeybindingKeyboard.numberedKeys(for: row, flags: flags) else {
-          current.message = "ibùdó can't use that key."
-          current.pressed = nil
-          open = current
-          return announce("ibùdó can't use that key.")
-        }
-        keys = .numbered(numbered.shortcuts)
-        current.pressed = numbered.display
-      }
-      open = current
-      guard let edits, let proposal = proposal(for: current, keys: keys, edits: edits) else {
-        return
-      }
-      apply(proposal, keys: keys)
+    current.pressed = ShortcutDisplay(
+      trigger: keys, leader: routing?.shortcutMap.configuredLeader)
+    open = current
+    if case .leader = current.target {
+      if case .shortcut(let shortcut) = keys { saveLeader(shortcut.normalized) }
+      return
     }
+    guard let edits, let proposal = proposal(for: current, keys: keys, edits: edits) else { return }
+    apply(proposal, keys: keys)
   }
 
-  private func proposal(for state: Open, keys: KeybindingKeys?, edits: KeybindingEdits)
+  private func proposal(for state: Open, keys: KeymapBindingTrigger?, edits: KeybindingEdits)
     -> KeybindingProposal?
   {
     switch state.target {
-    case .row(let row) where !row.entries.isEmpty:
+    case .row(let row) where row.entry != nil:
       edits.change(row, keys: keys, place: state.place, sending: state.sent)
     case .row(let row), .draft(let row):
       keys.map { edits.add(row, keys: $0, place: state.place) }
     case .newSend:
-      if case .one(let trigger)? = keys, let sent = state.sent {
-        edits.add(sending: sent, trigger: trigger, place: state.place)
+      if let keys, let sent = state.sent {
+        edits.add(sending: sent, trigger: keys, place: state.place)
       } else {
         nil
       }
@@ -442,7 +416,7 @@ final class KeybindingsEditor {
     }
   }
 
-  private func apply(_ proposal: KeybindingProposal, keys: KeybindingKeys?) {
+  private func apply(_ proposal: KeybindingProposal, keys: KeymapBindingTrigger?) {
     guard var current = open else { return }
     if let refusal = proposal.refusal {
       current = retrying(current)
@@ -461,9 +435,9 @@ final class KeybindingsEditor {
   // MARK: - Saving
 
   private struct Saved {
-    let note: String
-    let undo: Note.Undo
-    let focus: () -> String?
+    let text: String
+    let undo: Undo
+    let rowID: String?
   }
 
   private func commit(_ proposal: KeybindingProposal, from state: Open) {
@@ -475,11 +449,17 @@ final class KeybindingsEditor {
       let edit = KeymapEdit(removing: proposal.removing, adding: proposal.adding)
       guard let save = await configuration.saveKeymap(edit) else { return nil }
       return Saved(
-        note: proposal.note(returned: save.returnedDefaults), undo: .keymap(save),
-        focus: {
-          proposal.adding.first.flatMap { self.edits?.rowID(holding: $0) } ?? state.id
-        })
+        text: proposal.note(returned: save.returnedDefaults), undo: .keymap(save),
+        rowID: rowID(after: proposal, of: state.target))
     }
+  }
+
+  /// The row that says what a change did: the one with the new keys, or what is left of the old one.
+  private func rowID(after proposal: KeybindingProposal, of target: Open.Target) -> String? {
+    if let added = proposal.adding.first, let id = edits?.rowID(holding: added) { return id }
+    guard case .row(let row) = target else { return nil }
+    if let same = edits?.row(row.id) { return same.id }
+    return row.sentKey == nil ? edits?.rowID(replacing: row) : Self.newSendID
   }
 
   /// Nil resets the leader key.
@@ -503,8 +483,7 @@ final class KeybindingsEditor {
       guard await configuration.save(.leader, value: value) else { return nil }
       let keys = ShortcutDisplayLabel.keys(for: shortcut).joined()
       return Saved(
-        note: "The leader key is \(keys).", undo: .leader(old: old, saved: shortcut),
-        focus: { Self.leaderID })
+        text: "Now \(keys).", undo: .leader(old: old, saved: shortcut), rowID: Self.leaderID)
     }
   }
 
@@ -528,11 +507,11 @@ final class KeybindingsEditor {
       if let saved {
         if !closedMeanwhile {
           open = nil
-          restoreFocus(to: saved.focus())
+          restoreFocus(to: saved.rowID)
         }
         guard self.leaves == leaves else { return }
-        setNote(Note(text: saved.note, undo: saved.undo))
-        announce(saved.note)
+        finish(Note(rowID: saved.rowID, text: saved.text, canUndo: true), undo: saved.undo)
+        announce("\(state.name): \(saved.text)")
       } else if !closedMeanwhile {
         var failed = retrying(state)
         failed.message = configuration.takeSaveFailureMessage()
@@ -544,13 +523,13 @@ final class KeybindingsEditor {
   // MARK: - Note
 
   func undo() {
-    guard !isSaving, let undo = note?.undo else { return }
+    guard !isSaving, let lastChange else { return }
     isSaving = true
     let leaves = leaves
     Task {
       var isSaved = true
       var reason: String?
-      switch undo {
+      switch lastChange.undo {
       case .keymap(let save): isSaved = await configuration.undoKeymap(save)
       case .leader(let old, let saved):
         if leaderKey == saved {
@@ -562,22 +541,30 @@ final class KeybindingsEditor {
       isSaving = false
       guard self.leaves == leaves else { return }
       if !isSaved { reason = configuration.takeSaveFailureMessage() }
-      setNote(reason.map { Note(text: $0) })
+      finish(reason.map { Note(rowID: lastChange.rowID, text: $0, canUndo: false) })
       announce(reason ?? "Undone.")
     }
   }
 
-  private func setNote(_ value: Note?) {
-    note = value
+  /// Ends a change, or the undo of one.
+  private func finish(_ note: Note?, undo: Undo? = nil) {
+    self.note = note
+    lastChange = undo.map { ($0, note?.rowID) }
+    noteExpiry?.cancel()
+    if note != nil {
+      noteExpiry = Task { [noteDuration] in
+        try? await Task.sleep(for: noteDuration)
+        if !Task.isCancelled { self.note = nil }
+      }
+    }
     // ⌘Z reaches this through Edit > Undo, after anything typed into a field since.
     let undoManager = window?.undoManager
     undoManager?.removeAllActions(withTarget: self)
-    if value?.undo != nil {
+    if undo != nil {
       undoManager?.registerUndo(withTarget: self) { editor in
         MainActor.assumeIsolated { editor.undo() }
       }
     }
-    navigation?.changed?()
   }
 
   private func announce(_ text: String) {

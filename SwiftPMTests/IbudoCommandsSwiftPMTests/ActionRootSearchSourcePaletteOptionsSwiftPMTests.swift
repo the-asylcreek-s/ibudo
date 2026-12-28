@@ -81,7 +81,7 @@ struct ActionRootSearchSourcePaletteOptionsSwiftPMTests {
 
     #expect(rows.map(\.id) == ["action:git.fetch", "action:git.publish"])
     for row in rows {
-      #expect(row.primaryAction.title == "Choose a remote: ⌘K")
+      #expect(row.primaryAction.title == "Choose a remote: ⌘k")
       #expect(!row.primaryAction.enabled && row.primaryAction.actionID == nil)
       #expect(row.primaryAction.unavailableReason != nil)
     }

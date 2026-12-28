@@ -4,8 +4,6 @@ import IbudoCore
 public struct KeybindingRecorder: Equatable, Sendable {
   public enum Kind: Equatable, Sendable {
     case any
-    /// A 1–9 row: the modifiers count, with any of its numbers.
-    case numbered
     case leaderKey
   }
 
@@ -26,8 +24,7 @@ public struct KeybindingRecorder: Equatable, Sendable {
     self.leader = leader
   }
 
-  /// `digit` is the number key pressed, whatever character it types.
-  public mutating func press(_ shortcut: Shortcut, digit: Int? = nil) -> Outcome {
+  public mutating func press(_ shortcut: Shortcut) -> Outcome {
     guard let pressed = Shortcut.components(from: shortcut.normalized) else {
       return .refused(Self.unusable)
     }
@@ -48,9 +45,6 @@ public struct KeybindingRecorder: Equatable, Sendable {
     }
     guard let parsed = try? RegularShortcutParser.parse(shortcut.normalized) else {
       return .refused(Self.unusable)
-    }
-    if kind == .numbered && !(1...9).contains(digit ?? 0) {
-      return .refused("End with a number, such as ⌃1.")
     }
     return .finished(.shortcut(parsed))
   }

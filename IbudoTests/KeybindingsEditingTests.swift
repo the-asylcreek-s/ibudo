@@ -19,10 +19,10 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     send("e", 14, .command)
     try await waitUntil { self.action("cmd-e", in: .pane) == "pane.split_down" }
     XCTAssertNil(action("cmd-shift-d", in: .pane))
-    try await waitUntil { self.note == "Split Down is ⌘E." }
+    try await waitUntil { self.note == "Now ⌘e in Panes." }
     XCTAssertNil(editor.open)
 
-    undoButton?.performClick(nil)
+    try await press("keybinding.note.undo")
     try await waitUntil { self.note == nil }
     XCTAssertEqual(try keymapText(), before)
     XCTAssertEqual(action("cmd-shift-d", in: .pane), "pane.split_down")
@@ -45,22 +45,22 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     try await press("keybinding.keys.\(Self.splitDown)")
 
     send("w", 13, .command)
-    try await waitUntil { self.message?.hasPrefix("⌘W is already Close Pane.") == true }
+    try await waitUntil { self.message?.hasPrefix("⌘w is already Close Pane.") == true }
     XCTAssertTrue(window.isVisible)
     send("\u{1B}", 53)
     XCTAssertNil(editor.open)
 
     try await press("keybinding.keys.\(Self.splitDown)")
     send("t", 17, .command)
-    try await waitUntil { self.message?.hasPrefix("⌘T is already New Tab.") == true }
+    try await waitUntil { self.message?.hasPrefix("⌘t is already New Tab.") == true }
     XCTAssertEqual(target.count, 0)
 
     send("\r", 36)
-    try await waitUntil { self.note == "Split Down is ⌘T." }
+    try await waitUntil { self.note == "Now ⌘t in Panes." }
     send("t", 17, .command, isRepeat: true)
-    XCTAssertEqual(target.count, 0, "⌘T is still held after it was recorded")
+    XCTAssertEqual(target.count, 0, "⌘t is still held after it was recorded")
     send("t", 17, .command)
-    XCTAssertEqual(target.count, 1, "The menu runs ⌘T once nothing is recording")
+    XCTAssertEqual(target.count, 1, "The menu runs ⌘t once nothing is recording")
   }
 
   func testReplaceTakesTheKeysByButtonAndByReturn() async throws {
@@ -78,30 +78,62 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
         try await press("keybinding.strip.replace")
       }
       try await waitUntil { self.action("cmd-t", in: .pane) == "pane.split_down" }
-      try await waitUntil { self.note == "Split Down is ⌘T." }
+      try await waitUntil { self.note == "Now ⌘t in Panes." }
       XCTAssertNil(action("cmd-t", in: .workspace))
-      undoButton?.performClick(nil)
+      try await press("keybinding.note.undo")
       try await waitUntil { self.note == nil }
     }
   }
 
-  func testShiftCommandOnANumberedRowWritesWhatTheKeyboardTypes() async throws {
-    try await open(search: "go to tab")
-    let typed = (1...9).map { typedKeys(number: $0, [.maskCommand, .maskShift]) }
+  func testTheNoteGoesByItselfAndCommandZStillUndoes() async throws {
+    try await open(search: "split down")
+    editor.noteDuration = .milliseconds(30)
+    let before = try keymapText()
 
-    try await press("keybinding.keys.workspace_tab.goto|Workspace|cmd-1")
-    send(Shortcut.components(from: typed[0])!.key, 18, [.command, .shift])
-    try await waitUntil { self.note?.hasPrefix("Go to Tab 1–9 is ⇧⌘") == true }
+    try await press("keybinding.keys.\(Self.splitDown)")
+    send("e", 14, .command)
+    try await waitUntil { self.editor.note?.text == "Now ⌘e in Panes." }
+    try await waitUntil { self.editor.note == nil }
+    XCTAssertEqual(action("cmd-e", in: .pane), "pane.split_down")
 
-    for (number, keys) in zip(1...9, typed) {
-      let binding = routing.shortcutMap.binding(for: Shortcut(keys), in: .workspace)
-      XCTAssertEqual(binding?.payload["index"], .number(Double(number)), keys)
-    }
-    XCTAssertNil(action("cmd-1", in: .workspace))
-    XCTAssertEqual(editor.edits?.row("workspace_tab.goto|Workspace|\(typed[0])")?.isNumbered, true)
+    XCTAssertTrue(window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil) == true)
+    try await waitUntil { self.action("cmd-shift-d", in: .pane) == "pane.split_down" }
+    XCTAssertEqual(try keymapText(), before)
   }
 
-  func testAddAnotherRemoveAndBothResetsAndPlace() async throws {
+  func testAChangedRowStaysWhileItSaysSo() async throws {
+    try await open(search: "cmd shift d")
+    model.keybindingFilter = .withKeybinding
+
+    try await press("keybinding.keys.\(Self.splitDown)")
+    try await press("keybinding.strip.remove")
+
+    try await waitUntil { self.note == "⇧⌘d removed." }
+    XCTAssertNotNil(element("keybinding.pane.split_down"), "It has no keys to be found by now")
+    try await press("keybinding.note.undo")
+    try await waitUntil { self.element("keybinding.\(Self.splitDown)") != nil }
+    XCTAssertNil(note)
+  }
+
+  func testOneNumberChangesAndResetsAlone() async throws {
+    try await open(search: "go to tab 3")
+    let row = "workspace_tab.goto|Workspace|cmd-3"
+
+    try await press("keybinding.keys.\(row)")
+    send("3", 20, .option)
+    try await waitUntil { self.note == "Now ⌥3." }
+    XCTAssertEqual(action("cmd-2", in: .workspace), "workspace_tab.goto")
+    XCTAssertEqual(
+      routing.shortcutMap.binding(for: Shortcut("option-3"), in: .workspace)?.payload["index"],
+      .number(3))
+
+    try await press("keybinding.reset.workspace_tab.goto|Workspace|option-3")
+    try await waitUntil { self.note == "Back to the default." }
+    XCTAssertEqual(action("cmd-3", in: .workspace), "workspace_tab.goto")
+    XCTAssertNil(action("option-3", in: .workspace))
+  }
+
+  func testAddAnotherRemoveResetAndPlace() async throws {
     try await open(search: "split down")
 
     try await press("keybinding.keys.\(Self.splitDown)")
@@ -113,31 +145,21 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     let added = "pane.split_down|Pane|cmd-e"
     try await press("keybinding.keys.\(added)")
     try await press("keybinding.strip.remove")
-    try await waitUntil { self.note == "Split Down removed." }
+    try await waitUntil { self.note == "⌘e removed." }
     XCTAssertNil(action("cmd-e", in: .pane))
 
-    var results: [String] = []
-    for identifier in ["keybinding.reset.", "keybinding.strip.reset"] {
-      try await press("keybinding.keys.\(Self.splitDown)")
-      send("e", 14, .command)
-      try await waitUntil { self.action("cmd-e", in: .pane) == "pane.split_down" }
-      try await waitUntil { self.element("keybinding.reset.\(added)") != nil }
-      if identifier.hasSuffix(".") {
-        try await press(identifier + added)
-      } else {
-        try await press("keybinding.keys.\(added)")
-        try await press(identifier)
-      }
-      try await waitUntil { self.note == "Split Down is back to ⇧⌘D." }
-      results.append(try keymapText())
-    }
-    XCTAssertEqual(results[0], results[1])
+    try await press("keybinding.keys.\(Self.splitDown)")
+    send("e", 14, .command)
+    try await waitUntil { self.element("keybinding.reset.\(added)") != nil }
+    try await press("keybinding.reset.\(added)")
+    try await waitUntil { self.note == "Back to the default." }
+    XCTAssertEqual(action("cmd-shift-d", in: .pane), "pane.split_down")
 
     editor.setPlace(.browserPane, id: Self.splitDown)
-    try await waitUntil { self.note == "Split Down: Browser." }
+    try await waitUntil { self.note == "Now works in Browser." }
     XCTAssertEqual(action("cmd-shift-d", in: .browserPane), "pane.split_down")
     editor.setPlace(.pane, id: "browser.reload|BrowserPane|cmd-r")
-    try await waitUntil { self.note == "Reload: Panes." }
+    try await waitUntil { self.note == "Now works in Panes." }
     XCTAssertEqual(action("cmd-r", in: .browserPane), "browser.reload")
     XCTAssertEqual(action("cmd-r", in: .pane), "browser.reload")
   }
@@ -145,14 +167,15 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   func testUndoAfterSearchingUndoesTheChangeAndNotTheSearch() async throws {
     try await open(search: "")
     let before = try keymapText()
-    let search = try XCTUnwrap(textField(placeholder: "Search", in: window.contentView))
+    let search = try XCTUnwrap(
+      textField(placeholder: "Search by action, place or keys", in: window.contentView))
     XCTAssertTrue(window.makeFirstResponder(search))
     (window.firstResponder as? NSTextView)?.insertText(
       "split down", replacementRange: NSRange(location: NSNotFound, length: 0))
     try await waitUntil { self.model.keybindingSearch == "split down" }
 
     editor.setPlace(.browserPane, id: Self.splitDown)
-    try await waitUntil { self.note == "Split Down: Browser." }
+    try await waitUntil { self.note == "Now works in Browser." }
     XCTAssertTrue(window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil) == true)
 
     try await waitUntil { self.note == nil }
@@ -161,10 +184,10 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   }
 
   func testARefusalStaysWhileTheKeysAreLetGo() async throws {
-    try await open(search: "go to tab")
-    try await press("keybinding.keys.workspace_tab.goto|Workspace|cmd-1")
+    try await open(search: "split down")
+    try await press("keybinding.keys.\(Self.splitDown)")
 
-    send("k", 40, [.command, .shift])
+    send("q", 12, .command)
     let refusal = try XCTUnwrap(message)
     for held in [NSEvent.ModifierFlags.command, []] {
       send("", 55, held, type: .flagsChanged)
@@ -184,7 +207,7 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     try await waitUntil { self.element("keybinding.keys.\(row)") != nil }
 
     editor.reset(row)
-    XCTAssertEqual(message?.hasPrefix("⇧⌘D is already New Tab."), true)
+    XCTAssertEqual(message?.hasPrefix("⇧⌘d is already New Tab."), true)
     editor.setPlace(.browserPane, id: row)
 
     XCTAssertEqual(editor.open?.place, .browserPane)
@@ -194,14 +217,13 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
 
   func testAnActionWithoutAKeybindingIsAdded() async throws {
     try await open(search: "new workspace")
-    model.keybindingFilter = .allActions
-    let found = editor.edits?.list.results(filter: .allActions, search: "new workspace")
-    let row = try XCTUnwrap(found?.sections.first?.rows.first)
-    XCTAssertNil(row.context)
+    let found = editor.edits?.sections(filter: .all, search: "new workspace")
+    let row = try XCTUnwrap(found?.first?.rows.first)
+    XCTAssertNil(row.entry)
 
     try await press("keybinding.keys.\(row.id)")
     send("u", 32, [.command, .option])
-    try await waitUntil { self.note == "\(row.title) is ⌥⌘U." }
+    try await waitUntil { self.note == "Now ⌥⌘u." }
     XCTAssertEqual(action("cmd-option-u", in: .workspace), row.actionID)
   }
 
@@ -281,8 +303,10 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   }
 
   func testTheLeaderKeyIsRecordedRefusedAndUndone() async throws {
+    // Fewer rows to read through for each check.
     try await open(
-      search: "", keymap: #"[{"context": "Workspace", "bindings": {"ctrl-b": "pane.split_down"}}]"#)
+      search: "", filter: .changed,
+      keymap: #"[{"context": "Workspace", "bindings": {"ctrl-b": "pane.split_down"}}]"#)
     let before = owner.current.config.keymap.leader
     let config = owner.current.paths.configURL
     let written = try String(contentsOf: config, encoding: .utf8)
@@ -292,16 +316,16 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
     send("b", 11, .control)
     try await waitUntil {
       self.editor.open?.message
-        == "⌃B is already Split Down. Change that keybinding first."
+        == "⌃b is already Split Down. Change that keybinding first."
     }
     XCTAssertEqual(owner.current.config.keymap.leader, before)
 
     send("y", 16, .control)
-    try await waitUntil { self.note == "The leader key is ⌃Y." }
+    try await waitUntil { self.note == "Now ⌃y." }
     XCTAssertEqual(owner.current.config.keymap.leader, Shortcut("ctrl-y"))
     XCTAssertTrue(owner.isChanged(.leader))
 
-    undoButton?.performClick(nil)
+    try await press("keybinding.note.undo")
     try await waitUntil { self.note == nil }
     XCTAssertEqual(owner.current.config.keymap.leader, before)
     XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), written)
@@ -314,7 +338,7 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   }
 
   func testARowOpenedOffScreenComesIntoViewAfterTheScrollBarWasDragged() async throws {
-    try await open(search: "")
+    try await open(search: "", filter: .withKeybinding)
     let scrollView = try XCTUnwrap(listScrollView(in: try XCTUnwrap(window.contentView)))
     // A scroll bar moves the clip view itself, without a scroll event.
     scrollView.contentView.scroll(to: NSPoint(x: 0, y: 1500))
@@ -340,15 +364,6 @@ final class KeybindingsEditingTests: KeybindingsEditingTestCase {
   }
 
   // MARK: - Helpers
-
-  private var undoButton: NSButton? { toolbarTitle?.arrangedSubviews[2] as? NSButton }
-
-  private func typedKeys(number: Int, _ flags: CGEventFlags) -> String {
-    let codes: [CGKeyCode] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
-    let event = CGEvent(keyboardEventSource: nil, virtualKey: codes[number - 1], keyDown: true)!
-    event.flags = flags
-    return ShortcutEventAdapter.keyEvent(from: NSEvent(cgEvent: event)!)!.shortcut.normalized
-  }
 
   private func isInView(_ identifier: String, of scrollView: NSScrollView) -> Bool {
     guard let frame = element(identifier)?.accessibilityFrame?() else { return false }

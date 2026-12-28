@@ -4,9 +4,9 @@ import Testing
 
 struct KeybindingRecorderSwiftPMTests {
   @Test(arguments: [
-    ("cmd-q", "macOS uses ⌘Q to quit ibùdó. Try another."),
-    ("cmd-h", "macOS uses ⌘H to hide ibùdó. Try another."),
-    ("cmd-m", "macOS uses ⌘M to minimize the window. Try another."),
+    ("cmd-q", "macOS uses ⌘q to quit ibùdó. Try another."),
+    ("cmd-h", "macOS uses ⌘h to hide ibùdó. Try another."),
+    ("cmd-m", "macOS uses ⌘m to minimize the window. Try another."),
     ("cmd-\u{F704}", "ibùdó can't use that key."),
     ("cmd-home", "ibùdó can't use that key."),
     ("a", "Add ⌘, ⌃ or ⌥, or start with ⌃."),
@@ -20,27 +20,11 @@ struct KeybindingRecorderSwiftPMTests {
   }
 
   @Test
-  func otherKindsDoNotOfferTheLeaderKey() {
-    var numbered = recorder(.numbered)
+  func theLeaderKeyIsNotOfferedForItself() {
     var leader = recorder(.leaderKey)
 
-    #expect(numbered.press(Shortcut("a")) == .refused("Add ⌘, ⌃ or ⌥."))
     #expect(leader.press(Shortcut("a")) == .refused("Add ⌘, ⌃ or ⌥."))
-    #expect(
-      numbered.press(Shortcut("ctrl-."), digit: nil)
-        == .refused("End with a number, such as ⌃1."))
     #expect(leader.press(Shortcut("ctrl-.")) == .finished(.shortcut(Shortcut("ctrl-."))))
-  }
-
-  @Test
-  func aNumberedRowWantsOneOfItsNumbers() {
-    var recorder = recorder(.numbered)
-
-    #expect(
-      recorder.press(Shortcut("cmd-0"), digit: 0) == .refused("End with a number, such as ⌃1."))
-    #expect(
-      recorder.press(Shortcut("cmd-shift-!"), digit: 1)
-        == .finished(.shortcut(Shortcut("cmd-shift-!"))))
   }
 
   @Test(arguments: ["cmd-e", "cmd-option-h", "ctrl-option-left"])

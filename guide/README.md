@@ -43,11 +43,11 @@ Workspace (local Mac or connected remote Mac)
 | `⌘K` | Open Command Palette |
 | `⌘P` | Quick file search |
 | `⌘T` | New workspace tab |
-| `⌘1`–`⌘9` / `⌘0` | Switch to tab 1–9 / last tab (`⌃⇥` / `⌃⇧⇥` for next / previous) |
+| `⌘1`–`⌘9` / `⌘0` | Switch to tab 1–9 / last tab (`⌃Tab` / `⌃⇧Tab` for next / previous) |
 | `⌘⇧T` | New terminal pane in the current slot |
 | `⌃1`–`⌃9` | Switch panes inside the current slot |
 | `⌘D` / `⌘⇧D` | Split pane right / split pane down |
-| `⌘⌥←/→/↑/↓` | Move focus between split panes |
+| `⌘⌥←/→/↑/↓` | Move focus between slots |
 | `⌘⌥↩` | Maximize / restore focused pane |
 | `⌘W` | Close active pane |
 | `⌘,` | Open Settings |

@@ -27,9 +27,7 @@ public struct ShortcutDisplay: Equatable, Sendable {
       self.init(strokes: [ShortcutDisplayLabel.keys(for: shortcut)])
     case .leaderSequence(let sequence):
       let leaderKeys = leader.map { ShortcutDisplayLabel.keys(for: $0.shortcut) } ?? ["<leader>"]
-      let next = sequence.keys.map {
-        ShortcutDisplayLabel.keys(for: Shortcut($0), uppercasesKey: false)
-      }
+      let next = sequence.keys.map { ShortcutDisplayLabel.keys(for: Shortcut($0)) }
       self.init(strokes: [leaderKeys] + next, isLeaderSequence: true)
     }
   }
@@ -42,7 +40,8 @@ public struct ShortcutDisplay: Equatable, Sendable {
   /// The keys in words, because VoiceOver may skip or misread symbols and punctuation.
   public var spokenText: String {
     strokes.map { stroke in
-      stroke.map { Self.spokenNames[$0] ?? $0.replacingOccurrences(of: "–", with: " to ") }
+      // A small letter can be read as a word, such as "a".
+      stroke.map { Self.spokenNames[$0] ?? ($0.count == 1 ? $0.uppercased() : $0) }
         .joined(separator: " ")
     }.joined(separator: ", then ")
   }
@@ -50,7 +49,7 @@ public struct ShortcutDisplay: Equatable, Sendable {
   private static let spokenNames = [
     "⌘": "Command", "⌃": "Control", "⌥": "Option", "⇧": "Shift",
     "←": "Left Arrow", "→": "Right Arrow", "↑": "Up Arrow", "↓": "Down Arrow",
-    "↩": "Return", "⇥": "Tab", "⌫": "Delete", "⌦": "Forward Delete", "Esc": "Escape",
+    "↩": "Return", "⌫": "Delete", "⌦": "Forward Delete", "Esc": "Escape",
     ".": "Period", ",": "Comma", "/": "Slash", "\\": "Backslash", ";": "Semicolon",
     "'": "Quote", "`": "Backtick", "-": "Minus", "=": "Equals",
     "[": "Left Bracket", "]": "Right Bracket",

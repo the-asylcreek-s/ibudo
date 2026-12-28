@@ -19,7 +19,7 @@ final class SettingsNavigationModel {
     }
   }
   /// The Keybindings page's own filter and search.
-  var keybindingFilter = KeybindingFilter.withKeybinding {
+  var keybindingFilter = KeybindingFilter.all {
     didSet { if keybindingFilter != oldValue { keybindingsEditor?.cancel() } }
   }
   var keybindingSearch = "" {

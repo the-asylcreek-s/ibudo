@@ -21,7 +21,7 @@ final class KeybindingsSendKeyEditingTests: KeybindingsEditingTestCase {
     try await waitUntil { self.element("keybinding.keys.\(Self.add)") != nil }
     send("l", 37, .command)
 
-    try await waitUntil { self.note == "⌘L sends Esc." }
+    try await waitUntil { self.note == "⌘l sends Esc." }
     XCTAssertNil(editor.open)
     XCTAssertEqual(sentKey("cmd-l"), "escape")
     XCTAssertTrue(
@@ -37,9 +37,9 @@ final class KeybindingsSendKeyEditingTests: KeybindingsEditingTestCase {
     XCTAssertEqual(accessibilityText(title), "Send Option Z, Terminals, Command L")
 
     for (characters, keyCode, flags, key, note) in [
-      ("!", UInt16(18), NSEvent.ModifierFlags.shift, "shift-1", "⌘L sends ⇧1."),
-      ("\u{F729}", 115, [], "home", "⌘L sends Home."),
-      ("\u{F72C}", 116, [], "page-up", "⌘L sends Page Up."),
+      ("!", UInt16(18), NSEvent.ModifierFlags.shift, "shift-1", "⌘l sends ⇧1."),
+      ("\u{F729}", 115, [], "home", "⌘l sends Home."),
+      ("\u{F72C}", 116, [], "page-up", "⌘l sends Page Up."),
     ] {
       try await press("keybinding.sent.\(Self.row)")
       send(characters, keyCode, flags)
@@ -57,7 +57,7 @@ final class KeybindingsSendKeyEditingTests: KeybindingsEditingTestCase {
     try await press("keybinding.keys.\(Self.row)")
     XCTAssertEqual(editor.open?.editsSentKey, false)
     send("u", 32, .command)
-    try await waitUntil { self.note == "⌘U sends Page Up." }
+    try await waitUntil { self.note == "⌘u sends Page Up." }
     XCTAssertEqual(sentKey("cmd-u"), "page-up")
     XCTAssertNil(action("cmd-l", in: .terminalPane))
   }
@@ -95,7 +95,7 @@ final class KeybindingsSendKeyEditingTests: KeybindingsEditingTestCase {
     try await waitUntil { self.element("keybinding.strip.replace") != nil }
     XCTAssertEqual(try keymapText(), before, "Nothing is saved while it asks")
     try await press("keybinding.strip.replace")
-    try await waitUntil { self.note == "⌘T sends ⇥." }
+    try await waitUntil { self.note == "⌘t sends Tab." }
     XCTAssertEqual(sentKey("cmd-t"), "tab")
     XCTAssertNil(action("cmd-t", in: .workspace))
 

@@ -9,7 +9,7 @@ Press **`⌘K`** anywhere in ibùdó to open the fuzzy Command Palette.
 - **Quick pick:** hold `⌘` while the palette is open to show row numbers (`⌘1`–`⌘9`). Adjust the delay in **Settings → Keybindings → Palette number hint delay** (`0` shows them immediately).
 - **Scopes:** type the start of a scope name (two or more letters) to surface it as the first row, press `Tab` or `Return` to enter it, and press `Backspace` on an empty query (or `Esc`) to step back out. When you open a scope directly with a keybinding (like `⌘P` or `<leader> f ...`), `Esc` closes the palette instead.
 - **Row actions:** some scopes offer secondary actions with `⌘K` on the selected row — for example, in **SSH** (`Return` connects; `⌘K` edits or deletes) and **Workspaces** (`Return` switches; `⌘K` renames or deletes).
-- Scopes without data in the current context (like **Branches** outside a Git repo) still open via their keybinding and explain why they are empty. **Pull requests**, **Stash**, and **Git history** load on demand when you enter them.
+- Scopes without data in the current context (like **Branches** outside a Git repo) still open via their keybinding and explain why they are empty. **Pull Requests**, **Stash**, and **Git History** load on demand when you enter them.
 
 ### Palette scopes
 
@@ -20,9 +20,9 @@ Every scope can be opened directly from the default **Find** leader group (`⌃,
 | Files | `⌘P` or `<leader> f f` | `palette.scope.files` |
 | Commands | `<leader> f c` | `palette.scope.commands` |
 | Branches | `<leader> f b` | `palette.scope.branches` |
-| Pull requests | `<leader> f r` | `palette.scope.pull_requests` |
+| Pull Requests | `<leader> f r` | `palette.scope.pull_requests` |
 | Stash | `<leader> f s` | `palette.scope.stash` |
-| Git history | `<leader> f l` | `palette.scope.history` |
+| Git History | `<leader> f l` | `palette.scope.history` |
 | Remotes | `<leader> f o` | `palette.scope.remotes` |
 | Snippets | `<leader> f n` | `palette.scope.snippets` |
 | SSH profiles | `<leader> f h` | `palette.scope.ssh` |
@@ -50,7 +50,7 @@ Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.
 | `⌘P` | Quick file search (`Files` scope) |
 | `⌘T` | New workspace tab |
 | `⌘1`–`⌘9` / `⌘0` | Go to workspace tab 1–9 / last tab |
-| `⌃⇥` / `⌃⇧⇥` | Next / previous workspace tab |
+| `⌃Tab` / `⌃⇧Tab` | Next / previous tab |
 | `⌘,` | Open Settings |
 
 ### Panes & splits
@@ -61,9 +61,9 @@ Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.
 | `⌃1`–`⌃9` | Focus pane 1–9 in the current slot |
 | `⌘D` | Split right |
 | `⌘⇧D` | Split down |
-| `⌘⌥←` / `→` / `↑` / `↓` | Focus adjacent split |
-| `⌃⌥←` / `→` / `↑` / `↓` | Move active pane to adjacent split |
-| `⌘⌥↩` | Toggle maximize pane |
+| `⌘⌥←` / `→` / `↑` / `↓` | Focus adjacent slot |
+| `⌃⌥←` / `→` / `↑` / `↓` | Move active pane to adjacent slot |
+| `⌘⌥↩` | Maximize or restore pane |
 | `⌘W` | Close active pane |
 
 ### Context-specific
@@ -87,16 +87,17 @@ There are two ways, and both change the same file. Changes apply at once, with n
 
 ### In Settings
 
-Open **Settings → Keybindings**. The page lists each keybinding with the place it works in. **All actions** also shows the actions without one.
+Open **Settings → Keybindings**. The page lists every action with its keys and the place they work in. Actions without keys show **Add keys**.
 
+- **Find an action:** search by action, place or keys, such as `split`, `browser` or `cmd shift d`. The filter icon in the search bar narrows the list to actions **With a keybinding** or those **Changed by you**.
 - **Change the keys:** click them, then press the new ones. For a leader keybinding, press the leader key first, then one or two more keys (`↩` finishes after one). `Esc` cancels.
-- **Change where they work:** click the place. **Everywhere** covers the whole window, **Panes** covers every kind of pane, and **Terminals** includes SSH terminals.
-- **Add a keybinding:** click **Add** on an action without one. For a second one, click the keys, then **Add Another**.
+- **Change where they work:** click the place. The menu offers only places where the action can work. **Everywhere** covers the whole window, **Panes** covers every kind of pane, and **Terminals** includes SSH terminals.
+- **Add a keybinding:** click **Add keys**. For a second one, click the keys, then **Add Another**.
 - **Remove a keybinding:** click the keys, then **Remove**.
-- **Go back to the default:** click ↶ at the end of the row. It shows only on actions you changed.
-- **Undo:** click **Undo** beside the page title, or press `⌘Z`. It covers the last change, until you leave the page.
+- **Go back to the default:** click ↶ beside the action's name. It shows only on actions you changed.
+- **Undo:** a note on the changed row says what changed and offers **Undo** for a few seconds. `⌘Z` still undoes the last change after that, until you leave the page.
 
-If another action already uses the keys, ibùdó names it and asks before replacing it. The exception is a place inside another one, such as **Browser** inside **Panes** or **SSH terminals** inside **Terminals**: both stay, the narrower one wins there, and the note at the top says so. The leader key and its hint delay are at the end of the page.
+If another action already uses the keys, ibùdó names it and asks before replacing it. The exception is a place inside another one, such as **Browser** inside **Panes** or **SSH terminals** inside **Terminals**: both stay, the narrower one wins there, and the note on the row says so. The leader key and its hint delay are at the end of the page.
 
 ### In the file (`keymap.jsonc`)
 

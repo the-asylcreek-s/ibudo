@@ -195,7 +195,7 @@ struct GitBranchRootSearchSourceSwiftPMTests {
     #expect(summary["origin/main"] == "On main | Remote branch · current upstream")
     #expect(summary["occupied"] == "Open Terminal | Checked out in occupied")
     #expect(summary["origin/linked"] == "Open Terminal | Checked out in linked")
-    #expect(summary["origin/conflict"] == "Name Taken: Use ⌘K | Remote branch · local name taken")
+    #expect(summary["origin/conflict"] == "Name Taken: Use ⌘k | Remote branch · local name taken")
     #expect(summary["topic"] == "Switch Branch | Local branch")
     for title in ["main", "origin/main", "origin/conflict"] {
       let action = try #require(rows.first { $0.title == title }).primaryAction

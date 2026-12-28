@@ -41,7 +41,7 @@ public struct ActionRootSearchSource: Sendable {
     self.paletteOptionsByID = paletteOptionsByID
   }
 
-  /// A forwarded workspace reads ⌘K options from its own registry, whose handlers talk to the owner's repository;
+  /// A forwarded workspace reads ⌘k options from its own registry, whose handlers talk to the owner's repository;
   /// this registry's handlers would look for the repository on this Mac.
   public func usingPaletteOptions(from registry: ActionRegistry) -> Self {
     Self(copying: self, paletteOptionsByID: Self.paletteOptions(registry.allDescriptors()))
@@ -81,11 +81,11 @@ public struct ActionRootSearchSource: Sendable {
       let variants = options.variants.compactMap { variantAction($0, context: captured) }
       let primaryAction: RootSearchAction
       if let reason = options.primaryDisabledReason {
-        // The plain action needs a choice, so the row stays and the choices sit on ⌘K.
+        // The plain action needs a choice, so the row stays and the choices sit on ⌘k.
         guard !variants.isEmpty else { return nil }
         primaryAction = RootSearchAction(
-          title: "\(reason): ⌘K", actionID: nil, enabled: false,
-          unavailableReason: "\(reason) from the actions list (⌘K).")
+          title: "\(reason): ⌘k", actionID: nil, enabled: false,
+          unavailableReason: "\(reason) from the actions list (⌘k).")
       } else {
         let rowAvailability =
           availability?(request, captured) ?? descriptor.availability(request, captured)
@@ -113,7 +113,7 @@ public struct ActionRootSearchSource: Sendable {
     }
   }
 
-  /// A variant shows on ⌘K only while it can run, so the list holds no dead entries.
+  /// A variant shows on ⌘k only while it can run, so the list holds no dead entries.
   private func variantAction(
     _ variant: ActionPaletteVariant, context: ActionContextSnapshot
   ) -> RootSearchAction? {

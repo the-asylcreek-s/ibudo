@@ -1,10 +1,4 @@
-import Foundation
 import IbudoCore
-
-public enum KeybindingFilter: Sendable {
-  case withKeybinding
-  case allActions
-}
 
 /// The page's sections, in the order they show.
 public enum KeybindingTopic: String, CaseIterable, Sendable {
@@ -64,6 +58,30 @@ extension KeymapContext {
     case .commandPalette: "Command palette"
     }
   }
+
+  /// Where an action finds what it acts on.
+  static func places(for actionID: ActionID) -> [KeymapContext] {
+    let everyPane: [KeymapContext] = [
+      .workspace, .pane, .terminalPane, .sshPane, .browserPane, .filePreviewPane, .diffPane,
+    ]
+    // These two open a pane, so they need none.
+    if ["browser.open_url", "file_preview.choose_local_file"].contains(actionID) {
+      return everyPane
+    }
+    if actionID.rawValue.hasPrefix("git.diff_pane.") { return [.diffPane] }
+    return switch actionID.rawValue.prefix(while: { $0 != "." }) {
+    case "input": [.terminalPane, .sshPane]
+    case "browser": [.browserPane]
+    case "file_preview": [.filePreviewPane]
+    case "file_tree": [.fileTreePanel]
+    case "ssh_profile": [.sshPane]
+    case "ssh" where actionID == "ssh.retry_remote_helper": [.sshPane]
+    case "composer": everyPane + [.composer]
+    case "git", "github": everyPane + [.gitPanel]
+    case "snippet", "snippets": everyPane + [.snippetsPanel]
+    default: everyPane
+    }
+  }
 }
 
 /// Why a keybinding in the file does nothing.
@@ -97,31 +115,36 @@ public struct KeybindingRow: Identifiable, Equatable, Sendable {
   public let actionID: ActionID
   public let title: String
   public let topic: KeybindingTopic
-  /// Nil for an action with no keybinding.
-  public let context: KeymapContext?
-  /// The entries as they stand in the keymap: one, a run of numbers, or none.
-  public let entries: [KeymapBindingEntry]
-  /// What a new keybinding on this row runs. The numbers of a 1–9 row are not in it.
+  /// The keybinding as it stands in the keymap. Nil for an action without one.
+  public let entry: KeymapBindingEntry?
+  /// What a new keybinding on this row runs.
   let value: KeymapBindingValue
-  public let isNumbered: Bool
+  /// More words to find the action by.
+  let keywords: [String]
   public let problem: KeybindingProblem?
-  /// Set when only some of a numbered row is broken.
-  public let problemShortcut: Shortcut?
 
-  public var problemText: String? {
-    guard let problem else { return nil }
-    guard let problemShortcut else { return "Not working: \(problem.message)" }
-    let keys = ShortcutDisplayLabel.keys(for: problemShortcut).joined()
-    return "\(keys) not working: \(problem.message)"
+  public var context: KeymapContext? { entry?.context }
+
+  /// The places to offer, with the one the keybinding has when a file puts it somewhere else.
+  public func places(with current: KeymapContext) -> [KeymapContext] {
+    let places = KeymapContext.places(for: actionID)
+    return places.contains { $0.placeName == current.placeName } ? places : places + [current]
   }
 
+  /// Where a new keybinding starts out.
+  public var defaultPlace: KeymapContext {
+    let places = KeymapContext.places(for: actionID)
+    return switch topic {
+    case .panes: .pane
+    case .composer: .composer
+    default: places[0]
+    }
+  }
+
+  public var problemText: String? { problem.map { "Not working: \($0.message)" } }
+
   public func display(leader: ConfiguredLeaderShortcut?) -> ShortcutDisplay? {
-    guard let first = entries.first, let last = entries.last else { return nil }
-    let display = ShortcutDisplay(trigger: first.trigger, leader: leader)
-    guard isNumbered, let low = first.value.payload["index"]?.integer,
-      let high = last.value.payload["index"]?.integer
-    else { return display }
-    return ShortcutDisplay(strokes: [display.strokes[0].dropLast() + ["\(low)–\(high)"]])
+    entry.map { ShortcutDisplay(trigger: $0.trigger, leader: leader) }
   }
 
   /// The key an `input.send_key` row sends, unless its line has none that can be read.
@@ -143,155 +166,76 @@ public struct KeybindingRow: Identifiable, Equatable, Sendable {
   }
 }
 
-public struct KeybindingSection: Identifiable, Equatable, Sendable {
-  public let topic: KeybindingTopic
-  public let rows: [KeybindingRow]
-  public var id: KeybindingTopic { topic }
-}
-
-public struct KeybindingResults: Equatable, Sendable {
-  public let sections: [KeybindingSection]
-  /// Actions the search matches that only All actions shows.
-  public let moreWithoutKeybinding: Int
-}
-
 /// The Keybindings page's rows, made from the running keymap.
 public struct KeybindingList: Sendable {
   /// Every row, whatever the page's filter and search show.
   let rows: [KeybindingRow]
 
-  /// What ⇧ with 1 to 9 types on a US keyboard.
-  public static let usShiftedDigits = ["!", "@", "#", "$", "%", "^", "&", "*", "("]
-
-  /// `shiftedDigits` is what ⇧ with 1 to 9 types on the keyboard in use.
   public init(
     keymap: IbudoKeymap, registry: ActionRegistry,
-    diagnostics: [ShortcutResolutionDiagnostic] = [], conflicts: [ShortcutConflictDiagnostic] = [],
-    shiftedDigits: [String] = usShiftedDigits
+    diagnostics: [ShortcutResolutionDiagnostic] = [], conflicts: [ShortcutConflictDiagnostic] = []
   ) {
     let live = Self.liveEntries(in: keymap, registry: registry)
     let problems = Self.problems(
       in: live, registry: registry, diagnostics: diagnostics, conflicts: conflicts)
-    var built: [(position: Int, row: KeybindingRow)] = []
 
-    func topic(_ actionID: ActionID) -> KeybindingTopic {
-      registry.contains(id: actionID) ? KeybindingTopic(actionID) : .ibudo
+    func row(
+      _ actionID: ActionID, id: String, title: String, entry: KeymapBindingEntry? = nil,
+      value: KeymapBindingValue, problem: KeybindingProblem? = nil
+    ) -> KeybindingRow {
+      KeybindingRow(
+        id: "\(actionID.rawValue)\(id)", actionID: actionID, title: title,
+        topic: registry.contains(id: actionID) ? KeybindingTopic(actionID) : .ibudo,
+        entry: entry, value: value,
+        keywords: registry.descriptor(for: actionID)?.keywords ?? [], problem: problem)
     }
 
-    func add(_ members: [LiveEntry], title: String, isNumbered: Bool) {
-      let first = members[0]
-      let broken = members.compactMap { member in
-        problems[member.slot].map { (entry: member.entry, problem: $0) }
+    let bound = live.map { entry in
+      row(
+        entry.actionID, id: "|\(entry.slot.name)", title: Self.title(of: entry, registry: registry),
+        entry: entry.entry, value: entry.entry.value, problem: problems[entry.slot])
+    }
+    let boundIDs = Set(live.map(\.actionID))
+    let unbound = registry.allDescriptors().filter {
+      ShortcutKeymapEligibility.runsWithoutDetails($0) && !boundIDs.contains($0.id)
+    }.map { row($0.id, id: "", title: $0.title, value: .action($0.id, payload: [:])) }
+    let unboundNumbers = Self.numbers.filter { registry.contains(id: $0.key) }
+      .flatMap { actionID, numbers in
+        numbers.filter { number in
+          !live.contains {
+            $0.actionID == actionID && Self.number(actionID, $0.entry.value.payload) == number
+          }
+        }.map { number in
+          row(
+            actionID, id: "|\(number)", title: Self.title(actionID, number: number),
+            value: .action(actionID, payload: ["index": .number(Double(number))]))
+        }
       }
-      let partly = broken.count < members.count
-      built.append(
-        (
-          members.map(\.position).min() ?? first.position,
-          KeybindingRow(
-            id: "\(first.actionID.rawValue)|\(first.slot.name)", actionID: first.actionID,
-            title: title, topic: topic(first.actionID), context: first.slot.context,
-            entries: members.map(\.entry), value: first.entry.value,
-            isNumbered: isNumbered, problem: broken.first?.problem,
-            problemShortcut: partly ? broken.first?.entry.regularBinding?.shortcut : nil)
-        ))
-    }
 
-    var numbers: [NumberGroup: [(number: Int, entry: LiveEntry)]] = [:]
-    for entry in live {
-      guard let (number, group) = Self.number(of: entry, shiftedDigits: shiftedDigits) else {
-        continue
-      }
-      numbers[group, default: []].append((number, entry))
+    // An action's keybindings keep the order of the file, or of their numbers.
+    func order(_ row: KeybindingRow) -> Int {
+      Self.number(row.actionID, row.value.payload).map { $0 == 0 ? .max : $0 } ?? 0
     }
-    var grouped: Set<Slot> = []
-    for (group, members) in numbers {
-      for run in Self.runs(members) where run.count >= 4 {
-        let range = "\(run[0].number)–\(run[run.count - 1].number)"
-        add(
-          run.map(\.entry), title: "\(Self.numberedTitles[group.actionID] ?? "") \(range)",
-          isNumbered: true)
-        grouped.formUnion(run.map(\.entry.slot))
-      }
-    }
-    for entry in live where !grouped.contains(entry.slot) {
-      add([entry], title: Self.title(of: entry, registry: registry), isNumbered: false)
-    }
-
-    func addUnbound(
-      _ actionID: ActionID, id: String, title: String, isNumbered: Bool,
-      payload: [String: ActionPayload] = [:]
-    ) {
-      built.append(
-        (
-          Int.max,
-          KeybindingRow(
-            id: id, actionID: actionID, title: title, topic: topic(actionID), context: nil,
-            entries: [], value: .action(actionID, payload: payload),
-            isNumbered: isNumbered, problem: nil, problemShortcut: nil)
-        ))
-    }
-
-    let bound = Set(live.map(\.actionID))
-    for descriptor in registry.allDescriptors()
-    where ShortcutKeymapEligibility.runsWithoutDetails(descriptor) && !bound.contains(descriptor.id)
-    {
-      addUnbound(
-        descriptor.id, id: descriptor.id.rawValue, title: descriptor.title, isNumbered: false)
-    }
-    for (actionID, title) in Self.numberedTitles
-    where registry.contains(id: actionID)
-      && !built.contains(where: { $0.row.actionID == actionID && $0.row.isNumbered })
-    {
-      addUnbound(
-        actionID, id: "\(actionID.rawValue)|1–9", title: "\(title) 1–9", isNumbered: true)
-    }
-
-    let goto: ActionID = "workspace_tab.goto"
-    if registry.contains(id: goto) && !live.contains(where: Self.isLastTab) {
-      addUnbound(
-        goto, id: "\(goto.rawValue)|last", title: Self.lastTabTitle, isNumbered: false,
-        payload: ["index": .number(0)])
-    }
-
-    rows = built.sorted {
-      ($0.row.actionID.rawValue, $0.position) < ($1.row.actionID.rawValue, $1.position)
-    }.map(\.row)
+    rows = (bound + unbound + unboundNumbers).enumerated().sorted {
+      ($0.element.actionID.rawValue, order($0.element), $0.offset)
+        < ($1.element.actionID.rawValue, order($1.element), $1.offset)
+    }.map(\.element)
   }
 
-  public func results(filter: KeybindingFilter, search: String) -> KeybindingResults {
-    let query = search.trimmingCharacters(in: .whitespaces)
-    let matching = rows.filter {
-      query.isEmpty
-        || "\($0.title) \($0.topic.rawValue) \($0.context?.placeName ?? "")"
-          .localizedCaseInsensitiveContains(query)
-    }
-    let shown = filter == .allActions ? matching : matching.filter { $0.context != nil }
-    var byTopic = Dictionary(grouping: shown, by: \.topic)
-    // A key to send is added from its section, so the section shows with no rows too.
-    if query.isEmpty || KeybindingTopic.sendKeys.rawValue.localizedCaseInsensitiveContains(query) {
-      byTopic[.sendKeys] = byTopic[.sendKeys] ?? []
-    }
-    return KeybindingResults(
-      sections: KeybindingTopic.allCases.compactMap { topic in
-        byTopic[topic].map { KeybindingSection(topic: topic, rows: $0) }
-      },
-      moreWithoutKeybinding: query.isEmpty ? 0 : matching.count - shown.count)
-  }
-
-  static let numberedTitles: [ActionID: String] = [
-    "workspace_tab.goto": "Go to Tab",
-    "pane.focus_in_slot": "Focus Pane in Split",
+  /// The numbers an action takes. Each has a row of its own, and 0 is the last tab.
+  private static let numbers: [ActionID: [Int]] = [
+    "workspace_tab.goto": Array(0...9),
+    "pane.focus_in_slot": Array(1...9),
   ]
 
-  static let lastTabTitle = "Go to Last Tab"
-
-  private static func isLastTab(_ entry: LiveEntry) -> Bool {
-    isLastTab(entry.actionID, entry.entry.value.payload)
+  static func number(_ actionID: ActionID, _ payload: [String: ActionPayload]) -> Int? {
+    guard numbers[actionID] != nil, case .number(let number) = payload["index"] else { return nil }
+    return Int(exactly: number)
   }
 
-  /// Go to Last Tab and Go to Tab 1–9 are one action, told apart by the number.
-  static func isLastTab(_ actionID: ActionID, _ payload: [String: ActionPayload]) -> Bool {
-    actionID == "workspace_tab.goto" && payload["index"] == .number(0)
+  private static func title(_ actionID: ActionID, number: Int) -> String {
+    if actionID == "pane.focus_in_slot" { return "Go to Pane \(number) in Current Slot" }
+    return number == 0 ? "Go to Last Tab" : "Go to Tab \(number)"
   }
 
   /// What the running map keeps: the last entry for each place and trigger, unless it is `null`.
@@ -311,51 +255,13 @@ public struct KeybindingList: Sendable {
 
   static func title(of entry: LiveEntry, registry: ActionRegistry) -> String {
     let payload = entry.entry.value.payload
-    if isLastTab(entry) { return lastTabTitle }
-    if let title = numberedTitles[entry.actionID], let index = payload["index"]?.integer {
-      return "\(title) \(index)"
+    if let number = number(entry.actionID, payload) {
+      return title(entry.actionID, number: number)
     }
     if let key = keySent(by: entry.actionID, payload) {
       return "Send \(ShortcutDisplay(sending: key).keysText)"
     }
     return registry.descriptor(for: entry.actionID)?.title ?? entry.actionID.rawValue
-  }
-
-  /// The number an entry can share a row under: its key is that digit, or with ⇧ the symbol
-  /// the keyboard types for it.
-  private static func number(of entry: LiveEntry, shiftedDigits: [String]) -> (Int, NumberGroup)? {
-    let payload = entry.entry.value.payload
-    guard numberedTitles[entry.actionID] != nil, payload.count == 1,
-      let number = payload["index"]?.integer, (1...9).contains(number),
-      let shortcut = entry.entry.regularBinding?.shortcut,
-      let components = Shortcut.components(from: shortcut.normalized),
-      components.key == String(number)
-        || (components.modifiers.contains(ShortcutModifierName.shift)
-          && components.key == shiftedDigits[number - 1])
-    else { return nil }
-    return (
-      number,
-      NumberGroup(
-        actionID: entry.actionID, place: entry.slot.context.placeName,
-        modifiers: components.modifiers)
-    )
-  }
-
-  /// Consecutive numbers. A second entry for a number is left out, so it gets a row of its own.
-  private static func runs(_ members: [(number: Int, entry: LiveEntry)])
-    -> [[(number: Int, entry: LiveEntry)]]
-  {
-    var runs: [[(number: Int, entry: LiveEntry)]] = []
-    for member in members.sorted(by: {
-      ($0.number, $0.entry.position) < ($1.number, $1.entry.position)
-    }) {
-      switch runs.last?.last?.number {
-      case member.number: continue
-      case member.number - 1: runs[runs.count - 1].append(member)
-      default: runs.append([member])
-      }
-    }
-    return runs
   }
 
   /// The first reason found for an entry wins.
@@ -442,18 +348,6 @@ struct LiveEntry {
   let slot: Slot
   let entry: KeymapBindingEntry
   let actionID: ActionID
-}
-
-private struct NumberGroup: Hashable {
-  let actionID: ActionID
-  let place: String
-  let modifiers: [String]
-}
-
-extension ActionPayload {
-  fileprivate var integer: Int? {
-    if case .number(let number) = self { Int(exactly: number) } else { nil }
-  }
 }
 
 /// The key an `input.send_key` entry sends.

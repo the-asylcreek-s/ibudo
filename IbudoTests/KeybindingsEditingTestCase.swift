@@ -15,7 +15,7 @@ class KeybindingsEditingTestCase: SettingsViewTestCase {
   var model: SettingsNavigationModel { controller.model }
   var editor: KeybindingsEditor { model.keybindingsEditor! }
 
-  func open(search: String, keymap: String = "[]") async throws {
+  func open(search: String, filter: KeybindingFilter = .all, keymap: String = "[]") async throws {
     let restoreAccessibility = enableAccessibility()
     addTeardownBlock { @MainActor [weak self] in
       self?.controller.window?.close()
@@ -33,6 +33,7 @@ class KeybindingsEditingTestCase: SettingsViewTestCase {
     controller = SettingsWindowController(configuration: owner, routing: routing)
     model.select("Keybindings")
     model.keybindingSearch = search
+    model.keybindingFilter = filter
     window.makeKeyAndOrderFront(nil)
     window.layoutIfNeeded()
     try await waitUntil { self.model.keybindingsEditor != nil }
@@ -56,7 +57,8 @@ class KeybindingsEditingTestCase: SettingsViewTestCase {
   }
 
   func press(_ identifier: String, line: UInt = #line) async throws {
-    try await waitUntil(line: line) { self.element(identifier) != nil }
+    // The page ignores clicks until a save is done, a moment after its rows show the change.
+    try await waitUntil(line: line) { !self.editor.isSaving && self.element(identifier) != nil }
     _ = element(identifier)?.accessibilityPerformPress?()
   }
 
@@ -70,13 +72,9 @@ class KeybindingsEditingTestCase: SettingsViewTestCase {
     return editor.open?.message
   }
 
-  var toolbarTitle: NSStackView? {
-    window.toolbar?.items.compactMap { $0.view as? NSStackView }.first
-  }
-
+  /// What the changed row says.
   var note: String? {
-    let field = toolbarTitle?.arrangedSubviews[1] as? NSTextField
-    return field?.isHidden == false ? field?.stringValue : nil
+    (element("keybinding.note") as? NSObject).flatMap(accessibilityText)
   }
 
   // MARK: - Keymap
