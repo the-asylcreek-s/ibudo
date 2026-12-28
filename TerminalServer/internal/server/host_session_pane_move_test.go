@@ -128,22 +128,23 @@ func TestSessionMoveToTabFollowsNewPanePosition(t *testing.T) {
 
 func TestSessionMoveToTabRefusals(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, arguments, code string }{
-		{"no pane id", `{"targetPaneID":"c","placement":"sameSlot"}`, "invalid_request"},
-		{"no target id", `{"paneID":"a","placement":"sameSlot"}`, "invalid_request"},
-		{"unknown placement", moveToTabArguments("a", "c", "splitLeft"), "invalid_request"},
-		{"same tab", moveToTabArguments("a", "pv", "splitRight"), "invalid_request"},
-		{"another workspace", moveToTabArguments("a", "only", "sameSlot"), "invalid_request"},
-		{"unknown pane", moveToTabArguments("nope", "c", "sameSlot"), "pane_not_found"},
-		{"unknown target", moveToTabArguments("a", "nope", "sameSlot"), "pane_not_found"},
+	for _, tc := range []struct{ name, setup, arguments, code string }{
+		{"no pane id", "", `{"targetPaneID":"c","placement":"sameSlot"}`, "invalid_request"},
+		{"no target id", "", `{"paneID":"a","placement":"sameSlot"}`, "invalid_request"},
+		{"unknown placement", "", moveToTabArguments("a", "c", "splitLeft"), "invalid_request"},
+		{"same tab", "", moveToTabArguments("a", "pv", "splitRight"), "invalid_request"},
+		{"another workspace", "", moveToTabArguments("a", "only", "sameSlot"), "invalid_request"},
+		{"unknown pane", "", moveToTabArguments("nope", "c", "sameSlot"), "pane_not_found"},
+		{"unknown target", "", moveToTabArguments("a", "nope", "sameSlot"), "pane_not_found"},
+		{"a diff pane", "UPDATE session_pane_tabs SET kind = 'diff' WHERE id = 'pv'", moveToTabArguments("pv", "c", "sameSlot"), "invalid_request"},
 		// Refused after the pane's row was written, so this one needs the rollback.
-		{"source tab without a layout", moveToTabArguments("a", "c", "sameSlot"), "invalid_layout"},
+		{"source tab without a layout", "DELETE FROM session_layout_snapshots WHERE workspace_tab_id = 't2'", moveToTabArguments("a", "c", "sameSlot"), "invalid_layout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := exitServer(t, "", exitSnapshot())
-			if tc.code == "invalid_layout" {
-				sessionSQL(t, s.host, "DELETE FROM session_layout_snapshots WHERE workspace_tab_id = ?", "t2")
+			if tc.setup != "" {
+				sessionSQL(t, s.host, tc.setup)
 			}
 			counter, rows := s.host.sessionCounter, sessionRead(t, s.host).Snapshot
 			if _, code := runCommand(s.host, "c1", "pane.move_to_tab", tc.arguments); code != tc.code {

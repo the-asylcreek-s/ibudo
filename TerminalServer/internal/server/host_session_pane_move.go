@@ -31,7 +31,8 @@ func paneMoveToTab(ctx context.Context, h *hostServices, tx *sql.Tx, arguments j
 	if err != nil {
 		return nil, err
 	}
-	if pane.WorkspaceTabID == target.WorkspaceTabID {
+	// A diff pane's context names its tab, for its comments and for reuse by diff.open.
+	if pane.Kind == "diff" || pane.WorkspaceTabID == target.WorkspaceTabID {
 		return nil, sessionRefusal("invalid_request")
 	}
 	sourceTab, err := readSessionTab(ctx, tx, pane.WorkspaceTabID)

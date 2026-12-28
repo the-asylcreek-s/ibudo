@@ -1222,14 +1222,15 @@ Moves `paneID` into the tab that holds `targetPaneID`. `placement` is as for
 below that slot. Both panes must be in the same workspace and in different tabs.
 
 The pane keeps its id, terminal, SSH connection and status. Its row and payload
-take the new `workspaceTabID`. A tab the move empties is deleted with its layout
-and later tabs are renumbered; otherwise its layout closes over the pane. It is
-all one batch. The reply is `{commandId,sequence}` with no `created`. Selection
-and focus are never written.
+take the new `workspaceTabID`; a running shell keeps its `IBUDO_WORKSPACE_TAB_ID`.
+A tab the move empties is deleted with its layout and composer comments, and
+later tabs are renumbered; otherwise its layout closes over the pane. It is all
+one batch. The reply is `{commandId,sequence}` with no `created`. Selection and
+focus are never written.
 
 Codes: `invalid_request` (a missing id, an unknown `placement`, the same tab,
-another workspace), `pane_not_found`, `tab_not_found`, `invalid_layout`. Each
-refusal writes nothing.
+another workspace, a `diff` pane), `pane_not_found`, `tab_not_found`,
+`invalid_layout`. Each refusal writes nothing.
 
 ##### `tab.create`, `workspace.create` and `workspace.delete`
 
