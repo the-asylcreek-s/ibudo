@@ -321,7 +321,10 @@ extension GitHubProductionWorkflowCoordinator {
       BellNotice(
         id: "git-merge-cleanup-\(invocation.operationID)",
         title: GitHubModalCoordinator.mergeCleanupIssuesTitle, detail: shortDetails ?? details,
-        place: (repositoryID.root as NSString).lastPathComponent),
+        place: (repositoryID.root as NSString).lastPathComponent,
+        paneID: invocation.authority.workspaceTabID.flatMap {
+          focusedRepoStore.model(for: $0)?.state.resolvedContext?.sourcePaneContentID
+        }),
       .failed)
   }
 

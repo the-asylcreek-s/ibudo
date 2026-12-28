@@ -69,6 +69,42 @@ final class GitHubPullRequestModalConfirmationHostedAppTests: XCTestCase {
     HostedAppKitFixtureLifetimePool.retain(coordinator)
   }
 
+  func testAResultTheSheetCannotShowIsReported() async throws {
+    var isValid = true
+    var couldShow: [Bool] = []
+    let coordinator = GitHubModalCoordinator(
+      dispatch: { _, _, _ in
+        couldShow.append(GitBellRun.sheetShowsFailure())
+        isValid = false
+        couldShow.append(GitBellRun.sheetShowsFailure())
+        return .unavailable(
+          ActionUnavailable(
+            reason: "The local branch was kept.",
+            diagnosticCode: "github_merge_cleanup_incomplete"))
+      }, isValid: { _, _ in isValid })
+    let task = Task {
+      await coordinator.presentConfirmation(
+        GitHubConfirmationModalRequest(
+          actionID: "github.checkout_pull_request", targetID: "checkout-target",
+          context: githubModalContext(),
+          prompt: ActionConfirmationPrompt(
+            id: "checkout", title: "Check Out Pull Request", message: "Check out #7.",
+            destructive: true)))
+    }
+    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    var reported: [String] = []
+    let presenter = GestureFailurePresenter { title, message in reported += [title, message] }
+    GestureFailurePresenter.$override.withValue(presenter) { coordinator.submitForTesting() }
+
+    let outcome = await task.value
+    XCTAssertEqual(outcome, .invalidated)
+    XCTAssertEqual(couldShow, [true, false])
+    try await waitForGitHubModal { !reported.isEmpty }
+    XCTAssertEqual(
+      reported, ["Merge completed with cleanup issues", "The local branch was kept."])
+    HostedAppKitFixtureLifetimePool.retain(coordinator)
+  }
+
   func testFocusOriginRejectsTabReassignmentAndWindowReplacement() {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),

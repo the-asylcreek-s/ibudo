@@ -6,10 +6,11 @@ extension ImagePasteNotificationService: GitRemoteSyncNotifying {
   nonisolated static let gitRemoteSyncCategory = "git-remote-sync"
 
   public func began(
-    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID,
-    paneID: PaneContentID
+    _ title: String, action: GitRemoteSyncAction, repositoryID: GitRepositoryID,
+    operationID: GitOperationID, paneID: PaneContentID
   ) {
-    var notice = Self.gitNotice(title, repositoryID: repositoryID, operationID: operationID)
+    var notice = Self.gitNotice(
+      title, action: action, repositoryID: repositoryID, operationID: operationID)
     notice.paneID = paneID
     begin(notice)
   }
@@ -18,7 +19,8 @@ extension ImagePasteNotificationService: GitRemoteSyncNotifying {
 
   /// Silent: the user started the operation and is watching for the result.
   public func notify(
-    _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
+    _ notice: GitRemoteSyncNotice, action: GitRemoteSyncAction, repositoryID: GitRepositoryID,
+    operationID: GitOperationID
   ) async {
     let redaction = SensitiveDataRedaction()
     let content = UNMutableNotificationContent()
@@ -27,10 +29,9 @@ extension ImagePasteNotificationService: GitRemoteSyncNotifying {
     content.title = redaction.sanitizeNotificationText(notice.title)
     content.subtitle = redaction.sanitizeNotificationText(notice.subtitle)
     content.body = redaction.sanitizeNotificationText(notice.body)
-    let detail = notice.body.isEmpty && notice.isFailure ? notice.subtitle : notice.body
     var finished = Self.gitNotice(
-      notice.title, repositoryID: repositoryID, operationID: operationID)
-    finished.detail = detail.isEmpty ? nil : detail
+      notice.title, action: action, repositoryID: repositoryID, operationID: operationID)
+    finished.detail = notice.detail.isEmpty ? nil : notice.detail
     await deliver(finished, notice.isFailure ? .failed : .done, content: content)
   }
 
@@ -39,10 +40,13 @@ extension ImagePasteNotificationService: GitRemoteSyncNotifying {
   }
 
   private static func gitNotice(
-    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID
+    _ title: String, action: GitRemoteSyncAction, repositoryID: GitRepositoryID,
+    operationID: GitOperationID
   ) -> BellNotice {
-    BellNotice(
-      id: gitNoticeID(operationID), subject: repositoryID, title: title,
+    // Per action, so a fetch never clears the unseen failure of a push.
+    let subject: [AnyHashable] = [repositoryID, GitRemoteSyncNotice.name(action)]
+    return BellNotice(
+      id: gitNoticeID(operationID), subject: subject, title: title,
       place: (repositoryID.root as NSString).lastPathComponent)
   }
 }

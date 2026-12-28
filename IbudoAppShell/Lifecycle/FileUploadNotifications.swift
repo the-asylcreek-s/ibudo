@@ -43,9 +43,7 @@ extension ImagePasteNotificationService {
     let notice = BellNotice(
       // One row per batch for each outcome, not one per file.
       id: "file-upload-\(eventID)", subject: "file-upload-\(batchID)-\(bellOutcome)",
-      title: content.title,
-      // The words beside the bell show a single line.
-      detail: content.body.replacingOccurrences(of: "\n", with: ": "), paneID: paneID,
+      title: content.title, detail: content.body.replacingOccurrences(of: "\n", with: ": "), paneID: paneID,
       open: { [weak self] in self?.receiveUpload(.init(eventID: eventID)) })
     await deliver(
       notice, bellOutcome, content: content, eventID: eventID, record: recordUploadOutcome)

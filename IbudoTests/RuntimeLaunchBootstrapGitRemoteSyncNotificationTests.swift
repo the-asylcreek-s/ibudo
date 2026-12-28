@@ -74,6 +74,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncNotificationTests: XCTestCase {
     try await waitForGitTest("notification") { !notifier.calls.isEmpty }
 
     let notice = try XCTUnwrap(notifier.calls.first?.notice)
+    XCTAssertEqual(notice.title, "Push not confirmed")
     XCTAssertEqual(notice.subtitle, "The remote result could not be confirmed.")
     XCTAssertEqual(notice.body, "Fetch from the remote to see whether it went through.")
   }
@@ -197,8 +198,8 @@ private final class RecordingNotifier: GitRemoteSyncNotifying {
   init(log: Log? = nil) { self.log = log }
 
   func began(
-    _ title: String, repositoryID: GitRepositoryID, operationID: GitOperationID,
-    paneID: PaneContentID
+    _ title: String, action: GitRemoteSyncAction, repositoryID: GitRepositoryID,
+    operationID: GitOperationID, paneID: PaneContentID
   ) {
     running.insert(operationID)
   }
@@ -206,7 +207,8 @@ private final class RecordingNotifier: GitRemoteSyncNotifying {
   func dropped(operationID: GitOperationID) { running.remove(operationID) }
 
   func notify(
-    _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
+    _ notice: GitRemoteSyncNotice, action: GitRemoteSyncAction, repositoryID: GitRepositoryID,
+    operationID: GitOperationID
   ) async {
     running.remove(operationID)
     log?.events.append("notify")

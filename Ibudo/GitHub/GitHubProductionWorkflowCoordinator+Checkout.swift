@@ -76,8 +76,7 @@ extension GitHubProductionWorkflowCoordinator {
     let result = await task.value
     activeCheckoutTasks.removeValue(forKey: taskID)
     activeCheckoutRepositories.removeValue(forKey: taskID)
-    // An open sheet shows the reason itself.
-    let isShownInSheet = Self.currentModalSubmissionID != nil && modalCoordinator.isPresenting
+    let isShownInSheet = GitBellRun.sheetShowsFailure()
     switch result {
     case .succeeded:
       run?.succeeded()
@@ -106,7 +105,8 @@ extension GitHubProductionWorkflowCoordinator {
     case .otherWorktree(let message):
       run?.dropped()
       let code = "github_checkout_other_worktree"
-      if !isShownInSheet { GestureFailurePresenter.report(code, message) }
+      // A sheet shows it, or reports it once it is gone.
+      if Self.currentModalSubmissionID == nil { GestureFailurePresenter.report(code, message) }
       return mutationUnavailable(reason: message, code: code)
     default:
       var reason = "The pull request was not checked out."

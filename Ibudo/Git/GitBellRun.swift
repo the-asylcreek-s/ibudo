@@ -7,7 +7,7 @@ import IbudoServices
 /// One Git action on a repository, told in the bell from the moment it starts.
 @MainActor
 struct GitBellRun {
-  /// Asked when the action ends: true while the branch sheet that started it is open to show why.
+  /// Asked when the action ends: true while the sheet that started it is open to show why.
   @TaskLocal static var sheetShowsFailure: @MainActor () -> Bool = { false }
 
   private let running: String?

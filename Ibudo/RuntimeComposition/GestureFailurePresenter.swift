@@ -54,6 +54,7 @@ final class GestureFailurePresenter {
   /// Buttons whose refusal changes nothing on screen, so the reason itself is shown.
   private static let actionsShowingTheirReason: Set<ActionID> = [
     "git.commit", "git.amend", "git.revert_all", "git.diff_pane.revert_all",
+    "git.fetch", "git.pull", "git.push", "git.publish",
   ]
 
   private let deliver: @MainActor (_ title: String, _ message: String) -> Void
@@ -77,10 +78,17 @@ final class GestureFailurePresenter {
   /// For a button whose refusal changes nothing on screen.
   static func reportReason(_ result: ActionDispatchResult) {
     switch result {
-    case .unavailable(let refusal): report(refusal.diagnosticCode, refusal.reason)
-    case .failed(let failure): report(failure.diagnostic.diagnosticCode, failure.message)
-    case .succeeded, .requiresConfirmation: break
+    case .unavailable(let refusal) where !refusal.isAlreadyTold:
+      report(refusal.diagnosticCode, refusal.reason)
+    case .failed(let failure) where !failure.isAlreadyTold:
+      report(failure.diagnostic.diagnosticCode, failure.message)
+    default: break
     }
+  }
+
+  /// For a sheet's action when the sheet can no longer show the result.
+  static func reportAfterReturn(_ result: ActionDispatchResult) {
+    $failedAfterReturn.withValue(true) { reportReason(result) }
   }
 
   /// An action's own result. It can also be a local precondition (no pane to the left, nothing
@@ -188,7 +196,10 @@ final class GestureFailurePresenter {
   private static let unconfirmedTitle = "Action not confirmed"
 
   private static func title(for code: String) -> String {
-    unconfirmed(code) == nil && code != "close_not_applied" ? "Action failed" : unconfirmedTitle
+    if code == "github_merge_cleanup_incomplete" {
+      return GitHubModalCoordinator.mergeCleanupIssuesTitle
+    }
+    return unconfirmed(code) == nil && code != "close_not_applied" ? "Action failed" : unconfirmedTitle
   }
 
   /// The server may still have done these, so they are not called failures.

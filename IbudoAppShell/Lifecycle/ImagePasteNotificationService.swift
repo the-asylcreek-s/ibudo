@@ -238,7 +238,11 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   public func notifyComposerFailure(
     title: String = "Send Composer failed", message: String
   ) async {
-    await announce(Self.notice(title, message, idPrefix: "composer-send-failure"), .refused)
+    let unconfirmed = message == ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage
+    await announce(
+      Self.notice(
+        unconfirmed ? "Send not confirmed" : title, message, idPrefix: "composer-send-failure"),
+      unconfirmed ? .failed : .refused)
   }
 
   /// The server may have closed it, so this is not called a failure.

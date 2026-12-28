@@ -196,7 +196,8 @@ final class GitRemoteSyncWorkflowCoordinator {
     notify(repositoryID, projection)
     notifier?.began(
       GitRemoteSyncNotice.runningTitle(action: request.action, authority: request.authority),
-      repositoryID: repositoryID, operationID: operationID, paneID: request.sourcePaneContentID)
+      action: request.action, repositoryID: repositoryID, operationID: operationID,
+      paneID: request.sourcePaneContentID)
     let requestID = GitRequestID(UUID().uuidString)
     request.executionRuntime?.bindOperation(
       operationID, bundle: request.refreshBundle ?? request.bundle)
@@ -344,7 +345,10 @@ final class GitRemoteSyncWorkflowCoordinator {
       snapshot: refreshAcceptance?.snapshot)
     {
       // Unawaited: a first-run permission prompt must not hold the operation or app quit.
-      Task { await notifier.notify(notice, repositoryID: repositoryID, operationID: operationID) }
+      Task {
+        await notifier.notify(
+          notice, action: request.action, repositoryID: repositoryID, operationID: operationID)
+      }
     } else {
       notifier.dropped(operationID: operationID)
     }

@@ -222,6 +222,7 @@ final class GitBranchInputModalCoordinator: NSObject {
       }
       guard isValid(request) else {
         finish(.invalidated)
+        GestureFailurePresenter.reportAfterReturn(result)
         return
       }
       switch result {
@@ -294,8 +295,21 @@ final class GitBranchInputModalCoordinator: NSObject {
   }
 
   private func showFailure(_ message: String) {
-    feedbackForTesting?.stringValue = message
-    feedbackForTesting?.isHidden = false
+    if let feedback = feedbackForTesting, let panel = windowForTesting,
+      let content = panel.contentView
+    {
+      feedback.stringValue = message
+      feedback.isHidden = false
+      let needed = feedback.sizeThatFits(
+        NSSize(width: feedback.frame.width, height: .greatestFiniteMagnitude)
+      ).height
+      if needed > feedback.frame.height {
+        panel.setContentSize(
+          NSSize(
+            width: content.frame.width,
+            height: content.frame.height + needed - feedback.frame.height))
+      }
+    }
     setPending(false)
     windowForTesting?.makeFirstResponder(inputForTesting)
   }
@@ -321,12 +335,14 @@ final class GitBranchInputModalCoordinator: NSObject {
     let detail = label(
       detail(request.workflow), frame: NSRect(x: 24, y: 145, width: 372, height: 36))
     detail.maximumNumberOfLines = 2
+    detail.autoresizingMask = .minYMargin
     content.addSubview(detail)
     detailForTesting = detail
 
     let input = NSTextField(string: proposedName(request.workflow))
     input.font = IbudoTheme.uiFont(size: 12)
     input.frame = NSRect(x: 24, y: 105, width: 372, height: 26)
+    input.autoresizingMask = .minYMargin
     input.target = self
     input.action = #selector(submit)
     input.cell?.sendsActionOnEndEditing = false
@@ -339,7 +355,8 @@ final class GitBranchInputModalCoordinator: NSObject {
     feedback.lineBreakMode = .byWordWrapping
     feedback.font = IbudoTheme.uiFont(size: 11)
     feedback.role = .error
-    feedback.maximumNumberOfLines = 2
+    feedback.maximumNumberOfLines = 0
+    feedback.autoresizingMask = .height
     feedback.isHidden = true
     content.addSubview(feedback)
     feedbackForTesting = feedback

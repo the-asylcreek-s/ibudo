@@ -37,6 +37,22 @@ final class ComposerSendNotificationTests: XCTestCase {
     XCTAssertEqual(requests.first?.content.body, "The paste target is not ready.")
     XCTAssertTrue(requests.first?.content.userInfo.isEmpty == true)
   }
+
+  func testOnlyAnUnconfirmedSendKeepsARowWhileInFront() async {
+    let bell = BellStore()
+    let service = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .authorized }, requestAuthorization: { true },
+        add: { _ in XCTFail("Posted while in front") }),
+      bell: bell)
+    service.isInFront = { true }
+
+    await service.notifyComposerFailure(message: "The composer draft is empty.")
+    XCTAssertTrue(bell.items.isEmpty)
+    await service.notifyComposerFailure(
+      message: ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage)
+    XCTAssertEqual(bell.items.map(\.app), ["Send not confirmed"])
+  }
 }
 
 @MainActor

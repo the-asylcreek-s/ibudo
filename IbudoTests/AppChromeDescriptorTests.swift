@@ -155,6 +155,11 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertEqual(collapsed(attention: nil, comments: 0, composerOpen: false, pinned: nil), [])
     // A pinned sidebar the workspace cannot show is left out rather than offered dead.
     XCTAssertEqual(collapsed(attention: 0, comments: 0, composerOpen: false, pinned: .ports), [])
+    XCTAssertEqual(
+      FloatingActionItem.items(
+        isExpanded: false, sidebars: sidebars, pinnedSidebar: nil, attentionCount: 0,
+        hasBellWords: true, hasComposer: true, commentCount: 0, isComposerVisible: false),
+      [.bell])
   }
 
   func testExpandedFloatingActionButtonKeepsThePinnedSidebarBesideTheButton() {

@@ -369,16 +369,28 @@ final class GitHubModalCoordinator: NSObject {
     let mergeClick = request.id == "github.merge_pull_request" ? Date() : nil
     setPending(true)
     let progress = mergeClick.flatMap(beginMergeProgress)
+    let panel = windowForTesting
+    let showsResult: @MainActor () -> Bool = { [weak self] in
+      guard let self, continuation != nil, windowForTesting === panel, let targetID else {
+        return false
+      }
+      return isValid(targetID, context)
+    }
     scheduleSubmission { [weak self] in
       guard let self else { return }
-      let result = await GitHubMergeTiming.$clickAcceptedAt.withValue(mergeClick) {
-        await GitHubMergeTiming.$progress.withValue(progress) {
-          await self.dispatch(request, context, confirmation)
+      let result = await GitBellRun.$sheetShowsFailure.withValue(showsResult) {
+        await GitHubMergeTiming.$clickAcceptedAt.withValue(mergeClick) {
+          await GitHubMergeTiming.$progress.withValue(progress) {
+            await self.dispatch(request, context, confirmation)
+          }
         }
       }
-      guard let targetID = self.targetID, self.isValid(targetID, context) else {
-        self.clearCreateForm()
-        self.finish(.invalidated)
+      guard showsResult() else {
+        if windowForTesting === panel {
+          clearCreateForm()
+          finish(.invalidated)
+        }
+        GestureFailurePresenter.reportAfterReturn(result)
         return
       }
       switch result {

@@ -25,7 +25,12 @@ public struct SensitiveDataRedaction: Sendable {
   }
 
   public func sanitizeNotificationText(_ string: String, maxLength: Int? = nil) -> String {
-    var redacted = sanitizeAuthorizationSubstrings(string)
+    var redacted = string.replacingOccurrences(
+      of: #"://[^/\s@]+@"#, with: "://\(replacement)@", options: .regularExpression)
+    redacted = redacted.replacingOccurrences(
+      of: #"\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+)\b"#,
+      with: replacement, options: .regularExpression)
+    redacted = sanitizeAuthorizationSubstrings(redacted)
     redacted = sanitizeSensitiveKeyValuePairs(redacted)
     guard let maxLength else { return redacted }
     return truncate(redacted, to: maxLength)
@@ -34,12 +39,7 @@ public struct SensitiveDataRedaction: Sendable {
   /// Bounded human target labels for Activity history, not a diagnostic export policy.
   public func sanitizeActivityContext(_ value: String, maxLength: Int = 512) -> String {
     guard !value.contains("-----BEGIN ") else { return replacement }
-    var text = value.replacingOccurrences(
-      of: #"://[^/\s@]+@"#, with: "://\(replacement)@", options: .regularExpression)
-    text = text.replacingOccurrences(
-      of: #"\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+)\b"#,
-      with: replacement, options: .regularExpression)
-    text = text.unicodeScalars.map {
+    let text = value.unicodeScalars.map {
       CharacterSet.controlCharacters.contains($0) || $0.properties.generalCategory == .format
         ? " " : String($0)
     }.joined().trimmingCharacters(in: .whitespacesAndNewlines)

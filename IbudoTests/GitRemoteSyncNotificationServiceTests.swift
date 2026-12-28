@@ -24,7 +24,9 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
     var requests: [UNNotificationRequest] = []
     let service = service(bell: BellStore()) { requests.append($0) }
 
-    await service.notify(notice, repositoryID: GitRepositoryID(root: "/repo"), operationID: GitOperationID("op1"))
+    await service.notify(
+      notice, action: .push, repositoryID: GitRepositoryID(root: "/repo"),
+      operationID: GitOperationID("op1"))
 
     let request = try XCTUnwrap(requests.first)
     XCTAssertEqual(requests.count, 1)
@@ -43,7 +45,9 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
     var requests: [UNNotificationRequest] = []
     let service = service(status: .denied, bell: bell) { requests.append($0) }
 
-    await service.notify(notice, repositoryID: GitRepositoryID(root: "/repo"), operationID: GitOperationID("op1"))
+    await service.notify(
+      notice, action: .push, repositoryID: GitRepositoryID(root: "/repo"),
+      operationID: GitOperationID("op1"))
 
     XCTAssertTrue(requests.isEmpty)
     XCTAssertEqual(bell.items.map(\.app), ["Pushed main"])
@@ -94,23 +98,30 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
     XCTAssertEqual(alerts, ["Workspace layout stopped updating"])
   }
 
-  func testAGitResultKeepsItsPaneUntilTheNextRunOfThatRepository() async {
+  func testAGitResultKeepsItsPaneUntilTheNextRunOfThatAction() async {
     let bell = BellStore()
     let service = service(bell: bell) { _ in }
     let repository = GitRepositoryID(root: "/work/repo")
 
     service.began(
-      "Pushing main…", repositoryID: repository, operationID: GitOperationID("op1"), paneID: "p1")
-    await service.notify(notice, repositoryID: repository, operationID: GitOperationID("op1"))
+      "Pushing main…", action: .push, repositoryID: repository, operationID: GitOperationID("op1"),
+      paneID: "p1")
+    await service.notify(
+      notice, action: .push, repositoryID: repository, operationID: GitOperationID("op1"))
 
     XCTAssertEqual(bell.items.map(\.paneID), ["p1"])
     XCTAssertEqual(bell.items.map(\.place), ["repo"])
     XCTAssertEqual(bell.items.map(\.level), [.finished(.done)])
 
     service.began(
-      "Fetching origin…", repositoryID: repository, operationID: GitOperationID("op2"), paneID: "p2")
+      "Fetching all remotes…", action: .fetchAll, repositoryID: repository,
+      operationID: GitOperationID("op2"), paneID: "p1")
+    XCTAssertEqual(Set(bell.items.map(\.noticeID)), ["git-remote-op1", "git-remote-op2"])
 
-    XCTAssertEqual(bell.items.map(\.noticeID), ["git-remote-op2"])
+    service.began(
+      "Pushing main…", action: .push, repositoryID: repository, operationID: GitOperationID("op3"),
+      paneID: "p1")
+    XCTAssertEqual(Set(bell.items.map(\.noticeID)), ["git-remote-op2", "git-remote-op3"])
   }
 
   func testTheSameFolderOnAnotherMachineKeepsThisOnesFailure() async throws {
@@ -124,10 +135,11 @@ final class GitRemoteSyncNotificationServiceTests: XCTestCase {
       root: "/work/repo", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
     func push(_ repository: GitRepositoryID, from pane: PaneContentID, _ operation: String) async {
       let id = GitOperationID(operation)
-      service.began("Pushing main…", repositoryID: repository, operationID: id, paneID: pane)
+      service.began(
+        "Pushing main…", action: .push, repositoryID: repository, operationID: id, paneID: pane)
       await service.notify(
         GitRemoteSyncNotice(title: "Push failed", subtitle: "", body: "", isFailure: true),
-        repositoryID: repository, operationID: id)
+        action: .push, repositoryID: repository, operationID: id)
     }
 
     await push(local, from: "here", "op1")

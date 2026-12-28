@@ -16,6 +16,8 @@ struct PaneAttentionPopover: View {
   /// Set while the pointer is in the list. The list must not get shorter then, so that the next row
   /// moves under the pointer after one is marked as seen.
   @State private var heldHeight: CGFloat?
+  /// Keeps the footer's space after its last row was marked, for the same reason.
+  @State private var holdsFooter = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -39,21 +41,9 @@ struct PaneAttentionPopover: View {
       .frame(height: min(max(contentHeight, heldHeight ?? 0, 1), Self.maximumHeight))
 
       if !inbox.finished.isEmpty {
-        Divider()
-        Button {
-          markSeen(inbox.finished)
-        } label: {
-          Text("Mark finished as seen")
-            .font(AppChromeStyle.labelFont(size: 11))
-            .foregroundStyle(IbudoTheme.accent)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(Self.markSeenIdentifier)
-        .pointingHandCursor()
+        footer
+      } else if holdsFooter {
+        footer.hidden()
       }
     }
     .frame(width: Self.width)
@@ -66,11 +56,32 @@ struct PaneAttentionPopover: View {
         },
         pointerExited: {
           heldHeight = nil
+          holdsFooter = false
           pointerExited()
         }))
   }
 
+  @ViewBuilder
+  private var footer: some View {
+    Divider()
+    Button {
+      markSeen(inbox.finished)
+    } label: {
+      Text("Mark finished as seen")
+        .font(AppChromeStyle.labelFont(size: 11))
+        .foregroundStyle(IbudoTheme.accent)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(Self.markSeenIdentifier)
+    .pointingHandCursor()
+  }
+
   private func markSeen(_ rows: [PaneAttentionInbox.Row]) {
+    holdsFooter = heldHeight != nil
     store.requestAcknowledgement(
       of: rows.filter { $0.item.noticeID == nil }.compactMap(\.item.paneID))
     for id in rows.compactMap(\.item.noticeID) { BellStore.shared.markSeen(id) }

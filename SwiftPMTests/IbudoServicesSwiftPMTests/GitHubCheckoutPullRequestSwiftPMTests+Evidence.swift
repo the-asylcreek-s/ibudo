@@ -165,6 +165,23 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     #expect(await refresh.domains == [[.branch, .status, .history]])
   }
 
+  @Test
+  func aLongListOfBlockedFilesKeepsGitsAdvice() async throws {
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let files = (1...8).map { "\tIbudoServices/GitHub/GitHubCheckoutPullRequestService\($0).swift\n" }
+    let reason =
+      "error: Your local changes to the following files would be overwritten by checkout:\n"
+      + files.joined() + "Please commit your changes or stash them before you switch branches."
+    let runner = RecordingNativeCheckoutRunner([.failure(exitCode: 1, stderr: reason)])
+    let service = try await checkoutService(runner: runner, context: context)
+    let authorization = try await service.prepare(context)
+
+    #expect(
+      await service.checkout(authorization, operationID: "blocked")
+        == .commandFailed(reason: reason))
+  }
+
   @Test(arguments: ["fetched", "collision"])
   func mismatchedFetchedOrExistingHeadNeverChecksOut(_ mismatch: String) async throws {
     let fixture = try GitHubMutationFixture()
