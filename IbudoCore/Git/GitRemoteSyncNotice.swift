@@ -146,12 +146,14 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
 
   private static let unreadableCode = "git_remote_sync_repository_unreadable"
   private static let unreachableCode = "git_remote_unreachable"
+  private static let connectionDroppedCode = "git_connection_dropped"
   private static let rejected = "Remote operation was rejected."
 
   public static func outcomeTitle(_ outcome: GitRemoteSyncOutcome, diagnosticCode: String?) -> String? {
     switch diagnosticCode {
     case unreadableCode: return "The repository could not be read."
     case unreachableCode: return "Could not reach the remote."
+    case connectionDroppedCode: return "The connection dropped before this could start."
     case "git_remote_readback_unavailable" where outcome == .notApplied(.rejected):
       return "The remote could not be read."
     case "git_remote_sync_failed": return "Git reported an error."
@@ -180,6 +182,8 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
       "Fetch the remote changes and integrate them into the local branch before pushing again."
     case (.notApplied, "git_remote_push_destination_absent"):
       "The upstream branch no longer exists on the remote. Nothing was pushed."
+    case (.notApplied, connectionDroppedCode):
+      "Nothing was sent."
     case (.notApplied, unreachableCode):
       "Nothing was sent. Check your connection and the remote's address."
     case (.notApplied, "git_remote_readback_unavailable"):

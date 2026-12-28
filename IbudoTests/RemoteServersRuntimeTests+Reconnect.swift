@@ -247,6 +247,9 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
   }
 
   func testAGitWriteCaughtByADropDoesNotRunAfterIt() async throws {
+    let (notices, bell) = recordingGitNotices()
+    GitRuntimeComposition.notices = notices
+    defer { GitRuntimeComposition.notices = nil }
     let fixture = try await makeLocalGitFixture()
     let graph = try await connectedRemote(fixture)
     await fixture.remote.pauseNextStage()
@@ -269,12 +272,105 @@ final class ForwardedReconnectGitTests: ForwardedGitWorkspaceTestCase {
 
     let stashes = await fixture.remote.stashAttempts
     XCTAssertEqual(stashes, 0)
+    let told = bell.items.filter { $0.app?.localizedCaseInsensitiveContains("stash") == true }
+    XCTAssertEqual(told.map(\.app), ["Couldn't stash changes"])
+    XCTAssertEqual(
+      told.map(\.message), ["The connection dropped before this could start, so nothing changed."])
     // Nothing is left spinning: the same write is offered and runs again.
     try await waitUntil {
       if case .succeeded = graph.dispatch(ActionRequest(id: "git.stage_all")) { return true }
       return false
     }
     try await waitUntil { await fixture.remote.stagedPaths == ["--all", "--all"] }
+  }
+
+  func testAFetchQueuedWhenTheLinkDropsSaysNothingWasSent() async throws {
+    let (notices, bell) = recordingGitNotices()
+    GitRuntimeComposition.remoteSyncNotifier = notices
+    defer { GitRuntimeComposition.remoteSyncNotifier = nil }
+    let fixture = try await makeLocalGitFixture()
+    await fixture.remote.publishTrackingBranch()
+    let graph = try await connectedRemote(fixture)
+    await fixture.remote.pauseNextStage()
+    addTeardownBlock { await fixture.remote.resumeStage() }
+    assertSuccess(graph.dispatch(ActionRequest(id: "git.stage_all")))
+    try await fixture.remote.waitForPausedStage()
+    assertSuccess(
+      try await graph.dispatchAsync(
+        ActionRequest(id: "git.fetch", payload: ["remote": .string("origin")])))
+    let queue = try XCTUnwrap(graph.git).assembly.operationQueue
+    try await waitUntil { await queue.pendingOperations().count == 2 }
+
+    try fixture.applyListing(connected: false)
+    await fixture.remote.resumeStage()
+
+    try await waitUntil { bell.items.first?.app == "Fetch failed" }
+    XCTAssertEqual(
+      bell.items.map(\.message),
+      ["The connection dropped before this could start. Nothing was sent."])
+    let commands = await fixture.remote.gitCommands
+    XCTAssertFalse(commands.contains { $0.first == "fetch" })
+  }
+
+  func testADropWhileADeleteIsStillPreparingItsQuestionIsReported() async throws {
+    let alerts = try await alertsDeletingABranch { fixture, delete in
+      await fixture.remote.pauseNextBranchList()
+      delete { _ in
+        XCTFail("A dropped link must not ask")
+        return false
+      }
+      try await fixture.remote.waitForPausedBranchList()
+      try fixture.applyListing(connected: false)
+      await fixture.remote.resumeBranchList()
+    }
+    XCTAssertEqual(alerts, [ForwardedWorkspaceGraph.offlineAction.reason])
+  }
+
+  func testADropNoticedOnlyOnceADeleteIsConfirmedIsReported() async throws {
+    let alerts = try await alertsDeletingABranch { fixture, delete in
+      delete { _ in
+        // The dialog holds the main actor, so a drop behind it lands after the answer.
+        Task { @MainActor in try fixture.applyListing(connected: false) }
+        return true
+      }
+    }
+    XCTAssertEqual(
+      alerts, ["The connection dropped before this could start, so nothing changed."])
+  }
+
+  private func alertsDeletingABranch(
+    _ drop: @MainActor (
+      LocalGitFixture,
+      _ delete: @MainActor (@escaping @MainActor (ActionConfirmationPrompt) -> Bool) -> Void
+    ) async throws -> Void
+  ) async throws -> [String] {
+    var alerts: [String] = []
+    let presenter = GestureFailurePresenter { _, message in alerts.append(message) }
+    try await GestureFailurePresenter.$override.withValue(presenter) {
+      let fixture = try await makeLocalGitFixture()
+      await fixture.remote.setPaletteBranch("topic")
+      let graph = try await connectedRemote(fixture)
+      let model = try XCTUnwrap(graph.git?.store.model(for: "tab-a"))
+      try await waitUntil {
+        model.repositoryModel?.currentSnapshot.branches.contains { $0.displayName == "topic" } == true
+      }
+      addTeardownBlock { await fixture.remote.resumeBranchList() }
+      try await drop(fixture) { confirm in
+        XCTAssertNotNil(dispatchGitPanelActionIfAsync(
+          ActionRequest(
+            id: "git.delete_branch",
+            payload: [
+              "repository_id": .string("/repo"), "full_ref_name": .string("refs/heads/topic"),
+              "object_id": .string(String(repeating: "a", count: 40)),
+            ]),
+          context: graph.actionContext(), runtime: fixture.runtime,
+          tracing: appActionTraceContext(
+            runtime: fixture.runtime, recorder: AppLifecycleLogger.shared),
+          confirmAction: confirm))
+      }
+      try await waitUntil { !alerts.isEmpty }
+    }
+    return alerts
   }
 
   func testAnOfflineWindowPresentsKeptGitRowsUntilTheServerRestarts() async throws {

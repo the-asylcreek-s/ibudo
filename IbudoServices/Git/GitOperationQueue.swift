@@ -91,6 +91,7 @@ public actor GitOperationQueue {
 
   private var isClosed = false
   private var executions: [GitOperationID: OperationCancellationController] = [:]
+  private var disconnected: Set<GitOperationID> = []
   private var pendingByID: [GitOperationID: GitPendingOperation] = [:]
   private var repoTails: [GitRepositoryID: RepoTail] = [:]
   private let repositoryStore: GitRepositoryStore?
@@ -177,25 +178,31 @@ public actor GitOperationQueue {
       await finishPendingOperation(
         pending, repositoryID: request.repositoryID, tailToken: tailToken)
       return completion
-    } catch let error as GitContractError {
-      await finishPendingOperation(
-        pending, repositoryID: request.repositoryID, tailToken: tailToken)
-      throw error
     } catch {
+      let isDisconnected = disconnected.contains(pending.id)
       await finishPendingOperation(
         pending, repositoryID: request.repositoryID, tailToken: tailToken)
-      throw GitErrorClassifier.operationFailure(error, request: request)
+      let failure =
+        error as? GitContractError ?? GitErrorClassifier.operationFailure(error, request: request)
+      // Operations throw only when they changed nothing: one that reached Git returns its outcome.
+      if failure.code == .cancelled, isDisconnected {
+        throw GitErrorClassifier.connectionDropped(
+          repoRoot: request.repoRoot, family: request.family)
+      }
+      throw failure
     }
   }
 
-  /// Cancels what is queued or running and keeps the queue open.
-  public func cancelAll() {
+  /// The server is gone. Cancels what is queued or running, and says so to what had not reached Git.
+  /// The queue stays open.
+  public func dropConnection() {
+    disconnected.formUnion(executions.keys)
     for execution in executions.values { execution.cancel() }
   }
 
   public func close() {
     isClosed = true
-    cancelAll()
+    dropConnection()
   }
 
   public func pendingOperations(repoRoot: String? = nil) -> [GitPendingOperation] {
@@ -222,6 +229,7 @@ public actor GitOperationQueue {
     }
     pendingByID[operation.id] = nil
     executions[operation.id] = nil
+    disconnected.remove(operation.id)
     clearRepoTail(repositoryID: repositoryID, token: tailToken)
   }
 

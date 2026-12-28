@@ -67,6 +67,8 @@ func dispatchGitPanelActionIfAsync(
   let isStillShown = runtime.stillShowsServer
   let report: @MainActor (ActionDispatchResult?) -> Void = { result in
     guard let result, isStillShown() else { return }
+    // The panel no longer takes this result, so nothing on screen says why. GitHub reports its own.
+    if isGitAction, !isCurrent() { return GestureFailurePresenter.reportReason(result) }
     GestureFailurePresenter.reportDispatch(
       result, action: request.id, source: "git_panel", reportsRemoteRefusal: false)
   }

@@ -70,6 +70,12 @@ extension ForwardedWorkspaceGraph {
       if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
       return operation()
     }
+    // Git calls a repository it could not read again out of date, which hides the dropped link.
+    if connection != connectionID, request.id.rawValue.hasPrefix("git."),
+      case .unavailable(let refusal) = result, !refusal.isAlreadyTold
+    {
+      return .unavailable(Self.offlineAction)
+    }
     // A finished action keeps its own result even if the link dropped since.
     guard case .requiresConfirmation = result else {
       didDispatch(request, result: result)
