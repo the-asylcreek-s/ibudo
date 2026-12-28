@@ -240,3 +240,18 @@ public struct ActionDescriptor: Sendable {
     self.handler = handler
   }
 }
+
+extension ActionDescriptor {
+  /// What to say after the palette ran a copy, which changes nothing on screen.
+  public var copiedWords: String? {
+    // The id too: `ssh.upload_files` is titled "Copy files…" and only opens a picker.
+    guard id.rawValue.split(separator: ".").last?.hasPrefix("copy") == true,
+      title.hasPrefix("Copy ")
+    else { return nil }
+    // All-capital words, such as URL and ID, stay as they are.
+    return "Copied "
+      + title.dropFirst("Copy ".count).split(separator: " ")
+      .map { $0 == $0.uppercased() ? String($0) : $0.lowercased() }
+      .joined(separator: " ")
+  }
+}

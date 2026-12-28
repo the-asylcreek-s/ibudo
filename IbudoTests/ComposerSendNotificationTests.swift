@@ -71,6 +71,24 @@ final class WorkspaceActionNotificationTests: XCTestCase {
     XCTAssertEqual(bell.items.map(\.app), ["Action not confirmed"])
     XCTAssertEqual(bell.items.map(\.message), ["Check first."])
   }
+
+  func testARepeatedRefusalWhileAwayReplacesTheEarlierOne() async {
+    let bell = BellStore()
+    var identifiers: [String] = []
+    let service = ImagePasteNotificationService(
+      client: .init(
+        authorization: { .authorized }, requestAuthorization: { true },
+        add: { identifiers.append($0.identifier) }),
+      bell: bell)
+
+    for _ in 0..<2 {
+      await service.notifyGestureFailure(title: "Action failed", message: "No.", keepsRow: false)
+    }
+
+    XCTAssertEqual(identifiers.count, 2)
+    XCTAssertEqual(Set(identifiers).count, 1)
+    XCTAssertEqual(bell.items.map(\.message), ["No."])
+  }
 }
 
 @MainActor

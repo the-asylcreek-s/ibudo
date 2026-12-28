@@ -53,15 +53,9 @@ final class GestureFailurePresenter {
     "git.commit", "git.amend", "git.revert_all", "git.diff_pane.revert_all",
   ]
 
-  private let now: () -> ContinuousClock.Instant
   private let deliver: @MainActor (_ title: String, _ message: String) -> Void
-  private var shown: [String: ContinuousClock.Instant] = [:]
 
-  init(
-    now: @escaping () -> ContinuousClock.Instant = { .now },
-    deliver: @escaping @MainActor (_ title: String, _ message: String) -> Void
-  ) {
-    self.now = now
+  init(deliver: @escaping @MainActor (_ title: String, _ message: String) -> Void) {
     self.deliver = deliver
   }
 
@@ -107,6 +101,35 @@ final class GestureFailurePresenter {
     report(code, sentence(for: code) ?? fallback)
   }
 
+  /// For a clicked terminal link, so the sentence names it.
+  static func report(_ code: String, link path: String) {
+    let name = quoted(path)
+    switch code {
+    case "link_not_found": report(code, "\(name) was not found.")
+    case "link_folder_outside_root": report(code, "\(name) is outside this pane's folder.")
+    case _ where code.hasPrefix("link_"): report(code, "\(name) could not be opened as a file.")
+    default: report(code)
+    }
+  }
+
+  /// For a file preview, so the sentence names the file.
+  static func report(_ code: String, opening path: String) {
+    let name = quoted(path)
+    switch code {
+    case "invalid_location", "cwd_unavailable":
+      report(code, "\(name) could not be opened: its location is unavailable.")
+    case "source_pane_not_found", "pane_not_found", "tab_not_found":
+      report(code, "\(name) could not be opened: the pane or tab it came from was closed.")
+    case _ where (sentence(for: code) ?? fallback) == fallback:
+      report(code, "\(name) could not be opened.")
+    default: report(code)
+    }
+  }
+
+  private static func quoted(_ path: String) -> String {
+    "“\((path as NSString).lastPathComponent)”"
+  }
+
   /// Says why a port on another machine cannot open. Silent when it can.
   static func report(relay: RelayedURL) {
     if let code = relay.failureCode { report(code) }
@@ -131,15 +154,17 @@ final class GestureFailurePresenter {
 
   private static let fallback = "The action could not be completed."
 
-  static let folderMissing =
-    "That folder no longer exists. If it was a worktree, run git worktree prune."
+  static func folderMissing(_ path: String? = nil) -> String {
+    "\(path.map(quoted) ?? "That folder") no longer exists. "
+      + "If it was a worktree, run git worktree prune."
+  }
 
   static func report(_ code: String, _ sentence: String) {
     guard silence == .none, !Task.isCancelled else { return }
     switch code {
     case _ where isCancellation(code): return
     case "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
-    default: (override ?? shared).show(sentence, title: title(for: code))
+    default: (override ?? shared).deliver(title(for: code), sentence)
     }
   }
 
@@ -170,13 +195,6 @@ final class GestureFailurePresenter {
     }
   }
 
-  private func show(_ message: String, title: String) {
-    let instant = now()
-    if let previous = shown[message], instant - previous < .seconds(3) { return }
-    shown[message] = instant
-    deliver(title, message)
-  }
-
   private static func sentence(for code: String) -> String? {
     switch code {
     case "session_unavailable", "remote_workspace_offline":
@@ -197,7 +215,7 @@ final class GestureFailurePresenter {
     case "cwd_unavailable", "invalid_location":
       "The folder or file location is unavailable."
     case "folder_missing":
-      folderMissing
+      folderMissing()
     case "link_not_a_file", "link_not_found", "link_is_directory", "link_not_regular",
       "link_loop", "link_unresolvable", "link_unresolved", "link_timeout":
       "The link could not be opened as a file."

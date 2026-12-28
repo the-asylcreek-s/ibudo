@@ -76,12 +76,7 @@ final class SharedPaneFieldCommandTests: XCTestCase {
     let channel = RecordingCommandChannel.attach(to: commands)
     channel.refusal = "pane_not_found"
     var messages: [String] = []
-    var instant = ContinuousClock.now
-    let presenter = GestureFailurePresenter(now: {
-      // Count every report, including repeats a production presenter would coalesce.
-      instant += .seconds(3)
-      return instant
-    }) { _, message in messages.append(message) }
+    let presenter = GestureFailurePresenter { _, message in messages.append(message) }
     try await GestureFailurePresenter.$override.withValue(presenter) {
       let sender = SharedPaneFieldSender { commands }
       XCTAssertTrue(sender.setDiffSource(.uncommitted, for: "pane-a", isUserGesture: true))
