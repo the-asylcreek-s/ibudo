@@ -690,7 +690,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     XCTAssertTrue(session.state.expanded.isEmpty)
     XCTAssertEqual(session.state.displayedPaths.first, files[4].displayPath)
     try await handle.activateFile(files[4].fileID)
-    session.state.toggleAllExpanded()
+    handle.toggleAllFiles()
     try await handle.render(replacingFiles(makeDocument(generation: 3), files: files), requestID: "request-3")
     XCTAssertTrue(session.state.expanded.isEmpty, "Collapse All must also clear restoration focus")
     try await session.restore(DiffRestoreHints(focusedTarget: DiffFocusedTargetAnchor(

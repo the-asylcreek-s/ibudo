@@ -154,6 +154,10 @@
                       "description" : "Revert All in Diff"
                     },
                     {
+                      "const" : "git.diff_pane.scope_branch",
+                      "description" : "Show Branch Changes"
+                    },
+                    {
                       "const" : "git.diff_pane.scope_uncommitted",
                       "description" : "Show Uncommitted Changes"
                     },
@@ -164,6 +168,10 @@
                     {
                       "const" : "git.diff_pane.stage_selected_file",
                       "description" : "Stage Selected File"
+                    },
+                    {
+                      "const" : "git.diff_pane.toggle_all_files",
+                      "description" : "Expand or Collapse All Files"
                     },
                     {
                       "const" : "git.diff_pane.toggle_file_rail",
@@ -2081,6 +2089,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "git.diff_pane.scope_branch"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "git.diff_pane.scope_uncommitted"
                           }
                         ],
@@ -2165,6 +2200,33 @@
                         "items" : [
                           {
                             "const" : "git.diff_pane.stage_selected_file"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff_pane.toggle_all_files"
                           }
                         ],
                         "minItems" : 1
@@ -6676,6 +6738,10 @@
                           "description" : "Revert All in Diff"
                         },
                         {
+                          "const" : "git.diff_pane.scope_branch",
+                          "description" : "Show Branch Changes"
+                        },
+                        {
                           "const" : "git.diff_pane.scope_uncommitted",
                           "description" : "Show Uncommitted Changes"
                         },
@@ -6690,6 +6756,10 @@
                         {
                           "const" : "git.diff_pane.stage_selected_file",
                           "description" : "Stage Selected File"
+                        },
+                        {
+                          "const" : "git.diff_pane.toggle_all_files",
+                          "description" : "Expand or Collapse All Files"
                         },
                         {
                           "const" : "git.diff_pane.toggle_file_rail",

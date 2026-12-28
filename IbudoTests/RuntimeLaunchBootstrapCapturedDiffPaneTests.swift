@@ -253,6 +253,8 @@ final class RuntimeLaunchBootstrapCapturedDiffPaneTests: XCTestCase {
 
     // A commit pane switches back to Uncommitted in place.
     XCTAssertTrue(model.isActionAvailable(.showUncommitted))
+    XCTAssertTrue(model.isActionAvailable(.showBranchChanges))
+    XCTAssertTrue(model.isActionAvailable(.toggleAllFiles))
     XCTAssertFalse(model.isActionAvailable(.stageSelectedFile))
     XCTAssertFalse(model.isActionAvailable(.unstageSelectedFile))
     XCTAssertEqual(

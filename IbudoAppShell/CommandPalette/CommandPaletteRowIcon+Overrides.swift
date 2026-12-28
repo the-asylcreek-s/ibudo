@@ -95,6 +95,7 @@ extension CommandPaletteRowIcon {
     "git.rename_current_branch": "pencil",
     "git.delete_branch": "trash",
     "git.diff_pane.refresh": "arrow.clockwise",
+    "git.diff_pane.toggle_all_files": "arrow.up.and.line.horizontal.and.arrow.down",
     "git.diff_pane.stage_selected_file": "plus.circle",
     "git.diff_pane.unstage_selected_file": "minus.circle",
     "git.diff_pane.stage_all": "plus.circle",

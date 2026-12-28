@@ -34,6 +34,7 @@ public protocol DiffRendererRuntimeSession: AnyObject {
   func updateDiffPane(_ document: DiffDocument) async throws
   func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws
   func activateFile(_ fileID: String) async throws
+  func toggleAllFiles()
   func restore(_ hints: DiffRestoreHints) async throws
   func restoreHints() async -> DiffRestoreHints?
   func setVisible(_ isVisible: Bool)
@@ -48,6 +49,7 @@ extension DiffRendererRuntimeSession {
   public func updateDiffPane(_: DiffDocument) async throws {}
   public func replaceFile(_: DiffFile, in _: DiffDocument) async throws {}
   public func activateFile(_: String) async throws {}
+  public func toggleAllFiles() {}
   public func restoreHints() async -> DiffRestoreHints? { nil }
   public func ownsCommentEditorKeyEquivalent(_: NSEvent) -> Bool { false }
 }
@@ -104,6 +106,12 @@ public final class DiffRendererRuntimeHandle {
 
   public func setPaneFocusClaim(_ claim: @escaping @MainActor () -> Bool) {
     paneFocusClaim = claim
+  }
+
+  /// Expands every file, or collapses them when any is expanded.
+  public func toggleAllFiles() {
+    guard isVisible, state != .released else { return }
+    session?.toggleAllFiles()
   }
 
   public func ownsCommentEditorKeyEquivalent(_ event: NSEvent) -> Bool {

@@ -66,6 +66,8 @@ final class NativeDiffPaneSession: DiffRendererRuntimeSession {
     try state.activate(fileID)
   }
 
+  func toggleAllFiles() { state.toggleAllExpanded() }
+
   func restore(_ hints: DiffRestoreHints) async throws {
     guard !state.released else { throw DiffRendererBridgeError.superseded }
     state.restore(hints)
