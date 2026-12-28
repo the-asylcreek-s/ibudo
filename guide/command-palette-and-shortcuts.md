@@ -39,6 +39,8 @@ Every scope can be opened directly from the default **Find** leader group (`⌃,
 
 The default leader key is **`⌃,`** (`ctrl-,`). Press it and pause briefly (`500 ms` by default) to see a popup of available next keys and groups; press `Esc` to cancel.
 
+It works from the composer and other text fields too, unless your leader key types or edits text there, such as `Space` or `⌃A`.
+
 Change the leader key or hint delay in **Settings → Keybindings** (or `keymap.leader` / `keymap.leader_timeout_ms` in `config.toml`).
 
 ---
