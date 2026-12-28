@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0
+
+### Features
+- **Copy files anywhere:** copy selected files and folders between this Mac, other Macs, and SSH hosts, with folder creation in the picker.
+- **Bell notifications:** view Git actions, server notices, copy confirmations, and pane alerts in the bell while ibùdó is in front.
+- **Stay on screen:** terminals, Files, Git, search, and previews stay visible through SSH drops, offline spells, and Mac switches.
+- **SSH reconnect folder:** reconnecting an SSH pane returns to the folder it was in before the drop.
+- **Skipped update notes:** the update window now shows release notes for every version between your build and the latest release.
+
+### Fixes
+- **GitHub pull requests:** handle renamed repositories, forks, SSH aliases, single-branch clones, and merges after harmless detail changes.
+- **Maximized pane focus:** keyboard focus stays with the maximized pane.
+
 ## 0.5.0
 
 ### Features
