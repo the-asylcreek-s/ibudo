@@ -88,7 +88,7 @@ extension ShortcutRouteContext {
   )
 
   static let composerFocused = ShortcutRouteContext(
-    activeContexts: [.workspace],
+    activeContexts: [.composer, .gitPanel, .workspaceTab, .workspace],
     composerFocused: true,
     actionContext: ActionContextSnapshot()
   )

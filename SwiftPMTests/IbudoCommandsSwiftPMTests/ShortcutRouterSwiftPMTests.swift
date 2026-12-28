@@ -1,7 +1,8 @@
 import IbudoCommands
 import IbudoCore
-import IbudoStorage
 import Testing
+
+@testable import IbudoStorage
 
 struct ShortcutRouterSwiftPMTests {
   @Test
@@ -27,6 +28,29 @@ struct ShortcutRouterSwiftPMTests {
     expectEqual(
       router.route(ShortcutKeyEvent(shortcut: Shortcut("escape"), isTextInput: false),
         context: .composerFocused), .nativeInputPassthrough)
+  }
+
+  @Test
+  func theComposerSendKeyCanBeMoved() throws {
+    let keymap = IbudoKeymap(bindings: [
+      KeymapBinding(context: .composer, shortcut: Shortcut("cmd-return"), value: .disabled),
+      KeymapBinding(
+        context: .composer, shortcut: Shortcut("cmd-shift-return"),
+        value: .action("composer.send", payload: [:])),
+    ]).layered(over: .defaults)
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(keymap: keymap, registry: try ActionRegistry.builtIns()).map)
+    func route(_ shortcut: String) -> ShortcutRouteDecision {
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
+        context: .composerFocused)
+    }
+
+    #expect(route("cmd-return") == .appKitPassthrough)
+    #expect(
+      route("cmd-shift-return")
+        == .dispatch(
+          ActionRequest(id: "composer.send"), ShortcutRouteContext.composerFocused.actionContext))
   }
 
   @Test
@@ -736,6 +760,10 @@ struct ShortcutRouterSwiftPMTests {
   func leaderMap() throws -> EffectiveShortcutMap {
     EffectiveShortcutMap.build(
       keymap: IbudoKeymap(bindingEntries: [
+        .regular(
+          KeymapBinding(
+            context: .composer, shortcut: Shortcut("cmd-return"),
+            value: .action("composer.send", payload: [:]))),
         .leader(
           LeaderKeymapBinding(
             context: .workspace,

@@ -258,13 +258,8 @@ public struct ShortcutRouter: Sendable {
       return .nativeInputPassthrough
     }
 
-    if context.composerFocused {
-      if event.shortcut == Shortcut("cmd-return") {
-        return .dispatch(ActionRequest(id: "composer.send"), context.actionContext)
-      }
-      if event.shortcut == Shortcut(ShortcutKeyName.escape) {
-        return .nativeInputPassthrough
-      }
+    if context.composerFocused && event.shortcut == Shortcut(ShortcutKeyName.escape) {
+      return .nativeInputPassthrough
     }
 
     if context.nativeTextInputFocused && Self.nativeInputOwns(event) {
